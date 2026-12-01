@@ -1637,6 +1637,12 @@ class Upgrade(UpgradeTest):
         self.assertEqual(self.grants()["Unidades/Dirección"], {**DIRECTORATE, "role-jefe-some": 1})
         self.assertEqual(self.suite.sub_admins["jefe.some"], {"staff-recovery", "cat-administrativos"})
 
+    def test_an_upgrade_gives_recursos_humanos_the_establishments_name_on_a_server_installed_without_it(self):
+        self.installed()
+        self.suite.apps.pop("recursos_humanos", None)  # as a release that set nothing for Recursos Humanos left it
+        self.upgraded()
+        self.assertEqual(recursos_humanos_establishment(self.suite), "CESFAM Los Castaños")
+
     def test_an_upgrade_leaves_the_welcome_page_as_staff_left_it(self):
         self.installed()
         intranet = next(f for f in self.suite.group_folders.values() if f["mount"] == "Intranet")
@@ -1929,11 +1935,17 @@ class Apps(InstallTest):
         self.assertIn(app["id"], self.enabled())
 
 
-ESTABLISHMENT_STEP = "Establecimiento en Estadística"
+ESTABLISHMENT_STEP = "Establecimiento en las aplicaciones"
 
 
-class EstadisticaEstablishment(InstallTest):
-    """Estadística reads the centre from its app settings: the DEIS code, the register's type and the comuna's CUT."""
+def recursos_humanos_establishment(suite):
+    """The establishment's name Recursos Humanos prints on its leave receipts, from its app settings; None unset."""
+    return json.loads(suite.occ("config:list"))["apps"].get("recursos_humanos", {}).get("establishment")
+
+
+class AppsEstablishment(InstallTest):
+    """Estadística reads the centre from its app settings: the DEIS code, the register's type and the comuna's CUT;
+    Recursos Humanos reads the establishment's name."""
 
     REGISTER = REGISTER + "99905,CESFAM,Centro de Salud Familiar Código Corto,Calle Cinco 500,13101,Santiago,13," \
                           "Metropolitana de Santiago,Servicio de Salud Metropolitano Central,Municipal,-33.46,-70.65\n"
@@ -1963,6 +1975,7 @@ class EstadisticaEstablishment(InstallTest):
         self.assertEqual(status, "failed")
         self.assertIn("«99905», no tiene seis dígitos", reason)
         self.assertNotIn("deis_code", self.suite.apps["estadistica"])
+        self.assertIsNone(recursos_humanos_establishment(self.suite))
 
     def test_a_rerun_sets_the_keys_again_only_when_nextcloud_no_longer_holds_them(self):
         def writes():
@@ -1984,6 +1997,27 @@ class EstadisticaEstablishment(InstallTest):
         self.install()
         self.until("done")
         self.assertEqual((self.held()["deis_code"], writes()), ("999001", 2))
+
+    def test_instalar_gives_recursos_humanos_the_establishments_name_for_its_receipts(self):
+        self.claim("999004")
+        self.install()
+        self.until("done")
+        self.assertEqual(recursos_humanos_establishment(self.suite), "CESFAM Doctor Juan Pérez")
+
+    def test_the_check_reads_the_establishments_name_back_from_recursos_humanos(self):
+        self.claim()
+        self.suite.down = {"issuer"}
+        self.install()
+        self.assertEqual(self.steps(self.until("failed"))[ESTABLISHMENT_STEP], ("green", None))
+        self.suite.apps["recursos_humanos"]["establishment"] = "CESFAM Otro Nombre"
+        self.suite.down = set()
+        self.install()
+        status, reason = self.steps(self.until("failed"))[ESTABLISHMENT_STEP]
+        self.assertEqual(status, "failed")
+        self.assertIn("recursos_humanos.establishment", reason)
+        self.install()
+        self.until("done")
+        self.assertEqual(recursos_humanos_establishment(self.suite), "CESFAM Los Castaños")
 
 
 TEAMS = {"sectors": ["Norte", "Sector Sur", "sector norte", " "],
