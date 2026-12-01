@@ -452,7 +452,8 @@ class ReleaseBundle(unittest.TestCase):
     server to trust; a release's bundle carries what it always did, with production's services alone."""
 
     PINS = [f"ghcr.io/aps-conecta/{image}@sha256:{n * 64}"
-            for image, n in (("gestion-mastercontainer", "0"), ("gestion-nextcloud", "1"), ("gestion-caddy", "2"))]
+            for image, n in (("gestion-mastercontainer", "0"), ("gestion-nextcloud", "1"), ("gestion-caddy", "2"),
+                             ("gestion-speech", "3"))]
     ROOTS = re.findall(rb"-----BEGIN CERTIFICATE-----.+?-----END CERTIFICATE-----\n",
                        (REPO / "aps" / "acceptance" / "letsencrypt-staging-roots.pem").read_bytes(), re.S)
 
@@ -476,6 +477,10 @@ class ReleaseBundle(unittest.TestCase):
             "url": "https://gestion-nombres.apsconecta.workers.dev", "suffix": "gestion.apsconecta.cl",
             "acme_ca": "https://acme-v02.api.letsencrypt.org/directory"})
 
+    def test_images_lock_pins_each_of_our_images_by_digest_the_speech_model_among_them(self):
+        lock = self.bundle("v1.0.0")["images.lock"].decode().splitlines()
+        self.assertEqual(lock[:len(self.PINS)], self.PINS)
+
     def test_a_test_build_carries_each_staging_root_the_test_browser_trusts_in_a_file_of_its_own(self):
         files = self.bundle("v0.0.0-ci.1")
         trusted = {name: text for name, text in files.items() if name.startswith("trusted-cacerts/")}
@@ -490,7 +495,8 @@ class ReleaseWorkflowGate(unittest.TestCase):
     only once every check of that candidate passed, and creates every release as a pre-release kept from «Latest»."""
 
     WORKFLOW = REPO / ".github" / "workflows" / "aps-release.yml"
-    PUBLISH = "needs: [images, release, bootstrap, host-checks, acceptance, acceptance-upgrade]\n    if: inputs.version != ''\n"
+    PUBLISH = ("needs: [images, release, bootstrap, host-checks, speech, acceptance, acceptance-upgrade]\n"
+               "    if: inputs.version != ''\n")
 
     def gate(self, old="", new=""):
         """The gate's exit code and output on the committed workflow with `old` replaced by `new`."""
@@ -513,6 +519,11 @@ class ReleaseWorkflowGate(unittest.TestCase):
         code, out = self.gate(self.PUBLISH, self.PUBLISH.replace(", acceptance-upgrade]", "]"))
         self.assertEqual(code, 1, out)
         self.assertIn("publish makes a release «Latest» without waiting for acceptance-upgrade", out)
+
+    def test_latest_before_the_speech_model_image_s_checks_passed_fails_naming_them(self):
+        code, out = self.gate(self.PUBLISH, self.PUBLISH.replace(" speech,", ""))
+        self.assertEqual(code, 1, out)
+        self.assertIn("publish makes a release «Latest» without waiting for speech", out)
 
     def test_latest_whatever_the_checks_did_fails(self):
         code, out = self.gate(self.PUBLISH, self.PUBLISH.replace("if: ", "if: always() && "))

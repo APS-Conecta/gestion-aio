@@ -1,16 +1,16 @@
 #!/usr/bin/env bash
 # SPDX-FileCopyrightText: 2026 APS Conecta
 # SPDX-License-Identifier: AGPL-3.0-or-later
-# Builds one of our images from the checked-out tree for linux/amd64 and pushes it by digest; publishes
-# it under <tag> only if it carries the release <commit> as its revision. Prints <image>@<digest>.
-# Usage: build-image.sh <image> <dockerfile> <context> <tag> <commit>
+# Builds one of our images from the checked-out tree for the <platforms> (linux/amd64 when none are given) and pushes
+# it by digest; publishes it under <tag> only if it carries the release <commit> as its revision. Prints <image>@<digest>.
+# Usage: build-image.sh <image> <dockerfile> <context> <tag> <commit> [<platforms>]
 set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
-[ "$#" -eq 5 ] || { echo "usage: $0 <image> <dockerfile> <context> <tag> <commit>" >&2; exit 2; }
-image=$1 dockerfile=$2 context=$3 tag=$4 commit=$5
+[ "$#" -eq 5 ] || [ "$#" -eq 6 ] || { echo "usage: $0 <image> <dockerfile> <context> <tag> <commit> [<platforms>]" >&2; exit 2; }
+image=$1 dockerfile=$2 context=$3 tag=$4 commit=$5 platforms=${6:-linux/amd64}
 [ "$(git rev-parse HEAD)" = "$commit" ] || { echo "::error::checkout is $(git rev-parse HEAD), not $commit" >&2; exit 1; }
 metadata="$(mktemp)"
-docker buildx build --platform linux/amd64 --file "$dockerfile" \
+docker buildx build --platform "$platforms" --file "$dockerfile" \
   --label "org.opencontainers.image.revision=$(git rev-parse HEAD)" \
   --label "org.opencontainers.image.source=https://github.com/APS-Conecta/gestion-aio" \
   --label "org.opencontainers.image.version=$tag" \

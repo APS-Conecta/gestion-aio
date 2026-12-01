@@ -1,9 +1,10 @@
 # SPDX-FileCopyrightText: 2026 APS Conecta
 # SPDX-License-Identifier: AGPL-3.0-or-later
-# A test build, on a pull request or a dispatch without a version: our three images built from the release commit, the
+# A test build, on a pull request or a dispatch without a version: our four images built from the release commit, the
 # official images checked against upstream's v14.4.3 set, the bundle and the pre-release v0.0.0-ci.<run>; then the
-# bootstrap is run from that pre-release on fresh runners and in the clean-machine acceptance run, and the thin Caddy
-# image gets a staging certificate through the name service's CI deployment.
+# bootstrap is run from that pre-release on fresh runners and in the clean-machine acceptance run, the thin Caddy
+# image gets a staging certificate through the name service's CI deployment, and the Speech model image is checked
+# through its HTTP API on amd64 and on arm64.
 # A release, dispatched from main with a new version (gh workflow run aps-release.yml --ref main -f version=v1.0.0),
 # needs no other step. Its candidate, built the same way for production's name service and Let's Encrypt with no
 # staging root, is published as a pre-release kept from «Latest»; the same checks run on it, the acceptance run with
@@ -51,6 +52,7 @@ env:
   MASTERCONTAINER: ghcr.io/aps-conecta/gestion-mastercontainer
   NEXTCLOUD: ghcr.io/aps-conecta/gestion-nextcloud
   CADDY: ghcr.io/aps-conecta/gestion-caddy
+  SPEECH: ghcr.io/aps-conecta/gestion-speech
 
 jobs:
   images:
@@ -65,6 +67,7 @@ jobs:
       mastercontainer: ${{ steps.mastercontainer.outputs.pinned }}
       nextcloud: ${{ steps.nextcloud.outputs.pinned }}
       caddy: ${{ steps.caddy.outputs.pinned }}
+      speech: ${{ steps.speech.outputs.pinned }}
     steps:
       - name: Name the build (on a pull request, its commit is the merge preview); a release is a new version of main
         id: release
@@ -99,7 +102,9 @@ jobs:
       - name: Every base of our images is pinned by digest
         run: |
           for dockerfile in aps/images/*/Dockerfile; do
-            awk '/^FROM / { if (!($2 in stages) && $2 !~ /@sha256:[0-9a-f]{64}$/) bad = bad " " $2; if (toupper($3) == "AS") stages[$4] }
+            awk '/^FROM / { i = 2; while ($i ~ /^--/) i++  # past the flags, such as --platform
+                            if (!($i in stages) && $i !~ /@sha256:[0-9a-f]{64}$/) bad = bad " " $i
+                            if (toupper($(i + 1)) == "AS") stages[$(i + 2)] }
                  END { if (bad) { print "::error::" FILENAME " has bases not pinned by digest:" bad; exit 1 } }' "$dockerfile"
           done
       - name: Log in to ghcr.io and set up buildx
@@ -123,6 +128,15 @@ jobs:
           COMMIT: ${{ steps.release.outputs.commit }}
         run: |
           pinned="$(aps/release/build-image.sh "$CADDY" aps/images/caddy/Dockerfile aps/images/caddy "$TAG" "$COMMIT")"
+          echo "pinned=$pinned" >> "$GITHUB_OUTPUT"
+      - name: Build the Speech model image for amd64 and arm64
+        id: speech
+        env:
+          TAG: ${{ steps.release.outputs.tag }}
+          COMMIT: ${{ steps.release.outputs.commit }}
+        run: |
+          pinned="$(aps/release/build-image.sh "$SPEECH" aps/images/speech/Dockerfile aps/images/speech "$TAG" "$COMMIT" \
+            linux/amd64,linux/arm64)"
           echo "pinned=$pinned" >> "$GITHUB_OUTPUT"
       - name: Build the mastercontainer with our Nextcloud and Caddy images pinned, and the brand on AIO's page
         id: mastercontainer
@@ -173,7 +187,8 @@ jobs:
           PINNED_MASTERCONTAINER: ${{ needs.images.outputs.mastercontainer }}
           PINNED_NEXTCLOUD: ${{ needs.images.outputs.nextcloud }}
           PINNED_CADDY: ${{ needs.images.outputs.caddy }}
-        run: aps/release/package.sh "$TAG" "$PINNED_MASTERCONTAINER" "$PINNED_NEXTCLOUD" "$PINNED_CADDY" dist
+          PINNED_SPEECH: ${{ needs.images.outputs.speech }}
+        run: aps/release/package.sh "$TAG" "$PINNED_MASTERCONTAINER" "$PINNED_NEXTCLOUD" "$PINNED_CADDY" "$PINNED_SPEECH" dist
       - name: Publish the pre-release, kept from «Latest»
         env:
           GH_TOKEN: ${{ github.token }}
@@ -257,6 +272,40 @@ jobs:
         run: |
           sudo docker ps -a || true
           sudo docker logs nextcloud-aio-mastercontainer 2>&1 | tail -n 100 || true
+
+  speech:
+    name: The Speech model image on ${{ matrix.arch }}, through its HTTP API
+    needs: images
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: read
+    env:
+      SPEECH_IMAGE: ${{ needs.images.outputs.speech }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: aps/images/speech
+          persist-credentials: false
+      - name: Pull the image the release pins, for this runner's architecture
+        env:
+          ARCH: ${{ matrix.arch }}
+          TOKEN: ${{ github.token }}
+        run: |
+          printf '%s' "$TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          docker pull --quiet "$SPEECH_IMAGE"
+          [ "$(docker image inspect --format '{{.Architecture}}' "$SPEECH_IMAGE")" = "$ARCH" ]
+      - name: A Chilean Spanish question, WebM and MP4 by their content, a quiet room, the refusals and the threads
+        run: python3 -I aps/images/speech/test_speech.py
 
   certificate:
     name: A staging certificate through the name service, with no open port
@@ -381,7 +430,7 @@ jobs:
 
   publish:
     name: The candidate becomes the release «Latest» once every check passed, and the one command installs it
-    needs: [images, release, bootstrap, host-checks, acceptance, acceptance-upgrade]
+    needs: [images, release, bootstrap, host-checks, speech, acceptance, acceptance-upgrade]
     if: inputs.version != ''
     runs-on: ubuntu-24.04
     permissions:

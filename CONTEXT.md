@@ -99,6 +99,10 @@ the server.
 **Model** (modelo):
 `gemma4:e2b`, the one language model «IA local» serves, which each Suite release pins by its tag and digest.
 
+**Speech model** (modelo de voz):
+NVIDIA's Parakeet TDT 0.6B v3 (int8), the suite's one speech-to-text model, served on the CPU by our own image
+(`aps/images/speech`), which each Suite release builds for amd64 and arm64 and pins by digest.
+
 **Files disk** (disco de archivos):
 The disk the staff's files live on, chosen on «Almacenamiento» until «Instalar»: by default the one with the most free
 space that may hold them. The system disk may hold them with room for the suite's and the install's own files', and for
