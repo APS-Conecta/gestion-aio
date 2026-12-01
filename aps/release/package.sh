@@ -10,18 +10,19 @@
 #   install.sh                        the stable-name bootstrap, with the tag and bundle checksum filled in
 #   gestion-aio-<tag>-install.sh      the same bootstrap under its versioned name
 #   SHA256SUMS                        checksums of the three
-# Usage: package.sh <tag> <mastercontainer image@digest> <nextcloud image@digest> <caddy image@digest> <out-dir>
+# Usage: package.sh <tag> <mastercontainer image@digest> <nextcloud image@digest> <caddy image@digest>
+#                   <speech image@digest> <out-dir>
 set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
-[ "$#" -eq 5 ] || { echo "usage: $0 <tag> <mastercontainer-ref> <nextcloud-ref> <caddy-ref> <out-dir>" >&2; exit 2; }
-tag=$1 mastercontainer=$2 nextcloud=$3 caddy=$4 out=$5
+[ "$#" -eq 6 ] || { echo "usage: $0 <tag> <mastercontainer-ref> <nextcloud-ref> <caddy-ref> <speech-ref> <out-dir>" >&2; exit 2; }
+tag=$1 mastercontainer=$2 nextcloud=$3 caddy=$4 speech=$5 out=$6
 bundle="gestion-aio-$tag.tar.gz"
 
 stage="$(mktemp -d)"
 trap 'rm -rf "$stage"' EXIT
 printf '%s\n' "$tag" > "$stage/VERSION"
 {
-  printf '%s\n' "$mastercontainer" "$nextcloud" "$caddy"
+  printf '%s\n' "$mastercontainer" "$nextcloud" "$caddy" "$speech"
   jq -r '.aio_services_v1[] | select(.image_tag | startswith("sha256:")) | "\(.image)@\(.image_tag)"' php/containers.json
 } > "$stage/images.lock"
 # The one choice between test builds and releases: a test build claims names under ci.gestion.apsconecta.cl from

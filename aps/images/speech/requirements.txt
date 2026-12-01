@@ -1,0 +1,15 @@
+# SPDX-FileCopyrightText: 2026 APS Conecta
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# The Speech model's Python packages, each wheel checked by its hash, for linux/amd64 and linux/arm64 and Python 3.13.
+av==19.0.2 \
+    --hash=sha256:9c1da7aad0fa6c13b4a5c1e7985be0d13f8526a96284573acaf3d55ead6d3fe8 \
+    --hash=sha256:04c8e412642c652cb2b1997a9cb2114546ee7d894600c631f4be8ceb26a0d0d2
+numpy==2.5.5 \
+    --hash=sha256:824025655df929268bfe6b47ed91a00d14209a6f760847cf150be446829e1ce4 \
+    --hash=sha256:ae2b8285d0b4eed24739c3ca9ec0fa424a0247489c01e1d5fe2815a599e11d33
+sherpa-onnx==2.0.3 \
+    --hash=sha256:fd9ae354b544781399efb3302d5a822627b8be3971ea7671198af490dbb38408 \
+    --hash=sha256:e41466de65b2bded07f40963cdb53f96010fe04c307b27a4f9c4e538c4666326
+sherpa-onnx-core==2.0.3 \
+    --hash=sha256:3c4e54ed9ac03ef8cc9b7340dc18a1203017bdd0e4ecc9923562560006d881e0 \
+    --hash=sha256:6db4c9e70d49ba38f4cd54c121a05bb63b6085b42867216086144e445ac603c1
