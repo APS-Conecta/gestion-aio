@@ -126,7 +126,7 @@ class Transcriptions(unittest.TestCase):
                                          response_format="verbose_json")
         self.assertEqual(status, 200, answer)
         self.assertEqual((answer["task"], answer["language"]), ("transcribe", "es"))
-        self.assertRegex(answer["text"], r"[A-ZÁÉÍÓÚÑ¿]")
+        self.assertRegex(answer["text"], r"[A-ZÁÉÍÓÚÑ]")
         self.assertRegex(answer["text"], r"[?.!,¿]")
         self.assertAlmostEqual(answer["duration"], seconds(sample), places=2)
         self.assertEqual([(s["start"], s["end"], s["text"]) for s in answer["segments"]],
@@ -150,8 +150,8 @@ class Transcriptions(unittest.TestCase):
         self.assertEqual((status, list(answer)), (200, ["text"]), answer)
         self.assertTrue(answer["text"])
 
-    def test_a_wav_with_no_samples_or_under_the_model_s_80_comes_back_empty(self):
-        for count in (0, 79):
+    def test_a_wav_with_no_samples_or_under_a_tenth_of_a_second_comes_back_empty(self):
+        for count in (0, 79, 1599):
             with self.subTest(count=count):
                 status, answer = self.transcribe(wav([0.1] * count), response_format="verbose_json")
                 self.assertEqual((status, answer["text"], answer["duration"]), (200, "", round(count / 16000, 3)))
