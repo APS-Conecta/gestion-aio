@@ -1939,7 +1939,7 @@ ESTABLISHMENT_STEP = "Establecimiento en las aplicaciones"
 
 
 def recursos_humanos_establishment(suite):
-    """The establishment's name Recursos Humanos prints on its leave receipts, from its app settings; None unset."""
+    """The establishment's name Recursos Humanos prints on each Receipt, from its app settings; None unset."""
     return json.loads(suite.occ("config:list"))["apps"].get("recursos_humanos", {}).get("establishment")
 
 
@@ -1989,35 +1989,23 @@ class AppsEstablishment(InstallTest):
         self.until("failed")
         self.assertEqual(writes(), 1, "Reintentar does not rerun a green step")
         self.suite.apps["estadistica"]["deis_code"] = "999004"
+        self.suite.apps["recursos_humanos"]["establishment"] = "CESFAM Otro Nombre"
         self.suite.down = set()
         self.install()
         status, reason = self.steps(self.until("failed"))[ESTABLISHMENT_STEP]
         self.assertEqual(status, "failed")
         self.assertIn("estadistica.deis_code", reason)
+        self.assertIn("recursos_humanos.establishment", reason)
         self.install()
         self.until("done")
         self.assertEqual((self.held()["deis_code"], writes()), ("999001", 2))
+        self.assertEqual(recursos_humanos_establishment(self.suite), "CESFAM Los Castaños")
 
     def test_instalar_gives_recursos_humanos_the_establishments_name_for_its_receipts(self):
         self.claim("999004")
         self.install()
         self.until("done")
         self.assertEqual(recursos_humanos_establishment(self.suite), "CESFAM Doctor Juan Pérez")
-
-    def test_the_check_reads_the_establishments_name_back_from_recursos_humanos(self):
-        self.claim()
-        self.suite.down = {"issuer"}
-        self.install()
-        self.assertEqual(self.steps(self.until("failed"))[ESTABLISHMENT_STEP], ("green", None))
-        self.suite.apps["recursos_humanos"]["establishment"] = "CESFAM Otro Nombre"
-        self.suite.down = set()
-        self.install()
-        status, reason = self.steps(self.until("failed"))[ESTABLISHMENT_STEP]
-        self.assertEqual(status, "failed")
-        self.assertIn("recursos_humanos.establishment", reason)
-        self.install()
-        self.until("done")
-        self.assertEqual(recursos_humanos_establishment(self.suite), "CESFAM Los Castaños")
 
 
 TEAMS = {"sectors": ["Norte", "Sector Sur", "sector norte", " "],

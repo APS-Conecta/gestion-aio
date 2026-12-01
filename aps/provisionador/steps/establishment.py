@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """The centre as the apps read it from their app settings, which they never write: for Estadística the DEIS code, the
 register's type and the comuna's CUT, as old gestion's phase 16 set them; for Recursos Humanos the establishment's
-short name, which it prints on each leave receipt. They are set whether or not the app is enabled, so an app enabled
+short name, which it prints on each Receipt. They are set whether or not the app is enabled, so an app enabled
 after the install finds them. Estadística reads a code that is not six digits as no establishment, and says nothing:
 the step stops instead, naming the code, and sets no app's settings."""
 
