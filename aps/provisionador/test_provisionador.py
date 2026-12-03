@@ -1799,6 +1799,27 @@ class Apps(InstallTest):
         chosen = {a["id"]: a["chosen"] for a in self.browser.get("/api/state")[1]["optional_apps"]}
         self.assertEqual(chosen, {"farmacia": True, "estadistica": False, "totem": False, "recursos_humanos": False})
 
+    def test_ticked_recursos_humanos_installs_only_a_release_the_app_key_signed_and_the_lock_file_records_its_tag(self):
+        app = apps.BY_ID[HR_APP]
+        good = dict(self.suite.app_releases[app["repo"]])
+        tag, assets = next(iter(good.items()))
+        forger = AppKey()
+        forger.number = KEY.number  # a signature that names the app key, made with another one
+        forged = forger.sign(assets["SHA256SUMS"])
+        self.suite.app_releases[app["repo"]] = {tag: {**assets, "SHA256SUMS.minisig": forged}}
+        self.claim()
+        self.install(optional=[HR_APP])
+        status, reason = self.steps(self.until("failed"))[APPS_STEP]
+        self.assertEqual(status, "failed")
+        self.assertRegex(reason, "«Recursos Humanos»: [^«]*clave de aplicaciones de APS Conecta")
+        self.assertNotIn(HR_APP, {unpacked for unpacked, _ in self.suite.unpacked} | set(self.lock()))
+        self.suite.app_releases[app["repo"]] = good
+        self.install()
+        self.until("done")
+        self.assertIn(HR_APP, self.enabled())
+        self.assertEqual(self.lock()[HR_APP], tag)
+        self.assertIn((HR_APP, assets[f"{HR_APP}.tar.gz"]), self.suite.unpacked)
+
     def test_an_optional_app_the_manifest_does_not_offer_is_refused(self):
         self.claim()
         for optional in (["intravox"], ["desconocida"], "farmacia", [["farmacia"]]):
