@@ -127,7 +127,7 @@ AIO_BACKUP_TIME = f"{AIO_DATA}/daily_backup_time"  # the nightly backup's time, 
 # AIO's key for remote backups, as its borg container sees the mastercontainer's volume (Containers/borgbackup/start.sh)
 AIO_VOLUME = "/nextcloud_aio_volumes/nextcloud_aio_mastercontainer"
 BORG_KEY = f"{AIO_VOLUME}/data/id_borg"
-IMAGES = Path(__file__).resolve().parent.parent / "images.lock"  # the bundle's pins, AIO's borg image among them
+IMAGES = Path(__file__).resolve().parent.parent / "images.lock"  # the bundle's pins, the thin Borg image among them
 AIO_AUTHORITY = "/mnt/docker-aio-config/caddy-internal/pki/authorities/local/root.crt"  # signs AIO's page certificate
 OFFICE_SUITES = {"collabora", "onlyoffice", "eurooffice"}  # AIO's office suites, one choice among them
 OLLAMA = "nextcloud-aio-ollama"  # «IA local»'s container, as community-containers/ollama names it
@@ -952,9 +952,9 @@ class Suite:
 
     @staticmethod
     def borg(*command, env=None, failed=None, timeout=600):
-        """A command in a throwaway container of AIO's pinned borg image, with the mastercontainer's volume where AIO's
-        borg container has it and `env` passed by name, so no value reaches a command line. None when it succeeds,
-        what it printed when it fails and `failed` is None, Unreachable with `failed` otherwise."""
+        """A command in a throwaway container of the thin Borg image pinned in images.lock, with the mastercontainer's
+        volume where AIO's borg container has it and `env` passed by name, so no value reaches a command line. None when
+        it succeeds, what it printed when it fails and `failed` is None, Unreachable with `failed` otherwise."""
         image = next(line.strip() for line in IMAGES.read_text(encoding="utf-8").splitlines()
                      if "/gestion-borgbackup@sha256:" in line)
         names = [part for key in (env or {}) for part in ("--env", key)]
