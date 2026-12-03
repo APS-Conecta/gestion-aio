@@ -956,7 +956,7 @@ class Suite:
         borg container has it and `env` passed by name, so no value reaches a command line. None when it succeeds,
         what it printed when it fails and `failed` is None, Unreachable with `failed` otherwise."""
         image = next(line.strip() for line in IMAGES.read_text(encoding="utf-8").splitlines()
-                     if "/aio-borgbackup@sha256:" in line)
+                     if "/gestion-borgbackup@sha256:" in line)
         names = [part for key in (env or {}) for part in ("--env", key)]
         try:
             run = subprocess.run(["docker", "run", "--rm", "--volume", f"nextcloud_aio_mastercontainer:{AIO_VOLUME}",
