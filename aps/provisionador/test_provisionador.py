@@ -2301,7 +2301,7 @@ class Equipos(InstallTest):
         self.suite.answering = False
         self.install(optional=[HR_APP])
         self.until_checked("Dirección de la suite")
-        self.suite.group_folders = {n: f for n, f in self.suite.group_folders.items() if f["mount"] != HR_FOLDER}
+        del self.suite.group_folders[next(n for n, f in self.suite.group_folders.items() if f["mount"] == HR_FOLDER)]
         self.suite.answering = True
         status, reason = self.steps(self.until("failed"))[FOLDERS_STEP]
         self.assertEqual(status, "failed")
