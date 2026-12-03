@@ -508,6 +508,15 @@ class AppKey:
 
 
 KEY = AppKey()
+
+
+def forged(sums):
+    """A signature over sums that names the app key but was made with another one."""
+    forger = AppKey()
+    forger.number = KEY.number
+    return forger.sign(sums)
+
+
 RELEASED = [app for app in apps.MANIFEST if app["source"] != "store"]  # the own and fork apps
 DEFAULT_APPS = {app["id"] for app in apps.MANIFEST if not app.get("optional")}
 OPTIONAL_APPS = {app["id"] for app in apps.MANIFEST if app.get("optional")}
@@ -1803,10 +1812,7 @@ class Apps(InstallTest):
         app = apps.BY_ID[HR_APP]
         good = dict(self.suite.app_releases[app["repo"]])
         tag, assets = next(iter(good.items()))
-        forger = AppKey()
-        forger.number = KEY.number  # a signature that names the app key, made with another one
-        forged = forger.sign(assets["SHA256SUMS"])
-        self.suite.app_releases[app["repo"]] = {tag: {**assets, "SHA256SUMS.minisig": forged}}
+        self.suite.app_releases[app["repo"]] = {tag: {**assets, "SHA256SUMS.minisig": forged(assets["SHA256SUMS"])}}
         self.claim()
         self.install(optional=[HR_APP])
         status, reason = self.steps(self.until("failed"))[APPS_STEP]
@@ -1864,10 +1870,7 @@ class Apps(InstallTest):
         signed, tampered = [app for app in RELEASED if not app.get("optional") and app["id"] != "intravox"][:2]
         good = {app["repo"]: dict(self.suite.app_releases[app["repo"]]) for app in (signed, tampered)}
         tag, assets = next(iter(good[signed["repo"]].items()))
-        forger = AppKey()
-        forger.number = KEY.number  # a signature that names the app key, made with another one
-        forged = forger.sign(assets["SHA256SUMS"])
-        self.suite.app_releases[signed["repo"]] = {tag: {**assets, "SHA256SUMS.minisig": forged}}
+        self.suite.app_releases[signed["repo"]] = {tag: {**assets, "SHA256SUMS.minisig": forged(assets["SHA256SUMS"])}}
         tag, assets = next(iter(good[tampered["repo"]].items()))
         package = f"{tampered['id']}.tar.gz"
         self.suite.app_releases[tampered["repo"]] = {tag: {**assets, package: assets[package] + b"\0"}}
@@ -2114,6 +2117,9 @@ UNITS_AND_INTRANET = {mount: groups for mount, groups in FOLDERS.items()
                       if not mount.startswith(("Sectores/", "Programas/"))}
 HR_APP = "recursos_humanos"
 HR_FOLDER = "Unidades/Recursos Humanos"  # «IA» knows «Recursos Humanos»'s folder by this exact mount point
+# The groups the install gives «Recursos Humanos»'s folder: HR's cargo group and the directorate, each with every
+# permission.
+HR_GRANTS = {**DIRECTORATE, "role-recursos-humanos": MANAGE}
 # The groups «Recursos Humanos» keeps on its folder once it rewrites the Record sheet: HR's cargo group with every
 # permission and an Overview group, here the Jefaturas, read-only.
 APP_KEPT = {"role-recursos-humanos": MANAGE, "cat-jefaturas": 1}
@@ -2305,7 +2311,7 @@ class Equipos(InstallTest):
         self.install(optional=[HR_APP])
         self.until("done")
         self.assertEqual({mount: folder["groups"] for mount, folder in self.folders().items()},
-                         {**FOLDERS, HR_FOLDER: {**DIRECTORATE, "role-recursos-humanos": MANAGE}})
+                         {**FOLDERS, HR_FOLDER: HR_GRANTS})
 
     def test_the_end_of_install_check_leaves_the_recursos_humanos_folders_groups_to_the_app(self):
         self.claim()
@@ -2329,7 +2335,7 @@ class Equipos(InstallTest):
         self.assertIn(HR_FOLDER, reason)
         self.install()
         self.until("done")
-        self.assertEqual(self.folders()[HR_FOLDER]["groups"], {**DIRECTORATE, "role-recursos-humanos": MANAGE})
+        self.assertEqual(self.folders()[HR_FOLDER]["groups"], HR_GRANTS)
 
     def test_a_failed_optional_app_leaves_the_folders_and_the_welcome_page_green(self):
         optional = next(app for app in RELEASED if app.get("optional"))
