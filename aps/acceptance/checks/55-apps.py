@@ -37,8 +37,7 @@ for app in MANIFEST:
     if wanted and app["source"] != "store" and version and tag != f"v{version}":
         wrong.append(f"{app['id']} runs {version}, not the App release the lock file records ({tag})")
 if HR_APP in ticked:
-    password = person(USER, "Prueba Aplicaciones Opcionales")
-    occ(f"group:adduser {teams.STAFF} {USER}")  # staff, as the people step makes them
+    password = person(USER, "Prueba Aplicaciones Opcionales", teams.STAFF)  # staff, as the people step makes them
     suite = f"https://{suite_name()}"
     with chromium() as browser:
         page = browser.new_page(locale="es-CL")

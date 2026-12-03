@@ -89,9 +89,7 @@ wrong += [f"{secretary} does not write in Unidades/{unit}" for unit in sorted(re
           if not writes(secretary, f"Unidades/{unit}")]
 if apps:
     officer, name, group = HR_OFFICER
-    made[officer] = new_account(officer, name)
-    occ(f"group:adduser {group} {officer}")
-    occ(f"group:adduser {teams.STAFF} {officer}")
+    made[officer] = new_account(officer, name, group, teams.STAFF)
     if units(officer) & restricted != set(apps):
         wrong.append(f"{officer} does not see exactly {', '.join(apps)} of {', '.join(sorted(restricted))}")
     wrong += [f"{officer} does not write in Unidades/{unit}" for unit in apps

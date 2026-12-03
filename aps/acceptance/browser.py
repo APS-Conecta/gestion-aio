@@ -169,11 +169,14 @@ def first_password(passwords, user):
     return listed[1] if listed else None
 
 
-def person(user, display_name):
-    """A new staff account, made with occ with the run's test password (run.sh masks it), on stdin only; its password."""
+def person(user, display_name, *groups):
+    """A new staff account, made with occ with the run's test password (run.sh masks it), on stdin only, and added to
+    `groups`; its password."""
     password = os.environ["TEST_PASSWORD"]
     machine(f"{NEXTCLOUD} sh -c 'read -r OC_PASS && export OC_PASS && "
             f"php occ user:add --password-from-env --display-name \"{display_name}\" {user}'", stdin=f"{password}\n")
+    for group in groups:
+        occ(f"group:adduser {group} {user}")
     return password
 
 
