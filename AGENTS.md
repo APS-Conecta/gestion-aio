@@ -44,5 +44,6 @@ and `docs/agents/` for the issue tracker.
   Start each ticket with a red test at the lowest suitable seam.
 - `aps/gates/run.sh` runs the static gates exactly as CI does. Run it in the foreground before pushing.
 - Never weaken a gate to get green; fix the input.
-- Upstream's workflows are disabled on this fork. Only `aps-*` workflows and the org's CodeQL default
-  setup run; CI fails if another workflow is active.
+- Upstream's workflows are disabled on this fork. Only `aps-*` workflows, the Copilot cloud agent, the
+  org's CodeQL default setup and the dependency graph's Dependabot update (`dynamic/dependabot/update-graph`)
+  may be active; the `workflows` job in `.github/workflows/aps-gates.yml` fails if another workflow is active.
