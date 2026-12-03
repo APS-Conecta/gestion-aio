@@ -10,20 +10,21 @@ second disk, ext4 and not mounted: the staff's files go to the second disk, whic
 backup, which may go to either disk, waits for the operator's choice, «Continuar» with it: the runner, another computer
 over SSH, refuses AIO's key, which the page shows, until it is authorized there and then answers with Borg, and the
 operator goes back to the backup folder, then to «Revisar», which summarises the centre's address, the teams, the
-people, the cargo accounts, the components, where the staff's files go and that the backup goes to the backup folder;
-«Instalar» shows each step and, once AIO runs our components, each container's progress live, and below them «Registro
-de la instalación», which logs the suite's start as it runs. Meanwhile the operator goes back to «Equipos», ticks a
-person who left and presses «Retirar», then confirms: the install applies the people as they were at «Instalar», so that
-person can still store a file in their own files, and stops with the people step red until «Reintentar» applies
-«Retirar» (48-retire checks the person). Then «Listo» shows the suite's address. There the wizard hands over the
-passwords file, the same as the root-only copy on the machine, with the administrator's first password, AIO's passphrase
-and the backup's encryption password AIO made (its own copy of it unchanged), and closes; the page then still tells,
-behind a resolver that drops the name's answer, the router change, and otherwise that this computer opens the suite (no
-check goes back to «Dirección» after «Instalar»). The second disk is mounted for good by its UUID, its empty mount point
-immutable underneath, and AIO keeps the staff's files on it, as «Listo» says, with where the backup goes. AIO reports
-our components on, every other optional one off (Talk recording follows the hardware: 70-talk checks it) and nightly
-backups to the backup folder. AIO's passphrase reaches the browser only in the passwords file, and on the machine only
-root reads the file AIO keeps it in; no answer carries a private key."""
+people, the cargo accounts, the components, where the staff's files go and that the backup goes to the backup folder,
+and offers «Recursos Humanos» off among the optional apps, which the operator ticks; «Instalar» shows each step and,
+once AIO runs our components, each container's progress live, and below them «Registro de la instalación», which logs
+the suite's start as it runs. Meanwhile the operator goes back to «Equipos», ticks a person who left and presses
+«Retirar», then confirms: the install applies the people as they were at «Instalar», so that person can still store a
+file in their own files, and stops with the people step red until «Reintentar» applies «Retirar» (48-retire checks the
+person). Then «Listo» shows the suite's address. There the wizard hands over the passwords file, the same as the
+root-only copy on the machine, with the administrator's first password, AIO's passphrase and the backup's encryption
+password AIO made (its own copy of it unchanged), and closes; the page then still tells, behind a resolver that drops
+the name's answer, the router change, and otherwise that this computer opens the suite (no check goes back to
+«Dirección» after «Instalar»). The second disk is mounted for good by its UUID, its empty mount point immutable
+underneath, and AIO keeps the staff's files on it, as «Listo» says, with where the backup goes. AIO reports our
+components on, every other optional one off (Talk recording follows the hardware: 70-talk checks it) and nightly backups
+to the backup folder. AIO's passphrase reaches the browser only in the passwords file, and on the machine only root
+reads the file AIO keeps it in; no answer carries a private key."""
 
 import json
 import os
@@ -40,7 +41,7 @@ import spreadsheet  # noqa: E402
 import teams  # noqa: E402
 from browser import aio_config, aio_file, as_person, chromium, files_folder, hardware, machine, suite_name  # noqa: E402
 from browser import verified  # noqa: E402
-from browser import STORED, first_password, provisionador_file, provisionador_state, wizard_link  # noqa: E402
+from browser import HR_APP, STORED, first_password, provisionador_file, provisionador_state, wizard_link  # noqa: E402
 from browser import PEOPLE, XLSX, faults, fonts, people_workbook, upload_people  # noqa: E402
 from playwright.sync_api import expect  # noqa: E402
 from steps.backups import BACKUP_FOLDER, BACKUP_TIME  # noqa: E402
@@ -184,6 +185,9 @@ with tempfile.TemporaryDirectory() as tmp, chromium(pinned=[verified(url.hostnam
         [f"{account['name']} ({account['user']})" for account in teams.cargo_accounts(DECLARED, centre["type"])])
     expect(page.locator("#summary-components li")).to_have_text(CHOSEN)
     expect(page.locator("#summary-backups")).to_have_text(f"Cada noche, en la carpeta {BACKUP_FOLDER} del servidor.")
+    ticked = page.locator(f"#optional-apps input[value={HR_APP}]")
+    expect(ticked).not_to_be_checked()
+    ticked.check()
     whole(page, evidence / "revisar.png")
 
     page.route(dropped, lambda route: route.abort("namenotresolved"))  # a resolver that drops the name's answer

@@ -78,6 +78,11 @@ UNITS = ("SOME", "Farmacia", "Dental", "OIRS", "Estadística-REM")  # the units 
 PRIVATE = ("Dirección", "Subdirección")  # the directorate's units, whose folders only its cargos manage and see
 DIRECTORATE = dict.fromkeys(("role-director-cesfam", "role-subdirector-jefe-tecnico", "role-secretario-direccion"),
                             MANAGE)
+# The folder of an optional app that keeps the folder's groups itself, by the app's id: the install creates it with
+# these grants only when the operator ticked the app, and leaves its groups to the app from then on. «Recursos Humanos»
+# gives its restricted folder to HR's cargo group and its Overview groups, and «IA» knows the folder by this exact mount
+# point.
+APP_FOLDERS = {"recursos_humanos": ("Unidades/Recursos Humanos", {**DIRECTORATE, "role-recursos-humanos": MANAGE})}
 # The positions every establishment has: username, name and role.
 POSITIONS = (("director", "Director/a de {type}", "role-director-cesfam"),
              ("subdirector", "Subdirector/a Médico o Jefe Técnico", "role-subdirector-jefe-tecnico"),
@@ -142,6 +147,12 @@ def folders(teams):
     which nobody else sees."""
     return {**{f"Unidades/{unit}": SHARED for unit in UNITS}, **{f"Unidades/{unit}": DIRECTORATE for unit in PRIVATE},
             **{team["folder"]: SHARED for team in teams}}
+
+
+def app_folders(optional):
+    """The folders of the ticked optional apps, by mount point, with the grants the install gives each as it creates
+    it."""
+    return dict(folder for app, folder in APP_FOLDERS.items() if app in optional)
 
 
 def cargo_accounts(teams, centre_type):

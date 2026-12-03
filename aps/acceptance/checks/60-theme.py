@@ -184,8 +184,8 @@ suite = f"https://{suite_name()}"
 help_link = f"{suite}/themes/{THEME}/{HELP}"
 establishment = provisionador_state()["centre"]["short_name"]
 core = json.loads(machine(f"{NEXTCLOUD} cat /var/www/html/core/l10n/es.json"))["translations"]
-password = person(PERSON, "Persona de prueba")
-occ(f"group:adduser {teams.STAFF} {PERSON}")  # staff, as the people step makes them: «Inicio» is theirs to edit
+# Staff, as the people step makes them: «Inicio» is theirs to edit.
+password = person(PERSON, "Persona de prueba", teams.STAFF)
 
 
 def shows(page, label):

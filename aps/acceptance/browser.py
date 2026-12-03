@@ -47,6 +47,7 @@ ROOTS = STAGING_ROOTS if TEST_BUILD else None  # None: the system's roots
 AIO_DATA = "/mnt/docker-aio-config/data"  # in AIO's mastercontainer: its configuration and its other files
 NEXTCLOUD = "sudo docker exec --interactive --user www-data nextcloud-aio-nextcloud"  # runs in Nextcloud's container
 PROVISIONADOR_DATA = "/var/lib/aps-conecta/provisionador"  # on the machine: the Provisionador's state and its files
+HR_APP = "recursos_humanos"  # the optional app 17-install ticks on «Revisar»; 55-apps opens it
 STORED = "Antes de retirarse.txt"  # 17-install has the retired person store it first, the username as its text
 # The people 17-install uploads on «Equipos», each with a cargo, and 18-upgrade uploads again where the upgraded wizard
 # rejects the spreadsheet the previous release kept; 47-people checks them but the one retired.
@@ -168,11 +169,14 @@ def first_password(passwords, user):
     return listed[1] if listed else None
 
 
-def person(user, display_name):
-    """A new staff account, made with occ with the run's test password (run.sh masks it), on stdin only; its password."""
+def person(user, display_name, *groups):
+    """A new staff account, made with occ with the run's test password (run.sh masks it), on stdin only, and added to
+    `groups`; its password."""
     password = os.environ["TEST_PASSWORD"]
     machine(f"{NEXTCLOUD} sh -c 'read -r OC_PASS && export OC_PASS && "
             f"php occ user:add --password-from-env --display-name \"{display_name}\" {user}'", stdin=f"{password}\n")
+    for group in groups:
+        occ(f"group:adduser {group} {user}")
     return password
 
 

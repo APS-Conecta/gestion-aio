@@ -1490,7 +1490,7 @@ class FakeSuite:
         raise AssertionError(f"the fake suite runs no occ {(command, *args)}")
 
     def _group_folder(self, mount, groups):
-        id_ = len(self.group_folders) + 1
+        id_ = max(self.group_folders, default=0) + 1  # as Groupfolders numbers them: a deleted folder's id stays unused
         self.group_folders[id_] = {"mount": mount, "groups": groups, "files": {}}
         return id_
 

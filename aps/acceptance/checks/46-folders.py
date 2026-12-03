@@ -4,8 +4,11 @@
 """What staff do in the group folders the install made (45-equipos checks their grants), over WebDAV at the suite's
 name with the first password the passwords file lists for each: a person the spreadsheet loaded (17-install) who holds
 no directorate cargo writes and deletes a file in a sector's, a program's and a unit's folder and in the Intranet, and
-finds neither Dirección nor Subdirección in their files; the Secretario/a de Dirección sees both and writes and deletes
-a file in each. The passwords are masked in the log, never printed."""
+finds neither Dirección nor Subdirección in their files, nor Recursos Humanos when «Recursos Humanos» was ticked on
+«Revisar»; the Secretario/a de Dirección sees each of them and writes and deletes a file in each. With «Recursos
+Humanos» ticked, a staff member occ gives the Recursos Humanos cargo, with the run's test password, sees Recursos
+Humanos, but neither Dirección nor Subdirección, and writes and deletes a file in it. The passwords are masked in the
+log, never printed."""
 
 import json
 import sys
@@ -17,11 +20,13 @@ from urllib.parse import quote, unquote
 sys.path[:0] = [str(Path(__file__).resolve().parents[1]), str(Path(__file__).resolve().parents[2] / "provisionador")]
 import teams  # noqa: E402
 from browser import as_person, first_password, occ, provisionador_file, provisionador_state, suite_name  # noqa: E402
+from browser import person as new_account  # noqa: E402
 from steps.passwords import FILE  # noqa: E402
 from steps.welcome import MOUNT  # noqa: E402
 
 NOTE = "Prueba de carpetas.txt"
 SECRETARY = "role-secretario-direccion"
+HR_OFFICER = ("rrhh-prueba", "Prueba Encargada Personal", "role-recursos-humanos")  # username, name and cargo group
 
 state = provisionador_state()
 declared = state.get("teams", [])
@@ -33,6 +38,10 @@ directorate = {user for role in teams.DIRECTORATE for user in members.get(role, 
 staff = sorted(set(members.get(teams.STAFF, ())) - directorate - cargo)
 secretaries = sorted(set(members.get(SECRETARY, ())) - cargo)
 shared = [next((team["folder"] for team in declared if team["kind"] == kind), None) for kind in ("sector", "program")]
+# The units of the ticked optional apps' folders: Recursos Humanos when «Recursos Humanos» was ticked.
+apps = [mount.removeprefix("Unidades/") for mount in teams.app_folders(state.get("optional", []))]
+restricted = {*teams.PRIVATE, *apps}  # the units only their cargos see
+made = {}  # the password of each account this check makes, by username
 if not (staff and secretaries and all(shared)):
     sys.exit("the install loaded no staff member outside the directorate, no Secretario/a de Dirección or no sector and "
              "program")
@@ -43,7 +52,7 @@ def url(user, path):
 
 
 def password(user):
-    return first_password(passwords, user) or sys.exit(f"the passwords file does not list {user}")
+    return made.get(user) or first_password(passwords, user) or sys.exit(f"the passwords file does not list {user}")
 
 
 def writes(user, folder):
@@ -72,13 +81,21 @@ person, secretary = staff[0], secretaries[0]
 wrong += [f"{person} does not write in {folder}" for folder in (*shared, f"Unidades/{teams.UNITS[0]}", MOUNT)
           if not writes(person, folder)]
 seen = units(person)
-if seen & set(teams.PRIVATE) or not set(teams.UNITS) <= seen:
+if seen & restricted or not set(teams.UNITS) <= seen:
     wrong.append(f"{person} does not see exactly the shared units in Unidades")
-if not set(teams.PRIVATE) <= units(secretary):
-    wrong.append(f"{secretary} does not see {' and '.join(teams.PRIVATE)}")
-wrong += [f"{secretary} does not write in Unidades/{unit}" for unit in teams.PRIVATE
+if not restricted <= units(secretary):
+    wrong.append(f"{secretary} does not see {', '.join(sorted(restricted))}")
+wrong += [f"{secretary} does not write in Unidades/{unit}" for unit in sorted(restricted)
           if not writes(secretary, f"Unidades/{unit}")]
+if apps:
+    officer, name, group = HR_OFFICER
+    made[officer] = new_account(officer, name, group, teams.STAFF)
+    if units(officer) & restricted != set(apps):
+        wrong.append(f"{officer} does not see exactly {', '.join(apps)} of {', '.join(sorted(restricted))}")
+    wrong += [f"{officer} does not write in Unidades/{unit}" for unit in apps
+              if not writes(officer, f"Unidades/{unit}")]
 if wrong:
     sys.exit("\n".join(wrong))
 print(f"{person} writes in a sector, a program, a unit and the {MOUNT} and does not see "
-      f"{' or '.join(teams.PRIVATE)}; {secretary} sees and writes in both")
+      f"{' or '.join(sorted(restricted))}; {secretary} sees and writes in each"
+      + (f"; {HR_OFFICER[0]} sees and writes in {', '.join(apps)} alone of them" if apps else ""))
