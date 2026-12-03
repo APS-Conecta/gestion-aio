@@ -47,6 +47,7 @@ ROOTS = STAGING_ROOTS if TEST_BUILD else None  # None: the system's roots
 AIO_DATA = "/mnt/docker-aio-config/data"  # in AIO's mastercontainer: its configuration and its other files
 NEXTCLOUD = "sudo docker exec --interactive --user www-data nextcloud-aio-nextcloud"  # runs in Nextcloud's container
 PROVISIONADOR_DATA = "/var/lib/aps-conecta/provisionador"  # on the machine: the Provisionador's state and its files
+HR_APP = "recursos_humanos"  # the optional app 17-install ticks on «Revisar»; 55-apps opens it
 STORED = "Antes de retirarse.txt"  # 17-install has the retired person store it first, the username as its text
 # The people 17-install uploads on «Equipos», each with a cargo, and 18-upgrade uploads again where the upgraded wizard
 # rejects the spreadsheet the previous release kept; 47-people checks them but the one retired.

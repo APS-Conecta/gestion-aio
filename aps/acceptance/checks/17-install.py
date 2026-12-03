@@ -41,7 +41,7 @@ import spreadsheet  # noqa: E402
 import teams  # noqa: E402
 from browser import aio_config, aio_file, as_person, chromium, files_folder, hardware, machine, suite_name  # noqa: E402
 from browser import verified  # noqa: E402
-from browser import STORED, first_password, provisionador_file, provisionador_state, wizard_link  # noqa: E402
+from browser import HR_APP, STORED, first_password, provisionador_file, provisionador_state, wizard_link  # noqa: E402
 from browser import PEOPLE, XLSX, faults, fonts, people_workbook, upload_people  # noqa: E402
 from playwright.sync_api import expect  # noqa: E402
 from steps.backups import BACKUP_FOLDER, BACKUP_TIME  # noqa: E402
@@ -59,7 +59,6 @@ DECLARED = teams.declare(SECTORS, PROGRAMS)
 # As Excel saves a Spanish sheet as plain CSV: «;» and Windows-1252.
 CSV = "".join(";".join(row) + "\r\n" for row in (spreadsheet.COLUMNS, *PEOPLE)).encode("cp1252")
 RETIRED = "luis.vera"  # retired with «Retirar» while the install runs
-TICKED = "recursos_humanos"  # the optional app ticked on «Revisar»; 45-equipos, 46-folders and 55-apps check it
 CHOSEN = list(chosen(hardware()).values())  # «Revisar» lists them, and the progress names their containers so
 SWITCHES = {"isTalkEnabled": True, "officeSuite": "eurooffice", "isImaginaryEnabled": True, "isClamavEnabled": True,
             "isFulltextsearchEnabled": True, "isHarpEnabled": False,
@@ -186,7 +185,7 @@ with tempfile.TemporaryDirectory() as tmp, chromium(pinned=[verified(url.hostnam
         [f"{account['name']} ({account['user']})" for account in teams.cargo_accounts(DECLARED, centre["type"])])
     expect(page.locator("#summary-components li")).to_have_text(CHOSEN)
     expect(page.locator("#summary-backups")).to_have_text(f"Cada noche, en la carpeta {BACKUP_FOLDER} del servidor.")
-    ticked = page.locator(f"#optional-apps input[value={TICKED}]")
+    ticked = page.locator(f"#optional-apps input[value={HR_APP}]")
     expect(ticked).not_to_be_checked()
     ticked.check()
     whole(page, evidence / "revisar.png")

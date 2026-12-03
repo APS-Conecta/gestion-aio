@@ -13,11 +13,11 @@ from pathlib import Path
 
 sys.path[:0] = [str(Path(__file__).resolve().parents[1]), str(Path(__file__).resolve().parents[2] / "provisionador")]
 import teams  # noqa: E402
-from browser import chromium, log_in, occ, person, provisionador_file, provisionador_state, suite_name  # noqa: E402
+from browser import HR_APP, chromium, log_in, occ, person, provisionador_file, provisionador_state  # noqa: E402
+from browser import suite_name  # noqa: E402
 from playwright.sync_api import Error  # noqa: E402
 from steps.apps import LOCK, MANIFEST, OPTIONAL  # noqa: E402
 
-HR_APP = "recursos_humanos"
 MY_DAYS = f'#{HR_APP} h2:text-is("Mis días")'  # the page every staff member starts on, once the app loaded
 USER = "apps-prueba"
 
