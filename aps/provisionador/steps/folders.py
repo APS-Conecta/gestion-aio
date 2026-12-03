@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """The group folders, in Groupfolders (a default store app, which the step ensures): one folder per unit and one per
 team, each with the permissions teams.py declares for its groups and none for any other group; an upgrade keeps the
-grants administrators added after «Listo» (`steps.kept`)."""
+grants administrators added after «Listo» (`steps.kept`). A ticked optional app's folder (`teams.app_folders`) gets its
+grants only as the step creates it: the app keeps its groups from then on, so the step only checks that it exists."""
 
 import json
 
@@ -63,12 +64,16 @@ def run(context):
     if failed := apps.ensure(context, "groupfolders"):
         return failed
     suite, held, declared = context.suite, listed(context.suite), teams.folders(context.teams)
-    for mount in declared:
+    created = {mount: grants for mount, grants in teams.app_folders(context.optional).items() if mount not in held}
+    for mount in {**declared, **created}:
         if mount not in held:
             held[mount] = {"id": int(suite.occ("groupfolders:create", mount)), "groups": {}}
-    grant(context, KIND, held, declared)
+    grant(context, KIND, held, {**declared, **created})
     return steps.record(context, KIND, declared, check(context))
 
 
 def check(context):
-    return reasons(context, KIND, teams.folders(context.teams))
+    held = listed(context.suite)
+    missing = [mount for mount in teams.app_folders(context.optional) if mount not in held]
+    found = reasons(context, KIND, teams.folders(context.teams))
+    return found + [MISSING.format(", ".join(missing))] if missing else found

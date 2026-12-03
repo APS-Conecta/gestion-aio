@@ -508,6 +508,15 @@ class AppKey:
 
 
 KEY = AppKey()
+
+
+def forged(sums):
+    """A signature over sums that names the app key but was made with another one."""
+    forger = AppKey()
+    forger.number = KEY.number
+    return forger.sign(sums)
+
+
 RELEASED = [app for app in apps.MANIFEST if app["source"] != "store"]  # the own and fork apps
 DEFAULT_APPS = {app["id"] for app in apps.MANIFEST if not app.get("optional")}
 OPTIONAL_APPS = {app["id"] for app in apps.MANIFEST if app.get("optional")}
@@ -1548,14 +1557,15 @@ class StepRunner(InstallTest):
 class UpgradeTest(InstallTest):
     """An installed server, closed at «Listo», and the one command's upgrade of it, run to «Listo» again."""
 
-    def installed(self, files=None, backups=None):
+    def installed(self, files=None, backups=None, optional=()):
         """A finished, closed install, as the server holds it once the wizard ended: the Provisionador is stopped. With
         `files`, the staff's files went to that disk, by its id, and the backup to `backups`, the backup folder unless
-        given. Returns the wizard's state as GET /api/state answered it at «Listo»."""
+        given; `optional` are the optional apps ticked on «Revisar». Returns the wizard's state as GET /api/state
+        answered it at «Listo»."""
         self.claim()
         if files:
             self.assertEqual(self.choose(files, backups or {"folder": True})[0], 200)
-        self.assertEqual(self.install()[0], 202)
+        self.assertEqual(self.install(optional=list(optional))[0], 202)
         self.until("done")
         shown = self.browser.get("/api/state")[1]
         self.assertEqual(self.browser.request("POST", "/api/close", {})[0], 200)
@@ -1603,6 +1613,14 @@ class Upgrade(UpgradeTest):
         self.assertEqual(self.grants(), {
             **UNITS_AND_INTRANET, "Unidades/Dirección": {**DIRECTORATE, "role-jefe-some": 1},
             "Intranet": {**FOLDERS["Intranet"], "cat-clinicos": MANAGE}})
+
+    def test_an_upgrade_leaves_the_recursos_humanos_folders_groups_as_the_app_set_them(self):
+        self.installed(optional=[HR_APP])
+        hr = self.grants()[HR_FOLDER]  # after «Listo», «Recursos Humanos» rewrote the Record sheet
+        hr.clear()
+        hr.update(APP_KEPT)
+        self.upgraded()
+        self.assertEqual(self.grants(), {**UNITS_AND_INTRANET, HR_FOLDER: APP_KEPT})
 
     def test_an_upgrade_never_keeps_the_grants_of_intravoxs_own_groups_whoever_gave_them(self):
         self.installed()
@@ -1762,7 +1780,8 @@ class Apps(InstallTest):
         state = self.browser.get("/api/state")[1]
         self.assertEqual(state["apps"], [app["name"] for app in apps.MANIFEST if not app.get("optional")])
         self.assertEqual([(a["name"], a["chosen"]) for a in state["optional_apps"]],
-                         [("Farmacia", False), ("Estadística", False), ("Tótem", False)])
+                         [("Farmacia", False), ("Estadística", False), ("Tótem", False),
+                          ("Recursos Humanos", False)])
         self.assertTrue(all(a["summary"] for a in state["optional_apps"]))
 
     def test_instalar_enables_every_default_app_and_records_each_own_and_fork_apps_tag(self):
@@ -1784,10 +1803,28 @@ class Apps(InstallTest):
         self.until("done")
         self.assertIn("farmacia", self.enabled())
         unpacked = {app for app, _ in self.suite.unpacked}
-        self.assertFalse({"estadistica", "totem"} & (unpacked | self.enabled() | set(self.lock())))
+        self.assertFalse({"estadistica", "totem", "recursos_humanos"} & (unpacked | self.enabled() | set(self.lock())))
         self.assertIn("farmacia", self.lock())
         chosen = {a["id"]: a["chosen"] for a in self.browser.get("/api/state")[1]["optional_apps"]}
-        self.assertEqual(chosen, {"farmacia": True, "estadistica": False, "totem": False})
+        self.assertEqual(chosen, {"farmacia": True, "estadistica": False, "totem": False, "recursos_humanos": False})
+
+    def test_ticked_recursos_humanos_installs_only_a_release_the_app_key_signed_and_the_lock_file_records_its_tag(self):
+        app = apps.BY_ID[HR_APP]
+        good = dict(self.suite.app_releases[app["repo"]])
+        tag, assets = next(iter(good.items()))
+        self.suite.app_releases[app["repo"]] = {tag: {**assets, "SHA256SUMS.minisig": forged(assets["SHA256SUMS"])}}
+        self.claim()
+        self.install(optional=[HR_APP])
+        status, reason = self.steps(self.until("failed"))[APPS_STEP]
+        self.assertEqual(status, "failed")
+        self.assertRegex(reason, "«Recursos Humanos»: [^«]*clave de aplicaciones de APS Conecta")
+        self.assertNotIn(HR_APP, {unpacked for unpacked, _ in self.suite.unpacked} | set(self.lock()))
+        self.suite.app_releases[app["repo"]] = good
+        self.install()
+        self.until("done")
+        self.assertIn(HR_APP, self.enabled())
+        self.assertEqual(self.lock()[HR_APP], tag)
+        self.assertIn((HR_APP, assets[f"{HR_APP}.tar.gz"]), self.suite.unpacked)
 
     def test_an_optional_app_the_manifest_does_not_offer_is_refused(self):
         self.claim()
@@ -1833,10 +1870,7 @@ class Apps(InstallTest):
         signed, tampered = [app for app in RELEASED if not app.get("optional") and app["id"] != "intravox"][:2]
         good = {app["repo"]: dict(self.suite.app_releases[app["repo"]]) for app in (signed, tampered)}
         tag, assets = next(iter(good[signed["repo"]].items()))
-        forger = AppKey()
-        forger.number = KEY.number  # a signature that names the app key, made with another one
-        forged = forger.sign(assets["SHA256SUMS"])
-        self.suite.app_releases[signed["repo"]] = {tag: {**assets, "SHA256SUMS.minisig": forged}}
+        self.suite.app_releases[signed["repo"]] = {tag: {**assets, "SHA256SUMS.minisig": forged(assets["SHA256SUMS"])}}
         tag, assets = next(iter(good[tampered["repo"]].items()))
         package = f"{tampered['id']}.tar.gz"
         self.suite.app_releases[tampered["repo"]] = {tag: {**assets, package: assets[package] + b"\0"}}
@@ -2081,6 +2115,14 @@ POSITION_ADMINS = {"director": {"all-staff"}, "subdirector": {"all-staff"}, "jef
 # The group folders an install without teams makes: FOLDERS but the teams' own.
 UNITS_AND_INTRANET = {mount: groups for mount, groups in FOLDERS.items()
                       if not mount.startswith(("Sectores/", "Programas/"))}
+HR_APP = "recursos_humanos"
+HR_FOLDER = "Unidades/Recursos Humanos"  # «IA» knows «Recursos Humanos»'s folder by this exact mount point
+# The groups the install gives «Recursos Humanos»'s folder: HR's cargo group and the directorate, each with every
+# permission.
+HR_GRANTS = {**DIRECTORATE, "role-recursos-humanos": MANAGE}
+# The groups «Recursos Humanos» keeps on its folder once it rewrites the Record sheet: HR's cargo group with every
+# permission and an Overview group, here the Jefaturas, read-only.
+APP_KEPT = {"role-recursos-humanos": MANAGE, "cat-jefaturas": 1}
 FOLDERS_STEP = "Carpetas de equipo y permisos"
 WELCOME_STEP = "Página de bienvenida"
 
@@ -2259,6 +2301,41 @@ class Equipos(InstallTest):
         self.until("done")
         self.assertEqual({mount: folder["groups"] for mount, folder in self.folders().items()}, FOLDERS)
         self.assertEqual({user: self.suite.users[user]["password"] for user in CARGO}, first)
+
+    def test_instalar_with_recursos_humanos_gives_its_folder_to_hr_and_the_directorate_alone(self):
+        """Only the Recursos Humanos cargo and the directorate's three cargos manage Unidades/Recursos Humanos, so
+        nobody else sees it; an install without the app has no such folder
+        (test_instalar_creates_no_team_group_and_each_folder_grants_exactly_its_groups)."""
+        self.claim()
+        self.teams(**TEAMS)
+        self.install(optional=[HR_APP])
+        self.until("done")
+        self.assertEqual({mount: folder["groups"] for mount, folder in self.folders().items()},
+                         {**FOLDERS, HR_FOLDER: HR_GRANTS})
+
+    def test_the_end_of_install_check_leaves_the_recursos_humanos_folders_groups_to_the_app(self):
+        self.claim()
+        self.suite.answering = False
+        self.install(optional=[HR_APP])
+        self.until_checked("Dirección de la suite")
+        self.folders()[HR_FOLDER]["groups"] = dict(APP_KEPT)  # «Recursos Humanos» rewrote the Record sheet
+        self.suite.answering = True
+        self.assertEqual(self.until("done")["status"], "done")
+        self.assertEqual(self.folders()[HR_FOLDER]["groups"], APP_KEPT)
+
+    def test_the_end_of_install_check_finds_the_recursos_humanos_folder_gone_and_reintentar_makes_it_again(self):
+        self.claim()
+        self.suite.answering = False
+        self.install(optional=[HR_APP])
+        self.until_checked("Dirección de la suite")
+        del self.suite.group_folders[next(n for n, f in self.suite.group_folders.items() if f["mount"] == HR_FOLDER)]
+        self.suite.answering = True
+        status, reason = self.steps(self.until("failed"))[FOLDERS_STEP]
+        self.assertEqual(status, "failed")
+        self.assertIn(HR_FOLDER, reason)
+        self.install()
+        self.until("done")
+        self.assertEqual(self.folders()[HR_FOLDER]["groups"], HR_GRANTS)
 
     def test_a_failed_optional_app_leaves_the_folders_and_the_welcome_page_green(self):
         optional = next(app for app in RELEASED if app.get("optional"))
