@@ -4,9 +4,10 @@
 """«Equipos» in the installed suite, from the sectors and programs typed on «Equipos» (17-install): Nextcloud holds
 every group the wizard declared with its name, one per cargo among them, and each group folder, the Intranet among them,
 with exactly the declared groups' permissions, the Intranet's still after the check runs IntraVox's setup again, as each
-IntraVox update and Nextcloud's repair run it (only a red leaves the suite changed); each cargo account is enabled and
-in its groups, and the passwords file lists it. A sector's jefatura, as a staff member who never logged in, sees the
-welcome page, where every login lands (46-folders checks what staff do in the folders)."""
+IntraVox update and Nextcloud's repair run it (only a red leaves the suite changed); a ticked optional app's folder
+(Unidades/Recursos Humanos) with exactly the grants the install gives it, and no such folder for an app left unticked;
+each cargo account is enabled and in its groups, and the passwords file lists it. A sector's jefatura, as a staff member
+who never logged in, sees the welcome page, where every login lands (46-folders checks what staff do in the folders)."""
 
 import json
 import sys
@@ -35,11 +36,14 @@ wrong = [f"group {group} is {groups.get(group, 'missing')}, not «{name}»"
          for group, name in teams.groups(centre_type).items() if groups.get(group) != name]
 
 held = folder_grants()
-for mount, grants in {**teams.folders(declared), **GRANTS}.items():
+ticked = teams.app_folders(state.get("optional", []))
+for mount, grants in {**teams.folders(declared), **ticked, **GRANTS}.items():
     wanted = {group: teams.bits(words) for group, words in grants.items()}
     print(f"{mount}: {held.get(mount)}")
     if held.get(mount) != wanted:
         wrong.append(f"{mount} grants {held.get(mount)}, not {wanted}")
+wrong += [f"{mount} exists, but its app was not ticked on «Revisar»"
+          for mount, _ in teams.APP_FOLDERS.values() if mount in held and mount not in ticked]
 occ(" ".join(SETUP))
 again = folder_grants().get(MOUNT)
 print(f"{MOUNT} after IntraVox's setup ran again: {again}")
@@ -63,4 +67,5 @@ if occ("config:system:get defaultapp").strip() != APP:
 if wrong:
     sys.exit("\n".join(wrong))
 print(f"the groups with their names, the {len(teams.ROLES)} cargos' among them, the group folders with their "
-      f"permissions and the {len(accounts)} cargo accounts are what «Equipos» declared; {jefe} sees the welcome page")
+      f"permissions, {', '.join(ticked) or 'no optional app folder'}, and the {len(accounts)} cargo accounts are what "
+      f"«Equipos» and «Revisar» declared; {jefe} sees the welcome page")
