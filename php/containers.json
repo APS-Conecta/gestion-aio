@@ -550,8 +550,8 @@
       "container_name": "nextcloud-aio-borgbackup",
       "display_name": "Borgbackup",
       "hide_from_list": true,
-      "image_tag": "sha256:2cdf173f937f14f27f59b5d51427598998b5d86048ad509b9aa0c15f069985c5",
-      "image": "ghcr.io/nextcloud-releases/aio-borgbackup",
+      "image_tag": "%AIO_CHANNEL%",
+      "image": "ghcr.io/aps-conecta/gestion-borgbackup",
       "init": true,
       "environment": [
         "BORG_REMOTE_REPO=%BORGBACKUP_REMOTE_REPO%",

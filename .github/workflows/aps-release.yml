@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: 2026 APS Conecta
 # SPDX-License-Identifier: AGPL-3.0-or-later
-# A test build, on a pull request or a dispatch without a version: our four images built from the release commit, the
+# A test build, on a pull request or a dispatch without a version: our five images built from the release commit, the
 # official images checked against upstream's v14.4.3 set, the bundle and the pre-release v0.0.0-ci.<run>; then the
 # bootstrap is run from that pre-release on fresh runners and in the clean-machine acceptance run, the thin Caddy
 # image gets a staging certificate through the name service's CI deployment, and the Speech model image is checked
@@ -51,6 +51,7 @@ concurrency:
 env:
   MASTERCONTAINER: ghcr.io/aps-conecta/gestion-mastercontainer
   NEXTCLOUD: ghcr.io/aps-conecta/gestion-nextcloud
+  BORGBACKUP: ghcr.io/aps-conecta/gestion-borgbackup
   CADDY: ghcr.io/aps-conecta/gestion-caddy
   SPEECH: ghcr.io/aps-conecta/gestion-speech
 
@@ -66,6 +67,7 @@ jobs:
       commit: ${{ steps.release.outputs.commit }}
       mastercontainer: ${{ steps.mastercontainer.outputs.pinned }}
       nextcloud: ${{ steps.nextcloud.outputs.pinned }}
+      borgbackup: ${{ steps.borgbackup.outputs.pinned }}
       caddy: ${{ steps.caddy.outputs.pinned }}
       speech: ${{ steps.speech.outputs.pinned }}
     steps:
@@ -93,8 +95,8 @@ jobs:
       - name: Every official image is pinned by digest to upstream's set
         run: |
           base="$(sed -n 's/^# base: \([0-9a-f]\{40\}\) .*/\1/p' aps/keep-list.txt)"
-          { jq -r --arg ours "$NEXTCLOUD" '.aio_services_v1[] | select(.image != $ours) | "\(.image)@\(.image_tag)"' php/containers.json
-            sed -n 's/^FROM //p' aps/images/nextcloud/Dockerfile; } \
+          { jq -r '.aio_services_v1[] | select(.image | startswith("ghcr.io/aps-conecta/") | not) | "\(.image)@\(.image_tag)"' php/containers.json
+            sed -n 's/^FROM //p' aps/images/nextcloud/Dockerfile aps/images/borgbackup/Dockerfile; } \
             | while read -r pinned; do
                 case "$pinned" in *@sha256:*) ;; *) echo "::error::$pinned is not pinned by digest"; exit 1 ;; esac
                 aps/release/revision.sh "$pinned" "$base"
@@ -121,6 +123,14 @@ jobs:
         run: |
           pinned="$(aps/release/build-image.sh "$NEXTCLOUD" aps/images/nextcloud/Dockerfile aps/images/nextcloud "$TAG" "$COMMIT")"
           echo "pinned=$pinned" >> "$GITHUB_OUTPUT"
+      - name: Build the thin Borg image
+        id: borgbackup
+        env:
+          TAG: ${{ steps.release.outputs.tag }}
+          COMMIT: ${{ steps.release.outputs.commit }}
+        run: |
+          pinned="$(aps/release/build-image.sh "$BORGBACKUP" aps/images/borgbackup/Dockerfile aps/images/borgbackup "$TAG" "$COMMIT")"
+          echo "pinned=$pinned" >> "$GITHUB_OUTPUT"
       - name: Build the thin Caddy image
         id: caddy
         env:
@@ -138,12 +148,13 @@ jobs:
           pinned="$(aps/release/build-image.sh "$SPEECH" aps/images/speech/Dockerfile aps/images/speech "$TAG" "$COMMIT" \
             linux/amd64,linux/arm64)"
           echo "pinned=$pinned" >> "$GITHUB_OUTPUT"
-      - name: Build the mastercontainer with our Nextcloud and Caddy images pinned, and the brand on AIO's page
+      - name: Build the mastercontainer with our Nextcloud, Borg and Caddy images pinned, and the brand on AIO's page
         id: mastercontainer
         env:
           TAG: ${{ steps.release.outputs.tag }}
           COMMIT: ${{ steps.release.outputs.commit }}
           PINNED_NEXTCLOUD: ${{ steps.nextcloud.outputs.pinned }}
+          PINNED_BORGBACKUP: ${{ steps.borgbackup.outputs.pinned }}
           PINNED_CADDY: ${{ steps.caddy.outputs.pinned }}
         run: |
           pin() { # <containers file> <image@digest>: the image's image_tag becomes its digest
@@ -153,6 +164,7 @@ jobs:
             [ "$(jq -r --arg image "${2%@*}" '[.aio_services_v1[] | select(.image == $image) | .image_tag] | join(" ")' "$1")" = "${2#*@}" ]
           }
           pin php/containers.json "$PINNED_NEXTCLOUD"
+          pin php/containers.json "$PINNED_BORGBACKUP"
           pin community-containers/caddy/caddy.json "$PINNED_CADDY"
           aps/release/brand.sh
           pinned="$(aps/release/build-image.sh "$MASTERCONTAINER" Containers/mastercontainer/Dockerfile . "$TAG" "$COMMIT")"
@@ -188,7 +200,10 @@ jobs:
           PINNED_NEXTCLOUD: ${{ needs.images.outputs.nextcloud }}
           PINNED_CADDY: ${{ needs.images.outputs.caddy }}
           PINNED_SPEECH: ${{ needs.images.outputs.speech }}
-        run: aps/release/package.sh "$TAG" "$PINNED_MASTERCONTAINER" "$PINNED_NEXTCLOUD" "$PINNED_CADDY" "$PINNED_SPEECH" dist
+          PINNED_BORGBACKUP: ${{ needs.images.outputs.borgbackup }}
+        run: |
+          aps/release/package.sh "$TAG" "$PINNED_MASTERCONTAINER" "$PINNED_NEXTCLOUD" "$PINNED_CADDY" "$PINNED_SPEECH" \
+            "$PINNED_BORGBACKUP" dist
       - name: Publish the pre-release, kept from «Latest»
         env:
           GH_TOKEN: ${{ github.token }}
