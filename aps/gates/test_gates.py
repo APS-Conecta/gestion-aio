@@ -453,7 +453,7 @@ class ReleaseBundle(unittest.TestCase):
 
     PINS = [f"ghcr.io/aps-conecta/{image}@sha256:{n * 64}"
             for image, n in (("gestion-mastercontainer", "0"), ("gestion-nextcloud", "1"), ("gestion-caddy", "2"),
-                             ("gestion-speech", "3"))]
+                             ("gestion-speech", "3"), ("gestion-borgbackup", "4"))]
     ROOTS = re.findall(rb"-----BEGIN CERTIFICATE-----.+?-----END CERTIFICATE-----\n",
                        (REPO / "aps" / "acceptance" / "letsencrypt-staging-roots.pem").read_bytes(), re.S)
 
