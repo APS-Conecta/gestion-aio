@@ -301,11 +301,12 @@ class Provisionador:
 
     def ai(self, state):
         """«IA local» as «Revisar» shows it: whether it is on, the GPU the suite port found, and, while an upgrade
-        runs on a server «IA» needs more than, why the upgrade keeps «IA local» as it is and installs no «IA» —
-        the summary's line under the choice."""
+        runs on a server between the suite's own floor and the minimum «IA» needs, why the upgrade keeps «IA local»
+        as it is and installs no «IA» — the summary's line under the choice."""
         shown = {"chosen": bool(state.get("ai")), "gpu": local_ai.FOUND[self.suite.gpu()]}
         memory = self.suite.hardware()["memory_gib"]
-        if shown["chosen"] and upgrading(state) and memory < local_ai.MINIMUM_SERVER_GIB:
+        if (shown["chosen"] and upgrading(state)
+                and local_ai.SUITE_MEMORY_GIB < memory < local_ai.MINIMUM_SERVER_GIB):
             shown["note"] = local_ai.BELOW.format(memory, local_ai.MINIMUM_SERVER_GIB)
         return shown
 

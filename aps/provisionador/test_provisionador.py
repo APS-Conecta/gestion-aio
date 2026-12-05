@@ -35,7 +35,7 @@ import brand
 import provisionador
 import runner
 import steps
-from steps import apps, cargo_accounts, folders, people, start, welcome
+from steps import apps, cargo_accounts, folders, local_ai, people, start, welcome
 from suite import FakeSuite
 
 HERE = Path(__file__).resolve().parent
@@ -3242,6 +3242,24 @@ class LocalAI(InstallTest):
                 "local tal como está y no instala «IA».")
         self.assertEqual(self.browser.get("/api/state")[1]["ai"]["note"], note)
         self.assertIn(note, self.texts(install))
+
+    def test_an_upgrade_below_the_suite_s_own_floor_refuses_as_v1_1_0_did_and_shows_no_note(self):
+        """A v1.1.0 server whose memory was cut to the suite's own floor after «IA local» went green: the upgrade's
+        step refuses as v1.1.0 did, with NO_MEMORY, and the summary under the choice carries no note, for the owner's
+        ruling covers servers between the floor and the minimum alone."""
+        floor = bootstrap_floors()["memory_gib"]
+        self.suite.found_gpu = "dri"
+        self.on(memory_gib=10)
+        self.assertEqual(self.browser.request("POST", "/api/close", {})[0], 200)
+        self.stop()
+        self.suite.machine.update(memory_gib=floor)
+        self.assertEqual(self.upgrade(), 0)
+        self.start()
+        self.browser = self.operator()
+        status, reason = self.steps(self.until("failed"))["IA local"]
+        self.assertEqual(status, "failed")
+        self.assertEqual(reason, local_ai.NO_MEMORY.format(floor, floor))
+        self.assertNotIn("note", self.browser.get("/api/state")[1]["ai"])
 
     def test_an_upgrade_of_a_server_that_left_ia_local_off_installs_no_ai_piece(self):
         """A v1.1.0 server with «IA local» off, below the minimum or above it, gets no AI piece from the upgrade: no
