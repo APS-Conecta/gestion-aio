@@ -35,7 +35,7 @@ import brand
 import provisionador
 import runner
 import steps
-from steps import apps, cargo_accounts, folders, people, start, welcome
+from steps import apps, cargo_accounts, folders, local_ai, people, start, welcome
 from suite import FakeSuite
 
 HERE = Path(__file__).resolve().parent
@@ -3217,6 +3217,66 @@ class LocalAI(InstallTest):
         self.assertEqual(self.suite.ollama, {"gpu": "dri", "memory_gib": 12 - bootstrap_floors()["memory_gib"]})
         self.assertEqual((self.suite.pulled, self.suite.pulls), ({PIN["model"]: PIN["digest"]}, [PIN["model"]]))
         self.assertEqual(self.suite.apps["integration_openai"]["default_completion_model_id"], PIN["model"])
+
+    def test_an_upgrade_below_the_minimum_server_keeps_ia_local_as_v1_1_0_left_it_and_says_why(self):
+        """The owner's ruling of 2026-11-19: a server v1.1.0 left with «IA local» on, below the minimum server «IA»
+        needs, keeps it through the upgrade exactly as v1.1.0 ran it — the suite's own floor and cap, the pinned
+        model, the connector — installs no «IA» piece, and the summary the operator reads says why, naming the
+        minimum."""
+        self.suite.found_gpu = "dri"
+        self.on(memory_gib=10)
+        self.assertEqual(self.browser.request("POST", "/api/close", {})[0], 200)
+        self.stop()
+        self.assertEqual(self.upgrade(), 0)
+        self.start()
+        self.browser = self.operator()
+        install = self.until("done")
+        self.assertEqual(self.steps(install)["IA local"], ("green", None))
+        self.assertEqual(self.suite.ollama, {"gpu": "dri", "memory_gib": 10 - bootstrap_floors()["memory_gib"]})
+        self.assertEqual((self.suite.pulled, self.suite.pulls), ({PIN["model"]: PIN["digest"]}, [PIN["model"]]))
+        self.assertEqual(self.suite.apps["integration_openai"], {
+            "enabled": "yes", "url": "http://nextcloud-aio-ollama:11434/v1",
+            "default_completion_model_id": PIN["model"], "chat_endpoint_enabled": "1"})
+        self.assertNotIn("ia", self.suite.apps)
+        note = ("El servidor tiene 10 GiB de memoria y «IA» necesita al menos 12 GiB: la actualización mantiene la IA "
+                "local tal como está y no instala «IA».")
+        self.assertEqual(self.browser.get("/api/state")[1]["ai"]["note"], note)
+        self.assertIn(note, self.texts(install))
+
+    def test_an_upgrade_below_the_suite_s_own_floor_refuses_as_v1_1_0_did_and_shows_no_note(self):
+        """A v1.1.0 server whose memory was cut to the suite's own floor after «IA local» went green: the upgrade's
+        step refuses as v1.1.0 did, with NO_MEMORY, and the summary under the choice carries no note, for the owner's
+        ruling covers servers between the floor and the minimum alone."""
+        floor = bootstrap_floors()["memory_gib"]
+        self.suite.found_gpu = "dri"
+        self.on(memory_gib=10)
+        self.assertEqual(self.browser.request("POST", "/api/close", {})[0], 200)
+        self.stop()
+        self.suite.machine.update(memory_gib=floor)
+        self.assertEqual(self.upgrade(), 0)
+        self.start()
+        self.browser = self.operator()
+        status, reason = self.steps(self.until("failed"))["IA local"]
+        self.assertEqual(status, "failed")
+        self.assertEqual(reason, local_ai.NO_MEMORY.format(floor, floor))
+        self.assertNotIn("note", self.browser.get("/api/state")[1]["ai"])
+
+    def test_an_upgrade_of_a_server_that_left_ia_local_off_installs_no_ai_piece(self):
+        """A v1.1.0 server with «IA local» off, below the minimum or above it, gets no AI piece from the upgrade: no
+        container, no volume, no model pull, no connector, no «IA»."""
+        self.claim()
+        self.install()
+        self.until("done")
+        self.assertEqual(self.browser.request("POST", "/api/close", {})[0], 200)
+        self.stop()
+        self.assertEqual(self.upgrade(), 0)
+        self.start()
+        self.browser = self.operator()
+        install = self.until("done")
+        self.assertEqual(self.steps(install)["IA local"], ("green", None))
+        self.assertEqual((self.suite.ollama, self.suite.pulls, self.suite.volumes), (None, [], set()))
+        self.assertNotIn("ia", self.suite.apps)
+        self.assertNotEqual(self.suite.apps.get("integration_openai", {}).get("enabled"), "yes")
 
     def test_a_tag_the_registry_moved_off_the_pinned_digest_is_refused_and_no_provider_points_at_it(self):
         self.suite.registry = {PIN["model"]: "sha256:" + "f" * 64}
