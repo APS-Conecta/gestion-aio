@@ -172,7 +172,14 @@ sudo -u "$BACKUP_SSH_USER" install -d -m 700 "/home/$BACKUP_SSH_USER/.ssh"
 sudo systemctl start ssh
 
 ssh-keygen -q -t ed25519 -N '' -C acceptance -f "$work/key"
-printf '#cloud-config\nssh_authorized_keys:\n  - %s\n' "$(cat "$work/key.pub")" > "$work/user-data"
+# The guest's page cache fills the VM's whole memory over the run — qemu keeps every page the guest ever touched —
+# which the 16 GiB runner the VM runs on cannot afford beside the checks' browsers and its own agent: the runner
+# starves and GitHub loses it mid-run (a real server shares its memory with none of that). The guest's systemd
+# slice, which the one command, Docker and every container run under, caps at 9 GiB: the kernel drops the page
+# cache to hold it, the suite's own use (peaks.txt) stays far below, and MemTotal still passes the Speech model's
+# rule.
+printf '#cloud-config\nssh_authorized_keys:\n  - %s\nruncmd:\n  - [ systemctl, set-property, --runtime, system.slice, MemoryMax=9G ]\n' \
+  "$(cat "$work/key.pub")" > "$work/user-data"
 printf 'instance-id: gestion-acceptance\nlocal-hostname: gestion\n' > "$work/meta-data"
 cloud-localds "$work/seed.img" "$work/user-data" "$work/meta-data"
 # The VM's memory: the Speech model's floor (aps/provisionador/steps/local_ai.py, SPEECH_MEMORY_GIB), the most any
