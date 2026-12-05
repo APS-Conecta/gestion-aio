@@ -37,8 +37,12 @@
 # the test establishment's production name before run.sh, the wizard takes that claim, and the workflow releases it.
 # A test build gets a staging certificate and the checks trust the staging roots alone (browser.py); a release's
 # candidate gets a real one, which the system's real roots alone verify.
-# The VM has the bootstrap's memory floor (aps/bootstrap/install.sh), so a green run proves it. hardware.sh samples its
-# hardware use from the one command to the last check; the workflow attaches the peaks, whatever the outcome.
+# The VM has the Speech model's memory floor (aps/provisionador/steps/local_ai.py), above the bootstrap's own
+# (aps/bootstrap/install.sh), for its checks need «IA local» on (17-install ticks it), and the bootstrap's CPU floor:
+# a green run proves the one command installs a server that runs every part of the suite on the cores it asks. The
+# memory the AI takes leaves the runner the VM shares — it also runs the checks' browsers — no room for Talk's
+# recording server besides it, and the bootstrap's two cores keep that server's threshold off. hardware.sh samples
+# its hardware use from the one command to the last check; the workflow attaches the peaks, whatever the outcome.
 # Usage: run.sh <tag> [<previous-release>]
 set -euo pipefail
 usage="usage: $0 <tag> [<previous-release>]"
@@ -171,10 +175,17 @@ ssh-keygen -q -t ed25519 -N '' -C acceptance -f "$work/key"
 printf '#cloud-config\nssh_authorized_keys:\n  - %s\n' "$(cat "$work/key.pub")" > "$work/user-data"
 printf 'instance-id: gestion-acceptance\nlocal-hostname: gestion\n' > "$work/meta-data"
 cloud-localds "$work/seed.img" "$work/user-data" "$work/meta-data"
-memory="$(sed -n 's/^MIN_MEMORY_GIB=\([0-9][0-9]*\)$/\1/p' aps/bootstrap/install.sh)"
-[ -n "$memory" ] || { echo "aps/bootstrap/install.sh sets no MIN_MEMORY_GIB" >&2; exit 1; }
+# The VM's memory: the Speech model's floor (aps/provisionador/steps/local_ai.py, SPEECH_MEMORY_GIB), the most any
+# part of the suite asks of a server and above the bootstrap's own floor (aps/bootstrap/install.sh,
+# MIN_MEMORY_GIB), for its checks need «IA local» on (17-install ticks it); so a green run proves the one command
+# installs a server that runs every part of the suite, and the wizard's step skips the Speech model below it. Its
+# cores are the bootstrap's floor (MIN_CPUS), so the recording server's threshold keeps Talk's recording off.
+memory="$(sed -n 's/^SPEECH_MEMORY_GIB = \([0-9][0-9]*\)$/\1/p' aps/provisionador/steps/local_ai.py)"
+[ -n "$memory" ] || { echo "aps/provisionador/steps/local_ai.py sets no SPEECH_MEMORY_GIB" >&2; exit 1; }
+cores="$(sed -n 's/^MIN_CPUS=\([0-9][0-9]*\)$/\1/p' aps/bootstrap/install.sh)"
+[ -n "$cores" ] || { echo "aps/bootstrap/install.sh sets no MIN_CPUS" >&2; exit 1; }
 : > "$work/evidence/serial.log" # the runner's own file, so the evidence upload can read it
-sudo qemu-system-x86_64 -accel kvm -cpu host -smp 4 -m "${memory}G" \
+sudo qemu-system-x86_64 -accel kvm -cpu host -smp "$cores" -m "${memory}G" \
   -drive "file=$work/disk.qcow2,if=virtio,format=qcow2" -drive "file=$work/seed.img,if=virtio,format=raw" \
   -drive "file=$work/data.img,if=virtio,format=raw" \
   -netdev tap,id=lan,ifname=aps0,script=no,downscript=no -device virtio-net-pci,netdev=lan \
