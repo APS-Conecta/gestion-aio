@@ -489,8 +489,9 @@ async function revisar() {
     $("summary-components").replaceChildren(...state.components.map((name) => element("li", name)));
     $("summary-apps").replaceChildren(...state.apps.map((name) => element("li", name)));
     $("optional-apps").replaceChildren(...state.optional_apps.map(choice));
-    $("ai").replaceChildren(choice({id: "ai", name: "IA local", summary: `${AI} ${state.ai.gpu}`,
-      chosen: state.ai.chosen}));
+    const ai = choice({id: "ai", name: "IA local", summary: `${AI} ${state.ai.gpu}`, chosen: state.ai.chosen});
+    if (state.ai.note) ai.append(element("p", state.ai.note)); // an upgrade on a server below «IA»'s minimum
+    $("ai").replaceChildren(ai);
     follow(state, false);
     const storage = await api("GET", "/api/storage");
     const files = storage.disks.find((disk) => disk.id === storage.files);

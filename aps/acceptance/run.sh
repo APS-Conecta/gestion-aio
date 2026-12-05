@@ -37,7 +37,9 @@
 # the test establishment's production name before run.sh, the wizard takes that claim, and the workflow releases it.
 # A test build gets a staging certificate and the checks trust the staging roots alone (browser.py); a release's
 # candidate gets a real one, which the system's real roots alone verify.
-# The VM has the bootstrap's memory floor (aps/bootstrap/install.sh), so a green run proves it. hardware.sh samples its
+# The VM has the bootstrap's memory floor (aps/bootstrap/install.sh), so a green run proves it; VM_MEMORY_GIB, when the
+# caller sets it, sizes the VM bigger instead: the upgrade path from a build with «IA local» on needs a server above
+# v1.1.0's own floor, at or above the minimum «IA» asks when the run is to bring it (#168). hardware.sh samples its
 # hardware use from the one command to the last check; the workflow attaches the peaks, whatever the outcome.
 # Usage: run.sh <tag> [<previous-release>]
 set -euo pipefail
@@ -171,8 +173,9 @@ ssh-keygen -q -t ed25519 -N '' -C acceptance -f "$work/key"
 printf '#cloud-config\nssh_authorized_keys:\n  - %s\n' "$(cat "$work/key.pub")" > "$work/user-data"
 printf 'instance-id: gestion-acceptance\nlocal-hostname: gestion\n' > "$work/meta-data"
 cloud-localds "$work/seed.img" "$work/user-data" "$work/meta-data"
-memory="$(sed -n 's/^MIN_MEMORY_GIB=\([0-9][0-9]*\)$/\1/p' aps/bootstrap/install.sh)"
+memory="${VM_MEMORY_GIB:-$(sed -n 's/^MIN_MEMORY_GIB=\([0-9][0-9]*\)$/\1/p' aps/bootstrap/install.sh)}"
 [ -n "$memory" ] || { echo "aps/bootstrap/install.sh sets no MIN_MEMORY_GIB" >&2; exit 1; }
+[[ "$memory" =~ ^[0-9]+$ ]] || { echo "the VM's memory is not a number of GiB: $memory" >&2; exit 1; }
 : > "$work/evidence/serial.log" # the runner's own file, so the evidence upload can read it
 sudo qemu-system-x86_64 -accel kvm -cpu host -smp 4 -m "${memory}G" \
   -drive "file=$work/disk.qcow2,if=virtio,format=qcow2" -drive "file=$work/seed.img,if=virtio,format=raw" \
