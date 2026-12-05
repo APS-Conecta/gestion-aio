@@ -7,18 +7,21 @@ workbook, uploads the people as Excel saves a CSV, then in a workbook made from 
 the people the install will create with their cargos, on a page in the brand fonts with no console error and no
 content-security-policy violation, then to
 «Revisar», which summarises the centre's address, the teams, the people, the cargo accounts, the components and the
-backups; «Instalar» shows each step and, once AIO runs our components, each container's progress live, and below them
-«Registro de la instalación», which logs the suite's start as it runs. Meanwhile the
-operator goes back to «Equipos», ticks a person who left and presses «Retirar», then confirms: the install applies the
-people as they were at «Instalar», so that person can still store a file in their own files, and stops with the people
-step red until «Reintentar» applies «Retirar» (48-retire checks the person). Then «Listo» shows the suite's address.
-There the wizard hands over the passwords file, the same as the root-only copy on the machine, with the administrator's
-first password, AIO's passphrase and the backup's encryption password AIO made (its own copy of it unchanged), and
-closes; the page then still tells, behind a resolver that drops the name's answer, the router change, and otherwise that
-this computer opens the suite (no check goes back to «Dirección» after «Instalar»). AIO reports our components on, every
-other optional one off (Talk recording follows the hardware: 70-talk checks it) and nightly backups to the backup
-folder. AIO's passphrase reaches the browser only in the passwords file, and on the machine only root reads the file AIO
-keeps it in."""
+backups, and where this stand-in of v1.1.0 (the branch ci/168-upgrade-from-v1.1.0, cut from the v1.1.0 tag) differs
+from v1.1.0 alone: the operator ticks «IA local», so the install leaves the server as v1.1.0 left every server whose
+operator ticked it — the state #168's upgrade brings «IA» to, and the only test-build shape that can (a release's own
+15-wizard needs the production claim, as #107 found); «Instalar» shows each step and, once AIO runs our components,
+each container's progress live, and below them «Registro de la instalación», which logs the suite's start as it runs.
+Meanwhile the operator goes back to «Equipos», ticks a person who left and presses «Retirar», then confirms: the install
+applies the people as they were at «Instalar», so that person can still store a file in their own files, and stops with
+the people step red until «Reintentar» applies «Retirar» (48-retire checks the person). Then «Listo» shows the suite's
+address. There the wizard hands over the passwords file, the same as the root-only copy on the machine, with the
+administrator's first password, AIO's passphrase and the backup's encryption password AIO made (its own copy of it
+unchanged), and closes; the page then still tells, behind a resolver that drops the name's answer, the router change,
+and otherwise that this computer opens the suite (no check goes back to «Dirección» after «Instalar»). AIO reports our
+components on, every other optional one off, «IA local»'s Ollama container on (20-suite, patched the same way; Talk
+recording follows the hardware: 70-talk checks it) and nightly backups to the backup folder. AIO's passphrase reaches
+the browser only in the passwords file, and on the machine only root reads the file AIO keeps it in."""
 
 import json
 import os
@@ -136,6 +139,11 @@ with tempfile.TemporaryDirectory() as tmp, chromium(pinned=[verified(url.hostnam
     expect(page.locator("#summary-components li")).to_have_text(CHOSEN)
     expect(page.locator("#summary-backups")).to_contain_text(BACKUP_FOLDER)
     whole(page, evidence / "revisar.png")
+    # This stand-in's one product difference from v1.1.0's install: «IA local» is on (run.sh gives the VM the memory
+    # it needs, above the suite's own floor).
+    ai = page.locator("#ai input")
+    expect(ai).not_to_be_checked()
+    ai.check()
 
     page.route(dropped, lambda route: route.abort("namenotresolved"))  # a resolver that drops the name's answer
     page.click("#install")

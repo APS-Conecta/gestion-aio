@@ -33,6 +33,9 @@
 # candidate gets a real one, which the system's real roots alone verify.
 # The VM has the bootstrap's memory floor (aps/bootstrap/install.sh), so a green run proves it. hardware.sh samples its
 # hardware use from the one command to the last check; the workflow attaches the peaks, whatever the outcome.
+# This stand-in of v1.1.0 (branch ci/168-upgrade-from-v1.1.0) alone departs from it: its install ticks «IA local»,
+# which v1.1.0 refuses at the bootstrap's own floor, so its VM is the size of the minimum server «IA» asks (the spec's
+# Limits table): every server whose upgrade #168 tests is at least as big.
 # Usage: run.sh <tag> [<previous-release>]
 set -euo pipefail
 usage="usage: $0 <tag> [<previous-release>]"
@@ -154,8 +157,7 @@ ssh-keygen -q -t ed25519 -N '' -C acceptance -f "$work/key"
 printf '#cloud-config\nssh_authorized_keys:\n  - %s\n' "$(cat "$work/key.pub")" > "$work/user-data"
 printf 'instance-id: gestion-acceptance\nlocal-hostname: gestion\n' > "$work/meta-data"
 cloud-localds "$work/seed.img" "$work/user-data" "$work/meta-data"
-memory="$(sed -n 's/^MIN_MEMORY_GIB=\([0-9][0-9]*\)$/\1/p' aps/bootstrap/install.sh)"
-[ -n "$memory" ] || { echo "aps/bootstrap/install.sh sets no MIN_MEMORY_GIB" >&2; exit 1; }
+memory=12  # this stand-in's install ticks «IA local": above v1.1.0's own floor, the minimum server «IA» asks
 : > "$work/evidence/serial.log" # the runner's own file, so the evidence upload can read it
 sudo qemu-system-x86_64 -accel kvm -cpu host -smp 4 -m "${memory}G" \
   -drive "file=$work/disk.qcow2,if=virtio,format=qcow2" -drive "file=$work/seed.img,if=virtio,format=raw" \
