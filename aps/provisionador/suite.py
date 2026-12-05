@@ -237,6 +237,9 @@ echo \AIO\DependencyInjection::GetContainer()->get(\AIO\Data\ConfigurationManage
 # on, it joins AIO's community containers with AIO's NVIDIA switch as the GPU found asks and its memory cap among AIO's
 # secrets, and AIO's own code recreates and starts it, as AIO's start does; off, it stops, AIO removes it, keeping its
 # volume, and it leaves the list. AIO's start, every night too, then starts it with the suite only while it is listed.
+# AIO's NVIDIA flag reaches the configuration as the string its reader takes (upstream's property writes a boolean the
+# reader's `: string` return refuses, so the switch — the flag's only writer — writes the key itself, as the secret
+# below does); v1.1.0 assigned the property and every real mastercontainer answered the switch with a fatal error.
 SWITCH_OLLAMA = r"""
 ini_set('display_errors', 'stderr');
 require '/var/www/docker-aio/php/vendor/autoload.php';
@@ -251,7 +254,9 @@ if (in_array('ollama', $config->aioCommunityContainers, true)) {
     $docker->StopContainer($ollama);
     $docker->DeleteContainer($ollama);
 }
-$config->enableNvidiaGpu = $in['on'] && $in['nvidia'];
+(function (bool $nvidia): void {
+    $this->set('enable_nvidia_gpu', $nvidia ? 'true' : 'false');
+})->call($config, $in['on'] && $in['nvidia']);
 if (!$in['on']) {
     $config->aioCommunityContainers = $others;
     exit(0);

@@ -12,6 +12,12 @@ connector (integration_openai, a store app outside the Suite manifest, which the
 points at Ollama with that model and its chat endpoint on: the suite then has a text-generation provider, and
 Estadística's nota appears.
 
+An upgrade of a server v1.1.0 left with «IA local» on, below the minimum server «IA» needs (the spec's Limits table),
+keeps «IA local» exactly as v1.1.0 ran it and installs no «IA» piece, so Assistant keeps its provider (the owner's
+ruling of 2026-11-19): the step's run below the minimum stays v1.1.0's, and «IA»'s pieces, which arrive with the
+release that carries them, belong after the connector in the not-below path alone. The summary «Revisar» shows under
+the choice, and the install's log, say why, naming the minimum.
+
 Off, the connector is disabled, so there is no provider, and the container stops and leaves AIO's list; its volume, with
 the model, stays. A Suite release pins Ollama's image (its definition's image_tag) and the model by digest, and only a
 release moves them: AIO's nightly job restarts the container on the same image, and nothing pulls the model again once
@@ -34,6 +40,10 @@ SETTINGS = {"apps": {APP: {"url": OLLAMA_URL + "v1", "default_completion_model_i
 # The suite's own memory in GiB beside the AI: the bootstrap's floor (aps/bootstrap/install.sh, MIN_MEMORY_GIB; the
 # «IA local» tests hold this to it), the suite's peak with every component on.
 SUITE_MEMORY_GIB = 6
+# The minimum server «IA» needs, the spec's Limits table (Nextcloud's local-model figures): 12 GiB of memory, a
+# 64-bit x86 processor with AVX2. «IA»'s pieces — the app after the connector, the Model's settings — arrive with the
+# release that carries them; this step's upgrade path below stays at v1.1.0's «IA local».
+MINIMUM_SERVER_GIB = 12
 WAIT = 2 * 60  # seconds Ollama may take to answer once its container started
 # What «Revisar» says the server offers the model, by the GPU the suite port found.
 FOUND = {"nvidia": "El servidor tiene una GPU NVIDIA con su NVIDIA Container Toolkit: la IA local la usará.",
@@ -43,6 +53,8 @@ FOUND = {"nvidia": "El servidor tiene una GPU NVIDIA con su NVIDIA Container Too
 
 NO_MEMORY = ("El servidor tiene {} GiB de memoria y APS Conecta Gestión usa {} GiB: no queda memoria para la IA local. "
              "Desactívela en «Revisar», o amplíe la memoria del servidor y presione «Reintentar».")
+BELOW = ("El servidor tiene {} GiB de memoria y «IA» necesita al menos {} GiB: la actualización mantiene la IA local "
+         "tal como está y no instala «IA».")
 SILENT = "La IA local no responde. Presione «Reintentar» en unos minutos; si vuelve a ocurrir, contacte a APS Conecta."
 PULLING = "«IA local»: se descarga el modelo {}; puede tardar varios minutos."
 MOVED = ("El modelo {} que publica Ollama ya no es el que fija esta versión de APS Conecta Gestión, y la IA local no "
@@ -88,6 +100,13 @@ def run(context):
             suite.switch_ollama(None)
         return []
     memory = suite.hardware()["memory_gib"]
+    # The owner's ruling of 2026-11-19: an upgrade of a server v1.1.0 left with «IA local» on, between the suite's
+    # own floor and the minimum server, keeps «IA local» exactly as v1.1.0 ran it — this step's own memory floor,
+    # cap, pin and connector — and installs no «IA» piece, so Assistant keeps its provider; the summary the operator
+    # reads says why. The step's run below the minimum therefore stays v1.1.0's, and «IA»'s pieces, which arrive with
+    # the release that carries them, belong after the connector in the not-below path alone.
+    if context.upgrade and SUITE_MEMORY_GIB < memory < MINIMUM_SERVER_GIB:
+        context.log(BELOW.format(memory, MINIMUM_SERVER_GIB))
     if memory <= SUITE_MEMORY_GIB:
         return [NO_MEMORY.format(memory, SUITE_MEMORY_GIB)]
     suite.switch_ollama({"gpu": suite.gpu(), "memory_gib": memory - SUITE_MEMORY_GIB})
