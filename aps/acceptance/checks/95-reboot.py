@@ -4,11 +4,12 @@
 """The staff's files come back after a reboot: a staff member stores a file in their own files, which lands in AIO's
 data folder (on the second disk when «Almacenamiento» moved it there), AIO's backup runs as its nightly job would and
 leaves an archive in the backup destination, the machine reboots, and once it answers again that folder is mounted from
-the same disk as before, the suite answers at its name and the file comes back, the same bytes. The archive holds that
-file and AIO's database dump but nothing of the home of «IA»'s Recordings account, where a Piece's Recording and
-Transcript were placed before the backup (APS-Conecta/ia ADR 0005), while it holds the same Piece placed in a home whose
-name only begins like it. It runs last: the reboot ends hardware.sh's sampler, whose peaks cover every stage before
-it."""
+the same disk as before, the suite answers at its name and the file comes back, the same bytes. «IA local»'s containers,
+Ollama's and the Speech model's, come back with the suite when the operator ticked it (17-install). The archive holds
+that file and AIO's database dump but nothing of the home of «IA»'s Recordings account, where a Piece's Recording and
+Transcript were placed before the backup (APS-Conecta/ia ADR 0005), while it holds the same Piece placed in a home
+whose name only begins like it. It runs last: the reboot ends hardware.sh's sampler, whose peaks cover every stage
+before it."""
 
 import os
 import posixpath
@@ -19,7 +20,8 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[3]
 sys.path[:0] = [str(REPO / "aps" / "acceptance"), str(REPO / "aps" / "provisionador")]
-from browser import NEXTCLOUD, aio_config, aio_file, as_person, data_folder, machine, person, suite_name  # noqa: E402
+from browser import (NEXTCLOUD, aio_config, aio_file, as_person, data_folder, machine, person,  # noqa: E402
+                     provisionador_state, suite_name)
 
 USER, FILE = "prueba.reinicio", "reinicio.txt"
 BODY = "Guardado antes de reiniciar el servidor.\n".encode()
@@ -105,3 +107,9 @@ if now != (folder, held):
     sys.exit(f"after the reboot AIO's data folder is {now[0]} on {now[1]}, not {folder} on {held}")
 until(stored, f"{FILE}, from the suite at {suite},")
 print(f"after the reboot {held[0]} is mounted at {held[1]} again, the suite answers at {suite} and {FILE} is there")
+if provisionador_state().get("ai"):  # «IA local», on since «Revisar» (17-install), comes back as the suite does
+    for container in ("nextcloud-aio-ollama", "nextcloud-aio-speech"):
+        back = machine(f"sudo docker inspect -f '{{{{.State.Status}}}}' {container}").strip()
+        if back != "running":
+            sys.exit(f"{container} is {back} after the reboot, not running: «IA local» must come back with the suite")
+    print("«IA local»'s containers, the Speech model's among them, came back with the suite")

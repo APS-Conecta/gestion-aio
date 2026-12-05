@@ -101,7 +101,9 @@ the server.
 
 **Speech model** (modelo de voz):
 NVIDIA's Parakeet TDT 0.6B v3 (int8), the suite's one speech-to-text model, served on the CPU by our own image
-(`aps/images/speech`), which each Suite release builds for amd64 and arm64 and pins by digest.
+(`aps/images/speech`), which each Suite release builds for amd64 and arm64 and pins by digest. «IA local» runs it as
+our «speech» community container beside Ollama, on a server with 14 GiB of memory or more; below that the step skips
+it and the install summary says why.
 
 **Files disk** (disco de archivos):
 The disk the staff's files live on, chosen on «Almacenamiento» until «Instalar»: by default the one with the most free

@@ -35,7 +35,7 @@ import brand
 import provisionador
 import runner
 import steps
-from steps import apps, cargo_accounts, folders, people, start, welcome
+from steps import apps, cargo_accounts, folders, local_ai, people, start, welcome
 from suite import FakeSuite
 
 HERE = Path(__file__).resolve().parent
@@ -522,6 +522,7 @@ DEFAULT_APPS = {app["id"] for app in apps.MANIFEST if not app.get("optional")}
 OPTIONAL_APPS = {app["id"] for app in apps.MANIFEST if app.get("optional")}
 APPS_STEP = "Aplicaciones"
 PIN = json.loads((HERE / "model.json").read_text(encoding="utf-8"))  # the release's model, by its tag and digest
+SPEECH = "nextcloud-aio-speech"  # «IA local»'s Speech model container, as community-containers/speech names it
 versions = itertools.count(1)
 
 
@@ -3146,8 +3147,10 @@ class LocalAI(InstallTest):
     """«IA local», the optional install step, off by default and changeable once «Instalar» was pressed. On, our
     «ollama» community container runs with the GPU the suite port found, one request at a time under a memory cap
     derived from the server's memory, its model is pulled at the release's pinned digest and Nextcloud's
-    OpenAI-compatible connector points at it, so the suite has a text-generation provider. Off, the container stops,
-    the provider is gone and the model's volume stays."""
+    OpenAI-compatible connector points at it, so the suite has a text-generation provider. On a server with the
+    Speech model's floor of memory, its «speech» community container runs beside Ollama's and the connector gains
+    its speech address and model; below it, the step skips it and the install summary says why. Off, the containers
+    stop, the provider is gone and the model's volume stays."""
 
     def test_revisar_offers_it_off_and_says_which_gpu_it_found(self):
         self.claim()
@@ -3172,19 +3175,45 @@ class LocalAI(InstallTest):
         self.assertEqual(self.steps(install)["IA local"], ("green", None))
         # The server's memory beside the suite's own floor, the bootstrap's.
         self.assertEqual(self.suite.ollama, {"gpu": "nvidia", "memory_gib": 16 - bootstrap_floors()["memory_gib"]})
-        self.assertIn(("nextcloud-aio-ollama", "running"), {(c["id"], c["state"]) for c in self.suite.containers()})
+        running = {(c["id"], c["state"]) for c in self.suite.containers()}
+        self.assertIn(("nextcloud-aio-ollama", "running"), running)
         self.assertEqual((self.suite.pulled, self.suite.pulls), ({PIN["model"]: PIN["digest"]}, [PIN["model"]]))
         self.assertEqual(self.suite.apps["integration_openai"], {
             "enabled": "yes", "url": "http://nextcloud-aio-ollama:11434/v1",
-            "default_completion_model_id": PIN["model"], "chat_endpoint_enabled": "1"})
+            "default_completion_model_id": PIN["model"], "chat_endpoint_enabled": "1",
+            "stt_url": f"http://{SPEECH}:8000/v1", "default_stt_model_id": local_ai.SPEECH_MODEL})
         self.assertTrue(self.browser.get("/api/state")[1]["ai"]["chosen"])
+
+    def test_on_the_speech_models_floor_the_speech_container_runs_and_the_connector_points_at_it(self):
+        install = self.on(memory_gib=local_ai.SPEECH_MEMORY_GIB)
+        self.assertEqual(self.steps(install)["IA local"], ("green", None))
+        self.assertTrue(self.suite.speech)
+        self.assertIn((SPEECH, "running"), {(c["id"], c["state"]) for c in self.suite.containers()})
+        # The connector's speech address, its audio-to-text provider's own, and the model's name.
+        self.assertEqual(self.suite.apps["integration_openai"], {
+            "enabled": "yes", "url": "http://nextcloud-aio-ollama:11434/v1",
+            "default_completion_model_id": PIN["model"], "chat_endpoint_enabled": "1",
+            "stt_url": f"http://{SPEECH}:8000/v1", "default_stt_model_id": local_ai.SPEECH_MODEL})
+
+    def test_below_the_speech_models_floor_it_is_skipped_with_the_reason_and_the_connector_has_no_speech_address(self):
+        install = self.on(memory_gib=local_ai.SPEECH_MEMORY_GIB - 1)
+        self.assertEqual(self.steps(install)["IA local"], ("green", None))
+        self.assertFalse(self.suite.speech)
+        self.assertNotIn(SPEECH, {c["id"] for c in self.suite.containers()})
+        # The AI still works: Ollama and the connector are on, without the speech address.
+        self.assertEqual(self.suite.apps["integration_openai"], {
+            "enabled": "yes", "url": "http://nextcloud-aio-ollama:11434/v1",
+            "default_completion_model_id": PIN["model"], "chat_endpoint_enabled": "1"})
+        self.assertIn(local_ai.NO_SPEECH.format(local_ai.SPEECH_MEMORY_GIB - 1, local_ai.SPEECH_MEMORY_GIB),
+                      self.texts(install))
 
     def test_left_off_the_install_runs_no_ollama_and_the_suite_has_no_provider(self):
         self.claim()
         self.install()
         install = self.until("done")
         self.assertEqual(self.steps(install)["IA local"], ("green", None))
-        self.assertEqual((self.suite.ollama, self.suite.pulls, self.suite.volumes), (None, [], set()))
+        self.assertEqual((self.suite.ollama, self.suite.speech, self.suite.pulls, self.suite.volumes),
+                         (None, False, [], set()))
         self.assertNotEqual(self.suite.apps.get("integration_openai", {}).get("enabled"), "yes")
 
     def test_turned_off_after_the_install_the_provider_is_gone_and_the_models_volume_stays(self):
@@ -3195,11 +3224,15 @@ class LocalAI(InstallTest):
         self.assertIn("«IA local»: se desactiva.", self.texts(install))
         self.assertEqual(self.suite.apps["integration_openai"]["enabled"], "no")
         self.assertIsNone(self.suite.ollama)
-        self.assertNotIn("nextcloud-aio-ollama", {c["id"] for c in self.suite.containers()})
+        self.assertFalse(self.suite.speech)
+        listed = {c["id"] for c in self.suite.containers()}
+        self.assertNotIn("nextcloud-aio-ollama", listed)
+        self.assertNotIn(SPEECH, listed)
         self.assertEqual(self.suite.volumes, {"nextcloud_aio_ollama"})
         self.browser.request("POST", "/api/ai", {"on": True})
         self.until("done")
         self.assertEqual(self.suite.pulls, [PIN["model"]], "the model in the kept volume was pulled again")
+        self.assertTrue(self.suite.speech)
 
     def test_an_upgrade_runs_it_again_idempotently_and_keeps_the_pins(self):
         self.suite.found_gpu = "dri"
@@ -3217,6 +3250,61 @@ class LocalAI(InstallTest):
         self.assertEqual(self.suite.ollama, {"gpu": "dri", "memory_gib": 12 - bootstrap_floors()["memory_gib"]})
         self.assertEqual((self.suite.pulled, self.suite.pulls), ({PIN["model"]: PIN["digest"]}, [PIN["model"]]))
         self.assertEqual(self.suite.apps["integration_openai"]["default_completion_model_id"], PIN["model"])
+        # The upgrade applies the Speech model's rule again: skipped below its floor, with the reason.
+        self.assertFalse(self.suite.speech)
+        self.assertIn(local_ai.NO_SPEECH.format(12, local_ai.SPEECH_MEMORY_GIB), self.texts(install))
+
+    def test_an_upgrade_runs_the_speech_model_again_under_the_same_rule(self):
+        self.on(memory_gib=16)
+        self.assertEqual(self.browser.request("POST", "/api/close", {})[0], 200)
+        self.stop()
+        self.assertEqual(self.upgrade(), 0)
+        self.start()
+        self.browser = self.operator()
+        install = self.until("done")
+        self.assertEqual(self.steps(install)["IA local"], ("green", None))
+        self.assertTrue(self.suite.speech)
+        self.assertIn((SPEECH, "running"), {(c["id"], c["state"]) for c in self.suite.containers()})
+        self.assertEqual(self.suite.apps["integration_openai"]["stt_url"], f"http://{SPEECH}:8000/v1")
+
+    def test_the_end_of_install_check_finds_the_speech_model_stopped_and_reintentar_starts_it_again(self):
+        """The Speech model's container, stopped once its step went green, keeps «Listo» away until «Reintentar»."""
+        self.suite.machine.update(memory_gib=16)
+        self.suite.down = {"issuer"}  # the ISP's certificate step fails, so the install never reaches «Listo»
+        self.claim()
+        self.browser.request("POST", "/api/ai", {"on": True})
+        self.install()
+        self.assertEqual(self.steps(self.until("failed"))["IA local"], ("green", None))
+        self.assertTrue(self.suite.speech)
+        self.suite.states.pop(SPEECH)
+        self.suite.down = set()
+        self.install()
+        status, reason = self.steps(self.until("failed"))["IA local"]
+        self.assertEqual(status, "failed")
+        self.assertIn("El contenedor del modelo de voz no está en ejecución", reason)
+        self.install()
+        self.until("done")
+        self.assertTrue(self.suite.speech)
+
+    def test_the_end_of_install_check_finds_the_speech_model_on_below_its_floor_and_reintentar_takes_it_off(self):
+        """The Speech model's container, on below its floor, keeps «Listo» away: it belongs up only there."""
+        self.suite.machine.update(memory_gib=local_ai.SPEECH_MEMORY_GIB - 1)
+        self.suite.down = {"issuer"}  # the ISP's certificate step fails, so the install never reaches «Listo»
+        self.claim()
+        self.browser.request("POST", "/api/ai", {"on": True})
+        self.install()
+        self.assertEqual(self.steps(self.until("failed"))["IA local"], ("green", None))
+        self.assertFalse(self.suite.speech)
+        self.suite.states[SPEECH] = ("IA local (modelo de voz)", "running")
+        self.suite.down = set()
+        self.install()
+        status, reason = self.steps(self.until("failed"))["IA local"]
+        self.assertEqual(status, "failed")
+        self.assertIn(f"sigue instalado aunque el servidor tiene {local_ai.SPEECH_MEMORY_GIB - 1} GiB de memoria "
+                      f"y se requieren al menos {local_ai.SPEECH_MEMORY_GIB} GiB", reason)
+        self.install()
+        self.until("done")
+        self.assertFalse(self.suite.speech)
 
     def test_a_tag_the_registry_moved_off_the_pinned_digest_is_refused_and_no_provider_points_at_it(self):
         self.suite.registry = {PIN["model"]: "sha256:" + "f" * 64}
