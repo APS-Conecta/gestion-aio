@@ -38,6 +38,13 @@ RUN set -eux; \
     grep -q ' files_antivirus av_infected_action --value="delete"$' /entrypoint.sh; \
     if grep -n only_log /entrypoint.sh; then exit 1; fi
 
+# PHP as the suite must run it: no call arguments in an exception's trace, so a Model task that fails (Ollama
+# stopped) logs no prompt, which keeps "no document text in any log" true (APS-Conecta/gestion-aio#167, the ticket's
+# note of 2026-11-19). Upstream's image leaves PHP's default, Off; the setting is additive, so nothing of upstream's is
+# edited.
+RUN set -eux; \
+    printf 'zend.exception_ignore_args = On\n' > /usr/local/etc/php/conf.d/zz-aps.ini
+
 # browser-texts.php (its header says what it builds) runs once upstream's start installed and updated the apps; the
 # build fails unless it follows the start's last app install or update.
 COPY browser-texts.php /
