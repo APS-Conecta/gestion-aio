@@ -10,6 +10,7 @@ with words. The image itself names how many threads it serves with, half the mac
 runs a second TaskProcessing worker beside AIO's own, and the container mounts no volume, so nothing of it reaches a
 backup."""
 
+import base64
 import json
 import sys
 import time
@@ -66,7 +67,8 @@ address, model = occ(f"config:app:get {APP} stt_url").strip(), occ(f"config:app:
 if not address or model != SPEECH_MODEL:
     sys.exit(f"the connector ({APP}) holds the speech address «{address}» and the model «{model}», not "
              f"«{SPEECH_MODEL}»")
-machine(f"{NEXTCLOUD} sh -c 'cat > /tmp/chilean.wav'", stdin=SAMPLE.read_bytes())
+# machine()'s stdin is text (browser.py): the sample travels base64 and decodes on the machine, byte-exact
+machine(f"{NEXTCLOUD} sh -c 'base64 -d > /tmp/chilean.wav'", stdin=base64.b64encode(SAMPLE.read_bytes()).decode())
 machine(f"{NEXTCLOUD} curl -fsS --max-time 600 -o {ANSWER} "
         f"-F 'file=@/tmp/chilean.wav;filename=file.mp3;type=audio/mpeg' "
         f"-F model={model} -F language=es -F response_format=verbose_json "
