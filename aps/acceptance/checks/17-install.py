@@ -63,7 +63,10 @@ RETIRED = "luis.vera"  # retired with «Retirar» while the install runs
 CHOSEN = list(chosen(hardware()).values())  # «Revisar» lists them, and the progress names their containers so
 SWITCHES = {"isTalkEnabled": True, "officeSuite": "eurooffice", "isImaginaryEnabled": True, "isClamavEnabled": True,
             "isFulltextsearchEnabled": True, "isHarpEnabled": False,
-            "isDockerSocketProxyEnabled": False, "isWhiteboardEnabled": False, "aio_community_containers": "caddy",
+            "isDockerSocketProxyEnabled": False, "isWhiteboardEnabled": False,
+            # AIO joins the community containers it runs with spaces (ConfigurationManager): Caddy's, then
+            # «IA local»'s two, which the operator's tick below turns on.
+            "aio_community_containers": "caddy ollama speech",
             "borg_backup_host_location": BACKUP_FOLDER, "borg_remote_repo": ""}
 
 

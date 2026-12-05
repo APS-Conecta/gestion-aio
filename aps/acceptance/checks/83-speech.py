@@ -12,6 +12,7 @@ backup."""
 
 import json
 import sys
+import time
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[3]
@@ -36,9 +37,21 @@ if (state == "running") != wanted:
            "with «IA local» on") if wanted else "below its floor the step skips it, the reason in the install summary"
     sys.exit(f"the Speech model's container is {state}, but {why}")
 
-workers = machine("sudo docker top nextcloud-aio-nextcloud -o args | grep -c 'taskprocessing:worker' || true").strip()
-if workers != "2":
-    sys.exit(f"the suite runs {workers} TaskProcessing workers, not AIO's own and a second one")
+# docker top picks the container's processes out of ps's output by the pid column, so the format names it beside
+# the args (moby's parsePSOutput refuses one without). Both workers leave by their own --timeout every 300 s and
+# dinit starts each again within a second, so the count reads until it sees the two of them.
+def workers():
+    return machine("sudo docker top nextcloud-aio-nextcloud -o pid,args | grep -c 'taskprocessing:worker' "
+                   "|| true").strip()
+
+
+deadline = time.monotonic() + 30
+counted = workers()
+while counted != "2" and time.monotonic() < deadline:
+    time.sleep(1)
+    counted = workers()
+if counted != "2":
+    sys.exit(f"the suite runs {counted} TaskProcessing workers, not AIO's own and a second one")
 print("the suite runs two TaskProcessing workers, AIO's own and the second")
 
 if not wanted:
