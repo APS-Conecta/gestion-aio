@@ -55,7 +55,9 @@ RETIRED = "luis.vera"  # retired with «Retirar» while the install runs
 CHOSEN = list(chosen(hardware()).values())  # «Revisar» lists them, and the progress names their containers so
 SWITCHES = {"isTalkEnabled": True, "officeSuite": "eurooffice", "isImaginaryEnabled": True, "isClamavEnabled": True,
             "isFulltextsearchEnabled": True, "isHarpEnabled": False,
-            "isDockerSocketProxyEnabled": False, "isWhiteboardEnabled": False, "aio_community_containers": "caddy",
+            "isDockerSocketProxyEnabled": False, "isWhiteboardEnabled": False,
+            # this stand-in's install ticks «IA local»: Ollama sits beside our Caddy in AIO's community containers
+            "aio_community_containers": "caddy ollama",
             "borg_backup_host_location": BACKUP_FOLDER, "borg_remote_repo": ""}
 
 
