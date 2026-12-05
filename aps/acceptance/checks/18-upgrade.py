@@ -143,10 +143,14 @@ if state.get("ai"):
     if "nextcloud-aio-ollama" not in running or "integration_openai" not in enabled:
         sys.exit("the upgrade left «IA local» broken: no running Ollama container or no enabled connector")
     model = json.loads((REPO / "aps" / "provisionador" / "model.json").read_text(encoding="utf-8"))["model"]
-    reply = machine(f"sudo docker exec nextcloud-aio-nextcloud curl -fsS --max-time 300 "
+    # The step waits for the tags alone (steps.local_ai's WAIT): the model loads only on the first completion that
+    # asks for it, and Ollama, one request at a time, answered 500 while it loaded (run 47522892162) — so the check
+    # asks again every 10 s, up to five minutes, as 20-suite asks after its containers' health, before it names the
+    # model that never answered.
+    reply = machine(f"for _ in $(seq 30); do sudo docker exec nextcloud-aio-nextcloud curl -fsS --max-time 120 "
                     f"-H 'Content-Type: application/json' "
                     f"-d '{json.dumps({'model': model, 'messages': [{'role': 'user', 'content': 'Diga hola.'}]})}' "
-                    f"{OLLAMA_URL}v1/chat/completions")
+                    f"{OLLAMA_URL}v1/chat/completions && exit 0; sleep 10; done; exit 1")
     if not json.loads(reply).get("choices"):
         sys.exit(f"the model {model} did not answer on the connector's address after the upgrade")
     if memory < MINIMUM_SERVER_GIB:
