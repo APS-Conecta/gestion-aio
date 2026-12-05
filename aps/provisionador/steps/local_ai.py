@@ -6,22 +6,29 @@ whenever the wizard is open, once «Instalar» was pressed too.
 On, our «ollama» community container (community-containers/ollama) runs beside Nextcloud through AIO's
 community-container switch, as Caddy does, with the GPU the suite port found: an NVIDIA one through the NVIDIA Container
 Toolkit, an AMD or Intel one through the DRI devices, otherwise the CPU. Ollama answers one request at a time (its
-definition says so) under a memory cap: what the server's memory leaves beside the suite's own floor. The model, the
-release's pin in model.json, is pulled by its tag and kept only at its pinned digest, and Nextcloud's OpenAI-compatible
-connector (integration_openai, a store app outside the Suite manifest, which the step gets through `apps.ensure`)
-points at Ollama with that model and its chat endpoint on: the suite then has a text-generation provider, and
-Estadística's nota appears.
+definition says so) with the Model's context, 8192 tokens, which its definition sets, under a memory cap: what the
+server's memory leaves beside the suite's own floor, on a server that reaches the minimum server, 12 GiB of memory on
+x86_64 with AVX2, which the step refuses below naming the minimum; the bootstrap's own 6 GiB floor stays the least for
+the rest of the suite. The model, the release's pin in model.json, is pulled by its tag and kept only at its pinned
+digest, and Nextcloud's OpenAI-compatible connector (integration_openai, a store app outside the Suite manifest, which
+the step gets through `apps.ensure`) points at Ollama with that model and its chat endpoint on, a 900 s request timeout
+and max_tokens of 1000, so «IA»'s chunk size is predictable, and the Model's thinking off, which would spend its tokens
+before it answers: the suite then has a text-generation provider, and Estadística's nota appears. «IA»
+(aps/provisionador/apps.json), the suite's app that works the Model, installs after the connector, and the
+establishment's Cargo list, the suite's Cargo groups' ids, is written into its app config, as ia#12's contract, and
+kept in step on a rerun.
 
 Off, the connector is disabled, so there is no provider, and the container stops and leaves AIO's list; its volume, with
-the model, stays. A Suite release pins Ollama's image (its definition's image_tag) and the model by digest, and only a
-release moves them: AIO's nightly job restarts the container on the same image, and nothing pulls the model again once
-Ollama holds it at its digest.
+the model, stays, and «IA» stays as installed, the manifest's own optional app. A Suite release pins Ollama's image (its
+definition's image_tag) and the model by digest, and only a release moves them: AIO's nightly job restarts the container
+on the same image, and nothing pulls the model again once Ollama holds it at its digest.
 """
 
 import json
 from pathlib import Path
 
-from steps import apps, configure, differences, until
+import teams
+from steps import DIFFERS, apps, configure, differences, until
 from suite import OLLAMA, OLLAMA_URL, Unreachable
 
 NAME = "IA local"
@@ -29,8 +36,18 @@ NEEDS = ("start",)
 MODEL = json.loads((Path(__file__).resolve().parents[1] / "model.json").read_text(encoding="utf-8"))  # tag, digest
 APP = "integration_openai"  # Nextcloud's OpenAI-compatible connector, a store app
 CONNECTOR = {"id": APP, "name": "Conector de la IA local", "source": "store"}  # as the Suite manifest would list it
+IA = "ia"  # «IA», the suite's app that works the Model, the Suite manifest's own optional app
+CARGOS = "cargos"  # «IA»'s app config key: the establishment's Cargo list, ia#12's contract
+# The least a server needs for the Model, #162's limits table ("Minimum server"), Nextcloud's local-model figures. The
+# bootstrap's own floor (aps/bootstrap/install.sh, MIN_MEMORY_GIB; the «IA local» tests hold this to it) stays the least
+# for the rest of the suite, and the Model's memory cap stays the server's memory less it.
+MINIMUM = {"memory_gib": 12, "x86_64": True, "avx2": True}
+# The connector's request timeout and answer length, #162's limits table, so «IA»'s chunk size is predictable, and the
+# Model's thinking off (the ticket's note of 2026-11-19: gemma4:e2b thinks by default and spends max_tokens before it
+# answers), as the connector's llm_extra_params carries it into every chat request.
 SETTINGS = {"apps": {APP: {"url": OLLAMA_URL + "v1", "default_completion_model_id": MODEL["model"],
-                           "chat_endpoint_enabled": "1"}}}
+                           "chat_endpoint_enabled": "1", "request_timeout": "900", "max_tokens": "1000",
+                           "llm_extra_params": "{\"reasoning_effort\": \"none\"}"}}}
 # The suite's own memory in GiB beside the AI: the bootstrap's floor (aps/bootstrap/install.sh, MIN_MEMORY_GIB; the
 # «IA local» tests hold this to it), the suite's peak with every component on.
 SUITE_MEMORY_GIB = 6
@@ -41,8 +58,8 @@ FOUND = {"nvidia": "El servidor tiene una GPU NVIDIA con su NVIDIA Container Too
          None: "El servidor no tiene ninguna GPU que la IA local pueda usar: usará el procesador y responderá más "
                "lento."}
 
-NO_MEMORY = ("El servidor tiene {} GiB de memoria y APS Conecta Gestión usa {} GiB: no queda memoria para la IA local. "
-             "Desactívela en «Revisar», o amplíe la memoria del servidor y presione «Reintentar».")
+BELOW_MINIMUM = ("El servidor no alcanza el mínimo de la IA local, {} GiB de memoria y un procesador x86_64 con AVX2. "
+                 "Desactívela en «Revisar», o amplíe el servidor y presione «Reintentar».").format(MINIMUM["memory_gib"])
 SILENT = "La IA local no responde. Presione «Reintentar» en unos minutos; si vuelve a ocurrir, contacte a APS Conecta."
 PULLING = "«IA local»: se descarga el modelo {}; puede tardar varios minutos."
 MOVED = ("El modelo {} que publica Ollama ya no es el que fija esta versión de APS Conecta Gestión, y la IA local no "
@@ -55,6 +72,8 @@ STILL_ON = ("La IA local sigue activa aunque se desactivó en «Revisar». Presi
             "contacte a APS Conecta.")
 DISABLED = ("El conector de la IA local no está activado en Nextcloud. Presione «Reintentar»; si vuelve a ocurrir, "
             "contacte a APS Conecta.")
+IA_DISABLED = ("La aplicación «IA» no está activada en Nextcloud. Presione «Reintentar»; si vuelve a ocurrir, "
+               "contacte a APS Conecta.")
 
 
 def held(suite):
@@ -79,6 +98,29 @@ def on(suite):
     return APP in apps.enabled(suite) or ollama(suite) is not None
 
 
+def fits(hardware):
+    """Whether the server reaches the minimum server for the Model, as the suite port reads it."""
+    return hardware["memory_gib"] >= MINIMUM["memory_gib"] and hardware["x86_64"] and hardware["avx2"]
+
+
+def cargos():
+    """The establishment's Cargo list for «IA», as ia#12's contract: the suite's Cargo groups' ids, not their names,
+    which a role's display name varies by centre type."""
+    return sorted(teams.ROLES)
+
+
+def write_cargos(suite):
+    """The Cargo list into «IA»'s app config, with the command ia#12's contract names: an array-typed key."""
+    suite.occ("config:app:set", IA, CARGOS, "--type=array", f"--value={json.dumps(cargos())}")
+
+
+def cargo_differs(suite):
+    """Whether Nextcloud holds the Cargo list in «IA»'s app config, as config:list answers it, in step with the
+    suite's Cargo groups."""
+    held = json.loads(suite.occ("config:list"))["apps"].get(IA, {}).get(CARGOS)
+    return [] if held == cargos() else [DIFFERS.format(f"{IA}.{CARGOS}")]
+
+
 def run(context):
     suite = context.suite
     if not context.ai:
@@ -87,10 +129,10 @@ def run(context):
         if ollama(suite) is not None:
             suite.switch_ollama(None)
         return []
-    memory = suite.hardware()["memory_gib"]
-    if memory <= SUITE_MEMORY_GIB:
-        return [NO_MEMORY.format(memory, SUITE_MEMORY_GIB)]
-    suite.switch_ollama({"gpu": suite.gpu(), "memory_gib": memory - SUITE_MEMORY_GIB})
+    hardware = suite.hardware()
+    if not fits(hardware):
+        return [BELOW_MINIMUM]
+    suite.switch_ollama({"gpu": suite.gpu(), "memory_gib": hardware["memory_gib"] - SUITE_MEMORY_GIB})
     models = until(lambda: held(suite), lambda found: found is not None, WAIT)
     if models is None:
         return [SILENT]
@@ -101,9 +143,10 @@ def run(context):
         suite.pull(MODEL["model"])
         if not pinned(suite.models()):
             return [MOVED.format(MODEL["model"])]
-    if failed := apps.ensure(context, CONNECTOR):
+    if failed := apps.ensure(context, CONNECTOR, IA):
         return failed
-    return configure(suite, SETTINGS)
+    write_cargos(suite)
+    return configure(suite, SETTINGS) + cargo_differs(suite)
 
 
 def check(context):
@@ -116,4 +159,6 @@ def check(context):
         return [MISSING.format(MODEL["model"])]
     if APP not in apps.enabled(suite):
         return [DISABLED]
-    return differences(suite, SETTINGS)
+    if not apps.installed(apps.BY_ID[IA], apps.enabled(suite), apps.read_lock(context)):
+        return [IA_DISABLED]
+    return differences(suite, SETTINGS) + cargo_differs(suite)
