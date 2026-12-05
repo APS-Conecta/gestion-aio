@@ -30,7 +30,7 @@ BUNDLE_SHA256=""
 # component on, plus 25%, rounded up to a whole GiB, core or GB (peaks.txt in the run's acceptance-hardware artifact):
 # memory and disk over the whole run; cores in the busiest minute after «Listo» (the stages after 17-install in
 # peaks.txt), as the install takes every core it gets and only runs longer on fewer. A run counts only if it is green
-# with no OOM kill and almost no full memory stall; otherwise raise MIN_MEMORY_GIB (it sizes the acceptance VM) and
+# with no OOM kill and almost no full memory stall; otherwise raise MIN_MEMORY_GIB and
 # measure again. Release run 41927261032 (4 cores, MemTotal 5.80 GiB) measured:
 #   memory  4.50 GiB: 4.50 × 1.25 = 5.6, so 6 GiB.
 #   cores   0.58 after «Listo», too thin a measure to go below the 2 the install keeps busy (1.97), so 2.
