@@ -134,6 +134,9 @@ $config->setDomain($in['domain'], true);
 # on, it joins AIO's community containers with AIO's NVIDIA switch as the GPU found asks and its memory cap among AIO's
 # secrets, and AIO's own code recreates and starts it, as AIO's start does; off, it stops, AIO removes it, keeping its
 # volume, and it leaves the list. AIO's start, every night too, then starts it with the suite only while it is listed.
+# This stand-in alone carries v1.1.0's switch with the NVIDIA flag written as the string the mastercontainer's reader
+# takes (PR #187's fix): as v1.1.0 shipped it, the switch crashed every real mastercontainer (run 47457925792), so no
+# v1.1.0 server could hold «IA local» on — this stand-in is the state v1.1.0 meant to leave.
 SWITCH_OLLAMA = r"""
 ini_set('display_errors', 'stderr');
 require '/var/www/docker-aio/php/vendor/autoload.php';
@@ -148,7 +151,9 @@ if (in_array('ollama', $config->aioCommunityContainers, true)) {
     $docker->StopContainer($ollama);
     $docker->DeleteContainer($ollama);
 }
-$config->enableNvidiaGpu = $in['on'] && $in['nvidia'];
+(function (bool $nvidia): void {
+    $this->set('enable_nvidia_gpu', $nvidia ? 'true' : 'false');
+})->call($config, $in['on'] && $in['nvidia']);
 if (!$in['on']) {
     $config->aioCommunityContainers = $others;
     exit(0);
