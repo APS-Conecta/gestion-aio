@@ -29,6 +29,7 @@ on:
       - aps/release/**
       - aps/theme/**
       - community-containers/caddy/**
+      - community-containers/speech/**
       - Containers/mastercontainer/**
       - php/**
   workflow_dispatch:
@@ -148,7 +149,7 @@ jobs:
           pinned="$(aps/release/build-image.sh "$SPEECH" aps/images/speech/Dockerfile aps/images/speech "$TAG" "$COMMIT" \
             linux/amd64,linux/arm64)"
           echo "pinned=$pinned" >> "$GITHUB_OUTPUT"
-      - name: Build the mastercontainer with our Nextcloud, Borg and Caddy images pinned, and the brand on AIO's page
+      - name: Build the mastercontainer with our Nextcloud, Borg, Caddy and Speech model images pinned, and the brand on AIO's page
         id: mastercontainer
         env:
           TAG: ${{ steps.release.outputs.tag }}
@@ -156,6 +157,7 @@ jobs:
           PINNED_NEXTCLOUD: ${{ steps.nextcloud.outputs.pinned }}
           PINNED_BORGBACKUP: ${{ steps.borgbackup.outputs.pinned }}
           PINNED_CADDY: ${{ steps.caddy.outputs.pinned }}
+          PINNED_SPEECH: ${{ steps.speech.outputs.pinned }}
         run: |
           pin() { # <containers file> <image@digest>: the image's image_tag becomes its digest
             jq --arg image "${2%@*}" --arg digest "${2#*@}" \
@@ -166,6 +168,7 @@ jobs:
           pin php/containers.json "$PINNED_NEXTCLOUD"
           pin php/containers.json "$PINNED_BORGBACKUP"
           pin community-containers/caddy/caddy.json "$PINNED_CADDY"
+          pin community-containers/speech/speech.json "$PINNED_SPEECH"
           aps/release/brand.sh
           pinned="$(aps/release/build-image.sh "$MASTERCONTAINER" Containers/mastercontainer/Dockerfile . "$TAG" "$COMMIT")"
           echo "pinned=$pinned" >> "$GITHUB_OUTPUT"
