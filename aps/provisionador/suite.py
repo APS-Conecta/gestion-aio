@@ -737,10 +737,15 @@ class Suite:
 
     @staticmethod
     def hardware():
-        """The CPU cores and the memory of this server, which runs the suite; the memory in GiB, rounded up as the
-        bootstrap's check rounds it."""
+        """The CPU cores, the memory and the CPU the Model needs of this server, which runs the suite; the memory in
+        GiB, rounded up as the bootstrap's check rounds it, and whether the CPU is x86_64 with AVX2, as /proc/cpuinfo's
+        flags report it (every core of a server carries the same flags)."""
         memory = os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES")
-        return {"cpus": len(os.sched_getaffinity(0)), "memory_gib": (memory + 2 ** 30 - 1) // 2 ** 30}
+        flags = [line for line in Path("/proc/cpuinfo").read_text(encoding="ascii").splitlines()
+                 if line.startswith("flags")]
+        return {"cpus": len(os.sched_getaffinity(0)), "memory_gib": (memory + 2 ** 30 - 1) // 2 ** 30,
+                "x86_64": os.uname().machine == "x86_64",
+                "avx2": bool(flags) and all("avx2" in line.split() for line in flags)}
 
     @staticmethod
     def gpu():
@@ -1099,7 +1104,8 @@ class FakeSuite:
         self.group_folders = {}  # by id: each group folder's mount point, its groups' permissions and its seeded files
         self.intravox_provisioned = False  # whether IntraVox's setup ran to the end once
         self.answering = True  # whether the suite's reverse proxy answers at its name
-        self.machine = {"cpus": 2, "memory_gib": 6}  # the server's hardware: install.sh's floors (Recording tests)
+        self.machine = {"cpus": 2, "memory_gib": 6, "x86_64": True, "avx2": True}  # the server's hardware:
+        # install.sh's floors (Recording tests) and a CPU the Model needs («IA local» tests)
         self.found_gpu = None  # the GPU the server offers Ollama: "nvidia", "dri" (AMD or Intel) or None, the CPU
         self.found_disks = [dict(self.SYSTEM_DISK)]  # the server's disks, as the suite port reads them
         self.mounts = []  # each disk the port mounted for good, in turn: (its id, its mount point)
@@ -1348,6 +1354,10 @@ class FakeSuite:
             self.system.update(settings.get("system", {}))
             for app, values in settings.get("apps", {}).items():
                 self.apps.setdefault(app, {}).update(values)
+            return ""
+        if args[0] == "config:app:set" and "--type=array" in args[3:]:
+            value = next(arg for arg in args[3:] if arg.startswith("--value="))
+            self.apps.setdefault(args[1], {})[args[2]] = json.loads(value[len("--value="):])
             return ""
         if args == ("status", "--output=json"):
             return json.dumps({"installed": True, "version": f"{self.nextcloud}.0.0.0"})
