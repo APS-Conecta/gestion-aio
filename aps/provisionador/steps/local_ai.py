@@ -24,6 +24,12 @@ The Speech model runs beside Ollama the same way, through our «speech» communi
 text on the server. Below it the step skips the container — the AI still works — and says why in the install summary.
 An Upgrade applies the same rule, for the step runs again as at the install.
 
+An upgrade of a server v1.1.0 left with «IA local» on, below the minimum server «IA» needs (the spec's Limits table),
+keeps «IA local» exactly as v1.1.0 ran it and installs no «IA» piece, so Assistant keeps its provider (the owner's
+ruling of 2026-11-19): the step's run below the minimum stays v1.1.0's, and «IA»'s pieces, which arrive with the
+release that carries them, belong after the connector in the not-below path alone. The summary «Revisar» shows under
+the choice, and the install's log, say why, naming the minimum.
+
 Off, the connector is disabled, so there is no provider, and the container stops and leaves AIO's list; its volume, with
 the model, stays, and «IA» stays as installed, the manifest's own optional app. A Suite release pins Ollama's image (its
 definition's image_tag) and the model by digest, and only a release moves them: AIO's nightly job restarts the container
@@ -55,6 +61,10 @@ SPEECH_MEMORY_GIB = 14
 # The suite's own memory in GiB beside the AI: the bootstrap's floor (aps/bootstrap/install.sh, MIN_MEMORY_GIB; the
 # «IA local» tests hold this to it), the suite's peak with every component on.
 SUITE_MEMORY_GIB = 6
+# The minimum server «IA» needs, the spec's Limits table (Nextcloud's local-model figures): 12 GiB of memory, a
+# 64-bit x86 processor with AVX2. «IA»'s pieces — the app after the connector, the Model's settings — arrive with the
+# release that carries them; this step's upgrade path below stays at v1.1.0's «IA local».
+MINIMUM_SERVER_GIB = 12
 WAIT = 2 * 60  # seconds Ollama may take to answer once its container started
 # What «Revisar» says the server offers the model, by the GPU the suite port found.
 FOUND = {"nvidia": "El servidor tiene una GPU NVIDIA con su NVIDIA Container Toolkit: la IA local la usará.",
@@ -64,6 +74,8 @@ FOUND = {"nvidia": "El servidor tiene una GPU NVIDIA con su NVIDIA Container Too
 
 BELOW_MINIMUM = ("El servidor no alcanza el mínimo de la IA local, {} GiB de memoria y un procesador x86_64 con AVX2. "
                  "Desactívela en «Revisar», o amplíe el servidor y presione «Reintentar».").format(MINIMUM["memory_gib"])
+BELOW = ("El servidor tiene {} GiB de memoria y «IA» necesita al menos {} GiB: la actualización mantiene la IA local "
+         "tal como está y no instala «IA».")
 NO_SPEECH = ("«IA local»: el modelo de voz no se instala: el servidor tiene {} GiB de memoria y se requieren al menos "
              "{} GiB. Amplíe la memoria del servidor y presione «Reintentar» para instalarlo.")
 SILENT = "La IA local no responde. Presione «Reintentar» en unos minutos; si vuelve a ocurrir, contacte a APS Conecta."
@@ -97,6 +109,13 @@ def settings(speech):
     if speech:
         app |= {"stt_url": SPEECH_URL + "v1", "default_stt_model_id": SPEECH_MODEL}
     return {"apps": {APP: app}}
+
+
+# What v1.1.0 left the connector with — the chat endpoint and the model, none of the tuning the release that carries
+# «IA» brings — which an upgrade below the minimum keeps it at, as the owner's ruling keeps «IA local» as v1.1.0 ran
+# it: «IA»'s pieces belong to the not-below path alone.
+KEPT = {"apps": {APP: {"url": OLLAMA_URL + "v1", "default_completion_model_id": MODEL["model"],
+                       "chat_endpoint_enabled": "1"}}}
 
 
 def held(suite):
@@ -166,6 +185,29 @@ def run(context):
             suite.switch_speech(False)
         return []
     hardware = suite.hardware()
+    # The owner's ruling of 2026-11-19: an upgrade of a server v1.1.0 left with «IA local» on, between the suite's
+    # own floor and the minimum server, keeps «IA local» exactly as v1.1.0 ran it — this step's own memory floor,
+    # cap, pin and connector — and installs no «IA» piece, so Assistant keeps its provider; the summary the operator
+    # reads says why. The step's run below the minimum therefore stays v1.1.0's, and «IA»'s pieces, which arrive with
+    # the release that carries them, belong after the connector in the not-below path alone.
+    if context.upgrade and SUITE_MEMORY_GIB < hardware["memory_gib"] < MINIMUM_SERVER_GIB:
+        context.log(BELOW.format(hardware["memory_gib"], MINIMUM_SERVER_GIB))
+        # v1.1.0's «IA local» alone: the cap, the pin and the connector at the settings v1.1.0 left, no Speech model
+        # — the server is below the Model's minimum — and none of «IA»'s pieces.
+        suite.switch_ollama({"gpu": suite.gpu(), "memory_gib": hardware["memory_gib"] - SUITE_MEMORY_GIB})
+        models = until(lambda: held(suite), lambda found: found is not None, WAIT)
+        if models is None:
+            return [SILENT]
+        if not pinned(models):
+            context.log(PULLING.format(MODEL["model"]))
+            # Ollama pulls by tag alone (it refuses a digest): once it re-tags the model, a fresh install pulls
+            # another digest and stops here, MOVED, until a release moves the pin.
+            suite.pull(MODEL["model"])
+            if not pinned(suite.models()):
+                return [MOVED.format(MODEL["model"])]
+        if failed := apps.ensure(context, CONNECTOR):
+            return failed
+        return configure(suite, KEPT)
     if not fits(hardware):
         return [BELOW_MINIMUM]
     wanted = speech_on(hardware["memory_gib"])
@@ -199,9 +241,13 @@ def check(context):
         return [MISSING.format(MODEL["model"])]
     if APP not in apps.enabled(suite):
         return [DISABLED]
+    memory = suite.hardware()["memory_gib"]
+    # An upgrade below the minimum server kept «IA local» as v1.1.0 ran it: the connector as v1.1.0 left it, with
+    # no «IA» piece and no Speech model to demand.
+    if context.upgrade and SUITE_MEMORY_GIB < memory < MINIMUM_SERVER_GIB:
+        return differences(suite, KEPT)
     if not apps.installed(apps.BY_ID[IA], apps.enabled(suite), apps.read_lock(context)):
         return [IA_DISABLED]
-    memory = suite.hardware()["memory_gib"]
     if speech_on(memory):
         if (speech(suite) or {}).get("state") != "running":
             return [SPEECH_STOPPED]

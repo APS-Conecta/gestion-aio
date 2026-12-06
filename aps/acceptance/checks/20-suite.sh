@@ -3,17 +3,19 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # The suite «Instalar» started runs at the name «Dirección» claimed: AIO started exactly the core, our Caddy image as
 # the reverse proxy and the chosen components (Talk's recording server among them when AIO's switch for it is on;
-# 70-talk checks the switch follows the hardware) and «IA local»'s community container when the operator ticked it
-# (17-install), each from an image the release pins by digest — ours in images.lock, a community container's in its
-# own definition, which the release's mastercontainer holds — and every one runs, healthy where it has a health check.
-# The machine's memory use is printed then.
+# 70-talk checks the switch follows the hardware) and «IA local»'s community container when the wizard has it on
+# (17-install ticks it; an upgrade from a release that installed it keeps it, which 18-upgrade checks), each from an
+# image the release pins by digest — ours in images.lock, a community container's in its own definition, which the
+# release's mastercontainer holds — and every one runs, healthy where it has a health check. The machine's memory
+# use is printed then.
 set -euo pipefail
 chosen=(nextcloud-aio-apache nextcloud-aio-caddy nextcloud-aio-clamav nextcloud-aio-database nextcloud-aio-eurooffice
   nextcloud-aio-fulltextsearch nextcloud-aio-imaginary nextcloud-aio-nextcloud
   nextcloud-aio-notify-push nextcloud-aio-redis nextcloud-aio-talk)
 aio='sudo docker exec nextcloud-aio-mastercontainer cat /mnt/docker-aio-config/data/configuration.json'
 [ "$("$MACHINE" "$aio" | jq -r '.isTalkRecordingEnabled // false')" != true ] || chosen+=(nextcloud-aio-talk-recording)
-# «IA local»'s container too, when the operator ticked it on «Revisar» (17-install): Ollama's.
+# «IA local»'s container too, when the wizard has it on — the operator ticked it on «Revisar» (17-install) or a
+# release that installed it left it on at an upgrade (18-upgrade): Ollama's.
 [ "$("$MACHINE" sudo cat /var/lib/aps-conecta/provisionador/state.json | jq -r '.ai // false')" != true ] \
   || chosen+=(nextcloud-aio-ollama)
 lock="$("$MACHINE" cat /opt/aps-conecta/gestion/images.lock)"

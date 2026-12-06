@@ -11,7 +11,16 @@ kept spreadsheet, nothing is uploaded and the people's step stays green througho
 «Almacenamiento» shows the backup destination AIO holds, which only AIO's page changes now. «Listo» follows as at the
 first install: the suite keeps its name and address, AIO's data folder on the same disk and mount point and its backup
 destination (run.sh's KEPT, as they stood before the upgrade), the passwords file is handed over again and the wizard
-closes."""
+closes.
+
+Where the previous release had «IA local» on (a test build in v1.1.0's state that ticked it, as run.sh's upgrade path
+installs it), the upgrade keeps it working: below the minimum server «IA» needs the summary under the choice on
+«Revisar» and the log both say why, naming the minimum, and no «IA» installs; at or above the minimum, «IA» installs
+where the release under test carries it (the manifest lists it), the model stays at the release's pin on the address
+the connector points at, and the connector stays on — so Assistant keeps its provider (whether the model ANSWERS is
+the pin's own question: the weights it names load on no runner, a defect this run found and the ticket records, the
+same before and after the upgrade); where the previous release had «IA local» off, the upgrade installs no AI piece
+at all."""
 
 import json
 import os
@@ -25,12 +34,15 @@ from urllib.parse import urlsplit
 REPO = Path(__file__).resolve().parents[3]
 sys.path[:0] = [str(REPO / "aps" / "acceptance"), str(REPO / "aps" / "provisionador")]
 import spreadsheet  # noqa: E402
-from browser import chromium, layout, machine, provisionador_file, provisionador_state, suite_name  # noqa: E402
+from browser import chromium, hardware, layout, machine, occ, provisionador_file, provisionador_state, suite_name  # noqa: E402
 from browser import verified, wizard_link  # noqa: E402
 from browser import XLSX, people_workbook, upload_people  # noqa: E402
 from playwright.sync_api import expect  # noqa: E402
+from steps.apps import MANIFEST  # noqa: E402
+from steps.local_ai import BELOW, MINIMUM_SERVER_GIB  # noqa: E402
 from steps.passwords import FILE  # noqa: E402
 from steps.people import NAME as ACCOUNTS  # noqa: E402
+from suite import OLLAMA_URL  # noqa: E402
 
 LISTO_WITHIN = 20  # minutes: the release's images alone can take several to download
 
@@ -70,6 +82,7 @@ version = machine("cat /opt/aps-conecta/gestion/VERSION").strip()
 if version != tag:
     sys.exit(f"the machine holds the bundle of {version}, not {tag}'s upgrade")
 name, state, kept = suite_name(), provisionador_state(), json.loads(Path(os.environ["KEPT"]).read_text())
+memory = hardware()["memory_gib"]  # an upgrade below the minimum server keeps «IA local» as it is and says why
 # the marking the one command's upgrade leaves, which it sets only over a finished, closed install
 if state.get("install", {}).get("upgrade") != tag:
     sys.exit(f"the wizard's state records no upgrade to {tag}: did the previous release's install ever finish?")
@@ -87,6 +100,10 @@ with chromium(pinned=[verified(url.hostname, url.port, printed)]) as browser:
     expect(page.locator("#log")).to_contain_text(f"Comienza la actualización a {tag}", timeout=60_000)
     page.screenshot(path=evidence / "actualizacion.png")
     reloaded, retried = reload_people(page, state, kept["backup"]), False
+    if state.get("ai") and memory < MINIMUM_SERVER_GIB:
+        # The upgrade of a server below the minimum «IA» needs: the summary under the choice says so, naming it
+        expect(page.locator("#ai p")).to_have_text(BELOW.format(memory, MINIMUM_SERVER_GIB))
+        page.screenshot(path=evidence / "ia-local.png")
     deadline = time.monotonic() + LISTO_WITHIN * 60
     while not page.locator("#listo").is_visible():
         states = step_states(page)
@@ -103,6 +120,8 @@ with chromium(pinned=[verified(url.hostname, url.port, printed)]) as browser:
             sys.exit(f"no «Listo» within {LISTO_WITHIN} minutes: {page.inner_text('#install-status')}\n"
                      f"{page.inner_text('#steps')}")
         page.wait_for_timeout(2000)
+    if state.get("ai") and memory < MINIMUM_SERVER_GIB:
+        expect(page.locator("#log")).to_contain_text(BELOW.format(memory, MINIMUM_SERVER_GIB))
     expect(page.locator("#suite-address")).to_have_text(f"https://{name}")
     expect(page.locator("#backups-place")).to_contain_text(kept["backup"])
     page.screenshot(path=evidence / "listo.png")
@@ -114,6 +133,35 @@ with chromium(pinned=[verified(url.hostname, url.port, printed)]) as browser:
 
 if handed != provisionador_file(FILE):
     sys.exit("the passwords file the upgrade handed over is not the machine's copy")
+# What the upgrade left of the AI: «IA local» kept as the previous release ran it — its Ollama container running, the
+# model at the digest the release pins, the connector on — «IA» installed only where the release under test carries
+# it on a server at its minimum, and no AI piece at all where the previous release had «IA local» off. The settings
+# and Cargo list «IA»'s own step brings — the app after the connector, the Model's context, the request timeout,
+# max_tokens — belong to the release that carries them (#167); this check takes «IA»'s presence as its part of the
+# upgrade's work. The model's ANSWER is not asked: the weights the registry serves at this release's pin never load
+# on the pinned Ollama — every completion dies in the runner ("Gemma4Assistant requires ctx_other to be set",
+# killed; run 47526373623's Ollama log, its thirty retries all 500) — a defect of the pin itself, the same on a fresh
+# v1.1.0 install, recorded on the ticket; what the upgrade owns is that it changes nothing of it.
+enabled = set(json.loads(occ("app:list --output=json"))["enabled"])
+running = set(machine("sudo docker ps --format '{{.Names}}'").split())
+carries = any(app["id"] == "ia" for app in MANIFEST)  # the release under test's manifest: «IA» once it ships
+if state.get("ai"):
+    if "nextcloud-aio-ollama" not in running or "integration_openai" not in enabled:
+        sys.exit("the upgrade left «IA local» broken: no running Ollama container or no enabled connector")
+    pin = json.loads((REPO / "aps" / "provisionador" / "model.json").read_text(encoding="utf-8"))
+    held = {entry["name"]: f"sha256:{entry['digest']}" for entry in json.loads(
+        machine(f"sudo docker exec nextcloud-aio-nextcloud curl -fsS --max-time 120 {OLLAMA_URL}api/tags"))["models"]}
+    if held.get(pin["model"]) != pin["digest"]:
+        sys.exit(f"the upgrade left the model {pin['model']} off the release's pin: {held.get(pin['model'])}")
+    if memory < MINIMUM_SERVER_GIB:
+        if "ia" in enabled:
+            sys.exit("the upgrade installed «IA» on a server below the minimum it needs")
+    elif carries and "ia" not in enabled:
+        sys.exit("the upgrade installed no «IA» on a server at its minimum, though this release carries it")
+    print(f"«IA local» kept working through the upgrade at {memory} GiB, its model at the release's pin, "
+          f"{'with «IA» installed' if 'ia' in enabled else 'with no «IA» installed'}")
+elif "ia" in enabled or "integration_openai" in enabled or "nextcloud-aio-ollama" in running:
+    sys.exit("the upgrade installed an AI piece although the previous release had «IA local» off")
 after = provisionador_state()
 if after["address"]["name"] != state["address"]["name"]:
     sys.exit(f"the upgrade changed the suite's name: {state['address']['name']} → {after['address']['name']}")
