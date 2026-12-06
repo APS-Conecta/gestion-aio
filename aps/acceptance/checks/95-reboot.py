@@ -159,7 +159,7 @@ if provisionador_state().get("ai"):
     while ia.tasks():
         if time.monotonic() > deadline:
             sys.exit(f"the Edition's step under way did not finish within {PAUSED // 60} minutes of the window "
-                     "ending, leaving {len(ia.tasks())} task in flight")
+                     f"ending, leaving {len(ia.tasks())} task in flight")
         time.sleep(PAUSE)
     print("the Edition's Run stopped between two steps, its Readings and Resumen unfinished: the reboot interrupts it")
 

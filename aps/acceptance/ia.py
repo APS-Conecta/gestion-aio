@@ -122,9 +122,12 @@ def tick():
 
 
 def tasks():
-    """The app's tasks in TaskProcessing now, not the Model's health probe: the Run steps asked and not yet taken."""
+    """The app's tasks in TaskProcessing now, not the Model's health probe: the Run steps in flight, asked or
+    running — the occ list keeps every task the app ever asked, the finished ones too, so only a status a task
+    still in flight carries counts (Task::statusToString)."""
     return [task for task in json.loads(occ("taskprocessing:task:list --appId=ia --output=json"))
-            if task["customId"] != PROBE]
+            if task["customId"] != PROBE
+            and task["status"] in ("STATUS_UNKNOWN", "STATUS_SCHEDULED", "STATUS_RUNNING")]
 
 
 def suite():
