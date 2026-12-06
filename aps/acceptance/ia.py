@@ -58,11 +58,12 @@ _suite = None  # the suite's name, read once
 
 
 def ocs(user, password, method, path, body=None):
-    """One OCS call of the person's own client at the suite's name, answered as its status and data; it fails the
-    check when Nextcloud answers no OCS data at all."""
+    """One OCS call of the person's own client at the suite's name, asked as JSON — a client that does not ask
+    gets the OCS envelope as XML — and answered as its status and data; it fails the check when Nextcloud answers
+    no OCS data at all."""
     global _suite
     _suite = _suite or f"https://{suite_name()}"
-    status, text = as_person(user, password, method, f"{_suite}/ocs/v2.php{path}",
+    status, text = as_person(user, password, method, f"{_suite}/ocs/v2.php{path}?format=json",
                              None if body is None else json.dumps(body).encode(),
                              None if body is None else {"Accept": "application/json",
                                                          "Content-Type": "application/json"})
