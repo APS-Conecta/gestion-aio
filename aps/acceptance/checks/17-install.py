@@ -11,7 +11,9 @@ backup, which may go to either disk, waits for the operator's choice, «Continua
 over SSH, refuses AIO's key, which the page shows, until it is authorized there and then answers with Borg, and the
 operator goes back to the backup folder, then to «Revisar», which summarises the centre's address, the teams, the
 people, the cargo accounts, the components, where the staff's files go and that the backup goes to the backup folder,
-and offers «Recursos Humanos» off among the optional apps, which the operator ticks; «Instalar» shows each step and,
+and offers «Recursos Humanos» off among the optional apps, which the operator ticks, and «IA local» off, which the
+operator ticks too, and «IA» off among the optional apps when the manifest offers it (#167), which the operator ticks
+with it (84-ia checks the Model's work); «Instalar» shows each step and,
 once AIO runs our components, each container's progress live, and below them «Registro de la instalación», which logs
 the suite's start as it runs. Meanwhile the operator goes back to «Equipos», ticks a person who left and presses
 «Retirar», then confirms: the install applies the people as they were at «Instalar», so that person can still store a
@@ -60,10 +62,13 @@ DECLARED = teams.declare(SECTORS, PROGRAMS)
 CSV = "".join(";".join(row) + "\r\n" for row in (spreadsheet.COLUMNS, *PEOPLE)).encode("cp1252")
 RETIRED = "luis.vera"  # retired with «Retirar» while the install runs
 CHOSEN = list(chosen(hardware()).values())  # «Revisar» lists them, and the progress names their containers so
+# As «Revisar» leaves them: every component on, every other optional container off, «IA local»'s community
+# container beside Caddy's (AIO joins the community containers with spaces), and nightly backups to the backup folder.
 SWITCHES = {"isTalkEnabled": True, "officeSuite": "eurooffice", "isImaginaryEnabled": True, "isClamavEnabled": True,
             "isFulltextsearchEnabled": True, "isHarpEnabled": False,
-            "isDockerSocketProxyEnabled": False, "isWhiteboardEnabled": False, "aio_community_containers": "caddy",
-            "borg_backup_host_location": BACKUP_FOLDER, "borg_remote_repo": ""}
+            "isDockerSocketProxyEnabled": False, "isWhiteboardEnabled": False,
+            "aio_community_containers": "caddy ollama", "borg_backup_host_location": BACKUP_FOLDER,
+            "borg_remote_repo": ""}
 
 
 def whole(page, path):
@@ -188,6 +193,13 @@ with tempfile.TemporaryDirectory() as tmp, chromium(pinned=[verified(url.hostnam
     ticked = page.locator(f"#optional-apps input[value={HR_APP}]")
     expect(ticked).not_to_be_checked()
     ticked.check()
+    local = page.locator("#ai input")  # «IA local», off by default: its step runs the Model's community container
+    expect(local).not_to_be_checked()
+    local.check()
+    offered = page.locator("#optional-apps input[value=ia]")  # «IA», the manifest's own optional app, with it (#167)
+    if offered.count():
+        expect(offered).not_to_be_checked()
+        offered.check()
     whole(page, evidence / "revisar.png")
 
     page.route(dropped, lambda route: route.abort("namenotresolved"))  # a resolver that drops the name's answer
