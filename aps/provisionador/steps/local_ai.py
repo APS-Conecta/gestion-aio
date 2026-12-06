@@ -18,6 +18,12 @@ before it answers: the suite then has a text-generation provider, and Estadísti
 establishment's Cargo list, the suite's Cargo groups' ids, is written into its app config, as ia#12's contract, and
 kept in step on a rerun.
 
+The Speech model runs beside Ollama the same way, through our «speech» community container
+(community-containers/speech), on a server with at least 14 GiB of memory: the connector gains the speech address
+(integration_openai's `stt_url`, its audio-to-text provider's own) and the model's name, so Spanish speech turns into
+text on the server. Below it the step skips the container — the AI still works — and says why in the install summary.
+An Upgrade applies the same rule, for the step runs again as at the install.
+
 Off, the connector is disabled, so there is no provider, and the container stops and leaves AIO's list; its volume, with
 the model, stays, and «IA» stays as installed, the manifest's own optional app. A Suite release pins Ollama's image (its
 definition's image_tag) and the model by digest, and only a release moves them: AIO's nightly job restarts the container
@@ -29,7 +35,7 @@ from pathlib import Path
 
 import teams
 from steps import DIFFERS, apps, configure, differences, until
-from suite import OLLAMA, OLLAMA_URL, Unreachable
+from suite import OLLAMA, OLLAMA_URL, SPEECH, SPEECH_URL, Unreachable
 
 NAME = "IA local"
 NEEDS = ("start",)
@@ -38,16 +44,14 @@ APP = "integration_openai"  # Nextcloud's OpenAI-compatible connector, a store a
 CONNECTOR = {"id": APP, "name": "Conector de la IA local", "source": "store"}  # as the Suite manifest would list it
 IA = "ia"  # «IA», the suite's app that works the Model, the Suite manifest's own optional app
 CARGOS = "cargos"  # «IA»'s app config key: the establishment's Cargo list, ia#12's contract
+SPEECH_MODEL = "parakeet"  # the Speech model's name, as the connector sends it; the image takes any name (one model)
 # The least a server needs for the Model, #162's limits table ("Minimum server"), Nextcloud's local-model figures. The
 # bootstrap's own floor (aps/bootstrap/install.sh, MIN_MEMORY_GIB; the «IA local» tests hold this to it) stays the least
 # for the rest of the suite, and the Model's memory cap stays the server's memory less it.
 MINIMUM = {"memory_gib": 12, "x86_64": True, "avx2": True}
-# The connector's request timeout and answer length, #162's limits table, so «IA»'s chunk size is predictable, and the
-# Model's thinking off (the ticket's note of 2026-11-19: gemma4:e2b thinks by default and spends max_tokens before it
-# answers), as the connector's llm_extra_params carries it into every chat request.
-SETTINGS = {"apps": {APP: {"url": OLLAMA_URL + "v1", "default_completion_model_id": MODEL["model"],
-                           "chat_endpoint_enabled": "1", "request_timeout": "900", "max_tokens": "1000",
-                           "llm_extra_params": "{\"reasoning_effort\": \"none\"}"}}}
+# The least a server needs to run the Speech model beside the suite and the Model (spec APS-Conecta/ia#53: 1.3 GiB of
+# memory for it); the acceptance VM sizes itself to this floor (aps/acceptance/run.sh).
+SPEECH_MEMORY_GIB = 14
 # The suite's own memory in GiB beside the AI: the bootstrap's floor (aps/bootstrap/install.sh, MIN_MEMORY_GIB; the
 # «IA local» tests hold this to it), the suite's peak with every component on.
 SUITE_MEMORY_GIB = 6
@@ -60,6 +64,8 @@ FOUND = {"nvidia": "El servidor tiene una GPU NVIDIA con su NVIDIA Container Too
 
 BELOW_MINIMUM = ("El servidor no alcanza el mínimo de la IA local, {} GiB de memoria y un procesador x86_64 con AVX2. "
                  "Desactívela en «Revisar», o amplíe el servidor y presione «Reintentar».").format(MINIMUM["memory_gib"])
+NO_SPEECH = ("«IA local»: el modelo de voz no se instala: el servidor tiene {} GiB de memoria y se requieren al menos "
+             "{} GiB. Amplíe la memoria del servidor y presione «Reintentar» para instalarlo.")
 SILENT = "La IA local no responde. Presione «Reintentar» en unos minutos; si vuelve a ocurrir, contacte a APS Conecta."
 PULLING = "«IA local»: se descarga el modelo {}; puede tardar varios minutos."
 MOVED = ("El modelo {} que publica Ollama ya no es el que fija esta versión de APS Conecta Gestión, y la IA local no "
@@ -72,8 +78,25 @@ STILL_ON = ("La IA local sigue activa aunque se desactivó en «Revisar». Presi
             "contacte a APS Conecta.")
 DISABLED = ("El conector de la IA local no está activado en Nextcloud. Presione «Reintentar»; si vuelve a ocurrir, "
             "contacte a APS Conecta.")
+SPEECH_STOPPED = ("El contenedor del modelo de voz no está en ejecución. Presione «Reintentar»; si vuelve a ocurrir, "
+                  "contacte a APS Conecta.")
+SPEECH_STILL_ON = ("El modelo de voz sigue instalado aunque el servidor tiene {} GiB de memoria y se requieren al "
+                   "menos {} GiB. Presione «Reintentar»; si vuelve a ocurrir, contacte a APS Conecta.")
 IA_DISABLED = ("La aplicación «IA» no está activada en Nextcloud. Presione «Reintentar»; si vuelve a ocurrir, "
                "contacte a APS Conecta.")
+
+
+# The connector's request timeout and answer length, #162's limits table, so «IA»'s chunk size is predictable, and the
+# Model's thinking off (the ticket's note of 2026-11-19: gemma4:e2b thinks by default and spends max_tokens before it
+# answers), as the connector's llm_extra_params carries it into every chat request, with or without the Speech model.
+def settings(speech):
+    """What occ config:import sets on the connector: Ollama's chat endpoint and the release's model, tuned for long
+    documents, and the Speech model's address and name when `speech`, the memory rule, switched it on."""
+    app = {"url": OLLAMA_URL + "v1", "default_completion_model_id": MODEL["model"], "chat_endpoint_enabled": "1",
+           "request_timeout": "900", "max_tokens": "1000", "llm_extra_params": "{\"reasoning_effort\": \"none\"}"}
+    if speech:
+        app |= {"stt_url": SPEECH_URL + "v1", "default_stt_model_id": SPEECH_MODEL}
+    return {"apps": {APP: app}}
 
 
 def held(suite):
@@ -93,9 +116,20 @@ def ollama(suite):
     return next((c for c in suite.containers() if c["id"] == OLLAMA), None)
 
 
+def speech(suite):
+    """The Speech model's container as AIO lists it, or None when AIO does not run it."""
+    return next((c for c in suite.containers() if c["id"] == SPEECH), None)
+
+
+def speech_on(memory_gib):
+    """Whether the memory rule runs the Speech model: a server with this much memory, in GiB, can afford it beside
+    the suite and the Model."""
+    return memory_gib >= SPEECH_MEMORY_GIB
+
+
 def on(suite):
-    """Whether any part of the AI is on: the connector or Ollama's container."""
-    return APP in apps.enabled(suite) or ollama(suite) is not None
+    """Whether any part of the AI is on: the connector, Ollama's container or the Speech model's."""
+    return APP in apps.enabled(suite) or ollama(suite) is not None or speech(suite) is not None
 
 
 def fits(hardware):
@@ -128,11 +162,17 @@ def run(context):
             suite.occ("app:disable", APP)
         if ollama(suite) is not None:
             suite.switch_ollama(None)
+        if speech(suite) is not None:
+            suite.switch_speech(False)
         return []
     hardware = suite.hardware()
     if not fits(hardware):
         return [BELOW_MINIMUM]
+    wanted = speech_on(hardware["memory_gib"])
+    if not wanted:  # the AI still works: the skip is no failure, and the install summary says why
+        context.log(NO_SPEECH.format(hardware["memory_gib"], SPEECH_MEMORY_GIB))
     suite.switch_ollama({"gpu": suite.gpu(), "memory_gib": hardware["memory_gib"] - SUITE_MEMORY_GIB})
+    suite.switch_speech(wanted)
     models = until(lambda: held(suite), lambda found: found is not None, WAIT)
     if models is None:
         return [SILENT]
@@ -146,7 +186,7 @@ def run(context):
     if failed := apps.ensure(context, CONNECTOR, IA):
         return failed
     write_cargos(suite)
-    return configure(suite, SETTINGS) + cargo_differs(suite)
+    return configure(suite, settings(wanted)) + cargo_differs(suite)
 
 
 def check(context):
@@ -161,4 +201,10 @@ def check(context):
         return [DISABLED]
     if not apps.installed(apps.BY_ID[IA], apps.enabled(suite), apps.read_lock(context)):
         return [IA_DISABLED]
-    return differences(suite, SETTINGS) + cargo_differs(suite)
+    memory = suite.hardware()["memory_gib"]
+    if speech_on(memory):
+        if (speech(suite) or {}).get("state") != "running":
+            return [SPEECH_STOPPED]
+    elif speech(suite) is not None:
+        return [SPEECH_STILL_ON.format(memory, SPEECH_MEMORY_GIB)]
+    return differences(suite, settings(speech_on(memory))) + cargo_differs(suite)
