@@ -20,9 +20,10 @@ own reading of their state, as its page lists them. The server's cores and memor
 here too, as are the GPU «IA local» can use and the disks «Almacenamiento» lists. Before AIO's start, the
 «Almacenamiento» step has the port mount the files disk for good (an /etc/fstab entry, an immutable empty mount point,
 the mount) and start the mastercontainer again through the bundle's start, which hands AIO the staff's files folder.
-Every later install step runs occ in the Nextcloud container; «IA local» switches our «ollama» community container on or
-off through AIO's own code in its mastercontainer, as AIO's start would, and asks Ollama, through Nextcloud's container,
-which models it holds and to pull one. The apps step downloads App releases from GitHub, without a token, and unpacks
+Every later install step runs occ in the Nextcloud container; «IA local» switches its community containers on or
+off through AIO's own code in its mastercontainer, as AIO's start would — Ollama's and, on a server with memory enough
+for it, the Speech model's — and asks Ollama, through Nextcloud's container, which models it holds and to pull one.
+The apps step downloads App releases from GitHub, without a token, and unpacks
 the ones it verified into Nextcloud's custom_apps; the theme step places the theme folder in Nextcloud's themes folder,
 which upstream's updates keep, and the theme and apps steps have aps/images/nextcloud/browser-texts.php build the
 browser's texts.
@@ -133,6 +134,8 @@ OFFICE_SUITES = {"collabora", "onlyoffice", "eurooffice"}  # AIO's office suites
 OLLAMA = "nextcloud-aio-ollama"  # «IA local»'s container, as community-containers/ollama names it
 OLLAMA_URL = f"http://{OLLAMA}:11434/"  # Ollama, as Nextcloud reaches it inside the suite
 OLLAMA_API = OLLAMA_URL + "api/"  # Ollama's own API
+SPEECH = "nextcloud-aio-speech"  # the Speech model's container, as community-containers/speech names it
+SPEECH_URL = f"http://{SPEECH}:8000/"  # the Speech model, as Nextcloud reaches it inside the suite
 OLLAMA_FAILED = ("La IA local no pudo {}. Presione «Reintentar»; si vuelve a ocurrir, contacte a APS Conecta.")
 PULL_WAIT = 2 * 60 * 60  # seconds a model's pull may take
 VENDORS = {"0x1002": "AMD", "0x8086": "Intel"}  # the PCI vendors whose GPUs Ollama reaches through the DRI devices
@@ -233,14 +236,12 @@ echo \AIO\DependencyInjection::GetContainer()->get(\AIO\Data\ConfigurationManage
 """
 
 
-# «IA local»'s switch of our «ollama» community container (community-containers/ollama), from the JSON object on stdin:
-# on, it joins AIO's community containers with AIO's NVIDIA switch as the GPU found asks and its memory cap among AIO's
-# secrets, and AIO's own code recreates and starts it, as AIO's start does; off, it stops, AIO removes it, keeping its
-# volume, and it leaves the list. AIO's start, every night too, then starts it with the suite only while it is listed.
-# AIO's NVIDIA flag reaches the configuration as the string its reader takes (upstream's property writes a boolean the
-# reader's `: string` return refuses, so the switch — the flag's only writer — writes the key itself, as the secret
-# below does); v1.1.0 assigned the property and every real mastercontainer answered the switch with a fatal error.
-SWITCH_OLLAMA = r"""
+# «IA local»'s switch of its community containers (community-containers/ollama and community-containers/speech),
+# from the JSON object on stdin: on, the named container joins AIO's community containers — with AIO's NVIDIA switch
+# as the GPU found asks and its memory cap among AIO's secrets when it takes one — and AIO's own code recreates and
+# starts it, as AIO's start does; off, it stops, AIO removes it, keeping its volume, and it leaves the list. AIO's
+# start, every night too, then starts it with the suite only while it is listed.
+SWITCH_CONTAINER = r"""
 ini_set('display_errors', 'stderr');
 require '/var/www/docker-aio/php/vendor/autoload.php';
 $di = \AIO\DependencyInjection::GetContainer();
@@ -248,29 +249,37 @@ $config = $di->get(\AIO\Data\ConfigurationManager::class);
 $docker = $di->get(\AIO\Docker\DockerActionManager::class);
 $fetcher = $di->get(\AIO\ContainerDefinitionFetcher::class);
 $in = json_decode(stream_get_contents(STDIN), true, 4, JSON_THROW_ON_ERROR);
-$others = array_values(array_filter($config->aioCommunityContainers, fn($c) => $c !== '' && $c !== 'ollama'));
-if (in_array('ollama', $config->aioCommunityContainers, true)) {
-    $ollama = $fetcher->GetContainerById('nextcloud-aio-ollama');
-    $docker->StopContainer($ollama);
-    $docker->DeleteContainer($ollama);
+$name = $in['container'];
+$id = 'nextcloud-aio-' . $name;
+$others = array_values(array_filter($config->aioCommunityContainers, fn($c) => $c !== '' && $c !== $name));
+if (in_array($name, $config->aioCommunityContainers, true)) {
+    $container = $fetcher->GetContainerById($id);
+    $docker->StopContainer($container);
+    $docker->DeleteContainer($container);
 }
-(function (bool $nvidia): void {
-    $this->set('enable_nvidia_gpu', $nvidia ? 'true' : 'false');
-})->call($config, $in['on'] && $in['nvidia']);
+if ($name === 'ollama') {  // the only one of the two the GPU reaches: the Speech model runs on the CPU alone.
+    // AIO's own code reads this switch while it creates the container, and the value it stores must read back a
+    // string ('true' or none), for a boolean breaks the getter's type and AIO's start with it.
+    (function (bool $gpu): void {
+        $this->set('enable_nvidia_gpu', $gpu ? 'true' : '');
+    })->call($config, $in['on'] && $in['nvidia']);
+}
 if (!$in['on']) {
     $config->aioCommunityContainers = $others;
     exit(0);
 }
-(function (string $memory): void {
-    $this->set('secrets', array_merge($this->get('secrets', []), ['OLLAMA_MEMORY_LIMIT' => $memory]));
-})->call($config, $in['memory']);
-$config->aioCommunityContainers = [...$others, 'ollama'];
-$ollama = $fetcher->GetContainerById('nextcloud-aio-ollama');
-$docker->CreateVolumes($ollama);
-$docker->PullImage($ollama, true);
-$docker->CreateContainer($ollama);
-$docker->StartContainer($ollama);
-$docker->ConnectContainerToNetwork($ollama);
+if (isset($in['memory'])) {
+    (function (string $secret, string $memory): void {
+        $this->set('secrets', array_merge($this->get('secrets', []), [$secret => $memory]));
+    })->call($config, strtoupper($name) . '_MEMORY_LIMIT', $in['memory']);
+}
+$config->aioCommunityContainers = [...$others, $name];
+$container = $fetcher->GetContainerById($id);
+$docker->CreateVolumes($container);
+$docker->PullImage($container, true);
+$docker->CreateContainer($container);
+$docker->StartContainer($container);
+$docker->ConnectContainerToNetwork($container);
 """
 
 
@@ -728,10 +737,15 @@ class Suite:
 
     @staticmethod
     def hardware():
-        """The CPU cores and the memory of this server, which runs the suite; the memory in GiB, rounded up as the
-        bootstrap's check rounds it."""
+        """The CPU cores, the memory and the CPU the Model needs of this server, which runs the suite; the memory in
+        GiB, rounded up as the bootstrap's check rounds it, and whether the CPU is x86_64 with AVX2, as /proc/cpuinfo's
+        flags report it (every core of a server carries the same flags)."""
         memory = os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES")
-        return {"cpus": len(os.sched_getaffinity(0)), "memory_gib": (memory + 2 ** 30 - 1) // 2 ** 30}
+        flags = [line for line in Path("/proc/cpuinfo").read_text(encoding="ascii").splitlines()
+                 if line.startswith("flags")]
+        return {"cpus": len(os.sched_getaffinity(0)), "memory_gib": (memory + 2 ** 30 - 1) // 2 ** 30,
+                "x86_64": os.uname().machine == "x86_64",
+                "avx2": bool(flags) and all("avx2" in line.split() for line in flags)}
 
     @staticmethod
     def gpu():
@@ -870,9 +884,16 @@ class Suite:
         or, with None, off: it stops and AIO no longer runs it, and its volume, with the models, stays. AIO's own code
         pulls its pinned image, which can take minutes."""
         on = settings is not None
-        self.mastercontainer("php", "-r", SWITCH_OLLAMA, stdin=json.dumps({
-            "on": on, "nvidia": on and settings["gpu"] == "nvidia",
+        self.mastercontainer("php", "-r", SWITCH_CONTAINER, stdin=json.dumps({
+            "container": "ollama", "on": on, "nvidia": on and settings["gpu"] == "nvidia",
             "memory": str(settings["memory_gib"] * 2 ** 30) if on else ""}), timeout=30 * 60)
+
+    def switch_speech(self, on):
+        """The Speech model's container on or off: on, it joins AIO's community containers and AIO's own code
+        recreates and starts it, as AIO's start does; off, it stops and AIO removes it, and it leaves the list (it has
+        no volume). AIO's own code pulls its pinned image, which can take minutes."""
+        self.mastercontainer("php", "-r", SWITCH_CONTAINER, stdin=json.dumps({"container": "speech", "on": on}),
+                             timeout=30 * 60)
 
     def models(self):
         """The models Ollama holds, each tag's digest as its registry names it; Unreachable while it does not
@@ -1083,7 +1104,8 @@ class FakeSuite:
         self.group_folders = {}  # by id: each group folder's mount point, its groups' permissions and its seeded files
         self.intravox_provisioned = False  # whether IntraVox's setup ran to the end once
         self.answering = True  # whether the suite's reverse proxy answers at its name
-        self.machine = {"cpus": 2, "memory_gib": 6}  # the server's hardware: install.sh's floors (Recording tests)
+        self.machine = {"cpus": 2, "memory_gib": 6, "x86_64": True, "avx2": True}  # the server's hardware:
+        # install.sh's floors (Recording tests) and a CPU the Model needs («IA local» tests)
         self.found_gpu = None  # the GPU the server offers Ollama: "nvidia", "dri" (AMD or Intel) or None, the CPU
         self.found_disks = [dict(self.SYSTEM_DISK)]  # the server's disks, as the suite port reads them
         self.mounts = []  # each disk the port mounted for good, in turn: (its id, its mount point)
@@ -1091,6 +1113,7 @@ class FakeSuite:
         self.files_at_start = None  # where AIO kept the staff's files when its start was last pressed
         self.restarts = 0  # how often the mastercontainer was started again for a new files folder
         self.ollama = None  # the settings «IA local»'s container runs with, None while it is off
+        self.speech = False  # whether the Speech model's container runs, as the memory rule switched it on
         self.volumes = set()  # the Docker volumes «IA local» made, which outlive its container
         self.registry = {}  # what Ollama's registry serves, each model's tag with its digest
         self.pulled = {}  # the models Ollama holds in its volume, each tag with its digest
@@ -1213,6 +1236,15 @@ class FakeSuite:
             self.volumes.add("nextcloud_aio_ollama")
             self.states[OLLAMA] = ("IA local (Ollama)", "running")
 
+    def switch_speech(self, on):
+        """The Speech model's container, as AIO creates and starts it, or stops and removes it: it has no volume."""
+        self._outage_guard()
+        self.speech = on
+        if not on:
+            self.states.pop(SPEECH, None)
+        else:
+            self.states[SPEECH] = ("IA local (modelo de voz)", "running")
+
     def _ollama_answers(self):
         self._outage_guard("nextcloud")
         if self.states.get(OLLAMA, (None, None))[1] != "running":
@@ -1322,6 +1354,10 @@ class FakeSuite:
             self.system.update(settings.get("system", {}))
             for app, values in settings.get("apps", {}).items():
                 self.apps.setdefault(app, {}).update(values)
+            return ""
+        if args[0] == "config:app:set" and "--type=array" in args[3:]:
+            value = next(arg for arg in args[3:] if arg.startswith("--value="))
+            self.apps.setdefault(args[1], {})[args[2]] = json.loads(value[len("--value="):])
             return ""
         if args == ("status", "--output=json"):
             return json.dumps({"installed": True, "version": f"{self.nextcloud}.0.0.0"})

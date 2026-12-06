@@ -35,6 +35,7 @@ import brand
 import provisionador
 import runner
 import steps
+import teams
 from steps import apps, cargo_accounts, folders, local_ai, people, start, welcome
 from suite import FakeSuite
 
@@ -522,6 +523,7 @@ DEFAULT_APPS = {app["id"] for app in apps.MANIFEST if not app.get("optional")}
 OPTIONAL_APPS = {app["id"] for app in apps.MANIFEST if app.get("optional")}
 APPS_STEP = "Aplicaciones"
 PIN = json.loads((HERE / "model.json").read_text(encoding="utf-8"))  # the release's model, by its tag and digest
+SPEECH = "nextcloud-aio-speech"  # «IA local»'s Speech model container, as community-containers/speech names it
 versions = itertools.count(1)
 
 
@@ -1781,7 +1783,7 @@ class Apps(InstallTest):
         self.assertEqual(state["apps"], [app["name"] for app in apps.MANIFEST if not app.get("optional")])
         self.assertEqual([(a["name"], a["chosen"]) for a in state["optional_apps"]],
                          [("Farmacia", False), ("Estadística", False), ("Tótem", False),
-                          ("Recursos Humanos", False)])
+                          ("Recursos Humanos", False), ("IA", False)])
         self.assertTrue(all(a["summary"] for a in state["optional_apps"]))
 
     def test_instalar_enables_every_default_app_and_records_each_own_and_fork_apps_tag(self):
@@ -1803,10 +1805,11 @@ class Apps(InstallTest):
         self.until("done")
         self.assertIn("farmacia", self.enabled())
         unpacked = {app for app, _ in self.suite.unpacked}
-        self.assertFalse({"estadistica", "totem", "recursos_humanos"} & (unpacked | self.enabled() | set(self.lock())))
+        self.assertFalse({"estadistica", "totem", "recursos_humanos", "ia"} & (unpacked | self.enabled() | set(self.lock())))
         self.assertIn("farmacia", self.lock())
         chosen = {a["id"]: a["chosen"] for a in self.browser.get("/api/state")[1]["optional_apps"]}
-        self.assertEqual(chosen, {"farmacia": True, "estadistica": False, "totem": False, "recursos_humanos": False})
+        self.assertEqual(chosen, {"farmacia": True, "estadistica": False, "totem": False, "recursos_humanos": False,
+                                  "ia": False})
 
     def test_ticked_recursos_humanos_installs_only_a_release_the_app_key_signed_and_the_lock_file_records_its_tag(self):
         app = apps.BY_ID[HR_APP]
@@ -2116,6 +2119,7 @@ POSITION_ADMINS = {"director": {"all-staff"}, "subdirector": {"all-staff"}, "jef
 UNITS_AND_INTRANET = {mount: groups for mount, groups in FOLDERS.items()
                       if not mount.startswith(("Sectores/", "Programas/"))}
 HR_APP = "recursos_humanos"
+IA_APP = "ia"  # the manifest's own optional app «IA» installs with «IA local», after the connector
 HR_FOLDER = "Unidades/Recursos Humanos"  # «IA» knows «Recursos Humanos»'s folder by this exact mount point
 # The groups the install gives «Recursos Humanos»'s folder: HR's cargo group and the directorate, each with every
 # permission.
@@ -3110,18 +3114,19 @@ class Recording(InstallTest):
     it is on. The fake's server is the bootstrap's minimum until a test changes it."""
 
     FLOORS = bootstrap_floors()
+    CPU = {"x86_64": True, "avx2": True}  # a CPU the Model needs, as «IA local» demands it
     THRESHOLD = {key: least + 2 for key, least in FLOORS.items()}
 
     def switched(self, cpus, memory_gib):
         """The optional containers AIO runs once «Instalar» finished on a server with these cores and memory."""
-        self.suite.machine = {"cpus": cpus, "memory_gib": memory_gib}
+        self.suite.machine = {**self.suite.machine, "cpus": cpus, "memory_gib": memory_gib}
         self.claim()
         self.install()
         self.until("done")
         return self.suite.switched
 
     def test_the_fake_server_is_the_bootstrap_minimum_which_does_not_record(self):
-        self.assertEqual(self.suite.machine, self.FLOORS)
+        self.assertEqual(self.suite.machine, {**self.FLOORS, **self.CPU})
         self.assertEqual(self.switched(**self.FLOORS), COMPONENTS)
 
     def test_a_server_at_the_threshold_records_talk_calls(self):
@@ -3146,8 +3151,14 @@ class LocalAI(InstallTest):
     """«IA local», the optional install step, off by default and changeable once «Instalar» was pressed. On, our
     «ollama» community container runs with the GPU the suite port found, one request at a time under a memory cap
     derived from the server's memory, its model is pulled at the release's pinned digest and Nextcloud's
-    OpenAI-compatible connector points at it, so the suite has a text-generation provider. Off, the container stops,
-    the provider is gone and the model's volume stays."""
+    OpenAI-compatible connector points at it, tuned for long documents, and «IA» installs after it with the Cargo
+    list in its app config, so the suite has a text-generation provider. On a server with the Speech model's floor of
+    memory, its «speech» community container runs beside Ollama's and the connector gains its speech address and
+    model; below it, the step skips it and the install summary says why. Off, the containers stop, the provider is
+    gone and the model's volume stays."""
+
+    def lock(self):
+        return json.loads((self.state / apps.LOCK).read_text())
 
     def test_revisar_offers_it_off_and_says_which_gpu_it_found(self):
         self.claim()
@@ -3166,25 +3177,68 @@ class LocalAI(InstallTest):
         self.install()
         return self.until("done")
 
-    def test_turned_on_it_runs_ollama_with_the_gpu_under_the_memory_cap_pulls_the_model_and_points_the_connector(self):
+    def test_turned_on_it_runs_ollama_under_the_memory_cap_tunes_the_connector_and_installs_ia_after_it(self):
         self.suite.found_gpu = "nvidia"
         install = self.on(memory_gib=16)
         self.assertEqual(self.steps(install)["IA local"], ("green", None))
         # The server's memory beside the suite's own floor, the bootstrap's.
         self.assertEqual(self.suite.ollama, {"gpu": "nvidia", "memory_gib": 16 - bootstrap_floors()["memory_gib"]})
-        self.assertIn(("nextcloud-aio-ollama", "running"), {(c["id"], c["state"]) for c in self.suite.containers()})
+        running = {(c["id"], c["state"]) for c in self.suite.containers()}
+        self.assertIn(("nextcloud-aio-ollama", "running"), running)
         self.assertEqual((self.suite.pulled, self.suite.pulls), ({PIN["model"]: PIN["digest"]}, [PIN["model"]]))
         self.assertEqual(self.suite.apps["integration_openai"], {
             "enabled": "yes", "url": "http://nextcloud-aio-ollama:11434/v1",
-            "default_completion_model_id": PIN["model"], "chat_endpoint_enabled": "1"})
+            "default_completion_model_id": PIN["model"], "chat_endpoint_enabled": "1",
+            "request_timeout": "900", "max_tokens": "1000",
+            "llm_extra_params": "{\"reasoning_effort\": \"none\"}",
+            "stt_url": f"http://{SPEECH}:8000/v1", "default_stt_model_id": local_ai.SPEECH_MODEL})
+        # «IA» installs after the connector, from the App release the lock file pins, with the Cargo list in its app
+        # config, ia#12's contract: the suite's Cargo groups' ids.
+        enabled = [command for command in self.suite.commands if command[:1] == ("app:enable",)]
+        self.assertLess(enabled.index(("app:enable", "integration_openai")), enabled.index(("app:enable", IA_APP)))
+        self.assertEqual(self.suite.apps[IA_APP]["enabled"], "yes")
+        tag, assets = next(iter(self.suite.app_releases[apps.BY_ID[IA_APP]["repo"]].items()))
+        self.assertEqual(self.lock()[IA_APP], tag)
+        self.assertIn((IA_APP, assets[f"{IA_APP}.tar.gz"]), self.suite.unpacked)
+        self.assertEqual(self.suite.apps[IA_APP]["cargos"], sorted(teams.ROLES))
+        self.assertIn(("config:app:set", IA_APP, "cargos", "--type=array",
+                       f"--value={json.dumps(sorted(teams.ROLES))}"), self.suite.commands)
         self.assertTrue(self.browser.get("/api/state")[1]["ai"]["chosen"])
+
+    def test_on_the_speech_models_floor_the_speech_container_runs_and_the_connector_points_at_it(self):
+        install = self.on(memory_gib=local_ai.SPEECH_MEMORY_GIB)
+        self.assertEqual(self.steps(install)["IA local"], ("green", None))
+        self.assertTrue(self.suite.speech)
+        self.assertIn((SPEECH, "running"), {(c["id"], c["state"]) for c in self.suite.containers()})
+        # The connector's speech address, its audio-to-text provider's own, and the model's name.
+        self.assertEqual(self.suite.apps["integration_openai"], {
+            "enabled": "yes", "url": "http://nextcloud-aio-ollama:11434/v1",
+            "default_completion_model_id": PIN["model"], "chat_endpoint_enabled": "1",
+            "request_timeout": "900", "max_tokens": "1000",
+            "llm_extra_params": "{\"reasoning_effort\": \"none\"}",
+            "stt_url": f"http://{SPEECH}:8000/v1", "default_stt_model_id": local_ai.SPEECH_MODEL})
+
+    def test_below_the_speech_models_floor_it_is_skipped_with_the_reason_and_the_connector_has_no_speech_address(self):
+        install = self.on(memory_gib=local_ai.SPEECH_MEMORY_GIB - 1)
+        self.assertEqual(self.steps(install)["IA local"], ("green", None))
+        self.assertFalse(self.suite.speech)
+        self.assertNotIn(SPEECH, {c["id"] for c in self.suite.containers()})
+        # The AI still works: Ollama and the connector are on, without the speech address.
+        self.assertEqual(self.suite.apps["integration_openai"], {
+            "enabled": "yes", "url": "http://nextcloud-aio-ollama:11434/v1",
+            "default_completion_model_id": PIN["model"], "chat_endpoint_enabled": "1",
+            "request_timeout": "900", "max_tokens": "1000",
+            "llm_extra_params": "{\"reasoning_effort\": \"none\"}"})
+        self.assertIn(local_ai.NO_SPEECH.format(local_ai.SPEECH_MEMORY_GIB - 1, local_ai.SPEECH_MEMORY_GIB),
+                      self.texts(install))
 
     def test_left_off_the_install_runs_no_ollama_and_the_suite_has_no_provider(self):
         self.claim()
         self.install()
         install = self.until("done")
         self.assertEqual(self.steps(install)["IA local"], ("green", None))
-        self.assertEqual((self.suite.ollama, self.suite.pulls, self.suite.volumes), (None, [], set()))
+        self.assertEqual((self.suite.ollama, self.suite.speech, self.suite.pulls, self.suite.volumes),
+                         (None, False, [], set()))
         self.assertNotEqual(self.suite.apps.get("integration_openai", {}).get("enabled"), "yes")
 
     def test_turned_off_after_the_install_the_provider_is_gone_and_the_models_volume_stays(self):
@@ -3195,18 +3249,22 @@ class LocalAI(InstallTest):
         self.assertIn("«IA local»: se desactiva.", self.texts(install))
         self.assertEqual(self.suite.apps["integration_openai"]["enabled"], "no")
         self.assertIsNone(self.suite.ollama)
-        self.assertNotIn("nextcloud-aio-ollama", {c["id"] for c in self.suite.containers()})
+        self.assertFalse(self.suite.speech)
+        listed = {c["id"] for c in self.suite.containers()}
+        self.assertNotIn("nextcloud-aio-ollama", listed)
+        self.assertNotIn(SPEECH, listed)
         self.assertEqual(self.suite.volumes, {"nextcloud_aio_ollama"})
         self.browser.request("POST", "/api/ai", {"on": True})
         self.until("done")
         self.assertEqual(self.suite.pulls, [PIN["model"]], "the model in the kept volume was pulled again")
+        self.assertTrue(self.suite.speech)
 
-    def test_an_upgrade_runs_it_again_idempotently_and_keeps_the_pins(self):
+    def test_an_upgrade_runs_it_again_idempotently_and_keeps_the_pins_the_settings_and_the_cargo_list(self):
         self.suite.found_gpu = "dri"
         self.on(memory_gib=12)
         self.assertEqual(self.browser.request("POST", "/api/close", {})[0], 200)
+        before, tag = len(self.suite.commands), self.lock()[IA_APP]
         self.stop()
-        before = len(self.suite.commands)
         self.assertEqual(self.upgrade(), 0)
         self.start()
         self.browser = self.operator()
@@ -3214,9 +3272,70 @@ class LocalAI(InstallTest):
         self.assertEqual(self.steps(install)["IA local"], ("green", None))
         self.assertNotIn(("app:enable", "integration_openai"), self.suite.commands[before:],
                          "the upgrade enabled the connector Nextcloud kept enabled again")
+        self.assertNotIn(("app:enable", IA_APP), self.suite.commands[before:],
+                         "the lock file pins «IA», which installs again at its tag only")
         self.assertEqual(self.suite.ollama, {"gpu": "dri", "memory_gib": 12 - bootstrap_floors()["memory_gib"]})
         self.assertEqual((self.suite.pulled, self.suite.pulls), ({PIN["model"]: PIN["digest"]}, [PIN["model"]]))
-        self.assertEqual(self.suite.apps["integration_openai"]["default_completion_model_id"], PIN["model"])
+        self.assertEqual(self.lock()[IA_APP], tag)
+        self.assertEqual((self.suite.apps["integration_openai"]["default_completion_model_id"],
+                          self.suite.apps["integration_openai"]["request_timeout"],
+                          self.suite.apps[IA_APP]["cargos"]),
+                         (PIN["model"], "900", sorted(teams.ROLES)))
+        # The upgrade applies the Speech model's rule again: skipped below its floor, with the reason.
+        self.assertFalse(self.suite.speech)
+        self.assertIn(local_ai.NO_SPEECH.format(12, local_ai.SPEECH_MEMORY_GIB), self.texts(install))
+
+    def test_an_upgrade_runs_the_speech_model_again_under_the_same_rule(self):
+        self.on(memory_gib=16)
+        self.assertEqual(self.browser.request("POST", "/api/close", {})[0], 200)
+        self.stop()
+        self.assertEqual(self.upgrade(), 0)
+        self.start()
+        self.browser = self.operator()
+        install = self.until("done")
+        self.assertEqual(self.steps(install)["IA local"], ("green", None))
+        self.assertTrue(self.suite.speech)
+        self.assertIn((SPEECH, "running"), {(c["id"], c["state"]) for c in self.suite.containers()})
+        self.assertEqual(self.suite.apps["integration_openai"]["stt_url"], f"http://{SPEECH}:8000/v1")
+
+    def test_the_end_of_install_check_finds_the_speech_model_stopped_and_reintentar_starts_it_again(self):
+        """The Speech model's container, stopped once its step went green, keeps «Listo» away until «Reintentar»."""
+        self.suite.machine.update(memory_gib=16)
+        self.suite.down = {"issuer"}  # the ISP's certificate step fails, so the install never reaches «Listo»
+        self.claim()
+        self.browser.request("POST", "/api/ai", {"on": True})
+        self.install()
+        self.assertEqual(self.steps(self.until("failed"))["IA local"], ("green", None))
+        self.assertTrue(self.suite.speech)
+        self.suite.states.pop(SPEECH)
+        self.suite.down = set()
+        self.install()
+        status, reason = self.steps(self.until("failed"))["IA local"]
+        self.assertEqual(status, "failed")
+        self.assertIn("El contenedor del modelo de voz no está en ejecución", reason)
+        self.install()
+        self.until("done")
+        self.assertTrue(self.suite.speech)
+
+    def test_the_end_of_install_check_finds_the_speech_model_on_below_its_floor_and_reintentar_takes_it_off(self):
+        """The Speech model's container, on below its floor, keeps «Listo» away: it belongs up only there."""
+        self.suite.machine.update(memory_gib=local_ai.SPEECH_MEMORY_GIB - 1)
+        self.suite.down = {"issuer"}  # the ISP's certificate step fails, so the install never reaches «Listo»
+        self.claim()
+        self.browser.request("POST", "/api/ai", {"on": True})
+        self.install()
+        self.assertEqual(self.steps(self.until("failed"))["IA local"], ("green", None))
+        self.assertFalse(self.suite.speech)
+        self.suite.states[SPEECH] = ("IA local (modelo de voz)", "running")
+        self.suite.down = set()
+        self.install()
+        status, reason = self.steps(self.until("failed"))["IA local"]
+        self.assertEqual(status, "failed")
+        self.assertIn(f"sigue instalado aunque el servidor tiene {local_ai.SPEECH_MEMORY_GIB - 1} GiB de memoria "
+                      f"y se requieren al menos {local_ai.SPEECH_MEMORY_GIB} GiB", reason)
+        self.install()
+        self.until("done")
+        self.assertFalse(self.suite.speech)
 
     def test_an_upgrade_below_the_minimum_server_keeps_ia_local_as_v1_1_0_left_it_and_says_why(self):
         """The owner's ruling of 2026-11-19: a server v1.1.0 left with «IA local» on, below the minimum server «IA»
@@ -3224,9 +3343,16 @@ class LocalAI(InstallTest):
         model, the connector — installs no «IA» piece, and the summary the operator reads says why, naming the
         minimum."""
         self.suite.found_gpu = "dri"
-        self.on(memory_gib=10)
+        self.on(memory_gib=local_ai.MINIMUM_SERVER_GIB)
         self.assertEqual(self.browser.request("POST", "/api/close", {})[0], 200)
         self.stop()
+        # v1.1.0 left the server with «IA local» on and none of what this release's «IA» adds — the app, the tuning,
+        # the Cargo list were not there to keep — so the fake suite is set to what v1.1.0 left, and the memory cut
+        # below the minimum, as the ruling's server stands at the upgrade.
+        del self.suite.apps[local_ai.IA]
+        for key in ("request_timeout", "max_tokens", "llm_extra_params"):
+            self.suite.apps[local_ai.APP].pop(key)
+        self.suite.machine.update(memory_gib=10)
         self.assertEqual(self.upgrade(), 0)
         self.start()
         self.browser = self.operator()
@@ -3245,11 +3371,12 @@ class LocalAI(InstallTest):
 
     def test_an_upgrade_below_the_suite_s_own_floor_refuses_as_v1_1_0_did_and_shows_no_note(self):
         """A v1.1.0 server whose memory was cut to the suite's own floor after «IA local» went green: the upgrade's
-        step refuses as v1.1.0 did, with NO_MEMORY, and the summary under the choice carries no note, for the owner's
-        ruling covers servers between the floor and the minimum alone."""
+        step refuses there, as v1.1.0's own refusal below its floor, with the step's below-minimum reason, and the
+        summary under the choice carries no note, for the owner's ruling covers servers between the floor and the
+        minimum alone."""
         floor = bootstrap_floors()["memory_gib"]
         self.suite.found_gpu = "dri"
-        self.on(memory_gib=10)
+        self.on(memory_gib=local_ai.MINIMUM_SERVER_GIB)
         self.assertEqual(self.browser.request("POST", "/api/close", {})[0], 200)
         self.stop()
         self.suite.machine.update(memory_gib=floor)
@@ -3258,7 +3385,7 @@ class LocalAI(InstallTest):
         self.browser = self.operator()
         status, reason = self.steps(self.until("failed"))["IA local"]
         self.assertEqual(status, "failed")
-        self.assertEqual(reason, local_ai.NO_MEMORY.format(floor, floor))
+        self.assertEqual(reason, local_ai.BELOW_MINIMUM)
         self.assertNotIn("note", self.browser.get("/api/state")[1]["ai"])
 
     def test_an_upgrade_of_a_server_that_left_ia_local_off_installs_no_ai_piece(self):
@@ -3289,15 +3416,85 @@ class LocalAI(InstallTest):
         self.assertIn(f"El modelo {PIN['model']}", reason)
         self.assertNotIn("integration_openai", self.suite.apps)
 
-    def test_a_server_whose_memory_leaves_nothing_beside_the_suite_refuses_it_saying_so(self):
-        floor = bootstrap_floors()["memory_gib"]
+    def test_a_server_below_the_minimum_server_refuses_it_naming_the_minimum_and_switches_nothing_on(self):
+        """The minimum server is the Model's, #162's limits table: 12 GiB of memory on x86_64 with AVX2. The
+        bootstrap's 6 GiB floor stays the least for the rest of the suite, and the Model's cap stays the server's
+        memory less it, so a server that reaches the minimum always leaves the Model its cap."""
+        self.suite.machine.update(memory_gib=11)  # one GiB below the minimum server
         self.claim()
         self.browser.request("POST", "/api/ai", {"on": True})
         self.install()
         status, reason = self.steps(self.until("failed"))["IA local"]
         self.assertEqual(status, "failed")
-        self.assertIn(f"tiene {floor} GiB de memoria y APS Conecta Gestión usa {floor} GiB", reason)
-        self.assertIsNone(self.suite.ollama)
+        self.assertIn("12 GiB de memoria y un procesador x86_64 con AVX2", reason)
+        self.assertEqual((self.suite.ollama, self.suite.pulls), (None, []))
+        self.assertNotIn("integration_openai", self.suite.apps)
+        self.assertNotIn(IA_APP, {unpacked for unpacked, _ in self.suite.unpacked})
+        for below in ({"memory_gib": 16, "avx2": False}, {"memory_gib": 16, "x86_64": False}):
+            self.suite.machine.update(below)
+            self.install()  # «Reintentar» runs the step again on this server
+            status, reason = self.steps(self.until("failed"))["IA local"]
+            self.assertEqual(status, "failed", below)
+            self.assertIn("x86_64 con AVX2", reason, below)
+            self.assertIsNone(self.suite.ollama, below)
+        self.suite.machine.update({"memory_gib": 16, "x86_64": True, "avx2": True})
+        self.install()
+        self.assertEqual(self.steps(self.until("done"))["IA local"], ("green", None))
+
+    def test_ia_installs_only_from_an_app_release_the_app_key_signed_which_the_lock_file_pins(self):
+        good = dict(self.suite.app_releases[apps.BY_ID[IA_APP]["repo"]])
+        tag, assets = next(iter(good.items()))
+        self.suite.app_releases[apps.BY_ID[IA_APP]["repo"]] = {
+            tag: {**assets, "SHA256SUMS.minisig": forged(assets["SHA256SUMS"])}}
+        self.suite.machine.update(memory_gib=16)
+        self.claim()
+        self.browser.request("POST", "/api/ai", {"on": True})
+        self.install()
+        status, reason = self.steps(self.until("failed"))["IA local"]
+        self.assertEqual(status, "failed")
+        self.assertRegex(reason, "«IA»: [^«]*clave de aplicaciones de APS Conecta")
+        self.assertEqual(self.suite.apps["integration_openai"]["enabled"], "yes", "the connector went on")
+        self.assertNotIn(IA_APP, {unpacked for unpacked, _ in self.suite.unpacked} | set(self.lock()))
+        self.assertNotIn("cargos", self.suite.apps.get(IA_APP, {}))
+        self.suite.app_releases[apps.BY_ID[IA_APP]["repo"]] = good
+        self.install()
+        self.until("done")
+        self.assertEqual(self.lock()[IA_APP], tag)
+        self.assertIn((IA_APP, assets[f"{IA_APP}.tar.gz"]), self.suite.unpacked)
+
+    def test_ia_without_a_published_app_release_names_it_in_red_and_sets_no_cargo_list(self):
+        """«IA» ships only after its privacy review (#164) and quality test, so its App releases come later: until the
+        first one, the step names it in red and writes no Cargo list, while the connector and the Model answer."""
+        self.suite.app_releases[apps.BY_ID[IA_APP]["repo"]] = {}
+        self.suite.machine.update(memory_gib=16)
+        self.claim()
+        self.browser.request("POST", "/api/ai", {"on": True})
+        self.install()
+        status, reason = self.steps(self.until("failed"))["IA local"]
+        self.assertEqual(status, "failed")
+        self.assertRegex(reason, "«IA»: [^«]*versión publicada compatible con Nextcloud")
+        self.assertIn(("nextcloud-aio-ollama", "running"), {(c["id"], c["state"]) for c in self.suite.containers()})
+        self.assertEqual(self.suite.apps["integration_openai"]["enabled"], "yes")
+        self.assertNotIn("cargos", self.suite.apps.get(IA_APP, {}))
+
+    def test_a_cargo_list_out_of_step_turns_the_check_red_and_reintentar_writes_it_again(self):
+        """The end-of-install check holds the Cargo list in step with the suite's Cargo groups, and a rerun writes it
+        again."""
+        self.suite.down = {"issuer"}  # the ISP's certificate step fails: «IA local» is green, «Listo» never comes
+        self.suite.machine.update(memory_gib=16)
+        self.claim()
+        self.browser.request("POST", "/api/ai", {"on": True})
+        self.install()
+        self.assertEqual(self.steps(self.until("failed"))["IA local"], ("green", None))
+        self.suite.apps[IA_APP]["cargos"] = ["role-ajena"]
+        self.suite.down = set()
+        self.install()
+        status, reason = self.steps(self.until("failed"))["IA local"]
+        self.assertEqual(status, "failed")
+        self.assertIn(f"{IA_APP}.{"cargos"}", reason)
+        self.install()
+        self.until("done")
+        self.assertEqual(self.suite.apps[IA_APP]["cargos"], sorted(teams.ROLES))
 
     def test_a_choice_that_is_not_on_or_off_or_one_made_while_installing_is_refused_and_changes_nothing(self):
         self.claim()
