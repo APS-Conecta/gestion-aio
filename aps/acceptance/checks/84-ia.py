@@ -62,8 +62,8 @@ def edition_of(user, password, bulletin, deadline):
             sys.exit(f"reading the Editions of the Bulletin {bulletin} answered {status}")
         if data["editions"]:
             return data["editions"]
-        status, data = ia.ocs(user, password, "GET", f"{ia.API}/bulletins")
-        writing = next((b["writing"] for b in data["bulletins"] if b["id"] == bulletin), None)
+        status, data = ia.ocs(user, password, "GET", f"{ia.API}/bulletins/{bulletin}")
+        writing = data["bulletin"]["writing"]
         where = f"step {writing['step']} of {writing['steps']}" if writing else "waiting for its turn"
         if time.monotonic() > deadline:
             sys.exit(f"the Bulletin's Edition was not published within {PUBLISHED // 60} minutes: {where}")

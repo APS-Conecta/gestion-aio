@@ -143,8 +143,8 @@ if provisionador_state().get("ai"):
     deadline = time.monotonic() + OPENED
     while True:
         ia.tick()
-        status, data = ia.ocs(EDITOR, editor, "GET", f"{ia.API}/bulletins")
-        writing = next((item["writing"] for item in data["bulletins"] if item["id"] == bulletin), None)
+        status, data = ia.ocs(EDITOR, editor, "GET", f"{ia.API}/bulletins/{bulletin}")
+        writing = data["bulletin"]["writing"]
         if writing and writing["step"] >= 2:
             break
         if time.monotonic() > deadline:
