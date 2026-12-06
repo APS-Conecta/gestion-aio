@@ -1,0 +1,137 @@
+# SPDX-FileCopyrightText: 2026 APS Conecta
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""What every «IA» acceptance check shares (checks/84-ia and 95-reboot's AI steps): the app's OCS API at the
+suite's name, spoken as the person's own client speaks it; the run engine's tick, as the scheduler runs its
+TimedJob, and the app's tasks in TaskProcessing; Off hours set through the admin setting, in the server's
+timezone; and the files and group shares a Review or a Bulletin needs. Checks import it after
+`sys.path.insert(0, <aps/acceptance>)`, as they import browser."""
+
+import json
+import sys
+from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
+
+from browser import as_person, node_id, occ, suite_name
+
+API = "/apps/ia/api/v1"  # the app's OCS API, under /ocs/v2.php
+DAV = "/remote.php/dav/files"
+KINDS = ("error", "missing", "unclear")  # a finding's kind, as the report gives it
+PROBE = "health"  # the custom id of the Model's health probe, which no Run waits for
+# The short documents a Bulletin's Edition reads, each one chunk: a Reading takes each and the Resumen comes from
+# them, as the people workbook rows live in browser.py for the checks that load people.
+NOTICES = {
+    "protocolo-curaciones.txt":
+        "Protocolo de curación avanzada de heridas\n\n"
+        "Dirigido a: Enfermera y TENS.\n\n"
+        "Objetivo: estandarizar la curación avanzada de las heridas crónicas de los usuarios inscritos, manteniendo "
+        "el ambiente húmedo del lecho.\n\n"
+        "Procedimiento: retirar el apósito anterior con guantes de procedimiento, valorar la herida con la escala de "
+        "la unidad, irrigar con suero fisiológico, secar la piel alrededor sin secar el lecho, aplicar el apósito "
+        "primario y cubrir con el secundario.\n\n"
+        "Las heridas con tejido de granulación se curan cada 3 a 5 días y las infectadas cada 48 horas como máximo.\n",
+    "protocolo-visitas.txt":
+        "Protocolo de visita domiciliaria integral\n\n"
+        "Dirigido a: Enfermera y TENS del programa de visita domiciliaria.\n\n"
+        "Objetivo: evaluar en el domicilio el entorno, el cumplimiento del tratamiento y la red de apoyo del usuario "
+        "derivado por el equipo de cabecera.\n\n"
+        "Procedimiento: preparar la visita leyendo la ficha y el motivo de derivación, confirmar la visita por "
+        "teléfono, evaluación del domicilio y de la red de apoyo, acciones de enfermería según el plan, registro en "
+        "la ficha de visita y derivación de los hallazgos que requieren decisión clínica.\n",
+    "protocolo-vacunatorio.txt":
+        "Protocolo del vacunatorio\n\n"
+        "Dirigido a: Enfermera y TENS del vacunatorio.\n\n"
+        "Objetivo: administrar las vacunas del programa nacional de inmunizaciones en forma segura, con la técnica "
+        "correcta y el registro del evento.\n\n"
+        "Procedimiento: confirmar la identidad del usuario, revisar el esquema y las dosis anteriores, verificar la "
+        "vacuna y su cadena de frío, preparar con técnica aséptica, administrar con la técnica de la vía, desechar "
+        "la jeringa en la caja rígida sin reencapsular, informar los efectos esperados y registrar en el sistema y "
+        "en la tarjeta del usuario.\n",
+    "protocolo-muestras.txt":
+        "Protocolo de retiro de muestras de laboratorio\n\n"
+        "Dirigido a: TENS del sector.\n\n"
+        "Objetivo: retirar las muestras del sector hacia el laboratorio cada mañana, en las condiciones que cada "
+        "muestra exige.\n\n"
+        "Procedimiento: reunir las muestras en caja rígida, verificar la identificación y la solicitud de cada una, "
+        "trasladarlas al laboratorio antes de las 10:00 y registrar el retiro en el libro de la unidad.\n",
+}
+_suite = None  # the suite's name, read once
+
+
+def ocs(user, password, method, path, body=None):
+    """One OCS call of the person's own client at the suite's name, asked as JSON — a client that does not ask
+    gets the OCS envelope as XML — and answered as its status and data; it fails the check when Nextcloud answers
+    no OCS data at all."""
+    global _suite
+    _suite = _suite or f"https://{suite_name()}"
+    status, text = as_person(user, password, method, f"{_suite}/ocs/v2.php{path}?format=json",
+                             None if body is None else json.dumps(body).encode(),
+                             None if body is None else {"Accept": "application/json",
+                                                         "Content-Type": "application/json"})
+    try:
+        return status, json.loads(text)["ocs"]["data"]
+    except (KeyError, ValueError):
+        sys.exit(f"{method} {path} answered {status} with no OCS data")
+
+
+def put(user, password, name, content):
+    """The person stores `name` in their own Files, as their client does; the file's id, which a Review names."""
+    status, _ = as_person(user, password, "PUT", f"{suite()}{DAV}/{user}/{name}", content)
+    if status not in (201, 204):
+        sys.exit(f"{user} could not store {name} in their own files: HTTP {status}")
+    return node_id(user, password, f"{suite()}{DAV}/{user}/{name}")
+
+
+def mkdir(user, password, name):
+    """The person makes the folder `name` in their own Files; the folder's id, which a Bulletin's Source names."""
+    status, _ = as_person(user, password, "MKCOL", f"{suite()}{DAV}/{user}/{name}")
+    if status != 201:
+        sys.exit(f"{user} could not make the folder {name} in their own files: HTTP {status}")
+    return node_id(user, password, f"{suite()}{DAV}/{user}/{name}")
+
+
+def share(user, password, path, group):
+    """The person shares `path` with `group`, read-only, as an Editor shares a Bulletin's Source with its Readers."""
+    status, _ = ocs(user, password, "POST", "/apps/files_sharing/api/v1/shares",
+                    {"path": path, "shareType": 1, "shareWith": group, "permissions": 1})
+    if status not in (200, 201):
+        sys.exit(f"sharing {path} with {group} answered {status}")
+
+
+def off_hours(admin, password, groups, begin, end):
+    """Off hours, set through the admin setting, from `begin` to `end` hours from now in the server's timezone,
+    with `groups` as the Editor groups; the settings carry the timezone the window is read in."""
+    status, settings = ocs(admin, password, "GET", f"{API}/admin/settings")
+    if status != 200:
+        sys.exit(f"reading «IA»'s admin settings answered {status}")
+    now = datetime.now(ZoneInfo(settings["timezone"]))
+    hours = {"start": (now + timedelta(hours=begin)).strftime("%H:%M"),
+             "end": (now + timedelta(hours=end)).strftime("%H:%M")}
+    status, _ = ocs(admin, password, "PUT", f"{API}/admin/settings", {"editorGroups": groups, "offHours": hours})
+    if status != 200:
+        sys.exit(f"setting Off hours to {hours} answered {status}")
+    return hours
+
+
+def tick():
+    """The run engine's tick, as the scheduler runs its TimedJob: it opens the Editions due, asks the next Run in
+    line and recovers one whose task is gone."""
+    jobs = json.loads(occ("background-job:list --class='OCA\\Ia\\BackgroundJob\\RunJob' --output=json"))
+    if len(jobs) != 1:
+        sys.exit(f"«IA»'s run engine is registered {len(jobs)} times, not once")
+    occ(f"background-job:execute --force-execute {jobs[0]['id']}")
+
+
+def tasks():
+    """The app's tasks in TaskProcessing now, not the Model's health probe: the Run steps in flight, asked or
+    running — the occ list keeps every task the app ever asked, the finished ones too, so only a status a task
+    still in flight carries counts (Task::statusToString)."""
+    return [task for task in json.loads(occ("taskprocessing:task:list --appId=ia --output=json"))
+            if task["customId"] != PROBE
+            and task["status"] in ("STATUS_UNKNOWN", "STATUS_SCHEDULED", "STATUS_RUNNING")]
+
+
+def suite():
+    """The suite's name, read once and kept."""
+    global _suite
+    _suite = _suite or f"https://{suite_name()}"
+    return _suite
