@@ -198,6 +198,18 @@ def as_person(user, password, method, url, body=None, headers=None):
         return error.code, error.read()
 
 
+def node_id(user, password, url):
+    """The id of a file or folder at `url` in the person's Files, as their client reads it with PROPFIND, Depth 0;
+    «IA»'s Review and a Bulletin's Source name one by it."""
+    query = (b'<?xml version="1.0"?><d:propfind xmlns:d="DAV:" xmlns:oc="http://owncloud.org/ns">'
+             b'<d:prop><oc:fileid/></d:prop></d:propfind>')
+    status, body = as_person(user, password, "PROPFIND", url, query, {"Depth": "0"})
+    listed = re.search(r"<oc:fileid>(\d+)</oc:fileid>", body.decode("utf-8", "replace")) if status == 207 else None
+    if not listed:
+        sys.exit(f"reading the id of {url} answered {status} with no file id")
+    return int(listed[1])
+
+
 def spki(pem):
     """The SHA-256 of the certificate's public key, base64, as Chromium pins it."""
     key = subprocess.run(["openssl", "x509", "-pubkey", "-noout"], input=pem, capture_output=True, text=True,
