@@ -251,7 +251,11 @@ if (in_array('ollama', $config->aioCommunityContainers, true)) {
     $docker->StopContainer($ollama);
     $docker->DeleteContainer($ollama);
 }
-$config->enableNvidiaGpu = $in['on'] && $in['nvidia'];
+// AIO's own code reads this switch while it creates the container, and the value it stores must read back a string
+// ('true' or none), for a boolean breaks the getter's type and AIO's start with it.
+(function (bool $gpu): void {
+    $this->set('enable_nvidia_gpu', $gpu ? 'true' : '');
+})->call($config, $in['on'] && $in['nvidia']);
 if (!$in['on']) {
     $config->aioCommunityContainers = $others;
     exit(0);
