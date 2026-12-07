@@ -47,7 +47,7 @@ with chromium(pinned=[certificate]) as browser:
     page = browser.new_page(viewport={"width": 1280, "height": 2400})
     try:
         page.goto(f"{aio}/api/auth/getlogin?token={config['AIO_TOKEN']}")
-    except Exception:  # its message would carry the token
+    except Exception:  # noqa: BLE001 its message would carry the token
         sys.exit("the suite's login link does not open AIO's login")
     check_page(page, "login", ["Inicio de sesión en APS Conecta Gestión AIO", "Inicie sesión con su frase de contraseña", "Iniciar sesión"])
     page.fill("#master-password", config["password"])

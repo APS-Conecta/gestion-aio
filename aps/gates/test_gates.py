@@ -14,6 +14,7 @@ import tarfile
 import tempfile
 import unittest
 from pathlib import Path
+from typing import ClassVar
 
 GATES = Path(__file__).resolve().parent
 REPO = GATES.parents[1]
@@ -60,7 +61,7 @@ class Repo:
 
 def run_gate(name, repo, *extra):
     r = subprocess.run([sys.executable, "-I", str(GATES / name), "--repo", str(repo.path), *extra],
-                       capture_output=True, text=True)
+                       capture_output=True, check=False, text=True)
     return r.returncode, r.stdout + r.stderr
 
 
@@ -344,7 +345,7 @@ class PinsGate(unittest.TestCase):
         return run_gate("pins.py", repo)
 
     def test_the_committed_tree_passes(self):
-        r = subprocess.run([sys.executable, "-I", str(GATES / "pins.py")], cwd=REPO, capture_output=True, text=True)
+        r = subprocess.run([sys.executable, "-I", str(GATES / "pins.py")], cwd=REPO, capture_output=True, check=False, text=True)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
     def test_images_by_digest_ours_by_release_and_a_model_with_its_digest_pass(self):
@@ -393,7 +394,7 @@ def slug_table(rows, tests=(), command="slugs"):
         Path(tmp, "establecimientos-deis-2026-07-23.csv").write_text(csv(rows))
         if tests:
             Path(tmp, "establecimientos-prueba.csv").write_text(csv(tests))
-        r = subprocess.run([sys.executable, "-I", str(DEIS), command, tmp], capture_output=True, text=True)
+        r = subprocess.run([sys.executable, "-I", str(DEIS), command, tmp], capture_output=True, check=False, text=True)
     return r.returncode, r.stdout, r.stderr
 
 
@@ -451,7 +452,7 @@ class ReleaseBundle(unittest.TestCase):
     """aps/release/package.sh: only a test build's bundle carries Let's Encrypt's staging roots, one per file, for the
     server to trust; a release's bundle carries what it always did, with production's services alone."""
 
-    PINS = [f"ghcr.io/aps-conecta/{image}@sha256:{n * 64}"
+    PINS: ClassVar[list] = [f"ghcr.io/aps-conecta/{image}@sha256:{n * 64}"
             for image, n in (("gestion-mastercontainer", "0"), ("gestion-nextcloud", "1"), ("gestion-caddy", "2"),
                              ("gestion-speech", "3"), ("gestion-borgbackup", "4"))]
     ROOTS = re.findall(rb"-----BEGIN CERTIFICATE-----.+?-----END CERTIFICATE-----\n",
@@ -508,7 +509,7 @@ class ReleaseWorkflowGate(unittest.TestCase):
             planted.write(text)
             planted.flush()
             r = subprocess.run([sys.executable, "-I", str(GATES / "release.py"), "--workflow", planted.name],
-                               capture_output=True, text=True)
+                               capture_output=True, check=False, text=True)
         return r.returncode, r.stdout + r.stderr
 
     def test_the_committed_workflow_passes(self):
@@ -647,7 +648,7 @@ class BootstrapRefusals(unittest.TestCase):
             (tmp / "bin" / name).write_text("\n".join(fake), encoding="utf-8")
             (tmp / "bin" / name).chmod(0o755)
         (tmp / "calls").touch()
-        r = subprocess.run([shutil.which("bash"), str(tmp / command[0]), *command[1:]], capture_output=True,
+        r = subprocess.run([shutil.which("bash"), str(tmp / command[0]), *command[1:]], capture_output=True, check=False,
                            encoding="utf-8",
                            env={"PATH": f"{tmp / 'bin'}:{os.environ['PATH']}", "CALLS": str(tmp / "calls")})
         made = sorted({p.name for p in tmp.iterdir()} - {"install.sh", "bin", "calls", "gestion", "dri", "files-folder"})
@@ -683,7 +684,7 @@ class BootstrapRefusals(unittest.TestCase):
                    "docker rm -f nextcloud-aio-mastercontainer": (0, ""), run: (0, ""),
                    "systemctl stop aps-provisionador.service": (0, ""),
                    "python3 @DIR@/gestion/provisionador/provisionador.py upgrade": (1, "")}
-        code, out, calls, made = self.bootstrap(answers, holds=(("VERSION", f"{self.TAG}\n"),
+        code, out, calls, _made = self.bootstrap(answers, holds=(("VERSION", f"{self.TAG}\n"),
                                                                 ("images.lock", f"{self.DIGEST}\n")), dri=True)
         self.assertEqual(code, 1, out)  # the fake wizard's upgrade refuses: nothing after it matters here
         runs = [call for call in calls if call.startswith("docker run ")]
@@ -722,7 +723,7 @@ class BootstrapRefusals(unittest.TestCase):
                    "docker rm -f nextcloud-aio-mastercontainer": (0, ""), run: (0, ""),
                    "systemctl stop aps-provisionador.service": (0, ""),
                    "python3 @DIR@/gestion/provisionador/provisionador.py upgrade": (1, "")}
-        code, out, calls, _ = self.bootstrap(answers, holds=(("VERSION", f"{self.TAG}\n"),
+        _code, out, calls, _ = self.bootstrap(answers, holds=(("VERSION", f"{self.TAG}\n"),
                                                              ("images.lock", f"{self.DIGEST}\n")),
                                              files=files, command=command)
         return [call for call in calls if call.startswith("docker run ")], run, out
@@ -735,7 +736,7 @@ class BootstrapRefusals(unittest.TestCase):
             self.assertIn(f" --env NEXTCLOUD_DATADIR={files} ", run)
 
     def test_with_no_stored_folder_aio_keeps_the_staff_files_in_its_own_volume(self):
-        runs, run, out = self.started()
+        runs, _run, out = self.started()
         self.assertEqual(runs, [self.RUN], out)
 
     def checked(self, free_gb):

@@ -21,26 +21,26 @@ from deis import fold
 # Each column of «Personal»: its header, whether it is required, what it takes, which its cells' tip shows, and an
 # example. «Instrucciones» explains them.
 GUIDE = (
-    ("Usuario", "Sí", "Con él la persona entra a la suite: hasta 64 letras minúsculas sin tildes, números, puntos y "
-                      "guiones, comenzando con una letra o un número. No puede repetirse ni ser «admin» o el usuario "
-                      "de una cuenta de cargo.", "ana.rojas"),
+    ("Usuario", "Sí", ("Con él la persona entra a la suite: hasta 64 letras minúsculas sin tildes, números, puntos y "
+                       "guiones, comenzando con una letra o un número. No puede repetirse ni ser «admin» o el usuario "
+                       "de una cuenta de cargo."), "ana.rojas"),
     ("Nombre", "Sí", "Su nombre o sus nombres. Con los apellidos, a lo más 64 caracteres.", "Ana María"),
     ("Apellidos", "Sí", "Sus apellidos.", "Rojas Núñez"),
     ("Correo", "No", "Su correo electrónico.", "ana.rojas@example.org"),
-    ("Cargo", "No", "Uno de la lista de la celda. Si el suyo no está, déjelo vacío: la persona tendrá igual su cuenta, "
-                    "en «Todo el personal».", "Enfermera/o"),
-    ("Primer administrador", "En una persona", "«sí» para la persona que administrará la suite, y solo para ella; "
-                                               "«no» o vacío para las demás.", "sí"),
+    ("Cargo", "No", ("Uno de la lista de la celda. Si el suyo no está, déjelo vacío: la persona tendrá igual su cuenta, "
+                     "en «Todo el personal»."), "Enfermera/o"),
+    ("Primer administrador", "En una persona", ("«sí» para la persona que administrará la suite, y solo para ella; "
+                                                "«no» o vacío para las demás."), "sí"),
 )
 COLUMNS = tuple(column for column, *_ in GUIDE)
 HOW = (
-    ("Cómo completarla", "", "Escriba una persona por fila en la hoja «Personal», desde la fila 2, sin cambiar la "
-                             "primera. Al seleccionar una celda, verá qué acepta su columna."),
-    ("Cómo guardarla", "", "Guárdela como libro de Excel (.xlsx); en Google Sheets, con Archivo > Descargar > "
-                           "Microsoft Excel (.xlsx). También puede guardar la hoja «Personal» como CSV delimitado por "
-                           "«;»."),
-    ("Cómo subirla", "", "En «Equipos», presione «Subir la planilla completa» y elija el archivo. Si tiene errores, la "
-                         "página los nombra por línea: corríjalos y súbala de nuevo."),
+    ("Cómo completarla", "", ("Escriba una persona por fila en la hoja «Personal», desde la fila 2, sin cambiar la "
+                              "primera. Al seleccionar una celda, verá qué acepta su columna.")),
+    ("Cómo guardarla", "", ("Guárdela como libro de Excel (.xlsx); en Google Sheets, con Archivo > Descargar > "
+                            "Microsoft Excel (.xlsx). También puede guardar la hoja «Personal» como CSV delimitado por "
+                            "«;».")),
+    ("Cómo subirla", "", ("En «Equipos», presione «Subir la planilla completa» y elija el archivo. Si tiene errores, la "
+                          "página los nombra por línea: corríjalos y súbala de nuevo.")),
 )
 FILE = "planilla-personal.xlsx"
 PERSONAL, LISTS = "Personal", "Listas"

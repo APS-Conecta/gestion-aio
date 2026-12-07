@@ -47,7 +47,7 @@ def serve(*options):
     """Starts the image with no network and the docker run options; its id and its log once it is ready (or ended)."""
     container = docker("run", "--detach", "--network", "none", "--memory", MEMORY, *options, IMAGE).strip()
     for _ in range(240):
-        log = subprocess.run(["docker", "logs", container], capture_output=True, text=True).stdout
+        log = subprocess.run(["docker", "logs", container], capture_output=True, check=False, text=True).stdout
         running = docker("inspect", "--format", "{{.State.Running}}", container).strip() == "true"
         if "ready" in log or not running:
             return container, log

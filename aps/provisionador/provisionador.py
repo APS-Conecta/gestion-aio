@@ -41,6 +41,7 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from types import SimpleNamespace
+from typing import ClassVar
 from urllib.parse import parse_qs
 
 import brand
@@ -610,7 +611,7 @@ class Provisionador:
         self.closed = True
         return 200, {"passwords": kept, "file": passwords.FILE}
 
-    ROUTES = {
+    ROUTES: ClassVar[dict] = {
         ("GET", "/api/state"): get_state,
         ("GET", "/api/register"): get_register,
         ("GET", "/api/establishments"): get_establishments,

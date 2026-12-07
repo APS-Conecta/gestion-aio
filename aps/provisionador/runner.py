@@ -59,7 +59,8 @@ STEPS = discover()
 def add_line(install, text):
     """A line in the install's log, which keeps the latest LINES, and in the Provisionador's journal."""
     print(text, flush=True)
-    line = {"time": datetime.now(timezone.utc).isoformat(timespec="seconds"), "text": text}
+    now = datetime.now(timezone.utc)  # noqa: UP017 datetime.UTC needs Python 3.11, newer than Debian 11's or Ubuntu 22.04's
+    line = {"time": now.isoformat(timespec="seconds"), "text": text}
     install["log"] = [*install.get("log", []), line][-LINES:]
 
 
@@ -107,7 +108,7 @@ def problems(call, context):
         return call(context) or []
     except Unreachable as failure:
         return [str(failure)]
-    except Exception:  # a defect: the journal gets the traceback, the operator a reason
+    except Exception:  # noqa: BLE001 a defect: the journal gets the traceback, the operator a reason
         traceback.print_exc()
         return [UNEXPECTED]
 

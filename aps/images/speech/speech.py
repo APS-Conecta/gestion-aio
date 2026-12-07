@@ -126,7 +126,7 @@ def handler(recognizer):
             self.end_headers()
             self.wfile.write(data)
 
-        def log_message(self, format, *args):  # noqa: A002 (the base class's name): no request line reaches the log
+        def log_message(self, format, *args):  # format is the base class's name: no request line reaches the log
             pass
 
     return Handler

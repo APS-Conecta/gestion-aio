@@ -85,7 +85,9 @@ test("a claimed name stays the code's when a later register renames it or gives 
 
 test("an address claims at most three names a day; the fourth answers 429 and claims nothing", async () => {
   const names = deployment({ table: MANY });
-  for (const code of ["999100", "999101", "999102"]) assert.equal((await names.claim(code, "203.0.113.5")).status, 201);
+  for (const code of ["999100", "999101", "999102"]) {
+    assert.equal((await names.claim(code, "203.0.113.5")).status, 201);
+  }
   const { status, body } = await names.claim("999103", "203.0.113.5");
   assert.equal(status, 429);
   assert.match(body.error, /3 names today/);
@@ -98,7 +100,9 @@ test("an address claims at most three names a day; the fourth answers 429 and cl
 
 test("all addresses together claim at most 50 names a rolling week, and a release gives none back", async () => {
   const names = deployment({ table: MANY });
-  for (let i = 0; i < 50; i++) assert.equal((await names.claim(String(999100 + i), `10.0.${i}.1`)).status, 201);
+  for (let i = 0; i < 50; i++) {
+    assert.equal((await names.claim(String(999100 + i), `10.0.${i}.1`)).status, 201);
+  }
   assert.equal((await names.release("999100")).status, 200);
   names.restart();
   const { status, body } = await names.claim("999150", "10.1.0.1");
@@ -236,7 +240,9 @@ test("a code changes its records at most five times a minute; more answer 429 an
   const castanos = (await names.claim("999001")).body;
   const estrecho = names.as((await names.claim("999002")).body);
   const update = (n) => names.post("/update", { subdomain: castanos.subdomain, txt: CHALLENGE(n) }, names.as(castanos));
-  for (const n of [1, 2, 3, 4]) assert.equal((await update(n)).status, 200);
+  for (const n of [1, 2, 3, 4]) {
+    assert.equal((await update(n)).status, 200);
+  }
   assert.equal((await names.post("/address", { address: "10.0.0.9" }, names.as(castanos))).status, 200);
   assert.equal((await names.post("/address", { address: "10.0.0.9" }, names.as(castanos))).status, 200, "unchanged");
   const before = names.cloudflare.records();
@@ -274,7 +280,9 @@ test("a credential releases only its own name; another name's, a wrong key, none
   const names = deployment();
   const castanos = (await names.claim("999001")).body;
   const estrecho = (await names.claim("999002")).body;
-  for (const credential of [castanos, estrecho]) await names.post("/address", { address: "10.0.0.2" }, names.as(credential));
+  for (const credential of [castanos, estrecho]) {
+    await names.post("/address", { address: "10.0.0.2" }, names.as(credential));
+  }
   const before = names.cloudflare.records();
   const { status, body } = await names.releaseAs(castanos, "999002");
   assert.equal(status, 403);
@@ -289,7 +297,9 @@ test("a credential releases only its own name; another name's, a wrong key, none
     assert.equal((await names.post("/release", release, names.as(castanos))).status, 400, JSON.stringify(release));
   }
   assert.deepEqual(names.cloudflare.records(), before);
-  for (const code of ["999001", "999002"]) assert.equal((await names.claim(code)).status, 409, `${code} still holds its name`);
+  for (const code of ["999001", "999002"]) {
+    assert.equal((await names.claim(code)).status, 409, `${code} still holds its name`);
+  }
   assert.deepEqual((await names.release("999002")).body, { name: ESTRECHO }, "APS's token still releases it");
 });
 
@@ -306,7 +316,9 @@ test("a credential release waits for the code's changes in flight, so none of th
 test("a release needs APS's token and a claimed code", async () => {
   const names = deployment();
   await names.claim("999001");
-  for (const token of ["", "wrong", `${TOKEN}x`]) assert.equal((await names.release("999001", token)).status, 401);
+  for (const token of ["", "wrong", `${TOKEN}x`]) {
+    assert.equal((await names.release("999001", token)).status, 401);
+  }
   assert.equal((await names.post("/release", { code: "999001" })).status, 401);
   const { status, body } = await names.release("999002");
   assert.equal(status, 404);

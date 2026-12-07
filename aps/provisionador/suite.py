@@ -48,6 +48,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
+from typing import ClassVar
 
 CREDENTIAL = Path("/var/lib/aps-conecta/name-service.json")
 # The staff's files folder the mastercontainer passes to AIO as NEXTCLOUD_DATADIR: written here, read by the bundle's
@@ -1076,13 +1077,13 @@ class FakeSuite:
     ADMINISTRATOR = "primera-contraseña-del-administrador"
     PASSPHRASE = "frase de contraseña de AIO"
     # The app settings occ config:list hides, as Nextcloud's own list of sensitive ones names them.
-    SENSITIVE = {"theming": ("imprintUrl", "privacyUrl", "slogan", "url")}
+    SENSITIVE: ClassVar[dict] = {"theming": ("imprintUrl", "privacyUrl", "slogan", "url")}
     BACKUP_PASSWORD = "clave-de-cifrado-de-aio"
     SSH_KEY = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAPSConectaGestionFakeKeyForRemoteBackups root@nextcloud-aio"
-    PERMISSIONS = {"read": 1, "write": 6, "delete": 8, "share": 16}  # Groupfolders' words for its permission bits
-    INTRAVOX_GRANTS = {"admin": 31, "IntraVox Admins": 31, "IntraVox Editors": 7, "IntraVox Users": 1}  # first setup's
+    PERMISSIONS: ClassVar[dict] = {"read": 1, "write": 6, "delete": 8, "share": 16}  # Groupfolders' words for its permission bits
+    INTRAVOX_GRANTS: ClassVar[dict] = {"admin": 31, "IntraVox Admins": 31, "IntraVox Editors": 7, "IntraVox Users": 1}  # first setup's
     # The fake's one disk until a test adds others: the system disk, which holds Docker's storage.
-    SYSTEM_DISK = {"id": "0b1e5c2a-7d3f-4c8e-9a61-2f4d8b7c9e10", "device": "/dev/vda1", "drive": "/dev/vda",
+    SYSTEM_DISK: ClassVar[dict] = {"id": "0b1e5c2a-7d3f-4c8e-9a61-2f4d8b7c9e10", "device": "/dev/vda1", "drive": "/dev/vda",
                    "model": "", "size": 60 * 10 ** 9, "free": 40 * 10 ** 9, "filesystem": "ext4", "system": True,
                    "usb": False, "mounted": "/", "at_boot": True}
 

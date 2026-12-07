@@ -28,7 +28,9 @@ export function dnsRecords({ fetch, token, zone }) {
   async function zoneRecordsPath() {
     if (!recordsPath) {
       const [found] = await call("GET", `/zones?name=${encodeURIComponent(zone)}`);
-      if (!found) throw new CloudflareError(`Cloudflare has no zone ${zone} for this token`);
+      if (!found) {
+        throw new CloudflareError(`Cloudflare has no zone ${zone} for this token`);
+      }
       recordsPath = `/zones/${found.id}/dns_records`;
     }
     return recordsPath;
@@ -42,15 +44,23 @@ export function dnsRecords({ fetch, token, zone }) {
     const spare = [];
     for (const record of existing) {
       const content = unquoted(record.content);
-      if (contents.includes(content) && !kept.has(content)) kept.add(content);
-      else spare.push(record);
+      if (contents.includes(content) && !kept.has(content)) {
+        kept.add(content);
+      } else {
+        spare.push(record);
+      }
     }
     for (const content of contents.filter((c) => !kept.has(c))) {
       const record = spare.shift();
-      if (record) await call("PATCH", `${path}/${record.id}`, { content });
-      else await call("POST", path, { type, name, content, ttl: TTL, proxied: false });
+      if (record) {
+        await call("PATCH", `${path}/${record.id}`, { content });
+      } else {
+        await call("POST", path, { type, name, content, ttl: TTL, proxied: false });
+      }
     }
-    for (const record of spare) await call("DELETE", `${path}/${record.id}`);
+    for (const record of spare) {
+      await call("DELETE", `${path}/${record.id}`);
+    }
   }
 
   return { set };

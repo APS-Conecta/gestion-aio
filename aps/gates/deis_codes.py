@@ -17,7 +17,7 @@ REGISTER = "aps/deis/*.csv"
 
 
 def git(repo, *args):
-    return subprocess.run(["git", "-C", repo, *args], capture_output=True, text=True)
+    return subprocess.run(["git", "-C", repo, *args], capture_output=True, check=False, text=True)
 
 
 def register_codes(repo):

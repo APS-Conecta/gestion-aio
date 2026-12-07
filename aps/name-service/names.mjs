@@ -27,9 +27,15 @@ function secret() {
 /** The record an address goes in, with the address as Cloudflare stores it; null for anything else, an
 IPv4-mapped IPv6 address included: its IPv4 address belongs in the A record. */
 function addressRecord(value) {
-  if (typeof value !== "string") return null;
-  if (IPV4.test(value)) return { type: "A", content: value };
-  if (!/^[0-9A-Fa-f:.]+$/.test(value) || !value.includes(":")) return null;
+  if (typeof value !== "string") {
+    return null;
+  }
+  if (IPV4.test(value)) {
+    return { type: "A", content: value };
+  }
+  if (!/^[0-9A-Fa-f:.]+$/.test(value) || !value.includes(":")) {
+    return null;
+  }
   try {
     const content = new URL(`http://[${value}]/`).hostname.slice(1, -1);
     return IPV4_MAPPED.test(content) ? null : { type: "AAAA", content };
@@ -41,7 +47,9 @@ function addressRecord(value) {
 /** Two SHA-256 hex digests compared in constant time. */
 function equalDigests(a, b) {
   let difference = 0;
-  for (let i = 0; i < a.length; i++) difference |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  for (let i = 0; i < a.length; i++) {
+    difference |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  }
   return difference === 0;
 }
 
@@ -67,7 +75,9 @@ function rateLimiter(now) {
   return (key) => {
     const since = now() - 60_000;
     const times = (recent.get(key) ?? []).filter((t) => t > since);
-    if (times.length >= CHANGES_PER_MINUTE) return false;
+    if (times.length >= CHANGES_PER_MINUTE) {
+      return false;
+    }
     recent.set(key, [...times, now()]);
     return true;
   };
@@ -89,10 +99,10 @@ export function nameService({ storage, fetch, token, zone, suffix, slugs, tests 
   const dns = dnsRecords({ fetch, token, zone });
   const exclusive = serializer();
   const mayChange = rateLimiter(now);
+  const fqdn = (slug) => `${slug}.${suffix}`;
   const tooMany = (record) => answer(429, { error: `too many changes for ${fqdn(record.slug)}; retry in a minute` });
   const codeKey = (code) => `code:${code}`;
   const nameKey = (slug) => `name:${slug}`;
-  const fqdn = (slug) => `${slug}.${suffix}`;
 
   /** Whether the request carries APS's token as its bearer. */
   async function byAps(request) {
@@ -104,15 +114,21 @@ export function nameService({ storage, fetch, token, zone, suffix, slugs, tests 
    * time and a hash of the client address) for a week, to keep within claimLimits; a release gives none back. */
   async function claim(request, body) {
     const code = codeIn(body);
-    if (code === null) return answer(400, { error: 'a claim is {"code": "<DEIS code>"}' });
+    if (code === null) {
+      return answer(400, { error: 'a claim is {"code": "<DEIS code>"}' });
+    }
     const slug = entry(slugs, code) ?? entry(tests, code);
-    if (slug === undefined) return answer(404, { error: `${code} is not a DEIS code of the register` });
+    if (slug === undefined) {
+      return answer(404, { error: `${code} is not a DEIS code of the register` });
+    }
     if (entry(slugs, code) === undefined && !(await byAps(request))) {
       return answer(401, { error: `${code} is a test establishment's: its name needs APS's token` });
     }
     return exclusive("claims", async () => {
       const held = (await storage.get(codeKey(code)))?.slug ?? ((await storage.get(nameKey(slug))) && slug);
-      if (held) return answer(409, { error: `${fqdn(held)} is already claimed; APS Conecta can release it` });
+      if (held) {
+        return answer(409, { error: `${fqdn(held)} is already claimed; APS Conecta can release it` });
+      }
       const log = ((await storage.get("claims")) ?? []).filter(([at]) => at > now() - WEEK);
       const client = (await sha256(request.headers.get("CF-Connecting-IP") ?? "")).slice(0, 16);
       if (log.filter(([at, by]) => by === client && at > now() - DAY).length >= claimLimits.perIpPerDay) {
@@ -135,7 +151,9 @@ export function nameService({ storage, fetch, token, zone, suffix, slugs, tests 
     return exclusive(codeKey(code), async () => {
       const record = await storage.get(codeKey(code));
       const presented = await sha256(request.headers.get("X-Api-Key") ?? "");
-      if (!record || !equalDigests(presented, record.hash)) return answer(401, { error: "unknown credential" });
+      if (!record || !equalDigests(presented, record.hash)) {
+        return answer(401, { error: "unknown credential" });
+      }
       return change(code, record);
     });
   }
@@ -144,10 +162,14 @@ export function nameService({ storage, fetch, token, zone, suffix, slugs, tests 
   function address(request, body) {
     return withCredential(request, async (code, record) => {
       const reported = shaped(body, "address") && addressRecord(body.address);
-      if (!reported) return answer(400, { error: 'an address update is {"address": "<IPv4 or IPv6 address>"}' });
+      if (!reported) {
+        return answer(400, { error: 'an address update is {"address": "<IPv4 or IPv6 address>"}' });
+      }
       const addresses = { A: null, AAAA: null, [reported.type]: reported.content };
       const changed = ["A", "AAAA"].filter((t) => record[t] !== addresses[t]);
-      if (changed.length && !mayChange(code)) return tooMany(record);
+      if (changed.length && !mayChange(code)) {
+        return tooMany(record);
+      }
       for (const type of changed) {
         await dns.set(fqdn(record.slug), type, addresses[type] ? [addresses[type]] : []);
         await storage.put({ [codeKey(code)]: (record = { ...record, [type]: addresses[type] }) });
@@ -162,8 +184,12 @@ export function nameService({ storage, fetch, token, zone, suffix, slugs, tests 
       if (!shaped(body, "subdomain", "txt") || typeof body.txt !== "string" || !CHALLENGE.test(body.txt)) {
         return answer(400, { error: 'an update is {"subdomain": "<slug>", "txt": "<ACME challenge value>"}' });
       }
-      if (body.subdomain !== record.slug) return answer(403, { error: `this credential changes only ${fqdn(record.slug)}` });
-      if (!mayChange(code)) return tooMany(record);
+      if (body.subdomain !== record.slug) {
+        return answer(403, { error: `this credential changes only ${fqdn(record.slug)}` });
+      }
+      if (!mayChange(code)) {
+        return tooMany(record);
+      }
       const txt = [body.txt, ...record.txt.filter((value) => value !== body.txt)].slice(0, 2);
       await dns.set(`_acme-challenge.${fqdn(record.slug)}`, "TXT", txt);
       await storage.put({ [codeKey(code)]: { ...record, txt } });
@@ -174,7 +200,9 @@ export function nameService({ storage, fetch, token, zone, suffix, slugs, tests 
   /** Frees a code's name: its records go, then the claim, so the code can claim again. */
   async function free(code, record) {
     const name = fqdn(record.slug);
-    for (const type of ["A", "AAAA"]) await dns.set(name, type, []);
+    for (const type of ["A", "AAAA"]) {
+      await dns.set(name, type, []);
+    }
     await dns.set(`_acme-challenge.${name}`, "TXT", []);
     await storage.delete([codeKey(code), nameKey(record.slug)]);
     return answer(200, { name });
@@ -185,18 +213,30 @@ export function nameService({ storage, fetch, token, zone, suffix, slugs, tests 
   async function release(request, body) {
     if (request.headers.has("X-Api-User")) {
       return withCredential(request, (code, record) => {
-        if (codeIn(body) === null) return answer(400, { error: 'a release is {"code": "<DEIS code>"}' });
-        if (codeIn(body) !== code) return answer(403, { error: `this credential releases only ${fqdn(record.slug)}` });
-        if (!mayChange(code)) return tooMany(record);
+        if (codeIn(body) === null) {
+          return answer(400, { error: 'a release is {"code": "<DEIS code>"}' });
+        }
+        if (codeIn(body) !== code) {
+          return answer(403, { error: `this credential releases only ${fqdn(record.slug)}` });
+        }
+        if (!mayChange(code)) {
+          return tooMany(record);
+        }
         return free(code, record);
       });
     }
-    if (!(await byAps(request))) return answer(401, { error: "release needs APS's token" });
+    if (!(await byAps(request))) {
+      return answer(401, { error: "release needs APS's token" });
+    }
     const code = codeIn(body);
-    if (code === null) return answer(400, { error: 'a release is {"code": "<DEIS code>"}' });
+    if (code === null) {
+      return answer(400, { error: 'a release is {"code": "<DEIS code>"}' });
+    }
     return exclusive(codeKey(code), async () => {
       const record = await storage.get(codeKey(code));
-      if (!record) return answer(404, { error: `${code} holds no name` });
+      if (!record) {
+        return answer(404, { error: `${code} holds no name` });
+      }
       return free(code, record);
     });
   }
@@ -205,8 +245,12 @@ export function nameService({ storage, fetch, token, zone, suffix, slugs, tests 
   return async (request) => {
     const { pathname } = new URL(request.url);
     const route = Object.hasOwn(routes, pathname) && routes[pathname];
-    if (!route) return answer(404, { error: "no such endpoint" });
-    if (request.method !== "POST") return answer(405, { error: "only POST" });
+    if (!route) {
+      return answer(404, { error: "no such endpoint" });
+    }
+    if (request.method !== "POST") {
+      return answer(405, { error: "only POST" });
+    }
     let body;
     try {
       body = await request.json();
@@ -216,7 +260,9 @@ export function nameService({ storage, fetch, token, zone, suffix, slugs, tests 
     try {
       return await route(request, body);
     } catch (error) {
-      if (error instanceof CloudflareError) return answer(502, { error: error.message });
+      if (error instanceof CloudflareError) {
+        return answer(502, { error: error.message });
+      }
       throw error;
     }
   };

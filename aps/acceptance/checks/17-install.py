@@ -134,8 +134,8 @@ def other_computer(page):
         sys.exit(f"«Almacenamiento» shows no public key for AIO's remote backups: {key!r}")
     page.screenshot(path=evidence / "almacenamiento-ssh-clave.png")
     authorized = f"/home/{SSH['user']}/.ssh/authorized_keys"
-    subprocess.run(["sudo", "sh", "-c", f"cat >> {authorized} && chown {SSH['user']}: {authorized} && chmod 600 "
-                    f"{authorized}"], input=key + "\n", text=True, check=True)
+    subprocess.run(["sudo", "sh", "-c", (f"cat >> {authorized} && chown {SSH['user']}: {authorized} && chmod 600 "
+                                         f"{authorized}")], input=key + "\n", text=True, check=True)
     page.click("#ssh-test")
     expect(page.locator("#ssh-status")).to_contain_text("El otro computador responde", timeout=300_000)
     expect(page.locator('#storage-backups li[data-id="ssh"] span')).to_have_text("Se usará")

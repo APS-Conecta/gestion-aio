@@ -27,6 +27,7 @@ import zipfile
 from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
+from typing import ClassVar
 from unittest import mock
 from urllib.parse import urlencode, urlsplit
 from xml.etree import ElementTree
@@ -140,7 +141,7 @@ class WizardTest(unittest.TestCase):
 
     def link(self):
         r = subprocess.run([sys.executable, "-B", str(HERE / "provisionador.py"), "link", "--state", str(self.state)],
-                           capture_output=True, text=True, timeout=60)
+                           capture_output=True, check=False, text=True, timeout=60)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         return Link(r.stdout)
 
@@ -276,7 +277,7 @@ class CentroSearch(WizardTest):
         self.assertEqual(self.codes(browser, name="CASTANOS"), ["999001"])
         self.assertEqual(self.codes(browser, name="juan perez", type="CESFAM", comuna="13101"), ["999004"])
         self.assertEqual(self.codes(browser, region="12", type="SAPU"), [])
-        status, body = browser.get("/api/establishments?" + urlencode({"name": "los castaños"}))
+        _status, body = browser.get("/api/establishments?" + urlencode({"name": "los castaños"}))
         self.assertEqual(body, {"total": 1, "rows": [{
             "code": "999001", "type": "CESFAM", "name": "Centro de Salud Familiar Los Castaños",
             "address": "Calle Uno 100", "comuna": "Santiago", "region": "Metropolitana de Santiago",
@@ -762,7 +763,7 @@ class Almacenamiento(InstallTest):
         self.add("usb", usb=True)
         self.assertEqual([d["id"] for d in self.storage()["disks"]], [FakeSuite.SYSTEM_DISK["id"], "usb"])
 
-    FLOORS = {role: room * 10 ** 9  # in bytes, as the disks' free space
+    FLOORS: ClassVar[dict] = {role: room * 10 ** 9  # in bytes, as the disks' free space
               for role, room in bootstrap_floors(program="MIN_PROGRAM_GB", files="MIN_FILES_GB",
                                                  backup="MIN_BACKUP_GB").items()}
     ROOM = "sin espacio suficiente"
@@ -1084,9 +1085,9 @@ class RemoteBackup(InstallTest):
     a Borg hosting service. The wizard makes AIO's key as AIO would and shows its public half, tests the computer at
     once with Borg alone and says what is wrong; the install tests it again before handing AIO the remote repository."""
 
-    TARGET = {"host": "copias.example", "port": 22, "user": "aio", "folder": "/srv/copias/aio"}
+    TARGET: ClassVar[dict] = {"host": "copias.example", "port": 22, "user": "aio", "folder": "/srv/copias/aio"}
     REPO = "ssh://aio@copias.example:22/srv/copias/aio"
-    HOSTED = {"host": "xyz.repo.borgbase.com", "port": 22, "user": "xyz", "folder": "./repo"}
+    HOSTED: ClassVar[dict] = {"host": "xyz.repo.borgbase.com", "port": 22, "user": "xyz", "folder": "./repo"}
 
     def remote(self, target=None):
         return self.choose(backups={"ssh": target or self.TARGET})
@@ -2228,7 +2229,7 @@ class Equipos(InstallTest):
         self.teams(sectors=[*TEAMS["sectors"], "Oriente"], programs=TEAMS["programs"])
         self.install()
         self.until("done")
-        self.assertEqual(self.suite.sub_admins, {**dict.fromkeys(CARGO | {"jefe.oriente"}, {"staff-recovery"}),
+        self.assertEqual(self.suite.sub_admins, {**{name: {"staff-recovery"} for name in CARGO | {"jefe.oriente"}},
                                                  "director": {"all-staff"}, "subdirector": {"all-staff"}})
 
     def test_the_end_of_install_check_finds_a_missing_and_an_extra_group_admin_and_reintentar_restores_the_set(self):
@@ -2246,7 +2247,7 @@ class Equipos(InstallTest):
         self.assertIn("ana, director, jefe.norte", reason)
         self.install()
         self.until("done")
-        self.assertEqual(self.suite.sub_admins, {**dict.fromkeys(CARGO, {"staff-recovery"}),
+        self.assertEqual(self.suite.sub_admins, {**{name: {"staff-recovery"} for name in CARGO},
                                                  "director": {"all-staff"}, "subdirector": {"all-staff"}})
 
     def test_every_staff_member_lands_on_the_welcome_page_which_names_the_establishment(self):
@@ -2825,7 +2826,7 @@ class People(PeopleTest):
         self.assertEqual(self.suite.groups["staff-recovery"], {"name": "Personal fuera del equipo directivo",
                                                                "members": {"ana.rojas", "luis.vera", *jefaturas}})
         self.assertEqual(self.suite.sub_admins, {"director": {"all-staff"}, "subdirector": {"all-staff"},
-                                                 **dict.fromkeys(jefaturas, {"staff-recovery"})})
+                                                 **{name: {"staff-recovery"} for name in jefaturas}})
 
     def test_the_passwords_file_lists_each_persons_first_password(self):
         self.upload(SPREADSHEET)
@@ -3114,8 +3115,8 @@ class Recording(InstallTest):
     it is on. The fake's server is the bootstrap's minimum until a test changes it."""
 
     FLOORS = bootstrap_floors()
-    CPU = {"x86_64": True, "avx2": True}  # a CPU the Model needs, as «IA local» demands it
-    THRESHOLD = {key: least + 2 for key, least in FLOORS.items()}
+    CPU: ClassVar[dict] = {"x86_64": True, "avx2": True}  # a CPU the Model needs, as «IA local» demands it
+    THRESHOLD: ClassVar[dict] = {key: least + 2 for key, least in FLOORS.items()}
 
     def switched(self, cpus, memory_gib):
         """The optional containers AIO runs once «Instalar» finished on a server with these cores and memory."""
@@ -3954,7 +3955,7 @@ class Listo(InstallTest):
 
     def command(self, *args):
         r = subprocess.run([sys.executable, "-B", str(HERE / "provisionador.py"), *args, "--state", str(self.state)],
-                           capture_output=True, text=True, timeout=60)
+                           capture_output=True, check=False, text=True, timeout=60)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         return r.stdout
 

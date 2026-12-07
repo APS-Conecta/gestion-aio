@@ -105,13 +105,13 @@ GRADIENT = ("--aps-violet-dark", "--aps-violet")  # the top bar's roles, from st
 TABS = 40  # the most Tab presses it takes to reach a place on a page
 FONT_FILES = (".ttf", ".otf", ".eot", ".woff", ".woff2")
 # What the page shows of the theme: its stylesheet and the establishment's name.
-THEMED = """() => {
+THEMED = f"""() => {{
   const headline = document.querySelector('.login-form__headline');
-  return {
-    stylesheet: [...document.styleSheets].some(s => (s.href || '').includes('/themes/%s/core/css/server.css')),
+  return {{
+    stylesheet: [...document.styleSheets].some(s => (s.href || '').includes('/themes/{THEME}/core/css/server.css')),
     establishment: headline ? getComputedStyle(headline, '::before').content : null,
-  };
-}""" % THEME
+  }};
+}}"""
 # Each variable's value on the body beside the value given for it, both as the browser computes a colour (rgb(…)), or
 # as written when it is no colour.
 VARIABLES = """expected => {
@@ -325,8 +325,8 @@ def ring(page, label, colour, wider=False):
     wide = focused["width"] > RING if wider else focused["width"] == RING
     if focused["style"] == "solid" and wide and focused["colour"] == expected and focused["offset"] > 0:
         return []
-    return [f"{label}'s focused {focused['name']} has {shows}, not {'wider than ' if wider else ''}{RING}px solid "
-            f"{expected}, offset"]
+    return [(f"{label}'s focused {focused['name']} has {shows}, not {'wider than ' if wider else ''}{RING}px solid "
+             f"{expected}, offset")]
 
 
 def accessible(page, label):

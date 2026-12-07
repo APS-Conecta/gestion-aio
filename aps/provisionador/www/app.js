@@ -5,6 +5,9 @@
 // the HTTP API.
 "use strict";
 
+// Leaflet's global: index.html loads leaflet.js before this script.
+/* global L */
+
 const $ = (id) => document.getElementById(id);
 const CHILE = [-35.7, -71.5];
 const STEPS = ["centro", "direccion", "equipos", "almacenamiento", "revisar", "listo"];
@@ -58,15 +61,24 @@ async function api(method, path, body) {
 // and «Listo» only.
 function show(step) {
   clearTimeout(polling);
-  if (step !== "revisar" && step !== "listo") $("log-panel").hidden = true;
+  if (step !== "revisar" && step !== "listo") {
+    $("log-panel").hidden = true;
+  }
   for (const link of document.querySelectorAll(".step-link")) {
     const current = link.dataset.step === step;
     $(link.dataset.step).hidden = !current;
-    if (current) link.parentElement.setAttribute("aria-current", "step");
-    else link.parentElement.removeAttribute("aria-current");
-    if (STEPS.indexOf(link.dataset.step) <= STEPS.indexOf(step)) link.disabled = false;
+    if (current) {
+      link.parentElement.setAttribute("aria-current", "step");
+    } else {
+      link.parentElement.removeAttribute("aria-current");
+    }
+    if (STEPS.indexOf(link.dataset.step) <= STEPS.indexOf(step)) {
+      link.disabled = false;
+    }
   }
-  if (step === "centro") map.invalidateSize();
+  if (step === "centro") {
+    map.invalidateSize();
+  }
 }
 
 function element(tag, text) {
@@ -87,8 +99,12 @@ function locked(message) {
 
 function fillFilters() {
   const form = $("search");
-  for (const r of register.regions) form.region.append(Object.assign(element("option", r.name), {value: r.code}));
-  for (const t of register.types) form.type.append(Object.assign(element("option", t.name), {value: t.code}));
+  for (const r of register.regions) {
+    form.region.append(Object.assign(element("option", r.name), {value: r.code}));
+  }
+  for (const t of register.types) {
+    form.type.append(Object.assign(element("option", t.name), {value: t.code}));
+  }
   fillComunas();
 }
 
@@ -231,7 +247,9 @@ function showTeams({teams: declared}) {
 
 async function keepTeams() {
   clearTimeout(typing);
-  if ($("sectors").disabled) return true;
+  if ($("sectors").disabled) {
+    return true;
+  }
   try {
     const plan = await api("POST", "/api/teams", {sectors: $("sectors").value.split("\n"),
       programs: $("programs").value.split("\n")});
@@ -306,7 +324,9 @@ async function template() {
 // The spreadsheet's bytes as the operator saved it, in base64: the Provisionador reads them.
 async function upload() {
   const file = $("people-file").files[0];
-  if (!file) return;
+  if (!file) {
+    return;
+  }
   const bytes = new Uint8Array(await file.arrayBuffer());
   $("people-file").value = "";
   try {
@@ -373,7 +393,9 @@ function showStorage(storage) {
     placeRow("backups", "ssh", "Otro computador (SSH)", null, Boolean(storage.backups?.ssh), locked));
   const ssh = storage.backups?.ssh;
   if (ssh) {
-    for (const field of ["host", "port", "user", "folder"]) $(`ssh-${field}`).value = ssh[field];
+    for (const field of ["host", "port", "user", "folder"]) {
+      $(`ssh-${field}`).value = ssh[field];
+    }
     showKey(storage.ssh_key);
   }
   $("storage-ssh").hidden = !ssh && !$("storage-ssh").dataset.open;
@@ -411,7 +433,9 @@ async function choosePlace(event) {
     $("storage-ssh").hidden = false;
     return;
   }
-  if (name === "backups") delete $("storage-ssh").dataset.open;
+  if (name === "backups") {
+    delete $("storage-ssh").dataset.open;
+  }
   const body = name === "files" ? {files: value} : {backups: value === "folder" ? {folder: true} : {disk: value}};
   try {
     showStorage(await api("POST", "/api/storage", body));
@@ -430,7 +454,9 @@ async function testRemote() {
     showStorage(await api("POST", "/api/storage", {backups: {ssh}}));
     status("ssh-status", "El otro computador responde: la copia de seguridad de cada noche irá allí.");
   } catch (e) {
-    if (e.answer?.key) showKey(e.answer.key);
+    if (e.answer?.key) {
+      showKey(e.answer.key);
+    }
     status("ssh-status", e.message, true);
   }
   $("ssh-test").textContent = "Probar de nuevo";
@@ -458,7 +484,9 @@ function gigabytes(bytes) {
 }
 
 function diskName(disk) {
-  if (disk.system) return "Disco del sistema";
+  if (disk.system) {
+    return "Disco del sistema";
+  }
   return `${disk.model || "Disco"} (${disk.device}${disk.usb ? ", USB" : ""})`;
 }
 
@@ -490,7 +518,9 @@ async function revisar() {
     $("summary-apps").replaceChildren(...state.apps.map((name) => element("li", name)));
     $("optional-apps").replaceChildren(...state.optional_apps.map(choice));
     const ai = choice({id: "ai", name: "IA local", summary: `${AI} ${state.ai.gpu}`, chosen: state.ai.chosen});
-    if (state.ai.note) ai.append(element("p", state.ai.note)); // an upgrade on a server below «IA»'s minimum
+    if (state.ai.note) {
+      ai.append(element("p", state.ai.note));
+    } // an upgrade on a server below «IA»'s minimum
     $("ai").replaceChildren(ai);
     follow(state, false);
     const storage = await api("GET", "/api/storage");
@@ -516,7 +546,9 @@ function item(name, state, label, reason) {
   const node = element("li", "");
   node.dataset.state = state;
   node.append(element("strong", name), element("span", label));
-  if (reason) node.append(element("p", reason));
+  if (reason) {
+    node.append(element("p", reason));
+  }
   return node;
 }
 
@@ -528,7 +560,9 @@ function showLog(lines) {
       {dateTime: line.time}));
     return node;
   }));
-  if (following) $("log").scrollTop = $("log").scrollHeight;
+  if (following) {
+    $("log").scrollTop = $("log").scrollHeight;
+  }
 }
 
 // `jump`: at «Listo», go on to its screen (not when the operator came back to «Revisar»). A failed or waiting step is
@@ -539,8 +573,12 @@ function follow(state, jump = true) {
   showLog(install?.log || []);
   $("install").hidden = Boolean(install) && install.status !== "failed";
   $("install").textContent = install?.status === "failed" ? "Reintentar" : "Instalar";
-  for (const box of $("optional-apps").querySelectorAll("input")) box.disabled = Boolean(install);
-  for (const box of $("ai").querySelectorAll("input")) box.disabled = install?.status === "installing";
+  for (const box of $("optional-apps").querySelectorAll("input")) {
+    box.disabled = Boolean(install);
+  }
+  for (const box of $("ai").querySelectorAll("input")) {
+    box.disabled = install?.status === "installing";
+  }
   $("steps").replaceChildren(...(install?.steps || []).map(
     (step) => item(step.name, step.status, STEP_STATES[step.status], step.reason)));
   $("progress").replaceChildren(...(install?.containers || []).map((c) => item(c.name, c.state, STATES[c.state])));
@@ -550,7 +588,9 @@ function follow(state, jump = true) {
     status("install-status", "Algunos pasos no se completaron; su motivo está en rojo. Presione «Reintentar».", true);
   } else if (install.status === "done") {
     status("install-status", "La instalación terminó.");
-    if (jump) listo(state.address.name);
+    if (jump) {
+      listo(state.address.name);
+    }
   } else {
     status("install-status", install.error
       || "Instalando: cada paso sigue por sí solo; descargar e iniciar los contenedores puede tardar varios minutos.",
@@ -590,7 +630,9 @@ async function listo(name) {
   show("listo");
   $("suite-address").textContent = `https://${name}`;
   $("suite-address").href = `https://${name}`;
-  for (const link of document.querySelectorAll(".step-link")) link.disabled = true;
+  for (const link of document.querySelectorAll(".step-link")) {
+    link.disabled = true;
+  }
   reach(name);
   try {
     const storage = await api("GET", "/api/storage");
@@ -693,10 +735,15 @@ async function start() {
     select({...state.centre, point: state.centre.official_point}, state.centre.point);
     confirmed(state.centre);
   }
-  if (state.install?.status === "done") follow(state);
-  else if (state.install) revisar();
-  else if (state.centre) direccion();
-  else show("centro");
+  if (state.install?.status === "done") {
+    follow(state);
+  } else if (state.install) {
+    revisar();
+  } else if (state.centre) {
+    direccion();
+  } else {
+    show("centro");
+  }
   const form = $("search");
   form.addEventListener("submit", (e) => e.preventDefault());
   form.region.addEventListener("change", fillComunas);
