@@ -13,7 +13,11 @@ NEEDS = ("start",)
 
 def settings():
     violet = brand.tokens()["--aps-violet-dark"]
-    return {"apps": {"side_menu": {"background-color": violet, "background-color-to": violet}}}
+    return {
+        "apps": {
+            "side_menu": {"background-color": violet, "background-color-to": violet}
+        }
+    }
 
 
 def run(context):

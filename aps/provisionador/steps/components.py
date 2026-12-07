@@ -7,8 +7,13 @@ on a server that passes the recording threshold, with no choice for the operator
 NAME = "Componentes"
 NEEDS = ()
 # By AIO's switch, with the name «Revisar» and the progress show.
-COMPONENTS = {"talk": "Talk", "eurooffice": "Euro-Office", "imaginary": "Imaginary", "clamav": "ClamAV (antivirus)",
-              "fulltextsearch": "Búsqueda de texto completo"}
+COMPONENTS = {
+    "talk": "Talk",
+    "eurooffice": "Euro-Office",
+    "imaginary": "Imaginary",
+    "clamav": "ClamAV (antivirus)",
+    "fulltextsearch": "Búsqueda de texto completo",
+}
 RECORDING = "talk-recording"  # AIO's switch for Talk's recording server
 # The least a server needs to record Talk calls: the bootstrap's floors (aps/bootstrap/install.sh; the Recording tests
 # hold this to them) plus one recording, which takes about 200% CPU and a 2 GiB browser
@@ -27,7 +32,9 @@ def chosen(hardware):
 
 def named(container):
     """A container's name as the operator reads it: a component's from «Revisar», every other one AIO's."""
-    return COMPONENTS.get(container["id"].removeprefix("nextcloud-aio-"), container["name"])
+    return COMPONENTS.get(
+        container["id"].removeprefix("nextcloud-aio-"), container["name"]
+    )
 
 
 def run(context):

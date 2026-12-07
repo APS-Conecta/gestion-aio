@@ -1,0 +1,6 @@
+# SPDX-FileCopyrightText: 2026 APS Conecta
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Written by gates/style.sh: the style tools' packages and PHP-CS-Fixer's cache.
+/node_modules/
+/vendor/
+/.php-cs-fixer.cache

@@ -40,16 +40,25 @@ import json
 from pathlib import Path
 
 import teams
-from steps import DIFFERS, apps, configure, differences, until
 from suite import OLLAMA, OLLAMA_URL, SPEECH, SPEECH_URL, Unreachable
+
+from steps import DIFFERS, apps, configure, differences, until
 
 NAME = "IA local"
 NEEDS = ("start",)
-MODEL = json.loads((Path(__file__).resolve().parents[1] / "model.json").read_text(encoding="utf-8"))  # tag, digest
+MODEL = json.loads(
+    (Path(__file__).resolve().parents[1] / "model.json").read_text(encoding="utf-8")
+)  # tag, digest
 APP = "integration_openai"  # Nextcloud's OpenAI-compatible connector, a store app
-CONNECTOR = {"id": APP, "name": "Conector de la IA local", "source": "store"}  # as the Suite manifest would list it
+CONNECTOR = {
+    "id": APP,
+    "name": "Conector de la IA local",
+    "source": "store",
+}  # as the Suite manifest would list it
 IA = "ia"  # «IA», the suite's app that works the Model, the Suite manifest's own optional app
-CARGOS = "cargos"  # «IA»'s app config key: the establishment's Cargo list, ia#12's contract
+CARGOS = (
+    "cargos"  # «IA»'s app config key: the establishment's Cargo list, ia#12's contract
+)
 SPEECH_MODEL = "parakeet"  # the Speech model's name, as the connector sends it; the image takes any name (one model)
 # The least a server needs for the Model, #162's limits table ("Minimum server"), Nextcloud's local-model figures. The
 # bootstrap's own floor (aps/bootstrap/install.sh, MIN_MEMORY_GIB; the «IA local» tests hold this to it) stays the least
@@ -67,35 +76,59 @@ SUITE_MEMORY_GIB = 6
 MINIMUM_SERVER_GIB = 12
 WAIT = 2 * 60  # seconds Ollama may take to answer once its container started
 # What «Revisar» says the server offers the model, by the GPU the suite port found.
-FOUND = {"nvidia": "El servidor tiene una GPU NVIDIA con su NVIDIA Container Toolkit: la IA local la usará.",
-         "dri": "El servidor tiene una GPU AMD o Intel: la IA local la usará.",
-         None: "El servidor no tiene ninguna GPU que la IA local pueda usar: usará el procesador y responderá más "
-               "lento."}
+FOUND = {
+    "nvidia": "El servidor tiene una GPU NVIDIA con su NVIDIA Container Toolkit: la IA local la usará.",
+    "dri": "El servidor tiene una GPU AMD o Intel: la IA local la usará.",
+    None: "El servidor no tiene ninguna GPU que la IA local pueda usar: usará el procesador y responderá más "
+    "lento.",
+}
 
-BELOW_MINIMUM = ("El servidor no alcanza el mínimo de la IA local, {} GiB de memoria y un procesador x86_64 con AVX2. "
-                 "Desactívela en «Revisar», o amplíe el servidor y presione «Reintentar».").format(MINIMUM["memory_gib"])
-BELOW = ("El servidor tiene {} GiB de memoria y «IA» necesita al menos {} GiB: la actualización mantiene la IA local "
-         "tal como está y no instala «IA».")
-NO_SPEECH = ("«IA local»: el modelo de voz no se instala: el servidor tiene {} GiB de memoria y se requieren al menos "
-             "{} GiB. Amplíe la memoria del servidor y presione «Reintentar» para instalarlo.")
+BELOW_MINIMUM = (
+    "El servidor no alcanza el mínimo de la IA local, {} GiB de memoria y un procesador x86_64 con AVX2. "
+    "Desactívela en «Revisar», o amplíe el servidor y presione «Reintentar»."
+).format(MINIMUM["memory_gib"])
+BELOW = (
+    "El servidor tiene {} GiB de memoria y «IA» necesita al menos {} GiB: la actualización mantiene la IA local "
+    "tal como está y no instala «IA»."
+)
+NO_SPEECH = (
+    "«IA local»: el modelo de voz no se instala: el servidor tiene {} GiB de memoria y se requieren al menos "
+    "{} GiB. Amplíe la memoria del servidor y presione «Reintentar» para instalarlo."
+)
 SILENT = "La IA local no responde. Presione «Reintentar» en unos minutos; si vuelve a ocurrir, contacte a APS Conecta."
 PULLING = "«IA local»: se descarga el modelo {}; puede tardar varios minutos."
-MOVED = ("El modelo {} que publica Ollama ya no es el que fija esta versión de APS Conecta Gestión, y la IA local no "
-         "lo usa. Contacte a APS Conecta.")
-STOPPED = ("El contenedor de la IA local no está en ejecución. Presione «Reintentar»; si vuelve a ocurrir, contacte a "
-           "APS Conecta.")
-MISSING = ("Ollama ya no tiene el modelo {} en la versión que fija APS Conecta Gestión. Presione «Reintentar»; si "
-           "vuelve a ocurrir, contacte a APS Conecta.")
-STILL_ON = ("La IA local sigue activa aunque se desactivó en «Revisar». Presione «Reintentar»; si vuelve a ocurrir, "
-            "contacte a APS Conecta.")
-DISABLED = ("El conector de la IA local no está activado en Nextcloud. Presione «Reintentar»; si vuelve a ocurrir, "
-            "contacte a APS Conecta.")
-SPEECH_STOPPED = ("El contenedor del modelo de voz no está en ejecución. Presione «Reintentar»; si vuelve a ocurrir, "
-                  "contacte a APS Conecta.")
-SPEECH_STILL_ON = ("El modelo de voz sigue instalado aunque el servidor tiene {} GiB de memoria y se requieren al "
-                   "menos {} GiB. Presione «Reintentar»; si vuelve a ocurrir, contacte a APS Conecta.")
-IA_DISABLED = ("La aplicación «IA» no está activada en Nextcloud. Presione «Reintentar»; si vuelve a ocurrir, "
-               "contacte a APS Conecta.")
+MOVED = (
+    "El modelo {} que publica Ollama ya no es el que fija esta versión de APS Conecta Gestión, y la IA local no "
+    "lo usa. Contacte a APS Conecta."
+)
+STOPPED = (
+    "El contenedor de la IA local no está en ejecución. Presione «Reintentar»; si vuelve a ocurrir, contacte a "
+    "APS Conecta."
+)
+MISSING = (
+    "Ollama ya no tiene el modelo {} en la versión que fija APS Conecta Gestión. Presione «Reintentar»; si "
+    "vuelve a ocurrir, contacte a APS Conecta."
+)
+STILL_ON = (
+    "La IA local sigue activa aunque se desactivó en «Revisar». Presione «Reintentar»; si vuelve a ocurrir, "
+    "contacte a APS Conecta."
+)
+DISABLED = (
+    "El conector de la IA local no está activado en Nextcloud. Presione «Reintentar»; si vuelve a ocurrir, "
+    "contacte a APS Conecta."
+)
+SPEECH_STOPPED = (
+    "El contenedor del modelo de voz no está en ejecución. Presione «Reintentar»; si vuelve a ocurrir, "
+    "contacte a APS Conecta."
+)
+SPEECH_STILL_ON = (
+    "El modelo de voz sigue instalado aunque el servidor tiene {} GiB de memoria y se requieren al "
+    "menos {} GiB. Presione «Reintentar»; si vuelve a ocurrir, contacte a APS Conecta."
+)
+IA_DISABLED = (
+    "La aplicación «IA» no está activada en Nextcloud. Presione «Reintentar»; si vuelve a ocurrir, "
+    "contacte a APS Conecta."
+)
 
 
 # The connector's request timeout and answer length, #162's limits table, so «IA»'s chunk size is predictable, and the
@@ -104,8 +137,14 @@ IA_DISABLED = ("La aplicación «IA» no está activada en Nextcloud. Presione �
 def settings(speech):
     """What occ config:import sets on the connector: Ollama's chat endpoint and the release's model, tuned for long
     documents, and the Speech model's address and name when `speech`, the memory rule, switched it on."""
-    app = {"url": OLLAMA_URL + "v1", "default_completion_model_id": MODEL["model"], "chat_endpoint_enabled": "1",
-           "request_timeout": "900", "max_tokens": "1000", "llm_extra_params": "{\"reasoning_effort\": \"none\"}"}
+    app = {
+        "url": OLLAMA_URL + "v1",
+        "default_completion_model_id": MODEL["model"],
+        "chat_endpoint_enabled": "1",
+        "request_timeout": "900",
+        "max_tokens": "1000",
+        "llm_extra_params": '{"reasoning_effort": "none"}',
+    }
     if speech:
         app |= {"stt_url": SPEECH_URL + "v1", "default_stt_model_id": SPEECH_MODEL}
     return {"apps": {APP: app}}
@@ -114,8 +153,15 @@ def settings(speech):
 # What v1.1.0 left the connector with — the chat endpoint and the model, none of the tuning the release that carries
 # «IA» brings — which an upgrade below the minimum keeps it at, as the owner's ruling keeps «IA local» as v1.1.0 ran
 # it: «IA»'s pieces belong to the not-below path alone.
-KEPT = {"apps": {APP: {"url": OLLAMA_URL + "v1", "default_completion_model_id": MODEL["model"],
-                       "chat_endpoint_enabled": "1"}}}
+KEPT = {
+    "apps": {
+        APP: {
+            "url": OLLAMA_URL + "v1",
+            "default_completion_model_id": MODEL["model"],
+            "chat_endpoint_enabled": "1",
+        }
+    }
+}
 
 
 def held(suite):
@@ -148,12 +194,20 @@ def speech_on(memory_gib):
 
 def on(suite):
     """Whether any part of the AI is on: the connector, Ollama's container or the Speech model's."""
-    return APP in apps.enabled(suite) or ollama(suite) is not None or speech(suite) is not None
+    return (
+        APP in apps.enabled(suite)
+        or ollama(suite) is not None
+        or speech(suite) is not None
+    )
 
 
 def fits(hardware):
     """Whether the server reaches the minimum server for the Model, as the suite port reads it."""
-    return hardware["memory_gib"] >= MINIMUM["memory_gib"] and hardware["x86_64"] and hardware["avx2"]
+    return (
+        hardware["memory_gib"] >= MINIMUM["memory_gib"]
+        and hardware["x86_64"]
+        and hardware["avx2"]
+    )
 
 
 def cargos():
@@ -164,7 +218,9 @@ def cargos():
 
 def write_cargos(suite):
     """The Cargo list into «IA»'s app config, with the command ia#12's contract names: an array-typed key."""
-    suite.occ("config:app:set", IA, CARGOS, "--type=array", f"--value={json.dumps(cargos())}")
+    suite.occ(
+        "config:app:set", IA, CARGOS, "--type=array", f"--value={json.dumps(cargos())}"
+    )
 
 
 def cargo_differs(suite):
@@ -190,11 +246,19 @@ def run(context):
     # cap, pin and connector — and installs no «IA» piece, so Assistant keeps its provider; the summary the operator
     # reads says why. The step's run below the minimum therefore stays v1.1.0's, and «IA»'s pieces, which arrive with
     # the release that carries them, belong after the connector in the not-below path alone.
-    if context.upgrade and SUITE_MEMORY_GIB < hardware["memory_gib"] < MINIMUM_SERVER_GIB:
+    if (
+        context.upgrade
+        and SUITE_MEMORY_GIB < hardware["memory_gib"] < MINIMUM_SERVER_GIB
+    ):
         context.log(BELOW.format(hardware["memory_gib"], MINIMUM_SERVER_GIB))
         # v1.1.0's «IA local» alone: the cap, the pin and the connector at the settings v1.1.0 left, no Speech model
         # — the server is below the Model's minimum — and none of «IA»'s pieces.
-        suite.switch_ollama({"gpu": suite.gpu(), "memory_gib": hardware["memory_gib"] - SUITE_MEMORY_GIB})
+        suite.switch_ollama(
+            {
+                "gpu": suite.gpu(),
+                "memory_gib": hardware["memory_gib"] - SUITE_MEMORY_GIB,
+            }
+        )
         models = until(lambda: held(suite), lambda found: found is not None, WAIT)
         if models is None:
             return [SILENT]
@@ -211,9 +275,13 @@ def run(context):
     if not fits(hardware):
         return [BELOW_MINIMUM]
     wanted = speech_on(hardware["memory_gib"])
-    if not wanted:  # the AI still works: the skip is no failure, and the install summary says why
+    if (
+        not wanted
+    ):  # the AI still works: the skip is no failure, and the install summary says why
         context.log(NO_SPEECH.format(hardware["memory_gib"], SPEECH_MEMORY_GIB))
-    suite.switch_ollama({"gpu": suite.gpu(), "memory_gib": hardware["memory_gib"] - SUITE_MEMORY_GIB})
+    suite.switch_ollama(
+        {"gpu": suite.gpu(), "memory_gib": hardware["memory_gib"] - SUITE_MEMORY_GIB}
+    )
     suite.switch_speech(wanted)
     models = until(lambda: held(suite), lambda found: found is not None, WAIT)
     if models is None:
