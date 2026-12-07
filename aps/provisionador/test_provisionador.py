@@ -32,30 +32,40 @@ from unittest import mock
 from urllib.parse import urlencode, urlsplit
 from xml.etree import ElementTree
 
-import brand
-import provisionador
 import runner
 import steps
 import teams
 from steps import apps, cargo_accounts, folders, local_ai, people, start, welcome
 from suite import FakeSuite
 
+import brand
+import provisionador
+
 HERE = Path(__file__).resolve().parent
 
 # Fixture codes only: the DEIS-code gate proves no real register code is named here.
 HEADER = "codigo,tipo,nombre,direccion,comuna_codigo,comuna,region_codigo,region,servicio_salud,dependencia,latitud,longitud\n"
-REGISTER = HEADER + """\
+REGISTER = (
+    HEADER
+    + """\
 999001,CESFAM,Centro de Salud Familiar Los Castaños,Calle Uno 100,13101,Santiago,13,Metropolitana de Santiago,Servicio de Salud Metropolitano Central,Municipal,-33.45,-70.66
 999002,CECOSF,Centro Comunitario de Salud Familiar Estrecho,Avenida Dos 200,12101,Punta Arenas,12,Magallanes y de la Antártica Chilena,Servicio de Salud Magallanes,Municipal,-53.16,-70.91
 999003,SAPU,SAPU Rapa Nui,Calle Tres 300,05201,Isla de Pascua,05,Valparaíso,Servicio de Salud Viña del Mar Quillota,Municipal,-27.15,-109.43
 999004,CESFAM,Centro de Salud Familiar Doctor Juan Pérez,"Calle Cuatro 400, Villa Sur",13101,Santiago,13,Metropolitana de Santiago,Servicio de Salud Metropolitano Central,Municipal,-33.47,-70.64
 """
+)
 
 
 def fingerprint(pem):
     """A certificate's SHA-256 fingerprint, AA:BB:…, from its PEM text, whatever explanatory text comes before it."""
-    h = hashlib.sha256(ssl.PEM_cert_to_DER_cert(pem[pem.index("-----BEGIN CERTIFICATE-----"):])).hexdigest().upper()
-    return ":".join(h[i:i + 2] for i in range(0, len(h), 2))
+    h = (
+        hashlib.sha256(
+            ssl.PEM_cert_to_DER_cert(pem[pem.index("-----BEGIN CERTIFICATE-----") :])
+        )
+        .hexdigest()
+        .upper()
+    )
+    return ":".join(h[i : i + 2] for i in range(0, len(h), 2))
 
 
 # The CA certificate that issued the leaf of www.ispch.gob.cl, *.ispch.gob.cl: GlobalSign GCC R6 AlphaSSL CA 2025, as
@@ -69,7 +79,9 @@ class Link:
     def __init__(self, output):
         self.output = output
         self.url = re.search(r"https://\S+", output).group(0)
-        self.fingerprint = re.search(r"(?:[0-9A-F]{2}:){31}[0-9A-F]{2}", output).group(0)
+        self.fingerprint = re.search(r"(?:[0-9A-F]{2}:){31}[0-9A-F]{2}", output).group(
+            0
+        )
 
 
 class Browser:
@@ -92,7 +104,9 @@ class Browser:
         if body is not None:
             data = body if isinstance(body, bytes) else json.dumps(body).encode()
             headers["Content-Type"] = content_type
-        conn = http.client.HTTPSConnection(self.host, self.port, context=self.context, timeout=10)
+        conn = http.client.HTTPSConnection(
+            self.host, self.port, context=self.context, timeout=10
+        )
         try:
             conn.request(method, path, body=data, headers=headers)
             response = conn.getresponse()
@@ -128,7 +142,9 @@ class WizardTest(unittest.TestCase):
 
     def start(self, port=0):
         """Start the Provisionador over the state directory, as systemd does at boot."""
-        self.server = provisionador.Provisionador(self.state, self.register, self.suite).server(("127.0.0.1", port))
+        self.server = provisionador.Provisionador(
+            self.state, self.register, self.suite
+        ).server(("127.0.0.1", port))
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
         self.thread.start()
 
@@ -140,8 +156,20 @@ class WizardTest(unittest.TestCase):
             self.server = None
 
     def link(self):
-        r = subprocess.run([sys.executable, "-B", str(HERE / "provisionador.py"), "link", "--state", str(self.state)],
-                           capture_output=True, check=False, text=True, timeout=60)
+        r = subprocess.run(
+            [
+                sys.executable,
+                "-B",
+                str(HERE / "provisionador.py"),
+                "link",
+                "--state",
+                str(self.state),
+            ],
+            capture_output=True,
+            check=False,
+            text=True,
+            timeout=60,
+        )
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         return Link(r.stdout)
 
@@ -155,18 +183,31 @@ class WizardTest(unittest.TestCase):
 
 
 class OneTimeLink(WizardTest):
-    def test_the_link_names_the_running_wizard_and_carries_its_secret_in_the_fragment(self):
+    def test_the_link_names_the_running_wizard_and_carries_its_secret_in_the_fragment(
+        self,
+    ):
         url = urlsplit(self.link().url)
-        self.assertEqual((url.hostname, url.port, url.path), ("127.0.0.1", self.server.server_address[1], "/"))
+        self.assertEqual(
+            (url.hostname, url.port, url.path),
+            ("127.0.0.1", self.server.server_address[1], "/"),
+        )
         self.assertGreaterEqual(len(url.fragment), 43)
 
     def test_every_wizard_call_without_a_session_is_refused(self):
         browser = Browser(self.link().url)
-        for method, path in (("GET", "/api/state"), ("GET", "/api/register"),
-                             ("GET", "/api/establishments?name=castanos"), ("POST", "/api/centre"),
-                             ("POST", "/api/address"), ("POST", "/api/teams"), ("POST", "/api/retire"),
-                             ("POST", "/api/install")):
-            status, body = browser.request(method, path, {} if method == "POST" else None)
+        for method, path in (
+            ("GET", "/api/state"),
+            ("GET", "/api/register"),
+            ("GET", "/api/establishments?name=castanos"),
+            ("POST", "/api/centre"),
+            ("POST", "/api/address"),
+            ("POST", "/api/teams"),
+            ("POST", "/api/retire"),
+            ("POST", "/api/install"),
+        ):
+            status, body = browser.request(
+                method, path, {} if method == "POST" else None
+            )
             self.assertEqual(status, 401, path)
             self.assertIn("enlace", body["error"])
         browser.cookie = f"{provisionador.COOKIE}=forged"
@@ -180,7 +221,11 @@ class OneTimeLink(WizardTest):
         for attribute in ("Path=/", "Secure", "HttpOnly", "SameSite=Strict"):
             self.assertIn(attribute, cookie)
         self.assertEqual(browser.get("/api/state")[0], 200)
-        self.assertEqual(browser.open(link.url)[0], 200, "the browser that opened it keeps its session")
+        self.assertEqual(
+            browser.open(link.url)[0],
+            200,
+            "the browser that opened it keeps its session",
+        )
 
         stranger = Browser(link.url)
         status, body = stranger.open(link.url)
@@ -196,7 +241,9 @@ class OneTimeLink(WizardTest):
 
     def test_a_post_that_is_not_json_is_refused_so_other_origins_need_a_preflight(self):
         browser = self.operator()
-        status, body = browser.request("POST", "/api/centre", b'{"code": "999001"}', content_type="text/plain")
+        status, body = browser.request(
+            "POST", "/api/centre", b'{"code": "999001"}', content_type="text/plain"
+        )
         self.assertEqual(status, 415)
         self.assertIn("JSON", body["error"])
         self.assertIsNone(browser.get("/api/state")[1]["centre"])
@@ -207,13 +254,17 @@ class OneTimeLink(WizardTest):
         self.assertEqual(status, 400)
         self.assertIn("JSON", body["error"])
 
-    def test_rerunning_the_command_prints_a_fresh_link_and_the_unused_one_stops_working(self):
+    def test_rerunning_the_command_prints_a_fresh_link_and_the_unused_one_stops_working(
+        self,
+    ):
         first, second = self.link(), self.link()
         self.assertNotEqual(first.url, second.url)
         self.assertEqual(Browser(first.url).open(first.url)[0], 401)
         self.assertEqual(Browser(second.url).open(second.url)[0], 200)
 
-    def test_the_printed_fingerprint_is_the_served_certificate_and_the_one_the_wizard_shows(self):
+    def test_the_printed_fingerprint_is_the_served_certificate_and_the_one_the_wizard_shows(
+        self,
+    ):
         link = self.link()
         browser = Browser(link.url)
         self.assertEqual(link.fingerprint, browser.fingerprint)
@@ -242,7 +293,9 @@ class Page(WizardTest):
         page = browser.get("/")[1].decode()
         self.assertIn('<link rel="stylesheet" href="/tokens.css">', page)
         status, tokens = browser.get("/tokens.css")
-        self.assertEqual((status, tokens), (200, (brand.FOLDER / "tokens.css").read_bytes()))
+        self.assertEqual(
+            (status, tokens), (200, (brand.FOLDER / "tokens.css").read_bytes())
+        )
         fonts = re.findall(r'url\("([^"]+)"\)', tokens.decode())
         self.assertEqual(sorted(fonts), ["fraunces.woff2", "nunito-sans.woff2"])
         for font in fonts:
@@ -259,29 +312,59 @@ class CentroSearch(WizardTest):
         self.assertEqual(status, 200, body)
         return [row["code"] for row in body["rows"]]
 
-    def test_the_register_lists_regions_north_to_south_their_comunas_and_the_types(self):
+    def test_the_register_lists_regions_north_to_south_their_comunas_and_the_types(
+        self,
+    ):
         status, register = self.operator().get("/api/register")
         self.assertEqual(status, 200)
         self.assertEqual(register["date"], "2026-07-23")
         self.assertEqual([r["code"] for r in register["regions"]], ["05", "13", "12"])
-        self.assertIn({"code": "12101", "name": "Punta Arenas", "region": "12"}, register["comunas"])
-        self.assertEqual(register["types"], [{"code": "CESFAM", "name": "Centro de Salud Familiar"},
-                                             {"code": "CECOSF", "name": "Centro Comunitario de Salud Familiar"},
-                                             {"code": "SAPU", "name": "Servicio de Atención Primaria de Urgencia"}])
+        self.assertIn(
+            {"code": "12101", "name": "Punta Arenas", "region": "12"},
+            register["comunas"],
+        )
+        self.assertEqual(
+            register["types"],
+            [
+                {"code": "CESFAM", "name": "Centro de Salud Familiar"},
+                {"code": "CECOSF", "name": "Centro Comunitario de Salud Familiar"},
+                {"code": "SAPU", "name": "Servicio de Atención Primaria de Urgencia"},
+            ],
+        )
 
     def test_search_by_region_comuna_type_or_name_returns_register_rows(self):
         browser = self.operator()
         self.assertEqual(self.codes(browser, region="12"), ["999002"])
-        self.assertEqual(self.codes(browser, comuna="13101"), ["999004", "999001"], "by name")
+        self.assertEqual(
+            self.codes(browser, comuna="13101"), ["999004", "999001"], "by name"
+        )
         self.assertEqual(self.codes(browser, type="SAPU"), ["999003"])
         self.assertEqual(self.codes(browser, name="CASTANOS"), ["999001"])
-        self.assertEqual(self.codes(browser, name="juan perez", type="CESFAM", comuna="13101"), ["999004"])
+        self.assertEqual(
+            self.codes(browser, name="juan perez", type="CESFAM", comuna="13101"),
+            ["999004"],
+        )
         self.assertEqual(self.codes(browser, region="12", type="SAPU"), [])
-        _status, body = browser.get("/api/establishments?" + urlencode({"name": "los castaños"}))
-        self.assertEqual(body, {"total": 1, "rows": [{
-            "code": "999001", "type": "CESFAM", "name": "Centro de Salud Familiar Los Castaños",
-            "address": "Calle Uno 100", "comuna": "Santiago", "region": "Metropolitana de Santiago",
-            "point": {"latitude": -33.45, "longitude": -70.66}}]})
+        _status, body = browser.get(
+            "/api/establishments?" + urlencode({"name": "los castaños"})
+        )
+        self.assertEqual(
+            body,
+            {
+                "total": 1,
+                "rows": [
+                    {
+                        "code": "999001",
+                        "type": "CESFAM",
+                        "name": "Centro de Salud Familiar Los Castaños",
+                        "address": "Calle Uno 100",
+                        "comuna": "Santiago",
+                        "region": "Metropolitana de Santiago",
+                        "point": {"latitude": -33.45, "longitude": -70.66},
+                    }
+                ],
+            },
+        )
 
 
 class CentroChoice(WizardTest):
@@ -294,30 +377,58 @@ class CentroChoice(WizardTest):
         status, body = self.choose(browser, code="999004")
         self.assertEqual(status, 200, body)
         official = {"latitude": -33.47, "longitude": -70.64}
-        self.assertEqual(body["centre"], {
-            "code": "999004", "type": "CESFAM", "name": "Centro de Salud Familiar Doctor Juan Pérez",
-            "short_name": "CESFAM Doctor Juan Pérez", "address": "Calle Cuatro 400, Villa Sur", "comuna_code": "13101",
-            "comuna": "Santiago", "region_code": "13", "region": "Metropolitana de Santiago",
-            "health_service": "Servicio de Salud Metropolitano Central", "dependency": "Municipal",
-            "official_point": official, "point": official, "timezone": "America/Santiago"})
+        self.assertEqual(
+            body["centre"],
+            {
+                "code": "999004",
+                "type": "CESFAM",
+                "name": "Centro de Salud Familiar Doctor Juan Pérez",
+                "short_name": "CESFAM Doctor Juan Pérez",
+                "address": "Calle Cuatro 400, Villa Sur",
+                "comuna_code": "13101",
+                "comuna": "Santiago",
+                "region_code": "13",
+                "region": "Metropolitana de Santiago",
+                "health_service": "Servicio de Salud Metropolitano Central",
+                "dependency": "Municipal",
+                "official_point": official,
+                "point": official,
+                "timezone": "America/Santiago",
+            },
+        )
         self.assertEqual(browser.get("/api/state")[1]["centre"], body["centre"])
 
     def test_a_moved_point_is_stored_beside_the_official_one(self):
         browser = self.operator()
-        status, body = self.choose(browser, code="999001", point={"latitude": -33.4512, "longitude": -70.6634})
+        status, body = self.choose(
+            browser, code="999001", point={"latitude": -33.4512, "longitude": -70.6634}
+        )
         self.assertEqual(status, 200, body)
-        self.assertEqual(body["centre"]["point"], {"latitude": -33.4512, "longitude": -70.6634})
-        self.assertEqual(body["centre"]["official_point"], {"latitude": -33.45, "longitude": -70.66})
-        self.assertEqual(browser.get("/api/state")[1]["centre"]["point"], body["centre"]["point"])
+        self.assertEqual(
+            body["centre"]["point"], {"latitude": -33.4512, "longitude": -70.6634}
+        )
+        self.assertEqual(
+            body["centre"]["official_point"], {"latitude": -33.45, "longitude": -70.66}
+        )
+        self.assertEqual(
+            browser.get("/api/state")[1]["centre"]["point"], body["centre"]["point"]
+        )
 
-    def test_an_unknown_establishment_or_an_invalid_point_is_refused_and_changes_nothing(self):
+    def test_an_unknown_establishment_or_an_invalid_point_is_refused_and_changes_nothing(
+        self,
+    ):
         browser = self.operator()
         self.assertEqual(self.choose(browser, code="999999")[0], 404)
         self.assertEqual(self.choose(browser, code=999001)[0], 404)
         self.assertEqual(self.choose(browser, code=["999001"])[0], 404)
-        for point in ({"latitude": 91, "longitude": 0}, {"latitude": 0, "longitude": -181},
-                      {"latitude": "-33", "longitude": -70}, {"latitude": True, "longitude": -70},
-                      {"latitude": -33}, "-33,-70"):
+        for point in (
+            {"latitude": 91, "longitude": 0},
+            {"latitude": 0, "longitude": -181},
+            {"latitude": "-33", "longitude": -70},
+            {"latitude": True, "longitude": -70},
+            {"latitude": -33},
+            "-33,-70",
+        ):
             status, body = self.choose(browser, code="999001", point=point)
             self.assertEqual(status, 400, point)
             self.assertIn("punto", body["error"])
@@ -325,22 +436,32 @@ class CentroChoice(WizardTest):
 
     def test_the_timezone_follows_magallanes_and_isla_de_pascua(self):
         browser = self.operator()
-        for code, timezone in (("999002", "America/Punta_Arenas"), ("999003", "Pacific/Easter"),
-                               ("999001", "America/Santiago")):
+        for code, timezone in (
+            ("999002", "America/Punta_Arenas"),
+            ("999003", "Pacific/Easter"),
+            ("999001", "America/Santiago"),
+        ):
             status, body = self.choose(browser, code=code)
-            self.assertEqual((status, body["centre"]["timezone"]), (200, timezone), code)
+            self.assertEqual(
+                (status, body["centre"]["timezone"]), (200, timezone), code
+            )
 
 
 class HiddenTestEstablishment(WizardTest):
     """A test establishment beside the register, in establecimientos-prueba.csv: the API takes its code, as a release's
     acceptance run sends it, and «Dirección» names it from the slug table, but «Centro» never lists it."""
 
-    TESTS = HEADER + "999009,CESFAM,Centro de Salud Familiar Prueba,Sin dirección,13132,Vitacura,13,Metropolitana de " \
-                     "Santiago,Servicio de Salud Metropolitano Oriente,Municipal,-33.39,-70.59\n"
+    TESTS = (
+        HEADER
+        + "999009,CESFAM,Centro de Salud Familiar Prueba,Sin dirección,13132,Vitacura,13,Metropolitana de "
+        "Santiago,Servicio de Salud Metropolitano Oriente,Municipal,-33.39,-70.59\n"
+    )
 
     def setUp(self):
         super().setUp()
-        self.register.with_name("establecimientos-prueba.csv").write_text(self.TESTS, encoding="utf-8")
+        self.register.with_name("establecimientos-prueba.csv").write_text(
+            self.TESTS, encoding="utf-8"
+        )
         self.stop()
         self.start()
         self.browser = self.operator()
@@ -349,13 +470,21 @@ class HiddenTestEstablishment(WizardTest):
         status, body = self.browser.request("POST", "/api/centre", {"code": "999009"})
         self.assertEqual(status, 200, body)
         self.assertEqual(body["centre"]["name"], "Centro de Salud Familiar Prueba")
-        self.assertEqual(self.browser.get("/api/state")[1]["address"],
-                         {"name": "cesfam-prueba.gestion.apsconecta.cl", "claimed": False})
+        self.assertEqual(
+            self.browser.get("/api/state")[1]["address"],
+            {"name": "cesfam-prueba.gestion.apsconecta.cl", "claimed": False},
+        )
         status, body = self.browser.request("POST", "/api/address", {})
         self.assertEqual((status, self.suite.claims), (200, ["999009"]), body)
 
     def test_centro_never_lists_it(self):
-        for query in ({}, {"name": "prueba"}, {"region": "13"}, {"comuna": "13132"}, {"type": "CESFAM"}):
+        for query in (
+            {},
+            {"name": "prueba"},
+            {"region": "13"},
+            {"comuna": "13132"},
+            {"type": "CESFAM"},
+        ):
             status, body = self.browser.get("/api/establishments?" + urlencode(query))
             self.assertEqual(status, 200, body)
             self.assertNotIn("999009", [row["code"] for row in body["rows"]], query)
@@ -385,10 +514,17 @@ class Direccion(WizardTest):
 
     def test_the_name_is_the_centres_from_the_slug_table_and_is_not_editable(self):
         self.assertIsNone(self.address())
-        for code, slug in (("999002", "cecosf-estrecho"), ("999003", "sapu-rapa-nui"),
-                           ("999004", "cesfam-doctor-juan-perez"), ("999001", "cesfam-los-castanos")):
+        for code, slug in (
+            ("999002", "cecosf-estrecho"),
+            ("999003", "sapu-rapa-nui"),
+            ("999004", "cesfam-doctor-juan-perez"),
+            ("999001", "cesfam-los-castanos"),
+        ):
             self.choose(code)
-            self.assertEqual(self.address(), {"name": f"{slug}.gestion.apsconecta.cl", "claimed": False})
+            self.assertEqual(
+                self.address(),
+                {"name": f"{slug}.gestion.apsconecta.cl", "claimed": False},
+            )
         status, body = self.claim(name="otro-nombre.gestion.apsconecta.cl")
         self.assertEqual((status, body["address"]["name"]), (200, NAME))
 
@@ -398,27 +534,38 @@ class Direccion(WizardTest):
         self.assertIn("centro", body["error"])
         self.assertEqual(self.suite.claims, [])
 
-    def test_the_claim_asks_nothing_sets_the_suite_to_the_name_and_publishes_the_inside_address(self):
+    def test_the_claim_asks_nothing_sets_the_suite_to_the_name_and_publishes_the_inside_address(
+        self,
+    ):
         self.choose()
         status, body = self.claim()
-        self.assertEqual((status, body), (200, {"address": {"name": NAME, "claimed": True}}))
+        self.assertEqual(
+            (status, body), (200, {"address": {"name": NAME, "claimed": True}})
+        )
         self.assertEqual((self.suite.claims, self.suite.domain), (["999001"], NAME))
         self.assertEqual(self.suite.published, [provisionador.lan_ip()])
         self.assertEqual(self.address(), body["address"])
 
-    def test_a_name_in_use_says_aps_conecta_can_release_it_and_a_retry_claims_it_once_released(self):
+    def test_a_name_in_use_says_aps_conecta_can_release_it_and_a_retry_claims_it_once_released(
+        self,
+    ):
         self.suite.in_use = {"999001"}
         self.choose()
         status, body = self.claim()
         self.assertEqual(status, 409)
         for text in (NAME, "en uso", "APS Conecta puede liberarla", "Reintentar"):
             self.assertIn(text, body["error"])
-        self.assertEqual((self.suite.claims, self.suite.domain, self.address()["claimed"]), ([], None, False))
+        self.assertEqual(
+            (self.suite.claims, self.suite.domain, self.address()["claimed"]),
+            ([], None, False),
+        )
         self.suite.in_use = set()
         self.assertEqual(self.claim()[0], 200)
         self.assertEqual(self.suite.claims, ["999001"])
 
-    def test_an_outage_or_the_claim_limits_say_so_in_spanish_with_retry_and_change_nothing(self):
+    def test_an_outage_or_the_claim_limits_say_so_in_spanish_with_retry_and_change_nothing(
+        self,
+    ):
         self.choose()
         self.suite.down = {"claim", "address"}
         status, body = self.claim()
@@ -431,7 +578,10 @@ class Direccion(WizardTest):
         self.assertEqual(status, 503)
         self.assertIn("limita", body["error"])
         self.assertIn("Reintentar", body["error"])
-        self.assertEqual((self.suite.claims, self.suite.domain, self.address()["claimed"]), ([], None, False))
+        self.assertEqual(
+            (self.suite.claims, self.suite.domain, self.address()["claimed"]),
+            ([], None, False),
+        )
 
     def test_a_claim_that_succeeded_is_reused_not_repeated(self):
         self.choose()
@@ -439,7 +589,10 @@ class Direccion(WizardTest):
         status, body = self.claim()
         self.assertEqual(status, 503)
         self.assertIn("Reintentar", body["error"])
-        self.assertEqual((self.suite.claims, self.suite.published, self.address()["claimed"]), (["999001"], [], False))
+        self.assertEqual(
+            (self.suite.claims, self.suite.published, self.address()["claimed"]),
+            (["999001"], [], False),
+        )
         port = self.server.server_address[1]
         self.stop()
         self.start(port)
@@ -458,10 +611,18 @@ class Direccion(WizardTest):
         moved = {"latitude": -33.4512, "longitude": -70.6634}
         self.assertEqual(self.choose(point=moved)[0], 200)
         state = self.browser.get("/api/state")[1]
-        self.assertEqual((state["centre"]["code"], state["centre"]["point"], state["address"]["name"]),
-                         ("999001", moved, NAME))
+        self.assertEqual(
+            (
+                state["centre"]["code"],
+                state["centre"]["point"],
+                state["address"]["name"],
+            ),
+            ("999001", moved, NAME),
+        )
 
-    def test_a_stored_claim_locks_the_centre_and_names_the_suite_even_before_the_wizard_records_it(self):
+    def test_a_stored_claim_locks_the_centre_and_names_the_suite_even_before_the_wizard_records_it(
+        self,
+    ):
         self.choose()
         self.suite.down = {"address"}
         self.assertEqual(self.claim()[0], 503)
@@ -470,23 +631,44 @@ class Direccion(WizardTest):
         self.assertIn(NAME, body["error"])
         self.suite.down = set()
         status, body = self.claim()
-        self.assertEqual((status, body["address"]["name"], self.suite.domain), (200, NAME, NAME))
+        self.assertEqual(
+            (status, body["address"]["name"], self.suite.domain), (200, NAME, NAME)
+        )
 
 
-COMPONENTS = {"talk", "eurooffice", "imaginary", "clamav", "fulltextsearch"}  # HaRP stays off: no app is an ExApp
+COMPONENTS = {
+    "talk",
+    "eurooffice",
+    "imaginary",
+    "clamav",
+    "fulltextsearch",
+}  # HaRP stays off: no app is an ExApp
 # This ticket's steps, by what they need of the suite: Nextcloud's command line, or AIO and the name service alone.
 # Later tickets add steps of their own; these tests go by these.
-NEEDS_NEXTCLOUD = {"Certificado del ISP", "Idioma y formato regional", "Sesiones y registro de auditoría",
-                   "Tareas en segundo plano", "Zona horaria", "Tema y marca"}
-AIO_SIDE = {"Componentes", "Copias de seguridad", "Inicio de la suite", "Dirección de la suite",
-            "Archivo de contraseñas"}
+NEEDS_NEXTCLOUD = {
+    "Certificado del ISP",
+    "Idioma y formato regional",
+    "Sesiones y registro de auditoría",
+    "Tareas en segundo plano",
+    "Zona horaria",
+    "Tema y marca",
+}
+AIO_SIDE = {
+    "Componentes",
+    "Copias de seguridad",
+    "Inicio de la suite",
+    "Dirección de la suite",
+    "Archivo de contraseñas",
+}
 SECURITY = "Sesiones y registro de auditoría"
 MENU = "Menú personalizado"
 THEME = "Tema y marca"
 
 
 def openssl(*args, data=None):
-    return subprocess.run(["openssl", *map(str, args)], input=data, check=True, capture_output=True).stdout
+    return subprocess.run(
+        ["openssl", *map(str, args)], input=data, check=True, capture_output=True
+    ).stdout
 
 
 class AppKey:
@@ -496,7 +678,9 @@ class AppKey:
     def __init__(self):
         self.secret = openssl("genpkey", "-algorithm", "ed25519")
         self.number = os.urandom(8)
-        self.public = self.armoured(openssl("pkey", "-pubout", "-outform", "DER", data=self.secret)[-32:])
+        self.public = self.armoured(
+            openssl("pkey", "-pubout", "-outform", "DER", data=self.secret)[-32:]
+        )
 
     def armoured(self, raw):
         return f"untrusted comment: clave de prueba\n{base64.b64encode(b'Ed' + self.number + raw).decode()}\n"
@@ -504,9 +688,21 @@ class AppKey:
     def sign(self, data):
         with tempfile.TemporaryDirectory() as tmp:
             message = Path(tmp, "message")
-            message.write_bytes(data)  # Ed25519 signs the whole message at once, so openssl needs its size
-            return self.armoured(openssl("pkeyutl", "-sign", "-rawin", "-inkey", "/dev/stdin", "-in", message,
-                                         data=self.secret)).encode()
+            message.write_bytes(
+                data
+            )  # Ed25519 signs the whole message at once, so openssl needs its size
+            return self.armoured(
+                openssl(
+                    "pkeyutl",
+                    "-sign",
+                    "-rawin",
+                    "-inkey",
+                    "/dev/stdin",
+                    "-in",
+                    message,
+                    data=self.secret,
+                )
+            ).encode()
 
 
 KEY = AppKey()
@@ -519,11 +715,15 @@ def forged(sums):
     return forger.sign(sums)
 
 
-RELEASED = [app for app in apps.MANIFEST if app["source"] != "store"]  # the own and fork apps
+RELEASED = [
+    app for app in apps.MANIFEST if app["source"] != "store"
+]  # the own and fork apps
 DEFAULT_APPS = {app["id"] for app in apps.MANIFEST if not app.get("optional")}
 OPTIONAL_APPS = {app["id"] for app in apps.MANIFEST if app.get("optional")}
 APPS_STEP = "Aplicaciones"
-PIN = json.loads((HERE / "model.json").read_text(encoding="utf-8"))  # the release's model, by its tag and digest
+PIN = json.loads(
+    (HERE / "model.json").read_text(encoding="utf-8")
+)  # the release's model, by its tag and digest
 SPEECH = "nextcloud-aio-speech"  # «IA local»'s Speech model container, as community-containers/speech names it
 versions = itertools.count(1)
 
@@ -532,8 +732,10 @@ def app_release(app, nextcloud=FakeSuite.nextcloud, key=KEY, extra=()):
     """An App release of the app: its tag, and its four assets, for that Nextcloud version (both bounds) and signed with
     the key. Its tarball holds the app's info.xml, and the `extra` files."""
     version = f"1.{next(versions)}.0"
-    info = (f'<?xml version="1.0"?>\n<info><id>{app}</id><version>{version}</version><dependencies>'
-            f'<nextcloud min-version="{nextcloud}" max-version="{nextcloud}"/></dependencies></info>\n').encode()
+    info = (
+        f'<?xml version="1.0"?>\n<info><id>{app}</id><version>{version}</version><dependencies>'
+        f'<nextcloud min-version="{nextcloud}" max-version="{nextcloud}"/></dependencies></info>\n'
+    ).encode()
     packed = io.BytesIO()
     with tarfile.open(fileobj=packed, mode="w:gz") as tar:
         for name in (f"{app}/appinfo/info.xml", *extra):
@@ -541,8 +743,14 @@ def app_release(app, nextcloud=FakeSuite.nextcloud, key=KEY, extra=()):
             member.size = len(info)
             tar.addfile(member, io.BytesIO(info))
     assets = {f"{app}.tar.gz": packed.getvalue(), "info.xml": info}
-    sums = "".join(f"{hashlib.sha256(data).hexdigest()}  {name}\n" for name, data in assets.items()).encode()
-    return f"v{version}", {**assets, "SHA256SUMS": sums, "SHA256SUMS.minisig": key.sign(sums)}
+    sums = "".join(
+        f"{hashlib.sha256(data).hexdigest()}  {name}\n" for name, data in assets.items()
+    ).encode()
+    return f"v{version}", {
+        **assets,
+        "SHA256SUMS": sums,
+        "SHA256SUMS.minisig": key.sign(sums),
+    }
 
 
 PUBLISHED = {app["repo"]: dict([app_release(app["id"])]) for app in RELEASED}
@@ -554,7 +762,9 @@ def publish(suite):
     the release's model at its pinned digest."""
     suite.app_key = KEY.public
     suite.app_releases = {repo: dict(releases) for repo, releases in PUBLISHED.items()}
-    suite.store = {app["id"] for app in apps.MANIFEST if app["source"] == "store"} | {"integration_openai"}
+    suite.store = {app["id"] for app in apps.MANIFEST if app["source"] == "store"} | {
+        "integration_openai"
+    }
     suite.registry = {PIN["model"]: PIN["digest"]}
 
 
@@ -572,7 +782,9 @@ class InstallTest(WizardTest):
 
     def setUp(self):
         super().setUp()
-        journal = mock.patch("sys.stdout", io.StringIO())  # the Provisionador's journal, out of the tests' output
+        journal = mock.patch(
+            "sys.stdout", io.StringIO()
+        )  # the Provisionador's journal, out of the tests' output
         self.journal = journal.start()
         self.addCleanup(journal.stop)
         self.addCleanup(self.settle)
@@ -590,7 +802,9 @@ class InstallTest(WizardTest):
         """The centre and its address, with the people spreadsheet «Instalar» needs."""
         self.browser.request("POST", "/api/centre", {"code": code})
         self.assertEqual(self.browser.request("POST", "/api/address", {})[0], 200)
-        self.browser.request("POST", "/api/people", csv_file(spreadsheet("ana;Ana;Rojas;;;sí")))
+        self.browser.request(
+            "POST", "/api/people", csv_file(spreadsheet("ana;Ana;Rojas;;;sí"))
+        )
 
     def install(self, **body):
         return self.browser.request("POST", "/api/install", body)
@@ -604,7 +818,11 @@ class InstallTest(WizardTest):
 
     def choose(self, files=None, backups=None):
         """«Almacenamiento»: the files disk, by its id, and the backup destination, {"disk": id} or {"folder": True}."""
-        body = {key: value for key, value in (("files", files), ("backups", backups)) if value is not None}
+        body = {
+            key: value
+            for key, value in (("files", files), ("backups", backups))
+            if value is not None
+        }
         return self.browser.request("POST", "/api/storage", body)
 
     def progress(self):
@@ -630,7 +848,9 @@ class InstallTest(WizardTest):
         deadline = time.monotonic() + 10
         while True:
             install = self.progress()
-            if {n: s for n, (s, _) in self.steps(install).items() if s != "green"} == {name: "running"}:
+            if {n: s for n, (s, _) in self.steps(install).items() if s != "green"} == {
+                name: "running"
+            }:
                 return install
             self.assertLess(time.monotonic(), deadline, install)
             time.sleep(0.02)
@@ -645,7 +865,9 @@ class InstallTest(WizardTest):
         return {name for name, (now, _) in self.steps(install).items() if now == status}
 
     def member_of(self, user):
-        return {gid for gid, group in self.suite.groups.items() if user in group["members"]}
+        return {
+            gid for gid, group in self.suite.groups.items() if user in group["members"]
+        }
 
     def issuers(self):
         """The fingerprints of the CA certificates Nextcloud trusts for the ISP's leaf."""
@@ -675,15 +897,30 @@ def bootstrap_floors(**variables):
     """The floors the bootstrap requires, as aps/bootstrap/install.sh alone sets them, each by its key: `variables` names
     their variables there; by default the cores and the memory in GiB."""
     script = (HERE.parent / "bootstrap" / "install.sh").read_text()
-    return {key: int(re.search(rf"^{variable}=(\d+)$", script, re.M)[1])
-            for key, variable in (variables or {"cpus": "MIN_CPUS", "memory_gib": "MIN_MEMORY_GIB"}).items()}
+    return {
+        key: int(re.search(rf"^{variable}=(\d+)$", script, re.MULTILINE)[1])
+        for key, variable in (
+            variables or {"cpus": "MIN_CPUS", "memory_gib": "MIN_MEMORY_GIB"}
+        ).items()
+    }
 
 
 def disk(disk_id, **facts):
     """A disk beside the fake's system disk: by default an ext4 data disk of 1 TB, nearly empty and not mounted."""
-    return {"id": disk_id, "device": f"/dev/{disk_id}", "drive": f"/dev/{disk_id}", "model": "Disco de datos",
-            "size": 10 ** 12, "free": 990 * 10 ** 9, "filesystem": "ext4", "system": False, "usb": False, "mounted": None,
-            "at_boot": False, **facts}
+    return {
+        "id": disk_id,
+        "device": f"/dev/{disk_id}",
+        "drive": f"/dev/{disk_id}",
+        "model": "Disco de datos",
+        "size": 10**12,
+        "free": 990 * 10**9,
+        "filesystem": "ext4",
+        "system": False,
+        "usb": False,
+        "mounted": None,
+        "at_boot": False,
+        **facts,
+    }
 
 
 class Almacenamiento(InstallTest):
@@ -697,80 +934,157 @@ class Almacenamiento(InstallTest):
         self.assertEqual(status, 200, body)
         return body
 
-    def test_a_one_disk_server_keeps_the_files_and_the_backup_folder_on_the_system_disk(self):
+    def test_a_one_disk_server_keeps_the_files_and_the_backup_folder_on_the_system_disk(
+        self,
+    ):
         storage = self.storage()
-        self.assertEqual([(d["id"], d["system"], d["files"], d["backups"], d["reasons"]) for d in storage["disks"]],
-                         [(FakeSuite.SYSTEM_DISK["id"], True, True, True, {"files": None, "backups": None})])
-        self.assertEqual((storage["files"], storage["backups"], storage["folder"], storage["same_disk"]),
-                         (FakeSuite.SYSTEM_DISK["id"], {"folder": True}, "/var/backups/aps-conecta", True))
+        self.assertEqual(
+            [
+                (d["id"], d["system"], d["files"], d["backups"], d["reasons"])
+                for d in storage["disks"]
+            ],
+            [
+                (
+                    FakeSuite.SYSTEM_DISK["id"],
+                    True,
+                    True,
+                    True,
+                    {"files": None, "backups": None},
+                )
+            ],
+        )
+        self.assertEqual(
+            (
+                storage["files"],
+                storage["backups"],
+                storage["folder"],
+                storage["same_disk"],
+            ),
+            (
+                FakeSuite.SYSTEM_DISK["id"],
+                {"folder": True},
+                "/var/backups/aps-conecta",
+                True,
+            ),
+        )
 
     def add(self, disk_id, **facts):
         self.suite.found_disks.append(disk(disk_id, **facts))
 
-    def test_a_bigger_data_disk_takes_the_files_and_the_backup_waits_for_the_operator(self):
+    def test_a_bigger_data_disk_takes_the_files_and_the_backup_waits_for_the_operator(
+        self,
+    ):
         self.add("data")
         storage = self.storage()
-        self.assertEqual([(d["id"], d["files"], d["backups"]) for d in storage["disks"]],
-                         [(FakeSuite.SYSTEM_DISK["id"], True, True), ("data", True, True)])
-        self.assertEqual((storage["files"], storage["backups"], storage["same_disk"]), ("data", None, False))
+        self.assertEqual(
+            [(d["id"], d["files"], d["backups"]) for d in storage["disks"]],
+            [(FakeSuite.SYSTEM_DISK["id"], True, True), ("data", True, True)],
+        )
+        self.assertEqual(
+            (storage["files"], storage["backups"], storage["same_disk"]),
+            ("data", None, False),
+        )
 
-    def test_beside_a_smaller_data_disk_the_files_stay_on_the_system_disk_and_the_backup_waits_for_the_operator(self):
-        self.add("data", size=32 * 10 ** 9, free=31 * 10 ** 9)
+    def test_beside_a_smaller_data_disk_the_files_stay_on_the_system_disk_and_the_backup_waits_for_the_operator(
+        self,
+    ):
+        self.add("data", size=32 * 10**9, free=31 * 10**9)
         storage = self.storage()
-        self.assertEqual((storage["files"], storage["backups"], storage["same_disk"]),
-                         (FakeSuite.SYSTEM_DISK["id"], None, False))
+        self.assertEqual(
+            (storage["files"], storage["backups"], storage["same_disk"]),
+            (FakeSuite.SYSTEM_DISK["id"], None, False),
+        )
 
-    def test_a_disk_without_a_linux_filesystem_is_listed_with_its_reason_and_offered_for_nothing(self):
+    def test_a_disk_without_a_linux_filesystem_is_listed_with_its_reason_and_offered_for_nothing(
+        self,
+    ):
         self.add("blank", filesystem=None, free=None)
         self.add("windows", filesystem="ntfs")
         self.add("camera", filesystem="exfat")
         self.add("mac", filesystem="hfsplus")
         self.add("unread", free=None)
         storage = self.storage()
-        self.assertEqual({d["id"]: (d["files"], d["backups"], d["reasons"]["files"]) for d in storage["disks"][1:]}, {
-            "blank": (False, False, "sin formato"),
-            "windows": (False, False, "formato de Windows"),
-            "camera": (False, False, "formato de Windows"),
-            "mac": (False, False, "formato hfsplus, no compatible"),
-            "unread": (False, False, "no se pudo leer su espacio libre")})
-        self.assertTrue(all(d["reasons"]["files"] == d["reasons"]["backups"] for d in storage["disks"][1:]))
-        self.assertEqual((storage["files"], storage["backups"], storage["same_disk"]),
-                         (FakeSuite.SYSTEM_DISK["id"], {"folder": True}, True))
+        self.assertEqual(
+            {
+                d["id"]: (d["files"], d["backups"], d["reasons"]["files"])
+                for d in storage["disks"][1:]
+            },
+            {
+                "blank": (False, False, "sin formato"),
+                "windows": (False, False, "formato de Windows"),
+                "camera": (False, False, "formato de Windows"),
+                "mac": (False, False, "formato hfsplus, no compatible"),
+                "unread": (False, False, "no se pudo leer su espacio libre"),
+            },
+        )
+        self.assertTrue(
+            all(
+                d["reasons"]["files"] == d["reasons"]["backups"]
+                for d in storage["disks"][1:]
+            )
+        )
+        self.assertEqual(
+            (storage["files"], storage["backups"], storage["same_disk"]),
+            (FakeSuite.SYSTEM_DISK["id"], {"folder": True}, True),
+        )
 
     def test_xfs_and_btrfs_disks_are_offered_as_ext4_ones_are(self):
         self.add("xfs", filesystem="xfs")
-        self.add("btrfs", filesystem="btrfs", free=995 * 10 ** 9)
+        self.add("btrfs", filesystem="btrfs", free=995 * 10**9)
         storage = self.storage()
-        self.assertEqual([(d["files"], d["backups"]) for d in storage["disks"][1:]], [(True, True), (True, True)])
+        self.assertEqual(
+            [(d["files"], d["backups"]) for d in storage["disks"][1:]],
+            [(True, True), (True, True)],
+        )
         self.assertEqual((storage["files"], storage["backups"]), ("btrfs", None))
 
     def test_a_usb_disk_is_offered_for_backups_only_however_big(self):
-        self.add("usb", usb=True, size=4 * 10 ** 12, free=4 * 10 ** 12)
+        self.add("usb", usb=True, size=4 * 10**12, free=4 * 10**12)
         storage = self.storage()
-        self.assertEqual([(d["files"], d["backups"], d["reasons"]) for d in storage["disks"][1:]],
-                         [(False, True, {"files": "disco USB: solo para copias", "backups": None})])
-        self.assertEqual((storage["files"], storage["backups"], storage["same_disk"]),
-                         (FakeSuite.SYSTEM_DISK["id"], None, False))
+        self.assertEqual(
+            [(d["files"], d["backups"], d["reasons"]) for d in storage["disks"][1:]],
+            [(False, True, {"files": "disco USB: solo para copias", "backups": None})],
+        )
+        self.assertEqual(
+            (storage["files"], storage["backups"], storage["same_disk"]),
+            (FakeSuite.SYSTEM_DISK["id"], None, False),
+        )
 
-    def test_with_a_data_disk_and_a_small_usb_disk_the_files_take_the_data_disk_and_the_backup_waits(self):
+    def test_with_a_data_disk_and_a_small_usb_disk_the_files_take_the_data_disk_and_the_backup_waits(
+        self,
+    ):
         self.add("data")
-        self.add("usb", usb=True, size=32 * 10 ** 9, free=31 * 10 ** 9)
+        self.add("usb", usb=True, size=32 * 10**9, free=31 * 10**9)
         storage = self.storage()
-        self.assertEqual((storage["files"], storage["backups"], storage["same_disk"]), ("data", None, False))
+        self.assertEqual(
+            (storage["files"], storage["backups"], storage["same_disk"]),
+            ("data", None, False),
+        )
 
-    def test_it_reads_the_disks_again_each_time_so_a_disk_plugged_in_meanwhile_shows(self):
+    def test_it_reads_the_disks_again_each_time_so_a_disk_plugged_in_meanwhile_shows(
+        self,
+    ):
         self.assertEqual(len(self.storage()["disks"]), 1)
         self.add("usb", usb=True)
-        self.assertEqual([d["id"] for d in self.storage()["disks"]], [FakeSuite.SYSTEM_DISK["id"], "usb"])
+        self.assertEqual(
+            [d["id"] for d in self.storage()["disks"]],
+            [FakeSuite.SYSTEM_DISK["id"], "usb"],
+        )
 
-    FLOORS: ClassVar[dict] = {role: room * 10 ** 9  # in bytes, as the disks' free space
-              for role, room in bootstrap_floors(program="MIN_PROGRAM_GB", files="MIN_FILES_GB",
-                                                 backup="MIN_BACKUP_GB").items()}
+    FLOORS: ClassVar[dict] = {
+        role: room * 10**9  # in bytes, as the disks' free space
+        for role, room in bootstrap_floors(
+            program="MIN_PROGRAM_GB", files="MIN_FILES_GB", backup="MIN_BACKUP_GB"
+        ).items()
+    }
     ROOM = "sin espacio suficiente"
 
     def roles(self):
         """Why each disk beside the system disk may not hold (the files, the backup), None where it may."""
-        return {d["id"]: (d["reasons"]["files"], d["reasons"]["backups"]) for d in self.storage()["disks"][1:]}
+        return {
+            d["id"]: (d["reasons"]["files"], d["reasons"]["backups"])
+            for d in self.storage()["disks"][1:]
+        }
 
     def system(self, free):
         """The system disk with that much free space: why it may not hold (the files, the backup), None where it may."""
@@ -778,10 +1092,14 @@ class Almacenamiento(InstallTest):
         found = self.storage()["disks"][0]
         return found["reasons"]["files"], found["reasons"]["backups"]
 
-    def test_a_disk_without_room_for_the_install_s_own_files_holds_nothing_and_is_refused(self):
+    def test_a_disk_without_room_for_the_install_s_own_files_holds_nothing_and_is_refused(
+        self,
+    ):
         self.add("full", free=self.FLOORS["files"] - 1)
         self.add("files", free=self.FLOORS["files"])
-        self.assertEqual(self.roles(), {"full": (self.ROOM, self.ROOM), "files": (None, self.ROOM)})
+        self.assertEqual(
+            self.roles(), {"full": (self.ROOM, self.ROOM), "files": (None, self.ROOM)}
+        )
         status, body = self.choose("full")
         self.assertEqual(status, 400)
         self.assertIn(self.ROOM, body["error"])
@@ -790,9 +1108,13 @@ class Almacenamiento(InstallTest):
     def test_a_disk_holds_the_backup_once_it_has_room_for_a_first_one(self):
         self.add("short", free=self.FLOORS["backup"] - 1)
         self.add("room", free=self.FLOORS["backup"])
-        self.assertEqual(self.roles(), {"short": (None, self.ROOM), "room": (None, None)})
+        self.assertEqual(
+            self.roles(), {"short": (None, self.ROOM), "room": (None, None)}
+        )
 
-    def test_beside_a_disk_for_the_backup_the_system_disk_holds_the_files_with_room_for_the_program_and_them(self):
+    def test_beside_a_disk_for_the_backup_the_system_disk_holds_the_files_with_room_for_the_program_and_them(
+        self,
+    ):
         self.add("backups", usb=True, free=self.FLOORS["backup"])
         need = self.FLOORS["program"] + self.FLOORS["files"]
         self.assertEqual(self.system(need)[0], None)
@@ -802,36 +1124,48 @@ class Almacenamiento(InstallTest):
         self.assertEqual(status, 400)
         self.assertIn(self.ROOM, body["error"])
 
-    def test_beside_the_files_disk_the_system_disk_holds_the_backup_with_room_for_the_program_and_it(self):
+    def test_beside_the_files_disk_the_system_disk_holds_the_backup_with_room_for_the_program_and_it(
+        self,
+    ):
         self.add("data")
         need = self.FLOORS["program"] + self.FLOORS["backup"]
         self.assertEqual(self.storage()["files"], "data")
         self.assertEqual(self.system(need)[1], None)
         self.assertEqual(self.system(need - 1)[1], self.ROOM)
 
-    def test_holding_the_files_the_system_disk_holds_the_backup_only_with_room_for_the_files_too(self):
+    def test_holding_the_files_the_system_disk_holds_the_backup_only_with_room_for_the_files_too(
+        self,
+    ):
         self.add("backups", usb=True, free=self.FLOORS["backup"])
         need = self.FLOORS["program"] + self.FLOORS["files"] + self.FLOORS["backup"]
         self.assertEqual(self.system(need - 1), (None, self.ROOM))
         self.assertEqual(self.storage()["files"], FakeSuite.SYSTEM_DISK["id"])
         self.assertEqual(self.system(need), (None, None))
 
-    def test_alone_the_system_disk_holds_both_with_room_for_the_program_the_files_and_the_backup(self):
+    def test_alone_the_system_disk_holds_both_with_room_for_the_program_the_files_and_the_backup(
+        self,
+    ):
         need = self.FLOORS["program"] + self.FLOORS["files"] + self.FLOORS["backup"]
         self.assertEqual(self.system(need), (None, None))
-        self.assertEqual((self.storage()["files"], self.storage()["backups"]),
-                         (FakeSuite.SYSTEM_DISK["id"], {"folder": True}))
+        self.assertEqual(
+            (self.storage()["files"], self.storage()["backups"]),
+            (FakeSuite.SYSTEM_DISK["id"], {"folder": True}),
+        )
         self.assertEqual(self.system(need - 1)[0], self.ROOM)
         self.assertEqual(self.storage()["files"], None)
 
-    def test_once_instalar_was_pressed_the_floors_no_longer_apply_for_the_suite_already_takes_its_room(self):
+    def test_once_instalar_was_pressed_the_floors_no_longer_apply_for_the_suite_already_takes_its_room(
+        self,
+    ):
         self.claim()
         self.install()
         self.until("done")
         self.suite.found_disks[0]["free"] = self.FLOORS["backup"]
         storage = self.storage()
-        self.assertEqual((storage["files"], storage["backups"], storage["disks"][0]["files"]),
-                         (FakeSuite.SYSTEM_DISK["id"], {"folder": True}, True))
+        self.assertEqual(
+            (storage["files"], storage["backups"], storage["disks"][0]["files"]),
+            (FakeSuite.SYSTEM_DISK["id"], {"folder": True}, True),
+        )
         self.assertEqual(self.choose(FakeSuite.SYSTEM_DISK["id"])[0], 200)
 
     def test_with_no_disk_with_room_for_the_files_instalar_is_refused(self):
@@ -843,11 +1177,13 @@ class Almacenamiento(InstallTest):
         self.assertEqual(self.suite.starts, 0)
 
     def test_the_progress_never_reads_the_disks(self):
-        self.suite.disks = mock.Mock(side_effect=AssertionError("GET /api/state read the disks"))
+        self.suite.disks = mock.Mock(
+            side_effect=AssertionError("GET /api/state read the disks")
+        )
         self.assertEqual(self.browser.get("/api/state")[0], 200)
 
     def test_the_operator_chooses_the_files_disk(self):
-        self.add("data", size=32 * 10 ** 9, free=31 * 10 ** 9)
+        self.add("data", size=32 * 10**9, free=31 * 10**9)
         status, body = self.choose("data")
         self.assertEqual((status, body["files"]), (200, "data"))
         self.assertEqual(self.storage()["files"], "data")
@@ -855,8 +1191,11 @@ class Almacenamiento(InstallTest):
     def test_a_disk_that_may_not_hold_the_files_is_refused_with_its_reason(self):
         self.add("usb", usb=True)
         self.add("windows", filesystem="ntfs")
-        for chosen, reason in (("usb", "disco USB: solo para copias"), ("windows", "formato de Windows"),
-                               ("gone", "Ese disco ya no está en el servidor")):
+        for chosen, reason in (
+            ("usb", "disco USB: solo para copias"),
+            ("windows", "formato de Windows"),
+            ("gone", "Ese disco ya no está en el servidor"),
+        ):
             status, body = self.choose(chosen)
             self.assertEqual(status, 400, chosen)
             self.assertIn(reason, body["error"])
@@ -873,9 +1212,13 @@ class Almacenamiento(InstallTest):
         self.assertEqual(status, 409)
         self.assertIn("«Instalar»", body["error"])
         self.assertEqual(self.choose("data")[0], 200)
-        self.assertEqual((self.storage()["files"], self.storage()["files_locked"]), ("data", True))
+        self.assertEqual(
+            (self.storage()["files"], self.storage()["files_locked"]), ("data", True)
+        )
 
-    def test_a_server_installed_before_almacenamiento_may_post_the_system_disk_it_shows(self):
+    def test_a_server_installed_before_almacenamiento_may_post_the_system_disk_it_shows(
+        self,
+    ):
         self.add("data")
         self.claim()
         self.choose(backups={"folder": True})
@@ -885,7 +1228,9 @@ class Almacenamiento(InstallTest):
             held.pop("storage")
         self.assertEqual(self.storage()["files"], FakeSuite.SYSTEM_DISK["id"])
         status, body = self.choose(FakeSuite.SYSTEM_DISK["id"])
-        self.assertEqual((status, body.get("files")), (200, FakeSuite.SYSTEM_DISK["id"]), body)
+        self.assertEqual(
+            (status, body.get("files")), (200, FakeSuite.SYSTEM_DISK["id"]), body
+        )
         self.assertEqual(self.choose("data")[0], 409)
 
     def test_the_first_instalar_keeps_the_files_disk_revisar_showed(self):
@@ -895,7 +1240,9 @@ class Almacenamiento(InstallTest):
         self.install()
         self.until("done")
         self.assertEqual(self.storage()["files"], "data")
-        self.assertEqual(self.suite.files_in, "/mnt/aps-conecta/data/aps-conecta/archivos")
+        self.assertEqual(
+            self.suite.files_in, "/mnt/aps-conecta/data/aps-conecta/archivos"
+        )
 
 
 class BackupDestination(InstallTest):
@@ -920,30 +1267,48 @@ class BackupDestination(InstallTest):
         self.assertEqual((status, body["backups"]), (200, {"disk": "usb"}), body)
         self.assertEqual(self.storage()["backups"], {"disk": "usb"})
 
-    def test_a_destination_that_may_not_hold_the_backup_is_refused_with_its_reason(self):
-        self.suite.found_disks += [disk("windows", filesystem="ntfs"), disk("short", free=10 ** 9)]
-        for backups, reason in (({"disk": "windows"}, "formato de Windows"), ({"disk": "short"}, self.ROOM),
-                                ({"disk": "gone"}, "Ese disco ya no está en el servidor"),
-                                ({"elsewhere": True}, "copia de seguridad")):
+    def test_a_destination_that_may_not_hold_the_backup_is_refused_with_its_reason(
+        self,
+    ):
+        self.suite.found_disks += [
+            disk("windows", filesystem="ntfs"),
+            disk("short", free=10**9),
+        ]
+        for backups, reason in (
+            ({"disk": "windows"}, "formato de Windows"),
+            ({"disk": "short"}, self.ROOM),
+            ({"disk": "gone"}, "Ese disco ya no está en el servidor"),
+            ({"elsewhere": True}, "copia de seguridad"),
+        ):
             status, body = self.choose(backups=backups)
             self.assertEqual(status, 400, backups)
             self.assertIn(reason, body["error"])
-        self.suite.found_disks[0]["free"] = 10 ** 9
+        self.suite.found_disks[0]["free"] = 10**9
         status, body = self.choose(backups=self.FOLDER)
         self.assertEqual(status, 400)
         self.assertIn(self.ROOM, body["error"])
 
     def test_a_small_usb_disk_keeps_its_own_reason_for_each_part(self):
-        self.suite.found_disks.append(disk("usb", usb=True, free=10 ** 9))
-        self.assertEqual(self.storage()["disks"][1]["reasons"], {"files": "disco USB: solo para copias",
-                                                                  "backups": self.ROOM})
+        self.suite.found_disks.append(disk("usb", usb=True, free=10**9))
+        self.assertEqual(
+            self.storage()["disks"][1]["reasons"],
+            {"files": "disco USB: solo para copias", "backups": self.ROOM},
+        )
 
-    def test_a_partition_of_the_system_drive_is_no_other_disk_so_the_backup_folder_is_chosen_already(self):
+    def test_a_partition_of_the_system_drive_is_no_other_disk_so_the_backup_folder_is_chosen_already(
+        self,
+    ):
         self.suite.found_disks.append(disk("srv", drive=FakeSuite.SYSTEM_DISK["drive"]))
         self.assertEqual(self.storage()["backups"], self.FOLDER)
 
-    def test_a_backup_on_the_files_disk_s_drive_is_warned_about_and_one_on_another_drive_is_not(self):
-        self.suite.found_disks += [disk("data"), disk("data2", drive="/dev/data"), disk("usb", usb=True)]
+    def test_a_backup_on_the_files_disk_s_drive_is_warned_about_and_one_on_another_drive_is_not(
+        self,
+    ):
+        self.suite.found_disks += [
+            disk("data"),
+            disk("data2", drive="/dev/data"),
+            disk("usb", usb=True),
+        ]
         self.choose("data", {"disk": "data2"})
         self.assertTrue(self.storage()["same_disk"])
         self.choose(backups={"disk": "usb"})
@@ -951,7 +1316,9 @@ class BackupDestination(InstallTest):
         self.choose(backups=self.FOLDER)
         self.assertFalse(self.storage()["same_disk"])
 
-    def test_a_server_installed_before_almacenamiento_shows_the_backup_folder_it_backs_up_to(self):
+    def test_a_server_installed_before_almacenamiento_shows_the_backup_folder_it_backs_up_to(
+        self,
+    ):
         self.claim()
         self.install()
         self.until("done")
@@ -960,7 +1327,9 @@ class BackupDestination(InstallTest):
         self.suite.found_disks.append(disk("usb", usb=True))
         self.assertEqual(self.storage()["backups"], self.FOLDER)
 
-    def test_with_somewhere_to_choose_the_first_instalar_waits_for_the_operator_s_choice(self):
+    def test_with_somewhere_to_choose_the_first_instalar_waits_for_the_operator_s_choice(
+        self,
+    ):
         self.suite.found_disks.append(disk("usb", usb=True))
         self.claim()
         status, body = self.install()
@@ -972,23 +1341,35 @@ class BackupDestination(InstallTest):
 
     def test_with_nowhere_with_room_for_a_backup_the_first_instalar_is_refused(self):
         floors = bootstrap_floors(program="MIN_PROGRAM_GB", files="MIN_FILES_GB")
-        self.suite.found_disks[0]["free"] = (floors["program"] + floors["files"]) * 10 ** 9
-        self.suite.found_disks.append(disk("data", free=3 * 10 ** 9))  # room for the files, not for a backup
+        self.suite.found_disks[0]["free"] = (
+            floors["program"] + floors["files"]
+        ) * 10**9
+        self.suite.found_disks.append(
+            disk("data", free=3 * 10**9)
+        )  # room for the files, not for a backup
         self.claim()
         status, body = self.install()
         self.assertEqual(status, 409)
         self.assertIn("copia de seguridad", body["error"])
         self.assertEqual(self.suite.starts, 0)
 
-    def test_the_install_mounts_the_backup_disk_tests_the_destination_and_hands_it_to_aio(self):
+    def test_the_install_mounts_the_backup_disk_tests_the_destination_and_hands_it_to_aio(
+        self,
+    ):
         self.suite.found_disks.append(disk("usb", usb=True))
         self.claim()
         self.choose(backups={"disk": "usb"})
         self.install()
         install = self.until("done")
         self.assertEqual(self.suite.mounts, [("usb", "/mnt/aps-conecta/usb")])
-        self.assertEqual((self.suite.tested, self.suite.backup), ([self.COPIES], (self.COPIES, "06:00")))
-        self.assertIn(f"Copia de seguridad: se pudo escribir en {self.COPIES}.", self.texts(install))
+        self.assertEqual(
+            (self.suite.tested, self.suite.backup),
+            ([self.COPIES], (self.COPIES, "06:00")),
+        )
+        self.assertIn(
+            f"Copia de seguridad: se pudo escribir en {self.COPIES}.",
+            self.texts(install),
+        )
 
     def test_no_nightly_backup_runs_before_the_suite_is_installed(self):
         """AIO's nightly backup stops the suite: at 06:00 UTC during an install, one would cut Nextcloud's first install
@@ -996,17 +1377,26 @@ class BackupDestination(InstallTest):
         start, and the backup's time only once the end-of-install check is clean, as «Listo» comes."""
         held = []  # the time AIO's nightly backup held as each of Nextcloud's commands ran
         occ = self.suite.occ
-        self.suite.occ = lambda *args, **kwargs: held.append(self.suite.backup_settings()[1]) or occ(*args, **kwargs)
+        self.suite.occ = lambda *args, **kwargs: (
+            held.append(self.suite.backup_settings()[1]) or occ(*args, **kwargs)
+        )
         self.suite.release.clear()
         self.claim()
         self.install()
         self.until_pressed()
-        self.assertEqual(self.suite.backup_settings(), ("/var/backups/aps-conecta", None))
+        self.assertEqual(
+            self.suite.backup_settings(), ("/var/backups/aps-conecta", None)
+        )
         self.suite.release.set()
         self.until("done")
-        self.assertEqual((set(held), self.suite.backup), ({None}, ("/var/backups/aps-conecta", "06:00")))
+        self.assertEqual(
+            (set(held), self.suite.backup),
+            ({None}, ("/var/backups/aps-conecta", "06:00")),
+        )
 
-    def test_a_destination_that_cannot_be_written_turns_the_step_red_until_reintentar(self):
+    def test_a_destination_that_cannot_be_written_turns_the_step_red_until_reintentar(
+        self,
+    ):
         self.suite.unwritable.add("/var/backups/aps-conecta")
         self.claim()
         self.install()
@@ -1019,7 +1409,9 @@ class BackupDestination(InstallTest):
         self.until("done")
         self.assertEqual(self.suite.backup, ("/var/backups/aps-conecta", "06:00"))
 
-    def test_until_listo_a_new_destination_runs_the_storage_and_backup_steps_again(self):
+    def test_until_listo_a_new_destination_runs_the_storage_and_backup_steps_again(
+        self,
+    ):
         self.suite.found_disks.append(disk("usb", usb=True))
         self.suite.unwritable.add("/var/backups/aps-conecta")
         self.claim()
@@ -1044,18 +1436,22 @@ class BackupDestination(InstallTest):
 
     def test_after_instalar_a_new_destination_still_needs_room_for_a_backup(self):
         self.stopped_before_listo()
-        self.suite.found_disks.append(disk("small", usb=True, free=10 ** 9))
+        self.suite.found_disks.append(disk("small", usb=True, free=10**9))
         status, body = self.choose(backups={"disk": "small"})
         self.assertEqual(status, 400)
         self.assertIn(self.ROOM, body["error"])
 
-    def test_a_new_destination_after_aio_backed_up_starts_its_repository_afresh_there(self):
+    def test_a_new_destination_after_aio_backed_up_starts_its_repository_afresh_there(
+        self,
+    ):
         self.stopped_before_listo()
         self.suite.repository = "/var/backups/aps-conecta"  # AIO backed up once: its borg.config holds the old place
         self.suite.found_disks.append(disk("usb", usb=True))
         self.assertEqual(self.choose(backups={"disk": "usb"})[0], 200)
         self.until("failed")
-        self.assertEqual((self.suite.repository, self.suite.backup), (None, (self.COPIES, None)))  # no time before «Listo»
+        self.assertEqual(
+            (self.suite.repository, self.suite.backup), (None, (self.COPIES, None))
+        )  # no time before «Listo»
 
     def test_while_the_steps_run_the_destination_waits(self):
         self.suite.found_disks.append(disk("usb", usb=True))
@@ -1085,9 +1481,19 @@ class RemoteBackup(InstallTest):
     a Borg hosting service. The wizard makes AIO's key as AIO would and shows its public half, tests the computer at
     once with Borg alone and says what is wrong; the install tests it again before handing AIO the remote repository."""
 
-    TARGET: ClassVar[dict] = {"host": "copias.example", "port": 22, "user": "aio", "folder": "/srv/copias/aio"}
+    TARGET: ClassVar[dict] = {
+        "host": "copias.example",
+        "port": 22,
+        "user": "aio",
+        "folder": "/srv/copias/aio",
+    }
     REPO = "ssh://aio@copias.example:22/srv/copias/aio"
-    HOSTED: ClassVar[dict] = {"host": "xyz.repo.borgbase.com", "port": 22, "user": "xyz", "folder": "./repo"}
+    HOSTED: ClassVar[dict] = {
+        "host": "xyz.repo.borgbase.com",
+        "port": 22,
+        "user": "xyz",
+        "folder": "./repo",
+    }
 
     def remote(self, target=None):
         return self.choose(backups={"ssh": target or self.TARGET})
@@ -1098,46 +1504,78 @@ class RemoteBackup(InstallTest):
         self.assertEqual(self.suite.tested, [self.REPO])
         self.assertTrue(self.suite.ssh_key_made)
         storage = self.browser.get("/api/storage")[1]
-        self.assertEqual((storage["backups"], storage["ssh_key"]), ({"ssh": self.TARGET}, FakeSuite.SSH_KEY))
+        self.assertEqual(
+            (storage["backups"], storage["ssh_key"]),
+            ({"ssh": self.TARGET}, FakeSuite.SSH_KEY),
+        )
 
     def test_a_hosting_service_s_relative_folder_makes_its_repository(self):
         self.assertEqual(self.remote(self.HOSTED)[0], 200)
-        self.assertEqual(self.suite.tested, ["ssh://xyz@xyz.repo.borgbase.com:22/./repo"])
+        self.assertEqual(
+            self.suite.tested, ["ssh://xyz@xyz.repo.borgbase.com:22/./repo"]
+        )
 
-    def test_each_failure_of_the_test_is_its_own_spanish_answer_with_aio_s_public_key(self):
-        for answer, text in (("unreachable", "no responde"), ("key", "clave"), ("borg", "Borg"),
-                             ("folder", "carpeta")):
+    def test_each_failure_of_the_test_is_its_own_spanish_answer_with_aio_s_public_key(
+        self,
+    ):
+        for answer, text in (
+            ("unreachable", "no responde"),
+            ("key", "clave"),
+            ("borg", "Borg"),
+            ("folder", "carpeta"),
+        ):
             self.suite.remote_answer = answer
             status, body = self.remote()
             self.assertEqual(status, 400, answer)
             self.assertIn(text, body["error"])
             self.assertEqual(body["key"], FakeSuite.SSH_KEY)
             self.assertNotIn("PRIVATE KEY", json.dumps(body))
-        self.assertEqual(self.browser.get("/api/storage")[1]["backups"], {"folder": True})  # a refusal stores nothing
+        self.assertEqual(
+            self.browser.get("/api/storage")[1]["backups"], {"folder": True}
+        )  # a refusal stores nothing
 
     def test_fields_that_make_no_remote_repository_are_refused(self):
-        for target in ({**self.TARGET, "host": ""}, {**self.TARGET, "host": "a b"}, {**self.TARGET, "port": 0},
-                       {**self.TARGET, "port": "22"}, {**self.TARGET, "user": "a@b"}, {**self.TARGET, "folder": ""},
-                       {**self.TARGET, "folder": "/srv/../etc"}, {k: v for k, v in self.TARGET.items() if k != "user"}):
+        for target in (
+            {**self.TARGET, "host": ""},
+            {**self.TARGET, "host": "a b"},
+            {**self.TARGET, "port": 0},
+            {**self.TARGET, "port": "22"},
+            {**self.TARGET, "user": "a@b"},
+            {**self.TARGET, "folder": ""},
+            {**self.TARGET, "folder": "/srv/../etc"},
+            {k: v for k, v in self.TARGET.items() if k != "user"},
+        ):
             status, body = self.remote(target)
             self.assertEqual(status, 400, target)
             self.assertIn("otro computador", body["error"])
         self.assertEqual(self.suite.tested, [])
 
-    def test_the_install_tests_the_computer_again_and_hands_aio_the_remote_repository(self):
+    def test_the_install_tests_the_computer_again_and_hands_aio_the_remote_repository(
+        self,
+    ):
         self.claim()
         self.remote()
         self.install()
         install = self.until("done")
-        self.assertEqual((self.suite.tested, self.suite.backup), ([self.REPO, self.REPO], (self.REPO, "06:00")))
-        self.assertIn("Copia de seguridad: copias.example responde por SSH con Borg.", self.texts(install))
+        self.assertEqual(
+            (self.suite.tested, self.suite.backup),
+            ([self.REPO, self.REPO], (self.REPO, "06:00")),
+        )
+        self.assertIn(
+            "Copia de seguridad: copias.example responde por SSH con Borg.",
+            self.texts(install),
+        )
         self.assertEqual(self.suite.mounts, [])
 
     def test_each_failure_of_the_test_turns_the_backup_step_red_until_reintentar(self):
         self.claim()
         self.remote()
-        for answer, text in (("unreachable", "no responde"), ("key", "clave"), ("borg", "Borg"),
-                             ("folder", "carpeta")):
+        for answer, text in (
+            ("unreachable", "no responde"),
+            ("key", "clave"),
+            ("borg", "Borg"),
+            ("folder", "carpeta"),
+        ):
             self.suite.remote_answer = answer
             self.install()
             status, reason = self.steps(self.until("failed"))["Copias de seguridad"]
@@ -1157,11 +1595,15 @@ class RemoteBackup(InstallTest):
         self.until("done")
         self.assertTrue(self.suite.ssh_key_made)
 
-    def test_a_repository_the_computer_keeps_is_marked_for_aio_once_the_install_hands_it_over(self):
+    def test_a_repository_the_computer_keeps_is_marked_for_aio_once_the_install_hands_it_over(
+        self,
+    ):
         self.suite.remote_kept = True  # an append-only hosting account keeps the test's repository: AIO's own first one
         self.claim()
         self.remote()
-        self.assertEqual(self.suite.repository, None)  # the test itself writes nothing in AIO
+        self.assertEqual(
+            self.suite.repository, None
+        )  # the test itself writes nothing in AIO
         self.install()
         self.until("done")
         self.assertEqual(self.suite.repository, self.REPO)
@@ -1201,13 +1643,22 @@ class FilesDisk(InstallTest):
         self.install()
         return self.until("done")
 
-    def test_the_chosen_disk_is_mounted_for_good_and_aio_keeps_the_files_there_from_its_first_start(self):
+    def test_the_chosen_disk_is_mounted_for_good_and_aio_keeps_the_files_there_from_its_first_start(
+        self,
+    ):
         install = self.installed("data", disk("data"))
         self.assertEqual(self.suite.mounts, [("data", "/mnt/aps-conecta/data")])
-        self.assertEqual((self.suite.files_in, self.suite.files_at_start), (self.FOLDER, self.FOLDER))
-        self.assertIn("Disco Disco de datos (/dev/data) montado en /mnt/aps-conecta/data.", self.texts(install))
+        self.assertEqual(
+            (self.suite.files_in, self.suite.files_at_start), (self.FOLDER, self.FOLDER)
+        )
+        self.assertIn(
+            "Disco Disco de datos (/dev/data) montado en /mnt/aps-conecta/data.",
+            self.texts(install),
+        )
 
-    def test_a_disk_with_its_boot_entry_but_not_mounted_is_mounted_before_aio_keeps_the_files_there(self):
+    def test_a_disk_with_its_boot_entry_but_not_mounted_is_mounted_before_aio_keeps_the_files_there(
+        self,
+    ):
         self.installed("data", disk("data", at_boot=True))
         self.assertEqual(self.suite.mounts, [("data", "/mnt/aps-conecta/data")])
         self.assertEqual(self.suite.files_in, self.FOLDER)
@@ -1219,7 +1670,9 @@ class FilesDisk(InstallTest):
 
     def test_files_on_the_system_disk_stay_in_aios_own_volume(self):
         self.installed(FakeSuite.SYSTEM_DISK["id"], disk("data"))
-        self.assertEqual((self.suite.mounts, self.suite.files_in, self.suite.restarts), ([], None, 0))
+        self.assertEqual(
+            (self.suite.mounts, self.suite.files_in, self.suite.restarts), ([], None, 0)
+        )
 
     def test_a_chosen_disk_gone_turns_the_step_red_until_it_is_back(self):
         self.chosen("data", disk("data"))
@@ -1245,7 +1698,9 @@ class FilesDisk(InstallTest):
         self.assertEqual(status, "failed")
         self.assertIn("/mnt/aps-conecta/data", reason)
 
-    def test_a_disk_holding_the_files_and_the_backup_is_reported_once_when_no_longer_mounted_for_good(self):
+    def test_a_disk_holding_the_files_and_the_backup_is_reported_once_when_no_longer_mounted_for_good(
+        self,
+    ):
         self.suite.found_disks.append(disk("data"))
         self.claim()
         self.choose("data", {"disk": "data"})
@@ -1255,7 +1710,9 @@ class FilesDisk(InstallTest):
         self.suite.found_disks[-1]["at_boot"] = False
         self.suite.answering = True
         status, reason = self.steps(self.until("failed"))[self.STEP]
-        self.assertEqual((status, reason.count("ya no queda montado")), ("failed", 1), reason)
+        self.assertEqual(
+            (status, reason.count("ya no queda montado")), ("failed", 1), reason
+        )
 
     def test_the_end_of_install_check_finds_aio_keeping_the_files_elsewhere(self):
         self.chosen("data", disk("data"))
@@ -1277,53 +1734,107 @@ class Instalar(InstallTest):
     def test_revisar_summarises_the_centre_the_address_and_the_components(self):
         self.claim()
         state = self.browser.get("/api/state")[1]
-        self.assertEqual((state["centre"]["name"], state["address"]["name"], state["install"]),
-                         ("Centro de Salud Familiar Los Castaños", NAME, None))
-        self.assertEqual(state["components"], [
-            "Talk", "Euro-Office", "Imaginary", "ClamAV (antivirus)", "Búsqueda de texto completo"])
+        self.assertEqual(
+            (state["centre"]["name"], state["address"]["name"], state["install"]),
+            ("Centro de Salud Familiar Los Castaños", NAME, None),
+        )
+        self.assertEqual(
+            state["components"],
+            [
+                "Talk",
+                "Euro-Office",
+                "Imaginary",
+                "ClamAV (antivirus)",
+                "Búsqueda de texto completo",
+            ],
+        )
 
     def test_there_is_no_install_before_the_address_is_claimed(self):
         self.browser.request("POST", "/api/centre", {"code": "999001"})
         status, body = self.install()
         self.assertEqual(status, 409)
         self.assertIn("«Dirección»", body["error"])
-        self.assertEqual((self.suite.switched, self.suite.backup, self.suite.starts), (None, None, 0))
+        self.assertEqual(
+            (self.suite.switched, self.suite.backup, self.suite.starts), (None, None, 0)
+        )
 
-    def test_instalar_runs_every_step_and_listo_follows_a_clean_end_of_install_check(self):
+    def test_instalar_runs_every_step_and_listo_follows_a_clean_end_of_install_check(
+        self,
+    ):
         self.claim("999002")
         status, body = self.install()
         self.assertEqual((status, body["install"]["status"]), (202, "installing"))
         install = self.until("done")
         self.assertLessEqual(NEEDS_NEXTCLOUD | AIO_SIDE, set(self.steps(install)))
-        self.assertEqual(self.named(install, "green"), set(self.steps(install)), "every step the API lists is green")
+        self.assertEqual(
+            self.named(install, "green"),
+            set(self.steps(install)),
+            "every step the API lists is green",
+        )
         self.assertEqual(self.suite.switched, COMPONENTS)
         self.assertEqual(self.suite.backup, ("/var/backups/aps-conecta", "06:00"))
-        self.assertIs(self.suite.automatic_updates, True)  # AIO's nightly job updates the store's apps
+        self.assertIs(
+            self.suite.automatic_updates, True
+        )  # AIO's nightly job updates the store's apps
         self.assertEqual(self.suite.starts, 1)
-        self.assertLessEqual({
-            "default_language": "es", "force_language": "es", "default_locale": "es_CL", "default_phone_region": "CL",
-            "default_timezone": "America/Punta_Arenas", "logtimezone": "America/Punta_Arenas",
-            "remember_login_cookie_lifetime": 0, "session_lifetime": 900, "session_keepalive": False,
-            "maintenance_window_start": 1}.items(), self.suite.system.items())
-        self.assertEqual((self.suite.apps["admin_audit"]["enabled"], self.suite.apps["core"]["backgroundjobs_mode"]),
-                         ("yes", "cron"))
+        self.assertLessEqual(
+            {
+                "default_language": "es",
+                "force_language": "es",
+                "default_locale": "es_CL",
+                "default_phone_region": "CL",
+                "default_timezone": "America/Punta_Arenas",
+                "logtimezone": "America/Punta_Arenas",
+                "remember_login_cookie_lifetime": 0,
+                "session_lifetime": 900,
+                "session_keepalive": False,
+                "maintenance_window_start": 1,
+            }.items(),
+            self.suite.system.items(),
+        )
+        self.assertEqual(
+            (
+                self.suite.apps["admin_audit"]["enabled"],
+                self.suite.apps["core"]["backgroundjobs_mode"],
+            ),
+            ("yes", "cron"),
+        )
 
     def test_progress_shows_each_container_as_aio_reports_it(self):
         """A component's container goes by its «Revisar» name; every other one keeps AIO's."""
         self.claim()
         self.suite.release.clear()
-        self.suite.states = {"nextcloud-aio-database": ("PostgreSQL", "running"),
-                             "nextcloud-aio-nextcloud": ("Servidor de aplicaciones", "starting"),
-                             "nextcloud-aio-fulltextsearch": ("Fulltextsearch", "stopped")}
+        self.suite.states = {
+            "nextcloud-aio-database": ("PostgreSQL", "running"),
+            "nextcloud-aio-nextcloud": ("Servidor de aplicaciones", "starting"),
+            "nextcloud-aio-fulltextsearch": ("Fulltextsearch", "stopped"),
+        }
         self.install()
         install = self.until_step("Inicio de la suite", "running")
         names = ["PostgreSQL", "Servidor de aplicaciones", "Búsqueda de texto completo"]
-        self.assertEqual((install["status"], install["containers"]), ("installing", [
-            {"name": name, "state": state} for name, state in zip(names, ("running", "starting", "stopped"))]))
-        self.suite.states["nextcloud-aio-fulltextsearch"] = ("Fulltextsearch", "starting")
-        self.assertEqual(self.progress()["containers"][2], {"name": "Búsqueda de texto completo", "state": "starting"})
+        self.assertEqual(
+            (install["status"], install["containers"]),
+            (
+                "installing",
+                [
+                    {"name": name, "state": state}
+                    for name, state in zip(names, ("running", "starting", "stopped"))
+                ],
+            ),
+        )
+        self.suite.states["nextcloud-aio-fulltextsearch"] = (
+            "Fulltextsearch",
+            "starting",
+        )
+        self.assertEqual(
+            self.progress()["containers"][2],
+            {"name": "Búsqueda de texto completo", "state": "starting"},
+        )
         self.suite.release.set()
-        self.assertEqual(self.until("done")["containers"], [{"name": name, "state": "running"} for name in names])
+        self.assertEqual(
+            self.until("done")["containers"],
+            [{"name": name, "state": "running"} for name in names],
+        )
 
     def test_container_progress_shows_only_once_aio_runs_our_components(self):
         """Before the components step, AIO's own list still holds what it runs by default, such as Collabora."""
@@ -1337,9 +1848,13 @@ class Instalar(InstallTest):
         self.suite.down = set()
         self.suite.states = {"nextcloud-aio-talk": ("Talk", "stopped")}
         self.install()
-        self.assertEqual(self.until("done")["containers"], [{"name": "Talk", "state": "running"}])
+        self.assertEqual(
+            self.until("done")["containers"], [{"name": "Talk", "state": "running"}]
+        )
 
-    def test_a_reading_of_the_containers_that_fails_says_why_and_the_progress_goes_on(self):
+    def test_a_reading_of_the_containers_that_fails_says_why_and_the_progress_goes_on(
+        self,
+    ):
         self.claim()
         self.suite.release.clear()
         self.suite.states = {"nextcloud-aio-talk": ("Talk", "starting")}
@@ -1351,7 +1866,10 @@ class Instalar(InstallTest):
         self.assertIn("contenedor maestro", install["error"])
         self.suite.down = set()
         install = self.progress()
-        self.assertEqual((install["containers"], "error" in install), ([{"name": "Talk", "state": "starting"}], False))
+        self.assertEqual(
+            (install["containers"], "error" in install),
+            ([{"name": "Talk", "state": "starting"}], False),
+        )
 
     def test_instalar_again_while_installing_or_once_listo_starts_nothing_more(self):
         self.claim()
@@ -1389,7 +1907,10 @@ class Instalar(InstallTest):
         self.install()
         go.set()
         poll.join(10)
-        self.assertEqual((answer["status"], self.steps(answer)["Componentes"][0]), ("failed", "failed"))
+        self.assertEqual(
+            (answer["status"], self.steps(answer)["Componentes"][0]),
+            ("failed", "failed"),
+        )
         self.assertEqual(self.progress()["status"], "installing")
 
 
@@ -1397,7 +1918,9 @@ class StepRunner(InstallTest):
     """The step runner: a failed step never stops the steps that do not need it, its dependents wait, each red step
     says why, and «Reintentar» reruns only those."""
 
-    def test_an_aio_outage_fails_the_steps_that_need_aio_and_their_dependents_wait_with_a_reason(self):
+    def test_an_aio_outage_fails_the_steps_that_need_aio_and_their_dependents_wait_with_a_reason(
+        self,
+    ):
         self.claim()
         self.suite.down = {"aio"}
         self.install()
@@ -1406,18 +1929,31 @@ class StepRunner(InstallTest):
             self.assertEqual(steps[name][0], "failed")
             self.assertIn("contenedor maestro", steps[name][1])
             self.assertIn("Reintentar", steps[name][1])
-        self.assertEqual(steps["Inicio de la suite"],
-                         ("waiting", "Espera a que se complete: «Componentes», «Copias de seguridad»."))
-        self.assertEqual(steps["Dirección de la suite"], ("green", None), "it needs no other step")
+        self.assertEqual(
+            steps["Inicio de la suite"],
+            (
+                "waiting",
+                "Espera a que se complete: «Componentes», «Copias de seguridad».",
+            ),
+        )
+        self.assertEqual(
+            steps["Dirección de la suite"], ("green", None), "it needs no other step"
+        )
         for name in NEEDS_NEXTCLOUD | {"Archivo de contraseñas"}:
-            self.assertEqual(steps[name], ("waiting", "Espera a que se complete: «Inicio de la suite»."), name)
+            self.assertEqual(
+                steps[name],
+                ("waiting", "Espera a que se complete: «Inicio de la suite»."),
+                name,
+            )
         self.assertEqual((self.suite.starts, self.suite.commands), (0, []))
         self.suite.down = set()
         self.assertEqual(self.install()[0], 202)
         self.until("done")
         self.assertEqual((self.suite.switched, self.suite.starts), (COMPONENTS, 1))
 
-    def test_a_missing_app_fails_its_step_loudly_and_every_step_that_does_not_need_it_goes_on(self):
+    def test_a_missing_app_fails_its_step_loudly_and_every_step_that_does_not_need_it_goes_on(
+        self,
+    ):
         self.claim()
         del self.suite.apps["admin_audit"]
         self.install()
@@ -1425,8 +1961,14 @@ class StepRunner(InstallTest):
         status, reason = self.steps(install)[SECURITY]
         self.assertEqual(status, "failed")
         self.assertIn("occ app:enable admin_audit", reason)
-        self.assertLessEqual((NEEDS_NEXTCLOUD - {SECURITY}) | AIO_SIDE, self.named(install, "green"))
-        self.assertNotIn("session_lifetime", self.suite.system, "no setting of a failed step is reported as made")
+        self.assertLessEqual(
+            (NEEDS_NEXTCLOUD - {SECURITY}) | AIO_SIDE, self.named(install, "green")
+        )
+        self.assertNotIn(
+            "session_lifetime",
+            self.suite.system,
+            "no setting of a failed step is reported as made",
+        )
 
     def test_reintentar_reruns_only_the_failed_and_waiting_steps(self):
         self.claim()
@@ -1437,11 +1979,20 @@ class StepRunner(InstallTest):
         self.suite.apps["admin_audit"] = {}
         self.install()
         self.assertEqual(self.steps(self.until("done"))[SECURITY], ("green", None))
-        imported = {key for settings in self.suite.imports[imports:] for key in settings.get("system", {})}
+        imported = {
+            key
+            for settings in self.suite.imports[imports:]
+            for key in settings.get("system", {})
+        }
         self.assertIn("session_lifetime", imported)
-        self.assertFalse(imported & {"default_language", "default_timezone", "maintenance_window_start"},
-                         "a green step does not run again")
-        self.assertEqual((self.suite.starts, self.suite.system["session_lifetime"]), (starts, 900))
+        self.assertFalse(
+            imported
+            & {"default_language", "default_timezone", "maintenance_window_start"},
+            "a green step does not run again",
+        )
+        self.assertEqual(
+            (self.suite.starts, self.suite.system["session_lifetime"]), (starts, 900)
+        )
 
     def test_a_nextcloud_that_does_not_answer_fails_every_step_that_needs_it(self):
         self.claim()
@@ -1450,20 +2001,28 @@ class StepRunner(InstallTest):
         install = self.until("failed")
         self.assertLessEqual(NEEDS_NEXTCLOUD, self.named(install, "failed"))
         for name in NEEDS_NEXTCLOUD:
-            self.assertIn("contenedor de Nextcloud no responde", self.steps(install)[name][1])
+            self.assertIn(
+                "contenedor de Nextcloud no responde", self.steps(install)[name][1]
+            )
         self.assertLessEqual(AIO_SIDE, self.named(install, "green"))
         self.assertEqual((self.suite.system, self.suite.issuers), ({}, {}))
 
-    def test_listo_waits_until_the_suite_answers_at_its_name_once_its_inside_address_is_published_again(self):
+    def test_listo_waits_until_the_suite_answers_at_its_name_once_its_inside_address_is_published_again(
+        self,
+    ):
         self.claim()
         self.suite.answering = False
         self.install()
-        self.assertEqual(self.until_checked("Dirección de la suite")["status"], "installing")
+        self.assertEqual(
+            self.until_checked("Dirección de la suite")["status"], "installing"
+        )
         self.suite.answering = True
         self.until("done")
         self.assertEqual(self.suite.published, [provisionador.lan_ip()] * 2)
 
-    def test_the_end_of_install_check_finds_what_changed_after_its_step_and_reintentar_sets_it_again(self):
+    def test_the_end_of_install_check_finds_what_changed_after_its_step_and_reintentar_sets_it_again(
+        self,
+    ):
         """A setting that changed once its step went green keeps «Listo» away until «Reintentar» reruns that step."""
         self.claim()
         self.suite.down = {"issuer"}
@@ -1481,10 +2040,15 @@ class StepRunner(InstallTest):
         status, reason = self.steps(install)[SECURITY]
         self.assertEqual(status, "failed")
         self.assertIn("session_lifetime", reason)
-        self.assertLessEqual((NEEDS_NEXTCLOUD - {SECURITY}) | AIO_SIDE, self.named(install, "green"))
+        self.assertLessEqual(
+            (NEEDS_NEXTCLOUD - {SECURITY}) | AIO_SIDE, self.named(install, "green")
+        )
         self.install()
         self.until("done")
-        self.assertEqual((self.suite.system["session_lifetime"], self.issuers()), (900, [ISP_INTERMEDIATE]))
+        self.assertEqual(
+            (self.suite.system["session_lifetime"], self.issuers()),
+            (900, [ISP_INTERMEDIATE]),
+        )
 
     def test_the_end_of_install_check_reads_the_settings_config_list_hides(self):
         """occ config:list hides theming's link as sensitive: the check reads it, so a changed one is found too."""
@@ -1502,7 +2066,9 @@ class StepRunner(InstallTest):
         self.until("done")
         self.assertEqual(self.suite.apps["theming"]["url"], "https://apsconecta.cl")
 
-    def test_the_end_of_install_check_flags_a_slogan_that_is_not_the_motto_and_reintentar_sets_it_again(self):
+    def test_the_end_of_install_check_flags_a_slogan_that_is_not_the_motto_and_reintentar_sets_it_again(
+        self,
+    ):
         self.claim()
         self.suite.down = {"issuer"}
         self.install()
@@ -1517,7 +2083,9 @@ class StepRunner(InstallTest):
         self.until("done")
         self.assertEqual(self.suite.apps["theming"]["slogan"], MOTTO)
 
-    def test_the_end_of_install_check_flags_a_changed_defaults_php_and_reintentar_places_it_again(self):
+    def test_the_end_of_install_check_flags_a_changed_defaults_php_and_reintentar_places_it_again(
+        self,
+    ):
         self.claim()
         self.suite.down = {"issuer"}
         self.install()
@@ -1550,11 +2118,19 @@ class StepRunner(InstallTest):
         self.until("done")
         self.assertEqual(self.suite.system["lost_password_link"], HELP_LINK)
 
-    def test_the_end_of_install_check_flags_a_missing_help_link_and_reintentar_sets_it_again(self):
-        self.help_link_flagged_then_set_again(lambda system: system.pop("lost_password_link", None))
+    def test_the_end_of_install_check_flags_a_missing_help_link_and_reintentar_sets_it_again(
+        self,
+    ):
+        self.help_link_flagged_then_set_again(
+            lambda system: system.pop("lost_password_link", None)
+        )
 
-    def test_the_end_of_install_check_flags_a_changed_help_link_and_reintentar_sets_it_again(self):
-        self.help_link_flagged_then_set_again(lambda system: system.update(lost_password_link="https://nextcloud.com"))
+    def test_the_end_of_install_check_flags_a_changed_help_link_and_reintentar_sets_it_again(
+        self,
+    ):
+        self.help_link_flagged_then_set_again(
+            lambda system: system.update(lost_password_link="https://nextcloud.com")
+        )
 
 
 class UpgradeTest(InstallTest):
@@ -1592,83 +2168,159 @@ class Upgrade(UpgradeTest):
     every step but the people's to run again; the restarted Provisionador resumes the install by itself and «Listo»
     follows, as at the first install. The people stay with their Users page."""
 
-    def test_an_upgrade_keeps_the_group_admins_administrators_added_and_restores_the_declared_ones(self):
+    def test_an_upgrade_keeps_the_group_admins_administrators_added_and_restores_the_declared_ones(
+        self,
+    ):
         self.installed()
         admins = self.suite.sub_admins  # in «Cuentas», after «Listo», an administrator
         admins["ana"] = {"cat-clinicos"}  # made a person a group admin,
-        admins["jefe.some"].add("cat-administrativos")  # gave a cargo account another group
+        admins["jefe.some"].add(
+            "cat-administrativos"
+        )  # gave a cargo account another group
         del admins["subdirector"]  # and took «Todo el personal» from the subdirector
         self.upgraded()
-        self.assertEqual(self.suite.sub_admins, {**POSITION_ADMINS, "ana": {"cat-clinicos"},
-                                                 "jefe.some": {"staff-recovery", "cat-administrativos"}})
+        self.assertEqual(
+            self.suite.sub_admins,
+            {
+                **POSITION_ADMINS,
+                "ana": {"cat-clinicos"},
+                "jefe.some": {"staff-recovery", "cat-administrativos"},
+            },
+        )
 
     def grants(self):
         """Each group folder's grants, by its mount point."""
-        return {folder["mount"]: folder["groups"] for folder in self.suite.group_folders.values()}
+        return {
+            folder["mount"]: folder["groups"]
+            for folder in self.suite.group_folders.values()
+        }
 
-    def test_an_upgrade_keeps_the_folder_grants_administrators_added_and_restores_the_declared_ones(self):
+    def test_an_upgrade_keeps_the_folder_grants_administrators_added_and_restores_the_declared_ones(
+        self,
+    ):
         self.installed()
-        grants = self.grants()  # in Groupfolders' settings, after «Listo», an administrator
-        grants["Unidades/Dirección"]["role-jefe-some"] = 1  # let the Jefe/a de SOME read Dirección,
+        grants = (
+            self.grants()
+        )  # in Groupfolders' settings, after «Listo», an administrator
+        grants["Unidades/Dirección"]["role-jefe-some"] = (
+            1  # let the Jefe/a de SOME read Dirección,
+        )
         grants["Intranet"]["cat-clinicos"] = MANAGE  # gave a category the Intranet
         del grants["Unidades/SOME"]["all-staff"]  # and took SOME from the staff
         self.upgraded()
-        self.assertEqual(self.grants(), {
-            **UNITS_AND_INTRANET, "Unidades/Dirección": {**DIRECTORATE, "role-jefe-some": 1},
-            "Intranet": {**FOLDERS["Intranet"], "cat-clinicos": MANAGE}})
+        self.assertEqual(
+            self.grants(),
+            {
+                **UNITS_AND_INTRANET,
+                "Unidades/Dirección": {**DIRECTORATE, "role-jefe-some": 1},
+                "Intranet": {**FOLDERS["Intranet"], "cat-clinicos": MANAGE},
+            },
+        )
 
-    def test_an_upgrade_leaves_the_recursos_humanos_folders_groups_as_the_app_set_them(self):
+    def test_an_upgrade_leaves_the_recursos_humanos_folders_groups_as_the_app_set_them(
+        self,
+    ):
         self.installed(optional=[HR_APP])
-        hr = self.grants()[HR_FOLDER]  # after «Listo», «Recursos Humanos» rewrote the Record sheet
+        hr = self.grants()[
+            HR_FOLDER
+        ]  # after «Listo», «Recursos Humanos» rewrote the Record sheet
         hr.clear()
         hr.update(APP_KEPT)
         self.upgraded()
         self.assertEqual(self.grants(), {**UNITS_AND_INTRANET, HR_FOLDER: APP_KEPT})
 
-    def test_an_upgrade_never_keeps_the_grants_of_intravoxs_own_groups_whoever_gave_them(self):
+    def test_an_upgrade_never_keeps_the_grants_of_intravoxs_own_groups_whoever_gave_them(
+        self,
+    ):
         self.installed()
-        intranet = self.grants()["Intranet"]  # after «Listo», IntraVox's own groups, which the suite never uses,
-        intranet.update(dict.fromkeys(welcome.INTRAVOX_GROUPS, MANAGE))  # got the Intranet,
-        intranet["cat-clinicos"] = MANAGE  # and an administrator gave a category the Intranet
+        intranet = self.grants()[
+            "Intranet"
+        ]  # after «Listo», IntraVox's own groups, which the suite never uses,
+        intranet.update(
+            dict.fromkeys(welcome.INTRAVOX_GROUPS, MANAGE)
+        )  # got the Intranet,
+        intranet["cat-clinicos"] = (
+            MANAGE  # and an administrator gave a category the Intranet
+        )
         self.upgraded()
-        self.assertEqual(self.grants()["Intranet"], {**FOLDERS["Intranet"], "cat-clinicos": MANAGE})
+        self.assertEqual(
+            self.grants()["Intranet"], {**FOLDERS["Intranet"], "cat-clinicos": MANAGE}
+        )
 
-    def test_the_first_upgrade_of_a_server_whose_release_kept_no_record_ends_with_exactly_the_declared_set(self):
+    def test_the_first_upgrade_of_a_server_whose_release_kept_no_record_ends_with_exactly_the_declared_set(
+        self,
+    ):
         self.installed()
-        (self.state / steps.RECORD).unlink()  # the release that installed the server kept no record of what it set
-        self.grants()["Unidades/Dirección"]["cat-jefaturas"] = MANAGE  # as an earlier release declared it
+        (
+            self.state / steps.RECORD
+        ).unlink()  # the release that installed the server kept no record of what it set
+        self.grants()["Unidades/Dirección"]["cat-jefaturas"] = (
+            MANAGE  # as an earlier release declared it
+        )
         self.suite.sub_admins["ana"] = {"all-staff"}
         self.upgraded()
         self.assertEqual(self.grants(), UNITS_AND_INTRANET)
         self.assertEqual(self.suite.sub_admins, POSITION_ADMINS)
-        self.grants()["Unidades/Dirección"]["role-jefe-some"] = 1  # an administrator's grant after that «Listo»,
+        self.grants()["Unidades/Dirección"]["role-jefe-some"] = (
+            1  # an administrator's grant after that «Listo»,
+        )
         self.upgraded()  # which the next upgrade keeps
-        self.assertEqual(self.grants()["Unidades/Dirección"], {**DIRECTORATE, "role-jefe-some": 1})
+        self.assertEqual(
+            self.grants()["Unidades/Dirección"], {**DIRECTORATE, "role-jefe-some": 1}
+        )
 
-    def test_an_upgrade_withdraws_what_the_record_lists_and_the_release_no_longer_declares(self):
+    def test_an_upgrade_withdraws_what_the_record_lists_and_the_release_no_longer_declares(
+        self,
+    ):
         self.installed()
         path = self.state / steps.RECORD
-        record = json.loads(path.read_text(encoding="utf-8"))  # as an earlier release kept it, which also
-        record[folders.KIND]["Unidades/Dirección"].append("cat-jefaturas")  # gave the Jefaturas Dirección
-        record[cargo_accounts.KIND]["jefe.some"].append("all-staff")  # and made jefe.some admin of «Todo el personal»
+        record = json.loads(
+            path.read_text(encoding="utf-8")
+        )  # as an earlier release kept it, which also
+        record[folders.KIND]["Unidades/Dirección"].append(
+            "cat-jefaturas"
+        )  # gave the Jefaturas Dirección
+        record[cargo_accounts.KIND]["jefe.some"].append(
+            "all-staff"
+        )  # and made jefe.some admin of «Todo el personal»
         path.write_text(json.dumps(record), encoding="utf-8")
-        self.grants()["Unidades/Dirección"].update({"cat-jefaturas": MANAGE, "role-jefe-some": 1})  # and, after
-        self.suite.sub_admins["jefe.some"] |= {"all-staff", "cat-administrativos"}  # «Listo», administrators the latter
+        self.grants()["Unidades/Dirección"].update(
+            {"cat-jefaturas": MANAGE, "role-jefe-some": 1}
+        )  # and, after
+        self.suite.sub_admins["jefe.some"] |= {
+            "all-staff",
+            "cat-administrativos",
+        }  # «Listo», administrators the latter
         self.upgraded()
-        self.assertEqual(self.grants()["Unidades/Dirección"], {**DIRECTORATE, "role-jefe-some": 1})
-        self.assertEqual(self.suite.sub_admins["jefe.some"], {"staff-recovery", "cat-administrativos"})
+        self.assertEqual(
+            self.grants()["Unidades/Dirección"], {**DIRECTORATE, "role-jefe-some": 1}
+        )
+        self.assertEqual(
+            self.suite.sub_admins["jefe.some"],
+            {"staff-recovery", "cat-administrativos"},
+        )
 
-    def test_an_upgrade_gives_recursos_humanos_the_establishments_name_on_a_server_installed_without_it(self):
+    def test_an_upgrade_gives_recursos_humanos_the_establishments_name_on_a_server_installed_without_it(
+        self,
+    ):
         self.installed()
-        self.suite.apps.pop("recursos_humanos", None)  # as a release that set nothing for Recursos Humanos left it
+        self.suite.apps.pop(
+            "recursos_humanos", None
+        )  # as a release that set nothing for Recursos Humanos left it
         self.upgraded()
-        self.assertEqual(recursos_humanos_establishment(self.suite), "CESFAM Los Castaños")
+        self.assertEqual(
+            recursos_humanos_establishment(self.suite), "CESFAM Los Castaños"
+        )
 
     def test_an_upgrade_leaves_the_welcome_page_as_staff_left_it(self):
         self.installed()
-        intranet = next(f for f in self.suite.group_folders.values() if f["mount"] == "Intranet")
+        intranet = next(
+            f for f in self.suite.group_folders.values() if f["mount"] == "Intranet"
+        )
         edited = '{"uniqueId": "page-aps-00000001-0000-4000-8000-000000000001", "title": "Inicio", "layout": {}}\n'
-        intranet["files"]["es/home.json"] = edited  # staff edited «Inicio» in IntraVox after «Listo»
+        intranet["files"]["es/home.json"] = (
+            edited  # staff edited «Inicio» in IntraVox after «Listo»
+        )
         self.upgraded()
         self.assertEqual(intranet["files"]["es/home.json"], edited)
 
@@ -1679,54 +2331,85 @@ class Upgrade(UpgradeTest):
         self.until_step(start.NAME, "running")
         self.suite.release.set()
         self.assertEqual(self.upgrade(), 0)
-        self.assertEqual(self.suite.stops, 0)  # nothing stops: the Provisionador carries the install on
+        self.assertEqual(
+            self.suite.stops, 0
+        )  # nothing stops: the Provisionador carries the install on
         install = provisionador.State(self.state).read()["install"]
         self.assertNotIn("upgrade", install)  # and no reconcile was marked
 
-    def test_the_upgrade_stops_the_suite_and_sets_every_step_but_the_people_to_run_again(self):
+    def test_the_upgrade_stops_the_suite_and_sets_every_step_but_the_people_to_run_again(
+        self,
+    ):
         self.installed()
         before = len(self.suite.commands)
         self.assertEqual(self.upgrade(), 0)
         self.assertEqual(self.suite.stops, 1)
         state = provisionador.State(self.state).read()
-        owned = {name for name, module in runner.STEPS.items() if getattr(module, "OWNED", False)}
+        owned = {
+            name
+            for name, module in runner.STEPS.items()
+            if getattr(module, "OWNED", False)
+        }
         self.assertEqual(owned, {"people"})
-        self.assertEqual({name: step["status"] for name, step in state["install"]["steps"].items()},
-                         {name: "green" if name in owned else "pending" for name in runner.STEPS})
-        self.assertEqual((state["install"].get("listo"), state.get("closed")), (False, None))
+        self.assertEqual(
+            {name: step["status"] for name, step in state["install"]["steps"].items()},
+            {name: "green" if name in owned else "pending" for name in runner.STEPS},
+        )
+        self.assertEqual(
+            (state["install"].get("listo"), state.get("closed")), (False, None)
+        )
         self.start()  # the bootstrap restarts the Provisionador; it resumes the install by itself
         self.browser = self.operator()
         install = self.until("done")
         self.assertIn(f"Comienza la actualización a {RELEASE}.", self.texts(install))
         self.assertEqual(self.steps(install)[people.NAME], ("green", None))
         self.assertEqual(self.suite.starts, 2)
-        self.assertIs(self.suite.automatic_updates, True)  # the release's backups step ran again
-        self.assertFalse([c for c in self.suite.commands[before:] if c[0].startswith("user:")],
-                         "the upgrade touched the people's accounts")
-        self.assertEqual(self.browser.request("POST", "/api/close", {})[0], 200)  # the wizard closes again
+        self.assertIs(
+            self.suite.automatic_updates, True
+        )  # the release's backups step ran again
+        self.assertFalse(
+            [c for c in self.suite.commands[before:] if c[0].startswith("user:")],
+            "the upgrade touched the people's accounts",
+        )
+        self.assertEqual(
+            self.browser.request("POST", "/api/close", {})[0], 200
+        )  # the wizard closes again
 
     def test_an_upgrade_keeps_the_people_with_their_users_page(self):
         self.installed()
-        self.suite.users["ana"]["enabled"] = False  # an administrator disabled a person after the install
+        self.suite.users["ana"]["enabled"] = (
+            False  # an administrator disabled a person after the install
+        )
         self.assertEqual(self.upgrade(), 0)
         self.start()
         self.browser = self.operator()
         self.assertEqual(self.until("done")["status"], "done")
-        self.assertFalse(self.suite.users["ana"]["enabled"], "the upgrade re-enabled a person the Users page disabled")
+        self.assertFalse(
+            self.suite.users["ana"]["enabled"],
+            "the upgrade re-enabled a person the Users page disabled",
+        )
 
-    def test_an_upgrade_loads_the_same_people_from_a_spreadsheet_an_earlier_release_kept_as_its_text(self):
+    def test_an_upgrade_loads_the_same_people_from_a_spreadsheet_an_earlier_release_kept_as_its_text(
+        self,
+    ):
         before = self.installed()
         with provisionador.State(self.state).change() as s:
-            s["spreadsheet"] = spreadsheet("ana;Ana;Rojas;;;sí")  # the one claim() uploads, kept as its text
+            s["spreadsheet"] = spreadsheet(
+                "ana;Ana;Rojas;;;sí"
+            )  # the one claim() uploads, kept as its text
         self.assertEqual(self.upgrade(), 0)
         self.start()
         self.browser = self.operator()
         after = self.browser.get("/api/state")[1]
         self.assertEqual([person["user"] for person in before["people"]], ["ana"])
-        self.assertEqual((after["people"], after["errors"], after["retired"]),
-                         (before["people"], [], before["retired"]))
+        self.assertEqual(
+            (after["people"], after["errors"], after["retired"]),
+            (before["people"], [], before["retired"]),
+        )
 
-    def test_an_install_under_way_keeps_an_empty_spreadsheet_an_earlier_release_kept_as_no_spreadsheet(self):
+    def test_an_install_under_way_keeps_an_empty_spreadsheet_an_earlier_release_kept_as_no_spreadsheet(
+        self,
+    ):
         self.browser.request("POST", "/api/centre", {"code": "999001"})
         with provisionador.State(self.state).change() as s:
             s["spreadsheet"] = ""  # an empty upload, kept as its text
@@ -1744,14 +2427,20 @@ class StoreApps(unittest.TestCase):
         self.assertEqual(command(suite, "update-apps"), 0)
         self.assertEqual(suite.app_updates, 1)
 
-    def test_it_waits_out_the_backup_window_and_leaves_a_note_when_the_suite_never_answers(self):
+    def test_it_waits_out_the_backup_window_and_leaves_a_note_when_the_suite_never_answers(
+        self,
+    ):
         suite = FakeSuite()
         suite.down = {"nextcloud"}
         slept = []  # the window passes as the command sleeps
-        with mock.patch("provisionador.time.sleep", side_effect=slept.append), \
-                mock.patch("provisionador.time.monotonic", side_effect=lambda: sum(slept)):
+        with (
+            mock.patch("provisionador.time.sleep", side_effect=slept.append),
+            mock.patch("provisionador.time.monotonic", side_effect=lambda: sum(slept)),
+        ):
             self.assertEqual(command(suite, "update-apps"), 1)
-        self.assertGreaterEqual(len(slept), 2, "it did not wait for the suite to answer")
+        self.assertGreaterEqual(
+            len(slept), 2, "it did not wait for the suite to answer"
+        )
 
 
 class Apps(InstallTest):
@@ -1761,7 +2450,11 @@ class Apps(InstallTest):
     app and step goes on, and «Reintentar» installs it."""
 
     def enabled(self):
-        return {app for app, values in self.suite.apps.items() if values.get("enabled") == "yes"}
+        return {
+            app
+            for app, values in self.suite.apps.items()
+            if values.get("enabled") == "yes"
+        }
 
     def lock(self):
         return json.loads((self.state / "apps.lock.json").read_text())
@@ -1772,33 +2465,64 @@ class Apps(InstallTest):
     def release_newer(self, app, **release):
         """GitHub serves a newer App release of the app, before the ones it served."""
         repo = app["repo"]
-        self.suite.app_releases[repo] = dict([app_release(app["id"], **release), *self.suite.app_releases[repo].items()])
+        self.suite.app_releases[repo] = dict(
+            [app_release(app["id"], **release), *self.suite.app_releases[repo].items()]
+        )
 
     def context(self):
         """What a step that configures an app gets, as the Provisionador's install gives it."""
-        return SimpleNamespace(suite=self.suite, folder=self.state, optional=frozenset())
+        return SimpleNamespace(
+            suite=self.suite, folder=self.state, optional=frozenset()
+        )
 
     def test_revisar_lists_the_default_apps_and_offers_the_optional_ones_off(self):
         self.claim()
         state = self.browser.get("/api/state")[1]
-        self.assertEqual(state["apps"], [app["name"] for app in apps.MANIFEST if not app.get("optional")])
-        self.assertEqual([(a["name"], a["chosen"]) for a in state["optional_apps"]],
-                         [("Farmacia", False), ("Estadística", False), ("Tótem", False),
-                          ("Recursos Humanos", False), ("IA", False)])
+        self.assertEqual(
+            state["apps"],
+            [app["name"] for app in apps.MANIFEST if not app.get("optional")],
+        )
+        self.assertEqual(
+            [(a["name"], a["chosen"]) for a in state["optional_apps"]],
+            [
+                ("Farmacia", False),
+                ("Estadística", False),
+                ("Tótem", False),
+                ("Recursos Humanos", False),
+                ("IA", False),
+            ],
+        )
         self.assertTrue(all(a["summary"] for a in state["optional_apps"]))
 
-    def test_instalar_enables_every_default_app_and_records_each_own_and_fork_apps_tag(self):
+    def test_instalar_enables_every_default_app_and_records_each_own_and_fork_apps_tag(
+        self,
+    ):
         self.claim()
         self.install()
         self.until("done")
         self.assertLessEqual(DEFAULT_APPS, self.enabled())
-        self.assertFalse(OPTIONAL_APPS & self.enabled(), "no optional app is installed unless ticked")
-        self.assertEqual(self.suite.api_calls, 0, "the latest releases are compatible: GitHub's API is not called")
+        self.assertFalse(
+            OPTIONAL_APPS & self.enabled(), "no optional app is installed unless ticked"
+        )
+        self.assertEqual(
+            self.suite.api_calls,
+            0,
+            "the latest releases are compatible: GitHub's API is not called",
+        )
         defaults = [app for app in RELEASED if not app.get("optional")]
         self.assertEqual(self.lock(), {app["id"]: self.newest(app) for app in defaults})
-        self.assertEqual(self.suite.unpacked, [
-            (app["id"], self.suite.app_releases[app["repo"]][self.newest(app)][f"{app['id']}.tar.gz"])
-            for app in defaults])
+        self.assertEqual(
+            self.suite.unpacked,
+            [
+                (
+                    app["id"],
+                    self.suite.app_releases[app["repo"]][self.newest(app)][
+                        f"{app['id']}.tar.gz"
+                    ],
+                )
+                for app in defaults
+            ],
+        )
 
     def test_only_the_ticked_optional_apps_install_and_the_choice_stays(self):
         self.claim()
@@ -1806,23 +2530,45 @@ class Apps(InstallTest):
         self.until("done")
         self.assertIn("farmacia", self.enabled())
         unpacked = {app for app, _ in self.suite.unpacked}
-        self.assertFalse({"estadistica", "totem", "recursos_humanos", "ia"} & (unpacked | self.enabled() | set(self.lock())))
+        self.assertFalse(
+            {"estadistica", "totem", "recursos_humanos", "ia"}
+            & (unpacked | self.enabled() | set(self.lock()))
+        )
         self.assertIn("farmacia", self.lock())
-        chosen = {a["id"]: a["chosen"] for a in self.browser.get("/api/state")[1]["optional_apps"]}
-        self.assertEqual(chosen, {"farmacia": True, "estadistica": False, "totem": False, "recursos_humanos": False,
-                                  "ia": False})
+        chosen = {
+            a["id"]: a["chosen"]
+            for a in self.browser.get("/api/state")[1]["optional_apps"]
+        }
+        self.assertEqual(
+            chosen,
+            {
+                "farmacia": True,
+                "estadistica": False,
+                "totem": False,
+                "recursos_humanos": False,
+                "ia": False,
+            },
+        )
 
-    def test_ticked_recursos_humanos_installs_only_a_release_the_app_key_signed_and_the_lock_file_records_its_tag(self):
+    def test_ticked_recursos_humanos_installs_only_a_release_the_app_key_signed_and_the_lock_file_records_its_tag(
+        self,
+    ):
         app = apps.BY_ID[HR_APP]
         good = dict(self.suite.app_releases[app["repo"]])
         tag, assets = next(iter(good.items()))
-        self.suite.app_releases[app["repo"]] = {tag: {**assets, "SHA256SUMS.minisig": forged(assets["SHA256SUMS"])}}
+        self.suite.app_releases[app["repo"]] = {
+            tag: {**assets, "SHA256SUMS.minisig": forged(assets["SHA256SUMS"])}
+        }
         self.claim()
         self.install(optional=[HR_APP])
         status, reason = self.steps(self.until("failed"))[APPS_STEP]
         self.assertEqual(status, "failed")
-        self.assertRegex(reason, "«Recursos Humanos»: [^«]*clave de aplicaciones de APS Conecta")
-        self.assertNotIn(HR_APP, {unpacked for unpacked, _ in self.suite.unpacked} | set(self.lock()))
+        self.assertRegex(
+            reason, "«Recursos Humanos»: [^«]*clave de aplicaciones de APS Conecta"
+        )
+        self.assertNotIn(
+            HR_APP, {unpacked for unpacked, _ in self.suite.unpacked} | set(self.lock())
+        )
         self.suite.app_releases[app["repo"]] = good
         self.install()
         self.until("done")
@@ -1846,7 +2592,11 @@ class Apps(InstallTest):
         self.install()
         self.until("done")
         self.assertEqual(self.lock()[app["id"]], compatible)
-        self.assertEqual(self.suite.api_calls, 1, "only the app whose latest release is incompatible asks the API")
+        self.assertEqual(
+            self.suite.api_calls,
+            1,
+            "only the app whose latest release is incompatible asks the API",
+        )
 
     def test_a_release_whose_bounds_name_a_minor_version_admits_that_major(self):
         app = RELEASED[0]
@@ -1857,57 +2607,106 @@ class Apps(InstallTest):
         self.until("done")
         self.assertEqual(self.lock()[app["id"]], tag)
 
-    def test_a_package_with_more_than_the_app_or_an_old_release_under_a_new_tag_is_refused_with_its_reason(self):
+    def test_a_package_with_more_than_the_app_or_an_old_release_under_a_new_tag_is_refused_with_its_reason(
+        self,
+    ):
         outside, republished = [app for app in RELEASED if not app.get("optional")][:2]
-        self.suite.app_releases[outside["repo"]] = dict([app_release(outside["id"], extra=["otra/appinfo/info.xml"])])
+        self.suite.app_releases[outside["repo"]] = dict(
+            [app_release(outside["id"], extra=["otra/appinfo/info.xml"])]
+        )
         old = next(iter(self.suite.app_releases[republished["repo"]].values()))
-        self.suite.app_releases[republished["repo"]] = {app_release(republished["id"])[0]: old}
+        self.suite.app_releases[republished["repo"]] = {
+            app_release(republished["id"])[0]: old
+        }
         self.claim()
         self.install()
         reason = self.steps(self.until("failed"))[APPS_STEP][1]
         for app in (outside, republished):
-            self.assertRegex(reason, f"«{app['name']}»: [^«]*no contiene solo la aplicación en esa versión")
-        self.assertFalse({outside["id"], republished["id"]} & {app for app, _ in self.suite.unpacked})
+            self.assertRegex(
+                reason,
+                f"«{app['name']}»: [^«]*no contiene solo la aplicación en esa versión",
+            )
+        self.assertFalse(
+            {outside["id"], republished["id"]} & {app for app, _ in self.suite.unpacked}
+        )
 
-    def test_a_bad_signature_or_checksum_refuses_that_app_with_its_reason_and_reintentar_installs_it(self):
+    def test_a_bad_signature_or_checksum_refuses_that_app_with_its_reason_and_reintentar_installs_it(
+        self,
+    ):
         # Apps no other step configures: the welcome page ensures IntraVox, and would fail with it.
-        signed, tampered = [app for app in RELEASED if not app.get("optional") and app["id"] != "intravox"][:2]
-        good = {app["repo"]: dict(self.suite.app_releases[app["repo"]]) for app in (signed, tampered)}
+        signed, tampered = [
+            app
+            for app in RELEASED
+            if not app.get("optional") and app["id"] != "intravox"
+        ][:2]
+        good = {
+            app["repo"]: dict(self.suite.app_releases[app["repo"]])
+            for app in (signed, tampered)
+        }
         tag, assets = next(iter(good[signed["repo"]].items()))
-        self.suite.app_releases[signed["repo"]] = {tag: {**assets, "SHA256SUMS.minisig": forged(assets["SHA256SUMS"])}}
+        self.suite.app_releases[signed["repo"]] = {
+            tag: {**assets, "SHA256SUMS.minisig": forged(assets["SHA256SUMS"])}
+        }
         tag, assets = next(iter(good[tampered["repo"]].items()))
         package = f"{tampered['id']}.tar.gz"
-        self.suite.app_releases[tampered["repo"]] = {tag: {**assets, package: assets[package] + b"\0"}}
+        self.suite.app_releases[tampered["repo"]] = {
+            tag: {**assets, package: assets[package] + b"\0"}
+        }
         self.claim()
         self.install()
         install = self.until("failed")
         status, reason = self.steps(install)[APPS_STEP]
         self.assertEqual(status, "failed")
-        self.assertRegex(reason, f"«{signed['name']}»: [^«]*clave de aplicaciones de APS Conecta")
+        self.assertRegex(
+            reason, f"«{signed['name']}»: [^«]*clave de aplicaciones de APS Conecta"
+        )
         self.assertRegex(reason, f"«{tampered['name']}»: [^«]*suma de verificación")
         unpacked = [app for app, _ in self.suite.unpacked]
-        self.assertFalse({signed["id"], tampered["id"]} & (set(unpacked) | set(self.lock())))
-        self.assertLessEqual(DEFAULT_APPS - {signed["id"], tampered["id"]}, self.enabled())
-        self.assertEqual(self.named(install, "failed"), {APPS_STEP}, "every other step goes on")
+        self.assertFalse(
+            {signed["id"], tampered["id"]} & (set(unpacked) | set(self.lock()))
+        )
+        self.assertLessEqual(
+            DEFAULT_APPS - {signed["id"], tampered["id"]}, self.enabled()
+        )
+        self.assertEqual(
+            self.named(install, "failed"), {APPS_STEP}, "every other step goes on"
+        )
         self.suite.app_releases.update(good)
         self.install()
         self.until("done")
         self.assertLessEqual(DEFAULT_APPS, self.enabled())
-        self.assertEqual([app for app, _ in self.suite.unpacked[len(unpacked):]], [signed["id"], tampered["id"]],
-                         "«Reintentar» installs only the apps that failed")
+        self.assertEqual(
+            [app for app, _ in self.suite.unpacked[len(unpacked) :]],
+            [signed["id"], tampered["id"]],
+            "«Reintentar» installs only the apps that failed",
+        )
         self.assertLessEqual({signed["id"], tampered["id"]}, set(self.lock()))
 
-    def test_a_failed_download_or_a_store_app_that_does_not_install_names_that_app_and_reintentar_installs_it(self):
-        app, store = RELEASED[0], next(a for a in apps.MANIFEST if a["source"] == "store")
+    def test_a_failed_download_or_a_store_app_that_does_not_install_names_that_app_and_reintentar_installs_it(
+        self,
+    ):
+        app, store = (
+            RELEASED[0],
+            next(a for a in apps.MANIFEST if a["source"] == "store"),
+        )
         releases = self.suite.app_releases[app["repo"]]
         tag = next(iter(releases))
-        releases[tag] = {name: data for name, data in releases[tag].items() if name != f"{app['id']}.tar.gz"}
+        releases[tag] = {
+            name: data
+            for name, data in releases[tag].items()
+            if name != f"{app['id']}.tar.gz"
+        }
         self.suite.store.remove(store["id"])
         self.claim()
         self.install()
         reason = self.steps(self.until("failed"))[APPS_STEP][1]
-        self.assertIn(f"«{app['name']}»: No se pudo descargar {app['id']}.tar.gz", reason)
-        self.assertIn(f"«{store['name']}»: Nextcloud no pudo completar «occ app:enable {store['id']}»", reason)
+        self.assertIn(
+            f"«{app['name']}»: No se pudo descargar {app['id']}.tar.gz", reason
+        )
+        self.assertIn(
+            f"«{store['name']}»: Nextcloud no pudo completar «occ app:enable {store['id']}»",
+            reason,
+        )
         self.assertLessEqual(DEFAULT_APPS - {app["id"], store["id"]}, self.enabled())
         publish(self.suite)
         self.install()
@@ -1929,7 +2728,9 @@ class Apps(InstallTest):
         self.assertIn("calendar", built["apps"])
         self.assertIn("apsconecta", built["themes"])
 
-    def test_a_step_that_configures_an_app_ensures_it_and_ensuring_it_again_installs_nothing(self):
+    def test_a_step_that_configures_an_app_ensures_it_and_ensuring_it_again_installs_nothing(
+        self,
+    ):
         app = RELEASED[0]
         self.assertEqual(apps.ensure(self.context(), app["id"]), [])
         self.assertIn(app["id"], self.enabled())
@@ -1937,14 +2738,20 @@ class Apps(InstallTest):
         unpacked, commands = len(self.suite.unpacked), len(self.suite.commands)
         self.assertEqual(apps.ensure(self.context(), app["id"]), [])
         self.assertEqual(len(self.suite.unpacked), unpacked)
-        self.assertNotIn("app:enable", {command[0] for command in self.suite.commands[commands:]})
+        self.assertNotIn(
+            "app:enable", {command[0] for command in self.suite.commands[commands:]}
+        )
 
-    def test_ensure_names_only_its_own_apps_failure_while_the_apps_step_names_every_failure(self):
+    def test_ensure_names_only_its_own_apps_failure_while_the_apps_step_names_every_failure(
+        self,
+    ):
         ensured, other = [app for app in RELEASED if not app.get("optional")][:2]
         for app in (ensured, other):
             tag, assets = next(iter(self.suite.app_releases[app["repo"]].items()))
             package = f"{app['id']}.tar.gz"
-            self.suite.app_releases[app["repo"]] = {tag: {**assets, package: assets[package] + b"\0"}}
+            self.suite.app_releases[app["repo"]] = {
+                tag: {**assets, package: assets[package] + b"\0"}
+            }
         reasons = apps.ensure(self.context(), ensured["id"])
         self.assertEqual(len(reasons), 1)
         self.assertRegex(reasons[0], f"^«{ensured['name']}»: [^«]*suma de verificación")
@@ -1954,7 +2761,9 @@ class Apps(InstallTest):
         for app in (ensured, other):
             self.assertIn(f"«{app['name']}»: ", reason)
 
-    def test_the_end_of_install_check_finds_a_disabled_app_and_reintentar_enables_its_locked_release_again(self):
+    def test_the_end_of_install_check_finds_a_disabled_app_and_reintentar_enables_its_locked_release_again(
+        self,
+    ):
         app = RELEASED[0]
         self.claim()
         self.suite.answering = False
@@ -1969,7 +2778,11 @@ class Apps(InstallTest):
         self.assertIn(app["name"], reason)
         self.install()
         self.until("done")
-        self.assertEqual(self.lock()[app["id"]], locked, "a retry installs the tag the lock file records")
+        self.assertEqual(
+            self.lock()[app["id"]],
+            locked,
+            "a retry installs the tag the lock file records",
+        )
         self.assertIn(app["id"], self.enabled())
 
 
@@ -1978,33 +2791,60 @@ ESTABLISHMENT_STEP = "Establecimiento en las aplicaciones"
 
 def recursos_humanos_establishment(suite):
     """The establishment's name Recursos Humanos prints on each Receipt, from its app settings; None unset."""
-    return json.loads(suite.occ("config:list"))["apps"].get("recursos_humanos", {}).get("establishment")
+    return (
+        json.loads(suite.occ("config:list"))["apps"]
+        .get("recursos_humanos", {})
+        .get("establishment")
+    )
 
 
 class AppsEstablishment(InstallTest):
     """Estadística reads the centre from its app settings: the DEIS code, the register's type and the comuna's CUT;
     Recursos Humanos reads the establishment's name."""
 
-    REGISTER = REGISTER + "99905,CESFAM,Centro de Salud Familiar Código Corto,Calle Cinco 500,13101,Santiago,13," \
-                          "Metropolitana de Santiago,Servicio de Salud Metropolitano Central,Municipal,-33.46,-70.65\n"
+    REGISTER = (
+        REGISTER
+        + "99905,CESFAM,Centro de Salud Familiar Código Corto,Calle Cinco 500,13101,Santiago,13,"
+        "Metropolitana de Santiago,Servicio de Salud Metropolitano Central,Municipal,-33.46,-70.65\n"
+    )
 
     def held(self):
-        return {key: json.loads(self.suite.occ("config:app:get", "estadistica", key, "--output=json"))
-                for key in ("deis_code", "establishment_type", "comuna_cut")}
+        return {
+            key: json.loads(
+                self.suite.occ("config:app:get", "estadistica", key, "--output=json")
+            )
+            for key in ("deis_code", "establishment_type", "comuna_cut")
+        }
 
     def test_instalar_with_estadistica_gives_it_the_centres_establishment(self):
         self.claim("999002")
         self.install(optional=["estadistica"])
         self.until("done")
         self.assertEqual(self.suite.apps["estadistica"]["enabled"], "yes")
-        self.assertEqual(self.held(), {"deis_code": "999002", "establishment_type": "CECOSF", "comuna_cut": "12101"})
+        self.assertEqual(
+            self.held(),
+            {
+                "deis_code": "999002",
+                "establishment_type": "CECOSF",
+                "comuna_cut": "12101",
+            },
+        )
 
-    def test_without_estadistica_the_keys_are_set_so_an_estadistica_enabled_later_finds_them(self):
+    def test_without_estadistica_the_keys_are_set_so_an_estadistica_enabled_later_finds_them(
+        self,
+    ):
         self.claim("999003")
         self.install()
         self.until("done")
         self.assertNotEqual(self.suite.apps["estadistica"].get("enabled"), "yes")
-        self.assertEqual(self.held(), {"deis_code": "999003", "establishment_type": "SAPU", "comuna_cut": "05201"})
+        self.assertEqual(
+            self.held(),
+            {
+                "deis_code": "999003",
+                "establishment_type": "SAPU",
+                "comuna_cut": "05201",
+            },
+        )
 
     def test_a_code_that_is_not_six_digits_stops_the_step_naming_it(self):
         self.claim("99905")
@@ -2017,12 +2857,17 @@ class AppsEstablishment(InstallTest):
 
     def test_a_rerun_sets_the_keys_again_only_when_nextcloud_no_longer_holds_them(self):
         def writes():
-            return sum("estadistica" in settings.get("apps", {}) for settings in self.suite.imports)
+            return sum(
+                "estadistica" in settings.get("apps", {})
+                for settings in self.suite.imports
+            )
 
         self.claim()
         self.suite.down = {"issuer"}
         self.install()
-        self.assertEqual(self.steps(self.until("failed"))[ESTABLISHMENT_STEP], ("green", None))
+        self.assertEqual(
+            self.steps(self.until("failed"))[ESTABLISHMENT_STEP], ("green", None)
+        )
         self.install()
         self.until("failed")
         self.assertEqual(writes(), 1, "Reintentar does not rerun a green step")
@@ -2037,25 +2882,59 @@ class AppsEstablishment(InstallTest):
         self.install()
         self.until("done")
         self.assertEqual((self.held()["deis_code"], writes()), ("999001", 2))
-        self.assertEqual(recursos_humanos_establishment(self.suite), "CESFAM Los Castaños")
+        self.assertEqual(
+            recursos_humanos_establishment(self.suite), "CESFAM Los Castaños"
+        )
 
-    def test_instalar_gives_recursos_humanos_the_establishments_name_for_its_receipts(self):
+    def test_instalar_gives_recursos_humanos_the_establishments_name_for_its_receipts(
+        self,
+    ):
         self.claim("999004")
         self.install()
         self.until("done")
-        self.assertEqual(recursos_humanos_establishment(self.suite), "CESFAM Doctor Juan Pérez")
+        self.assertEqual(
+            recursos_humanos_establishment(self.suite), "CESFAM Doctor Juan Pérez"
+        )
 
 
-TEAMS = {"sectors": ["Norte", "Sector Sur", "sector norte", " "],
-         "programs": ["Programa Atención Domiciliaria", "Salud Mental/Adulto"]}
+TEAMS = {
+    "sectors": ["Norte", "Sector Sur", "sector norte", " "],
+    "programs": ["Programa Atención Domiciliaria", "Salud Mental/Adulto"],
+}
 DECLARED = [
-    {"id": "sector-norte", "kind": "sector", "name": "Sector Norte", "folder": "Sectores/Sector Norte"},
-    {"id": "sector-sur", "kind": "sector", "name": "Sector Sur", "folder": "Sectores/Sector Sur"},
-    {"id": "prog-atencion-domiciliaria", "kind": "program", "name": "Programa Atención Domiciliaria",
-     "folder": "Programas/Atención Domiciliaria"},
-    {"id": "prog-salud-mental-adulto", "kind": "program", "name": "Programa Salud Mental-Adulto",
-     "folder": "Programas/Salud Mental-Adulto"}]
-CARGO = {"director", "subdirector", "jefe.farmacia", "jefe.some", "jefe.norte", "jefe.sur"}
+    {
+        "id": "sector-norte",
+        "kind": "sector",
+        "name": "Sector Norte",
+        "folder": "Sectores/Sector Norte",
+    },
+    {
+        "id": "sector-sur",
+        "kind": "sector",
+        "name": "Sector Sur",
+        "folder": "Sectores/Sector Sur",
+    },
+    {
+        "id": "prog-atencion-domiciliaria",
+        "kind": "program",
+        "name": "Programa Atención Domiciliaria",
+        "folder": "Programas/Atención Domiciliaria",
+    },
+    {
+        "id": "prog-salud-mental-adulto",
+        "kind": "program",
+        "name": "Programa Salud Mental-Adulto",
+        "folder": "Programas/Salud Mental-Adulto",
+    },
+]
+CARGO = {
+    "director",
+    "subdirector",
+    "jefe.farmacia",
+    "jefe.some",
+    "jefe.norte",
+    "jefe.sur",
+}
 # The 41 cargos by category, in order, as a SAPU names them: each cargo's group id and name.
 CARGOS = {
     "cat-jefaturas": {
@@ -2066,7 +2945,8 @@ CARGOS = {
         "role-jefe-programa": "Jefe/a de Programa",
         "role-medico-gestor": "Médico/a Gestor/a",
         "role-jefe-apoyo-clinico": "Jefe/a de Apoyo Clínico",
-        "role-jefe-servicios-generales": "Jefe/a de Servicios Generales"},
+        "role-jefe-servicios-generales": "Jefe/a de Servicios Generales",
+    },
     "cat-clinicos": {
         "role-medico": "Médico General / de Familia",
         "role-dentista": "Cirujano Dentista",
@@ -2083,7 +2963,8 @@ CARGOS = {
         "role-educador-parvulos": "Educador/a de Párvulos",
         "role-profesor-educacion-fisica": "Profesor/a de Educación Física",
         "role-gestor-comunitario": "Gestor/a Comunitario/a",
-        "role-medico-oftalmologo": "Médico/a Oftalmólogo/a"},
+        "role-medico-oftalmologo": "Médico/a Oftalmólogo/a",
+    },
     "cat-tecnicos": {
         "role-tens-procedimientos": "TENS – Procedimientos / Vacunatorio",
         "role-tens-farmacia": "TENS – Farmacia / PNAC",
@@ -2091,7 +2972,8 @@ CARGOS = {
         "role-podologo": "Podólogo/a",
         "role-tecnico-rehabilitacion": "Técnico/a en Rehabilitación",
         "role-facilitador-intercultural": "Facilitador/a Intercultural",
-        "role-tecnico-salud": "Técnico/a de Salud"},
+        "role-tecnico-salud": "Técnico/a de Salud",
+    },
     "cat-administrativos": {
         "role-administrativo-some": "Administrativo SOME",
         "role-oirs": "Encargado/a OIRS",
@@ -2102,23 +2984,44 @@ CARGOS = {
         "role-recursos-humanos": "Recursos Humanos",
         "role-abastecimiento-finanzas": "Abastecimiento y Finanzas",
         "role-secretario-direccion": "Secretario/a de Dirección",
-        "role-guardia-seguridad": "Guardia de Seguridad"}}
+        "role-guardia-seguridad": "Guardia de Seguridad",
+    },
+}
 MANAGE = 31  # Groupfolders' permission bits to read, write, delete and share
 STAFF = {"all-staff": MANAGE}
-DIRECTORATE = {"role-director-cesfam": MANAGE, "role-subdirector-jefe-tecnico": MANAGE,
-               "role-secretario-direccion": MANAGE}
+DIRECTORATE = {
+    "role-director-cesfam": MANAGE,
+    "role-subdirector-jefe-tecnico": MANAGE,
+    "role-secretario-direccion": MANAGE,
+}
 # Every group folder the install makes for TEAMS, by its mount point, with each group's permissions in it.
-FOLDERS = {"Sectores/Sector Norte": STAFF, "Sectores/Sector Sur": STAFF, "Programas/Atención Domiciliaria": STAFF,
-           "Programas/Salud Mental-Adulto": STAFF, "Unidades/SOME": STAFF, "Unidades/Farmacia": STAFF,
-           "Unidades/Dental": STAFF, "Unidades/OIRS": STAFF, "Unidades/Estadística-REM": STAFF,
-           "Unidades/Dirección": DIRECTORATE, "Unidades/Subdirección": DIRECTORATE,
-           "Intranet": {**STAFF, "admin": MANAGE}}  # IntraVox reaches it as Nextcloud's admin
+FOLDERS = {
+    "Sectores/Sector Norte": STAFF,
+    "Sectores/Sector Sur": STAFF,
+    "Programas/Atención Domiciliaria": STAFF,
+    "Programas/Salud Mental-Adulto": STAFF,
+    "Unidades/SOME": STAFF,
+    "Unidades/Farmacia": STAFF,
+    "Unidades/Dental": STAFF,
+    "Unidades/OIRS": STAFF,
+    "Unidades/Estadística-REM": STAFF,
+    "Unidades/Dirección": DIRECTORATE,
+    "Unidades/Subdirección": DIRECTORATE,
+    "Intranet": {**STAFF, "admin": MANAGE},
+}  # IntraVox reaches it as Nextcloud's admin
 # The group admins an install without teams makes: the positions' cargo accounts.
-POSITION_ADMINS = {"director": {"all-staff"}, "subdirector": {"all-staff"}, "jefe.farmacia": {"staff-recovery"},
-                   "jefe.some": {"staff-recovery"}}
+POSITION_ADMINS = {
+    "director": {"all-staff"},
+    "subdirector": {"all-staff"},
+    "jefe.farmacia": {"staff-recovery"},
+    "jefe.some": {"staff-recovery"},
+}
 # The group folders an install without teams makes: FOLDERS but the teams' own.
-UNITS_AND_INTRANET = {mount: groups for mount, groups in FOLDERS.items()
-                      if not mount.startswith(("Sectores/", "Programas/"))}
+UNITS_AND_INTRANET = {
+    mount: groups
+    for mount, groups in FOLDERS.items()
+    if not mount.startswith(("Sectores/", "Programas/"))
+}
 HR_APP = "recursos_humanos"
 IA_APP = "ia"  # the manifest's own optional app «IA» installs with «IA local», after the connector
 HR_FOLDER = "Unidades/Recursos Humanos"  # «IA» knows «Recursos Humanos»'s folder by this exact mount point
@@ -2151,13 +3054,20 @@ class Equipos(InstallTest):
         self.assertEqual(self.browser.get("/api/state")[1]["teams"], DECLARED)
 
     def test_a_name_that_is_not_one_line_of_text_is_refused_and_changes_nothing(self):
-        for body in ({"sectors": "Norte"}, {"programs": [3]}, {"sectors": ["Nor\x00te"]}, {"programs": ["x" * 61]}):
+        for body in (
+            {"sectors": "Norte"},
+            {"programs": [3]},
+            {"sectors": ["Nor\x00te"]},
+            {"programs": ["x" * 61]},
+        ):
             status, answer = self.teams(**body)
             self.assertEqual(status, 400, body)
             self.assertTrue(answer["error"], body)
         self.assertEqual(self.browser.get("/api/state")[1]["teams"], [])
 
-    def test_revisar_follows_the_teams_and_their_cargo_accounts_until_instalar_then_they_stay(self):
+    def test_revisar_follows_the_teams_and_their_cargo_accounts_until_instalar_then_they_stay(
+        self,
+    ):
         self.claim()
         self.teams(**TEAMS)
         state = self.browser.get("/api/state")[1]
@@ -2165,74 +3075,162 @@ class Equipos(InstallTest):
         self.assertEqual(self.teams(sectors=["Oriente"], programs=[])[0], 200)
         state = self.browser.get("/api/state")[1]
         self.assertEqual([t["name"] for t in state["teams"]], ["Sector Oriente"])
-        self.assertEqual({a["user"] for a in state["cargo_accounts"]},
-                         CARGO - {"jefe.norte", "jefe.sur"} | {"jefe.oriente"})
+        self.assertEqual(
+            {a["user"] for a in state["cargo_accounts"]},
+            CARGO - {"jefe.norte", "jefe.sur"} | {"jefe.oriente"},
+        )
         self.install()
         self.until("done")
         status, body = self.teams(**TEAMS)
         self.assertEqual(status, 409)
         self.assertIn("«Instalar»", body["error"])
-        self.assertEqual([t["name"] for t in self.browser.get("/api/state")[1]["teams"]], ["Sector Oriente"])
+        self.assertEqual(
+            [t["name"] for t in self.browser.get("/api/state")[1]["teams"]],
+            ["Sector Oriente"],
+        )
         self.assertIn("Sectores/Sector Oriente", self.folders())
 
-    def test_instalar_creates_no_team_group_and_each_folder_grants_exactly_its_groups(self):
+    def test_instalar_creates_no_team_group_and_each_folder_grants_exactly_its_groups(
+        self,
+    ):
         """Every staff member manages each team's, unit's and the Intranet's folder; only the directorate's three
         cargos manage Dirección and Subdirección, so nobody else sees them."""
         self.claim()
         self.teams(**TEAMS)
         self.install()
         self.until("done")
-        made = set(self.suite.groups) - {"admin", "IntraVox Admins", "IntraVox Editors", "IntraVox Users"}
-        self.assertEqual(made, {"all-staff", "staff-recovery", *CARGOS,
-                                *(role for roles in CARGOS.values() for role in roles)})
+        made = set(self.suite.groups) - {
+            "admin",
+            "IntraVox Admins",
+            "IntraVox Editors",
+            "IntraVox Users",
+        }
+        self.assertEqual(
+            made,
+            {
+                "all-staff",
+                "staff-recovery",
+                *CARGOS,
+                *(role for roles in CARGOS.values() for role in roles),
+            },
+        )
         self.assertEqual(self.suite.groups["all-staff"]["name"], "Todo el personal")
-        self.assertEqual({mount: folder["groups"] for mount, folder in self.folders().items()}, FOLDERS)
+        self.assertEqual(
+            {mount: folder["groups"] for mount, folder in self.folders().items()},
+            FOLDERS,
+        )
 
     def test_equipos_lists_the_41_cargos_instalar_makes_their_groups_and_a_person_with_a_cargo_joins_its_category(
-            self):
+        self,
+    ):
         self.claim("999003")
         self.teams(**TEAMS)
-        cargos = {role: name for roles in CARGOS.values() for role, name in roles.items()}
+        cargos = {
+            role: name for roles in CARGOS.values() for role, name in roles.items()
+        }
         listed = self.browser.get("/api/state")[1]["groups"]
-        self.assertEqual([(gid, name) for gid, name in listed.items() if gid.startswith("role-")], list(cargos.items()))
-        status, body = self.browser.request("POST", "/api/people", csv_file(spreadsheet(
-            *(f"p{n};Persona;{n};;{name};{'sí' if n == 0 else ''}" for n, name in enumerate(cargos.values())))))
+        self.assertEqual(
+            [(gid, name) for gid, name in listed.items() if gid.startswith("role-")],
+            list(cargos.items()),
+        )
+        status, body = self.browser.request(
+            "POST",
+            "/api/people",
+            csv_file(
+                spreadsheet(
+                    *(
+                        f"p{n};Persona;{n};;{name};{'sí' if n == 0 else ''}"
+                        for n, name in enumerate(cargos.values())
+                    )
+                )
+            ),
+        )
         self.assertEqual((status, body["errors"], len(body["people"])), (200, [], 41))
         self.install()
         self.until("done")
-        self.assertEqual({gid: group["name"] for gid, group in self.suite.groups.items() if gid.startswith("role-")},
-                         cargos)
-        for n, (role, category) in enumerate((role, category) for category, roles in CARGOS.items() for role in roles):
-            outside = [] if role in DIRECTORATE else ["staff-recovery"]  # the directorate's cargos are not in it
-            self.assertEqual(self.member_of(f"p{n}") - {"admin"}, {"all-staff", *outside, category, role}, role)
+        self.assertEqual(
+            {
+                gid: group["name"]
+                for gid, group in self.suite.groups.items()
+                if gid.startswith("role-")
+            },
+            cargos,
+        )
+        for n, (role, category) in enumerate(
+            (role, category) for category, roles in CARGOS.items() for role in roles
+        ):
+            outside = (
+                [] if role in DIRECTORATE else ["staff-recovery"]
+            )  # the directorate's cargos are not in it
+            self.assertEqual(
+                self.member_of(f"p{n}") - {"admin"},
+                {"all-staff", *outside, category, role},
+                role,
+            )
 
-    def test_the_cargo_accounts_join_their_groups_and_the_passwords_file_lists_each_first_password(self):
+    def test_the_cargo_accounts_join_their_groups_and_the_passwords_file_lists_each_first_password(
+        self,
+    ):
         self.claim()
         self.teams(**TEAMS)
         self.install()
         self.until("done")
         self.assertLessEqual(CARGO, set(self.suite.users))
         members = {gid: group["members"] for gid, group in self.suite.groups.items()}
-        for user, groups in (("director", ("role-director-cesfam", "cat-jefaturas", "all-staff")),
-                             ("jefe.some", ("role-jefe-some", "cat-jefaturas", "all-staff", "staff-recovery")),
-                             ("jefe.norte", ("role-jefe-sector-mais", "cat-jefaturas", "all-staff", "staff-recovery"))):
-            self.assertEqual({gid for gid, users in members.items() if user in users}, set(groups), user)
-        self.assertEqual(self.suite.users["jefe.norte"]["name"], "Jefe/a de Sector Norte")
+        for user, groups in (
+            ("director", ("role-director-cesfam", "cat-jefaturas", "all-staff")),
+            (
+                "jefe.some",
+                ("role-jefe-some", "cat-jefaturas", "all-staff", "staff-recovery"),
+            ),
+            (
+                "jefe.norte",
+                (
+                    "role-jefe-sector-mais",
+                    "cat-jefaturas",
+                    "all-staff",
+                    "staff-recovery",
+                ),
+            ),
+        ):
+            self.assertEqual(
+                {gid for gid, users in members.items() if user in users},
+                set(groups),
+                user,
+            )
+        self.assertEqual(
+            self.suite.users["jefe.norte"]["name"], "Jefe/a de Sector Norte"
+        )
         passwords = self.browser.request("POST", "/api/close", {})[1]["passwords"]
         for user in CARGO:
-            self.assertIn(f"  Usuario: {user}\n  Contraseña: {self.suite.users[user]['password']}\n", passwords)
-        self.assertEqual(len({self.suite.users[user]["password"] for user in CARGO}), len(CARGO))
+            self.assertIn(
+                f"  Usuario: {user}\n  Contraseña: {self.suite.users[user]['password']}\n",
+                passwords,
+            )
+        self.assertEqual(
+            len({self.suite.users[user]["password"] for user in CARGO}), len(CARGO)
+        )
 
-    def test_instalar_makes_exactly_the_cargo_accounts_group_admins_a_sector_added_on_equipos_too(self):
+    def test_instalar_makes_exactly_the_cargo_accounts_group_admins_a_sector_added_on_equipos_too(
+        self,
+    ):
         self.claim()
         self.teams(**TEAMS)
         self.teams(sectors=[*TEAMS["sectors"], "Oriente"], programs=TEAMS["programs"])
         self.install()
         self.until("done")
-        self.assertEqual(self.suite.sub_admins, {**{name: {"staff-recovery"} for name in CARGO | {"jefe.oriente"}},
-                                                 "director": {"all-staff"}, "subdirector": {"all-staff"}})
+        self.assertEqual(
+            self.suite.sub_admins,
+            {
+                **{name: {"staff-recovery"} for name in CARGO | {"jefe.oriente"}},
+                "director": {"all-staff"},
+                "subdirector": {"all-staff"},
+            },
+        )
 
-    def test_the_end_of_install_check_finds_a_missing_and_an_extra_group_admin_and_reintentar_restores_the_set(self):
+    def test_the_end_of_install_check_finds_a_missing_and_an_extra_group_admin_and_reintentar_restores_the_set(
+        self,
+    ):
         self.claim()
         self.teams(**TEAMS)
         self.suite.answering = False
@@ -2247,10 +3245,18 @@ class Equipos(InstallTest):
         self.assertIn("ana, director, jefe.norte", reason)
         self.install()
         self.until("done")
-        self.assertEqual(self.suite.sub_admins, {**{name: {"staff-recovery"} for name in CARGO},
-                                                 "director": {"all-staff"}, "subdirector": {"all-staff"}})
+        self.assertEqual(
+            self.suite.sub_admins,
+            {
+                **{name: {"staff-recovery"} for name in CARGO},
+                "director": {"all-staff"},
+                "subdirector": {"all-staff"},
+            },
+        )
 
-    def test_every_staff_member_lands_on_the_welcome_page_which_names_the_establishment(self):
+    def test_every_staff_member_lands_on_the_welcome_page_which_names_the_establishment(
+        self,
+    ):
         self.claim()
         self.install()
         self.until("done")
@@ -2259,23 +3265,47 @@ class Equipos(InstallTest):
         self.assertEqual(intranet["groups"], FOLDERS["Intranet"])
         home = json.loads(intranet["files"]["es/home.json"])
         self.assertEqual(home["title"], "Inicio")
-        links = next(w for row in home["layout"]["rows"] for w in row["widgets"] if w["type"] == "links")
-        self.assertEqual(links.get("layout"), "tiles")  # IntraVox shows a link's title above its text only as tiles
-        self.assertEqual([(link["title"], link["text"], link["url"]) for link in links["items"]],
-                         [("Archivos", "Las carpetas del establecimiento", "/apps/files/"),
-                          ("Calendario", "La agenda del equipo", "/apps/calendar/"),
-                          ("Contactos", "Teléfonos y correos", "/apps/contacts/"),
-                          ("Talk", "Mensajes y videollamadas", "/apps/spreed/")])
-        self.assertIn("Centro de Salud Familiar Los Castaños", json.dumps(home, ensure_ascii=False))
-        self.assertEqual(json.loads(intranet["files"]["es/navigation.json"])["items"][0]["uniqueId"], home["uniqueId"])
+        links = next(
+            w
+            for row in home["layout"]["rows"]
+            for w in row["widgets"]
+            if w["type"] == "links"
+        )
+        self.assertEqual(
+            links.get("layout"), "tiles"
+        )  # IntraVox shows a link's title above its text only as tiles
+        self.assertEqual(
+            [(link["title"], link["text"], link["url"]) for link in links["items"]],
+            [
+                ("Archivos", "Las carpetas del establecimiento", "/apps/files/"),
+                ("Calendario", "La agenda del equipo", "/apps/calendar/"),
+                ("Contactos", "Teléfonos y correos", "/apps/contacts/"),
+                ("Talk", "Mensajes y videollamadas", "/apps/spreed/"),
+            ],
+        )
+        self.assertIn(
+            "Centro de Salud Familiar Los Castaños",
+            json.dumps(home, ensure_ascii=False),
+        )
+        self.assertEqual(
+            json.loads(intranet["files"]["es/navigation.json"])["items"][0]["uniqueId"],
+            home["uniqueId"],
+        )
 
-    def test_the_welcome_page_is_the_only_home_and_reintentar_turns_a_dashboard_turned_back_on_off_again(self):
+    def test_the_welcome_page_is_the_only_home_and_reintentar_turns_a_dashboard_turned_back_on_off_again(
+        self,
+    ):
         self.claim()
         self.suite.answering = False
         self.install()
         self.until_checked("Dirección de la suite")
-        self.assertEqual((self.suite.system["defaultapp"], self.suite.apps["dashboard"]["enabled"]), ("intravox", "no"))
-        self.suite.apps["dashboard"]["enabled"] = "yes"  # an administrator turned Nextcloud's Dashboard back on
+        self.assertEqual(
+            (self.suite.system["defaultapp"], self.suite.apps["dashboard"]["enabled"]),
+            ("intravox", "no"),
+        )
+        self.suite.apps["dashboard"]["enabled"] = (
+            "yes"  # an administrator turned Nextcloud's Dashboard back on
+        )
         self.suite.answering = True
         steps = self.steps(self.until("failed"))
         self.assertEqual(steps[WELCOME_STEP][0], "failed")
@@ -2284,7 +3314,9 @@ class Equipos(InstallTest):
         self.until("done")
         self.assertEqual(self.suite.apps["dashboard"]["enabled"], "no")
 
-    def test_the_end_of_install_check_finds_a_changed_grant_on_any_folder_and_reintentar_restores_it(self):
+    def test_the_end_of_install_check_finds_a_changed_grant_on_any_folder_and_reintentar_restores_it(
+        self,
+    ):
         self.claim()
         self.teams(**TEAMS)
         self.suite.answering = False
@@ -2298,16 +3330,25 @@ class Equipos(InstallTest):
         first = {user: self.suite.users[user]["password"] for user in CARGO}
         self.suite.answering = True
         steps = self.steps(self.until("failed"))
-        self.assertEqual((steps[FOLDERS_STEP][0], steps[WELCOME_STEP][0]), ("failed", "failed"))
+        self.assertEqual(
+            (steps[FOLDERS_STEP][0], steps[WELCOME_STEP][0]), ("failed", "failed")
+        )
         for mount in ("Sectores/Sector Norte", "Unidades/Dirección"):
             self.assertIn(mount, steps[FOLDERS_STEP][1])
         self.assertIn("Intranet", steps[WELCOME_STEP][1])
         self.install()
         self.until("done")
-        self.assertEqual({mount: folder["groups"] for mount, folder in self.folders().items()}, FOLDERS)
-        self.assertEqual({user: self.suite.users[user]["password"] for user in CARGO}, first)
+        self.assertEqual(
+            {mount: folder["groups"] for mount, folder in self.folders().items()},
+            FOLDERS,
+        )
+        self.assertEqual(
+            {user: self.suite.users[user]["password"] for user in CARGO}, first
+        )
 
-    def test_instalar_with_recursos_humanos_gives_its_folder_to_hr_and_the_directorate_alone(self):
+    def test_instalar_with_recursos_humanos_gives_its_folder_to_hr_and_the_directorate_alone(
+        self,
+    ):
         """Only the Recursos Humanos cargo and the directorate's three cargos manage Unidades/Recursos Humanos, so
         nobody else sees it; an install without the app has no such folder
         (test_instalar_creates_no_team_group_and_each_folder_grants_exactly_its_groups)."""
@@ -2315,25 +3356,39 @@ class Equipos(InstallTest):
         self.teams(**TEAMS)
         self.install(optional=[HR_APP])
         self.until("done")
-        self.assertEqual({mount: folder["groups"] for mount, folder in self.folders().items()},
-                         {**FOLDERS, HR_FOLDER: HR_GRANTS})
+        self.assertEqual(
+            {mount: folder["groups"] for mount, folder in self.folders().items()},
+            {**FOLDERS, HR_FOLDER: HR_GRANTS},
+        )
 
-    def test_the_end_of_install_check_leaves_the_recursos_humanos_folders_groups_to_the_app(self):
+    def test_the_end_of_install_check_leaves_the_recursos_humanos_folders_groups_to_the_app(
+        self,
+    ):
         self.claim()
         self.suite.answering = False
         self.install(optional=[HR_APP])
         self.until_checked("Dirección de la suite")
-        self.folders()[HR_FOLDER]["groups"] = dict(APP_KEPT)  # «Recursos Humanos» rewrote the Record sheet
+        self.folders()[HR_FOLDER]["groups"] = dict(
+            APP_KEPT
+        )  # «Recursos Humanos» rewrote the Record sheet
         self.suite.answering = True
         self.assertEqual(self.until("done")["status"], "done")
         self.assertEqual(self.folders()[HR_FOLDER]["groups"], APP_KEPT)
 
-    def test_the_end_of_install_check_finds_the_recursos_humanos_folder_gone_and_reintentar_makes_it_again(self):
+    def test_the_end_of_install_check_finds_the_recursos_humanos_folder_gone_and_reintentar_makes_it_again(
+        self,
+    ):
         self.claim()
         self.suite.answering = False
         self.install(optional=[HR_APP])
         self.until_checked("Dirección de la suite")
-        del self.suite.group_folders[next(n for n, f in self.suite.group_folders.items() if f["mount"] == HR_FOLDER)]
+        del self.suite.group_folders[
+            next(
+                n
+                for n, f in self.suite.group_folders.items()
+                if f["mount"] == HR_FOLDER
+            )
+        ]
         self.suite.answering = True
         status, reason = self.steps(self.until("failed"))[FOLDERS_STEP]
         self.assertEqual(status, "failed")
@@ -2350,7 +3405,12 @@ class Equipos(InstallTest):
         steps = self.steps(self.until("failed"))
         self.assertEqual(steps[APPS_STEP][0], "failed")
         self.assertIn(f"«{optional['name']}»", steps[APPS_STEP][1])
-        for name in (FOLDERS_STEP, WELCOME_STEP, "Grupos y equipos", "Cuentas de cargo"):
+        for name in (
+            FOLDERS_STEP,
+            WELCOME_STEP,
+            "Grupos y equipos",
+            "Cuentas de cargo",
+        ):
             self.assertEqual(steps[name], ("green", None), name)
         self.assertIn("Intranet", self.folders())
 
@@ -2362,55 +3422,97 @@ class Equipos(InstallTest):
         for name in (FOLDERS_STEP, WELCOME_STEP):
             self.assertEqual(steps[name][0], "failed", name)
             self.assertIn("«Carpetas de equipo»", steps[name][1], name)
-        self.assertEqual((steps["Grupos y equipos"][0], steps["Cuentas de cargo"][0]), ("green", "green"))
+        self.assertEqual(
+            (steps["Grupos y equipos"][0], steps["Cuentas de cargo"][0]),
+            ("green", "green"),
+        )
         self.assertEqual(self.suite.group_folders, {})
 
     def test_a_sector_named_as_a_position_gets_its_own_jefatura(self):
         self.claim()
         self.teams(sectors=["Farmacia", "SOME"])
-        accounts = {a["user"]: a["name"] for a in self.browser.get("/api/state")[1]["cargo_accounts"]}
-        self.assertLessEqual({"jefe.farmacia": "Jefe/a de Farmacia (Químico/a Farmacéutico/a)",
-                              "jefe.sector-farmacia": "Jefe/a de Sector Farmacia", "jefe.some": "Jefe/a de SOME",
-                              "jefe.sector-some": "Jefe/a de Sector SOME"}.items(), accounts.items())
+        accounts = {
+            a["user"]: a["name"]
+            for a in self.browser.get("/api/state")[1]["cargo_accounts"]
+        }
+        self.assertLessEqual(
+            {
+                "jefe.farmacia": "Jefe/a de Farmacia (Químico/a Farmacéutico/a)",
+                "jefe.sector-farmacia": "Jefe/a de Sector Farmacia",
+                "jefe.some": "Jefe/a de SOME",
+                "jefe.sector-some": "Jefe/a de Sector SOME",
+            }.items(),
+            accounts.items(),
+        )
         self.assertEqual(len(accounts), 6)
 
-    def test_the_names_that_name_the_kind_of_establishment_follow_the_centres_type(self):
+    def test_the_names_that_name_the_kind_of_establishment_follow_the_centres_type(
+        self,
+    ):
         self.claim("999003")
         state = self.browser.get("/api/state")[1]
-        self.assertIn({"user": "director", "name": "Director/a de SAPU"}, state["cargo_accounts"])
-        self.assertNotIn("CESFAM", json.dumps(state["cargo_accounts"], ensure_ascii=False))
+        self.assertIn(
+            {"user": "director", "name": "Director/a de SAPU"}, state["cargo_accounts"]
+        )
+        self.assertNotIn(
+            "CESFAM", json.dumps(state["cargo_accounts"], ensure_ascii=False)
+        )
 
 
 # As Excel saves it: a byte order mark, CRLF, the empty columns and rows a sheet may carry, an email in capitals.
 # The header as a spreadsheet program may write it, and a cargo typed without accents or capitals.
-SPREADSHEET = ("\ufeff Usuario ;NOMBRE;apellidos;Correo;Cargo;primer Administrador;;\r\n"
-               "ana.rojas;Ana María;Rojas Núñez;Ana.Rojas@Example.org;Enfermera/o;sí;;\r\n"
-               ";;;;;;;\r\n"
-               "pedro.munoz;Pedro;Muñoz  Tapia;pedro.munoz@example.org;medico general / de familia;;;\r\n")
-PEOPLE = [{"user": "ana.rojas", "name": "Ana María Rojas Núñez", "email": "ana.rojas@example.org",
-           "cargo": "role-enfermeria", "admin": True},
-          {"user": "pedro.munoz", "name": "Pedro Muñoz Tapia", "email": "pedro.munoz@example.org",
-           "cargo": "role-medico", "admin": False}]
+SPREADSHEET = (
+    "\ufeff Usuario ;NOMBRE;apellidos;Correo;Cargo;primer Administrador;;\r\n"
+    "ana.rojas;Ana María;Rojas Núñez;Ana.Rojas@Example.org;Enfermera/o;sí;;\r\n"
+    ";;;;;;;\r\n"
+    "pedro.munoz;Pedro;Muñoz  Tapia;pedro.munoz@example.org;medico general / de familia;;;\r\n"
+)
+PEOPLE = [
+    {
+        "user": "ana.rojas",
+        "name": "Ana María Rojas Núñez",
+        "email": "ana.rojas@example.org",
+        "cargo": "role-enfermeria",
+        "admin": True,
+    },
+    {
+        "user": "pedro.munoz",
+        "name": "Pedro Muñoz Tapia",
+        "email": "pedro.munoz@example.org",
+        "cargo": "role-medico",
+        "admin": False,
+    },
+]
 PEOPLE_STEP = "Cuentas del personal"
 CHANGED = people.CHANGED
 
 
 def spreadsheet(*lines):
-    return "Usuario;Nombre;Apellidos;Correo;Cargo;Primer administrador\n" + "".join(f"{line}\n" for line in lines)
+    return "Usuario;Nombre;Apellidos;Correo;Cargo;Primer administrador\n" + "".join(
+        f"{line}\n" for line in lines
+    )
 
 
 def csv_file(text, encoding="utf-8"):
     """The upload of a spreadsheet saved as CSV in that encoding."""
-    return {"file": "planilla-personal.csv", "content": base64.b64encode(text.encode(encoding)).decode()}
+    return {
+        "file": "planilla-personal.csv",
+        "content": base64.b64encode(text.encode(encoding)).decode(),
+    }
 
 
 def workbook_file(data):
     """The upload of a spreadsheet saved as an Excel workbook."""
-    return {"file": "planilla-personal.xlsx", "content": base64.b64encode(data).decode()}
+    return {
+        "file": "planilla-personal.xlsx",
+        "content": base64.b64encode(data).decode(),
+    }
 
 
 HEADERS = ["Usuario", "Nombre", "Apellidos", "Correo", "Cargo", "Primer administrador"]
-RELATIONSHIP_ID = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}id"
+RELATIONSHIP_ID = (
+    "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}id"
+)
 
 
 class OpenedWorkbook:
@@ -2422,9 +3524,18 @@ class OpenedWorkbook:
         self.package = zipfile.ZipFile(io.BytesIO(data))
         book = self.related("", "officeDocument")[0]
         targets = self.relations(book)
-        self.strings = [self.text(item) for part in self.related(book, "sharedStrings") for item in self.xml(part)]
-        self.sheets = {sheet.get("name"): (targets[sheet.get(RELATIONSHIP_ID)][1], sheet.get("state") == "hidden")
-                       for sheet in self.xml(book).iterfind(".//{*}sheet")}
+        self.strings = [
+            self.text(item)
+            for part in self.related(book, "sharedStrings")
+            for item in self.xml(part)
+        ]
+        self.sheets = {
+            sheet.get("name"): (
+                targets[sheet.get(RELATIONSHIP_ID)][1],
+                sheet.get("state") == "hidden",
+            )
+            for sheet in self.xml(book).iterfind(".//{*}sheet")
+        }
 
     def xml(self, part):
         return ElementTree.fromstring(self.package.read(part))
@@ -2432,12 +3543,20 @@ class OpenedWorkbook:
     def relations(self, part):
         """Each relationship of a package part by its id: its type's last word and the part it points to."""
         folder, name = posixpath.split(part)
-        return {r.get("Id"): (r.get("Type").rsplit("/", 1)[1],
-                              posixpath.normpath(posixpath.join("/", folder, r.get("Target"))).lstrip("/"))
-                for r in self.xml(posixpath.join(folder, "_rels", f"{name}.rels"))}
+        return {
+            r.get("Id"): (
+                r.get("Type").rsplit("/", 1)[1],
+                posixpath.normpath(posixpath.join("/", folder, r.get("Target"))).lstrip(
+                    "/"
+                ),
+            )
+            for r in self.xml(posixpath.join(folder, "_rels", f"{name}.rels"))
+        }
 
     def related(self, part, kind):
-        return [target for found, target in self.relations(part).values() if found == kind]
+        return [
+            target for found, target in self.relations(part).values() if found == kind
+        ]
 
     @staticmethod
     def text(item):
@@ -2448,23 +3567,39 @@ class OpenedWorkbook:
         found = {}
         for cell in self.xml(self.sheets[name][0]).iterfind(".//{*}c"):
             kind, value = cell.get("t"), cell.findtext("{*}v")
-            found[cell.get("r")] = (self.text(cell) if kind == "inlineStr" else
-                                    self.strings[int(value)] if kind == "s" else value)
+            found[cell.get("r")] = (
+                self.text(cell)
+                if kind == "inlineStr"
+                else self.strings[int(value)]
+                if kind == "s"
+                else value
+            )
         return found
 
     def values(self, reference):
         """The values of a range such as Listas!$A$1:$B$2, row by row, a blank cell empty."""
         sheet, cells = reference.replace("$", "").rsplit("!", 1)
-        (first, top), (last, bottom) = (re.fullmatch(r"([A-Z])(\d+)", end).groups() for end in cells.split(":"))
+        (first, top), (last, bottom) = (
+            re.fullmatch(r"([A-Z])(\d+)", end).groups() for end in cells.split(":")
+        )
         found = self.cells(sheet.strip("'"))
-        return [found.get(f"{chr(column)}{row}") or "" for row in range(int(top), int(bottom) + 1)
-                for column in range(ord(first), ord(last) + 1)]
+        return [
+            found.get(f"{chr(column)}{row}") or ""
+            for row in range(int(top), int(bottom) + 1)
+            for column in range(ord(first), ord(last) + 1)
+        ]
 
     def rows(self, name):
         """The sheet's rows, each from column A to the sheet's last column."""
-        ends = [re.fullmatch(r"([A-Z])(\d+)", reference).groups() for reference in self.cells(name)]
+        ends = [
+            re.fullmatch(r"([A-Z])(\d+)", reference).groups()
+            for reference in self.cells(name)
+        ]
         last = max(column for column, _ in ends)
-        return [self.values(f"{name}!A{row}:{last}{row}") for row in range(1, max(int(row) for _, row in ends) + 1)]
+        return [
+            self.values(f"{name}!A{row}:{last}{row}")
+            for row in range(1, max(int(row) for _, row in ends) + 1)
+        ]
 
     def frozen(self, name):
         """The cell the frozen panes begin at, below the rows and right of the columns they split off, or None."""
@@ -2482,12 +3617,20 @@ class OpenedWorkbook:
         for rule in self.xml(self.sheets[name][0]).iterfind(".//{*}dataValidation"):
             source = rule.findtext("{*}formula1") or ""
             found[rule.get("sqref")] = {
-                "type": rule.get("type", "none"), "style": rule.get("errorStyle", "stop")
-                if rule.get("showErrorMessage") in ("1", "true") else None,
+                "type": rule.get("type", "none"),
+                "style": rule.get("errorStyle", "stop")
+                if rule.get("showErrorMessage") in ("1", "true")
+                else None,
                 "message": (rule.get("promptTitle"), rule.get("prompt"))
-                if rule.get("showInputMessage") in ("1", "true") else None,
-                "list": (source.replace("$", "").rsplit("!", 1)[0].strip("'"), self.values(source))
-                if "!" in source else None}
+                if rule.get("showInputMessage") in ("1", "true")
+                else None,
+                "list": (
+                    source.replace("$", "").rsplit("!", 1)[0].strip("'"),
+                    self.values(source),
+                )
+                if "!" in source
+                else None,
+            }
         return found
 
 
@@ -2503,13 +3646,21 @@ def filled(data, rows):
         row = ElementTree.SubElement(table, f"{namespace}row", r=str(number))
         for column, value in zip("ABCDEF", values):
             if value:
-                cell = ElementTree.SubElement(row, f"{namespace}c", r=f"{column}{number}", t="inlineStr")
-                ElementTree.SubElement(ElementTree.SubElement(cell, f"{namespace}is"), f"{namespace}t").text = value
+                cell = ElementTree.SubElement(
+                    row, f"{namespace}c", r=f"{column}{number}", t="inlineStr"
+                )
+                ElementTree.SubElement(
+                    ElementTree.SubElement(cell, f"{namespace}is"), f"{namespace}t"
+                ).text = value
     out = io.BytesIO()
     with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as package:
         for item in book.package.infolist():
-            package.writestr(item.filename, ElementTree.tostring(sheet, encoding="utf-8") if item.filename == part
-                             else book.package.read(item))
+            package.writestr(
+                item.filename,
+                ElementTree.tostring(sheet, encoding="utf-8")
+                if item.filename == part
+                else book.package.read(item),
+            )
     return out.getvalue()
 
 
@@ -2525,66 +3676,121 @@ def package(parts):
 MAIN = 'xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"'
 LINKS = 'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"'
 RELS = '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">{}</Relationships>'
-LINK = ('<Relationship Id="{}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/{}" '
-        'Target="{}"/>')
+LINK = (
+    '<Relationship Id="{}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/{}" '
+    'Target="{}"/>'
+)
 # As Excel saves the filled workbook: «Personal» second, its rows in shared strings, one of them rich text with a
 # phonetic guide, a blank cell left out, styled empty cells, an empty row, a username typed as a number, and theme,
 # styles and strings taking relationship ids before the sheets.
 EXCEL_PARTS = {
-    "_rels/.rels": RELS.format(LINK.format("rId3", "extended-properties", "docProps/app.xml")
-                               + LINK.format("rId1", "officeDocument", "xl/workbook.xml")),
+    "_rels/.rels": RELS.format(
+        LINK.format("rId3", "extended-properties", "docProps/app.xml")
+        + LINK.format("rId1", "officeDocument", "xl/workbook.xml")
+    ),
     "xl/workbook.xml": f'<workbook {MAIN} {LINKS}><sheets><sheet name="Instrucciones" sheetId="1" r:id="rId4"/>'
-                       '<sheet name="Personal" sheetId="2" r:id="rId5"/>'
-                       '<sheet name="Listas" sheetId="3" state="hidden" r:id="rId6"/></sheets></workbook>',
+    '<sheet name="Personal" sheetId="2" r:id="rId5"/>'
+    '<sheet name="Listas" sheetId="3" state="hidden" r:id="rId6"/></sheets></workbook>',
     "xl/_rels/workbook.xml.rels": RELS.format(
-        LINK.format("rId1", "theme", "theme/theme1.xml") + LINK.format("rId2", "styles", "styles.xml")
+        LINK.format("rId1", "theme", "theme/theme1.xml")
+        + LINK.format("rId2", "styles", "styles.xml")
         + LINK.format("rId3", "sharedStrings", "sharedStrings.xml")
         + LINK.format("rId4", "worksheet", "worksheets/sheet1.xml")
         + LINK.format("rId5", "worksheet", "worksheets/sheet2.xml")
-        + LINK.format("rId6", "worksheet", "worksheets/sheet3.xml")),
-    "xl/sharedStrings.xml": f'<sst {MAIN} count="13" uniqueCount="13">' + "".join(
-        f"<si><t>{text}</t></si>" for text in (*HEADERS, "ana.rojas", "Ana María", "Rojas Núñez", "Enfermera/o", "sí"))
-                            + '<si><r><t>Pedro</t></r><r><rPr><b/></rPr><t xml:space="preserve"> Pablo</t></r>'
-                              '<rPh sb="0" eb="5"><t>ペドロ</t></rPh></si><si><t>Muñoz</t></si></sst>',
-    "xl/worksheets/sheet1.xml": f'<worksheet {MAIN}><sheetData/></worksheet>',
-    "xl/worksheets/sheet3.xml": f'<worksheet {MAIN}><sheetData/></worksheet>',
-    "xl/worksheets/sheet2.xml": f'<worksheet {MAIN}><sheetData><row r="1" spans="1:6">' + "".join(
-        f'<c r="{column}1" s="1" t="s"><v>{n}</v></c>' for n, column in enumerate("ABCDEF")) + "</row>"
-                                '<row r="2" spans="1:8"><c r="A2" t="s"><v>6</v></c><c r="B2" t="s"><v>7</v></c>'
-                                '<c r="C2" t="s"><v>8</v></c><c r="E2" t="s"><v>9</v></c><c r="F2" t="s"><v>10</v></c>'
-                                '<c r="G2" s="1"/><c r="H2" s="1"/></row>'
-                                '<row r="3" spans="1:6" ht="20" customHeight="1"/>'
-                                '<row r="4"><c r="A4"><v>2026</v></c><c r="B4" t="s"><v>11</v></c>'
-                                '<c r="C4" t="s"><v>12</v></c></row></sheetData></worksheet>'}
+        + LINK.format("rId6", "worksheet", "worksheets/sheet3.xml")
+    ),
+    "xl/sharedStrings.xml": f'<sst {MAIN} count="13" uniqueCount="13">'
+    + "".join(
+        f"<si><t>{text}</t></si>"
+        for text in (
+            *HEADERS,
+            "ana.rojas",
+            "Ana María",
+            "Rojas Núñez",
+            "Enfermera/o",
+            "sí",
+        )
+    )
+    + '<si><r><t>Pedro</t></r><r><rPr><b/></rPr><t xml:space="preserve"> Pablo</t></r>'
+    '<rPh sb="0" eb="5"><t>ペドロ</t></rPh></si><si><t>Muñoz</t></si></sst>',
+    "xl/worksheets/sheet1.xml": f"<worksheet {MAIN}><sheetData/></worksheet>",
+    "xl/worksheets/sheet3.xml": f"<worksheet {MAIN}><sheetData/></worksheet>",
+    "xl/worksheets/sheet2.xml": f'<worksheet {MAIN}><sheetData><row r="1" spans="1:6">'
+    + "".join(
+        f'<c r="{column}1" s="1" t="s"><v>{n}</v></c>'
+        for n, column in enumerate("ABCDEF")
+    )
+    + "</row>"
+    '<row r="2" spans="1:8"><c r="A2" t="s"><v>6</v></c><c r="B2" t="s"><v>7</v></c>'
+    '<c r="C2" t="s"><v>8</v></c><c r="E2" t="s"><v>9</v></c><c r="F2" t="s"><v>10</v></c>'
+    '<c r="G2" s="1"/><c r="H2" s="1"/></row>'
+    '<row r="3" spans="1:6" ht="20" customHeight="1"/>'
+    '<row r="4"><c r="A4"><v>2026</v></c><c r="B4" t="s"><v>11</v></c>'
+    '<c r="C4" t="s"><v>12</v></c></row></sheetData></worksheet>',
+}
 # As LibreOffice Calc saves it, here with inline strings: the package's own relationships first, «Personal» last, behind
 # the hidden «Listas», and the sheet's target from the package's root.
 LIBREOFFICE_PARTS = {
-    "_rels/.rels": RELS.format(LINK.format("rId1", "metadata/core-properties", "docProps/core.xml")
-                               + LINK.format("rId3", "officeDocument", "xl/workbook.xml")),
+    "_rels/.rels": RELS.format(
+        LINK.format("rId1", "metadata/core-properties", "docProps/core.xml")
+        + LINK.format("rId3", "officeDocument", "xl/workbook.xml")
+    ),
     "xl/workbook.xml": f'<workbook {MAIN} {LINKS}><sheets><sheet name="Instrucciones" sheetId="1" r:id="rId2"/>'
-                       '<sheet name="Listas" sheetId="2" state="hidden" r:id="rId3"/>'
-                       '<sheet name="Personal" sheetId="3" r:id="rId4"/></sheets></workbook>',
+    '<sheet name="Listas" sheetId="2" state="hidden" r:id="rId3"/>'
+    '<sheet name="Personal" sheetId="3" r:id="rId4"/></sheets></workbook>',
     "xl/_rels/workbook.xml.rels": RELS.format(
-        LINK.format("rId1", "styles", "styles.xml") + LINK.format("rId2", "worksheet", "worksheets/sheet1.xml")
+        LINK.format("rId1", "styles", "styles.xml")
+        + LINK.format("rId2", "worksheet", "worksheets/sheet1.xml")
         + LINK.format("rId3", "worksheet", "worksheets/sheet2.xml")
-        + LINK.format("rId4", "worksheet", "/xl/worksheets/sheet3.xml")),
-    "xl/worksheets/sheet1.xml": f'<worksheet {MAIN}><sheetData/></worksheet>',
-    "xl/worksheets/sheet2.xml": f'<worksheet {MAIN}><sheetData/></worksheet>',
-    "xl/worksheets/sheet3.xml": f'<worksheet {MAIN}><sheetData>' + "".join(
-        f'<row r="{number}">' + "".join(
+        + LINK.format("rId4", "worksheet", "/xl/worksheets/sheet3.xml")
+    ),
+    "xl/worksheets/sheet1.xml": f"<worksheet {MAIN}><sheetData/></worksheet>",
+    "xl/worksheets/sheet2.xml": f"<worksheet {MAIN}><sheetData/></worksheet>",
+    "xl/worksheets/sheet3.xml": f"<worksheet {MAIN}><sheetData>"
+    + "".join(
+        f'<row r="{number}">'
+        + "".join(
             f'<c r="{column}{number}" s="0" t="inlineStr"><is><t>{value}</t></is></c>'
-            for column, value in zip("ABCDEF", values) if value) + "</row>"
-        for number, values in enumerate((HEADERS, ("ana.rojas", "Ana María", "Rojas Núñez", "", "Enfermera/o", "sí"),
-                                         (), ("2026", "Pedro Pablo", "Muñoz", "", "", "")), 1))
-                                + "</sheetData></worksheet>"}
+            for column, value in zip("ABCDEF", values)
+            if value
+        )
+        + "</row>"
+        for number, values in enumerate(
+            (
+                HEADERS,
+                ("ana.rojas", "Ana María", "Rojas Núñez", "", "Enfermera/o", "sí"),
+                (),
+                ("2026", "Pedro Pablo", "Muñoz", "", "", ""),
+            ),
+            1,
+        )
+    )
+    + "</sheetData></worksheet>",
+}
 # The people both load.
-SAVED = [{"user": "ana.rojas", "name": "Ana María Rojas Núñez", "email": "", "cargo": "role-enfermeria", "admin": True},
-         {"user": "2026", "name": "Pedro Pablo Muñoz", "email": "", "cargo": None, "admin": False}]
+SAVED = [
+    {
+        "user": "ana.rojas",
+        "name": "Ana María Rojas Núñez",
+        "email": "",
+        "cargo": "role-enfermeria",
+        "admin": True,
+    },
+    {
+        "user": "2026",
+        "name": "Pedro Pablo Muñoz",
+        "email": "",
+        "cargo": None,
+        "admin": False,
+    },
+]
 
 
 # Ana's surname and email corrected; Pedro's cargo moved from Médico General, a Clínico, to Jefe/a de Programa.
-CORRECTED = spreadsheet("ana.rojas;Ana María;Rojas Muñoz;ana.rojas@salud.example.org;Enfermera/o;sí",
-                        "pedro.munoz;Pedro;Muñoz Tapia;pedro.munoz@example.org;Jefe/a de Programa;")
+CORRECTED = spreadsheet(
+    "ana.rojas;Ana María;Rojas Muñoz;ana.rojas@salud.example.org;Enfermera/o;sí",
+    "pedro.munoz;Pedro;Muñoz Tapia;pedro.munoz@example.org;Jefe/a de Programa;",
+)
 
 
 class PeopleTest(InstallTest):
@@ -2612,20 +3818,32 @@ class Planilla(InstallTest):
 
     def download(self):
         status, body = self.browser.get("/api/spreadsheet")
-        self.assertEqual((status, body.get("file")), (200, "planilla-personal.xlsx"), body)
+        self.assertEqual(
+            (status, body.get("file")), (200, "planilla-personal.xlsx"), body
+        )
         return base64.b64decode(body["content"])
 
-    def test_before_a_centre_is_chosen_the_workbook_answers_the_centro_first_error(self):
+    def test_before_a_centre_is_chosen_the_workbook_answers_the_centro_first_error(
+        self,
+    ):
         status, body = self.browser.get("/api/spreadsheet")
-        self.assertEqual((status, body), self.browser.request("POST", "/api/address", {}))
+        self.assertEqual(
+            (status, body), self.browser.request("POST", "/api/address", {})
+        )
         self.assertEqual(status, 409)
 
-    def test_the_workbook_has_instrucciones_first_then_personal_with_dropdowns_of_the_centres_cargos_and_of_si_no(self):
+    def test_the_workbook_has_instrucciones_first_then_personal_with_dropdowns_of_the_centres_cargos_and_of_si_no(
+        self,
+    ):
         self.browser.request("POST", "/api/centre", {"code": "999003"})
         book = OpenedWorkbook(self.download())
-        self.assertEqual([(name, hidden) for name, (_, hidden) in book.sheets.items()],
-                         [("Instrucciones", False), ("Personal", False), ("Listas", True)])
-        self.assertEqual((book.rows("Personal"), book.frozen("Personal")), ([HEADERS], "A2"))
+        self.assertEqual(
+            [(name, hidden) for name, (_, hidden) in book.sheets.items()],
+            [("Instrucciones", False), ("Personal", False), ("Listas", True)],
+        )
+        self.assertEqual(
+            (book.rows("Personal"), book.frozen("Personal")), ([HEADERS], "A2")
+        )
         rules = {}
         for cells, rule in book.validations("Personal").items():
             column, last = re.fullmatch(r"([A-Z])2:\1(\d+)", cells).groups()
@@ -2635,28 +3853,53 @@ class Planilla(InstallTest):
         self.assertEqual([rules[column]["message"][0] for column in "ABCDEF"], HEADERS)
         self.assertTrue(all(rule["message"][1] for rule in rules.values()))
         cargos = [name for roles in CARGOS.values() for name in roles.values()]
-        self.assertEqual({column: (rule["type"], rule["style"], rule["list"]) for column, rule in rules.items()
-                          if rule["type"] != "none"},
-                         {"E": ("list", "stop", ("Listas", cargos)), "F": ("list", "stop", ("Listas", ["sí", "no"]))})
+        self.assertEqual(
+            {
+                column: (rule["type"], rule["style"], rule["list"])
+                for column, rule in rules.items()
+                if rule["type"] != "none"
+            },
+            {
+                "E": ("list", "stop", ("Listas", cargos)),
+                "F": ("list", "stop", ("Listas", ["sí", "no"])),
+            },
+        )
 
-    def test_instrucciones_explains_each_column_with_an_example_row_that_loads_and_how_to_save_and_upload_it(self):
+    def test_instrucciones_explains_each_column_with_an_example_row_that_loads_and_how_to_save_and_upload_it(
+        self,
+    ):
         self.browser.request("POST", "/api/centre", {"code": "999001"})
         data = self.download()
         heading, *rows = OpenedWorkbook(data).rows("Instrucciones")
         columns = {row[0]: dict(zip(heading, row)) for row in rows if row[0] in HEADERS}
         self.assertEqual(list(columns), HEADERS)
-        self.assertEqual([columns[header]["Obligatoria"] for header in HEADERS[:5]], ["Sí", "Sí", "Sí", "No", "No"])
-        self.assertTrue(all(column["Qué acepta"] and column["Ejemplo"] for column in columns.values()))
+        self.assertEqual(
+            [columns[header]["Obligatoria"] for header in HEADERS[:5]],
+            ["Sí", "Sí", "Sí", "No", "No"],
+        )
+        self.assertTrue(
+            all(
+                column["Qué acepta"] and column["Ejemplo"]
+                for column in columns.values()
+            )
+        )
         text = " ".join(" ".join(row) for row in rows)
         for told in ("«Personal»", ".xlsx", "CSV", "«Subir la planilla completa»"):
             self.assertIn(told, text)
-        status, body = self.browser.request("POST", "/api/people", workbook_file(
-            filled(data, [[columns[header]["Ejemplo"] for header in HEADERS]])))
+        status, body = self.browser.request(
+            "POST",
+            "/api/people",
+            workbook_file(
+                filled(data, [[columns[header]["Ejemplo"] for header in HEADERS]])
+            ),
+        )
         self.assertEqual((status, len(body["people"]), body["errors"]), (200, 1, []))
 
     def test_the_blank_workbook_loads_nobody(self):
         self.browser.request("POST", "/api/centre", {"code": "999001"})
-        status, body = self.browser.request("POST", "/api/people", workbook_file(self.download()))
+        status, body = self.browser.request(
+            "POST", "/api/people", workbook_file(self.download())
+        )
         self.assertEqual((status, body["people"], len(body["errors"])), (200, [], 1))
 
 
@@ -2666,38 +3909,73 @@ class People(PeopleTest):
     with its display name, email and groups, the first administrator's admin rights among them, and a first password
     the passwords file lists, made once."""
 
-    def test_the_people_list_shows_everyone_the_install_will_create_with_their_cargo_matched_without_accents(self):
+    def test_the_people_list_shows_everyone_the_install_will_create_with_their_cargo_matched_without_accents(
+        self,
+    ):
         status, body = self.upload(SPREADSHEET)
         self.assertEqual((status, body["people"], body["errors"]), (200, PEOPLE, []))
         state = self.browser.get("/api/state")[1]
         self.assertEqual((state["people"], state["errors"]), (PEOPLE, []))
         self.assertEqual(state["groups"]["role-medico"], "Médico General / de Familia")
 
-    def test_a_csv_saved_as_windows_1252_loads_exactly_like_the_same_file_in_utf_8(self):
-        text = SPREADSHEET.removeprefix("\ufeff") + "luis.vera;Luis;Vera;;Kinesiólogo/a;no\r\n"
+    def test_a_csv_saved_as_windows_1252_loads_exactly_like_the_same_file_in_utf_8(
+        self,
+    ):
+        text = (
+            SPREADSHEET.removeprefix("\ufeff")
+            + "luis.vera;Luis;Vera;;Kinesiólogo/a;no\r\n"
+        )
         loaded = self.upload(text, "cp1252")[1]
         self.assertEqual(loaded, self.upload(text)[1])
         self.assertEqual(len(loaded["people"]), 3)
-        self.assertEqual(self.upload(SPREADSHEET.removeprefix("\ufeff"), "cp1252")[1]["people"], PEOPLE)
+        self.assertEqual(
+            self.upload(SPREADSHEET.removeprefix("\ufeff"), "cp1252")[1]["people"],
+            PEOPLE,
+        )
 
-    def test_every_error_is_named_by_its_line_in_spanish_and_the_spreadsheet_loads_nobody(self):
-        errors = self.errors(spreadsheet(
-            "Ana Rojas;Ana;Rojas;;;sí",  # 2
-            "luis;Luis;;;;",  # 3
-            "marta;Marta;Díaz;marta@ejemplo;;",  # 4
-            "marta;Marta;Díaz;;;",  # 5
-            "jose;José;Pérez;;Cardiólogo/a;",  # 6
-            "rosa;Rosa;Soto;;;quizás",  # 7
-            "carla;Carla;Vera;;;;extra",  # 8
-            "juan;Juan Pablo de la Santísima Trinidad;González Hernández de los Ríos y Valdivieso;;;",  # 9
-            '"ema";"Ema\nLuz";Mora;;;',  # 10 and 11
-            "tomas;Tomás;Ruiz;;;si"))  # 12
-        self.assertEqual([error.split(":")[0] for error in errors], [
-            "Línea 2", "Línea 3", "Línea 4", "Línea 5", "Línea 6", "Línea 7", "Línea 8", "Línea 9", "Línea 10",
-            "Línea 12"])
-        for line, value in ((2, "«ana rojas»"), (4, "«marta@ejemplo»"), (5, "línea 4"), (6, "«Cardiólogo/a»"),
-                            (7, "«quizás»"), (12, "línea 2")):
-            self.assertIn(value, next(e for e in errors if e.startswith(f"Línea {line}:")), line)
+    def test_every_error_is_named_by_its_line_in_spanish_and_the_spreadsheet_loads_nobody(
+        self,
+    ):
+        errors = self.errors(
+            spreadsheet(
+                "Ana Rojas;Ana;Rojas;;;sí",  # 2
+                "luis;Luis;;;;",  # 3
+                "marta;Marta;Díaz;marta@ejemplo;;",  # 4
+                "marta;Marta;Díaz;;;",  # 5
+                "jose;José;Pérez;;Cardiólogo/a;",  # 6
+                "rosa;Rosa;Soto;;;quizás",  # 7
+                "carla;Carla;Vera;;;;extra",  # 8
+                "juan;Juan Pablo de la Santísima Trinidad;González Hernández de los Ríos y Valdivieso;;;",  # 9
+                '"ema";"Ema\nLuz";Mora;;;',  # 10 and 11
+                "tomas;Tomás;Ruiz;;;si",
+            )
+        )  # 12
+        self.assertEqual(
+            [error.split(":")[0] for error in errors],
+            [
+                "Línea 2",
+                "Línea 3",
+                "Línea 4",
+                "Línea 5",
+                "Línea 6",
+                "Línea 7",
+                "Línea 8",
+                "Línea 9",
+                "Línea 10",
+                "Línea 12",
+            ],
+        )
+        for line, value in (
+            (2, "«ana rojas»"),
+            (4, "«marta@ejemplo»"),
+            (5, "línea 4"),
+            (6, "«Cardiólogo/a»"),
+            (7, "«quizás»"),
+            (12, "línea 2"),
+        ):
+            self.assertIn(
+                value, next(e for e in errors if e.startswith(f"Línea {line}:")), line
+            )
         self.assertEqual(self.browser.get("/api/state")[1]["people"], [])
         status, body = self.install()
         self.assertEqual(status, 409)
@@ -2708,36 +3986,96 @@ class People(PeopleTest):
         once the three agree: the people and the errors."""
         blank = base64.b64decode(self.browser.get("/api/spreadsheet")[1]["content"])
         text = spreadsheet(*(";".join(row) for row in rows))
-        loaded = [self.browser.request("POST", "/api/people", upload)[1]
-                  for upload in (workbook_file(filled(blank, rows)), csv_file(text), csv_file(text, "cp1252"))]
-        self.assertEqual([(body["people"], body["errors"]) for body in loaded],
-                         [(loaded[0]["people"], loaded[0]["errors"])] * 3)
+        loaded = [
+            self.browser.request("POST", "/api/people", upload)[1]
+            for upload in (
+                workbook_file(filled(blank, rows)),
+                csv_file(text),
+                csv_file(text, "cp1252"),
+            )
+        ]
+        self.assertEqual(
+            [(body["people"], body["errors"]) for body in loaded],
+            [(loaded[0]["people"], loaded[0]["errors"])] * 3,
+        )
         return loaded[0]["people"], loaded[0]["errors"]
 
-    def test_a_workbook_and_a_csv_with_the_same_rows_load_the_same_people_and_the_same_errors(self):
-        rows = [["ana.rojas", "Ana María", "Rojas Núñez", "Ana.Rojas@Example.org", "Enfermera/o", "sí"],
-                ["pedro.munoz", "Pedro", "Muñoz Tapia", "pedro.munoz@example.org", "medico general / de familia", "no"],
-                ["luis.vera", "Luis", "Vera", "", "", ""]]
-        self.assertEqual(self.same_rows(rows), ([*PEOPLE, {"user": "luis.vera", "name": "Luis Vera", "email": "",
-                                                           "cargo": None, "admin": False}], []))
-        people, errors = self.same_rows([*rows, ["jose", "José", "Pérez", "", "Cardiólogo/a", ""],
-                                         ["Rosa Soto", "Rosa", "Soto", "", "TENS – Farmacia / PNAC", ""]])
-        self.assertEqual(([error.split(":")[0] for error in errors], people), (["Línea 5", "Línea 6"], []))
+    def test_a_workbook_and_a_csv_with_the_same_rows_load_the_same_people_and_the_same_errors(
+        self,
+    ):
+        rows = [
+            [
+                "ana.rojas",
+                "Ana María",
+                "Rojas Núñez",
+                "Ana.Rojas@Example.org",
+                "Enfermera/o",
+                "sí",
+            ],
+            [
+                "pedro.munoz",
+                "Pedro",
+                "Muñoz Tapia",
+                "pedro.munoz@example.org",
+                "medico general / de familia",
+                "no",
+            ],
+            ["luis.vera", "Luis", "Vera", "", "", ""],
+        ]
+        self.assertEqual(
+            self.same_rows(rows),
+            (
+                [
+                    *PEOPLE,
+                    {
+                        "user": "luis.vera",
+                        "name": "Luis Vera",
+                        "email": "",
+                        "cargo": None,
+                        "admin": False,
+                    },
+                ],
+                [],
+            ),
+        )
+        people, errors = self.same_rows(
+            [
+                *rows,
+                ["jose", "José", "Pérez", "", "Cardiólogo/a", ""],
+                ["Rosa Soto", "Rosa", "Soto", "", "TENS – Farmacia / PNAC", ""],
+            ]
+        )
+        self.assertEqual(
+            ([error.split(":")[0] for error in errors], people),
+            (["Línea 5", "Línea 6"], []),
+        )
         self.assertIn("«Cardiólogo/a»", errors[0])
 
     def test_a_workbook_saved_by_excel_or_by_libreoffice_loads(self):
         for name, parts in (("Excel", EXCEL_PARTS), ("LibreOffice", LIBREOFFICE_PARTS)):
-            status, body = self.browser.request("POST", "/api/people", workbook_file(package(parts)))
-            self.assertEqual((status, body["people"], body["errors"]), (200, SAVED, []), name)
+            status, body = self.browser.request(
+                "POST", "/api/people", workbook_file(package(parts))
+            )
+            self.assertEqual(
+                (status, body["people"], body["errors"]), (200, SAVED, []), name
+            )
 
     def test_a_spreadsheet_of_about_8000_people_uploads_in_base64(self):
-        status, body = self.upload(spreadsheet(*(
-            f"persona.{n:04d};Nombre Segundo Nombre;Apellido Paterno Apellido Materno;persona.{n:04d}@example.org;"
-            f"Técnico/a en Rehabilitación;{'sí' if n == 0 else 'no'}" for n in range(8000))))
+        status, body = self.upload(
+            spreadsheet(
+                *(
+                    f"persona.{n:04d};Nombre Segundo Nombre;Apellido Paterno Apellido Materno;persona.{n:04d}@example.org;"
+                    f"Técnico/a en Rehabilitación;{'sí' if n == 0 else 'no'}"
+                    for n in range(8000)
+                )
+            )
+        )
         self.assertEqual((status, len(body["people"])), (200, 8000))
 
     def test_the_first_line_must_name_the_columns(self):
-        errors = self.errors("Usuario,Nombre,Apellidos,Correo,Cargo,Primer administrador\nana,Ana,Rojas,,,sí\n")
+        errors = self.errors(
+            "Usuario,Nombre,Apellidos,Correo,Cargo,Primer administrador\nana,Ana,Rojas,,,sí\n"
+        )
         self.assertEqual(len(errors), 1)
         self.assertTrue(errors[0].startswith("Línea 1:"), errors)
 
@@ -2748,25 +4086,44 @@ class People(PeopleTest):
         two = self.errors(spreadsheet("ana;Ana;Rojas;;;sí", "pedro;Pedro;Muñoz;;;Sí"))
         self.assertEqual([error.split(":")[0] for error in two], ["Línea 3"])
 
-    def test_the_usernames_of_the_suites_administrator_and_of_every_cargo_account_are_reserved(self):
-        cargo = [account["user"] for account in self.browser.get("/api/state")[1]["cargo_accounts"]]
+    def test_the_usernames_of_the_suites_administrator_and_of_every_cargo_account_are_reserved(
+        self,
+    ):
+        cargo = [
+            account["user"]
+            for account in self.browser.get("/api/state")[1]["cargo_accounts"]
+        ]
         self.assertEqual(set(cargo), CARGO)
         reserved = ["admin", "Director", *cargo]
-        errors = self.errors(spreadsheet("ana;Ana;Rojas;;;sí", *(f"{user};Ana;Rojas;;;" for user in reserved)))
-        self.assertEqual([error.split(":")[0] for error in errors], [f"Línea {n}" for n in range(3, 3 + len(reserved))])
+        errors = self.errors(
+            spreadsheet(
+                "ana;Ana;Rojas;;;sí", *(f"{user};Ana;Rojas;;;" for user in reserved)
+            )
+        )
+        self.assertEqual(
+            [error.split(":")[0] for error in errors],
+            [f"Línea {n}" for n in range(3, 3 + len(reserved))],
+        )
         for user, error in zip(reserved, errors):
             self.assertIn(f"«{user.lower()}» está reservado", error)
         self.assertIn("«Jefe/a de Sector Norte»", errors[reserved.index("jefe.norte")])
 
-    def test_a_teams_change_reads_the_spreadsheet_again_and_instalar_waits_for_one_without_errors(self):
+    def test_a_teams_change_reads_the_spreadsheet_again_and_instalar_waits_for_one_without_errors(
+        self,
+    ):
         self.upload(SPREADSHEET + "jefe.oriente;Olga;Pinto;;;\r\n")
-        status, body = self.browser.request("POST", "/api/teams", {"sectors": ["Norte", "Oriente"],
-                                                                  "programs": TEAMS["programs"]})
+        status, body = self.browser.request(
+            "POST",
+            "/api/teams",
+            {"sectors": ["Norte", "Oriente"], "programs": TEAMS["programs"]},
+        )
         self.assertEqual((status, body["people"]), (200, []))
         self.assertEqual([error.split(":")[0] for error in body["errors"]], ["Línea 5"])
         self.assertIn("«jefe.oriente» está reservado", body["errors"][0])
         self.assertEqual(self.install()[0], 409)
-        self.assertEqual(self.browser.request("POST", "/api/teams", TEAMS)[1]["errors"], [])
+        self.assertEqual(
+            self.browser.request("POST", "/api/teams", TEAMS)[1]["errors"], []
+        )
         self.assertEqual(self.install()[0], 202)
 
     def test_there_is_no_install_without_people(self):
@@ -2776,57 +4133,116 @@ class People(PeopleTest):
         self.assertIn("planilla del personal", body["error"])
         self.assertIsNone(self.progress())
 
-    def test_a_spreadsheet_that_is_neither_a_workbook_nor_text_is_refused_and_changes_nothing(self):
+    def test_a_spreadsheet_that_is_neither_a_workbook_nor_text_is_refused_and_changes_nothing(
+        self,
+    ):
         self.upload(SPREADSHEET)
-        renamed = {**LIBREOFFICE_PARTS,
-                   "xl/workbook.xml": LIBREOFFICE_PARTS["xl/workbook.xml"].replace("Personal", "Hoja1")}
+        renamed = {
+            **LIBREOFFICE_PARTS,
+            "xl/workbook.xml": LIBREOFFICE_PARTS["xl/workbook.xml"].replace(
+                "Personal", "Hoja1"
+            ),
+        }
         # far more than a sheet of 8,000 people unpacks to, from a few kilobytes
-        swollen = {**LIBREOFFICE_PARTS, "xl/worksheets/sheet3.xml": LIBREOFFICE_PARTS["xl/worksheets/sheet3.xml"]
-                   + " " * (20 << 20)}
-        for content in (["ana.rojas"], None, "no es base64", base64.b64encode(b"\x81\x8d").decode(),
-                        *(base64.b64encode(data).decode() for data in (
-                            b"PK\x03\x04 no es un ZIP", package({"planilla.txt": "ana.rojas"}), package(renamed),
-                            package(swollen), SPREADSHEET.encode() + b'"' + b"x" * 200_000))):  # a quote left open
-            status, body = self.browser.request("POST", "/api/people", {"file": "planilla.xlsx", "content": content})
-            self.assertEqual((status, bool(body["error"])), (400, True), str(content)[:40])
+        swollen = {
+            **LIBREOFFICE_PARTS,
+            "xl/worksheets/sheet3.xml": LIBREOFFICE_PARTS["xl/worksheets/sheet3.xml"]
+            + " " * (20 << 20),
+        }
+        for content in (
+            ["ana.rojas"],
+            None,
+            "no es base64",
+            base64.b64encode(b"\x81\x8d").decode(),
+            *(
+                base64.b64encode(data).decode()
+                for data in (
+                    b"PK\x03\x04 no es un ZIP",
+                    package({"planilla.txt": "ana.rojas"}),
+                    package(renamed),
+                    package(swollen),
+                    SPREADSHEET.encode() + b'"' + b"x" * 200_000,
+                )
+            ),
+        ):  # a quote left open
+            status, body = self.browser.request(
+                "POST", "/api/people", {"file": "planilla.xlsx", "content": content}
+            )
+            self.assertEqual(
+                (status, bool(body["error"])), (400, True), str(content)[:40]
+            )
         self.assertEqual(self.browser.get("/api/state")[1]["people"], PEOPLE)
 
     def test_instalar_puts_each_person_in_all_staff_their_cargo_and_its_category_and_the_first_administrator_in_admin(
-            self):
+        self,
+    ):
         self.upload(SPREADSHEET)
         self.install()
         self.until("done")
-        self.assertEqual({user: (self.suite.users[user]["name"], self.suite.users[user]["email"])
-                          for user in ("ana.rojas", "pedro.munoz")},
-                         {"ana.rojas": ("Ana María Rojas Núñez", "ana.rojas@example.org"),
-                          "pedro.munoz": ("Pedro Muñoz Tapia", "pedro.munoz@example.org")})
-        self.assertEqual(self.member_of("ana.rojas"),
-                         {"admin", "all-staff", "staff-recovery", "cat-clinicos", "role-enfermeria"})
-        self.assertEqual(self.member_of("pedro.munoz"), {"all-staff", "staff-recovery", "cat-clinicos", "role-medico"})
+        self.assertEqual(
+            {
+                user: (self.suite.users[user]["name"], self.suite.users[user]["email"])
+                for user in ("ana.rojas", "pedro.munoz")
+            },
+            {
+                "ana.rojas": ("Ana María Rojas Núñez", "ana.rojas@example.org"),
+                "pedro.munoz": ("Pedro Muñoz Tapia", "pedro.munoz@example.org"),
+            },
+        )
+        self.assertEqual(
+            self.member_of("ana.rojas"),
+            {"admin", "all-staff", "staff-recovery", "cat-clinicos", "role-enfermeria"},
+        )
+        self.assertEqual(
+            self.member_of("pedro.munoz"),
+            {"all-staff", "staff-recovery", "cat-clinicos", "role-medico"},
+        )
 
     def test_a_person_with_a_blank_cargo_is_in_the_staff_wide_groups_alone_and_in_admin_as_the_first_administrator(
-            self):
-        self.upload(spreadsheet("ana.rojas;Ana;Rojas;;;sí", "luis.vera;Luis;Vera;;  ;no"))
+        self,
+    ):
+        self.upload(
+            spreadsheet("ana.rojas;Ana;Rojas;;;sí", "luis.vera;Luis;Vera;;  ;no")
+        )
         self.install()
         self.until("done")
-        self.assertEqual((self.member_of("ana.rojas"), self.member_of("luis.vera")),
-                         ({"admin", "all-staff", "staff-recovery"}, {"all-staff", "staff-recovery"}))
+        self.assertEqual(
+            (self.member_of("ana.rojas"), self.member_of("luis.vera")),
+            ({"admin", "all-staff", "staff-recovery"}, {"all-staff", "staff-recovery"}),
+        )
 
     def test_the_jefaturas_administer_the_staff_outside_the_directorate_and_the_director_and_subdirector_everyone(
-            self):
+        self,
+    ):
         """The recovery group holds every staff member but the directorate's people and cargo accounts: the jefaturas
         set temporary passwords for its members alone, the director and subdirector cargo accounts for every staff
         member."""
-        self.upload(spreadsheet("ana.rojas;Ana;Rojas;;Enfermera/o;sí", "luis.vera;Luis;Vera;;;",
-                                "olga.pinto;Olga;Pinto;;Subdirector/a Médico o Jefe Técnico;",
-                                "rosa.diaz;Rosa;Díaz;;Secretario/a de Dirección;"))
+        self.upload(
+            spreadsheet(
+                "ana.rojas;Ana;Rojas;;Enfermera/o;sí",
+                "luis.vera;Luis;Vera;;;",
+                "olga.pinto;Olga;Pinto;;Subdirector/a Médico o Jefe Técnico;",
+                "rosa.diaz;Rosa;Díaz;;Secretario/a de Dirección;",
+            )
+        )
         self.install()
         self.until("done")
         jefaturas = {"jefe.farmacia", "jefe.some", "jefe.norte", "jefe.sur"}
-        self.assertEqual(self.suite.groups["staff-recovery"], {"name": "Personal fuera del equipo directivo",
-                                                               "members": {"ana.rojas", "luis.vera", *jefaturas}})
-        self.assertEqual(self.suite.sub_admins, {"director": {"all-staff"}, "subdirector": {"all-staff"},
-                                                 **{name: {"staff-recovery"} for name in jefaturas}})
+        self.assertEqual(
+            self.suite.groups["staff-recovery"],
+            {
+                "name": "Personal fuera del equipo directivo",
+                "members": {"ana.rojas", "luis.vera", *jefaturas},
+            },
+        )
+        self.assertEqual(
+            self.suite.sub_admins,
+            {
+                "director": {"all-staff"},
+                "subdirector": {"all-staff"},
+                **{name: {"staff-recovery"} for name in jefaturas},
+            },
+        )
 
     def test_the_passwords_file_lists_each_persons_first_password(self):
         self.upload(SPREADSHEET)
@@ -2835,8 +4251,14 @@ class People(PeopleTest):
         passwords = self.browser.request("POST", "/api/close", {})[1]["passwords"]
         for person in PEOPLE:
             password = self.suite.users[person["user"]]["password"]
-            self.assertIn(f"\n{person['name']}\n  Usuario: {person['user']}\n  Contraseña: {password}\n", passwords)
-        self.assertNotEqual(self.suite.users["ana.rojas"]["password"], self.suite.users["pedro.munoz"]["password"])
+            self.assertIn(
+                f"\n{person['name']}\n  Usuario: {person['user']}\n  Contraseña: {password}\n",
+                passwords,
+            )
+        self.assertNotEqual(
+            self.suite.users["ana.rojas"]["password"],
+            self.suite.users["pedro.munoz"]["password"],
+        )
 
 
 class PeopleChanges(PeopleTest):
@@ -2864,36 +4286,64 @@ class PeopleChanges(PeopleTest):
     def reintentar(self):
         """The suite answers: the end-of-install check finds the people changed, and «Reintentar» applies them."""
         self.suite.answering = True
-        self.assertEqual(self.steps(self.until("failed"))[PEOPLE_STEP], ("failed", CHANGED))
+        self.assertEqual(
+            self.steps(self.until("failed"))[PEOPLE_STEP], ("failed", CHANGED)
+        )
         self.install()
         return self.until("done")
 
     def passwords(self):
-        return {user: self.suite.users[user]["password"] for user in ("ana.rojas", "pedro.munoz")}
+        return {
+            user: self.suite.users[user]["password"]
+            for user in ("ana.rojas", "pedro.munoz")
+        }
 
-    def test_a_corrected_spreadsheet_updates_names_emails_and_cargos_and_a_moved_person_leaves_the_old_cargo(self):
+    def test_a_corrected_spreadsheet_updates_names_emails_and_cargos_and_a_moved_person_leaves_the_old_cargo(
+        self,
+    ):
         self.until_people()
         first = self.passwords()
-        self.suite.groups["comite-calidad"] = {"name": "Comité de Calidad", "members": {"pedro.munoz"}}  # an admin's
+        self.suite.groups["comite-calidad"] = {
+            "name": "Comité de Calidad",
+            "members": {"pedro.munoz"},
+        }  # an admin's
         status, body = self.upload(CORRECTED)
         self.assertEqual((status, body["errors"]), (200, []))
         self.reintentar()
         ana = self.suite.users["ana.rojas"]
-        self.assertEqual((ana["name"], ana["email"]), ("Ana María Rojas Muñoz", "ana.rojas@salud.example.org"))
-        self.assertEqual(self.member_of("pedro.munoz"),
-                         {"all-staff", "staff-recovery", "cat-jefaturas", "role-jefe-programa", "comite-calidad"})
+        self.assertEqual(
+            (ana["name"], ana["email"]),
+            ("Ana María Rojas Muñoz", "ana.rojas@salud.example.org"),
+        )
+        self.assertEqual(
+            self.member_of("pedro.munoz"),
+            {
+                "all-staff",
+                "staff-recovery",
+                "cat-jefaturas",
+                "role-jefe-programa",
+                "comite-calidad",
+            },
+        )
         self.assertEqual(self.passwords(), first)
         passwords = self.browser.request("POST", "/api/close", {})[1]["passwords"]
-        self.assertIn(f"\nAna María Rojas Muñoz\n  Usuario: ana.rojas\n  Contraseña: {first['ana.rojas']}\n", passwords)
+        self.assertIn(
+            f"\nAna María Rojas Muñoz\n  Usuario: ana.rojas\n  Contraseña: {first['ana.rojas']}\n",
+            passwords,
+        )
         self.assertNotIn("Rojas Núñez", passwords)
 
     def test_a_display_name_that_starts_with_a_dash_is_set_as_written(self):
         self.until_people()
         self.upload(SPREADSHEET.replace(";Ana María;", ";-Ana María;"))
         self.reintentar()
-        self.assertEqual(self.suite.users["ana.rojas"]["name"], "-Ana María Rojas Núñez")
+        self.assertEqual(
+            self.suite.users["ana.rojas"]["name"], "-Ana María Rojas Núñez"
+        )
 
-    def test_a_change_while_the_install_runs_holds_listo_until_reintentar_applies_it(self):
+    def test_a_change_while_the_install_runs_holds_listo_until_reintentar_applies_it(
+        self,
+    ):
         """The install applies the people as they were when «Instalar» was pressed."""
         self.suite.release.clear()
         self.install()
@@ -2906,12 +4356,17 @@ class PeopleChanges(PeopleTest):
         self.assertEqual(self.named(install, "failed"), {PEOPLE_STEP})
         self.assertTrue(self.suite.users["pedro.munoz"]["enabled"])
         first = self.passwords()
-        self.suite.groups["comite-calidad"] = {"name": "Comité de Calidad", "members": {"pedro.munoz"}}  # an admin's
+        self.suite.groups["comite-calidad"] = {
+            "name": "Comité de Calidad",
+            "members": {"pedro.munoz"},
+        }  # an admin's
         self.install()
         self.until("done")
-        self.assertEqual((self.suite.users["pedro.munoz"]["enabled"], self.member_of("pedro.munoz")),
-                         (False, {"comite-calidad"}),
-                         "disabled and in no managed group, the account and its files kept")
+        self.assertEqual(
+            (self.suite.users["pedro.munoz"]["enabled"], self.member_of("pedro.munoz")),
+            (False, {"comite-calidad"}),
+            "disabled and in no managed group, the account and its files kept",
+        )
         self.assertEqual(self.passwords(), first)
         self.assertNotIn("user:delete", {command[0] for command in self.suite.commands})
 
@@ -2934,10 +4389,14 @@ class PeopleChanges(PeopleTest):
             install = self.until("failed")
         self.assertEqual(self.steps(install)[PEOPLE_STEP], ("failed", CHANGED))
         texts = self.texts(install)
-        self.assertEqual(texts.count(f"Paso «{PEOPLE_STEP}»: no se completó. {CHANGED}"), 1)
+        self.assertEqual(
+            texts.count(f"Paso «{PEOPLE_STEP}»: no se completó. {CHANGED}"), 1
+        )
         self.assertNotIn(f"Paso «{PEOPLE_STEP}»: completado.", texts)
 
-    def test_a_change_while_the_people_check_runs_holds_listo_until_reintentar_applies_it(self):
+    def test_a_change_while_the_people_check_runs_holds_listo_until_reintentar_applies_it(
+        self,
+    ):
         """The change lands once the people step's check read «Equipos», before the runner records what it found."""
         self.until_people()
         read, posted = threading.Event(), threading.Event()
@@ -2955,29 +4414,51 @@ class PeopleChanges(PeopleTest):
             self.assertTrue(read.wait(10))
             self.assertEqual(self.retire("pedro.munoz")[0], 200)
             posted.set()
-            self.assertEqual(self.steps(self.until("failed"))[PEOPLE_STEP], ("failed", CHANGED))
+            self.assertEqual(
+                self.steps(self.until("failed"))[PEOPLE_STEP], ("failed", CHANGED)
+            )
         self.install()
         self.until("done")
-        self.assertEqual((self.suite.users["pedro.munoz"]["enabled"], self.member_of("pedro.munoz")), (False, set()))
+        self.assertEqual(
+            (self.suite.users["pedro.munoz"]["enabled"], self.member_of("pedro.munoz")),
+            (False, set()),
+        )
 
     def test_a_retired_person_stays_retired_when_the_people_step_runs_again(self):
         self.retire("pedro.munoz")
         self.until_people()
-        retired = (self.suite.users["pedro.munoz"]["enabled"], self.member_of("pedro.munoz"))
-        self.assertEqual(retired, (False, set()), "retired before «Instalar», the account is made disabled")
+        retired = (
+            self.suite.users["pedro.munoz"]["enabled"],
+            self.member_of("pedro.munoz"),
+        )
+        self.assertEqual(
+            retired,
+            (False, set()),
+            "retired before «Instalar», the account is made disabled",
+        )
         self.upload(CORRECTED)
         self.reintentar()
-        self.assertEqual((self.suite.users["pedro.munoz"]["enabled"], self.member_of("pedro.munoz")), retired)
-        self.assertEqual(self.suite.users["ana.rojas"]["email"], "ana.rojas@salud.example.org")
+        self.assertEqual(
+            (self.suite.users["pedro.munoz"]["enabled"], self.member_of("pedro.munoz")),
+            retired,
+        )
+        self.assertEqual(
+            self.suite.users["ana.rojas"]["email"], "ana.rojas@salud.example.org"
+        )
         self.assertEqual(self.browser.get("/api/state")[1]["retired"], ["pedro.munoz"])
 
     def test_moving_the_first_administrator_takes_the_old_one_out_of_admin_and_retiring_them_out_of_every_group(
-            self):
+        self,
+    ):
         self.suite.down = {"issuer"}
         self.install()
         self.until("failed")
-        self.upload(spreadsheet("ana.rojas;Ana María;Rojas Núñez;ana.rojas@example.org;Enfermera/o;",
-                                "pedro.munoz;Pedro;Muñoz Tapia;pedro.munoz@example.org;Médico General / de Familia;sí"))
+        self.upload(
+            spreadsheet(
+                "ana.rojas;Ana María;Rojas Núñez;ana.rojas@example.org;Enfermera/o;",
+                "pedro.munoz;Pedro;Muñoz Tapia;pedro.munoz@example.org;Médico General / de Familia;sí",
+            )
+        )
         self.install()
         self.until("failed")
         self.assertNotIn("admin", self.member_of("ana.rojas"))
@@ -2986,18 +4467,33 @@ class PeopleChanges(PeopleTest):
         self.suite.down = set()
         self.install()
         self.until("done")
-        self.assertEqual((self.suite.users["ana.rojas"]["enabled"], self.member_of("ana.rojas")), (False, set()))
+        self.assertEqual(
+            (self.suite.users["ana.rojas"]["enabled"], self.member_of("ana.rojas")),
+            (False, set()),
+        )
 
-    def test_a_corrected_spreadsheet_that_drops_a_person_whose_account_the_install_made_retires_them(self):
+    def test_a_corrected_spreadsheet_that_drops_a_person_whose_account_the_install_made_retires_them(
+        self,
+    ):
         self.until_people()
-        self.suite.groups["comite-calidad"] = {"name": "Comité de Calidad", "members": {"pedro.munoz"}}  # an admin's
+        self.suite.groups["comite-calidad"] = {
+            "name": "Comité de Calidad",
+            "members": {"pedro.munoz"},
+        }  # an admin's
         status, body = self.upload(spreadsheet("ana.rojas;Ana;Rojas;;Enfermera/o;sí"))
-        self.assertEqual((status, body["dropped"]), (200, [{"user": "pedro.munoz", "name": "Pedro Muñoz Tapia"}]))
+        self.assertEqual(
+            (status, body["dropped"]),
+            (200, [{"user": "pedro.munoz", "name": "Pedro Muñoz Tapia"}]),
+        )
         self.reintentar()
-        self.assertEqual((self.suite.users["pedro.munoz"]["enabled"], self.member_of("pedro.munoz")),
-                         (False, {"comite-calidad"}))
+        self.assertEqual(
+            (self.suite.users["pedro.munoz"]["enabled"], self.member_of("pedro.munoz")),
+            (False, {"comite-calidad"}),
+        )
 
-    def test_a_dropped_person_listed_again_is_enabled_in_their_teams_unless_retirar_retired_them(self):
+    def test_a_dropped_person_listed_again_is_enabled_in_their_teams_unless_retirar_retired_them(
+        self,
+    ):
         listed = SPREADSHEET + "luis.vera;Luis;Vera Soto;;Kinesiólogo/a;\r\n"
         self.upload(listed)
         self.retire("luis.vera")
@@ -3009,11 +4505,23 @@ class PeopleChanges(PeopleTest):
         self.suite.answering = False
         self.install()
         self.until_checked("Dirección de la suite")
-        self.assertEqual([self.suite.users[user]["enabled"] for user in ("pedro.munoz", "luis.vera")], [False, False])
+        self.assertEqual(
+            [
+                self.suite.users[user]["enabled"]
+                for user in ("pedro.munoz", "luis.vera")
+            ],
+            [False, False],
+        )
         self.upload(listed)
         self.reintentar()
-        self.assertEqual((self.suite.users["pedro.munoz"]["enabled"], self.member_of("pedro.munoz")), (True, teams))
-        self.assertEqual((self.suite.users["luis.vera"]["enabled"], self.member_of("luis.vera")), (False, set()))
+        self.assertEqual(
+            (self.suite.users["pedro.munoz"]["enabled"], self.member_of("pedro.munoz")),
+            (True, teams),
+        )
+        self.assertEqual(
+            (self.suite.users["luis.vera"]["enabled"], self.member_of("luis.vera")),
+            (False, set()),
+        )
 
     def test_a_dropped_person_who_never_got_an_account_is_forgotten(self):
         self.upload(SPREADSHEET + "luis.vera;Luis;Vera;;Kinesiólogo/a;\r\n")
@@ -3022,9 +4530,13 @@ class PeopleChanges(PeopleTest):
         self.until("done")
         self.assertEqual(self.browser.get("/api/state")[1]["dropped"], [])
         self.assertNotIn("luis.vera", self.suite.users)
-        self.assertFalse([command for command in self.suite.commands if "luis.vera" in command])
+        self.assertFalse(
+            [command for command in self.suite.commands if "luis.vera" in command]
+        )
 
-    def test_an_account_made_later_in_nextcloud_and_not_in_the_spreadsheet_is_untouched(self):
+    def test_an_account_made_later_in_nextcloud_and_not_in_the_spreadsheet_is_untouched(
+        self,
+    ):
         self.until_people()
         self.suite.add_user("rosa.soto", "Rosa Soto", "contraseña de Rosa")
         for group in ("all-staff", "cat-tecnicos"):
@@ -3032,12 +4544,19 @@ class PeopleChanges(PeopleTest):
         self.upload(CORRECTED)
         self.assertEqual(self.browser.get("/api/state")[1]["dropped"], [])
         self.reintentar()
-        self.assertEqual((self.suite.users["rosa.soto"]["enabled"], self.member_of("rosa.soto")),
-                         (True, {"all-staff", "cat-tecnicos"}))
-        self.assertEqual((self.suite.users["director"]["enabled"], self.member_of("director")),
-                         (True, {"role-director-cesfam", "cat-jefaturas", "all-staff"}), "a cargo account stays")
+        self.assertEqual(
+            (self.suite.users["rosa.soto"]["enabled"], self.member_of("rosa.soto")),
+            (True, {"all-staff", "cat-tecnicos"}),
+        )
+        self.assertEqual(
+            (self.suite.users["director"]["enabled"], self.member_of("director")),
+            (True, {"role-director-cesfam", "cat-jefaturas", "all-staff"}),
+            "a cargo account stays",
+        )
 
-    def test_retirar_takes_people_the_list_shows_and_never_the_first_administrator(self):
+    def test_retirar_takes_people_the_list_shows_and_never_the_first_administrator(
+        self,
+    ):
         for users in ("pedro.munoz", [], ["nadie"], [3]):
             status, body = self.browser.request("POST", "/api/retire", {"users": users})
             self.assertEqual(status, 400, users)
@@ -3047,7 +4566,9 @@ class PeopleChanges(PeopleTest):
         self.assertIn("Ana María Rojas Núñez", body["error"])
         self.assertEqual(self.browser.get("/api/state")[1]["retired"], [])
         self.retire("pedro.munoz")
-        errors = self.errors(spreadsheet("ana.rojas;Ana;Rojas;;;", "pedro.munoz;Pedro;Muñoz;;;sí"))
+        errors = self.errors(
+            spreadsheet("ana.rojas;Ana;Rojas;;;", "pedro.munoz;Pedro;Muñoz;;;sí")
+        )
         self.assertEqual([error.split(":")[0] for error in errors], ["Línea 3"])
         self.assertIn("«pedro.munoz»", errors[0])
 
@@ -3064,9 +4585,13 @@ class PeopleChanges(PeopleTest):
         self.upload(CORRECTED)
         self.assertEqual(self.install()[0], 202)
         self.until("done")
-        self.assertEqual(self.suite.users["ana.rojas"]["email"], "ana.rojas@salud.example.org")
+        self.assertEqual(
+            self.suite.users["ana.rojas"]["email"], "ana.rojas@salud.example.org"
+        )
 
-    def test_the_end_of_install_check_does_not_flag_people_added_or_changed_later_in_nextcloud(self):
+    def test_the_end_of_install_check_does_not_flag_people_added_or_changed_later_in_nextcloud(
+        self,
+    ):
         self.until_people()
         ana = self.suite.users["ana.rojas"]
         ana.update(name="Ana Rojas", email="ana@example.org")
@@ -3077,32 +4602,53 @@ class PeopleChanges(PeopleTest):
         self.suite.answering = True
         self.until("done")
         self.assertEqual((ana["name"], ana["email"]), ("Ana Rojas", "ana@example.org"))
-        self.assertEqual(self.member_of("pedro.munoz"),
-                         {"all-staff", "staff-recovery", "cat-clinicos", "role-medico-oftalmologo"})
+        self.assertEqual(
+            self.member_of("pedro.munoz"),
+            {"all-staff", "staff-recovery", "cat-clinicos", "role-medico-oftalmologo"},
+        )
 
-    def test_the_end_of_install_check_flags_a_listed_persons_disabled_account_and_reintentar_enables_it(self):
+    def test_the_end_of_install_check_flags_a_listed_persons_disabled_account_and_reintentar_enables_it(
+        self,
+    ):
         self.retire("pedro.munoz")
         self.upload(SPREADSHEET + "luis.vera;Luis;Vera Soto;;Kinesiólogo/a;\r\n")
         self.until_people()
         self.suite.users["luis.vera"]["enabled"] = False
         self.suite.answering = True
-        self.assertEqual(self.steps(self.until("failed"))[PEOPLE_STEP], ("failed", people.MISSING.format("luis.vera")))
+        self.assertEqual(
+            self.steps(self.until("failed"))[PEOPLE_STEP],
+            ("failed", people.MISSING.format("luis.vera")),
+        )
         self.install()
         self.until("done")
-        self.assertEqual([self.suite.users[user]["enabled"] for user in ("luis.vera", "pedro.munoz")], [True, False])
+        self.assertEqual(
+            [
+                self.suite.users[user]["enabled"]
+                for user in ("luis.vera", "pedro.munoz")
+            ],
+            [True, False],
+        )
 
-    def test_a_listed_persons_disabled_account_the_install_did_not_make_stays_disabled_and_listo_follows(self):
+    def test_a_listed_persons_disabled_account_the_install_did_not_make_stays_disabled_and_listo_follows(
+        self,
+    ):
         self.suite.add_user("pedro.munoz", "Pedro Muñoz Tapia", "contraseña de Pedro")
         self.suite.users["pedro.munoz"]["enabled"] = False
         self.install()
         self.until("done")
         self.assertFalse(self.suite.users["pedro.munoz"]["enabled"])
-        self.assertNotIn("pedro.munoz", self.browser.request("POST", "/api/close", {})[1]["passwords"])
+        self.assertNotIn(
+            "pedro.munoz",
+            self.browser.request("POST", "/api/close", {})[1]["passwords"],
+        )
 
     def test_at_listo_the_people_stay_as_they_are_for_nextclouds_users_page(self):
         self.install()
         self.until("done")
-        for status, body in (self.upload(spreadsheet("luis;Luis;Vera;;;sí")), self.retire("pedro.munoz")):
+        for status, body in (
+            self.upload(spreadsheet("luis;Luis;Vera;;;sí")),
+            self.retire("pedro.munoz"),
+        ):
             self.assertEqual(status, 409)
             self.assertIn("«Cuentas»", body["error"])
         state = self.browser.get("/api/state")[1]
@@ -3115,12 +4661,19 @@ class Recording(InstallTest):
     it is on. The fake's server is the bootstrap's minimum until a test changes it."""
 
     FLOORS = bootstrap_floors()
-    CPU: ClassVar[dict] = {"x86_64": True, "avx2": True}  # a CPU the Model needs, as «IA local» demands it
+    CPU: ClassVar[dict] = {
+        "x86_64": True,
+        "avx2": True,
+    }  # a CPU the Model needs, as «IA local» demands it
     THRESHOLD: ClassVar[dict] = {key: least + 2 for key, least in FLOORS.items()}
 
     def switched(self, cpus, memory_gib):
         """The optional containers AIO runs once «Instalar» finished on a server with these cores and memory."""
-        self.suite.machine = {**self.suite.machine, "cpus": cpus, "memory_gib": memory_gib}
+        self.suite.machine = {
+            **self.suite.machine,
+            "cpus": cpus,
+            "memory_gib": memory_gib,
+        }
         self.claim()
         self.install()
         self.until("done")
@@ -3131,7 +4684,9 @@ class Recording(InstallTest):
         self.assertEqual(self.switched(**self.FLOORS), COMPONENTS)
 
     def test_a_server_at_the_threshold_records_talk_calls(self):
-        self.assertEqual(self.switched(**self.THRESHOLD), COMPONENTS | {"talk-recording"})
+        self.assertEqual(
+            self.switched(**self.THRESHOLD), COMPONENTS | {"talk-recording"}
+        )
 
     def test_a_server_one_core_short_does_not(self):
         short = {**self.THRESHOLD, "cpus": self.THRESHOLD["cpus"] - 1}
@@ -3143,9 +4698,16 @@ class Recording(InstallTest):
 
     def test_revisar_lists_recording_only_on_a_server_that_records(self):
         self.claim()
-        for cpus, listed in ((self.THRESHOLD["cpus"], True), (self.THRESHOLD["cpus"] - 1, False)):
+        for cpus, listed in (
+            (self.THRESHOLD["cpus"], True),
+            (self.THRESHOLD["cpus"] - 1, False),
+        ):
             self.suite.machine = {**self.THRESHOLD, "cpus": cpus}
-            self.assertEqual("Grabador de Talk" in self.browser.get("/api/state")[1]["components"], listed, cpus)
+            self.assertEqual(
+                "Grabador de Talk" in self.browser.get("/api/state")[1]["components"],
+                listed,
+                cpus,
+            )
 
 
 class LocalAI(InstallTest):
@@ -3163,7 +4725,11 @@ class LocalAI(InstallTest):
 
     def test_revisar_offers_it_off_and_says_which_gpu_it_found(self):
         self.claim()
-        for gpu, found in ((None, "ninguna GPU"), ("nvidia", "una GPU NVIDIA"), ("dri", "una GPU AMD o Intel")):
+        for gpu, found in (
+            (None, "ninguna GPU"),
+            ("nvidia", "una GPU NVIDIA"),
+            ("dri", "una GPU AMD o Intel"),
+        ):
             self.suite.found_gpu = gpu
             ai = self.browser.get("/api/state")[1]["ai"]
             self.assertEqual(ai["chosen"], False, gpu)
@@ -3178,71 +4744,139 @@ class LocalAI(InstallTest):
         self.install()
         return self.until("done")
 
-    def test_turned_on_it_runs_ollama_under_the_memory_cap_tunes_the_connector_and_installs_ia_after_it(self):
+    def test_turned_on_it_runs_ollama_under_the_memory_cap_tunes_the_connector_and_installs_ia_after_it(
+        self,
+    ):
         self.suite.found_gpu = "nvidia"
         install = self.on(memory_gib=16)
         self.assertEqual(self.steps(install)["IA local"], ("green", None))
         # The server's memory beside the suite's own floor, the bootstrap's.
-        self.assertEqual(self.suite.ollama, {"gpu": "nvidia", "memory_gib": 16 - bootstrap_floors()["memory_gib"]})
+        self.assertEqual(
+            self.suite.ollama,
+            {"gpu": "nvidia", "memory_gib": 16 - bootstrap_floors()["memory_gib"]},
+        )
         running = {(c["id"], c["state"]) for c in self.suite.containers()}
         self.assertIn(("nextcloud-aio-ollama", "running"), running)
-        self.assertEqual((self.suite.pulled, self.suite.pulls), ({PIN["model"]: PIN["digest"]}, [PIN["model"]]))
-        self.assertEqual(self.suite.apps["integration_openai"], {
-            "enabled": "yes", "url": "http://nextcloud-aio-ollama:11434/v1",
-            "default_completion_model_id": PIN["model"], "chat_endpoint_enabled": "1",
-            "request_timeout": "900", "max_tokens": "1000",
-            "llm_extra_params": "{\"reasoning_effort\": \"none\"}",
-            "stt_url": f"http://{SPEECH}:8000/v1", "default_stt_model_id": local_ai.SPEECH_MODEL})
+        self.assertEqual(
+            (self.suite.pulled, self.suite.pulls),
+            ({PIN["model"]: PIN["digest"]}, [PIN["model"]]),
+        )
+        self.assertEqual(
+            self.suite.apps["integration_openai"],
+            {
+                "enabled": "yes",
+                "url": "http://nextcloud-aio-ollama:11434/v1",
+                "default_completion_model_id": PIN["model"],
+                "chat_endpoint_enabled": "1",
+                "request_timeout": "900",
+                "max_tokens": "1000",
+                "llm_extra_params": '{"reasoning_effort": "none"}',
+                "stt_url": f"http://{SPEECH}:8000/v1",
+                "default_stt_model_id": local_ai.SPEECH_MODEL,
+            },
+        )
         # «IA» installs after the connector, from the App release the lock file pins, with the Cargo list in its app
         # config, ia#12's contract: the suite's Cargo groups' ids.
-        enabled = [command for command in self.suite.commands if command[:1] == ("app:enable",)]
-        self.assertLess(enabled.index(("app:enable", "integration_openai")), enabled.index(("app:enable", IA_APP)))
+        enabled = [
+            command for command in self.suite.commands if command[:1] == ("app:enable",)
+        ]
+        self.assertLess(
+            enabled.index(("app:enable", "integration_openai")),
+            enabled.index(("app:enable", IA_APP)),
+        )
         self.assertEqual(self.suite.apps[IA_APP]["enabled"], "yes")
-        tag, assets = next(iter(self.suite.app_releases[apps.BY_ID[IA_APP]["repo"]].items()))
+        tag, assets = next(
+            iter(self.suite.app_releases[apps.BY_ID[IA_APP]["repo"]].items())
+        )
         self.assertEqual(self.lock()[IA_APP], tag)
         self.assertIn((IA_APP, assets[f"{IA_APP}.tar.gz"]), self.suite.unpacked)
         self.assertEqual(self.suite.apps[IA_APP]["cargos"], sorted(teams.ROLES))
-        self.assertIn(("config:app:set", IA_APP, "cargos", "--type=array",
-                       f"--value={json.dumps(sorted(teams.ROLES))}"), self.suite.commands)
+        self.assertIn(
+            (
+                "config:app:set",
+                IA_APP,
+                "cargos",
+                "--type=array",
+                f"--value={json.dumps(sorted(teams.ROLES))}",
+            ),
+            self.suite.commands,
+        )
         self.assertTrue(self.browser.get("/api/state")[1]["ai"]["chosen"])
 
-    def test_on_the_speech_models_floor_the_speech_container_runs_and_the_connector_points_at_it(self):
+    def test_on_the_speech_models_floor_the_speech_container_runs_and_the_connector_points_at_it(
+        self,
+    ):
         install = self.on(memory_gib=local_ai.SPEECH_MEMORY_GIB)
         self.assertEqual(self.steps(install)["IA local"], ("green", None))
         self.assertTrue(self.suite.speech)
-        self.assertIn((SPEECH, "running"), {(c["id"], c["state"]) for c in self.suite.containers()})
+        self.assertIn(
+            (SPEECH, "running"),
+            {(c["id"], c["state"]) for c in self.suite.containers()},
+        )
         # The connector's speech address, its audio-to-text provider's own, and the model's name.
-        self.assertEqual(self.suite.apps["integration_openai"], {
-            "enabled": "yes", "url": "http://nextcloud-aio-ollama:11434/v1",
-            "default_completion_model_id": PIN["model"], "chat_endpoint_enabled": "1",
-            "request_timeout": "900", "max_tokens": "1000",
-            "llm_extra_params": "{\"reasoning_effort\": \"none\"}",
-            "stt_url": f"http://{SPEECH}:8000/v1", "default_stt_model_id": local_ai.SPEECH_MODEL})
+        self.assertEqual(
+            self.suite.apps["integration_openai"],
+            {
+                "enabled": "yes",
+                "url": "http://nextcloud-aio-ollama:11434/v1",
+                "default_completion_model_id": PIN["model"],
+                "chat_endpoint_enabled": "1",
+                "request_timeout": "900",
+                "max_tokens": "1000",
+                "llm_extra_params": '{"reasoning_effort": "none"}',
+                "stt_url": f"http://{SPEECH}:8000/v1",
+                "default_stt_model_id": local_ai.SPEECH_MODEL,
+            },
+        )
 
-    def test_below_the_speech_models_floor_it_is_skipped_with_the_reason_and_the_connector_has_no_speech_address(self):
+    def test_below_the_speech_models_floor_it_is_skipped_with_the_reason_and_the_connector_has_no_speech_address(
+        self,
+    ):
         install = self.on(memory_gib=local_ai.SPEECH_MEMORY_GIB - 1)
         self.assertEqual(self.steps(install)["IA local"], ("green", None))
         self.assertFalse(self.suite.speech)
         self.assertNotIn(SPEECH, {c["id"] for c in self.suite.containers()})
         # The AI still works: Ollama and the connector are on, without the speech address.
-        self.assertEqual(self.suite.apps["integration_openai"], {
-            "enabled": "yes", "url": "http://nextcloud-aio-ollama:11434/v1",
-            "default_completion_model_id": PIN["model"], "chat_endpoint_enabled": "1",
-            "request_timeout": "900", "max_tokens": "1000",
-            "llm_extra_params": "{\"reasoning_effort\": \"none\"}"})
-        self.assertIn(local_ai.NO_SPEECH.format(local_ai.SPEECH_MEMORY_GIB - 1, local_ai.SPEECH_MEMORY_GIB),
-                      self.texts(install))
+        self.assertEqual(
+            self.suite.apps["integration_openai"],
+            {
+                "enabled": "yes",
+                "url": "http://nextcloud-aio-ollama:11434/v1",
+                "default_completion_model_id": PIN["model"],
+                "chat_endpoint_enabled": "1",
+                "request_timeout": "900",
+                "max_tokens": "1000",
+                "llm_extra_params": '{"reasoning_effort": "none"}',
+            },
+        )
+        self.assertIn(
+            local_ai.NO_SPEECH.format(
+                local_ai.SPEECH_MEMORY_GIB - 1, local_ai.SPEECH_MEMORY_GIB
+            ),
+            self.texts(install),
+        )
 
     def test_left_off_the_install_runs_no_ollama_and_the_suite_has_no_provider(self):
         self.claim()
         self.install()
         install = self.until("done")
         self.assertEqual(self.steps(install)["IA local"], ("green", None))
-        self.assertEqual((self.suite.ollama, self.suite.speech, self.suite.pulls, self.suite.volumes),
-                         (None, False, [], set()))
-        self.assertNotEqual(self.suite.apps.get("integration_openai", {}).get("enabled"), "yes")
+        self.assertEqual(
+            (
+                self.suite.ollama,
+                self.suite.speech,
+                self.suite.pulls,
+                self.suite.volumes,
+            ),
+            (None, False, [], set()),
+        )
+        self.assertNotEqual(
+            self.suite.apps.get("integration_openai", {}).get("enabled"), "yes"
+        )
 
-    def test_turned_off_after_the_install_the_provider_is_gone_and_the_models_volume_stays(self):
+    def test_turned_off_after_the_install_the_provider_is_gone_and_the_models_volume_stays(
+        self,
+    ):
         self.on(memory_gib=16)
         status, body = self.browser.request("POST", "/api/ai", {"on": False})
         self.assertEqual((status, body["ai"]["chosen"]), (200, False), body)
@@ -3257,10 +4891,16 @@ class LocalAI(InstallTest):
         self.assertEqual(self.suite.volumes, {"nextcloud_aio_ollama"})
         self.browser.request("POST", "/api/ai", {"on": True})
         self.until("done")
-        self.assertEqual(self.suite.pulls, [PIN["model"]], "the model in the kept volume was pulled again")
+        self.assertEqual(
+            self.suite.pulls,
+            [PIN["model"]],
+            "the model in the kept volume was pulled again",
+        )
         self.assertTrue(self.suite.speech)
 
-    def test_an_upgrade_runs_it_again_idempotently_and_keeps_the_pins_the_settings_and_the_cargo_list(self):
+    def test_an_upgrade_runs_it_again_idempotently_and_keeps_the_pins_the_settings_and_the_cargo_list(
+        self,
+    ):
         self.suite.found_gpu = "dri"
         self.on(memory_gib=12)
         self.assertEqual(self.browser.request("POST", "/api/close", {})[0], 200)
@@ -3271,20 +4911,39 @@ class LocalAI(InstallTest):
         self.browser = self.operator()
         install = self.until("done")
         self.assertEqual(self.steps(install)["IA local"], ("green", None))
-        self.assertNotIn(("app:enable", "integration_openai"), self.suite.commands[before:],
-                         "the upgrade enabled the connector Nextcloud kept enabled again")
-        self.assertNotIn(("app:enable", IA_APP), self.suite.commands[before:],
-                         "the lock file pins «IA», which installs again at its tag only")
-        self.assertEqual(self.suite.ollama, {"gpu": "dri", "memory_gib": 12 - bootstrap_floors()["memory_gib"]})
-        self.assertEqual((self.suite.pulled, self.suite.pulls), ({PIN["model"]: PIN["digest"]}, [PIN["model"]]))
+        self.assertNotIn(
+            ("app:enable", "integration_openai"),
+            self.suite.commands[before:],
+            "the upgrade enabled the connector Nextcloud kept enabled again",
+        )
+        self.assertNotIn(
+            ("app:enable", IA_APP),
+            self.suite.commands[before:],
+            "the lock file pins «IA», which installs again at its tag only",
+        )
+        self.assertEqual(
+            self.suite.ollama,
+            {"gpu": "dri", "memory_gib": 12 - bootstrap_floors()["memory_gib"]},
+        )
+        self.assertEqual(
+            (self.suite.pulled, self.suite.pulls),
+            ({PIN["model"]: PIN["digest"]}, [PIN["model"]]),
+        )
         self.assertEqual(self.lock()[IA_APP], tag)
-        self.assertEqual((self.suite.apps["integration_openai"]["default_completion_model_id"],
-                          self.suite.apps["integration_openai"]["request_timeout"],
-                          self.suite.apps[IA_APP]["cargos"]),
-                         (PIN["model"], "900", sorted(teams.ROLES)))
+        self.assertEqual(
+            (
+                self.suite.apps["integration_openai"]["default_completion_model_id"],
+                self.suite.apps["integration_openai"]["request_timeout"],
+                self.suite.apps[IA_APP]["cargos"],
+            ),
+            (PIN["model"], "900", sorted(teams.ROLES)),
+        )
         # The upgrade applies the Speech model's rule again: skipped below its floor, with the reason.
         self.assertFalse(self.suite.speech)
-        self.assertIn(local_ai.NO_SPEECH.format(12, local_ai.SPEECH_MEMORY_GIB), self.texts(install))
+        self.assertIn(
+            local_ai.NO_SPEECH.format(12, local_ai.SPEECH_MEMORY_GIB),
+            self.texts(install),
+        )
 
     def test_an_upgrade_runs_the_speech_model_again_under_the_same_rule(self):
         self.on(memory_gib=16)
@@ -3296,13 +4955,22 @@ class LocalAI(InstallTest):
         install = self.until("done")
         self.assertEqual(self.steps(install)["IA local"], ("green", None))
         self.assertTrue(self.suite.speech)
-        self.assertIn((SPEECH, "running"), {(c["id"], c["state"]) for c in self.suite.containers()})
-        self.assertEqual(self.suite.apps["integration_openai"]["stt_url"], f"http://{SPEECH}:8000/v1")
+        self.assertIn(
+            (SPEECH, "running"),
+            {(c["id"], c["state"]) for c in self.suite.containers()},
+        )
+        self.assertEqual(
+            self.suite.apps["integration_openai"]["stt_url"], f"http://{SPEECH}:8000/v1"
+        )
 
-    def test_the_end_of_install_check_finds_the_speech_model_stopped_and_reintentar_starts_it_again(self):
+    def test_the_end_of_install_check_finds_the_speech_model_stopped_and_reintentar_starts_it_again(
+        self,
+    ):
         """The Speech model's container, stopped once its step went green, keeps «Listo» away until «Reintentar»."""
         self.suite.machine.update(memory_gib=16)
-        self.suite.down = {"issuer"}  # the ISP's certificate step fails, so the install never reaches «Listo»
+        self.suite.down = {
+            "issuer"
+        }  # the ISP's certificate step fails, so the install never reaches «Listo»
         self.claim()
         self.browser.request("POST", "/api/ai", {"on": True})
         self.install()
@@ -3318,10 +4986,14 @@ class LocalAI(InstallTest):
         self.until("done")
         self.assertTrue(self.suite.speech)
 
-    def test_the_end_of_install_check_finds_the_speech_model_on_below_its_floor_and_reintentar_takes_it_off(self):
+    def test_the_end_of_install_check_finds_the_speech_model_on_below_its_floor_and_reintentar_takes_it_off(
+        self,
+    ):
         """The Speech model's container, on below its floor, keeps «Listo» away: it belongs up only there."""
         self.suite.machine.update(memory_gib=local_ai.SPEECH_MEMORY_GIB - 1)
-        self.suite.down = {"issuer"}  # the ISP's certificate step fails, so the install never reaches «Listo»
+        self.suite.down = {
+            "issuer"
+        }  # the ISP's certificate step fails, so the install never reaches «Listo»
         self.claim()
         self.browser.request("POST", "/api/ai", {"on": True})
         self.install()
@@ -3332,13 +5004,18 @@ class LocalAI(InstallTest):
         self.install()
         status, reason = self.steps(self.until("failed"))["IA local"]
         self.assertEqual(status, "failed")
-        self.assertIn(f"sigue instalado aunque el servidor tiene {local_ai.SPEECH_MEMORY_GIB - 1} GiB de memoria "
-                      f"y se requieren al menos {local_ai.SPEECH_MEMORY_GIB} GiB", reason)
+        self.assertIn(
+            f"sigue instalado aunque el servidor tiene {local_ai.SPEECH_MEMORY_GIB - 1} GiB de memoria "
+            f"y se requieren al menos {local_ai.SPEECH_MEMORY_GIB} GiB",
+            reason,
+        )
         self.install()
         self.until("done")
         self.assertFalse(self.suite.speech)
 
-    def test_an_upgrade_below_the_minimum_server_keeps_ia_local_as_v1_1_0_left_it_and_says_why(self):
+    def test_an_upgrade_below_the_minimum_server_keeps_ia_local_as_v1_1_0_left_it_and_says_why(
+        self,
+    ):
         """The owner's ruling of 2026-11-19: a server v1.1.0 left with «IA local» on, below the minimum server «IA»
         needs, keeps it through the upgrade exactly as v1.1.0 ran it — the suite's own floor and cap, the pinned
         model, the connector — installs no «IA» piece, and the summary the operator reads says why, naming the
@@ -3359,18 +5036,34 @@ class LocalAI(InstallTest):
         self.browser = self.operator()
         install = self.until("done")
         self.assertEqual(self.steps(install)["IA local"], ("green", None))
-        self.assertEqual(self.suite.ollama, {"gpu": "dri", "memory_gib": 10 - bootstrap_floors()["memory_gib"]})
-        self.assertEqual((self.suite.pulled, self.suite.pulls), ({PIN["model"]: PIN["digest"]}, [PIN["model"]]))
-        self.assertEqual(self.suite.apps["integration_openai"], {
-            "enabled": "yes", "url": "http://nextcloud-aio-ollama:11434/v1",
-            "default_completion_model_id": PIN["model"], "chat_endpoint_enabled": "1"})
+        self.assertEqual(
+            self.suite.ollama,
+            {"gpu": "dri", "memory_gib": 10 - bootstrap_floors()["memory_gib"]},
+        )
+        self.assertEqual(
+            (self.suite.pulled, self.suite.pulls),
+            ({PIN["model"]: PIN["digest"]}, [PIN["model"]]),
+        )
+        self.assertEqual(
+            self.suite.apps["integration_openai"],
+            {
+                "enabled": "yes",
+                "url": "http://nextcloud-aio-ollama:11434/v1",
+                "default_completion_model_id": PIN["model"],
+                "chat_endpoint_enabled": "1",
+            },
+        )
         self.assertNotIn("ia", self.suite.apps)
-        note = ("El servidor tiene 10 GiB de memoria y «IA» necesita al menos 12 GiB: la actualización mantiene la IA "
-                "local tal como está y no instala «IA».")
+        note = (
+            "El servidor tiene 10 GiB de memoria y «IA» necesita al menos 12 GiB: la actualización mantiene la IA "
+            "local tal como está y no instala «IA»."
+        )
         self.assertEqual(self.browser.get("/api/state")[1]["ai"]["note"], note)
         self.assertIn(note, self.texts(install))
 
-    def test_an_upgrade_below_the_suite_s_own_floor_refuses_as_v1_1_0_did_and_shows_no_note(self):
+    def test_an_upgrade_below_the_suite_s_own_floor_refuses_as_v1_1_0_did_and_shows_no_note(
+        self,
+    ):
         """A v1.1.0 server whose memory was cut to the suite's own floor after «IA local» went green: the upgrade's
         step refuses there, as v1.1.0's own refusal below its floor, with the step's below-minimum reason, and the
         summary under the choice carries no note, for the owner's ruling covers servers between the floor and the
@@ -3402,11 +5095,17 @@ class LocalAI(InstallTest):
         self.browser = self.operator()
         install = self.until("done")
         self.assertEqual(self.steps(install)["IA local"], ("green", None))
-        self.assertEqual((self.suite.ollama, self.suite.pulls, self.suite.volumes), (None, [], set()))
+        self.assertEqual(
+            (self.suite.ollama, self.suite.pulls, self.suite.volumes), (None, [], set())
+        )
         self.assertNotIn("ia", self.suite.apps)
-        self.assertNotEqual(self.suite.apps.get("integration_openai", {}).get("enabled"), "yes")
+        self.assertNotEqual(
+            self.suite.apps.get("integration_openai", {}).get("enabled"), "yes"
+        )
 
-    def test_a_tag_the_registry_moved_off_the_pinned_digest_is_refused_and_no_provider_points_at_it(self):
+    def test_a_tag_the_registry_moved_off_the_pinned_digest_is_refused_and_no_provider_points_at_it(
+        self,
+    ):
         self.suite.registry = {PIN["model"]: "sha256:" + "f" * 64}
         self.suite.machine.update(memory_gib=16)
         self.claim()
@@ -3417,7 +5116,9 @@ class LocalAI(InstallTest):
         self.assertIn(f"El modelo {PIN['model']}", reason)
         self.assertNotIn("integration_openai", self.suite.apps)
 
-    def test_a_server_below_the_minimum_server_refuses_it_naming_the_minimum_and_switches_nothing_on(self):
+    def test_a_server_below_the_minimum_server_refuses_it_naming_the_minimum_and_switches_nothing_on(
+        self,
+    ):
         """The minimum server is the Model's, #162's limits table: 12 GiB of memory on x86_64 with AVX2. The
         bootstrap's 6 GiB floor stays the least for the rest of the suite, and the Model's cap stays the server's
         memory less it, so a server that reaches the minimum always leaves the Model its cap."""
@@ -3431,7 +5132,10 @@ class LocalAI(InstallTest):
         self.assertEqual((self.suite.ollama, self.suite.pulls), (None, []))
         self.assertNotIn("integration_openai", self.suite.apps)
         self.assertNotIn(IA_APP, {unpacked for unpacked, _ in self.suite.unpacked})
-        for below in ({"memory_gib": 16, "avx2": False}, {"memory_gib": 16, "x86_64": False}):
+        for below in (
+            {"memory_gib": 16, "avx2": False},
+            {"memory_gib": 16, "x86_64": False},
+        ):
             self.suite.machine.update(below)
             self.install()  # «Reintentar» runs the step again on this server
             status, reason = self.steps(self.until("failed"))["IA local"]
@@ -3442,11 +5146,14 @@ class LocalAI(InstallTest):
         self.install()
         self.assertEqual(self.steps(self.until("done"))["IA local"], ("green", None))
 
-    def test_ia_installs_only_from_an_app_release_the_app_key_signed_which_the_lock_file_pins(self):
+    def test_ia_installs_only_from_an_app_release_the_app_key_signed_which_the_lock_file_pins(
+        self,
+    ):
         good = dict(self.suite.app_releases[apps.BY_ID[IA_APP]["repo"]])
         tag, assets = next(iter(good.items()))
         self.suite.app_releases[apps.BY_ID[IA_APP]["repo"]] = {
-            tag: {**assets, "SHA256SUMS.minisig": forged(assets["SHA256SUMS"])}}
+            tag: {**assets, "SHA256SUMS.minisig": forged(assets["SHA256SUMS"])}
+        }
         self.suite.machine.update(memory_gib=16)
         self.claim()
         self.browser.request("POST", "/api/ai", {"on": True})
@@ -3454,8 +5161,14 @@ class LocalAI(InstallTest):
         status, reason = self.steps(self.until("failed"))["IA local"]
         self.assertEqual(status, "failed")
         self.assertRegex(reason, "«IA»: [^«]*clave de aplicaciones de APS Conecta")
-        self.assertEqual(self.suite.apps["integration_openai"]["enabled"], "yes", "the connector went on")
-        self.assertNotIn(IA_APP, {unpacked for unpacked, _ in self.suite.unpacked} | set(self.lock()))
+        self.assertEqual(
+            self.suite.apps["integration_openai"]["enabled"],
+            "yes",
+            "the connector went on",
+        )
+        self.assertNotIn(
+            IA_APP, {unpacked for unpacked, _ in self.suite.unpacked} | set(self.lock())
+        )
         self.assertNotIn("cargos", self.suite.apps.get(IA_APP, {}))
         self.suite.app_releases[apps.BY_ID[IA_APP]["repo"]] = good
         self.install()
@@ -3463,7 +5176,9 @@ class LocalAI(InstallTest):
         self.assertEqual(self.lock()[IA_APP], tag)
         self.assertIn((IA_APP, assets[f"{IA_APP}.tar.gz"]), self.suite.unpacked)
 
-    def test_ia_without_a_published_app_release_names_it_in_red_and_sets_no_cargo_list(self):
+    def test_ia_without_a_published_app_release_names_it_in_red_and_sets_no_cargo_list(
+        self,
+    ):
         """«IA» ships only after its privacy review (#164) and quality test, so its App releases come later: until the
         first one, the step names it in red and writes no Cargo list, while the connector and the Model answer."""
         self.suite.app_releases[apps.BY_ID[IA_APP]["repo"]] = {}
@@ -3473,15 +5188,24 @@ class LocalAI(InstallTest):
         self.install()
         status, reason = self.steps(self.until("failed"))["IA local"]
         self.assertEqual(status, "failed")
-        self.assertRegex(reason, "«IA»: [^«]*versión publicada compatible con Nextcloud")
-        self.assertIn(("nextcloud-aio-ollama", "running"), {(c["id"], c["state"]) for c in self.suite.containers()})
+        self.assertRegex(
+            reason, "«IA»: [^«]*versión publicada compatible con Nextcloud"
+        )
+        self.assertIn(
+            ("nextcloud-aio-ollama", "running"),
+            {(c["id"], c["state"]) for c in self.suite.containers()},
+        )
         self.assertEqual(self.suite.apps["integration_openai"]["enabled"], "yes")
         self.assertNotIn("cargos", self.suite.apps.get(IA_APP, {}))
 
-    def test_a_cargo_list_out_of_step_turns_the_check_red_and_reintentar_writes_it_again(self):
+    def test_a_cargo_list_out_of_step_turns_the_check_red_and_reintentar_writes_it_again(
+        self,
+    ):
         """The end-of-install check holds the Cargo list in step with the suite's Cargo groups, and a rerun writes it
         again."""
-        self.suite.down = {"issuer"}  # the ISP's certificate step fails: «IA local» is green, «Listo» never comes
+        self.suite.down = {
+            "issuer"
+        }  # the ISP's certificate step fails: «IA local» is green, «Listo» never comes
         self.suite.machine.update(memory_gib=16)
         self.claim()
         self.browser.request("POST", "/api/ai", {"on": True})
@@ -3492,12 +5216,14 @@ class LocalAI(InstallTest):
         self.install()
         status, reason = self.steps(self.until("failed"))["IA local"]
         self.assertEqual(status, "failed")
-        self.assertIn(f"{IA_APP}.{"cargos"}", reason)
+        self.assertIn(f"{IA_APP}.{'cargos'}", reason)
         self.install()
         self.until("done")
         self.assertEqual(self.suite.apps[IA_APP]["cargos"], sorted(teams.ROLES))
 
-    def test_a_choice_that_is_not_on_or_off_or_one_made_while_installing_is_refused_and_changes_nothing(self):
+    def test_a_choice_that_is_not_on_or_off_or_one_made_while_installing_is_refused_and_changes_nothing(
+        self,
+    ):
         self.claim()
         for on in ("sí", 1, None):
             status, body = self.browser.request("POST", "/api/ai", {"on": on})
@@ -3519,7 +5245,9 @@ class TrustedCertificates(InstallTest):
     holds, which AIO also gives Talk: a test build's Let's Encrypt staging roots, so server-side calls through the
     suite's name verify its staging certificate; a release holds none and Nextcloud imports nothing of it."""
 
-    def test_instalar_trusts_the_isps_intermediate_the_suite_ships_and_never_asks_the_isps_site(self):
+    def test_instalar_trusts_the_isps_intermediate_the_suite_ships_and_never_asks_the_isps_site(
+        self,
+    ):
         """www.ispch.gob.cl serves only its leaf and goes down now and then while that certificate keeps working: no
         install waits for it, as Nextcloud trusts the CA that issued the leaf from the copy the suite ships."""
         self.claim()
@@ -3532,7 +5260,10 @@ class TrustedCertificates(InstallTest):
         self.claim()
         self.install()
         self.until("done")
-        self.assertEqual(self.suite.trusted, ["letsencrypt-staging-1.crt", "letsencrypt-staging-2.crt"])
+        self.assertEqual(
+            self.suite.trusted,
+            ["letsencrypt-staging-1.crt", "letsencrypt-staging-2.crt"],
+        )
 
 
 class InterruptedInstall(InstallTest):
@@ -3557,28 +5288,55 @@ class InterruptedInstall(InstallTest):
         self.until_pressed()  # the step runs a moment before it presses AIO's start
         self.assertEqual(self.suite.starts, 1)
 
-    def test_a_restart_while_aio_starts_waits_for_it_and_never_sends_its_start_again(self):
-        self.interrupted_start({"nextcloud-aio-database": ("PostgreSQL", "running"),
-                                "nextcloud-aio-apache": ("Apache", "stopped")})
+    def test_a_restart_while_aio_starts_waits_for_it_and_never_sends_its_start_again(
+        self,
+    ):
+        self.interrupted_start(
+            {
+                "nextcloud-aio-database": ("PostgreSQL", "running"),
+                "nextcloud-aio-apache": ("Apache", "stopped"),
+            }
+        )
         self.restart()
-        self.assertEqual(self.until_step("Inicio de la suite", "running")["status"], "installing")
-        self.suite.states = {"nextcloud-aio-database": ("PostgreSQL", "running"),
-                             "nextcloud-aio-apache": ("Apache", "running")}
+        self.assertEqual(
+            self.until_step("Inicio de la suite", "running")["status"], "installing"
+        )
+        self.suite.states = {
+            "nextcloud-aio-database": ("PostgreSQL", "running"),
+            "nextcloud-aio-apache": ("Apache", "running"),
+        }
         self.until("done")
         self.assertEqual(self.suite.starts, 1)
 
-    def test_once_aio_started_the_suite_a_silent_log_names_the_containers_not_running_yet(self):
+    def test_once_aio_started_the_suite_a_silent_log_names_the_containers_not_running_yet(
+        self,
+    ):
         """Apache runs as the resumed step reads the containers: AIO started them all, and the step waits for the rest."""
         clock = Clock()
         late = "Inicio de la suite: aún no están en ejecución: Talk."
-        self.interrupted_start({"nextcloud-aio-apache": ("Apache", "stopped"), "nextcloud-aio-talk": ("Talk", "stopped")})
-        self.suite.states = {"nextcloud-aio-apache": ("Apache", "running"), "nextcloud-aio-talk": ("Talk", "starting")}
+        self.interrupted_start(
+            {
+                "nextcloud-aio-apache": ("Apache", "stopped"),
+                "nextcloud-aio-talk": ("Talk", "stopped"),
+            }
+        )
+        self.suite.states = {
+            "nextcloud-aio-apache": ("Apache", "running"),
+            "nextcloud-aio-talk": ("Talk", "starting"),
+        }
         # No seam reaches the heartbeat's clock: the step's readings run on the fake one.
         with mock.patch.object(start, "time", clock):
             self.restart()
-            install = self.until_logged("Inicio de la suite: AIO inició todos los contenedores.")
-            resumed = self.texts(install).index("El Provisionador se reinició y continúa la instalación.")
-            self.assertIn("Inicio de la suite: AIO inició todos los contenedores.", self.texts(install)[resumed:])
+            install = self.until_logged(
+                "Inicio de la suite: AIO inició todos los contenedores."
+            )
+            resumed = self.texts(install).index(
+                "El Provisionador se reinició y continúa la instalación."
+            )
+            self.assertIn(
+                "Inicio de la suite: AIO inició todos los contenedores.",
+                self.texts(install)[resumed:],
+            )
             self.assertTrue(clock.until_read(0))  # the step logged that line at 0
             self.assertTrue(clock.until_read(start.HEARTBEAT))
             self.assertIn(late, self.texts(self.progress()))
@@ -3587,22 +5345,32 @@ class InterruptedInstall(InstallTest):
         self.assertEqual(self.suite.starts, 1)
 
     def test_a_resumed_install_says_so_in_its_log(self):
-        self.interrupted_start({"nextcloud-aio-database": ("PostgreSQL", "running"),
-                                "nextcloud-aio-apache": ("Apache", "stopped")})
+        self.interrupted_start(
+            {
+                "nextcloud-aio-database": ("PostgreSQL", "running"),
+                "nextcloud-aio-apache": ("Apache", "stopped"),
+            }
+        )
         self.restart()
-        self.suite.states = {"nextcloud-aio-database": ("PostgreSQL", "running"),
-                             "nextcloud-aio-apache": ("Apache", "running")}
+        self.suite.states = {
+            "nextcloud-aio-database": ("PostgreSQL", "running"),
+            "nextcloud-aio-apache": ("Apache", "running"),
+        }
         texts = [line["text"] for line in self.until("done")["log"]]
         resumed = texts.index("El Provisionador se reinició y continúa la instalación.")
         self.assertEqual(texts.count(texts[resumed]), 1)
         self.assertEqual(texts[resumed + 1], "Paso «Inicio de la suite»: en curso.")
 
-    def test_a_suite_aio_started_while_the_provisionador_was_down_counts_as_started(self):
+    def test_a_suite_aio_started_while_the_provisionador_was_down_counts_as_started(
+        self,
+    ):
         """Once Apache runs, AIO's login is closed: nothing is asked of AIO's page again."""
         self.interrupted_start({"nextcloud-aio-apache": ("Apache", "stopped")})
         self.suite.states = {"nextcloud-aio-apache": ("Apache", "running")}
         self.restart()
-        self.assertEqual(self.steps(self.until("done"))["Inicio de la suite"], ("green", None))
+        self.assertEqual(
+            self.steps(self.until("done"))["Inicio de la suite"], ("green", None)
+        )
         self.assertEqual(self.suite.starts, 1)
 
 
@@ -3635,7 +5403,9 @@ class InstallLog(InstallTest):
 
     START = "Inicio de la suite"
 
-    def test_each_step_logs_when_it_starts_and_finishes_and_the_journal_has_the_same_lines(self):
+    def test_each_step_logs_when_it_starts_and_finishes_and_the_journal_has_the_same_lines(
+        self,
+    ):
         self.claim()
         self.install()
         install = self.until("done")
@@ -3644,7 +5414,13 @@ class InstallLog(InstallTest):
             self.assertIsNotNone(datetime.fromisoformat(line["time"]).tzinfo)
         texts = self.texts(install)
         self.assertEqual(texts[0], "«Instalar»: comienza la instalación.")
-        self.assertEqual(texts[-2:], ["Comienza la comprobación final de la instalación.", "La instalación terminó."])
+        self.assertEqual(
+            texts[-2:],
+            [
+                "Comienza la comprobación final de la instalación.",
+                "La instalación terminó.",
+            ],
+        )
         for name in self.steps(install):
             started, green = f"Paso «{name}»: en curso.", f"Paso «{name}»: completado."
             self.assertEqual((texts.count(started), texts.count(green)), (1, 1), name)
@@ -3657,55 +5433,101 @@ class InstallLog(InstallTest):
         self.install()
         install = self.until("failed")
         reason = self.steps(install)["Componentes"][1]
-        self.assertIn(f"Paso «Componentes»: no se completó. {reason}", self.texts(install))
-        self.assertIn(f"Paso «{self.START}»: aún no comienza. Espera a que se complete: «Componentes», «Copias de seguridad».",
-                      self.texts(install))
+        self.assertIn(
+            f"Paso «Componentes»: no se completó. {reason}", self.texts(install)
+        )
+        self.assertIn(
+            f"Paso «{self.START}»: aún no comienza. Espera a que se complete: «Componentes», «Copias de seguridad».",
+            self.texts(install),
+        )
         before = len(install["log"])
         self.suite.down = set()
         self.install()
         retried = self.texts(self.until("done"))[before:]
-        self.assertEqual(retried[0], "«Reintentar»: se repiten los pasos que no se completaron.")
+        self.assertEqual(
+            retried[0], "«Reintentar»: se repiten los pasos que no se completaron."
+        )
         self.assertIn("Paso «Componentes»: completado.", retried)
-        self.assertNotIn("Paso «Dirección de la suite»: en curso.", retried, "a green step does not run again")
+        self.assertNotIn(
+            "Paso «Dirección de la suite»: en curso.",
+            retried,
+            "a green step does not run again",
+        )
 
-    def test_each_change_in_aios_reading_of_a_container_while_the_suite_starts_is_logged(self):
+    def test_each_change_in_aios_reading_of_a_container_while_the_suite_starts_is_logged(
+        self,
+    ):
         self.claim()
         self.suite.release.clear()
-        self.suite.states = {"nextcloud-aio-database": ("PostgreSQL", "running"),
-                             "nextcloud-aio-nextcloud": ("Servidor de aplicaciones", "starting"),
-                             "nextcloud-aio-fulltextsearch": ("Fulltextsearch", "stopped")}
+        self.suite.states = {
+            "nextcloud-aio-database": ("PostgreSQL", "running"),
+            "nextcloud-aio-nextcloud": ("Servidor de aplicaciones", "starting"),
+            "nextcloud-aio-fulltextsearch": ("Fulltextsearch", "stopped"),
+        }
         self.install()
         self.until_pressed()  # the step reads the containers once, then presses AIO's start
-        self.suite.states["nextcloud-aio-fulltextsearch"] = ("Fulltextsearch", "starting")
+        self.suite.states["nextcloud-aio-fulltextsearch"] = (
+            "Fulltextsearch",
+            "starting",
+        )
         self.until_logged("Contenedor «Búsqueda de texto completo»: iniciando.")
         self.suite.release.set()
         texts = self.texts(self.until("done"))
-        start, end = texts.index(f"Paso «{self.START}»: en curso."), texts.index(f"Paso «{self.START}»: completado.")
-        self.assertEqual([t for t in texts[start + 1:end] if t.startswith("Contenedor")], [
-            "Contenedor «PostgreSQL»: en ejecución.", "Contenedor «Servidor de aplicaciones»: iniciando.",
-            "Contenedor «Búsqueda de texto completo»: en espera.",
-            "Contenedor «Búsqueda de texto completo»: AIO descarga su imagen.",
-            "Contenedor «Búsqueda de texto completo»: iniciando.",
-            "Contenedor «Servidor de aplicaciones»: en ejecución.",
-            "Contenedor «Búsqueda de texto completo»: en ejecución."])
-        self.assertEqual(set(texts[start + 1:end]) - {t for t in texts if t.startswith("Contenedor")},
-                         {f"{self.START}: AIO inició todos los contenedores."})
-        self.assertEqual(len([t for t in texts if t.startswith("Contenedor")]), 7, "only while the suite starts")
+        start, end = (
+            texts.index(f"Paso «{self.START}»: en curso."),
+            texts.index(f"Paso «{self.START}»: completado."),
+        )
+        self.assertEqual(
+            [t for t in texts[start + 1 : end] if t.startswith("Contenedor")],
+            [
+                "Contenedor «PostgreSQL»: en ejecución.",
+                "Contenedor «Servidor de aplicaciones»: iniciando.",
+                "Contenedor «Búsqueda de texto completo»: en espera.",
+                "Contenedor «Búsqueda de texto completo»: AIO descarga su imagen.",
+                "Contenedor «Búsqueda de texto completo»: iniciando.",
+                "Contenedor «Servidor de aplicaciones»: en ejecución.",
+                "Contenedor «Búsqueda de texto completo»: en ejecución.",
+            ],
+        )
+        self.assertEqual(
+            set(texts[start + 1 : end])
+            - {t for t in texts if t.startswith("Contenedor")},
+            {f"{self.START}: AIO inició todos los contenedores."},
+        )
+        self.assertEqual(
+            len([t for t in texts if t.startswith("Contenedor")]),
+            7,
+            "only while the suite starts",
+        )
 
-    def test_as_aio_answers_its_start_the_log_names_each_container_whose_image_it_downloads(self):
+    def test_as_aio_answers_its_start_the_log_names_each_container_whose_image_it_downloads(
+        self,
+    ):
         """In turn, by the name the progress shows, in our own words: nothing AIO wrote reaches the log."""
         self.claim()
-        self.suite.states = {"nextcloud-aio-database": ("PostgreSQL", "running"),
-                             "nextcloud-aio-fulltextsearch": ("Fulltextsearch", "stopped"),
-                             "nextcloud-aio-apache": ("Apache & Caddy", "stopped")}
+        self.suite.states = {
+            "nextcloud-aio-database": ("PostgreSQL", "running"),
+            "nextcloud-aio-fulltextsearch": ("Fulltextsearch", "stopped"),
+            "nextcloud-aio-apache": ("Apache & Caddy", "stopped"),
+        }
         self.install()
         texts = self.texts(self.until("done"))
-        start, end = (texts.index(f"Paso «{self.START}»: en curso."),
-                      texts.index(f"{self.START}: AIO inició todos los contenedores."))
-        self.assertEqual([t for t in texts[start + 1:end] if "imagen" in t], [
-            "Contenedor «Búsqueda de texto completo»: AIO descarga su imagen.",
-            "Contenedor «Apache & Caddy»: AIO descarga su imagen."])
-        self.assertEqual(len([t for t in texts if "imagen" in t]), 2, "only while AIO's start answers")
+        start, end = (
+            texts.index(f"Paso «{self.START}»: en curso."),
+            texts.index(f"{self.START}: AIO inició todos los contenedores."),
+        )
+        self.assertEqual(
+            [t for t in texts[start + 1 : end] if "imagen" in t],
+            [
+                "Contenedor «Búsqueda de texto completo»: AIO descarga su imagen.",
+                "Contenedor «Apache & Caddy»: AIO descarga su imagen.",
+            ],
+        )
+        self.assertEqual(
+            len([t for t in texts if "imagen" in t]),
+            2,
+            "only while AIO's start answers",
+        )
         for raw in ("Descargando", "Iniciando", "<", "&amp;"):
             self.assertNotIn(raw, "\n".join(texts))
             self.assertNotIn(raw, self.journal.getvalue())
@@ -3716,9 +5538,11 @@ class InstallLog(InstallTest):
         counted = f"{self.START}: AIO descarga e inicia los contenedores; 1 de 3 en ejecución."
         self.claim()
         self.suite.release.clear()
-        self.suite.states = {"nextcloud-aio-database": ("PostgreSQL", "running"),
-                             "nextcloud-aio-nextcloud": ("Servidor de aplicaciones", "starting"),
-                             "nextcloud-aio-fulltextsearch": ("Fulltextsearch", "stopped")}
+        self.suite.states = {
+            "nextcloud-aio-database": ("PostgreSQL", "running"),
+            "nextcloud-aio-nextcloud": ("Servidor de aplicaciones", "starting"),
+            "nextcloud-aio-fulltextsearch": ("Fulltextsearch", "stopped"),
+        }
         # No seam reaches the heartbeat's clock: the step's readings run on the fake one.
         with mock.patch.object(start, "time", clock):
             self.install()
@@ -3730,7 +5554,10 @@ class InstallLog(InstallTest):
             self.suite.release.set()
             texts = self.texts(self.until("done"))
         self.assertEqual(texts.count(counted), 1)
-        self.assertLess(texts.index(counted), texts.index(f"{self.START}: AIO inició todos los contenedores."))
+        self.assertLess(
+            texts.index(counted),
+            texts.index(f"{self.START}: AIO inició todos los contenedores."),
+        )
 
     def test_the_log_keeps_its_latest_lines_newest_last(self):
         self.claim()
@@ -3743,8 +5570,13 @@ class InstallLog(InstallTest):
             if "«Instalar»: comienza la instalación." not in self.texts({"log": log}):
                 break
         self.assertEqual(len(log), runner.LINES)
-        self.assertEqual([line["time"] for line in log], sorted(line["time"] for line in log))
-        self.assertIn("«Reintentar»: se repiten los pasos que no se completaron.", self.texts({"log": log}))
+        self.assertEqual(
+            [line["time"] for line in log], sorted(line["time"] for line in log)
+        )
+        self.assertIn(
+            "«Reintentar»: se repiten los pasos que no se completaron.",
+            self.texts({"log": log}),
+        )
 
     def test_no_line_carries_a_password_the_passphrase_or_the_links_secret(self):
         link = self.link()
@@ -3759,8 +5591,13 @@ class InstallLog(InstallTest):
         logged = "\n".join(self.texts(self.until("done")))
         passwords = [user["password"] for user in self.suite.users.values()]
         self.assertGreater(len(passwords), 1, "the install made people's accounts")
-        for secret in (FakeSuite.PASSPHRASE, FakeSuite.ADMINISTRATOR, FakeSuite.BACKUP_PASSWORD,
-                       urlsplit(link.url).fragment, *passwords):
+        for secret in (
+            FakeSuite.PASSPHRASE,
+            FakeSuite.ADMINISTRATOR,
+            FakeSuite.BACKUP_PASSWORD,
+            urlsplit(link.url).fragment,
+            *passwords,
+        ):
             self.assertNotIn(secret, logged)
             self.assertNotIn(secret, self.journal.getvalue())
 
@@ -3785,28 +5622,60 @@ class Branding(InstallTest):
         self.until("done")
         self.theme = self.suite.themes["apsconecta"]
 
-    def test_the_theme_carries_the_brand_token_file_its_fonts_the_art_in_its_colours_and_the_centres_name(self):
-        self.assertEqual(self.theme["brand/tokens.css"], (brand.FOLDER / "tokens.css").read_bytes())
-        self.assertEqual(self.theme["brand/nunito-sans.woff2"], (brand.FOLDER / "nunito-sans.woff2").read_bytes())
-        self.assertIn('@import url("../../brand/tokens.css")', self.theme["core/css/server.css"].decode())
-        self.assertEqual(self.theme["core/css/site.css"].decode(),
-                         ':root { --aps-establishment: "CESFAM Doctor Juan Pérez"; }\n')
-        for art in ("core/img/logo.svg", "core/img/logoheader.svg", "brand/favicon.svg"):
+    def test_the_theme_carries_the_brand_token_file_its_fonts_the_art_in_its_colours_and_the_centres_name(
+        self,
+    ):
+        self.assertEqual(
+            self.theme["brand/tokens.css"], (brand.FOLDER / "tokens.css").read_bytes()
+        )
+        self.assertEqual(
+            self.theme["brand/nunito-sans.woff2"],
+            (brand.FOLDER / "nunito-sans.woff2").read_bytes(),
+        )
+        self.assertIn(
+            '@import url("../../brand/tokens.css")',
+            self.theme["core/css/server.css"].decode(),
+        )
+        self.assertEqual(
+            self.theme["core/css/site.css"].decode(),
+            ':root { --aps-establishment: "CESFAM Doctor Juan Pérez"; }\n',
+        )
+        for art in (
+            "core/img/logo.svg",
+            "core/img/logoheader.svg",
+            "brand/favicon.svg",
+        ):
             self.assertTrue(self.theme[art].startswith(b"<svg"), art)
             self.assertNotIn(b"var(--aps-", self.theme[art], art)
             self.assertIn(TOKENS["--aps-logo-gold"].encode(), self.theme[art], art)
         self.assertIn(TOKENS["--aps-violet"].encode(), self.theme["brand/favicon.svg"])
 
-    def test_theming_says_aps_conecta_gestion_in_the_token_files_colours_with_the_themes_logo(self):
+    def test_theming_says_aps_conecta_gestion_in_the_token_files_colours_with_the_themes_logo(
+        self,
+    ):
         theming = self.suite.apps["theming"]
         self.assertEqual(self.suite.system["theme"], "apsconecta")
         named = ("name", "productName", "primary_color", "background_color")
-        self.assertEqual({key: theming.get(key) for key in named},
-                         {"name": SUITE, "productName": SUITE, "primary_color": TOKENS["--aps-violet"],
-                          "background_color": TOKENS["--aps-violet-dark"]})
-        self.assertEqual([theming.get(f"{image}Mime") for image in ("logo", "logoheader", "favicon", "background")],
-                         ["image/svg+xml"] * 3 + ["backgroundColor"])
-        self.assertEqual((self.suite.system["enforce_theme"], theming["disable-user-theming"]), ("light", True))
+        self.assertEqual(
+            {key: theming.get(key) for key in named},
+            {
+                "name": SUITE,
+                "productName": SUITE,
+                "primary_color": TOKENS["--aps-violet"],
+                "background_color": TOKENS["--aps-violet-dark"],
+            },
+        )
+        self.assertEqual(
+            [
+                theming.get(f"{image}Mime")
+                for image in ("logo", "logoheader", "favicon", "background")
+            ],
+            ["image/svg+xml"] * 3 + ["backgroundColor"],
+        )
+        self.assertEqual(
+            (self.suite.system["enforce_theme"], theming["disable-user-theming"]),
+            ("light", True),
+        )
 
     def test_theming_takes_the_motto_as_its_slogan(self):
         self.assertEqual(self.suite.apps["theming"]["slogan"], MOTTO)
@@ -3814,7 +5683,9 @@ class Branding(InstallTest):
     def test_the_theme_carries_the_lost_password_help_page_naming_the_centre(self):
         self.assertIn("CESFAM Doctor Juan Pérez", self.theme[HELP_PAGE].decode())
 
-    def test_the_theme_names_the_suite_its_address_and_the_motto_on_nextclouds_legacy_screens(self):
+    def test_the_theme_names_the_suite_its_address_and_the_motto_on_nextclouds_legacy_screens(
+        self,
+    ):
         defaults = self.theme["defaults.php"].decode()
         for named in (SUITE, "https://apsconecta.cl", MOTTO):
             self.assertIn(named, defaults)
@@ -3823,28 +5694,64 @@ class Branding(InstallTest):
     def test_lost_password_opens_the_help_page_on_the_suites_direccion(self):
         self.assertEqual(self.suite.system["lost_password_link"], HELP_LINK)
 
-    def test_nextclouds_announcements_slides_survey_support_help_signup_and_update_banners_are_off(self):
-        self.assertEqual({app: self.suite.apps[app]["enabled"] for app in OFF}, dict.fromkeys(OFF, "no"))
-        self.assertLessEqual({"knowledgebaseenabled": False, "simpleSignUpLink.shown": False, "updatechecker": False,
-                              "skeletondirectory": "", "customclient_ios_appid": ""}.items(), self.suite.system.items())
+    def test_nextclouds_announcements_slides_survey_support_help_signup_and_update_banners_are_off(
+        self,
+    ):
+        self.assertEqual(
+            {app: self.suite.apps[app]["enabled"] for app in OFF},
+            dict.fromkeys(OFF, "no"),
+        )
+        self.assertLessEqual(
+            {
+                "knowledgebaseenabled": False,
+                "simpleSignUpLink.shown": False,
+                "updatechecker": False,
+                "skeletondirectory": "",
+                "customclient_ios_appid": "",
+            }.items(),
+            self.suite.system.items(),
+        )
         self.assertNotIn("nextcloud.com", self.suite.apps["theming"]["url"])
 
-    def test_text_overrides_say_aps_conecta_gestion_where_nextclouds_spanish_names_the_suite_nextcloud(self):
-        texts = {path: json.loads(data)["translations"] for path, data in self.theme.items()
-                 if path.endswith("/l10n/es.json")}
-        self.assertLessEqual({"core/l10n/es.json", "apps/settings/l10n/es.json", "custom_apps/spreed/l10n/es.json",
-                              "custom_apps/files_antivirus/l10n/es.json", "custom_apps/fulltextsearch/l10n/es.json",
-                              "custom_apps/eurooffice/l10n/es.json"}, set(texts))
-        said = [value for translations in texts.values() for value in translations.values()]
+    def test_text_overrides_say_aps_conecta_gestion_where_nextclouds_spanish_names_the_suite_nextcloud(
+        self,
+    ):
+        texts = {
+            path: json.loads(data)["translations"]
+            for path, data in self.theme.items()
+            if path.endswith("/l10n/es.json")
+        }
+        self.assertLessEqual(
+            {
+                "core/l10n/es.json",
+                "apps/settings/l10n/es.json",
+                "custom_apps/spreed/l10n/es.json",
+                "custom_apps/files_antivirus/l10n/es.json",
+                "custom_apps/fulltextsearch/l10n/es.json",
+                "custom_apps/eurooffice/l10n/es.json",
+            },
+            set(texts),
+        )
+        said = [
+            value for translations in texts.values() for value in translations.values()
+        ]
         self.assertFalse([value for value in said if "Nextcloud" in str(value)])
-        welcome = [v for k, v in texts["custom_apps/spreed/l10n/es.json"].items() if k.startswith("# Welcome to")]
-        self.assertTrue(welcome and welcome[0].startswith("# Bienvenido/a a Talk"), welcome)
+        welcome = [
+            v
+            for k, v in texts["custom_apps/spreed/l10n/es.json"].items()
+            if k.startswith("# Welcome to")
+        ]
+        self.assertTrue(
+            welcome and welcome[0].startswith("# Bienvenido/a a Talk"), welcome
+        )
 
     def test_the_browser_texts_are_built_once_the_theme_is_in_place(self):
         self.assertIn("apsconecta", self.suite.texts_built[-1]["themes"])
 
     def test_everyones_personal_settings_link_the_source_code_and_its_licence(self):
-        notice = self.theme["apps/settings/templates/settings/personal/development.notice.php"].decode()
+        notice = self.theme[
+            "apps/settings/templates/settings/personal/development.notice.php"
+        ].decode()
         self.assertIn('href="https://github.com/APS-Conecta/gestion-aio"', notice)
         self.assertIn('href="https://www.gnu.org/licenses/agpl-3.0.html"', notice)
         self.assertNotIn("nextcloud.com", notice)
@@ -3859,18 +5766,27 @@ class CustomMenu(InstallTest):
         self.install()
         self.until("done")
         menu = self.suite.apps["side_menu"]
-        self.assertEqual((menu["background-color"], menu["background-color-to"]), (TOKENS["--aps-violet-dark"],) * 2)
+        self.assertEqual(
+            (menu["background-color"], menu["background-color-to"]),
+            (TOKENS["--aps-violet-dark"],) * 2,
+        )
 
-    def test_without_its_app_the_menu_and_the_apps_step_fail_naming_it_and_every_other_step_goes_on(self):
+    def test_without_its_app_the_menu_and_the_apps_step_fail_naming_it_and_every_other_step_goes_on(
+        self,
+    ):
         self.suite.store.remove("side_menu")
         self.claim()
         self.install()
         steps = self.steps(install := self.until("failed"))
         for step in (APPS_STEP, MENU):
             self.assertEqual(steps[step][0], "failed", step)
-            self.assertIn(f"«{apps.BY_ID['side_menu']['name']}»: ", steps[step][1], step)
+            self.assertIn(
+                f"«{apps.BY_ID['side_menu']['name']}»: ", steps[step][1], step
+            )
         self.assertEqual(self.named(install, "green"), set(steps) - {APPS_STEP, MENU})
-        self.assertNotIn("side_menu", self.suite.apps, "nothing configures an app that is not there")
+        self.assertNotIn(
+            "side_menu", self.suite.apps, "nothing configures an app that is not there"
+        )
 
 
 SEARCH, ANTIVIRUS = "Índice de búsqueda de texto completo", "Antivirus"
@@ -3881,36 +5797,55 @@ class SearchAndAntivirus(InstallTest):
     whose files provider is the Suite manifest's fork in place of AIO's store copy, and the antivirus deletes the
     infected files it finds. When AIO turned their apps off, each step fails saying so and every other step goes on."""
 
-    def test_instalar_builds_the_index_and_upgrades_aios_files_provider_to_the_fork(self):
+    def test_instalar_builds_the_index_and_upgrades_aios_files_provider_to_the_fork(
+        self,
+    ):
         self.claim()
         self.install()
         self.until("done")
         self.assertTrue(self.suite.indexed)
         self.assertIn("files_fulltextsearch", [app for app, _ in self.suite.unpacked])
-        self.assertEqual((self.suite.apps["files_fulltextsearch"]["enabled"], self.suite.outdated), ("yes", set()),
-                         "Nextcloud upgraded its copy to the fork as it enabled the app again: no upgrade is pending")
+        self.assertEqual(
+            (self.suite.apps["files_fulltextsearch"]["enabled"], self.suite.outdated),
+            ("yes", set()),
+            "Nextcloud upgraded its copy to the fork as it enabled the app again: no upgrade is pending",
+        )
 
     def test_the_antivirus_deletes_the_infected_files_it_finds(self):
         self.claim()
         self.install()
         self.until("done")
-        self.assertEqual(self.suite.apps["files_antivirus"]["av_infected_action"], "delete")
+        self.assertEqual(
+            self.suite.apps["files_antivirus"]["av_infected_action"], "delete"
+        )
 
-    def test_an_app_aio_turned_off_fails_its_step_saying_so_and_every_other_step_goes_on(self):
+    def test_an_app_aio_turned_off_fails_its_step_saying_so_and_every_other_step_goes_on(
+        self,
+    ):
         for app in ("files_antivirus", "fulltextsearch"):
             self.suite.apps[app]["enabled"] = "no"
         self.claim()
         self.install()
         steps = self.steps(install := self.until("failed"))
         self.assertIn("ClamAV no respondió a tiempo", steps[ANTIVIRUS][1])
-        self.assertIn("búsqueda de texto completo porque su contenedor no respondió a tiempo", steps[SEARCH][1])
+        self.assertIn(
+            "búsqueda de texto completo porque su contenedor no respondió a tiempo",
+            steps[SEARCH][1],
+        )
         self.assertEqual(self.named(install, "failed"), {SEARCH, ANTIVIRUS})
         self.assertFalse(self.suite.indexed)
 
-    def test_a_corrupted_fork_release_fails_the_search_step_naming_the_fork_and_why(self):
-        fork, package = apps.BY_ID["files_fulltextsearch"], "files_fulltextsearch.tar.gz"
+    def test_a_corrupted_fork_release_fails_the_search_step_naming_the_fork_and_why(
+        self,
+    ):
+        fork, package = (
+            apps.BY_ID["files_fulltextsearch"],
+            "files_fulltextsearch.tar.gz",
+        )
         tag, assets = next(iter(self.suite.app_releases[fork["repo"]].items()))
-        self.suite.app_releases[fork["repo"]] = {tag: {**assets, package: assets[package] + b"\0"}}
+        self.suite.app_releases[fork["repo"]] = {
+            tag: {**assets, package: assets[package] + b"\0"}
+        }
         self.claim()
         self.install()
         status, reason = self.steps(self.until("failed"))[SEARCH]
@@ -3926,17 +5861,35 @@ class Office(InstallTest):
     """Nextcloud's own Office entry, on for every staff member, and Euro-Office, which AIO's Nextcloud container
     installs, opening its documents by default; Nextcloud and Euro-Office reach each other inside the suite."""
 
-    def test_instalar_opens_the_office_entry_to_everyone_with_euro_office_as_its_editor(self):
-        self.suite.apps["office"]["enabled"] = '["admin"]'  # only an admin group would see the entry
+    def test_instalar_opens_the_office_entry_to_everyone_with_euro_office_as_its_editor(
+        self,
+    ):
+        self.suite.apps["office"]["enabled"] = (
+            '["admin"]'  # only an admin group would see the entry
+        )
         self.claim()
         self.install()
         self.assertEqual(self.steps(self.until("done"))[OFFICE], ("green", None))
         eurooffice = self.suite.apps["eurooffice"]
-        self.assertEqual((self.suite.apps["office"]["enabled"], eurooffice["enabled"]), ("yes", "yes"))
+        self.assertEqual(
+            (self.suite.apps["office"]["enabled"], eurooffice["enabled"]),
+            ("yes", "yes"),
+        )
         odf = {"odt": True, "ods": True, "odp": True}
-        self.assertEqual((json.loads(eurooffice["defFormats"]), json.loads(eurooffice["editFormats"])), (odf, odf))
-        self.assertEqual((eurooffice["DocumentServerInternalUrl"], eurooffice["StorageUrl"]),
-                         ("http://nextcloud-aio-eurooffice/", "http://nextcloud-aio-apache.nextcloud-aio:23973/"))
+        self.assertEqual(
+            (
+                json.loads(eurooffice["defFormats"]),
+                json.loads(eurooffice["editFormats"]),
+            ),
+            (odf, odf),
+        )
+        self.assertEqual(
+            (eurooffice["DocumentServerInternalUrl"], eurooffice["StorageUrl"]),
+            (
+                "http://nextcloud-aio-eurooffice/",
+                "http://nextcloud-aio-apache.nextcloud-aio:23973/",
+            ),
+        )
 
     def test_office_waits_for_euro_office_to_answer_nextcloud(self):
         self.claim()
@@ -3954,8 +5907,20 @@ class Listo(InstallTest):
     session stop working and the Provisionador stops."""
 
     def command(self, *args):
-        r = subprocess.run([sys.executable, "-B", str(HERE / "provisionador.py"), *args, "--state", str(self.state)],
-                           capture_output=True, check=False, text=True, timeout=60)
+        r = subprocess.run(
+            [
+                sys.executable,
+                "-B",
+                str(HERE / "provisionador.py"),
+                *args,
+                "--state",
+                str(self.state),
+            ],
+            capture_output=True,
+            check=False,
+            text=True,
+            timeout=60,
+        )
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         return r.stdout
 
@@ -3976,10 +5941,18 @@ class Listo(InstallTest):
         status, body = self.browser.request("POST", "/api/close", {})
         self.assertEqual(status, 200)
         passwords = body["passwords"]
-        for text in (f"https://{NAME}", "admin", FakeSuite.ADMINISTRATOR, FakeSuite.PASSPHRASE):
+        for text in (
+            f"https://{NAME}",
+            "admin",
+            FakeSuite.ADMINISTRATOR,
+            FakeSuite.PASSPHRASE,
+        ):
             self.assertIn(text, passwords)
         kept = self.state / "contrasenas.txt"
-        self.assertEqual((kept.read_text(encoding="utf-8"), kept.stat().st_mode & 0o777), (passwords, 0o600))
+        self.assertEqual(
+            (kept.read_text(encoding="utf-8"), kept.stat().st_mode & 0o777),
+            (passwords, 0o600),
+        )
         self.thread.join(5)
         self.assertFalse(self.thread.is_alive(), "the Provisionador stops")
 
@@ -3993,16 +5966,23 @@ class Listo(InstallTest):
         self.assertNotIn("#", printed)
         self.assertIn("se cerró", self.command("serve"))
 
-    def test_the_passwords_file_lists_the_backup_encryption_password_aio_holds_to_restore_a_backup(self):
+    def test_the_passwords_file_lists_the_backup_encryption_password_aio_holds_to_restore_a_backup(
+        self,
+    ):
         self.suite.backup_password = "cifrado-que-aio-genero"
         self.claim()
         self.install()
         self.until("done")
         passwords = self.browser.request("POST", "/api/close", {})[1]["passwords"]
-        self.assertIn("\nCopias de seguridad: contraseña necesaria para restaurar una copia en este u otro servidor\n"
-                      "  Contraseña de cifrado: cifrado-que-aio-genero\n", passwords)
+        self.assertIn(
+            "\nCopias de seguridad: contraseña necesaria para restaurar una copia en este u otro servidor\n"
+            "  Contraseña de cifrado: cifrado-que-aio-genero\n",
+            passwords,
+        )
 
-    def test_without_the_backup_encryption_password_the_passwords_file_says_so_and_is_not_written(self):
+    def test_without_the_backup_encryption_password_the_passwords_file_says_so_and_is_not_written(
+        self,
+    ):
         self.suite.backup_password = None
         self.claim()
         self.install()
@@ -4018,8 +5998,10 @@ class Listo(InstallTest):
         self.suite.backup_password = FakeSuite.BACKUP_PASSWORD
         self.install()
         self.until("done")
-        self.assertIn(f"  Contraseña de cifrado: {FakeSuite.BACKUP_PASSWORD}\n",
-                      self.browser.request("POST", "/api/close", {})[1]["passwords"])
+        self.assertIn(
+            f"  Contraseña de cifrado: {FakeSuite.BACKUP_PASSWORD}\n",
+            self.browser.request("POST", "/api/close", {})[1]["passwords"],
+        )
 
 
 class Resume(WizardTest):
@@ -4046,7 +6028,9 @@ class Resume(WizardTest):
 class LargeRegister(WizardTest):
     REGISTER = HEADER + "".join(
         f"99{i:04},PSR,Posta de Salud Rural {i:02},Camino {i},13101,Santiago,13,Metropolitana de Santiago,"
-        f"Servicio de Salud Metropolitano Central,Municipal,-33.4,-70.6\n" for i in range(1100, 1160))
+        f"Servicio de Salud Metropolitano Central,Municipal,-33.4,-70.6\n"
+        for i in range(1100, 1160)
+    )
 
     def test_a_search_answers_the_first_fifty_rows_and_the_total(self):
         status, body = self.operator().get("/api/establishments?type=PSR")
@@ -4057,26 +6041,38 @@ class FilesDiskUpgrade(UpgradeTest):
     """An upgrade keeps the files where the install put them; a server installed before «Almacenamiento» existed, with
     no storage choice stored, keeps them in AIO's own volume and its backup in the backup folder."""
 
-    def test_a_server_with_no_stored_choice_keeps_aios_own_volume_and_the_backup_folder(self):
+    def test_a_server_with_no_stored_choice_keeps_aios_own_volume_and_the_backup_folder(
+        self,
+    ):
         self.installed()
         with provisionador.State(self.state).change() as held:
             held.pop("storage", None)
         self.suite.found_disks.append(disk("data"))
         self.upgraded()
-        self.assertEqual((self.suite.mounts, self.suite.files_in, self.suite.restarts), ([], None, 0))
+        self.assertEqual(
+            (self.suite.mounts, self.suite.files_in, self.suite.restarts), ([], None, 0)
+        )
         self.assertEqual(self.suite.backup, ("/var/backups/aps-conecta", "06:00"))
 
     def test_the_files_disk_and_aios_data_folder_are_kept_as_they_are(self):
         self.suite.found_disks.append(disk("data"))
         self.installed("data")
         self.upgraded()
-        self.assertEqual((self.suite.mounts, self.suite.files_in, self.suite.restarts),
-                         ([("data", "/mnt/aps-conecta/data")], "/mnt/aps-conecta/data/aps-conecta/archivos", 1))
+        self.assertEqual(
+            (self.suite.mounts, self.suite.files_in, self.suite.restarts),
+            (
+                [("data", "/mnt/aps-conecta/data")],
+                "/mnt/aps-conecta/data/aps-conecta/archivos",
+                1,
+            ),
+        )
 
     def test_a_files_disk_now_mounted_elsewhere_never_moves_aios_data_folder(self):
         self.suite.found_disks.append(disk("data"))
         self.installed("data")
-        self.suite.found_disks[-1]["mounted"] = "/srv/datos"  # an administrator mounted it there after «Listo»
+        self.suite.found_disks[-1]["mounted"] = (
+            "/srv/datos"  # an administrator mounted it there after «Listo»
+        )
         self.assertEqual(self.upgrade(), 0)
         self.start()
         self.browser = self.operator()
@@ -4084,7 +6080,10 @@ class FilesDiskUpgrade(UpgradeTest):
         reason = self.steps(install)["Almacenamiento"][1]
         self.assertIn("/mnt/aps-conecta/data/aps-conecta/archivos", reason)
         self.assertIn("Reintentar", reason)
-        self.assertEqual((self.suite.files_in, self.suite.restarts), ("/mnt/aps-conecta/data/aps-conecta/archivos", 1))
+        self.assertEqual(
+            (self.suite.files_in, self.suite.restarts),
+            ("/mnt/aps-conecta/data/aps-conecta/archivos", 1),
+        )
 
 
 class BackupUpgrade(UpgradeTest):
@@ -4098,33 +6097,51 @@ class BackupUpgrade(UpgradeTest):
         """After «Listo», an administrator moved the backup on AIO's page, and AIO's backup ran there once."""
         self.suite.backup, self.suite.repository = (destination, "03:30"), destination
 
-    def test_a_destination_changed_on_aios_page_to_another_folder_is_kept_untested(self):
+    def test_a_destination_changed_on_aios_page_to_another_folder_is_kept_untested(
+        self,
+    ):
         self.installed()
         self.changed_on_aios_page("/mnt/usb/copias-aio")
-        self.suite.unwritable.add("/mnt/usb/copias-aio")  # its disk is not plugged in while the upgrade runs
+        self.suite.unwritable.add(
+            "/mnt/usb/copias-aio"
+        )  # its disk is not plugged in while the upgrade runs
         self.upgraded()
-        self.assertEqual((self.suite.backup, self.suite.repository),
-                         (("/mnt/usb/copias-aio", "06:00"), "/mnt/usb/copias-aio"))
+        self.assertEqual(
+            (self.suite.backup, self.suite.repository),
+            (("/mnt/usb/copias-aio", "06:00"), "/mnt/usb/copias-aio"),
+        )
         self.assertNotIn("/mnt/usb/copias-aio", self.suite.tested)
-        self.assertIn("Copia de seguridad: sigue en /mnt/usb/copias-aio, donde AIO la guarda.",
-                      self.texts(provisionador.State(self.state).read()["install"]))
+        self.assertIn(
+            "Copia de seguridad: sigue en /mnt/usb/copias-aio, donde AIO la guarda.",
+            self.texts(provisionador.State(self.state).read()["install"]),
+        )
 
-    def test_a_destination_changed_on_aios_page_to_another_computer_is_kept_untested(self):
+    def test_a_destination_changed_on_aios_page_to_another_computer_is_kept_untested(
+        self,
+    ):
         self.installed()
         self.changed_on_aios_page(self.SSH)
-        self.suite.remote_answer = "unreachable"  # the other computer is off while the upgrade runs
+        self.suite.remote_answer = (
+            "unreachable"  # the other computer is off while the upgrade runs
+        )
         self.upgraded()
-        self.assertEqual((self.suite.backup, self.suite.repository), ((self.SSH, "06:00"), self.SSH))
+        self.assertEqual(
+            (self.suite.backup, self.suite.repository), ((self.SSH, "06:00"), self.SSH)
+        )
         self.assertNotIn(self.SSH, self.suite.tested)
 
-    def test_a_backup_disk_replaced_on_aios_page_and_unplugged_no_longer_holds_up_the_upgrade(self):
+    def test_a_backup_disk_replaced_on_aios_page_and_unplugged_no_longer_holds_up_the_upgrade(
+        self,
+    ):
         self.suite.found_disks.append(disk("usb", usb=True))
         self.installed(FakeSuite.SYSTEM_DISK["id"], {"disk": "usb"})
         self.changed_on_aios_page("/srv/copias-aio")
         self.suite.found_disks.pop()  # the install's backup disk, unplugged
         self.upgraded()
-        self.assertEqual((self.suite.mounts, self.suite.backup),
-                         ([("usb", "/mnt/aps-conecta/usb")], ("/srv/copias-aio", "06:00")))
+        self.assertEqual(
+            (self.suite.mounts, self.suite.backup),
+            ([("usb", "/mnt/aps-conecta/usb")], ("/srv/copias-aio", "06:00")),
+        )
 
     def reopened(self):
         """The upgrade, its Provisionador restarted and the operator's browser on the reopened wizard."""
@@ -4132,28 +6149,40 @@ class BackupUpgrade(UpgradeTest):
         self.start()
         self.browser = self.operator()
 
-    def test_the_reopened_wizard_shows_aios_destination_and_leaves_it_to_aios_page(self):
-        self.suite.found_disks.append(disk("usb", usb=True, mounted="/mnt/usb", at_boot=True))
+    def test_the_reopened_wizard_shows_aios_destination_and_leaves_it_to_aios_page(
+        self,
+    ):
+        self.suite.found_disks.append(
+            disk("usb", usb=True, mounted="/mnt/usb", at_boot=True)
+        )
         self.installed(FakeSuite.SYSTEM_DISK["id"])
         self.changed_on_aios_page("/mnt/usb/copias-aio")
         self.reopened()
         storage = self.browser.get("/api/storage")[1]
-        self.assertEqual((storage["backups"], storage["backups_locked"], storage["same_disk"]),
-                         ({"kept": "/mnt/usb/copias-aio"}, True, False))
+        self.assertEqual(
+            (storage["backups"], storage["backups_locked"], storage["same_disk"]),
+            ({"kept": "/mnt/usb/copias-aio"}, True, False),
+        )
         status, body = self.choose(backups={"folder": True})
         self.assertEqual(status, 409, body)
         self.assertIn("se cambia en la página de AIO", body["error"])
         self.until("done")
         self.assertEqual(self.suite.backup, ("/mnt/usb/copias-aio", "06:00"))
 
-    def test_a_one_disk_server_s_kept_backup_still_warns_that_it_shares_the_files_disk(self):
+    def test_a_one_disk_server_s_kept_backup_still_warns_that_it_shares_the_files_disk(
+        self,
+    ):
         self.installed()
         with provisionador.State(self.state).change() as held:
             held.pop("storage", None)  # installed before «Almacenamiento»
         self.reopened()
         storage = self.browser.get("/api/storage")[1]
-        self.assertEqual((storage["backups"], storage["same_disk"]), ({"kept": "/var/backups/aps-conecta"}, True))
+        self.assertEqual(
+            (storage["backups"], storage["same_disk"]),
+            ({"kept": "/var/backups/aps-conecta"}, True),
+        )
         self.until("done")
+
 
 if __name__ == "__main__":
     unittest.main()

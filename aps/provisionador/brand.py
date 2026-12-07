@@ -12,7 +12,9 @@ import re
 import sys
 from pathlib import Path
 
-FOLDER = Path(__file__).resolve().parents[1] / "brand"  # aps/brand, or brand/ in the bundle
+FOLDER = (
+    Path(__file__).resolve().parents[1] / "brand"
+)  # aps/brand, or brand/ in the bundle
 DECLARATION = re.compile(r"(--aps-[a-z0-9-]+)\s*:\s*([^;]+?)\s*;")
 TOKEN = re.compile(r"var\((--aps-[a-z0-9-]+)\)")
 MOTTO = "La salud que compartimos es la que mejora"
@@ -20,7 +22,9 @@ MOTTO = "La salud que compartimos es la que mejora"
 
 def tokens():
     """Each token of the brand token file, by its name, with its value."""
-    return dict(DECLARATION.findall((FOLDER / "tokens.css").read_text(encoding="utf-8")))
+    return dict(
+        DECLARATION.findall((FOLDER / "tokens.css").read_text(encoding="utf-8"))
+    )
 
 
 def render(text):

@@ -17,19 +17,26 @@ import contextlib
 import threading
 import time
 
+from suite import NOT_STARTED, Unreachable
+
 from steps import POLL, until
 from steps.components import named
-from suite import NOT_STARTED, Unreachable
 
 NAME = "Inicio de la suite"
 NEEDS = ("components", "backups", "storage")
 APACHE = "nextcloud-aio-apache"
 WAIT = 15 * 60  # seconds: as long as AIO's start may take
 HEARTBEAT = 2 * 60  # seconds the log may stay silent while a container does not run
-NOT_RUNNING = ("Estos contenedores de la suite no quedaron en ejecución: {}. Presione «Reintentar»; si vuelve a "
-               "ocurrir, contacte a APS Conecta.")
+NOT_RUNNING = (
+    "Estos contenedores de la suite no quedaron en ejecución: {}. Presione «Reintentar»; si vuelve a "
+    "ocurrir, contacte a APS Conecta."
+)
 CONTAINER_LINE = "Contenedor «{}»: {}."
-STATES = {"stopped": "en espera", "starting": "iniciando", "running": "en ejecución"}  # as the progress shows them
+STATES = {
+    "stopped": "en espera",
+    "starting": "iniciando",
+    "running": "en ejecución",
+}  # as the progress shows them
 DOWNLOADING = "AIO descarga su imagen"
 STARTING = NAME + ": AIO descarga e inicia los contenedores; {} de {} en ejecución."
 STARTED = NAME + ": AIO inició todos los contenedores."
@@ -57,7 +64,12 @@ class Reader:
     """The step's readings of the containers, with what they tell the install's log."""
 
     def __init__(self, context):
-        self.context, self.seen, self.answered, self.at = context, {}, False, time.monotonic()
+        self.context, self.seen, self.answered, self.at = (
+            context,
+            {},
+            False,
+            time.monotonic(),
+        )
 
     def log(self, text):
         self.context.log(text)
@@ -70,8 +82,11 @@ class Reader:
                 self.log(CONTAINER_LINE.format(named(c), STATES[c["state"]]))
         self.seen = listed
         if (waiting := late(listed)) and time.monotonic() - self.at >= HEARTBEAT:
-            self.log(LATE.format(", ".join(waiting)) if self.answered
-                     else STARTING.format(len(listed) - len(waiting), len(listed)))
+            self.log(
+                LATE.format(", ".join(waiting))
+                if self.answered
+                else STARTING.format(len(listed) - len(waiting), len(listed))
+            )
         return listed
 
     def downloading(self, container):
@@ -91,7 +106,9 @@ def reading(read):
 
     def poll():
         while not done.wait(POLL):
-            with contextlib.suppress(Unreachable):  # the progress says why; the next reading asks again
+            with contextlib.suppress(
+                Unreachable
+            ):  # the progress says why; the next reading asks again
                 read()
 
     thread = threading.Thread(target=poll, daemon=True)
@@ -108,7 +125,9 @@ def run(context):
     listed = read()
     if started(listed):
         read.started()
-    elif "start" in context.interrupted and any(c["state"] != "stopped" for c in listed.values()):
+    elif "start" in context.interrupted and any(
+        c["state"] != "stopped" for c in listed.values()
+    ):
         if not started(until(read, started, WAIT)):
             return [NOT_STARTED]
         read.started()

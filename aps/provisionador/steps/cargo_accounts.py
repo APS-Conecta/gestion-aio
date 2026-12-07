@@ -6,26 +6,33 @@ set a temporary password for any staff member, the jefaturas' of the recovery gr
 passwords are out of their reach; no other account is a group admin, but what an upgrade keeps of the group admins
 administrators made after «Listo» (`steps.kept`). An account that exists keeps its password."""
 
-import steps
 import teams
+
+import steps
 from steps import passwords
 from steps.groups import members
 
 NAME = "Cuentas de cargo"
 NEEDS = ("groups",)
-MISSING = ("Estas cuentas de cargo no existen o no están en sus grupos: {}. Presione «Reintentar»; si vuelve a "
-           "ocurrir, contacte a APS Conecta.")
-GROUP_ADMINS = ("Los administradores de grupo de estas cuentas no quedaron como los declara «Equipos» (solo las "
-                "cuentas de cargo: las de director y subdirector, de «Todo el personal»; las demás, solo de «Personal "
-                "fuera del equipo directivo»): {}. Presione «Reintentar»; si vuelve a ocurrir, contacte a APS "
-                "Conecta.")
+MISSING = (
+    "Estas cuentas de cargo no existen o no están en sus grupos: {}. Presione «Reintentar»; si vuelve a "
+    "ocurrir, contacte a APS Conecta."
+)
+GROUP_ADMINS = (
+    "Los administradores de grupo de estas cuentas no quedaron como los declara «Equipos» (solo las "
+    "cuentas de cargo: las de director y subdirector, de «Todo el personal»; las demás, solo de «Personal "
+    "fuera del equipo directivo»): {}. Presione «Reintentar»; si vuelve a ocurrir, contacte a APS "
+    "Conecta."
+)
 KIND = "group_admins"  # in the record: the groups each cargo account was made a group admin of, by its username
 
 
 def declared_admins(context):
     """The groups each cargo account administers, by its username, as teams.py declares them."""
-    return {account["user"]: account["administers"]
-            for account in teams.cargo_accounts(context.teams, context.centre["type"])}
+    return {
+        account["user"]: account["administers"]
+        for account in teams.cargo_accounts(context.teams, context.centre["type"])
+    }
 
 
 def group_admin_changes(context):
@@ -34,13 +41,25 @@ def group_admin_changes(context):
     an upgrade keeps (`steps.kept`)."""
     declared, held = declared_admins(context), context.suite.group_admins()
     kept = steps.kept(context, KIND, held)
-    wanted = {user: sorted({*declared.get(user, []), *kept.get(user, [])}) for user in declared.keys() | held.keys()}
-    return {user: groups for user, groups in sorted(wanted.items()) if groups != sorted(held.get(user, []))}
+    wanted = {
+        user: sorted({*declared.get(user, []), *kept.get(user, [])})
+        for user in declared.keys() | held.keys()
+    }
+    return {
+        user: groups
+        for user, groups in sorted(wanted.items())
+        if groups != sorted(held.get(user, []))
+    }
 
 
 def run(context):
-    suite, accounts = context.suite, teams.cargo_accounts(context.teams, context.centre["type"])
-    first = passwords.first(context, {account["user"]: account["name"] for account in accounts})
+    suite, accounts = (
+        context.suite,
+        teams.cargo_accounts(context.teams, context.centre["type"]),
+    )
+    first = passwords.first(
+        context, {account["user"]: account["name"] for account in accounts}
+    )
     held = members(suite)
     for account in accounts:
         suite.add_user(account["user"], account["name"], first[account["user"]])
@@ -54,8 +73,14 @@ def run(context):
 
 def check(context):
     held = members(context.suite)
-    missing = [account["user"] for account in teams.cargo_accounts(context.teams, context.centre["type"])
-               if any(account["user"] not in held.get(group, ()) for group in account["groups"])]
+    missing = [
+        account["user"]
+        for account in teams.cargo_accounts(context.teams, context.centre["type"])
+        if any(
+            account["user"] not in held.get(group, ()) for group in account["groups"]
+        )
+    ]
     changes = group_admin_changes(context)
     return ([MISSING.format(", ".join(missing))] if missing else []) + (
-        [GROUP_ADMINS.format(", ".join(changes))] if changes else [])
+        [GROUP_ADMINS.format(", ".join(changes))] if changes else []
+    )

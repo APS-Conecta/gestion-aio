@@ -7,8 +7,14 @@ from steps import configure, differences
 
 NAME = "Idioma y formato regional"
 NEEDS = ("start",)
-SETTINGS = {"system": {"default_language": "es", "force_language": "es", "default_locale": "es_CL",
-                       "default_phone_region": "CL"}}
+SETTINGS = {
+    "system": {
+        "default_language": "es",
+        "force_language": "es",
+        "default_locale": "es_CL",
+        "default_phone_region": "CL",
+    }
+}
 
 
 def run(context):

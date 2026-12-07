@@ -9,8 +9,10 @@ from steps import until
 NAME = "Dirección de la suite"
 NEEDS = ()
 WAIT = 10 * 60  # seconds; a certificate usually takes a minute or two
-SILENT = ("La suite todavía no responde en https://{} con su certificado. Presione «Reintentar» en unos minutos; si "
-          "vuelve a ocurrir, contacte a APS Conecta.")
+SILENT = (
+    "La suite todavía no responde en https://{} con su certificado. Presione «Reintentar» en unos minutos; si "
+    "vuelve a ocurrir, contacte a APS Conecta."
+)
 
 
 def run(context):
@@ -18,5 +20,7 @@ def run(context):
 
 
 def check(context):
-    answers = until(lambda: context.suite.answers(context.name, context.inside), bool, WAIT)
+    answers = until(
+        lambda: context.suite.answers(context.name, context.inside), bool, WAIT
+    )
     return [] if answers else [SILENT.format(context.name)]

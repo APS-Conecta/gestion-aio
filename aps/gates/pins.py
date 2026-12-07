@@ -23,11 +23,18 @@ TAG = re.compile(r"[a-z0-9][a-z0-9._-]*(/[a-z0-9][a-z0-9._-]*)?:[a-z0-9._-]+")
 
 def definitions(repo):
     """php/containers.json and the community containers' definitions the keep-list declares."""
-    listed = [line.split()[0] for line in (repo / KEEP_LIST).read_text(encoding="utf-8").splitlines()
-              if line.startswith("community-containers/")]
+    listed = [
+        line.split()[0]
+        for line in (repo / KEEP_LIST).read_text(encoding="utf-8").splitlines()
+        if line.startswith("community-containers/")
+    ]
     found = [repo / "php/containers.json"]
     for path in listed:
-        found += sorted((repo / path).glob("*.json")) if path.endswith("/") else [repo / path]
+        found += (
+            sorted((repo / path).glob("*.json"))
+            if path.endswith("/")
+            else [repo / path]
+        )
     return found
 
 
@@ -37,11 +44,18 @@ def problems(repo):
         for service in json.loads(path.read_text(encoding="utf-8"))["aio_services_v1"]:
             image, tag = service["image"], service["image_tag"]
             if not (image.startswith(OURS) or DIGEST.fullmatch(tag)):
-                found.append(f"{path.relative_to(repo)}: {service['container_name']} runs {image}:{tag}, not pinned "
-                             "by digest")
+                found.append(
+                    f"{path.relative_to(repo)}: {service['container_name']} runs {image}:{tag}, not pinned "
+                    "by digest"
+                )
     model = json.loads((repo / MODEL).read_text(encoding="utf-8"))
-    if not (TAG.fullmatch(str(model.get("model"))) and DIGEST.fullmatch(str(model.get("digest")))):
-        found.append(f"{MODEL}: {model.get('model')} is not pinned by its tag and digest")
+    if not (
+        TAG.fullmatch(str(model.get("model")))
+        and DIGEST.fullmatch(str(model.get("digest")))
+    ):
+        found.append(
+            f"{MODEL}: {model.get('model')} is not pinned by its tag and digest"
+        )
     return found
 
 

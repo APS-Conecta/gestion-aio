@@ -44,8 +44,6 @@ from types import SimpleNamespace
 from typing import ClassVar
 from urllib.parse import parse_qs
 
-import brand
-import deis
 import disks
 import runner
 import spreadsheet
@@ -54,75 +52,136 @@ from steps import apps, components, local_ai, passwords, people
 from steps import backups as steps_backups
 from suite import Suite, Taken, Unreachable
 
+import brand
+import deis
+
 HERE = Path(__file__).resolve().parent
-CONTENT_TYPES = {".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf-8",
-                 ".js": "text/javascript; charset=utf-8", ".woff2": "font/woff2"}
+CONTENT_TYPES = {
+    ".html": "text/html; charset=utf-8",
+    ".css": "text/css; charset=utf-8",
+    ".js": "text/javascript; charset=utf-8",
+    ".woff2": "font/woff2",
+}
 # The page and what it loads, by name, with the brand token file and its fonts: no request path is ever joined to a
 # directory.
-STATIC = {f"/{p.name}": p for d in (HERE / "www", brand.FOLDER) for p in d.iterdir() if p.suffix in CONTENT_TYPES}
+STATIC = {
+    f"/{p.name}": p
+    for d in (HERE / "www", brand.FOLDER)
+    for p in d.iterdir()
+    if p.suffix in CONTENT_TYPES
+}
 STATIC["/"] = HERE / "www" / "index.html"
 # connect-src: the browser-side check that this computer opens the suite at its name.
-CSP = ("default-src 'self'; img-src 'self' data: https://tile.openstreetmap.org; "
-       "connect-src 'self' https://*.gestion.apsconecta.cl; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
+CSP = (
+    "default-src 'self'; img-src 'self' data: https://tile.openstreetmap.org; "
+    "connect-src 'self' https://*.gestion.apsconecta.cl; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+)
 STATE_DIR = Path("/var/lib/aps-conecta/provisionador")
-SERVICES = HERE.parent / "services.json"  # the release's name service and ACME directory
+SERVICES = (
+    HERE.parent / "services.json"
+)  # the release's name service and ACME directory
 VERSION = HERE.parent / "VERSION"  # the release's tag
-PORT = 8081  # clear of AIO's 80, 8080 and 8443 and the suite's 443 (Talk's TURN included)
+PORT = (
+    8081  # clear of AIO's 80, 8080 and 8443 and the suite's 443 (Talk's TURN included)
+)
 COOKIE = "__Host-session"
 MAX_BODY = 1024 * 1024 * 4 // 3  # a people spreadsheet of about 8,000 people, in base64
 
 NOT_JSON = "La solicitud no es JSON válido."
 NO_SESSION = "Abra el enlace que mostró el comando de instalación."
-LINK_REFUSED = ("Este enlace ya se usó o fue reemplazado. Para obtener uno nuevo, vuelva a ejecutar el "
-                "comando de instalación en el servidor.")
+LINK_REFUSED = (
+    "Este enlace ya se usó o fue reemplazado. Para obtener uno nuevo, vuelva a ejecutar el "
+    "comando de instalación en el servidor."
+)
 NO_CENTRE = "Elija primero el centro en «Centro»."
-IN_USE = ("La dirección {} ya está en uso por otra instalación. Si este establecimiento ya tenía una instalación, "
-          "APS Conecta puede liberarla; después presione «Reintentar».")
+IN_USE = (
+    "La dirección {} ya está en uso por otra instalación. Si este establecimiento ya tenía una instalación, "
+    "APS Conecta puede liberarla; después presione «Reintentar»."
+)
 CENTRE_KEPT = "El centro ya no puede cambiarse: su dirección, {}, ya se obtuvo."
 NO_ADDRESS = "Obtenga primero la dirección del centro en «Dirección»."
 TEAMS_KEPT = "Los equipos ya no pueden cambiarse: se presionó «Instalar»."
 DISK_GONE = "Ese disco ya no está en el servidor. Vuelva a abrir «Almacenamiento» para ver sus discos de ahora."
 NOT_FOR_FILES = "Ese disco no puede guardar los archivos del personal: {}."
 FILES_KEPT = "El disco de los archivos del personal ya no puede cambiarse: se presionó «Instalar»."
-NOT_A_DESTINATION = ("Indique dónde se guarda la copia de seguridad: la carpeta de copias de este servidor, un disco u otro "
-                     "computador.")
+NOT_A_DESTINATION = (
+    "Indique dónde se guarda la copia de seguridad: la carpeta de copias de este servidor, un disco u otro "
+    "computador."
+)
 NOT_FOR_BACKUP = "Ese lugar no puede guardar la copia de seguridad: {}."
 BACKUP_KEPT = "Tras «Listo», el destino de la copia de seguridad se cambia en la página de AIO, como explica el manual."
 STORAGE_BUSY = "Espere a que termine la instalación en curso para cambiar el destino de la copia de seguridad."
 BACKUP_LINE = "«Almacenamiento»: cambia el destino de la copia de seguridad."
-CHOOSE_BACKUP = "Elija en «Almacenamiento» dónde se guarda la copia de seguridad de cada noche."
-NO_BACKUP_DISK = ("Ningún disco del servidor tiene espacio suficiente para la copia de seguridad. Libere espacio o "
-                  "conecte otro disco y vuelva a abrir «Almacenamiento».")
-NO_FILES_DISK = ("Ningún disco del servidor tiene espacio suficiente para los archivos del personal. Libere espacio o "
-                 "conecte otro disco y vuelva a abrir «Almacenamiento».")
-NOT_SPREADSHEET = ("Suba la planilla del personal como libro de Excel (.xlsx), con su hoja «Personal», o como CSV "
-                   "delimitado por «;».")
+CHOOSE_BACKUP = (
+    "Elija en «Almacenamiento» dónde se guarda la copia de seguridad de cada noche."
+)
+NO_BACKUP_DISK = (
+    "Ningún disco del servidor tiene espacio suficiente para la copia de seguridad. Libere espacio o "
+    "conecte otro disco y vuelva a abrir «Almacenamiento»."
+)
+NO_FILES_DISK = (
+    "Ningún disco del servidor tiene espacio suficiente para los archivos del personal. Libere espacio o "
+    "conecte otro disco y vuelva a abrir «Almacenamiento»."
+)
+NOT_SPREADSHEET = (
+    "Suba la planilla del personal como libro de Excel (.xlsx), con su hoja «Personal», o como CSV "
+    "delimitado por «;»."
+)
 PEOPLE_KEPT = "La instalación terminó: el personal se administra ahora en «Cuentas», en APS Conecta Gestión."
 NOT_LISTED = "Marque en la lista del personal a las personas que retirará."
-FIRST_ADMIN = ("{} es el primer administrador y no puede retirarse. Marque a otra persona como primer administrador "
-               "en la planilla y súbala de nuevo.")
-PEOPLE_WRONG = "La planilla del personal tiene errores. Corríjalos en «Equipos» y súbala de nuevo."
+FIRST_ADMIN = (
+    "{} es el primer administrador y no puede retirarse. Marque a otra persona como primer administrador "
+    "en la planilla y súbala de nuevo."
+)
+PEOPLE_WRONG = (
+    "La planilla del personal tiene errores. Corríjalos en «Equipos» y súbala de nuevo."
+)
 NO_PEOPLE = "Suba en «Equipos» la planilla del personal, con su primer administrador."
 NOT_OFFERED = "Elija solo entre las aplicaciones opcionales que ofrece «Revisar»."
 NOT_AI = "Indique si la IA local queda activada o desactivada."
 AI_BUSY = "Espere a que termine la instalación en curso para activar o desactivar la IA local."
 AI_LINE = {True: "«IA local»: se activa.", False: "«IA local»: se desactiva."}
-NOT_LISTO = "El archivo de contraseñas se entrega en «Listo», cuando la instalación terminó."
-CLOSED = ("El asistente de instalación se cerró en «Listo»: APS Conecta Gestión está instalada en https://{}.\n"
-          "El archivo de contraseñas quedó en este servidor, legible solo por root: {}")
+NOT_LISTO = (
+    "El archivo de contraseñas se entrega en «Listo», cuando la instalación terminó."
+)
+CLOSED = (
+    "El asistente de instalación se cerró en «Listo»: APS Conecta Gestión está instalada en https://{}.\n"
+    "El archivo de contraseñas quedó en este servidor, legible solo por root: {}"
+)
 
 
 def plan(state):
     """The teams «Equipos» declared and, once the centre is chosen, what follows from them, named for its type: the
     cargo accounts, the groups by id, which name each person's cargo, the people the uploaded spreadsheet loads or its
     errors, and the usernames retired with «Retirar»; as «Equipos» and «Revisar» show them."""
-    declared, centre, retired = state.get("teams", []), state.get("centre"), state.get("retired", [])
+    declared, centre, retired = (
+        state.get("teams", []),
+        state.get("centre"),
+        state.get("retired", []),
+    )
     if not centre:
-        return {"teams": declared, "cargo_accounts": [], "groups": {}, "people": [], "errors": [], "retired": retired}
-    loaded, errors = spreadsheet.read(state.get("spreadsheet"), declared, centre["type"], retired)
-    return {"teams": declared, "cargo_accounts": [{"user": account["user"], "name": account["name"]}
-                                                  for account in teams.cargo_accounts(declared, centre["type"])],
-            "groups": teams.groups(centre["type"]), "people": loaded, "errors": errors, "retired": retired}
+        return {
+            "teams": declared,
+            "cargo_accounts": [],
+            "groups": {},
+            "people": [],
+            "errors": [],
+            "retired": retired,
+        }
+    loaded, errors = spreadsheet.read(
+        state.get("spreadsheet"), declared, centre["type"], retired
+    )
+    return {
+        "teams": declared,
+        "cargo_accounts": [
+            {"user": account["user"], "name": account["name"]}
+            for account in teams.cargo_accounts(declared, centre["type"])
+        ],
+        "groups": teams.groups(centre["type"]),
+        "people": loaded,
+        "errors": errors,
+        "retired": retired,
+    }
 
 
 def declared(state):
@@ -153,7 +212,9 @@ def json_object(data):
 
 
 def known(session, hashes):
-    return bool(session) and any(hmac.compare_digest(digest(session), h) for h in hashes)
+    return bool(session) and any(
+        hmac.compare_digest(digest(session), h) for h in hashes
+    )
 
 
 def random_code():
@@ -164,7 +225,7 @@ def random_code():
 def fingerprint(pem):
     """A certificate's SHA-256 fingerprint, AA:BB:…, as browsers show it."""
     h = hashlib.sha256(ssl.PEM_cert_to_DER_cert(pem)).hexdigest().upper()
-    return ":".join(h[i:i + 2] for i in range(0, len(h), 2))
+    return ":".join(h[i : i + 2] for i in range(0, len(h), 2))
 
 
 def lan_ip():
@@ -199,7 +260,9 @@ class State:
             data = self.read()
             yield data
             tmp = self.path.with_suffix(".tmp")
-            tmp.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
+            tmp.write_text(
+                json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8"
+            )
             os.replace(tmp, self.path)
 
 
@@ -210,10 +273,30 @@ def certificate(directory, host):
     crt, key = directory / "tls.crt", directory / "tls.key"
     if not (crt.exists() and key.exists()):
         names = dict.fromkeys(["127.0.0.1", lan_ip() if host == "0.0.0.0" else host])
-        subprocess.run(["openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256",
-                        "-nodes", "-days", "365", "-subj", "/O=APS Conecta/CN=APS Conecta Gestion",
-                        "-addext", "subjectAltName=" + ",".join(f"IP:{n}" for n in names),
-                        "-keyout", str(key), "-out", str(crt)], check=True, capture_output=True)
+        subprocess.run(
+            [
+                "openssl",
+                "req",
+                "-x509",
+                "-newkey",
+                "ec",
+                "-pkeyopt",
+                "ec_paramgen_curve:P-256",
+                "-nodes",
+                "-days",
+                "365",
+                "-subj",
+                "/O=APS Conecta/CN=APS Conecta Gestion",
+                "-addext",
+                "subjectAltName=" + ",".join(f"IP:{n}" for n in names),
+                "-keyout",
+                str(key),
+                "-out",
+                str(crt),
+            ],
+            check=True,
+            capture_output=True,
+        )
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     context.load_cert_chain(crt, key)
     return context, fingerprint(crt.read_text(encoding="ascii"))
@@ -257,7 +340,13 @@ class Provisionador:
             install = s.get("install")
         if install and runner.unfinished(install):
             runner.log(self.state, runner.RESUMED)
-            self.run_install({name for name, step in install["steps"].items() if step["status"] == "running"})
+            self.run_install(
+                {
+                    name
+                    for name, step in install["steps"].items()
+                    if step["status"] == "running"
+                }
+            )
         return httpd
 
     def has_session(self, session):
@@ -269,7 +358,11 @@ class Provisionador:
         the new session, if any."""
         code = body.get("link")
         with self.state.change() as s:
-            matches = isinstance(code, str) and s.get("link") and hmac.compare_digest(digest(code), s["link"])
+            matches = (
+                isinstance(code, str)
+                and s.get("link")
+                and hmac.compare_digest(digest(code), s["link"])
+            )
             if matches:
                 s["link"] = None
             if known(session, s.get("sessions", [])):
@@ -295,40 +388,74 @@ class Provisionador:
         """The plan as «Equipos» and «Revisar» show it, with the people a corrected spreadsheet drops though the install
         made their account, by username and name: «Reintentar» retires them."""
         found, centre = plan(state), state.get("centre")
-        made = people.made(self.state.dir, state.get("teams", []), centre["type"]) if centre else {}
+        made = (
+            people.made(self.state.dir, state.get("teams", []), centre["type"])
+            if centre
+            else {}
+        )
         listed = {person["user"] for person in found["people"]}
-        return {**found, "dropped": [{"user": user, "name": name} for user, name in made.items()
-                                     if found["people"] and user not in listed]}
+        return {
+            **found,
+            "dropped": [
+                {"user": user, "name": name}
+                for user, name in made.items()
+                if found["people"] and user not in listed
+            ],
+        }
 
     def ai(self, state):
         """«IA local» as «Revisar» shows it: whether it is on, the GPU the suite port found, and, while an upgrade
         runs on a server between the suite's own floor and the minimum «IA» needs, why the upgrade keeps «IA local»
         as it is and installs no «IA» — the summary's line under the choice."""
-        shown = {"chosen": bool(state.get("ai")), "gpu": local_ai.FOUND[self.suite.gpu()]}
+        shown = {
+            "chosen": bool(state.get("ai")),
+            "gpu": local_ai.FOUND[self.suite.gpu()],
+        }
         memory = self.suite.hardware()["memory_gib"]
-        if (shown["chosen"] and upgrading(state)
-                and local_ai.SUITE_MEMORY_GIB < memory < local_ai.MINIMUM_SERVER_GIB):
+        if (
+            shown["chosen"]
+            and upgrading(state)
+            and local_ai.SUITE_MEMORY_GIB < memory < local_ai.MINIMUM_SERVER_GIB
+        ):
             shown["note"] = local_ai.BELOW.format(memory, local_ai.MINIMUM_SERVER_GIB)
         return shown
 
     def get_state(self, query, body):
         busy, state = self.snapshot()
-        return 200, {"fingerprint": self.fingerprint, "motto": brand.MOTTO,
-                     "centre": state.get("centre"), "address": self.address(state),
-                     "components": list(components.chosen(self.suite.hardware()).values()),
-                     "apps": [app["name"] for app in apps.MANIFEST if app["id"] not in apps.OPTIONAL],
-                     "optional_apps": [{"id": app["id"], "name": app["name"], "summary": app["summary"],
-                                        "chosen": app["id"] in state.get("optional", ())}
-                                       for app in apps.MANIFEST if app["id"] in apps.OPTIONAL],
-                     "ai": self.ai(state),
-                     **self.shown(state), "install": self.progress(busy, state)}
+        return 200, {
+            "fingerprint": self.fingerprint,
+            "motto": brand.MOTTO,
+            "centre": state.get("centre"),
+            "address": self.address(state),
+            "components": list(components.chosen(self.suite.hardware()).values()),
+            "apps": [
+                app["name"] for app in apps.MANIFEST if app["id"] not in apps.OPTIONAL
+            ],
+            "optional_apps": [
+                {
+                    "id": app["id"],
+                    "name": app["name"],
+                    "summary": app["summary"],
+                    "chosen": app["id"] in state.get("optional", ()),
+                }
+                for app in apps.MANIFEST
+                if app["id"] in apps.OPTIONAL
+            ],
+            "ai": self.ai(state),
+            **self.shown(state),
+            "install": self.progress(busy, state),
+        }
 
     def get_register(self, query, body):
         return 200, self.register.facets()
 
     def get_establishments(self, query, body):
         """GET /api/establishments?region=&comuna=&type=&name=: the register rows matching every filter."""
-        filters = {k: v[0] for k, v in parse_qs(query).items() if k in ("region", "comuna", "type", "name")}
+        filters = {
+            k: v[0]
+            for k, v in parse_qs(query).items()
+            if k in ("region", "comuna", "type", "name")
+        }
         return 200, self.register.search(**filters)
 
     def post_centre(self, query, body):
@@ -341,8 +468,10 @@ class Provisionador:
         moved = body.get("point")
         point = None if moved is None else deis.point(moved)
         if moved is not None and point is None:
-            return 400, {"error": "El punto del mapa debe tener una latitud entre -90 y 90 y una longitud "
-                                  "entre -180 y 180."}
+            return 400, {
+                "error": "El punto del mapa debe tener una latitud entre -90 y 90 y una longitud "
+                "entre -180 y 180."
+            }
         centre = deis.centre(row, point)
         claimed = self.suite.claimed()
         if claimed and claimed["code"] != code:
@@ -381,9 +510,16 @@ class Provisionador:
         computer. During an upgrade the backup destination is the one AIO holds, {"kept": destination}, for after
         «Listo» AIO's page owns it: «Almacenamiento» shows it locked."""
         held = steps_backups.held_destination(self.suite, upgrading(state))
-        found = disks.shown(listed, files, {"kept": held} if held else backups, "install" in state)
-        return {**found, "backups_locked": upgrading(state),
-                "ssh_key": self.suite.ssh_key() if "ssh" in (found["backups"] or {}) else None}
+        found = disks.shown(
+            listed, files, {"kept": held} if held else backups, "install" in state
+        )
+        return {
+            **found,
+            "backups_locked": upgrading(state),
+            "ssh_key": self.suite.ssh_key()
+            if "ssh" in (found["backups"] or {})
+            else None,
+        }
 
     def post_storage(self, query, body):
         """POST /api/storage {"files": id, "backups": {"disk": id} | {"folder": true} | {"ssh": {host, port, user,
@@ -395,11 +531,20 @@ class Provisionador:
         «Almacenamiento» and «Copias de seguridad» again, then the end-of-install check. The answer is GET's, from the
         same reading of the disks."""
         backups = body.get("backups")
-        if "backups" in body and backups != {"folder": True} and not (
-                isinstance(backups, dict) and len(backups) == 1 and (isinstance(backups.get("disk"), str) or "ssh" in backups)):
+        if (
+            "backups" in body
+            and backups != {"folder": True}
+            and not (
+                isinstance(backups, dict)
+                and len(backups) == 1
+                and (isinstance(backups.get("disk"), str) or "ssh" in backups)
+            )
+        ):
             return 400, {"error": NOT_A_DESTINATION}
         if "backups" in body and upgrading(self.state.read()):
-            return 409, {"error": BACKUP_KEPT}  # during an upgrade AIO's page owns the destination, as after «Listo»
+            return 409, {
+                "error": BACKUP_KEPT
+            }  # during an upgrade AIO's page owns the destination, as after «Listo»
         if "ssh" in (backups or {}):
             try:
                 repo = steps_backups.remote(backups["ssh"])
@@ -418,26 +563,45 @@ class Provisionador:
             found = disks.shown(listed, files, backups, installed)
             by_id = {disk["id"]: disk for disk in found["disks"]}
             chosen = [("files", files, NOT_FOR_FILES)] if "files" in body else []
-            place = None if "ssh" in (backups or {}) else (backups or {}).get("disk") or next(
-                disk["id"] for disk in found["disks"] if disk["system"])
+            place = (
+                None
+                if "ssh" in (backups or {})
+                else (backups or {}).get("disk")
+                or next(disk["id"] for disk in found["disks"] if disk["system"])
+            )
             if "backups" in body and place:
                 chosen.append(("backups", place, NOT_FOR_BACKUP))
             for part, disk_id, refused in chosen:
                 if disk_id not in by_id:
                     return 400, {"error": DISK_GONE}
                 if not by_id[disk_id][part]:
-                    return 400, {"error": refused.format(by_id[disk_id]["reasons"][part])}
+                    return 400, {
+                        "error": refused.format(by_id[disk_id]["reasons"][part])
+                    }
             moved = installed and backups != held
-            if moved and place and by_id[place]["free"] < disks.FLOORS["backup"]:  # the floors are off once installed,
-                return 400, {"error": NOT_FOR_BACKUP.format(disks.NO_ROOM)}  # but a new disk needs a backup's room
-            if installed and "files" in body and files != disks.shown(listed, stored_files(state), held, True)["files"]:
+            if (
+                moved and place and by_id[place]["free"] < disks.FLOORS["backup"]
+            ):  # the floors are off once installed,
+                return 400, {
+                    "error": NOT_FOR_BACKUP.format(disks.NO_ROOM)
+                }  # but a new disk needs a backup's room
+            if (
+                installed
+                and "files" in body
+                and files
+                != disks.shown(listed, stored_files(state), held, True)["files"]
+            ):
                 return 409, {"error": FILES_KEPT}
             if moved and state["install"].get("listo"):
                 return 409, {"error": BACKUP_KEPT}
             if moved and busy:
                 return 409, {"error": STORAGE_BUSY}
             with self.state.change() as s:
-                s["storage"] = {**s.get("storage", {}), "files": files, "backups": backups}
+                s["storage"] = {
+                    **s.get("storage", {}),
+                    "files": files,
+                    "backups": backups,
+                }
                 if moved:
                     runner.reopen(s["install"], "storage", "backups")
                     s["install"]["listo"] = False
@@ -466,8 +630,10 @@ class Provisionador:
         centre = self.state.read().get("centre")
         if centre is None:
             return 409, {"error": NO_CENTRE}
-        return 200, {"file": spreadsheet.FILE,
-                     "content": base64.b64encode(spreadsheet.template(centre["type"])).decode()}
+        return 200, {
+            "file": spreadsheet.FILE,
+            "content": base64.b64encode(spreadsheet.template(centre["type"])).decode(),
+        }
 
     def post_people(self, query, body):
         """POST /api/people {"file": its name, "content": its bytes, base64}: the people spreadsheet, as Excel or CSV,
@@ -476,7 +642,9 @@ class Provisionador:
         «Instalar» and «Reintentar» wait for one that loads people. From «Instalar» on, a corrected one updates the
         people already loaded once «Reintentar» applies it; at «Listo» it stays."""
         try:
-            uploaded = spreadsheet.rows(base64.b64decode(body.get("content"), validate=True))
+            uploaded = spreadsheet.rows(
+                base64.b64decode(body.get("content"), validate=True)
+            )
         except (TypeError, ValueError):
             return 400, {"error": NOT_SPREADSHEET}
         with self.install_lock, self.state.change() as s:
@@ -496,10 +664,15 @@ class Provisionador:
             if s.get("install", {}).get("listo"):
                 return 409, {"error": PEOPLE_KEPT}
             listed = {person["user"]: person for person in plan(s)["people"]}
-            if not (isinstance(users, list) and users and all(isinstance(user, str) and user in listed
-                                                              for user in users)):
+            if not (
+                isinstance(users, list)
+                and users
+                and all(isinstance(user, str) and user in listed for user in users)
+            ):
                 return 400, {"error": NOT_LISTED}
-            if admin := [listed[user]["name"] for user in users if listed[user]["admin"]]:
+            if admin := [
+                listed[user]["name"] for user in users if listed[user]["admin"]
+            ]:
                 return 409, {"error": FIRST_ADMIN.format(admin[0])}
             before = declared(s)
             s["retired"] = sorted({*s.get("retired", []), *users})
@@ -519,12 +692,21 @@ class Provisionador:
         if not install:
             return None
         running = busy or runner.unfinished(install)
-        answer = {"status": "done" if install.get("listo") else "installing" if running else "failed",
-                  "steps": runner.progress(install), "log": install.get("log", [])}
+        answer = {
+            "status": "done"
+            if install.get("listo")
+            else "installing"
+            if running
+            else "failed",
+            "steps": runner.progress(install),
+            "log": install.get("log", []),
+        }
         if install["steps"].get("components", {}).get("status") == "green":
             try:
-                answer["containers"] = [{"name": components.named(c), "state": c["state"]}
-                                        for c in self.suite.containers()]
+                answer["containers"] = [
+                    {"name": components.named(c), "state": c["state"]}
+                    for c in self.suite.containers()
+                ]
             except Unreachable as outage:
                 answer.update(containers=[], error=str(outage))
         return answer
@@ -534,15 +716,27 @@ class Provisionador:
         state = self.state.read()
         loaded, retired = declared(state)
         files, backups = stored(state)
-        context = SimpleNamespace(suite=self.suite, centre=state["centre"], name=state["address"]["name"],
-                                  inside=lan_ip(), folder=self.state.dir, interrupted=frozenset(interrupted),
-                                  optional=frozenset(state.get("optional", ())), ai=bool(state.get("ai")),
-                                  teams=state.get("teams", []),
-                                  people=loaded, retired=retired, declared=lambda: declared(self.state.read()),
-                                  upgrade=upgrading(state),
-                                  files=files, backups=backups,
-                                  log=lambda text: runner.log(self.state, text))
-        self.worker = threading.Thread(target=runner.run, args=(self.state, context), daemon=True)
+        context = SimpleNamespace(
+            suite=self.suite,
+            centre=state["centre"],
+            name=state["address"]["name"],
+            inside=lan_ip(),
+            folder=self.state.dir,
+            interrupted=frozenset(interrupted),
+            optional=frozenset(state.get("optional", ())),
+            ai=bool(state.get("ai")),
+            teams=state.get("teams", []),
+            people=loaded,
+            retired=retired,
+            declared=lambda: declared(self.state.read()),
+            upgrade=upgrading(state),
+            files=files,
+            backups=backups,
+            log=lambda text: runner.log(self.state, text),
+        )
+        self.worker = threading.Thread(
+            target=runner.run, args=(self.state, context), daemon=True
+        )
         self.worker.start()
 
     def post_install(self, query, body):
@@ -551,14 +745,19 @@ class Provisionador:
         «Instalar», which keeps the files disk «Revisar» showed and waits for one with room. Both wait for a spreadsheet
         that loads people. While the steps run, or at «Listo», pressing it again starts nothing more."""
         optional = body.get("optional", [])
-        if not (isinstance(optional, list) and all(isinstance(app, str) and app in apps.OPTIONAL for app in optional)):
+        if not (
+            isinstance(optional, list)
+            and all(isinstance(app, str) and app in apps.OPTIONAL for app in optional)
+        ):
             return 400, {"error": NOT_OFFERED}
         with self.install_lock:
             busy, state = self.snapshot()
             if not state.get("address"):
                 return 409, {"error": NO_ADDRESS}
             if not plan(state)["people"]:
-                return 409, {"error": PEOPLE_WRONG if plan(state)["errors"] else NO_PEOPLE}
+                return 409, {
+                    "error": PEOPLE_WRONG if plan(state)["errors"] else NO_PEOPLE
+                }
             first = not state.get("install")
             if first:
                 found = disks.shown(self.suite.disks(), *stored(state))
@@ -571,7 +770,10 @@ class Provisionador:
                 if first:
                     with self.state.change() as s:
                         s["optional"] = sorted(set(optional))
-                        s["storage"] = {"files": found["files"], "backups": found["backups"]}
+                        s["storage"] = {
+                            "files": found["files"],
+                            "backups": found["backups"],
+                        }
                 runner.begin(self.state)
                 self.run_install()
         return 202, {"install": self.progress(*self.snapshot())}
@@ -597,8 +799,10 @@ class Provisionador:
             if changed:
                 self.run_install()
         busy, state = self.snapshot()
-        return 200, {"ai": {"chosen": on, "gpu": local_ai.FOUND[self.suite.gpu()]},
-                     "install": self.progress(busy, state)}
+        return 200, {
+            "ai": {"chosen": on, "gpu": local_ai.FOUND[self.suite.gpu()]},
+            "install": self.progress(busy, state),
+        }
 
     def post_close(self, query, body):
         """POST /api/close, at «Listo»: the passwords file, whose copy stays on the server. The wizard then closes: the
@@ -679,12 +883,16 @@ class Handler(BaseHTTPRequestHandler):
             try:
                 data = self.read_body()
             except ValueError:
-                self.close_connection = True  # an unread body must not be taken for the next request
+                self.close_connection = (
+                    True  # an unread body must not be taken for the next request
+                )
                 return self.send_json(400, {"error": NOT_JSON})
             if self.headers.get_content_type() != "application/json":
                 # Only JSON: another origin (AIO's pages on this host share the cookie) would need a
                 # preflight, and none is ever approved.
-                return self.send_json(415, {"error": "La solicitud debe enviarse en formato JSON."})
+                return self.send_json(
+                    415, {"error": "La solicitud debe enviarse en formato JSON."}
+                )
             body = json_object(data)
             if body is None:
                 return self.send_json(400, {"error": NOT_JSON})
@@ -695,10 +903,16 @@ class Handler(BaseHTTPRequestHandler):
             status, answer = 401, {"error": NO_SESSION}
         else:
             status, answer = app.call(method, path, query, body)
-        cookie = f"{COOKIE}={new_session}; Path=/; Secure; HttpOnly; SameSite=Strict" if new_session else None
+        cookie = (
+            f"{COOKIE}={new_session}; Path=/; Secure; HttpOnly; SameSite=Strict"
+            if new_session
+            else None
+        )
         self.send_json(status, answer, cookie)
         if app.closed:
-            threading.Thread(target=self.server.shutdown, daemon=True).start()  # the closing answer is sent
+            threading.Thread(
+                target=self.server.shutdown, daemon=True
+            ).start()  # the closing answer is sent
 
     def session(self):
         try:
@@ -718,7 +932,12 @@ class Handler(BaseHTTPRequestHandler):
         file = STATIC.get(path)
         if file is None:
             return self.send_json(404, {"error": "No encontrado."})
-        self.send(200, CONTENT_TYPES[file.suffix], file.read_bytes(), {"Content-Security-Policy": CSP})
+        self.send(
+            200,
+            CONTENT_TYPES[file.suffix],
+            file.read_bytes(),
+            {"Content-Security-Policy": CSP},
+        )
 
     def send_json(self, status, answer, cookie=None):
         data = (json.dumps(answer, ensure_ascii=False) + "\n").encode()
@@ -747,18 +966,24 @@ def running_server(state, timeout=60):
             host = "127.0.0.1" if server["host"] == "0.0.0.0" else server["host"]
             try:
                 ssl.get_server_certificate((host, server["port"]), timeout=5)
-                return state.read()["server"]  # read again: the record of the server that answered
+                return state.read()[
+                    "server"
+                ]  # read again: the record of the server that answered
             except OSError:
                 pass
         if time.monotonic() > deadline:
-            raise SystemExit("El Provisionador no responde. Revise su registro con: journalctl -u aps-provisionador")
+            raise SystemExit(
+                "El Provisionador no responde. Revise su registro con: journalctl -u aps-provisionador"
+            )
         time.sleep(0.5)
 
 
 def closed(state):
     """Once the wizard closed at «Listo», what the console says instead of a link."""
     data = state.read()
-    return data.get("closed") and CLOSED.format(data["address"]["name"], state.dir / passwords.FILE)
+    return data.get("closed") and CLOSED.format(
+        data["address"]["name"], state.dir / passwords.FILE
+    )
 
 
 def print_link(state_dir):
@@ -772,14 +997,22 @@ def print_link(state_dir):
         s["link"] = digest(code)
     host = lan_ip() if server["host"] == "0.0.0.0" else server["host"]
     url = f"https://{host}:{server['port']}/#{code}"
-    print("Abra este enlace en un computador o teléfono conectado a la red del establecimiento:\n")
+    print(
+        "Abra este enlace en un computador o teléfono conectado a la red del establecimiento:\n"
+    )
     print(f"    {url}\n", flush=True)
     if shutil.which("qrencode"):
-        subprocess.run(["qrencode", "-t", "ANSIUTF8", "-m", "2"], input=url.encode(), check=False)
-    print("\nEl navegador advertirá que la conexión no es privada: el Provisionador usa un certificado propio")
+        subprocess.run(
+            ["qrencode", "-t", "ANSIUTF8", "-m", "2"], input=url.encode(), check=False
+        )
+    print(
+        "\nEl navegador advertirá que la conexión no es privada: el Provisionador usa un certificado propio"
+    )
     print("y temporal. Continúe solo si la huella SHA-256 del certificado es:\n")
     print(f"    {server['fingerprint']}\n")
-    print("El enlace sirve una sola vez. Para obtener uno nuevo, vuelva a ejecutar el comando de instalación.")
+    print(
+        "El enlace sirve una sola vez. Para obtener uno nuevo, vuelva a ejecutar el comando de instalación."
+    )
 
 
 def publish(suite):
@@ -828,21 +1061,30 @@ def upgrade(suite, state, version):
     install = data.get("install")
     if install and install.get("upgrade") and not install.get("listo"):
         suite.stop()  # a cut-short upgrade: stop the suite again, in case it came back up
-        return None
+        return
     if not install or not install.get("listo") or not data.get("closed"):
-        return None  # an install still under way: the resumed Provisionador carries it on
+        return  # an install still under way: the resumed Provisionador carries it on
     suite.stop()
     with state.change() as s:
         runner.set_upgrade(s["install"], version)
         s.pop("closed", None)
         s.pop("link", None)
-    return None
+    return
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("command", choices=("serve", "link", "publish", "upgrade", "update-apps"))
-    parser.add_argument("--state", type=Path, default=STATE_DIR, help="state directory (default: %(default)s)")
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
+    parser.add_argument(
+        "command", choices=("serve", "link", "publish", "upgrade", "update-apps")
+    )
+    parser.add_argument(
+        "--state",
+        type=Path,
+        default=STATE_DIR,
+        help="state directory (default: %(default)s)",
+    )
     args = parser.parse_args(argv)
     if args.command == "link":
         print_link(args.state)
@@ -858,7 +1100,9 @@ def main(argv=None):
     if done := closed(State(args.state)):
         print(done)
         return 0
-    httpd = Provisionador(args.state, deis.newest(HERE.parent / "deis"), Suite(SERVICES)).server()
+    httpd = Provisionador(
+        args.state, deis.newest(HERE.parent / "deis"), Suite(SERVICES)
+    ).server()
     httpd.serve_forever()
     httpd.server_close()
     return 0

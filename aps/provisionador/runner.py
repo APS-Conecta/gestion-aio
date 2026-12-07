@@ -26,8 +26,10 @@ from datetime import datetime, timezone
 import steps
 from suite import Unreachable
 
-UNEXPECTED = ("La instalación se detuvo por un error inesperado. Presione «Reintentar»; si vuelve a ocurrir, "
-              "contacte a APS Conecta e indique el registro del servidor: journalctl -u aps-provisionador")
+UNEXPECTED = (
+    "La instalación se detuvo por un error inesperado. Presione «Reintentar»; si vuelve a ocurrir, "
+    "contacte a APS Conecta e indique el registro del servidor: journalctl -u aps-provisionador"
+)
 WAITING = "Espera a que se complete: {}."
 LINES = 200  # the install's log keeps its latest lines
 INSTALAR = "«Instalar»: comienza la instalación."
@@ -35,20 +37,33 @@ REINTENTAR = "«Reintentar»: se repiten los pasos que no se completaron."
 RESUMED = "El Provisionador se reinició y continúa la instalación."
 UPGRADE = "Comienza la actualización a {}."
 # A step's line in the log for each status it is set to, its reason after it.
-STEP_LINE = {"running": "Paso «{}»: en curso.", "green": "Paso «{}»: completado.",
-             "failed": "Paso «{}»: no se completó.", "waiting": "Paso «{}»: aún no comienza."}
+STEP_LINE = {
+    "running": "Paso «{}»: en curso.",
+    "green": "Paso «{}»: completado.",
+    "failed": "Paso «{}»: no se completó.",
+    "waiting": "Paso «{}»: aún no comienza.",
+}
 CHECK = "Comienza la comprobación final de la instalación."
 LISTO = "La instalación terminó."
 
 
 def discover():
     """Every step module, by id, each after the steps it needs; steps of one rank by id."""
-    found = {m.name: importlib.import_module(f"steps.{m.name}") for m in pkgutil.iter_modules(steps.__path__)}
+    found = {
+        m.name: importlib.import_module(f"steps.{m.name}")
+        for m in pkgutil.iter_modules(steps.__path__)
+    }
     ordered = []
     while len(ordered) < len(found):
-        ready = sorted(name for name, step in found.items() if name not in ordered and set(step.NEEDS) <= set(ordered))
+        ready = sorted(
+            name
+            for name, step in found.items()
+            if name not in ordered and set(step.NEEDS) <= set(ordered)
+        )
         if not ready:
-            raise RuntimeError(f"steps that need unknown or circular steps: {sorted(set(found) - set(ordered))}")
+            raise RuntimeError(
+                f"steps that need unknown or circular steps: {sorted(set(found) - set(ordered))}"
+            )
         ordered += ready
     return {name: found[name] for name in ordered}
 
@@ -99,7 +114,11 @@ def set_upgrade(install, version):
 
 def unfinished(install):
     """The steps a run has not settled yet: pending, or running."""
-    return {name for name, step in install["steps"].items() if step["status"] in ("pending", "running")}
+    return {
+        name
+        for name, step in install["steps"].items()
+        if step["status"] in ("pending", "running")
+    }
 
 
 def problems(call, context):
@@ -115,16 +134,24 @@ def problems(call, context):
 
 def set_status(install, name, status, reasons=(), logged=True):
     """A step's status, with its reasons, and, if `logged`, its line in the install's log."""
-    install["steps"][name] = {"status": status, **({"reason": " ".join(reasons)} if reasons else {})}
+    install["steps"][name] = {
+        "status": status,
+        **({"reason": " ".join(reasons)} if reasons else {}),
+    }
     if logged:
-        add_line(install, " ".join([STEP_LINE[status].format(STEPS[name].NAME), *reasons]))
+        add_line(
+            install, " ".join([STEP_LINE[status].format(STEPS[name].NAME), *reasons])
+        )
 
 
 def record(state, name, status, reasons=(), logged=True):
     """`set_status` in the wizard's state. What a step's run or check found lands only while it runs: a step the wizard
     reopened meanwhile keeps the wizard's reason."""
     with state.change() as s:
-        if status in ("green", "failed") and s["install"]["steps"][name]["status"] != "running":
+        if (
+            status in ("green", "failed")
+            and s["install"]["steps"][name]["status"] != "running"
+        ):
             return
         set_status(s["install"], name, status, reasons, logged)
 
@@ -137,10 +164,14 @@ def settle(state, context, part):
     """Each step's `part`, "check" or "finish", where it has one, but an owned step's at an upgrade: the step turns red
     with what it found, green otherwise."""
     for name, step in STEPS.items():
-        if hasattr(step, part) and not (context.upgrade and getattr(step, "OWNED", False)):
+        if hasattr(step, part) and not (
+            context.upgrade and getattr(step, "OWNED", False)
+        ):
             record(state, name, "running", logged=False)
             found = problems(getattr(step, part), context)
-            record(state, name, "failed" if found else "green", found, logged=bool(found))
+            record(
+                state, name, "failed" if found else "green", found, logged=bool(found)
+            )
 
 
 def run(state, context):
@@ -151,7 +182,9 @@ def run(state, context):
         if name not in unfinished(install):
             continue
         status = {n: r["status"] for n, r in install["steps"].items()}
-        blocked = [f"«{STEPS[need].NAME}»" for need in step.NEEDS if status[need] != "green"]
+        blocked = [
+            f"«{STEPS[need].NAME}»" for need in step.NEEDS if status[need] != "green"
+        ]
         if blocked:
             record(state, name, "waiting", [WAITING.format(", ".join(blocked))])
             continue
@@ -173,4 +206,6 @@ def run(state, context):
 
 def progress(install):
     """Each step by its Spanish name, with its status and, when it is failed or waiting, its reason."""
-    return [{"name": STEPS[name].NAME, **step} for name, step in install["steps"].items()]
+    return [
+        {"name": STEPS[name].NAME, **step} for name, step in install["steps"].items()
+    ]

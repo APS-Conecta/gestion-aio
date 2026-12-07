@@ -23,25 +23,43 @@ COPIES = "aps-conecta/copias"  # the backup's folder on a backup disk, beside th
 WRITTEN = "Copia de seguridad: se pudo escribir en {}."
 REACHED = "Copia de seguridad: {} responde por SSH con Borg."
 KEPT = "Copia de seguridad: sigue en {}, donde AIO la guarda."
-NOT_A_COMPUTER = ("Indique el otro computador de la copia de seguridad: su nombre o dirección, su puerto SSH (de 1 a "
-                  "65535), el usuario y la carpeta del repositorio, sin espacios ni «..».")
+NOT_A_COMPUTER = (
+    "Indique el otro computador de la copia de seguridad: su nombre o dirección, su puerto SSH (de 1 a "
+    "65535), el usuario y la carpeta del repositorio, sin espacios ni «..»."
+)
 HOST = re.compile(r"[A-Za-z0-9][A-Za-z0-9.-]*")  # a host's name or IPv4 address
 USER = re.compile(r"[A-Za-z0-9._-]+")
-REPOSITORY = re.compile(r"[A-Za-z0-9._/~-]+")  # /path, ./repo as hosting services name it, or ~/path
-DIFFERS = ("AIO guarda la copia de seguridad en {} a las {} UTC, no en {} a las {} UTC. Presione «Reintentar»; si vuelve "
-           "a ocurrir, contacte a APS Conecta.")
+REPOSITORY = re.compile(
+    r"[A-Za-z0-9._/~-]+"
+)  # /path, ./repo as hosting services name it, or ~/path
+DIFFERS = (
+    "AIO guarda la copia de seguridad en {} a las {} UTC, no en {} a las {} UTC. Presione «Reintentar»; si vuelve "
+    "a ocurrir, contacte a APS Conecta."
+)
 
 
 def remote(ssh):
     """The remote repository, ssh://user@host:port/folder, the other computer's fields make, as Borg names it; raises
     ValueError, NOT_A_COMPUTER, for fields that make none."""
     fields = ssh if isinstance(ssh, dict) else {}
-    host, port, user, folder = (fields.get(key) for key in ("host", "port", "user", "folder"))
-    if not (isinstance(host, str) and HOST.fullmatch(host) and type(port) is int and 0 < port < 65536
-            and isinstance(user, str) and USER.fullmatch(user) and isinstance(folder, str) and REPOSITORY.fullmatch(folder)
-            and ".." not in folder.split("/")):
+    host, port, user, folder = (
+        fields.get(key) for key in ("host", "port", "user", "folder")
+    )
+    if not (
+        isinstance(host, str)
+        and HOST.fullmatch(host)
+        and type(port) is int
+        and 0 < port < 65536
+        and isinstance(user, str)
+        and USER.fullmatch(user)
+        and isinstance(folder, str)
+        and REPOSITORY.fullmatch(folder)
+        and ".." not in folder.split("/")
+    ):
         raise ValueError(NOT_A_COMPUTER)
-    folder = folder if folder.startswith(("/", "./", "~")) else f"./{folder}"  # a bare folder is in the user's home
+    folder = (
+        folder if folder.startswith(("/", "./", "~")) else f"./{folder}"
+    )  # a bare folder is in the user's home
     return f"ssh://{user}@{host}:{port}{folder if folder.startswith('/') else '/' + folder}"
 
 
@@ -83,9 +101,15 @@ def run(context):
 
 def finish(context):
     try:
-        target = held_destination(context.suite, context.upgrade) or destination(context)
+        target = held_destination(context.suite, context.upgrade) or destination(
+            context
+        )
     except LookupError:
         return [BACKUP_GONE]
     context.suite.nightly_backup(BACKUP_TIME)
     held = context.suite.backup_settings()
-    return [DIFFERS.format(*held, target, BACKUP_TIME)] if held != (target, BACKUP_TIME) else None
+    return (
+        [DIFFERS.format(*held, target, BACKUP_TIME)]
+        if held != (target, BACKUP_TIME)
+        else None
+    )

@@ -40,15 +40,24 @@ sys.stdout.write(f"{status}\\n{body.decode()}")
 
 
 def docker(*args, stdin=None):
-    return subprocess.run(["docker", *args], input=stdin, capture_output=True, check=True).stdout.decode()
+    return subprocess.run(
+        ["docker", *args], input=stdin, capture_output=True, check=True
+    ).stdout.decode()
 
 
 def serve(*options):
     """Starts the image with no network and the docker run options; its id and its log once it is ready (or ended)."""
-    container = docker("run", "--detach", "--network", "none", "--memory", MEMORY, *options, IMAGE).strip()
+    container = docker(
+        "run", "--detach", "--network", "none", "--memory", MEMORY, *options, IMAGE
+    ).strip()
     for _ in range(240):
-        log = subprocess.run(["docker", "logs", container], capture_output=True, check=False, text=True).stdout
-        running = docker("inspect", "--format", "{{.State.Running}}", container).strip() == "true"
+        log = subprocess.run(
+            ["docker", "logs", container], capture_output=True, check=False, text=True
+        ).stdout
+        running = (
+            docker("inspect", "--format", "{{.State.Running}}", container).strip()
+            == "true"
+        )
         if "ready" in log or not running:
             return container, log
         time.sleep(0.5)
@@ -56,7 +65,9 @@ def serve(*options):
 
 
 def stop(container):
-    subprocess.run(["docker", "rm", "--force", container], capture_output=True, check=False)
+    subprocess.run(
+        ["docker", "rm", "--force", container], capture_output=True, check=False
+    )
 
 
 def multipart(fields):
@@ -69,7 +80,11 @@ def multipart(fields):
             value = value[1]
         else:
             head, value = f'name="{name}"', value.encode()
-        body.write(f"--{boundary}\r\nContent-Disposition: form-data; {head}\r\n\r\n".encode() + value + b"\r\n")
+        body.write(
+            f"--{boundary}\r\nContent-Disposition: form-data; {head}\r\n\r\n".encode()
+            + value
+            + b"\r\n"
+        )
     body.write(f"--{boundary}--\r\n".encode())
     return f"multipart/form-data; boundary={boundary}", body.getvalue()
 
@@ -109,8 +124,24 @@ class Transcriptions(unittest.TestCase):
 
     def post(self, body, content_type="application/octet-stream", url=URL):
         """The status and JSON body the Speech model answers to the request body."""
-        out = docker("run", "--rm", "--interactive", "--network", f"container:{self.container}", "--memory", MEMORY,
-                     "--entrypoint", "python3", IMAGE, "-I", "-c", CLIENT, url, content_type, stdin=body)
+        out = docker(
+            "run",
+            "--rm",
+            "--interactive",
+            "--network",
+            f"container:{self.container}",
+            "--memory",
+            MEMORY,
+            "--entrypoint",
+            "python3",
+            IMAGE,
+            "-I",
+            "-c",
+            CLIENT,
+            url,
+            content_type,
+            stdin=body,
+        )
         status, _, answer = out.partition("\n")
         return int(status), json.loads(answer)
 
@@ -118,46 +149,76 @@ class Transcriptions(unittest.TestCase):
         return self.post(*reversed(multipart({"file": ("file.mp3", audio), **fields})))
 
     def assertRefused(self, status, answer, expected):
-        self.assertEqual((status, answer["error"]["type"]), (expected, "invalid_request_error"), answer)
+        self.assertEqual(
+            (status, answer["error"]["type"]),
+            (expected, "invalid_request_error"),
+            answer,
+        )
 
-    def test_a_chilean_spanish_question_comes_back_with_capitals_punctuation_and_its_duration(self):
+    def test_a_chilean_spanish_question_comes_back_with_capitals_punctuation_and_its_duration(
+        self,
+    ):
         sample = FIXTURES / "chilean-question.wav"
-        status, answer = self.transcribe(sample.read_bytes(), model="parakeet", language="es",
-                                         response_format="verbose_json")
+        status, answer = self.transcribe(
+            sample.read_bytes(),
+            model="parakeet",
+            language="es",
+            response_format="verbose_json",
+        )
         self.assertEqual(status, 200, answer)
         self.assertEqual((answer["task"], answer["language"]), ("transcribe", "es"))
         self.assertRegex(answer["text"], r"[A-ZÁÉÍÓÚÑ]")
         self.assertRegex(answer["text"], r"[?.!,¿]")
         self.assertAlmostEqual(answer["duration"], seconds(sample), places=2)
-        self.assertEqual([(s["start"], s["end"], s["text"]) for s in answer["segments"]],
-                         [(0.0, answer["duration"], answer["text"])])
+        self.assertEqual(
+            [(s["start"], s["end"], s["text"]) for s in answer["segments"]],
+            [(0.0, answer["duration"], answer["text"])],
+        )
 
     def test_webm_and_mp4_named_file_mp3_are_decoded_by_their_content(self):
         length = seconds(FIXTURES / "chilean-question.wav")
         for name in ("chilean-question.webm", "chilean-question.mp4"):
             with self.subTest(name):
-                status, answer = self.transcribe((FIXTURES / name).read_bytes(), response_format="verbose_json")
+                status, answer = self.transcribe(
+                    (FIXTURES / name).read_bytes(), response_format="verbose_json"
+                )
                 self.assertEqual(status, 200, answer)
                 self.assertTrue(answer["text"])
                 self.assertAlmostEqual(answer["duration"], length, delta=0.1)
 
     def test_30_seconds_of_a_quiet_room_come_back_empty(self):
-        status, answer = self.transcribe(room(30), language="es", response_format="verbose_json")
-        self.assertEqual((status, answer["text"], answer["duration"]), (200, "", 30.0), answer)
+        status, answer = self.transcribe(
+            room(30), language="es", response_format="verbose_json"
+        )
+        self.assertEqual(
+            (status, answer["text"], answer["duration"]), (200, "", 30.0), answer
+        )
 
     def test_json_is_the_default_format_and_carries_the_text_alone(self):
-        status, answer = self.transcribe((FIXTURES / "chilean-question.wav").read_bytes())
+        status, answer = self.transcribe(
+            (FIXTURES / "chilean-question.wav").read_bytes()
+        )
         self.assertEqual((status, list(answer)), (200, ["text"]), answer)
         self.assertTrue(answer["text"])
 
     def test_a_wav_with_no_samples_or_under_a_tenth_of_a_second_comes_back_empty(self):
         for count in (0, 79, 1599):
             with self.subTest(count=count):
-                status, answer = self.transcribe(wav([0.1] * count), response_format="verbose_json")
-                self.assertEqual((status, answer["text"], answer["duration"]), (200, "", round(count / 16000, 3)))
+                status, answer = self.transcribe(
+                    wav([0.1] * count), response_format="verbose_json"
+                )
+                self.assertEqual(
+                    (status, answer["text"], answer["duration"]),
+                    (200, "", round(count / 16000, 3)),
+                )
 
     def test_audio_over_60_seconds_is_refused_and_60_pass(self):
-        self.assertEqual(self.transcribe(wav([0.0] * 60 * 16000), response_format="verbose_json")[1]["duration"], 60.0)
+        self.assertEqual(
+            self.transcribe(wav([0.0] * 60 * 16000), response_format="verbose_json")[1][
+                "duration"
+            ],
+            60.0,
+        )
         self.assertRefused(*self.transcribe(room(61)), 400)
 
     def test_a_body_over_25_mib_is_refused(self):
@@ -180,40 +241,81 @@ class Transcriptions(unittest.TestCase):
 
 
 class Licence(unittest.TestCase):
-    def test_the_model_s_cc_by_4_0_licence_and_its_credit_to_nvidia_ship_inside_the_image(self):
-        text = docker("run", "--rm", "--network", "none", "--memory", MEMORY, "--entrypoint", "cat", IMAGE,
-                      "/usr/share/doc/parakeet/MODEL-LICENSE")
+    def test_the_model_s_cc_by_4_0_licence_and_its_credit_to_nvidia_ship_inside_the_image(
+        self,
+    ):
+        text = docker(
+            "run",
+            "--rm",
+            "--network",
+            "none",
+            "--memory",
+            MEMORY,
+            "--entrypoint",
+            "cat",
+            IMAGE,
+            "/usr/share/doc/parakeet/MODEL-LICENSE",
+        )
         self.assertIn("NVIDIA's Parakeet TDT 0.6B v3", text)
-        self.assertIn("Creative Commons Attribution 4.0 International Public License", text)
+        self.assertIn(
+            "Creative Commons Attribution 4.0 International Public License", text
+        )
 
 
 class Threads(unittest.TestCase):
     """The threads the Speech model takes, for the cores Python sees (PYTHON_CPU_COUNT stands in for the machine)."""
 
     def threads(self, *environment):
-        container, log = serve(*[part for variable in environment for part in ("--env", variable)])
+        container, log = serve(
+            *[part for variable in environment for part in ("--env", variable)]
+        )
         stop(container)
         return log
 
     def test_half_the_cores_at_least_1_and_at_most_4(self):
         for cores, threads in ((1, 1), (3, 1), (4, 2), (8, 4), (16, 4)):
             with self.subTest(cores=cores):
-                self.assertIn(READY.format(threads), self.threads(f"PYTHON_CPU_COUNT={cores}"))
+                self.assertIn(
+                    READY.format(threads), self.threads(f"PYTHON_CPU_COUNT={cores}")
+                )
 
     def test_speech_threads_overrides_them(self):
-        self.assertIn(READY.format(3), self.threads("PYTHON_CPU_COUNT=16", "SPEECH_THREADS=3"))
+        self.assertIn(
+            READY.format(3), self.threads("PYTHON_CPU_COUNT=16", "SPEECH_THREADS=3")
+        )
 
-    def test_a_speech_threads_below_1_or_not_a_number_stops_it_naming_the_variable(self):
+    def test_a_speech_threads_below_1_or_not_a_number_stops_it_naming_the_variable(
+        self,
+    ):
         for value in ("0", "two"):
             with self.subTest(value):
-                log = subprocess.run(["docker", "run", "--rm", "--network", "none", "--memory", MEMORY, "--env",
-                                      f"SPEECH_THREADS={value}", IMAGE], capture_output=True, text=True, check=False)
+                log = subprocess.run(
+                    [
+                        "docker",
+                        "run",
+                        "--rm",
+                        "--network",
+                        "none",
+                        "--memory",
+                        MEMORY,
+                        "--env",
+                        f"SPEECH_THREADS={value}",
+                        IMAGE,
+                    ],
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
                 self.assertNotEqual(log.returncode, 0)
-                self.assertIn("SPEECH_THREADS must be a whole number of at least 1", log.stderr)
+                self.assertIn(
+                    "SPEECH_THREADS must be a whole number of at least 1", log.stderr
+                )
                 self.assertNotIn("ready", log.stdout)
 
 
 if __name__ == "__main__":
     if not IMAGE:
-        raise SystemExit("usage: SPEECH_IMAGE=<image reference> python3 -I aps/images/speech/test_speech.py")
+        raise SystemExit(
+            "usage: SPEECH_IMAGE=<image reference> python3 -I aps/images/speech/test_speech.py"
+        )
     unittest.main()

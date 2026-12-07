@@ -32,7 +32,9 @@ PORT = 8000
 PATH = "/v1/audio/transcriptions"
 RATE = 16000  # samples per second the model takes
 MAX_SECONDS = 60  # twice the longest piece «Escriba Virtual» sends
-SHORTEST = RATE // 10  # samples: no word is shorter than a tenth of a second, and the model fails under 80 samples
+SHORTEST = (
+    RATE // 10
+)  # samples: no word is shorter than a tenth of a second, and the model fails under 80 samples
 MAX_BYTES = 25 * 1024 * 1024  # OpenAI's own limit on an upload
 FORMATS = ("json", "verbose_json")
 
@@ -50,19 +52,26 @@ def threads():
     configured = os.environ.get("SPEECH_THREADS", "")
     if configured:
         if not configured.isdigit() or int(configured) < 1:
-            sys.exit(f"SPEECH_THREADS must be a whole number of at least 1, not {configured!r}")
+            sys.exit(
+                f"SPEECH_THREADS must be a whole number of at least 1, not {configured!r}"
+            )
         return int(configured)
     return max(1, min(4, os.process_cpu_count() // 2))
 
 
 def fields(content_type, body):
     """The multipart form's fields, each by its name, as bytes."""
-    message = BytesParser(policy=HTTP).parsebytes(b"Content-Type: " + content_type.encode("latin-1") + b"\r\n\r\n"
-                                                  + body)
+    message = BytesParser(policy=HTTP).parsebytes(
+        b"Content-Type: " + content_type.encode("latin-1") + b"\r\n\r\n" + body
+    )
     if not message.is_multipart():
         raise Refused(400, "The request is not multipart/form-data.")
-    return {part.get_param("name", header="content-disposition"): part.get_payload(decode=True)
-            for part in message.iter_parts()}
+    return {
+        part.get_param("name", header="content-disposition"): part.get_payload(
+            decode=True
+        )
+        for part in message.iter_parts()
+    }
 
 
 def samples(data):
@@ -76,9 +85,16 @@ def samples(data):
                     pieces.append(piece.to_ndarray().reshape(-1))
                     count += pieces[-1].size
                 if count > MAX_SECONDS * RATE:
-                    raise Refused(400, f"The audio is longer than {MAX_SECONDS} seconds.")
-            pieces += [piece.to_ndarray().reshape(-1) for piece in resampler.resample(None)]
-    except (av.FFmpegError, IndexError) as error:  # IndexError: the file holds no audio stream
+                    raise Refused(
+                        400, f"The audio is longer than {MAX_SECONDS} seconds."
+                    )
+            pieces += [
+                piece.to_ndarray().reshape(-1) for piece in resampler.resample(None)
+            ]
+    except (
+        av.FFmpegError,
+        IndexError,
+    ) as error:  # IndexError: the file holds no audio stream
         raise Refused(400, "The file is not audio this endpoint can decode.") from error
     return numpy.concatenate(pieces) if pieces else numpy.zeros(0, numpy.float32)
 
@@ -100,8 +116,13 @@ def answer(recognizer, form):
     if response_format == "json":
         return {"text": text}
     duration = round(audio.size / RATE, 3)
-    return {"task": "transcribe", "language": form.get("language", b"").decode(), "duration": duration, "text": text,
-            "segments": [{"id": 0, "start": 0.0, "end": duration, "text": text}]}
+    return {
+        "task": "transcribe",
+        "language": form.get("language", b"").decode(),
+        "duration": duration,
+        "text": text,
+        "segments": [{"id": 0, "start": 0.0, "end": duration, "text": text}],
+    }
 
 
 def handler(recognizer):
@@ -112,13 +133,28 @@ def handler(recognizer):
                     raise Refused(404, f"Only {PATH} is served.")
                 length = int(self.headers.get("Content-Length") or 0)
                 if length > MAX_BYTES:
-                    while length > 0 and (chunk := self.rfile.read(min(length, 1 << 20))):  # read, so the client
+                    while length > 0 and (
+                        chunk := self.rfile.read(min(length, 1 << 20))
+                    ):  # read, so the client
                         length -= len(chunk)  # gets the answer, but keep none of it
                     raise Refused(413, f"The request is larger than {MAX_BYTES} bytes.")
-                body = answer(recognizer, fields(self.headers.get("Content-Type", ""), self.rfile.read(length)))
+                body = answer(
+                    recognizer,
+                    fields(
+                        self.headers.get("Content-Type", ""), self.rfile.read(length)
+                    ),
+                )
                 status = 200
             except Refused as refused:
-                status, body = refused.status, {"error": {"message": str(refused), "type": "invalid_request_error"}}
+                status, body = (
+                    refused.status,
+                    {
+                        "error": {
+                            "message": str(refused),
+                            "type": "invalid_request_error",
+                        }
+                    },
+                )
             data = json.dumps(body, ensure_ascii=False).encode()
             self.send_response(status)
             self.send_header("Content-Type", "application/json")
@@ -126,7 +162,9 @@ def handler(recognizer):
             self.end_headers()
             self.wfile.write(data)
 
-        def log_message(self, format, *args):  # format is the base class's name: no request line reaches the log
+        def log_message(
+            self, format, *args
+        ):  # format is the base class's name: no request line reaches the log
             pass
 
     return Handler
@@ -135,9 +173,15 @@ def handler(recognizer):
 def main():
     count = threads()
     recognizer = sherpa_onnx.OfflineRecognizer.from_transducer(
-        encoder=f"{MODEL}/encoder.int8.onnx", decoder=f"{MODEL}/decoder.int8.onnx", joiner=f"{MODEL}/joiner.int8.onnx",
-        tokens=f"{MODEL}/tokens.txt", num_threads=count, provider="cpu", decoding_method="greedy_search",
-        model_type="nemo_transducer")
+        encoder=f"{MODEL}/encoder.int8.onnx",
+        decoder=f"{MODEL}/decoder.int8.onnx",
+        joiner=f"{MODEL}/joiner.int8.onnx",
+        tokens=f"{MODEL}/tokens.txt",
+        num_threads=count,
+        provider="cpu",
+        decoding_method="greedy_search",
+        model_type="nemo_transducer",
+    )
     server = HTTPServer(("", PORT), handler(recognizer))
     print(f"Speech model ready on port {PORT} with {count} threads", flush=True)
     server.serve_forever()

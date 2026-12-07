@@ -54,101 +54,185 @@ CREDENTIAL = Path("/var/lib/aps-conecta/name-service.json")
 # The staff's files folder the mastercontainer passes to AIO as NEXTCLOUD_DATADIR: written here, read by the bundle's
 # mastercontainer start (aps/bootstrap/mastercontainer.sh) at every start of the mastercontainer.
 FILES_FOLDER = Path("/var/lib/aps-conecta/files-folder")
-START = Path(__file__).resolve().parent.parent / "bootstrap" / "mastercontainer.sh"  # in the unpacked bundle
-AIO_BACK = 5 * 60  # seconds AIO's page may take to answer again once the mastercontainer started again
+START = (
+    Path(__file__).resolve().parent.parent / "bootstrap" / "mastercontainer.sh"
+)  # in the unpacked bundle
+AIO_BACK = (
+    5 * 60
+)  # seconds AIO's page may take to answer again once the mastercontainer started again
 WWW_DATA = 33  # the user Nextcloud's container runs as, who owns its data folder (Containers/nextcloud/entrypoint.sh)
-APP_KEY = Path(__file__).resolve().parent / "apps.pub"  # the app key's public half, in signify's format
-UNREACHABLE = ("No se pudo conectar con el servicio de nombres de APS Conecta. Revise la conexión a internet del "
-               "servidor y presione «Reintentar».")
-LIMITED = ("El servicio de nombres de APS Conecta limita las direcciones que se obtienen desde una misma red cada día y "
-           "cada semana. Presione «Reintentar» más tarde.")
+APP_KEY = (
+    Path(__file__).resolve().parent / "apps.pub"
+)  # the app key's public half, in signify's format
+UNREACHABLE = (
+    "No se pudo conectar con el servicio de nombres de APS Conecta. Revise la conexión a internet del "
+    "servidor y presione «Reintentar»."
+)
+LIMITED = (
+    "El servicio de nombres de APS Conecta limita las direcciones que se obtienen desde una misma red cada día y "
+    "cada semana. Presione «Reintentar» más tarde."
+)
 REFUSED = "El servicio de nombres de APS Conecta rechazó la solicitud (HTTP {code}). Contacte a APS Conecta."
 SUITE_DOWN = "El contenedor maestro de la suite no responde. Revise que Docker esté en marcha y presione «Reintentar»."
-MOUNT_FAILED = ("No se pudo montar el disco {} en {}. Revise que siga conectado y presione «Reintentar»; si vuelve a "
-                "ocurrir, contacte a APS Conecta.")
+MOUNT_FAILED = (
+    "No se pudo montar el disco {} en {}. Revise que siga conectado y presione «Reintentar»; si vuelve a "
+    "ocurrir, contacte a APS Conecta."
+)
 REMOTE = {  # why another computer can't take AIO's backup, as Borg and SSH answer it
-    "unreachable": ("El otro computador no responde por SSH en {host}, puerto {port}. Revise su nombre o dirección, su "
-                    "puerto y que esté encendido y conectado, y vuelva a probar."),
-    "key": ("El otro computador no acepta la clave de AIO para el usuario {user}. Agregue la clave pública de AIO, "
-            "que «Almacenamiento» muestra, a ~/.ssh/authorized_keys de ese usuario y vuelva a probar."),
-    "borg": ("El otro computador responde, pero no tiene Borg instalado para el usuario {user}. Instale Borg en él y "
-             "vuelva a probar."),
-    "folder": ("La carpeta {folder} del otro computador no se puede usar: no se puede escribir en ella o ya guarda "
-               "otros archivos. Elija otra carpeta y vuelva a probar."),
+    "unreachable": (
+        "El otro computador no responde por SSH en {host}, puerto {port}. Revise su nombre o dirección, su "
+        "puerto y que esté encendido y conectado, y vuelva a probar."
+    ),
+    "key": (
+        "El otro computador no acepta la clave de AIO para el usuario {user}. Agregue la clave pública de AIO, "
+        "que «Almacenamiento» muestra, a ~/.ssh/authorized_keys de ese usuario y vuelva a probar."
+    ),
+    "borg": (
+        "El otro computador responde, pero no tiene Borg instalado para el usuario {user}. Instale Borg en él y "
+        "vuelva a probar."
+    ),
+    "folder": (
+        "La carpeta {folder} del otro computador no se puede usar: no se puede escribir en ella o ya guarda "
+        "otros archivos. Elija otra carpeta y vuelva a probar."
+    ),
 }
 
 
 def remote_refusal(why, repo):
     """The Spanish reason, as Unreachable, why the other computer can't take AIO's backup: why, a key of REMOTE."""
-    user, host, port, folder = re.fullmatch(r"ssh://([^@]+)@([^:]+):(\d+)(/.*)", repo).groups()
-    return Unreachable(REMOTE[why].format(user=user, host=host, port=port, folder=folder))
+    user, host, port, folder = re.fullmatch(
+        r"ssh://([^@]+)@([^:]+):(\d+)(/.*)", repo
+    ).groups()
+    return Unreachable(
+        REMOTE[why].format(user=user, host=host, port=port, folder=folder)
+    )
 
 
 # What SSH says when the other computer can't be reached at all.
-UNREACHABLE_SIGNS = ("connection refused", "could not resolve", "no route to host", "timed out",
-                     "network is unreachable")
-UNWRITABLE = ("No se pudo escribir en {}, el destino de la copia de seguridad. Revise que el disco esté conectado y "
-              "presione «Reintentar», o elija otro destino en «Almacenamiento».")
-FILES_FAILED = ("No se pudo preparar la carpeta {} para los archivos del personal. Presione «Reintentar»; si vuelve a "
-                "ocurrir, contacte a APS Conecta.")
-FILES_STAY = ("AIO ya guarda los archivos del personal en {}, y la suite no los mueve a {}. Revise que el disco de los "
-              "archivos siga montado donde estaba y presione «Reintentar»; si vuelve a ocurrir, contacte a APS "
-              "Conecta.")
-OWN_VOLUME = "su propio volumen"  # where AIO keeps the staff's files without NEXTCLOUD_DATADIR
-SUITE_REFUSED = ("El contenedor maestro de la suite rechazó la instalación (HTTP {code}). Presione «Reintentar»; si "
-                 "vuelve a ocurrir, contacte a APS Conecta.")
-NOT_STARTED = ("El contenedor maestro no logró iniciar todos los contenedores de la suite. Presione «Reintentar»; si "
-               "vuelve a ocurrir, contacte a APS Conecta.")
-NEXTCLOUD_DOWN = ("El contenedor de Nextcloud no responde. Presione «Reintentar»; si vuelve a ocurrir, contacte a APS "
-                  "Conecta.")
+UNREACHABLE_SIGNS = (
+    "connection refused",
+    "could not resolve",
+    "no route to host",
+    "timed out",
+    "network is unreachable",
+)
+UNWRITABLE = (
+    "No se pudo escribir en {}, el destino de la copia de seguridad. Revise que el disco esté conectado y "
+    "presione «Reintentar», o elija otro destino en «Almacenamiento»."
+)
+FILES_FAILED = (
+    "No se pudo preparar la carpeta {} para los archivos del personal. Presione «Reintentar»; si vuelve a "
+    "ocurrir, contacte a APS Conecta."
+)
+FILES_STAY = (
+    "AIO ya guarda los archivos del personal en {}, y la suite no los mueve a {}. Revise que el disco de los "
+    "archivos siga montado donde estaba y presione «Reintentar»; si vuelve a ocurrir, contacte a APS "
+    "Conecta."
+)
+OWN_VOLUME = (
+    "su propio volumen"  # where AIO keeps the staff's files without NEXTCLOUD_DATADIR
+)
+SUITE_REFUSED = (
+    "El contenedor maestro de la suite rechazó la instalación (HTTP {code}). Presione «Reintentar»; si "
+    "vuelve a ocurrir, contacte a APS Conecta."
+)
+NOT_STARTED = (
+    "El contenedor maestro no logró iniciar todos los contenedores de la suite. Presione «Reintentar»; si "
+    "vuelve a ocurrir, contacte a APS Conecta."
+)
+NEXTCLOUD_DOWN = (
+    "El contenedor de Nextcloud no responde. Presione «Reintentar»; si vuelve a ocurrir, contacte a APS "
+    "Conecta."
+)
 OCC_FAILED = "Nextcloud no pudo completar «occ {}». Presione «Reintentar»; si vuelve a ocurrir, contacte a APS Conecta."
-DOWNLOAD_RETRIES = (5, 15, 30)  # seconds before each new try of a GitHub download GitHub itself failed
-GITHUB_FAILED = ("No se pudo descargar {} desde GitHub. Revise la conexión a internet del servidor y presione "
-                 "«Reintentar»; si vuelve a ocurrir, contacte a APS Conecta.")
-GITHUB_LIMITED = ("GitHub limitó las consultas de este servidor al pedir {}. Presione «Reintentar» en una hora; si "
-                  "vuelve a ocurrir, contacte a APS Conecta.")
-SEED_FAILED = ("Nextcloud no pudo recibir las páginas de la Intranet. Presione «Reintentar»; si vuelve a ocurrir, "
-               "contacte a APS Conecta.")
-GROUP_ADMIN_FAILED = ("Nextcloud no pudo revisar ni asignar los administradores de grupo de las cuentas de cargo. "
-                      "Presione «Reintentar»; si vuelve a ocurrir, contacte a APS Conecta.")
-UNPACK_FAILED = ("Nextcloud no pudo recibir los archivos de la aplicación. Presione «Reintentar»; si vuelve a ocurrir, "
-                 "contacte a APS Conecta.")
-THEME_FAILED = ("No se pudo instalar el tema de APS Conecta Gestión en el servidor de aplicaciones. Presione "
-                "«Reintentar»; si vuelve a ocurrir, contacte a APS Conecta.")
-NO_BACKUP_PASSWORD = ("El contenedor maestro de la suite aún no tiene la contraseña de cifrado de las copias de "
-                      "seguridad, que el archivo de contraseñas debe incluir. Presione «Reintentar»; si vuelve a "
-                      "ocurrir, contacte a APS Conecta.")
-ISSUER_FAILED = ("Nextcloud no pudo verificar ni importar el certificado intermedio del ISP. Presione «Reintentar»; si "
-                 "vuelve a ocurrir, contacte a APS Conecta.")
+DOWNLOAD_RETRIES = (
+    5,
+    15,
+    30,
+)  # seconds before each new try of a GitHub download GitHub itself failed
+GITHUB_FAILED = (
+    "No se pudo descargar {} desde GitHub. Revise la conexión a internet del servidor y presione "
+    "«Reintentar»; si vuelve a ocurrir, contacte a APS Conecta."
+)
+GITHUB_LIMITED = (
+    "GitHub limitó las consultas de este servidor al pedir {}. Presione «Reintentar» en una hora; si "
+    "vuelve a ocurrir, contacte a APS Conecta."
+)
+SEED_FAILED = (
+    "Nextcloud no pudo recibir las páginas de la Intranet. Presione «Reintentar»; si vuelve a ocurrir, "
+    "contacte a APS Conecta."
+)
+GROUP_ADMIN_FAILED = (
+    "Nextcloud no pudo revisar ni asignar los administradores de grupo de las cuentas de cargo. "
+    "Presione «Reintentar»; si vuelve a ocurrir, contacte a APS Conecta."
+)
+UNPACK_FAILED = (
+    "Nextcloud no pudo recibir los archivos de la aplicación. Presione «Reintentar»; si vuelve a ocurrir, "
+    "contacte a APS Conecta."
+)
+THEME_FAILED = (
+    "No se pudo instalar el tema de APS Conecta Gestión en el servidor de aplicaciones. Presione "
+    "«Reintentar»; si vuelve a ocurrir, contacte a APS Conecta."
+)
+NO_BACKUP_PASSWORD = (
+    "El contenedor maestro de la suite aún no tiene la contraseña de cifrado de las copias de "
+    "seguridad, que el archivo de contraseñas debe incluir. Presione «Reintentar»; si vuelve a "
+    "ocurrir, contacte a APS Conecta."
+)
+ISSUER_FAILED = (
+    "Nextcloud no pudo verificar ni importar el certificado intermedio del ISP. Presione «Reintentar»; si "
+    "vuelve a ocurrir, contacte a APS Conecta."
+)
 MASTERCONTAINER = "nextcloud-aio-mastercontainer"
 NEXTCLOUD = "nextcloud-aio-nextcloud"
 DOWN = {MASTERCONTAINER: SUITE_DOWN, NEXTCLOUD: NEXTCLOUD_DOWN}
 AIO_DATA = "/mnt/docker-aio-config/data"  # in the mastercontainer: AIO's settings and its other files
-AIO_CONFIG = f"{AIO_DATA}/configuration.json"  # AIO's settings, its passphrase among them
-AIO_BACKUP_TIME = f"{AIO_DATA}/daily_backup_time"  # the nightly backup's time, then its switches
+AIO_CONFIG = (
+    f"{AIO_DATA}/configuration.json"  # AIO's settings, its passphrase among them
+)
+AIO_BACKUP_TIME = (
+    f"{AIO_DATA}/daily_backup_time"  # the nightly backup's time, then its switches
+)
 # AIO's key for remote backups, as its borg container sees the mastercontainer's volume (Containers/borgbackup/start.sh)
 AIO_VOLUME = "/nextcloud_aio_volumes/nextcloud_aio_mastercontainer"
 BORG_KEY = f"{AIO_VOLUME}/data/id_borg"
-IMAGES = Path(__file__).resolve().parent.parent / "images.lock"  # the bundle's pins, the thin Borg image among them
+IMAGES = (
+    Path(__file__).resolve().parent.parent / "images.lock"
+)  # the bundle's pins, the thin Borg image among them
 AIO_AUTHORITY = "/mnt/docker-aio-config/caddy-internal/pki/authorities/local/root.crt"  # signs AIO's page certificate
-OFFICE_SUITES = {"collabora", "onlyoffice", "eurooffice"}  # AIO's office suites, one choice among them
+OFFICE_SUITES = {
+    "collabora",
+    "onlyoffice",
+    "eurooffice",
+}  # AIO's office suites, one choice among them
 OLLAMA = "nextcloud-aio-ollama"  # «IA local»'s container, as community-containers/ollama names it
-OLLAMA_URL = f"http://{OLLAMA}:11434/"  # Ollama, as Nextcloud reaches it inside the suite
+OLLAMA_URL = (
+    f"http://{OLLAMA}:11434/"  # Ollama, as Nextcloud reaches it inside the suite
+)
 OLLAMA_API = OLLAMA_URL + "api/"  # Ollama's own API
 SPEECH = "nextcloud-aio-speech"  # the Speech model's container, as community-containers/speech names it
 SPEECH_URL = f"http://{SPEECH}:8000/"  # the Speech model, as Nextcloud reaches it inside the suite
-OLLAMA_FAILED = ("La IA local no pudo {}. Presione «Reintentar»; si vuelve a ocurrir, contacte a APS Conecta.")
+OLLAMA_FAILED = "La IA local no pudo {}. Presione «Reintentar»; si vuelve a ocurrir, contacte a APS Conecta."
 PULL_WAIT = 2 * 60 * 60  # seconds a model's pull may take
-VENDORS = {"0x1002": "AMD", "0x8086": "Intel"}  # the PCI vendors whose GPUs Ollama reaches through the DRI devices
+VENDORS = {
+    "0x1002": "AMD",
+    "0x8086": "Intel",
+}  # the PCI vendors whose GPUs Ollama reaches through the DRI devices
 # The folder whose filesystem is the system disk: Docker's storage, or /var/lib before Docker exists, as the bootstrap's
 # disk check reads it.
 DOCKER_STORAGE = ("/var/lib/docker", "/var/lib")
 # A disk below this size is a boot, BIOS or extended partition rather than one to keep data on.
-SMALLEST_DISK = 10 ** 9
+SMALLEST_DISK = 10**9
 BOOT = {"/boot", "/boot/efi", "/efi"}
 # What lsblk lists that holds no filesystem of its own: swap, and the members its LVM volumes, software RAID, encrypted
 # volumes and ZFS pools are made of, which lsblk lists in turn.
-NOT_FILESYSTEMS = {"swap", "LVM2_member", "linux_raid_member", "crypto_LUKS", "zfs_member"}
+NOT_FILESYSTEMS = {
+    "swap",
+    "LVM2_member",
+    "linux_raid_member",
+    "crypto_LUKS",
+    "zfs_member",
+}
 # The read-only mount, replaying no journal, that reads the free space of a Linux filesystem nobody has mounted: nothing
 # is written to the disk.
 READ_ONLY = {"ext4": "ro,noload", "xfs": "ro,norecovery", "btrfs": "ro,nologreplay"}
@@ -444,7 +528,9 @@ def downloads(listed, downloading):
 def host(*command, failed, timeout=120):
     """What a command on this server printed; a failure logs its errors only and is Unreachable with `failed`."""
     try:
-        run = subprocess.run(command, capture_output=True, text=True, timeout=timeout, check=False)
+        run = subprocess.run(
+            command, capture_output=True, text=True, timeout=timeout, check=False
+        )
     except (OSError, subprocess.TimeoutExpired) as error:
         print(f"{command[0]}: {error}", file=sys.stderr)
         raise Unreachable(failed) from error
@@ -458,7 +544,10 @@ def space(folder):
     """The size and free space, in bytes, of the filesystem a folder is on, as the bootstrap's disk check counts it:
     what anyone but root may still use."""
     stat = os.statvfs(folder)
-    return {"size": stat.f_blocks * stat.f_frsize, "free": stat.f_bavail * stat.f_frsize}
+    return {
+        "size": stat.f_blocks * stat.f_frsize,
+        "free": stat.f_bavail * stat.f_frsize,
+    }
 
 
 def unmounted_free(device, filesystem):
@@ -469,14 +558,21 @@ def unmounted_free(device, filesystem):
         return None
     folder = tempfile.mkdtemp(prefix="aps-disk-")
     try:
-        mount = subprocess.run(["mount", "-t", filesystem, "-o", READ_ONLY[filesystem], device, folder],
-                               capture_output=True, text=True, timeout=60, check=False)
+        mount = subprocess.run(
+            ["mount", "-t", filesystem, "-o", READ_ONLY[filesystem], device, folder],
+            capture_output=True,
+            text=True,
+            timeout=60,
+            check=False,
+        )
         if mount.returncode != 0:
             return None
         try:
             return space(folder)["free"]
         finally:
-            subprocess.run(["umount", folder], capture_output=True, timeout=60, check=True)
+            subprocess.run(
+                ["umount", folder], capture_output=True, timeout=60, check=True
+            )
     finally:
         os.rmdir(folder)
 
@@ -486,7 +582,9 @@ def write_root_only(path, text):
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(".tmp")
     tmp.unlink(missing_ok=True)
-    with os.fdopen(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w", encoding="utf-8") as fh:
+    with os.fdopen(
+        os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w", encoding="utf-8"
+    ) as fh:
         fh.write(text)
     os.replace(tmp, path)
 
@@ -498,7 +596,9 @@ class AioPage:
 
     def __init__(self, authority, host):
         self.context = ssl.create_default_context(cadata=authority)
-        self.context.check_hostname = False  # the loopback address: the authority alone vouches for the page
+        self.context.check_hostname = (
+            False  # the loopback address: the authority alone vouches for the page
+        )
         self.host = host  # what AIO records as its own address (AIO_URL), as a browser's address bar would
         self.cookie = ""
         self.csrf = {}
@@ -512,7 +612,9 @@ class AioPage:
         if form is not None:
             body = urllib.parse.urlencode({**self.csrf, **form})
             headers["Content-Type"] = "application/x-www-form-urlencoded"
-        connection = http.client.HTTPSConnection("127.0.0.1", 8080, context=self.context, timeout=timeout)
+        connection = http.client.HTTPSConnection(
+            "127.0.0.1", 8080, context=self.context, timeout=timeout
+        )
         try:
             connection.request(method, path, body, headers)
             response = connection.getresponse()
@@ -542,7 +644,9 @@ class AioPage:
         """Sign in with the passphrase, then open the page after login, which joins the mastercontainer to the suite's
         network."""
         _, page = self.request("GET", "/login")
-        self.csrf = dict(re.findall(r'name="(csrf_name|csrf_value)" value="([^"]*)"', page))
+        self.csrf = dict(
+            re.findall(r'name="(csrf_name|csrf_value)" value="([^"]*)"', page)
+        )
         self.post("/api/auth/login", {"password": passphrase})
         self.request("GET", "/containers")
 
@@ -562,18 +666,30 @@ class Suite:
         """The name service's JSON answer. A name in use is Taken; the claim limits, any other refusal, a server error
         or a network failure is Unreachable with its Spanish message. Refusals are logged, never a credential."""
         request = urllib.request.Request(
-            self.services["url"] + path, data=json.dumps(body).encode(), method="POST",
-            headers={"Content-Type": "application/json", "User-Agent": "aps-conecta-gestion", **dict(headers)})
+            self.services["url"] + path,
+            data=json.dumps(body).encode(),
+            method="POST",
+            headers={
+                "Content-Type": "application/json",
+                "User-Agent": "aps-conecta-gestion",
+                **dict(headers),
+            },
+        )
         try:
             with urllib.request.urlopen(request, timeout=30) as response:
                 return json.load(response)
         except urllib.error.HTTPError as error:
-            print(f"name service {path}: {error.code} {error.read(500).decode(errors='replace')}", file=sys.stderr)
+            print(
+                f"name service {path}: {error.code} {error.read(500).decode(errors='replace')}",
+                file=sys.stderr,
+            )
             if error.code == 409:
                 raise Taken() from error
             if error.code == 429 and path == "/claim":
                 raise Unreachable(LIMITED) from error
-            raise Unreachable(REFUSED.format(code=error.code) if error.code < 500 else UNREACHABLE) from error
+            raise Unreachable(
+                REFUSED.format(code=error.code) if error.code < 500 else UNREACHABLE
+            ) from error
         except (OSError, ValueError) as error:
             print(f"name service {path}: {error}", file=sys.stderr)
             raise Unreachable() from error
@@ -587,7 +703,10 @@ class Suite:
     def claimed(self):
         """The stored claim's DEIS code and name, or None before the claim."""
         credential = self.stored()
-        return credential and {"code": credential["username"], "name": credential["name"]}
+        return credential and {
+            "code": credential["username"],
+            "name": credential["name"],
+        }
 
     def claim(self, code, name):
         """Claim the DEIS code's name unless a claim is stored, set AIO to the stored claim's name and return it. The
@@ -596,11 +715,19 @@ class Suite:
         if credential is None:
             credential = self.call("/claim", {"code": code})
             write_root_only(self.credential, json.dumps(credential))
-        values = {"ACMEDNS_USERNAME": credential["username"], "ACMEDNS_PASSWORD": credential["password"],
-                  "ACMEDNS_SUBDOMAIN": credential["subdomain"], "ACMEDNS_SERVER_URL": credential["server_url"],
-                  "ACME_CA": self.services["acme_ca"]}
-        self.mastercontainer("php", "-r", CONFIGURE,
-                             stdin=json.dumps({"domain": credential["name"], "secrets": values}))
+        values = {
+            "ACMEDNS_USERNAME": credential["username"],
+            "ACMEDNS_PASSWORD": credential["password"],
+            "ACMEDNS_SUBDOMAIN": credential["subdomain"],
+            "ACMEDNS_SERVER_URL": credential["server_url"],
+            "ACME_CA": self.services["acme_ca"],
+        }
+        self.mastercontainer(
+            "php",
+            "-r",
+            CONFIGURE,
+            stdin=json.dumps({"domain": credential["name"], "secrets": values}),
+        )
         return credential["name"]
 
     @staticmethod
@@ -611,14 +738,31 @@ class Suite:
         now and then loses an empty stdin's close, and a command reading it waits forever (#149)."""
         interactive = ("--interactive",) if stdin else ()
         try:
-            run = subprocess.run(["docker", "exec", *interactive, "--user", "www-data", container, *command],
-                                 input=stdin or None, capture_output=True, text=True, timeout=timeout, check=False)
+            run = subprocess.run(
+                [
+                    "docker",
+                    "exec",
+                    *interactive,
+                    "--user",
+                    "www-data",
+                    container,
+                    *command,
+                ],
+                input=stdin or None,
+                capture_output=True,
+                text=True,
+                timeout=timeout,
+                check=False,
+            )
         except (OSError, subprocess.TimeoutExpired) as error:
             print(f"{container} {command[0]}: {error}", file=sys.stderr)
             raise Unreachable(DOWN[container]) from error
         if run.returncode:
             print(f"{container} {command[0]}: {run.stderr}", file=sys.stderr)
-            answered = "Error response from daemon" not in run.stderr and "No such container" not in run.stderr
+            answered = (
+                "Error response from daemon" not in run.stderr
+                and "No such container" not in run.stderr
+            )
             raise Unreachable(failed if failed and answered else DOWN[container])
         return run.stdout
 
@@ -627,7 +771,12 @@ class Suite:
 
     def occ(self, *args, stdin=""):
         """What Nextcloud's command line printed."""
-        return self.execute(NEXTCLOUD, ("sh", "-c", OCC, "sh", *args), stdin, OCC_FAILED.format(" ".join(args)))
+        return self.execute(
+            NEXTCLOUD,
+            ("sh", "-c", OCC, "sh", *args),
+            stdin,
+            OCC_FAILED.format(" ".join(args)),
+        )
 
     def theme(self, name, files):
         """The theme folder `name` in Nextcloud's themes folder holds the files, by their path in it, and no other."""
@@ -637,14 +786,27 @@ class Suite:
                 info = tarfile.TarInfo(path)
                 info.size, info.mode = len(data), 0o644
                 tar.addfile(info, io.BytesIO(data))
-        self.execute(NEXTCLOUD, ("sh", "-c", THEME, "sh", name), base64.b64encode(archive.getvalue()).decode(),
-                     THEME_FAILED)
+        self.execute(
+            NEXTCLOUD,
+            ("sh", "-c", THEME, "sh", name),
+            base64.b64encode(archive.getvalue()).decode(),
+            THEME_FAILED,
+        )
 
     def theme_file(self, name, path):
         """The text of the file at `path` in the theme folder `name` in Nextcloud's themes folder: empty when there is
         none."""
-        return self.execute(NEXTCLOUD, ("sh", "-c", 'cat "/var/www/html/themes/$1/$2" 2>/dev/null || true', "sh", name,
-                                        path))
+        return self.execute(
+            NEXTCLOUD,
+            (
+                "sh",
+                "-c",
+                'cat "/var/www/html/themes/$1/$2" 2>/dev/null || true',
+                "sh",
+                name,
+                path,
+            ),
+        )
 
     def browser_texts(self):
         """The browser's texts of the apps Nextcloud holds now, as the image's browser-texts.php builds them from the
@@ -654,14 +816,18 @@ class Suite:
     def trust_issuer(self, name, certificate):
         """Nextcloud's own requests verify the ISP's site, which serves only its leaf certificate: the CA certificate
         that issued it, `certificate` in PEM, is among Nextcloud's trusted certificates as `name`."""
-        self.execute(NEXTCLOUD, ("sh", "-c", ISSUER, "sh", name), certificate, ISSUER_FAILED)
+        self.execute(
+            NEXTCLOUD, ("sh", "-c", ISSUER, "sh", name), certificate, ISSUER_FAILED
+        )
 
     @staticmethod
     def download(url, what, method="GET"):
         """What GitHub serves at the URL, or for HEAD the URL it redirects to; a failure is Unreachable, naming `what`:
         GitHub's rate limit (403 or 429 without a token) asks to retry later. GitHub's own failures now and then (an
         answer of 500 or more, a dropped or timed-out connection) are tried again after each of DOWNLOAD_RETRIES first."""
-        request = urllib.request.Request(url, method=method, headers={"User-Agent": "aps-conecta-gestion"})
+        request = urllib.request.Request(
+            url, method=method, headers={"User-Agent": "aps-conecta-gestion"}
+        )
         for wait in (*DOWNLOAD_RETRIES, None):
             try:
                 with urllib.request.urlopen(request, timeout=60) as response:
@@ -671,54 +837,97 @@ class Suite:
                 answered = isinstance(error, urllib.error.HTTPError)
                 if wait is None or (answered and error.code < 500):
                     limited = answered and error.code in (403, 429)
-                    raise Unreachable((GITHUB_LIMITED if limited else GITHUB_FAILED).format(what)) from error
+                    raise Unreachable(
+                        (GITHUB_LIMITED if limited else GITHUB_FAILED).format(what)
+                    ) from error
                 time.sleep(wait)
 
     def latest(self, repo):
         """The tag of the repo's latest release, from where GitHub redirects /releases/latest, with no API call; None
         when the repo has none."""
-        final = self.download(f"https://github.com/{repo}/releases/latest", f"la última versión de {repo}", "HEAD")
+        final = self.download(
+            f"https://github.com/{repo}/releases/latest",
+            f"la última versión de {repo}",
+            "HEAD",
+        )
         found = re.search(r"/releases/tag/([^/?#]+)$", final)
         return found and urllib.parse.unquote(found.group(1))
 
     def releases(self, repo):
         """The tags of the repo's published releases, newest first, from one call to GitHub's API."""
-        listed = self.download(f"https://api.github.com/repos/{repo}/releases?per_page=100", f"las versiones de {repo}")
+        listed = self.download(
+            f"https://api.github.com/repos/{repo}/releases?per_page=100",
+            f"las versiones de {repo}",
+        )
         try:
-            return [r["tag_name"] for r in json.loads(listed) if not (r["draft"] or r["prerelease"])]
+            return [
+                r["tag_name"]
+                for r in json.loads(listed)
+                if not (r["draft"] or r["prerelease"])
+            ]
         except (ValueError, TypeError, KeyError) as error:
-            raise Unreachable(GITHUB_FAILED.format(f"las versiones de {repo}")) from error
+            raise Unreachable(
+                GITHUB_FAILED.format(f"las versiones de {repo}")
+            ) from error
 
     def asset(self, repo, tag, name):
         """One file of the repo's release."""
-        return self.download(f"https://github.com/{repo}/releases/download/{tag}/{name}", name)
+        return self.download(
+            f"https://github.com/{repo}/releases/download/{tag}/{name}", name
+        )
 
     def unpack(self, app, tarball):
         """Unpack the app's tarball into Nextcloud's custom_apps, in place of any copy there."""
-        self.execute(NEXTCLOUD, ("sh", "-c", UNPACK, "sh", app), base64.b64encode(tarball).decode(),
-                     UNPACK_FAILED.format(app))
+        self.execute(
+            NEXTCLOUD,
+            ("sh", "-c", UNPACK, "sh", app),
+            base64.b64encode(tarball).decode(),
+            UNPACK_FAILED.format(app),
+        )
 
     def add_user(self, user, name, password):
         """The account, with its name and first password, unless it exists: an existing account keeps its own."""
-        self.execute(NEXTCLOUD, ("sh", "-c", ADD_USER, "sh", user, name), password,
-                     OCC_FAILED.format(f"user:add {user}"))
+        self.execute(
+            NEXTCLOUD,
+            ("sh", "-c", ADD_USER, "sh", user, name),
+            password,
+            OCC_FAILED.format(f"user:add {user}"),
+        )
 
     def group_admin(self, user, groups):
         """The account is a group admin of exactly these groups, none for an empty list."""
-        self.execute(NEXTCLOUD, ("php", "-r", GROUP_ADMIN, "--", user, *groups), failed=GROUP_ADMIN_FAILED)
+        self.execute(
+            NEXTCLOUD,
+            ("php", "-r", GROUP_ADMIN, "--", user, *groups),
+            failed=GROUP_ADMIN_FAILED,
+        )
 
     def group_admins(self):
         """Each group admin's groups, by its username."""
-        return json.loads(self.execute(NEXTCLOUD, ("php", "-r", GROUP_ADMINS), failed=GROUP_ADMIN_FAILED))
+        return json.loads(
+            self.execute(
+                NEXTCLOUD, ("php", "-r", GROUP_ADMINS), failed=GROUP_ADMIN_FAILED
+            )
+        )
 
     def seed(self, folder, files):
         """The group folder holds each of the files it does not hold yet: their text by their path in it. What it holds
         stays as staff left it."""
-        self.execute(NEXTCLOUD, ("sh", "-c", SEED, "sh", str(folder)), json.dumps(files), SEED_FAILED)
+        self.execute(
+            NEXTCLOUD,
+            ("sh", "-c", SEED, "sh", str(folder)),
+            json.dumps(files),
+            SEED_FAILED,
+        )
+
     def trust_cacerts(self):
         """Nextcloud's own requests trust the CAs that AIO's folder of trusted CAs holds, as Talk does; a release has
         none."""
-        self.execute(NEXTCLOUD, ("sh", "-c", CACERTS, "sh"), failed=OCC_FAILED.format("security:certificates:import"))
+        self.execute(
+            NEXTCLOUD,
+            ("sh", "-c", CACERTS, "sh"),
+            failed=OCC_FAILED.format("security:certificates:import"),
+        )
 
     def secrets(self):
         """AIO's passphrase, the first password of the suite's administrator, `admin`, and the backup's encryption
@@ -727,12 +936,17 @@ class Suite:
         backup_password = config["secrets"].get("BORGBACKUP_PASSWORD")
         if not backup_password:
             raise Unreachable(NO_BACKUP_PASSWORD)
-        return {"passphrase": config["password"], "administrator": config["secrets"]["NEXTCLOUD_PASSWORD"],
-                "backup_password": backup_password}
+        return {
+            "passphrase": config["password"],
+            "administrator": config["secrets"]["NEXTCLOUD_PASSWORD"],
+            "backup_password": backup_password,
+        }
 
     def _signed_in(self):
         """AIO's page, signed in with the passphrase AIO's first-run setup (on «Dirección») stored on this server."""
-        page = AioPage(self.mastercontainer("cat", AIO_AUTHORITY), f"{self.stored()['name']}:8080")
+        page = AioPage(
+            self.mastercontainer("cat", AIO_AUTHORITY), f"{self.stored()['name']}:8080"
+        )
         page.log_in(json.loads(self.mastercontainer("cat", AIO_CONFIG))["password"])
         return page
 
@@ -742,11 +956,17 @@ class Suite:
         GiB, rounded up as the bootstrap's check rounds it, and whether the CPU is x86_64 with AVX2, as /proc/cpuinfo's
         flags report it (every core of a server carries the same flags)."""
         memory = os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES")
-        flags = [line for line in Path("/proc/cpuinfo").read_text(encoding="ascii").splitlines()
-                 if line.startswith("flags")]
-        return {"cpus": len(os.sched_getaffinity(0)), "memory_gib": (memory + 2 ** 30 - 1) // 2 ** 30,
-                "x86_64": os.uname().machine == "x86_64",
-                "avx2": bool(flags) and all("avx2" in line.split() for line in flags)}
+        flags = [
+            line
+            for line in Path("/proc/cpuinfo").read_text(encoding="ascii").splitlines()
+            if line.startswith("flags")
+        ]
+        return {
+            "cpus": len(os.sched_getaffinity(0)),
+            "memory_gib": (memory + 2**30 - 1) // 2**30,
+            "x86_64": os.uname().machine == "x86_64",
+            "avx2": bool(flags) and all("avx2" in line.split() for line in flags),
+        }
 
     @staticmethod
     def gpu():
@@ -755,14 +975,24 @@ class Suite:
         to AIO, and None for none, so the CPU."""
         if Path("/dev/nvidia0").exists():
             try:
-                info = subprocess.run(["docker", "info", "--format", "{{json .Runtimes}}"], capture_output=True,
-                                      text=True, timeout=30, check=False)
+                info = subprocess.run(
+                    ["docker", "info", "--format", "{{json .Runtimes}}"],
+                    capture_output=True,
+                    text=True,
+                    timeout=30,
+                    check=False,
+                )
                 if "nvidia" in json.loads(info.stdout or "{}"):
                     return "nvidia"
             except (OSError, ValueError, subprocess.TimeoutExpired):
                 pass
         devices = Path("/sys/class/drm").glob("renderD*/device/vendor")
-        return "dri" if {path.read_text(encoding="ascii").strip() for path in devices} & VENDORS.keys() else None
+        return (
+            "dri"
+            if {path.read_text(encoding="ascii").strip() for path in devices}
+            & VENDORS.keys()
+            else None
+        )
 
     @staticmethod
     def disks():
@@ -775,45 +1005,132 @@ class Suite:
         space of a Linux filesystem nobody has mounted is read through a read-only mount in a temporary folder,
         unmounted at once; None when that mount fails."""
         target = next(path for path in DOCKER_STORAGE if os.path.isdir(path))
-        system = json.loads(subprocess.run(["findmnt", "--json", "--output", "SOURCE,TARGET,FSTYPE,UUID", "--target",
-                                            target], capture_output=True, text=True, timeout=30, check=True).stdout)
+        system = json.loads(
+            subprocess.run(
+                [
+                    "findmnt",
+                    "--json",
+                    "--output",
+                    "SOURCE,TARGET,FSTYPE,UUID",
+                    "--target",
+                    target,
+                ],
+                capture_output=True,
+                text=True,
+                timeout=30,
+                check=True,
+            ).stdout
+        )
         system = system["filesystems"][0]
-        source = system["source"].split("[", 1)[0]  # a btrfs subvolume's source names it in brackets
+        source = system["source"].split("[", 1)[
+            0
+        ]  # a btrfs subvolume's source names it in brackets
         # The NAME column makes lsblk nest each partition, volume and array under what it is made of.
-        listed = json.loads(subprocess.run(["lsblk", "--json", "--bytes", "--output",
-                                            "NAME,PATH,TYPE,SIZE,FSTYPE,UUID,MODEL,TRAN,RM,MOUNTPOINT"],
-                                           capture_output=True, text=True, timeout=30, check=True).stdout)
+        listed = json.loads(
+            subprocess.run(
+                [
+                    "lsblk",
+                    "--json",
+                    "--bytes",
+                    "--output",
+                    "NAME,PATH,TYPE,SIZE,FSTYPE,UUID,MODEL,TRAN,RM,MOUNTPOINT",
+                ],
+                capture_output=True,
+                text=True,
+                timeout=30,
+                check=True,
+            ).stdout
+        )
         # What /etc/fstab mounts at boot, each entry's UUID=, LABEL= or other name resolved to its device.
-        fstab = subprocess.run(["findmnt", "--fstab", "--evaluate", "--json", "--output", "SOURCE,TARGET,OPTIONS"],
-                               capture_output=True, text=True, timeout=30, check=False).stdout
-        boot = [entry for entry in json.loads(fstab or '{"filesystems": []}')["filesystems"]
-                if "noauto" not in (entry.get("options") or "").split(",")]
-        found = {source: {"id": system.get("uuid") or source, "device": source, "drive": source, "model": "",
-                          **space(system["target"]), "filesystem": system.get("fstype"), "system": True, "usb": False,
-                          "mounted": system["target"], "at_boot": True}}
+        fstab = subprocess.run(
+            [
+                "findmnt",
+                "--fstab",
+                "--evaluate",
+                "--json",
+                "--output",
+                "SOURCE,TARGET,OPTIONS",
+            ],
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=False,
+        ).stdout
+        boot = [
+            entry
+            for entry in json.loads(fstab or '{"filesystems": []}')["filesystems"]
+            if "noauto" not in (entry.get("options") or "").split(",")
+        ]
+        found = {
+            source: {
+                "id": system.get("uuid") or source,
+                "device": source,
+                "drive": source,
+                "model": "",
+                **space(system["target"]),
+                "filesystem": system.get("fstype"),
+                "system": True,
+                "usb": False,
+                "mounted": system["target"],
+                "at_boot": True,
+            }
+        }
 
         def walk(devices, usb, model, drive):
             for device in devices:
-                on_usb = usb or device.get("tran") == "usb" or device.get("rm") in (True, "1")
+                on_usb = (
+                    usb
+                    or device.get("tran") == "usb"
+                    or device.get("rm") in (True, "1")
+                )
                 named = (device.get("model") or model or "").strip()
                 on = drive or device["path"]
                 children = device.get("children") or []
                 walk(children, on_usb, named, on)
-                path, filesystem, uuid = device["path"], device.get("fstype"), device.get("uuid")
+                path, filesystem, uuid = (
+                    device["path"],
+                    device.get("fstype"),
+                    device.get("uuid"),
+                )
                 mounted = device.get("mountpoint")
                 size = int(device.get("size") or 0)
-                if path == source:  # the system disk, read through Docker's storage, gets lsblk's model and transport
+                if (
+                    path == source
+                ):  # the system disk, read through Docker's storage, gets lsblk's model and transport
                     found[source].update(model=named, usb=on_usb, drive=on)
                     continue
-                if (path in found or device["type"] in ("loop", "rom", "ram") or path.startswith("/dev/zram")
-                        or filesystem in NOT_FILESYSTEMS or mounted in BOOT or size < SMALLEST_DISK
-                        or (children and not filesystem)):
+                if (
+                    path in found
+                    or device["type"] in ("loop", "rom", "ram")
+                    or path.startswith("/dev/zram")
+                    or filesystem in NOT_FILESYSTEMS
+                    or mounted in BOOT
+                    or size < SMALLEST_DISK
+                    or (children and not filesystem)
+                ):
                     continue
-                at_boot = any(entry["source"] == path or (mounted and entry["target"] == mounted) for entry in boot)
-                free = (space(mounted)["free"] if mounted else unmounted_free(path, filesystem))
-                found[path] = {"id": uuid or path, "device": path, "drive": on, "model": named, "size": size,
-                               "free": free, "filesystem": filesystem, "system": False, "usb": on_usb,
-                               "mounted": mounted, "at_boot": at_boot}
+                at_boot = any(
+                    entry["source"] == path or (mounted and entry["target"] == mounted)
+                    for entry in boot
+                )
+                free = (
+                    space(mounted)["free"]
+                    if mounted
+                    else unmounted_free(path, filesystem)
+                )
+                found[path] = {
+                    "id": uuid or path,
+                    "device": path,
+                    "drive": on,
+                    "model": named,
+                    "size": size,
+                    "free": free,
+                    "filesystem": filesystem,
+                    "system": False,
+                    "usb": on_usb,
+                    "mounted": mounted,
+                    "at_boot": at_boot,
+                }
 
         walk(listed["blockdevices"], False, "", None)
         return list(found.values())
@@ -831,8 +1148,10 @@ class Suite:
             os.makedirs(point, exist_ok=True)
             if not disk["at_boot"]:
                 with Path("/etc/fstab").open("a", encoding="utf-8") as entries:
-                    entries.write(f"UUID={disk['id']} {point} {disk['filesystem']} "
-                                  "defaults,nofail,x-systemd.device-timeout=10s,x-systemd.before=docker.service 0 2\n")
+                    entries.write(
+                        f"UUID={disk['id']} {point} {disk['filesystem']} "
+                        "defaults,nofail,x-systemd.device-timeout=10s,x-systemd.before=docker.service 0 2\n"
+                    )
                 host("systemctl", "daemon-reload", failed=failed)
         except OSError as error:
             print(f"mount {point}: {error}", file=sys.stderr)
@@ -846,9 +1165,23 @@ class Suite:
     def files_folder():
         """The folder AIO keeps the staff's files in: the mastercontainer's NEXTCLOUD_DATADIR, None for AIO's own
         volume."""
-        env = host("docker", "container", "inspect", "--format", "{{range .Config.Env}}{{println .}}{{end}}",
-                   MASTERCONTAINER, failed=SUITE_DOWN)
-        return next((line.split("=", 1)[1] for line in env.splitlines() if line.startswith("NEXTCLOUD_DATADIR=")), None)
+        env = host(
+            "docker",
+            "container",
+            "inspect",
+            "--format",
+            "{{range .Config.Env}}{{println .}}{{end}}",
+            MASTERCONTAINER,
+            failed=SUITE_DOWN,
+        )
+        return next(
+            (
+                line.split("=", 1)[1]
+                for line in env.splitlines()
+                if line.startswith("NEXTCLOUD_DATADIR=")
+            ),
+            None,
+        )
 
     def place_files(self, folder):
         """AIO keeps the staff's files in the folder from its next start of Nextcloud's container on, unless it already
@@ -859,7 +1192,15 @@ class Suite:
         held = self.files_folder()
         if held == folder:
             return
-        if host("docker", "ps", "--all", "--quiet", "--filter", f"name=^{NEXTCLOUD}$", failed=SUITE_DOWN).strip():
+        if host(
+            "docker",
+            "ps",
+            "--all",
+            "--quiet",
+            "--filter",
+            f"name=^{NEXTCLOUD}$",
+            failed=SUITE_DOWN,
+        ).strip():
             raise Unreachable(FILES_STAY.format(held or OWN_VOLUME, folder))
         try:
             os.makedirs(folder, exist_ok=True)
@@ -885,29 +1226,65 @@ class Suite:
         or, with None, off: it stops and AIO no longer runs it, and its volume, with the models, stays. AIO's own code
         pulls its pinned image, which can take minutes."""
         on = settings is not None
-        self.mastercontainer("php", "-r", SWITCH_CONTAINER, stdin=json.dumps({
-            "container": "ollama", "on": on, "nvidia": on and settings["gpu"] == "nvidia",
-            "memory": str(settings["memory_gib"] * 2 ** 30) if on else ""}), timeout=30 * 60)
+        self.mastercontainer(
+            "php",
+            "-r",
+            SWITCH_CONTAINER,
+            stdin=json.dumps(
+                {
+                    "container": "ollama",
+                    "on": on,
+                    "nvidia": on and settings["gpu"] == "nvidia",
+                    "memory": str(settings["memory_gib"] * 2**30) if on else "",
+                }
+            ),
+            timeout=30 * 60,
+        )
 
     def switch_speech(self, on):
         """The Speech model's container on or off: on, it joins AIO's community containers and AIO's own code
         recreates and starts it, as AIO's start does; off, it stops and AIO removes it, and it leaves the list (it has
         no volume). AIO's own code pulls its pinned image, which can take minutes."""
-        self.mastercontainer("php", "-r", SWITCH_CONTAINER, stdin=json.dumps({"container": "speech", "on": on}),
-                             timeout=30 * 60)
+        self.mastercontainer(
+            "php",
+            "-r",
+            SWITCH_CONTAINER,
+            stdin=json.dumps({"container": "speech", "on": on}),
+            timeout=30 * 60,
+        )
 
     def models(self):
         """The models Ollama holds, each tag's digest as its registry names it; Unreachable while it does not
         answer."""
-        listed = json.loads(self.execute(NEXTCLOUD, ("curl", "-fsS", "--max-time", "20", OLLAMA_API + "tags"),
-                                         failed=OLLAMA_FAILED.format("responder")))
-        return {model["name"]: f"sha256:{model['digest']}" for model in listed["models"]}
+        listed = json.loads(
+            self.execute(
+                NEXTCLOUD,
+                ("curl", "-fsS", "--max-time", "20", OLLAMA_API + "tags"),
+                failed=OLLAMA_FAILED.format("responder"),
+            )
+        )
+        return {
+            model["name"]: f"sha256:{model['digest']}" for model in listed["models"]
+        }
 
     def pull(self, model):
         """Ollama pulls the model's tag from its registry; it resumes a pull cut short."""
-        command = ("curl", "-fsS", "--max-time", str(PULL_WAIT), "--data-binary", "@-", OLLAMA_API + "pull")
-        self.execute(NEXTCLOUD, command, json.dumps({"model": model, "stream": False}),
-                     OLLAMA_FAILED.format(f"descargar el modelo {model}"), timeout=PULL_WAIT + 60)
+        command = (
+            "curl",
+            "-fsS",
+            "--max-time",
+            str(PULL_WAIT),
+            "--data-binary",
+            "@-",
+            OLLAMA_API + "pull",
+        )
+        self.execute(
+            NEXTCLOUD,
+            command,
+            json.dumps({"model": model, "stream": False}),
+            OLLAMA_FAILED.format(f"descargar el modelo {model}"),
+            timeout=PULL_WAIT + 60,
+        )
 
     def switch(self, components):
         """Turn the given optional containers on and every other one off, with AIO's optional-containers form
@@ -926,26 +1303,37 @@ class Suite:
         code in its mastercontainer, the same calls its page makes, so a destination changed once the suite runs, when
         the page's login is closed, reaches AIO too. `kept`: the remote repository is already in place, AIO's own, which
         BACK_UP marks as AIO marks one its backup made."""
-        self.mastercontainer("php", "-r", BACK_UP, stdin=json.dumps({"destination": destination, "kept": kept}))
+        self.mastercontainer(
+            "php",
+            "-r",
+            BACK_UP,
+            stdin=json.dumps({"destination": destination, "kept": kept}),
+        )
 
     def nightly_backup(self, time):
         """AIO's backup daily at the time (UTC), with its success notification and its automatic updates on: AIO's
         nightly job then stops the suite for the backup, restarts the containers on the pins the release holds and
         updates the store's apps (own and fork apps stay above the store's versions, and our timer runs them nightly
         anyway), so security fixes reach the suite between releases. Set through AIO's own code, as `back_up`."""
-        self.mastercontainer("php", "-r", NIGHTLY_BACKUP, stdin=json.dumps({"time": time}))
+        self.mastercontainer(
+            "php", "-r", NIGHTLY_BACKUP, stdin=json.dumps({"time": time})
+        )
 
     def backup_settings(self):
         """Where AIO's nightly backup goes, a folder or a remote repository, and at what time (UTC), as AIO holds
         them."""
         config = json.loads(self.mastercontainer("cat", AIO_CONFIG))
         time = self.mastercontainer("cat", AIO_BACKUP_TIME).splitlines()
-        return config.get("borg_backup_host_location") or config.get("borg_remote_repo"), time[0] if time else None
+        return config.get("borg_backup_host_location") or config.get(
+            "borg_remote_repo"
+        ), time[0] if time else None
 
     def ssh_key(self):
         """AIO's public key for remote backups, made first when AIO has none, as AIO's backup script makes it: in the
         mastercontainer's volume, by AIO's pinned borg image. The private half never leaves that volume."""
-        if not self.mastercontainer("sh", "-c", f"test -f {AIO_DATA}/id_borg && echo held || true").strip():
+        if not self.mastercontainer(
+            "sh", "-c", f"test -f {AIO_DATA}/id_borg && echo held || true"
+        ).strip():
             self.borg("ssh-keygen", "-q", "-f", BORG_KEY, "-N", "", failed=SUITE_DOWN)
         return self.mastercontainer("cat", f"{AIO_DATA}/id_borg.pub").strip()
 
@@ -957,47 +1345,97 @@ class Suite:
         keeps it whole, as an append-only hosting account does. The destination is not written in AIO: `back_up` sets
         and marks it. Unreachable, with why, when the computer does not take it."""
         passphrase = self.mastercontainer("php", "-r", BACKUP_ENCRYPTION)
-        env = {"BORG_REPO": repo, "BORG_PASSPHRASE": passphrase,
-               "BORG_RSH": f"ssh -o StrictHostKeyChecking=accept-new -o BatchMode=yes -o ConnectTimeout=20 "
-                           f"-i {BORG_KEY}"}
+        env = {
+            "BORG_REPO": repo,
+            "BORG_PASSPHRASE": passphrase,
+            "BORG_RSH": f"ssh -o StrictHostKeyChecking=accept-new -o BatchMode=yes -o ConnectTimeout=20 "
+            f"-i {BORG_KEY}",
+        }
         answer = self.borg("borg", "info", env=env, failed=None)
         if answer is None:
             return True
         said = answer.lower()  # SSH's own failures first: Borg asks «Is borg working on the server?» after any of them
-        why = ("key" if "permission denied (publickey" in said
-               else "unreachable" if any(sign in said for sign in UNREACHABLE_SIGNS)
-               else "borg" if any(sign in said for sign in ("command not found", "borg: not found", "is borg working"))
-               else None if "does not exist" in said or "is not a valid repository" in said
-               else "folder")
+        why = (
+            "key"
+            if "permission denied (publickey" in said
+            else "unreachable"
+            if any(sign in said for sign in UNREACHABLE_SIGNS)
+            else "borg"
+            if any(
+                sign in said
+                for sign in ("command not found", "borg: not found", "is borg working")
+            )
+            else None
+            if "does not exist" in said or "is not a valid repository" in said
+            else "folder"
+        )
         if why:
             raise remote_refusal(why, repo)
-        if self.borg("borg", "init", "--encryption=repokey-blake2", env=env, failed=None) is not None:
+        if (
+            self.borg(
+                "borg", "init", "--encryption=repokey-blake2", env=env, failed=None
+            )
+            is not None
+        ):
             raise remote_refusal("folder", repo)
-        if self.borg("borg", "delete", env={**env, "BORG_DELETE_I_KNOW_WHAT_I_AM_DOING": "YES"}, failed=None) is None:
+        if (
+            self.borg(
+                "borg",
+                "delete",
+                env={**env, "BORG_DELETE_I_KNOW_WHAT_I_AM_DOING": "YES"},
+                failed=None,
+            )
+            is None
+        ):
             return False
-        return self.borg("borg", "info", env=env, failed=None) is None  # kept whole, not half deleted
+        return (
+            self.borg("borg", "info", env=env, failed=None) is None
+        )  # kept whole, not half deleted
 
     @staticmethod
     def borg(*command, env=None, failed=None, timeout=600):
         """A command in a throwaway container of the thin Borg image pinned in images.lock, with the mastercontainer's
         volume where AIO's borg container has it and `env` passed by name, so no value reaches a command line. None when
         it succeeds, what it printed when it fails and `failed` is None, Unreachable with `failed` otherwise."""
-        image = next(line.strip() for line in IMAGES.read_text(encoding="utf-8").splitlines()
-                     if "/gestion-borgbackup@sha256:" in line)
+        image = next(
+            line.strip()
+            for line in IMAGES.read_text(encoding="utf-8").splitlines()
+            if "/gestion-borgbackup@sha256:" in line
+        )
         names = [part for key in (env or {}) for part in ("--env", key)]
         try:
-            run = subprocess.run(["docker", "run", "--rm", "--volume", f"nextcloud_aio_mastercontainer:{AIO_VOLUME}",
-                                  *names, "--entrypoint", command[0], image, *command[1:]],
-                                 env={**os.environ, **(env or {})}, capture_output=True, text=True, timeout=timeout,
-                                 check=False)
-        except (OSError, subprocess.TimeoutExpired) as error:  # the first run also pulls the image, which may be slow
+            run = subprocess.run(
+                [
+                    "docker",
+                    "run",
+                    "--rm",
+                    "--volume",
+                    f"nextcloud_aio_mastercontainer:{AIO_VOLUME}",
+                    *names,
+                    "--entrypoint",
+                    command[0],
+                    image,
+                    *command[1:],
+                ],
+                env={**os.environ, **(env or {})},
+                capture_output=True,
+                text=True,
+                timeout=timeout,
+                check=False,
+            )
+        except (
+            OSError,
+            subprocess.TimeoutExpired,
+        ) as error:  # the first run also pulls the image, which may be slow
             print(f"{command[0]} in AIO's borg image: {error}", file=sys.stderr)
             raise Unreachable(failed or SUITE_DOWN) from error
         if run.returncode == 0:
             return None
         if failed is None:
             return run.stdout + run.stderr
-        print(f"{command[0]} in AIO's borg image: {run.stderr[-2000:]}", file=sys.stderr)
+        print(
+            f"{command[0]} in AIO's borg image: {run.stderr[-2000:]}", file=sys.stderr
+        )
         raise Unreachable(failed)
 
     @staticmethod
@@ -1017,8 +1455,13 @@ class Suite:
         """AIO's start button: it pulls, creates and starts every container in order, and answers once it is done. As
         its answer arrives, `downloading` gets each container whose image AIO begins to download."""
         page = self._signed_in()
-        text = page.post("/api/docker/start", {}, expected=200, timeout=900,
-                         each=downloads(self.containers(), downloading))
+        text = page.post(
+            "/api/docker/start",
+            {},
+            expected=200,
+            timeout=900,
+            each=downloads(self.containers(), downloading),
+        )
         if not text.rstrip().endswith(STARTED):
             print(f"AIO did not start the suite: {text[-2000:]}", file=sys.stderr)
             raise Unreachable(NOT_STARTED)
@@ -1031,19 +1474,35 @@ class Suite:
     def stop(self):
         """AIO's stop button, pressed through its own cron script, for its page's login closes while the suite runs:
         every container stops, so the release's start can update them."""
-        self.mastercontainer("php", "/var/www/docker-aio/php/src/Cron/StopContainers.php")
+        self.mastercontainer(
+            "php", "/var/www/docker-aio/php/src/Cron/StopContainers.php"
+        )
 
     def containers(self):
         """Each container AIO's page lists, by its id and AIO's name, with its state: stopped, starting or running."""
         listed = json.loads(self.mastercontainer("php", "-r", CONTAINERS))
-        return [{**c, "state": c["state"] if c["state"] in ("starting", "running") else "stopped"} for c in listed]
+        return [
+            {
+                **c,
+                "state": c["state"]
+                if c["state"] in ("starting", "running")
+                else "stopped",
+            }
+            for c in listed
+        ]
 
     def publish(self, address):
         """Point the claimed name at `address`; nothing before the claim."""
         credential = self.stored()
         if credential is not None:
-            self.call("/address", {"address": address},
-                      {"X-Api-User": credential["username"], "X-Api-Key": credential["password"]})
+            self.call(
+                "/address",
+                {"address": address},
+                {
+                    "X-Api-User": credential["username"],
+                    "X-Api-Key": credential["password"],
+                },
+            )
 
     def answers(self, name, address):
         """Whether the suite's reverse proxy presents a certificate for the name at the server's inside address. The
@@ -1053,8 +1512,10 @@ class Suite:
         context.check_hostname = False
         context.verify_mode = ssl.CERT_NONE
         try:
-            with socket.create_connection((address, 443), timeout=3) as raw, \
-                    context.wrap_socket(raw, server_hostname=name):
+            with (
+                socket.create_connection((address, 443), timeout=3) as raw,
+                context.wrap_socket(raw, server_hostname=name),
+            ):
                 return True
         except OSError:
             return False
@@ -1077,15 +1538,37 @@ class FakeSuite:
     ADMINISTRATOR = "primera-contraseña-del-administrador"
     PASSPHRASE = "frase de contraseña de AIO"
     # The app settings occ config:list hides, as Nextcloud's own list of sensitive ones names them.
-    SENSITIVE: ClassVar[dict] = {"theming": ("imprintUrl", "privacyUrl", "slogan", "url")}
+    SENSITIVE: ClassVar[dict] = {
+        "theming": ("imprintUrl", "privacyUrl", "slogan", "url")
+    }
     BACKUP_PASSWORD = "clave-de-cifrado-de-aio"
     SSH_KEY = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAPSConectaGestionFakeKeyForRemoteBackups root@nextcloud-aio"
-    PERMISSIONS: ClassVar[dict] = {"read": 1, "write": 6, "delete": 8, "share": 16}  # Groupfolders' words for its permission bits
-    INTRAVOX_GRANTS: ClassVar[dict] = {"admin": 31, "IntraVox Admins": 31, "IntraVox Editors": 7, "IntraVox Users": 1}  # first setup's
+    PERMISSIONS: ClassVar[dict] = {
+        "read": 1,
+        "write": 6,
+        "delete": 8,
+        "share": 16,
+    }  # Groupfolders' words for its permission bits
+    INTRAVOX_GRANTS: ClassVar[dict] = {
+        "admin": 31,
+        "IntraVox Admins": 31,
+        "IntraVox Editors": 7,
+        "IntraVox Users": 1,
+    }  # first setup's
     # The fake's one disk until a test adds others: the system disk, which holds Docker's storage.
-    SYSTEM_DISK: ClassVar[dict] = {"id": "0b1e5c2a-7d3f-4c8e-9a61-2f4d8b7c9e10", "device": "/dev/vda1", "drive": "/dev/vda",
-                   "model": "", "size": 60 * 10 ** 9, "free": 40 * 10 ** 9, "filesystem": "ext4", "system": True,
-                   "usb": False, "mounted": "/", "at_boot": True}
+    SYSTEM_DISK: ClassVar[dict] = {
+        "id": "0b1e5c2a-7d3f-4c8e-9a61-2f4d8b7c9e10",
+        "device": "/dev/vda1",
+        "drive": "/dev/vda",
+        "model": "",
+        "size": 60 * 10**9,
+        "free": 40 * 10**9,
+        "filesystem": "ext4",
+        "system": True,
+        "usb": False,
+        "mounted": "/",
+        "at_boot": True,
+    }
 
     def __init__(self):
         self.in_use = set()  # DEIS codes whose name another installation holds
@@ -1099,27 +1582,50 @@ class FakeSuite:
         self.domain = None  # the name AIO is set to
         self.published = []  # the inside addresses published
         # Each account, by its username.
-        self.users = {"admin": {"name": "admin", "password": self.ADMINISTRATOR, "enabled": True}}
-        self.groups = {"admin": {"name": "admin", "members": {"admin"}}}  # each group, by its id: its name and members
+        self.users = {
+            "admin": {"name": "admin", "password": self.ADMINISTRATOR, "enabled": True}
+        }
+        self.groups = {
+            "admin": {"name": "admin", "members": {"admin"}}
+        }  # each group, by its id: its name and members
         self.sub_admins = {}  # each group admin's groups, by its username: Nextcloud's sub-admins
         self.group_folders = {}  # by id: each group folder's mount point, its groups' permissions and its seeded files
-        self.intravox_provisioned = False  # whether IntraVox's setup ran to the end once
+        self.intravox_provisioned = (
+            False  # whether IntraVox's setup ran to the end once
+        )
         self.answering = True  # whether the suite's reverse proxy answers at its name
-        self.machine = {"cpus": 2, "memory_gib": 6, "x86_64": True, "avx2": True}  # the server's hardware:
+        self.machine = {
+            "cpus": 2,
+            "memory_gib": 6,
+            "x86_64": True,
+            "avx2": True,
+        }  # the server's hardware:
         # install.sh's floors (Recording tests) and a CPU the Model needs («IA local» tests)
         self.found_gpu = None  # the GPU the server offers Ollama: "nvidia", "dri" (AMD or Intel) or None, the CPU
-        self.found_disks = [dict(self.SYSTEM_DISK)]  # the server's disks, as the suite port reads them
+        self.found_disks = [
+            dict(self.SYSTEM_DISK)
+        ]  # the server's disks, as the suite port reads them
         self.mounts = []  # each disk the port mounted for good, in turn: (its id, its mount point)
         self.files_in = None  # AIO's NEXTCLOUD_DATADIR: the folder it keeps the staff's files in; None, its own volume
-        self.files_at_start = None  # where AIO kept the staff's files when its start was last pressed
-        self.restarts = 0  # how often the mastercontainer was started again for a new files folder
-        self.ollama = None  # the settings «IA local»'s container runs with, None while it is off
+        self.files_at_start = (
+            None  # where AIO kept the staff's files when its start was last pressed
+        )
+        self.restarts = (
+            0  # how often the mastercontainer was started again for a new files folder
+        )
+        self.ollama = (
+            None  # the settings «IA local»'s container runs with, None while it is off
+        )
         self.speech = False  # whether the Speech model's container runs, as the memory rule switched it on
-        self.volumes = set()  # the Docker volumes «IA local» made, which outlive its container
+        self.volumes = (
+            set()
+        )  # the Docker volumes «IA local» made, which outlive its container
         self.registry = {}  # what Ollama's registry serves, each model's tag with its digest
         self.pulled = {}  # the models Ollama holds in its volume, each tag with its digest
         self.pulls = []  # each model Ollama was asked to pull, in turn
-        self.switched = None  # the optional containers AIO was set to run; every other one is off
+        self.switched = (
+            None  # the optional containers AIO was set to run; every other one is off
+        )
         self.backup = None  # AIO's nightly backup: (destination, time), the time None until one is set
         self.unwritable = set()  # backup destinations a file cannot be written to
         self.tested = []  # each backup destination tested, in turn: a folder written to or a repository reached
@@ -1127,26 +1633,58 @@ class FakeSuite:
         self.ssh_key_made = False  # whether AIO's key for remote backups was made
         self.remote_answer = None  # why the other computer refuses AIO's backup, a key of REMOTE, or None: it takes it
         self.remote_kept = False  # whether it keeps the test's repository whole, as an append-only hosting account does
-        self.automatic_updates = None  # whether AIO's nightly update job is on, as the backups step sets it
-        self.backup_password = self.BACKUP_PASSWORD  # its encryption password, which AIO made, or None
+        self.automatic_updates = (
+            None  # whether AIO's nightly update job is on, as the backups step sets it
+        )
+        self.backup_password = (
+            self.BACKUP_PASSWORD
+        )  # its encryption password, which AIO made, or None
         self.starts = 0  # how often AIO's start button was pressed
         self.stops = 0  # how often the suite's containers were stopped, as the upgrade stops them
-        self.app_updates = 0  # how often the store's apps were updated, as the nightly timer does it
+        self.app_updates = (
+            0  # how often the store's apps were updated, as the nightly timer does it
+        )
         self.states = {}  # what AIO reports per container id: (AIO's name, state: stopped, starting or running)
-        self.release = threading.Event()  # AIO's start answers once it is set: tests clear it to watch a start
+        self.release = (
+            threading.Event()
+        )  # AIO's start answers once it is set: tests clear it to watch a start
         self.release.set()
         self.dies = False  # the Provisionador dies while AIO's start runs; AIO goes on
         self.system = {}  # Nextcloud's system settings
         # Each installed app's settings, as Nextcloud ships them: Nextcloud's own voice and its Dashboard on.
-        self.apps = {"core": {}, "admin_audit": {}, "theming": {}, "office": {}, "eurooffice": {},
-                     **{app: {"enabled": "yes"} for app in ("nextcloud_announcements", "firstrunwizard",
-                                                            "survey_client", "support", "dashboard")}}
+        self.apps = {
+            "core": {},
+            "admin_audit": {},
+            "theming": {},
+            "office": {},
+            "eurooffice": {},
+            **{
+                app: {"enabled": "yes"}
+                for app in (
+                    "nextcloud_announcements",
+                    "firstrunwizard",
+                    "survey_client",
+                    "support",
+                    "dashboard",
+                )
+            },
+        }
         # The apps AIO's start installs and sets up with the components' switches: the antivirus, which only logs what
         # its background scan finds infected, and full-text search, with the store's files provider.
-        self.apps |= {"files_antivirus": {"enabled": "yes", "av_infected_action": "only_log"},
-                      **{app: {"enabled": "yes"} for app in ("fulltextsearch", "fulltextsearch_elasticsearch",
-                                                              "files_fulltextsearch")}}
-        self.outdated = set()  # apps whose code changed while enabled: Nextcloud waits for their upgrade
+        self.apps |= {
+            "files_antivirus": {"enabled": "yes", "av_infected_action": "only_log"},
+            **{
+                app: {"enabled": "yes"}
+                for app in (
+                    "fulltextsearch",
+                    "fulltextsearch_elasticsearch",
+                    "files_fulltextsearch",
+                )
+            },
+        }
+        self.outdated = (
+            set()
+        )  # apps whose code changed while enabled: Nextcloud waits for their upgrade
         self.indexed = False  # whether full-text search's index was built
         self.commands = []  # every occ command, by its arguments
         self.imports = []  # the settings each config:import brought
@@ -1175,7 +1713,10 @@ class FakeSuite:
         return self.domain
 
     def claimed(self):
-        return self.credential and {"code": self.credential["username"], "name": self.credential["name"]}
+        return self.credential and {
+            "code": self.credential["username"],
+            "name": self.credential["name"],
+        }
 
     def publish(self, address):
         if self.credential is None:
@@ -1188,7 +1729,10 @@ class FakeSuite:
         return self.answering and name == self.domain
 
     def eurooffice_answers(self):
-        return not self.down & {"nextcloud", "eurooffice"} and self.apps.get("eurooffice", {}).get("enabled") == "yes"
+        return (
+            not self.down & {"nextcloud", "eurooffice"}
+            and self.apps.get("eurooffice", {}).get("enabled") == "yes"
+        )
 
     def _outage_guard(self, part="aio"):
         if part in self.down:
@@ -1222,7 +1766,9 @@ class FakeSuite:
     def place_files(self, folder):
         if self.files_in != folder:
             if self.starts:  # AIO's start created Nextcloud's container, whose data is where AIO keeps the files
-                raise Unreachable(FILES_STAY.format(self.files_in or OWN_VOLUME, folder))
+                raise Unreachable(
+                    FILES_STAY.format(self.files_in or OWN_VOLUME, folder)
+                )
             self.files_in = folder
             self.restarts += 1
 
@@ -1266,7 +1812,9 @@ class FakeSuite:
 
     def back_up(self, destination, kept=False):
         self._outage_guard()
-        if self.backup and self.backup[0] != destination:  # AIO's reset: its next backup starts a repository afresh
+        if (
+            self.backup and self.backup[0] != destination
+        ):  # AIO's reset: its next backup starts a repository afresh
             self.repository = None
         if kept:
             self.repository = destination
@@ -1274,7 +1822,10 @@ class FakeSuite:
 
     def nightly_backup(self, time):
         self._outage_guard()
-        self.backup, self.automatic_updates = ((self.backup or (None, None))[0], time), True
+        self.backup, self.automatic_updates = (
+            ((self.backup or (None, None))[0], time),
+            True,
+        )
 
     def backup_settings(self):
         self._outage_guard()
@@ -1332,7 +1883,10 @@ class FakeSuite:
 
     def containers(self):
         self._outage_guard()
-        return [{"id": id_, "name": name, "state": state} for id_, (name, state) in self.states.items()]
+        return [
+            {"id": id_, "name": name, "state": state}
+            for id_, (name, state) in self.states.items()
+        ]
 
     def occ(self, *args, stdin=""):
         """Nextcloud's command line for the commands the install steps run: settings in, settings out, an app on, the
@@ -1344,8 +1898,13 @@ class FakeSuite:
         if args[0].startswith("user:"):
             return self._users(*args)
         if args == ("config:list",):
-            apps = {app: {key: HIDDEN if key in self.SENSITIVE.get(app, ()) else value for key, value in values.items()}
-                    for app, values in self.apps.items()}
+            apps = {
+                app: {
+                    key: HIDDEN if key in self.SENSITIVE.get(app, ()) else value
+                    for key, value in values.items()
+                }
+                for app, values in self.apps.items()
+            }
             return json.dumps({"system": self.system, "apps": apps})
         if args[0] == "config:app:get" and args[3:] == ("--output=json",):
             return json.dumps(self.apps[args[1]][args[2]])
@@ -1358,7 +1917,9 @@ class FakeSuite:
             return ""
         if args[0] == "config:app:set" and "--type=array" in args[3:]:
             value = next(arg for arg in args[3:] if arg.startswith("--value="))
-            self.apps.setdefault(args[1], {})[args[2]] = json.loads(value[len("--value="):])
+            self.apps.setdefault(args[1], {})[args[2]] = json.loads(
+                value[len("--value=") :]
+            )
             return ""
         if args == ("status", "--output=json"):
             return json.dumps({"installed": True, "version": f"{self.nextcloud}.0.0.0"})
@@ -1366,7 +1927,9 @@ class FakeSuite:
             if args[1] not in self.apps and args[1] not in self.store:
                 raise Unreachable(OCC_FAILED.format(" ".join(args)))
             if self.apps.setdefault(args[1], {}).get("enabled") != "yes":
-                self.outdated.discard(args[1])  # enabling an app runs its upgrade; an enabled one is left as it is
+                self.outdated.discard(
+                    args[1]
+                )  # enabling an app runs its upgrade; an enabled one is left as it is
             self.apps[args[1]]["enabled"] = "yes"
             return ""
         if args[0] == "app:disable" and len(args) == 2:
@@ -1376,7 +1939,9 @@ class FakeSuite:
         if args[0] == "theming:config" and len(args) == 3:
             return self._theming(*args[1:])
         if args == ("fulltextsearch:index", "--no-readline"):
-            if self.apps["fulltextsearch"].get("enabled") != "yes":  # a disabled app's commands are not there
+            if (
+                self.apps["fulltextsearch"].get("enabled") != "yes"
+            ):  # a disabled app's commands are not there
                 raise Unreachable(OCC_FAILED.format(" ".join(args)))
             self.indexed = True
             return ""
@@ -1400,6 +1965,7 @@ class FakeSuite:
         self.unpacked.append((app, tarball))
         if self.apps.setdefault(app, {}).get("enabled") == "yes":
             self.outdated.add(app)
+
     def _theming(self, key, value):
         """Theming's settings as occ theming:config stores them; an image is a file of a placed theme folder."""
         theming = self.apps["theming"]
@@ -1411,7 +1977,11 @@ class FakeSuite:
                 raise Unreachable(OCC_FAILED.format(f"theming:config {key} {value}"))
             theming[f"{key}Mime"] = "image/svg+xml"
         else:
-            theming[key] = value in ("1", "true", "yes", "on") if key == "disable-user-theming" else value
+            theming[key] = (
+                value in ("1", "true", "yes", "on")
+                if key == "disable-user-theming"
+                else value
+            )
         return ""
 
     def theme(self, name, files):
@@ -1424,8 +1994,16 @@ class FakeSuite:
 
     def browser_texts(self):
         self._outage_guard("nextcloud")
-        self.texts_built.append({"themes": set(self.themes),
-                                 "apps": {app for app, values in self.apps.items() if values.get("enabled") == "yes"}})
+        self.texts_built.append(
+            {
+                "themes": set(self.themes),
+                "apps": {
+                    app
+                    for app, values in self.apps.items()
+                    if values.get("enabled") == "yes"
+                },
+            }
+        )
 
     def trust_issuer(self, name, certificate):
         self._outage_guard("nextcloud")
@@ -1441,8 +2019,11 @@ class FakeSuite:
         self._outage_guard()
         if not self.backup_password:
             raise Unreachable(NO_BACKUP_PASSWORD)
-        return {"passphrase": self.PASSPHRASE, "administrator": self.ADMINISTRATOR,
-                "backup_password": self.backup_password}
+        return {
+            "passphrase": self.PASSPHRASE,
+            "administrator": self.ADMINISTRATOR,
+            "backup_password": self.backup_password,
+        }
 
     def _teams(self, command, *args):
         """occ's groups, Groupfolders' folders and IntraVox's setup, as the «Equipos» steps run them. An app's commands
@@ -1453,11 +2034,20 @@ class FakeSuite:
             raise failed
         mounts = {folder["mount"]: id_ for id_, folder in self.group_folders.items()}
         if (command, args) == ("group:list", ("--output=json",)):
-            return json.dumps({gid: sorted(group["members"]) for gid, group in self.groups.items()})
-        if command == "group:add" and len(args) == 2 and args[0].startswith("--display-name="):
+            return json.dumps(
+                {gid: sorted(group["members"]) for gid, group in self.groups.items()}
+            )
+        if (
+            command == "group:add"
+            and len(args) == 2
+            and args[0].startswith("--display-name=")
+        ):
             if args[1] in self.groups:
                 raise failed
-            self.groups[args[1]] = {"name": args[0].removeprefix("--display-name="), "members": set()}
+            self.groups[args[1]] = {
+                "name": args[0].removeprefix("--display-name="),
+                "members": set(),
+            }
         elif command in ("group:adduser", "group:removeuser") and len(args) == 2:
             if args[0] not in self.groups or args[1] not in self.users:
                 raise failed
@@ -1466,8 +2056,16 @@ class FakeSuite:
             else:
                 self.groups[args[0]]["members"].discard(args[1])
         elif (command, args) == ("groupfolders:list", ("--output=json",)):
-            return json.dumps([{"id": id_, "mountPoint": folder["mount"], "groups_list": folder["groups"] or []}
-                               for id_, folder in self.group_folders.items()])
+            return json.dumps(
+                [
+                    {
+                        "id": id_,
+                        "mountPoint": folder["mount"],
+                        "groups_list": folder["groups"] or [],
+                    }
+                    for id_, folder in self.group_folders.items()
+                ]
+            )
         elif command == "groupfolders:create" and len(args) == 1:
             if args[0] in mounts:
                 raise failed
@@ -1487,14 +2085,26 @@ class FakeSuite:
             for group in self.INTRAVOX_GRANTS.keys() - {"admin"}:
                 self.groups.setdefault(group, {"name": group, "members": set()})
             mount = self.apps[app].get("groupfolder_name", "IntraVox")
-            if mount not in mounts:  # a folder it makes gets its groups, provisioned or not
+            if (
+                mount not in mounts
+            ):  # a folder it makes gets its groups, provisioned or not
                 self._group_folder(mount, dict(self.INTRAVOX_GRANTS))
-            elif not self.intravox_provisioned:  # once provisioned, a folder's groups are the administrator's
+            elif (
+                not self.intravox_provisioned
+            ):  # once provisioned, a folder's groups are the administrator's
                 self.group_folders[mounts[mount]]["groups"].update(self.INTRAVOX_GRANTS)
             self.intravox_provisioned = True
-        elif (command, args) == ("intravox:reindex", ()):  # as Nextcloud's admin, whom the admin group's grant lets read
+        elif (command, args) == (
+            "intravox:reindex",
+            (),
+        ):  # as Nextcloud's admin, whom the admin group's grant lets read
             mount = self.apps[app].get("groupfolder_name", "IntraVox")
-            if not self.group_folders.get(mounts.get(mount), {}).get("groups", {}).get("admin", 0) & 1:
+            if (
+                not self.group_folders.get(mounts.get(mount), {})
+                .get("groups", {})
+                .get("admin", 0)
+                & 1
+            ):
                 raise failed
         else:
             raise AssertionError(f"the fake suite runs no occ {(command, *args)}")
@@ -1506,10 +2116,21 @@ class FakeSuite:
         fails on one it does not know, unless «--» came before it."""
         failed = Unreachable(OCC_FAILED.format(" ".join((command, *args))))
         if (command, args) == ("user:list", ("--info", "--limit=0", "--output=json")):
-            return json.dumps({uid: {"display_name": user["name"], "email": user.get("email", ""),
-                                     "enabled": user["enabled"],
-                                     "groups": sorted(g for g, group in self.groups.items() if uid in group["members"])}
-                               for uid, user in self.users.items()})
+            return json.dumps(
+                {
+                    uid: {
+                        "display_name": user["name"],
+                        "email": user.get("email", ""),
+                        "enabled": user["enabled"],
+                        "groups": sorted(
+                            g
+                            for g, group in self.groups.items()
+                            if uid in group["members"]
+                        ),
+                    }
+                    for uid, user in self.users.items()
+                }
+            )
         if command in ("user:disable", "user:enable") and len(args) == 1:
             if args[0] not in self.users:
                 raise failed
@@ -1518,11 +2139,18 @@ class FakeSuite:
         ends = args.index("--") if "--" in args else len(args)
         if any(arg.startswith("-") for arg in args[:ends]):
             raise failed
-        args = args[:ends] + args[ends + 1:]
-        if command == "user:setting" and len(args) == 4 and args[1:3] in (("settings", "email"),
-                                                                        ("settings", "display_name")):
+        args = args[:ends] + args[ends + 1 :]
+        if (
+            command == "user:setting"
+            and len(args) == 4
+            and args[1:3] in (("settings", "email"), ("settings", "display_name"))
+        ):
             user, _, key, value = args
-            if user not in self.users or key == "display_name" and value in ("", self.users[user]["name"]):
+            if (
+                user not in self.users
+                or key == "display_name"
+                and value in ("", self.users[user]["name"])
+            ):
                 raise failed
             if key == "email":
                 self.users[user]["email"] = value.strip().lower()
@@ -1532,13 +2160,17 @@ class FakeSuite:
         raise AssertionError(f"the fake suite runs no occ {(command, *args)}")
 
     def _group_folder(self, mount, groups):
-        id_ = max(self.group_folders, default=0) + 1  # as Groupfolders numbers them: a deleted folder's id stays unused
+        id_ = (
+            max(self.group_folders, default=0) + 1
+        )  # as Groupfolders numbers them: a deleted folder's id stays unused
         self.group_folders[id_] = {"mount": mount, "groups": groups, "files": {}}
         return id_
 
     def add_user(self, user, name, password):
         self._outage_guard("nextcloud")
-        self.users.setdefault(user, {"name": name, "password": password, "enabled": True})
+        self.users.setdefault(
+            user, {"name": name, "password": password, "enabled": True}
+        )
 
     def group_admin(self, user, groups):
         self._outage_guard("nextcloud")

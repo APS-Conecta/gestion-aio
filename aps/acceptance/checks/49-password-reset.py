@@ -16,36 +16,75 @@ import sys
 from pathlib import Path
 from urllib.parse import quote, urlencode
 
-sys.path[:0] = [str(Path(__file__).resolve().parents[1]), str(Path(__file__).resolve().parents[2] / "provisionador")]
-import teams  # noqa: E402
-from browser import NEXTCLOUD, as_person, chromium, first_password, log_in, machine, occ  # noqa: E402
-from browser import provisionador_file, provisionador_state, suite_name  # noqa: E402
-from playwright.sync_api import Error  # noqa: E402
-from steps.passwords import FILE  # noqa: E402
+sys.path[:0] = [
+    str(Path(__file__).resolve().parents[1]),
+    str(Path(__file__).resolve().parents[2] / "provisionador"),
+]
+import teams
+from browser import (
+    NEXTCLOUD,
+    as_person,
+    chromium,
+    first_password,
+    log_in,
+    machine,
+    occ,
+    provisionador_file,
+    provisionador_state,
+    suite_name,
+)
+from playwright.sync_api import Error
+from steps.passwords import FILE
 
 CHANGED = 'Password of user "{}" has been changed'  # admin_audit's entry for a password change
 
 evidence = Path(os.environ["EVIDENCE"])
 state = provisionador_state()
-accounts = [account["user"] for account in teams.cargo_accounts(state.get("teams", []), state["centre"]["type"])]
+accounts = [
+    account["user"]
+    for account in teams.cargo_accounts(state.get("teams", []), state["centre"]["type"])
+]
 positions = {user for user, _, _ in teams.POSITIONS}
-jefe = next((user for user in accounts if user not in positions), None) or sys.exit("«Equipos» declared no sector")
+jefe = next((user for user in accounts if user not in positions), None) or sys.exit(
+    "«Equipos» declared no sector"
+)
 listed = json.loads(occ("group:list --output=json"))
 administrators = listed.get("admin", [])
-directorate = sorted({user for role in teams.DIRECTORATE for user in listed.get(role, ())} - set(administrators))
-staff = sorted(set(listed.get(teams.RECOVERY, [])) - set(administrators) - set(accounts))
-person = staff[0] if staff else sys.exit("the recovery group has no staff member but administrators and cargo accounts")
+directorate = sorted(
+    {user for role in teams.DIRECTORATE for user in listed.get(role, ())}
+    - set(administrators)
+)
+staff = sorted(
+    set(listed.get(teams.RECOVERY, [])) - set(administrators) - set(accounts)
+)
+person = (
+    staff[0]
+    if staff
+    else sys.exit(
+        "the recovery group has no staff member but administrators and cargo accounts"
+    )
+)
 suite = f"https://{suite_name()}"
-password = first_password(provisionador_file(FILE), jefe) or sys.exit(f"the passwords file does not list {jefe}")
-temporary, replaced = secrets.token_urlsafe(18), secrets.token_urlsafe(18)  # never printed
+password = first_password(provisionador_file(FILE), jefe) or sys.exit(
+    f"the passwords file does not list {jefe}"
+)
+temporary, replaced = (
+    secrets.token_urlsafe(18),
+    secrets.token_urlsafe(18),
+)  # never printed
 
 
 def reset(user, value):
     """What Nextcloud answers the jefatura setting `user`'s password to `value` through the provisioning API: the HTTP
     status and the OCS status."""
-    status, body = as_person(jefe, password, "PUT", f"{suite}/ocs/v2.php/cloud/users/{quote(user)}?format=json",
-                             urlencode({"key": "password", "value": value}).encode(),
-                             {"Content-Type": "application/x-www-form-urlencoded"})
+    status, body = as_person(
+        jefe,
+        password,
+        "PUT",
+        f"{suite}/ocs/v2.php/cloud/users/{quote(user)}?format=json",
+        urlencode({"key": "password", "value": value}).encode(),
+        {"Content-Type": "application/x-www-form-urlencoded"},
+    )
     return status, json.loads(body or "{}").get("ocs", {}).get("meta", {})
 
 
@@ -61,22 +100,32 @@ with chromium() as browser:
         page.goto(f"{suite}/settings/user/security")
         page.fill("input[name=oldpassword]", temporary)
         page.fill("input[name=newpassword]", replaced)
-        with page.expect_response(lambda r: r.url.endswith("/settings/personal/changepassword")) as answer:
+        with page.expect_response(
+            lambda r: r.url.endswith("/settings/personal/changepassword")
+        ) as answer:
             page.press("input[name=newpassword]", "Enter")
         changed = answer.value.json()
     except Error as error:
         page.screenshot(path=evidence / "security.png")
-        sys.exit(f"{person} does not log in with the temporary password and replace it: "
-                 f"{error.message.splitlines()[0]}")
+        sys.exit(
+            f"{person} does not log in with the temporary password and replace it: "
+            f"{error.message.splitlines()[0]}"
+        )
     page.screenshot(path=evidence / "security.png")
 print(f"{person} logs in with it and replaces it in «Ajustes → Seguridad»: {changed}")
 if changed.get("status") != "success":
     sys.exit(f"{person} cannot replace the temporary password")
-if as_person(person, replaced, "GET", f"{suite}/ocs/v2.php/cloud/user?format=json")[0] != 200:
+if (
+    as_person(person, replaced, "GET", f"{suite}/ocs/v2.php/cloud/user?format=json")[0]
+    != 200
+):
     sys.exit(f"{person}'s own client does not sign in with the new password")
 
 wrong = []
-out_of_reach = {**dict.fromkeys(administrators, "an administrator"), **dict.fromkeys(directorate, "of the directorate")}
+out_of_reach = {
+    **dict.fromkeys(administrators, "an administrator"),
+    **dict.fromkeys(directorate, "of the directorate"),
+}
 for user, who in out_of_reach.items():
     status, meta = reset(user, secrets.token_urlsafe(18))
     print(f"{jefe} sets {user}'s password: HTTP {status}, {meta}")
@@ -84,15 +133,24 @@ for user, who in out_of_reach.items():
         wrong.append(f"{jefe} sets the password of {user}, {who}")
 
 audit = occ("config:system:get logfile_audit").strip()
-entries = [json.loads(line) for line in machine(f"{NEXTCLOUD} cat {audit}").splitlines() if "Password of user" in line]
+entries = [
+    json.loads(line)
+    for line in machine(f"{NEXTCLOUD} cat {audit}").splitlines()
+    if "Password of user" in line
+]
 changes = {(entry.get("user"), entry.get("message")) for entry in entries}
 for entry in entries:
     print(f"audit: {entry.get('time')} {entry.get('user')}: {entry.get('message')}")
 if (jefe, CHANGED.format(person)) not in changes:
     wrong.append(f"the audit log holds no change of {person}'s password by {jefe}")
-wrong += [f"the audit log holds a change of {user}'s password by {jefe}" for user in out_of_reach
-          if (jefe, CHANGED.format(user)) in changes]
+wrong += [
+    f"the audit log holds a change of {user}'s password by {jefe}"
+    for user in out_of_reach
+    if (jefe, CHANGED.format(user)) in changes
+]
 if wrong:
     sys.exit("\n".join(wrong))
-print(f"{jefe} set a temporary password for {person}, who logged in with it and replaced it; the audit log names "
-      f"{jefe} as the actor; {jefe} cannot set the password of {', '.join(out_of_reach)}")
+print(
+    f"{jefe} set a temporary password for {person}, who logged in with it and replaced it; the audit log names "
+    f"{jefe} as the actor; {jefe} cannot set the password of {', '.join(out_of_reach)}"
+)

@@ -13,16 +13,22 @@ import json
 import sys
 from pathlib import Path
 
-sys.path[:0] = [str(Path(__file__).resolve().parents[1]), str(Path(__file__).resolve().parents[2] / "provisionador")]
-import teams  # noqa: E402
-from browser import first_password, occ, provisionador_file, provisionador_state  # noqa: E402
-from steps.passwords import FILE  # noqa: E402
-from steps.welcome import APP, GRANTS, MOUNT, SETUP  # noqa: E402
+sys.path[:0] = [
+    str(Path(__file__).resolve().parents[1]),
+    str(Path(__file__).resolve().parents[2] / "provisionador"),
+]
+import teams
+from browser import first_password, occ, provisionador_file, provisionador_state
+from steps.passwords import FILE
+from steps.welcome import APP, GRANTS, MOUNT, SETUP
 
 
 def folder_grants():
     """Each group folder's groups with their permissions, by mount point."""
-    return {f["mountPoint"]: f.get("groups_list") or {} for f in json.loads(occ("groupfolders:list --output=json"))}
+    return {
+        f["mountPoint"]: f.get("groups_list") or {}
+        for f in json.loads(occ("groupfolders:list --output=json"))
+    }
 
 
 state = provisionador_state()
@@ -30,10 +36,19 @@ declared, centre_type = state.get("teams", []), state["centre"]["type"]
 print("teams: " + ", ".join(team["name"] for team in declared))
 if {team["kind"] for team in declared} != {"sector", "program"}:
     sys.exit("«Equipos» did not declare both a sector and a program")
-groups = {group: info["displayName"] for group, info in json.loads(occ("group:list --info --output=json")).items()}
-print(f"{len(teams.ROLES)} cargo groups: " + ", ".join(groups.get(role, f"{role} missing") for role in teams.ROLES))
-wrong = [f"group {group} is {groups.get(group, 'missing')}, not «{name}»"
-         for group, name in teams.groups(centre_type).items() if groups.get(group) != name]
+groups = {
+    group: info["displayName"]
+    for group, info in json.loads(occ("group:list --info --output=json")).items()
+}
+print(
+    f"{len(teams.ROLES)} cargo groups: "
+    + ", ".join(groups.get(role, f"{role} missing") for role in teams.ROLES)
+)
+wrong = [
+    f"group {group} is {groups.get(group, 'missing')}, not «{name}»"
+    for group, name in teams.groups(centre_type).items()
+    if groups.get(group) != name
+]
 
 held = folder_grants()
 ticked = teams.app_folders(state.get("optional", []))
@@ -42,8 +57,11 @@ for mount, grants in {**teams.folders(declared), **ticked, **GRANTS}.items():
     print(f"{mount}: {held.get(mount)}")
     if held.get(mount) != wanted:
         wrong.append(f"{mount} grants {held.get(mount)}, not {wanted}")
-wrong += [f"{mount} exists, but its app was not ticked on «Revisar»"
-          for mount, _ in teams.APP_FOLDERS.values() if mount in held and mount not in ticked]
+wrong += [
+    f"{mount} exists, but its app was not ticked on «Revisar»"
+    for mount, _ in teams.APP_FOLDERS.values()
+    if mount in held and mount not in ticked
+]
 occ(" ".join(SETUP))
 again = folder_grants().get(MOUNT)
 print(f"{MOUNT} after IntraVox's setup ran again: {again}")
@@ -54,18 +72,28 @@ passwords = provisionador_file(FILE)  # never printed
 accounts = teams.cargo_accounts(declared, centre_type)
 for account in accounts:
     info = json.loads(occ(f"user:info {account['user']} --output=json"))
-    print(f"{account['user']}: {info['display_name']}, enabled {info['enabled']}, in {sorted(info['groups'])}")
+    print(
+        f"{account['user']}: {info['display_name']}, enabled {info['enabled']}, in {sorted(info['groups'])}"
+    )
     if not (info["enabled"] and set(account["groups"]) <= set(info["groups"])):
         wrong.append(f"{account['user']} is not enabled in {account['groups']}")
     if not first_password(passwords, account["user"]):
         wrong.append(f"the passwords file does not list {account['user']}")
 
-jefe = next(account["user"] for account in accounts if "role-jefe-sector-mais" in account["groups"])
-occ(f"info:file /{jefe}/files/{MOUNT}/es/home.json")  # fails the check unless the jefatura reads the welcome page
+jefe = next(
+    account["user"]
+    for account in accounts
+    if "role-jefe-sector-mais" in account["groups"]
+)
+occ(
+    f"info:file /{jefe}/files/{MOUNT}/es/home.json"
+)  # fails the check unless the jefatura reads the welcome page
 if occ("config:system:get defaultapp").strip() != APP:
     wrong.append(f"logins do not land on {APP}")
 if wrong:
     sys.exit("\n".join(wrong))
-print(f"the groups with their names, the {len(teams.ROLES)} cargos' among them, the group folders with their "
-      f"permissions, {', '.join(ticked) or 'no optional app folder'}, and the {len(accounts)} cargo accounts are what "
-      f"«Equipos» and «Revisar» declared; {jefe} sees the welcome page")
+print(
+    f"the groups with their names, the {len(teams.ROLES)} cargos' among them, the group folders with their "
+    f"permissions, {', '.join(ticked) or 'no optional app folder'}, and the {len(accounts)} cargo accounts are what "
+    f"«Equipos» and «Revisar» declared; {jefe} sees the welcome page"
+)

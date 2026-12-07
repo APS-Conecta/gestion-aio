@@ -12,15 +12,24 @@ from steps import configure, differences
 
 NAME = "Establecimiento en las aplicaciones"
 NEEDS = ("start",)
-NOT_SIX_DIGITS = ("El código DEIS del establecimiento, «{}», no tiene seis dígitos, y Estadística no lo reconocería. "
-                  "Contacte a APS Conecta.")
+NOT_SIX_DIGITS = (
+    "El código DEIS del establecimiento, «{}», no tiene seis dígitos, y Estadística no lo reconocería. "
+    "Contacte a APS Conecta."
+)
 
 
 def settings(context):
     centre = context.centre
-    return {"apps": {"estadistica": {"deis_code": centre["code"], "establishment_type": centre["type"],
-                                     "comuna_cut": centre["comuna_code"]},
-                     "recursos_humanos": {"establishment": centre["short_name"]}}}
+    return {
+        "apps": {
+            "estadistica": {
+                "deis_code": centre["code"],
+                "establishment_type": centre["type"],
+                "comuna_cut": centre["comuna_code"],
+            },
+            "recursos_humanos": {"establishment": centre["short_name"]},
+        }
+    }
 
 
 def run(context):

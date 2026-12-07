@@ -27,5 +27,9 @@ def run(context):
 
 def check(context):
     held = members(context.suite)
-    missing = [name for group, name in teams.groups(context.centre["type"]).items() if group not in held]
+    missing = [
+        name
+        for group, name in teams.groups(context.centre["type"]).items()
+        if group not in held
+    ]
     return [MISSING.format(", ".join(missing))] if missing else []

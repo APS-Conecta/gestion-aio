@@ -13,15 +13,23 @@ from suite import MOUNTS, OWN_VOLUME
 NAME = "Almacenamiento"
 NEEDS = ()
 FOLDER = "aps-conecta/archivos"  # the staff's files folder on the files disk
-GONE = ("El disco elegido para los archivos del personal ya no está en el servidor. Conéctelo y presione "
-        "«Reintentar».")
-BACKUP_GONE = ("El disco elegido para la copia de seguridad ya no está en el servidor. Conéctelo y presione "
-               "«Reintentar», o elija otro destino en «Almacenamiento».")
+GONE = (
+    "El disco elegido para los archivos del personal ya no está en el servidor. Conéctelo y presione "
+    "«Reintentar»."
+)
+BACKUP_GONE = (
+    "El disco elegido para la copia de seguridad ya no está en el servidor. Conéctelo y presione "
+    "«Reintentar», o elija otro destino en «Almacenamiento»."
+)
 MOUNTED = "Disco {} montado en {}."
-NOT_MOUNTED = ("El disco {} ya no queda montado en {} en cada arranque del servidor. Presione «Reintentar»; si vuelve a "
-               "ocurrir, contacte a APS Conecta.")
-ELSEWHERE = ("AIO guarda los archivos del personal en {}, no en {}. Presione «Reintentar»; si vuelve a ocurrir, "
-             "contacte a APS Conecta.")
+NOT_MOUNTED = (
+    "El disco {} ya no queda montado en {} en cada arranque del servidor. Presione «Reintentar»; si vuelve a "
+    "ocurrir, contacte a APS Conecta."
+)
+ELSEWHERE = (
+    "AIO guarda los archivos del personal en {}, no en {}. Presione «Reintentar»; si vuelve a ocurrir, "
+    "contacte a APS Conecta."
+)
 
 
 def chosen(context, disk_id):
@@ -29,7 +37,9 @@ def chosen(context, disk_id):
     the system disk. Raises LookupError when that disk is gone."""
     if disk_id is None:
         return None
-    disk = next((found for found in context.suite.disks() if found["id"] == disk_id), None)
+    disk = next(
+        (found for found in context.suite.disks() if found["id"] == disk_id), None
+    )
     if disk is None:
         raise LookupError(disk_id)
     return None if disk["system"] else disk
@@ -73,7 +83,11 @@ def run(context):
     points = {}
     for disk in (files, backup):
         if disk and disk["id"] not in points:
-            points[disk["id"]] = disk["mounted"] if disk["mounted"] and disk["at_boot"] else context.suite.mount(disk)
+            points[disk["id"]] = (
+                disk["mounted"]
+                if disk["mounted"] and disk["at_boot"]
+                else context.suite.mount(disk)
+            )
             if points[disk["id"]] != disk["mounted"]:
                 context.log(MOUNTED.format(disk_name(disk), points[disk["id"]]))
     if files:
@@ -87,10 +101,17 @@ def check(context):
     except LookupError as gone:
         return [str(gone)]
     chosen_ones = {disk["id"]: disk for disk in (files, backup) if disk}.values()
-    found = [NOT_MOUNTED.format(disk_name(disk), point(disk)) for disk in chosen_ones
-             if not (disk["mounted"] and disk["at_boot"])]
+    found = [
+        NOT_MOUNTED.format(disk_name(disk), point(disk))
+        for disk in chosen_ones
+        if not (disk["mounted"] and disk["at_boot"])
+    ]
     if found:
         return found
     declared = f"{files['mounted']}/{FOLDER}" if files else None
     held = context.suite.files_folder()
-    return [ELSEWHERE.format(held or OWN_VOLUME, declared or OWN_VOLUME)] if held != declared else None
+    return (
+        [ELSEWHERE.format(held or OWN_VOLUME, declared or OWN_VOLUME)]
+        if held != declared
+        else None
+    )

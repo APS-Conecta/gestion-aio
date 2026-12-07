@@ -18,9 +18,18 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[3]
 sys.path[:0] = [str(REPO / "aps" / "acceptance"), str(REPO / "aps" / "provisionador")]
-from browser import aio_config, as_person, chromium, hardware, log_in, occ, person, suite_name  # noqa: E402
-from playwright.sync_api import Error, expect  # noqa: E402
-from steps.components import RECORDING, chosen  # noqa: E402
+from browser import (
+    aio_config,
+    as_person,
+    chromium,
+    hardware,
+    log_in,
+    occ,
+    person,
+    suite_name,
+)
+from playwright.sync_api import Error, expect
+from steps.components import RECORDING, chosen
 
 STAFF = ("llamada.uno", "llamada.dos")
 TURN_PORT = 443  # Talk's port, as the community Caddy sets it (community-containers/caddy/caddy.json: talk_port)
@@ -80,28 +89,44 @@ def decoded(before, after):
     flowing = set()
     for key, now in after["audio"].items():
         then = before["audio"].get(key)
-        if not then or now["bytes"] <= then["bytes"] or now["packets"] <= then["packets"]:
+        if (
+            not then
+            or now["bytes"] <= then["bytes"]
+            or now["packets"] <= then["packets"]
+        ):
             continue
-        heard = (now["energy"] or 0) > (then["energy"] or 0) and (now["duration"] or 0) > (then["duration"] or 0)
+        heard = (now["energy"] or 0) > (then["energy"] or 0) and (
+            now["duration"] or 0
+        ) > (then["duration"] or 0)
         if now["type"] == "inbound-rtp" and not heard:
             continue
         flowing.add(now["type"])
-    return flowing == {"inbound-rtp", "outbound-rtp"} and any(p["state"] == "succeeded" for p in after["pairs"])
+    return flowing == {"inbound-rtp", "outbound-rtp"} and any(
+        p["state"] == "succeeded" for p in after["pairs"]
+    )
 
 
 def join(page):
     """Join the call from the conversation's own button, through Talk's device check, with camera and microphone on.
     Talk tells a headless browser it is not fully supported, in a notice over the button: it is closed first, as a
     person would close it."""
-    call = page.locator(".join-call:visible").first  # «Comenzar llamada» or «Unirse a la llamada»
+    call = page.locator(
+        ".join-call:visible"
+    ).first  # «Comenzar llamada» or «Unirse a la llamada»
     expect(call).to_be_visible(timeout=60_000)
     for notice in page.locator(".toastify .toast-close").all():
         notice.click()
     call.click()
-    devices, joined = page.locator(".media-settings"), page.locator(".leave-call:visible").first
+    devices, joined = (
+        page.locator(".media-settings"),
+        page.locator(".leave-call:visible").first,
+    )
     expect(devices.or_(joined).first).to_be_visible(timeout=60_000)
     if devices.is_visible():
-        for off, on in (("Activar audio", "Silenciar audio"), ("Activar vídeo", "Desactivar video")):
+        for off, on in (
+            ("Activar audio", "Silenciar audio"),
+            ("Activar vídeo", "Desactivar video"),
+        ):
             toggle = devices.get_by_role("button", name=re.compile(f"^({off}|{on})$"))
             expect(toggle).to_be_visible(timeout=30_000)
             if toggle.get_attribute("aria-label") == off:
@@ -117,10 +142,16 @@ evidence = Path(os.environ["EVIDENCE"])
 
 server = hardware()
 recording = config.get("isTalkRecordingEnabled", False)
-print(f"the machine has {server['cpus']} cores and {server['memory_gib']} GiB; AIO's Talk recording: {recording}")
+print(
+    f"the machine has {server['cpus']} cores and {server['memory_gib']} GiB; AIO's Talk recording: {recording}"
+)
 if recording != (RECORDING in chosen(server)):
-    sys.exit("Talk recording is not on exactly when the machine passes the recording threshold")
-if recording and "nextcloud-aio-talk-recording:1234" not in occ("config:app:get spreed recording_servers"):
+    sys.exit(
+        "Talk recording is not on exactly when the machine passes the recording threshold"
+    )
+if recording and "nextcloud-aio-talk-recording:1234" not in occ(
+    "config:app:get spreed recording_servers"
+):
     sys.exit("AIO runs Talk's recording server, but Talk does not hold it")
 
 version = json.loads(occ("app:list --output=json"))["enabled"].get("spreed")
@@ -128,29 +159,47 @@ version = json.loads(occ("app:list --output=json"))["enabled"].get("spreed")
 # that the app has no signature to check
 integrity = occ("integrity:check-app spreed || true").strip()
 if not version or integrity:
-    sys.exit(f"Talk ({version or 'not enabled'}) is not the app store's official, unmodified app: {integrity}")
+    sys.exit(
+        f"Talk ({version or 'not enabled'}) is not the app store's official, unmodified app: {integrity}"
+    )
 print(f"Talk {version}: the app store's signature verifies each of its files")
 
 for user in STAFF:
-    password = person(user, user)  # its username as its display name, as Nextcloud shows an account without one
-    occ(f"user:setting {user} firstrunwizard show 999.0.0")  # no first-run wizard over Talk's page
-status, body = as_person(STAFF[0], password, "POST", f"{suite}/ocs/v2.php/apps/spreed/api/v4/room",
-                         json.dumps({"roomType": 1, "invite": STAFF[1]}).encode(),
-                         {"Accept": "application/json", "Content-Type": "application/json"})
-if status not in (200, 201):  # 201: a new conversation; 200: the one-to-one one already exists
+    password = person(
+        user, user
+    )  # its username as its display name, as Nextcloud shows an account without one
+    occ(
+        f"user:setting {user} firstrunwizard show 999.0.0"
+    )  # no first-run wizard over Talk's page
+status, body = as_person(
+    STAFF[0],
+    password,
+    "POST",
+    f"{suite}/ocs/v2.php/apps/spreed/api/v4/room",
+    json.dumps({"roomType": 1, "invite": STAFF[1]}).encode(),
+    {"Accept": "application/json", "Content-Type": "application/json"},
+)
+if status not in (
+    200,
+    201,
+):  # 201: a new conversation; 200: the one-to-one one already exists
     sys.exit(f"{STAFF[0]} does not open a conversation with {STAFF[1]}: HTTP {status}")
 token = json.loads(body)["ocs"]["data"]["token"]
 
 sockets, pages = [], []
 with chromium(media=True) as browser:
-    for user in STAFF:  # each signs in, then each opens the conversation and joins its call
+    for (
+        user
+    ) in STAFF:  # each signs in, then each opens the conversation and joins its call
         context = browser.new_context(viewport={"width": 1280, "height": 900})
         context.add_init_script(OBSERVE)
         page = context.new_page()
         page.on("websocket", lambda socket: sockets.append(socket.url))
         log_in(page, suite, user, password)
         pages.append(page)
-    for user, page in zip(STAFF, pages):  # the invited one opens the conversation once the first one's call rings
+    for user, page in zip(
+        STAFF, pages
+    ):  # the invited one opens the conversation once the first one's call rings
         page.goto(f"{suite}/call/{token}")
         try:
             join(page)
@@ -163,24 +212,39 @@ with chromium(media=True) as browser:
         before = [page.evaluate(STATS) for page in pages]
         pages[0].wait_for_timeout(3000)
         after = [page.evaluate(STATS) for page in pages]
-        (evidence / "talk-media.json").write_text(json.dumps({"before": before, "after": after}, indent=1))
+        (evidence / "talk-media.json").write_text(
+            json.dumps({"before": before, "after": after}, indent=1)
+        )
         flowing = all(decoded(*readings) for readings in zip(before, after))
         if flowing or time.monotonic() > deadline:
             break
     for user, page, reading in zip(STAFF, pages, after):
         page.screenshot(path=evidence / f"{user}.png")
-        print(f"{user}: candidate pairs {reading['pairs']}, video frames decoded {list(reading['video'].values())}")
+        print(
+            f"{user}: candidate pairs {reading['pairs']}, video frames decoded {list(reading['video'].values())}"
+        )
     if not flowing:
-        sys.exit("within two minutes the two browsers did not each send audio and decode the other's")
+        sys.exit(
+            "within two minutes the two browsers did not each send audio and decode the other's"
+        )
     print("both browsers send audio and decode the other's, not silence")
     turn = pages[0].evaluate(RELAY)
 
 signaling = f"wss://{name}/standalone-signaling/"
-print(f"signaling: {sorted({s for s in sockets if s.startswith(signaling)})}; TURN: {turn}")
+print(
+    f"signaling: {sorted({s for s in sockets if s.startswith(signaling)})}; TURN: {turn}"
+)
 if not any(s.startswith(signaling) for s in sockets):
     sys.exit(f"the browsers did not reach Talk's signaling at {signaling}")
-if not turn["urls"] or any(not re.match(rf"turns?:{re.escape(name)}:{TURN_PORT}(\?|$)", url) for url in turn["urls"]):
-    sys.exit(f"Talk handed the browsers TURN servers other than {name}:{TURN_PORT}: {turn['urls']}")
+if not turn["urls"] or any(
+    not re.match(rf"turns?:{re.escape(name)}:{TURN_PORT}(\?|$)", url)
+    for url in turn["urls"]
+):
+    sys.exit(
+        f"Talk handed the browsers TURN servers other than {name}:{TURN_PORT}: {turn['urls']}"
+    )
 if not turn["relays"]:
     sys.exit(f"a browser got no relay from Talk's TURN server at {name}:{TURN_PORT}")
-print(f"Talk's signaling and TURN work at {name}, with no certificate of the suite's own in the browsers")
+print(
+    f"Talk's signaling and TURN work at {name}, with no certificate of the suite's own in the browsers"
+)
