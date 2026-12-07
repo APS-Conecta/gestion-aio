@@ -43,6 +43,10 @@ and `docs/agents/` for the issue tracker.
   with the fake suite port, the static gates, and the name service's HTTP API against a fake Cloudflare.
   Start each ticket with a red test at the lowest suitable seam.
 - `aps/gates/run.sh` runs the static gates exactly as CI does. Run it in the foreground before pushing.
+- Code style: one per language, each language's standard tool as shipped (rule 13 of «Estándares de código»), over our
+  own files under `aps/` only; upstream paths and the vendored Leaflet are never formatted. The style gate,
+  `aps/gates/style.sh`, checks it in `aps/gates/run.sh`, and `aps/gates/style.sh fix` writes what the tools fix. A
+  reformat is a commit of the tools' output alone, listed in `.git-blame-ignore-revs`.
 - Never weaken a gate to get green; fix the input.
 - Upstream's workflows are disabled on this fork. Only `aps-*` workflows, the Copilot cloud agent, the
   org's CodeQL default setup and the dependency graph's Dependabot update (`dynamic/dependabot/update-graph`)
