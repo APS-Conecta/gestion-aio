@@ -4,7 +4,8 @@
 # official images checked against upstream's v14.4.3 set, the bundle and the pre-release v0.0.0-ci.<run>; then the
 # bootstrap is run from that pre-release on fresh runners and in the clean-machine acceptance run, the thin Caddy
 # image gets a staging certificate through the name service's CI deployment, and the Speech model image is checked
-# through its HTTP API on amd64 and on arm64.
+# through its HTTP API on amd64 and on arm64. Every release, test builds included, carries the acceptance run's
+# screenshots, one per app with a screen, each named after the app's repo.
 # A release, dispatched from main with a new version (gh workflow run aps-release.yml --ref main -f version=v1.0.0),
 # needs no other step. Its candidate, built the same way for production's name service and Let's Encrypt with no
 # staging root, is published as a pre-release kept from «Latest»; the same checks run on it, the acceptance run with
@@ -446,9 +447,28 @@ jobs:
           echo "$short"
           grep -q "tiene $(( floor - 1 )) GiB de memoria; se requieren al menos $floor GiB$" <<< "$short"
 
+  screenshots:
+    name: The release carries the acceptance run's screenshots, one per app with a screen, named after its repo
+    needs: [images, acceptance]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    env:
+      TAG: ${{ needs.images.outputs.tag }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: acceptance-shots
+          path: shots
+      - name: Attach them to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$TAG" shots/*.png --repo "$GITHUB_REPOSITORY" --clobber
+
   publish:
     name: The candidate becomes the release «Latest» once every check passed, and the one command installs it
-    needs: [images, release, bootstrap, host-checks, speech, acceptance, acceptance-upgrade]
+    needs: [images, release, bootstrap, host-checks, speech, acceptance, acceptance-upgrade, screenshots]
     if: inputs.version != ''
     runs-on: ubuntu-24.04
     permissions:

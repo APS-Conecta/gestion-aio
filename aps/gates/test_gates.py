@@ -492,10 +492,11 @@ class ReleaseBundle(unittest.TestCase):
 
 class ReleaseWorkflowGate(unittest.TestCase):
     """aps/gates/release.py: the release workflow, as committed and with one defect planted, makes a release «Latest»
-    only once every check of that candidate passed, and creates every release as a pre-release kept from «Latest»."""
+    only once every check of that candidate passed and every file it carries is attached, and creates every release as a
+    pre-release kept from «Latest»."""
 
     WORKFLOW = REPO / ".github" / "workflows" / "aps-release.yml"
-    PUBLISH = ("needs: [images, release, bootstrap, host-checks, speech, acceptance, acceptance-upgrade]\n"
+    PUBLISH = ("needs: [images, release, bootstrap, host-checks, speech, acceptance, acceptance-upgrade, screenshots]\n"
                "    if: inputs.version != ''\n")
 
     def gate(self, old="", new=""):
@@ -516,7 +517,7 @@ class ReleaseWorkflowGate(unittest.TestCase):
         self.assertEqual(code, 0, out)
 
     def test_latest_before_the_acceptance_run_passed_fails_naming_it(self):
-        code, out = self.gate(self.PUBLISH, self.PUBLISH.replace(", acceptance-upgrade]", "]"))
+        code, out = self.gate(self.PUBLISH, self.PUBLISH.replace(" acceptance-upgrade,", ""))
         self.assertEqual(code, 1, out)
         self.assertIn("publish makes a release «Latest» without waiting for acceptance-upgrade", out)
 
@@ -524,6 +525,11 @@ class ReleaseWorkflowGate(unittest.TestCase):
         code, out = self.gate(self.PUBLISH, self.PUBLISH.replace(" speech,", ""))
         self.assertEqual(code, 1, out)
         self.assertIn("publish makes a release «Latest» without waiting for speech", out)
+
+    def test_latest_before_the_screenshots_are_attached_fails_naming_their_job(self):
+        code, out = self.gate(self.PUBLISH, self.PUBLISH.replace(", screenshots]", "]"))
+        self.assertEqual(code, 1, out)
+        self.assertIn("publish makes a release «Latest» before screenshots attaches its files", out)
 
     def test_latest_whatever_the_checks_did_fails(self):
         code, out = self.gate(self.PUBLISH, self.PUBLISH.replace("if: ", "if: always() && "))
