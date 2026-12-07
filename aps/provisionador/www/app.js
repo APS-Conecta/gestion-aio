@@ -5,7 +5,7 @@
 // the HTTP API.
 "use strict";
 
-const $ = (id) => document.getElementById(id);
+const $ = (id) => document.getElementById( id );
 const CHILE = [-35.7, -71.5];
 const STEPS = ["centro", "direccion", "equipos", "almacenamiento", "revisar", "listo"];
 const STATES = {stopped: "En espera", starting: "Iniciando", running: "En ejecución"};
