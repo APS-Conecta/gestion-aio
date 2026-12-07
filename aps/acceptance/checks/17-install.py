@@ -11,9 +11,8 @@ backup, which may go to either disk, waits for the operator's choice, «Continua
 over SSH, refuses AIO's key, which the page shows, until it is authorized there and then answers with Borg, and the
 operator goes back to the backup folder, then to «Revisar», which summarises the centre's address, the teams, the
 people, the cargo accounts, the components, where the staff's files go and that the backup goes to the backup folder,
-and offers «Recursos Humanos» off among the optional apps, which the operator ticks, and «IA local» off, which the
-operator ticks too, and «IA» off among the optional apps when the manifest offers it (#167), which the operator ticks
-with it (84-ia checks the Model's work); «Instalar» shows each step and,
+and offers every optional app off, each of which the operator ticks (55-apps opens each one), and «IA local» off, which
+the operator ticks too (84-ia checks the Model's work); «Instalar» shows each step and,
 once AIO runs our components, each container's progress live, and below them «Registro de la instalación», which logs
 the suite's start as it runs. Meanwhile the operator goes back to «Equipos», ticks a person who left and presses
 «Retirar», then confirms: the install applies the people as they were at «Instalar», so that person can still store a
@@ -43,9 +42,10 @@ import spreadsheet  # noqa: E402
 import teams  # noqa: E402
 from browser import aio_config, aio_file, as_person, chromium, files_folder, hardware, machine, suite_name  # noqa: E402
 from browser import verified  # noqa: E402
-from browser import HR_APP, STORED, first_password, provisionador_file, provisionador_state, wizard_link  # noqa: E402
+from browser import STORED, first_password, provisionador_file, provisionador_state, wizard_link  # noqa: E402
 from browser import PEOPLE, XLSX, faults, fonts, people_workbook, upload_people  # noqa: E402
 from playwright.sync_api import expect  # noqa: E402
+from steps.apps import OPTIONAL  # noqa: E402
 from steps.backups import BACKUP_FOLDER, BACKUP_TIME  # noqa: E402
 from steps.components import chosen  # noqa: E402
 from steps.passwords import FILE  # noqa: E402
@@ -190,16 +190,14 @@ with tempfile.TemporaryDirectory() as tmp, chromium(pinned=[verified(url.hostnam
         [f"{account['name']} ({account['user']})" for account in teams.cargo_accounts(DECLARED, centre["type"])])
     expect(page.locator("#summary-components li")).to_have_text(CHOSEN)
     expect(page.locator("#summary-backups")).to_have_text(f"Cada noche, en la carpeta {BACKUP_FOLDER} del servidor.")
-    ticked = page.locator(f"#optional-apps input[value={HR_APP}]")
-    expect(ticked).not_to_be_checked()
-    ticked.check()
+    offered = page.locator("#optional-apps input")  # every optional app, off by default
+    expect(offered).to_have_count(len(OPTIONAL))
+    for box in offered.all():
+        expect(box).not_to_be_checked()
+        box.check()
     local = page.locator("#ai input")  # «IA local», off by default: its step runs the Model's community container
     expect(local).not_to_be_checked()
     local.check()
-    offered = page.locator("#optional-apps input[value=ia]")  # «IA», the manifest's own optional app, with it (#167)
-    if offered.count():
-        expect(offered).not_to_be_checked()
-        offered.check()
     whole(page, evidence / "revisar.png")
 
     page.route(dropped, lambda route: route.abort("namenotresolved"))  # a resolver that drops the name's answer

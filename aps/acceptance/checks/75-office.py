@@ -3,7 +3,8 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """Office as in vanilla Nextcloud: a staff member signed in at the suite's name opens the Office entry from the custom
 menu and creates a blank DOCX there, which opens in Euro-Office; they type a line and save, and the DOCX Nextcloud keeps
-holds it. Reopened from the Office entry, Euro-Office shows that line, and a second one saves too."""
+holds it. Reopened from the Office entry, Euro-Office shows that line, its screenshot for the release, and a second
+one saves too."""
 
 import base64
 import contextlib
@@ -19,7 +20,8 @@ import zipfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from browser import NEXTCLOUD, chromium, log_in, machine, person, suite_name  # noqa: E402
+from browser import NEXTCLOUD, SHOT_VIEWPORT, chromium, custom_menu, log_in, machine, person, shot  # noqa: E402
+from browser import suite_name  # noqa: E402
 from playwright.sync_api import Error  # noqa: E402
 
 USER, FILE = "prueba.oficina", "acta-de-prueba.docx"
@@ -138,14 +140,13 @@ def saved(*lines):
 
 def office(page):
     """The Office entry's documents, opened from the custom menu as staff open it."""
-    page.locator("#header .cm-opener").click()
-    page.locator('#side-menu a[href*="/apps/office"]').click()
+    custom_menu(page).locator('a[href*="/apps/office"]').click()
     page.get_by_text("Documentos", exact=True).first.click()
 
 
 first, second = (f"APS-{n}-{secrets.token_hex(4)}" for n in ("PRIMERA", "SEGUNDA"))
 with chromium() as browser:
-    context = browser.new_context(locale="es-CL", viewport={"width": 1600, "height": 1000})
+    context = browser.new_context(locale="es-CL", viewport=SHOT_VIEWPORT)
     context.add_init_script(EDITOR_EVENTS)
     page = context.new_page()
     try:
@@ -175,6 +176,7 @@ with chromium() as browser:
               30, f"the reopened document does not show {first}")
         page.screenshot(path=evidence / "reopened.png")
         search.press("Escape")
+        shot(page, "eurooffice")  # the reopened document, showing the saved line
         edit(context, second)
         saved(first, second)
     except BaseException:

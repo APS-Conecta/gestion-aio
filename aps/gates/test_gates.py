@@ -495,7 +495,7 @@ class ReleaseWorkflowGate(unittest.TestCase):
     only once every check of that candidate passed, and creates every release as a pre-release kept from «Latest»."""
 
     WORKFLOW = REPO / ".github" / "workflows" / "aps-release.yml"
-    PUBLISH = ("needs: [images, release, bootstrap, host-checks, speech, acceptance, acceptance-upgrade]\n"
+    PUBLISH = ("needs: [images, release, bootstrap, host-checks, speech, acceptance, acceptance-upgrade, screenshots]\n"
                "    if: inputs.version != ''\n")
 
     def gate(self, old="", new=""):
@@ -516,7 +516,7 @@ class ReleaseWorkflowGate(unittest.TestCase):
         self.assertEqual(code, 0, out)
 
     def test_latest_before_the_acceptance_run_passed_fails_naming_it(self):
-        code, out = self.gate(self.PUBLISH, self.PUBLISH.replace(", acceptance-upgrade]", "]"))
+        code, out = self.gate(self.PUBLISH, self.PUBLISH.replace(" acceptance-upgrade,", ""))
         self.assertEqual(code, 1, out)
         self.assertIn("publish makes a release «Latest» without waiting for acceptance-upgrade", out)
 
