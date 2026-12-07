@@ -249,7 +249,10 @@ def person(user, display_name, *groups):
 
 def tls():
     """TLS as a staff member's own client verifies the suite: trusting the suite's roots alone."""
-    return ssl.create_default_context(cafile=ROOTS)
+    context = ssl.create_default_context(cafile=ROOTS)
+    # TLS 1.2 at the least, the floor of the suite's Caddy, said here for CodeQL's py/insecure-protocol.
+    context.minimum_version = ssl.TLSVersion.TLSv1_2
+    return context
 
 
 def as_person(user, password, method, url, body=None, headers=None):
