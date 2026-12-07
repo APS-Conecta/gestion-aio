@@ -6,7 +6,7 @@
 # once by hand here, with the suite up, it answers nothing and changes nothing.
 set -euo pipefail
 enabled="$("$MACHINE" 'systemctl is-enabled aps-apps.timer')"
-[ "$enabled" = enabled ] || { echo "aps-apps.timer is $enabled, not enabled" >&2; exit 1; }
+[ $enabled = enabled ] || { echo "aps-apps.timer is $enabled, not enabled" >&2; exit 1; }
 runs_at="$("$MACHINE" 'systemctl show aps-apps.timer --property=NextElapseUSecRealtime --value')"
 grep -q ' 06:15:00 ' <<< " $runs_at " || { echo "aps-apps.timer next runs at $runs_at, not 06:15 UTC" >&2; exit 1; }
 exec_start="$("$MACHINE" 'systemctl show aps-apps.service --property=ExecStart --value')"

@@ -25,7 +25,7 @@ class OC_Theme {
 		return '{site}';
 	}
 
-	public function getSlogan(?string $lang = null): string {
+	public function getSlogan(?string $lang=null): string {
 		return '{motto}';
 	}
 

@@ -4,7 +4,7 @@
 
 from steps import configure, differences
 
-NAME = "Zona horaria"
+NAME = 'Zona horaria'
 NEEDS = ("start",)
 
 
