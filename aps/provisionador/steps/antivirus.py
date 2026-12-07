@@ -12,13 +12,23 @@ NAME = "Antivirus"
 NEEDS = ("start",)
 APP = "files_antivirus"
 SETTINGS = {"apps": {APP: {"av_infected_action": "delete"}}}
-OFF = ("AIO desactivó el antivirus porque ClamAV no respondió a tiempo cuando se inició Nextcloud. Contacte a APS "
-       "Conecta.")
+OFF = (
+    "AIO desactivó el antivirus porque ClamAV no respondió a tiempo cuando se inició Nextcloud. Contacte a APS "
+    "Conecta."
+)
 
 
 def run(context):
-    return [OFF] if APP not in enabled(context.suite) else configure(context.suite, SETTINGS)
+    return (
+        [OFF]
+        if APP not in enabled(context.suite)
+        else configure(context.suite, SETTINGS)
+    )
 
 
 def check(context):
-    return [OFF] if APP not in enabled(context.suite) else differences(context.suite, SETTINGS)
+    return (
+        [OFF]
+        if APP not in enabled(context.suite)
+        else differences(context.suite, SETTINGS)
+    )

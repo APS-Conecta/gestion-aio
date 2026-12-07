@@ -20,31 +20,45 @@ from urllib.parse import urlsplit
 
 REPO = Path(__file__).resolve().parents[3]
 sys.path[:0] = [str(REPO / "aps" / "acceptance"), str(REPO / "aps" / "provisionador")]
-import brand  # noqa: E402
-import deis  # noqa: E402
-from browser import TEST_BUILD, chromium, faults, fonts, machine, verified, wizard_link  # noqa: E402
-from playwright.sync_api import expect  # noqa: E402
+from browser import TEST_BUILD, chromium, faults, fonts, machine, verified, wizard_link
+from playwright.sync_api import expect
 
-NAME_SERVICE = ("https://gestion-nombres-ci.apsconecta.workers.dev" if TEST_BUILD
-                else "https://gestion-nombres.apsconecta.workers.dev")
+import brand
+import deis
+
+NAME_SERVICE = (
+    "https://gestion-nombres-ci.apsconecta.workers.dev"
+    if TEST_BUILD
+    else "https://gestion-nombres.apsconecta.workers.dev"
+)
 services = json.loads(machine("cat /opt/aps-conecta/gestion/services.json"))
 if services["url"] != NAME_SERVICE:
-    sys.exit(f"{os.environ['TAG']} claims names from {services['url']}, not from {NAME_SERVICE}")
+    sys.exit(
+        f"{os.environ['TAG']} claims names from {services['url']}, not from {NAME_SERVICE}"
+    )
 register = deis.Register(deis.newest(REPO / "aps" / "deis"))
 slugs = deis.slugs(register.rows)
 if TEST_BUILD:
     codes = sorted(r["codigo"] for r in register.listed)
-    turn = int(os.environ["GITHUB_RUN_ID"]) + int(os.environ["GITHUB_RUN_ATTEMPT"]) + len(codes) // 2
+    turn = (
+        int(os.environ["GITHUB_RUN_ID"])
+        + int(os.environ["GITHUB_RUN_ATTEMPT"])
+        + len(codes) // 2
+    )
     code = codes[turn % len(codes)]
 else:  # the run's claim, which holds the credential: never printed
-    claim = Path(os.environ["RUNNER_TEMP"], "acceptance", "claim.json").read_text(encoding="utf-8")
+    claim = Path(os.environ["RUNNER_TEMP"], "acceptance", "claim.json").read_text(
+        encoding="utf-8"
+    )
     code = json.loads(claim)["username"]
 row, name = register.by_code[code], f"{slugs[code]}.{services['suffix']}"
 
 link, printed = wizard_link(Path(os.environ["CONSOLE"]).read_text(encoding="utf-8"))
 url = urlsplit(link)
 if url.hostname != os.environ["ADDRESS"]:
-    sys.exit(f"the printed link points at {url.hostname}, not at the machine's address {os.environ['ADDRESS']}")
+    sys.exit(
+        f"the printed link points at {url.hostname}, not at the machine's address {os.environ['ADDRESS']}"
+    )
 evidence = Path(os.environ["EVIDENCE"])
 # The wizard's own request for a centre, from the page and its session.
 CENTRE = """code => fetch('/api/centre', {method: 'POST', headers: {'Content-Type': 'application/json'},
@@ -68,7 +82,10 @@ with chromium(pinned=[verified(url.hostname, url.port, printed)]) as browser:
             output.write(f"code={code}\n")
         page.click("#confirm")
     else:
-        machine("sudo sh -c 'umask 077 && cat > /var/lib/aps-conecta/name-service.json'", claim)
+        machine(
+            "sudo sh -c 'umask 077 && cat > /var/lib/aps-conecta/name-service.json'",
+            claim,
+        )
         status = page.evaluate(CENTRE, code)
         if status != 200:
             sys.exit(f"the wizard's API answers {status} to the test establishment")
@@ -76,11 +93,15 @@ with chromium(pinned=[verified(url.hostname, url.port, printed)]) as browser:
     expect(page.get_by_role("heading", name="Dirección")).to_be_visible()
     expect(page.locator("#address-name")).to_have_text(name)
     expect(page.locator("#direccion input")).to_have_count(0)
-    expect(page.locator("#address-status")).to_have_text(f"Dirección asignada: https://{name}", timeout=180_000)
+    expect(page.locator("#address-status")).to_have_text(
+        f"Dirección asignada: https://{name}", timeout=180_000
+    )
     page.screenshot(path=evidence / "direccion.png")
     loaded = fonts(page)
 
-print(f"the wizard loaded the fonts {loaded}; its console errors and policy violations: {found}")
+print(
+    f"the wizard loaded the fonts {loaded}; its console errors and policy violations: {found}"
+)
 if found:
     sys.exit(f"the wizard logged errors or content-security-policy violations: {found}")
 if not {"Fraunces", "Nunito Sans"} <= set(loaded):
@@ -89,4 +110,6 @@ if not {"Fraunces", "Nunito Sans"} <= set(loaded):
 mode = machine("sudo stat -c '%U %a' /var/lib/aps-conecta/name-service.json").strip()
 if mode != "root 600":
     sys.exit(f"the claim is stored with owner and mode {mode}, not root 600")
-print(f"«Dirección» claimed {name} for {row['nombre']} with nothing asked; the claim is stored root-only")
+print(
+    f"«Dirección» claimed {name} for {row['nombre']} with nothing asked; the claim is stored root-only"
+)

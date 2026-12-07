@@ -1,0 +1,5 @@
+# SPDX-FileCopyrightText: 2026 APS Conecta
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Ruff's defaults plus its isort rules, I (rule 13 of «Estándares de código»).
+[lint]
+extend-select = ["I"]
