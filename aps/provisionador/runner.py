@@ -74,7 +74,7 @@ STEPS = discover()
 def add_line(install, text):
     """A line in the install's log, which keeps the latest LINES, and in the Provisionador's journal."""
     print(text, flush=True)
-    now = datetime.now(timezone.utc)  # noqa: UP017 datetime.UTC needs Python 3.11, newer than Debian 11's or Ubuntu 22.04's
+    now = datetime.now(timezone.utc)
     line = {"time": now.isoformat(timespec="seconds"), "text": text}
     install["log"] = [*install.get("log", []), line][-LINES:]
 
