@@ -12,15 +12,27 @@ import os
 import sys
 from pathlib import Path
 
-sys.path[:0] = [str(Path(__file__).resolve().parents[1]), str(Path(__file__).resolve().parents[2] / "provisionador")]
-import teams  # noqa: E402
-from browser import STORED, chromium, first_password, occ, provisionador_file, provisionador_state  # noqa: E402
-from browser import suite_name  # noqa: E402
-from steps.passwords import FILE  # noqa: E402
-from steps.people import ADMINS  # noqa: E402
+sys.path[:0] = [
+    str(Path(__file__).resolve().parents[1]),
+    str(Path(__file__).resolve().parents[2] / "provisionador"),
+]
+import teams
+from browser import (
+    STORED,
+    chromium,
+    first_password,
+    occ,
+    provisionador_file,
+    provisionador_state,
+    suite_name,
+)
+from steps.passwords import FILE
+from steps.people import ADMINS
 
-WHOAMI = ("fetch('/ocs/v2.php/cloud/user?format=json', {headers: {'OCS-APIRequest': 'true'}})"
-          ".then(r => r.status)")
+WHOAMI = (
+    "fetch('/ocs/v2.php/cloud/user?format=json', {headers: {'OCS-APIRequest': 'true'}})"
+    ".then(r => r.status)"
+)
 
 evidence = Path(os.environ["EVIDENCE"])
 state = provisionador_state()
@@ -38,7 +50,9 @@ with chromium() as browser:
             wrong.append(f"{user} is enabled or still in {sorted(still)}")
         if occ(f"files:get '/{user}/files/{STORED}' -") != user:
             wrong.append(f"{user}'s {STORED} does not hold what they stored")
-        password = first_password(passwords, user) or sys.exit(f"the passwords file does not list {user}")
+        password = first_password(passwords, user) or sys.exit(
+            f"the passwords file does not list {user}"
+        )
         context = browser.new_context(viewport={"width": 1280, "height": 900})
         page = context.new_page()
         page.goto(f"https://{name}/login")
@@ -52,5 +66,7 @@ with chromium() as browser:
         context.close()
 if wrong:
     sys.exit("\n".join(wrong))
-print(f"the {len(retired)} people «Retirar» retired cannot log in, and Nextcloud keeps their account, disabled and out "
-      "of their cargo's and category's groups and every other group the install manages, with their files")
+print(
+    f"the {len(retired)} people «Retirar» retired cannot log in, and Nextcloud keeps their account, disabled and out "
+    "of their cargo's and category's groups and every other group the install manages, with their files"
+)

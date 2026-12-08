@@ -34,7 +34,10 @@ def problems(apps):
         unknown = [field for field in app if field not in FIELDS]
         if unknown:
             found.append(f"{where}: unknown fields {unknown}; no app names a version")
-        if not (isinstance(app.get("id"), str) and re.fullmatch(r"[a-z][a-z0-9_]*", app["id"])):
+        if not (
+            isinstance(app.get("id"), str)
+            and re.fullmatch(r"[a-z][a-z0-9_]*", app["id"])
+        ):
             found.append(f"{where}: its id is not a Nextcloud app id")
         elif app["id"] in ids:
             found.append(f"{where}: its id is listed twice")
@@ -43,7 +46,10 @@ def problems(apps):
             found.append(f"{where}: it has no Spanish name")
         source, repo = app.get("source"), app.get("repo")
         if source in ("own", "fork"):
-            if not (isinstance(repo, str) and re.fullmatch(r"APS-Conecta/[A-Za-z0-9._-]+", repo)):
+            if not (
+                isinstance(repo, str)
+                and re.fullmatch(r"APS-Conecta/[A-Za-z0-9._-]+", repo)
+            ):
                 found.append(f"{where}: an {source} app needs its APS-Conecta repo")
             elif repo in repos:
                 found.append(f"{where}: its repo is listed twice")

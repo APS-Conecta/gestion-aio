@@ -29,21 +29,33 @@ from suite import Unreachable, write_root_only
 
 NAME = "Aplicaciones"
 NEEDS = ("start",)
-MANIFEST = json.loads((Path(__file__).resolve().parents[1] / "apps.json").read_text(encoding="utf-8"))
+MANIFEST = json.loads(
+    (Path(__file__).resolve().parents[1] / "apps.json").read_text(encoding="utf-8")
+)
 BY_ID = {app["id"]: app for app in MANIFEST}
 OPTIONAL = {app["id"] for app in MANIFEST if app.get("optional")}
 LOCK = "apps.lock.json"  # in the Provisionador's folder: each installed own or fork app's tag
-ED25519 = bytes.fromhex("302a300506032b6570032100")  # the DER prefix of an Ed25519 public key
+ED25519 = bytes.fromhex(
+    "302a300506032b6570032100"
+)  # the DER prefix of an Ed25519 public key
 FAILED = "«{}»: {}"  # an app's name and why it did not install
 NO_RELEASE = "No tiene una versión publicada compatible con Nextcloud {}. Contacte a APS Conecta."
-UNSIGNED = ("La versión {} no está firmada con la clave de aplicaciones de APS Conecta y no se instaló. Contacte a APS "
-            "Conecta.")
-ALTERED = ("El paquete de la versión {} no coincide con su suma de verificación firmada y no se instaló. Presione "
-           "«Reintentar»; si vuelve a ocurrir, contacte a APS Conecta.")
-MISPACKED = ("El paquete de la versión {} no contiene solo la aplicación en esa versión y no se instaló. Contacte a "
-             "APS Conecta.")
-DISABLED = ("Estas aplicaciones no están activadas en Nextcloud: {}. Presione «Reintentar»; si vuelve a ocurrir, "
-            "contacte a APS Conecta.")
+UNSIGNED = (
+    "La versión {} no está firmada con la clave de aplicaciones de APS Conecta y no se instaló. Contacte a APS "
+    "Conecta."
+)
+ALTERED = (
+    "El paquete de la versión {} no coincide con su suma de verificación firmada y no se instaló. Presione "
+    "«Reintentar»; si vuelve a ocurrir, contacte a APS Conecta."
+)
+MISPACKED = (
+    "El paquete de la versión {} no contiene solo la aplicación en esa versión y no se instaló. Contacte a "
+    "APS Conecta."
+)
+DISABLED = (
+    "Estas aplicaciones no están activadas en Nextcloud: {}. Presione «Reintentar»; si vuelve a ocurrir, "
+    "contacte a APS Conecta."
+)
 
 
 class Refused(Exception):
@@ -52,12 +64,19 @@ class Refused(Exception):
 
 def chosen(context):
     """Every default app and the optional ones the operator ticked, in the manifest's order."""
-    return [app for app in MANIFEST if app["id"] not in OPTIONAL or app["id"] in context.optional]
+    return [
+        app
+        for app in MANIFEST
+        if app["id"] not in OPTIONAL or app["id"] in context.optional
+    ]
 
 
 def enabled(suite):
-    return {app for app, values in json.loads(suite.occ("config:list"))["apps"].items()
-            if values.get("enabled") == "yes"}
+    return {
+        app
+        for app, values in json.loads(suite.occ("config:list"))["apps"].items()
+        if values.get("enabled") == "yes"
+    }
 
 
 def read_lock(context):
@@ -75,7 +94,10 @@ def admits(info, major):
     none."""
     try:
         nextcloud = ET.fromstring(info).find("dependencies/nextcloud")
-        low, high = nextcloud.get("min-version"), nextcloud.get("max-version", str(major))
+        low, high = (
+            nextcloud.get("min-version"),
+            nextcloud.get("max-version", str(major)),
+        )
         return int(low.split(".")[0]) <= major <= int(high.split(".")[0])
     except (ET.ParseError, AttributeError, ValueError):
         return False
@@ -100,7 +122,9 @@ def signed(key, sums, signature):
     base64: the algorithm and the key's number (10 bytes), then the Ed25519 key or signature."""
     try:
         public = base64.b64decode(key.splitlines()[1], validate=True)
-        signature = base64.b64decode(signature.decode("ascii").splitlines()[1], validate=True)
+        signature = base64.b64decode(
+            signature.decode("ascii").splitlines()[1], validate=True
+        )
     except (IndexError, ValueError):
         return False
     with tempfile.TemporaryDirectory() as tmp:
@@ -108,9 +132,28 @@ def signed(key, sums, signature):
         files["key"].write_bytes(ED25519 + public[10:])
         files["signature"].write_bytes(signature[10:])
         files["sums"].write_bytes(sums)
-        return subprocess.run(["openssl", "pkeyutl", "-verify", "-pubin", "-keyform", "DER", "-inkey", files["key"],
-                               "-rawin", "-in", files["sums"], "-sigfile", files["signature"]],
-                              capture_output=True, check=False).returncode == 0
+        return (
+            subprocess.run(
+                [
+                    "openssl",
+                    "pkeyutl",
+                    "-verify",
+                    "-pubin",
+                    "-keyform",
+                    "DER",
+                    "-inkey",
+                    files["key"],
+                    "-rawin",
+                    "-in",
+                    files["sums"],
+                    "-sigfile",
+                    files["signature"],
+                ],
+                capture_output=True,
+                check=False,
+            ).returncode
+            == 0
+        )
 
 
 def version(tarball, app):
@@ -120,9 +163,17 @@ def version(tarball, app):
         with tarfile.open(fileobj=io.BytesIO(tarball), mode="r:gz") as tar:
             for member in tar.getmembers():
                 parts = member.name.split("/")
-                if not (member.isfile() or member.isdir()) or parts[0] != app or ".." in parts:
+                if (
+                    not (member.isfile() or member.isdir())
+                    or parts[0] != app
+                    or ".." in parts
+                ):
                     return None
-            return ET.parse(tar.extractfile(f"{app}/appinfo/info.xml")).findtext("version", "").strip()
+            return (
+                ET.parse(tar.extractfile(f"{app}/appinfo/info.xml"))
+                .findtext("version", "")
+                .strip()
+            )
     except (tarfile.TarError, OSError, EOFError, KeyError, ET.ParseError, TypeError):
         return None
 
@@ -134,7 +185,10 @@ def proven(suite, app, tag):
     if not signed(suite.app_key, sums, suite.asset(repo, tag, "SHA256SUMS.minisig")):
         raise Refused(UNSIGNED.format(tag))
     tarball = suite.asset(repo, tag, package)
-    if f"{hashlib.sha256(tarball).hexdigest()}  {package}" not in sums.decode(errors="replace").splitlines():
+    if (
+        f"{hashlib.sha256(tarball).hexdigest()}  {package}"
+        not in sums.decode(errors="replace").splitlines()
+    ):
         raise Refused(ALTERED.format(tag))
     if tag != f"v{version(tarball, app['id'])}":
         raise Refused(MISPACKED.format(tag))
@@ -150,7 +204,9 @@ def install(context, app, lock, major):
         return
     tag = lock.get(app["id"]) or newest(suite, app, major)
     tarball = proven(suite, app, tag)
-    suite.occ("app:disable", app["id"])  # Nextcloud upgrades an app it already holds only as it enables it
+    suite.occ(
+        "app:disable", app["id"]
+    )  # Nextcloud upgrades an app it already holds only as it enables it
     suite.unpack(app["id"], tarball)
     suite.occ("app:enable", app["id"])
     lock[app["id"]] = tag
@@ -164,7 +220,9 @@ def install_missing(context, wanted):
     missing = [app for app in wanted if not installed(app, on, lock)]
     if not missing:
         return []
-    major = int(json.loads(suite.occ("status", "--output=json"))["version"].split(".")[0])
+    major = int(
+        json.loads(suite.occ("status", "--output=json"))["version"].split(".")[0]
+    )
     reasons = []
     for app in missing:
         try:
@@ -178,7 +236,9 @@ def ensure(context, *wanted):
     """For a step that configures apps: these apps, a manifest app by its id and an app outside the manifest by its own
     record, as the manifest would list it, installed as this step installs them if they are missing; the «name»: reason
     of each that failed, none when they are installed."""
-    return install_missing(context, [BY_ID[app] if isinstance(app, str) else app for app in wanted])
+    return install_missing(
+        context, [BY_ID[app] if isinstance(app, str) else app for app in wanted]
+    )
 
 
 def run(context):

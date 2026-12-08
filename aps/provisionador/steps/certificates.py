@@ -12,9 +12,13 @@ from pathlib import Path
 
 NAME = "Certificado del ISP"
 NEEDS = ("start",)
-INTERMEDIATE = Path(__file__).resolve().parents[1] / "gsgccr6alphasslca2025.pem"  # the copy the suite ships
+INTERMEDIATE = (
+    Path(__file__).resolve().parents[1] / "gsgccr6alphasslca2025.pem"
+)  # the copy the suite ships
 
 
 def run(context):
-    context.suite.trust_issuer(INTERMEDIATE.name, INTERMEDIATE.read_text(encoding="ascii"))
+    context.suite.trust_issuer(
+        INTERMEDIATE.name, INTERMEDIATE.read_text(encoding="ascii")
+    )
     context.suite.trust_cacerts()

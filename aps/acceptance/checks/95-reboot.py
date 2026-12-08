@@ -23,34 +23,61 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[3]
 sys.path[:0] = [str(REPO / "aps" / "acceptance"), str(REPO / "aps" / "provisionador")]
-import ia  # noqa: E402
-from browser import NEXTCLOUD, aio_config, aio_file, as_person, data_folder, machine, occ, person  # noqa: E402
-from browser import provisionador_state, suite_name  # noqa: E402
+import ia
+from browser import (
+    NEXTCLOUD,
+    aio_config,
+    aio_file,
+    as_person,
+    data_folder,
+    machine,
+    occ,
+    person,
+    provisionador_state,
+    suite_name,
+)
 
 USER, FILE = "prueba.reinicio", "reinicio.txt"
-BODY = "Guardado antes de reiniciar el servidor.\n".encode()
+BODY = b"Guardado antes de reiniciar el servidor.\n"
 BACK = 15 * 60  # seconds the machine, then the suite, may take to answer again
 BOOT_ID = "/proc/sys/kernel/random/boot_id"  # new at every boot
 RECORDINGS = "ia-grabaciones"  # «IA»'s Recordings account, whose home the backup skips
-PIECE = ("files/1/1.wav", "files/1/1.txt")  # a Piece's Recording and Transcript in a home, Meeting 1's first Piece
+PIECE = (
+    "files/1/1.wav",
+    "files/1/1.txt",
+)  # a Piece's Recording and Transcript in a home, Meeting 1's first Piece
 NEIGHBOUR = f"{RECORDINGS}2"  # a home whose name only begins like the Recordings account's, which the backup keeps
 ARCHIVED = "nextcloud_aio_volumes/nextcloud_aio_nextcloud_data"  # AIO's data folder as AIO's archive names it
 DUMP = "nextcloud_aio_volumes/nextcloud_aio_database_dump/database-dump.sql"  # the database dump AIO's backup requires
-EDITOR, MANAGER = "prueba.edicion", "prueba.gestion"  # the Bulletin's Editor; an admin, for the Off hours setting
-EDITION_EDITORS, EDITION_READERS = "edicion-editores", "edicion-lectores"  # its Editor and Reader groups
-EDITION_FOLDER = "Protocolos"  # its Source: the Editor's folder, shared with both groups
-ASKED = "revisado-reinicio.txt"  # the Model answers a fresh Review of it after the reboot
+EDITOR, MANAGER = (
+    "prueba.edicion",
+    "prueba.gestion",
+)  # the Bulletin's Editor; an admin, for the Off hours setting
+EDITION_EDITORS, EDITION_READERS = (
+    "edicion-editores",
+    "edicion-lectores",
+)  # its Editor and Reader groups
+EDITION_FOLDER = (
+    "Protocolos"  # its Source: the Editor's folder, shared with both groups
+)
+ASKED = (
+    "revisado-reinicio.txt"  # the Model answers a fresh Review of it after the reboot
+)
 # Its text carries a contradiction on purpose, so the Model gives findings whose shape and quotes the check reads.
-ASKED_TEXT = ("Protocolo de retiro de muestras de laboratorio\n\n"
-              "Dirigido a: TENS del sector.\n\n"
-              "Objetivo: retirar las muestras del sector hacia el laboratorio cada mañana.\n\n"
-              "Procedimiento: reunir las muestras en caja rígida, verificar la identificación de cada una, "
-              "trasladarlas al laboratorio antes de las 10:00 y registrar el retiro en el libro de la unidad.\n\n"
-              "El traslado se realiza después de las 12:00, una vez reunidas todas las muestras del día, para no hacer "
-              "dos viajes.\n")
+ASKED_TEXT = (
+    "Protocolo de retiro de muestras de laboratorio\n\n"
+    "Dirigido a: TENS del sector.\n\n"
+    "Objetivo: retirar las muestras del sector hacia el laboratorio cada mañana.\n\n"
+    "Procedimiento: reunir las muestras en caja rígida, verificar la identificación de cada una, "
+    "trasladarlas al laboratorio antes de las 10:00 y registrar el retiro en el libro de la unidad.\n\n"
+    "El traslado se realiza después de las 12:00, una vez reunidas todas las muestras del día, para no hacer "
+    "dos viajes.\n"
+)
 OPENED = 4 * 60  # seconds the Edition's first steps may take before the reboot
 PAUSED = 3 * 60  # seconds the step under way may take to finish once Off hours end
-FINISHED = 7 * 60  # seconds the Model's answers after the reboot may take: a Review and the Edition's rest
+FINISHED = (
+    7 * 60
+)  # seconds the Model's answers after the reboot may take: a Review and the Edition's rest
 PAUSE = 15  # seconds between polls, each with the run engine's tick, as the scheduler would run it
 
 
@@ -64,8 +91,12 @@ def stored():
 
 def rebooted():
     """Whether the machine runs a new boot, not the one before the reboot, and its Docker answers."""
-    answer = subprocess.run([os.environ["MACHINE"], f"cat {BOOT_ID} && sudo docker info > /dev/null"],
-                            capture_output=True, text=True, check=False)
+    answer = subprocess.run(
+        [os.environ["MACHINE"], f"cat {BOOT_ID} && sudo docker info > /dev/null"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
     return answer.returncode == 0 and answer.stdout.strip() != boot
 
 
@@ -73,7 +104,9 @@ def until(answers, what):
     deadline = time.monotonic() + BACK
     while not answers():
         if time.monotonic() > deadline:
-            sys.exit(f"{what} did not come back within {BACK // 60} minutes of the reboot")
+            sys.exit(
+                f"{what} did not come back within {BACK // 60} minutes of the reboot"
+            )
         time.sleep(10)
 
 
@@ -86,35 +119,61 @@ if status not in (201, 204):
 folder, held = data_folder()
 placed = [f"{home}/{path}" for home in (RECORDINGS, NEIGHBOUR) for path in PIECE]
 for path in placed:  # as Nextcloud writes a home's files, in its data folder
-    machine(f"{NEXTCLOUD} sh -c 'mkdir -p /mnt/ncdata/{posixpath.dirname(path)} && cat > /mnt/ncdata/{path}'",
-            "Una pieza de una reunión.\n")
-print(f"placed a Piece's Recording and Transcript in the homes {RECORDINGS} and {NEIGHBOUR}")
+    machine(
+        f"{NEXTCLOUD} sh -c 'mkdir -p /mnt/ncdata/{posixpath.dirname(path)} && cat > /mnt/ncdata/{path}'",
+        "Una pieza de una reunión.\n",
+    )
+print(
+    f"placed a Piece's Recording and Transcript in the homes {RECORDINGS} and {NEIGHBOUR}"
+)
 
 config = aio_config()
 destination = config["borg_backup_host_location"]
-print(f"running AIO's backup to {destination}, as its nightly job does, then starting the suite again")
-machine("sudo docker exec --env DAILY_BACKUP=1 --env START_CONTAINERS=1 nextcloud-aio-mastercontainer /daily-backup.sh")
+print(
+    f"running AIO's backup to {destination}, as its nightly job does, then starting the suite again"
+)
+machine(
+    "sudo docker exec --env DAILY_BACKUP=1 --env START_CONTAINERS=1 nextcloud-aio-mastercontainer /daily-backup.sh"
+)
 # AIO's archive list, written after each borg run: "<date>_<time>-nextcloud-aio,<when>" per suite archive
-archives = [line for line in aio_file("backup_archives.list").splitlines() if "-nextcloud-aio," in line]
+archives = [
+    line
+    for line in aio_file("backup_archives.list").splitlines()
+    if "-nextcloud-aio," in line
+]
 machine(f"sudo test -f {destination}/borg/config")
 if not archives:
     sys.exit(f"AIO's backup to {destination} left no archive")
 archive = archives[-1].split(",")[0]
-print(f"AIO's backup left the archive {archive} in the Borg repository at {destination}/borg")
+print(
+    f"AIO's backup left the archive {archive} in the Borg repository at {destination}/borg"
+)
 # The archive's paths under AIO's data folder and its database dump, listed by Borg from the image AIO's backup ran,
 # with AIO's backup encryption password on stdin only
-image = machine("sudo docker inspect --format '{{.Config.Image}}' nextcloud-aio-borgbackup").strip()
-listed = machine(f"sudo sh -c 'IFS= read -r BORG_PASSPHRASE && export BORG_PASSPHRASE && exec docker run --rm "
-                 f"--env BORG_PASSPHRASE --volume {destination}:/mnt/borgbackup --entrypoint borg {image} "
-                 f"list --short /mnt/borgbackup/borg::{archive} {ARCHIVED} {DUMP}'",
-                 config["secrets"]["BORGBACKUP_PASSWORD"] + "\n")
+image = machine(
+    "sudo docker inspect --format '{{.Config.Image}}' nextcloud-aio-borgbackup"
+).strip()
+listed = machine(
+    f"sudo sh -c 'IFS= read -r BORG_PASSPHRASE && export BORG_PASSPHRASE && exec docker run --rm "
+    f"--env BORG_PASSPHRASE --volume {destination}:/mnt/borgbackup --entrypoint borg {image} "
+    f"list --short /mnt/borgbackup/borg::{archive} {ARCHIVED} {DUMP}'",
+    config["secrets"]["BORGBACKUP_PASSWORD"] + "\n",
+)
 held_back = {line.removeprefix(f"{ARCHIVED}/") for line in listed.splitlines()}
 recorded = sorted(path for path in held_back if path.startswith(f"{RECORDINGS}/"))
-kept = [f"{USER}/files/{FILE}", *(path for path in placed if path.startswith(f"{NEIGHBOUR}/")), DUMP]
+kept = [
+    f"{USER}/files/{FILE}",
+    *(path for path in placed if path.startswith(f"{NEIGHBOUR}/")),
+    DUMP,
+]
 if recorded or not set(kept) <= held_back:
-    sys.exit(f"the archive {archive} ({image}) holds {len(recorded)} paths in {RECORDINGS}'s home, {recorded}, and "
-             f"lacks {sorted(set(kept) - held_back)}: it must hold none of the first and all of {kept}")
-print(f"the archive {archive} ({image}) holds nothing in {RECORDINGS}'s home and holds {kept}")
+    sys.exit(
+        f"the archive {archive} ({image}) holds {len(recorded)} paths in {RECORDINGS}'s home, {recorded}, and "
+        f"lacks {sorted(set(kept) - held_back)}: it must hold none of the first and all of {kept}"
+    )
+print(
+    f"the archive {archive} ({image}) holds nothing in {RECORDINGS}'s home and holds {kept}"
+)
 
 # «IA», with «IA local» on: an Edition is being written when the machine reboots. A test Off hours window opens its
 # Run, its first Readings finish, and ending the window stops it between two steps with no task in flight: a task
@@ -127,16 +186,27 @@ if provisionador_state().get("ai"):
     editor = person(EDITOR, "Prueba Edición", EDITION_EDITORS)
     manager = person(MANAGER, "Prueba Gestora")
     occ(f"group:adduser admin {MANAGER}")
-    print(f"Off hours {ia.off_hours(MANAGER, manager, [EDITION_EDITORS], -1, 3)} cover the test run")
+    print(
+        f"Off hours {ia.off_hours(MANAGER, manager, [EDITION_EDITORS], -1, 3)} cover the test run"
+    )
     source = ia.mkdir(EDITOR, editor, EDITION_FOLDER)
     for name, notice in ia.NOTICES.items():
         ia.put(EDITOR, editor, f"{EDITION_FOLDER}/{name}", notice.encode())
     for group in (EDITION_EDITORS, EDITION_READERS):
         ia.share(EDITOR, editor, f"/{EDITION_FOLDER}", group)
-    status, created = ia.ocs(EDITOR, editor, "POST", f"{ia.API}/bulletins",
-                             {"name": "Boletín de protocolos del sector", "editorGroup": EDITION_EDITORS,
-                              "sources": [{"type": "folder", "id": str(source)}], "readers": [EDITION_READERS],
-                              "schedule": {"kind": "daily"}})
+    status, created = ia.ocs(
+        EDITOR,
+        editor,
+        "POST",
+        f"{ia.API}/bulletins",
+        {
+            "name": "Boletín de protocolos del sector",
+            "editorGroup": EDITION_EDITORS,
+            "sources": [{"type": "folder", "id": str(source)}],
+            "readers": [EDITION_READERS],
+            "schedule": {"kind": "daily"},
+        },
+    )
     if status != 201:
         sys.exit(f"creating the Bulletin answered {status} with {created}")
     bulletin = created["bulletin"]["id"]
@@ -148,40 +218,70 @@ if provisionador_state().get("ai"):
         if writing and writing["step"] >= 2:
             break
         if time.monotonic() > deadline:
-            where = f"step {writing['step']} of {writing['steps']}" if writing else "no Edition open"
-            sys.exit(f"the Edition's Run did not get past its first step within {OPENED // 60} minutes: {where}")
-        print(f"the Edition's Run, before the reboot: step {writing['step']} of {writing['steps']}"
-              if writing else "the Edition's Run, before the reboot: waiting for its turn")
+            where = (
+                f"step {writing['step']} of {writing['steps']}"
+                if writing
+                else "no Edition open"
+            )
+            sys.exit(
+                f"the Edition's Run did not get past its first step within {OPENED // 60} minutes: {where}"
+            )
+        print(
+            f"the Edition's Run, before the reboot: step {writing['step']} of {writing['steps']}"
+            if writing
+            else "the Edition's Run, before the reboot: waiting for its turn"
+        )
         time.sleep(PAUSE)
-    print(f"Off hours {ia.off_hours(MANAGER, manager, [EDITION_EDITORS], 2, 3)} leave the test out; "
-          "the Run stops after the step under way")
+    print(
+        f"Off hours {ia.off_hours(MANAGER, manager, [EDITION_EDITORS], 2, 3)} leave the test out; "
+        "the Run stops after the step under way"
+    )
     deadline = time.monotonic() + PAUSED
     while ia.tasks():
         if time.monotonic() > deadline:
-            sys.exit(f"the Edition's step under way did not finish within {PAUSED // 60} minutes of the window "
-                     f"ending, leaving {len(ia.tasks())} task in flight")
+            sys.exit(
+                f"the Edition's step under way did not finish within {PAUSED // 60} minutes of the window "
+                f"ending, leaving {len(ia.tasks())} task in flight"
+            )
         time.sleep(PAUSE)
-    print("the Edition's Run stopped between two steps, its Readings and Resumen unfinished: the reboot interrupts it")
+    print(
+        "the Edition's Run stopped between two steps, its Readings and Resumen unfinished: the reboot interrupts it"
+    )
 
 boot = machine(f"cat {BOOT_ID}").strip()
 machine(f"sudo test -f {folder}/{USER}/files/{FILE}")
-print(f"{FILE} lies in AIO's data folder {folder}, on {held[0]} mounted at {held[1]}; rebooting")
+print(
+    f"{FILE} lies in AIO's data folder {folder}, on {held[0]} mounted at {held[1]}; rebooting"
+)
 
-subprocess.run([os.environ["MACHINE"], "sudo systemctl reboot"], capture_output=True, check=False)
+subprocess.run(
+    [os.environ["MACHINE"], "sudo systemctl reboot"], capture_output=True, check=False
+)
 until(rebooted, "The machine, rebooted, with Docker,")
 now = data_folder()
 if now != (folder, held):
-    sys.exit(f"after the reboot AIO's data folder is {now[0]} on {now[1]}, not {folder} on {held}")
+    sys.exit(
+        f"after the reboot AIO's data folder is {now[0]} on {now[1]}, not {folder} on {held}"
+    )
 until(stored, f"{FILE}, from the suite at {suite},")
-print(f"after the reboot {held[0]} is mounted at {held[1]} again, the suite answers at {suite} and {FILE} is there")
+print(
+    f"after the reboot {held[0]} is mounted at {held[1]} again, the suite answers at {suite} and {FILE} is there"
+)
 
 # With «IA local» on: the Model answers a fresh Review — a contradiction the check planted, so the findings come —
 # and the Edition the reboot interrupted finishes from its last finished step and is published once, whole, its
 # documents read and its Resumen there: nothing half done, nothing twice. The window covers the test run again.
 if bulletin is not None:
-    print(f"Off hours {ia.off_hours(MANAGER, manager, [EDITION_EDITORS], -1, 3)} cover the test run again")
-    status, created = ia.ocs(EDITOR, editor, "POST", f"{ia.API}/reviews",
-                             {"fileId": ia.put(EDITOR, editor, ASKED, ASKED_TEXT.encode())})
+    print(
+        f"Off hours {ia.off_hours(MANAGER, manager, [EDITION_EDITORS], -1, 3)} cover the test run again"
+    )
+    status, created = ia.ocs(
+        EDITOR,
+        editor,
+        "POST",
+        f"{ia.API}/reviews",
+        {"fileId": ia.put(EDITOR, editor, ASKED, ASKED_TEXT.encode())},
+    )
     if status != 201:
         sys.exit(f"asking for the Review of {ASKED} answered {status} with {created}")
     asked = created["review"]["id"]
@@ -192,37 +292,67 @@ if bulletin is not None:
         if status != 200:
             sys.exit(f"reading the Review {asked} after the reboot answered {status}")
         review = data["review"]
-        status, data = ia.ocs(EDITOR, editor, "GET", f"{ia.API}/bulletins/{bulletin}/editions")
+        status, data = ia.ocs(
+            EDITOR, editor, "GET", f"{ia.API}/bulletins/{bulletin}/editions"
+        )
         if status != 200:
-            sys.exit(f"reading the Editions of the Bulletin {bulletin} after the reboot answered {status}")
+            sys.exit(
+                f"reading the Editions of the Bulletin {bulletin} after the reboot answered {status}"
+            )
         editions = data["editions"]
         if review["state"] in ("done", "failed") and editions:
             break
         if time.monotonic() > deadline:
-            sys.exit(f"after the reboot the Review of {ASKED} was {review['state']}, step {review['step']} of "
-                     f"{review['steps']}, and the interrupted Edition had {len(editions)} published")
-        print(f"after the reboot: the Review {review['state']}, step {review['step']} of {review['steps']}; "
-              f"the Edition with {len(editions)} published")
+            sys.exit(
+                f"after the reboot the Review of {ASKED} was {review['state']}, step {review['step']} of "
+                f"{review['steps']}, and the interrupted Edition had {len(editions)} published"
+            )
+        print(
+            f"after the reboot: the Review {review['state']}, step {review['step']} of {review['steps']}; "
+            f"the Edition with {len(editions)} published"
+        )
         time.sleep(PAUSE)
     if review["state"] != "done":
         sys.exit(f"the Review of {ASKED} failed after the reboot: {review['error']}")
     findings = review["findings"] or []
     for finding in findings:
-        if finding["kind"] not in ia.KINDS or not all(finding[field].strip() for field in ("where", "text", "fix")):
-            sys.exit(f"a finding of the Review after the reboot is not well shaped: {finding}")
+        if finding["kind"] not in ia.KINDS or not all(
+            finding[field].strip() for field in ("where", "text", "fix")
+        ):
+            sys.exit(
+                f"a finding of the Review after the reboot is not well shaped: {finding}"
+            )
         if finding["quote"] is not None and finding["quote"] not in ASKED_TEXT:
-            sys.exit(f"a finding quotes what {ASKED} does not say: {finding['quote']!r}")
+            sys.exit(
+                f"a finding quotes what {ASKED} does not say: {finding['quote']!r}"
+            )
     if not findings:
-        sys.exit(f"the Review of {ASKED} gave no findings after the reboot, and its text carries a contradiction")
-    print(f"the Model answers after the reboot: the Review of {ASKED} gave {len(findings)} findings, each well shaped")
+        sys.exit(
+            f"the Review of {ASKED} gave no findings after the reboot, and its text carries a contradiction"
+        )
+    print(
+        f"the Model answers after the reboot: the Review of {ASKED} gave {len(findings)} findings, each well shaped"
+    )
     if len(editions) != 1:
-        sys.exit(f"the Edition the reboot interrupted was published {len(editions)} times, not once")
-    status, data = ia.ocs(EDITOR, editor, "GET", f"{ia.API}/editions/{editions[0]['id']}")
+        sys.exit(
+            f"the Edition the reboot interrupted was published {len(editions)} times, not once"
+        )
+    status, data = ia.ocs(
+        EDITOR, editor, "GET", f"{ia.API}/editions/{editions[0]['id']}"
+    )
     if status != 200:
         sys.exit(f"reading the interrupted Edition after the reboot answered {status}")
     edition = data["edition"]
     changed = sorted(document["name"] for document in edition["changed"])
-    if changed != sorted(ia.NOTICES) or not edition["resumen"].strip() or edition["unreadable"]:
-        sys.exit(f"the interrupted Edition did not finish whole: {changed}, {len(edition['unreadable'])} unreadable, "
-                 f"resumen {edition['resumen']!r}")
-    print(f"the Edition the reboot interrupted finished and was published once: {changed} read, its Resumen there")
+    if (
+        changed != sorted(ia.NOTICES)
+        or not edition["resumen"].strip()
+        or edition["unreadable"]
+    ):
+        sys.exit(
+            f"the interrupted Edition did not finish whole: {changed}, {len(edition['unreadable'])} unreadable, "
+            f"resumen {edition['resumen']!r}"
+        )
+    print(
+        f"the Edition the reboot interrupted finished and was published once: {changed} read, its Resumen there"
+    )

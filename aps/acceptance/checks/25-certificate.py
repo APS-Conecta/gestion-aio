@@ -18,9 +18,9 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[3]
 sys.path[:0] = [str(REPO / "aps" / "acceptance"), str(REPO / "aps" / "provisionador")]
-from browser import chromium, occ, suite_name, tls  # noqa: E402
-from playwright.sync_api import Error, expect  # noqa: E402
-from steps.certificates import INTERMEDIATE  # noqa: E402
+from browser import chromium, occ, suite_name, tls
+from playwright.sync_api import Error, expect
+from steps.certificates import INTERMEDIATE
 
 address = os.environ["ADDRESS"]
 evidence = Path(os.environ["EVIDENCE"])
@@ -30,9 +30,15 @@ name = suite_name()
 def issuer():
     """The issuer of the certificate the suite serves for its name at the machine's address, which must verify for that
     name against the suite's roots alone."""
-    with socket.create_connection((address, 443), timeout=30) as raw, \
-            tls().wrap_socket(raw, server_hostname=name) as verified:
-        return ", ".join(f"{key}={value}" for field in verified.getpeercert()["issuer"] for key, value in field)
+    with (
+        socket.create_connection((address, 443), timeout=30) as raw,
+        tls().wrap_socket(raw, server_hostname=name) as verified,
+    ):
+        return ", ".join(
+            f"{key}={value}"
+            for field in verified.getpeercert()["issuer"]
+            for key, value in field
+        )
 
 
 for _ in range(72):
@@ -43,8 +49,12 @@ for _ in range(72):
         reason = error
         time.sleep(10)
 else:
-    sys.exit(f"{name} at {address} served no certificate that the suite's roots verify within 12 minutes: {reason}")
-print(f"{name} at {address}: a certificate the suite's roots verify, issued by {certificate}")
+    sys.exit(
+        f"{name} at {address} served no certificate that the suite's roots verify within 12 minutes: {reason}"
+    )
+print(
+    f"{name} at {address}: a certificate the suite's roots verify, issued by {certificate}"
+)
 if "Let's Encrypt" not in certificate:
     sys.exit(f"{name}'s certificate comes from {certificate}, not from Let's Encrypt")
 
@@ -53,14 +63,21 @@ with chromium() as browser:
     try:
         response = page.goto(f"https://{name}/login")
     except Error as error:
-        sys.exit(f"the browser does not open https://{name}: {error.message.splitlines()[0]}")
+        sys.exit(
+            f"the browser does not open https://{name}: {error.message.splitlines()[0]}"
+        )
     page.screenshot(path=evidence / "suite.png")
     print(f"https://{name}/login: {response.status}")
     if not response.ok:
         sys.exit(f"https://{name}/login answers {response.status}")
     expect(page.locator("input[type=password]")).to_be_visible()
 
-trusted = [certificate["name"] for certificate in json.loads(occ("security:certificates --output=json"))]
+trusted = [
+    certificate["name"]
+    for certificate in json.loads(occ("security:certificates --output=json"))
+]
 if INTERMEDIATE.name not in trusted:
-    sys.exit(f"Nextcloud does not trust {INTERMEDIATE.name}, the ISP's intermediate the suite ships")
+    sys.exit(
+        f"Nextcloud does not trust {INTERMEDIATE.name}, the ISP's intermediate the suite ships"
+    )
 print(f"Nextcloud trusts {INTERMEDIATE.name}, the ISP's intermediate the suite ships")

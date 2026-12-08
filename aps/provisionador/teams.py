@@ -20,8 +20,12 @@ from deis import fold, hyphenated
 STAFF = "all-staff"
 RECOVERY = "staff-recovery"  # every staff member outside the directorate, whose passwords the jefaturas reset
 JEFATURAS = "cat-jefaturas"
-CATEGORIES = {JEFATURAS: "Jefaturas", "cat-clinicos": "Clínicos", "cat-tecnicos": "Técnicos",
-              "cat-administrativos": "Administrativos"}
+CATEGORIES = {
+    JEFATURAS: "Jefaturas",
+    "cat-clinicos": "Clínicos",
+    "cat-tecnicos": "Técnicos",
+    "cat-administrativos": "Administrativos",
+}
 # The cargos every establishment shares, in category order, each with the category its holders also join; {type} is the
 # centre's DEIS type.
 ROLES = {
@@ -35,7 +39,10 @@ ROLES = {
     "role-jefe-servicios-generales": ("Jefe/a de Servicios Generales", JEFATURAS),
     "role-medico": ("Médico General / de Familia", "cat-clinicos"),
     "role-dentista": ("Cirujano Dentista", "cat-clinicos"),
-    "role-quimico-farmaceutico": ("Químico Farmacéutico (Dir. Técnico Farmacia)", "cat-clinicos"),
+    "role-quimico-farmaceutico": (
+        "Químico Farmacéutico (Dir. Técnico Farmacia)",
+        "cat-clinicos",
+    ),
     "role-enfermeria": ("Enfermera/o", "cat-clinicos"),
     "role-matroneria": ("Matrona/Matrón", "cat-clinicos"),
     "role-kinesiologo": ("Kinesiólogo/a", "cat-clinicos"),
@@ -46,7 +53,10 @@ ROLES = {
     "role-fonoaudiologo": ("Fonoaudiólogo/a", "cat-clinicos"),
     "role-tecnologo-medico": ("Tecnólogo/a Médico/a", "cat-clinicos"),
     "role-educador-parvulos": ("Educador/a de Párvulos", "cat-clinicos"),
-    "role-profesor-educacion-fisica": ("Profesor/a de Educación Física", "cat-clinicos"),
+    "role-profesor-educacion-fisica": (
+        "Profesor/a de Educación Física",
+        "cat-clinicos",
+    ),
     "role-gestor-comunitario": ("Gestor/a Comunitario/a", "cat-clinicos"),
     "role-medico-oftalmologo": ("Médico/a Oftalmólogo/a", "cat-clinicos"),
     "role-tens-procedimientos": ("TENS – Procedimientos / Vacunatorio", "cat-tecnicos"),
@@ -63,31 +73,72 @@ ROLES = {
     "role-auxiliar-servicio": ("Auxiliar de Servicio", "cat-administrativos"),
     "role-informatico": ("Informático/a (Soporte TI)", "cat-administrativos"),
     "role-recursos-humanos": ("Recursos Humanos", "cat-administrativos"),
-    "role-abastecimiento-finanzas": ("Abastecimiento y Finanzas", "cat-administrativos"),
+    "role-abastecimiento-finanzas": (
+        "Abastecimiento y Finanzas",
+        "cat-administrativos",
+    ),
     "role-secretario-direccion": ("Secretario/a de Dirección", "cat-administrativos"),
     "role-guardia-seguridad": ("Guardia de Seguridad", "cat-administrativos"),
 }
 # By kind: the team id's prefix, the word the team's name starts with and the folder its folders sit in.
-KINDS = {"sector": ("sector-", "Sector", "Sectores"), "program": ("prog-", "Programa", "Programas")}
+KINDS = {
+    "sector": ("sector-", "Sector", "Sectores"),
+    "program": ("prog-", "Programa", "Programas"),
+}
 LONGEST = 60  # characters in a typed name
 # Groupfolders' permission words: managing a folder reads, writes, deletes and shares in it.
 MANAGE = ("read", "write", "delete", "share")
-BITS = {"read": 1, "write": 6, "delete": 8, "share": 16}  # each word's permissions, as Groupfolders lists them
+BITS = {
+    "read": 1,
+    "write": 6,
+    "delete": 8,
+    "share": 16,
+}  # each word's permissions, as Groupfolders lists them
 SHARED = {STAFF: MANAGE}  # a shared folder's grants: every staff member manages it
-UNITS = ("SOME", "Farmacia", "Dental", "OIRS", "Estadística-REM")  # the units whose folders are shared
-PRIVATE = ("Dirección", "Subdirección")  # the directorate's units, whose folders only its cargos manage and see
-DIRECTORATE = dict.fromkeys(("role-director-cesfam", "role-subdirector-jefe-tecnico", "role-secretario-direccion"),
-                            MANAGE)
+UNITS = (
+    "SOME",
+    "Farmacia",
+    "Dental",
+    "OIRS",
+    "Estadística-REM",
+)  # the units whose folders are shared
+PRIVATE = (
+    "Dirección",
+    "Subdirección",
+)  # the directorate's units, whose folders only its cargos manage and see
+DIRECTORATE = dict.fromkeys(
+    (
+        "role-director-cesfam",
+        "role-subdirector-jefe-tecnico",
+        "role-secretario-direccion",
+    ),
+    MANAGE,
+)
 # The folder of an optional app that keeps the folder's groups itself, by the app's id: the install creates it with
 # these grants only when the operator ticked the app, and leaves its groups to the app from then on. «Recursos Humanos»
 # gives its restricted folder to HR's cargo group and its Overview groups, and «IA» knows the folder by this exact mount
 # point.
-APP_FOLDERS = {"recursos_humanos": ("Unidades/Recursos Humanos", {**DIRECTORATE, "role-recursos-humanos": MANAGE})}
+APP_FOLDERS = {
+    "recursos_humanos": (
+        "Unidades/Recursos Humanos",
+        {**DIRECTORATE, "role-recursos-humanos": MANAGE},
+    )
+}
 # The positions every establishment has: username, name and role.
-POSITIONS = (("director", "Director/a de {type}", "role-director-cesfam"),
-             ("subdirector", "Subdirector/a Médico o Jefe Técnico", "role-subdirector-jefe-tecnico"),
-             ("jefe.farmacia", "Jefe/a de Farmacia (Químico/a Farmacéutico/a)", "role-quimico-farmaceutico"),
-             ("jefe.some", "Jefe/a de SOME", "role-jefe-some"))
+POSITIONS = (
+    ("director", "Director/a de {type}", "role-director-cesfam"),
+    (
+        "subdirector",
+        "Subdirector/a Médico o Jefe Técnico",
+        "role-subdirector-jefe-tecnico",
+    ),
+    (
+        "jefe.farmacia",
+        "Jefe/a de Farmacia (Químico/a Farmacéutico/a)",
+        "role-quimico-farmaceutico",
+    ),
+    ("jefe.some", "Jefe/a de SOME", "role-jefe-some"),
+)
 NOT_NAMES = "Escriba los sectores y los programas como listas de nombres."
 NOT_TEXT = "«{}» tiene caracteres que no son texto."
 TOO_LONG = "«{}» es demasiado largo: use a lo más {} caracteres."
@@ -103,20 +154,26 @@ def team(kind, typed):
     if len(name) > LONGEST:
         raise ValueError(TOO_LONG.format(name, LONGEST))
     if re.match(rf"{word.lower()}\b", fold(name)):
-        name = name[len(word):].strip(" -:")
+        name = name[len(word) :].strip(" -:")
     name = name.replace("/", "-")  # a «/» would nest the team's folder
     if not hyphenated(name):
         return None
     full = f"{word} {name}"
-    return {"id": hyphenated(prefix + name)[:64].rstrip("-"), "kind": kind, "name": full,
-            "folder": f"{parent}/{full if kind == 'sector' else name}"}
+    return {
+        "id": hyphenated(prefix + name)[:64].rstrip("-"),
+        "kind": kind,
+        "name": full,
+        "folder": f"{parent}/{full if kind == 'sector' else name}",
+    }
 
 
 def declare(sectors, programs):
     """The teams the typed sectors and programs become, sectors first, each once."""
     found = {}
     for kind, names in (("sector", sectors), ("program", programs)):
-        if not (isinstance(names, list) and all(isinstance(name, str) for name in names)):
+        if not (
+            isinstance(names, list) and all(isinstance(name, str) for name in names)
+        ):
             raise ValueError(NOT_NAMES)
         for typed in names:
             if declared := team(kind, typed):
@@ -127,8 +184,12 @@ def declare(sectors, programs):
 def groups(centre_type):
     """Every group the install creates, by id, with its name: the staff-wide group, the recovery group, the categories
     and the roles."""
-    return {STAFF: "Todo el personal", RECOVERY: "Personal fuera del equipo directivo", **CATEGORIES,
-            **{role: name.format(type=centre_type) for role, (name, _) in ROLES.items()}}
+    return {
+        STAFF: "Todo el personal",
+        RECOVERY: "Personal fuera del equipo directivo",
+        **CATEGORIES,
+        **{role: name.format(type=centre_type) for role, (name, _) in ROLES.items()},
+    }
 
 
 def staff(role):
@@ -145,8 +206,11 @@ def folders(teams):
     """Every group folder but the Intranet, by its mount point, with each group's permissions in it: every staff member
     manages each shared unit's and each team's folder; only the directorate's cargos manage Dirección and Subdirección,
     which nobody else sees."""
-    return {**{f"Unidades/{unit}": SHARED for unit in UNITS}, **{f"Unidades/{unit}": DIRECTORATE for unit in PRIVATE},
-            **{team["folder"]: SHARED for team in teams}}
+    return {
+        **{f"Unidades/{unit}": SHARED for unit in UNITS},
+        **{f"Unidades/{unit}": DIRECTORATE for unit in PRIVATE},
+        **{team["folder"]: SHARED for team in teams},
+    }
 
 
 def app_folders(optional):
@@ -160,17 +224,26 @@ def cargo_accounts(teams, centre_type):
     establishment has and a jefatura per sector. A sector's jefatura is jefe.<the sector> (jefe.norte), or jefe.<its
     team id> (jefe.sector-farmacia) when a position holds that username. The directorate's administer «Todo el
     personal», so they set a temporary password for every staff member; the others the recovery group alone."""
-    accounts = {user: account(user, name.format(type=centre_type), role) for user, name, role in POSITIONS}
+    accounts = {
+        user: account(user, name.format(type=centre_type), role)
+        for user, name, role in POSITIONS
+    }
     for team in teams:
         if team["kind"] == "sector":
             user = "jefe." + team["id"].removeprefix(KINDS["sector"][0])
             if user in accounts:
                 user = "jefe." + team["id"]
-            accounts[user] = account(user, f"Jefe/a de {team['name']}", "role-jefe-sector-mais")
+            accounts[user] = account(
+                user, f"Jefe/a de {team['name']}", "role-jefe-sector-mais"
+            )
     return list(accounts.values())
 
 
 def account(user, name, role):
     """A jefatura cargo account with that role."""
-    return {"user": user, "name": name, "groups": [role, JEFATURAS, *staff(role)],
-            "administers": [STAFF if role in DIRECTORATE else RECOVERY]}
+    return {
+        "user": user,
+        "name": name,
+        "groups": [role, JEFATURAS, *staff(role)],
+        "administers": [STAFF if role in DIRECTORATE else RECOVERY],
+    }

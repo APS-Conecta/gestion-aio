@@ -12,21 +12,35 @@ import os
 import sys
 from pathlib import Path
 
-sys.path[:0] = [str(Path(__file__).resolve().parents[1]), str(Path(__file__).resolve().parents[2] / "provisionador")]
-import spreadsheet  # noqa: E402
-import teams  # noqa: E402
-from browser import chromium, first_password, log_in, occ, provisionador_file, provisionador_state  # noqa: E402
-from browser import suite_name  # noqa: E402
-from playwright.sync_api import Error  # noqa: E402
-from steps.passwords import FILE  # noqa: E402
-from steps.people import ADMINS  # noqa: E402
+sys.path[:0] = [
+    str(Path(__file__).resolve().parents[1]),
+    str(Path(__file__).resolve().parents[2] / "provisionador"),
+]
+import spreadsheet
+import teams
+from browser import (
+    chromium,
+    first_password,
+    log_in,
+    occ,
+    provisionador_file,
+    provisionador_state,
+    suite_name,
+)
+from playwright.sync_api import Error
+from steps.passwords import FILE
+from steps.people import ADMINS
 
-WHOAMI = ("fetch('/ocs/v2.php/cloud/user?format=json', {headers: {'OCS-APIRequest': 'true'}})"
-          ".then(r => r.json()).then(answer => answer.ocs.data.id)")
+WHOAMI = (
+    "fetch('/ocs/v2.php/cloud/user?format=json', {headers: {'OCS-APIRequest': 'true'}})"
+    ".then(r => r.json()).then(answer => answer.ocs.data.id)"
+)
 
 evidence = Path(os.environ["EVIDENCE"])
 state = provisionador_state()
-people, errors = spreadsheet.read(state.get("spreadsheet"), state.get("teams", []), state["centre"]["type"])
+people, errors = spreadsheet.read(
+    state.get("spreadsheet"), state.get("teams", []), state["centre"]["type"]
+)
 if errors or not people:
     sys.exit(f"«Equipos» loaded no people: {errors}")
 people = [person for person in people if person["user"] not in state.get("retired", [])]
@@ -37,13 +51,25 @@ wrong, first = [], {}
 for person in people:
     info = json.loads(occ(f"user:info {person['user']} --output=json"))
     cargo = person["cargo"]  # 17-install gives everyone a cargo
-    wanted = {*teams.staff(cargo), cargo, teams.ROLES[cargo][1], *([ADMINS] if person["admin"] else [])}
-    print(f"{person['user']}: {info['display_name']}, {info['email']}, enabled {info['enabled']}, "
-          f"in {sorted(info['groups'])}")
-    if ((info["display_name"], info["email"], info["enabled"]) != (person["name"], person["email"], True)
-            or managed & set(info["groups"]) != wanted):
-        wrong.append(f"{person['user']} is not {person['name']}, {person['email']}, enabled, in {sorted(wanted)} "
-                     "alone of the groups the install manages")
+    wanted = {
+        *teams.staff(cargo),
+        cargo,
+        teams.ROLES[cargo][1],
+        *([ADMINS] if person["admin"] else []),
+    }
+    print(
+        f"{person['user']}: {info['display_name']}, {info['email']}, enabled {info['enabled']}, "
+        f"in {sorted(info['groups'])}"
+    )
+    if (info["display_name"], info["email"], info["enabled"]) != (
+        person["name"],
+        person["email"],
+        True,
+    ) or managed & set(info["groups"]) != wanted:
+        wrong.append(
+            f"{person['user']} is not {person['name']}, {person['email']}, enabled, in {sorted(wanted)} "
+            "alone of the groups the install manages"
+        )
     password = first_password(passwords, person["user"])
     if password:  # run.sh masked it once 17-install made it
         first[person["user"]] = password
@@ -61,12 +87,16 @@ with chromium() as browser:
             signed_in = page.evaluate(WHOAMI)
         except Error as error:
             page.screenshot(path=evidence / f"{user}.png")
-            sys.exit(f"{user} does not log in at {suite} with their first password: "
-                     f"{error.message.splitlines()[0]}")
+            sys.exit(
+                f"{user} does not log in at {suite} with their first password: "
+                f"{error.message.splitlines()[0]}"
+            )
         page.screenshot(path=evidence / f"{user}.png")
         print(f"{user} logs in at {suite} and lands on {page.url}")
         if signed_in != user:
             sys.exit(f"logging in as {user} opened a session for {signed_in}")
         context.close()
-print(f"the {len(people)} people the spreadsheet loaded have their accounts in their cargo's and category's groups and "
-      "log in with the first password the passwords file lists")
+print(
+    f"the {len(people)} people the spreadsheet loaded have their accounts in their cargo's and category's groups and "
+    "log in with the first password the passwords file lists"
+)

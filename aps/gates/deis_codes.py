@@ -17,7 +17,9 @@ REGISTER = "aps/deis/*.csv"
 
 
 def git(repo, *args):
-    return subprocess.run(["git", "-C", repo, *args], capture_output=True, text=True)
+    return subprocess.run(
+        ["git", "-C", repo, *args], capture_output=True, check=False, text=True
+    )
 
 
 def register_codes(repo):
@@ -37,12 +39,27 @@ def main():
         print(f"deis-codes: no DEIS register with numeric codes at {REGISTER}")
         return 2
     pattern = r"(?<![0-9a-f])(" + "|".join(sorted(codes)) + r")(?![0-9a-f])"
-    r = git(repo, "grep", "-n", "-i", "-I", "-P", "-e", pattern, "--", ".", f":(exclude){REGISTER}")
+    r = git(
+        repo,
+        "grep",
+        "-n",
+        "-i",
+        "-I",
+        "-P",
+        "-e",
+        pattern,
+        "--",
+        ".",
+        f":(exclude){REGISTER}",
+    )
     if r.returncode > 1:
         print(r.stderr, end="")
         return 2
     if r.stdout:
-        print("deis-codes: tracked files naming a DEIS register code:\n" + r.stdout, end="")
+        print(
+            "deis-codes: tracked files naming a DEIS register code:\n" + r.stdout,
+            end="",
+        )
         return 1
     return 0
 
