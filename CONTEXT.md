@@ -30,7 +30,8 @@ conformance gate enforces it.
 **Suite release**:
 A published version of this repo: bootstrap (carrying its bundle's checksum), our images, the pins of the official images, of
 Ollama's image and of the Model, theme and data.
-It contains no apps.
+It contains no apps. Each one, test builds included, carries the acceptance run's screenshot of each app with a screen,
+named after the app's repo.
 
 **Release candidate** (candidata):
 A Suite release before its clean-machine acceptance run: a pre-release under its version, never «Latest». It becomes the

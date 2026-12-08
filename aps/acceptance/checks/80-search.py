@@ -3,7 +3,9 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """Full-text search as staff use it: a person whose username has a dot, as cargo accounts' do, uploads a document
 after the install, and Nextcloud's search finds it through full-text search by a word only its text holds. Vanilla's
-index job indexes it; AIO's cron runs that job every 12 minutes, and the check runs it at once instead of waiting."""
+index job indexes it; AIO's cron runs that job every 12 minutes, and the check runs it at once instead of waiting. The
+person then searches that word from the top bar, and full-text search lists the document there: the release's
+screenshot of the files provider."""
 
 import io
 import json
@@ -13,11 +15,18 @@ import time
 import zipfile
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from browser import as_person, occ, person, suite_name
+sys.path[:0] = [
+    str(Path(__file__).resolve().parents[1]),
+    str(Path(__file__).resolve().parents[2] / "provisionador"),
+]
+from browser import as_person, chromium, occ, person, shot, signed_in, suite_name
+from playwright.sync_api import expect
+from steps.apps import repo_slug
 
 USER, FILE = "prueba.busqueda", "acta-de-busqueda.docx"
 JOB = r"OCA\FullTextSearch\Cron\Index"  # vanilla's index job
+PROVIDER = "fulltextsearch"  # full-text search's provider in Nextcloud's search
+HEADING = f"unified-search-result-{PROVIDER}"  # the id of its results' heading in the top bar's search
 DECLARATION = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n'
 PARTS = {  # a DOCX's parts but its text
     "[Content_Types].xml": '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default '
@@ -64,7 +73,7 @@ jobs = json.loads(occ(f"background-job:list --class='{JOB}' --output=json"))
 if not jobs:
     sys.exit(f"vanilla's index job {JOB} is not registered")
 search = (
-    f"{suite}/ocs/v2.php/search/providers/fulltextsearch/search?format=json&term={word}"
+    f"{suite}/ocs/v2.php/search/providers/{PROVIDER}/search?format=json&term={word}"
 )
 deadline = time.monotonic() + 3 * 60
 while True:
@@ -81,4 +90,15 @@ while True:
             f"full-text search did not find {FILE} by a word inside it within 3 minutes"
         )
     time.sleep(15)
-print(f"{USER} found {FILE}, uploaded after the install, by a word inside it")
+with chromium() as browser:
+    page = signed_in(browser, suite, USER, password)
+    page.click(".unified-search-input__button")  # the top bar's search
+    page.get_by_role("dialog").get_by_role("textbox").first.fill(word)
+    expect(page.locator(f'[aria-labelledby="{HEADING}"]')).to_contain_text(
+        FILE, timeout=60_000
+    )
+    expect(page.locator(f"#{HEADING}")).to_have_text("Búsqueda de texto completo")
+    shot(page, repo_slug("files_fulltextsearch"))
+print(
+    f"{USER} found {FILE}, uploaded after the install, by a word inside it, through the API and from the top bar"
+)
