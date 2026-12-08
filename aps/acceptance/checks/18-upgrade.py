@@ -11,7 +11,8 @@ kept spreadsheet, nothing is uploaded and the people's step stays green througho
 «Almacenamiento» shows the backup destination AIO holds, which only AIO's page changes now. «Listo» follows as at the
 first install: the suite keeps its name and address, AIO's data folder on the same disk and mount point and its backup
 destination (run.sh's KEPT, as they stood before the upgrade), the passwords file is handed over again and the wizard
-closes.
+closes. The own or fork app run.sh held back to an older App release (its HELD) runs the App release the previous
+release had locked, its newest admitted, and the lock file records it: the upgrade moved it.
 
 Where the previous release had «IA local» on (a test build in v1.1.0's state that ticked it, as run.sh's upgrade path
 installs it), the upgrade keeps it working: below the minimum server «IA» needs the summary under the choice on
@@ -50,7 +51,7 @@ from browser import (
     wizard_link,
 )
 from playwright.sync_api import expect
-from steps.apps import MANIFEST
+from steps.apps import LOCK, MANIFEST
 from steps.local_ai import BELOW, MINIMUM_SERVER_GIB
 from steps.passwords import FILE
 from steps.people import NAME as ACCOUNTS
@@ -206,7 +207,9 @@ if handed != provisionador_file(FILE):
 # on the pinned Ollama — every completion dies in the runner ("Gemma4Assistant requires ctx_other to be set",
 # killed; run 47526373623's Ollama log, its thirty retries all 500) — a defect of the pin itself, the same on a fresh
 # v1.1.0 install, recorded on the ticket; what the upgrade owns is that it changes nothing of it.
-enabled = set(json.loads(occ("app:list --output=json"))["enabled"])
+# Each enabled app's version, by its id.
+listed = json.loads(occ("app:list --output=json"))["enabled"]
+enabled = set(listed)
 running = set(machine("sudo docker ps --format '{{.Names}}'").split())
 carries = any(
     app["id"] == "ia" for app in MANIFEST
@@ -252,6 +255,17 @@ elif (
     sys.exit(
         "the upgrade installed an AI piece although the previous release had «IA local» off"
     )
+# The app run.sh held back: the upgrade moved it to the App release the previous release had locked.
+held = json.loads(Path(os.environ["HELD"]).read_text())
+runs, locked = (
+    listed.get(held["app"]),
+    json.loads(provisionador_file(LOCK)).get(held["app"]),
+)
+if (f"v{runs}", locked) != (held["newest"], held["newest"]):
+    sys.exit(
+        f"the upgrade left {held['app']}, held back at {held['held']}, running {runs} with the lock file's {locked}, "
+        f"not at its newest admitted App release {held['newest']}"
+    )
 after = provisionador_state()
 if after["address"]["name"] != state["address"]["name"]:
     sys.exit(
@@ -267,5 +281,6 @@ people = (
 folder, source, point = kept["files"]
 print(
     f"the upgrade to {version} reopened the wizard, kept https://{name}, {people}, AIO's data folder {folder} on "
-    f"{source} mounted at {point} and its backup at {kept['backup']}, and closed at «Listo» with the passwords file"
+    f"{source} mounted at {point} and its backup at {kept['backup']}, moved {held['app']} from {held['held']} to "
+    f"{held['newest']}, and closed at «Listo» with the passwords file"
 )
