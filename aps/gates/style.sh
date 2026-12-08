@@ -9,7 +9,7 @@ cd "$(git rev-parse --show-toplevel)/aps"
 # Ruff and ShellCheck run from their images, each pinned by version and sha256.
 RUFF=ghcr.io/astral-sh/ruff:0.17.6@sha256:2671e9bf3e50c24a88e731f209f9bf01c0360da6857ae36bca680b222efc3528
 SHELLCHECK=koalaman/shellcheck:v0.12.0@sha256:58f379f5dc85dd049c9795f66706745f7cf9c8638f5149f4a5b87c0d42de4149
-in_image() { docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/aps" -w /aps "$@"; }
+in_image() { docker run --rm --user "$(id -u):$(id -g)" -v "$(git rev-parse --show-toplevel):/repo" -w /repo/aps "$@"; }
 
 npm ci --no-audit --no-fund --loglevel=error
 composer install --no-interaction --no-progress --quiet
