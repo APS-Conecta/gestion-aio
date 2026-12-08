@@ -5949,7 +5949,8 @@ class CustomMenu(InstallTest):
     def test_without_its_app_the_menu_and_the_apps_step_fail_naming_it_and_every_other_step_goes_on(
         self,
     ):
-        self.suite.store.remove("side_menu")
+        fork = apps.BY_ID["side_menu"]
+        self.suite.app_releases[fork["repo"]] = {}
         self.claim()
         self.install()
         steps = self.steps(install := self.until("failed"))
