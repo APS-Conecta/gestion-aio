@@ -3,11 +3,11 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """The Suite manifest's apps in the installed suite: every default app is enabled, and so is each optional app the
 operator ticked on «Revisar», while no other optional app is installed. Each own and fork app runs the version of the
-App release whose tag the lock file records. «Recursos Humanos», when ticked, opens for a staff member on «Mis días»
-(its screenshot goes to the evidence)."""
+App release whose tag the lock file records. For a staff member, each app with a screen, an optional one when ticked,
+opens from its link in the app menu on its main page, which shows the app loaded, and the custom menu opens on
+«Inicio»: each is the release's screenshot of that app."""
 
 import json
-import os
 import sys
 from pathlib import Path
 
@@ -17,61 +17,109 @@ sys.path[:0] = [
 ]
 import teams
 from browser import (
-    HR_APP,
+    as_person,
     chromium,
-    log_in,
+    custom_menu,
     occ,
     person,
     provisionador_file,
     provisionador_state,
+    shot,
+    signed_in,
     suite_name,
 )
 from playwright.sync_api import Error
 from steps.apps import LOCK, MANIFEST, OPTIONAL
 
-MY_DAYS = f'#{HR_APP} h2:text-is("Mis días")'  # the page every staff member starts on, once the app loaded
+# Each app with a screen, by its id: what its main page shows once the app loaded for a staff member, an ARIA role and
+# its name, in the app's own Spanish.
+SCREENS = {
+    "intravox": ("heading", "Inicio"),
+    "epidemiologia": ("navigation", "Epidemiología"),
+    "territorio": ("complementary", "Panel de activos comunitarios"),
+    "farmacia": ("navigation", "Farmacia"),
+    "estadistica": ("navigation", "Estadística"),
+    "totem": ("navigation", "Totem"),
+    "recursos_humanos": ("heading", "Mis días"),
+    "ia": ("navigation", "IA"),
+}
+MENU = (
+    "side_menu"  # the custom menu, a store app whose repo APS keeps under the app's id
+)
+NAVIGATION = "/ocs/v2.php/core/navigation/apps?format=json"  # the app menu's links, as Nextcloud gives a person them
 USER = "apps-prueba"
 
 listed = json.loads(occ("app:list --output=json"))
 ticked = set(provisionador_state().get("optional", []))
 lock = json.loads(provisionador_file(LOCK))
+
+
+def wanted(app):
+    """Whether the install has the app: a default one, or an optional one the operator ticked."""
+    return app["id"] not in OPTIONAL or app["id"] in ticked
+
+
 wrong = []
 for app in MANIFEST:
-    wanted = app["id"] not in OPTIONAL or app["id"] in ticked
     version, tag = listed["enabled"].get(app["id"]), lock.get(app["id"])
     print(
         f"{app['id']} ({app['source']}{', optional' if app['id'] in OPTIONAL else ''}): "
         f"{'enabled ' + version if version else 'not enabled'}{', lock ' + tag if tag else ''}"
     )
-    if wanted and not version:
+    if wanted(app) and not version:
         wrong.append(f"{app['id']} is not enabled")
-    if not wanted and (
+    if not wanted(app) and (
         app["id"] in listed["enabled"] or app["id"] in listed["disabled"]
     ):
         wrong.append(f"{app['id']} was not ticked on «Revisar» but is installed")
-    if wanted and app["source"] != "store" and version and tag != f"v{version}":
+    if wanted(app) and app["source"] != "store" and version and tag != f"v{version}":
         wrong.append(
             f"{app['id']} runs {version}, not the App release the lock file records ({tag})"
         )
-if HR_APP in ticked:
-    password = person(
-        USER, "Prueba Aplicaciones Opcionales", teams.STAFF
-    )  # staff, as the people step makes them
-    suite = f"https://{suite_name()}"
-    with chromium() as browser:
-        page = browser.new_page(locale="es-CL")
+
+# staff, as the people step makes them
+password = person(USER, "Prueba Aplicaciones", teams.STAFF)
+suite = f"https://{suite_name()}"
+status, body = as_person(USER, password, "GET", f"{suite}{NAVIGATION}")
+links = (
+    {entry["id"]: entry["href"] for entry in json.loads(body)["ocs"]["data"]}
+    if status == 200
+    else {}
+)
+with chromium() as browser:
+    page = signed_in(browser, suite, USER, password)
+    for app in (app for app in MANIFEST if app["id"] in SCREENS and wanted(app)):
+        role, name = SCREENS[app["id"]]
         try:
-            log_in(page, suite, USER, password)
-            page.goto(f"{suite}/apps/{HR_APP}/")
-            page.wait_for_selector(MY_DAYS, timeout=60_000)
-            print(f"{HR_APP} opens on «Mis días» for {USER}")
+            page.goto(f"{suite}{links[app['id']]}")
+            page.get_by_role(role, name=name, exact=True).first.wait_for(timeout=60_000)
+            page.wait_for_load_state("networkidle")
+        except KeyError:
+            wrong.append(
+                f"{app['id']} has no link in the app menu for {USER} (it answered {status})"
+            )
         except Error as failure:
             wrong.append(
-                f"{HR_APP} does not open on «Mis días» for {USER}: {failure.message.splitlines()[0]}"
+                f"{app['id']} does not show its {role} «{name}» for {USER}: {failure.message.splitlines()[0]}"
             )
-        page.screenshot(path=Path(os.environ["EVIDENCE"]) / f"{HR_APP}.png")
+        else:
+            print(
+                f"{app['id']} opens from the app menu on its main page for {USER}, showing its {role} «{name}»"
+            )
+            shot(page, app["repo"].split("/")[1])
+    page.goto(suite)  # «Inicio», where every login lands
+    try:
+        custom_menu(page).locator("a").first.wait_for(timeout=60_000)
+    except Error as failure:
+        wrong.append(
+            f"the custom menu does not open on «Inicio» for {USER}: {failure.message.splitlines()[0]}"
+        )
+    else:
+        print(f"the custom menu opens on «Inicio» for {USER}")
+        shot(page, MENU)
 if wrong:
     sys.exit("\n".join(wrong))
 print(
-    "every default app and each ticked optional app is enabled, own and fork apps at their locked tags"
+    "every default app and each ticked optional app is enabled, own and fork apps at their locked tags, and each one "
+    "with a screen opens for staff"
 )

@@ -3,14 +3,15 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """The one-time link the one command printed opens the wizard in a browser that trusts the wizard's certificate because
 its fingerprint is the printed one. The operator reaches «Centro», under a header that shows the suite's motto, on a
-page in the brand fonts with no console error and no content-security-policy violation. A test build's run chooses a
-centre there, picked so concurrent runs claim different names under the name service's CI deployment, and writes its
-DEIS code to $GITHUB_OUTPUT before the claim, so the run releases it. A release's run never holds a real establishment's
-production name: before the one command it claimed the name of the register's test establishment with APS's token
-(aps-acceptance.yml). The check hands that claim to the machine root-only, where the suite port takes it instead of
-claiming, sends the test establishment, which «Centro» never lists, to the wizard's API, and the page resumes at
-«Dirección». «Dirección» shows the centre's name from the slug table, with nothing to edit, claims it by itself and says
-so. The claim's credential is stored root-only on the machine (run.sh masks it)."""
+page in the brand fonts with no console error and no content-security-policy violation, the wizard's screenshot for the
+release. A test build's run chooses a centre there, picked so concurrent runs claim different names under the name
+service's CI deployment, and writes its DEIS code to $GITHUB_OUTPUT before the claim, so the run releases it. A
+release's run never holds a real establishment's production name: before the one command it claimed the name of the
+register's test establishment with APS's token (aps-acceptance.yml). The check hands that claim to the machine
+root-only, where the suite port takes it instead of claiming, sends the test establishment, which «Centro» never lists,
+to the wizard's API, and the page resumes at «Dirección». «Dirección» shows the centre's name from the slug table, with
+nothing to edit, claims it by itself and says so. The claim's credential is stored root-only on the machine (run.sh
+masks it)."""
 
 import json
 import os
@@ -20,7 +21,17 @@ from urllib.parse import urlsplit
 
 REPO = Path(__file__).resolve().parents[3]
 sys.path[:0] = [str(REPO / "aps" / "acceptance"), str(REPO / "aps" / "provisionador")]
-from browser import TEST_BUILD, chromium, faults, fonts, machine, verified, wizard_link
+from browser import (
+    SHOT_VIEWPORT,
+    TEST_BUILD,
+    chromium,
+    faults,
+    fonts,
+    machine,
+    shot,
+    verified,
+    wizard_link,
+)
 from playwright.sync_api import expect
 
 import brand
@@ -66,13 +77,14 @@ CENTRE = """code => fetch('/api/centre', {method: 'POST', headers: {'Content-Typ
 
 
 with chromium(pinned=[verified(url.hostname, url.port, printed)]) as browser:
-    page = browser.new_page(viewport={"width": 1280, "height": 900})
+    page = browser.new_page(viewport=SHOT_VIEWPORT)
     found = faults(page)
     page.goto(link)
     expect(page.get_by_role("heading", name="Centro")).to_be_visible()
     expect(page.get_by_role("banner").get_by_text(brand.MOTTO)).to_be_visible()
     page.wait_for_timeout(3000)  # the map draws its tiles
     page.screenshot(path=evidence / "centro.png")
+    shot(page, "gestion-aio")  # the wizard's, named after its repo
     if TEST_BUILD:
         page.select_option("#search [name=region]", row["region_codigo"])
         page.select_option("#search [name=comuna]", row["comuna_codigo"])
