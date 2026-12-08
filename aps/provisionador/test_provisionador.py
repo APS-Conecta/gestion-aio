@@ -2558,6 +2558,21 @@ class Apps(InstallTest):
             ],
         )
 
+    def test_instalar_takes_the_custom_menu_from_aps_s_fork_and_locks_its_tag(self):
+        """The custom menu is APS's fork (APS-Conecta/side_menu), the owner's «just in case» ruling on the release
+        round, not a store app: the install unpacks the fork's newest App release and the lock file records its tag,
+        which no store app ever leaves behind."""
+        menu = apps.BY_ID["side_menu"]
+        self.claim()
+        self.install()
+        self.until("done")
+        self.assertIn("side_menu", self.enabled())
+        self.assertIn("side_menu", self.lock(), "a store app leaves no lock entry")
+        self.assertIn(
+            "side_menu", self.unpacked_since(), "a store app is never unpacked"
+        )
+        self.assertEqual(self.lock()["side_menu"], self.newest(menu))
+
     def test_only_the_ticked_optional_apps_install_and_the_choice_stays(self):
         self.claim()
         self.assertEqual(self.install(optional=["farmacia"])[0], 202)
@@ -2910,6 +2925,47 @@ class AppsUpgrade(UpgradeTest):
         )
         for app in (refused, unreachable):
             self.assertEqual(self.lock()[app["id"]], self.newest(app))
+
+    def test_an_upgrade_takes_the_stores_custom_menu_to_the_fork_s_release_and_a_later_one_moves_it(
+        self,
+    ):
+        """A server installed from v1.1.0 has the store's custom menu enabled, its settings on it, and no lock entry
+        for it: the upgrade installs the fork's release over the store copy, keeping the settings, and the lock
+        records the fork's tag, which a later upgrade moves to a newer release as any fork app's."""
+        menu = apps.BY_ID["side_menu"]
+        self.installed()
+        # v1.1.0's manifest had the custom menu from the store: its lock holds no entry for it, and the settings its
+        # install wrote sit on the store's copy, an operator's own among them.
+        lock = self.lock()
+        del lock["side_menu"]
+        (self.state / "apps.lock.json").write_text(json.dumps(lock, indent=1))
+        self.suite.apps["side_menu"]["icon-opacity"] = "90"
+        unpacked = len(self.suite.unpacked)
+        self.upgraded()
+        self.assertEqual(self.lock()["side_menu"], self.newest(menu))
+        self.assertEqual(
+            self.unpacked_since(unpacked),
+            ["side_menu"],
+            "the fork's release replaces the store copy",
+        )
+        self.assertIn("side_menu", self.enabled())
+        self.assertNotIn("side_menu", self.suite.outdated)
+        self.assertEqual(
+            self.suite.apps["side_menu"],
+            {
+                "enabled": "yes",
+                "background-color": TOKENS["--aps-violet-dark"],
+                "background-color-to": TOKENS["--aps-violet-dark"],
+                "icon-opacity": "90",
+            },
+            "the fork's release keeps the settings, the menu step's colour included",
+        )
+        # With gestion-aio#197, a later upgrade moves it as any fork app.
+        self.release_newer(menu)
+        unpacked = len(self.suite.unpacked)
+        self.upgraded()
+        self.assertEqual(self.lock()["side_menu"], self.newest(menu))
+        self.assertEqual(self.unpacked_since(unpacked), ["side_menu"])
 
 
 ESTABLISHMENT_STEP = "Establecimiento en las aplicaciones"
@@ -5893,7 +5949,8 @@ class CustomMenu(InstallTest):
     def test_without_its_app_the_menu_and_the_apps_step_fail_naming_it_and_every_other_step_goes_on(
         self,
     ):
-        self.suite.store.remove("side_menu")
+        fork = apps.BY_ID["side_menu"]
+        self.suite.app_releases[fork["repo"]] = {}
         self.claim()
         self.install()
         steps = self.steps(install := self.until("failed"))
