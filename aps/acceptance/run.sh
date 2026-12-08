@@ -8,7 +8,8 @@
 # With a <previous-release> argument, the run is the one command's upgrade path (#58): the previous release
 # is installed first, driven by its own wizard-driving checks (15-wizard and 17-install) from a worktree at
 # its tag — they were green when it shipped, and what this tree's copy of them expects belongs to the release
-# under test —; the one command of the release under test then upgrades the machine, check 18-upgrade drives
+# under test —; one own or fork app goes back to an older App release through that release's own install
+# (hold-back.py), the one command of the release under test then upgrades the machine, check 18-upgrade drives
 # the reopened wizard to «Listo», and every check but those three runs. Either way the machine starts clean.
 #
 # A check is an executable file aps/acceptance/checks/<NN>-<name>.<sh|py>; NN orders it. It runs on the
@@ -30,6 +31,9 @@
 #                  whose folder does not exist yet; the check that chooses it adds AIO's key to its authorized_keys
 #   KEPT           on the upgrade path only, a JSON file of where the previous release keeps the suite's data
 #                  (browser.py's layout), as it stood before the upgrade: 18-upgrade finds it unchanged after «Listo»
+#   HELD           on the upgrade path only, a JSON file of the own or fork app hold-back.py held back before the
+#                  upgrade: its id, the App release it went back to and the one the previous release locked, which
+#                  18-upgrade finds it at after «Listo»
 # A check never prints a secret, not even to mask it: run.sh masks the ones it knows before the checks run.
 # python3 has Playwright with Chromium (aps-acceptance.yml installs it); browser.py is the one way to open it.
 # Exit 0 passes. A failing check is named in the log, its EVIDENCE gets every container's log and the
@@ -226,6 +230,11 @@ if [ -n "$previous" ]; then
   [ "${#failed[@]}" -eq 0 ] || { echo "failed: ${failed[*]}"; exit 1; }
   export KEPT="$work/kept.json"
   PYTHONPATH=aps/acceptance python3 -c 'import json, browser; print(json.dumps(browser.layout()))' > "$KEPT"
+  # One app goes back to an older App release, for the upgrade to move: files_upload_guard keeps no data of its own (no
+  # database table, no repair step), so its older release runs on what its newer one left.
+  stage="hold back one app before the upgrade"
+  export HELD="$work/held.json"
+  "$MACHINE" "sudo python3 - files_upload_guard" < aps/acceptance/hold-back.py > "$HELD"
 
   stage="the upgrade"
   echo "$(date +%s) upgrade" >> "$work/hardware/stages.txt"
