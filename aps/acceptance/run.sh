@@ -21,6 +21,8 @@
 #             ssh, it passes stdin through: "$MACHINE" "sudo docker ps"
 #   ADDRESS   the VM's address on the shared network, where the runner's browser reaches it
 #   EVIDENCE  an empty directory for the check's own files, such as screenshots
+#   SHOTS     a directory all checks share: the release's screenshots, one per app with a screen, each named after
+#             its repo (browser.py's shot), which aps-acceptance.yml attaches for the release to carry
 #   TEST_PASSWORD  the password of each staff account a check makes for itself, masked in the log already
 #   DATA_LABEL     the label of the VM's second disk: ext4, not mounted, with more free space than the system disk
 #   BACKUP_SSH_HOST, BACKUP_SSH_USER, BACKUP_SSH_FOLDER
@@ -53,7 +55,8 @@ previous="${2:-}"
 [[ "${GITHUB_ACTIONS:-}" = true && -c /dev/kvm ]] || { echo "$0 runs on a disposable GitHub runner with KVM only" >&2; exit 2; }
 cd "$(git rev-parse --show-toplevel)"
 work="$RUNNER_TEMP/acceptance"
-mkdir -p "$work/evidence"
+export SHOTS="$work/evidence/shots"
+mkdir -p "$SHOTS"
 export TAG="$1" ADDRESS=192.168.77.10 MACHINE="$work/machine" CONSOLE="$work/console.txt" DATA_LABEL=datos
 export COMMAND="curl -fsSL https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/install.sh | sudo bash"
 one_command() { # <tag>: the one command of that release, as the manual prints it

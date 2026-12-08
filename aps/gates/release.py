@@ -4,7 +4,8 @@
 a job makes a release «Latest» only once every check of that candidate passed: the clean-machine acceptance run, its
 upgrade from the previous release, the one command on a fresh runner, the host checks and the Speech model image's
 checks on amd64 and arm64. So a red run leaves nothing
-that the one command (releases/latest/download/install.sh) installs.
+that the one command (releases/latest/download/install.sh) installs. That job also waits for each job that attaches
+files to the release (`gh release upload`), such as the acceptance run's screenshots, so «Latest» carries them all.
 
 It reads the workflow's jobs as written: each job's `needs`, its `if` and its lines.
 """
@@ -73,6 +74,7 @@ def problems(text):
     ]
     if not publishing:
         found.append("no job makes a release «Latest»")
+    attaching = [name for name, job in every.items() if commands(job["text"], "upload")]
     for name in publishing:
         missing = [check for check in CHECKS if check not in every[name]["needs"]]
         if missing:
@@ -83,6 +85,11 @@ def problems(text):
             found.append(
                 f"{name} makes a release «Latest» even when a check failed: if: {every[name]['if']}"
             )
+        found += [
+            f"{name} makes a release «Latest» before {job} attaches its files"
+            for job in attaching
+            if job not in every[name]["needs"]
+        ]
     for check in CHECKS:
         if check not in every:
             found.append(f"no job {check} checks the candidate")

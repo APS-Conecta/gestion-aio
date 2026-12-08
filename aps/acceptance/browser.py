@@ -12,8 +12,9 @@ Checks import it after `sys.path.insert(0, <aps/acceptance>)`.
 It also gives what checks read on the machine (AIO's configuration, the suite's name, the Provisionador's state and
 files, and the first password the passwords file lists for an account), makes staff accounts, signs a person in at the
 suite's login page and sends a staff member's own requests to Nextcloud, trusting the suite's roots alone. It hears a
-page's console errors, uncaught exceptions and content-security-policy violations, and reads the fonts a page loaded. On
-«Equipos» it fills the people workbook the wizard offers and uploads a people spreadsheet, as the operator does.
+page's console errors, uncaught exceptions and content-security-policy violations, reads the fonts a page loaded, opens
+the custom menu and saves the release's screenshot of an app with a screen. On «Equipos» it fills the people workbook
+the wizard offers and uploads a people spreadsheet, as the operator does.
 """
 
 import base64
@@ -47,7 +48,6 @@ ROOTS = STAGING_ROOTS if TEST_BUILD else None  # None: the system's roots
 AIO_DATA = "/mnt/docker-aio-config/data"  # in AIO's mastercontainer: its configuration and its other files
 NEXTCLOUD = "sudo docker exec --interactive --user www-data nextcloud-aio-nextcloud"  # runs in Nextcloud's container
 PROVISIONADOR_DATA = "/var/lib/aps-conecta/provisionador"  # on the machine: the Provisionador's state and its files
-HR_APP = "recursos_humanos"  # the optional app 17-install ticks on «Revisar»; 55-apps opens it
 STORED = "Antes de retirarse.txt"  # 17-install has the retired person store it first, the username as its text
 # The people 17-install uploads on «Equipos», each with a cargo, and 18-upgrade uploads again where the upgraded wizard
 # rejects the spreadsheet the previous release kept; 47-people checks them but the one retired.
@@ -86,6 +86,8 @@ PEOPLE = (
     ),
 )
 XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+# The fixed viewport of the release's screenshots.
+SHOT_VIEWPORT = {"width": 1280, "height": 900}
 # Fake media devices, granted to every page (the headless browser refuses them otherwise), whose sound and video a
 # page plays without a click.
 FAKE_MEDIA = (
@@ -409,6 +411,27 @@ def log_in(page, suite, user, password):
     page.fill("#password", password)
     page.click("[data-login-form-submit]")
     page.wait_for_url(lambda url: "/login" not in url, timeout=60_000)
+
+
+def signed_in(browser, suite, user, password):
+    """A page in Spanish at SHOT_VIEWPORT, `user` signed in on it at the suite's login page."""
+    page = browser.new_page(locale="es-CL", viewport=SHOT_VIEWPORT)
+    log_in(page, suite, user, password)
+    return page
+
+
+def custom_menu(page):
+    """The custom menu, opened from the top bar as staff open it."""
+    page.locator("#header .cm-opener").click()
+    return page.locator("#side-menu")
+
+
+def shot(page, slug):
+    """The release's screenshot of an app with a screen, once the check saw the page show the app loaded: the page at
+    SHOT_VIEWPORT, saved in the run's SHOTS as <slug>.png, the slug of the app's repo, the name the release attaches it
+    under (aps-release.yml)."""
+    page.set_viewport_size(SHOT_VIEWPORT)
+    page.screenshot(path=Path(os.environ["SHOTS"]) / f"{slug}.png")
 
 
 def people_workbook(page):
