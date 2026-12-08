@@ -11,20 +11,41 @@ import json
 import sys
 from pathlib import Path
 
-sys.path[:0] = [str(Path(__file__).resolve().parents[1]), str(Path(__file__).resolve().parents[2] / "provisionador")]
-import teams  # noqa: E402
-from browser import as_person, chromium, custom_menu, occ, person, provisionador_file, provisionador_state  # noqa: E402
-from browser import shot, signed_in, suite_name  # noqa: E402
-from playwright.sync_api import Error  # noqa: E402
-from steps.apps import LOCK, MANIFEST, OPTIONAL  # noqa: E402
+sys.path[:0] = [
+    str(Path(__file__).resolve().parents[1]),
+    str(Path(__file__).resolve().parents[2] / "provisionador"),
+]
+import teams
+from browser import (
+    as_person,
+    chromium,
+    custom_menu,
+    occ,
+    person,
+    provisionador_file,
+    provisionador_state,
+    shot,
+    signed_in,
+    suite_name,
+)
+from playwright.sync_api import Error
+from steps.apps import LOCK, MANIFEST, OPTIONAL
 
 # Each app with a screen, by its id: what its main page shows once the app loaded for a staff member, an ARIA role and
 # its name, in the app's own Spanish.
-SCREENS = {"intravox": ("heading", "Inicio"), "epidemiologia": ("navigation", "Epidemiología"),
-           "territorio": ("complementary", "Panel de activos comunitarios"), "farmacia": ("navigation", "Farmacia"),
-           "estadistica": ("navigation", "Estadística"), "totem": ("navigation", "Totem"),
-           "recursos_humanos": ("heading", "Mis días"), "ia": ("navigation", "IA")}
-MENU = "side_menu"  # the custom menu, a store app whose repo APS keeps under the app's id
+SCREENS = {
+    "intravox": ("heading", "Inicio"),
+    "epidemiologia": ("navigation", "Epidemiología"),
+    "territorio": ("complementary", "Panel de activos comunitarios"),
+    "farmacia": ("navigation", "Farmacia"),
+    "estadistica": ("navigation", "Estadística"),
+    "totem": ("navigation", "Totem"),
+    "recursos_humanos": ("heading", "Mis días"),
+    "ia": ("navigation", "IA"),
+}
+MENU = (
+    "side_menu"  # the custom menu, a store app whose repo APS keeps under the app's id
+)
 NAVIGATION = "/ocs/v2.php/core/navigation/apps?format=json"  # the app menu's links, as Nextcloud gives a person them
 USER = "apps-prueba"
 
@@ -41,19 +62,30 @@ def wanted(app):
 wrong = []
 for app in MANIFEST:
     version, tag = listed["enabled"].get(app["id"]), lock.get(app["id"])
-    print(f"{app['id']} ({app['source']}{', optional' if app['id'] in OPTIONAL else ''}): "
-          f"{'enabled ' + version if version else 'not enabled'}{', lock ' + tag if tag else ''}")
+    print(
+        f"{app['id']} ({app['source']}{', optional' if app['id'] in OPTIONAL else ''}): "
+        f"{'enabled ' + version if version else 'not enabled'}{', lock ' + tag if tag else ''}"
+    )
     if wanted(app) and not version:
         wrong.append(f"{app['id']} is not enabled")
-    if not wanted(app) and (app["id"] in listed["enabled"] or app["id"] in listed["disabled"]):
+    if not wanted(app) and (
+        app["id"] in listed["enabled"] or app["id"] in listed["disabled"]
+    ):
         wrong.append(f"{app['id']} was not ticked on «Revisar» but is installed")
     if wanted(app) and app["source"] != "store" and version and tag != f"v{version}":
-        wrong.append(f"{app['id']} runs {version}, not the App release the lock file records ({tag})")
+        wrong.append(
+            f"{app['id']} runs {version}, not the App release the lock file records ({tag})"
+        )
 
-password = person(USER, "Prueba Aplicaciones", teams.STAFF)  # staff, as the people step makes them
+# staff, as the people step makes them
+password = person(USER, "Prueba Aplicaciones", teams.STAFF)
 suite = f"https://{suite_name()}"
 status, body = as_person(USER, password, "GET", f"{suite}{NAVIGATION}")
-links = {entry["id"]: entry["href"] for entry in json.loads(body)["ocs"]["data"]} if status == 200 else {}
+links = (
+    {entry["id"]: entry["href"] for entry in json.loads(body)["ocs"]["data"]}
+    if status == 200
+    else {}
+)
 with chromium() as browser:
     page = signed_in(browser, suite, USER, password)
     for app in (app for app in MANIFEST if app["id"] in SCREENS and wanted(app)):
@@ -63,21 +95,31 @@ with chromium() as browser:
             page.get_by_role(role, name=name, exact=True).first.wait_for(timeout=60_000)
             page.wait_for_load_state("networkidle")
         except KeyError:
-            wrong.append(f"{app['id']} has no link in the app menu for {USER} (it answered {status})")
+            wrong.append(
+                f"{app['id']} has no link in the app menu for {USER} (it answered {status})"
+            )
         except Error as failure:
-            wrong.append(f"{app['id']} does not show its {role} «{name}» for {USER}: {failure.message.splitlines()[0]}")
+            wrong.append(
+                f"{app['id']} does not show its {role} «{name}» for {USER}: {failure.message.splitlines()[0]}"
+            )
         else:
-            print(f"{app['id']} opens from the app menu on its main page for {USER}, showing its {role} «{name}»")
+            print(
+                f"{app['id']} opens from the app menu on its main page for {USER}, showing its {role} «{name}»"
+            )
             shot(page, app["repo"].split("/")[1])
     page.goto(suite)  # «Inicio», where every login lands
     try:
         custom_menu(page).locator("a").first.wait_for(timeout=60_000)
     except Error as failure:
-        wrong.append(f"the custom menu does not open on «Inicio» for {USER}: {failure.message.splitlines()[0]}")
+        wrong.append(
+            f"the custom menu does not open on «Inicio» for {USER}: {failure.message.splitlines()[0]}"
+        )
     else:
         print(f"the custom menu opens on «Inicio» for {USER}")
         shot(page, MENU)
 if wrong:
     sys.exit("\n".join(wrong))
-print("every default app and each ticked optional app is enabled, own and fork apps at their locked tags, and each one "
-      "with a screen opens for staff")
+print(
+    "every default app and each ticked optional app is enabled, own and fork apps at their locked tags, and each one "
+    "with a screen opens for staff"
+)

@@ -34,9 +34,14 @@ def floors():
     """The room in bytes the bootstrap requires: the program's on the system disk, the install's own files' and a
     first backup's."""
     script = BOOTSTRAP.read_text(encoding="utf-8")
-    return {role: int(re.search(rf"^{variable}=(\d+)$", script, re.M)[1]) * 10 ** 9
-            for role, variable in (("program", "MIN_PROGRAM_GB"), ("files", "MIN_FILES_GB"),
-                                   ("backup", "MIN_BACKUP_GB"))}
+    return {
+        role: int(re.search(rf"^{variable}=(\d+)$", script, re.MULTILINE)[1]) * 10**9
+        for role, variable in (
+            ("program", "MIN_PROGRAM_GB"),
+            ("files", "MIN_FILES_GB"),
+            ("backup", "MIN_BACKUP_GB"),
+        )
+    }
 
 
 FLOORS = floors()
@@ -70,7 +75,11 @@ def limit(disk, part, need):
 def holder(disks, folder):
     """The drive of the disk a folder on this server lies on, the one mounted deepest above it; None for a remote
     repository."""
-    above = [disk for disk in disks if disk["mounted"] and folder.startswith(disk["mounted"].rstrip("/") + "/")]
+    above = [
+        disk
+        for disk in disks
+        if disk["mounted"] and folder.startswith(disk["mounted"].rstrip("/") + "/")
+    ]
     return max(above, key=lambda disk: len(disk["mounted"]), default={}).get("drive")
 
 
@@ -99,21 +108,68 @@ def shown(disks, files=None, backups=None, installed=False):
     backup_disk = (backups or {}).get("disk")
     for disk in listed:
         if disk is not system:
-            limit(disk, "files", floors["files"] + (floors["backup"] if backup_disk == disk["id"] else 0))
-            limit(disk, "backups", floors["backup"] + (floors["files"] if files == disk["id"] else 0))
-    alone = not any(disk["reasons"]["backups"] is None for disk in listed if disk["drive"] != system["drive"])
+            limit(
+                disk,
+                "files",
+                floors["files"]
+                + (floors["backup"] if backup_disk == disk["id"] else 0),
+            )
+            limit(
+                disk,
+                "backups",
+                floors["backup"] + (floors["files"] if files == disk["id"] else 0),
+            )
+    alone = not any(
+        disk["reasons"]["backups"] is None
+        for disk in listed
+        if disk["drive"] != system["drive"]
+    )
     in_folder = backups == {"folder": True} or (backups is None and alone)
-    limit(system, "files", floors["program"] + floors["files"] + (floors["backup"] if in_folder else 0))
+    limit(
+        system,
+        "files",
+        floors["program"] + floors["files"] + (floors["backup"] if in_folder else 0),
+    )
     if not files:
-        found = system if installed else most_free([disk for disk in listed if disk["reasons"]["files"] is None])
+        found = (
+            system
+            if installed
+            else most_free(
+                [disk for disk in listed if disk["reasons"]["files"] is None]
+            )
+        )
         files = found and found["id"]
-    limit(system, "backups", floors["program"] + floors["backup"] + (floors["files"] if files == system["id"] else 0))
-    if backups is None and (installed or alone and system["reasons"]["backups"] is None):
+    limit(
+        system,
+        "backups",
+        floors["program"]
+        + floors["backup"]
+        + (floors["files"] if files == system["id"] else 0),
+    )
+    if backups is None and (
+        installed or alone and system["reasons"]["backups"] is None
+    ):
         backups = {"folder": True}
     drives = {disk["id"]: disk["drive"] for disk in listed}
-    held = (system["drive"] if backups == {"folder": True} else drives.get(backup_disk) if backup_disk
-            else holder(listed, (backups or {}).get("kept", "")))
-    return {"disks": [{**disk, "files": disk["reasons"]["files"] is None, "backups": disk["reasons"]["backups"] is None}
-                      for disk in listed],
-            "files": files, "files_locked": installed, "backups": backups, "folder": BACKUP_FOLDER,
-            "same_disk": bool(backups) and held is not None and held == drives.get(files)}
+    held = (
+        system["drive"]
+        if backups == {"folder": True}
+        else drives.get(backup_disk)
+        if backup_disk
+        else holder(listed, (backups or {}).get("kept", ""))
+    )
+    return {
+        "disks": [
+            {
+                **disk,
+                "files": disk["reasons"]["files"] is None,
+                "backups": disk["reasons"]["backups"] is None,
+            }
+            for disk in listed
+        ],
+        "files": files,
+        "files_locked": installed,
+        "backups": backups,
+        "folder": BACKUP_FOLDER,
+        "same_disk": bool(backups) and held is not None and held == drives.get(files),
+    }

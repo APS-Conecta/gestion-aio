@@ -11,8 +11,12 @@ import re
 import sys
 from pathlib import Path
 
-HOURS = {"aps/provisionador/steps/jobs.py": re.compile(r"(?m)^MAINTENANCE_WINDOW = (\d+)\b"),
-         "aps/images/nextcloud/Dockerfile": re.compile(r"(?m)^ENV NEXTCLOUD_MAINTENANCE_WINDOW=(\d+)$")}
+HOURS = {
+    "aps/provisionador/steps/jobs.py": re.compile(r"(?m)^MAINTENANCE_WINDOW = (\d+)\b"),
+    "aps/images/nextcloud/Dockerfile": re.compile(
+        r"(?m)^ENV NEXTCLOUD_MAINTENANCE_WINDOW=(\d+)$"
+    ),
+}
 
 
 def main():
@@ -30,7 +34,10 @@ def main():
         else:
             wrong.append(f"{path} names no maintenance-window hour, or more than one")
     if not wrong and len(set(named.values())) > 1:
-        wrong.append("the hours differ: " + ", ".join(f"{path}: {hour}" for path, hour in named.items()))
+        wrong.append(
+            "the hours differ: "
+            + ", ".join(f"{path}: {hour}" for path, hour in named.items())
+        )
     if wrong:
         print("maintenance window:\n" + "\n".join(wrong))
         return 1

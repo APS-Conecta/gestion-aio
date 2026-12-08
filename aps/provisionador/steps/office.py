@@ -11,17 +11,31 @@ from steps import configure, differences, until
 
 NAME = "Office con Euro-Office"
 NEEDS = ("start",)
-OFFICE, EUROOFFICE = "office", "eurooffice"  # Nextcloud's Office entry, and Euro-Office's connector
-WAIT = 5 * 60  # seconds: Euro-Office may still be starting once AIO reports its container running
+OFFICE, EUROOFFICE = (
+    "office",
+    "eurooffice",
+)  # Nextcloud's Office entry, and Euro-Office's connector
+WAIT = (
+    5 * 60
+)  # seconds: Euro-Office may still be starting once AIO reports its container running
 ODF = json.dumps(dict.fromkeys(("odt", "ods", "odp"), True), separators=(",", ":"))
-SETTINGS = {"apps": {OFFICE: {"enabled": "yes"}, EUROOFFICE: {
-    "enabled": "yes",
-    # ODF opens and edits (lossy) in Euro-Office, as in old gestion; OOXML keeps the connector's default.
-    "defFormats": ODF, "editFormats": ODF,
-    "DocumentServerInternalUrl": "http://nextcloud-aio-eurooffice/",
-    "StorageUrl": "http://nextcloud-aio-apache.nextcloud-aio:23973/"}}}
-SILENT = ("Euro-Office no responde a Nextcloud. Presione «Reintentar» en unos minutos; si vuelve a ocurrir, contacte "
-          "a APS Conecta.")
+SETTINGS = {
+    "apps": {
+        OFFICE: {"enabled": "yes"},
+        EUROOFFICE: {
+            "enabled": "yes",
+            # ODF opens and edits (lossy) in Euro-Office, as in old gestion; OOXML keeps the connector's default.
+            "defFormats": ODF,
+            "editFormats": ODF,
+            "DocumentServerInternalUrl": "http://nextcloud-aio-eurooffice/",
+            "StorageUrl": "http://nextcloud-aio-apache.nextcloud-aio:23973/",
+        },
+    }
+}
+SILENT = (
+    "Euro-Office no responde a Nextcloud. Presione «Reintentar» en unos minutos; si vuelve a ocurrir, contacte "
+    "a APS Conecta."
+)
 
 
 def run(context):

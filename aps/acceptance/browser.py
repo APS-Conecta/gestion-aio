@@ -51,17 +51,50 @@ PROVISIONADOR_DATA = "/var/lib/aps-conecta/provisionador"  # on the machine: the
 STORED = "Antes de retirarse.txt"  # 17-install has the retired person store it first, the username as its text
 # The people 17-install uploads on «Equipos», each with a cargo, and 18-upgrade uploads again where the upgraded wizard
 # rejects the spreadsheet the previous release kept; 47-people checks them but the one retired.
-PEOPLE = (("ana.rojas", "Ana María", "Rojas Núñez", "ana.rojas@example.org", "Enfermera/o", "sí"),
-          ("pedro.munoz", "Pedro", "Muñoz Tapia", "pedro.munoz@example.org", "medico general / de familia", "no"),
-          ("luis.vera", "Luis", "Vera Soto", "luis.vera@example.org", "TENS – Procedimientos / Vacunatorio", "no"),
-          ("rosa.diaz", "Rosa", "Díaz Fuentes", "rosa.diaz@example.org", "Secretario/a de Dirección", "no"))
+PEOPLE = (
+    (
+        "ana.rojas",
+        "Ana María",
+        "Rojas Núñez",
+        "ana.rojas@example.org",
+        "Enfermera/o",
+        "sí",
+    ),
+    (
+        "pedro.munoz",
+        "Pedro",
+        "Muñoz Tapia",
+        "pedro.munoz@example.org",
+        "medico general / de familia",
+        "no",
+    ),
+    (
+        "luis.vera",
+        "Luis",
+        "Vera Soto",
+        "luis.vera@example.org",
+        "TENS – Procedimientos / Vacunatorio",
+        "no",
+    ),
+    (
+        "rosa.diaz",
+        "Rosa",
+        "Díaz Fuentes",
+        "rosa.diaz@example.org",
+        "Secretario/a de Dirección",
+        "no",
+    ),
+)
 XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 # The fixed viewport of the release's screenshots.
 SHOT_VIEWPORT = {"width": 1280, "height": 900}
 # Fake media devices, granted to every page (the headless browser refuses them otherwise), whose sound and video a
 # page plays without a click.
-FAKE_MEDIA = ("--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream",
-              "--autoplay-policy=no-user-gesture-required")
+FAKE_MEDIA = (
+    "--use-fake-device-for-media-stream",
+    "--use-fake-ui-for-media-stream",
+    "--autoplay-policy=no-user-gesture-required",
+)
 
 # Reports each content-security-policy violation on the console, where `faults` hears it.
 VIOLATIONS = """document.addEventListener('securitypolicyviolation',
@@ -73,7 +106,13 @@ FONTS = """() => document.fonts.ready.then(fonts => [...fonts].filter(f => f.sta
 
 def machine(command, stdin=""):
     """What one command line run on the machine as the operator printed; it fails the check if it fails."""
-    run = subprocess.run([os.environ["MACHINE"], command], input=stdin, capture_output=True, text=True, check=False)
+    run = subprocess.run(
+        [os.environ["MACHINE"], command],
+        input=stdin,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
     if run.returncode:
         sys.exit(f"on the machine, {command!r} failed:\n{run.stderr}")
     return run.stdout
@@ -87,7 +126,7 @@ def hardware():
 
 def fingerprint(pem):
     h = hashlib.sha256(ssl.PEM_cert_to_DER_cert(pem)).hexdigest().upper()
-    return ":".join(h[i:i + 2] for i in range(0, len(h), 2))
+    return ":".join(h[i : i + 2] for i in range(0, len(h), 2))
 
 
 def verified(host, port, printed):
@@ -95,7 +134,9 @@ def verified(host, port, printed):
     compares it before trusting the wizard."""
     pem = ssl.get_server_certificate((host, port))
     if fingerprint(pem) != printed:
-        sys.exit(f"{host}:{port} presents the certificate {fingerprint(pem)}, not the printed {printed}")
+        sys.exit(
+            f"{host}:{port} presents the certificate {fingerprint(pem)}, not the printed {printed}"
+        )
     return pem
 
 
@@ -111,7 +152,9 @@ def wizard_link(output):
 
 def aio_file(name):
     """One of AIO's files on the machine, as its mastercontainer holds it."""
-    return machine(f"sudo docker exec nextcloud-aio-mastercontainer cat {AIO_DATA}/{name}")
+    return machine(
+        f"sudo docker exec nextcloud-aio-mastercontainer cat {AIO_DATA}/{name}"
+    )
 
 
 def aio_config():
@@ -126,16 +169,32 @@ def occ(command, stdin=""):
 
 def files_folder():
     """The folder AIO keeps the staff's files in: the mastercontainer's NEXTCLOUD_DATADIR, None for AIO's own volume."""
-    env = machine("sudo docker container inspect --format '{{range .Config.Env}}{{println .}}{{end}}' "
-                  "nextcloud-aio-mastercontainer").splitlines()
-    return next((line.split("=", 1)[1] for line in env if line.startswith("NEXTCLOUD_DATADIR=")), None)
+    env = machine(
+        "sudo docker container inspect --format '{{range .Config.Env}}{{println .}}{{end}}' "
+        "nextcloud-aio-mastercontainer"
+    ).splitlines()
+    return next(
+        (
+            line.split("=", 1)[1]
+            for line in env
+            if line.startswith("NEXTCLOUD_DATADIR=")
+        ),
+        None,
+    )
 
 
 def data_folder():
     """AIO's data folder, the staff's files folder, with the disk and the mount point that hold it."""
-    folder = files_folder() or machine("sudo docker volume inspect --format '{{.Mountpoint}}' "
-                                       "nextcloud_aio_nextcloud_data").strip()
-    return folder, machine(f"sudo findmnt --noheadings --output SOURCE,TARGET --target {folder}").split()
+    folder = (
+        files_folder()
+        or machine(
+            "sudo docker volume inspect --format '{{.Mountpoint}}' "
+            "nextcloud_aio_nextcloud_data"
+        ).strip()
+    )
+    return folder, machine(
+        f"sudo findmnt --noheadings --output SOURCE,TARGET --target {folder}"
+    ).split()
 
 
 def layout():
@@ -143,7 +202,10 @@ def layout():
     hold it, and AIO's backup destination, its folder on the machine or its remote repository."""
     folder, held = data_folder()
     config = aio_config()
-    return {"files": [folder, *held], "backup": config["borg_backup_host_location"] or config["borg_remote_repo"]}
+    return {
+        "files": [folder, *held],
+        "backup": config["borg_backup_host_location"] or config["borg_remote_repo"],
+    }
 
 
 def suite_name():
@@ -167,7 +229,9 @@ def provisionador_state():
 def first_password(passwords, user):
     """The first password the passwords file's text lists for `user`, or None; a check keeps it in memory, unprinted
     (run.sh masks it)."""
-    listed = re.search(rf"\n  Usuario: {re.escape(user)}\n  Contraseña: (\S+)\n", passwords)
+    listed = re.search(
+        rf"\n  Usuario: {re.escape(user)}\n  Contraseña: (\S+)\n", passwords
+    )
     return listed[1] if listed else None
 
 
@@ -175,8 +239,11 @@ def person(user, display_name, *groups):
     """A new staff account, made with occ with the run's test password (run.sh masks it), on stdin only, and added to
     `groups`; its password."""
     password = os.environ["TEST_PASSWORD"]
-    machine(f"{NEXTCLOUD} sh -c 'read -r OC_PASS && export OC_PASS && "
-            f"php occ user:add --password-from-env --display-name \"{display_name}\" {user}'", stdin=f"{password}\n")
+    machine(
+        f"{NEXTCLOUD} sh -c 'read -r OC_PASS && export OC_PASS && "
+        f'php occ user:add --password-from-env --display-name "{display_name}" {user}\'',
+        stdin=f"{password}\n",
+    )
     for group in groups:
         occ(f"group:adduser {group} {user}")
     return password
@@ -184,15 +251,26 @@ def person(user, display_name, *groups):
 
 def tls():
     """TLS as a staff member's own client verifies the suite: trusting the suite's roots alone."""
-    return ssl.create_default_context(cafile=ROOTS)
+    context = ssl.create_default_context(cafile=ROOTS)
+    # TLS 1.2 at the least, the floor of the suite's Caddy, said here for CodeQL's py/insecure-protocol.
+    context.minimum_version = ssl.TLSVersion.TLSv1_2
+    return context
 
 
 def as_person(user, password, method, url, body=None, headers=None):
     """The status and body Nextcloud answers at `url` to a request the person's own client makes with their password,
     over TLS that trusts the suite's roots alone."""
     login = base64.b64encode(f"{user}:{password}".encode()).decode()
-    request = urllib.request.Request(url, body, {"Authorization": f"Basic {login}", "OCS-APIRequest": "true",
-                                                 **(headers or {})}, method=method)
+    request = urllib.request.Request(
+        url,
+        body,
+        {
+            "Authorization": f"Basic {login}",
+            "OCS-APIRequest": "true",
+            **(headers or {}),
+        },
+        method=method,
+    )
     try:
         with urllib.request.urlopen(request, timeout=120, context=tls()) as answer:
             return answer.status, answer.read()
@@ -203,10 +281,16 @@ def as_person(user, password, method, url, body=None, headers=None):
 def node_id(user, password, url):
     """The id of a file or folder at `url` in the person's Files, as their client reads it with PROPFIND, Depth 0;
     «IA»'s Review and a Bulletin's Source name one by it."""
-    query = (b'<?xml version="1.0"?><d:propfind xmlns:d="DAV:" xmlns:oc="http://owncloud.org/ns">'
-             b'<d:prop><oc:fileid/></d:prop></d:propfind>')
+    query = (
+        b'<?xml version="1.0"?><d:propfind xmlns:d="DAV:" xmlns:oc="http://owncloud.org/ns">'
+        b"<d:prop><oc:fileid/></d:prop></d:propfind>"
+    )
     status, body = as_person(user, password, "PROPFIND", url, query, {"Depth": "0"})
-    listed = re.search(r"<oc:fileid>(\d+)</oc:fileid>", body.decode("utf-8", "replace")) if status == 207 else None
+    listed = (
+        re.search(r"<oc:fileid>(\d+)</oc:fileid>", body.decode("utf-8", "replace"))
+        if status == 207
+        else None
+    )
     if not listed:
         sys.exit(f"reading the id of {url} answered {status} with no file id")
     return int(listed[1])
@@ -214,10 +298,19 @@ def node_id(user, password, url):
 
 def spki(pem):
     """The SHA-256 of the certificate's public key, base64, as Chromium pins it."""
-    key = subprocess.run(["openssl", "x509", "-pubkey", "-noout"], input=pem, capture_output=True, text=True,
-                         check=True).stdout
-    der = subprocess.run(["openssl", "pkey", "-pubin", "-outform", "DER"], input=key.encode(), capture_output=True,
-                         check=True).stdout
+    key = subprocess.run(
+        ["openssl", "x509", "-pubkey", "-noout"],
+        input=pem,
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout
+    der = subprocess.run(
+        ["openssl", "pkey", "-pubin", "-outform", "DER"],
+        input=key.encode(),
+        capture_output=True,
+        check=True,
+    ).stdout
     return base64.b64encode(hashlib.sha256(der).digest()).decode()
 
 
@@ -225,8 +318,14 @@ def tone(path):
     """Five seconds of a 440 Hz tone, which the fake microphone plays in a loop."""
     with wave.open(str(path), "wb") as out:
         out.setparams((1, 2, 48000, 0, "NONE", "not compressed"))
-        out.writeframes(b"".join(struct.pack("<h", round(12000 * math.sin(2 * math.pi * 440 * n / 48000)))
-                                 for n in range(5 * 48000)))
+        out.writeframes(
+            b"".join(
+                struct.pack(
+                    "<h", round(12000 * math.sin(2 * math.pi * 440 * n / 48000))
+                )
+                for n in range(5 * 48000)
+            )
+        )
     return path
 
 
@@ -237,15 +336,50 @@ def chromium(pinned=(), args=(), media=False):
     with tempfile.TemporaryDirectory() as home, sync_playwright() as playwright:
         nssdb = Path(home, ".pki", "nssdb")
         nssdb.mkdir(parents=True)
-        subprocess.run(["certutil", "-N", "-d", f"sql:{nssdb}", "--empty-password"], check=True)
+        subprocess.run(
+            ["certutil", "-N", "-d", f"sql:{nssdb}", "--empty-password"], check=True
+        )
         added = ROOTS.read_text() if ROOTS else ""
-        roots = re.findall(r"-----BEGIN CERTIFICATE-----.+?-----END CERTIFICATE-----\n", added, re.S)
+        roots = re.findall(
+            r"-----BEGIN CERTIFICATE-----.+?-----END CERTIFICATE-----\n",
+            added,
+            re.DOTALL,
+        )
         for n, root in enumerate(roots):
-            subprocess.run(["certutil", "-A", "-d", f"sql:{nssdb}", "-n", f"staging-{n}", "-t", "C,,", "-a"],
-                           input=root, text=True, check=True)
-        pins = [f"--ignore-certificate-errors-spki-list={','.join(spki(pem) for pem in pinned)}"] if pinned else []
-        fake = [*FAKE_MEDIA, f"--use-file-for-fake-audio-capture={tone(Path(home, 'tone.wav'))}"] if media else []
-        browser = playwright.chromium.launch(env={**os.environ, "HOME": home}, args=[*pins, *fake, *args])
+            subprocess.run(
+                [
+                    "certutil",
+                    "-A",
+                    "-d",
+                    f"sql:{nssdb}",
+                    "-n",
+                    f"staging-{n}",
+                    "-t",
+                    "C,,",
+                    "-a",
+                ],
+                input=root,
+                text=True,
+                check=True,
+            )
+        pins = (
+            [
+                f"--ignore-certificate-errors-spki-list={','.join(spki(pem) for pem in pinned)}"
+            ]
+            if pinned
+            else []
+        )
+        fake = (
+            [
+                *FAKE_MEDIA,
+                f"--use-file-for-fake-audio-capture={tone(Path(home, 'tone.wav'))}",
+            ]
+            if media
+            else []
+        )
+        browser = playwright.chromium.launch(
+            env={**os.environ, "HOME": home}, args=[*pins, *fake, *args]
+        )
         try:
             yield browser
         finally:
@@ -257,7 +391,10 @@ def faults(page):
     list that fills in as they happen, which a check expects to stay empty."""
     found = []
     page.add_init_script(VIOLATIONS)
-    page.on("console", lambda message: message.type == "error" and found.append(message.text))
+    page.on(
+        "console",
+        lambda message: message.type == "error" and found.append(message.text),
+    )
     page.on("pageerror", lambda error: found.append(str(error)))
     return found
 
@@ -301,17 +438,27 @@ def people_workbook(page):
     """On «Equipos», the workbook «Descargar la planilla» gives, with PEOPLE typed into «Personal» below its headers,
     as a spreadsheet program saves them: inline strings, a blank cell left out."""
     import spreadsheet  # aps/provisionador's, on the path of every check that loads people
+
     with page.expect_download() as download:
         page.click("#people-template")
     if download.value.suggested_filename != spreadsheet.FILE:
-        sys.exit(f"«Descargar la planilla» gave {download.value.suggested_filename}, not {spreadsheet.FILE}")
+        sys.exit(
+            f"«Descargar la planilla» gave {download.value.suggested_filename}, not {spreadsheet.FILE}"
+        )
     with zipfile.ZipFile(download.value.path()) as package:
         parts = {item.filename: package.read(item) for item in package.infolist()}
-    sheet = next(sheet for sheet in ElementTree.fromstring(parts["xl/workbook.xml"]).iterfind("{*}sheets/{*}sheet")
-                 if sheet.get("name") == spreadsheet.PERSONAL)
+    sheet = next(
+        sheet
+        for sheet in ElementTree.fromstring(parts["xl/workbook.xml"]).iterfind(
+            "{*}sheets/{*}sheet"
+        )
+        if sheet.get("name") == spreadsheet.PERSONAL
+    )
     link = next(value for key, value in sheet.attrib.items() if key.endswith("}id"))
     links = ElementTree.fromstring(parts["xl/_rels/workbook.xml.rels"])
-    part = posixpath.join("xl", next(r.get("Target") for r in links if r.get("Id") == link))
+    part = posixpath.join(
+        "xl", next(r.get("Target") for r in links if r.get("Id") == link)
+    )
     root = ElementTree.fromstring(parts[part])
     table = root.find("{*}sheetData")
     namespace = table.tag.removesuffix("sheetData")
@@ -319,8 +466,12 @@ def people_workbook(page):
         row = ElementTree.SubElement(table, f"{namespace}row", r=str(number))
         for column, value in zip("ABCDEF", values):
             if value:
-                cell = ElementTree.SubElement(row, f"{namespace}c", r=f"{column}{number}", t="inlineStr")
-                ElementTree.SubElement(ElementTree.SubElement(cell, f"{namespace}is"), f"{namespace}t").text = value
+                cell = ElementTree.SubElement(
+                    row, f"{namespace}c", r=f"{column}{number}", t="inlineStr"
+                )
+                ElementTree.SubElement(
+                    ElementTree.SubElement(cell, f"{namespace}is"), f"{namespace}t"
+                ).text = value
     parts[part] = ElementTree.tostring(root, encoding="utf-8")
     out = io.BytesIO()
     with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as package:
@@ -333,8 +484,14 @@ def upload_people(page, file, kind, data, people):
     """`data`, a people spreadsheet named `file` of media type `kind`, uploaded on «Equipos» with «Subir la planilla
     completa»; it fails the check unless «Equipos» then loads `people`, as spreadsheet.py reads them, and lists them."""
     with page.expect_response("**/api/people") as answer:
-        page.set_input_files("#people-file", files=[{"name": file, "mimeType": kind, "buffer": data}])
+        page.set_input_files(
+            "#people-file", files=[{"name": file, "mimeType": kind, "buffer": data}]
+        )
     loaded = answer.value.json()
     if answer.value.status != 200 or loaded["errors"] or loaded["people"] != people:
-        sys.exit(f"«Equipos» did not load the people of {file}: {loaded.get('errors') or loaded.get('error')}")
-    expect(page.locator("#people li strong")).to_have_text([person["name"] for person in people])
+        sys.exit(
+            f"«Equipos» did not load the people of {file}: {loaded.get('errors') or loaded.get('error')}"
+        )
+    expect(page.locator("#people li strong")).to_have_text(
+        [person["name"] for person in people]
+    )

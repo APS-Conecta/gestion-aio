@@ -21,7 +21,24 @@ from collections import Counter
 from pathlib import Path
 
 # The screen's orders: regions north to south, and each type with the long name the list shows.
-REGION_ORDER = ("15", "01", "02", "03", "04", "05", "13", "06", "07", "16", "08", "09", "14", "10", "11", "12")
+REGION_ORDER = (
+    "15",
+    "01",
+    "02",
+    "03",
+    "04",
+    "05",
+    "13",
+    "06",
+    "07",
+    "16",
+    "08",
+    "09",
+    "14",
+    "10",
+    "11",
+    "12",
+)
 TYPES = {
     "CESFAM": "Centro de Salud Familiar",
     "CECOSF": "Centro Comunitario de Salud Familiar",
@@ -39,7 +56,11 @@ TESTS = "establecimientos-prueba.csv"  # beside the register: test establishment
 
 def fold(text):
     """Accent- and case-blind, so «castanos» finds «Castaños»."""
-    return "".join(c for c in unicodedata.normalize("NFD", text.lower()) if not unicodedata.combining(c))
+    return "".join(
+        c
+        for c in unicodedata.normalize("NFD", text.lower())
+        if not unicodedata.combining(c)
+    )
 
 
 def hyphenated(text):
@@ -49,8 +70,8 @@ def hyphenated(text):
 def short_name(row):
     """«Centro de Salud Familiar Los Castaños» is «CESFAM Los Castaños»."""
     name, long_type = row["nombre"], TYPES.get(row["tipo"], "")
-    if long_type and fold(name[:len(long_type)]) == fold(long_type):
-        name = row["tipo"] + name[len(long_type):]
+    if long_type and fold(name[: len(long_type)]) == fold(long_type):
+        name = row["tipo"] + name[len(long_type) :]
     return name
 
 
@@ -63,7 +84,9 @@ def slugs(rows):
 
     def slug(row):
         name = base[row["codigo"]]
-        return (f"{name}-{hyphenated(row['comuna'])}" if shared[name] > 1 else name)[:63].rstrip("-")
+        return (f"{name}-{hyphenated(row['comuna'])}" if shared[name] > 1 else name)[
+            :63
+        ].rstrip("-")
 
     table = {r["codigo"]: slug(r) for r in rows}
     codes = {}
@@ -78,7 +101,9 @@ def slugs(rows):
 def newest(directory):
     files = sorted(Path(directory).glob("establecimientos-deis-*.csv"))
     if not files:
-        raise SystemExit(f"No se encontró el registro DEIS en {directory}. Descargue el instalador nuevamente.")
+        raise SystemExit(
+            f"No se encontró el registro DEIS en {directory}. Descargue el instalador nuevamente."
+        )
     return files[-1]
 
 
@@ -96,26 +121,48 @@ def point(value):
     if not (isinstance(value, dict) and value.keys() == {"latitude", "longitude"}):
         return None
     lat, lon = value["latitude"], value["longitude"]
-    if not all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in (lat, lon)):
+    if not all(
+        isinstance(v, (int, float)) and not isinstance(v, bool) for v in (lat, lon)
+    ):
         return None
-    return {"latitude": float(lat), "longitude": float(lon)} if abs(lat) <= 90 and abs(lon) <= 180 else None
+    return (
+        {"latitude": float(lat), "longitude": float(lon)}
+        if abs(lat) <= 90 and abs(lon) <= 180
+        else None
+    )
 
 
 def establishment(row):
     """A register row as the search answers it."""
-    return {"code": row["codigo"], "type": row["tipo"], "name": row["nombre"], "address": row["direccion"],
-            "comuna": row["comuna"], "region": row["region"],
-            "point": {"latitude": float(row["latitud"]), "longitude": float(row["longitud"])}}
+    return {
+        "code": row["codigo"],
+        "type": row["tipo"],
+        "name": row["nombre"],
+        "address": row["direccion"],
+        "comuna": row["comuna"],
+        "region": row["region"],
+        "point": {
+            "latitude": float(row["latitud"]),
+            "longitude": float(row["longitud"]),
+        },
+    }
 
 
 def centre(row, moved=None):
     """The centre the install stores: the establishment's identity and short name, its official point, the point
     the operator confirmed and the timezone."""
     found = establishment(row)
-    return {**found, "short_name": short_name(row), "comuna_code": row["comuna_codigo"],
-            "region_code": row["region_codigo"], "health_service": row["servicio_salud"],
-            "dependency": row["dependencia"], "official_point": found["point"], "point": moved or found["point"],
-            "timezone": timezone(row)}
+    return {
+        **found,
+        "short_name": short_name(row),
+        "comuna_code": row["comuna_codigo"],
+        "region_code": row["region_codigo"],
+        "health_service": row["servicio_salud"],
+        "dependency": row["dependencia"],
+        "official_point": found["point"],
+        "point": moved or found["point"],
+        "timezone": timezone(row),
+    }
 
 
 def csv_rows(path):
@@ -130,9 +177,13 @@ class Register:
         self.listed = sorted(csv_rows(path), key=lambda r: fold(r["nombre"]))
         test_path = path.with_name(TESTS)
         tests = csv_rows(test_path) if test_path.exists() else []
-        clashing = sorted({r["codigo"] for r in tests} & {r["codigo"] for r in self.listed})
+        clashing = sorted(
+            {r["codigo"] for r in tests} & {r["codigo"] for r in self.listed}
+        )
         if clashing:
-            raise ValueError(f"test establishments with a DEIS code: {', '.join(clashing)}")
+            raise ValueError(
+                f"test establishments with a DEIS code: {', '.join(clashing)}"
+            )
         self.test_codes = [r["codigo"] for r in tests]
         self.rows = self.listed + tests
         self.by_code = {r["codigo"]: r for r in self.rows}
@@ -140,30 +191,50 @@ class Register:
     def facets(self):
         """The regions, comunas and types the search filters offer."""
         regions = {r["region_codigo"]: r["region"] for r in self.listed}
-        comunas = {r["comuna_codigo"]: (r["comuna"], r["region_codigo"]) for r in self.listed}
+        comunas = {
+            r["comuna_codigo"]: (r["comuna"], r["region_codigo"]) for r in self.listed
+        }
         types = {r["tipo"] for r in self.listed}
         return {
             "date": self.date,
-            "regions": [{"code": c, "name": regions[c]} for c in REGION_ORDER if c in regions],
-            "comunas": sorted(({"code": c, "name": n, "region": r} for c, (n, r) in comunas.items()),
-                              key=lambda x: fold(x["name"])),
-            "types": [{"code": t, "name": name} for t, name in TYPES.items() if t in types],
+            "regions": [
+                {"code": c, "name": regions[c]} for c in REGION_ORDER if c in regions
+            ],
+            "comunas": sorted(
+                ({"code": c, "name": n, "region": r} for c, (n, r) in comunas.items()),
+                key=lambda x: fold(x["name"]),
+            ),
+            "types": [
+                {"code": t, "name": name} for t, name in TYPES.items() if t in types
+            ],
         }
 
     def search(self, region="", comuna="", type="", name=""):
         """The rows matching every filter given; a name matches when it holds every word typed."""
         words = fold(name).split()
-        found = [r for r in self.listed
-                 if region in ("", r["region_codigo"]) and comuna in ("", r["comuna_codigo"])
-                 and type in ("", r["tipo"]) and all(w in fold(r["nombre"]) for w in words)]
-        return {"total": len(found), "rows": [establishment(r) for r in found[:SEARCH_LIMIT]]}
+        found = [
+            r
+            for r in self.listed
+            if region in ("", r["region_codigo"])
+            and comuna in ("", r["comuna_codigo"])
+            and type in ("", r["tipo"])
+            and all(w in fold(r["nombre"]) for w in words)
+        ]
+        return {
+            "total": len(found),
+            "rows": [establishment(r) for r in found[:SEARCH_LIMIT]],
+        }
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Print the slug table of the newest DEIS register's listed "
-                                                 "establishments (slugs) or of its test establishments (tests).")
+    parser = argparse.ArgumentParser(
+        description="Print the slug table of the newest DEIS register's listed "
+        "establishments (slugs) or of its test establishments (tests)."
+    )
     parser.add_argument("command", choices=["slugs", "tests"])
-    parser.add_argument("directory", nargs="?", default=Path(__file__).resolve().parents[1] / "deis")
+    parser.add_argument(
+        "directory", nargs="?", default=Path(__file__).resolve().parents[1] / "deis"
+    )
     args = parser.parse_args()
     try:
         register = Register(newest(args.directory))
@@ -172,7 +243,13 @@ def main():
         print(f"deis: {e}", file=sys.stderr)
         return 1
     tests = args.command == "tests"
-    print(json.dumps({c: s for c, s in table.items() if (c in register.test_codes) == tests}, indent=0, sort_keys=True))
+    print(
+        json.dumps(
+            {c: s for c, s in table.items() if (c in register.test_codes) == tests},
+            indent=0,
+            sort_keys=True,
+        )
+    )
     return 0
 
 

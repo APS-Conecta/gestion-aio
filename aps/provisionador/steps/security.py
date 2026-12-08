@@ -9,8 +9,14 @@ from steps import configure, differences
 NAME = "Sesiones y registro de auditoría"
 NEEDS = ("start",)
 AUDIT = "admin_audit"
-SETTINGS = {"system": {"remember_login_cookie_lifetime": 0, "session_lifetime": 900, "session_keepalive": False},
-            "apps": {AUDIT: {"enabled": "yes"}}}
+SETTINGS = {
+    "system": {
+        "remember_login_cookie_lifetime": 0,
+        "session_lifetime": 900,
+        "session_keepalive": False,
+    },
+    "apps": {AUDIT: {"enabled": "yes"}},
+}
 
 
 def run(context):

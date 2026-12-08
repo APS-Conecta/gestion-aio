@@ -54,7 +54,9 @@ BUNDLE_SHA256=""
 MIN_MEMORY_GIB=6
 MIN_CPUS=2
 MIN_PROGRAM_GB=21
+# shellcheck disable=SC2034 # aps/provisionador/disks.py reads it from this file
 MIN_FILES_GB=1
+# shellcheck disable=SC2034 # aps/provisionador/disks.py reads it from this file
 MIN_BACKUP_GB=5
 
 REPO_URL=https://github.com/APS-Conecta/gestion-aio

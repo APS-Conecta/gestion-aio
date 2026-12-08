@@ -10,8 +10,10 @@ from steps import apps
 NAME = "Índice de búsqueda de texto completo"
 NEEDS = ("start",)
 APPS = ("fulltextsearch", "fulltextsearch_elasticsearch", "files_fulltextsearch")
-OFF = ("AIO desactivó la búsqueda de texto completo porque su contenedor no respondió a tiempo cuando se inició "
-       "Nextcloud. Contacte a APS Conecta.")
+OFF = (
+    "AIO desactivó la búsqueda de texto completo porque su contenedor no respondió a tiempo cuando se inició "
+    "Nextcloud. Contacte a APS Conecta."
+)
 
 
 def run(context):
