@@ -16,7 +16,8 @@ and `docs/agents/` for the issue tracker.
   with a one-line reason.
 - Prefer an upstream switch, setting or hook over changing upstream code. Switch unused upstream
   features off; never delete them.
-- Upstream's contribution policy (`AI_POLICY.md`, `CONTRIBUTING.md`) governs changes sent upstream.
+- Upstream's contribution policy (`AI_POLICY.md` and upstream's
+  [`CONTRIBUTING.md`](https://github.com/nextcloud/all-in-one/blob/v14.4.3/CONTRIBUTING.md)) governs changes sent upstream.
   Work in this repo follows the rules below: agents open, review and merge PRs here.
 
 ## Commits, PRs and issues
