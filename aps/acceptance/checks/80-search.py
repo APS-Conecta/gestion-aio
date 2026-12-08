@@ -26,6 +26,7 @@ from steps.apps import repo_slug
 USER, FILE = "prueba.busqueda", "acta-de-busqueda.docx"
 JOB = r"OCA\FullTextSearch\Cron\Index"  # vanilla's index job
 PROVIDER = "fulltextsearch"  # full-text search's provider in Nextcloud's search
+HEADING = f"unified-search-result-{PROVIDER}"  # the id of its results' heading in the top bar's search
 DECLARATION = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n'
 PARTS = {  # a DOCX's parts but its text
     "[Content_Types].xml": '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default '
@@ -93,9 +94,10 @@ with chromium() as browser:
     page = signed_in(browser, suite, USER, password)
     page.click(".unified-search-input__button")  # the top bar's search
     page.get_by_role("dialog").get_by_role("textbox").first.fill(word)
-    expect(
-        page.locator(f'[aria-labelledby="unified-search-result-{PROVIDER}"]')
-    ).to_contain_text(FILE, timeout=60_000)
+    expect(page.locator(f'[aria-labelledby="{HEADING}"]')).to_contain_text(
+        FILE, timeout=60_000
+    )
+    expect(page.locator(f"#{HEADING}")).to_have_text("Búsqueda de texto completo")
     shot(page, repo_slug("files_fulltextsearch"))
 print(
     f"{USER} found {FILE}, uploaded after the install, by a word inside it, through the API and from the top bar"

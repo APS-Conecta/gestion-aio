@@ -5,7 +5,7 @@
 operator ticked on «Revisar», while no other optional app is installed. Each own and fork app runs the version of the
 App release whose tag the lock file records. For a staff member, each app with a screen, an optional one when ticked,
 opens from its link in the app menu on its main page, which shows the app loaded, and the custom menu opens on
-«Inicio»: each is the release's screenshot of that app."""
+«Inicio» once IntraVox loaded it: each is the release's screenshot of that app."""
 
 import json
 import sys
@@ -59,6 +59,12 @@ def wanted(app):
     return app["id"] not in OPTIONAL or app["id"] in ticked
 
 
+def loaded(page, role, name):
+    """Wait until the page shows an app loaded: its element with that ARIA role and name, then no request in flight."""
+    page.get_by_role(role, name=name, exact=True).first.wait_for(timeout=60_000)
+    page.wait_for_load_state("networkidle")
+
+
 wrong = []
 for app in MANIFEST:
     version, tag = listed["enabled"].get(app["id"]), lock.get(app["id"])
@@ -92,8 +98,7 @@ with chromium() as browser:
         role, name = SCREENS[app["id"]]
         try:
             page.goto(f"{suite}{links[app['id']]}")
-            page.get_by_role(role, name=name, exact=True).first.wait_for(timeout=60_000)
-            page.wait_for_load_state("networkidle")
+            loaded(page, role, name)
         except KeyError:
             wrong.append(
                 f"{app['id']} has no link in the app menu for {USER} (it answered {status})"
@@ -109,10 +114,13 @@ with chromium() as browser:
             shot(page, repo_slug(app["id"]))
     page.goto(suite)  # «Inicio», where every login lands
     try:
-        custom_menu(page).locator("a").first.wait_for(timeout=60_000)
+        loaded(page, *SCREENS["intravox"])
+        custom_menu(page).get_by_role("link", name="Archivos", exact=True).wait_for(
+            timeout=60_000
+        )
     except Error as failure:
         wrong.append(
-            f"the custom menu does not open on «Inicio» for {USER}: {failure.message.splitlines()[0]}"
+            f"the custom menu does not open on a loaded «Inicio» for {USER}: {failure.message.splitlines()[0]}"
         )
     else:
         print(f"the custom menu opens on «Inicio» for {USER}")

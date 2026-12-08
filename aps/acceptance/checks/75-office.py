@@ -239,6 +239,7 @@ with chromium() as browser:
         )
         page.screenshot(path=evidence / "reopened.png")
         search.press("Escape")
+        frame.get_by_role("tab", name="Archivo", exact=True).wait_for(timeout=60_000)
         shot(page, "eurooffice")  # the reopened document, showing the saved line
         edit(context, second)
         saved(first, second)
