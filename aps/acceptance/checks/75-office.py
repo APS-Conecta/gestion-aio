@@ -19,8 +19,8 @@ import zipfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from browser import NEXTCLOUD, chromium, log_in, machine, person, suite_name  # noqa: E402
-from playwright.sync_api import Error  # noqa: E402
+from browser import NEXTCLOUD, chromium, log_in, machine, person, suite_name
+from playwright.sync_api import Error
 
 USER, FILE = "prueba.oficina", "acta-de-prueba.docx"
 # In every frame, each message it receives that names an event, as Euro-Office's Gateway.js posts DocsAPI's events
@@ -37,11 +37,17 @@ window.addEventListener('message', event => {
   window.editorEvents.push([name, message.data ?? null, Math.round(performance.now() / 1000), editor]);
 });"""
 # What the editor reported: its document loaded; it held an edit, and then the document server had every edit.
-READY = "its document ready", "editorEvents.some(([name, , , editor]) => editor && name === 'onDocumentReady')"
-SAVED = "the edit saved", """(() => {
+READY = (
+    "its document ready",
+    "editorEvents.some(([name, , , editor]) => editor && name === 'onDocumentReady')",
+)
+SAVED = (
+    "the edit saved",
+    """(() => {
   const states = editorEvents.filter(([name, , , editor]) => editor && name === 'onDocumentStateChange');
   return states.some(([, unsaved]) => unsaved) && states.at(-1)[1] === false;
-})()"""
+})()""",
+)
 
 evidence = Path(os.environ["EVIDENCE"])
 suite = f"https://{suite_name()}"
@@ -59,7 +65,9 @@ def until(read, wait, failure, pause=time.sleep):
 
 def served(frame):
     """Whether the frame is Euro-Office's document editor, served under the suite's name."""
-    return frame.url.startswith(f"{suite}/eurooffice/") and "/documenteditor/" in frame.url
+    return (
+        frame.url.startswith(f"{suite}/eurooffice/") and "/documenteditor/" in frame.url
+    )
 
 
 def editor(context, state=READY):
@@ -70,14 +78,24 @@ def editor(context, state=READY):
         for page in context.pages:
             for frame in filter(served, page.frames):
                 with contextlib.suppress(Error):  # a frame that navigates away
-                    if frame.parent_frame.evaluate(holds) and frame.locator("#editor_sdk").is_visible():
+                    if (
+                        frame.parent_frame.evaluate(holds)
+                        and frame.locator("#editor_sdk").is_visible()
+                    ):
                         return page, frame
         return None
+
     # Playwright's sync API takes in the browser's frames and their navigations only while it waits on the browser, so
     # the pause waits there: in time.sleep, page.frames would stay as it was before the editor opened.
-    return until(found, 120, lambda: f"Euro-Office under {suite}/eurooffice/ did not report {reported} within 2 "
-                                     f"minutes. The frames, nested, and the events each received:\n{seen(context)}",
-                 lambda seconds: context.pages[0].wait_for_timeout(seconds * 1000))
+    return until(
+        found,
+        120,
+        lambda: (
+            f"Euro-Office under {suite}/eurooffice/ did not report {reported} within 2 "
+            f"minutes. The frames, nested, and the events each received:\n{seen(context)}"
+        ),
+        lambda seconds: context.pages[0].wait_for_timeout(seconds * 1000),
+    )
 
 
 def seen(context):
@@ -94,23 +112,40 @@ def seen(context):
                 events = frame.evaluate("window.editorEvents")
                 if served(frame):
                     shows = f" [#editor_sdk visible: {frame.locator('#editor_sdk').is_visible()}]"
-            received = "no listener" if events is None else "; ".join(
-                f"{name}{'' if data in (None, {}) else ' ' + json.dumps(shown(data))} at {second} s"
-                f"{'' if editor else ' (not from frameEditor)'}" for name, data, second, editor in events) or "none"
-            lines.append(f"{'  ' * depth}page {n} {frame.url.split('?')[0]}{shows}: {received}")
+            received = (
+                "no listener"
+                if events is None
+                else "; ".join(
+                    f"{name}{'' if data in (None, {}) else ' ' + json.dumps(shown(data))} at {second} s"
+                    f"{'' if editor else ' (not from frameEditor)'}"
+                    for name, data, second, editor in events
+                )
+                or "none"
+            )
+            lines.append(
+                f"{'  ' * depth}page {n} {frame.url.split('?')[0]}{shows}: {received}"
+            )
     return "\n".join(lines)
 
 
 def shown(data):
     if not isinstance(data, dict):
         return data
-    return {k: v for k, v in data.items() if not (isinstance(v, (dict, list)) or re.search("url|token|link", k, re.I))}
+    return {
+        k: v
+        for k, v in data.items()
+        if not (
+            isinstance(v, (dict, list)) or re.search("url|token|link", k, re.IGNORECASE)
+        )
+    }
 
 
 def edit(context, line):
     """Type the line at the document's end and save; Euro-Office stores the document once its editor closes."""
     page, frame = editor(context)
-    for tip in frame.get_by_text("Entendido", exact=True).all():  # the editor's «Nuevo» tips, closed as a person does
+    for tip in frame.get_by_text(
+        "Entendido", exact=True
+    ).all():  # the editor's «Nuevo» tips, closed as a person does
         if tip.is_visible():
             tip.click()
     frame.locator("#editor_sdk").click(position={"x": 300, "y": 200})
@@ -126,13 +161,19 @@ def edit(context, line):
 
 def kept():
     """The text of the DOCX Nextcloud keeps."""
-    docx = base64.b64decode(machine(f"{NEXTCLOUD} base64 /mnt/ncdata/{USER}/files/{FILE}"))
+    docx = base64.b64decode(
+        machine(f"{NEXTCLOUD} base64 /mnt/ncdata/{USER}/files/{FILE}")
+    )
     with zipfile.ZipFile(io.BytesIO(docx)) as archive:
         return "".join(ET.fromstring(archive.read("word/document.xml")).itertext())
 
 
 def saved(*lines):
-    until(lambda: all(line in kept() for line in lines), 120, f"Nextcloud does not keep {lines} in {FILE}")
+    until(
+        lambda: all(line in kept() for line in lines),
+        120,
+        f"Nextcloud does not keep {lines} in {FILE}",
+    )
     print(f"{FILE} keeps {', '.join(lines)}")
 
 
@@ -145,7 +186,9 @@ def office(page):
 
 first, second = (f"APS-{n}-{secrets.token_hex(4)}" for n in ("PRIMERA", "SEGUNDA"))
 with chromium() as browser:
-    context = browser.new_context(locale="es-CL", viewport={"width": 1600, "height": 1000})
+    context = browser.new_context(
+        locale="es-CL", viewport={"width": 1600, "height": 1000}
+    )
     context.add_init_script(EDITOR_EVENTS)
     page = context.new_page()
     try:
@@ -153,10 +196,14 @@ with chromium() as browser:
         office(page)
         page.get_by_role("button", name="Vacío", exact=True).first.click()
         page.get_by_role("dialog").get_by_role("textbox").fill(FILE)
-        with page.expect_response(lambda response: "/apps/files/api/v1/templates/create" in response.url) as created:
+        with page.expect_response(
+            lambda response: "/apps/files/api/v1/templates/create" in response.url
+        ) as created:
             page.get_by_role("button", name="Crear", exact=True).click()
         if not created.value.ok:
-            sys.exit(f"the Office entry did not create {FILE}: HTTP {created.value.status}")
+            sys.exit(
+                f"the Office entry did not create {FILE}: HTTP {created.value.status}"
+            )
         editor(context)[0].screenshot(path=evidence / "created.png")
         edit(context, first)
         saved(first)
@@ -171,8 +218,17 @@ with chromium() as browser:
         search = frame.locator("#search-bar-text")
         search.fill(first)
         search.press("Enter")
-        until(lambda: frame.locator("#search-bar-results").inner_text().rsplit("/", 1)[-1].strip() not in ("", "0"),
-              30, f"the reopened document does not show {first}")
+        until(
+            lambda: (
+                frame.locator("#search-bar-results")
+                .inner_text()
+                .rsplit("/", 1)[-1]
+                .strip()
+                not in ("", "0")
+            ),
+            30,
+            f"the reopened document does not show {first}",
+        )
         page.screenshot(path=evidence / "reopened.png")
         search.press("Escape")
         edit(context, second)
@@ -182,5 +238,7 @@ with chromium() as browser:
             with contextlib.suppress(Error):
                 opened.screenshot(path=evidence / f"failed-{n}.png")
         raise
-print(f"{USER} created {FILE} from the Office entry, edited it in Euro-Office, reopened it showing the saved line and "
-      "saved a second one")
+print(
+    f"{USER} created {FILE} from the Office entry, edited it in Euro-Office, reopened it showing the saved line and "
+    "saved a second one"
+)

@@ -14,8 +14,10 @@ NAME = "Archivo de contraseñas"
 NEEDS = ("start",)
 FILE = "contrasenas.txt"  # in the Provisionador's folder
 ACCOUNTS = "first-passwords.json"  # beside it: each account's name and first password, by its username
-MISSING = ("El archivo de contraseñas del servidor no está completo o pueden leerlo otros usuarios. Presione "
-           "«Reintentar».")
+MISSING = (
+    "El archivo de contraseñas del servidor no está completo o pueden leerlo otros usuarios. Presione "
+    "«Reintentar»."
+)
 
 
 def accounts(folder):
@@ -29,28 +31,40 @@ def first(context, named):
     account is named and kept from then on, so a rerun or a new name never changes it. The passwords file lists it at
     once, under the account's current name."""
     kept = accounts(context.folder)
-    new = {user: {"name": name, "password": kept[user]["password"] if user in kept else token_hex(12)}
-           for user, name in named.items() if kept.get(user, {}).get("name") != name}
+    new = {
+        user: {
+            "name": name,
+            "password": kept[user]["password"] if user in kept else token_hex(12),
+        }
+        for user, name in named.items()
+        if kept.get(user, {}).get("name") != name
+    }
     if new:
         kept.update(new)
-        write_root_only(context.folder / ACCOUNTS, json.dumps(kept, ensure_ascii=False, indent=1))
+        write_root_only(
+            context.folder / ACCOUNTS, json.dumps(kept, ensure_ascii=False, indent=1)
+        )
         write_root_only(context.folder / FILE, text(context))
     return {user: kept[user]["password"] for user in named}
 
 
 def text(context):
     secrets = context.suite.secrets()
-    return (f"APS Conecta Gestión: contraseñas de https://{context.name}\n"
-            "Guarde este archivo en un lugar seguro y no lo comparta.\n\n"
-            "Administrador de la suite\n"
-            "  Usuario: admin\n"
-            f"  Contraseña: {secrets['administrator']}\n\n"
-            "Página de AIO, para las copias de seguridad y la restauración\n"
-            f"  Frase de contraseña: {secrets['passphrase']}\n\n"
-            "Copias de seguridad: contraseña necesaria para restaurar una copia en este u otro servidor\n"
-            f"  Contraseña de cifrado: {secrets['backup_password']}\n"
-            + "".join(f"\n{account['name']}\n  Usuario: {user}\n  Contraseña: {account['password']}\n"
-                      for user, account in accounts(context.folder).items()))
+    return (
+        f"APS Conecta Gestión: contraseñas de https://{context.name}\n"
+        "Guarde este archivo en un lugar seguro y no lo comparta.\n\n"
+        "Administrador de la suite\n"
+        "  Usuario: admin\n"
+        f"  Contraseña: {secrets['administrator']}\n\n"
+        "Página de AIO, para las copias de seguridad y la restauración\n"
+        f"  Frase de contraseña: {secrets['passphrase']}\n\n"
+        "Copias de seguridad: contraseña necesaria para restaurar una copia en este u otro servidor\n"
+        f"  Contraseña de cifrado: {secrets['backup_password']}\n"
+        + "".join(
+            f"\n{account['name']}\n  Usuario: {user}\n  Contraseña: {account['password']}\n"
+            for user, account in accounts(context.folder).items()
+        )
+    )
 
 
 def run(context):
@@ -60,5 +74,9 @@ def run(context):
 
 def check(context):
     kept = context.folder / FILE
-    whole = kept.exists() and kept.stat().st_mode & 0o777 == 0o600 and kept.read_text(encoding="utf-8") == text(context)
+    whole = (
+        kept.exists()
+        and kept.stat().st_mode & 0o777 == 0o600
+        and kept.read_text(encoding="utf-8") == text(context)
+    )
     return [] if whole else [MISSING]

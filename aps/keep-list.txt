@@ -9,6 +9,7 @@ aps/ APS layer: gates, keep-list and the APS code
 docs/ APS agent docs
 AGENTS.md APS agent steering replaces upstream's contributor steering
 CONTEXT.md APS domain glossary
+.git-blame-ignore-revs the reformats of our own files under aps/ by the style tools, which git blame and GitHub skip
 .github/workflows/aps-gates.yml APS static gates and PR-title check
 .github/workflows/aps-acceptance.yml APS clean-machine acceptance run on a fresh Debian 12 VM
 .github/workflows/aps-release.yml APS release pipeline: our five images, the Speech model image checked on amd64 and arm64, the bundle, test pre-releases, the bootstrap and staging-certificate proofs, and releases made «Latest» once their candidate passed

@@ -12,8 +12,10 @@ NEEDS = ("start",)
 # NEXTCLOUD_MAINTENANCE_WINDOW, which our thin Nextcloud image (aps/images/nextcloud) sets to it; the maintenance-window
 # gate (aps/gates/maintenance_window.py) holds the two equal.
 MAINTENANCE_WINDOW = 1
-SETTINGS = {"system": {"maintenance_window_start": MAINTENANCE_WINDOW},
-            "apps": {"core": {"backgroundjobs_mode": "cron"}}}
+SETTINGS = {
+    "system": {"maintenance_window_start": MAINTENANCE_WINDOW},
+    "apps": {"core": {"backgroundjobs_mode": "cron"}},
+}
 
 
 def run(context):

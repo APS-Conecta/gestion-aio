@@ -40,8 +40,10 @@ from suite import HIDDEN, write_root_only
 
 POLL = 1  # seconds between two readings of the suite while a step waits for it
 RECORD = "record.json"  # in the Provisionador's folder: what the steps set that administrators may change after «Listo»
-DIFFERS = ("Nextcloud no conserva estos ajustes: {}. Presione «Reintentar»; si vuelve a ocurrir, contacte a APS "
-           "Conecta.")
+DIFFERS = (
+    "Nextcloud no conserva estos ajustes: {}. Presione «Reintentar»; si vuelve a ocurrir, contacte a APS "
+    "Conecta."
+)
 
 
 def until(read, done, wait):
@@ -60,11 +62,23 @@ def differences(suite, settings):
 
     def app_value(app, key):
         value = held["apps"].get(app, {}).get(key)
-        return json.loads(suite.occ("config:app:get", app, key, "--output=json")) if value == HIDDEN else value
+        return (
+            json.loads(suite.occ("config:app:get", app, key, "--output=json"))
+            if value == HIDDEN
+            else value
+        )
 
-    wrong = [key for key, value in settings.get("system", {}).items() if held["system"].get(key) != value]
-    wrong += [f"{app}.{key}" for app, values in settings.get("apps", {}).items()
-              for key, value in values.items() if app_value(app, key) != value]
+    wrong = [
+        key
+        for key, value in settings.get("system", {}).items()
+        if held["system"].get(key) != value
+    ]
+    wrong += [
+        f"{app}.{key}"
+        for app, values in settings.get("apps", {}).items()
+        for key, value in values.items()
+        if app_value(app, key) != value
+    ]
     return [DIFFERS.format(", ".join(wrong))] if wrong else []
 
 
@@ -85,14 +99,25 @@ def kept(context, kind, held):
     what the record does not list as the steps' own, so what administrators added after «Listo» stays; nothing at an
     install, nor at the upgrade of a server whose release kept no record."""
     last = records(context).get(kind) if context.upgrade else None
-    return {} if last is None else {key: [name for name in names if name not in last.get(key, ())]
-                                    for key, names in held.items()}
+    return (
+        {}
+        if last is None
+        else {
+            key: [name for name in names if name not in last.get(key, ())]
+            for key, names in held.items()
+        }
+    )
 
 
 def record(context, kind, declared, found):
     """`found`, the step's check: once it is clean, the record keeps what the step set of `kind`, {key: names}, in place
     of what it kept, so a run whose check is not clean leaves «Reintentar» the record it started from."""
     if not found:
-        kept_now = {**records(context), kind: {key: sorted(names) for key, names in declared.items()}}
-        write_root_only(context.folder / RECORD, json.dumps(kept_now, ensure_ascii=False, indent=1))
+        kept_now = {
+            **records(context),
+            kind: {key: sorted(names) for key, names in declared.items()},
+        }
+        write_root_only(
+            context.folder / RECORD, json.dumps(kept_now, ensure_ascii=False, indent=1)
+        )
     return found

@@ -30,26 +30,47 @@ from steps import DIFFERS, differences
 NAME = "Tema y marca"
 NEEDS = ("start",)
 THEME = "apsconecta"
-SOURCE = Path(__file__).resolve().parents[2] / "theme"  # aps/theme, or theme/ in the bundle
+SOURCE = (
+    Path(__file__).resolve().parents[2] / "theme"
+)  # aps/theme, or theme/ in the bundle
 PLACED = f"/var/www/html/themes/{THEME}"
 HELP = "contrasena.html"  # the lost-password help page, in the theme folder
 DEFAULTS = "defaults.php"  # what Nextcloud's legacy screens call the suite
 SUITE = "APS Conecta Gestión"
 SITE = "https://apsconecta.cl"  # where the suite's name links on the login page
 OFF = ("nextcloud_announcements", "firstrunwizard", "survey_client", "support")
-IMAGES = {"logo": "core/img/logo.svg", "logoheader": "core/img/logoheader.svg", "favicon": "brand/favicon.svg"}
-IMPORTED = {"system": {"theme": THEME, "enforce_theme": "light", "knowledgebaseenabled": False,
-                       "simpleSignUpLink.shown": False, "updatechecker": False, "skeletondirectory": "",
-                       "customclient_ios_appid": ""},
-            "apps": {"theming": {"productName": SUITE}}}
+IMAGES = {
+    "logo": "core/img/logo.svg",
+    "logoheader": "core/img/logoheader.svg",
+    "favicon": "brand/favicon.svg",
+}
+IMPORTED = {
+    "system": {
+        "theme": THEME,
+        "enforce_theme": "light",
+        "knowledgebaseenabled": False,
+        "simpleSignUpLink.shown": False,
+        "updatechecker": False,
+        "skeletondirectory": "",
+        "customclient_ios_appid": "",
+    },
+    "apps": {"theming": {"productName": SUITE}},
+}
 
 
 def theming():
     """What occ theming:config sets, in the order it sets it: the backdrop is the background colour."""
     tokens = brand.tokens()
-    return {"name": SUITE, "url": SITE, "slogan": brand.MOTTO, "primary_color": tokens["--aps-violet"],
-            "background_color": tokens["--aps-violet-dark"], "disable-user-theming": "yes",
-            **{image: f"{PLACED}/{path}" for image, path in IMAGES.items()}, "background": "backgroundColor"}
+    return {
+        "name": SUITE,
+        "url": SITE,
+        "slogan": brand.MOTTO,
+        "primary_color": tokens["--aps-violet"],
+        "background_color": tokens["--aps-violet-dark"],
+        "disable-user-theming": "yes",
+        **{image: f"{PLACED}/{path}" for image, path in IMAGES.items()},
+        "background": "backgroundColor",
+    }
 
 
 def imported(context):
@@ -60,28 +81,57 @@ def imported(context):
 
 def settings(context):
     """What Nextcloud holds once the step is done, as occ config:list answers it."""
-    held = {key: True if key == "disable-user-theming" else value for key, value in theming().items()
-            if key not in IMAGES and key != "background"}
-    return {"system": imported(context)["system"],
-            "apps": {"theming": {**IMPORTED["apps"]["theming"], **held, "backgroundMime": "backgroundColor",
-                                 **{f"{image}Mime": "image/svg+xml" for image in IMAGES}},
-                     **{app: {"enabled": "no"} for app in OFF}}}
+    held = {
+        key: True if key == "disable-user-theming" else value
+        for key, value in theming().items()
+        if key not in IMAGES and key != "background"
+    }
+    return {
+        "system": imported(context)["system"],
+        "apps": {
+            "theming": {
+                **IMPORTED["apps"]["theming"],
+                **held,
+                "backgroundMime": "backgroundColor",
+                **{f"{image}Mime": "image/svg+xml" for image in IMAGES},
+            },
+            **{app: {"enabled": "no"} for app in OFF},
+        },
+    }
 
 
 def files(context):
     """The theme folder's files by their path in it."""
     folder = SOURCE / THEME
-    found = {path.relative_to(folder).as_posix(): path for path in folder.rglob("*") if path.is_file()}
+    found = {
+        path.relative_to(folder).as_posix(): path
+        for path in folder.rglob("*")
+        if path.is_file()
+    }
     found |= {f"brand/{path.name}": path for path in brand.FOLDER.iterdir()}
     placed = {name: path.read_bytes() for name, path in found.items()}
-    placed |= {name: brand.render(path.read_text(encoding="utf-8")).encode() for name, path in found.items()
-               if name.endswith(".svg")}
-    for folder, overrides in json.loads((SOURCE / "texts.json").read_text(encoding="utf-8")).items():
-        placed[f"{folder}/l10n/es.json"] = json.dumps({"translations": overrides}, ensure_ascii=False).encode()
+    placed |= {
+        name: brand.render(path.read_text(encoding="utf-8")).encode()
+        for name, path in found.items()
+        if name.endswith(".svg")
+    }
+    for folder, overrides in json.loads(
+        (SOURCE / "texts.json").read_text(encoding="utf-8")
+    ).items():
+        placed[f"{folder}/l10n/es.json"] = json.dumps(
+            {"translations": overrides}, ensure_ascii=False
+        ).encode()
     quoted = context.centre["short_name"].replace("\\", "\\\\").replace('"', '\\"')
-    placed["core/css/site.css"] = f':root {{ --aps-establishment: "{quoted}"; }}\n'.encode()
+    placed["core/css/site.css"] = (
+        f':root {{ --aps-establishment: "{quoted}"; }}\n'.encode()
+    )
     named = html.escape(context.centre["short_name"])
-    placed[HELP] = found[HELP].read_text(encoding="utf-8").replace("{establishment}", named).encode()
+    placed[HELP] = (
+        found[HELP]
+        .read_text(encoding="utf-8")
+        .replace("{establishment}", named)
+        .encode()
+    )
     placed[DEFAULTS] = defaults().encode()
     return placed
 
@@ -89,7 +139,11 @@ def files(context):
 def defaults():
     """The legacy screens' defaults.php, with the suite's name, its address and the motto written in."""
     text = (SOURCE / THEME / DEFAULTS).read_text(encoding="utf-8")
-    for name, value in {"{suite}": SUITE, "{site}": SITE, "{motto}": brand.MOTTO}.items():
+    for name, value in {
+        "{suite}": SUITE,
+        "{site}": SITE,
+        "{motto}": brand.MOTTO,
+    }.items():
         text = text.replace(name, php(value))
     return text
 
@@ -115,4 +169,5 @@ def check(context):
     differs."""
     placed = context.suite.theme_file(THEME, DEFAULTS)
     return differences(context.suite, settings(context)) + (
-        [] if placed == defaults() else [DIFFERS.format(f"{THEME}/{DEFAULTS}")])
+        [] if placed == defaults() else [DIFFERS.format(f"{THEME}/{DEFAULTS}")]
+    )

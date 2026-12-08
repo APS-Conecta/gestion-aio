@@ -17,7 +17,9 @@ UPSTREAM = "https://github.com/nextcloud/all-in-one.git"
 
 
 def git(*args):
-    return subprocess.run(["git", *args], check=True, capture_output=True, text=True).stdout
+    return subprocess.run(
+        ["git", *args], check=True, capture_output=True, text=True
+    ).stdout
 
 
 def changed_paths(repo, base):
@@ -56,14 +58,25 @@ def problems_in(repo, upstream):
     if not base:
         return problems
     if not is_upstream_tag(upstream, tag, base):
-        return problems + [f"{KEEP_LIST}: base {base} is not upstream tag {tag} at {upstream}"]
+        return problems + [
+            f"{KEEP_LIST}: base {base} is not upstream tag {tag} at {upstream}"
+        ]
     changed = changed_paths(repo, base)
-    undeclared = [f"{status} {path}" for status, path in changed if not any(covers(e, path) for e in entries)]
+    undeclared = [
+        f"{status} {path}"
+        for status, path in changed
+        if not any(covers(e, path) for e in entries)
+    ]
     stale = [e for e in entries if not any(covers(e, path) for _, path in changed)]
     if undeclared:
-        problems.append("differs from upstream outside the keep-list:\n  " + "\n  ".join(undeclared))
+        problems.append(
+            "differs from upstream outside the keep-list:\n  " + "\n  ".join(undeclared)
+        )
     if stale:
-        problems.append("stale keep-list entries (no difference from upstream):\n  " + "\n  ".join(stale))
+        problems.append(
+            "stale keep-list entries (no difference from upstream):\n  "
+            + "\n  ".join(stale)
+        )
     return problems
 
 
