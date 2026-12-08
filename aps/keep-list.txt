@@ -9,6 +9,13 @@ aps/ APS layer: gates, keep-list and the APS code
 docs/ APS agent docs
 AGENTS.md APS agent steering replaces upstream's contributor steering
 CONTEXT.md APS domain glossary
+CODE_OF_CONDUCT.md removed: upstream's code of conduct gives way to the org's Código de conducta
+CONTRIBUTING.md removed: upstream's contributing guide gives way to the org's Contribuir
+.github/README.md the Spanish landing GitHub shows for this repo (APS-Conecta/.github#22); upstream's readme.md stays as it is
+.github/ISSUE_TEMPLATE/Bug_report.md removed: upstream's issue templates give way to the org's issue forms
+.github/ISSUE_TEMPLATE/Feature_request.md removed: upstream's issue templates give way to the org's issue forms
+.github/ISSUE_TEMPLATE/config.yml removed: upstream's issue template config gives way to the org's issue forms
+.github/pull_request_template.md removed: upstream's PR template gives way to the org's
 .git-blame-ignore-revs the reformats of our own files under aps/ by the style tools, which git blame and GitHub skip
 .github/workflows/aps-gates.yml APS static gates and PR-title check
 .github/workflows/aps-acceptance.yml APS clean-machine acceptance run on a fresh Debian 12 VM
