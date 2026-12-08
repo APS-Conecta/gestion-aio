@@ -57,11 +57,13 @@ jobs:
   clean-machine:
     name: The one command on a fresh Debian 12 VM
     runs-on: ubuntu-24.04
-    timeout-minutes: 150
+    timeout-minutes: 360 # the wait for the CI queue's turn comes before the run, and can outlast it
     # Every test build shares the name service's one CI deployment, and every release the test establishment's
-    # production name: one deploy-and-claim, or claim, at a time.
+    # production name: one deploy-and-claim, or claim, at a time. A test build takes its turn on the CI queue
+    # itself (aps/name-service/queue.sh) — a GitHub group keeps only one pending job, and a newer waiter would
+    # cancel the older one (#181) — so its group is this run's alone; a release still queues on the one name.
     concurrency:
-      group: ${{ startsWith(inputs.tag, 'v0.0.0-ci.') && 'aps-name-service-ci' || 'aps-acceptance-production-name' }}
+      group: ${{ startsWith(inputs.tag, 'v0.0.0-ci.') && format('aps-acceptance-{0}', github.run_id) || 'aps-acceptance-production-name' }}
       cancel-in-progress: false
     permissions:
       contents: read
@@ -86,6 +88,15 @@ jobs:
           "$RUNNER_TEMP/browser/bin/pip" install --quiet playwright==1.64.1
           "$RUNNER_TEMP/browser/bin/playwright" install --with-deps chromium > /dev/null
           echo "$RUNNER_TEMP/browser/bin" >> "$GITHUB_PATH"
+      # A test build shares the name service's one CI deployment with every other run: one deploy-and-claim at a
+      # time. The queue is the name service's own turn (aps/name-service/queue.sh), not a GitHub concurrency
+      # group, which keeps only one pending job and lets a newer waiter cancel the older one (#181); a turn a
+      # dead run leaves behind expires. A release claims the production name instead, under its own group.
+      - name: Wait for the CI queue's turn
+        if: env.TEST_BUILD == 'true'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: aps/name-service/queue.sh take acceptance 200
       - name: Deploy the name service's CI deployment, gestion-nombres-ci.apsconecta.workers.dev, from this commit
         if: env.TEST_BUILD == 'true'
         env:
@@ -109,6 +120,7 @@ jobs:
           fi
       - name: Run the one command on the VM, then every check
         id: run
+        timeout-minutes: 150 # the run itself: the wait for the CI queue's turn is over by now
         env:
           TAG: ${{ inputs.tag }}
           PREVIOUS: ${{ inputs.previous }}
@@ -121,6 +133,11 @@ jobs:
           CODE: ${{ steps.claim.outputs.code || steps.run.outputs.code }}
           DEPLOYMENT: ${{ env.TEST_BUILD == 'true' && 'ci' || 'production' }}
         run: aps/name-service/names.sh "$DEPLOYMENT" release "$CODE"
+      - name: Give the CI queue's turn back
+        if: always() && env.TEST_BUILD == 'true'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: aps/name-service/queue.sh give acceptance
       - name: Attach the evidence (the failing check's container logs and disk usage)
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

@@ -857,6 +857,163 @@ class ReleaseWorkflowGate(unittest.TestCase):
         self.assertIn("no job makes a release «Latest»", out)
 
 
+class CiQueueGate(unittest.TestCase):
+    """aps/gates/ci-queue.py: the jobs that deploy the CI name service — the release workflow's certificate
+    proof and the acceptance run — take the CI queue's turn before the deploy and give it back, always, once
+    the run's name is released, instead of waiting in a GitHub concurrency group, which keeps one pending job
+    per group and lets a newer waiter cancel the older one (#181). A test build alone queues; a release keeps
+    the production name's own one-at-a-time group."""
+
+    def gate(self, edits=None, script=True):
+        """The gate's exit code and output on the committed workflows, with each file's (old, new) applied."""
+        texts = {
+            ".github/workflows/aps-release.yml": (
+                REPO / ".github" / "workflows" / "aps-release.yml"
+            ).read_text(encoding="utf-8"),
+            ".github/workflows/aps-acceptance.yml": (
+                REPO / ".github" / "workflows" / "aps-acceptance.yml"
+            ).read_text(encoding="utf-8"),
+        }
+        if script:
+            texts["aps/name-service/queue.sh"] = "#!/usr/bin/env bash\n"
+        for rel, pairs in (edits or {}).items():
+            for old, new in pairs:
+                self.assertEqual(texts[rel].count(old), 1, f"{rel} holds {old!r} once")
+                texts[rel] = texts[rel].replace(old, new)
+        repo = Repo(texts)
+        try:
+            return run_gate("ci-queue.py", repo)
+        finally:
+            repo.close()
+
+    def committed(self):
+        """The gate's exit code and output on the committed tree."""
+        r = subprocess.run(
+            [sys.executable, "-I", str(GATES / "ci-queue.py"), "--repo", str(REPO)],
+            capture_output=True,
+            check=False,
+            text=True,
+        )
+        return r.returncode, r.stdout + r.stderr
+
+    def test_the_committed_workflows_pass(self):
+        code, out = self.committed()
+        self.assertEqual(code, 0, out)
+
+    def test_the_group_of_the_dropped_waiters_fails(self):
+        code, out = self.gate(
+            {
+                ".github/workflows/aps-acceptance.yml": (
+                    (
+                        "format('aps-acceptance-{0}', github.run_id)",
+                        "'aps-name-service-ci'",
+                    ),
+                )
+            }
+        )
+        self.assertEqual(code, 1, out)
+        self.assertIn(
+            "a job waits in the aps-name-service-ci concurrency group; GitHub keeps one pending job",
+            out,
+        )
+
+    def test_a_deploy_without_the_turn_fails(self):
+        code, out = self.gate(
+            {
+                ".github/workflows/aps-release.yml": (
+                    ("run: aps/name-service/queue.sh take certificate 60", "run: true"),
+                )
+            }
+        )
+        self.assertEqual(code, 1, out)
+        self.assertIn(
+            "certificate deploys the CI name service without taking the CI queue's turn",
+            out,
+        )
+
+    def test_the_turn_taken_only_at_the_deploy_fails(self):
+        code, out = self.gate(
+            {
+                ".github/workflows/aps-release.yml": (
+                    ("run: aps/name-service/queue.sh take certificate 60", "run: true"),
+                    (
+                        "run: aps/name-service/deploy.sh ci",
+                        "run: |\n          aps/name-service/deploy.sh ci\n          aps/name-service/queue.sh take certificate 60",
+                    ),
+                )
+            }
+        )
+        self.assertEqual(code, 1, out)
+        self.assertIn(
+            "certificate takes the CI queue's turn only at or after its deploy of the CI name service",
+            out,
+        )
+
+    def test_a_turn_never_given_back_fails(self):
+        code, out = self.gate(
+            {
+                ".github/workflows/aps-release.yml": (
+                    ("run: aps/name-service/queue.sh give certificate", "run: true"),
+                )
+            }
+        )
+        self.assertEqual(code, 1, out)
+        self.assertIn("certificate never gives the CI queue's turn back", out)
+
+    def test_a_turn_given_back_only_on_success_fails(self):
+        needle = (
+            "if: always()\n        env:\n          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}\n"
+            "        run: aps/name-service/queue.sh give certificate"
+        )
+        code, out = self.gate(
+            {
+                ".github/workflows/aps-release.yml": (
+                    (needle, needle.replace("if: always()", "if: success()")),
+                )
+            }
+        )
+        self.assertEqual(code, 1, out)
+        self.assertIn("gives the CI queue's turn back only when it succeeded", out)
+
+    def test_a_release_queuing_on_the_ci_deployment_fails(self):
+        needle = (
+            "if: env.TEST_BUILD == 'true'\n        env:\n"
+            "          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}\n"
+            "        run: aps/name-service/queue.sh take acceptance 200"
+        )
+        code, out = self.gate(
+            {
+                ".github/workflows/aps-acceptance.yml": (
+                    (needle, needle.replace("if: env.TEST_BUILD == 'true'\n", "")),
+                )
+            }
+        )
+        self.assertEqual(code, 1, out)
+        self.assertIn(
+            "takes or gives the CI queue's turn whatever the build: a release claims the production name",
+            out,
+        )
+
+    def test_the_production_name_without_its_group_fails(self):
+        code, out = self.gate(
+            {
+                ".github/workflows/aps-acceptance.yml": (
+                    ("'aps-acceptance-production-name'", "'aps-acceptance-any-name'"),
+                )
+            }
+        )
+        self.assertEqual(code, 1, out)
+        self.assertIn(
+            "a release no longer waits one claim at a time on the test establishment's production name",
+            out,
+        )
+
+    def test_a_missing_queue_script_fails(self):
+        code, out = self.gate(script=False)
+        self.assertEqual(code, 1, out)
+        self.assertIn("aps/name-service/queue.sh is missing", out)
+
+
 class DockerPackages(unittest.TestCase):
     """aps/bootstrap/install.sh: Docker's packages for a system, as its docker_repo names them. A derivative takes the
     Ubuntu or Debian release it is built on, as its own codename has no packages."""

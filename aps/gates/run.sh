@@ -11,6 +11,7 @@ python3 -I aps/gates/deis_codes.py
 python3 -I aps/gates/manifest.py
 python3 -I aps/gates/brand.py
 python3 -I aps/gates/release.py
+python3 -I aps/gates/ci-queue.py
 python3 -I aps/gates/maintenance_window.py
 python3 -I aps/gates/pins.py
 aps/gates/style.sh
