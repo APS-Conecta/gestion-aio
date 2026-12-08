@@ -115,9 +115,10 @@ with chromium() as browser:
     page.goto(suite)  # «Inicio», where every login lands
     try:
         loaded(page, *SCREENS["intravox"])
-        custom_menu(page).get_by_role("link", name="Archivos", exact=True).wait_for(
-            timeout=60_000
-        )
+        # The link showing «Archivos»: its icon's alt repeats that label, so its accessible name is «Archivos Archivos».
+        custom_menu(page).get_by_role("link").filter(
+            has=page.get_by_text("Archivos", exact=True)
+        ).wait_for(timeout=60_000)
     except Error as failure:
         wrong.append(
             f"the custom menu does not open on a loaded «Inicio» for {USER}: {failure.message.splitlines()[0]}"
