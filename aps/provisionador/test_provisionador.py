@@ -708,16 +708,37 @@ class AppKey:
 KEY = AppKey()
 
 
-def forged(sums):
-    """A signature over sums that names the app key but was made with another one."""
+def forged(assets):
+    """An App release's assets, its sums signed with a signature that names the app key but was made with another one."""
     forger = AppKey()
     forger.number = KEY.number
-    return forger.sign(sums)
+    return {**assets, "SHA256SUMS.minisig": forger.sign(assets["SHA256SUMS"])}
+
+
+def undownloadable(assets, app):
+    """An App release's assets without the app's tarball, which then fails to download."""
+    return {
+        name: data for name, data in assets.items() if name != f"{app['id']}.tar.gz"
+    }
+
+
+def unsigned(name):
+    """The pattern of a failed app's «name»: reason when the app key did not sign its App release."""
+    return f"«{name}»: [^«]*clave de aplicaciones de APS Conecta"
+
+
+def not_downloaded(app):
+    """A failed app's «name»: reason when its tarball did not download."""
+    return f"«{app['name']}»: No se pudo descargar {app['id']}.tar.gz"
 
 
 RELEASED = [
     app for app in apps.MANIFEST if app["source"] != "store"
 ]  # the own and fork apps
+# The own apps every install has.
+OWN_DEFAULTS = [
+    app for app in RELEASED if app["source"] == "own" and not app.get("optional")
+]
 DEFAULT_APPS = {app["id"] for app in apps.MANIFEST if not app.get("optional")}
 OPTIONAL_APPS = {app["id"] for app in apps.MANIFEST if app.get("optional")}
 APPS_STEP = "Aplicaciones"
@@ -728,10 +749,11 @@ SPEECH = "nextcloud-aio-speech"  # «IA local»'s Speech model container, as com
 versions = itertools.count(1)
 
 
-def app_release(app, nextcloud=FakeSuite.nextcloud, key=KEY, extra=()):
+def app_release(app, nextcloud=FakeSuite.nextcloud, key=KEY, extra=(), version=None):
     """An App release of the app: its tag, and its four assets, for that Nextcloud version (both bounds) and signed with
-    the key. Its tarball holds the app's info.xml, and the `extra` files."""
-    version = f"1.{next(versions)}.0"
+    the key, at the `version` when given, else one above every release made before. Its tarball holds the app's
+    info.xml, and the `extra` files."""
+    version = version or f"1.{next(versions)}.0"
     info = (
         f'<?xml version="1.0"?>\n<info><id>{app}</id><version>{version}</version><dependencies>'
         f'<nextcloud min-version="{nextcloud}" max-version="{nextcloud}"/></dependencies></info>\n'
@@ -863,6 +885,33 @@ class InstallTest(WizardTest):
     def named(self, install, status):
         """The steps with that status."""
         return {name for name, (now, _) in self.steps(install).items() if now == status}
+
+    def enabled(self):
+        """The ids of the apps Nextcloud has enabled."""
+        return {
+            app
+            for app, values in self.suite.apps.items()
+            if values.get("enabled") == "yes"
+        }
+
+    def lock(self):
+        """The lock file: each installed own or fork app's tag, by its id."""
+        return json.loads((self.state / "apps.lock.json").read_text())
+
+    def newest(self, app):
+        """The tag of the newest App release GitHub serves of the app."""
+        return next(iter(self.suite.app_releases[app["repo"]]))
+
+    def release_newer(self, app, **release):
+        """GitHub serves a newer App release of the app, before the ones it served."""
+        repo = app["repo"]
+        self.suite.app_releases[repo] = dict(
+            [app_release(app["id"], **release), *self.suite.app_releases[repo].items()]
+        )
+
+    def unpacked_since(self, count=0):
+        """The ids of the apps unpacked after the first `count` unpacks, in turn."""
+        return [app for app, _ in self.suite.unpacked[count:]]
 
     def member_of(self, user):
         return {
@@ -2151,12 +2200,17 @@ class UpgradeTest(InstallTest):
         self.stop()
         return shown
 
-    def upgraded(self):
-        """The upgrade, run to «Listo» and closed: the bootstrap restarts the Provisionador, which resumes the install
-        by itself, and the wizard closes again."""
+    def upgrading(self):
+        """The upgrade under way: the bootstrap restarts the Provisionador, which resumes the install by itself, and the
+        operator opens it."""
         self.assertEqual(self.upgrade(), 0)
         self.start()
         self.browser = self.operator()
+
+    def upgraded(self):
+        """The upgrade, run to «Listo» and closed: the bootstrap restarts the Provisionador, which resumes the install
+        by itself, and the wizard closes again."""
+        self.upgrading()
         self.assertEqual(self.until("done")["status"], "done")
         self.assertEqual(self.browser.request("POST", "/api/close", {})[0], 200)
         self.stop()
@@ -2449,26 +2503,6 @@ class Apps(InstallTest):
     records its tag; a store app comes from the open app store. One app that fails is named in red while every other
     app and step goes on, and «Reintentar» installs it."""
 
-    def enabled(self):
-        return {
-            app
-            for app, values in self.suite.apps.items()
-            if values.get("enabled") == "yes"
-        }
-
-    def lock(self):
-        return json.loads((self.state / "apps.lock.json").read_text())
-
-    def newest(self, app):
-        return next(iter(self.suite.app_releases[app["repo"]]))
-
-    def release_newer(self, app, **release):
-        """GitHub serves a newer App release of the app, before the ones it served."""
-        repo = app["repo"]
-        self.suite.app_releases[repo] = dict(
-            [app_release(app["id"], **release), *self.suite.app_releases[repo].items()]
-        )
-
     def context(self):
         """What a step that configures an app gets, as the Provisionador's install gives it."""
         return SimpleNamespace(
@@ -2529,7 +2563,7 @@ class Apps(InstallTest):
         self.assertEqual(self.install(optional=["farmacia"])[0], 202)
         self.until("done")
         self.assertIn("farmacia", self.enabled())
-        unpacked = {app for app, _ in self.suite.unpacked}
+        unpacked = set(self.unpacked_since())
         self.assertFalse(
             {"estadistica", "totem", "recursos_humanos", "ia"}
             & (unpacked | self.enabled() | set(self.lock()))
@@ -2556,19 +2590,13 @@ class Apps(InstallTest):
         app = apps.BY_ID[HR_APP]
         good = dict(self.suite.app_releases[app["repo"]])
         tag, assets = next(iter(good.items()))
-        self.suite.app_releases[app["repo"]] = {
-            tag: {**assets, "SHA256SUMS.minisig": forged(assets["SHA256SUMS"])}
-        }
+        self.suite.app_releases[app["repo"]] = {tag: forged(assets)}
         self.claim()
         self.install(optional=[HR_APP])
         status, reason = self.steps(self.until("failed"))[APPS_STEP]
         self.assertEqual(status, "failed")
-        self.assertRegex(
-            reason, "«Recursos Humanos»: [^«]*clave de aplicaciones de APS Conecta"
-        )
-        self.assertNotIn(
-            HR_APP, {unpacked for unpacked, _ in self.suite.unpacked} | set(self.lock())
-        )
+        self.assertRegex(reason, unsigned("Recursos Humanos"))
+        self.assertNotIn(HR_APP, set(self.unpacked_since()) | set(self.lock()))
         self.suite.app_releases[app["repo"]] = good
         self.install()
         self.until("done")
@@ -2627,7 +2655,7 @@ class Apps(InstallTest):
                 f"«{app['name']}»: [^«]*no contiene solo la aplicación en esa versión",
             )
         self.assertFalse(
-            {outside["id"], republished["id"]} & {app for app, _ in self.suite.unpacked}
+            {outside["id"], republished["id"]} & set(self.unpacked_since())
         )
 
     def test_a_bad_signature_or_checksum_refuses_that_app_with_its_reason_and_reintentar_installs_it(
@@ -2644,9 +2672,7 @@ class Apps(InstallTest):
             for app in (signed, tampered)
         }
         tag, assets = next(iter(good[signed["repo"]].items()))
-        self.suite.app_releases[signed["repo"]] = {
-            tag: {**assets, "SHA256SUMS.minisig": forged(assets["SHA256SUMS"])}
-        }
+        self.suite.app_releases[signed["repo"]] = {tag: forged(assets)}
         tag, assets = next(iter(good[tampered["repo"]].items()))
         package = f"{tampered['id']}.tar.gz"
         self.suite.app_releases[tampered["repo"]] = {
@@ -2657,11 +2683,9 @@ class Apps(InstallTest):
         install = self.until("failed")
         status, reason = self.steps(install)[APPS_STEP]
         self.assertEqual(status, "failed")
-        self.assertRegex(
-            reason, f"«{signed['name']}»: [^«]*clave de aplicaciones de APS Conecta"
-        )
+        self.assertRegex(reason, unsigned(signed["name"]))
         self.assertRegex(reason, f"«{tampered['name']}»: [^«]*suma de verificación")
-        unpacked = [app for app, _ in self.suite.unpacked]
+        unpacked = self.unpacked_since()
         self.assertFalse(
             {signed["id"], tampered["id"]} & (set(unpacked) | set(self.lock()))
         )
@@ -2676,7 +2700,7 @@ class Apps(InstallTest):
         self.until("done")
         self.assertLessEqual(DEFAULT_APPS, self.enabled())
         self.assertEqual(
-            [app for app, _ in self.suite.unpacked[len(unpacked) :]],
+            self.unpacked_since(len(unpacked)),
             [signed["id"], tampered["id"]],
             "«Reintentar» installs only the apps that failed",
         )
@@ -2691,18 +2715,12 @@ class Apps(InstallTest):
         )
         releases = self.suite.app_releases[app["repo"]]
         tag = next(iter(releases))
-        releases[tag] = {
-            name: data
-            for name, data in releases[tag].items()
-            if name != f"{app['id']}.tar.gz"
-        }
+        releases[tag] = undownloadable(releases[tag], app)
         self.suite.store.remove(store["id"])
         self.claim()
         self.install()
         reason = self.steps(self.until("failed"))[APPS_STEP][1]
-        self.assertIn(
-            f"«{app['name']}»: No se pudo descargar {app['id']}.tar.gz", reason
-        )
+        self.assertIn(not_downloaded(app), reason)
         self.assertIn(
             f"«{store['name']}»: Nextcloud no pudo completar «occ app:enable {store['id']}»",
             reason,
@@ -2784,6 +2802,114 @@ class Apps(InstallTest):
             "a retry installs the tag the lock file records",
         )
         self.assertIn(app["id"], self.enabled())
+
+
+class AppsUpgrade(UpgradeTest):
+    """The one command's upgrade moves each installed own and fork app of the Suite manifest to its newest App release
+    that the running Nextcloud admits, by the same proof as a first install, when that one's tag is newer than the
+    lock file's, and the lock file records it; an older or equal release moves nothing, nor does «Reintentar» without
+    an upgrade. An app whose move fails keeps its version and is named with its reason while every other app moves,
+    and «Reintentar» moves it."""
+
+    def test_an_upgrade_moves_an_installed_own_app_to_its_newest_admitted_release_and_rewrites_its_lock_tag(
+        self,
+    ):
+        app = OWN_DEFAULTS[0]
+        tag, assets = app_release(app["id"], version="9.9.0")
+        self.suite.app_releases[app["repo"]] = {tag: assets}
+        self.installed()
+        unpacked = len(self.suite.unpacked)
+        # Newer by number, not by text.
+        newer, moved = app_release(app["id"], version="9.10.0")
+        self.suite.app_releases[app["repo"]] = {newer: moved, tag: assets}
+        self.upgraded()
+        self.assertEqual(self.lock()[app["id"]], newer)
+        self.assertEqual(
+            self.suite.unpacked[unpacked:],
+            [(app["id"], moved[f"{app['id']}.tar.gz"])],
+            "the upgrade unpacks the newer release of that app alone",
+        )
+        self.assertIn(app["id"], self.enabled())
+        self.assertNotIn(
+            app["id"], self.suite.outdated, "Nextcloud's upgrade of the app ran"
+        )
+
+    def test_reintentar_without_an_upgrade_moves_no_installed_app(self):
+        # A store app no other step ensures fails the first «Instalar».
+        app, store = OWN_DEFAULTS[0], apps.BY_ID["calendar"]
+        self.suite.store.remove(store["id"])
+        self.claim()
+        self.install()
+        self.until("failed")
+        locked, unpacked = self.lock(), len(self.suite.unpacked)
+        self.release_newer(app)
+        self.suite.store.add(store["id"])
+        self.install()
+        self.until("done")
+        self.assertIn(store["id"], self.enabled())
+        self.assertEqual(self.lock(), locked)
+        self.assertEqual(self.unpacked_since(unpacked), [])
+
+    def test_an_upgrade_moves_no_app_whose_newest_admitted_release_is_older_or_equal(
+        self,
+    ):
+        withdrawn, unadmitted = OWN_DEFAULTS[:2]
+        # It installs at this release, which GitHub withdraws before the upgrade.
+        self.release_newer(withdrawn)
+        self.installed()
+        locked, unpacked = self.lock(), len(self.suite.unpacked)
+        self.suite.app_releases[withdrawn["repo"]].pop(locked[withdrawn["id"]])
+        self.release_newer(unadmitted, nextcloud=FakeSuite.nextcloud + 1)
+        self.upgraded()
+        self.assertEqual(self.lock(), locked)
+        self.assertEqual(
+            self.unpacked_since(unpacked),
+            [],
+            "every other app's newest admitted release is the one it runs",
+        )
+
+    def test_a_failed_move_keeps_the_apps_version_and_names_it_while_every_other_app_moves_and_reintentar_moves_it(
+        self,
+    ):
+        refused, unreachable, moving = OWN_DEFAULTS[:3]
+        self.installed()
+        locked, unpacked = self.lock(), len(self.suite.unpacked)
+        for app in (refused, unreachable, moving):
+            self.release_newer(app)
+        good = {
+            app["repo"]: dict(self.suite.app_releases[app["repo"]])
+            for app in (refused, unreachable)
+        }
+        tag, assets = next(iter(good[refused["repo"]].items()))
+        self.suite.app_releases[refused["repo"]][tag] = forged(assets)
+        tag, assets = next(iter(good[unreachable["repo"]].items()))
+        self.suite.app_releases[unreachable["repo"]][tag] = undownloadable(
+            assets, unreachable
+        )
+        self.upgrading()
+        install = self.until("failed")
+        status, reason = self.steps(install)[APPS_STEP]
+        self.assertEqual(status, "failed")
+        self.assertRegex(reason, unsigned(refused["name"]))
+        self.assertIn(not_downloaded(unreachable), reason)
+        self.assertEqual(
+            self.named(install, "failed"), {APPS_STEP}, "every other step goes on"
+        )
+        for app in (refused, unreachable):
+            self.assertEqual(self.lock()[app["id"]], locked[app["id"]])
+            self.assertIn(app["id"], self.enabled())
+        self.assertEqual(self.unpacked_since(unpacked), [moving["id"]])
+        self.assertEqual(self.lock()[moving["id"]], self.newest(moving))
+        self.suite.app_releases.update(good)
+        self.install()
+        self.until("done")
+        self.assertEqual(
+            self.unpacked_since(unpacked),
+            [moving["id"], refused["id"], unreachable["id"]],
+            "«Reintentar» moves only the apps whose move failed",
+        )
+        for app in (refused, unreachable):
+            self.assertEqual(self.lock()[app["id"]], self.newest(app))
 
 
 ESTABLISHMENT_STEP = "Establecimiento en las aplicaciones"
@@ -4720,9 +4846,6 @@ class LocalAI(InstallTest):
     model; below it, the step skips it and the install summary says why. Off, the containers stop, the provider is
     gone and the model's volume stays."""
 
-    def lock(self):
-        return json.loads((self.state / apps.LOCK).read_text())
-
     def test_revisar_offers_it_off_and_says_which_gpu_it_found(self):
         self.claim()
         for gpu, found in (
@@ -5131,7 +5254,7 @@ class LocalAI(InstallTest):
         self.assertIn("12 GiB de memoria y un procesador x86_64 con AVX2", reason)
         self.assertEqual((self.suite.ollama, self.suite.pulls), (None, []))
         self.assertNotIn("integration_openai", self.suite.apps)
-        self.assertNotIn(IA_APP, {unpacked for unpacked, _ in self.suite.unpacked})
+        self.assertNotIn(IA_APP, set(self.unpacked_since()))
         for below in (
             {"memory_gib": 16, "avx2": False},
             {"memory_gib": 16, "x86_64": False},
@@ -5151,24 +5274,20 @@ class LocalAI(InstallTest):
     ):
         good = dict(self.suite.app_releases[apps.BY_ID[IA_APP]["repo"]])
         tag, assets = next(iter(good.items()))
-        self.suite.app_releases[apps.BY_ID[IA_APP]["repo"]] = {
-            tag: {**assets, "SHA256SUMS.minisig": forged(assets["SHA256SUMS"])}
-        }
+        self.suite.app_releases[apps.BY_ID[IA_APP]["repo"]] = {tag: forged(assets)}
         self.suite.machine.update(memory_gib=16)
         self.claim()
         self.browser.request("POST", "/api/ai", {"on": True})
         self.install()
         status, reason = self.steps(self.until("failed"))["IA local"]
         self.assertEqual(status, "failed")
-        self.assertRegex(reason, "«IA»: [^«]*clave de aplicaciones de APS Conecta")
+        self.assertRegex(reason, unsigned("IA"))
         self.assertEqual(
             self.suite.apps["integration_openai"]["enabled"],
             "yes",
             "the connector went on",
         )
-        self.assertNotIn(
-            IA_APP, {unpacked for unpacked, _ in self.suite.unpacked} | set(self.lock())
-        )
+        self.assertNotIn(IA_APP, set(self.unpacked_since()) | set(self.lock()))
         self.assertNotIn("cargos", self.suite.apps.get(IA_APP, {}))
         self.suite.app_releases[apps.BY_ID[IA_APP]["repo"]] = good
         self.install()
@@ -5804,7 +5923,7 @@ class SearchAndAntivirus(InstallTest):
         self.install()
         self.until("done")
         self.assertTrue(self.suite.indexed)
-        self.assertIn("files_fulltextsearch", [app for app, _ in self.suite.unpacked])
+        self.assertIn("files_fulltextsearch", self.unpacked_since())
         self.assertEqual(
             (self.suite.apps["files_fulltextsearch"]["enabled"], self.suite.outdated),
             ("yes", set()),

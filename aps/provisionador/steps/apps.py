@@ -8,9 +8,12 @@ AIO's store copy (aps/keep-list.txt says why).
 An own or fork app comes from its repo's newest App release that the running Nextcloud admits, proven before it is
 unpacked: the app key signed its SHA256SUMS, which hold its tarball's checksum, and the tarball holds only the app's
 folder, at the version its tag names. The lock file then records its tag, and an app the lock names is installed again
-at that tag, never a newer one. A store app comes from Nextcloud's open app store, as in vanilla Nextcloud.
+at that tag. Only an upgrade moves an installed own or fork app: to its newest App release that the running Nextcloud
+admits, proven the same way, when that one's tag is newer than the lock file's, which then records it. A store app comes
+from Nextcloud's open app store, as in vanilla Nextcloud.
 
-An app that fails is named with its reason while every other app installs; «Reintentar» installs the ones that failed.
+An app that fails to install or move is named with its reason while every other app installs or moves; «Reintentar»
+does again what failed.
 A step that configures an app gets it through `ensure`, not by needing this step, so another app's failure never holds
 it back.
 """
@@ -19,6 +22,7 @@ import base64
 import hashlib
 import io
 import json
+import re
 import subprocess
 import tarfile
 import tempfile
@@ -202,14 +206,14 @@ def proven(suite, app, tag):
     return tarball
 
 
-def install(context, app, lock, major):
+def install(context, app, lock, major, tag=None):
     """Install one app: a store app from the store, as `occ app:enable` downloads it; an own or fork app from its
-    verified App release, at the lock's tag if it names one, which the lock then records."""
+    verified App release, at `tag` when given, else at the lock's tag if it names one, which the lock then records."""
     suite = context.suite
     if app["source"] == "store":
         suite.occ("app:enable", app["id"])
         return
-    tag = lock.get(app["id"]) or newest(suite, app, major)
+    tag = tag or lock.get(app["id"]) or newest(suite, app, major)
     tarball = proven(suite, app, tag)
     suite.occ(
         "app:disable", app["id"]
@@ -220,6 +224,24 @@ def install(context, app, lock, major):
     write_root_only(context.folder / LOCK, json.dumps(lock, indent=1))
 
 
+def running_major(suite):
+    """The major version of the running Nextcloud."""
+    return int(
+        json.loads(suite.occ("status", "--output=json"))["version"].split(".")[0]
+    )
+
+
+def failures(wanted, act):
+    """`act` on each of the wanted apps in turn; the «name»: reason of each that failed, while every other goes on."""
+    reasons = []
+    for app in wanted:
+        try:
+            act(app)
+        except (Refused, Unreachable) as failure:
+            reasons.append(FAILED.format(app["name"], failure))
+    return reasons
+
+
 def install_missing(context, wanted):
     """Install each of the wanted apps that is not installed yet; the «name»: reason of each that failed."""
     suite, lock = context.suite, read_lock(context)
@@ -227,16 +249,33 @@ def install_missing(context, wanted):
     missing = [app for app in wanted if not installed(app, on, lock)]
     if not missing:
         return []
-    major = int(
-        json.loads(suite.occ("status", "--output=json"))["version"].split(".")[0]
-    )
-    reasons = []
-    for app in missing:
-        try:
-            install(context, app, lock, major)
-        except (Refused, Unreachable) as failure:
-            reasons.append(FAILED.format(app["name"], failure))
-    return reasons
+    major = running_major(suite)
+    return failures(missing, lambda app: install(context, app, lock, major))
+
+
+def numbers(tag):
+    """An App release's tag as the numbers of its version, which order tags: v1.10.0 is (1, 10, 0)."""
+    return tuple(int(number) for number in re.findall(r"\d+", tag))
+
+
+def move(context, app, lock, major):
+    """An installed own or fork app to its newest App release that the running Nextcloud admits, installed as a first
+    install proves it, when that one's tag is newer than the lock file's; an older or equal one moves nothing."""
+    tag = newest(context.suite, app, major)
+    if numbers(tag) > numbers(lock[app["id"]]):
+        install(context, app, lock, major, tag)
+
+
+def move_installed(context):
+    """At an upgrade: each installed own or fork app of the manifest moved; the «name»: reason of each that failed. A
+    move the proof refuses, or whose download fails, changes nothing: that app keeps the version it had."""
+    suite, lock = context.suite, read_lock(context)
+    on = enabled(suite)
+    released = [
+        app for app in MANIFEST if app["source"] != "store" and installed(app, on, lock)
+    ]
+    major = running_major(suite)
+    return failures(released, lambda app: move(context, app, lock, major))
 
 
 def ensure(context, *wanted):
@@ -250,7 +289,9 @@ def ensure(context, *wanted):
 
 def run(context):
     reasons = install_missing(context, chosen(context))
-    context.suite.browser_texts()  # an app the theme overrides texts of may be new
+    if context.upgrade:
+        reasons += move_installed(context)
+    context.suite.browser_texts()  # an app the theme overrides texts of may be new or moved
     return reasons
 
 
