@@ -29,7 +29,7 @@ from browser import (
     suite_name,
 )
 from playwright.sync_api import Error
-from steps.apps import LOCK, MANIFEST, OPTIONAL
+from steps.apps import LOCK, MANIFEST, OPTIONAL, repo_slug
 
 # Each app with a screen, by its id: what its main page shows once the app loaded for a staff member, an ARIA role and
 # its name, in the app's own Spanish.
@@ -106,7 +106,7 @@ with chromium() as browser:
             print(
                 f"{app['id']} opens from the app menu on its main page for {USER}, showing its {role} «{name}»"
             )
-            shot(page, app["repo"].split("/")[1])
+            shot(page, repo_slug(app["id"]))
     page.goto(suite)  # «Inicio», where every login lands
     try:
         custom_menu(page).locator("a").first.wait_for(timeout=60_000)

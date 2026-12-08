@@ -15,9 +15,13 @@ import time
 import zipfile
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path[:0] = [
+    str(Path(__file__).resolve().parents[1]),
+    str(Path(__file__).resolve().parents[2] / "provisionador"),
+]
 from browser import as_person, chromium, occ, person, shot, signed_in, suite_name
 from playwright.sync_api import expect
+from steps.apps import repo_slug
 
 USER, FILE = "prueba.busqueda", "acta-de-busqueda.docx"
 JOB = r"OCA\FullTextSearch\Cron\Index"  # vanilla's index job
@@ -92,7 +96,7 @@ with chromium() as browser:
     expect(
         page.locator(f'[aria-labelledby="unified-search-result-{PROVIDER}"]')
     ).to_contain_text(FILE, timeout=60_000)
-    shot(page, "files-fulltextsearch")
+    shot(page, repo_slug("files_fulltextsearch"))
 print(
     f"{USER} found {FILE}, uploaded after the install, by a word inside it, through the API and from the top bar"
 )
