@@ -5,7 +5,10 @@
 // certificate's challenge record, and that can release the name. Claims need no account, so a limit per client
 // address and a rolling weekly budget slow squatting but cannot prevent it; APS releases a name a squatter took
 // (accepted risk). The test establishments' codes (`tests`, by code their slug) claim their names only with APS's
-// token, so no one but a release's acceptance run holds them.
+// token, so no one but a release's acceptance run holds them. The CI queue's one turn, taken and given back with
+// APS's token as well, serializes the jobs that use one deployment of the service — the CI deployment's certificate
+// proofs and acceptance runs — in place of a GitHub concurrency group, which keeps one pending job and drops older
+// waiters (#181); a turn nobody gives back expires after the minutes its taker asked for.
 
 import { CloudflareError, dnsRecords } from './cloudflare.mjs'
 
@@ -320,7 +323,60 @@ export function nameService({ storage, fetch, token, zone, suffix, slugs, tests 
 		})
 	}
 
-	const routes = { '/claim': claim, '/address': address, '/update': update, '/release': release }
+	/**
+	 * The CI queue's one turn: a holder asks for it `minutes` long, and while another holds it the answer names
+	 * that holder and when its turn expires. A turn nobody gives back expires with its minutes, so a run that dies
+	 * holding it blocks the queue no longer than it asked to; only APS's token takes a turn, so the CI jobs alone
+	 * queue on it.
+	 *
+	 * @param request
+	 * @param body
+	 */
+	async function queue(request, body) {
+		if (!(await byAps(request))) {
+			return answer(401, { error: "a turn needs APS's token" })
+		}
+		const wellShaped = shaped(body, 'holder', 'minutes') && typeof body.holder === 'string' && body.holder !== ''
+			&& Number.isInteger(body.minutes) && body.minutes >= 1 && body.minutes <= 1440
+		if (!wellShaped) {
+			return answer(400, { error: 'a turn is {"holder": "<name>", "minutes": <n>}' })
+		}
+		return exclusive('queue', async () => {
+			const held = await storage.get('queue')
+			if (held && held.holder !== body.holder && held.until > now()) {
+				return answer(409, { holder: held.holder, until: held.until })
+			}
+			const until = now() + body.minutes * 60_000
+			await storage.put({ queue: { holder: body.holder, until } })
+			return answer(200, { holder: body.holder, until })
+		})
+	}
+
+	/**
+	 * Gives the CI queue's turn back, its holder's own request alone: one whose turn expired and was taken by
+	 * another changes nothing.
+	 *
+	 * @param request
+	 * @param body
+	 */
+	async function unqueue(request, body) {
+		if (!(await byAps(request))) {
+			return answer(401, { error: "giving a turn back needs APS's token" })
+		}
+		if (!(shaped(body, 'holder') && typeof body.holder === 'string' && body.holder !== '')) {
+			return answer(400, { error: 'giving a turn back is {"holder": "<name>"}' })
+		}
+		return exclusive('queue', async () => {
+			const held = await storage.get('queue')
+			if (!held || held.holder !== body.holder) {
+				return answer(404, { error: `${body.holder} holds no turn` })
+			}
+			await storage.delete(['queue'])
+			return answer(200, { holder: body.holder })
+		})
+	}
+
+	const routes = { '/claim': claim, '/address': address, '/update': update, '/release': release, '/queue': queue, '/unqueue': unqueue }
 	return async (request) => {
 		const { pathname } = new URL(request.url)
 		const route = Object.hasOwn(routes, pathname) && routes[pathname]
