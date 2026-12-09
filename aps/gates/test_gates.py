@@ -1374,6 +1374,7 @@ class TestEstablishmentsGate(unittest.TestCase):
             .read_text(encoding="utf-8")
             .splitlines(keepends=True)
         )
+        row_code = lines[2].split(",", 1)[0]
         sharing = lines[2].replace(
             "Centro de Salud Familiar Prueba Instalación",
             "Centro de Salud Familiar Prueba Actualización",
@@ -1381,7 +1382,7 @@ class TestEstablishmentsGate(unittest.TestCase):
         code, out = self.gate(cuts="".join(lines[:2]) + sharing)
         self.assertEqual(code, 1, out)
         self.assertIn("the register's cut table cannot be built", out)
-        self.assertIn("900005", out)
+        self.assertIn(row_code, out)
 
     def test_a_claim_step_ignoring_the_previous_release_fails(self):
         code, out = self.gate(
