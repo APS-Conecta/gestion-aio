@@ -949,6 +949,29 @@ class CiQueueGate(unittest.TestCase):
             out,
         )
 
+    def test_the_turn_given_back_before_the_use_of_the_ci_name_service_ends_fails(self):
+        give = (
+            "      - name: Give the CI queue's turn back\n"
+            "        if: always()\n"
+            "        env:\n"
+            "          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}\n"
+            "        run: aps/name-service/queue.sh give certificate\n"
+        )
+        needle = "      # Right before the proof, so another PR's deployment has the least time to replace it.\n"
+        code, out = self.gate(
+            {
+                ".github/workflows/aps-release.yml": (
+                    (give, ""),
+                    (needle, give + needle),
+                )
+            }
+        )
+        self.assertEqual(code, 1, out)
+        self.assertIn(
+            "certificate gives the CI queue's turn back before its use of the CI name service ends",
+            out,
+        )
+
     def test_a_turn_never_given_back_fails(self):
         code, out = self.gate(
             {
