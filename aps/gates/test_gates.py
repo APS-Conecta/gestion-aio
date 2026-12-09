@@ -513,16 +513,14 @@ class PinsGate(unittest.TestCase):
 
 class StandIn(http.server.BaseHTTPRequestHandler):
     """The three services the store gate asks, each serving what its test set up: the app store's list of apps, the
-    image registry's token, manifests and config, and GitHub's latest-release redirects."""
-
-    # (method, path): (status, headers, body), set by each test
-    answers: ClassVar[dict] = {}
+    image registry's token, manifests and config, and GitHub's latest-release redirects. The answers live on the
+    server each test starts, in its `answers`: (method, path): (status, headers, body)."""
 
     def log_message(self, *args):
         pass  # the stand-in answers, not chats
 
     def _answer(self):
-        status, headers, body = self.answers.get(
+        status, headers, body = self.server.answers.get(
             (self.command, self.path.split("?", 1)[0]), (404, {}, b"")
         )
         self.send_response(status)
@@ -570,7 +568,7 @@ class StoreGate(unittest.TestCase):
             }
         )
         self.addCleanup(repo.close)
-        StandIn.answers = {
+        answers = {
             ("GET", "/apps.json"): (200, {}, json.dumps(store).encode()),
             ("GET", "/token"): (200, {}, b'{"token": "ci"}'),
             ("GET", f"/v2/{self.NAME}/manifests/{self.LIST}"): (
@@ -600,18 +598,19 @@ class StoreGate(unittest.TestCase):
         }
         for slug, tag in tags.items():
             # urllib follows the latest-release redirect with a GET, as redirects turn HEAD into GET
-            StandIn.answers[("HEAD", f"/{slug}/releases/latest")] = (
+            answers[("HEAD", f"/{slug}/releases/latest")] = (
                 302,
                 {"Location": f"/{slug}/releases/tag/{tag}"},
                 b"",
             )
             for method in ("GET", "HEAD"):
-                StandIn.answers[(method, f"/{slug}/releases/tag/{tag}")] = (
+                answers[(method, f"/{slug}/releases/tag/{tag}")] = (
                     200,
                     {},
                     b"",
                 )
         server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), StandIn)
+        server.answers = answers
         self.addCleanup(server.server_close)
         threading.Thread(target=server.serve_forever, daemon=True).start()
         origin = f"http://127.0.0.1:{server.server_address[1]}"

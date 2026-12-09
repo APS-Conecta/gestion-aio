@@ -7,10 +7,11 @@ An own or fork app moves only with an APS's signed App release: the Provisionado
 Nextcloud to update the manifest's store apps alone (issue #152, the ruling of #200), but AIO's Nextcloud
 entrypoint still runs `occ app:update --all` on Saturdays, and Nextcloud replaces any app whose id the store
 offers above the version installed, wherever that copy came from. So this gate asks the app store for each
-fork's id — as Nextcloud's own app fetcher reads it: the platform's lower bound alone, no nightly, no
-pre-release — and fails while the store's newest stands above the fork's newest App release, naming both:
-release the fork above it before any Saturday update installs the store's copy. It runs on every PR and nightly
-(aps-gates.yml), for upstream can publish at any time.
+fork's id — reading a release by the platform's lower bound alone, no nightly, no pre-release; the PHP version
+spec and the release channel are deliberately ignored, erring toward alarm — and fails while the store's
+newest stands above the fork's newest App release, naming both: release the fork above it before any Saturday
+update installs the store's copy. It runs on every PR and nightly (aps-gates.yml), for upstream can publish at
+any time.
 """
 
 import argparse
@@ -38,6 +39,10 @@ class Unanswered(Exception):
     """A service the gate asks did not answer; the message names it."""
 
 
+class Unpinned(Exception):
+    """An image a repo file names is not pinned by digest; the message names that file."""
+
+
 def ask(url, service, headers=None, method="GET"):
     """What `service` serves at the URL, and the URL it ended at; a failure to answer names the service."""
     request = urllib.request.Request(
@@ -63,7 +68,7 @@ def nextcloud_version(repo, registry):
     text = (repo / IMAGE).read_text(encoding="utf-8")
     found = FROM.search(text)
     if not found or "@" not in found[1]:
-        raise Unanswered(f"{IMAGE}: its base image is not pinned by digest")
+        raise Unpinned(f"{IMAGE}: its base image is not pinned by digest")
     name, digest = found[1].split("@", 1)
     # the image's name: past the registry's host, past the tag
     name = name.split("/", 1)[1].rsplit(":", 1)[0]
@@ -118,9 +123,8 @@ def latest(repo, github):
 
 
 def admits(release, version):
-    """Whether the store's release counts for the Nextcloud `version`, as Nextcloud's own app fetcher reads it:
-    the platform's lower bound alone — the upper one Nextcloud ignores — and no nightly, no pre-release (a
-    version with a «-»)."""
+    """Whether the store's release counts for the Nextcloud `version`: the platform's lower bound alone — the
+    upper one Nextcloud ignores — and no nightly, no pre-release (a version with a «-»)."""
     floor = re.search(r">=\s*([\d.]+)", release.get("rawPlatformVersionSpec") or "")
     return (
         not release.get("isNightly")
@@ -176,6 +180,9 @@ def main():
     args = parser.parse_args()
     try:
         found = problems(Path(args.repo), args.apps_url, args.registry, args.github)
+    except Unpinned as unpinned:
+        print(f"store: {unpinned}")
+        return 2
     except Unanswered as outage:
         found = [str(outage)]
     except (OSError, ValueError, KeyError, TypeError) as error:

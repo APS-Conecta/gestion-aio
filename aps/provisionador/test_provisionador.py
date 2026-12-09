@@ -2474,10 +2474,11 @@ class Upgrade(UpgradeTest):
 class StoreApps(unittest.TestCase):
     """The nightly update of the store's apps (the host's timer runs `provisionador.py update-apps` after AIO's backup
     window): it waits out the suite being down, as it is while AIO's nightly job restarts its containers, and updates
-    each store app of the Suite manifest by its id, through Nextcloud's own update of it. An own or fork app is never
-    updated from the store — it moves only with an APS's signed App release, on install and on an upgrade — for
-    Nextcloud replaces any app whose id the store offers above the version installed, wherever that copy came from,
-    and AIO's Nextcloud entrypoint still updates every app on Saturdays (issue #152, the ruling of #200)."""
+    each store app of the Suite manifest by its id, through Nextcloud's own update of it. A store app the suite does
+    not hold — a server whose install never finished — fails that update loudly, naming the app. An own or fork app
+    is never updated from the store — it moves only with an APS's signed App release, on install and on an upgrade —
+    for Nextcloud replaces any app whose id the store offers above the version installed, wherever that copy came
+    from, and AIO's Nextcloud entrypoint still updates every app on Saturdays (issue #152, the ruling of #200)."""
 
     def test_update_apps_updates_each_store_app_of_the_manifest_by_its_id_alone(self):
         suite = FakeSuite()
@@ -2498,6 +2499,23 @@ class StoreApps(unittest.TestCase):
             set(apps.STORE),
             "an own or fork app keeps its App release's code",
         )
+
+    def test_a_store_app_never_installed_fails_the_update_naming_it(self):
+        # an unfinished server: its install never enabled contacts, a store app of the manifest
+        suite = FakeSuite()
+        publish(suite)
+        for app in apps.MANIFEST:  # every app of the manifest is installed but contacts
+            if app["id"] != "contacts":
+                suite.apps.setdefault(app["id"], {"enabled": "yes"})
+        note = io.StringIO()
+        slept = []  # the window passes as the command sleeps
+        with (
+            mock.patch("provisionador.time.sleep", side_effect=slept.append),
+            mock.patch("provisionador.time.monotonic", side_effect=lambda: sum(slept)),
+            mock.patch("sys.stderr", note),  # the note the failed update leaves
+        ):
+            self.assertEqual(command(suite, "update-apps"), 1)
+        self.assertIn("«occ app:update contacts»", note.getvalue())
 
     def test_it_waits_out_the_backup_window_and_leaves_a_note_when_the_suite_never_answers(
         self,
