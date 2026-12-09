@@ -3,12 +3,13 @@
 # The clean-machine acceptance run (Seam 1): the one command from a pre-release on a fresh Debian 12 VM,
 # then every check module (aps/acceptance/run.sh documents their interface). The release pipeline calls
 # it for every test build and release candidate; a maintainer can dispatch it for any of them. A test build's
-# wizard claims a CI name. For a release's, the run first claims the production name of the register's hidden
-# test establishment with APS's token, which only that name needs, and the wizard takes that claim; the suite
-# then gets a real certificate. The upgrade path claims the register's first test establishment, the one whose
-# code the previous release's own install resolves, and the from-scratch acceptance the second, so a cut's two
-# certificate-issuing jobs never spend one name's Let's Encrypt budget (#208). Either way the run releases the
-# name at its end with APS's token. With a `previous` release, the
+# wizard claims a CI name. For a release's, the run first claims the production name of the register's cut
+# establishment with APS's token, which only that name needs, and the wizard takes that claim; the suite
+# then gets a real certificate. The upgrade path claims the first cut row of the previous release's register,
+# the one its own install resolves — falling back, while every released register predates the cut rows, to
+# that register's first test establishment — and the from-scratch acceptance the second cut row, so a cut's
+# two certificate-issuing jobs never share one name's Let's Encrypt budget (#208, #218). Either way the run
+# releases the name at its end with APS's token. With a `previous` release, the
 # run is the upgrade path (#58): the previous release is installed first and then upgraded to the one under test
 # (aps/acceptance/run.sh documents it). With `memory`, the VM is that many GiB instead of the bootstrap's floor: a
 # run whose server must be bigger, such as the upgrade path from a build with «IA local» on (#168). A clean machine's
