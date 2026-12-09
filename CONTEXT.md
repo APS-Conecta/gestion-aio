@@ -53,7 +53,9 @@ Saturdays).
 APS Conecta's own entries beside the DEIS register, under codes outside DEIS's. «Centro» never lists them, and only APS's
 token claims their names: a release's acceptance runs claim them in production — the upgrade path the first, whose code
 the previous release's own install resolves, and the from-scratch acceptance the second — so a cut's two
-certificate-issuing jobs never spend one name's Let's Encrypt duplicate-certificate budget.
+certificate-issuing jobs never spend one name's Let's Encrypt duplicate-certificate budget. The register may hold
+further entries — the dev sandbox's among them — which a cut's jobs never claim: the claim step takes only the
+first two codes in order.
 
 **Operator** (operador):
 The person who runs the install.
