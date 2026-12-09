@@ -4923,6 +4923,13 @@ class LocalAI(InstallTest):
         self.install()
         return self.until("done")
 
+    def chosen(self):
+        """The optional apps «Revisar» offers, by id, ticked or not: the choices the wizard's state records."""
+        return {
+            app["id"]: app["chosen"]
+            for app in self.browser.get("/api/state")[1]["optional_apps"]
+        }
+
     def test_turned_on_it_runs_ollama_under_the_memory_cap_tunes_the_connector_and_installs_ia_after_it(
         self,
     ):
@@ -5123,6 +5130,9 @@ class LocalAI(InstallTest):
             local_ai.NO_SPEECH.format(12, local_ai.SPEECH_MEMORY_GIB),
             self.texts(install),
         )
+        # The upgrade records the «IA» choice, as «Instalar» records the operator's tick (post_install):
+        # «Revisar» shows the app the upgrade runs ticked, so every installed app is a default or a chosen one.
+        self.assertTrue(self.chosen()[IA_APP])
 
     def test_an_upgrade_runs_the_speech_model_again_under_the_same_rule(self):
         self.on(memory_gib=16)
@@ -5192,6 +5202,47 @@ class LocalAI(InstallTest):
         self.until("done")
         self.assertFalse(self.suite.speech)
 
+    def test_an_upgrade_at_the_minimum_installs_ia_from_a_v1_1_0_server_and_records_the_choice(
+        self,
+    ):
+        """A v1.1.0 server with «IA local» on, at «IA»'s minimum server, as run.sh's upgrade path installs it: the
+        upgrade's «IA local» step installs «IA» — the app at its App release, the connector's tuning, the Cargo
+        list — and records the choice in the wizard's state, the same change «Instalar» makes of the optional apps
+        the operator ticked (Provisionador.post_install): v1.1.0 offered no «IA» to tick, «Revisar» shows the app
+        the upgrade installed ticked, and every installed app is a default or a chosen one."""
+        self.suite.found_gpu = "dri"
+        self.on(memory_gib=local_ai.MINIMUM_SERVER_GIB)
+        self.assertEqual(self.browser.request("POST", "/api/close", {})[0], 200)
+        self.stop()
+        # v1.1.0 left the server with «IA local» on and none of what this release's «IA» adds — the app, the tuning,
+        # the Cargo list were not there to keep — so the fake suite is set to what v1.1.0 left, as the ruling's
+        # server stands at the upgrade, this time at the minimum.
+        del self.suite.apps[local_ai.IA]
+        for key in ("request_timeout", "max_tokens", "llm_extra_params"):
+            self.suite.apps[local_ai.APP].pop(key)
+        self.assertEqual(self.upgrade(), 0)
+        self.start()
+        self.browser = self.operator()
+        install = self.until("done")
+        self.assertEqual(self.steps(install)["IA local"], ("green", None))
+        self.assertIn(IA_APP, self.enabled())
+        self.assertEqual(self.lock()[IA_APP], self.newest(apps.BY_ID[IA_APP]))
+        self.assertEqual(
+            self.suite.apps[local_ai.APP],
+            {
+                "enabled": "yes",
+                "url": "http://nextcloud-aio-ollama:11434/v1",
+                "default_completion_model_id": PIN["model"],
+                "chat_endpoint_enabled": "1",
+                "request_timeout": "900",
+                "max_tokens": "1000",
+                "llm_extra_params": '{"reasoning_effort": "none"}',
+            },
+        )
+        self.assertEqual(self.suite.apps[IA_APP]["cargos"], sorted(teams.ROLES))
+        # The choice is recorded, as «Instalar» records the operator's: «Revisar» shows «IA» ticked.
+        self.assertTrue(self.chosen()[IA_APP])
+
     def test_an_upgrade_below_the_minimum_server_keeps_ia_local_as_v1_1_0_left_it_and_says_why(
         self,
     ):
@@ -5233,6 +5284,8 @@ class LocalAI(InstallTest):
             },
         )
         self.assertNotIn("ia", self.suite.apps)
+        # No «IA» choice is recorded: the upgrade kept only the connector, and «Revisar» shows «IA» unticked.
+        self.assertFalse(self.chosen()[IA_APP])
         note = (
             "El servidor tiene 10 GiB de memoria y «IA» necesita al menos 12 GiB: la actualización mantiene la IA "
             "local tal como está y no instala «IA»."
