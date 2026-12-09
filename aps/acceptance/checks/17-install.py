@@ -38,6 +38,7 @@ from urllib.parse import quote, urlsplit
 
 REPO = Path(__file__).resolve().parents[3]
 sys.path[:0] = [str(REPO / "aps" / "acceptance"), str(REPO / "aps" / "provisionador")]
+import refusals
 import spreadsheet
 import teams
 from browser import (
@@ -132,6 +133,21 @@ def red(page):
     )
 
 
+def budget_refusal():
+    """Let's Encrypt's refusal of the claimed name's certificate budget, when Caddy's log already tells it;
+    a log the machine will not give is no refusal (#219)."""
+    log = subprocess.run(
+        [
+            os.environ["MACHINE"],
+            "sudo docker logs --timestamps nextcloud-aio-caddy 2>&1",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    return refusals.refusal(log.stdout) if log.returncode == 0 else None
+
+
 def store(user, deadline):
     """`user` stores STORED in their own files at the suite's name with the first password the passwords file lists,
     once the suite answers there with its certificate."""
@@ -156,6 +172,13 @@ def store(user, deadline):
                 )
             return
         except OSError as error:
+            refused = budget_refusal()
+            if refused:
+                identifier, when = refused
+                sys.exit(
+                    f"Let's Encrypt refuses {identifier} a certificate: the name's duplicate-certificate "
+                    f"budget is spent, and the window opens {when} — after this check's wait"
+                )
             if time.monotonic() > deadline:
                 sys.exit(
                     f"{suite} does not answer with its certificate, so {user} stores no file: {error}"
