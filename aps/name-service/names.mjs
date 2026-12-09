@@ -5,7 +5,9 @@
 // certificate's challenge record, and that can release the name. Claims need no account, so a limit per client
 // address and a rolling weekly budget slow squatting but cannot prevent it; APS releases a name a squatter took
 // (accepted risk). The test establishments' codes (`tests`, by code their slug) claim their names only with APS's
-// token, so no one but a release's acceptance run holds them. The CI queue's one turn, taken and given back with
+// token, so no one but a release's acceptance run holds them — unless the deployment is open (the CI one), where a
+// test row claims without the token and its own held name is freed and claimed anew, records and all, so a wiped
+// machine's hold never blocks the next install (#214). The CI queue's one turn, taken and given back with
 // APS's token as well, serializes the jobs that use one deployment of the service — the CI deployment's certificate
 // proofs and acceptance runs — in place of a GitHub concurrency group, which keeps one pending job and drops older
 // waiters (#181); a turn nobody gives back expires after the minutes its taker asked for.
@@ -142,10 +144,11 @@ function serializer() {
  * @param root0.suffix
  * @param root0.slugs
  * @param root0.tests
+ * @param root0.testsOpen
  * @param root0.claimLimits
  * @param root0.now
  */
-export function nameService({ storage, fetch, token, zone, suffix, slugs, tests = {}, claimLimits, now = Date.now }) {
+export function nameService({ storage, fetch, token, zone, suffix, slugs, tests = {}, testsOpen = false, claimLimits, now = Date.now }) {
 	const dns = dnsRecords({ fetch, token, zone })
 	const exclusive = serializer()
 	const mayChange = rateLimiter(now)
@@ -167,6 +170,8 @@ export function nameService({ storage, fetch, token, zone, suffix, slugs, tests 
 	/**
 	 * A code takes its name once: neither the code nor the name may be held already. Each claim is logged (its
 	 * time and a hash of the client address) for a week, to keep within claimLimits; a release gives none back.
+	 * On an open deployment a test row needs no token, and a claim of its own held name frees that hold first, so
+	 * a wiped machine never blocks the next install (#214).
 	 *
 	 * @param request
 	 * @param body
@@ -180,13 +185,18 @@ export function nameService({ storage, fetch, token, zone, suffix, slugs, tests 
 		if (slug === undefined) {
 			return answer(404, { error: `${code} is not a DEIS code of the register` })
 		}
-		if (entry(slugs, code) === undefined && !(await byAps(request))) {
+		if (entry(slugs, code) === undefined && !testsOpen && !(await byAps(request))) {
 			return answer(401, { error: `${code} is a test establishment's: its name needs APS's token` })
 		}
 		return exclusive('claims', async () => {
-			const held = (await storage.get(codeKey(code)))?.slug ?? ((await storage.get(nameKey(slug))) && slug)
+			const own = await storage.get(codeKey(code))
+			const held = own?.slug ?? ((await storage.get(nameKey(slug))) && slug)
 			if (held) {
-				return answer(409, { error: `${fqdn(held)} is already claimed; APS Conecta can release it` })
+				const replace = own !== undefined && testsOpen && entry(slugs, code) === undefined
+				if (!replace) {
+					return answer(409, { error: `${fqdn(held)} is already claimed; APS Conecta can release it` })
+				}
+				await free(code, own)
 			}
 			const log = ((await storage.get('claims')) ?? []).filter(([at]) => at > now() - WEEK)
 			const client = (await sha256(request.headers.get('CF-Connecting-IP') ?? '')).slice(0, 16)

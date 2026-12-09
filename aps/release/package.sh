@@ -27,20 +27,21 @@ printf '%s\n' "$tag" > "$stage/VERSION"
 } > "$stage/images.lock"
 # The one choice between test builds and releases: a test build claims names under ci.gestion.apsconecta.cl from
 # the name service's CI deployment and gets its certificates from Let's Encrypt's staging service, whose roots the
-# server then trusts (install.sh hands trusted-cacerts/ to AIO, which mounts it in Nextcloud and Talk).
+# server then trusts (install.sh hands trusted-cacerts/ to AIO, which mounts it in Nextcloud and Talk). services.json
+# also says `test_build`, which the wizard reads to list the register's test establishments (#214).
 trusted=()
 case "$tag" in
   v0.0.0-ci.*) url=https://gestion-nombres-ci.apsconecta.workers.dev suffix=ci.gestion.apsconecta.cl
-               acme_ca=https://acme-staging-v02.api.letsencrypt.org/directory trusted=(trusted-cacerts)
+               acme_ca=https://acme-staging-v02.api.letsencrypt.org/directory trusted=(trusted-cacerts) build=true
                mkdir "$stage/trusted-cacerts"
                awk -v dir="$stage/trusted-cacerts" '
                  /BEGIN CERTIFICATE/ { n++; out = dir "/letsencrypt-staging-" n ".crt" }
                  out { print > out }
                  /END CERTIFICATE/ { close(out); out = "" }' aps/acceptance/letsencrypt-staging-roots.pem ;;
   *) url=https://gestion-nombres.apsconecta.workers.dev suffix=gestion.apsconecta.cl
-     acme_ca=https://acme-v02.api.letsencrypt.org/directory ;;
+     acme_ca=https://acme-v02.api.letsencrypt.org/directory build=false ;;
 esac
-jq -n --arg url "$url" --arg suffix "$suffix" --arg acme_ca "$acme_ca" '{$url, $suffix, $acme_ca}' > "$stage/services.json"
+jq -n --arg url "$url" --arg suffix "$suffix" --arg acme_ca "$acme_ca" --argjson test_build "$build" '{$url, $suffix, $acme_ca, $test_build}' > "$stage/services.json"
 
 mkdir -p "$out"
 tar --sort=name --owner=0 --group=0 --numeric-owner --mtime=@0 --exclude='test_*.py' -czf "$out/$bundle" \

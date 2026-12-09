@@ -662,6 +662,12 @@ class Suite:
         self.credential = Path(credential)
         self.app_key = APP_KEY.read_text(encoding="ascii")
 
+    @property
+    def test_build(self):
+        """Whether this bundle is a test build, as services.json says (package.sh writes it): the wizard lists
+        the register's test establishments for the dev sandbox's operator to pick (#214)."""
+        return bool(self.services.get("test_build"))
+
     def call(self, path, body, headers=()):
         """The name service's JSON answer. A name in use is Taken; the claim limits, any other refusal, a server error
         or a network failure is Unreachable with its Spanish message. Refusals are logged, never a credential."""
@@ -707,6 +713,24 @@ class Suite:
             "code": credential["username"],
             "name": credential["name"],
         }
+
+    def free(self):
+        """The machine's own name, freed by the stored claim's credential (#214): the name service drops the
+        name's records and the claim, and the stored claim goes. None when this machine holds no name;
+        Unreachable when the name service cannot be asked."""
+        credential = self.stored()
+        if credential is None:
+            return None
+        self.call(
+            "/release",
+            {"code": credential["username"]},
+            headers=(
+                ("X-Api-User", credential["username"]),
+                ("X-Api-Key", credential["password"]),
+            ),
+        )
+        self.credential.unlink()
+        return credential["name"]
 
     def claim(self, code, name):
         """Claim the DEIS code's name unless a claim is stored, set AIO to the stored claim's name and return it. The
@@ -1536,6 +1560,7 @@ class FakeSuite:
     """The in-memory suite of the wizard-API tests, with the name service it claims from."""
 
     suffix = "gestion.apsconecta.cl"
+    test_build = False  # a release's shape; a test build's tests flip it, as its services.json would (#214)
     nextcloud = 34  # the major version of the Nextcloud it runs
     ADMINISTRATOR = "primera-contraseña-del-administrador"
     PASSPHRASE = "frase de contraseña de AIO"
@@ -1580,6 +1605,7 @@ class FakeSuite:
         self.down = set()
         self.limited = False  # the name service refuses claims over its limits
         self.claims = []  # the DEIS codes the name service gave a name
+        self.freed = []  # the DEIS codes whose names the machine freed (#214)
         self.credential = None  # the stored claim
         self.domain = None  # the name AIO is set to
         self.published = []  # the inside addresses published
@@ -1716,6 +1742,15 @@ class FakeSuite:
             "code": self.credential["username"],
             "name": self.credential["name"],
         }
+
+    def free(self):
+        """The fake's stored claim, freed with its own credential: the name it held, and None before a claim."""
+        if self.credential is None:
+            return None
+        self.freed.append(self.credential["username"])
+        name = self.credential["name"]
+        self.credential = None
+        return name
 
     def publish(self, address):
         if self.credential is None:

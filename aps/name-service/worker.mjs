@@ -20,6 +20,7 @@ export class Names extends DurableObject {
 			suffix: env.NAME_SUFFIX,
 			slugs,
 			tests,
+			testsOpen: env.TESTS_OPEN === 'true',
 			claimLimits: { perIpPerDay: env.CLAIMS_PER_IP_PER_DAY, perWeek: env.CLAIMS_PER_WEEK },
 		})
 	}
