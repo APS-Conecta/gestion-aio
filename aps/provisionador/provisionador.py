@@ -733,11 +733,19 @@ class Provisionador:
             files=files,
             backups=backups,
             log=lambda text: runner.log(self.state, text),
+            choose=lambda app: self.choose(app),
         )
         self.worker = threading.Thread(
             target=runner.run, args=(self.state, context), daemon=True
         )
         self.worker.start()
+
+    def choose(self, app):
+        """An optional app a step's install chose for the operator — «IA local»'s step, at an upgrade from a release
+        that offered no «IA» to tick — recorded among the chosen, as post_install records the optional apps the
+        operator ticked on «Revisar»: every installed app stays a default or a chosen one."""
+        with self.state.change() as s:
+            s["optional"] = sorted(set(s.get("optional", ())) | {app})
 
     def post_install(self, query, body):
         """POST /api/install {"optional": [ids]}, «Instalar» and «Reintentar»: the steps not green yet run in the
