@@ -112,10 +112,12 @@ jobs:
         run: |
           tests="$(python3 -I aps/provisionador/deis.py tests)"
           mapfile -t codes < <(jq -r 'keys[]' <<< "$tests")
-          [ "${#codes[@]}" -eq 2 ] || { echo "::error::The register has ${#codes[@]} test establishments, not the two a release's jobs claim one each of."; exit 1; }
+          [ "${#codes[@]}" -ge 2 ] || { echo "::error::The register has ${#codes[@]} test establishments, fewer than the two a release's jobs claim one each of."; exit 1; }
           # A cut's two certificate-issuing jobs never spend one name's Let's Encrypt budget (#208): the upgrade
           # path installs the previous release first, whose own wizard resolves the register's first test
-          # establishment alone, so it claims that one and the from-scratch acceptance the second.
+          # establishment alone, so it claims that one and the from-scratch acceptance the second. Further test
+          # establishments join the pool without a cut ever claiming them (#212): the indexes stay the first
+          # two of the sorted codes.
           index=1 # the from-scratch acceptance claims the second test establishment
           [ -z "$PREVIOUS" ] || index=0 # an upgrade path claims the first: the previous release's install resolves it
           echo "code=${codes[$index]}" >> "$GITHUB_OUTPUT"
