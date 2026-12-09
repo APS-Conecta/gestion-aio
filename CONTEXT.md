@@ -55,7 +55,9 @@ token claims their names: a release's acceptance runs claim them in production �
 the previous release's own install resolves, and the from-scratch acceptance the second — so a cut's two
 certificate-issuing jobs never spend one name's Let's Encrypt duplicate-certificate budget. The register may hold
 further entries — the dev sandbox's among them — which a cut's jobs never claim: the claim step takes only the
-first two codes in order.
+first two codes in order. A test build's «Centro» lists the register's test rows, the name service's CI
+deployment claims them without the token and a re-claim replaces the last, and `provisionador.py release`
+frees the machine's own name (#214).
 
 **Operator** (operador):
 The person who runs the install.

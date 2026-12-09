@@ -493,6 +493,100 @@ class HiddenTestEstablishment(WizardTest):
         self.assertNotIn("13132", [comuna["code"] for comuna in register["comunas"]])
 
 
+class ListedTestEstablishment(WizardTest):
+    """The register's test establishments, on a test build (services.json's test_build): «Centro» lists them, so
+    the dev sandbox's operator picks one as any establishment (#214). A release never lists them, as the class
+    above proves."""
+
+    def setUp(self):
+        super().setUp()
+        self.register.with_name("establecimientos-prueba.csv").write_text(
+            HiddenTestEstablishment.TESTS, encoding="utf-8"
+        )
+        self.stop()
+        self.start()
+        self.suite.test_build = True
+        self.browser = self.operator()
+
+    def test_centro_lists_it(self):
+        for query in (
+            {},
+            {"name": "prueba"},
+            {"region": "13"},
+            {"comuna": "13132"},
+            {"type": "CESFAM"},
+        ):
+            status, body = self.browser.get("/api/establishments?" + urlencode(query))
+            self.assertEqual(status, 200, body)
+            self.assertIn("999009", [row["code"] for row in body["rows"]], query)
+        self.assertEqual(self.browser.get("/api/establishments")[1]["total"], 5)
+
+
+class ReleaseCommand(unittest.TestCase):
+    """provisionador.py release: the machine's own name, freed by its claim's credential (#214) — refused while
+    an install runs, plain when no claim is held, and stopping the address timer once freed."""
+
+    CLAIM: ClassVar[dict] = {
+        "name": "cesfam-prueba.gestion.apsconecta.cl",
+        "username": "999009",
+        "password": "the-credentials-password",
+        "subdomain": "cesfam-prueba",
+        "server_url": "https://names.test",
+    }
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.state = provisionador.State(Path(tmp.name) / "state")
+        self.suite = FakeSuite()
+
+    def stop(self):
+        return mock.patch("provisionador.subprocess.run")
+
+    def test_refuses_while_an_install_runs(self):
+        self.suite.credential = self.CLAIM
+        with self.state.change() as s:
+            s["install"] = {"steps": {"welcome": {"status": "running"}}}
+        with self.stop() as run, mock.patch("provisionador.print") as said:
+            self.assertEqual(provisionador.release(self.state, self.suite), 1)
+        run.assert_not_called()
+        self.assertEqual(self.suite.credential, self.CLAIM)
+        self.assertTrue(any("en curso" in str(c) for c in said.call_args_list))
+
+    def test_without_a_claim_it_says_so(self):
+        with self.stop() as run, mock.patch("provisionador.print") as said:
+            self.assertEqual(provisionador.release(self.state, self.suite), 0)
+        run.assert_not_called()
+        self.assertTrue(
+            any("no tiene un nombre reclamado" in str(c) for c in said.call_args_list)
+        )
+
+    def test_frees_the_name_and_stops_the_address_timer(self):
+        self.suite.credential = self.CLAIM
+        with self.stop() as run, mock.patch("provisionador.print") as said:
+            self.assertEqual(provisionador.release(self.state, self.suite), 0)
+        run.assert_called_once_with(
+            ["systemctl", "stop", "aps-address.timer"],
+            capture_output=True,
+            check=False,
+        )
+        self.assertIsNone(self.suite.credential)
+        self.assertEqual(self.suite.freed, ["999009"])
+        self.assertTrue(any("Se liberó" in str(c) for c in said.call_args_list))
+
+    def test_an_outage_of_the_name_service_is_reported_and_keeps_the_claim(self):
+        self.suite.credential = self.CLAIM
+        with (
+            mock.patch.object(
+                self.suite, "free", side_effect=provisionador.Unreachable
+            ),
+            self.stop() as run,
+        ):
+            self.assertEqual(provisionador.release(self.state, self.suite), 1)
+        run.assert_not_called()
+        self.assertEqual(self.suite.credential, self.CLAIM)
+
+
 NAME = "cesfam-los-castanos.gestion.apsconecta.cl"
 
 

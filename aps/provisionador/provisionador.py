@@ -9,6 +9,8 @@
                            wizard closed at «Listo», the suite's address instead
   provisionador.py publish publish the server's inside address at its claimed name (the host's timer,
                            every 10 minutes)
+  provisionador.py release free this machine's claimed name with the claim's own credential, stopping
+                           the address timer; an install in progress waits (#214)
   provisionador.py upgrade stop the suite and set every install step but an owned one to run again
                            (the bootstrap's upgrade of an installed server to this release; the
                            restarted Provisionador then resumes the install by itself)
@@ -450,13 +452,15 @@ class Provisionador:
         return 200, self.register.facets()
 
     def get_establishments(self, query, body):
-        """GET /api/establishments?region=&comuna=&type=&name=: the register rows matching every filter."""
+        """GET /api/establishments?region=&comuna=&type=&name=: the register rows matching every filter — the
+        register's test establishments among them on a test build, whose «Centro» lists them for the dev sandbox's
+        operator to pick (#214); a release's never does."""
         filters = {
             k: v[0]
             for k, v in parse_qs(query).items()
             if k in ("region", "comuna", "type", "name")
         }
-        return 200, self.register.search(**filters)
+        return 200, self.register.search(**filters, tests=self.suite.test_build)
 
     def post_centre(self, query, body):
         """POST /api/centre {"code", "point"?}: the establishment, at its official point or where the
@@ -1033,6 +1037,42 @@ def publish(suite):
     return 0
 
 
+def release(state, suite):
+    """Free this machine's claimed name with the claim's own credential (#214): the name service drops the name's
+    records and the claim, the stored claim goes and the timer that republishes the machine's address stops. The
+    wizard's install, if running, is left alone and the operator is told to wait; what stops working is said
+    before anything is freed, and an outage of the name service keeps the claim."""
+    install = state.read().get("install")
+    if install and runner.unfinished(install):
+        print(
+            "La instalación está en curso. Espere a que termine antes de liberar el nombre."
+        )
+        return 1
+    claim = suite.claimed()
+    if claim is None:
+        print("Esta máquina no tiene un nombre reclamado.")
+        return 0
+    print(
+        f"Se liberará el nombre de {claim['name']}: sus registros y la credencial se quitarán y el"
+        " temporizador"
+    )
+    print(
+        "de la dirección se detendrá. La dirección dejará de responder y su certificado no se renovará."
+    )
+    try:
+        suite.free()
+    except Unreachable as outage:
+        print(outage, file=sys.stderr)
+        return 1
+    subprocess.run(
+        ["systemctl", "stop", "aps-address.timer"],
+        capture_output=True,
+        check=False,
+    )
+    print(f"Se liberó el nombre de {claim['name']}.")
+    return 0
+
+
 def update_apps(suite, wait, retry=30):
     """The nightly update of the manifest's store apps (steps/apps.py), as the host's timer runs it after AIO's
     backup window: while the suite is down, as it is while AIO's nightly job backs it up and restarts its containers,
@@ -1087,7 +1127,8 @@ def main(argv=None):
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
     parser.add_argument(
-        "command", choices=("serve", "link", "publish", "upgrade", "update-apps")
+        "command",
+        choices=("serve", "link", "publish", "release", "upgrade", "update-apps"),
     )
     parser.add_argument(
         "--state",
@@ -1101,6 +1142,8 @@ def main(argv=None):
         return 0
     if args.command == "publish":
         return publish(Suite(SERVICES))
+    if args.command == "release":
+        return release(State(args.state), Suite(SERVICES))
     if args.command == "update-apps":
         return update_apps(Suite(SERVICES), 60 * 60)
     if args.command == "upgrade":

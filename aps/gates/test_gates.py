@@ -925,6 +925,7 @@ class ReleaseBundle(unittest.TestCase):
                 "url": "https://gestion-nombres.apsconecta.workers.dev",
                 "suffix": "gestion.apsconecta.cl",
                 "acme_ca": "https://acme-v02.api.letsencrypt.org/directory",
+                "test_build": False,
             },
         )
 
@@ -947,6 +948,7 @@ class ReleaseBundle(unittest.TestCase):
         self.assertTrue(all(name.endswith(".crt") for name in trusted), trusted.keys())
         self.assertEqual(sorted(trusted.values()), sorted(self.ROOTS))
         self.assertIn(b"acme-staging-v02", files["services.json"])
+        self.assertIn(b'"test_build": true', files["services.json"])
 
 
 class ReleaseWorkflowGate(unittest.TestCase):

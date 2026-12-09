@@ -4,7 +4,8 @@
 // is the separate deployment PR runs use, gestion-nombres-ci.apsconecta.workers.dev, whose names live under
 // ci.gestion.apsconecta.cl. Its callers are the installer and Caddy, never a browser, so it is served on workers.dev,
 // outside the apsconecta.cl zone's website protection. Each deployment keeps its own claim limits and log, so PR
-// runs never spend production's budget.
+// runs never spend production's budget. The CI one is open: its test rows claim without the token and a claim of
+// its own held name replaces the hold, so a wiped sandbox machine never blocks the next install (#214).
 {
   "name": "gestion-nombres",
   "main": "worker.mjs",
@@ -20,7 +21,7 @@
     "ci": {
       "vars": {
         "ZONE": "apsconecta.cl", "NAME_SUFFIX": "ci.gestion.apsconecta.cl", "CLAIMS_PER_IP_PER_DAY": 10,
-        "CLAIMS_PER_WEEK": 1000
+        "CLAIMS_PER_WEEK": 1000, "TESTS_OPEN": "true"
       },
       "durable_objects": { "bindings": [{ "name": "NAMES", "class_name": "Names" }] }
     }
