@@ -14,6 +14,7 @@ python3 -I aps/gates/release.py
 python3 -I aps/gates/ci-queue.py
 python3 -I aps/gates/maintenance_window.py
 python3 -I aps/gates/pins.py
+python3 -I aps/gates/store.py
 aps/gates/style.sh
 python3 -I aps/provisionador/deis.py slugs > /dev/null
 python3 -I -B -m unittest discover -s aps/provisionador

@@ -43,8 +43,11 @@ it, the suite stops, every install step but the people's runs again (their Users
 and folder grants administrators added after «Listo» (but for IntraVox's own groups, which the suite never
 uses), the files disk with AIO's data folder on it, and the backup destination AIO holds, which
 an administrator may have changed on AIO's page, and the reopened wizard shows the reconcile to «Listo». Between releases, AIO's nightly job — on, after the 06:00 UTC backup — keeps the containers on the
-release's pins, and the store's apps update nightly (own and fork apps move only with a release, their releases above
-the store's versions).
+release's pins, and the manifest's store apps update nightly, each by its id and no other app (an own or fork app
+moves only with a release, never with the store's copy of its id, whatever upstream publishes: the store gate,
+aps/gates/store.py, on every PR and nightly, fails while the store offers a fork's id above that fork's newest App
+release for the release's Nextcloud version — for AIO's Nextcloud entrypoint still updates every app on
+Saturdays).
 
 **Test establishment** (establecimiento de prueba):
 APS Conecta's own entry beside the DEIS register, under a code outside DEIS's. «Centro» never lists it, and only APS's
