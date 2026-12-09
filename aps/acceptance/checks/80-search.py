@@ -5,7 +5,8 @@
 after the install, and Nextcloud's search finds it through full-text search by a word only its text holds. Vanilla's
 index job indexes it; AIO's cron runs that job every 12 minutes, and the check runs it at once instead of waiting. The
 person then searches that word from the top bar, and full-text search lists the document there: the release's
-screenshot of the files provider."""
+screenshot of the files provider. The browser step waits on the search's state — its «Buscando …» note clears before
+its results are read — and carries the page's console story, printed when it fails (#216)."""
 
 import io
 import json
@@ -19,7 +20,16 @@ sys.path[:0] = [
     str(Path(__file__).resolve().parents[1]),
     str(Path(__file__).resolve().parents[2] / "provisionador"),
 ]
-from browser import as_person, chromium, occ, person, shot, signed_in, suite_name
+from browser import (
+    as_person,
+    chromium,
+    faults,
+    occ,
+    person,
+    shot,
+    signed_in,
+    suite_name,
+)
 from playwright.sync_api import expect
 from steps.apps import repo_slug
 
@@ -92,12 +102,22 @@ while True:
     time.sleep(15)
 with chromium() as browser:
     page = signed_in(browser, suite, USER, password)
-    page.click(".unified-search-input__button")  # the top bar's search
-    page.get_by_role("dialog").get_by_role("textbox").first.fill(word)
-    expect(page.locator(f'[aria-labelledby="{HEADING}"]')).to_contain_text(
-        FILE, timeout=60_000
-    )
-    expect(page.locator(f"#{HEADING}")).to_have_text("Búsqueda de texto completo")
+    console = faults(page)
+    try:
+        page.click(".unified-search-input__button")  # the top bar's search
+        page.get_by_role("dialog").get_by_role("textbox").first.fill(word)
+        # The search's state, not a clock (#151, #216): its «Buscando …» note clears before
+        # its results are read, so a stalled search fails naming the stall.
+        expect(page.get_by_text("Buscando …")).to_be_hidden(timeout=90_000)
+        expect(page.locator(f'[aria-labelledby="{HEADING}"]')).to_contain_text(
+            FILE, timeout=60_000
+        )
+        expect(page.locator(f"#{HEADING}")).to_have_text("Búsqueda de texto completo")
+    except AssertionError:
+        print(f"the page's console, as the search failed: {console}", file=sys.stderr)
+        raise
+    if console:
+        print(f"the page's console, as the search passed: {console}", file=sys.stderr)
     shot(page, repo_slug("files_fulltextsearch"))
 print(
     f"{USER} found {FILE}, uploaded after the install, by a word inside it, through the API and from the top bar"
