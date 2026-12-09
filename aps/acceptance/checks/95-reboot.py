@@ -11,9 +11,12 @@ name only begins like it. With «IA local» on (17-install ticks it), an Edition
 the check opens a daily Bulletin's Edition in a test Off hours window, lets its first Readings finish, then ends the
 window so the Run stops between two steps with no task in flight (a task running at the reboot would wait out its
 stuck time), and the reboot interrupts it there; once the suite answers again the Model answers a fresh Review and the
-interrupted Edition finishes and is published once, whole. It runs last: the reboot ends hardware.sh's sampler, whose
-peaks cover every stage before it."""
+interrupted Edition finishes and is published once, whole. An upgrade below the minimum server «IA» needs kept «IA
+local» as the previous release ran it — the connector, with no «IA» installed — and «IA»'s part of this check rests,
+nothing asking for «IA»'s admin settings. It runs last: the reboot ends hardware.sh's sampler, whose peaks cover every
+stage before it."""
 
+import json
 import os
 import posixpath
 import subprocess
@@ -30,12 +33,14 @@ from browser import (
     aio_file,
     as_person,
     data_folder,
+    hardware,
     machine,
     occ,
     person,
     provisionador_state,
     suite_name,
 )
+from steps.local_ai import MINIMUM_SERVER_GIB
 
 USER, FILE = "prueba.reinicio", "reinicio.txt"
 BODY = b"Guardado antes de reiniciar el servidor.\n"
@@ -179,8 +184,26 @@ print(
 # Run, its first Readings finish, and ending the window stops it between two steps with no task in flight: a task
 # running at the reboot would stay running in TaskProcessing until its stuck time passed, and the Run would sit on
 # it; one already stored leaves nothing in flight, so the reboot interrupts the Run where resuming is at once.
+# An upgrade below the minimum server «IA» needs — 18-upgrade's memory condition — kept «IA local» as the previous
+# release ran it: the connector, with no «IA» app installed to demand its admin settings of. «IA»'s part of this
+# check rests there, as it rests where the previous release had «IA local» off; what the upgrade kept is asserted
+# instead.
 bulletin, editor, manager = None, None, None
-if provisionador_state().get("ai"):
+if (
+    (ai_on := provisionador_state().get("ai"))
+    and "KEPT" in os.environ
+    and (hardware()["memory_gib"] < MINIMUM_SERVER_GIB)
+):
+    if "integration_openai" not in json.loads(occ("app:list --output=json"))["enabled"]:
+        sys.exit(
+            "the connector the upgrade kept is not enabled, though «IA local» is on below «IA»'s minimum "
+            "server"
+        )
+    print(
+        "«IA local» is on below «IA»'s minimum server: the upgrade kept its connector and installed no «IA»; the "
+        "Edition the reboot interrupts rests"
+    )
+elif ai_on:
     for group in (EDITION_EDITORS, EDITION_READERS):
         occ(f"group:add {group}")
     editor = person(EDITOR, "Prueba Edición", EDITION_EDITORS)

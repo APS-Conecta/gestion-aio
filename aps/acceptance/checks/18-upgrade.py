@@ -17,11 +17,13 @@ release had locked, its newest admitted, and the lock file records it: the upgra
 Where the previous release had «IA local» on (a test build in v1.1.0's state that ticked it, as run.sh's upgrade path
 installs it), the upgrade keeps it working: below the minimum server «IA» needs the summary under the choice on
 «Revisar» and the log both say why, naming the minimum, and no «IA» installs; at or above the minimum, «IA» installs
-where the release under test carries it (the manifest lists it), the model stays at the release's pin on the address
-the connector points at, and the connector stays on — so Assistant keeps its provider (whether the model ANSWERS is
-the pin's own question: the weights it names load on no runner, a defect this run found and the ticket records, the
-same before and after the upgrade); where the previous release had «IA local» off, the upgrade installs no AI piece
-at all."""
+where the release under test carries it (the manifest lists it), the wizard's state records the choice — the change
+«Instalar» makes of the optional apps the operator ticked, for the release the server upgraded from offered no «IA»
+to tick — so «Revisar» shows it ticked and every installed app is a default or a chosen one, the model stays at the
+release's pin on the address the connector points at, and the connector stays on — so Assistant keeps its provider
+(whether the model ANSWERS is the pin's own question: the weights it names load on no runner, a defect this run found
+and the ticket records, the same before and after the upgrade); where the previous release had «IA local» off, the
+upgrade installs no AI piece at all."""
 
 import json
 import os
@@ -242,6 +244,11 @@ if state.get("ai"):
     elif carries and "ia" not in enabled:
         sys.exit(
             "the upgrade installed no «IA» on a server at its minimum, though this release carries it"
+        )
+    elif "ia" in enabled and "ia" not in provisionador_state().get("optional", ()):
+        sys.exit(
+            "the upgrade installed «IA» but the wizard's state records no choice: «Revisar» shows it unticked, and "
+            "every installed app must be a default or a chosen one"
         )
     print(
         f"«IA local» kept working through the upgrade at {memory} GiB, its model at the release's pin, "

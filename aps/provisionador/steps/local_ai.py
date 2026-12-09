@@ -28,7 +28,10 @@ An upgrade of a server v1.1.0 left with «IA local» on, below the minimum serve
 keeps «IA local» exactly as v1.1.0 ran it and installs no «IA» piece, so Assistant keeps its provider (the owner's
 ruling of 2026-11-19): the step's run below the minimum stays v1.1.0's, and «IA»'s pieces, which arrive with the
 release that carries them, belong after the connector in the not-below path alone. The summary «Revisar» shows under
-the choice, and the install's log, say why, naming the minimum.
+the choice, and the install's log, say why, naming the minimum. At or above the minimum, the upgrade's install of
+«IA» records the choice in the wizard's state — the same change «Instalar» makes of the optional apps the operator
+ticked (Provisionador.post_install) — for the release the server upgraded from offered no «IA» to tick: «Revisar»
+shows the app the upgrade installed ticked, so every installed app is a default or a chosen one.
 
 Off, the connector is disabled, so there is no provider, and the container stops and leaves AIO's list; its volume, with
 the model, stays, and «IA» stays as installed, the manifest's own optional app. A Suite release pins Ollama's image (its
@@ -295,6 +298,11 @@ def run(context):
             return [MOVED.format(MODEL["model"])]
     if failed := apps.ensure(context, CONNECTOR, IA):
         return failed
+    if context.upgrade and IA not in context.optional:
+        # An upgrade from a release that offered no «IA» to tick: the step's install of «IA» is the operator's
+        # choice, recorded in the wizard's state as post_install records the optional apps the operator ticked, so
+        # «Revisar» shows the app ticked and every installed app is a default or a chosen one.
+        context.choose(IA)
     write_cargos(suite)
     return configure(suite, settings(wanted)) + cargo_differs(suite)
 

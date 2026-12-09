@@ -10,7 +10,10 @@ the admin setting, and in it the run engine opens an Edition of a daily Bulletin
 documents and writes its Resumen, and the Edition is published whole and its Reader reads it. Nothing asserts the
 Model's wording: the report's shape and the Edition's own facts are all the check reads. The Model's answers take
 minutes on the CPU; the check's deadlines fit the 25 minutes the run gives one check. An upgrade from a release
-whose wizard left «IA local» off (run.sh's KEPT, the upgrade path alone) keeps it off, and the check rests."""
+whose wizard left «IA local» off (run.sh's KEPT, the upgrade path alone) keeps it off, and the check rests; so does an
+upgrade below the minimum server «IA» needs (18-upgrade's memory condition), which kept «IA local» as the previous
+release ran it — the connector, with no «IA» installed: the check asserts the connector the upgrade kept and asks
+nothing of «IA»'s admin settings."""
 
 import json
 import os
@@ -21,7 +24,8 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[3]
 sys.path[:0] = [str(REPO / "aps" / "acceptance"), str(REPO / "aps" / "provisionador")]
 import ia
-from browser import occ, person, provisionador_state
+from browser import hardware, occ, person, provisionador_state
+from steps.local_ai import MINIMUM_SERVER_GIB
 
 MANUAL = "manual-procedimientos.md"  # the fixture, longer than one chunk: the Model reviews it part by part
 FIXTURE = REPO / "aps" / "acceptance" / "fixtures" / "procedures-manual.md"
@@ -103,7 +107,25 @@ if not provisionador_state().get("ai"):
         "«IA local» is off, as the release this machine upgraded from had none; the Model's checks rest"
     )
     sys.exit(0)
-enabled = json.loads(occ("app:list --output=json"))["enabled"]
+memory, enabled = (
+    hardware()["memory_gib"],
+    json.loads(occ("app:list --output=json"))["enabled"],
+)
+if "KEPT" in os.environ and memory < MINIMUM_SERVER_GIB:
+    # An upgrade below the minimum server «IA» needs — 18-upgrade's memory condition — kept «IA local» as the
+    # previous release ran it: the connector, with no «IA» app installed. The check asserts what the upgrade
+    # kept and rests its Model's part, as it rests where the previous release had «IA local» off; nothing asks
+    # for «IA»'s admin settings.
+    if "integration_openai" not in enabled:
+        sys.exit(
+            "the connector the upgrade kept is not enabled, though «IA local» is on below «IA»'s minimum "
+            "server"
+        )
+    print(
+        f"«IA local» is on below «IA»'s minimum server ({memory} GiB): the upgrade kept its connector and "
+        "installed no «IA»; the Model's checks rest"
+    )
+    sys.exit(0)
 if "ia" not in enabled:
     sys.exit(
         "«IA» is not enabled: with «IA local» on, its step installs the app, the Suite manifest's own "
