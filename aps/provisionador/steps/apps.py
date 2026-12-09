@@ -45,6 +45,9 @@ def repo_slug(app_id):
 
 
 OPTIONAL = {app["id"] for app in MANIFEST if app.get("optional")}
+STORE = [
+    app["id"] for app in MANIFEST if app["source"] == "store"
+]  # the store apps, in the manifest's order
 LOCK = "apps.lock.json"  # in the Provisionador's folder: each installed own or fork app's tag
 ED25519 = bytes.fromhex(
     "302a300506032b6570032100"
