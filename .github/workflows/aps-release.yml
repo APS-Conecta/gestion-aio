@@ -9,7 +9,7 @@
 # A release, dispatched from main with a new version (gh workflow run aps-release.yml --ref main -f version=v1.0.0),
 # needs no other step. Its candidate, built the same way for production's name service and Let's Encrypt with no
 # staging root, is published as a pre-release kept from «Latest»; the same checks run on it, the acceptance run with
-# a real certificate for the production name of the register's hidden test establishment (aps/deis/). Only once every
+# a real certificate for the production name of one of the register's hidden test establishments (aps/deis/). Only once every
 # check passed does the candidate become the release «Latest», which the one command installs:
 #   curl -fsSL https://github.com/APS-Conecta/gestion-aio/releases/latest/download/install.sh | sudo bash
 # A candidate that did not pass is withdrawn with its tag. aps/gates/release.py holds this workflow to these rules.

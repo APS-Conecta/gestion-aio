@@ -50,8 +50,10 @@ release for the release's Nextcloud version — for AIO's Nextcloud entrypoint s
 Saturdays).
 
 **Test establishment** (establecimiento de prueba):
-APS Conecta's own entry beside the DEIS register, under a code outside DEIS's. «Centro» never lists it, and only APS's
-token claims its name: a release's acceptance run claims it in production.
+APS Conecta's own entries beside the DEIS register, under codes outside DEIS's. «Centro» never lists them, and only APS's
+token claims their names: a release's acceptance runs claim them in production — the upgrade path the first, whose code
+the previous release's own install resolves, and the from-scratch acceptance the second — so a cut's two
+certificate-issuing jobs never spend one name's Let's Encrypt duplicate-certificate budget.
 
 **Operator** (operador):
 The person who runs the install.

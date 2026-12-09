@@ -13,6 +13,7 @@ python3 -I aps/gates/manifest.py
 python3 -I aps/gates/brand.py
 python3 -I aps/gates/release.py
 python3 -I aps/gates/ci-queue.py
+python3 -I aps/gates/test-establishments.py
 python3 -I aps/gates/maintenance_window.py
 python3 -I aps/gates/pins.py
 python3 -I aps/gates/store.py
