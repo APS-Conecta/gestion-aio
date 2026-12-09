@@ -1242,8 +1242,9 @@ class TestEstablishmentsGate(unittest.TestCase):
     """aps/gates/test-establishments.py: a release's two certificate-issuing jobs claim the register's two test
     establishments — the upgrade path the first, which the previous release's own install resolves, and the
     from-scratch acceptance the second (#208) — so the two never spend one name's Let's Encrypt
-    duplicate-certificate budget. The register holds the two; the acceptance workflow's claim step selects
-    between them by the run's previous release."""
+    duplicate-certificate budget. The register holds a pool of at least two; the acceptance workflow's claim
+    step holds the pool at run time and selects the first two by the run's previous release, so further rows
+    (the dev sandbox's, #212) are never claimed by a cut."""
 
     WORKFLOW = ".github/workflows/aps-acceptance.yml"
     REGISTER = "aps/deis/establecimientos-prueba.csv"
@@ -1299,7 +1300,9 @@ class TestEstablishmentsGate(unittest.TestCase):
         )
         code, out = self.gate(tests="".join(lines[:2]))
         self.assertEqual(code, 1, out)
-        self.assertIn("the register's test establishments are 1, not the two", out)
+        self.assertIn(
+            "the register's test establishments are 1, fewer than the two", out
+        )
 
     def test_test_establishments_sharing_a_slug_fail(self):
         lines = (
@@ -1370,6 +1373,62 @@ class TestEstablishmentsGate(unittest.TestCase):
         )
         self.assertEqual(code, 1, out)
         self.assertIn("no step claims a test establishment's production name", out)
+
+    def test_a_further_test_establishment_passes(self):
+        """The pool shape (#212): the register may hold further test establishments — the dev sandbox's
+        among them — without a cut's two jobs ever claiming them, as the claim step's indexes stay the
+        first two of the sorted codes."""
+        lines = (
+            (REPO / self.REGISTER).read_text(encoding="utf-8").splitlines(keepends=True)
+        )
+        last_code, tipo, _nombre, rest = lines[-1].split(",", 3)
+        extra = (
+            f"{int(last_code) + 1},{tipo},Centro de Salud Familiar Prueba Extra,{rest}"
+        )
+        code, out = self.gate(tests="".join(lines) + extra)
+        self.assertEqual(code, 0, out)
+
+    def test_the_claim_steps_runtime_pool_narrowed_to_two_fails(self):
+        """The claim step holds the register to a pool of at least two at run time too: an exactly-two
+        assertion would refuse the very rows the gate's pool shape allows."""
+        code, out = self.gate(
+            {
+                self.WORKFLOW: (
+                    (
+                        '[ "${#codes[@]}" -ge 2 ]',
+                        '[ "${#codes[@]}" -eq 2 ]',
+                    ),
+                )
+            }
+        )
+        self.assertEqual(code, 1, out)
+        self.assertIn("no longer holds the register to a pool of at least two", out)
+
+    def test_the_dev_sandbox_row_is_in_the_register(self):
+        """The dev sandbox's establishment (#212): the register holds it, deis.py maps its code to the
+        slug its dirección claims under the CI deployment, and its code sorts after the two a cut's
+        jobs claim, so no certificate-issuing job ever claims it."""
+        run = subprocess.run(
+            [sys.executable, "-I", str(DEIS), "tests", str(REPO / "aps" / "deis")],
+            capture_output=True,
+            check=False,
+            text=True,
+        )
+        self.assertEqual(run.returncode, 0, run.stderr)
+        table = json.loads(run.stdout)
+        sandbox = [
+            code for code, slug in table.items() if slug == "cesfam-prueba-desarrollo"
+        ]
+        self.assertEqual(
+            len(sandbox),
+            1,
+            f"the dev sandbox's row is missing: {sorted(table.values())}",
+        )
+        self.assertGreater(
+            sandbox[0],
+            sorted(table)[1],
+            "the dev sandbox's code must sort after the two a cut's jobs claim",
+        )
 
 
 class DockerPackages(unittest.TestCase):

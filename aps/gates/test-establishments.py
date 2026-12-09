@@ -4,9 +4,10 @@
 acceptance and the upgrade path each spend one real Let's Encrypt certificate for the name they claim, and one
 name's duplicate-certificate budget (five per 168 hours) pays for both when they share it. The upgrade path
 installs the previous release first, whose own wizard resolves the register's first test establishment alone, so
-it claims that one and the from-scratch acceptance the second. The gate holds the register to the two
-(aps-acceptance.yml's claim step asserts the same at run time) and that claim step to selecting between them by
-the run's `previous` release.
+it claims that one and the from-scratch acceptance the second. The gate holds the register to a pool of at
+least two test establishments — further rows, the dev sandbox's among them (#212), join the pool without a
+cut's jobs ever claiming them, as the claim step's indexes stay the first two of the sorted codes — and that
+claim step to holding the pool at run time and selecting between the first two by the run's `previous` release.
 
 It reads the workflow's jobs as written: each job's steps.
 """
@@ -24,6 +25,7 @@ REGISTER = "aps/deis"
 CLAIM = "names.sh production claim"
 UPGRADE_FIRST = '[ -z "$PREVIOUS" ] || index=0'
 FROM_SCRATCH_SECOND = re.compile(r"(?m)^\s*index=1\b")
+RUNTIME_POOL = '[ "${#codes[@]}" -ge 2 ]'
 
 
 def jobs(text):
@@ -55,10 +57,10 @@ def problems(repo):
         found.append(
             f"the register's test table cannot be built: {(run.stderr or run.stdout).strip()}"
         )
-    elif len(table) != 2:
+    elif len(table) < 2:
         found.append(
-            f"the register's test establishments are {len(table)}, not the two a release's"
-            " jobs claim one each of"
+            f"the register's test establishments are {len(table)}, fewer than the two a"
+            " release's jobs claim one each of"
         )
     try:
         text = (repo / WORKFLOW).read_text(encoding="utf-8")
@@ -80,6 +82,11 @@ def problems(repo):
                 f"{WORKFLOW}: {job} claims a test establishment's name whatever the run: a release's"
                 " upgrade path and its from-scratch acceptance would spend their two certificates on"
                 " one name"
+            )
+        elif RUNTIME_POOL not in step:
+            found.append(
+                f"{WORKFLOW}: {job} no longer holds the register to a pool of at least two test"
+                " establishments at run time"
             )
         elif UPGRADE_FIRST not in step or not FROM_SCRATCH_SECOND.search(step):
             found.append(
