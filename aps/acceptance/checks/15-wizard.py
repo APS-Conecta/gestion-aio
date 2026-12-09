@@ -48,7 +48,7 @@ if services["url"] != NAME_SERVICE:
         f"{os.environ['TAG']} claims names from {services['url']}, not from {NAME_SERVICE}"
     )
 register = deis.Register(deis.newest(REPO / "aps" / "deis"))
-slugs = deis.slugs(register.rows)
+slugs = deis.slugs(register.every)
 if TEST_BUILD:
     codes = sorted(r["codigo"] for r in register.listed)
     turn = (

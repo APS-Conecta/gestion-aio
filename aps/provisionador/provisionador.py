@@ -324,7 +324,7 @@ class Provisionador:
     def __init__(self, state_dir, register, suite):
         self.state = State(state_dir)
         self.register = deis.Register(register)
-        self.slugs = deis.slugs(self.register.rows)
+        self.slugs = deis.slugs(self.register.every)
         self.suite = suite
         self.fingerprint = None
         self.install_lock = threading.Lock()
