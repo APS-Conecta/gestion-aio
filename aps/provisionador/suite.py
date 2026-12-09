@@ -1466,10 +1466,12 @@ class Suite:
             print(f"AIO did not start the suite: {text[-2000:]}", file=sys.stderr)
             raise Unreachable(NOT_STARTED)
 
-    def update_apps(self):
-        """Nextcloud's own update of the store's apps (occ app:update --all): what it printed, naming each app it
-        updated. Own and fork apps stay on the release's manifest, their releases above the store's versions."""
-        return self.occ("app:update", "--all").strip()
+    def update_apps(self, ids):
+        """Nextcloud's own update of these apps, one `occ app:update <id>` each: what it printed, naming each app it
+        updated. The Provisionador passes the manifest's store apps alone, for an own or fork app moves only with an
+        APS's signed App release, never with the store's copy of its id — Nextcloud replaces an app whose id the store
+        offers above the version installed, wherever that copy came from."""
+        return "".join(self.occ("app:update", app) for app in ids).strip()
 
     def stop(self):
         """AIO's stop button, pressed through its own cron script, for its page's login closes while the suite runs:
@@ -1641,9 +1643,6 @@ class FakeSuite:
         )  # its encryption password, which AIO made, or None
         self.starts = 0  # how often AIO's start button was pressed
         self.stops = 0  # how often the suite's containers were stopped, as the upgrade stops them
-        self.app_updates = (
-            0  # how often the store's apps were updated, as the nightly timer does it
-        )
         self.states = {}  # what AIO reports per container id: (AIO's name, state: stopped, starting or running)
         self.release = (
             threading.Event()
@@ -1875,11 +1874,10 @@ class FakeSuite:
         self.stops += 1
         self.states = {id_: (name, "stopped") for id_, (name, _) in self.states.items()}
 
-    def update_apps(self):
-        """Nextcloud's update of the store's apps, as occ runs it."""
+    def update_apps(self, ids):
+        """Nextcloud's update of these apps, as occ runs it, one `occ app:update <id>` each."""
         self._outage_guard("nextcloud")
-        self.app_updates += 1
-        return ""
+        return "".join(self.occ("app:update", app) for app in ids).strip()
 
     def containers(self):
         self._outage_guard()
@@ -1935,6 +1933,16 @@ class FakeSuite:
         if args[0] == "app:disable" and len(args) == 2:
             if args[1] in self.apps:
                 self.apps[args[1]]["enabled"] = "no"
+            return ""
+        if args[0] == "app:update" and len(args) == 2:
+            if args[1] not in self.apps:
+                raise Unreachable(
+                    OCC_FAILED.format(" ".join(args))
+                )  # occ refuses an app it does not hold, and fails
+            if args[1] in self.store:
+                self.outdated.add(
+                    args[1]
+                )  # the store's copy replaces the app's code as it stays enabled
             return ""
         if args[0] == "theming:config" and len(args) == 3:
             return self._theming(*args[1:])

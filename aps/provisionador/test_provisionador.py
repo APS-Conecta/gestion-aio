@@ -2473,13 +2473,31 @@ class Upgrade(UpgradeTest):
 
 class StoreApps(unittest.TestCase):
     """The nightly update of the store's apps (the host's timer runs `provisionador.py update-apps` after AIO's backup
-    window): it waits out the suite being down, as it is while AIO's nightly job restarts its containers, and runs
-    Nextcloud's own update of the store's apps. Own and fork apps stay on the release's manifest."""
+    window): it waits out the suite being down, as it is while AIO's nightly job restarts its containers, and updates
+    each store app of the Suite manifest by its id, through Nextcloud's own update of it. An own or fork app is never
+    updated from the store — it moves only with an APS's signed App release, on install and on an upgrade — for
+    Nextcloud replaces any app whose id the store offers above the version installed, wherever that copy came from,
+    and AIO's Nextcloud entrypoint still updates every app on Saturdays (issue #152, the ruling of #200)."""
 
-    def test_the_stores_apps_update_runs_nextclouds_own(self):
+    def test_update_apps_updates_each_store_app_of_the_manifest_by_its_id_alone(self):
         suite = FakeSuite()
+        publish(suite)
+        for app in apps.MANIFEST:  # every app of the manifest is installed
+            suite.apps.setdefault(app["id"], {"enabled": "yes"})
+        suite.store |= {
+            app["id"] for app in RELEASED
+        }  # the store offers every own and fork id above its release
         self.assertEqual(command(suite, "update-apps"), 0)
-        self.assertEqual(suite.app_updates, 1)
+        self.assertEqual(
+            [args for args in suite.commands if args[0] == "app:update"],
+            [("app:update", app) for app in apps.STORE],
+            "update-apps asks Nextcloud to update the manifest's store apps alone",
+        )
+        self.assertEqual(
+            suite.outdated,
+            set(apps.STORE),
+            "an own or fork app keeps its App release's code",
+        )
 
     def test_it_waits_out_the_backup_window_and_leaves_a_note_when_the_suite_never_answers(
         self,
