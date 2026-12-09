@@ -3,9 +3,9 @@
 """The DEIS register: the public primary-care establishments, one of which is this install's centre.
 
 The register is aps/deis/establecimientos-deis-<date>.csv; the date in its name is its provenance.
-Beside it, establecimientos-prueba.csv holds APS Conecta's test establishment, in the same columns, under a code
-outside DEIS's: it has a name and the API takes its code, as a release's acceptance run sends it, but the search
-never lists it. Run as `deis.py slugs [<directory>]`, it prints the slug table of the listed establishments (DEIS
+Beside it, establecimientos-prueba.csv holds APS Conecta's test establishments, in the same columns, under codes
+outside DEIS's: they have names and the API takes their codes, as a release's acceptance runs send them, but the
+search never lists them. Run as `deis.py slugs [<directory>]`, it prints the slug table of the listed establishments (DEIS
 code to slug, as JSON) that the name service bundles; as `deis.py tests [<directory>]`, the test establishments'
 table, whose names the name service gives with APS's token alone. Either fails when two codes, test ones included,
 share a slug, or a test establishment has a DEIS code.

@@ -3,9 +3,12 @@
 # The clean-machine acceptance run (Seam 1): the one command from a pre-release on a fresh Debian 12 VM,
 # then every check module (aps/acceptance/run.sh documents their interface). The release pipeline calls
 # it for every test build and release candidate; a maintainer can dispatch it for any of them. A test build's
-# wizard claims a CI name. For a release's, the run first claims the production name of the register's hidden test
-# establishment with APS's token, which only that name needs, and the wizard takes that claim; the suite then gets a
-# real certificate. Either way the run releases the name at its end with APS's token. With a `previous` release, the
+# wizard claims a CI name. For a release's, the run first claims the production name of the register's hidden
+# test establishment with APS's token, which only that name needs, and the wizard takes that claim; the suite
+# then gets a real certificate. The upgrade path claims the register's first test establishment, the one whose
+# code the previous release's own install resolves, and the from-scratch acceptance the second, so a cut's two
+# certificate-issuing jobs never spend one name's Let's Encrypt budget (#208). Either way the run releases the
+# name at its end with APS's token. With a `previous` release, the
 # run is the upgrade path (#58): the previous release is installed first and then upgraded to the one under test
 # (aps/acceptance/run.sh documents it). With `memory`, the VM is that many GiB instead of the bootstrap's floor: a
 # run whose server must be bigger, such as the upgrade path from a build with «IA local» on (#168). A clean machine's
@@ -100,19 +103,25 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: aps/name-service/deploy.sh ci
-      - name: Claim the test establishment's production name with APS's token, for the wizard to take (a release only)
+      - name: Claim a test establishment's production name with APS's token, for the wizard to take (a release only)
         id: claim
         if: env.TEST_BUILD != 'true'
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          PREVIOUS: ${{ inputs.previous }}
         run: |
           tests="$(python3 -I aps/provisionador/deis.py tests)"
           mapfile -t codes < <(jq -r 'keys[]' <<< "$tests")
-          [ "${#codes[@]}" -eq 1 ] || { echo "::error::The register has ${#codes[@]} test establishments, not one."; exit 1; }
-          echo "code=${codes[0]}" >> "$GITHUB_OUTPUT"
+          [ "${#codes[@]}" -eq 2 ] || { echo "::error::The register has ${#codes[@]} test establishments, not the two a release's jobs claim one each of."; exit 1; }
+          # A cut's two certificate-issuing jobs never spend one name's Let's Encrypt budget (#208): the upgrade
+          # path installs the previous release first, whose own wizard resolves the register's first test
+          # establishment alone, so it claims that one and the from-scratch acceptance the second.
+          index=1 # the from-scratch acceptance claims the second test establishment
+          [ -z "$PREVIOUS" ] || index=0 # an upgrade path claims the first: the previous release's install resolves it
+          echo "code=${codes[$index]}" >> "$GITHUB_OUTPUT"
           claim="$RUNNER_TEMP/acceptance/claim.json" # the credential: on the runner alone, never in the log
           mkdir -p "${claim%/*}"
-          if ! (umask 077; aps/name-service/names.sh production claim "${codes[0]}" > "$claim"); then
+          if ! (umask 077; aps/name-service/names.sh production claim "${codes[$index]}" > "$claim"); then
             echo "::error::The production name service refused the claim: $(jq -r '.error // empty' "$claim" 2> /dev/null)"
             exit 1
           fi
