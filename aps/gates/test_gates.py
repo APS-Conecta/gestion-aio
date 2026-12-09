@@ -1238,6 +1238,140 @@ class CiQueueGate(unittest.TestCase):
         self.assertIn("aps/name-service/queue.sh is missing", out)
 
 
+class TestEstablishmentsGate(unittest.TestCase):
+    """aps/gates/test-establishments.py: a release's two certificate-issuing jobs claim the register's two test
+    establishments — the upgrade path the first, which the previous release's own install resolves, and the
+    from-scratch acceptance the second (#208) — so the two never spend one name's Let's Encrypt
+    duplicate-certificate budget. The register holds the two; the acceptance workflow's claim step selects
+    between them by the run's previous release."""
+
+    WORKFLOW = ".github/workflows/aps-acceptance.yml"
+    REGISTER = "aps/deis/establecimientos-prueba.csv"
+
+    def gate(self, edits=None, tests=None):
+        """The gate's exit code and output on the committed workflow and register, with each file's (old, new)
+        applied and the register's test establishments replaced by the `tests` text when given."""
+        texts = {
+            self.WORKFLOW: (REPO / self.WORKFLOW).read_text(encoding="utf-8"),
+            "aps/provisionador/deis.py": (
+                REPO / "aps" / "provisionador" / "deis.py"
+            ).read_text(encoding="utf-8"),
+            "aps/deis/establecimientos-deis-2026-07-23.csv": (
+                REPO / "aps" / "deis" / "establecimientos-deis-2026-07-23.csv"
+            ).read_text(encoding="utf-8"),
+            self.REGISTER: (REPO / self.REGISTER).read_text(encoding="utf-8"),
+        }
+        if tests is not None:
+            texts[self.REGISTER] = tests
+        for rel, pairs in (edits or {}).items():
+            for old, new in pairs:
+                self.assertEqual(texts[rel].count(old), 1, f"{rel} holds {old!r} once")
+                texts[rel] = texts[rel].replace(old, new)
+        repo = Repo(texts)
+        try:
+            return run_gate("test-establishments.py", repo)
+        finally:
+            repo.close()
+
+    def committed(self):
+        """The gate's exit code and output on the committed tree."""
+        r = subprocess.run(
+            [
+                sys.executable,
+                "-I",
+                str(GATES / "test-establishments.py"),
+                "--repo",
+                str(REPO),
+            ],
+            capture_output=True,
+            check=False,
+            text=True,
+        )
+        return r.returncode, r.stdout + r.stderr
+
+    def test_the_committed_tree_passes(self):
+        code, out = self.committed()
+        self.assertEqual(code, 0, out)
+
+    def test_one_test_establishment_fails(self):
+        lines = (
+            (REPO / self.REGISTER).read_text(encoding="utf-8").splitlines(keepends=True)
+        )
+        code, out = self.gate(tests="".join(lines[:2]))
+        self.assertEqual(code, 1, out)
+        self.assertIn("the register's test establishments are 1, not the two", out)
+
+    def test_test_establishments_sharing_a_slug_fail(self):
+        lines = (
+            (REPO / self.REGISTER).read_text(encoding="utf-8").splitlines(keepends=True)
+        )
+        first = lines[1].split(",", 1)[0]
+        second = str(int(first) + 1)
+        sharing = (
+            lines[1]
+            .replace(f"{first},", f"{second},")
+            .replace(
+                "Centro de Salud Familiar Prueba APS Conecta",
+                "CESFAM Prueba APS Conecta",
+            )
+        )
+        code, out = self.gate(tests="".join(lines[:2]) + sharing)
+        self.assertEqual(code, 1, out)
+        self.assertIn("the register's test table cannot be built", out)
+        self.assertIn(second, out)
+
+    def test_a_claim_step_ignoring_the_previous_release_fails(self):
+        code, out = self.gate(
+            {
+                self.WORKFLOW: (
+                    (
+                        "          PREVIOUS: ${{ inputs.previous }}\n        run: |\n",
+                        "        run: |\n",
+                    ),
+                    (
+                        (
+                            "          index=1 # the from-scratch acceptance claims the second test establishment\n"
+                            '          [ -z "$PREVIOUS" ] || index=0 # an upgrade path claims the first:'
+                            " the previous release's install resolves it\n"
+                        ),
+                        "          index=0\n",
+                    ),
+                )
+            }
+        )
+        self.assertEqual(code, 1, out)
+        self.assertIn("claims a test establishment's name whatever the run", out)
+
+    def test_the_upgrade_path_claiming_the_second_establishment_fails(self):
+        code, out = self.gate(
+            {
+                self.WORKFLOW: (
+                    (
+                        "index=1 # the from-scratch acceptance claims the second test establishment",
+                        "index=0 # the from-scratch acceptance claims the first test establishment",
+                    ),
+                    ('[ -z "$PREVIOUS" ] || index=0', '[ -z "$PREVIOUS" ] || index=1'),
+                )
+            }
+        )
+        self.assertEqual(code, 1, out)
+        self.assertIn(
+            "no longer claims the register's first test establishment on the upgrade path",
+            out,
+        )
+
+    def test_the_claim_step_gone_fails(self):
+        code, out = self.gate(
+            {
+                self.WORKFLOW: (
+                    ("names.sh production claim", "names.sh production release"),
+                )
+            }
+        )
+        self.assertEqual(code, 1, out)
+        self.assertIn("no step claims a test establishment's production name", out)
+
+
 class DockerPackages(unittest.TestCase):
     """aps/bootstrap/install.sh: Docker's packages for a system, as its docker_repo names them. A derivative takes the
     Ubuntu or Debian release it is built on, as its own codename has no packages."""

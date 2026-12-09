@@ -40,7 +40,7 @@
 # Provisionador's journal (the name's credential, AIO's passphrase, its secrets and the first passwords blanked out) and
 # the disk usage, and the workflow attaches it to the run. In a test build, the check that has the wizard claim a CI
 # name writes its DEIS code as code= to $GITHUB_OUTPUT first, and the workflow releases it; a release's workflow claims
-# the test establishment's production name before run.sh, the wizard takes that claim, and the workflow releases it.
+# a test establishment's production name before run.sh, the wizard takes that claim, and the workflow releases it.
 # A test build gets a staging certificate and the checks trust the staging roots alone (browser.py); a release's
 # candidate gets a real one, which the system's real roots alone verify.
 # The VM has the Model's minimum server (#162's limits table: 12 GiB of memory on x86_64 with AVX2), the most any

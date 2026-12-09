@@ -6,8 +6,8 @@ its fingerprint is the printed one. The operator reaches «Centro», under a hea
 page in the brand fonts with no console error and no content-security-policy violation, the wizard's screenshot for the
 release. A test build's run chooses a centre there, picked so concurrent runs claim different names under the name
 service's CI deployment, and writes its DEIS code to $GITHUB_OUTPUT before the claim, so the run releases it. A
-release's run never holds a real establishment's production name: before the one command it claimed the name of the
-register's test establishment with APS's token (aps-acceptance.yml). The check hands that claim to the machine
+release's run never holds a real establishment's production name: before the one command it claimed the name of one
+of the register's test establishments with APS's token (aps-acceptance.yml). The check hands that claim to the machine
 root-only, where the suite port takes it instead of claiming, sends the test establishment, which «Centro» never lists,
 to the wizard's API, and the page resumes at «Dirección». «Dirección» shows the centre's name from the slug table, with
 nothing to edit, claims it by itself and says so. The claim's credential is stored root-only on the machine (run.sh
