@@ -19,11 +19,11 @@ const LIMITS = { perIpPerDay: 3, perWeek: 50 } // production's, from wrangler.js
 const DAY = 86_400_000
 const MANY = Object.fromEntries(Array.from({ length: 60 }, (_, i) => [String(999100 + i), `centro-${i}`]))
 
-function deployment({ suffix = 'gestion.apsconecta.cl', table = SLUGS, tests = {} } = {}) {
+function deployment({ suffix = 'gestion.apsconecta.cl', table = SLUGS, tests = {}, testsOpen = false } = {}) {
 	const cloudflare = fakeCloudflare({ token: TOKEN, zone: ZONE })
 	const storage = fakeStorage()
 	const clock = { ms: 0 }
-	const start = (slugs) => nameService({ storage, fetch: cloudflare.fetch, token: TOKEN, zone: ZONE, suffix, slugs, tests, claimLimits: LIMITS, now: () => clock.ms })
+	const start = (slugs) => nameService({ storage, fetch: cloudflare.fetch, token: TOKEN, zone: ZONE, suffix, slugs, tests, testsOpen, claimLimits: LIMITS, now: () => clock.ms })
 	let serve = start(table)
 	const post = async (path, body, headers = {}) => {
 		const response = await serve(new Request(ORIGIN + path, {
@@ -152,6 +152,32 @@ test("a test establishment's code claims its name only with APS's token; a liste
 	assert.deepEqual([body.name, body.username], ['cesfam-prueba.gestion.apsconecta.cl', '999009'])
 	assert.equal((await names.claim('999001')).body.name, CASTANOS)
 	assert.equal((await names.post('/claim', { code: '999002' }, aps)).body.name, ESTRECHO)
+})
+
+test('an open deployment claims a test row without the token, and its own re-claim frees and replaces the hold', async () => {
+	const names = deployment({ tests: { 999009: 'cesfam-prueba' }, testsOpen: true })
+	const client = { 'CF-Connecting-IP': '198.51.100.1' }
+	const first = (await names.post('/claim', { code: '999009' }, client)).body
+	assert.equal(first.name, 'cesfam-prueba.gestion.apsconecta.cl')
+	await names.post('/address', { address: '192.168.1.10' }, names.as(first))
+	await names.post('/update', { subdomain: first.subdomain, txt: CHALLENGE(1) }, names.as(first))
+	const second = (await names.post('/claim', { code: '999009' }, { ...client, 'CF-Connecting-IP': '198.51.100.2' })).body
+	assert.notEqual(second.password, first.password)
+	assert.deepEqual(names.cloudflare.records(), [], 'the replaced hold leaves no records')
+	assert.equal((await names.post('/address', { address: '10.0.0.9' }, names.as(second))).status, 200)
+	assert.equal((await names.post('/address', { address: '10.0.0.8' }, names.as(first))).status, 401, 'the replaced credential is dead')
+})
+
+test("an open deployment never replaces a listed code's hold; a closed one keeps the token gate and the hold", async () => {
+	const open = deployment({ tests: { 999009: 'cesfam-prueba' }, testsOpen: true })
+	assert.equal((await open.claim('999001')).status, 201)
+	assert.equal((await open.claim('999001')).status, 409, 'a listed code holds once, open or not')
+	const closed = deployment({ tests: { 999009: 'cesfam-prueba' } })
+	const client = { 'CF-Connecting-IP': '198.51.100.1' }
+	assert.equal((await closed.post('/claim', { code: '999009' }, client)).status, 401)
+	const aps = { ...client, Authorization: `Bearer ${TOKEN}` }
+	assert.equal((await closed.post('/claim', { code: '999009' }, aps)).status, 201)
+	assert.equal((await closed.post('/claim', { code: '999009' }, aps)).status, 409, 'a closed deployment keeps the hold')
 })
 
 test('storage keeps only a hash of the credential', async () => {

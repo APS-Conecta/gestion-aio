@@ -58,6 +58,53 @@ class NameServiceAnswers(unittest.TestCase):
             self.message("/address", refusal(429)), suite.REFUSED.format(code=429)
         )
 
+    def test_the_release_sends_the_stored_credential_for_its_own_name_and_drops_the_credential(
+        self,
+    ):
+        self.suite.credential.write_text(
+            json.dumps(
+                {
+                    "name": "cesfam-prueba.gestion.apsconecta.cl",
+                    "username": "999009",
+                    "password": "the-credentials-password",
+                    "subdomain": "cesfam-prueba",
+                    "server_url": "https://names.test",
+                }
+            ),
+            encoding="utf-8",
+        )
+        seen = {}
+
+        class Answer:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                return False
+
+            def read(self):
+                return b'{"name": "cesfam-prueba.gestion.apsconecta.cl"}'
+
+        def urlopen(request, **_):
+            seen["path"] = request.full_url
+            seen["body"] = json.loads(request.data)
+            seen["headers"] = {k.lower(): v for k, v in request.header_items()}
+            return Answer()
+
+        with mock.patch("suite.urllib.request.urlopen", side_effect=urlopen):
+            self.assertEqual(self.suite.free(), "cesfam-prueba.gestion.apsconecta.cl")
+        self.assertEqual(seen["path"], "https://names.test/release")
+        self.assertEqual(seen["body"], {"code": "999009"})
+        self.assertEqual(seen["headers"]["x-api-user"], "999009")
+        self.assertEqual(seen["headers"]["x-api-key"], "the-credentials-password")
+        self.assertFalse(self.suite.credential.exists())
+
+    def test_a_release_without_a_stored_claim_answers_none_without_asking(self):
+        with mock.patch(
+            "suite.urllib.request.urlopen", side_effect=AssertionError("no request")
+        ):
+            self.assertIsNone(self.suite.free())
+
     def test_any_other_refusal_names_its_status_and_asks_to_contact_aps_conecta(self):
         for code in (400, 401, 403, 404):
             self.assertEqual(
