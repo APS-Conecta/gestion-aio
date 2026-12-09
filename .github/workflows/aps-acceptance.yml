@@ -58,10 +58,8 @@ jobs:
     name: The one command on a fresh Debian 12 VM
     runs-on: ubuntu-24.04
     timeout-minutes: 360 # the wait for the CI queue's turn comes before the run, and can outlast it
-    # Every test build shares the name service's one CI deployment, and every release the test establishment's
-    # production name: one deploy-and-claim, or claim, at a time. A test build takes its turn on the CI queue
-    # itself (aps/name-service/queue.sh) — a GitHub group keeps only one pending job, and a newer waiter would
-    # cancel the older one (#181) — so its group is this run's alone; a release still queues on the one name.
+    # A test build waits for the CI queue's turn, not in this group — the step that takes the turn says
+    # why (#181) — so its group is this run's alone.
     concurrency:
       group: ${{ startsWith(inputs.tag, 'v0.0.0-ci.') && format('aps-acceptance-{0}', github.run_id) || 'aps-acceptance-production-name' }}
       cancel-in-progress: false
