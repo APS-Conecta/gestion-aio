@@ -47,6 +47,9 @@ function deployment({ suffix = 'gestion.apsconecta.cl', table = SLUGS, tests = {
 		release: (code, token = TOKEN) => post('/release', { code }, { Authorization: `Bearer ${token}` }),
 		/** A release with a credential, in the headers /address and /update take, instead of APS's token. */
 		releaseAs: (credential, code = credential.username) => post('/release', { code }, as(credential)),
+		/** The CI queue's turn, taken or given back with APS's token. */
+		queue: (holder, minutes, token = TOKEN) => post('/queue', { holder, minutes }, { Authorization: `Bearer ${token}` }),
+		unqueue: (holder, token = TOKEN) => post('/unqueue', { holder }, { Authorization: `Bearer ${token}` }),
 	}
 }
 
@@ -353,4 +356,63 @@ test('unknown paths, other methods and bodies that are not JSON are refused', as
 	assert.equal((await names.post('/claim', '{not json')).status, 400)
 	const get = await names.serve(new Request(`${ORIGIN}/claim`))
 	assert.equal(get.status, 405)
+})
+
+test("the CI queue's turn is taken with APS's token and held until its holder gives it back", async () => {
+	const names = deployment()
+	assert.equal((await names.queue('certificate-46728.1', 30, 'a-wrong-token')).status, 401)
+	assert.equal((await names.unqueue('certificate-46728.1', 'a-wrong-token')).status, 401)
+	assert.equal((await names.post('/queue', { holder: 'certificate-46728.1', minutes: 30 })).status, 401)
+	let { status, body } = await names.queue('certificate-46728.1', 30)
+	assert.equal(status, 200)
+	assert.deepEqual(body, { holder: 'certificate-46728.1', until: 30 * 60_000 })
+	;({ status, body } = await names.queue('acceptance-46732.1', 30))
+	assert.equal(status, 409)
+	assert.deepEqual(body, { holder: 'certificate-46728.1', until: 30 * 60_000 })
+	assert.equal((await names.queue('certificate-46728.1', 30)).status, 200, 'the holder takes it again')
+	assert.equal((await names.unqueue('acceptance-46732.1')).status, 404, 'another holder cannot give it back')
+	assert.equal((await names.queue('acceptance-46732.1', 30)).status, 409, 'and the holder keeps it')
+	assert.equal((await names.unqueue('certificate-46728.1')).status, 200)
+	assert.equal((await names.queue('acceptance-46732.1', 30)).status, 200)
+	assert.deepEqual(names.cloudflare.records(), [], 'the queue touches no DNS')
+})
+
+test("the CI queue's turn survives a redeploy, and one nobody gives back expires with its minutes", async () => {
+	const names = deployment()
+	await names.queue('certificate-46728.1', 30)
+	names.restart()
+	let { status, body } = await names.queue('acceptance-46732.1', 30)
+	assert.equal(status, 409, 'a redeploy keeps the turn')
+	assert.deepEqual(body, { holder: 'certificate-46728.1', until: 30 * 60_000 })
+	names.clock.ms += 30 * 60_000
+	;({ status, body } = await names.queue('acceptance-46732.1', 20))
+	assert.equal(status, 200, 'the expired turn is taken over')
+	assert.deepEqual(body, { holder: 'acceptance-46732.1', until: 30 * 60_000 + 20 * 60_000 })
+	assert.equal((await names.unqueue('certificate-46728.1')).status, 404, 'the dead holder cannot give the new one\'s turn back')
+	assert.equal((await names.queue('certificate-46728.1', 30)).status, 409, 'the new holder keeps it')
+})
+
+test('a turn is {"holder": "<name>", "minutes": <n>} and giving it back is {"holder": "<name>"}', async () => {
+	const names = deployment()
+	const as = { Authorization: `Bearer ${TOKEN}` }
+	for (const body of [
+		{},
+		{ holder: 'a-run' },
+		{ holder: 'a-run', minutes: 30, extra: 1 },
+		{ holder: 'a-run', minutes: '30' },
+		{ holder: 'a-run', minutes: 0 },
+		{ holder: 'a-run', minutes: 1441 },
+		{ holder: '', minutes: 30 },
+		{ holder: 7, minutes: 30 },
+	]) {
+		const { status, body: answer } = await names.post('/queue', body, as)
+		assert.equal(status, 400, JSON.stringify(body))
+		assert.match(answer.error, /a turn is/)
+	}
+	for (const body of [{}, { holder: 'a-run', extra: 1 }, { holder: '' }, { holder: 7 }]) {
+		const { status, body: answer } = await names.post('/unqueue', body, as)
+		assert.equal(status, 400, JSON.stringify(body))
+		assert.match(answer.error, /giving a turn back is/)
+	}
+	assert.equal((await names.post('/queue', { holder: 'a-run', minutes: 1440 }, as)).status, 200, 'a whole day is the longest turn')
 })
