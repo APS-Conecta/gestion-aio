@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # SPDX-FileCopyrightText: 2026 APS Conecta
 # SPDX-License-Identifier: AGPL-3.0-or-later
-# The static gates, the wizard-API tests and the name-service API tests, exactly as CI runs them on every PR.
+# The static gates, the wizard-API tests and the name-service API tests, exactly as CI runs them on every PR and
+# nightly (aps-gates.yml), which defines the triggers.
 # Run from anywhere inside the repo.
 set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
@@ -14,6 +15,7 @@ python3 -I aps/gates/release.py
 python3 -I aps/gates/ci-queue.py
 python3 -I aps/gates/maintenance_window.py
 python3 -I aps/gates/pins.py
+python3 -I aps/gates/store.py
 aps/gates/style.sh
 python3 -I aps/provisionador/deis.py slugs > /dev/null
 python3 -I -B -m unittest discover -s aps/provisionador

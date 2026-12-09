@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """Behaviour of the static gates and the release bundle, driven through their command lines."""
 
+import http.server
 import json
 import os
 import re
@@ -12,6 +13,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from typing import ClassVar
@@ -507,6 +509,205 @@ class PinsGate(unittest.TestCase):
                     f"aps/provisionador/model.json: {model} is not pinned by its tag and digest",
                     out,
                 )
+
+
+class StandIn(http.server.BaseHTTPRequestHandler):
+    """The three services the store gate asks, each serving what its test set up: the app store's list of apps, the
+    image registry's token, manifests and config, and GitHub's latest-release redirects. The answers live on the
+    server each test starts, in its `answers`: (method, path): (status, headers, body)."""
+
+    def log_message(self, *args):
+        pass  # the stand-in answers, not chats
+
+    def _answer(self):
+        status, headers, body = self.server.answers.get(
+            (self.command, self.path.split("?", 1)[0]), (404, {}, b"")
+        )
+        self.send_response(status)
+        for name, value in headers.items():
+            self.send_header(name, value)
+        self.end_headers()
+        if self.command != "HEAD" and body:
+            self.wfile.write(body)
+
+    do_GET = do_HEAD = _answer
+
+
+class StoreGate(unittest.TestCase):
+    """The store gate: the store never offers a fork app's id above that fork's newest App release, for the
+    Nextcloud version the release's thin image runs. update-apps updates the manifest's store apps alone, but AIO's
+    Nextcloud entrypoint still runs `occ app:update --all` on Saturdays, and Nextcloud replaces any app whose id the
+    store offers above the version installed, wherever that copy came from: the gate — on every PR and nightly — is
+    the alarm that a fork needs a release above the store's."""
+
+    NAME = "nextcloud-releases/aio-nextcloud"  # the thin image's base, as its FROM line names it
+    LIST = "sha256:" + "1" * 64  # the amd64 image list the registry serves
+    IMAGE = "sha256:" + "2" * 64  # the amd64 image's manifest
+    CONFIG = "sha256:" + "3" * 64  # the image's config, which names the version
+    MANIFEST: ClassVar[list] = [
+        {
+            "id": "intravox",
+            "name": "Inicio",
+            "source": "fork",
+            "repo": "APS-Conecta/IntraVox",
+        },
+        {"id": "groupfolders", "name": "Carpetas de equipo", "source": "store"},
+    ]
+
+    def gate(
+        self, manifest, store, tags, env=("NEXTCLOUD_VERSION=34.0.5",), apps_url=None
+    ):
+        """Runs the store gate on a repo whose manifest and thin image `manifest` and the FROM line name, against a
+        local stand-in for the store (the list `store`), the registry (the image config's `env`) and GitHub (each
+        repo's latest release tag in `tags`); `apps_url` overrides where the store's list is asked. Returns the exit
+        code and what the gate printed."""
+        repo = Repo(
+            {
+                "aps/provisionador/apps.json": json.dumps(manifest),
+                "aps/images/nextcloud/Dockerfile": f"FROM ghcr.io/{self.NAME}:20261029_150718@{self.LIST}\n",
+            }
+        )
+        self.addCleanup(repo.close)
+        answers = {
+            ("GET", "/apps.json"): (200, {}, json.dumps(store).encode()),
+            ("GET", "/token"): (200, {}, b'{"token": "ci"}'),
+            ("GET", f"/v2/{self.NAME}/manifests/{self.LIST}"): (
+                200,
+                {},
+                json.dumps(
+                    {
+                        "manifests": [
+                            {
+                                "digest": self.IMAGE,
+                                "platform": {"architecture": "amd64"},
+                            }
+                        ]
+                    }
+                ).encode(),
+            ),
+            ("GET", f"/v2/{self.NAME}/manifests/{self.IMAGE}"): (
+                200,
+                {},
+                json.dumps({"config": {"digest": self.CONFIG}}).encode(),
+            ),
+            ("GET", f"/v2/{self.NAME}/blobs/{self.CONFIG}"): (
+                200,
+                {},
+                json.dumps({"config": {"Env": list(env)}}).encode(),
+            ),
+        }
+        for slug, tag in tags.items():
+            # urllib follows the latest-release redirect with a GET, as redirects turn HEAD into GET
+            answers[("HEAD", f"/{slug}/releases/latest")] = (
+                302,
+                {"Location": f"/{slug}/releases/tag/{tag}"},
+                b"",
+            )
+            for method in ("GET", "HEAD"):
+                answers[(method, f"/{slug}/releases/tag/{tag}")] = (
+                    200,
+                    {},
+                    b"",
+                )
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), StandIn)
+        server.answers = answers
+        self.addCleanup(server.server_close)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        origin = f"http://127.0.0.1:{server.server_address[1]}"
+        r = subprocess.run(
+            [
+                sys.executable,
+                "-I",
+                str(GATES / "store.py"),
+                "--repo",
+                str(repo.path),
+                "--apps-url",
+                apps_url or f"{origin}/apps.json",
+                "--registry",
+                origin,
+                "--github",
+                origin,
+            ],
+            capture_output=True,
+            check=False,
+            text=True,
+        )
+        return r.returncode, r.stdout + r.stderr
+
+    def release(self, version, spec=">=32 <=35", nightly=False):
+        return {
+            "version": version,
+            "rawPlatformVersionSpec": spec,
+            "isNightly": nightly,
+        }
+
+    def test_the_store_below_the_forks_newest_release_passes(self):
+        code, out = self.gate(
+            self.MANIFEST,
+            [{"id": "intravox", "releases": [self.release("3.2.0")]}],
+            {"APS-Conecta/IntraVox": "v3.2.3"},
+        )
+        self.assertEqual(code, 0, out)
+
+    def test_a_fork_the_store_does_not_list_passes(self):
+        code, out = self.gate(
+            self.MANIFEST,
+            [{"id": "groupfolders", "releases": [self.release("9.0.4")]}],
+            {"APS-Conecta/IntraVox": "v3.2.3"},
+        )
+        self.assertEqual(code, 0, out)
+
+    def test_the_store_above_the_forks_newest_release_fails_naming_it_and_both_versions(
+        self,
+    ):
+        code, out = self.gate(
+            self.MANIFEST,
+            [{"id": "intravox", "releases": [self.release("3.3.0")]}],
+            {"APS-Conecta/IntraVox": "v3.2.3"},
+        )
+        self.assertEqual(code, 1, out)
+        for expected in ("intravox", "3.3.0", "v3.2.3", "34.0.5"):
+            self.assertIn(expected, out)
+
+    def test_a_release_the_nextcloud_version_does_not_admit_never_counts(self):
+        # the store's 4.0.0 starts at Nextcloud 35: the release's 34.0.5 does not see it
+        code, out = self.gate(
+            self.MANIFEST,
+            [{"id": "intravox", "releases": [self.release("4.0.0", spec=">=35 <=35")]}],
+            {"APS-Conecta/IntraVox": "v3.2.3"},
+        )
+        self.assertEqual(code, 0, out)
+
+    def test_the_upper_bound_nextcloud_ignores_does_not_save_the_fork(self):
+        # Nextcloud's fetcher reads the platform's lower bound alone, so a release bounded "<=33" still comes to 34
+        code, out = self.gate(
+            self.MANIFEST,
+            [{"id": "intravox", "releases": [self.release("3.4.0", spec=">=32 <=33")]}],
+            {"APS-Conecta/IntraVox": "v3.2.3"},
+        )
+        self.assertEqual(code, 1, out)
+
+    def test_a_prerelease_or_a_nightly_above_the_fork_never_counts(self):
+        releases = [
+            self.release("3.4.0-rc.1"),
+            self.release("3.3.0", nightly=True),
+        ]
+        code, out = self.gate(
+            self.MANIFEST,
+            [{"id": "intravox", "releases": releases}],
+            {"APS-Conecta/IntraVox": "v3.2.3"},
+        )
+        self.assertEqual(code, 0, out)
+
+    def test_a_store_that_does_not_answer_fails_the_gate_naming_it(self):
+        code, out = self.gate(
+            self.MANIFEST,
+            [{"id": "intravox", "releases": [self.release("3.2.0")]}],
+            {"APS-Conecta/IntraVox": "v3.2.3"},
+            apps_url="http://127.0.0.1:9/apps.json",
+        )
+        self.assertEqual(code, 1, out)
+        self.assertIn("the app store did not answer", out)
 
 
 class AioStartAnswer(unittest.TestCase):

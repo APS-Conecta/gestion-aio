@@ -7,6 +7,11 @@ on:
     types: [opened, synchronize, reopened, edited]
   push:
     branches: [main]
+  schedule:
+    # The store gate asks each night, before AIO's 06:00 UTC backup window, whether the store now offers a fork
+    # app's id above that fork's newest App release: upstream can publish at any time, and on Saturdays AIO's
+    # Nextcloud entrypoint updates every app whatever the Provisionador does.
+    - cron: "37 4 * * *"
 
 permissions:
   contents: read
