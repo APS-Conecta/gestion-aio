@@ -5,10 +5,14 @@
 The register is aps/deis/establecimientos-deis-<date>.csv; the date in its name is its provenance.
 Beside it, establecimientos-prueba.csv holds APS Conecta's test establishments, in the same columns, under codes
 outside DEIS's: they have names and the API takes their codes, as a release's acceptance runs send them, but the
-search never lists them on a release; a test build's search lists them, for the dev sandbox to pick (#214). Run as `deis.py slugs [<directory>]`, it prints the slug table of the listed establishments (DEIS
-code to slug, as JSON) that the name service bundles; as `deis.py tests [<directory>]`, the test establishments'
-table, whose names the name service gives with APS's token alone. Either fails when two codes, test ones included,
-share a slug, or a test establishment has a DEIS code.
+search never lists them on a release; a test build's search lists them, for the dev sandbox to pick (#214).
+Beside it again, establecimientos-corte.csv, in the same columns, holds the cut establishments: a release's two
+acceptance jobs claim their rows alone, with APS's token on every deployment (#218), so no other claimant — the
+dev sandbox's runs among them — shares their names' Let's Encrypt budget. Run as `deis.py slugs [<directory>]`, it
+prints the slug table of the listed establishments (DEIS code to slug, as JSON) that the name service bundles; as
+`deis.py tests [<directory>]`, the test establishments' table, whose names the name service gives with APS's token
+alone; as `deis.py cuts [<directory>]`, the cut establishments' table, a release's two jobs alone. Each fails when
+two codes, test and cut ones included, share a slug, or a test or cut establishment has a DEIS code.
 """
 
 import argparse
@@ -52,6 +56,7 @@ TYPES = {
 }
 SEARCH_LIMIT = 50
 TESTS = "establecimientos-prueba.csv"  # beside the register: test establishments, hidden from the search
+CUTS = "establecimientos-corte.csv"  # beside it again: the cut rows, a release's two jobs' alone (#218)
 
 
 def fold(text):
@@ -177,16 +182,29 @@ class Register:
         self.listed = sorted(csv_rows(path), key=lambda r: fold(r["nombre"]))
         test_path = path.with_name(TESTS)
         tests = csv_rows(test_path) if test_path.exists() else []
+        cut_path = path.with_name(CUTS)
+        cuts = csv_rows(cut_path) if cut_path.exists() else []
         clashing = sorted(
-            {r["codigo"] for r in tests} & {r["codigo"] for r in self.listed}
+            {r["codigo"] for r in tests + cuts} & {r["codigo"] for r in self.listed}
         )
         if clashing:
             raise ValueError(
-                f"test establishments with a DEIS code: {', '.join(clashing)}"
+                f"test or cut establishments with a DEIS code: {', '.join(clashing)}"
+            )
+        crossed = sorted({r["codigo"] for r in tests} & {r["codigo"] for r in cuts})
+        if crossed:
+            raise ValueError(
+                f"cut establishments that are test ones: {', '.join(crossed)}"
             )
         self.test_codes = [r["codigo"] for r in tests]
-        self.rows = self.listed + tests
-        self.by_code = {r["codigo"]: r for r in self.rows}
+        self.cut_codes = [r["codigo"] for r in cuts]
+        self.rows = (
+            self.listed + tests
+        )  # what a search may list: the public rows, and on a test build the test ones
+        self.every = (
+            self.rows + cuts
+        )  # everything the register holds: what by_code resolves and the slug table spans
+        self.by_code = {r["codigo"]: r for r in self.every}
 
     def facets(self):
         """The regions, comunas and types the search filters offer."""
@@ -231,23 +249,28 @@ class Register:
 def main():
     parser = argparse.ArgumentParser(
         description="Print the slug table of the newest DEIS register's listed "
-        "establishments (slugs) or of its test establishments (tests)."
+        "establishments (slugs), of its test establishments (tests) or of its "
+        "cut establishments (cuts)."
     )
-    parser.add_argument("command", choices=["slugs", "tests"])
+    parser.add_argument("command", choices=["slugs", "tests", "cuts"])
     parser.add_argument(
         "directory", nargs="?", default=Path(__file__).resolve().parents[1] / "deis"
     )
     args = parser.parse_args()
     try:
         register = Register(newest(args.directory))
-        table = slugs(register.rows)
+        table = slugs(register.every)
     except ValueError as e:
         print(f"deis: {e}", file=sys.stderr)
         return 1
-    tests = args.command == "tests"
+    groups = {
+        "slugs": {r["codigo"] for r in register.listed},
+        "tests": set(register.test_codes),
+        "cuts": set(register.cut_codes),
+    }
     print(
         json.dumps(
-            {c: s for c, s in table.items() if (c in register.test_codes) == tests},
+            {c: s for c, s in table.items() if c in groups[args.command]},
             indent=0,
             sort_keys=True,
         )

@@ -19,11 +19,11 @@ const LIMITS = { perIpPerDay: 3, perWeek: 50 } // production's, from wrangler.js
 const DAY = 86_400_000
 const MANY = Object.fromEntries(Array.from({ length: 60 }, (_, i) => [String(999100 + i), `centro-${i}`]))
 
-function deployment({ suffix = 'gestion.apsconecta.cl', table = SLUGS, tests = {}, testsOpen = false } = {}) {
+function deployment({ suffix = 'gestion.apsconecta.cl', table = SLUGS, tests = {}, cuts = {}, testsOpen = false } = {}) {
 	const cloudflare = fakeCloudflare({ token: TOKEN, zone: ZONE })
 	const storage = fakeStorage()
 	const clock = { ms: 0 }
-	const start = (slugs) => nameService({ storage, fetch: cloudflare.fetch, token: TOKEN, zone: ZONE, suffix, slugs, tests, testsOpen, claimLimits: LIMITS, now: () => clock.ms })
+	const start = (slugs) => nameService({ storage, fetch: cloudflare.fetch, token: TOKEN, zone: ZONE, suffix, slugs, tests, cuts, testsOpen, claimLimits: LIMITS, now: () => clock.ms })
 	let serve = start(table)
 	const post = async (path, body, headers = {}) => {
 		const response = await serve(new Request(ORIGIN + path, {
@@ -52,6 +52,23 @@ function deployment({ suffix = 'gestion.apsconecta.cl', table = SLUGS, tests = {
 		unqueue: (holder, token = TOKEN) => post('/unqueue', { holder }, { Authorization: `Bearer ${token}` }),
 	}
 }
+
+test("a cut establishment's code claims its name only with APS's token, on every deployment", async () => {
+	const aps = { 'CF-Connecting-IP': '198.51.100.1', Authorization: `Bearer ${TOKEN}` }
+	const client = { 'CF-Connecting-IP': '198.51.100.1' }
+	const CUT = { 999019: 'cesfam-prueba-instalacion' }
+	for (const open of [false, true]) {
+		const names = deployment({ cuts: CUT, testsOpen: open })
+		const refused = await names.post('/claim', { code: '999019' }, client)
+		assert.equal(refused.status, 401, 'the cut rows never open, whatever the deployment')
+		const { status, body } = await names.post('/claim', { code: '999019' }, aps)
+		assert.equal(status, 201, body.error)
+		assert.deepEqual([body.name, body.username], ['cesfam-prueba-instalacion.gestion.apsconecta.cl', '999019'])
+		const again = await names.post('/claim', { code: '999019' }, aps)
+		assert.equal(again.status, 409, 'a cut row holds its name, open or not, never replaced')
+		assert.equal((await names.release('999019')).status, 200)
+	}
+})
 
 test("a claim answers the code's name and a credential for it", async () => {
 	const names = deployment()

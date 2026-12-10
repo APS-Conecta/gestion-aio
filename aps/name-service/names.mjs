@@ -144,11 +144,12 @@ function serializer() {
  * @param root0.suffix
  * @param root0.slugs
  * @param root0.tests
+ * @param root0.cuts
  * @param root0.testsOpen
  * @param root0.claimLimits
  * @param root0.now
  */
-export function nameService({ storage, fetch, token, zone, suffix, slugs, tests = {}, testsOpen = false, claimLimits, now = Date.now }) {
+export function nameService({ storage, fetch, token, zone, suffix, slugs, tests = {}, cuts = {}, testsOpen = false, claimLimits, now = Date.now }) {
 	const dns = dnsRecords({ fetch, token, zone })
 	const exclusive = serializer()
 	const mayChange = rateLimiter(now)
@@ -181,18 +182,22 @@ export function nameService({ storage, fetch, token, zone, suffix, slugs, tests 
 		if (code === null) {
 			return answer(400, { error: 'a claim is {"code": "<DEIS code>"}' })
 		}
-		const slug = entry(slugs, code) ?? entry(tests, code)
+		const slug = entry(slugs, code) ?? entry(cuts, code) ?? entry(tests, code)
 		if (slug === undefined) {
 			return answer(404, { error: `${code} is not a DEIS code of the register` })
 		}
-		if (entry(slugs, code) === undefined && !testsOpen && !(await byAps(request))) {
-			return answer(401, { error: `${code} is a test establishment's: its name needs APS's token` })
+		if (
+			entry(slugs, code) === undefined
+			&& (entry(cuts, code) !== undefined || !testsOpen)
+			&& !(await byAps(request))
+		) {
+			return answer(401, { error: `${code} is not a public establishment's: its name needs APS's token` })
 		}
 		return exclusive('claims', async () => {
 			const own = await storage.get(codeKey(code))
 			const held = own?.slug ?? ((await storage.get(nameKey(slug))) && slug)
 			if (held) {
-				const replace = own !== undefined && testsOpen && entry(slugs, code) === undefined
+				const replace = own !== undefined && testsOpen && entry(slugs, code) === undefined && entry(cuts, code) === undefined
 				if (!replace) {
 					return answer(409, { error: `${fqdn(held)} is already claimed; APS Conecta can release it` })
 				}
