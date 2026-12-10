@@ -13,7 +13,7 @@ It also gives what checks read on the machine (AIO's configuration, the suite's 
 files, and the first password the passwords file lists for an account), makes staff accounts, signs a person in at the
 suite's login page and sends a staff member's own requests to Nextcloud, trusting the suite's roots alone. It hears a
 page's console errors, uncaught exceptions and content-security-policy violations, reads the fonts a page loaded, opens
-the custom menu and saves the release's screenshot of an app with a screen. On «Equipos» it fills the people workbook
+the custom menu. On «Equipos» it fills the people workbook
 the wizard offers and uploads a people spreadsheet, as the operator does.
 """
 
@@ -86,7 +86,7 @@ PEOPLE = (
     ),
 )
 XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-# The fixed viewport of the release's screenshots.
+# The fixed viewport of the checks' evidence screenshots.
 SHOT_VIEWPORT = {"width": 1280, "height": 900}
 # Fake media devices, granted to every page (the headless browser refuses them otherwise), whose sound and video a
 # page plays without a click.

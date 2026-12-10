@@ -42,7 +42,6 @@ SCREENS = {
     "recursos_humanos": ("heading", "Mis días"),
     "ia": ("navigation", "IA"),
 }
-MENU = "side_menu"  # the custom menu, the Suite manifest's fork APS-Conecta/side_menu
 NAVIGATION = "/ocs/v2.php/core/navigation/apps?format=json"  # the app menu's links, as Nextcloud gives a person them
 USER = "apps-prueba"
 

@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Claims or releases the name of a DEIS code in a name-service deployment and prints the answer. A claim's
 # answer holds the credential. CLOUDFLARE_API_TOKEN, when the environment has it, goes with any request as APS's
-# token: a release needs it, and so does a claim of a test establishment's name.
+# token: a release needs it, and so does a claim of a hidden establishment's name.
 # Usage: names.sh <production|ci> <claim|release> <DEIS code>
 set -euo pipefail
 usage() { echo "usage: $0 <production|ci> <claim|release> <DEIS code>" >&2; exit 2; }

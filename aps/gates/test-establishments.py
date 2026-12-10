@@ -91,7 +91,7 @@ def problems(repo):
     ]
     if not claims:
         found.append(
-            f"{WORKFLOW}: no step claims a test establishment's production name"
+            f"{WORKFLOW}: no step claims a cut establishment's production name"
         )
     for job, step in claims:
         if "PREVIOUS" not in step:
