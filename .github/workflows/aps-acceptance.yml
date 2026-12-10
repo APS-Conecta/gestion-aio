@@ -102,7 +102,7 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: aps/name-service/deploy.sh ci
-      - name: Claim a test establishment's production name with APS's token, for the wizard to take (a release only)
+      - name: Claim a cut establishment's production name with APS's token, for the wizard to take (a release only)
         id: claim
         if: env.TEST_BUILD != 'true'
         env:
@@ -115,7 +115,8 @@ jobs:
           # A release's two certificate-issuing jobs each claim a row of their own (#218): the cut rows
           # (establecimientos-corte.csv) are the release's jobs' alone — a cut never claims a test row, the dev
           # sandbox's pool — so a cut's retries never share one name's Let's Encrypt budget of five certificates
-          # per exact name per 168 hours: one certificate per job per cut, five cuts a week.
+          # per exact name per 168 hours: one certificate per job per cut, five cuts a week — ten certificates
+          # across the two rows' budgets, never one shared.
           # The upgrade path installs the previous release first, whose own wizard resolves only rows its
           # register knows: it claims the first cut row of the previous release's register, falling back, while
           # every released register predates the cut rows, to that register's first test row, the one its own
