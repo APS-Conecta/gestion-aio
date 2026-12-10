@@ -39,11 +39,6 @@ MANIFEST = json.loads(
 BY_ID = {app["id"]: app for app in MANIFEST}
 
 
-def repo_slug(app_id):
-    """The slug of the repo of the manifest's app with that id: its name under its owner."""
-    return BY_ID[app_id]["repo"].split("/")[1]
-
-
 OPTIONAL = {app["id"] for app in MANIFEST if app.get("optional")}
 STORE = [
     app["id"] for app in MANIFEST if app["source"] == "store"
