@@ -4,8 +4,8 @@
 a job makes a release «Latest» only once every check of that candidate passed: the clean-machine acceptance run, its
 upgrade from the previous release, the one command on a fresh runner, the host checks and the Speech model image's
 checks on amd64 and arm64. So a red run leaves nothing
-that the one command (releases/latest/download/install.sh) installs. That job also waits for each job that attaches
-files to the release (`gh release upload`), such as the acceptance run's screenshots, so «Latest» carries them all.
+that the one command (releases/latest/download/install.sh) installs. That job also waits for each job that
+attaches files to the release (`gh release upload`), so «Latest» carries them all.
 
 It reads the workflow's jobs as written: each job's `needs`, its `if` and its lines.
 """

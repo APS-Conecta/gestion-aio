@@ -12,9 +12,7 @@
 # releases the name at its end with APS's token. With a `previous` release, the
 # run is the upgrade path (#58): the previous release is installed first and then upgraded to the one under test
 # (aps/acceptance/run.sh documents it). With `memory`, the VM is that many GiB instead of the bootstrap's floor: a
-# run whose server must be bigger, such as the upgrade path from a build with «IA local» on (#168). A clean machine's
-# green run hands over the release's screenshots, one per app with a screen (run.sh's SHOTS), which the release
-# workflow attaches.
+# run whose server must be bigger, such as the upgrade path from a build with «IA local» on (#168).
 name: APS acceptance
 
 on:
@@ -164,20 +162,13 @@ jobs:
         with:
           name: acceptance-evidence
           path: ${{ runner.temp }}/acceptance/evidence
-      - name: Attach the checks' screenshots, green or red, which the manual takes its pictures from
+      - name: Attach the checks' screenshots, green or red, as the checks' own evidence
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: acceptance-screenshots${{ inputs.previous != '' && '-upgrade' || '' }}
           path: ${{ runner.temp }}/acceptance/evidence/**/*.png
           if-no-files-found: ignore
-      - name: Hand over the release's screenshots, one per app with a screen, from a clean machine's green run
-        if: inputs.previous == ''
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: acceptance-shots
-          path: ${{ runner.temp }}/acceptance/evidence/shots
-          if-no-files-found: error
       - name: Attach the suite's hardware use, peaks.txt, which the bootstrap's floors come from
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
