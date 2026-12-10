@@ -36,7 +36,7 @@ import runner
 import steps
 import teams
 from steps import apps, cargo_accounts, folders, local_ai, people, start, welcome
-from suite import FakeSuite
+from suite import FakeSuite, threaded
 
 import brand
 import provisionador
@@ -5037,6 +5037,19 @@ class Recording(InstallTest):
         short = {**self.THRESHOLD, "memory_gib": self.THRESHOLD["memory_gib"] - 1}
         self.assertEqual(self.switched(**short), COMPONENTS)
 
+    def test_a_limited_container_does_not_record_though_its_host_has_the_memory(self):
+        """The recording threshold follows the port's memory reading: a container limited below it does not
+        record, whatever its host's memory."""
+        self.suite.machine = {
+            **self.THRESHOLD,
+            "memory_gib": self.THRESHOLD["memory_gib"] + 4,
+            "limit_gib": self.THRESHOLD["memory_gib"] - 1,
+        }
+        self.claim()
+        self.install()
+        self.until("done")
+        self.assertEqual(self.suite.switched, COMPONENTS)
+
     def test_revisar_lists_recording_only_on_a_server_that_records(self):
         self.claim()
         for cpus, listed in (
@@ -5095,23 +5108,32 @@ class LocalAI(InstallTest):
         self.suite.found_gpu = "nvidia"
         install = self.on(memory_gib=16)
         self.assertEqual(self.steps(install)["IA local"], ("green", None))
-        # The server's memory beside the suite's own floor, the bootstrap's.
+        # The server's memory beside the suite's own floor, the bootstrap's, and the Speech model's cap.
         self.assertEqual(
             self.suite.ollama,
-            {"gpu": "nvidia", "memory_gib": 16 - bootstrap_floors()["memory_gib"]},
+            {
+                "gpu": "nvidia",
+                "memory_gib": 16
+                - bootstrap_floors()["memory_gib"]
+                - local_ai.SPEECH_CAP_GIB,
+            },
         )
         running = {(c["id"], c["state"]) for c in self.suite.containers()}
         self.assertIn(("nextcloud-aio-ollama", "running"), running)
+        # The pin pulled, then the model built from it with the CPUs the suite may run on as its thread count, which
+        # the connector points at: the engine's runner counts every CPU it can see unless the model says how many.
         self.assertEqual(
-            (self.suite.pulled, self.suite.pulls),
-            ({PIN["model"]: PIN["digest"]}, [PIN["model"]]),
+            (self.suite.pulls, self.suite.derives),
+            ([PIN["model"]], [(PIN["model"], 2)]),
         )
+        self.assertEqual(self.suite.pulled[PIN["model"]], PIN["digest"])
+        self.assertIn(threaded(PIN["model"]), self.suite.pulled)
         self.assertEqual(
             self.suite.apps["integration_openai"],
             {
                 "enabled": "yes",
                 "url": "http://nextcloud-aio-ollama:11434/v1",
-                "default_completion_model_id": PIN["model"],
+                "default_completion_model_id": threaded(PIN["model"]),
                 "chat_endpoint_enabled": "1",
                 "request_timeout": "900",
                 "max_tokens": "1000",
@@ -5149,12 +5171,36 @@ class LocalAI(InstallTest):
         )
         self.assertTrue(self.browser.get("/api/state")[1]["ai"]["chosen"])
 
+    def test_a_limited_container_reads_its_own_limit_and_the_engine_budgets_from_it(
+        self,
+    ):
+        """An LXD box or any limited container reads its own limit, not its host's memory: Ollama's cap and the
+        Speech model's follow the budget the reading leaves, and the model the engine builds carries the CPUs the
+        suite may run on as its thread count."""
+        install = self.on(memory_gib=32, limit_gib=16, cpus=6)
+        self.assertEqual(self.steps(install)["IA local"], ("green", None))
+        self.assertEqual(
+            self.suite.ollama,
+            {
+                "gpu": None,
+                "memory_gib": 16
+                - bootstrap_floors()["memory_gib"]
+                - local_ai.SPEECH_CAP_GIB,
+            },
+        )
+        self.assertEqual(self.suite.speech, {"memory_gib": local_ai.SPEECH_CAP_GIB})
+        self.assertEqual(self.suite.derives, [(PIN["model"], 6)])
+        self.assertEqual(
+            self.suite.apps["integration_openai"]["default_completion_model_id"],
+            threaded(PIN["model"]),
+        )
+
     def test_on_the_speech_models_floor_the_speech_container_runs_and_the_connector_points_at_it(
         self,
     ):
         install = self.on(memory_gib=local_ai.SPEECH_MEMORY_GIB)
         self.assertEqual(self.steps(install)["IA local"], ("green", None))
-        self.assertTrue(self.suite.speech)
+        self.assertEqual(self.suite.speech, {"memory_gib": local_ai.SPEECH_CAP_GIB})
         self.assertIn(
             (SPEECH, "running"),
             {(c["id"], c["state"]) for c in self.suite.containers()},
@@ -5165,7 +5211,7 @@ class LocalAI(InstallTest):
             {
                 "enabled": "yes",
                 "url": "http://nextcloud-aio-ollama:11434/v1",
-                "default_completion_model_id": PIN["model"],
+                "default_completion_model_id": threaded(PIN["model"]),
                 "chat_endpoint_enabled": "1",
                 "request_timeout": "900",
                 "max_tokens": "1000",
@@ -5188,7 +5234,7 @@ class LocalAI(InstallTest):
             {
                 "enabled": "yes",
                 "url": "http://nextcloud-aio-ollama:11434/v1",
-                "default_completion_model_id": PIN["model"],
+                "default_completion_model_id": threaded(PIN["model"]),
                 "chat_endpoint_enabled": "1",
                 "request_timeout": "900",
                 "max_tokens": "1000",
@@ -5214,7 +5260,7 @@ class LocalAI(InstallTest):
                 self.suite.pulls,
                 self.suite.volumes,
             ),
-            (None, False, [], set()),
+            (None, None, [], set()),
         )
         self.assertNotEqual(
             self.suite.apps.get("integration_openai", {}).get("enabled"), "yes"
@@ -5272,8 +5318,13 @@ class LocalAI(InstallTest):
             {"gpu": "dri", "memory_gib": 12 - bootstrap_floors()["memory_gib"]},
         )
         self.assertEqual(
-            (self.suite.pulled, self.suite.pulls),
-            ({PIN["model"]: PIN["digest"]}, [PIN["model"]]),
+            (self.suite.pulled[PIN["model"]], self.suite.pulls),
+            (PIN["digest"], [PIN["model"]]),
+        )
+        self.assertIn(
+            threaded(PIN["model"]),
+            self.suite.pulled,
+            "the upgrade rebuilt the model with this server's CPUs as its thread count",
         )
         self.assertEqual(self.lock()[IA_APP], tag)
         self.assertEqual(
@@ -5282,7 +5333,7 @@ class LocalAI(InstallTest):
                 self.suite.apps["integration_openai"]["request_timeout"],
                 self.suite.apps[IA_APP]["cargos"],
             ),
-            (PIN["model"], "900", sorted(teams.ROLES)),
+            (threaded(PIN["model"]), "900", sorted(teams.ROLES)),
         )
         # The upgrade applies the Speech model's rule again: skipped below its floor, with the reason.
         self.assertFalse(self.suite.speech)
@@ -5392,7 +5443,7 @@ class LocalAI(InstallTest):
             {
                 "enabled": "yes",
                 "url": "http://nextcloud-aio-ollama:11434/v1",
-                "default_completion_model_id": PIN["model"],
+                "default_completion_model_id": threaded(PIN["model"]),
                 "chat_endpoint_enabled": "1",
                 "request_timeout": "900",
                 "max_tokens": "1000",
@@ -5431,8 +5482,8 @@ class LocalAI(InstallTest):
             {"gpu": "dri", "memory_gib": 10 - bootstrap_floors()["memory_gib"]},
         )
         self.assertEqual(
-            (self.suite.pulled, self.suite.pulls),
-            ({PIN["model"]: PIN["digest"]}, [PIN["model"]]),
+            (self.suite.pulled[PIN["model"]], self.suite.pulls),
+            (PIN["digest"], [PIN["model"]]),
         )
         self.assertEqual(
             self.suite.apps["integration_openai"],
