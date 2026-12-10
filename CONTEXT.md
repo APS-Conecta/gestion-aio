@@ -113,7 +113,9 @@ Nextcloud's OpenAI-compatible connector points at it, so Nextcloud's apps have a
 the server.
 
 **Model** (modelo):
-`gemma4:e2b`, the one language model «IA local» serves, which each Suite release pins by its tag and digest.
+`gemma4:e2b`, the one language model «IA local» serves, which each Suite release pins by its tag and digest. The
+engine serves it under a tag the suite builds from the pin on the server, with the CPUs the suite may run on as its
+thread count.
 
 **Speech model** (modelo de voz):
 NVIDIA's Parakeet TDT 0.6B v3 (int8), the suite's one speech-to-text model, served on the CPU by our own image
