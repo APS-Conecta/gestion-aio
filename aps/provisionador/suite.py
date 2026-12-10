@@ -214,6 +214,41 @@ SPEECH = "nextcloud-aio-speech"  # the Speech model's container, as community-co
 SPEECH_URL = f"http://{SPEECH}:8000/"  # the Speech model, as Nextcloud reaches it inside the suite
 OLLAMA_FAILED = "La IA local no pudo {}. Presione «Reintentar»; si vuelve a ocurrir, contacte a APS Conecta."
 PULL_WAIT = 2 * 60 * 60  # seconds a model's pull may take
+
+
+def threaded(model):
+    """The model the connector answers with: the release's pin under our suffix, which the suite builds on the
+    server from the pin — its weights, a manifest of this server alone — carrying the CPUs the suite may run on as
+    its thread count. The engine's runner uses as many threads as the CPUs it can see unless the model says how
+    many, and no limit on its container changes what it counts, so the thread count travels with the model."""
+    return f"{model}-aps"
+
+
+# The cgroup's own memory limit, as the wizard's process reads it: v2's memory.max, v1's memory.limit_in_bytes.
+CGROUPS = ("/sys/fs/cgroup/memory.max", "/sys/fs/cgroup/memory/memory.limit_in_bytes")
+
+
+def cgroup_limit():
+    """The memory limit the wizard's cgroup mount reads, in bytes, or None when it names none (v2's "max"): a
+    limited container under a cgroup namespace, an LXD box among them, reads its own limit through it."""
+    for path in CGROUPS:
+        try:
+            held = Path(path).read_text(encoding="ascii").strip()
+        except OSError:
+            continue
+        if held.isdigit():
+            return int(held)
+    return None
+
+
+def total_memory():
+    """The memory /proc/meminfo reports, in bytes, or None when it names no total."""
+    for line in Path("/proc/meminfo").read_text(encoding="ascii").splitlines():
+        if line.startswith("MemTotal:"):
+            return int(line.split()[1]) * 1024
+    return None
+
+
 VENDORS = {
     "0x1002": "AMD",
     "0x8086": "Intel",
@@ -977,9 +1012,19 @@ class Suite:
     @staticmethod
     def hardware():
         """The CPU cores, the memory and the CPU the Model needs of this server, which runs the suite; the memory in
-        GiB, rounded up as the bootstrap's check rounds it, and whether the CPU is x86_64 with AVX2, as /proc/cpuinfo's
-        flags report it (every core of a server carries the same flags)."""
-        memory = os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES")
+        GiB, rounded up as the bootstrap's check rounds it — the least of the container's own cgroup limit,
+        /proc/meminfo and the physical pages, so a limited container, an LXD box among them, reads its own limit
+        and not its host's — and whether the CPU is x86_64 with AVX2, as /proc/cpuinfo's flags report it (every
+        core of a server carries the same flags)."""
+        memory = min(
+            source
+            for source in (
+                os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES"),
+                total_memory(),
+                cgroup_limit(),
+            )
+            if source is not None
+        )
         flags = [
             line
             for line in Path("/proc/cpuinfo").read_text(encoding="ascii").splitlines()
@@ -1265,15 +1310,23 @@ class Suite:
             timeout=30 * 60,
         )
 
-    def switch_speech(self, on):
-        """The Speech model's container on or off: on, it joins AIO's community containers and AIO's own code
-        recreates and starts it, as AIO's start does; off, it stops and AIO removes it, and it leaves the list (it has
-        no volume). AIO's own code pulls its pinned image, which can take minutes."""
+    def switch_speech(self, settings):
+        """The Speech model's container on, under its own memory cap ("memory_gib"), or, with None, off: on, it
+        joins AIO's community containers and AIO's own code recreates and starts it, as AIO's start does; off, it
+        stops and AIO removes it, and it leaves the list (it has no volume). AIO's own code pulls its pinned image,
+        which can take minutes."""
+        on = settings is not None
         self.mastercontainer(
             "php",
             "-r",
             SWITCH_CONTAINER,
-            stdin=json.dumps({"container": "speech", "on": on}),
+            stdin=json.dumps(
+                {
+                    "container": "speech",
+                    "on": on,
+                    "memory": str(settings["memory_gib"] * 2**30) if on else "",
+                }
+            ),
             timeout=30 * 60,
         )
 
@@ -1308,6 +1361,32 @@ class Suite:
             json.dumps({"model": model, "stream": False}),
             OLLAMA_FAILED.format(f"descargar el modelo {model}"),
             timeout=PULL_WAIT + 60,
+        )
+
+    def derive(self, model, threads):
+        """Ollama builds the model the connector answers with, from the release's pin with this many threads: its
+        weights, already held at the pin's digest, under a tag of this server alone, so the engine's runner — which
+        counts every CPU it can see unless the model says how many — runs with as many threads as the CPUs the
+        suite may run on."""
+        self.execute(
+            NEXTCLOUD,
+            (
+                "curl",
+                "-fsS",
+                "--max-time",
+                "60",
+                "--data-binary",
+                "@-",
+                OLLAMA_API + "create",
+            ),
+            json.dumps(
+                {
+                    "model": threaded(model),
+                    "from": model,
+                    "parameters": {"num_thread": threads},
+                }
+            ),
+            OLLAMA_FAILED.format(f"crear el modelo {threaded(model)}"),
         )
 
     def switch(self, components):
@@ -1628,7 +1707,9 @@ class FakeSuite:
             "x86_64": True,
             "avx2": True,
         }  # the server's hardware:
-        # install.sh's floors (Recording tests) and a CPU the Model needs («IA local» tests)
+        # install.sh's floors (Recording tests) and a CPU the Model needs («IA local» tests); "limit_gib", which a
+        # test may set, is the container's cgroup limit, which the port reads beside /proc/meminfo and the physical
+        # pages and takes the least of
         self.found_gpu = None  # the GPU the server offers Ollama: "nvidia", "dri" (AMD or Intel) or None, the CPU
         self.found_disks = [
             dict(self.SYSTEM_DISK)
@@ -1644,13 +1725,14 @@ class FakeSuite:
         self.ollama = (
             None  # the settings «IA local»'s container runs with, None while it is off
         )
-        self.speech = False  # whether the Speech model's container runs, as the memory rule switched it on
+        self.speech = None  # the settings the Speech model's container runs under, its memory cap, None while it is off
         self.volumes = (
             set()
         )  # the Docker volumes «IA local» made, which outlive its container
         self.registry = {}  # what Ollama's registry serves, each model's tag with its digest
         self.pulled = {}  # the models Ollama holds in its volume, each tag with its digest
         self.pulls = []  # each model Ollama was asked to pull, in turn
+        self.derives = []  # each model Ollama was asked to build from the pin, in turn: (its tag, its threads)
         self.switched = (
             None  # the optional containers AIO was set to run; every other one is off
         )
@@ -1779,7 +1861,12 @@ class FakeSuite:
             raise Unreachable(SUITE_REFUSED.format(code=403))
 
     def hardware(self):
-        return dict(self.machine)
+        machine = dict(self.machine)
+        if (limit := machine.pop("limit_gib", None)) is not None:
+            machine["memory_gib"] = min(
+                machine["memory_gib"], limit
+            )  # the least of the sources, as the real port reads it
+        return machine
 
     def gpu(self):
         return self.found_gpu
@@ -1817,11 +1904,12 @@ class FakeSuite:
             self.volumes.add("nextcloud_aio_ollama")
             self.states[OLLAMA] = ("IA local (Ollama)", "running")
 
-    def switch_speech(self, on):
-        """The Speech model's container, as AIO creates and starts it, or stops and removes it: it has no volume."""
+    def switch_speech(self, settings):
+        """The Speech model's container, as AIO creates and starts it under its memory cap, or stops and removes it:
+        it has no volume."""
         self._outage_guard()
-        self.speech = on
-        if not on:
+        self.speech = settings
+        if settings is None:
             self.states.pop(SPEECH, None)
         else:
             self.states[SPEECH] = ("IA local (modelo de voz)", "running")
@@ -1839,6 +1927,13 @@ class FakeSuite:
         self._ollama_answers()
         self.pulls.append(model)
         self.pulled[model] = self.registry[model]
+
+    def derive(self, model, threads):
+        self._ollama_answers()
+        self.derives.append((model, threads))
+        # A digest that varies with the thread count, so the fake's held models tell the built tag apart from the
+        # pin's; no assertion reads it — the pin's own digest is the one the checks compare.
+        self.pulled[threaded(model)] = f"sha256:{threads:064x}"
 
     def switch(self, components):
         self._signed_in()
