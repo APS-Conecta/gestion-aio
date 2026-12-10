@@ -3247,13 +3247,14 @@ CARGO = {
     "jefe.norte",
     "jefe.sur",
 }
-# The 41 cargos by category, in order, as a SAPU names them: each cargo's group id and name.
+# The 42 cargos by category, in order, as a SAPU names them: each cargo's group id and name.
 CARGOS = {
     "cat-jefaturas": {
         "role-director-cesfam": "Director/a de SAPU",
         "role-subdirector-jefe-tecnico": "Subdirector/a Médico o Jefe Técnico",
         "role-jefe-sector-mais": "Jefe/a de Sector (Gestión MAIS)",
         "role-jefe-some": "Jefe/a de SOME",
+        "role-jefe-farmacia": "Jefe/a de Farmacia (Director/a Técnico/a)",
         "role-jefe-programa": "Jefe/a de Programa",
         "role-medico-gestor": "Médico/a Gestor/a",
         "role-jefe-apoyo-clinico": "Jefe/a de Apoyo Clínico",
@@ -3262,7 +3263,7 @@ CARGOS = {
     "cat-clinicos": {
         "role-medico": "Médico General / de Familia",
         "role-dentista": "Cirujano Dentista",
-        "role-quimico-farmaceutico": "Químico Farmacéutico (Dir. Técnico Farmacia)",
+        "role-quimico-farmaceutico": "Químico/a Farmacéutico/a",
         "role-enfermeria": "Enfermera/o",
         "role-matroneria": "Matrona/Matrón",
         "role-kinesiologo": "Kinesiólogo/a",
@@ -3432,7 +3433,7 @@ class Equipos(InstallTest):
             FOLDERS,
         )
 
-    def test_equipos_lists_the_41_cargos_instalar_makes_their_groups_and_a_person_with_a_cargo_joins_its_category(
+    def test_equipos_lists_the_42_cargos_instalar_makes_their_groups_and_a_person_with_a_cargo_joins_its_category(
         self,
     ):
         self.claim("999003")
@@ -3457,7 +3458,7 @@ class Equipos(InstallTest):
                 )
             ),
         )
-        self.assertEqual((status, body["errors"], len(body["people"])), (200, [], 41))
+        self.assertEqual((status, body["errors"], len(body["people"])), (200, [], 42))
         self.install()
         self.until("done")
         self.assertEqual(
@@ -3491,6 +3492,10 @@ class Equipos(InstallTest):
         members = {gid: group["members"] for gid, group in self.suite.groups.items()}
         for user, groups in (
             ("director", ("role-director-cesfam", "cat-jefaturas", "all-staff")),
+            (
+                "jefe.farmacia",
+                ("role-jefe-farmacia", "cat-jefaturas", "all-staff", "staff-recovery"),
+            ),
             (
                 "jefe.some",
                 ("role-jefe-some", "cat-jefaturas", "all-staff", "staff-recovery"),
@@ -3749,7 +3754,7 @@ class Equipos(InstallTest):
         }
         self.assertLessEqual(
             {
-                "jefe.farmacia": "Jefe/a de Farmacia (Químico/a Farmacéutico/a)",
+                "jefe.farmacia": "Jefe/a de Farmacia (Director/a Técnico/a)",
                 "jefe.sector-farmacia": "Jefe/a de Sector Farmacia",
                 "jefe.some": "Jefe/a de SOME",
                 "jefe.sector-some": "Jefe/a de Sector SOME",
@@ -4510,6 +4515,30 @@ class People(PeopleTest):
             {"all-staff", "staff-recovery", "cat-clinicos", "role-medico"},
         )
 
+    def test_several_people_may_hold_the_pharmacists_cargo_and_each_joins_clinicos(
+        self,
+    ):
+        self.upload(
+            spreadsheet(
+                "quimica.uno;Química;Uno;;Químico/a Farmacéutico/a;sí",
+                "quimico.dos;Químico;Dos;;quimico/a farmaceutico/a;",  # typed without accents or capitals
+                "quimica.tres;Química;Tres;;Químico/a Farmacéutico/a;",
+            )
+        )
+        self.install()
+        self.until("done")
+        for user in ("quimica.uno", "quimico.dos", "quimica.tres"):
+            self.assertEqual(
+                self.member_of(user) - {"admin"},
+                {
+                    "all-staff",
+                    "staff-recovery",
+                    "cat-clinicos",
+                    "role-quimico-farmaceutico",
+                },
+                user,
+            )
+
     def test_a_person_with_a_blank_cargo_is_in_the_staff_wide_groups_alone_and_in_admin_as_the_first_administrator(
         self,
     ):
@@ -5107,6 +5136,7 @@ class LocalAI(InstallTest):
         self.assertEqual(self.lock()[IA_APP], tag)
         self.assertIn((IA_APP, assets[f"{IA_APP}.tar.gz"]), self.suite.unpacked)
         self.assertEqual(self.suite.apps[IA_APP]["cargos"], sorted(teams.ROLES))
+        self.assertIn("role-jefe-farmacia", self.suite.apps[IA_APP]["cargos"])
         self.assertIn(
             (
                 "config:app:set",
