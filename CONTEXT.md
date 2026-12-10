@@ -157,7 +157,8 @@ usuario, nombre, apellidos, correo, cargo and primer administrador, the cargo ch
 
 **Cargo**:
 A person's job, chosen from the establishment's list. It places the person in one category: Jefaturas, Clínicos,
-Técnicos or Administrativos.
+Técnicos or Administrativos. Farmacia's are two: «Jefe/a de Farmacia (Director/a Técnico/a)», in Jefaturas, held by
+the cargo account `jefe.farmacia`, and «Químico/a Farmacéutico/a», in Clínicos, which any number of people may hold.
 
 **Cargo account** (cuenta de cargo):
 A standing account for a position: director, subdirector, the jefaturas. Each one can set a temporary password for a
