@@ -5,9 +5,11 @@
 // certificate's challenge record, and that can release the name. Claims need no account, so a limit per client
 // address and a rolling weekly budget slow squatting but cannot prevent it; APS releases a name a squatter took
 // (accepted risk). The test establishments' codes (`tests`, by code their slug) claim their names only with APS's
-// token, so no one but a release's acceptance run holds them — unless the deployment is open (the CI one), where a
-// test row claims without the token and its own held name is freed and claimed anew, records and all, so a wiped
-// machine's hold never blocks the next install (#214). The CI queue's one turn, taken and given back with
+// token — unless the deployment is open (the CI one), where a test row claims without the token and its own held
+// name is freed and claimed anew, records and all, so a wiped machine's hold never blocks the next install
+// (#214). The cut establishments' codes (`cuts`, by code their slug) — a release's two certificate-issuing jobs'
+// rows (#218) — claim only with APS's token on every deployment, are never listed in «Centro», and are never
+// freed and replaced. The CI queue's one turn, taken and given back with
 // APS's token as well, serializes the jobs that use one deployment of the service — the CI deployment's certificate
 // proofs and acceptance runs — in place of a GitHub concurrency group, which keeps one pending job and drops older
 // waiters (#181); a turn nobody gives back expires after the minutes its taker asked for.

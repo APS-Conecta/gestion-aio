@@ -30,8 +30,8 @@ conformance gate enforces it.
 **Suite release**:
 A published version of this repo: bootstrap (carrying its bundle's checksum), our images, the pins of the official images, of
 Ollama's image and of the Model, theme and data.
-It contains no apps. Each one, test builds included, carries the acceptance run's screenshot of each app with a screen,
-named after the app's repo.
+It contains no apps. No release carries a per-app screenshot (#220): the acceptance run's checks attach their own
+screenshots as their evidence.
 
 **Release candidate** (candidata):
 A Suite release before its clean-machine acceptance run: a pre-release under its version, never «Latest». It becomes the
@@ -50,14 +50,20 @@ release for the release's Nextcloud version — for AIO's Nextcloud entrypoint s
 Saturdays).
 
 **Test establishment** (establecimiento de prueba):
-APS Conecta's own entries beside the DEIS register, under codes outside DEIS's. «Centro» never lists them, and only APS's
-token claims their names: a release's acceptance runs claim them in production — the upgrade path the first, whose code
-the previous release's own install resolves, and the from-scratch acceptance the second — so a cut's two
-certificate-issuing jobs never spend one name's Let's Encrypt duplicate-certificate budget. The register may hold
-further entries — the dev sandbox's among them — which a cut's jobs never claim: the claim step takes only the
-first two codes in order. A test build's «Centro» lists the register's test rows, the name service's CI
-deployment claims them without the token and a re-claim replaces the last, and `provisionador.py release`
-frees the machine's own name (#214).
+APS Conecta's own entries beside the DEIS register, under codes outside DEIS's. «Centro» never lists them, and only
+APS's token claims their names — except on the name service's open CI deployment, where a test build's «Centro»
+lists the register's test rows, claims them without the token, and a re-claim replaces the last, records and all,
+so a wiped machine's hold never blocks the next install (#214); `provisionador.py release` frees the machine's
+own name. The register may hold further entries — the dev sandbox's among them — which no release's job claims.
+
+**Cut establishment** (establecimiento de corte):
+APS Conecta's entries of the corte register (establecimientos-corte.csv), a release's jobs' alone (#218): never listed
+in «Centro», claimed with APS's token on every deployment, never freed and replaced. A release's two
+certificate-issuing jobs each claim one row — the from-scratch acceptance the second in order, the upgrade path the
+first of the previous release's own register, falling back, while every released register predates the cut rows, to
+that register's first test row — so the two jobs never spend one name's Let's Encrypt duplicate-certificate budget:
+one certificate per job per cut, five cuts a week, ten across the two rows. The claim step takes only the first two
+codes in order.
 
 **Operator** (operador):
 The person who runs the install.

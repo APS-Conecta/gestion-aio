@@ -1285,7 +1285,7 @@ class CiQueueGate(unittest.TestCase):
         )
         self.assertEqual(code, 1, out)
         self.assertIn(
-            "a release no longer waits one claim at a time on the test establishment's production name",
+            "a release no longer waits one claim at a time on the cut establishment's production name",
             out,
         )
 
@@ -1464,7 +1464,7 @@ class TestEstablishmentsGate(unittest.TestCase):
             }
         )
         self.assertEqual(code, 1, out)
-        self.assertIn("no step claims a test establishment's production name", out)
+        self.assertIn("no step claims a cut establishment's production name", out)
 
     def test_a_further_test_or_cut_establishment_passes(self):
         """The pool shape (#212): the register may hold further test establishments — the dev sandbox's

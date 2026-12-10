@@ -448,8 +448,8 @@ class CentroChoice(WizardTest):
 
 
 class HiddenTestEstablishment(WizardTest):
-    """A test establishment beside the register, in establecimientos-prueba.csv: the API takes its code, as a release's
-    acceptance run sends it, and «Dirección» names it from the slug table, but «Centro» never lists it."""
+    """A test establishment beside the register, in establecimientos-prueba.csv: the API takes its code, as a
+    tokened claim sends it, and «Dirección» names it from the slug table, but «Centro» never lists it."""
 
     TESTS = (
         HEADER
