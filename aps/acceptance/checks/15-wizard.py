@@ -3,12 +3,11 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """The one-time link the one command printed opens the wizard in a browser that trusts the wizard's certificate because
 its fingerprint is the printed one. The operator reaches «Centro», under a header that shows the suite's motto, on a
-page in the brand fonts with no console error and no content-security-policy violation, the wizard's screenshot for the
-release. A test build's run chooses a centre there, picked so concurrent runs claim different names under the name
+page in the brand fonts with no console error and no content-security-policy violation. A test build's run chooses a centre there, picked so concurrent runs claim different names under the name
 service's CI deployment, and writes its DEIS code to $GITHUB_OUTPUT before the claim, so the run releases it. A
 release's run never holds a real establishment's production name: before the one command it claimed the name of one
-of the register's test establishments with APS's token (aps-acceptance.yml). The check hands that claim to the machine
-root-only, where the suite port takes it instead of claiming, sends the test establishment, which «Centro» never lists,
+of the register's cut establishments with APS's token (aps-acceptance.yml). The check hands that claim to the machine
+root-only, where the suite port takes it instead of claiming, sends the cut establishment, which «Centro» never lists,
 to the wizard's API, and the page resumes at «Dirección». «Dirección» shows the centre's name from the slug table, with
 nothing to edit, claims it by itself and says so. The claim's credential is stored root-only on the machine (run.sh
 masks it)."""
@@ -28,7 +27,6 @@ from browser import (
     faults,
     fonts,
     machine,
-    shot,
     verified,
     wizard_link,
 )
@@ -48,7 +46,7 @@ if services["url"] != NAME_SERVICE:
         f"{os.environ['TAG']} claims names from {services['url']}, not from {NAME_SERVICE}"
     )
 register = deis.Register(deis.newest(REPO / "aps" / "deis"))
-slugs = deis.slugs(register.rows)
+slugs = deis.slugs(register.every)
 if TEST_BUILD:
     codes = sorted(r["codigo"] for r in register.listed)
     turn = (
@@ -84,7 +82,6 @@ with chromium(pinned=[verified(url.hostname, url.port, printed)]) as browser:
     expect(page.get_by_role("banner").get_by_text(brand.MOTTO)).to_be_visible()
     page.wait_for_timeout(3000)  # the map draws its tiles
     page.screenshot(path=evidence / "centro.png")
-    shot(page, "gestion-aio")  # the wizard's, named after its repo
     if TEST_BUILD:
         page.select_option("#search [name=region]", row["region_codigo"])
         page.select_option("#search [name=comuna]", row["comuna_codigo"])
@@ -100,7 +97,7 @@ with chromium(pinned=[verified(url.hostname, url.port, printed)]) as browser:
         )
         status = page.evaluate(CENTRE, code)
         if status != 200:
-            sys.exit(f"the wizard's API answers {status} to the test establishment")
+            sys.exit(f"the wizard's API answers {status} to the cut establishment")
         page.reload()
     expect(page.get_by_role("heading", name="Dirección")).to_be_visible()
     expect(page.locator("#address-name")).to_have_text(name)

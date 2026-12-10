@@ -732,9 +732,9 @@ DEIS = GATES.parent / "provisionador" / "deis.py"
 HEADER = "codigo,tipo,nombre,direccion,comuna_codigo,comuna,region_codigo,region,servicio_salud,dependencia,latitud,longitud\n"
 
 
-def slug_table(rows, tests=(), command="slugs"):
-    """Runs a slug-table command, `slugs` or `tests`, on a register of `rows` (code, type, name, comuna), with the test
-    establishments `tests` beside it."""
+def slug_table(rows, tests=(), cuts=(), command="slugs"):
+    """Runs a slug-table command, `slugs`, `tests` or `cuts`, on a register of `rows` (code, type, name,
+    comuna), with the test establishments `tests` and the cut establishments `cuts` beside it."""
 
     def csv(rows):
         return HEADER + "".join(
@@ -746,6 +746,8 @@ def slug_table(rows, tests=(), command="slugs"):
         Path(tmp, "establecimientos-deis-2026-07-23.csv").write_text(csv(rows))
         if tests:
             Path(tmp, "establecimientos-prueba.csv").write_text(csv(tests))
+        if cuts:
+            Path(tmp, "establecimientos-corte.csv").write_text(csv(cuts))
         r = subprocess.run(
             [sys.executable, "-I", str(DEIS), command, tmp],
             capture_output=True,
@@ -834,12 +836,55 @@ class SlugTable(unittest.TestCase):
             ("999001", "CESFAM", "Centro de Salud Familiar Los Castaños", "Santiago")
         ]
         tests = [("999009", "CESFAM", "Centro de Salud Familiar Prueba", "Santiago")]
+        cuts = [
+            (
+                "999019",
+                "CESFAM",
+                "Centro de Salud Familiar Prueba Instalación",
+                "Santiago",
+            )
+        ]
         for command, table in (
             ("slugs", {"999001": "cesfam-los-castanos"}),
             ("tests", {"999009": "cesfam-prueba"}),
+            ("cuts", {"999019": "cesfam-prueba-instalacion"}),
         ):
-            code, out, err = slug_table(rows, tests, command)
+            code, out, err = slug_table(rows, tests, cuts, command)
             self.assertEqual((code, json.loads(out)), (0, table), err)
+
+    def test_a_cut_establishment_with_a_test_or_register_code_fails_the_tables(self):
+        rows = [
+            ("999001", "CESFAM", "Centro de Salud Familiar Los Castaños", "Santiago")
+        ]
+        tests = [("999009", "CESFAM", "Centro de Salud Familiar Prueba", "Santiago")]
+        for cuts, named in (
+            (
+                [
+                    (
+                        "999009",
+                        "CESFAM",
+                        "Centro de Salud Familiar Prueba Actualización",
+                        "Santiago",
+                    )
+                ],
+                "cut establishments that are test ones: 999009",
+            ),
+            (
+                [
+                    (
+                        "999001",
+                        "CESFAM",
+                        "Centro de Salud Familiar Prueba Instalación",
+                        "Santiago",
+                    )
+                ],
+                "test or cut establishments with a DEIS code: 999001",
+            ),
+        ):
+            for command in ("slugs", "tests", "cuts"):
+                code, out, err = slug_table(rows, tests, cuts, command)
+                self.assertEqual((code, out), (1, ""), err)
+                self.assertIn(named, err)
 
     def test_a_test_establishment_with_a_register_code_or_a_listed_slug_fails_either_table(
         self,
@@ -858,7 +903,7 @@ class SlugTable(unittest.TestCase):
             ),
         ):
             for command in ("slugs", "tests"):
-                code, out, err = slug_table(rows, tests, command)
+                code, out, err = slug_table(rows, tests, command=command)
                 self.assertEqual((code, out), (1, ""), err)
                 self.assertIn(named, err)
 
@@ -958,7 +1003,7 @@ class ReleaseWorkflowGate(unittest.TestCase):
 
     WORKFLOW = REPO / ".github" / "workflows" / "aps-release.yml"
     PUBLISH = (
-        "needs: [images, release, bootstrap, host-checks, speech, acceptance, acceptance-upgrade, screenshots]\n"
+        "needs: [images, release, bootstrap, host-checks, speech, acceptance, acceptance-upgrade]\n"
         "    if: inputs.version != ''\n"
     )
 
@@ -993,7 +1038,7 @@ class ReleaseWorkflowGate(unittest.TestCase):
 
     def test_latest_before_the_acceptance_run_passed_fails_naming_it(self):
         code, out = self.gate(
-            self.PUBLISH, self.PUBLISH.replace(" acceptance-upgrade,", "")
+            self.PUBLISH, self.PUBLISH.replace(", acceptance-upgrade]", "]")
         )
         self.assertEqual(code, 1, out)
         self.assertIn(
@@ -1010,12 +1055,22 @@ class ReleaseWorkflowGate(unittest.TestCase):
             "publish makes a release «Latest» without waiting for speech", out
         )
 
-    def test_latest_before_the_screenshots_are_attached_fails_naming_their_job(self):
-        code, out = self.gate(self.PUBLISH, self.PUBLISH.replace(", screenshots]", "]"))
+    def test_latest_before_a_later_attaching_job_fails_naming_it(self):
+        """Whatever attaches files to the release — none does today, the acceptance run's screenshots were the
+        last (#220) — publish waits for, so «Latest» carries everything."""
+        code, out = self.gate(
+            "  publish:\n",
+            (
+                "  late-files:\n"
+                "    runs-on: ubuntu-24.04\n"
+                "    steps:\n"
+                '      - run: gh release upload "$TAG" late.png --repo "$GITHUB_REPOSITORY" --clobber\n\n'
+                "  publish:\n"
+            ),
+        )
         self.assertEqual(code, 1, out)
         self.assertIn(
-            "publish makes a release «Latest» before screenshots attaches its files",
-            out,
+            "publish makes a release «Latest» before late-files attaches its files", out
         )
 
     def test_latest_whatever_the_checks_did_fails(self):
@@ -1241,19 +1296,21 @@ class CiQueueGate(unittest.TestCase):
 
 
 class TestEstablishmentsGate(unittest.TestCase):
-    """aps/gates/test-establishments.py: a release's two certificate-issuing jobs claim the register's two test
-    establishments — the upgrade path the first, which the previous release's own install resolves, and the
-    from-scratch acceptance the second (#208) — so the two never spend one name's Let's Encrypt
-    duplicate-certificate budget. The register holds a pool of at least two; the acceptance workflow's claim
-    step holds the pool at run time and selects the first two by the run's previous release, so further rows
-    (the dev sandbox's, #212) are never claimed by a cut."""
+    """aps/gates/test-establishments.py: a release's two certificate-issuing jobs claim the register's two cut
+    establishments — the upgrade path the first of the previous release's register, the from-scratch acceptance
+    the second of the current one (#218) — so the two never share one name's Let's Encrypt duplicate-certificate
+    budget, and no sandbox's run shares it with them. The register holds the two cut rows and a pool of test
+    establishments; the acceptance workflow's claim step claims the cut rows alone, holds them to the two at run
+    time, and resolves the previous release's register on the upgrade path."""
 
     WORKFLOW = ".github/workflows/aps-acceptance.yml"
     REGISTER = "aps/deis/establecimientos-prueba.csv"
+    CUT_REGISTER = "aps/deis/establecimientos-corte.csv"
 
-    def gate(self, edits=None, tests=None):
+    def gate(self, edits=None, tests=None, cuts=None):
         """The gate's exit code and output on the committed workflow and register, with each file's (old, new)
-        applied and the register's test establishments replaced by the `tests` text when given."""
+        applied and the register's test or cut establishments replaced by the `tests` or `cuts` text
+        when given."""
         texts = {
             self.WORKFLOW: (REPO / self.WORKFLOW).read_text(encoding="utf-8"),
             "aps/provisionador/deis.py": (
@@ -1263,9 +1320,12 @@ class TestEstablishmentsGate(unittest.TestCase):
                 REPO / "aps" / "deis" / "establecimientos-deis-2026-07-23.csv"
             ).read_text(encoding="utf-8"),
             self.REGISTER: (REPO / self.REGISTER).read_text(encoding="utf-8"),
+            self.CUT_REGISTER: (REPO / self.CUT_REGISTER).read_text(encoding="utf-8"),
         }
         if tests is not None:
             texts[self.REGISTER] = tests
+        if cuts is not None:
+            texts[self.CUT_REGISTER] = cuts
         for rel, pairs in (edits or {}).items():
             for old, new in pairs:
                 self.assertEqual(texts[rel].count(old), 1, f"{rel} holds {old!r} once")
@@ -1296,34 +1356,43 @@ class TestEstablishmentsGate(unittest.TestCase):
         code, out = self.committed()
         self.assertEqual(code, 0, out)
 
-    def test_one_test_establishment_fails(self):
+    def test_one_cut_establishment_fails(self):
         lines = (
-            (REPO / self.REGISTER).read_text(encoding="utf-8").splitlines(keepends=True)
+            (REPO / self.CUT_REGISTER)
+            .read_text(encoding="utf-8")
+            .splitlines(keepends=True)
         )
-        code, out = self.gate(tests="".join(lines[:2]))
+        code, out = self.gate(cuts="".join(lines[:2]))
         self.assertEqual(code, 1, out)
         self.assertIn(
-            "the register's test establishments are 1, fewer than the two", out
+            "the register's cut establishments are 1, fewer than the two", out
         )
 
-    def test_test_establishments_sharing_a_slug_fail(self):
+    def test_an_empty_test_pool_fails(self):
+        """The pool shape (#212): the register keeps test establishments for the dev sandbox to claim —
+        the pool empty is a cut's jobs nothing, but a sandbox nothing to pick."""
         lines = (
             (REPO / self.REGISTER).read_text(encoding="utf-8").splitlines(keepends=True)
         )
-        first = lines[1].split(",", 1)[0]
-        second = str(int(first) + 1)
-        sharing = (
-            lines[1]
-            .replace(f"{first},", f"{second},")
-            .replace(
-                "Centro de Salud Familiar Prueba APS Conecta",
-                "CESFAM Prueba APS Conecta",
-            )
-        )
-        code, out = self.gate(tests="".join(lines[:2]) + sharing)
+        code, out = self.gate(tests="".join(lines[:1]))
         self.assertEqual(code, 1, out)
-        self.assertIn("the register's test table cannot be built", out)
-        self.assertIn(second, out)
+        self.assertIn("the dev sandbox's pool is empty", out)
+
+    def test_cut_establishments_sharing_a_slug_fail(self):
+        lines = (
+            (REPO / self.CUT_REGISTER)
+            .read_text(encoding="utf-8")
+            .splitlines(keepends=True)
+        )
+        row_code = lines[2].split(",", 1)[0]
+        sharing = lines[2].replace(
+            "Centro de Salud Familiar Prueba Instalación",
+            "Centro de Salud Familiar Prueba Actualización",
+        )
+        code, out = self.gate(cuts="".join(lines[:2]) + sharing)
+        self.assertEqual(code, 1, out)
+        self.assertIn("the register's cut table cannot be built", out)
+        self.assertIn(row_code, out)
 
     def test_a_claim_step_ignoring_the_previous_release_fails(self):
         code, out = self.gate(
@@ -1335,35 +1404,56 @@ class TestEstablishmentsGate(unittest.TestCase):
                     ),
                     (
                         (
-                            "          index=1 # the from-scratch acceptance claims the second test establishment\n"
-                            '          [ -z "$PREVIOUS" ] || index=0 # an upgrade path claims the first:'
-                            " the previous release's install resolves it\n"
+                            '          if [ -n "$PREVIOUS" ]; then\n'
+                            '            git fetch --quiet --depth 1 origin "refs/tags/$PREVIOUS:refs/tags/$PREVIOUS"\n'
+                            '            mapfile -t codes < <(git show "$PREVIOUS":aps/deis/establecimientos-corte.csv 2>/dev/null | tail -n +2 | cut -d, -f1)\n'
+                            '            if [ "${#codes[@]}" -eq 0 ]; then\n'
+                            '              mapfile -t codes < <(git show "$PREVIOUS":aps/deis/establecimientos-prueba.csv | tail -n +2 | cut -d, -f1)\n'
+                            "            fi\n"
+                            "            index=0 # an upgrade path claims what the previous release's own register resolves\n"
+                            "          fi\n"
                         ),
-                        "          index=0\n",
+                        "",
                     ),
                 )
             }
         )
         self.assertEqual(code, 1, out)
-        self.assertIn("claims a test establishment's name whatever the run", out)
+        self.assertIn("claims an establishment's name whatever the run", out)
 
-    def test_the_upgrade_path_claiming_the_second_establishment_fails(self):
+    def test_a_claim_step_claiming_the_test_pool_fails(self):
+        """The claim step claims the cut rows alone (#218): the sandbox's pool is never a cut's to claim."""
         code, out = self.gate(
             {
                 self.WORKFLOW: (
                     (
-                        "index=1 # the from-scratch acceptance claims the second test establishment",
-                        "index=0 # the from-scratch acceptance claims the first test establishment",
+                        'cuts="$(python3 -I aps/provisionador/deis.py cuts)"',
+                        'cuts="$(python3 -I aps/provisionador/deis.py tests)"',
                     ),
-                    ('[ -z "$PREVIOUS" ] || index=0', '[ -z "$PREVIOUS" ] || index=1'),
                 )
             }
         )
         self.assertEqual(code, 1, out)
         self.assertIn(
-            "no longer claims the register's first test establishment on the upgrade path",
+            "claims no cut establishments: a release's jobs claim the register's cut rows alone",
             out,
         )
+
+    def test_the_upgrade_path_no_longer_resolving_the_previous_register_fails(self):
+        """The upgrade path claims what the previous release's own register resolves — its first cut row,
+        falling back to its first test row while every released register predates the cut rows."""
+        code, out = self.gate(
+            {
+                self.WORKFLOW: (
+                    (
+                        '            mapfile -t codes < <(git show "$PREVIOUS":aps/deis/establecimientos-prueba.csv | tail -n +2 | cut -d, -f1)\n',
+                        "",
+                    ),
+                )
+            }
+        )
+        self.assertEqual(code, 1, out)
+        self.assertIn("no longer resolves the previous release's register", out)
 
     def test_the_claim_step_gone_fails(self):
         code, out = self.gate(
@@ -1376,23 +1466,31 @@ class TestEstablishmentsGate(unittest.TestCase):
         self.assertEqual(code, 1, out)
         self.assertIn("no step claims a test establishment's production name", out)
 
-    def test_a_further_test_establishment_passes(self):
+    def test_a_further_test_or_cut_establishment_passes(self):
         """The pool shape (#212): the register may hold further test establishments — the dev sandbox's
-        among them — without a cut's two jobs ever claiming them, as the claim step's indexes stay the
-        first two of the sorted codes."""
+        among them — and further cut rows, without a release's jobs ever claiming the test ones or the
+        sandbox's runs the cut ones, as the claim step's indexes stay the first two of the sorted codes."""
         lines = (
             (REPO / self.REGISTER).read_text(encoding="utf-8").splitlines(keepends=True)
         )
-        last_code, tipo, _nombre, rest = lines[-1].split(",", 3)
-        extra = (
-            f"{int(last_code) + 1},{tipo},Centro de Salud Familiar Prueba Extra,{rest}"
+        cut_lines = (
+            (REPO / self.CUT_REGISTER)
+            .read_text(encoding="utf-8")
+            .splitlines(keepends=True)
         )
-        code, out = self.gate(tests="".join(lines) + extra)
-        self.assertEqual(code, 0, out)
+        taken = max(
+            int(lines[-1].split(",", 1)[0]),
+            int(cut_lines[-1].split(",", 1)[0]),
+        )
+        for which, rows in (("tests", lines), ("cuts", cut_lines)):
+            _last_code, tipo, _nombre, rest = rows[-1].split(",", 3)
+            extra = f"{taken + 1},{tipo},Centro de Salud Familiar Prueba Extra,{rest}"
+            code, out = self.gate(**{which: "".join(rows) + extra})
+            self.assertEqual(code, 0, out)
 
     def test_the_claim_steps_runtime_pool_narrowed_to_two_fails(self):
-        """The claim step holds the register to a pool of at least two at run time too: an exactly-two
-        assertion would refuse the very rows the gate's pool shape allows."""
+        """The claim step holds the register to the two cut rows a release's jobs need at run time too: an
+        exactly-two assertion would refuse the very rows the gate's pool shape allows."""
         code, out = self.gate(
             {
                 self.WORKFLOW: (
@@ -1404,12 +1502,14 @@ class TestEstablishmentsGate(unittest.TestCase):
             }
         )
         self.assertEqual(code, 1, out)
-        self.assertIn("no longer holds the register to a pool of at least two", out)
+        self.assertIn(
+            "no longer holds the register to the two cut rows a release's jobs need",
+            out,
+        )
 
     def test_the_dev_sandbox_row_is_in_the_register(self):
-        """The dev sandbox's establishment (#212): the register holds it, deis.py maps its code to the
-        slug its dirección claims under the CI deployment, and its code sorts after the two a cut's
-        jobs claim, so no certificate-issuing job ever claims it."""
+        """The dev sandbox's establishment (#212): the register's test table holds it, for the sandbox to
+        pick under the CI deployment — no cut's job ever claims it, whatever the codes' order."""
         run = subprocess.run(
             [sys.executable, "-I", str(DEIS), "tests", str(REPO / "aps" / "deis")],
             capture_output=True,
@@ -1425,11 +1525,6 @@ class TestEstablishmentsGate(unittest.TestCase):
             len(sandbox),
             1,
             f"the dev sandbox's row is missing: {sorted(table.values())}",
-        )
-        self.assertGreater(
-            sandbox[0],
-            sorted(table)[1],
-            "the dev sandbox's code must sort after the two a cut's jobs claim",
         )
 
 

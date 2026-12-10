@@ -4,8 +4,7 @@
 """Full-text search as staff use it: a person whose username has a dot, as cargo accounts' do, uploads a document
 after the install, and Nextcloud's search finds it through full-text search by a word only its text holds. Vanilla's
 index job indexes it; AIO's cron runs that job every 12 minutes, and the check runs it at once instead of waiting. The
-person then searches that word from the top bar, and full-text search lists the document there: the release's
-screenshot of the files provider. The browser step waits on the search's state — its «Buscando …» note clears before
+person then searches that word from the top bar, and full-text search lists the document there. The browser step waits on the search's state — its «Buscando …» note clears before
 its results are read — and carries the page's console story, printed when it fails (#216)."""
 
 import io
@@ -26,12 +25,10 @@ from browser import (
     faults,
     occ,
     person,
-    shot,
     signed_in,
     suite_name,
 )
 from playwright.sync_api import expect
-from steps.apps import repo_slug
 
 USER, FILE = "prueba.busqueda", "acta-de-busqueda.docx"
 JOB = r"OCA\FullTextSearch\Cron\Index"  # vanilla's index job
@@ -118,7 +115,6 @@ with chromium() as browser:
         raise
     if console:
         print(f"the page's console, as the search passed: {console}", file=sys.stderr)
-    shot(page, repo_slug("files_fulltextsearch"))
 print(
     f"{USER} found {FILE}, uploaded after the install, by a word inside it, through the API and from the top bar"
 )
