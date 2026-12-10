@@ -5,7 +5,7 @@
 operator ticked on «Revisar», while no other optional app is installed. Each own and fork app runs the version of the
 App release whose tag the lock file records. For a staff member, each app with a screen, an optional one when ticked,
 opens from its link in the app menu on its main page, which shows the app loaded, and the custom menu opens on
-«Inicio» once IntraVox loaded it: each is the release's screenshot of that app."""
+«Inicio» once IntraVox loaded it."""
 
 import json
 import sys
@@ -24,12 +24,11 @@ from browser import (
     person,
     provisionador_file,
     provisionador_state,
-    shot,
     signed_in,
     suite_name,
 )
 from playwright.sync_api import Error
-from steps.apps import LOCK, MANIFEST, OPTIONAL, repo_slug
+from steps.apps import LOCK, MANIFEST, OPTIONAL
 
 # Each app with a screen, by its id: what its main page shows once the app loaded for a staff member, an ARIA role and
 # its name, in the app's own Spanish.
@@ -109,7 +108,6 @@ with chromium() as browser:
             print(
                 f"{app['id']} opens from the app menu on its main page for {USER}, showing its {role} «{name}»"
             )
-            shot(page, repo_slug(app["id"]))
     page.goto(suite)  # «Inicio», where every login lands
     try:
         loaded(page, *SCREENS["intravox"])
@@ -123,7 +121,6 @@ with chromium() as browser:
         )
     else:
         print(f"the custom menu opens on «Inicio» for {USER}")
-        shot(page, repo_slug(MENU))
 if wrong:
     sys.exit("\n".join(wrong))
 print(
