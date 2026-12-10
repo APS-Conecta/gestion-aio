@@ -1003,7 +1003,7 @@ class ReleaseWorkflowGate(unittest.TestCase):
 
     WORKFLOW = REPO / ".github" / "workflows" / "aps-release.yml"
     PUBLISH = (
-        "needs: [images, release, bootstrap, host-checks, speech, acceptance, acceptance-upgrade, screenshots]\n"
+        "needs: [images, release, bootstrap, host-checks, speech, acceptance, acceptance-upgrade]\n"
         "    if: inputs.version != ''\n"
     )
 
@@ -1038,7 +1038,7 @@ class ReleaseWorkflowGate(unittest.TestCase):
 
     def test_latest_before_the_acceptance_run_passed_fails_naming_it(self):
         code, out = self.gate(
-            self.PUBLISH, self.PUBLISH.replace(" acceptance-upgrade,", "")
+            self.PUBLISH, self.PUBLISH.replace(", acceptance-upgrade]", "]")
         )
         self.assertEqual(code, 1, out)
         self.assertIn(
@@ -1055,12 +1055,22 @@ class ReleaseWorkflowGate(unittest.TestCase):
             "publish makes a release «Latest» without waiting for speech", out
         )
 
-    def test_latest_before_the_screenshots_are_attached_fails_naming_their_job(self):
-        code, out = self.gate(self.PUBLISH, self.PUBLISH.replace(", screenshots]", "]"))
+    def test_latest_before_a_later_attaching_job_fails_naming_it(self):
+        """Whatever attaches files to the release — none does today, the acceptance run's screenshots were the
+        last (#220) — publish waits for, so «Latest» carries everything."""
+        code, out = self.gate(
+            "  publish:\n",
+            (
+                "  late-files:\n"
+                "    runs-on: ubuntu-24.04\n"
+                "    steps:\n"
+                '      - run: gh release upload "$TAG" late.png --repo "$GITHUB_REPOSITORY" --clobber\n\n'
+                "  publish:\n"
+            ),
+        )
         self.assertEqual(code, 1, out)
         self.assertIn(
-            "publish makes a release «Latest» before screenshots attaches its files",
-            out,
+            "publish makes a release «Latest» before late-files attaches its files", out
         )
 
     def test_latest_whatever_the_checks_did_fails(self):

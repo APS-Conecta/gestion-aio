@@ -426,14 +426,6 @@ def custom_menu(page):
     return page.locator("#side-menu")
 
 
-def shot(page, slug):
-    """The release's screenshot of an app with a screen, once the check saw the page show the app loaded: the page at
-    SHOT_VIEWPORT, saved in the run's SHOTS as <slug>.png, the slug of the app's repo, the name the release attaches it
-    under (aps-release.yml)."""
-    page.set_viewport_size(SHOT_VIEWPORT)
-    page.screenshot(path=Path(os.environ["SHOTS"]) / f"{slug}.png")
-
-
 def people_workbook(page):
     """On «Equipos», the workbook «Descargar la planilla» gives, with PEOPLE typed into «Personal» below its headers,
     as a spreadsheet program saves them: inline strings, a blank cell left out."""

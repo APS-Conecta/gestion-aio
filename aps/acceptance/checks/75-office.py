@@ -3,8 +3,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """Office as in vanilla Nextcloud: a staff member signed in at the suite's name opens the Office entry from the custom
 menu and creates a blank DOCX there, which opens in Euro-Office; they type a line and save, and the DOCX Nextcloud keeps
-holds it. Reopened from the Office entry, Euro-Office shows that line, its screenshot for the release, and a second
-one saves too."""
+holds it. Reopened from the Office entry, Euro-Office shows that line, and a second one saves too."""
 
 import base64
 import contextlib
@@ -28,7 +27,6 @@ from browser import (
     log_in,
     machine,
     person,
-    shot,
     suite_name,
 )
 from playwright.sync_api import Error
@@ -240,7 +238,6 @@ with chromium() as browser:
         page.screenshot(path=evidence / "reopened.png")
         search.press("Escape")
         frame.get_by_role("tab", name="Archivo", exact=True).wait_for(timeout=60_000)
-        shot(page, "eurooffice")  # the reopened document, showing the saved line
         edit(context, second)
         saved(first, second)
     except BaseException:
