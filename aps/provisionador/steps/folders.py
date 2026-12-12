@@ -1,7 +1,8 @@
 # SPDX-FileCopyrightText: 2026 APS Conecta
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""The group folders, in Groupfolders (a default store app, which the step ensures): one folder per unit and one per
-team, each with the permissions teams.py declares for its groups and none for any other group; an upgrade keeps the
+"""The group folders, in Groupfolders (a default store app, which the step ensures): one per team the operator
+declared on «Equipos» — sector, program or unidad — and one per fixed private unidad, each with the permissions teams.py
+declares for its groups and none for any other group; an upgrade keeps the
 grants administrators added after «Listo» (`steps.kept`). A ticked optional app's folder (`teams.app_folders`) gets its
 grants only as the step creates it: the app keeps its groups from then on, so the step only checks that it exists."""
 

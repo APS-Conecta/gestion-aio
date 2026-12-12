@@ -1,13 +1,16 @@
 #!/usr/bin/env python3
 # SPDX-FileCopyrightText: 2026 APS Conecta
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""«Equipos» in the installed suite, from the sectors and programs typed on «Equipos» (17-install): Nextcloud holds
-every group the wizard declared with its name, one per cargo among them, and each group folder, the Intranet among them,
+"""«Equipos» in the installed suite, from the sectors, programs and unidades the operator declared on «Equipos»
+(17-install, the unidades with a standard one removed and another added): Nextcloud holds every group the wizard
+declared with its name, one per cargo among them, and each group folder, the Intranet among them,
 with exactly the declared groups' permissions, the Intranet's still after the check runs IntraVox's setup again, as each
 IntraVox update and Nextcloud's repair run it (only a red leaves the suite changed); a ticked optional app's folder
 (Unidades/Recursos Humanos) with exactly the grants the install gives it, and no such folder for an app left unticked;
-each cargo account is enabled and in its groups, and the passwords file lists it. A sector's jefatura, as a staff member
-who never logged in, sees the welcome page, where every login lands (46-folders checks what staff do in the folders)."""
+each declared unidad's cargo account is enabled and in its groups — the removed standard unidad's is gone — and the
+passwords file lists each. A sector's jefatura, as a staff member
+who never logged in, sees the welcome page, which names the declared unidades, where every login lands (46-folders
+checks what staff do in the folders)."""
 
 import json
 import sys
@@ -22,6 +25,8 @@ from browser import first_password, occ, provisionador_file, provisionador_state
 from steps.passwords import FILE
 from steps.welcome import APP, GRANTS, MOUNT, SETUP
 
+from deis import fold
+
 
 def folder_grants():
     """Each group folder's groups with their permissions, by mount point."""
@@ -34,8 +39,8 @@ def folder_grants():
 state = provisionador_state()
 declared, centre_type = state.get("teams", []), state["centre"]["type"]
 print("teams: " + ", ".join(team["name"] for team in declared))
-if {team["kind"] for team in declared} != {"sector", "program"}:
-    sys.exit("«Equipos» did not declare both a sector and a program")
+if {team["kind"] for team in declared} != {"sector", "program", "unidad"}:
+    sys.exit("«Equipos» did not declare a sector, a program and a unidad")
 groups = {
     group: info["displayName"]
     for group, info in json.loads(occ("group:list --info --output=json")).items()
@@ -79,6 +84,15 @@ for account in accounts:
         wrong.append(f"{account['user']} is not enabled in {account['groups']}")
     if not first_password(passwords, account["user"]):
         wrong.append(f"the passwords file does not list {account['user']}")
+
+# A standard unidad the operator removed has neither its account (46-folders: no folder).
+held_users = json.loads(occ("user:list --info --limit=0 --output=json")) or {}
+declared_units = {fold(team["name"]) for team in declared if team["kind"] == "unidad"}
+for removed in teams.declare(
+    [], [], [unit for unit in teams.UNITS if fold(unit) not in declared_units]
+):
+    if held_users.get(teams.unit_position(removed)[0]):
+        wrong.append(f"the removed unidad {removed['name']} kept its account")
 
 jefe = next(
     account["user"]

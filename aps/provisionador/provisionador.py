@@ -154,12 +154,18 @@ CLOSED = (
 )
 
 
+def declared_teams(state):
+    """The teams «Equipos» declares, as teams.py names them: the standard unidades alone until the operator saves
+    its own."""
+    return state["teams"] if "teams" in state else teams.declare([], [])
+
+
 def plan(state):
     """The teams «Equipos» declared and, once the centre is chosen, what follows from them, named for its type: the
     cargo accounts, the groups by id, which name each person's cargo, the people the uploaded spreadsheet loads or its
     errors, and the usernames retired with «Retirar»; as «Equipos» and «Revisar» show them."""
     declared, centre, retired = (
-        state.get("teams", []),
+        declared_teams(state),
         state.get("centre"),
         state.get("retired", []),
     )
@@ -393,7 +399,7 @@ class Provisionador:
         made their account, by username and name: «Reintentar» retires them."""
         found, centre = plan(state), state.get("centre")
         made = (
-            people.made(self.state.dir, state.get("teams", []), centre["type"])
+            people.made(self.state.dir, declared_teams(state), centre["type"])
             if centre
             else {}
         )
@@ -665,11 +671,15 @@ class Provisionador:
         return 200, self.storage(listed, files, backups, state)
 
     def post_teams(self, query, body):
-        """POST /api/teams {"sectors": [names], "programs": [names]}: the team each name becomes, with its folder, and
-        the cargo accounts they bring once the centre is chosen. «Revisar» and «Instalar» follow the last ones posted;
-        once «Instalar» was pressed they stay."""
+        """POST /api/teams {"sectors": [names], "programs": [names], "unidades": [names]}: the team each name
+        becomes, with its folder, and the cargo accounts they bring once the centre is chosen; the unidades are the
+        standard five while the request leaves them out, and a unidad name that clashes with a reserved name, a
+        sector or another unidad is refused. «Revisar» and «Instalar» follow the last ones posted; once «Instalar»
+        was pressed they stay."""
         try:
-            declared = teams.declare(body.get("sectors", []), body.get("programs", []))
+            declared = teams.declare(
+                body.get("sectors", []), body.get("programs", []), body.get("unidades")
+            )
         except ValueError as refusal:
             return 400, {"error": str(refusal)}
         with self.install_lock, self.state.change() as s:
@@ -780,7 +790,7 @@ class Provisionador:
             optional=frozenset(state.get("optional", ())),
             ai=bool(state.get("ai")),
             model=state.get("model"),
-            teams=state.get("teams", []),
+            teams=declared_teams(state),
             people=loaded,
             retired=retired,
             declared=lambda: declared(self.state.read()),

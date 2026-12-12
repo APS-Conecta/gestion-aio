@@ -3,7 +3,8 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """What staff do in the group folders the install made (45-equipos checks their grants), over WebDAV at the suite's
 name with the first password the passwords file lists for each: a person the spreadsheet loaded (17-install) who holds
-no directorate cargo writes and deletes a file in a sector's, a program's and a unit's folder and in the Intranet, and
+no directorate cargo writes and deletes a file in a sector's, a program's, each declared unidad's and the Intranet's
+folder, and
 finds neither Dirección nor Subdirección in their files, nor Recursos Humanos when «Recursos Humanos» was ticked on
 «Revisar»; the Secretario/a de Dirección sees each of them and writes and deletes a file in each. With «Recursos
 Humanos» ticked, a staff member occ gives the Recursos Humanos cargo, with the run's test password, sees Recursos
@@ -58,6 +59,9 @@ shared = [
     next((team["folder"] for team in declared if team["kind"] == kind), None)
     for kind in ("sector", "program")
 ]
+unit_names = [
+    team["name"] for team in declared if team["kind"] == "unidad"
+]  # the unidades the operator declared, a standard one removed and another added (17-install)
 # The units of the ticked optional apps' folders: Recursos Humanos when «Recursos Humanos» was ticked.
 apps = [
     mount.removeprefix("Unidades/")
@@ -118,12 +122,16 @@ wrong = []
 person, secretary = staff[0], secretaries[0]
 wrong += [
     f"{person} does not write in {folder}"
-    for folder in (*shared, f"Unidades/{teams.UNITS[0]}", MOUNT)
+    for folder in (
+        *shared,
+        *(f"Unidades/{unit}" for unit in unit_names),
+        MOUNT,
+    )
     if not writes(person, folder)
 ]
 seen = units(person)
-if seen & restricted or not set(teams.UNITS) <= seen:
-    wrong.append(f"{person} does not see exactly the shared units in Unidades")
+if seen & restricted or seen != set(unit_names):
+    wrong.append(f"{person} does not see exactly the declared unidades in Unidades")
 if not restricted <= units(secretary):
     wrong.append(f"{secretary} does not see {', '.join(sorted(restricted))}")
 wrong += [
@@ -146,7 +154,7 @@ if apps:
 if wrong:
     sys.exit("\n".join(wrong))
 print(
-    f"{person} writes in a sector, a program, a unit and the {MOUNT} and does not see "
+    f"{person} writes in a sector, a program, the declared unidades and the {MOUNT} and does not see "
     f"{' or '.join(sorted(restricted))}; {secretary} sees and writes in each"
     + (
         f"; {HR_OFFICER[0]} sees and writes in {', '.join(apps)} alone of them"
