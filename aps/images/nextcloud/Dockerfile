@@ -54,11 +54,16 @@ RUN set -eux; \
     last="$(grep -e 'occ app:update' -e 'occ app:install' -e '^php /browser-texts.php$' /entrypoint.sh | tail -n 1)"; \
     [ "$last" = 'php /browser-texts.php' ]
 
-# The suite runs a second TaskProcessing worker beside AIO's own (spec APS-Conecta/ia#53: «Escriba Virtual»'s live
-# pieces never wait behind a long Acta or Review). The service file copies AIO's own worker's
-# (Containers/nextcloud/dinit.d/taskprocessing-worker), and the build fails unless upstream's still holds that very
-# command; the CMD, upstream's own with the second worker after AIO's, starts both.
+# The suite runs a second TaskProcessing worker beside AIO's own, which takes the Speech model's tasks alone
+# (core:audio2text, spec APS-Conecta/ia#53: «Escriba Virtual»'s live pieces never wait behind a long Acta or Review),
+# so the Model's requests — every other task type — are claimed by AIO's own single worker and reach Ollama one at a
+# time (#232: with two workers taking them, a queued request's 900 s limit covered its wait behind the first). The
+# service file is AIO's own worker's (Containers/nextcloud/dinit.d/taskprocessing-worker) with the speech task types
+# added to its command, and the build fails unless ours stays exactly that; the CMD, upstream's own with the second
+# worker after AIO's, starts both.
 COPY taskprocessing-worker-2 /etc/dinit.d/
 RUN set -eux; \
-    cmp /etc/dinit.d/taskprocessing-worker /etc/dinit.d/taskprocessing-worker-2
+    sed 's/^\(command = .*\)$/\1 --taskTypes core:audio2text/' /etc/dinit.d/taskprocessing-worker \
+        > /tmp/taskprocessing-worker-2; \
+    cmp /tmp/taskprocessing-worker-2 /etc/dinit.d/taskprocessing-worker-2
 CMD ["dinit", "--system", "--container", "php-fpm", "cron", "taskprocessing-worker", "taskprocessing-worker-2", "run-exec-commands", "is-nextcloud-online"]
