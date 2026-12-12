@@ -13,7 +13,9 @@ the admin setting, and in it the run engine opens an Edition of a daily Bulletin
 documents and writes its Resumen, and the Edition is published whole and its Reader reads it. Last, the
 connector's model list refreshes (#232): its model-list call, which an admin's refresh or a Model change makes,
 reaches the Speech model's container, which answers the one model under the name the connector uses, and
-Nextcloud's log holds no error of the refresh. Nothing asserts the
+Nextcloud's log holds no error of the refresh — below the Speech model's floor the step installs no speech
+service, so the connector holds no speech address and the case rests, as 83-speech's own checks rest there.
+Nothing asserts the
 Model's wording: the report's shape and the Edition's own facts are all the check reads. The Model's answers take
 minutes on the CPU; the check's deadlines fit the 25 minutes the run gives one check. An upgrade from a release
 whose wizard left «IA» off (run.sh's KEPT, the upgrade path alone) keeps it off, and the check rests; so does an
@@ -285,38 +287,46 @@ print(
 # The connector's model list refreshes (#232): its model-list call, the one an admin's refresh or a Model change
 # makes, asks the Speech model's container, which answers the one model under the name the connector uses (it
 # answered 501 and the refresh failed every time it ran); the refresh succeeds and Nextcloud's log holds no error
-# of it.
-status, body = as_person(
-    ADMIN,
-    admin,
-    "GET",
-    f"{ia.suite()}/index.php/apps/{APP}/models?serviceType=stt",
-)
-try:
-    listed = json.loads(body)
-except ValueError:
-    sys.exit(
-        f"the connector's model refresh answered {status} with no JSON: {body[:200]!r}"
+# of it. Below the Speech model's floor the step installs no speech service, so the connector holds no speech
+# address and the case rests, as 83-speech's own checks rest there.
+address = occ(f"config:app:get {APP} stt_url --default-value=").strip()
+if not address:
+    print(
+        "the Speech model does not run on this server, so the connector holds no speech address and its model "
+        "list refresh rests; the Speech model image's own checks cover the model list"
     )
-if status != 200 or SPEECH_MODEL not in {
-    entry["id"] for entry in listed.get("data", [])
-}:
-    sys.exit(
-        f"the connector's model refresh answered {status} with {listed}, which does not list {SPEECH_MODEL}"
+else:
+    status, body = as_person(
+        ADMIN,
+        admin,
+        "GET",
+        f"{ia.suite()}/index.php/apps/{APP}/models?serviceType=stt",
     )
-print(
-    f"the connector's model refresh succeeded, listing the Speech model {SPEECH_MODEL} the connector uses"
-)
-counted = (
-    machine(
-        f"{NEXTCLOUD} sh -c 'grep -c \"Error retrieving models\" /var/www/html/data/nextcloud.log || echo 0'"
+    try:
+        listed = json.loads(body)
+    except ValueError:
+        sys.exit(
+            f"the connector's model refresh answered {status} with no JSON: {body[:200]!r}"
+        )
+    if status != 200 or SPEECH_MODEL not in {
+        entry["id"] for entry in listed.get("data", [])
+    }:
+        sys.exit(
+            f"the connector's model refresh answered {status} with {listed}, which does not list {SPEECH_MODEL}"
+        )
+    print(
+        f"the connector's model refresh succeeded, listing the Speech model {SPEECH_MODEL} the connector uses"
     )
-    .strip()
-    .splitlines()[-1]
-)
-if counted != "0":
-    sys.exit(
-        f"Nextcloud's log holds {counted} error(s) of the connector's model refresh, which the Speech model's "
-        "model-list call made fail"
+    counted = (
+        machine(
+            f"{NEXTCLOUD} sh -c 'grep -c \"Error retrieving models\" /var/www/html/data/nextcloud.log || echo 0'"
+        )
+        .strip()
+        .splitlines()[-1]
     )
-print("Nextcloud's log holds no error of the connector's model refresh")
+    if counted != "0":
+        sys.exit(
+            f"Nextcloud's log holds {counted} error(s) of the connector's model refresh, which the Speech model's "
+            "model-list call made fail"
+        )
+    print("Nextcloud's log holds no error of the connector's model refresh")
