@@ -14,16 +14,14 @@ destination (run.sh's KEPT, as they stood before the upgrade), the passwords fil
 closes. The own or fork app run.sh held back to an older App release (its HELD) runs the App release the previous
 release had locked, its newest admitted, and the lock file records it: the upgrade moved it.
 
-Where the previous release had «IA local» on (a test build in v1.1.0's state that ticked it, as run.sh's upgrade path
+Where the previous release had the AI on (a test build in v1.1.0's state that ticked it, as run.sh's upgrade path
 installs it), the upgrade keeps it working: below the minimum server «IA» needs the summary under the choice on
-«Revisar» and the log both say why, naming the minimum, and no «IA» installs; at or above the minimum, «IA» installs
-where the release under test carries it (the manifest lists it), the wizard's state records the choice — the change
-«Instalar» makes of the optional apps the operator ticked, for the release the server upgraded from offered no «IA»
-to tick — so «Revisar» shows it ticked and every installed app is a default or a chosen one, the model stays at the
-release's pin on the address the connector points at, and the connector stays on — so Assistant keeps its provider
-(whether the model ANSWERS is the pin's own question: the weights it names load on no runner, a defect this run found
-and the ticket records, the same before and after the upgrade); where the previous release had «IA local» off, the
-upgrade installs no AI piece at all."""
+«Revisar» and the log both say why, naming the minimum, and no «IA» installs; at or above the minimum, «IA» installs —
+its row is the choice the wizard's state already holds, the row the operator ticked, so every installed app stays a
+default or a chosen one — the model stays at the release's pin on the address the connector points at, and the
+connector stays on (whether the model ANSWERS is the pin's own question: the weights it names load on no runner, a
+defect this run found and the ticket records, the same before and after the upgrade); where the previous release had
+the AI off, the upgrade installs no AI piece at all."""
 
 import json
 import os
@@ -53,7 +51,7 @@ from browser import (
     wizard_link,
 )
 from playwright.sync_api import expect
-from steps.apps import LOCK, MANIFEST
+from steps.apps import LOCK
 from steps.local_ai import BELOW, MINIMUM_SERVER_GIB
 from steps.passwords import FILE
 from steps.people import NAME as ACCOUNTS
@@ -120,7 +118,7 @@ name, state, kept = (
 )
 memory = hardware()[
     "memory_gib"
-]  # an upgrade below the minimum server keeps «IA local» as it is and says why
+]  # an upgrade below the minimum server keeps the engine as it is and says why
 # the marking the one command's upgrade leaves, which it sets only over a finished, closed install
 if state.get("install", {}).get("upgrade") != tag:
     sys.exit(
@@ -200,12 +198,12 @@ with chromium(pinned=[verified(url.hostname, url.port, printed)]) as browser:
 
 if handed != provisionador_file(FILE):
     sys.exit("the passwords file the upgrade handed over is not the machine's copy")
-# What the upgrade left of the AI: «IA local» kept as the previous release ran it — its Ollama container running, the
-# model at the digest the release pins, the connector on — «IA» installed only where the release under test carries
-# it on a server at its minimum, and no AI piece at all where the previous release had «IA local» off. The settings
-# and Cargo list «IA»'s own step brings — the app after the connector, the Model's context, the request timeout,
-# max_tokens — belong to the release that carries them (#167); this check takes «IA»'s presence as its part of the
-# upgrade's work. The model's ANSWER is not asked: the weights the registry serves at this release's pin never load
+# What the upgrade left of the AI: the engine kept as the previous release ran it — its Ollama container running,
+# the model at the digest the release pins, the connector on — «IA» installed on a server at its minimum, and no AI
+# piece at all where the previous release had the AI off. The settings and Cargo list «IA»'s own step brings — the
+# app after the connector, the Model's context, the request timeout, max_tokens — belong to the release that carries
+# them (#167); this check takes «IA»'s presence as its part of the upgrade's work. The model's ANSWER is not asked:
+# the weights the registry serves at this release's pin never load
 # on the pinned Ollama — every completion dies in the runner ("Gemma4Assistant requires ctx_other to be set",
 # killed; run 47526373623's Ollama log, its thirty retries all 500) — a defect of the pin itself, the same on a fresh
 # v1.1.0 install, recorded on the ticket; what the upgrade owns is that it changes nothing of it.
@@ -213,13 +211,10 @@ if handed != provisionador_file(FILE):
 listed = json.loads(occ("app:list --output=json"))["enabled"]
 enabled = set(listed)
 running = set(machine("sudo docker ps --format '{{.Names}}'").split())
-carries = any(
-    app["id"] == "ia" for app in MANIFEST
-)  # the release under test's manifest: «IA» once it ships
 if state.get("ai"):
     if "nextcloud-aio-ollama" not in running or "integration_openai" not in enabled:
         sys.exit(
-            "the upgrade left «IA local» broken: no running Ollama container or no enabled connector"
+            "the upgrade left the AI broken: no running Ollama container or no enabled connector"
         )
     pin = json.loads(
         (REPO / "aps" / "provisionador" / "model.json").read_text(encoding="utf-8")
@@ -241,17 +236,12 @@ if state.get("ai"):
             sys.exit(
                 "the upgrade installed «IA» on a server below the minimum it needs"
             )
-    elif carries and "ia" not in enabled:
+    elif "ia" not in enabled:
         sys.exit(
             "the upgrade installed no «IA» on a server at its minimum, though this release carries it"
         )
-    elif "ia" in enabled and "ia" not in provisionador_state().get("optional", ()):
-        sys.exit(
-            "the upgrade installed «IA» but the wizard's state records no choice: «Revisar» shows it unticked, and "
-            "every installed app must be a default or a chosen one"
-        )
     print(
-        f"«IA local» kept working through the upgrade at {memory} GiB, its model at the release's pin, "
+        f"the AI kept working through the upgrade at {memory} GiB, its model at the release's pin, "
         f"{'with «IA» installed' if 'ia' in enabled else 'with no «IA» installed'}"
     )
 elif (
@@ -260,7 +250,7 @@ elif (
     or "nextcloud-aio-ollama" in running
 ):
     sys.exit(
-        "the upgrade installed an AI piece although the previous release had «IA local» off"
+        "the upgrade installed an AI piece although the previous release had the AI off"
     )
 # The app run.sh held back: the upgrade moved it to the App release the previous release had locked.
 held = json.loads(Path(os.environ["HELD"]).read_text())

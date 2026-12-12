@@ -440,7 +440,7 @@ def services(*images):
 
 
 PINS = {
-    "aps/keep-list.txt": "# base: 0 upstream fixture\ncommunity-containers/ollama/ IA local\n",
+    "aps/keep-list.txt": "# base: 0 upstream fixture\ncommunity-containers/ollama/ IA\n",
     "php/containers.json": services(
         ("ghcr.io/nextcloud-releases/aio-apache", DIGEST),
         ("ghcr.io/aps-conecta/gestion-nextcloud", "%AIO_CHANNEL%"),
@@ -456,7 +456,7 @@ PINS = {
 
 
 class PinsGate(unittest.TestCase):
-    """Every image the suite runs but our own, and the model «IA local» pulls, is pinned by digest: the official images
+    """Every image the suite runs but our own, and the model «IA» pulls, is pinned by digest: the official images
     and the community containers the keep-list declares, and the model's tag with its digest, never a bare tag."""
 
     def check(self, **changes):

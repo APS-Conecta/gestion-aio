@@ -7,7 +7,7 @@ leaves an archive in the backup destination, the machine reboots, and once it an
 the same disk as before, the suite answers at its name and the file comes back, the same bytes. The archive holds that
 file and AIO's database dump but nothing of the home of «IA»'s Recordings account, where a Piece's Recording and
 Transcript were placed before the backup (APS-Conecta/ia ADR 0005), while it holds the same Piece placed in a home whose
-name only begins like it. With «IA local» on (17-install ticks it), an Edition is written when the machine reboots:
+name only begins like it. With «IA» on (17-install ticks it), an Edition is written when the machine reboots:
 the check opens a daily Bulletin's Edition in a test Off hours window, lets its first Readings finish, then ends the
 window so the Run stops between two steps with no task in flight (a task running at the reboot would wait out its
 stuck time), and the reboot interrupts it there; once the suite answers again the Model answers a fresh Review and the
@@ -180,13 +180,13 @@ print(
     f"the archive {archive} ({image}) holds nothing in {RECORDINGS}'s home and holds {kept}"
 )
 
-# «IA», with «IA local» on: an Edition is being written when the machine reboots. A test Off hours window opens its
+# «IA», with «IA» on: an Edition is being written when the machine reboots. A test Off hours window opens its
 # Run, its first Readings finish, and ending the window stops it between two steps with no task in flight: a task
 # running at the reboot would stay running in TaskProcessing until its stuck time passed, and the Run would sit on
 # it; one already stored leaves nothing in flight, so the reboot interrupts the Run where resuming is at once.
-# An upgrade below the minimum server «IA» needs — 18-upgrade's memory condition — kept «IA local» as the previous
+# An upgrade below the minimum server «IA» needs — 18-upgrade's memory condition — kept the engine as the previous
 # release ran it: the connector, with no «IA» app installed to demand its admin settings of. «IA»'s part of this
-# check rests there, as it rests where the previous release had «IA local» off; what the upgrade kept is asserted
+# check rests there, as it rests where the previous release had the AI off; what the upgrade kept is asserted
 # instead.
 bulletin, editor, manager = None, None, None
 if (
@@ -196,11 +196,10 @@ if (
 ):
     if "integration_openai" not in json.loads(occ("app:list --output=json"))["enabled"]:
         sys.exit(
-            "the connector the upgrade kept is not enabled, though «IA local» is on below «IA»'s minimum "
-            "server"
+            "the connector the upgrade kept is not enabled, though «IA» is on below its minimum server"
         )
     print(
-        "«IA local» is on below «IA»'s minimum server: the upgrade kept its connector and installed no «IA»; the "
+        "«IA» is on below its minimum server: the upgrade kept its connector and installed no «IA»; the "
         "Edition the reboot interrupts rests"
     )
 elif ai_on:
@@ -291,7 +290,7 @@ print(
     f"after the reboot {held[0]} is mounted at {held[1]} again, the suite answers at {suite} and {FILE} is there"
 )
 
-# With «IA local» on: the Model answers a fresh Review — a contradiction the check planted, so the findings come —
+# With «IA» on: the Model answers a fresh Review — a contradiction the check planted, so the findings come —
 # and the Edition the reboot interrupted finishes from its last finished step and is published once, whole, its
 # documents read and its Resumen there: nothing half done, nothing twice. The window covers the test run again.
 if bulletin is not None:

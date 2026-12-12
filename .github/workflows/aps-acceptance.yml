@@ -12,7 +12,7 @@
 # releases the name at its end with APS's token. With a `previous` release, the
 # run is the upgrade path (#58): the previous release is installed first and then upgraded to the one under test
 # (aps/acceptance/run.sh documents it). With `memory`, the VM is that many GiB instead of the bootstrap's floor: a
-# run whose server must be bigger, such as the upgrade path from a build with «IA local» on (#168).
+# run whose server must be bigger, such as the upgrade path from a build with the AI on (#168).
 name: APS acceptance
 
 on:

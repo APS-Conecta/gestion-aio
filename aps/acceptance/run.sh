@@ -43,10 +43,10 @@
 # candidate gets a real one, which the system's real roots alone verify.
 # The VM has the Model's minimum server (#162's limits table: 12 GiB of memory on x86_64 with AVX2), the most any
 # part of the suite asks of a server and above the bootstrap's own floor (aps/bootstrap/install.sh,
-# MIN_MEMORY_GIB), for its checks need «IA local» on (17-install ticks it): a green run proves the one command
-# installs a server that runs every part of the suite, and the wizard's step refuses «IA local» below it.
-# VM_MEMORY_GIB, when the caller sets it, sizes the VM bigger instead: the upgrade path from a build with «IA
-# local» on needs a server above v1.1.0's own floor (#168). hardware.sh samples its hardware use from the one
+# MIN_MEMORY_GIB), for its checks need «IA» on (17-install ticks it): a green run proves the one command
+# installs a server that runs every part of the suite, and the wizard's step refuses «IA» below it.
+# VM_MEMORY_GIB, when the caller sets it, sizes the VM bigger instead: the upgrade path from a build with the
+# AI on needs a server above v1.1.0's own floor (#168). hardware.sh samples its hardware use from the one
 # command to the last check; the workflow attaches the peaks, whatever the outcome.
 # Usage: run.sh <tag> [<previous-release>]
 set -euo pipefail

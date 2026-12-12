@@ -11,6 +11,5 @@
   {"id": "farmacia", "name": "Farmacia", "source": "own", "repo": "APS-Conecta/farmacia", "optional": true, "summary": "Arsenal farmacológico del establecimiento con información de seguridad clínica."},
   {"id": "estadistica", "name": "Estadística", "source": "own", "repo": "APS-Conecta/estadistica", "optional": true, "summary": "Cifras REM frente al promedio nacional y de pares, y avance de las Metas Sanitarias."},
   {"id": "totem", "name": "Tótem", "source": "own", "repo": "APS-Conecta/totem", "optional": true, "summary": "Turnos de atención en la sala de espera: el paciente toma su turno y la pantalla lo llama."},
-  {"id": "recursos_humanos", "name": "Recursos Humanos", "source": "own", "repo": "APS-Conecta/recursos-humanos", "optional": true, "summary": "Feriado legal, días administrativos y permisos del personal del establecimiento, con su registro oficial."},
-  {"id": "ia", "name": "IA", "source": "own", "repo": "APS-Conecta/ia", "optional": true, "summary": "Revisión de documentos y boletines escritos con la IA local del establecimiento."}
+  {"id": "recursos_humanos", "name": "Recursos Humanos", "source": "own", "repo": "APS-Conecta/recursos-humanos", "optional": true, "summary": "Feriado legal, días administrativos y permisos del personal del establecimiento, con su registro oficial."}
 ]

@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: 2026 APS Conecta
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""Pins gate: every image the suite runs, but our own, and the model «IA local» pulls are pinned by digest.
+"""Pins gate: every image the suite runs, but our own, and the model «IA» pulls are pinned by digest.
 
 An image_tag in php/containers.json and in each community container the keep-list declares (the ones the suite switches
 on) is a sha256 digest, but for our own images, which each release builds and pins in its bundle's images.lock. The
