@@ -3,7 +3,8 @@
 """The Speech model image from outside, through its HTTP API. Each check starts the image with no network at all
 (docker run --network none) and posts to it from a second container that shares only its loopback, as
 integration_openai's audio-to-text provider would: the file always named file.mp3, whatever it holds. The fixtures'
-WebM (Opus) and MP4 (AAC) are their WAV encoded as a browser records it.
+WebM (Opus) and MP4 (AAC) are their WAV encoded as a browser records it. The model list, GET /v1/models, is asked the
+same way: the connector's model-list call, which its refresh makes and speech once answered with 501.
 
 Usage: SPEECH_IMAGE=<image reference> python3 -I aps/images/speech/test_speech.py
 """
@@ -22,14 +23,19 @@ from pathlib import Path
 
 IMAGE = os.environ.get("SPEECH_IMAGE", "")
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
-URL = "http://127.0.0.1:8000/v1/audio/transcriptions"
+ROOT = "http://127.0.0.1:8000"
+URL = f"{ROOT}/v1/audio/transcriptions"
+MODELS_URL = f"{ROOT}/v1/models"
+SPEECH_MODEL = "parakeet"  # the one model's name, as the suite's connector asks for it (local_ai.SPEECH_MODEL)
 READY = "Speech model ready on port 8000 with {} threads"
 MEMORY = "2g"  # each container's ceiling
-# Runs in the client container: posts stdin to argv[1] as the Content-Type argv[2], and prints the answer's status,
-# then its body.
+# Runs in the client container: asks argv[1] with argv[3]'s method, argv[2]'s Content-Type on a body, and prints the
+# answer's status, then its body.
 CLIENT = """
 import sys, urllib.error, urllib.request
-request = urllib.request.Request(sys.argv[1], sys.stdin.buffer.read(), {"Content-Type": sys.argv[2]}, method="POST")
+data = None if sys.argv[3] == "GET" else sys.stdin.buffer.read()
+headers = {} if data is None else {"Content-Type": sys.argv[2]}
+request = urllib.request.Request(sys.argv[1], data, headers, method=sys.argv[3])
 try:
     with urllib.request.urlopen(request, timeout=600) as response:
         status, body = response.status, response.read()
@@ -140,6 +146,7 @@ class Transcriptions(unittest.TestCase):
             CLIENT,
             url,
             content_type,
+            "POST",
             stdin=body,
         )
         status, _, answer = out.partition("\n")
@@ -237,7 +244,60 @@ class Transcriptions(unittest.TestCase):
         self.assertRefused(*self.transcribe(wav([]), response_format="srt"), 400)
 
     def test_another_path_is_not_served(self):
-        self.assertRefused(*self.post(b"", url="http://127.0.0.1:8000/v1/models"), 404)
+        self.assertRefused(*self.post(b"", url=MODELS_URL), 404)
+
+
+class ModelList(unittest.TestCase):
+    """GET /v1/models, the connector's model-list call, on one running Speech model: the one model under the
+    name the suite's connector asks for, as OpenAI's list reads it, which integration_openai's refresh of the
+    speech models offers the admin to pick from (gestion-aio#232: it answered 501, and the refresh failed)."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.container, _ = serve()
+
+    @classmethod
+    def tearDownClass(cls):
+        stop(cls.container)
+
+    def get(self, url):
+        """The status and JSON body the Speech model answers to a GET at `url`."""
+        out = docker(
+            "run",
+            "--rm",
+            "--network",
+            f"container:{self.container}",
+            "--memory",
+            MEMORY,
+            "--entrypoint",
+            "python3",
+            IMAGE,
+            "-I",
+            "-c",
+            CLIENT,
+            url,
+            "",
+            "GET",
+        )
+        status, _, answer = out.partition("\n")
+        return int(status), json.loads(answer)
+
+    def test_the_connector_s_model_list_call_answers_the_one_model(self):
+        status, answer = self.get(MODELS_URL)
+        self.assertEqual(status, 200, answer)
+        self.assertEqual(
+            answer,
+            {"object": "list", "data": [{"id": SPEECH_MODEL, "object": "model"}]},
+            answer,
+        )
+
+    def test_another_path_is_not_served(self):
+        status, answer = self.get(URL)
+        self.assertEqual(
+            (status, answer["error"]["type"]),
+            (404, "invalid_request_error"),
+            answer,
+        )
 
 
 class Licence(unittest.TestCase):

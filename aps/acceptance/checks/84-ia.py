@@ -5,9 +5,15 @@
 «IA» on (17-install ticks it), a staff member asks for the Review of a document longer than one chunk — the
 fixture carries errors, gaps and unclear parts on purpose — and the Model, reached through TaskProcessing and the
 connector alone, answers a report with findings, each well shaped and quoting the document; the Review runs at
-once, its passes one per chunk and one over their summaries. Then an admin sets a test Off hours window through
+once, its passes one per chunk and one over their summaries. A second Review, asked together with the first,
+proves the engine's one Model request at a time (#232): while both are in flight, never two of the app's Model
+tasks run at once, so the second waits in TaskProcessing's queue — its 900 s request timeout not begun — instead
+of queueing inside Ollama behind the first, and both finish. Then an admin sets a test Off hours window through
 the admin setting, and in it the run engine opens an Edition of a daily Bulletin, takes the Readings of its
-documents and writes its Resumen, and the Edition is published whole and its Reader reads it. Nothing asserts the
+documents and writes its Resumen, and the Edition is published whole and its Reader reads it. Last, the
+connector's model list refreshes (#232): its model-list call, which an admin's refresh or a Model change makes,
+reaches the Speech model's container, which answers the one model under the name the connector uses, and
+Nextcloud's log holds no error of the refresh. Nothing asserts the
 Model's wording: the report's shape and the Edition's own facts are all the check reads. The Model's answers take
 minutes on the CPU; the check's deadlines fit the 25 minutes the run gives one check. An upgrade from a release
 whose wizard left «IA» off (run.sh's KEPT, the upgrade path alone) keeps it off, and the check rests; so does an
@@ -24,10 +30,19 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[3]
 sys.path[:0] = [str(REPO / "aps" / "acceptance"), str(REPO / "aps" / "provisionador")]
 import ia
-from browser import hardware, occ, person, provisionador_state
-from steps.local_ai import MINIMUM_SERVER_GIB
+from browser import (
+    NEXTCLOUD,
+    as_person,
+    hardware,
+    machine,
+    occ,
+    person,
+    provisionador_state,
+)
+from steps.local_ai import APP, MINIMUM_SERVER_GIB, SPEECH_MODEL
 
 MANUAL = "manual-procedimientos.md"  # the fixture, longer than one chunk: the Model reviews it part by part
+TOGETHER = "protocolo-curaciones.txt"  # a one-chunk notice: its Review is asked together with the manual's
 FIXTURE = REPO / "aps" / "acceptance" / "fixtures" / "procedures-manual.md"
 OWNER, READER, ADMIN = (
     "prueba.ia",
@@ -47,25 +62,42 @@ PUBLISHED = 9 * 60  # seconds the Edition's Readings and Resumen may take
 PAUSE = 15  # seconds between polls, each with the run engine's tick, as the scheduler would run it
 
 
-def review_of(user, password, review_id, deadline):
-    """The Review until its state is done or failed, ticking the engine on each poll; it fails the check naming
-    where the Review stood when the deadline passed."""
+def reviews_of(user, password, reviews, deadline):
+    """Each Review until its state is done or failed, ticking the engine on each poll and telling their progress,
+    with never two of the app's Model tasks running at once while any is in flight: Model requests reach Ollama one
+    at a time (#232), so a task asked together with another waits in TaskProcessing's queue, its 900 s request
+    timeout not begun, where queueing inside Ollama behind the first would spend that timeout on the wait. It fails
+    the check naming where each Review stood when the deadline passed."""
     while True:
         ia.tick()
-        status, data = ia.ocs(user, password, "GET", f"{ia.API}/reviews/{review_id}")
-        if status != 200:
-            sys.exit(f"reading the Review {review_id} answered {status}")
-        review = data["review"]
-        if review["state"] in ("done", "failed"):
-            return review
-        if time.monotonic() > deadline:
+        running = [task["customId"] for task in ia.running()]
+        if len(running) > 1:
             sys.exit(
-                f"the Review of {MANUAL} was {review['state']}, step {review['step']} of {review['steps']}, "
-                f"after {REPORTED // 60} minutes"
+                f"{len(running)} of «IA»'s Model tasks run at once ({', '.join(running)}), so one queued behind "
+                "another spends its 900 s request timeout on the wait"
             )
-        print(
-            f"the Review of {MANUAL}: {review['state']}, step {review['step']} of {review['steps']}"
-        )
+        states = []
+        for name, review in reviews:
+            status, data = ia.ocs(
+                user, password, "GET", f"{ia.API}/reviews/{review['id']}"
+            )
+            if status != 200:
+                sys.exit(f"reading the Review of {name} answered {status}")
+            states.append(data["review"])
+            print(
+                f"the Review of {name}: {data['review']['state']}, step {data['review']['step']} of "
+                f"{data['review']['steps']}"
+            )
+        if all(state["state"] in ("done", "failed") for state in states):
+            return states
+        if time.monotonic() > deadline:
+            where = ", ".join(
+                f"{name} {state['state']}, step {state['step']} of {state['steps']}"
+                for (name, _), state in zip(reviews, states)
+            )
+            sys.exit(
+                f"the Reviews asked together were not both done within {REPORTED // 60} minutes: {where}"
+            )
         time.sleep(PAUSE)
 
 
@@ -158,9 +190,30 @@ if review["steps"] < 2:
 print(
     f"the Review of {MANUAL} runs at once in {review['steps']} steps, one per chunk and one over their summaries"
 )
-review = review_of(OWNER, password, review["id"], time.monotonic() + REPORTED)
+status, created = ia.ocs(
+    OWNER,
+    password,
+    "POST",
+    f"{ia.API}/reviews",
+    {"fileId": ia.put(OWNER, password, TOGETHER, NOTICES[TOGETHER].encode())},
+)
+if status != 201 or created["start"] != "now":
+    sys.exit(f"asking for the Review of {TOGETHER} answered {status} with {created}")
+print(
+    f"the Review of {TOGETHER} was asked together with {MANUAL}'s, so two of «IA»'s tasks were in flight at once"
+)
+review, together = reviews_of(
+    OWNER,
+    password,
+    [(MANUAL, review), (TOGETHER, created["review"])],
+    time.monotonic() + REPORTED,
+)
 if review["state"] != "done":
     sys.exit(f"the Review of {MANUAL} failed: {review['error']}")
+if together["state"] != "done":
+    sys.exit(
+        f"the Review of {TOGETHER}, asked together with {MANUAL}'s, failed: {together['error']}"
+    )
 findings = review["findings"] or []
 for finding in findings:
     if finding["kind"] not in ia.KINDS or not all(
@@ -228,3 +281,42 @@ print(
     f"the Edition was written and published in the window: {changed} read, its Resumen there, and the Reader "
     f"{READER} reads it"
 )
+
+# The connector's model list refreshes (#232): its model-list call, the one an admin's refresh or a Model change
+# makes, asks the Speech model's container, which answers the one model under the name the connector uses (it
+# answered 501 and the refresh failed every time it ran); the refresh succeeds and Nextcloud's log holds no error
+# of it.
+status, body = as_person(
+    ADMIN,
+    admin,
+    "GET",
+    f"{ia.suite()}/index.php/apps/{APP}/models?serviceType=stt",
+)
+try:
+    listed = json.loads(body)
+except ValueError:
+    sys.exit(
+        f"the connector's model refresh answered {status} with no JSON: {body[:200]!r}"
+    )
+if status != 200 or SPEECH_MODEL not in {
+    entry["id"] for entry in listed.get("data", [])
+}:
+    sys.exit(
+        f"the connector's model refresh answered {status} with {listed}, which does not list {SPEECH_MODEL}"
+    )
+print(
+    f"the connector's model refresh succeeded, listing the Speech model {SPEECH_MODEL} the connector uses"
+)
+counted = (
+    machine(
+        f"{NEXTCLOUD} sh -c 'grep -c \"Error retrieving models\" /var/www/html/data/nextcloud.log || echo 0'"
+    )
+    .strip()
+    .splitlines()[-1]
+)
+if counted != "0":
+    sys.exit(
+        f"Nextcloud's log holds {counted} error(s) of the connector's model refresh, which the Speech model's "
+        "model-list call made fail"
+    )
+print("Nextcloud's log holds no error of the connector's model refresh")
