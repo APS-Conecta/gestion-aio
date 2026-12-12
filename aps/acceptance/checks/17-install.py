@@ -2,14 +2,17 @@
 # SPDX-FileCopyrightText: 2026 APS Conecta
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """«Equipos», «Almacenamiento», «Revisar» and «Instalar», from a fresh link as an operator who comes back to the wizard:
-«Dirección» goes on to «Equipos», where the operator types the sectors and programs and sees the team each becomes,
+«Dirección» goes on to «Equipos», where the operator types the sectors, the programs and the unidades — the list
+starts with the standard five, and the operator removes one the centre lacks (Dental) and adds one it has
+(Vacunatorio) — and sees the team each becomes, with the fixed private Dirección and Subdirección among them,
 downloads the people workbook, uploads the people as Excel saves a CSV, then in a workbook made from the downloaded one,
 and each time sees the people the install will create with their cargos, on a page in the brand fonts with no console
 error and no content-security-policy violation, then to «Almacenamiento», which lists the system disk and the machine's
 second disk, ext4 and not mounted: the staff's files go to the second disk, which has the most free space, and the
 backup, which may go to either disk, waits for the operator's choice, «Continuar» with it: the runner, another computer
 over SSH, refuses AIO's key, which the page shows, until it is authorized there and then answers with Borg, and the
-operator goes back to the backup folder, then to «Revisar», which summarises the centre's address, the teams, the
+operator goes back to the backup folder, then to «Revisar», which summarises the centre's address, the teams — the
+unidades among them —, the
 people, the cargo accounts, the components, where the staff's files go and that the backup goes to the backup folder,
 and offers every optional app off, each of which the operator ticks (55-apps opens each one), and «IA» off, which
 the operator ticks too (84-ia checks the Model's work); «Instalar» shows each step and,
@@ -81,11 +84,16 @@ SSH = {
     field: os.environ[f"BACKUP_SSH_{field.upper()}"]
     for field in ("host", "user", "folder")
 }  # run.sh's target
-SECTORS, PROGRAMS = (
+SECTORS, PROGRAMS, UNIDADES = (
     ["Norte", "Sector Sur"],
     ["Cardiovascular"],
-)  # as an operator types them; 45-equipos checks them
-DECLARED = teams.declare(SECTORS, PROGRAMS)
+    ["SOME", "Farmacia", "Vacunatorio", "OIRS", "Estadística-REM"],
+)  # as an operator types them, the unidades with Dental removed and Vacunatorio added; 45-equipos checks them
+DECLARED = teams.declare(SECTORS, PROGRAMS, UNIDADES)
+FIXED = (
+    "Dirección",
+    "Subdirección",
+)  # the fixed private unidades «Equipos» always shows
 # As Excel saves a Spanish sheet as plain CSV: «;» and Windows-1252.
 CSV = "".join(";".join(row) + "\r\n" for row in (spreadsheet.COLUMNS, *PEOPLE)).encode(
     "cp1252"
@@ -278,8 +286,9 @@ with (
     expect(page.get_by_role("heading", name="Equipos")).to_be_visible()
     page.fill("#sectors", "\n".join(SECTORS))
     page.fill("#programs", "\n".join(PROGRAMS))
+    page.fill("#unidades", "\n".join(UNIDADES))
     expect(page.locator("#teams li strong")).to_have_text(
-        [team["name"] for team in DECLARED]
+        [team["name"] for team in DECLARED] + list(FIXED)
     )
     workbook = people_workbook(page)
     for file, kind, data in (

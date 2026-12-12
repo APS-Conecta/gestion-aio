@@ -159,7 +159,14 @@ page owns it.
 `/var/backups/aps-conecta` on the server: the backup destination on the system disk.
 
 **Team** (equipo):
-A sector or program of the establishment: a shared folder with no member list, where every staff member works.
+A sector, program or unidad of the establishment: a shared folder with no member list, where every staff member works.
+
+**Unidad** (unidad):
+One of the establishment's working units, declared on «Equipos»: the standard SOME, Farmacia, Dental, OIRS and
+Estadística-REM, or any other the operator adds (Vacunatorio, Laboratorio…). Like any team it has its shared folder
+under «Unidades», and its jefatura is a cargo account: `jefe.<unidad>`, «Jefe/a de <Unidad>», but SOME's (`jefe.some`)
+and Farmacia's (`jefe.farmacia`), which keep their own cargos. Dirección and Subdirección are fixed private unidades
+the operator never declares, and Recursos Humanos keeps arriving with its optional app.
 
 **Person** (persona):
 A staff member loaded from the people spreadsheet.
@@ -177,6 +184,10 @@ the cargo account `jefe.farmacia`, and «Químico/a Farmacéutico/a», in Clíni
 A standing account for a position: director, subdirector, the jefaturas. Each one can set a temporary password for a
 staff member and create, disable or delete staff accounts, never an administrator's: the director's and subdirector's for
 every staff member, the other jefaturas' for the recovery group's members alone.
+
+**Jefe/a de Unidad**:
+The cargo of every declared unidad's jefatura but SOME's and Farmacia's, held by its cargo account (`jefe.dental`,
+«Jefe/a de Dental»), in Jefaturas.
 
 **Recovery group** («Personal fuera del equipo directivo»):
 Every staff member outside the directorate: Director/a, Subdirector/a, Secretario/a de Dirección and their cargo
