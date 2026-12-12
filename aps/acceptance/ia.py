@@ -17,6 +17,7 @@ API = "/apps/ia/api/v1"  # the app's OCS API, under /ocs/v2.php
 DAV = "/remote.php/dav/files"
 KINDS = ("error", "missing", "unclear")  # a finding's kind, as the report gives it
 PROBE = "health"  # the custom id of the Model's health probe, which no Run waits for
+TEXT = "core:text2text"  # the Model's task type, as TaskProcessing names it: what the connector asks Ollama
 # The short documents a Bulletin's Edition reads, each one chunk: a Reading takes each and the Resumen comes from
 # them, as the people workbook rows live in browser.py for the checks that load people.
 NOTICES = {
@@ -144,15 +145,31 @@ def tick():
     occ(f"background-job:execute --force-execute {jobs[0]['id']}")
 
 
+def listed():
+    """Every task the app has in TaskProcessing, as occ lists it, the finished ones among them."""
+    return json.loads(occ("taskprocessing:task:list --appId=ia --output=json"))
+
+
 def tasks():
     """The app's tasks in TaskProcessing now, not the Model's health probe: the Run steps in flight, asked or
     running — the occ list keeps every task the app ever asked, the finished ones too, so only a status a task
     still in flight carries counts (Task::statusToString)."""
     return [
         task
-        for task in json.loads(occ("taskprocessing:task:list --appId=ia --output=json"))
+        for task in listed()
         if task["customId"] != PROBE
         and task["status"] in ("STATUS_UNKNOWN", "STATUS_SCHEDULED", "STATUS_RUNNING")
+    ]
+
+
+def running():
+    """The app's Model tasks running now, the health probe among them: the requests the connector has in flight to
+    Ollama, which reach it one at a time (gestion-aio#232) — two at once would queue one behind the other inside
+    Ollama, its 900 s request timeout covering the wait."""
+    return [
+        task
+        for task in listed()
+        if task["type"] == TEXT and task["status"] == "STATUS_RUNNING"
     ]
 
 
