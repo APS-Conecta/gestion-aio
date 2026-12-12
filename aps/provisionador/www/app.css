@@ -78,6 +78,7 @@ textarea { resize: vertical; }
 .choices label { flex-direction: row; align-items: baseline; gap: .5rem; font-weight: 400; }
 .choices span { color: var(--aps-muted); }
 .choices p { margin: .25rem 0 0; color: var(--aps-muted); }
+.choices .choices { margin: .25rem 0 0; padding-left: 1.25rem; } /* «IA»'s Models under its row */
 .progress { list-style: none; max-width: 40rem; margin: 1rem 0 0; padding: 0; }
 .progress li { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 1rem; padding: .4rem 0; border-bottom: 1px solid var(--aps-border); }
 .progress li span { color: var(--aps-muted); }

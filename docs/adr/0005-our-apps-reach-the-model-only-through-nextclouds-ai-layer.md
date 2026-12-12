@@ -5,12 +5,16 @@
 
 # 5. Our apps reach the Model only through Nextcloud's AI layer
 
-Accepted, 2026-11-18 (the «IA» plan's grill; ticket #167).
+Accepted, 2026-11-18 (the «IA» plan's grill; ticket #167). Amended 2026-12-12 (spec #228, ticket #235).
 
 «IA» and every other APS app ask the Model only through Nextcloud's TaskProcessing, which the standard OpenAI connector
 (`integration_openai`) answers from «IA local» (gestion-aio ADR 0001, 0002). No app calls the model server directly. So the
 backend can change in Nextcloud's AI settings without touching an app, and «IA» reuses what #90 already built. «IA» is
 not a chatbot, so it needs no word-by-word answers, which NC 34's TaskProcessing can't give.
+
+One exception (amended, [ADR 0006](0006-the-suite-ai-serves-a-model-of-the-release-s-list-fitted-to-each-server.md)):
+«IA»'s admin page manages Models on the engine — pulling a new one, switching and deleting — while generation keeps
+going through TaskProcessing.
 
 ## Considered Options
 

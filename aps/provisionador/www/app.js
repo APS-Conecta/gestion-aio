@@ -31,9 +31,9 @@ function KEPT_BACKUP(place) {
 	return `La actualización mantiene la copia de seguridad de cada noche en ${place}, donde AIO `
 		+ 'la guarda; su destino se cambia en la página de AIO, como explica el manual.'
 }
-const AI = 'Instala el motor de IA en este servidor con el modelo Gemma 4 E2B, el modelo de voz cuando la memoria lo '
-	+ 'permite, el conector de Nextcloud y la aplicación «IA», que revisa documentos y escribe boletines sin enviar datos '
-	+ 'fuera del servidor. Puede activarla o desactivarla aquí más adelante.'
+const AI = 'Instala el motor de IA en este servidor con el modelo que se ajuste a este servidor, el modelo de voz '
+	+ 'cuando la memoria lo permite, el conector de Nextcloud y la aplicación «IA», que revisa documentos y escribe '
+	+ 'boletines sin enviar datos fuera del servidor. Puede activarla o desactivarla aquí más adelante.'
 let register = null
 let selected = null
 let map = null
@@ -703,6 +703,9 @@ async function revisar() {
 		$('summary-apps').replaceChildren(...state.apps.map((name) => element('li', name)))
 		$('optional-apps').replaceChildren(...state.optional_apps.map(choice))
 		const ai = choice({ id: 'ai', name: 'IA', summary: `${AI} ${state.ai.gpu}`, chosen: state.ai.chosen })
+		if (state.ai.models?.length) {
+			ai.append(modelList(state.ai.models))
+		} // the Models the fit rule allows, each with its download size, the picked one — preselected or the operator's — marked
 		if (state.ai.reason) {
 			ai.append(element('p', state.ai.reason))
 		} // the server does not reach «IA»'s minimum, and the row cannot be turned on
@@ -734,6 +737,27 @@ function choice(app) {
 	label.append(box, element('strong', app.name), element('span', app.summary))
 	const node = element('li', '')
 	node.append(label)
+	return node
+}
+
+// «IA»'s Models: the ones the fit rule allows this server, each with its download size, the picked one's radio
+// checked — the preselected one, or the operator's pick, which choosing another fitting one changes.
+/**
+ *
+ * @param offered
+ */
+function modelList(offered) {
+	const node = element('ul', '')
+	node.className = 'choices'
+	node.setAttribute('aria-label', 'Elija el modelo que «IA» instalará')
+	for (const model of offered) {
+		const radio = Object.assign(document.createElement('input'), { type: 'radio', name: 'ai-model', value: model.model, checked: model.picked })
+		const label = element('label', '')
+		label.append(radio, element('strong', model.name), element('span', `${model.download_gb.toFixed(1).replace('.', ',')} GB`))
+		const row = element('li', '')
+		row.append(label)
+		node.append(row)
+	}
 	return node
 }
 
@@ -786,9 +810,12 @@ function follow(state, jump = true) {
 	for (const box of $('optional-apps').querySelectorAll('input')) {
 		box.disabled = Boolean(install)
 	}
-	for (const box of $('ai').querySelectorAll('input')) {
+	for (const box of $('ai').querySelectorAll('input[type=checkbox]')) {
 		box.disabled = install?.status === 'installing' || (!state.ai.fits && !state.ai.chosen)
 	}
+	for (const box of $('ai').querySelectorAll('input[type=radio]')) {
+		box.disabled = install?.status === 'installing' || !state.ai.fits || !state.ai.chosen
+	} // a Model can be picked while the row is on and the install waits
 	$('steps').replaceChildren(...(install?.steps || []).map((step) => item(step.name, step.status, STEP_STATES[step.status], step.reason)))
 	$('progress').replaceChildren(...(install?.containers || []).map((c) => item(c.name, c.state, STATES[c.state])))
 	if (!install) {
@@ -811,18 +838,24 @@ function follow(state, jump = true) {
 	}
 }
 
-// «IA», off by default: the choice is kept, and once «Instalar» was pressed its step runs again.
+// «IA», off by default: the choice is kept, and once «Instalar» was pressed its step runs again. So is the Model
+// picked: another fitting one changes what the step installs.
 /**
  *
  * @param event
  */
 async function chooseAi(event) {
 	const box = event.target
+	const body = box.type === 'radio' ? { model: box.value } : { on: box.checked }
 	try {
-		await api('POST', '/api/ai', { on: box.checked })
+		await api('POST', '/api/ai', body)
 		follow(await api('GET', '/api/state'))
 	} catch (e) {
-		box.checked = !box.checked
+		if (box.type === 'checkbox') {
+			box.checked = !box.checked
+		} else {
+			await revisar()
+		} // the radio returns to the Model the server holds picked
 		status('install-status', e.message, true)
 	}
 }
