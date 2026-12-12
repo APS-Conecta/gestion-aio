@@ -76,6 +76,34 @@ def stop(container):
     )
 
 
+def ask(container, url, method, content_type="application/octet-stream", stdin=b""):
+    """The status and JSON body the Speech model running in `container` answers to the `method` request at `url`
+    with the `stdin` body: the image runs the CLIENT script in a second container sharing only the model's loopback,
+    interactive only when a body is sent, as the script treats a GET as bodyless."""
+    body = method != "GET"
+    out = docker(
+        "run",
+        "--rm",
+        *("--interactive",) if body else (),
+        "--network",
+        f"container:{container}",
+        "--memory",
+        MEMORY,
+        "--entrypoint",
+        "python3",
+        IMAGE,
+        "-I",
+        "-c",
+        CLIENT,
+        url,
+        content_type,
+        method,
+        stdin=stdin if body else None,
+    )
+    status, _, answer = out.partition("\n")
+    return int(status), json.loads(answer)
+
+
 def multipart(fields):
     """The multipart/form-data body of the fields, a file field as (file name, bytes); its Content-Type and body."""
     boundary = uuid.uuid4().hex
@@ -130,27 +158,7 @@ class Transcriptions(unittest.TestCase):
 
     def post(self, body, content_type="application/octet-stream", url=URL):
         """The status and JSON body the Speech model answers to the request body."""
-        out = docker(
-            "run",
-            "--rm",
-            "--interactive",
-            "--network",
-            f"container:{self.container}",
-            "--memory",
-            MEMORY,
-            "--entrypoint",
-            "python3",
-            IMAGE,
-            "-I",
-            "-c",
-            CLIENT,
-            url,
-            content_type,
-            "POST",
-            stdin=body,
-        )
-        status, _, answer = out.partition("\n")
-        return int(status), json.loads(answer)
+        return ask(self.container, url, "POST", content_type, body)
 
     def transcribe(self, audio, **fields):
         return self.post(*reversed(multipart({"file": ("file.mp3", audio), **fields})))
@@ -262,25 +270,7 @@ class ModelList(unittest.TestCase):
 
     def get(self, url):
         """The status and JSON body the Speech model answers to a GET at `url`."""
-        out = docker(
-            "run",
-            "--rm",
-            "--network",
-            f"container:{self.container}",
-            "--memory",
-            MEMORY,
-            "--entrypoint",
-            "python3",
-            IMAGE,
-            "-I",
-            "-c",
-            CLIENT,
-            url,
-            "",
-            "GET",
-        )
-        status, _, answer = out.partition("\n")
-        return int(status), json.loads(answer)
+        return ask(self.container, url, "GET")
 
     def test_the_connector_s_model_list_call_answers_the_one_model(self):
         status, answer = self.get(MODELS_URL)
