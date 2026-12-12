@@ -3221,6 +3221,35 @@ TEAMS = {
     "sectors": ["Norte", "Sector Sur", "sector norte", " "],
     "programs": ["Programa Atención Domiciliaria", "Salud Mental/Adulto"],
 }
+STANDARD_UNITS = [
+    {
+        "id": "unidad-some",
+        "kind": "unidad",
+        "name": "SOME",
+        "folder": "Unidades/SOME",
+    },
+    {
+        "id": "unidad-farmacia",
+        "kind": "unidad",
+        "name": "Farmacia",
+        "folder": "Unidades/Farmacia",
+    },
+    {
+        "id": "unidad-dental",
+        "kind": "unidad",
+        "name": "Dental",
+        "folder": "Unidades/Dental",
+    },
+    {"id": "unidad-oirs", "kind": "unidad", "name": "OIRS", "folder": "Unidades/OIRS"},
+    {
+        "id": "unidad-estadistica-rem",
+        "kind": "unidad",
+        "name": "Estadística-REM",
+        "folder": "Unidades/Estadística-REM",
+    },
+]  # the unidades «Equipos» starts with, before the operator edits them
+# The typed sectors, programs and unidades of TEAMS, as the wizard declares them (the standard unidades while the
+# request leaves them out).
 DECLARED = [
     {
         "id": "sector-norte",
@@ -3246,16 +3275,20 @@ DECLARED = [
         "name": "Programa Salud Mental-Adulto",
         "folder": "Programas/Salud Mental-Adulto",
     },
+    *STANDARD_UNITS,
 ]
 CARGO = {
     "director",
     "subdirector",
     "jefe.farmacia",
     "jefe.some",
+    "jefe.dental",
+    "jefe.oirs",
+    "jefe.estadistica-rem",
     "jefe.norte",
     "jefe.sur",
 }
-# The 42 cargos by category, in order, as a SAPU names them: each cargo's group id and name.
+# The 43 cargos by category, in order, as a SAPU names them: each cargo's group id and name.
 CARGOS = {
     "cat-jefaturas": {
         "role-director-cesfam": "Director/a de SAPU",
@@ -3263,6 +3296,7 @@ CARGOS = {
         "role-jefe-sector-mais": "Jefe/a de Sector (Gestión MAIS)",
         "role-jefe-some": "Jefe/a de SOME",
         "role-jefe-farmacia": "Jefe/a de Farmacia (Director/a Técnico/a)",
+        "role-jefe-unidad": "Jefe/a de Unidad",
         "role-jefe-programa": "Jefe/a de Programa",
         "role-medico-gestor": "Médico/a Gestor/a",
         "role-jefe-apoyo-clinico": "Jefe/a de Apoyo Clínico",
@@ -3336,6 +3370,9 @@ POSITION_ADMINS = {
     "subdirector": {"all-staff"},
     "jefe.farmacia": {"staff-recovery"},
     "jefe.some": {"staff-recovery"},
+    "jefe.dental": {"staff-recovery"},
+    "jefe.oirs": {"staff-recovery"},
+    "jefe.estadistica-rem": {"staff-recovery"},
 }
 # The group folders an install without teams makes: FOLDERS but the teams' own.
 UNITS_AND_INTRANET = {
@@ -3357,10 +3394,11 @@ WELCOME_STEP = "Página de bienvenida"
 
 
 class Equipos(InstallTest):
-    """«Equipos»: each sector and program the operator types becomes a team, with its folder, and each sector a cargo
-    account; «Revisar» follows them until «Instalar». The install creates the groups, the group folders with their
-    permissions, the welcome page every staff member lands on and the cargo accounts, whose first passwords the
-    passwords file lists."""
+    """«Equipos»: each sector, program and unidad the operator types becomes a team, with its folder, and each
+    sector and unidad a cargo account; the unidades start with the standard five and a name that clashes is
+    refused. «Revisar» follows them until «Instalar». The install creates the groups, the group folders with
+    their permissions, the welcome page every staff member lands on and the cargo accounts, whose first passwords
+    the passwords file lists."""
 
     def teams(self, **body):
         return self.browser.request("POST", "/api/teams", body)
@@ -3374,17 +3412,147 @@ class Equipos(InstallTest):
         self.assertEqual((status, body["teams"]), (200, DECLARED))
         self.assertEqual(self.browser.get("/api/state")[1]["teams"], DECLARED)
 
+    def test_the_unidades_list_starts_with_the_standard_five_and_follows_the_operator(
+        self,
+    ):
+        """«Equipos» shows the unidades the operator edited, saved in the wizard state: the standard five before
+        any is saved, then whatever the operator keeps, adds and removes, each with its folder and its cargo
+        account, a removed standard one gone."""
+        self.claim()
+        state = self.browser.get("/api/state")[1]
+        self.assertEqual(state["teams"], STANDARD_UNITS)
+        self.assertEqual(
+            {account["user"] for account in state["cargo_accounts"]},
+            {
+                "director",
+                "subdirector",
+                "jefe.some",
+                "jefe.farmacia",
+                "jefe.dental",
+                "jefe.oirs",
+                "jefe.estadistica-rem",
+            },
+        )
+        status, body = self.teams(unidades=["SOME", "Farmacia", "Vacunatorio"])
+        self.assertEqual(
+            (status, [team["name"] for team in body["teams"]]),
+            (200, ["SOME", "Farmacia", "Vacunatorio"]),
+        )
+        self.assertEqual(
+            {account["user"]: account["name"] for account in body["cargo_accounts"]},
+            {
+                "director": "Director/a de CESFAM",
+                "subdirector": "Subdirector/a Médico o Jefe Técnico",
+                "jefe.some": "Jefe/a de SOME",
+                "jefe.farmacia": "Jefe/a de Farmacia (Director/a Técnico/a)",
+                "jefe.vacunatorio": "Jefe/a de Vacunatorio",
+            },
+        )
+        self.assertEqual(self.browser.get("/api/state")[1]["teams"], body["teams"])
+
+    def test_a_unidad_name_that_clashes_or_runs_long_is_refused_with_its_name(self):
+        """A unidad name that folds onto a sector, another unidad, a fixed private unidad or Recursos Humanos is
+        refused, and one over 40 characters with it: each message names it, and nothing changes."""
+        self.claim()
+        self.teams(
+            sectors=["Norte"], programs=[], unidades=["SOME", "Farmacia", "Dental"]
+        )
+        for typed in (
+            "Norte",
+            "norte",
+            "DENTAL",
+            "Dirección",
+            "subdirección",
+            "Recursos Humanos",
+            "x" * 41,
+        ):
+            status, answer = self.teams(
+                sectors=["Norte"], unidades=["SOME", "Farmacia", "Dental", typed]
+            )
+            self.assertEqual((status, typed in answer["error"]), (400, True), typed)
+        self.assertEqual(
+            [team["name"] for team in self.browser.get("/api/state")[1]["teams"]],
+            ["Sector Norte", "SOME", "Farmacia", "Dental"],
+        )
+
+    def test_instalar_makes_each_declared_unidad_s_folder_and_cargo_account(self):
+        """Every declared unidad ends with its folder, open to every staff member, and its jefatura cargo account:
+        jefe.<its slug> with the shared «Jefe/a de Unidad» and «Jefe/a de <Unidad>», SOME's and Farmacia's own.
+        A removed standard unidad gets neither, and the passwords file lists each account."""
+        self.claim()
+        self.teams(
+            sectors=["Norte"], programs=[], unidades=["SOME", "Farmacia", "Vacunatorio"]
+        )
+        self.install()
+        self.until("done")
+        folders = {mount: folder["groups"] for mount, folder in self.folders().items()}
+        self.assertEqual(
+            {mount for mount in folders if mount.startswith("Unidades/")},
+            {
+                "Unidades/SOME",
+                "Unidades/Farmacia",
+                "Unidades/Vacunatorio",
+                "Unidades/Dirección",
+                "Unidades/Subdirección",
+            },
+        )
+        for mount in ("Unidades/SOME", "Unidades/Farmacia", "Unidades/Vacunatorio"):
+            self.assertEqual(folders[mount], STAFF, mount)
+        self.assertIn("jefe.vacunatorio", self.suite.users)
+        self.assertNotIn("jefe.dental", self.suite.users)
+        self.assertEqual(
+            (
+                self.suite.users["jefe.vacunatorio"]["name"],
+                self.suite.users["jefe.some"]["name"],
+                self.suite.users["jefe.farmacia"]["name"],
+            ),
+            (
+                "Jefe/a de Vacunatorio",
+                "Jefe/a de SOME",
+                "Jefe/a de Farmacia (Director/a Técnico/a)",
+            ),
+        )
+        members = {gid: group["members"] for gid, group in self.suite.groups.items()}
+        self.assertEqual(
+            {gid for gid, users in members.items() if "jefe.vacunatorio" in users},
+            {"role-jefe-unidad", "cat-jefaturas", "all-staff", "staff-recovery"},
+        )
+        self.assertEqual(self.suite.sub_admins["jefe.vacunatorio"], {"staff-recovery"})
+        passwords = self.browser.request("POST", "/api/close", {})[1]["passwords"]
+        self.assertIn(
+            "Usuario: jefe.vacunatorio\n  Contraseña: "
+            f"{self.suite.users['jefe.vacunatorio']['password']}\n",
+            passwords,
+        )
+
+    def test_the_welcome_page_names_the_declared_unidades(self):
+        self.claim()
+        self.teams(sectors=[], programs=[], unidades=["Vacunatorio", "Laboratorio"])
+        self.install()
+        self.until("done")
+        page = json.dumps(
+            json.loads(self.folders()["Intranet"]["files"]["es/home.json"]),
+            ensure_ascii=False,
+        )
+        self.assertIn(
+            "de cada sector, de cada programa y de cada unidad (Vacunatorio y Laboratorio)",
+            page,
+        )
+        self.assertNotIn("Dental", page)
+
     def test_a_name_that_is_not_one_line_of_text_is_refused_and_changes_nothing(self):
         for body in (
             {"sectors": "Norte"},
             {"programs": [3]},
+            {"unidades": [3]},
             {"sectors": ["Nor\x00te"]},
             {"programs": ["x" * 61]},
+            {"unidades": ["x" * 41]},
         ):
             status, answer = self.teams(**body)
             self.assertEqual(status, 400, body)
             self.assertTrue(answer["error"], body)
-        self.assertEqual(self.browser.get("/api/state")[1]["teams"], [])
+        self.assertEqual(self.browser.get("/api/state")[1]["teams"], STANDARD_UNITS)
 
     def test_revisar_follows_the_teams_and_their_cargo_accounts_until_instalar_then_they_stay(
         self,
@@ -3395,7 +3563,10 @@ class Equipos(InstallTest):
         self.assertEqual({a["user"] for a in state["cargo_accounts"]}, CARGO)
         self.assertEqual(self.teams(sectors=["Oriente"], programs=[])[0], 200)
         state = self.browser.get("/api/state")[1]
-        self.assertEqual([t["name"] for t in state["teams"]], ["Sector Oriente"])
+        self.assertEqual(
+            [t["name"] for t in state["teams"]],
+            ["Sector Oriente", *[unit["name"] for unit in STANDARD_UNITS]],
+        )
         self.assertEqual(
             {a["user"] for a in state["cargo_accounts"]},
             CARGO - {"jefe.norte", "jefe.sur"} | {"jefe.oriente"},
@@ -3407,7 +3578,7 @@ class Equipos(InstallTest):
         self.assertIn("«Instalar»", body["error"])
         self.assertEqual(
             [t["name"] for t in self.browser.get("/api/state")[1]["teams"]],
-            ["Sector Oriente"],
+            ["Sector Oriente", *[unit["name"] for unit in STANDARD_UNITS]],
         )
         self.assertIn("Sectores/Sector Oriente", self.folders())
 
@@ -3441,7 +3612,7 @@ class Equipos(InstallTest):
             FOLDERS,
         )
 
-    def test_equipos_lists_the_42_cargos_instalar_makes_their_groups_and_a_person_with_a_cargo_joins_its_category(
+    def test_equipos_lists_the_43_cargos_instalar_makes_their_groups_and_a_person_with_a_cargo_joins_its_category(
         self,
     ):
         self.claim("999003")
@@ -3466,7 +3637,7 @@ class Equipos(InstallTest):
                 )
             ),
         )
-        self.assertEqual((status, body["errors"], len(body["people"])), (200, [], 42))
+        self.assertEqual((status, body["errors"], len(body["people"])), (200, [], 43))
         self.install()
         self.until("done")
         self.assertEqual(
@@ -3507,6 +3678,10 @@ class Equipos(InstallTest):
             (
                 "jefe.some",
                 ("role-jefe-some", "cat-jefaturas", "all-staff", "staff-recovery"),
+            ),
+            (
+                "jefe.dental",
+                ("role-jefe-unidad", "cat-jefaturas", "all-staff", "staff-recovery"),
             ),
             (
                 "jefe.norte",
@@ -3610,6 +3785,10 @@ class Equipos(InstallTest):
         )
         self.assertIn(
             "Centro de Salud Familiar Los Castaños",
+            json.dumps(home, ensure_ascii=False),
+        )
+        self.assertIn(
+            "de cada sector, de cada programa y de cada unidad (SOME, Farmacia, Dental, OIRS y Estadística-REM)",
             json.dumps(home, ensure_ascii=False),
         )
         self.assertEqual(
@@ -3753,23 +3932,24 @@ class Equipos(InstallTest):
         )
         self.assertEqual(self.suite.group_folders, {})
 
-    def test_a_sector_named_as_a_position_gets_its_own_jefatura(self):
+    def test_a_sector_named_as_an_absent_unidad_keeps_the_plain_jefatura(self):
+        """A sector whose name a standard unidad shares takes the plain jefe.<name> when the operator removed
+        that unidad; with it declared, the unidad's name is refused instead
+        (test_a_unidad_name_that_clashes_or_runs_long_is_refused_with_its_name)."""
         self.claim()
-        self.teams(sectors=["Farmacia", "SOME"])
+        self.teams(sectors=["Farmacia", "SOME"], unidades=[])
         accounts = {
             a["user"]: a["name"]
             for a in self.browser.get("/api/state")[1]["cargo_accounts"]
         }
         self.assertLessEqual(
             {
-                "jefe.farmacia": "Jefe/a de Farmacia (Director/a Técnico/a)",
-                "jefe.sector-farmacia": "Jefe/a de Sector Farmacia",
-                "jefe.some": "Jefe/a de SOME",
-                "jefe.sector-some": "Jefe/a de Sector SOME",
+                "jefe.farmacia": "Jefe/a de Sector Farmacia",
+                "jefe.some": "Jefe/a de Sector SOME",
             }.items(),
             accounts.items(),
         )
-        self.assertEqual(len(accounts), 6)
+        self.assertEqual(len(accounts), 4)
 
     def test_the_names_that_name_the_kind_of_establishment_follow_the_centres_type(
         self,
@@ -4576,7 +4756,15 @@ class People(PeopleTest):
         )
         self.install()
         self.until("done")
-        jefaturas = {"jefe.farmacia", "jefe.some", "jefe.norte", "jefe.sur"}
+        jefaturas = {
+            "jefe.farmacia",
+            "jefe.some",
+            "jefe.dental",
+            "jefe.oirs",
+            "jefe.estadistica-rem",
+            "jefe.norte",
+            "jefe.sur",
+        }
         self.assertEqual(
             self.suite.groups["staff-recovery"],
             {

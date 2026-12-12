@@ -58,17 +58,25 @@ def row(*widgets, **style):
     }
 
 
-def pages(centre):
-    """The home page and the menu, by their path in the Intranet folder."""
-    *units, last = teams.UNITS
+def joined(names):
+    """«A», «A y B», «A, B y C»: the unidades as the welcome page lists them."""
+    return names[0] if len(names) == 1 else ", ".join(names[:-1]) + " y " + names[-1]
+
+
+def pages(centre, declared):
+    """The home page and the menu, by their path in the Intranet folder; the page names the unidades «Equipos»
+    declared."""
     directorate = [
         teams.ROLES[role][0].format(type=centre["type"]) for role in teams.DIRECTORATE
     ]
+    units = [team["name"] for team in declared if team["kind"] == "unidad"]
+    each = "la carpeta de cada sector, de cada programa" + (
+        f" y de cada unidad ({joined(units)})" if units else ""
+    )
     folders = (
-        "Todo lo compartido es de todo el personal: en «Archivos», usted lee, escribe, borra y comparte en la "
-        f"carpeta de cada sector, de cada programa y de cada unidad ({', '.join(units)} y {last}), y en "
-        f"{MOUNT}, donde puede editar esta página. Las carpetas {' y '.join(teams.PRIVATE)} son del equipo "
-        f"directivo: solo las ven {', '.join(directorate[:-1])} y {directorate[-1]}."
+        "Todo lo compartido es de todo el personal: en «Archivos», usted lee, escribe, borra y comparte en "
+        f"{each}, y en {MOUNT}, donde puede editar esta página. Las carpetas {' y '.join(teams.PRIVATE)} son del "
+        f"equipo directivo: solo las ven {', '.join(directorate[:-1])} y {directorate[-1]}."
     )
     home = {
         "uniqueId": HOME,
@@ -141,7 +149,7 @@ def run(context):
     if MOUNT not in held:
         return reasons(context, KIND, GRANTS, app_groups=INTRAVOX_GROUPS)
     grant(context, KIND, held, GRANTS, app_groups=INTRAVOX_GROUPS)
-    suite.seed(held[MOUNT]["id"], pages(context.centre))
+    suite.seed(held[MOUNT]["id"], pages(context.centre, context.teams))
     suite.occ("intravox:reindex")
     return steps.record(context, KIND, GRANTS, check(context))
 

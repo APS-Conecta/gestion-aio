@@ -294,9 +294,10 @@ async function direccion() {
 	}
 }
 
-// «Equipos»: the sectors and programs, one per line, and the team each becomes, as the Provisionador names it. What is
-// typed is kept as it changes, so «Revisar» shows it; once «Instalar» was pressed the teams stay, while a corrected
-// spreadsheet and «Retirar» wait for «Reintentar».
+// «Equipos»: the sectors, programs and unidades, one per line, and the team each becomes, as the Provisionador
+// names it. What is typed is kept as it changes, so «Revisar» shows it; once «Instalar» was pressed the teams stay,
+// while a corrected spreadsheet and «Retirar» wait for «Reintentar». The unidades start with the standard five and
+// Dirección and Subdirección show as fixed private ones.
 /**
  *
  */
@@ -304,7 +305,7 @@ async function equipos() {
 	try {
 		const state = await api('GET', '/api/state')
 		installed = Boolean(state.install)
-		for (const kind of ['sector', 'program']) {
+		for (const kind of ['sector', 'program', 'unidad']) {
 			$(`${kind}s`).value = state.teams.filter((team) => team.kind === kind).map((team) => team.name).join('\n')
 			$(`${kind}s`).disabled = installed
 		}
@@ -316,13 +317,19 @@ async function equipos() {
 	show('equipos')
 }
 
+// The fixed private unidades, which «Equipos» always shows but never takes as typed.
+const FIXED_UNITS = ['Dirección', 'Subdirección']
+
 /**
  *
  * @param root0
  * @param root0.teams
  */
 function showTeams({ teams: declared }) {
-	$('teams').replaceChildren(...declared.map((team) => item(team.name, '', `Carpeta ${team.folder}`)))
+	$('teams').replaceChildren(
+		...declared.map((team) => item(team.name, '', `Carpeta ${team.folder}`)),
+		...FIXED_UNITS.map((unit) => item(unit, 'fixed', 'Unidad fija y privada del equipo directivo')),
+	)
 }
 
 /**
@@ -334,7 +341,11 @@ async function keepTeams() {
 		return true
 	}
 	try {
-		const plan = await api('POST', '/api/teams', { sectors: $('sectors').value.split('\n'), programs: $('programs').value.split('\n') })
+		const plan = await api('POST', '/api/teams', {
+			sectors: $('sectors').value.split('\n'),
+			programs: $('programs').value.split('\n'),
+			unidades: $('unidades').value.split('\n'),
+		})
 		showTeams(plan)
 		showPeople(plan)
 		status('teams-status', '')
@@ -690,7 +701,7 @@ async function revisar() {
 		$('summary-address').textContent = `https://${address.name}`
 		$('summary-teams').replaceChildren(...(state.teams.length
 			? state.teams.map((team) => element('li', team.name))
-			: [element('li', 'Sin sectores ni programas')]))
+			: [element('li', 'Sin sectores, programas ni unidades')]))
 		$('summary-people').replaceChildren(...(state.people.length
 			? state.people.map((person) => element('li', `${person.name} (${person.user})${person.admin ? `, ${ADMINISTRATOR}` : ''}`
 			+ (state.retired.includes(person.user) ? ', retirado/a' : '')))
@@ -969,7 +980,7 @@ async function start() {
 	}
 	$('retry').addEventListener('click', direccion)
 	$('continue').addEventListener('click', equipos)
-	for (const list of ['sectors', 'programs']) {
+	for (const list of ['sectors', 'programs', 'unidades']) {
 		$(list).addEventListener('input', () => {
 			clearTimeout(typing)
 			typing = setTimeout(keepTeams, 400)
