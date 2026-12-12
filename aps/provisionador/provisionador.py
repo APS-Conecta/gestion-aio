@@ -141,8 +141,10 @@ PEOPLE_WRONG = (
 NO_PEOPLE = "Suba en «Equipos» la planilla del personal, con su primer administrador."
 NOT_OFFERED = "Elija solo entre las aplicaciones opcionales que ofrece «Revisar»."
 NOT_AI = "Indique si «IA» queda activada o desactivada."
+NOT_A_MODEL = "Elija solo entre los modelos que «Revisar» ofrece para este servidor."
 AI_BUSY = "Espere a que termine la instalación en curso para activar o desactivar «IA»."
 AI_LINE = {True: "«IA»: se activa.", False: "«IA»: se desactiva."}
+MODEL_LINE = "«IA»: cambia el modelo."
 NOT_LISTO = (
     "El archivo de contraseñas se entrega en «Listo», cuando la instalación terminó."
 )
@@ -408,13 +410,16 @@ class Provisionador:
     def ai(self, state):
         """«IA» as «Revisar» shows it: whether it is on, the GPU the suite port found, whether this server reaches
         «IA»'s minimum and, when it does not, why — the row cannot be turned on — and, on a server that does reach
-        it, whether the Speech model will run and why, all before «Instalar»; while an upgrade runs on a server
+        it, whether the Speech model will run and why, all before «Instalar» — and the Models the fit rule allows,
+        each with its name and download size, the preselected one — or the operator's pick — marked, so the
+        Operator can pick another fitting one; while an upgrade runs on a server
         between the suite's own floor and the minimum «IA» needs, why the upgrade keeps the engine as it is and
         installs no app — the summary's line under the choice."""
         hardware = self.suite.hardware()
+        gpu = self.suite.gpu()
         shown = {
             "chosen": bool(state.get("ai")),
-            "gpu": local_ai.FOUND[self.suite.gpu()],
+            "gpu": local_ai.FOUND[gpu],
             "fits": local_ai.fits(hardware),
         }
         if shown["fits"]:
@@ -429,6 +434,16 @@ class Provisionador:
                     )
                 ),
             }
+            picked = local_ai.chosen(hardware, gpu, state.get("model"))
+            shown["models"] = [
+                {
+                    "model": model["model"],
+                    "name": model["name"],
+                    "download_gb": model["download_gb"],
+                    "picked": model is picked,
+                }
+                for model in local_ai.fitting(hardware, gpu)
+            ]
         else:
             shown["reason"] = local_ai.TOO_SMALL
         if (
@@ -530,13 +545,27 @@ class Provisionador:
         state = self.state.read()
         return 200, self.storage(self.suite.disks(), *stored(state), state)
 
+    def ai_room(self, state):
+        """The room «IA» takes on the system disk, in bytes: the chosen Model's download — the operator's pick or
+        the preselected one, as the row shows it — and the engine's images, or 0 while the choice is off. The
+        disk check counts it beside the program floor."""
+        if not state.get("ai"):
+            return 0
+        return local_ai.room(
+            local_ai.chosen(self.suite.hardware(), self.suite.gpu(), state.get("model"))
+        )
+
     def storage(self, listed, files, backups, state):
         """GET /api/storage's answer, with AIO's public key for remote backups when the backup goes to another
         computer. During an upgrade the backup destination is the one AIO holds, {"kept": destination}, for after
         «Listo» AIO's page owns it: «Almacenamiento» shows it locked."""
         held = steps_backups.held_destination(self.suite, upgrading(state))
         found = disks.shown(
-            listed, files, {"kept": held} if held else backups, "install" in state
+            listed,
+            files,
+            {"kept": held} if held else backups,
+            "install" in state,
+            self.ai_room(state),
         )
         return {
             **found,
@@ -585,7 +614,7 @@ class Provisionador:
             busy, state = self.snapshot()
             installed, (files, held) = "install" in state, stored(state)
             files, backups = body.get("files", files), body.get("backups", held)
-            found = disks.shown(listed, files, backups, installed)
+            found = disks.shown(listed, files, backups, installed, self.ai_room(state))
             by_id = {disk["id"]: disk for disk in found["disks"]}
             chosen = [("files", files, NOT_FOR_FILES)] if "files" in body else []
             place = (
@@ -750,6 +779,7 @@ class Provisionador:
             interrupted=frozenset(interrupted),
             optional=frozenset(state.get("optional", ())),
             ai=bool(state.get("ai")),
+            model=state.get("model"),
             teams=state.get("teams", []),
             people=loaded,
             retired=retired,
@@ -785,7 +815,9 @@ class Provisionador:
                 }
             first = not state.get("install")
             if first:
-                found = disks.shown(self.suite.disks(), *stored(state))
+                found = disks.shown(
+                    self.suite.disks(), *stored(state), ai=self.ai_room(state)
+                )
                 if not found["files"]:
                     return 409, {"error": NO_FILES_DISK}
                 if not found["backups"]:
@@ -804,26 +836,49 @@ class Provisionador:
         return 202, {"install": self.progress(*self.snapshot())}
 
     def post_ai(self, query, body):
-        """POST /api/ai {"on": true|false}, «IA» on «Revisar», off by default: the choice is kept. A server below
-        «IA»'s minimum refuses to turn it on, with the reason; turning it off always works. Once «Instalar» was
-        pressed, a change runs the step again, then the end-of-install check, and «Listo» follows once it is clean.
+        """POST /api/ai {"on": true|false} and/or {"model": tag}, «IA» on «Revisar», off by default: the choice
+        and the Model pick are kept. A server below «IA»'s minimum refuses to turn it on, with the reason; turning
+        it off always works. A Model the fit rule does not offer this server is refused, with the reason. Once
+        «Instalar» was pressed, a change runs the step again, then the end-of-install check, and «Listo» follows once
+        it is clean: the Model the step installs is the operator's pick, the preselected one while none was picked.
         While the install runs, nothing changes."""
-        on = body.get("on")
-        if not isinstance(on, bool):
+        on, model = body.get("on"), body.get("model")
+        if "on" in body and not isinstance(on, bool):
+            return 400, {"error": NOT_AI}
+        if "on" not in body and "model" not in body:
             return 400, {"error": NOT_AI}
         with self.install_lock:
             busy, state = self.snapshot()
             if busy:
                 return 409, {"error": AI_BUSY}
-            if on and not state.get("ai") and not local_ai.fits(self.suite.hardware()):
+            hardware = self.suite.hardware()
+            if on and not state.get("ai") and not local_ai.fits(hardware):
                 return 409, {"error": local_ai.TOO_SMALL}
-            changed = bool(state.get("ai")) != on and "install" in state
+            if "model" in body and (
+                not isinstance(model, str)
+                or model
+                not in {
+                    found["model"]
+                    for found in local_ai.fitting(hardware, self.suite.gpu())
+                }
+            ):
+                return 400, {"error": NOT_A_MODEL}
+            before = local_ai.chosen(hardware, self.suite.gpu(), state.get("model"))[
+                "model"
+            ]
+            after = local_ai.chosen(hardware, self.suite.gpu(), model)["model"]
+            turned = "on" in body and bool(state.get("ai")) != on
+            moved = "model" in body and before != after
+            changed = (turned or moved) and "install" in state
             with self.state.change() as s:
-                s["ai"] = on
+                if "on" in body:
+                    s["ai"] = on
+                if "model" in body:
+                    s["model"] = model
                 if changed:
                     s["install"]["steps"]["local_ai"] = {"status": "pending"}
                     s["install"]["listo"] = False
-                    runner.add_line(s["install"], AI_LINE[on])
+                    runner.add_line(s["install"], AI_LINE[on] if turned else MODEL_LINE)
             if changed:
                 self.run_install()
         busy, state = self.snapshot()

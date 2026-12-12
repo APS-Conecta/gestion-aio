@@ -1663,14 +1663,15 @@ class FakeSuite:
         "IntraVox Editors": 7,
         "IntraVox Users": 1,
     }  # first setup's
-    # The fake's one disk until a test adds others: the system disk, which holds Docker's storage.
+    # The fake's one disk until a test adds others: the system disk, which holds Docker's storage — nearly empty,
+    # with the room a Model's install needs beside the suite's floors.
     SYSTEM_DISK: ClassVar[dict] = {
         "id": "0b1e5c2a-7d3f-4c8e-9a61-2f4d8b7c9e10",
         "device": "/dev/vda1",
         "drive": "/dev/vda",
         "model": "",
         "size": 60 * 10**9,
-        "free": 40 * 10**9,
+        "free": 50 * 10**9,
         "filesystem": "ext4",
         "system": True,
         "usb": False,

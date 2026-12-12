@@ -19,7 +19,8 @@ that into the step's reason too.
 The context holds the suite port (`suite`), the centre (`centre`), its claimed name (`name`), the server's inside
 address (`inside`), the folder the Provisionador keeps its files in (`folder`), whether the run is an upgrade's
 (`upgrade`), the ids of the steps a Provisionador restart cut short (`interrupted`) and of the optional apps the
-operator ticked on «Revisar» (`optional`), whether «IA» is on (`ai`), the files disk chosen on «Almacenamiento»,
+operator ticked on «Revisar» (`optional`), whether «IA» is on (`ai`) and the Model its operator picked, by its
+tag, None while the preselected one serves (`model`), the files disk chosen on «Almacenamiento»,
 by its id, None when none was (`files`), the backup destination chosen there, {"folder": True}, {"disk": id} or {"ssh":
 {host, port, user, folder}}, None when none was (`backups`), and the teams declared on «Equipos» (`teams`, as teams.py
 names them), the people its spreadsheet loads (`people`, as spreadsheet.py reads them) and the usernames retired there

@@ -14,13 +14,16 @@ server's memory — the least of the container's own cgroup limit, /proc/meminfo
 container, an LXD box among them, reads its own limit and not its host's — leaves beside the suite's own floor and the
 Speech model's cap when the memory rule runs it, on a server that reaches the minimum server, 12 GiB of memory on
 x86_64 with AVX2, which the step refuses below naming the minimum; the bootstrap's own 6 GiB floor stays the least for
-the rest of the suite. The model, the release's pin in model.json, is pulled by its tag and kept only at its pinned
+the rest of the suite. The Model is one of the release's Model list in model.json, fitted to this server: the
+operator's pick of the ones «Revisar» offers — the fit rule's, which budgets speech first — or the preselected one,
+E2B on a CPU-only server. It is pulled by its tag and kept only at its pinned
 digest, and the suite builds from it, under a tag of the server alone, the model the engine answers with: as many
 threads as the CPUs the suite may run on, which the engine's runner uses only when the model says so — it counts every
 CPU it can see otherwise, and no limit on its container changes what it counts. Nextcloud's OpenAI-compatible connector
 (integration_openai, a store app outside the Suite manifest, which the step gets through `apps.ensure`) points at
 Ollama with that model and its chat endpoint on, a 900 s request timeout and max_tokens of 1000, so «IA»'s chunk size is
-predictable, and the Model's thinking off, which would spend its tokens before it answers: the suite then has a
+predictable, and the Model's own connector settings, such as its thinking off, which would spend its tokens before it
+answers: the suite then has a
 text-generation provider, and Estadística's nota appears. Then «IA», the suite's app that works the Model, installs,
 and the establishment's Cargo list, the suite's Cargo groups' ids, is written into its app config, as ia#12's contract,
 and kept in step on a rerun.
@@ -42,8 +45,8 @@ stays a default or a chosen one.
 
 Off, the connector and the app are disabled — the app keeps its data — and the engine's and the Speech model's
 containers stop and leave AIO's list; Ollama's volume, with the model, stays. A Suite release pins Ollama's image (its
-definition's image_tag) and the model by digest, and only a release moves them: AIO's nightly job restarts the container
-on the same image, and nothing pulls the model again once Ollama holds it at its digest.
+definition's image_tag) and every Model of its list by digest, and only a release moves them: AIO's nightly job
+restarts the container on the same image, and nothing pulls the model again once Ollama holds it at its digest.
 """
 
 import json
@@ -56,10 +59,22 @@ from steps import DIFFERS, apps, configure, differences, until
 
 NAME = "IA"
 NEEDS = ("start",)
-MODEL = json.loads(
+MODELS = json.loads(
     (Path(__file__).resolve().parents[1] / "model.json").read_text(encoding="utf-8")
-)  # tag, digest
+)  # the release's Model list, each entry: its name, tag, digest, download size, memory need — from its published
+# requirements — where it runs, CPU and GPU or GPU only, and its connector settings
 APP = "integration_openai"  # Nextcloud's OpenAI-compatible connector, a store app
+
+
+def entry(tag):
+    """The Model of the list by its tag; None when the list carries none such."""
+    return next((model for model in MODELS if model["model"] == tag), None)
+
+
+E2B = entry(
+    "gemma4:e2b"
+)  # the Model v1.1.0 pinned, which its keep path below the minimum serves, and the
+# smallest, which a CPU-only server preselects
 CONNECTOR = {
     "id": APP,
     "name": "Conector de la IA",
@@ -89,6 +104,10 @@ SPEECH_CAP_GIB = 2
 # The suite's own memory in GiB beside the AI: the bootstrap's floor (aps/bootstrap/install.sh, MIN_MEMORY_GIB; the
 # «IA» tests hold this to it), the suite's peak with every component on.
 SUITE_MEMORY_GIB = 6
+# The engine's own room on the system disk, in GB, the floors' 25% counted: Ollama's image (its pinned digest's
+# layers, about 4 GB) and the Speech model's, ours (about 1.5 GB). The chosen Model's download adds to it, from the
+# list, beside the program floor the disk check counts.
+ENGINE_GB = 7
 # The minimum server «IA» needs, the spec's Limits table (Nextcloud's local-model figures): 12 GiB of memory, a
 # 64-bit x86 processor with AVX2. The app — the piece of «IA» the manifest once offered — belongs to the release that
 # carries it; this step's upgrade path below stays the previous release's.
@@ -163,18 +182,22 @@ READY_WITHOUT_SPEECH = "«IA»: el modelo {} quedó listo; el modelo de voz no c
 # The connector's request timeout and answer length, #162's limits table, so «IA»'s chunk size is predictable, and the
 # Model's thinking off (the ticket's note of 2026-11-19: gemma4:e2b thinks by default and spends max_tokens before it
 # answers), as the connector's llm_extra_params carries it into every chat request, with or without the Speech model.
-def settings(speech):
+def settings(model, speech):
     """What occ config:import sets on the connector: Ollama's chat endpoint and the model the suite built from
-    the release's pin, with this server's CPUs as its thread count, tuned for long documents, and the Speech model's
+    the chosen Model's pin, with this server's CPUs as its thread count, tuned for long documents, the Model's own
+    connector settings, and the Speech model's
     address and name when `speech`, the memory rule, switched it on."""
     app = {
         "url": OLLAMA_URL + "v1",
-        "default_completion_model_id": threaded(MODEL["model"]),
+        "default_completion_model_id": threaded(model["model"]),
         "chat_endpoint_enabled": "1",
         "request_timeout": "900",
         "max_tokens": "1000",
-        "llm_extra_params": '{"reasoning_effort": "none"}',
     }
+    if not model[
+        "thinking"
+    ]:  # it thinks by default and spends max_tokens before it answers
+        app |= {"llm_extra_params": '{"reasoning_effort": "none"}'}
     if speech:
         app |= {"stt_url": SPEECH_URL + "v1", "default_stt_model_id": SPEECH_MODEL}
     return {"apps": {APP: app}}
@@ -182,12 +205,12 @@ def settings(speech):
 
 # What v1.1.0 left the connector with — the chat endpoint and the model, none of the tuning the release that carries
 # «IA» brings — which an upgrade below the minimum keeps it at, as the owner's ruling keeps the engine as v1.1.0 ran
-# it: the app belongs to the not-below path alone.
+# it: the app belongs to the not-below path alone. The model it names is E2B, v1.1.0's pin, still the list's first.
 KEPT = {
     "apps": {
         APP: {
             "url": OLLAMA_URL + "v1",
-            "default_completion_model_id": MODEL["model"],
+            "default_completion_model_id": E2B["model"],
             "chat_endpoint_enabled": "1",
         }
     }
@@ -202,8 +225,9 @@ def held(suite):
         return None
 
 
-def pinned(models):
-    return (models or {}).get(MODEL["model"]) == MODEL["digest"]
+def pinned(models, model):
+    """Whether Ollama holds the Model at the digest the release pins."""
+    return (models or {}).get(model["model"]) == model["digest"]
 
 
 def ollama(suite):
@@ -240,6 +264,45 @@ def fits(hardware):
         and hardware["x86_64"]
         and hardware["avx2"]
     )
+
+
+def fitting(hardware, gpu):
+    """The Models the fit rule allows on this server, as «Revisar» offers them: speech is budgeted first — its
+    cap counted whenever the memory rule runs it — and a Model fits when the suite's floor, that cap and the
+    Model's need, from its published requirements, fit in the server's memory. The GPU-only Models wait for the
+    GPU's own rule (#237): a CPU-and-GPU Model is offered wherever the server can hold it."""
+    speech = SPEECH_CAP_GIB if speech_on(hardware["memory_gib"]) else 0
+    return [
+        model
+        for model in MODELS
+        if not model["gpu_only"]
+        and SUITE_MEMORY_GIB + speech + model["memory_gib"] <= hardware["memory_gib"]
+    ]
+
+
+def preselected(models, gpu):
+    """The Model «Revisar» preselects among the fitting ones: on a CPU-only server E2B — the smallest, whose
+    answers arrive in time — and on a GPU the biggest."""
+    if gpu is None and E2B in models:
+        return E2B
+    return max(models, key=lambda model: model["memory_gib"])
+
+
+def chosen(hardware, gpu, pick):
+    """The Model the operator picked — by its tag — while the fit rule still allows it; the preselected one
+    otherwise, and below «IA»'s minimum, where none fits, E2B, which an upgrade below the minimum keeps (v1.1.0's
+    pin). The row's summary and the step answer this one question, so a pick the server grew out of falls back
+    where «Revisar» shows it."""
+    models = fitting(hardware, gpu) or [E2B]
+    return next(
+        (model for model in models if model["model"] == pick), preselected(models, gpu)
+    )
+
+
+def room(model):
+    """The room «IA» takes on the system disk, in bytes: the chosen Model's download and the engine's images,
+    which the disk check counts beside the program floor."""
+    return round((model["download_gb"] + ENGINE_GB) * 10**9)
 
 
 def cargos():
@@ -296,18 +359,19 @@ def run(context):
         models = until(lambda: held(suite), lambda found: found is not None, WAIT)
         if models is None:
             return [SILENT]
-        if not pinned(models):
-            context.log(PULLING.format(MODEL["model"]))
+        if not pinned(models, E2B):
+            context.log(PULLING.format(E2B["model"]))
             # Ollama pulls by tag alone (it refuses a digest): once it re-tags the model, a fresh install pulls
             # another digest and stops here, MOVED, until a release moves the pin.
-            suite.pull(MODEL["model"])
-            if not pinned(suite.models()):
-                return [MOVED.format(MODEL["model"])]
+            suite.pull(E2B["model"])
+            if not pinned(suite.models(), E2B):
+                return [MOVED.format(E2B["model"])]
         if failed := apps.ensure(context, CONNECTOR):
             return failed
         return configure(suite, KEPT)
     if not fits(hardware):
         return [BELOW_MINIMUM]
+    model = chosen(hardware, suite.gpu(), context.model)
     wanted = speech_on(hardware["memory_gib"])
     if (
         not wanted
@@ -325,14 +389,14 @@ def run(context):
     models = until(lambda: held(suite), lambda found: found is not None, WAIT)
     if models is None:
         return [SILENT]
-    if not pinned(models):
-        context.log(PULLING.format(MODEL["model"]))
+    if not pinned(models, model):
+        context.log(PULLING.format(model["model"]))
         # Ollama pulls by tag alone (it refuses a digest): once it re-tags the model, a fresh install pulls another
         # digest and stops here, MOVED, until a release moves the pin.
-        suite.pull(MODEL["model"])
-        if not pinned(suite.models()):
-            return [MOVED.format(MODEL["model"])]
-    suite.derive(MODEL["model"], hardware["cpus"])
+        suite.pull(model["model"])
+        if not pinned(suite.models(), model):
+            return [MOVED.format(model["model"])]
+    suite.derive(model["model"], hardware["cpus"])
     if failed := apps.ensure(context, CONNECTOR, IA_APP):
         return failed
     # The app left the Suite manifest for this step, which owns it: the step moves it as the Aplicaciones step
@@ -350,9 +414,9 @@ def run(context):
         return moved
     write_cargos(suite)
     context.log(
-        (READY if wanted else READY_WITHOUT_SPEECH).format(MODEL["model"])
+        (READY if wanted else READY_WITHOUT_SPEECH).format(model["model"])
     )  # the log at «Listo» names the Model and whether speech runs
-    return configure(suite, settings(wanted)) + cargo_differs(suite)
+    return configure(suite, settings(model, wanted)) + cargo_differs(suite)
 
 
 def check(context):
@@ -362,18 +426,20 @@ def check(context):
     if (ollama(suite) or {}).get("state") != "running":
         return [STOPPED]
     models = held(suite)
-    if not pinned(models):
-        return [MISSING.format(MODEL["model"])]
+    hardware = suite.hardware()
+    model = chosen(hardware, suite.gpu(), context.model)
+    if not pinned(models, model):
+        return [MISSING.format(model["model"])]
     if APP not in apps.enabled(suite):
         return [DISABLED]
-    memory = suite.hardware()["memory_gib"]
+    memory = hardware["memory_gib"]
     # An upgrade below the minimum server kept the engine as the previous release ran it: the connector as that
     # release left it, with no app and no Speech model to demand — and no model built from the pin, for that release
     # built none.
     if context.upgrade and SUITE_MEMORY_GIB < memory < MINIMUM_SERVER_GIB:
         return differences(suite, KEPT)
-    if threaded(MODEL["model"]) not in (models or {}):
-        return [UNBUILT.format(threaded(MODEL["model"]))]
+    if threaded(model["model"]) not in (models or {}):
+        return [UNBUILT.format(threaded(model["model"]))]
     if not apps.installed(IA_APP, apps.enabled(suite), apps.read_lock(context)):
         return [IA_DISABLED]
     if speech_on(memory):
@@ -381,4 +447,4 @@ def check(context):
             return [SPEECH_STOPPED]
     elif speech(suite) is not None:
         return [SPEECH_STILL_ON.format(memory, SPEECH_MEMORY_GIB)]
-    return differences(suite, settings(speech_on(memory))) + cargo_differs(suite)
+    return differences(suite, settings(model, speech_on(memory))) + cargo_differs(suite)
