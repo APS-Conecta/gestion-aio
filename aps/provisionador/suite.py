@@ -17,10 +17,10 @@ keeps on this server: its optional-containers form, its backup settings and its 
 Apache runs. The first time its page opens, AIO makes the backup's encryption password, which the Provisionador only
 reads. The passphrase and that password leave this process only in the passwords file. The containers' progress is AIO's
 own reading of their state, as its page lists them. The server's cores and memory, which decide Talk recording, are read
-here too, as are the GPU «IA local» can use and the disks «Almacenamiento» lists. Before AIO's start, the
+here too, as are the GPU «IA» can use and the disks «Almacenamiento» lists. Before AIO's start, the
 «Almacenamiento» step has the port mount the files disk for good (an /etc/fstab entry, an immutable empty mount point,
 the mount) and start the mastercontainer again through the bundle's start, which hands AIO the staff's files folder.
-Every later install step runs occ in the Nextcloud container; «IA local» switches its community containers on or
+Every later install step runs occ in the Nextcloud container; «IA» switches its community containers on or
 off through AIO's own code in its mastercontainer, as AIO's start would — Ollama's and, on a server with memory enough
 for it, the Speech model's — and asks Ollama, through Nextcloud's container, which models it holds and to pull one.
 The apps step downloads App releases from GitHub, without a token, and unpacks
@@ -205,14 +205,16 @@ OFFICE_SUITES = {
     "onlyoffice",
     "eurooffice",
 }  # AIO's office suites, one choice among them
-OLLAMA = "nextcloud-aio-ollama"  # «IA local»'s container, as community-containers/ollama names it
+OLLAMA = (
+    "nextcloud-aio-ollama"  # «IA»'s container, as community-containers/ollama names it
+)
 OLLAMA_URL = (
     f"http://{OLLAMA}:11434/"  # Ollama, as Nextcloud reaches it inside the suite
 )
 OLLAMA_API = OLLAMA_URL + "api/"  # Ollama's own API
 SPEECH = "nextcloud-aio-speech"  # the Speech model's container, as community-containers/speech names it
 SPEECH_URL = f"http://{SPEECH}:8000/"  # the Speech model, as Nextcloud reaches it inside the suite
-OLLAMA_FAILED = "La IA local no pudo {}. Presione «Reintentar»; si vuelve a ocurrir, contacte a APS Conecta."
+OLLAMA_FAILED = "«IA» no pudo {}. Presione «Reintentar»; si vuelve a ocurrir, contacte a APS Conecta."
 PULL_WAIT = 2 * 60 * 60  # seconds a model's pull may take
 
 
@@ -356,7 +358,7 @@ echo \AIO\DependencyInjection::GetContainer()->get(\AIO\Data\ConfigurationManage
 """
 
 
-# «IA local»'s switch of its community containers (community-containers/ollama and community-containers/speech),
+# «IA»'s switch of its community containers (community-containers/ollama and community-containers/speech),
 # from the JSON object on stdin: on, the named container joins AIO's community containers — with AIO's NVIDIA switch
 # as the GPU found asks and its memory cap among AIO's secrets when it takes one — and AIO's own code recreates and
 # starts it, as AIO's start does; off, it stops, AIO removes it, keeping its volume, and it leaves the list. AIO's
@@ -1291,7 +1293,7 @@ class Suite:
                 time.sleep(5)
 
     def switch_ollama(self, settings):
-        """«IA local»'s container on, with these settings, the GPU found ("gpu") and the memory cap ("memory_gib"),
+        """«IA»'s container on, with these settings, the GPU found ("gpu") and the memory cap ("memory_gib"),
         or, with None, off: it stops and AIO no longer runs it, and its volume, with the models, stays. AIO's own code
         pulls its pinned image, which can take minutes."""
         on = settings is not None
@@ -1707,7 +1709,7 @@ class FakeSuite:
             "x86_64": True,
             "avx2": True,
         }  # the server's hardware:
-        # install.sh's floors (Recording tests) and a CPU the Model needs («IA local» tests); "limit_gib", which a
+        # install.sh's floors (Recording tests) and a CPU the Model needs («IA» tests); "limit_gib", which a
         # test may set, is the container's cgroup limit, which the port reads beside /proc/meminfo and the physical
         # pages and takes the least of
         self.found_gpu = None  # the GPU the server offers Ollama: "nvidia", "dri" (AMD or Intel) or None, the CPU
@@ -1723,12 +1725,12 @@ class FakeSuite:
             0  # how often the mastercontainer was started again for a new files folder
         )
         self.ollama = (
-            None  # the settings «IA local»'s container runs with, None while it is off
+            None  # the settings «IA»'s container runs with, None while it is off
         )
         self.speech = None  # the settings the Speech model's container runs under, its memory cap, None while it is off
         self.volumes = (
             set()
-        )  # the Docker volumes «IA local» made, which outlive its container
+        )  # the Docker volumes «IA» made, which outlive its container
         self.registry = {}  # what Ollama's registry serves, each model's tag with its digest
         self.pulled = {}  # the models Ollama holds in its volume, each tag with its digest
         self.pulls = []  # each model Ollama was asked to pull, in turn
@@ -1894,7 +1896,7 @@ class FakeSuite:
             self.restarts += 1
 
     def switch_ollama(self, settings):
-        """«IA local»'s container, as AIO creates and starts it with the settings, or stops and removes it, its volume
+        """«IA»'s container, as AIO creates and starts it with the settings, or stops and removes it, its volume
         kept."""
         self._outage_guard()
         self.ollama = settings
@@ -1902,7 +1904,7 @@ class FakeSuite:
             self.states.pop(OLLAMA, None)
         else:
             self.volumes.add("nextcloud_aio_ollama")
-            self.states[OLLAMA] = ("IA local (Ollama)", "running")
+            self.states[OLLAMA] = ("IA (Ollama)", "running")
 
     def switch_speech(self, settings):
         """The Speech model's container, as AIO creates and starts it under its memory cap, or stops and removes it:
@@ -1912,7 +1914,7 @@ class FakeSuite:
         if settings is None:
             self.states.pop(SPEECH, None)
         else:
-            self.states[SPEECH] = ("IA local (modelo de voz)", "running")
+            self.states[SPEECH] = ("IA (modelo de voz)", "running")
 
     def _ollama_answers(self):
         self._outage_guard("nextcloud")

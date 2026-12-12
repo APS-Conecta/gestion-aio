@@ -2,7 +2,7 @@
     "aio_services_v1": [
         {
             "container_name": "nextcloud-aio-ollama",
-            "display_name": "IA local (Ollama)",
+            "display_name": "IA (Ollama)",
             "documentation": "https://github.com/APS-Conecta/gestion-aio/tree/main/community-containers/ollama",
             "image": "ollama/ollama",
             "image_tag": "sha256:910d0d8107b538fb0894e63163eb195de0cc7aefcbc666dc62d3b18f71124592",

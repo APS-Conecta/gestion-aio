@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 # SPDX-FileCopyrightText: 2026 APS Conecta
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""The Suite manifest's apps in the installed suite: every default app is enabled, and so is each optional app the
-operator ticked on «Revisar», while no other optional app is installed. Each own and fork app runs the version of the
+"""The suite's apps in the installed suite: every default app is enabled, and so is each optional app the
+operator ticked on «Revisar», and «IA» when the operator chose it, which its step installs off the Suite manifest,
+while no other optional app is installed. Each own and fork app runs the version of the
 App release whose tag the lock file records. For a staff member, each app with a screen, an optional one when ticked,
 opens from its link in the app menu on its main page, which shows the app loaded, and the custom menu opens on
 «Inicio» once IntraVox loaded it."""
@@ -29,6 +30,7 @@ from browser import (
 )
 from playwright.sync_api import Error
 from steps.apps import LOCK, MANIFEST, OPTIONAL
+from steps.local_ai import IA_APP
 
 # Each app with a screen, by its id: what its main page shows once the app loaded for a staff member, an ARIA role and
 # its name, in the app's own Spanish.
@@ -46,12 +48,20 @@ NAVIGATION = "/ocs/v2.php/core/navigation/apps?format=json"  # the app menu's li
 USER = "apps-prueba"
 
 listed = json.loads(occ("app:list --output=json"))
-ticked = set(provisionador_state().get("optional", []))
+state = provisionador_state()
+ticked = set(state.get("optional", []))
+ai_on = bool(state.get("ai"))
 lock = json.loads(provisionador_file(LOCK))
+APPS = [
+    *MANIFEST,
+    IA_APP,
+]  # the manifest's apps, and «IA»'s, which its step installs off the manifest
 
 
 def wanted(app):
-    """Whether the install has the app: a default one, or an optional one the operator ticked."""
+    """Whether the install has the app: a default one, an optional one the operator ticked, or «IA», on its choice."""
+    if app is IA_APP:
+        return ai_on
     return app["id"] not in OPTIONAL or app["id"] in ticked
 
 
@@ -62,7 +72,7 @@ def loaded(page, role, name):
 
 
 wrong = []
-for app in MANIFEST:
+for app in APPS:
     version, tag = listed["enabled"].get(app["id"]), lock.get(app["id"])
     print(
         f"{app['id']} ({app['source']}{', optional' if app['id'] in OPTIONAL else ''}): "
@@ -90,7 +100,7 @@ links = (
 )
 with chromium() as browser:
     page = signed_in(browser, suite, USER, password)
-    for app in (app for app in MANIFEST if app["id"] in SCREENS and wanted(app)):
+    for app in (app for app in APPS if app["id"] in SCREENS and wanted(app)):
         role, name = SCREENS[app["id"]]
         try:
             page.goto(f"{suite}{links[app['id']]}")

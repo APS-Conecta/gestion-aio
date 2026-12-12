@@ -2,7 +2,7 @@
 # SPDX-FileCopyrightText: 2026 APS Conecta
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """«IA» on the CPU-only server the acceptance VM is, the Model's minimum server (#162, Limits and timings): with
-«IA local» on (17-install ticks it), a staff member asks for the Review of a document longer than one chunk — the
+«IA» on (17-install ticks it), a staff member asks for the Review of a document longer than one chunk — the
 fixture carries errors, gaps and unclear parts on purpose — and the Model, reached through TaskProcessing and the
 connector alone, answers a report with findings, each well shaped and quoting the document; the Review runs at
 once, its passes one per chunk and one over their summaries. Then an admin sets a test Off hours window through
@@ -10,8 +10,8 @@ the admin setting, and in it the run engine opens an Edition of a daily Bulletin
 documents and writes its Resumen, and the Edition is published whole and its Reader reads it. Nothing asserts the
 Model's wording: the report's shape and the Edition's own facts are all the check reads. The Model's answers take
 minutes on the CPU; the check's deadlines fit the 25 minutes the run gives one check. An upgrade from a release
-whose wizard left «IA local» off (run.sh's KEPT, the upgrade path alone) keeps it off, and the check rests; so does an
-upgrade below the minimum server «IA» needs (18-upgrade's memory condition), which kept «IA local» as the previous
+whose wizard left «IA» off (run.sh's KEPT, the upgrade path alone) keeps it off, and the check rests; so does an
+upgrade below the minimum server «IA» needs (18-upgrade's memory condition), which kept the engine as the previous
 release ran it — the connector, with no «IA» installed: the check asserts the connector the upgrade kept and asks
 nothing of «IA»'s admin settings."""
 
@@ -101,10 +101,10 @@ def edition_of(user, password, bulletin, deadline):
 if not provisionador_state().get("ai"):
     if "KEPT" not in os.environ:  # run.sh sets it on the upgrade path alone
         sys.exit(
-            "«IA local» is off: 17-install ticks it on «Revisar», and the Model's checks need it on"
+            "«IA» is off: 17-install ticks it on «Revisar», and the Model's checks need it on"
         )
     print(
-        "«IA local» is off, as the release this machine upgraded from had none; the Model's checks rest"
+        "«IA» is off, as the release this machine upgraded from had none; the Model's checks rest"
     )
     sys.exit(0)
 memory, enabled = (
@@ -112,25 +112,22 @@ memory, enabled = (
     json.loads(occ("app:list --output=json"))["enabled"],
 )
 if "KEPT" in os.environ and memory < MINIMUM_SERVER_GIB:
-    # An upgrade below the minimum server «IA» needs — 18-upgrade's memory condition — kept «IA local» as the
+    # An upgrade below the minimum server «IA» needs — 18-upgrade's memory condition — kept the engine as the
     # previous release ran it: the connector, with no «IA» app installed. The check asserts what the upgrade
-    # kept and rests its Model's part, as it rests where the previous release had «IA local» off; nothing asks
+    # kept and rests its Model's part, as it rests where the previous release had «IA» off; nothing asks
     # for «IA»'s admin settings.
     if "integration_openai" not in enabled:
         sys.exit(
-            "the connector the upgrade kept is not enabled, though «IA local» is on below «IA»'s minimum "
+            "the connector the upgrade kept is not enabled, though «IA» is on below «IA»'s minimum "
             "server"
         )
     print(
-        f"«IA local» is on below «IA»'s minimum server ({memory} GiB): the upgrade kept its connector and "
+        f"«IA» is on below its minimum server ({memory} GiB): the upgrade kept its connector and "
         "installed no «IA»; the Model's checks rest"
     )
     sys.exit(0)
 if "ia" not in enabled:
-    sys.exit(
-        "«IA» is not enabled: with «IA local» on, its step installs the app, the Suite manifest's own "
-        "optional app"
-    )
+    sys.exit("«IA» is not enabled: with «IA» on, its step installs the app")
 
 for group in (EDITORS, READERS):
     occ(f"group:add {group}")

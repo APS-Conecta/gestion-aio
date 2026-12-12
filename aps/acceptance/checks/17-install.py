@@ -11,7 +11,7 @@ backup, which may go to either disk, waits for the operator's choice, «Continua
 over SSH, refuses AIO's key, which the page shows, until it is authorized there and then answers with Borg, and the
 operator goes back to the backup folder, then to «Revisar», which summarises the centre's address, the teams, the
 people, the cargo accounts, the components, where the staff's files go and that the backup goes to the backup folder,
-and offers every optional app off, each of which the operator ticks (55-apps opens each one), and «IA local» off, which
+and offers every optional app off, each of which the operator ticks (55-apps opens each one), and «IA» off, which
 the operator ticks too (84-ia checks the Model's work); «Instalar» shows each step and,
 once AIO runs our components, each container's progress live, and below them «Registro de la instalación», which logs
 the suite's start as it runs. Meanwhile the operator goes back to «Equipos», ticks a person who left and presses
@@ -94,7 +94,7 @@ RETIRED = "luis.vera"  # retired with «Retirar» while the install runs
 CHOSEN = list(
     chosen(hardware()).values()
 )  # «Revisar» lists them, and the progress names their containers so
-# As «Revisar» leaves them: every component on, every other optional container off, «IA local»'s community
+# As «Revisar» leaves them: every component on, every other optional container off, «IA»'s community
 # container beside Caddy's (AIO joins the community containers with spaces), and nightly backups to the backup folder.
 SWITCHES = {
     "isTalkEnabled": True,
@@ -345,7 +345,7 @@ with (
         box.check()
     local = page.locator(
         "#ai input"
-    )  # «IA local», off by default: its step runs the Model's community container
+    )  # «IA», off by default: its step runs the Model's community container
     expect(local).not_to_be_checked()
     local.check()
     whole(page, evidence / "revisar.png")

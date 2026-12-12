@@ -140,9 +140,9 @@ PEOPLE_WRONG = (
 )
 NO_PEOPLE = "Suba en «Equipos» la planilla del personal, con su primer administrador."
 NOT_OFFERED = "Elija solo entre las aplicaciones opcionales que ofrece «Revisar»."
-NOT_AI = "Indique si la IA local queda activada o desactivada."
-AI_BUSY = "Espere a que termine la instalación en curso para activar o desactivar la IA local."
-AI_LINE = {True: "«IA local»: se activa.", False: "«IA local»: se desactiva."}
+NOT_AI = "Indique si «IA» queda activada o desactivada."
+AI_BUSY = "Espere a que termine la instalación en curso para activar o desactivar «IA»."
+AI_LINE = {True: "«IA»: se activa.", False: "«IA»: se desactiva."}
 NOT_LISTO = (
     "El archivo de contraseñas se entrega en «Listo», cuando la instalación terminó."
 )
@@ -406,20 +406,41 @@ class Provisionador:
         }
 
     def ai(self, state):
-        """«IA local» as «Revisar» shows it: whether it is on, the GPU the suite port found, and, while an upgrade
-        runs on a server between the suite's own floor and the minimum «IA» needs, why the upgrade keeps «IA local»
-        as it is and installs no «IA» — the summary's line under the choice."""
+        """«IA» as «Revisar» shows it: whether it is on, the GPU the suite port found, whether this server reaches
+        «IA»'s minimum and, when it does not, why — the row cannot be turned on — and, on a server that does reach
+        it, whether the Speech model will run and why, all before «Instalar»; while an upgrade runs on a server
+        between the suite's own floor and the minimum «IA» needs, why the upgrade keeps the engine as it is and
+        installs no app — the summary's line under the choice."""
+        hardware = self.suite.hardware()
         shown = {
             "chosen": bool(state.get("ai")),
             "gpu": local_ai.FOUND[self.suite.gpu()],
+            "fits": local_ai.fits(hardware),
         }
-        memory = self.suite.hardware()["memory_gib"]
+        if shown["fits"]:
+            wanted = local_ai.speech_on(hardware["memory_gib"])
+            shown["speech"] = {
+                "on": wanted,
+                "reason": (
+                    local_ai.SPEECH_YES
+                    if wanted
+                    else local_ai.SPEECH_NO.format(
+                        hardware["memory_gib"], local_ai.SPEECH_MEMORY_GIB
+                    )
+                ),
+            }
+        else:
+            shown["reason"] = local_ai.TOO_SMALL
         if (
             shown["chosen"]
             and upgrading(state)
-            and local_ai.SUITE_MEMORY_GIB < memory < local_ai.MINIMUM_SERVER_GIB
+            and local_ai.SUITE_MEMORY_GIB
+            < hardware["memory_gib"]
+            < local_ai.MINIMUM_SERVER_GIB
         ):
-            shown["note"] = local_ai.BELOW.format(memory, local_ai.MINIMUM_SERVER_GIB)
+            shown["note"] = local_ai.BELOW.format(
+                hardware["memory_gib"], local_ai.MINIMUM_SERVER_GIB
+            )
         return shown
 
     def get_state(self, query, body):
@@ -737,19 +758,11 @@ class Provisionador:
             files=files,
             backups=backups,
             log=lambda text: runner.log(self.state, text),
-            choose=lambda app: self.choose(app),
         )
         self.worker = threading.Thread(
             target=runner.run, args=(self.state, context), daemon=True
         )
         self.worker.start()
-
-    def choose(self, app):
-        """An optional app a step's install chose for the operator — «IA local»'s step, at an upgrade from a release
-        that offered no «IA» to tick — recorded among the chosen, as post_install records the optional apps the
-        operator ticked on «Revisar»: every installed app stays a default or a chosen one."""
-        with self.state.change() as s:
-            s["optional"] = sorted(set(s.get("optional", ())) | {app})
 
     def post_install(self, query, body):
         """POST /api/install {"optional": [ids]}, «Instalar» and «Reintentar»: the steps not green yet run in the
@@ -791,8 +804,9 @@ class Provisionador:
         return 202, {"install": self.progress(*self.snapshot())}
 
     def post_ai(self, query, body):
-        """POST /api/ai {"on": true|false}, «IA local» on «Revisar», off by default: the choice is kept. Once «Instalar»
-        was pressed, a change runs the step again, then the end-of-install check, and «Listo» follows once it is clean.
+        """POST /api/ai {"on": true|false}, «IA» on «Revisar», off by default: the choice is kept. A server below
+        «IA»'s minimum refuses to turn it on, with the reason; turning it off always works. Once «Instalar» was
+        pressed, a change runs the step again, then the end-of-install check, and «Listo» follows once it is clean.
         While the install runs, nothing changes."""
         on = body.get("on")
         if not isinstance(on, bool):
@@ -801,6 +815,8 @@ class Provisionador:
             busy, state = self.snapshot()
             if busy:
                 return 409, {"error": AI_BUSY}
+            if on and not state.get("ai") and not local_ai.fits(self.suite.hardware()):
+                return 409, {"error": local_ai.TOO_SMALL}
             changed = bool(state.get("ai")) != on and "install" in state
             with self.state.change() as s:
                 s["ai"] = on
@@ -812,7 +828,7 @@ class Provisionador:
                 self.run_install()
         busy, state = self.snapshot()
         return 200, {
-            "ai": {"chosen": on, "gpu": local_ai.FOUND[self.suite.gpu()]},
+            "ai": self.ai(state),
             "install": self.progress(busy, state),
         }
 

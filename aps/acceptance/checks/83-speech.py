@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-FileCopyrightText: 2026 APS Conecta
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""«IA local»'s Speech model: its community container is up exactly when the operator ticked «IA local» (17-install)
+"""«IA»'s Speech model: its community container is up exactly when the operator ticked «IA» (17-install)
 and the server has the model's floor of memory or more — the Provisionador's step switches it on above and skips it
 below with the reason in the install summary — and, up, it runs the digest the release pins in images.lock. It answers
 Spanish through the connector's speech address, as integration_openai reaches it: the Chilean Spanish question the
@@ -38,14 +38,14 @@ state = (
     else "gone"
 )
 print(
-    f"the machine has {server['cpus']} cores and {server['memory_gib']} GiB; «IA local»: {'on' if ai else 'off'}; "
+    f"the machine has {server['cpus']} cores and {server['memory_gib']} GiB; «IA»: {'on' if ai else 'off'}; "
     f"the Speech model's container: {state}"
 )
 if (state == "running") != wanted:
     why = (
         (
             f"the rule turns it on at {SPEECH_MEMORY_GIB} GiB or more, and the server has {server['memory_gib']} GiB "
-            "with «IA local» on"
+            "with «IA» on"
         )
         if wanted
         else "below its floor the step skips it, the reason in the install summary"
