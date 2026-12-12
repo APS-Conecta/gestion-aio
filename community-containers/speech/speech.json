@@ -2,7 +2,7 @@
     "aio_services_v1": [
         {
             "container_name": "nextcloud-aio-speech",
-            "display_name": "IA local (modelo de voz)",
+            "display_name": "IA (modelo de voz)",
             "documentation": "https://github.com/APS-Conecta/gestion-aio/tree/main/community-containers/speech",
             "image": "ghcr.io/aps-conecta/gestion-speech",
             "image_tag": "%AIO_CHANNEL%",

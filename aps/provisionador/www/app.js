@@ -31,8 +31,9 @@ function KEPT_BACKUP(place) {
 	return `La actualización mantiene la copia de seguridad de cada noche en ${place}, donde AIO `
 		+ 'la guarda; su destino se cambia en la página de AIO, como explica el manual.'
 }
-const AI = 'Un modelo de lenguaje en este servidor redacta textos para las aplicaciones, como la nota de Estadística, '
-	+ 'sin enviar datos fuera de él. Puede activarla o desactivarla aquí más adelante.'
+const AI = 'Instala el motor de IA en este servidor con el modelo Gemma 4 E2B, el modelo de voz cuando la memoria lo '
+	+ 'permite, el conector de Nextcloud y la aplicación «IA», que revisa documentos y escribe boletines sin enviar datos '
+	+ 'fuera del servidor. Puede activarla o desactivarla aquí más adelante.'
 let register = null
 let selected = null
 let map = null
@@ -701,7 +702,13 @@ async function revisar() {
 		$('summary-components').replaceChildren(...state.components.map((name) => element('li', name)))
 		$('summary-apps').replaceChildren(...state.apps.map((name) => element('li', name)))
 		$('optional-apps').replaceChildren(...state.optional_apps.map(choice))
-		const ai = choice({ id: 'ai', name: 'IA local', summary: `${AI} ${state.ai.gpu}`, chosen: state.ai.chosen })
+		const ai = choice({ id: 'ai', name: 'IA', summary: `${AI} ${state.ai.gpu}`, chosen: state.ai.chosen })
+		if (state.ai.reason) {
+			ai.append(element('p', state.ai.reason))
+		} // the server does not reach «IA»'s minimum, and the row cannot be turned on
+		if (state.ai.speech) {
+			ai.append(element('p', state.ai.speech.reason))
+		} // whether the Speech model will run, and why, before «Instalar»
 		if (state.ai.note) {
 			ai.append(element('p', state.ai.note))
 		} // an upgrade on a server below «IA»'s minimum
@@ -780,7 +787,7 @@ function follow(state, jump = true) {
 		box.disabled = Boolean(install)
 	}
 	for (const box of $('ai').querySelectorAll('input')) {
-		box.disabled = install?.status === 'installing'
+		box.disabled = install?.status === 'installing' || (!state.ai.fits && !state.ai.chosen)
 	}
 	$('steps').replaceChildren(...(install?.steps || []).map((step) => item(step.name, step.status, STEP_STATES[step.status], step.reason)))
 	$('progress').replaceChildren(...(install?.containers || []).map((c) => item(c.name, c.state, STATES[c.state])))
@@ -804,7 +811,7 @@ function follow(state, jump = true) {
 	}
 }
 
-// «IA local», off by default: the choice is kept, and once «Instalar» was pressed its step runs again.
+// «IA», off by default: the choice is kept, and once «Instalar» was pressed its step runs again.
 /**
  *
  * @param event

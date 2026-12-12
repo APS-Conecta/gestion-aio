@@ -1,7 +1,10 @@
 # SPDX-FileCopyrightText: 2026 APS Conecta
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""«IA local», the suite's AI: an optional step, off by default, that the operator turns on or off on «Revisar»
-whenever the wizard is open, once «Instalar» was pressed too.
+"""«IA», the suite's AI: an optional step, off by default, that the operator turns on or off on «Revisar»
+whenever the wizard is open, once «Instalar» was pressed too. One choice carries every piece: the engine, the Model,
+the Speech model when the server's memory allows it, the connector and the «IA» app, which the step installs after
+the connector — an own app the Suite manifest no longer lists, for the step alone owns it, as it owns the engine: no
+state shows the app installed while the choice is off.
 
 On, our «ollama» community container (community-containers/ollama) runs beside Nextcloud through AIO's
 community-container switch, as Caddy does, with the GPU the suite port found: an NVIDIA one through the NVIDIA Container
@@ -18,10 +21,9 @@ CPU it can see otherwise, and no limit on its container changes what it counts. 
 (integration_openai, a store app outside the Suite manifest, which the step gets through `apps.ensure`) points at
 Ollama with that model and its chat endpoint on, a 900 s request timeout and max_tokens of 1000, so «IA»'s chunk size is
 predictable, and the Model's thinking off, which would spend its tokens before it answers: the suite then has a
-text-generation provider, and Estadística's nota appears. «IA»
-(aps/provisionador/apps.json), the suite's app that works the Model, installs after the connector, and the
-establishment's Cargo list, the suite's Cargo groups' ids, is written into its app config, as ia#12's contract, and
-kept in step on a rerun.
+text-generation provider, and Estadística's nota appears. Then «IA», the suite's app that works the Model, installs,
+and the establishment's Cargo list, the suite's Cargo groups' ids, is written into its app config, as ia#12's contract,
+and kept in step on a rerun.
 
 The Speech model runs beside Ollama the same way, through our «speech» community container
 (community-containers/speech), on a server with at least 14 GiB of memory, under its own memory cap, which the engine's
@@ -30,17 +32,16 @@ budget counts beside the suite's floor: the connector gains the speech address
 text on the server. Below it the step skips the container — the AI still works — and says why in the install summary.
 An Upgrade applies the same rule, for the step runs again as at the install.
 
-An upgrade of a server v1.1.0 left with «IA local» on, below the minimum server «IA» needs (the spec's Limits table),
-keeps «IA local» exactly as v1.1.0 ran it and installs no «IA» piece, so Assistant keeps its provider (the owner's
-ruling of 2026-11-19): the step's run below the minimum stays v1.1.0's, and «IA»'s pieces, which arrive with the
-release that carries them, belong after the connector in the not-below path alone. The summary «Revisar» shows under
-the choice, and the install's log, say why, naming the minimum. At or above the minimum, the upgrade's install of
-«IA» records the choice in the wizard's state — the same change «Instalar» makes of the optional apps the operator
-ticked (Provisionador.post_install) — for the release the server upgraded from offered no «IA» to tick: «Revisar»
-shows the app the upgrade installed ticked, so every installed app is a default or a chosen one.
+An upgrade of a server the previous release left with the AI on, below the minimum server «IA» needs (the spec's
+Limits table), keeps the engine exactly as the previous release ran it and installs no app beside it (the owner's
+ruling of 2026-11-19): the step's run below the minimum stays the previous release's, and the app, which arrives with
+the release that carries it, belongs after the connector in the not-below path alone. The summary «Revisar» shows under
+the choice, and the install's log, say why, naming the minimum. At or above the minimum the upgrade installs the app
+under the choice the wizard's state already holds — the row the operator ticked is the record, and every installed app
+stays a default or a chosen one.
 
-Off, the connector is disabled, so there is no provider, and the container stops and leaves AIO's list; its volume, with
-the model, stays, and «IA» stays as installed, the manifest's own optional app. A Suite release pins Ollama's image (its
+Off, the connector and the app are disabled — the app keeps its data — and the engine's and the Speech model's
+containers stop and leave AIO's list; Ollama's volume, with the model, stays. A Suite release pins Ollama's image (its
 definition's image_tag) and the model by digest, and only a release moves them: AIO's nightly job restarts the container
 on the same image, and nothing pulls the model again once Ollama holds it at its digest.
 """
@@ -53,7 +54,7 @@ from suite import OLLAMA, OLLAMA_URL, SPEECH, SPEECH_URL, Unreachable, threaded
 
 from steps import DIFFERS, apps, configure, differences, until
 
-NAME = "IA local"
+NAME = "IA"
 NEEDS = ("start",)
 MODEL = json.loads(
     (Path(__file__).resolve().parents[1] / "model.json").read_text(encoding="utf-8")
@@ -61,16 +62,22 @@ MODEL = json.loads(
 APP = "integration_openai"  # Nextcloud's OpenAI-compatible connector, a store app
 CONNECTOR = {
     "id": APP,
-    "name": "Conector de la IA local",
+    "name": "Conector de la IA",
     "source": "store",
 }  # as the Suite manifest would list it
-IA = "ia"  # «IA», the suite's app that works the Model, the Suite manifest's own optional app
+IA = "ia"  # «IA», the suite's app that works the Model, which this step installs and owns
+IA_APP = {
+    "id": IA,
+    "name": "IA",
+    "source": "own",
+    "repo": "APS-Conecta/ia",
+}  # as the Suite manifest would list it, for the app left the manifest for this step
 CARGOS = (
     "cargos"  # «IA»'s app config key: the establishment's Cargo list, ia#12's contract
 )
 SPEECH_MODEL = "parakeet"  # the Speech model's name, as the connector sends it; the image takes any name (one model)
 # The least a server needs for the Model, #162's limits table ("Minimum server"), Nextcloud's local-model figures. The
-# bootstrap's own floor (aps/bootstrap/install.sh, MIN_MEMORY_GIB; the «IA local» tests hold this to it) stays the least
+# bootstrap's own floor (aps/bootstrap/install.sh, MIN_MEMORY_GIB; the «IA» tests hold this to it) stays the least
 # for the rest of the suite, and the Model's memory cap stays the server's memory less it.
 MINIMUM = {"memory_gib": 12, "x86_64": True, "avx2": True}
 # The least a server needs to run the Speech model beside the suite and the Model (spec APS-Conecta/ia#53: 1.3 GiB of
@@ -80,42 +87,46 @@ SPEECH_MEMORY_GIB = 14
 # model's 1.3 GiB (ia#53) beside its runtime, which the image's own test holds it to (aps/images/speech/test_speech.py).
 SPEECH_CAP_GIB = 2
 # The suite's own memory in GiB beside the AI: the bootstrap's floor (aps/bootstrap/install.sh, MIN_MEMORY_GIB; the
-# «IA local» tests hold this to it), the suite's peak with every component on.
+# «IA» tests hold this to it), the suite's peak with every component on.
 SUITE_MEMORY_GIB = 6
 # The minimum server «IA» needs, the spec's Limits table (Nextcloud's local-model figures): 12 GiB of memory, a
-# 64-bit x86 processor with AVX2. «IA»'s pieces — the app after the connector, the Model's settings — arrive with the
-# release that carries them; this step's upgrade path below stays at v1.1.0's «IA local».
+# 64-bit x86 processor with AVX2. The app — the piece of «IA» the manifest once offered — belongs to the release that
+# carries it; this step's upgrade path below stays the previous release's.
 MINIMUM_SERVER_GIB = 12
 WAIT = 2 * 60  # seconds Ollama may take to answer once its container started
 # What «Revisar» says the server offers the model, by the GPU the suite port found.
 FOUND = {
-    "nvidia": "El servidor tiene una GPU NVIDIA con su NVIDIA Container Toolkit: la IA local la usará.",
-    "dri": "El servidor tiene una GPU AMD o Intel: la IA local la usará.",
-    None: "El servidor no tiene ninguna GPU que la IA local pueda usar: usará el procesador y responderá más "
-    "lento.",
+    "nvidia": "El servidor tiene una GPU NVIDIA con su NVIDIA Container Toolkit: «IA» la usará.",
+    "dri": "El servidor tiene una GPU AMD o Intel: «IA» la usará.",
+    None: "El servidor no tiene ninguna GPU que «IA» pueda usar: usará el procesador y responderá más lento.",
 }
 
-BELOW_MINIMUM = (
-    "El servidor no alcanza el mínimo de la IA local, {} GiB de memoria y un procesador x86_64 con AVX2. "
-    "Desactívela en «Revisar», o amplíe el servidor y presione «Reintentar»."
+TOO_SMALL = (
+    "El servidor no alcanza el mínimo de «IA», {} GiB de memoria y un procesador x86_64 con AVX2."
 ).format(MINIMUM["memory_gib"])
+BELOW_MINIMUM = (
+    TOO_SMALL
+    + " Desactívela en «Revisar», o amplíe el servidor y presione «Reintentar»."
+)
 BELOW = (
-    "El servidor tiene {} GiB de memoria y «IA» necesita al menos {} GiB: la actualización mantiene la IA local "
-    "tal como está y no instala «IA»."
+    "El servidor tiene {} GiB de memoria y «IA» necesita al menos {} GiB: la actualización mantiene el motor tal "
+    "como la versión anterior lo dejó y no instala la aplicación «IA»."
 )
 NO_SPEECH = (
-    "«IA local»: el modelo de voz no se instala: el servidor tiene {} GiB de memoria y se requieren al menos "
+    "«IA»: el modelo de voz no se instala: el servidor tiene {} GiB de memoria y se requieren al menos "
     "{} GiB. Amplíe la memoria del servidor y presione «Reintentar» para instalarlo."
 )
-SILENT = "La IA local no responde. Presione «Reintentar» en unos minutos; si vuelve a ocurrir, contacte a APS Conecta."
-PULLING = "«IA local»: se descarga el modelo {}; puede tardar varios minutos."
+SPEECH_YES = "El modelo de voz se instalará."
+SPEECH_NO = "El modelo de voz no se instalará: el servidor tiene {} GiB de memoria y se requieren al menos {} GiB."
+SILENT = "«IA» no responde. Presione «Reintentar» en unos minutos; si vuelve a ocurrir, contacte a APS Conecta."
+PULLING = "«IA»: se descarga el modelo {}; puede tardar varios minutos."
 MOVED = (
-    "El modelo {} que publica Ollama ya no es el que fija esta versión de APS Conecta Gestión, y la IA local no "
+    "El modelo {} que publica Ollama ya no es el que fija esta versión de APS Conecta Gestión, y «IA» no "
     "lo usa. Contacte a APS Conecta."
 )
 STOPPED = (
-    "El contenedor de la IA local no está en ejecución. Presione «Reintentar»; si vuelve a ocurrir, contacte a "
-    "APS Conecta."
+    "El contenedor de «IA» no está en ejecución. Presione «Reintentar»; si vuelve a ocurrir, contacte a APS "
+    "Conecta."
 )
 MISSING = (
     "Ollama ya no tiene el modelo {} en la versión que fija APS Conecta Gestión. Presione «Reintentar»; si "
@@ -126,12 +137,12 @@ UNBUILT = (
     "vuelve a ocurrir, contacte a APS Conecta."
 )
 STILL_ON = (
-    "La IA local sigue activa aunque se desactivó en «Revisar». Presione «Reintentar»; si vuelve a ocurrir, "
-    "contacte a APS Conecta."
+    "«IA» sigue activa aunque se desactivó en «Revisar». Presione «Reintentar»; si vuelve a ocurrir, contacte a "
+    "APS Conecta."
 )
 DISABLED = (
-    "El conector de la IA local no está activado en Nextcloud. Presione «Reintentar»; si vuelve a ocurrir, "
-    "contacte a APS Conecta."
+    "El conector de «IA» no está activado en Nextcloud. Presione «Reintentar»; si vuelve a ocurrir, contacte a "
+    "APS Conecta."
 )
 SPEECH_STOPPED = (
     "El contenedor del modelo de voz no está en ejecución. Presione «Reintentar»; si vuelve a ocurrir, "
@@ -145,14 +156,16 @@ IA_DISABLED = (
     "La aplicación «IA» no está activada en Nextcloud. Presione «Reintentar»; si vuelve a ocurrir, "
     "contacte a APS Conecta."
 )
+READY = "«IA»: el modelo {} y el modelo de voz quedaron listos."
+READY_WITHOUT_SPEECH = "«IA»: el modelo {} quedó listo; el modelo de voz no corre."
 
 
 # The connector's request timeout and answer length, #162's limits table, so «IA»'s chunk size is predictable, and the
 # Model's thinking off (the ticket's note of 2026-11-19: gemma4:e2b thinks by default and spends max_tokens before it
 # answers), as the connector's llm_extra_params carries it into every chat request, with or without the Speech model.
 def settings(speech):
-    """What occ config:import sets on the connector: Ollama's chat endpoint and the model the suite built from the
-    release's pin, with this server's CPUs as its thread count, tuned for long documents, and the Speech model's
+    """What occ config:import sets on the connector: Ollama's chat endpoint and the model the suite built from
+    the release's pin, with this server's CPUs as its thread count, tuned for long documents, and the Speech model's
     address and name when `speech`, the memory rule, switched it on."""
     app = {
         "url": OLLAMA_URL + "v1",
@@ -168,8 +181,8 @@ def settings(speech):
 
 
 # What v1.1.0 left the connector with — the chat endpoint and the model, none of the tuning the release that carries
-# «IA» brings — which an upgrade below the minimum keeps it at, as the owner's ruling keeps «IA local» as v1.1.0 ran
-# it: «IA»'s pieces belong to the not-below path alone.
+# «IA» brings — which an upgrade below the minimum keeps it at, as the owner's ruling keeps the engine as v1.1.0 ran
+# it: the app belongs to the not-below path alone.
 KEPT = {
     "apps": {
         APP: {
@@ -210,9 +223,11 @@ def speech_on(memory_gib):
 
 
 def on(suite):
-    """Whether any part of the AI is on: the connector, Ollama's container or the Speech model's."""
+    """Whether any part of «IA» is on: the app, the connector, Ollama's container or the Speech model's."""
+    enabled = apps.enabled(suite)
     return (
-        APP in apps.enabled(suite)
+        IA in enabled
+        or APP in enabled
         or ollama(suite) is not None
         or speech(suite) is not None
     )
@@ -250,26 +265,28 @@ def cargo_differs(suite):
 def run(context):
     suite = context.suite
     if not context.ai:
-        if APP in apps.enabled(suite):
-            suite.occ("app:disable", APP)
+        enabled = apps.enabled(suite)
+        for app in (APP, IA):  # the app keeps its data: only its enable goes
+            if app in enabled:
+                suite.occ("app:disable", app)
         if ollama(suite) is not None:
             suite.switch_ollama(None)
         if speech(suite) is not None:
             suite.switch_speech(None)
         return []
     hardware = suite.hardware()
-    # The owner's ruling of 2026-11-19: an upgrade of a server v1.1.0 left with «IA local» on, between the suite's
-    # own floor and the minimum server, keeps «IA local» exactly as v1.1.0 ran it — this step's own memory floor,
-    # cap, pin and connector — and installs no «IA» piece, so Assistant keeps its provider; the summary the operator
-    # reads says why. The step's run below the minimum therefore stays v1.1.0's, and «IA»'s pieces, which arrive with
-    # the release that carries them, belong after the connector in the not-below path alone.
+    # The owner's ruling of 2026-11-19: an upgrade of a server the previous release left with the AI on, between
+    # the suite's own floor and the minimum server, keeps the engine exactly as the previous release ran it — this
+    # step's own memory floor, cap, pin and connector — and installs no app beside it; the summary the operator
+    # reads says why. The step's run below the minimum therefore stays the previous release's, and the app, which
+    # arrives with the release that carries it, belongs after the connector in the not-below path alone.
     if (
         context.upgrade
         and SUITE_MEMORY_GIB < hardware["memory_gib"] < MINIMUM_SERVER_GIB
     ):
         context.log(BELOW.format(hardware["memory_gib"], MINIMUM_SERVER_GIB))
-        # v1.1.0's «IA local» alone: the cap, the pin and the connector at the settings v1.1.0 left, no Speech model
-        # — the server is below the Model's minimum — and none of «IA»'s pieces.
+        # The previous release's engine alone: the cap, the pin and the connector at the settings that release left,
+        # no Speech model — the server is below the Model's minimum — and no app.
         suite.switch_ollama(
             {
                 "gpu": suite.gpu(),
@@ -316,14 +333,25 @@ def run(context):
         if not pinned(suite.models()):
             return [MOVED.format(MODEL["model"])]
     suite.derive(MODEL["model"], hardware["cpus"])
-    if failed := apps.ensure(context, CONNECTOR, IA):
+    if failed := apps.ensure(context, CONNECTOR, IA_APP):
         return failed
-    if context.upgrade and IA not in context.optional:
-        # An upgrade from a release that offered no «IA» to tick: the step's install of «IA» is the operator's
-        # choice, recorded in the wizard's state as post_install records the optional apps the operator ticked, so
-        # «Revisar» shows the app ticked and every installed app is a default or a chosen one.
-        context.choose(IA)
+    # The app left the Suite manifest for this step, which owns it: the step moves it as the Aplicaciones step
+    # moves the manifest's own apps, at an upgrade alone, and only while the choice is on.
+    if (
+        context.upgrade
+        and (lock := apps.read_lock(context)).get(IA)
+        and (
+            moved := apps.failures(
+                [IA_APP],
+                lambda app: apps.move(context, app, lock, apps.running_major(suite)),
+            )
+        )
+    ):
+        return moved
     write_cargos(suite)
+    context.log(
+        (READY if wanted else READY_WITHOUT_SPEECH).format(MODEL["model"])
+    )  # the log at «Listo» names the Model and whether speech runs
     return configure(suite, settings(wanted)) + cargo_differs(suite)
 
 
@@ -339,13 +367,14 @@ def check(context):
     if APP not in apps.enabled(suite):
         return [DISABLED]
     memory = suite.hardware()["memory_gib"]
-    # An upgrade below the minimum server kept «IA local» as v1.1.0 ran it: the connector as v1.1.0 left it, with
-    # no «IA» piece and no Speech model to demand — and no model built from the pin, for v1.1.0 built none.
+    # An upgrade below the minimum server kept the engine as the previous release ran it: the connector as that
+    # release left it, with no app and no Speech model to demand — and no model built from the pin, for that release
+    # built none.
     if context.upgrade and SUITE_MEMORY_GIB < memory < MINIMUM_SERVER_GIB:
         return differences(suite, KEPT)
     if threaded(MODEL["model"]) not in (models or {}):
         return [UNBUILT.format(threaded(MODEL["model"]))]
-    if not apps.installed(apps.BY_ID[IA], apps.enabled(suite), apps.read_lock(context)):
+    if not apps.installed(IA_APP, apps.enabled(suite), apps.read_lock(context)):
         return [IA_DISABLED]
     if speech_on(memory):
         if (speech(suite) or {}).get("state") != "running":

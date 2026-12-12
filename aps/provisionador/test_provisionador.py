@@ -839,7 +839,7 @@ APPS_STEP = "Aplicaciones"
 PIN = json.loads(
     (HERE / "model.json").read_text(encoding="utf-8")
 )  # the release's model, by its tag and digest
-SPEECH = "nextcloud-aio-speech"  # «IA local»'s Speech model container, as community-containers/speech names it
+SPEECH = "nextcloud-aio-speech"  # «IA»'s Speech model container, as community-containers/speech names it
 versions = itertools.count(1)
 
 
@@ -869,12 +869,16 @@ def app_release(app, nextcloud=FakeSuite.nextcloud, key=KEY, extra=(), version=N
     }
 
 
-PUBLISHED = {app["repo"]: dict([app_release(app["id"])]) for app in RELEASED}
+PUBLISHED = {
+    **{app["repo"]: dict([app_release(app["id"])]) for app in RELEASED},
+    # «IA»'s app, which its step installs off the manifest, published as any own app.
+    local_ai.IA_APP["repo"]: dict([app_release(local_ai.IA_APP["id"])]),
+}
 
 
 def publish(suite):
     """GitHub serves one compatible App release of each own and fork app, signed with the test app key, which the
-    suite ships; the open app store offers every store app, «IA local»'s connector among them; Ollama's registry serves
+    suite ships; the open app store offers every store app, «IA»'s connector among them; Ollama's registry serves
     the release's model at its pinned digest."""
     suite.app_key = KEY.public
     suite.app_releases = {repo: dict(releases) for repo, releases in PUBLISHED.items()}
@@ -2653,7 +2657,6 @@ class Apps(InstallTest):
                 ("Estadística", False),
                 ("Tótem", False),
                 ("Recursos Humanos", False),
-                ("IA", False),
             ],
         )
         self.assertTrue(all(a["summary"] for a in state["optional_apps"]))
@@ -2725,7 +2728,6 @@ class Apps(InstallTest):
                 "estadistica": False,
                 "totem": False,
                 "recursos_humanos": False,
-                "ia": False,
             },
         )
 
@@ -3336,7 +3338,7 @@ UNITS_AND_INTRANET = {
     if not mount.startswith(("Sectores/", "Programas/"))
 }
 HR_APP = "recursos_humanos"
-IA_APP = "ia"  # the manifest's own optional app «IA» installs with «IA local», after the connector
+IA_APP = "ia"  # «IA»'s app, which its step installs after the connector, off the Suite manifest
 HR_FOLDER = "Unidades/Recursos Humanos"  # «IA» knows «Recursos Humanos»'s folder by this exact mount point
 # The groups the install gives «Recursos Humanos»'s folder: HR's cargo group and the directorate, each with every
 # permission.
@@ -5005,7 +5007,7 @@ class Recording(InstallTest):
     CPU: ClassVar[dict] = {
         "x86_64": True,
         "avx2": True,
-    }  # a CPU the Model needs, as «IA local» demands it
+    }  # a CPU the Model needs, as «IA» demands it
     THRESHOLD: ClassVar[dict] = {key: least + 2 for key, least in FLOORS.items()}
 
     def switched(self, cpus, memory_gib):
@@ -5065,14 +5067,15 @@ class Recording(InstallTest):
 
 
 class LocalAI(InstallTest):
-    """«IA local», the optional install step, off by default and changeable once «Instalar» was pressed. On, our
-    «ollama» community container runs with the GPU the suite port found, one request at a time under a memory cap
-    derived from the server's memory, its model is pulled at the release's pinned digest and Nextcloud's
-    OpenAI-compatible connector points at it, tuned for long documents, and «IA» installs after it with the Cargo
-    list in its app config, so the suite has a text-generation provider. On a server with the Speech model's floor of
-    memory, its «speech» community container runs beside Ollama's and the connector gains its speech address and
-    model; below it, the step skips it and the install summary says why. Off, the containers stop, the provider is
-    gone and the model's volume stays."""
+    """«IA», the optional install step, off by default and changeable once «Instalar» was pressed, the one row
+    «Revisar» offers: one choice installs every piece — our «ollama»
+    community container with the GPU the suite port found, one request at a time under a memory cap derived from the
+    server's memory, its model pulled at the release's pinned digest, Nextcloud's OpenAI-compatible connector pointed
+    at it, tuned for long documents, and the app after it with the Cargo list in its app config, so the suite has a
+    text-generation provider. On a server with the Speech model's floor of memory, its «speech» community container
+    runs beside Ollama's and the connector gains its speech address and model; below it, the step skips it and the
+    install summary says why. Off, the containers stop, the connector and the app are disabled — the app keeps its
+    data — and the model's volume stays."""
 
     def test_revisar_offers_it_off_and_says_which_gpu_it_found(self):
         self.claim()
@@ -5085,9 +5088,45 @@ class LocalAI(InstallTest):
             ai = self.browser.get("/api/state")[1]["ai"]
             self.assertEqual(ai["chosen"], False, gpu)
             self.assertIn(found, ai["gpu"])
+            # No optional app «IA» any more: the one row carries the choice, and it says what it installs.
+            self.assertNotIn(IA_APP, self.chosen())
+
+    def test_revisar_says_whether_this_server_fits_and_whether_speech_will_run(self):
+        """Before «Instalar», the row says whether this server can run «IA» and why not, and whether the Speech
+        model will run and why: the choice cannot be made on a server below the minimum."""
+        self.claim()
+        self.suite.machine.update(memory_gib=local_ai.SPEECH_MEMORY_GIB)
+        ai = self.browser.get("/api/state")[1]["ai"]
+        self.assertEqual(ai["fits"], True)
+        self.assertEqual(ai["speech"], {"on": True, "reason": local_ai.SPEECH_YES})
+        self.suite.machine.update(memory_gib=local_ai.SPEECH_MEMORY_GIB - 1)
+        ai = self.browser.get("/api/state")[1]["ai"]
+        self.assertEqual(ai["speech"]["on"], False)
+        self.assertEqual(
+            ai["speech"]["reason"],
+            local_ai.SPEECH_NO.format(
+                local_ai.SPEECH_MEMORY_GIB - 1, local_ai.SPEECH_MEMORY_GIB
+            ),
+        )
+        for below in (
+            {"memory_gib": 11},
+            {"memory_gib": 16, "avx2": False},
+            {"memory_gib": 16, "x86_64": False},
+        ):
+            self.suite.machine.update(below)
+            ai = self.browser.get("/api/state")[1]["ai"]
+            self.assertEqual(ai["fits"], False, below)
+            self.assertEqual(ai["reason"], local_ai.TOO_SMALL, below)
+            self.assertNotIn("speech", ai, below)
+            status, body = self.browser.request("POST", "/api/ai", {"on": True})
+            self.assertEqual((status, body["error"]), (409, local_ai.TOO_SMALL), below)
+            # Turning it off is never refused, even below the minimum.
+            status, body = self.browser.request("POST", "/api/ai", {"on": False})
+            self.assertEqual(status, 200, below)
+        self.assertFalse(self.browser.get("/api/state")[1]["ai"]["chosen"])
 
     def on(self, **machine):
-        """«IA local» turned on before «Instalar», on a server with this hardware, through to «Listo»."""
+        """«IA» turned on before «Instalar», on a server with this hardware, through to «Listo»."""
         self.suite.machine.update(machine)
         self.claim()
         status, body = self.browser.request("POST", "/api/ai", {"on": True})
@@ -5107,7 +5146,7 @@ class LocalAI(InstallTest):
     ):
         self.suite.found_gpu = "nvidia"
         install = self.on(memory_gib=16)
-        self.assertEqual(self.steps(install)["IA local"], ("green", None))
+        self.assertEqual(self.steps(install)["IA"], ("green", None))
         # The server's memory beside the suite's own floor, the bootstrap's, and the Speech model's cap.
         self.assertEqual(
             self.suite.ollama,
@@ -5153,7 +5192,7 @@ class LocalAI(InstallTest):
         )
         self.assertEqual(self.suite.apps[IA_APP]["enabled"], "yes")
         tag, assets = next(
-            iter(self.suite.app_releases[apps.BY_ID[IA_APP]["repo"]].items())
+            iter(self.suite.app_releases[local_ai.IA_APP["repo"]].items())
         )
         self.assertEqual(self.lock()[IA_APP], tag)
         self.assertIn((IA_APP, assets[f"{IA_APP}.tar.gz"]), self.suite.unpacked)
@@ -5169,6 +5208,8 @@ class LocalAI(InstallTest):
             ),
             self.suite.commands,
         )
+        # The log the install closes «IA»'s part with names the Model and that speech runs.
+        self.assertIn(local_ai.READY.format(PIN["model"]), self.texts(install))
         self.assertTrue(self.browser.get("/api/state")[1]["ai"]["chosen"])
 
     def test_a_limited_container_reads_its_own_limit_and_the_engine_budgets_from_it(
@@ -5178,7 +5219,7 @@ class LocalAI(InstallTest):
         Speech model's follow the budget the reading leaves, and the model the engine builds carries the CPUs the
         suite may run on as its thread count."""
         install = self.on(memory_gib=32, limit_gib=16, cpus=6)
-        self.assertEqual(self.steps(install)["IA local"], ("green", None))
+        self.assertEqual(self.steps(install)["IA"], ("green", None))
         self.assertEqual(
             self.suite.ollama,
             {
@@ -5199,7 +5240,7 @@ class LocalAI(InstallTest):
         self,
     ):
         install = self.on(memory_gib=local_ai.SPEECH_MEMORY_GIB)
-        self.assertEqual(self.steps(install)["IA local"], ("green", None))
+        self.assertEqual(self.steps(install)["IA"], ("green", None))
         self.assertEqual(self.suite.speech, {"memory_gib": local_ai.SPEECH_CAP_GIB})
         self.assertIn(
             (SPEECH, "running"),
@@ -5225,7 +5266,7 @@ class LocalAI(InstallTest):
         self,
     ):
         install = self.on(memory_gib=local_ai.SPEECH_MEMORY_GIB - 1)
-        self.assertEqual(self.steps(install)["IA local"], ("green", None))
+        self.assertEqual(self.steps(install)["IA"], ("green", None))
         self.assertFalse(self.suite.speech)
         self.assertNotIn(SPEECH, {c["id"] for c in self.suite.containers()})
         # The AI still works: Ollama and the connector are on, without the speech address.
@@ -5252,7 +5293,7 @@ class LocalAI(InstallTest):
         self.claim()
         self.install()
         install = self.until("done")
-        self.assertEqual(self.steps(install)["IA local"], ("green", None))
+        self.assertEqual(self.steps(install)["IA"], ("green", None))
         self.assertEqual(
             (
                 self.suite.ollama,
@@ -5265,16 +5306,22 @@ class LocalAI(InstallTest):
         self.assertNotEqual(
             self.suite.apps.get("integration_openai", {}).get("enabled"), "yes"
         )
+        self.assertNotIn(IA_APP, self.suite.apps)
 
     def test_turned_off_after_the_install_the_provider_is_gone_and_the_models_volume_stays(
         self,
     ):
         self.on(memory_gib=16)
+        cargos, unpacked = self.suite.apps[IA_APP]["cargos"], len(self.suite.unpacked)
         status, body = self.browser.request("POST", "/api/ai", {"on": False})
         self.assertEqual((status, body["ai"]["chosen"]), (200, False), body)
         install = self.until("done")
-        self.assertIn("«IA local»: se desactiva.", self.texts(install))
+        self.assertIn("«IA»: se desactiva.", self.texts(install))
         self.assertEqual(self.suite.apps["integration_openai"]["enabled"], "no")
+        # The app is disabled, its data kept: only its enable goes, never an unpack.
+        self.assertEqual(self.suite.apps[IA_APP]["enabled"], "no")
+        self.assertEqual(self.suite.apps[IA_APP]["cargos"], cargos)
+        self.assertNotIn(IA_APP, self.unpacked_since(unpacked))
         self.assertIsNone(self.suite.ollama)
         self.assertFalse(self.suite.speech)
         listed = {c["id"] for c in self.suite.containers()}
@@ -5302,7 +5349,7 @@ class LocalAI(InstallTest):
         self.start()
         self.browser = self.operator()
         install = self.until("done")
-        self.assertEqual(self.steps(install)["IA local"], ("green", None))
+        self.assertEqual(self.steps(install)["IA"], ("green", None))
         self.assertNotIn(
             ("app:enable", "integration_openai"),
             self.suite.commands[before:],
@@ -5341,9 +5388,8 @@ class LocalAI(InstallTest):
             local_ai.NO_SPEECH.format(12, local_ai.SPEECH_MEMORY_GIB),
             self.texts(install),
         )
-        # The upgrade records the «IA» choice, as «Instalar» records the operator's tick (post_install):
-        # «Revisar» shows the app the upgrade runs ticked, so every installed app is a default or a chosen one.
-        self.assertTrue(self.chosen()[IA_APP])
+        # The row is the record: the choice the operator made is the wizard's state, which the upgrade keeps.
+        self.assertTrue(self.browser.get("/api/state")[1]["ai"]["chosen"])
 
     def test_an_upgrade_runs_the_speech_model_again_under_the_same_rule(self):
         self.on(memory_gib=16)
@@ -5353,7 +5399,7 @@ class LocalAI(InstallTest):
         self.start()
         self.browser = self.operator()
         install = self.until("done")
-        self.assertEqual(self.steps(install)["IA local"], ("green", None))
+        self.assertEqual(self.steps(install)["IA"], ("green", None))
         self.assertTrue(self.suite.speech)
         self.assertIn(
             (SPEECH, "running"),
@@ -5362,6 +5408,21 @@ class LocalAI(InstallTest):
         self.assertEqual(
             self.suite.apps["integration_openai"]["stt_url"], f"http://{SPEECH}:8000/v1"
         )
+
+    def test_an_upgrade_moves_the_app_to_its_newest_admitted_release(self):
+        """The app left the Suite manifest for its step, which owns it: an upgrade moves it to its newest admitted
+        App release, as the Aplicaciones step moves the manifest's own apps, and only while the choice is on."""
+        self.on(memory_gib=16)
+        self.assertEqual(self.browser.request("POST", "/api/close", {})[0], 200)
+        self.release_newer(local_ai.IA_APP, version="9.10.0")
+        self.stop()
+        self.assertEqual(self.upgrade(), 0)
+        self.start()
+        self.browser = self.operator()
+        install = self.until("done")
+        self.assertEqual(self.steps(install)["IA"], ("green", None))
+        self.assertEqual(self.lock()[IA_APP], "v9.10.0")
+        self.assertEqual(self.suite.apps[IA_APP]["enabled"], "yes")
 
     def test_the_end_of_install_check_finds_the_speech_model_stopped_and_reintentar_starts_it_again(
         self,
@@ -5374,12 +5435,12 @@ class LocalAI(InstallTest):
         self.claim()
         self.browser.request("POST", "/api/ai", {"on": True})
         self.install()
-        self.assertEqual(self.steps(self.until("failed"))["IA local"], ("green", None))
+        self.assertEqual(self.steps(self.until("failed"))["IA"], ("green", None))
         self.assertTrue(self.suite.speech)
         self.suite.states.pop(SPEECH)
         self.suite.down = set()
         self.install()
-        status, reason = self.steps(self.until("failed"))["IA local"]
+        status, reason = self.steps(self.until("failed"))["IA"]
         self.assertEqual(status, "failed")
         self.assertIn("El contenedor del modelo de voz no está en ejecución", reason)
         self.install()
@@ -5397,12 +5458,12 @@ class LocalAI(InstallTest):
         self.claim()
         self.browser.request("POST", "/api/ai", {"on": True})
         self.install()
-        self.assertEqual(self.steps(self.until("failed"))["IA local"], ("green", None))
+        self.assertEqual(self.steps(self.until("failed"))["IA"], ("green", None))
         self.assertFalse(self.suite.speech)
-        self.suite.states[SPEECH] = ("IA local (modelo de voz)", "running")
+        self.suite.states[SPEECH] = ("IA (modelo de voz)", "running")
         self.suite.down = set()
         self.install()
-        status, reason = self.steps(self.until("failed"))["IA local"]
+        status, reason = self.steps(self.until("failed"))["IA"]
         self.assertEqual(status, "failed")
         self.assertIn(
             f"sigue instalado aunque el servidor tiene {local_ai.SPEECH_MEMORY_GIB - 1} GiB de memoria "
@@ -5416,16 +5477,15 @@ class LocalAI(InstallTest):
     def test_an_upgrade_at_the_minimum_installs_ia_from_a_v1_1_0_server_and_records_the_choice(
         self,
     ):
-        """A v1.1.0 server with «IA local» on, at «IA»'s minimum server, as run.sh's upgrade path installs it: the
-        upgrade's «IA local» step installs «IA» — the app at its App release, the connector's tuning, the Cargo
-        list — and records the choice in the wizard's state, the same change «Instalar» makes of the optional apps
-        the operator ticked (Provisionador.post_install): v1.1.0 offered no «IA» to tick, «Revisar» shows the app
-        the upgrade installed ticked, and every installed app is a default or a chosen one."""
+        """A v1.1.0 server with the AI on, at «IA»'s minimum server, as run.sh's upgrade path installs it: the
+        upgrade's step installs «IA»'s app — at its App release, with the connector's tuning and the Cargo list —
+        under the choice the wizard's state already holds: v1.1.0 offered no row to tick, and the row the upgrade
+        runs with is the operator's own, so every installed app stays a default or a chosen one."""
         self.suite.found_gpu = "dri"
         self.on(memory_gib=local_ai.MINIMUM_SERVER_GIB)
         self.assertEqual(self.browser.request("POST", "/api/close", {})[0], 200)
         self.stop()
-        # v1.1.0 left the server with «IA local» on and none of what this release's «IA» adds — the app, the tuning,
+        # v1.1.0 left the server with the AI on and none of what this release's «IA» adds — the app, the tuning,
         # the Cargo list were not there to keep — so the fake suite is set to what v1.1.0 left, as the ruling's
         # server stands at the upgrade, this time at the minimum.
         del self.suite.apps[local_ai.IA]
@@ -5435,9 +5495,9 @@ class LocalAI(InstallTest):
         self.start()
         self.browser = self.operator()
         install = self.until("done")
-        self.assertEqual(self.steps(install)["IA local"], ("green", None))
+        self.assertEqual(self.steps(install)["IA"], ("green", None))
         self.assertIn(IA_APP, self.enabled())
-        self.assertEqual(self.lock()[IA_APP], self.newest(apps.BY_ID[IA_APP]))
+        self.assertEqual(self.lock()[IA_APP], self.newest(local_ai.IA_APP))
         self.assertEqual(
             self.suite.apps[local_ai.APP],
             {
@@ -5451,21 +5511,21 @@ class LocalAI(InstallTest):
             },
         )
         self.assertEqual(self.suite.apps[IA_APP]["cargos"], sorted(teams.ROLES))
-        # The choice is recorded, as «Instalar» records the operator's: «Revisar» shows «IA» ticked.
-        self.assertTrue(self.chosen()[IA_APP])
+        # The row is the record: the choice the operator made is the wizard's state, which the upgrade keeps.
+        self.assertTrue(self.browser.get("/api/state")[1]["ai"]["chosen"])
 
-    def test_an_upgrade_below_the_minimum_server_keeps_ia_local_as_v1_1_0_left_it_and_says_why(
+    def test_an_upgrade_below_the_minimum_server_keeps_the_engine_as_v1_1_0_left_it_and_says_why(
         self,
     ):
-        """The owner's ruling of 2026-11-19: a server v1.1.0 left with «IA local» on, below the minimum server «IA»
-        needs, keeps it through the upgrade exactly as v1.1.0 ran it — the suite's own floor and cap, the pinned
-        model, the connector — installs no «IA» piece, and the summary the operator reads says why, naming the
-        minimum."""
+        """The owner's ruling of 2026-11-19: a server v1.1.0 left with the AI on, below the minimum server «IA»
+        needs, keeps the engine through the upgrade exactly as v1.1.0 ran it — the suite's own floor and cap, the
+        pinned model, the connector — installs no «IA» piece, and the summary the operator reads says why, naming
+        the minimum."""
         self.suite.found_gpu = "dri"
         self.on(memory_gib=local_ai.MINIMUM_SERVER_GIB)
         self.assertEqual(self.browser.request("POST", "/api/close", {})[0], 200)
         self.stop()
-        # v1.1.0 left the server with «IA local» on and none of what this release's «IA» adds — the app, the tuning,
+        # v1.1.0 left the server with the AI on and none of what this release's «IA» adds — the app, the tuning,
         # the Cargo list were not there to keep — so the fake suite is set to what v1.1.0 left, and the memory cut
         # below the minimum, as the ruling's server stands at the upgrade.
         del self.suite.apps[local_ai.IA]
@@ -5476,7 +5536,7 @@ class LocalAI(InstallTest):
         self.start()
         self.browser = self.operator()
         install = self.until("done")
-        self.assertEqual(self.steps(install)["IA local"], ("green", None))
+        self.assertEqual(self.steps(install)["IA"], ("green", None))
         self.assertEqual(
             self.suite.ollama,
             {"gpu": "dri", "memory_gib": 10 - bootstrap_floors()["memory_gib"]},
@@ -5495,11 +5555,12 @@ class LocalAI(InstallTest):
             },
         )
         self.assertNotIn("ia", self.suite.apps)
-        # No «IA» choice is recorded: the upgrade kept only the connector, and «Revisar» shows «IA» unticked.
-        self.assertFalse(self.chosen()[IA_APP])
+        # The row stays ticked — the engine the upgrade kept is the previous release's — while the app is not
+        # installed: the v1.1.0-keep is the one state where the choice is on without the app.
+        self.assertTrue(self.browser.get("/api/state")[1]["ai"]["chosen"])
         note = (
-            "El servidor tiene 10 GiB de memoria y «IA» necesita al menos 12 GiB: la actualización mantiene la IA "
-            "local tal como está y no instala «IA»."
+            "El servidor tiene 10 GiB de memoria y «IA» necesita al menos 12 GiB: la actualización mantiene el motor "
+            "tal como la versión anterior lo dejó y no instala la aplicación «IA»."
         )
         self.assertEqual(self.browser.get("/api/state")[1]["ai"]["note"], note)
         self.assertIn(note, self.texts(install))
@@ -5507,7 +5568,7 @@ class LocalAI(InstallTest):
     def test_an_upgrade_below_the_suite_s_own_floor_refuses_as_v1_1_0_did_and_shows_no_note(
         self,
     ):
-        """A v1.1.0 server whose memory was cut to the suite's own floor after «IA local» went green: the upgrade's
+        """A v1.1.0 server whose memory was cut to the suite's own floor after the AI went green: the upgrade's
         step refuses there, as v1.1.0's own refusal below its floor, with the step's below-minimum reason, and the
         summary under the choice carries no note, for the owner's ruling covers servers between the floor and the
         minimum alone."""
@@ -5520,13 +5581,13 @@ class LocalAI(InstallTest):
         self.assertEqual(self.upgrade(), 0)
         self.start()
         self.browser = self.operator()
-        status, reason = self.steps(self.until("failed"))["IA local"]
+        status, reason = self.steps(self.until("failed"))["IA"]
         self.assertEqual(status, "failed")
         self.assertEqual(reason, local_ai.BELOW_MINIMUM)
         self.assertNotIn("note", self.browser.get("/api/state")[1]["ai"])
 
-    def test_an_upgrade_of_a_server_that_left_ia_local_off_installs_no_ai_piece(self):
-        """A v1.1.0 server with «IA local» off, below the minimum or above it, gets no AI piece from the upgrade: no
+    def test_an_upgrade_of_a_server_that_left_the_ai_off_installs_no_ai_piece(self):
+        """A v1.1.0 server with the AI off, below the minimum or above it, gets no AI piece from the upgrade: no
         container, no volume, no model pull, no connector, no «IA»."""
         self.claim()
         self.install()
@@ -5537,7 +5598,7 @@ class LocalAI(InstallTest):
         self.start()
         self.browser = self.operator()
         install = self.until("done")
-        self.assertEqual(self.steps(install)["IA local"], ("green", None))
+        self.assertEqual(self.steps(install)["IA"], ("green", None))
         self.assertEqual(
             (self.suite.ollama, self.suite.pulls, self.suite.volumes), (None, [], set())
         )
@@ -5554,7 +5615,7 @@ class LocalAI(InstallTest):
         self.claim()
         self.browser.request("POST", "/api/ai", {"on": True})
         self.install()
-        status, reason = self.steps(self.until("failed"))["IA local"]
+        status, reason = self.steps(self.until("failed"))["IA"]
         self.assertEqual(status, "failed")
         self.assertIn(f"El modelo {PIN['model']}", reason)
         self.assertNotIn("integration_openai", self.suite.apps)
@@ -5562,14 +5623,16 @@ class LocalAI(InstallTest):
     def test_a_server_below_the_minimum_server_refuses_it_naming_the_minimum_and_switches_nothing_on(
         self,
     ):
-        """The minimum server is the Model's, #162's limits table: 12 GiB of memory on x86_64 with AVX2. The
-        bootstrap's 6 GiB floor stays the least for the rest of the suite, and the Model's cap stays the server's
-        memory less it, so a server that reaches the minimum always leaves the Model its cap."""
-        self.suite.machine.update(memory_gib=11)  # one GiB below the minimum server
+        """The minimum server is the Model's, #162's limits table: 12 GiB of memory on x86_64 with AVX2. A server
+        that fell below it after the choice was made meets a step that refuses, naming the minimum, and switches
+        nothing on. The bootstrap's 6 GiB floor stays the least for the rest of the suite, and the Model's cap stays
+        the server's memory less it, so a server that reaches the minimum always leaves the Model its cap."""
+        self.suite.machine.update(memory_gib=local_ai.MINIMUM_SERVER_GIB)
         self.claim()
         self.browser.request("POST", "/api/ai", {"on": True})
+        self.suite.machine.update(memory_gib=11)  # one GiB below the minimum server
         self.install()
-        status, reason = self.steps(self.until("failed"))["IA local"]
+        status, reason = self.steps(self.until("failed"))["IA"]
         self.assertEqual(status, "failed")
         self.assertIn("12 GiB de memoria y un procesador x86_64 con AVX2", reason)
         self.assertEqual((self.suite.ollama, self.suite.pulls), (None, []))
@@ -5581,25 +5644,25 @@ class LocalAI(InstallTest):
         ):
             self.suite.machine.update(below)
             self.install()  # «Reintentar» runs the step again on this server
-            status, reason = self.steps(self.until("failed"))["IA local"]
+            status, reason = self.steps(self.until("failed"))["IA"]
             self.assertEqual(status, "failed", below)
             self.assertIn("x86_64 con AVX2", reason, below)
             self.assertIsNone(self.suite.ollama, below)
         self.suite.machine.update({"memory_gib": 16, "x86_64": True, "avx2": True})
         self.install()
-        self.assertEqual(self.steps(self.until("done"))["IA local"], ("green", None))
+        self.assertEqual(self.steps(self.until("done"))["IA"], ("green", None))
 
     def test_ia_installs_only_from_an_app_release_the_app_key_signed_which_the_lock_file_pins(
         self,
     ):
-        good = dict(self.suite.app_releases[apps.BY_ID[IA_APP]["repo"]])
+        good = dict(self.suite.app_releases[local_ai.IA_APP["repo"]])
         tag, assets = next(iter(good.items()))
-        self.suite.app_releases[apps.BY_ID[IA_APP]["repo"]] = {tag: forged(assets)}
+        self.suite.app_releases[local_ai.IA_APP["repo"]] = {tag: forged(assets)}
         self.suite.machine.update(memory_gib=16)
         self.claim()
         self.browser.request("POST", "/api/ai", {"on": True})
         self.install()
-        status, reason = self.steps(self.until("failed"))["IA local"]
+        status, reason = self.steps(self.until("failed"))["IA"]
         self.assertEqual(status, "failed")
         self.assertRegex(reason, unsigned("IA"))
         self.assertEqual(
@@ -5609,7 +5672,7 @@ class LocalAI(InstallTest):
         )
         self.assertNotIn(IA_APP, set(self.unpacked_since()) | set(self.lock()))
         self.assertNotIn("cargos", self.suite.apps.get(IA_APP, {}))
-        self.suite.app_releases[apps.BY_ID[IA_APP]["repo"]] = good
+        self.suite.app_releases[local_ai.IA_APP["repo"]] = good
         self.install()
         self.until("done")
         self.assertEqual(self.lock()[IA_APP], tag)
@@ -5620,12 +5683,12 @@ class LocalAI(InstallTest):
     ):
         """«IA» ships only after its privacy review (#164) and quality test, so its App releases come later: until the
         first one, the step names it in red and writes no Cargo list, while the connector and the Model answer."""
-        self.suite.app_releases[apps.BY_ID[IA_APP]["repo"]] = {}
+        self.suite.app_releases[local_ai.IA_APP["repo"]] = {}
         self.suite.machine.update(memory_gib=16)
         self.claim()
         self.browser.request("POST", "/api/ai", {"on": True})
         self.install()
-        status, reason = self.steps(self.until("failed"))["IA local"]
+        status, reason = self.steps(self.until("failed"))["IA"]
         self.assertEqual(status, "failed")
         self.assertRegex(
             reason, "«IA»: [^«]*versión publicada compatible con Nextcloud"
@@ -5644,16 +5707,16 @@ class LocalAI(InstallTest):
         again."""
         self.suite.down = {
             "issuer"
-        }  # the ISP's certificate step fails: «IA local» is green, «Listo» never comes
+        }  # the ISP's certificate step fails: «IA» is green, «Listo» never comes
         self.suite.machine.update(memory_gib=16)
         self.claim()
         self.browser.request("POST", "/api/ai", {"on": True})
         self.install()
-        self.assertEqual(self.steps(self.until("failed"))["IA local"], ("green", None))
+        self.assertEqual(self.steps(self.until("failed"))["IA"], ("green", None))
         self.suite.apps[IA_APP]["cargos"] = ["role-ajena"]
         self.suite.down = set()
         self.install()
-        status, reason = self.steps(self.until("failed"))["IA local"]
+        status, reason = self.steps(self.until("failed"))["IA"]
         self.assertEqual(status, "failed")
         self.assertIn(f"{IA_APP}.{'cargos'}", reason)
         self.install()
@@ -5667,7 +5730,7 @@ class LocalAI(InstallTest):
         for on in ("sí", 1, None):
             status, body = self.browser.request("POST", "/api/ai", {"on": on})
             self.assertEqual(status, 400, on)
-            self.assertIn("IA local", body["error"])
+            self.assertIn("IA", body["error"])
         self.suite.release.clear()
         self.install()
         status, body = self.browser.request("POST", "/api/ai", {"on": True})

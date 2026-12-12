@@ -106,20 +106,21 @@ An optional AIO container the suite runs, switched on with AIO's own switch: Tal
 full-text search, and Talk recording on a server that passes the recording threshold. Every other optional container
 stays off.
 
-**IA local**:
-The Suite AI, an optional install step, off by default, that the operator turns on or off on «Revisar» while the wizard is
-open: our «ollama» community container beside Nextcloud, on the server's GPU when it has one, serves the Model, and
-Nextcloud's OpenAI-compatible connector points at it, so Nextcloud's apps have a text-generation provider. No data leaves
-the server.
+**IA**:
+The suite's AI, an optional install step, off by default, that the operator turns on or off on «Revisar» while the wizard is
+open: one choice carries every piece. Our «ollama» community container beside Nextcloud, on the server's GPU when it has
+one, serves the Model, and Nextcloud's OpenAI-compatible connector points at it, so Nextcloud's apps have a
+text-generation provider. The «IA» app, which reviews documents and writes Bulletins with the Model, installs with the
+same choice, which the Suite manifest no longer offers apart. No data leaves the server.
 
 **Model** (modelo):
-`gemma4:e2b`, the one language model «IA local» serves, which each Suite release pins by its tag and digest. The
+`gemma4:e2b`, the one language model «IA» serves, which each Suite release pins by its tag and digest. The
 engine serves it under a tag the suite builds from the pin on the server, with the CPUs the suite may run on as its
 thread count.
 
 **Speech model** (modelo de voz):
 NVIDIA's Parakeet TDT 0.6B v3 (int8), the suite's one speech-to-text model, served on the CPU by our own image
-(`aps/images/speech`), which each Suite release builds for amd64 and arm64 and pins by digest. «IA local» runs it as
+(`aps/images/speech`), which each Suite release builds for amd64 and arm64 and pins by digest. «IA» runs it as
 our «speech» community container beside Ollama, on a server with 14 GiB of memory or more; below that the step skips
 it and the install summary says why.
 
@@ -204,7 +205,7 @@ and fork app against it before unpacking it.
 
 **Suite manifest**:
 The only list of the apps the suite adds, and of the forks that replace a component's app; the other components' apps
-come with AIO's switches, and «IA local»'s connector with its step.
+come with AIO's switches, and «IA»'s app and connector with its step.
 
 **Lock file**:
 The per-server record of the installed app tags.
