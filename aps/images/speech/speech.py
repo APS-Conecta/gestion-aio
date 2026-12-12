@@ -2,7 +2,9 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """The Speech model: NVIDIA's Parakeet TDT 0.6B v3 (int8) through sherpa-onnx, on the CPU, behind a minimal
 OpenAI-style speech-to-text endpoint, POST /v1/audio/transcriptions, which integration_openai's audio-to-text provider
-reaches through its speech address.
+reaches through its speech address, and the model list, GET /v1/models, which the connector's model-list call asks
+when its list refreshes: the one model under the name the suite's connector asks for (gestion-aio#232 — it answered
+501, and the refresh failed every time it ran).
 
 The request is multipart: `file` (required), `model` and `language` (optional: there is one model, and it finds the
 language itself), `response_format` (`json`, the default, or `verbose_json`). The audio is decoded by its content
@@ -28,8 +30,10 @@ import numpy
 import sherpa_onnx
 
 MODEL = "/opt/parakeet"  # the model's files, which the image's build checked against their checksum
+MODEL_NAME = "parakeet"  # the one model's name, as the suite's connector asks for it (local_ai.SPEECH_MODEL)
 PORT = 8000
 PATH = "/v1/audio/transcriptions"
+MODELS = "/v1/models"  # the connector's model-list call, as integration_openai's refresh asks it
 RATE = 16000  # samples per second the model takes
 MAX_SECONDS = 60  # twice the longest piece «Escriba Virtual» sends
 SHORTEST = (
@@ -125,8 +129,38 @@ def answer(recognizer, form):
     }
 
 
+def model_list():
+    """OpenAI's model list for the one model this image serves, under the name the suite's connector asks for,
+    which its model-list call reads when the list refreshes."""
+    return {"object": "list", "data": [{"id": MODEL_NAME, "object": "model"}]}
+
+
+def error(refusal):
+    """The body a request the endpoints do not take gets, as OpenAI's errors read it."""
+    return {"error": {"message": str(refusal), "type": "invalid_request_error"}}
+
+
 def handler(recognizer):
     class Handler(BaseHTTPRequestHandler):
+        def reply(self, status, body):
+            """One JSON answer, as both endpoints send it."""
+            data = json.dumps(body, ensure_ascii=False).encode()
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+        def do_GET(self):
+            try:
+                if self.path.split("?")[0] != MODELS:
+                    raise Refused(404, f"Only {MODELS} is served.")
+                body = model_list()
+            except Refused as refusal:
+                self.reply(refusal.status, error(refusal))
+                return
+            self.reply(200, body)
+
         def do_POST(self):
             try:
                 if self.path.split("?")[0] != PATH:
@@ -145,22 +179,10 @@ def handler(recognizer):
                     ),
                 )
                 status = 200
-            except Refused as refused:
-                status, body = (
-                    refused.status,
-                    {
-                        "error": {
-                            "message": str(refused),
-                            "type": "invalid_request_error",
-                        }
-                    },
-                )
-            data = json.dumps(body, ensure_ascii=False).encode()
-            self.send_response(status)
-            self.send_header("Content-Type", "application/json")
-            self.send_header("Content-Length", str(len(data)))
-            self.end_headers()
-            self.wfile.write(data)
+            except Refused as refusal:
+                self.reply(refusal.status, error(refusal))
+                return
+            self.reply(status, body)
 
         def log_message(
             self, format, *args
