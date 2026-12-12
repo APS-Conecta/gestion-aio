@@ -5,7 +5,9 @@
 
 # 2. The Suite AI's Model is gemma4:e2b
 
-Accepted, 2026-11-10 (spec #75, ticket #97).
+Accepted, 2026-11-10 (spec #75, ticket #97). Superseded 2026-12-12 by
+[ADR 0006](0006-the-suite-ai-serves-a-model-of-the-release-s-list-fitted-to-each-server.md): the release carries a
+Model list, fitted to each server.
 
 The owner ruled on 2026-11-10 that the Suite AI uses only `gemma4:e2b`, pinned at
 `sha256:b37049369adfe3d2b653af0ab301a062ca5cbe96ace6aa0d3f2559ee9b563fc2` (`aps/provisionador/model.json`). The ruling

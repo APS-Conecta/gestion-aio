@@ -5,7 +5,9 @@
 
 # 1. The Suite AI runs Ollama in the Suite with one pinned Model
 
-Accepted, 2026-11-10 (spec #75, ticket #90).
+Accepted, 2026-11-10 (spec #75, ticket #90). Superseded 2026-12-12 by
+[ADR 0006](0006-the-suite-ai-serves-a-model-of-the-release-s-list-fitted-to-each-server.md): the release carries a
+Model list, fitted to each server.
 
 ## Context
 

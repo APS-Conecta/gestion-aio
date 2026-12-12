@@ -52,7 +52,7 @@ from browser import (
 )
 from playwright.sync_api import expect
 from steps.apps import LOCK
-from steps.local_ai import BELOW, MINIMUM_SERVER_GIB
+from steps.local_ai import BELOW, E2B, MINIMUM_SERVER_GIB
 from steps.passwords import FILE
 from steps.people import NAME as ACCOUNTS
 from suite import OLLAMA_URL
@@ -216,9 +216,8 @@ if state.get("ai"):
         sys.exit(
             "the upgrade left the AI broken: no running Ollama container or no enabled connector"
         )
-    pin = json.loads(
-        (REPO / "aps" / "provisionador" / "model.json").read_text(encoding="utf-8")
-    )
+    pin = E2B  # the Model the wizard preselects on this CPU-only VM, which the upgrade installs at the
+    # digest the release pins
     held = {
         entry["name"]: f"sha256:{entry['digest']}"
         for entry in json.loads(

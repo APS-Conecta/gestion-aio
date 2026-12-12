@@ -10,7 +10,8 @@ own volume, the backup in the backup folder. Any other disk must carry a filesys
 containers keep, and a USB disk holds backups only, so that an unplugged cable never stops the suite. Each disk holds a
 role only with room for it, the bootstrap's floors: another disk the install's own files' or a first backup's, the
 system disk the program's besides them, and besides the backup's too when it holds the files and the backup has nowhere
-else to go."""
+else to go. «IA»'s room — the chosen Model's download and the engine's images — counts beside the program's while its
+choice is on."""
 
 import re
 from pathlib import Path
@@ -88,7 +89,7 @@ def most_free(disks):
     return max(disks, key=lambda disk: disk["free"], default=None)
 
 
-def shown(disks, files=None, backups=None, installed=False):
+def shown(disks, files=None, backups=None, installed=False, ai=0):
     """«Almacenamiento» as GET /api/storage answers it: each disk with why it may not hold each part, then the files disk
     and the backup destination.
 
@@ -101,10 +102,17 @@ def shown(disks, files=None, backups=None, installed=False):
     chose; with none, the backup folder once «Instalar» was pressed, as on a server installed before «Almacenamiento»,
     or when no other disk may hold the backup, one drive being one disk, and the system disk may; otherwise None, for
     the operator to choose. During an upgrade it is {"kept": destination}, the one AIO holds. The backup shares the
-    files disk when it sits on that disk's drive."""
+    files disk when it sits on that disk's drive.
+
+    `ai` is the room «IA» asks beside the program's, in bytes — the chosen Model's download and the engine's images
+    — which the system disk needs while the choice is on and the floors apply, so the install does not fail halfway
+    for lack of space."""
     listed = [{**disk, "reasons": reasons(disk)} for disk in disks]
     system = next(disk for disk in listed if disk["system"])
     floors = dict.fromkeys(FLOORS, 0) if installed else FLOORS
+    if ai and not installed:
+        # the floors no longer apply once «Instalar» was pressed, the suite already having taken its room
+        floors = {**floors, "program": floors["program"] + ai}
     backup_disk = (backups or {}).get("disk")
     for disk in listed:
         if disk is not system:

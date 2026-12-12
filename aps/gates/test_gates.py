@@ -449,39 +449,84 @@ PINS = {
     "community-containers/jellyfin/jellyfin.json": services(
         ("jellyfin/jellyfin", "latest")
     ),  # never run
-    "aps/provisionador/model.json": json.dumps(
-        {"model": "gemma4:e2b", "digest": DIGEST}
-    ),
 }
 
 
 class PinsGate(unittest.TestCase):
-    """Every image the suite runs but our own, and the model «IA» pulls, is pinned by digest: the official images
-    and the community containers the keep-list declares, and the model's tag with its digest, never a bare tag."""
+    """Every image the suite runs but our own, and every Model «IA» may pull, is pinned by digest: the official
+    images and the community containers the keep-list declares, and each Model of the list — never a bare tag —
+    checked against Ollama's registry, so a tag that moved off its pin fails the gate before a release ships."""
 
-    def check(self, **changes):
-        repo = Repo({**PINS, **changes})
+    LIST: ClassVar[list] = [
+        {"model": "gemma4:e2b", "digest": DIGEST},
+        {"model": "gemma4:e4b", "digest": "sha256:" + "b" * 64},
+    ]
+
+    def gate(self, models=None, moved=None, **files):
+        """Runs the pins gate on a repo whose Model list is `models` (the class's when none) and files `files`
+        changed, against a stand-in for Ollama's registry that serves each tag at the digest the list pins —
+        `moved` overrides what one tag serves, or makes the registry answer nothing (HTTP 404); returns the exit
+        code and what the gate printed."""
+        models = self.LIST if models is None else models
+        repo = Repo(
+            {
+                **PINS,
+                **files,
+                "aps/provisionador/model.json": json.dumps(models),
+            }
+        )
         self.addCleanup(repo.close)
-        return run_gate("pins.py", repo)
+        answers = {}
+        for model in models:
+            if not isinstance(model, dict) or ":" not in str(model.get("model")):
+                continue  # a shape the gate fails on before it asks the registry
+            name, version = str(model["model"]).rsplit(":", 1)
+            answers[("HEAD", f"/v2/library/{name}/manifests/{version}")] = (
+                200,
+                {
+                    "ollama-content-digest": str(model.get("digest")).removeprefix(
+                        "sha256:"
+                    )
+                },
+                b"",
+            )
+        for tag, digest in (moved or {}).items():
+            name, version = tag.rsplit(":", 1)
+            answers[("HEAD", f"/v2/library/{name}/manifests/{version}")] = (
+                (404, {}, b"")
+                if digest is None
+                else (
+                    200,
+                    {"ollama-content-digest": digest.removeprefix("sha256:")},
+                    b"",
+                )
+            )
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), StandIn)
+        server.answers = answers
+        self.addCleanup(server.server_close)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        return run_gate(
+            "pins.py",
+            repo,
+            "--registry",
+            f"http://127.0.0.1:{server.server_address[1]}",
+        )
 
     def test_the_committed_tree_passes(self):
-        r = subprocess.run(
-            [sys.executable, "-I", str(GATES / "pins.py")],
-            cwd=REPO,
-            capture_output=True,
-            check=False,
-            text=True,
+        models = json.loads(
+            (REPO / "aps" / "provisionador" / "model.json").read_text(encoding="utf-8")
         )
-        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        code, out = self.gate(models)
+        self.assertEqual(code, 0, out)
 
-    def test_images_by_digest_ours_by_release_and_a_model_with_its_digest_pass(self):
-        code, out = self.check()
+    def test_images_by_digest_ours_by_release_and_each_model_with_its_digest_pass(self):
+        code, out = self.gate()
         self.assertEqual(code, 0, out)
 
     def test_an_image_by_tag_fails_naming_its_file_and_container(self):
         for path in ("php/containers.json", "community-containers/ollama/ollama.json"):
             with self.subTest(path):
-                code, out = self.check(
+                code, out = self.gate(
                     **{
                         path: services(
                             ("ollama/ollama", DIGEST), ("ollama/ollama", "0.40.16")
@@ -493,22 +538,44 @@ class PinsGate(unittest.TestCase):
                     f"{path}: c1 runs ollama/ollama:0.40.16, not pinned by digest", out
                 )
 
-    def test_a_bare_model_tag_or_a_model_without_its_tag_fails_naming_it(self):
+    def test_a_bare_model_tag_or_a_model_without_its_digest_fails_naming_it(self):
         for model, digest in (
             ("gemma4:e2b", None),
             ("gemma4:e2b", "e2b"),
             ("gemma4", DIGEST),
         ):
             with self.subTest((model, digest)):
-                pin = {"model": model, **({"digest": digest} if digest else {})}
-                code, out = self.check(
-                    **{"aps/provisionador/model.json": json.dumps(pin)}
-                )
+                entry = {"model": model, **({"digest": digest} if digest else {})}
+                code, out = self.gate([entry, self.LIST[1]])
                 self.assertEqual(code, 1, out)
                 self.assertIn(
                     f"aps/provisionador/model.json: {model} is not pinned by its tag and digest",
                     out,
                 )
+
+    def test_a_tag_the_registry_moved_off_its_pinned_digest_fails_naming_the_model(
+        self,
+    ):
+        """The gate asks Ollama's registry what digest each Model's tag serves: one that moved off the pin fails
+        the gate naming the Model and the digest the registry serves now, while the Model still pinned passes."""
+        moved = "sha256:" + "c" * 64
+        code, out = self.gate(moved={"gemma4:e4b": moved})
+        self.assertEqual(code, 1, out)
+        self.assertIn("gemma4:e4b moved", out)
+        self.assertIn(moved, out)
+        self.assertIn(self.LIST[1]["digest"], out)
+
+    def test_a_tag_the_registry_no_longer_serves_fails_naming_the_model(self):
+        code, out = self.gate(moved={"gemma4:e4b": None})
+        self.assertEqual(code, 1, out)
+        self.assertIn("gemma4:e4b", out)
+
+    def test_a_registry_that_does_not_answer_fails_the_gate_naming_it(self):
+        repo = Repo({**PINS, "aps/provisionador/model.json": json.dumps(self.LIST)})
+        self.addCleanup(repo.close)
+        code, out = run_gate("pins.py", repo, "--registry", "http://127.0.0.1:1")
+        self.assertEqual(code, 1, out)
+        self.assertIn("did not answer", out)
 
 
 class StandIn(http.server.BaseHTTPRequestHandler):

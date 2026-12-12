@@ -344,9 +344,16 @@ with (
         expect(box).not_to_be_checked()
         box.check()
     local = page.locator(
-        "#ai input"
+        "#ai input[type=checkbox]"
     )  # «IA», off by default: its step runs the Model's community container
     expect(local).not_to_be_checked()
+    # The Models the fit rule allows this CPU-only server at the Model's minimum: E2B alone, preselected, with
+    # its download size — the operator can pick another fitting one, this VM offers none.
+    models = page.locator("#ai ul")  # the Model radios under the row
+    expect(models.locator("li")).to_have_count(1)
+    expect(models.locator("li strong")).to_have_text("Gemma 4 E2B")
+    expect(models.locator("li span")).to_contain_text("4,6 GB")
+    expect(models.locator("input")).to_be_checked()
     local.check()
     whole(page, evidence / "revisar.png")
 

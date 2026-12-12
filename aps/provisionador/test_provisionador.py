@@ -836,9 +836,15 @@ OWN_DEFAULTS = [
 DEFAULT_APPS = {app["id"] for app in apps.MANIFEST if not app.get("optional")}
 OPTIONAL_APPS = {app["id"] for app in apps.MANIFEST if app.get("optional")}
 APPS_STEP = "Aplicaciones"
-PIN = json.loads(
+MODELS = json.loads(
     (HERE / "model.json").read_text(encoding="utf-8")
-)  # the release's model, by its tag and digest
+)  # the release's Model list
+PIN = next(
+    model for model in MODELS if model["model"] == "gemma4:e2b"
+)  # the Model a CPU-only server preselects, the list's first entry
+E4B = next(
+    model for model in MODELS if model["model"] == "gemma4:e4b"
+)  # the bigger Model a CPU server may hold and a GPU preselects
 SPEECH = "nextcloud-aio-speech"  # «IA»'s Speech model container, as community-containers/speech names it
 versions = itertools.count(1)
 
@@ -879,13 +885,13 @@ PUBLISHED = {
 def publish(suite):
     """GitHub serves one compatible App release of each own and fork app, signed with the test app key, which the
     suite ships; the open app store offers every store app, «IA»'s connector among them; Ollama's registry serves
-    the release's model at its pinned digest."""
+    the release's Models, each at its pinned digest."""
     suite.app_key = KEY.public
     suite.app_releases = {repo: dict(releases) for repo, releases in PUBLISHED.items()}
     suite.store = {app["id"] for app in apps.MANIFEST if app["source"] == "store"} | {
         "integration_openai"
     }
-    suite.registry = {PIN["model"]: PIN["digest"]}
+    suite.registry = {model["model"]: model["digest"] for model in MODELS}
 
 
 RELEASE = "v0.0.0-ci.1"  # the release an upgrade brings, as its bundle's VERSION names it: a test build's tag
@@ -5070,7 +5076,8 @@ class LocalAI(InstallTest):
     """«IA», the optional install step, off by default and changeable once «Instalar» was pressed, the one row
     «Revisar» offers: one choice installs every piece — our «ollama»
     community container with the GPU the suite port found, one request at a time under a memory cap derived from the
-    server's memory, its model pulled at the release's pinned digest, Nextcloud's OpenAI-compatible connector pointed
+    server's memory, the chosen Model — of the release's list, the operator's pick of the ones the fit rule allows or
+    the preselected one, E2B on a CPU-only server — pulled at its pinned digest, Nextcloud's OpenAI-compatible connector pointed
     at it, tuned for long documents, and the app after it with the Cargo list in its app config, so the suite has a
     text-generation provider. On a server with the Speech model's floor of memory, its «speech» community container
     runs beside Ollama's and the connector gains its speech address and model; below it, the step skips it and the
@@ -5125,12 +5132,144 @@ class LocalAI(InstallTest):
             self.assertEqual(status, 200, below)
         self.assertFalse(self.browser.get("/api/state")[1]["ai"]["chosen"])
 
-    def on(self, **machine):
-        """«IA» turned on before «Instalar», on a server with this hardware, through to «Listo»."""
+    def test_revisar_lists_the_models_the_fit_rule_allows_and_preselects_e2b_on_cpu(
+        self,
+    ):
+        """Before «Instalar», the row lists the Models the fit rule allows for this server, each with its
+        download size, and marks the preselected one: a CPU-only server is offered E2B and E4B alone — never the
+        GPU-only Qwen 3.5 9B or Gemma 4 12B — with E2B preselected at every memory the rule allows; speech comes
+        first, so at its floor E4B no longer fits beside the Speech model's cap and the row keeps offering E2B
+        with speech on."""
+        self.claim()
+        for memory_gib, offered in (
+            (local_ai.MINIMUM_SERVER_GIB, [("gemma4:e2b", "Gemma 4 E2B", 4.6)]),
+            (
+                16,
+                [
+                    ("gemma4:e2b", "Gemma 4 E2B", 4.6),
+                    ("gemma4:e4b", "Gemma 4 E4B", 6.6),
+                ],
+            ),
+            (
+                24,
+                [
+                    ("gemma4:e2b", "Gemma 4 E2B", 4.6),
+                    ("gemma4:e4b", "Gemma 4 E4B", 6.6),
+                ],
+            ),
+            (
+                32,
+                [
+                    ("gemma4:e2b", "Gemma 4 E2B", 4.6),
+                    ("gemma4:e4b", "Gemma 4 E4B", 6.6),
+                ],
+            ),
+            (local_ai.SPEECH_MEMORY_GIB, [("gemma4:e2b", "Gemma 4 E2B", 4.6)]),
+        ):
+            with self.subTest(memory_gib):
+                self.suite.machine.update(memory_gib=memory_gib)
+                ai = self.browser.get("/api/state")[1]["ai"]
+                self.assertEqual(
+                    [(m["model"], m["name"], m["download_gb"]) for m in ai["models"]],
+                    offered,
+                )
+                self.assertEqual(
+                    [m["name"] for m in ai["models"] if m["picked"]], ["Gemma 4 E2B"]
+                )
+
+    def test_speech_is_kept_when_it_rules_out_a_bigger_model(self):
+        """Speech is budgeted first: at the Speech model's floor, where E4B would fit without it, the wizard
+        keeps speech and offers E2B alone, and the step runs the Speech model beside E2B."""
+        install = self.on(memory_gib=local_ai.SPEECH_MEMORY_GIB)
+        self.assertEqual(self.steps(install)["IA"], ("green", None))
+        self.assertTrue(self.suite.speech)
+        self.assertEqual(self.suite.pulls, [PIN["model"]])
+        ai = self.browser.get("/api/state")[1]["ai"]
+        self.assertEqual(
+            [m["model"] for m in ai["models"] if m["picked"]], [PIN["model"]]
+        )
+
+    def test_the_step_installs_the_operator_s_pick(self):
+        """The Operator picks another fitting Model on «Revisar»: the step pulls that one at its pinned digest,
+        builds the threaded model from it with this server's CPUs as its thread count, and the connector points
+        at it; a Model the rule does not offer, or a pick that is not a Model tag, is refused with the reason and
+        changes nothing, and a pick after «Instalar» runs the step again and moves the connector to the new
+        Model."""
+        install = self.on(memory_gib=16, model="gemma4:e4b")
+        self.assertEqual(self.steps(install)["IA"], ("green", None))
+        self.assertEqual(self.suite.pulls, ["gemma4:e4b"])
+        self.assertEqual(
+            self.suite.pulled["gemma4:e4b"], self.suite.registry["gemma4:e4b"]
+        )
+        self.assertEqual(self.suite.derives, [("gemma4:e4b", 2)])
+        self.assertEqual(
+            self.suite.apps["integration_openai"]["default_completion_model_id"],
+            threaded("gemma4:e4b"),
+        )
+        self.assertIn(local_ai.READY.format("gemma4:e4b"), self.texts(install))
+        ai = self.browser.get("/api/state")[1]["ai"]
+        self.assertEqual(
+            [m["model"] for m in ai["models"] if m["picked"]], ["gemma4:e4b"]
+        )
+        for pick in ("gemma4:12b", "qwen3.5:9b", "otro:1b", {}, []):
+            status, body = self.browser.request("POST", "/api/ai", {"model": pick})
+            self.assertEqual(status, 400, pick)
+            self.assertIn("modelo", body["error"], pick)
+        self.assertEqual(
+            [
+                m["model"]
+                for m in self.browser.get("/api/state")[1]["ai"]["models"]
+                if m["picked"]
+            ],
+            ["gemma4:e4b"],
+        )
+        self.assertEqual(
+            self.browser.request("POST", "/api/ai", {"model": "gemma4:e2b"})[0], 200
+        )
+        install = self.until("done")
+        self.assertEqual(self.suite.pulls, ["gemma4:e4b", "gemma4:e2b"])
+        self.assertEqual(
+            self.suite.apps["integration_openai"]["default_completion_model_id"],
+            threaded("gemma4:e2b"),
+        )
+
+    def test_the_disk_check_fails_when_the_chosen_model_and_the_engine_do_not_fit(self):
+        """The disk check counts the chosen Model's download and the engine images beside the program floor: with
+        them the system disk has no room for the staff's files, «Almacenamiento» shows why and «Instalar» is
+        refused; with «IA» off the same disk installs — the floors alone fit — as every other install of a server
+        with room shows."""
+        self.suite.machine.update(memory_gib=16)
+        self.suite.found_disks = [dict(FakeSuite.SYSTEM_DISK, free=34 * 10**9)]
+        self.claim()
+        self.browser.request("POST", "/api/ai", {"on": True})
+        storage = self.browser.get("/api/storage")[1]
+        system = storage["disks"][0]
+        self.assertFalse(system["files"])
+        self.assertEqual(system["reasons"]["files"], "sin espacio suficiente")
+        status, body = self.install()
+        self.assertEqual(status, 409)
+        self.assertIn("espacio", body["error"])
+        self.assertEqual(self.suite.starts, 0)
+        self.browser.request("POST", "/api/ai", {"on": False})
+        status, body = self.install()
+        self.assertEqual(status, 202, body)
+        self.assertEqual(self.steps(self.until("done"))["IA"], ("green", None))
+        # Once «Instalar» was pressed the floors no longer apply, «IA»'s room with them: a small disk still holds
+        # both parts, and the choice runs the step again without a disk check.
+        self.suite.found_disks[0]["free"] = 10 * 10**9
+        self.browser.request("POST", "/api/ai", {"on": True})
+        storage = self.browser.get("/api/storage")[1]
+        self.assertTrue(storage["disks"][0]["files"])
+        self.assertTrue(storage["disks"][0]["backups"])
+
+    def on(self, model=None, **machine):
+        """«IA» turned on before «Instalar», on a server with this hardware and this Model picked, through to
+        «Listo»."""
         self.suite.machine.update(machine)
         self.claim()
-        status, body = self.browser.request("POST", "/api/ai", {"on": True})
-        self.assertEqual((status, body["ai"]["chosen"]), (200, True), body)
+        body = {"on": True} | ({"model": model} if model else {})
+        status, answer = self.browser.request("POST", "/api/ai", body)
+        self.assertEqual((status, answer["ai"]["chosen"]), (200, True), answer)
         self.install()
         return self.until("done")
 
@@ -5159,20 +5298,21 @@ class LocalAI(InstallTest):
         )
         running = {(c["id"], c["state"]) for c in self.suite.containers()}
         self.assertIn(("nextcloud-aio-ollama", "running"), running)
-        # The pin pulled, then the model built from it with the CPUs the suite may run on as its thread count, which
+        # A GPU server preselects the biggest fitting Model, E4B here: the pin pulled, then the model built from
+        # it with the CPUs the suite may run on as its thread count, which
         # the connector points at: the engine's runner counts every CPU it can see unless the model says how many.
         self.assertEqual(
             (self.suite.pulls, self.suite.derives),
-            ([PIN["model"]], [(PIN["model"], 2)]),
+            ([E4B["model"]], [(E4B["model"], 2)]),
         )
-        self.assertEqual(self.suite.pulled[PIN["model"]], PIN["digest"])
-        self.assertIn(threaded(PIN["model"]), self.suite.pulled)
+        self.assertEqual(self.suite.pulled[E4B["model"]], E4B["digest"])
+        self.assertIn(threaded(E4B["model"]), self.suite.pulled)
         self.assertEqual(
             self.suite.apps["integration_openai"],
             {
                 "enabled": "yes",
                 "url": "http://nextcloud-aio-ollama:11434/v1",
-                "default_completion_model_id": threaded(PIN["model"]),
+                "default_completion_model_id": threaded(E4B["model"]),
                 "chat_endpoint_enabled": "1",
                 "request_timeout": "900",
                 "max_tokens": "1000",
@@ -5209,7 +5349,7 @@ class LocalAI(InstallTest):
             self.suite.commands,
         )
         # The log the install closes «IA»'s part with names the Model and that speech runs.
-        self.assertIn(local_ai.READY.format(PIN["model"]), self.texts(install))
+        self.assertIn(local_ai.READY.format(E4B["model"]), self.texts(install))
         self.assertTrue(self.browser.get("/api/state")[1]["ai"]["chosen"])
 
     def test_a_limited_container_reads_its_own_limit_and_the_engine_budgets_from_it(

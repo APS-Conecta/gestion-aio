@@ -29,7 +29,7 @@ conformance gate enforces it.
 
 **Suite release**:
 A published version of this repo: bootstrap (carrying its bundle's checksum), our images, the pins of the official images, of
-Ollama's image and of the Model, theme and data.
+Ollama's image and of every Model of its list, theme and data.
 It contains no apps. No release carries a per-app screenshot (#220): the acceptance run's checks attach their own
 screenshots as their evidence.
 
@@ -113,9 +113,19 @@ one, serves the Model, and Nextcloud's OpenAI-compatible connector points at it,
 text-generation provider. The «IA» app, which reviews documents and writes Bulletins with the Model, installs with the
 same choice, which the Suite manifest no longer offers apart. No data leaves the server.
 
+**Model list** (lista de modelos):
+the language models a Suite release may serve, each with its tag, digest, download size, memory need — from its
+published requirements — where it runs (CPU and GPU, or GPU only) and its connector settings: Gemma 4 E2B, Gemma 4 E4B,
+Qwen 3.5 9B and Gemma 4 12B. Each release pins every Model by its tag and digest, and the pins gate asks Ollama's
+registry that every tag still serves its pin. «Revisar» offers the Models the fit rule allows — speech budgeted first,
+E2B and E4B alone on a CPU-only server — each with its download size, and preselects E2B there, the biggest fitting one
+on a GPU; the Operator can pick another fitting one, and the disk check counts the chosen Model's download with the
+engine images.
+
 **Model** (modelo):
-`gemma4:e2b`, the one language model «IA» serves, which each Suite release pins by its tag and digest. The
-engine serves it under a tag the suite builds from the pin on the server, with the CPUs the suite may run on as its
+the language model the admin chose from the Model list — on «IA»'s admin page after «Listo», and before it the
+operator's pick on «Revisar», the preselected one while none was picked. The
+engine serves it under a tag the suite builds from the Model's pin on the server, with the CPUs the suite may run on as its
 thread count.
 
 **Speech model** (modelo de voz):
