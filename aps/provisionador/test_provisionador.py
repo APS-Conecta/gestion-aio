@@ -5192,8 +5192,9 @@ class LocalAI(InstallTest):
     def test_the_step_installs_the_operator_s_pick(self):
         """The Operator picks another fitting Model on «Revisar»: the step pulls that one at its pinned digest,
         builds the threaded model from it with this server's CPUs as its thread count, and the connector points
-        at it; a Model the rule does not offer is refused with the reason and changes nothing, and a pick after
-        «Instalar» runs the step again and moves the connector to the new Model."""
+        at it; a Model the rule does not offer, or a pick that is not a Model tag, is refused with the reason and
+        changes nothing, and a pick after «Instalar» runs the step again and moves the connector to the new
+        Model."""
         install = self.on(memory_gib=16, model="gemma4:e4b")
         self.assertEqual(self.steps(install)["IA"], ("green", None))
         self.assertEqual(self.suite.pulls, ["gemma4:e4b"])
@@ -5210,10 +5211,10 @@ class LocalAI(InstallTest):
         self.assertEqual(
             [m["model"] for m in ai["models"] if m["picked"]], ["gemma4:e4b"]
         )
-        for tag in ("gemma4:12b", "qwen3.5:9b", "otro:1b"):
-            status, body = self.browser.request("POST", "/api/ai", {"model": tag})
-            self.assertEqual(status, 400, tag)
-            self.assertIn("modelo", body["error"], tag)
+        for pick in ("gemma4:12b", "qwen3.5:9b", "otro:1b", {}, []):
+            status, body = self.browser.request("POST", "/api/ai", {"model": pick})
+            self.assertEqual(status, 400, pick)
+            self.assertIn("modelo", body["error"], pick)
         self.assertEqual(
             [
                 m["model"]

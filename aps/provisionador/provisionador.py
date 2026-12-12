@@ -854,9 +854,14 @@ class Provisionador:
             hardware = self.suite.hardware()
             if on and not state.get("ai") and not local_ai.fits(hardware):
                 return 409, {"error": local_ai.TOO_SMALL}
-            if "model" in body and model not in {
-                found["model"] for found in local_ai.fitting(hardware, self.suite.gpu())
-            }:
+            if "model" in body and (
+                not isinstance(model, str)
+                or model
+                not in {
+                    found["model"]
+                    for found in local_ai.fitting(hardware, self.suite.gpu())
+                }
+            ):
                 return 400, {"error": NOT_A_MODEL}
             before = local_ai.chosen(hardware, self.suite.gpu(), state.get("model"))[
                 "model"
