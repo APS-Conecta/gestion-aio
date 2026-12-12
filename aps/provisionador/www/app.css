@@ -55,10 +55,13 @@ select:focus, input:focus, textarea:focus, button:focus-visible { outline: 2px s
 .address { font: 600 1.2rem var(--aps-font-display); overflow-wrap: anywhere; margin: 0; }
 .address a { color: var(--aps-violet-dark); }
 
-/* «Equipos»: a sector or program per line; each person with the box «Retirar» takes, a retired one muted. */
+/* «Equipos»: a sector, program or unidad per line, the fixed private unidades muted; each person with the box
+   «Retirar» takes, a retired one muted. */
 textarea { resize: vertical; }
+.team-lists { display: grid; grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr)); gap: 1.5rem; align-items: start; }
 .progress label { flex-direction: row; align-items: baseline; gap: .5rem; }
 .progress li[data-state="retired"] { color: var(--aps-muted); }
+.progress li[data-state="fixed"] { color: var(--aps-muted); }
 
 /* «Almacenamiento»: each disk, the one each part goes to marked, those that can't hold it muted; the other computer's
    details and AIO's key below the backup's places. */

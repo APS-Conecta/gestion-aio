@@ -3,13 +3,15 @@
 """The establishment's teams and what the install declares from them, in one place: the groups, the group folders with
 each group's permissions, and the cargo accounts.
 
-A team is a sector or a program the operator types on «Equipos», a shared folder with no member list. «Norte», «Sector
-Norte» and «sector norte» are one team, Sector Norte: its id is sector-norte and its folder Sectores/Sector Norte.
-«Cardiovascular» and «Programa Cardiovascular» are Programa Cardiovascular, prog-cardiovascular, in
-Programas/Cardiovascular. Group ids are old gestion's; their names are Spanish, and a name that names the kind of
-establishment names the centre's DEIS type (Director/a de SAPU). Groups do not nest: an account is in the staff-wide
-group, outside the directorate also in the recovery group, its role's category and its role, and each folder grants
-groups.
+A team is a sector, a program or a unidad the operator declares on «Equipos», a shared folder with no member list.
+«Norte», «Sector Norte» and «sector norte» are one team, Sector Norte: its id is sector-norte and its folder
+Sectores/Sector Norte. «Cardiovascular» and «Programa Cardiovascular» are Programa Cardiovascular,
+prog-cardiovascular, in Programas/Cardiovascular. A unidad is one of the establishment's working units: its folder is
+Unidades/<name> and its jefatura is the cargo account jefe.<its slug> (jefe.dental, «Jefe/a de Dental»), but SOME's
+and Farmacia's own (jefe.some, jefe.farmacia); its name may clash with no sector, unidad or fixed private unidad.
+Group ids are old gestion's; their names are Spanish, and a name that names the kind of establishment names the
+centre's DEIS type (Director/a de SAPU). Groups do not nest: an account is in the staff-wide group, outside the
+directorate also in the recovery group, its role's category and its role, and each folder grants groups.
 """
 
 import re
@@ -34,6 +36,7 @@ ROLES = {
     "role-jefe-sector-mais": ("Jefe/a de Sector (Gestión MAIS)", JEFATURAS),
     "role-jefe-some": ("Jefe/a de SOME", JEFATURAS),
     "role-jefe-farmacia": ("Jefe/a de Farmacia (Director/a Técnico/a)", JEFATURAS),
+    "role-jefe-unidad": ("Jefe/a de Unidad", JEFATURAS),
     "role-jefe-programa": ("Jefe/a de Programa", JEFATURAS),
     "role-medico-gestor": ("Médico/a Gestor/a", JEFATURAS),
     "role-jefe-apoyo-clinico": ("Jefe/a de Apoyo Clínico", JEFATURAS),
@@ -78,12 +81,14 @@ ROLES = {
     "role-secretario-direccion": ("Secretario/a de Dirección", "cat-administrativos"),
     "role-guardia-seguridad": ("Guardia de Seguridad", "cat-administrativos"),
 }
-# By kind: the team id's prefix, the word the team's name starts with and the folder its folders sit in.
+# By kind: the team id's prefix, the word the team's name starts with, the folder its folders sit in and the longest
+# name it takes — a unidad's is 40 characters, so «Jefe/a de <Unidad>» stays within Nextcloud's 64-character display
+# names. A unidad's name is the whole name, no word before it.
 KINDS = {
-    "sector": ("sector-", "Sector", "Sectores"),
-    "program": ("prog-", "Programa", "Programas"),
+    "sector": ("sector-", "Sector", "Sectores", 60),
+    "program": ("prog-", "Programa", "Programas", 60),
+    "unidad": ("unidad-", None, "Unidades", 40),
 }
-LONGEST = 60  # characters in a typed name
 # Groupfolders' permission words: managing a folder reads, writes, deletes and shares in it.
 MANAGE = ("read", "write", "delete", "share")
 BITS = {
@@ -99,11 +104,15 @@ UNITS = (
     "Dental",
     "OIRS",
     "Estadística-REM",
-)  # the units whose folders are shared
+)  # the unidades «Equipos» starts with, until the operator edits them
 PRIVATE = (
     "Dirección",
     "Subdirección",
-)  # the directorate's units, whose folders only its cargos manage and see
+)  # the fixed private unidades, whose folders only the directorate's cargos manage and see
+RESERVED = (
+    *PRIVATE,
+    "Recursos Humanos",
+)  # the unidades no declaration may take: the fixed ones and the optional app's
 DIRECTORATE = dict.fromkeys(
     (
         "role-director-cesfam",
@@ -122,7 +131,7 @@ APP_FOLDERS = {
         {**DIRECTORATE, "role-recursos-humanos": MANAGE},
     )
 }
-# The positions every establishment has: username, name and role.
+# The positions every establishment has, whatever its unidades: username, name and role.
 POSITIONS = (
     ("director", "Director/a de {type}", "role-director-cesfam"),
     (
@@ -130,33 +139,41 @@ POSITIONS = (
         "Subdirector/a Médico o Jefe Técnico",
         "role-subdirector-jefe-tecnico",
     ),
-    (
+)
+# The declared unidades whose jefatura is its own cargo, by the unidad's folded name: username, display name and role.
+# Every other unidad's is jefe.<its slug> with the shared «Jefe/a de Unidad».
+UNIT_POSITIONS = {
+    "some": ("jefe.some", "Jefe/a de SOME", "role-jefe-some"),
+    "farmacia": (
         "jefe.farmacia",
         "Jefe/a de Farmacia (Director/a Técnico/a)",
         "role-jefe-farmacia",
     ),
-    ("jefe.some", "Jefe/a de SOME", "role-jefe-some"),
-)
-NOT_NAMES = "Escriba los sectores y los programas como listas de nombres."
+}
+NOT_NAMES = "Escriba los sectores, los programas y las unidades como listas de nombres."
 NOT_TEXT = "«{}» tiene caracteres que no son texto."
 TOO_LONG = "«{}» es demasiado largo: use a lo más {} caracteres."
+NOT_UNIT = (
+    "«{}» ya está en uso: coinciden mayúsculas, minúsculas y tildes con una unidad fija (Dirección o "
+    "Subdirección), Recursos Humanos, un sector u otra unidad. Escriba otro nombre."
+)
 
 
 def team(kind, typed):
     """The team a typed name becomes, or None when it names none; ValueError, in Spanish, for one that cannot be a
     name."""
-    prefix, word, parent = KINDS[kind]
+    prefix, word, parent, longest = KINDS[kind]
     name = " ".join(unicodedata.normalize("NFC", typed).split())
     if not name.isprintable():
         raise ValueError(NOT_TEXT.format(name))
-    if len(name) > LONGEST:
-        raise ValueError(TOO_LONG.format(name, LONGEST))
-    if re.match(rf"{word.lower()}\b", fold(name)):
+    if len(name) > longest:
+        raise ValueError(TOO_LONG.format(name, longest))
+    if word and re.match(rf"{word.lower()}\b", fold(name)):
         name = name[len(word) :].strip(" -:")
     name = name.replace("/", "-")  # a «/» would nest the team's folder
     if not hyphenated(name):
         return None
-    full = f"{word} {name}"
+    full = f"{word} {name}" if word else name
     return {
         "id": hyphenated(prefix + name)[:64].rstrip("-"),
         "kind": kind,
@@ -165,16 +182,31 @@ def team(kind, typed):
     }
 
 
-def declare(sectors, programs):
-    """The teams the typed sectors and programs become, sectors first, each once."""
-    found = {}
-    for kind, names in (("sector", sectors), ("program", programs)):
+def declare(sectors, programs, unidades=None):
+    """The teams the typed sectors, programs and unidades become, sectors first, each once. The unidades are the
+    standard five while the operator has not changed them (None); a unidad name that folds onto a reserved name, a
+    sector or another unidad is refused, for two teams would share a folder, a group or an account."""
+    if unidades is None:
+        unidades = list(UNITS)
+    found, taken = {}, {hyphenated(name) for name in RESERVED}
+    for kind, names in (
+        ("sector", sectors),
+        ("program", programs),
+        ("unidad", unidades),
+    ):
         if not (
             isinstance(names, list) and all(isinstance(name, str) for name in names)
         ):
             raise ValueError(NOT_NAMES)
         for typed in names:
             if declared := team(kind, typed):
+                if kind == "unidad":
+                    slug = declared["id"].removeprefix(KINDS["unidad"][0])
+                    if slug in taken:
+                        raise ValueError(NOT_UNIT.format(declared["name"]))
+                    taken.add(slug)
+                elif kind == "sector":
+                    taken.add(declared["id"].removeprefix(KINDS["sector"][0]))
                 found.setdefault(declared["id"], declared)
     return list(found.values())
 
@@ -201,11 +233,10 @@ def bits(words):
 
 
 def folders(teams):
-    """Every group folder but the Intranet, by its mount point, with each group's permissions in it: every staff member
-    manages each shared unit's and each team's folder; only the directorate's cargos manage Dirección and Subdirección,
-    which nobody else sees."""
+    """Every group folder but the Intranet, by its mount point, with each group's permissions in it: every staff
+    member manages each declared team's folder — sector, program or unidad — and the fixed private unidades' only
+    the directorate's cargos, which nobody else sees."""
     return {
-        **{f"Unidades/{unit}": SHARED for unit in UNITS},
         **{f"Unidades/{unit}": DIRECTORATE for unit in PRIVATE},
         **{team["folder"]: SHARED for team in teams},
     }
@@ -217,20 +248,32 @@ def app_folders(optional):
     return dict(folder for app, folder in APP_FOLDERS.items() if app in optional)
 
 
+def unit_position(team):
+    """A declared unidad's jefatura: username, display name and role. SOME's and Farmacia's are their own; every
+    other unidad's is jefe.<its slug> with the shared «Jefe/a de Unidad», displayed «Jefe/a de <Unidad>»."""
+    fixed = UNIT_POSITIONS.get(fold(team["name"]))
+    return fixed or (
+        "jefe." + team["id"].removeprefix(KINDS["unidad"][0]),
+        f"Jefe/a de {team['name']}",
+        "role-jefe-unidad",
+    )
+
+
 def cargo_accounts(teams, centre_type):
     """The cargo accounts, each with its username, name, groups and the groups it administers: one per position every
-    establishment has and a jefatura per sector. A sector's jefatura is jefe.<the sector> (jefe.norte), or jefe.<its
-    team id> (jefe.sector-farmacia) when a position holds that username. The directorate's administer «Todo el
+    establishment has, a jefatura per declared unidad — SOME's and Farmacia's own, every other's the shared «Jefe/a de
+    Unidad» — and a jefatura per sector, jefe.<the sector> (jefe.norte). The directorate's administer «Todo el
     personal», so they set a temporary password for every staff member; the others the recovery group alone."""
     accounts = {
         user: account(user, name.format(type=centre_type), role)
         for user, name, role in POSITIONS
     }
     for team in teams:
-        if team["kind"] == "sector":
+        if team["kind"] == "unidad":
+            user, name, role = unit_position(team)
+            accounts[user] = account(user, name, role)
+        elif team["kind"] == "sector":
             user = "jefe." + team["id"].removeprefix(KINDS["sector"][0])
-            if user in accounts:
-                user = "jefe." + team["id"]
             accounts[user] = account(
                 user, f"Jefe/a de {team['name']}", "role-jefe-sector-mais"
             )
