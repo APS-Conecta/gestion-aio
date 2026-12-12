@@ -1,1 +1,6 @@
-{"model": "gemma4:e2b", "digest": "sha256:b37049369adfe3d2b653af0ab301a062ca5cbe96ace6aa0d3f2559ee9b563fc2"}
+[
+  {"name": "Gemma 4 E2B", "model": "gemma4:e2b", "digest": "sha256:b37049369adfe3d2b653af0ab301a062ca5cbe96ace6aa0d3f2559ee9b563fc2", "download_gb": 4.6, "memory_gib": 5, "gpu_only": false, "thinking": false},
+  {"name": "Gemma 4 E4B", "model": "gemma4:e4b", "digest": "sha256:dc35e8d9c6061baa6f0fa870975ab6932e2542b579b13ea0f199fa4bb7300c9c", "download_gb": 6.6, "memory_gib": 7, "gpu_only": false, "thinking": false},
+  {"name": "Qwen 3.5 9B", "model": "qwen3.5:9b", "digest": "sha256:56671c2ab9385f9cfcb404638e32cd62d88e3501d44822208363c010179a3c90", "download_gb": 6.6, "memory_gib": 7, "gpu_only": true, "thinking": false},
+  {"name": "Gemma 4 12B", "model": "gemma4:12b", "digest": "sha256:6114515d63c17436a7c0417d82820ac65ad643e2806c5a3c89cb62846436ed0b", "download_gb": 7.7, "memory_gib": 8, "gpu_only": true, "thinking": false}
+]
