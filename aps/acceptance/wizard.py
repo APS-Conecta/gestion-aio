@@ -1,0 +1,150 @@
+# SPDX-FileCopyrightText: 2026 APS Conecta
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""The wizard past «Dirección», as the checks that walk it to «Listo» share it. 17-install, which checks each step on
+its way, takes from here the teams and the people «Equipos» declares, a fresh one-time link and the runner as the
+backup's other computer; the restore run (run.sh restore), which walks it on each of its two servers, also the way from
+a fresh link to «Almacenamiento» and the wait for «Listo».
+
+Checks import it after `sys.path[:0] = [<aps/acceptance>, <aps/provisionador>]`.
+"""
+
+import contextlib
+import os
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+from urllib.parse import urlsplit
+
+import spreadsheet
+import teams
+from browser import (
+    PEOPLE,
+    SHOT_VIEWPORT,
+    chromium,
+    provisionador_state,
+    upload_people,
+    verified,
+    wizard_link,
+)
+from playwright.sync_api import expect
+
+REPO = Path(__file__).resolve().parents[2]
+LISTO_WITHIN = (
+    20  # minutes: the install's GitHub downloads alone can take several on a slow day
+)
+SSH = {
+    field: os.environ[f"BACKUP_SSH_{field.upper()}"]
+    for field in ("host", "user", "folder")
+}  # run.sh's target
+SECTORS, PROGRAMS, UNIDADES = (
+    ["Norte", "Sector Sur"],
+    ["Cardiovascular"],
+    ["SOME", "Farmacia", "Vacunatorio", "OIRS", "Estadística-REM"],
+)  # as an operator types them, the unidades with Dental removed and Vacunatorio added; 45-equipos checks them
+DECLARED = teams.declare(SECTORS, PROGRAMS, UNIDADES)
+# As Excel saves a Spanish sheet as plain CSV: «;» and Windows-1252.
+CSV = "".join(";".join(row) + "\r\n" for row in (spreadsheet.COLUMNS, *PEOPLE)).encode(
+    "cp1252"
+)
+
+
+def fresh_link():
+    """A fresh one-time link to the wizard and the fingerprint printed with it, as an operator who comes back asks for
+    them (`provisionador.py link`); one-command.sh masks the link's secret before the check reads it."""
+    with tempfile.NamedTemporaryFile() as console:
+        subprocess.run(
+            [
+                REPO / "aps" / "acceptance" / "one-command.sh",
+                console.name,
+                "sudo python3 /opt/aps-conecta/gestion/provisionador/provisionador.py link",
+            ],
+            check=True,
+        )
+        return wizard_link(Path(console.name).read_text(encoding="utf-8"))
+
+
+def authorize(key):
+    """AIO's public key, as a page showed it, authorized for the backup's account on the runner."""
+    if not key.startswith("ssh-") or "PRIVATE" in key:
+        sys.exit(f"the page shows no public key for AIO's remote backups: {key!r}")
+    authorized = f"/home/{SSH['user']}/.ssh/authorized_keys"
+    subprocess.run(
+        [
+            "sudo",
+            "sh",
+            "-c",
+            f"cat >> {authorized} && chown {SSH['user']}: {authorized} && chmod 600 {authorized}",
+        ],
+        input=key + "\n",
+        text=True,
+        check=True,
+    )
+
+
+def other_computer(page, evidence):
+    """«Almacenamiento»'s other computer, the runner over SSH: refused until AIO's key, which the page shows, is
+    authorized there, then chosen."""
+    page.check('#storage-backups input[value="ssh"]')
+    for field, value in SSH.items():
+        page.fill(f"#ssh-{field}", value)
+    page.click("#ssh-test")  # the first test also pulls AIO's borg image
+    expect(page.locator("#ssh-status")).to_contain_text(
+        "no acepta la clave de AIO", timeout=600_000
+    )
+    page.screenshot(path=evidence / "almacenamiento-ssh-clave.png")
+    authorize(page.inner_text("#ssh-key").strip())
+    page.click("#ssh-test")
+    expect(page.locator("#ssh-status")).to_contain_text(
+        "El otro computador responde", timeout=300_000
+    )
+    expect(page.locator('#storage-backups li[data-id="ssh"] span')).to_have_text(
+        "Se usará"
+    )
+    page.screenshot(path=evidence / "almacenamiento-ssh.png")
+    print(
+        f"the backup's other computer {SSH['user']}@{SSH['host']} refused AIO's key until it was authorized, then "
+        f"answered with Borg"
+    )
+
+
+@contextlib.contextmanager
+def at_almacenamiento():
+    """A page on «Almacenamiento», as the operator reaches it from a fresh link: «Dirección» goes on to «Equipos», where
+    the sectors, programs and unidades are typed and the people uploaded as Excel saves them; it fails the check unless
+    «Equipos» loads them."""
+    centre = provisionador_state()["centre"]  # as 15-wizard chose it
+    people = spreadsheet.read(spreadsheet.rows(CSV), DECLARED, centre["type"])[
+        0
+    ] or sys.exit("CSV loads nobody")
+    link, printed = fresh_link()
+    url = urlsplit(link)
+    with chromium(pinned=[verified(url.hostname, url.port, printed)]) as browser:
+        page = browser.new_page(viewport=SHOT_VIEWPORT)
+        page.goto(link)
+        page.click("#continue")
+        expect(page.get_by_role("heading", name="Equipos")).to_be_visible()
+        page.fill("#sectors", "\n".join(SECTORS))
+        page.fill("#programs", "\n".join(PROGRAMS))
+        page.fill("#unidades", "\n".join(UNIDADES))
+        upload_people(page, "planilla-personal.csv", "text/csv", CSV, people)
+        page.click("#teams-continue")
+        expect(page.get_by_role("heading", name="Almacenamiento")).to_be_visible()
+        yield page
+
+
+def install(page, evidence):
+    """«Instalar» pressed on «Revisar» and waited on to «Listo»; an install that stops fails the check with the page's
+    reasons."""
+    page.click("#install")
+    expect(page.locator("#install")).to_be_hidden(timeout=60_000)
+    deadline = time.monotonic() + LISTO_WITHIN * 60
+    while not page.locator("#listo").is_visible():
+        if page.locator("#install").is_visible() or time.monotonic() > deadline:
+            page.screenshot(path=evidence / "revisar-failed.png")
+            sys.exit(
+                f"no «Listo» within {LISTO_WITHIN} minutes: {page.inner_text('#install-status')}\n"
+                f"{page.inner_text('#steps')}"
+            )
+        page.wait_for_timeout(2000)
