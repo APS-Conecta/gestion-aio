@@ -13,7 +13,7 @@ NEEDS = ("start",)
 APP = "files_antivirus"
 SETTINGS = {"apps": {APP: {"av_infected_action": "delete"}}}
 OFF = (
-    "AIO desactivó el antivirus porque ClamAV no respondió a tiempo cuando se inició Nextcloud. Contacte a APS "
+    "AIO desactivó el antivirus porque ClamAV no respondió a tiempo cuando se inició Nextcloud. Contacta a APS "
     "Conecta."
 )
 

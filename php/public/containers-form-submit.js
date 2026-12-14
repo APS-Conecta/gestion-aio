@@ -91,21 +91,21 @@ document.addEventListener("DOMContentLoaded", function () {
 
     function handleDockerSocketProxyWarning() {
         if (document.getElementById("docker-socket-proxy").checked) {
-            alert('⚠️ El contenedor Docker Socket Proxy está obsoleto. Use HaRP (proxy inverso de alta disponibilidad para ExApps) en su lugar.');
+            alert('⚠️ El contenedor Docker Socket Proxy está obsoleto. Usa HaRP (proxy inverso de alta disponibilidad para ExApps) en su lugar.');
             document.getElementById("docker-socket-proxy").checked = false
         }
     }
 
     function handleOnlyofficeWarning() {
         if (document.getElementById("office-onlyoffice").checked) {
-            alert('⚠️ El contenedor ONLYOFFICE está obsoleto. Use la oficina con Euro-Office en su lugar.');
+            alert('⚠️ El contenedor ONLYOFFICE está obsoleto. Usa la oficina con Euro-Office en su lugar.');
             document.getElementById("office-onlyoffice").checked = false
         }
     }
 
     function handleHarpWarning() {
         if (document.getElementById("harp").checked) {
-            alert('⚠️ ¡Advertencia! Activar este contenedor puede traer problemas de seguridad, ya que expone el socket de Docker y todos sus privilegios al contenedor HaRP. Actívelo solo si está seguro de lo que hace.');
+            alert('⚠️ ¡Advertencia! Activar este contenedor puede traer problemas de seguridad, ya que expone el socket de Docker y todos sus privilegios al contenedor HaRP. Actívalo solo si estás seguro de lo que haces.');
             document.getElementById("docker-socket-proxy").checked = false
         }
     }

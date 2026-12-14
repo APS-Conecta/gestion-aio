@@ -27,8 +27,8 @@ import steps
 from suite import Unreachable
 
 UNEXPECTED = (
-    "La instalación se detuvo por un error inesperado. Presione «Reintentar»; si vuelve a ocurrir, "
-    "contacte a APS Conecta e indique el registro del servidor: journalctl -u aps-provisionador"
+    "La instalación se detuvo por un error inesperado. Presiona «Reintentar»; si vuelve a ocurrir, "
+    "contacta a APS Conecta e indica el registro del servidor: journalctl -u aps-provisionador"
 )
 WAITING = "Espera a que se complete: {}."
 LINES = 200  # the install's log keeps its latest lines

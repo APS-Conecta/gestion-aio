@@ -22,9 +22,9 @@ $isMastercontainerUpdateAvailable = $dockerActionManager->IsMastercontainerUpdat
 $isAnyUpdateAvailable = $dockerActionManager->isAnyUpdateAvailable();
 
 if ($isMastercontainerUpdateAvailable === true) {
-    $dockerActionManager->sendNotification($nextcloudContainer, '¡Hay una actualización del mastercontainer de APS Conecta Gestión!', 'Abra la interfaz de AIO de APS Conecta Gestión para actualizarlo. Si no desea hacerlo manualmente cada vez, active en esa interfaz la copia de seguridad diaria, que también actualiza automáticamente el mastercontainer.');
+    $dockerActionManager->sendNotification($nextcloudContainer, '¡Hay una actualización del mastercontainer de APS Conecta Gestión!', 'Abre la interfaz de AIO de APS Conecta Gestión para actualizarlo. Si no deseas hacerlo manualmente cada vez, activa en esa interfaz la copia de seguridad diaria, que también actualiza automáticamente el mastercontainer.');
 }
 
 if ($isAnyUpdateAvailable === true) {
-    $dockerActionManager->sendNotification($nextcloudContainer, '¡Hay actualizaciones de contenedores de APS Conecta Gestión!', 'Abra la interfaz de AIO de APS Conecta Gestión para actualizarlos. Si no desea hacerlo manualmente cada vez, active en esa interfaz la copia de seguridad diaria, que también actualiza automáticamente sus contenedores y sus aplicaciones.');
+    $dockerActionManager->sendNotification($nextcloudContainer, '¡Hay actualizaciones de contenedores de APS Conecta Gestión!', 'Abre la interfaz de AIO de APS Conecta Gestión para actualizarlos. Si no deseas hacerlo manualmente cada vez, activa en esa interfaz la copia de seguridad diaria, que también actualiza automáticamente tus contenedores y sus aplicaciones.');
 }

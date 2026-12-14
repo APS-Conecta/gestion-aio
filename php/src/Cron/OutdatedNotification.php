@@ -21,6 +21,6 @@ $nextcloudContainer = $containerDefinitionFetcher->GetContainerById($id);
 $isNextcloudImageOutdated = $dockerActionManager->isNextcloudImageOutdated();
 
 if ($isNextcloudImageOutdated === true) {
-    $dockerActionManager->sendNotification($nextcloudContainer, '¡APS Conecta Gestión está desactualizado!', 'Abra la interfaz de AIO de APS Conecta Gestión para actualizarlo. Si no desea hacerlo manualmente cada vez, active en esa interfaz la copia de seguridad diaria, que actualiza automáticamente todos los contenedores.');
+    $dockerActionManager->sendNotification($nextcloudContainer, '¡APS Conecta Gestión está desactualizado!', 'Abre la interfaz de AIO de APS Conecta Gestión para actualizarlo. Si no deseas hacerlo manualmente cada vez, activa en esa interfaz la copia de seguridad diaria, que actualiza automáticamente todos los contenedores.');
 }
 

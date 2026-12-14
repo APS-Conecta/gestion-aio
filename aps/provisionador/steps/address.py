@@ -10,8 +10,8 @@ NAME = "Dirección de la suite"
 NEEDS = ()
 WAIT = 10 * 60  # seconds; a certificate usually takes a minute or two
 SILENT = (
-    "La suite todavía no responde en https://{} con su certificado. Presione «Reintentar» en unos minutos; si "
-    "vuelve a ocurrir, contacte a APS Conecta."
+    "La suite todavía no responde en https://{} con su certificado. Presiona «Reintentar» en unos minutos; si "
+    "vuelve a ocurrir, contacta a APS Conecta."
 )
 
 

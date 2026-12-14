@@ -14,7 +14,7 @@ NAME = "Establecimiento en las aplicaciones"
 NEEDS = ("start",)
 NOT_SIX_DIGITS = (
     "El código DEIS del establecimiento, «{}», no tiene seis dígitos, y Estadística no lo reconocería. "
-    "Contacte a APS Conecta."
+    "Contacta a APS Conecta."
 )
 
 

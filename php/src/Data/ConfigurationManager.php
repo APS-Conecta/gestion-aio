@@ -643,7 +643,7 @@ class ConfigurationManager
 
         // Validate that it is not an IP-address
         if(filter_var($domain, FILTER_VALIDATE_IP)) {
-            throw new InvalidSettingConfigurationException("¡Ingrese un dominio y no una dirección IP!");
+            throw new InvalidSettingConfigurationException("¡Ingresa un dominio y no una dirección IP!");
         }
 
         // Skip domain validation if opted in to do so
@@ -672,7 +672,7 @@ class ConfigurationManager
 
             if (!filter_var($dnsRecordIP, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE)) {
                 if ($port === '443') {
-                    throw new InvalidSettingConfigurationException("Parece que la dirección IP del dominio es una dirección interna o reservada, lo que la validación del dominio no admite. (Se encontró configurada en '" . $dnsRecordIP . "'). ¡Configure una dirección IP pública para que la validación del dominio funcione u omita la validación del dominio!");
+                    throw new InvalidSettingConfigurationException("Parece que la dirección IP del dominio es una dirección interna o reservada, lo que la validación del dominio no admite. (Se encontró configurada en '" . $dnsRecordIP . "'). ¡Configura una dirección IP pública para que la validación del dominio funcione u omite la validación del dominio!");
                 } else {
                     error_log("Info: It seems like the ip-address of " . $domain . " is set to an internal or reserved ip-address. (It was found to be set to '" . $dnsRecordIP . "')");
                 }
@@ -683,7 +683,7 @@ class ConfigurationManager
             if ($connection) {
                 fclose($connection);
             } else {
-                throw new InvalidSettingConfigurationException("No se puede acceder al dominio en el puerto 443 desde este contenedor. ¿Abrió el puerto 443/tcp en su router o firewall? Si lo hizo, lo más probable es que el router o el firewall impidan el acceso local a su dominio; en otras palabras, el NAT loopback (hairpinning) no parece funcionar en su red. Puede evitarlo con un servidor DNS local con Split-Brain-DNS y configurando el archivo daemon.json de su daemon de Docker para que use ese servidor DNS local.");
+                throw new InvalidSettingConfigurationException("No se puede acceder al dominio en el puerto 443 desde este contenedor. ¿Abriste el puerto 443/tcp en tu router o firewall? Si lo hiciste, lo más probable es que el router o el firewall impidan el acceso local a tu dominio; en otras palabras, el NAT loopback (hairpinning) no parece funcionar en tu red. Puedes evitarlo con un servidor DNS local con Split-Brain-DNS y configurando el archivo daemon.json de tu daemon de Docker para que use ese servidor DNS local.");
             }
 
             // Get Instance ID
@@ -713,9 +713,9 @@ class ConfigurationManager
                 error_log('The response of the connection attempt to "' . $testUrl . '" was: ' . $response);
                 error_log('Expected was: ' . $instanceID);
                 error_log($errorMessage);
-                $notice = "El dominio no apunta a este servidor o el proxy inverso no está bien configurado. Vea más detalles en los registros del mastercontainer. ('sudo docker logs -f nextcloud-aio-mastercontainer')";
+                $notice = "El dominio no apunta a este servidor o el proxy inverso no está bien configurado. Revisa más detalles en los registros del mastercontainer. ('sudo docker logs -f nextcloud-aio-mastercontainer')";
                 if ($port === '443') {
-                    $notice .= " Si usa Cloudflare, desactive la función Cloudflare Proxy, ya que podría bloquear la validación del dominio. Lo mismo vale para cualquier otro firewall o servicio que bloquee el acceso sin cifrar en el puerto 443.";
+                    $notice .= " Si usas Cloudflare, desactiva la función Cloudflare Proxy, ya que podría bloquear la validación del dominio. Lo mismo vale para cualquier otro firewall o servicio que bloquee el acceso sin cifrar en el puerto 443.";
                 } else {
                     error_log('Please follow https://github.com/nextcloud/all-in-one/blob/main/reverse-proxy.md#how-to-debug in order to debug things!');
                 }
@@ -753,7 +753,7 @@ class ConfigurationManager
 
     private function validateBorgLocationVars(string $location, string $repo) : void {
         if ($location === '' && $repo === '') {
-            throw new InvalidSettingConfigurationException("¡Ingrese una ruta o una URL de repositorio remoto!");
+            throw new InvalidSettingConfigurationException("¡Ingresa una ruta o una URL de repositorio remoto!");
         } elseif ($location !== '' && $repo !== '') {
             throw new InvalidSettingConfigurationException("¡La ubicación y la URL del repositorio remoto son excluyentes!");
         }
@@ -779,7 +779,7 @@ class ConfigurationManager
 
             foreach (['/var/lib/docker', '/var/snap/docker', '/var/lib/containerd'] as $dockerDir) {
                 if (str_starts_with($location . '/', $dockerDir . '/')) {
-                    throw new InvalidSettingConfigurationException("¡La ruta no debe estar dentro de '" . $dockerDir . "' ni ser igual a ella! Use en su lugar el nombre de volumen de Docker 'nextcloud_aio_backupdir'.");
+                    throw new InvalidSettingConfigurationException("¡La ruta no debe estar dentro de '" . $dockerDir . "' ni ser igual a ella! Usa en su lugar el nombre de volumen de Docker 'nextcloud_aio_backupdir'.");
                 }
             }
 
@@ -796,7 +796,7 @@ class ConfigurationManager
     }
 
     private function validateBorgRemoteRepo(string $repo) : void {
-        $commonMsg = "Para ver URL válidas, revise los ejemplos remotos en https://borgbackup.readthedocs.io/en/stable/usage/general.html#repository-urls";
+        $commonMsg = "Para ver URL válidas, revisa los ejemplos remotos en https://borgbackup.readthedocs.io/en/stable/usage/general.html#repository-urls";
         if ($repo === "") {
             // Ok, remote repo is optional
         } elseif (!str_contains($repo, "@")) {
@@ -828,7 +828,7 @@ class ConfigurationManager
         $this->validateBorgLocationVars($location, $repo);
 
         if ($password === '') {
-            throw new InvalidSettingConfigurationException("¡Ingrese la contraseña!");
+            throw new InvalidSettingConfigurationException("¡Ingresa la contraseña!");
         }
 
         $this->startTransaction();
@@ -844,7 +844,7 @@ class ConfigurationManager
      */
     public function changeMasterPassword(string $currentPassword, string $newPassword) : void {
         if ($currentPassword === '') {
-            throw new InvalidSettingConfigurationException("Ingrese su frase de contraseña actual.");
+            throw new InvalidSettingConfigurationException("Ingresa tu frase de contraseña actual.");
         }
 
         if (!hash_equals($this->password, $currentPassword)) {
@@ -852,7 +852,7 @@ class ConfigurationManager
         }
 
         if ($newPassword === '') {
-            throw new InvalidSettingConfigurationException("Ingrese una nueva frase de contraseña.");
+            throw new InvalidSettingConfigurationException("Ingresa una nueva frase de contraseña.");
         }
 
         if (strlen($newPassword) < 24) {
@@ -957,7 +957,7 @@ class ConfigurationManager
         }
 
         if (!preg_match("#^[0-1][0-9]:[0-5][0-9]$#", $time) && !preg_match("#^2[0-3]:[0-5][0-9]$#", $time)) {
-            throw new InvalidSettingConfigurationException("¡No ingresó una hora correcta! Un ejemplo correcto es '04:00'.");
+            throw new InvalidSettingConfigurationException("¡No ingresaste una hora correcta! Un ejemplo correcto es '04:00'.");
         }
 
         if ($enableAutomaticUpdates === false) {
@@ -1035,7 +1035,7 @@ class ConfigurationManager
             $entry = trim($entry);
             if ($entry !== "") {
                 if (!preg_match("#^/[.0-9a-zA-Z/_-]+$#", $entry) && !preg_match("#^[.0-9a-zA-Z_-]+$#", $entry)) {
-                    throw new InvalidSettingConfigurationException("¡Ingresó caracteres no permitidos! El problema está en " . $entry);
+                    throw new InvalidSettingConfigurationException("¡Ingresaste caracteres no permitidos! El problema está en " . $entry);
                 }
                 $validDirectories .= rtrim($entry, '/') . PHP_EOL;
             }

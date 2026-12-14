@@ -24,7 +24,7 @@
       disableSpinner()
       showError(xhr.response);
     } else if (xhr.status === 500) {
-      showError("Error del servidor. Revise los registros del mastercontainer para ver los detalles. Esta página se recargará automáticamente en 10 s; luego podrá revisar esos registros.");
+      showError("Error del servidor. Revisa los registros del mastercontainer para ver los detalles. Esta página se recargará automáticamente en 10 s; luego podrás revisar esos registros.");
       // Reload after 10s since it is expected that the updated view is shown (e.g. after starting containers)
       setTimeout(function(){
         window.location.reload(true);

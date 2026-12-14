@@ -44,7 +44,7 @@ GUIDE = (
         "Cargo",
         "No",
         (
-            "Uno de la lista de la celda. Si el suyo no está, déjelo vacío: la persona tendrá igual su cuenta, "
+            "Uno de la lista de la celda. Si el suyo no está, déjalo vacío: la persona tendrá igual su cuenta, "
             "en «Todo el personal»."
         ),
         "Enfermera/o",
@@ -65,16 +65,16 @@ HOW = (
         "Cómo completarla",
         "",
         (
-            "Escriba una persona por fila en la hoja «Personal», desde la fila 2, sin cambiar la "
-            "primera. Al seleccionar una celda, verá qué acepta su columna."
+            "Escribe una persona por fila en la hoja «Personal», desde la fila 2, sin cambiar la "
+            "primera. Al seleccionar una celda, verás qué acepta su columna."
         ),
     ),
     (
         "Cómo guardarla",
         "",
         (
-            "Guárdela como libro de Excel (.xlsx); en Google Sheets, con Archivo > Descargar > "
-            "Microsoft Excel (.xlsx). También puede guardar la hoja «Personal» como CSV delimitado por "
+            "Guárdala como libro de Excel (.xlsx); en Google Sheets, con Archivo > Descargar > "
+            "Microsoft Excel (.xlsx). También puedes guardar la hoja «Personal» como CSV delimitado por "
             "«;»."
         ),
     ),
@@ -82,8 +82,8 @@ HOW = (
         "Cómo subirla",
         "",
         (
-            "En «Equipos», presione «Subir la planilla completa» y elija el archivo. Si tiene errores, la "
-            "página los nombra por línea: corríjalos y súbala de nuevo."
+            "En «Equipos», presiona «Subir la planilla completa» y elige el archivo. Si tiene errores, la "
+            "página los nombra por línea: corrígelos y súbela de nuevo."
         ),
     ),
 )
@@ -102,14 +102,14 @@ FIRST_ADMIN = {
 }  # «Primer administrador»'s answers, accent- and case-blind
 
 HEADER = (
-    "Línea 1: debe nombrar las columnas {}, en un CSV separadas por «;». Descargue la planilla y vuelva a "
+    "Línea 1: debe nombrar las columnas {}, en un CSV separadas por «;». Descarga la planilla y vuelve a "
     "completarla."
 )
 WIDTH = "Línea {}: tiene {} columnas y debe tener {}, en un CSV separadas por «;»."
-SPANS = "Línea {}: una celda ocupa más de una línea. Quite sus saltos de línea."
+SPANS = "Línea {}: una celda ocupa más de una línea. Quita sus saltos de línea."
 BAD_USER = (
-    "Línea {}: el usuario «{}» no es válido. Use hasta 64 caracteres entre letras minúsculas sin tildes, "
-    "números, puntos y guiones, y comience con una letra o un número."
+    "Línea {}: el usuario «{}» no es válido. Usa hasta 64 caracteres entre letras minúsculas sin tildes, "
+    "números, puntos y guiones, y comienza con una letra o un número."
 )
 REPEATED = "Línea {}: el usuario «{}» ya está en la línea {}."
 RESERVED = "Línea {}: el usuario «{}» está reservado para {}."
@@ -117,17 +117,17 @@ NO_NAME = "Línea {}: faltan el nombre o los apellidos."
 NOT_TEXT = "Línea {}: el nombre tiene caracteres que no son texto."
 TOO_LONG = "Línea {}: «{}» es demasiado largo: el nombre y los apellidos deben sumar a lo más {} caracteres."
 BAD_EMAIL = "Línea {}: el correo «{}» no es válido."
-NO_CARGO = "Línea {}: el cargo «{}» no está en la lista de cargos del establecimiento. Corríjalo o déjelo vacío."
-BAD_FIRST_ADMIN = "Línea {}: «Primer administrador» dice «{}». Escriba «sí» o «no»."
+NO_CARGO = "Línea {}: el cargo «{}» no está en la lista de cargos del establecimiento. Corrígelo o déjalo vacío."
+BAD_FIRST_ADMIN = "Línea {}: «Primer administrador» dice «{}». Escribe «sí» o «no»."
 SECOND_ADMIN = (
-    "Línea {}: la línea {} ya marca al primer administrador. Marque solo una persona."
+    "Línea {}: la línea {} ya marca al primer administrador. Marca solo una persona."
 )
-RETIRED_ADMIN = "Línea {}: «{}» fue retirado/a y no puede ser el primer administrador. Marque a otra persona."
+RETIRED_ADMIN = "Línea {}: «{}» fue retirado/a y no puede ser el primer administrador. Marca a otra persona."
 NO_ADMIN = (
-    "Ninguna persona está marcada como primer administrador. Escriba «sí» en «Primer administrador» para una "
+    "Ninguna persona está marcada como primer administrador. Escribe «sí» en «Primer administrador» para una "
     "sola."
 )
-EMPTY = "La planilla no tiene personas. Agregue una por línea, bajo la que nombra las columnas."
+EMPTY = "La planilla no tiene personas. Agrega una por línea, bajo la que nombra las columnas."
 
 
 def template(centre_type):

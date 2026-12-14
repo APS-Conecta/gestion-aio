@@ -9,7 +9,7 @@ import teams
 
 NAME = "Grupos y equipos"
 NEEDS = ("start",)
-MISSING = "Nextcloud no tiene estos grupos: {}. Presione «Reintentar»; si vuelve a ocurrir, contacte a APS Conecta."
+MISSING = "Nextcloud no tiene estos grupos: {}. Presiona «Reintentar»; si vuelve a ocurrir, contacta a APS Conecta."
 
 
 def members(suite):
