@@ -14,7 +14,7 @@ sys.path[:0] = [
     str(Path(__file__).resolve().parents[1]),
     str(Path(__file__).resolve().parents[2] / "provisionador"),
 ]
-from browser import aio_config, chromium, fonts, machine
+from browser import AIO_SECRETS, aio_certificate, aio_config, chromium, fonts
 from steps.backups import BACKUP_FOLDER
 
 import brand
@@ -23,10 +23,7 @@ aio = f"https://{os.environ['ADDRESS']}:8080"
 evidence = Path(os.environ["EVIDENCE"])
 # The token behind the suite's login link and the passphrase stay in memory: never printed.
 config = aio_config()
-# AIO's own :8080 certificate, as the machine serves it to itself.
-certificate = machine(
-    "openssl s_client -connect 127.0.0.1:8080 -noservername < /dev/null 2> /dev/null | openssl x509"
-)
+certificate = aio_certificate()
 violet = brand.tokens()["--aps-violet"]
 # The page's primary colour.
 BRANDED = """() => getComputedStyle(document.documentElement)
@@ -52,7 +49,7 @@ def check_page(page, name, texts):
     ]
     page.screenshot(
         path=evidence / f"{name}.png",
-        mask=[page.locator("#initial-nextcloud-password, #borg-backup-password")],
+        mask=[page.locator(AIO_SECRETS)],
     )
     print(
         f"{name}: title {title!r}, lang {lang!r}, missing {missing}, shows Nextcloud: {'Nextcloud' in shown}, "
