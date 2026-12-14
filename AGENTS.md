@@ -1,4 +1,4 @@
-<!-- aps-agent-rules: start 683480799c1ec8bc422e3ac1b5788e418bba62ff; generated, edit in APS-Conecta/.github -->
+<!-- aps-agent-rules: start 1aad5d0c4b506fbba1d23b2ccc76036eacc68855; generated, edit in APS-Conecta/.github -->
 <!-- SPDX-FileCopyrightText: 2026 APS Conecta -->
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
 
@@ -11,7 +11,7 @@ These shared rules are written once in APS-Conecta/.github. The rules of this re
 - Change: the smallest change that fixes the root cause. DRY, KISS, YAGNI, SOLID.
 - Gate: before a PR, run what CI runs (the "This repo" section lists the commands). A step not run is named in the PR, never reported as passed. Never weaken a gate; fix the input.
 - Never hand-edit lockfiles, generated files, or dependency lists outside a ticket that names the dependency.
-- One ticket per PR, holding every change its description claims; under 50 lines of hand-written source (generated output and upstream syncs excluded).
+- One ticket per PR, holding every change its description claims; under 50 lines of hand-written source (generated output, upstream syncs and text-only rewrites excluded). A text-only rewrite changes only text a person reads (strings, prose and the tests that assert that text), never logic, names or structure.
 - Commits and PR titles: English Conventional Commits; trailer `Assisted-by: <agent>:<model>`; author = the identity of `main`'s commits; no `Signed-off-by`; never force-push `main`.
 - New files carry SPDX headers (`2026 APS Conecta`, `AGPL-3.0-or-later`).
 - Secrets never appear on a command line or in a log.
