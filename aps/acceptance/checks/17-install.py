@@ -45,12 +45,11 @@ import refusals
 import spreadsheet
 import teams
 from browser import (
-    PEOPLE,
     STORED,
     XLSX,
     aio_config,
     aio_file,
-    as_person,
+    as_person_when_up,
     chromium,
     faults,
     files_folder,
@@ -64,7 +63,6 @@ from browser import (
     suite_name,
     upload_people,
     verified,
-    wizard_link,
 )
 from playwright.sync_api import expect
 from steps.apps import OPTIONAL
@@ -76,28 +74,21 @@ from steps.people import NAME as ACCOUNTS
 from steps.start import NAME as START
 from steps.storage import FOLDER as FILES_FOLDER
 from suite import MOUNTS
-
-LISTO_WITHIN = (
-    20  # minutes: the install's GitHub downloads alone can take several on a slow day
+from wizard import (
+    CSV,
+    DECLARED,
+    LISTO_WITHIN,
+    PROGRAMS,
+    SECTORS,
+    UNIDADES,
+    fresh_link,
+    other_computer,
 )
-SSH = {
-    field: os.environ[f"BACKUP_SSH_{field.upper()}"]
-    for field in ("host", "user", "folder")
-}  # run.sh's target
-SECTORS, PROGRAMS, UNIDADES = (
-    ["Norte", "Sector Sur"],
-    ["Cardiovascular"],
-    ["SOME", "Farmacia", "Vacunatorio", "OIRS", "Estadística-REM"],
-)  # as an operator types them, the unidades with Dental removed and Vacunatorio added; 45-equipos checks them
-DECLARED = teams.declare(SECTORS, PROGRAMS, UNIDADES)
+
 FIXED = (
     "Dirección",
     "Subdirección",
 )  # the fixed private unidades «Equipos» always shows
-# As Excel saves a Spanish sheet as plain CSV: «;» and Windows-1252.
-CSV = "".join(";".join(row) + "\r\n" for row in (spreadsheet.COLUMNS, *PEOPLE)).encode(
-    "cp1252"
-)
 RETIRED = "luis.vera"  # retired with «Retirar» while the install runs
 CHOSEN = list(
     chosen(hardware()).values()
@@ -162,36 +153,32 @@ def store(user, deadline):
     password = first_password(provisionador_file(FILE), user) or sys.exit(
         f"the passwords file does not list {user}"
     )
-    while True:
-        try:
-            status, _ = as_person(
-                user,
-                password,
-                "PUT",
-                f"{suite}/remote.php/dav/files/{user}/{quote(STORED)}",
-                user.encode(),
+
+    def spent(_error):
+        refused = budget_refusal()
+        if refused:
+            identifier, when = refused
+            sys.exit(
+                f"Let's Encrypt refuses {identifier} a certificate: the name's duplicate-certificate "
+                f"budget is spent, and the window opens {when} — after this check's wait"
             )
-            if status not in (
-                201,
-                204,
-            ):  # 204: a retry after a PUT that timed out but stored it
-                sys.exit(
-                    f"{user} does not store {STORED} in their files at {suite}: HTTP {status}"
-                )
-            return
-        except OSError as error:
-            refused = budget_refusal()
-            if refused:
-                identifier, when = refused
-                sys.exit(
-                    f"Let's Encrypt refuses {identifier} a certificate: the name's duplicate-certificate "
-                    f"budget is spent, and the window opens {when} — after this check's wait"
-                )
-            if time.monotonic() > deadline:
-                sys.exit(
-                    f"{suite} does not answer with its certificate, so {user} stores no file: {error}"
-                )
-            time.sleep(10)
+
+    status, _ = as_person_when_up(
+        user,
+        password,
+        "PUT",
+        f"{suite}/remote.php/dav/files/{user}/{quote(STORED)}",
+        user.encode(),
+        deadline,
+        spent,
+    )
+    if status not in (
+        201,
+        204,
+    ):  # 204: a retry after a PUT that timed out but stored it
+        sys.exit(
+            f"{user} does not store {STORED} in their files at {suite}: HTTP {status}"
+        )
 
 
 centre = provisionador_state()["centre"]  # as 15-wizard chose it
@@ -207,64 +194,8 @@ dropped = (
     f"{suite}/**"  # what the page fetches to tell whether this computer opens the suite
 )
 evidence = Path(os.environ["EVIDENCE"])
-with (
-    tempfile.NamedTemporaryFile() as console
-):  # one-command.sh masks the fresh link's secret before the check reads it
-    subprocess.run(
-        [
-            REPO / "aps" / "acceptance" / "one-command.sh",
-            console.name,
-            "sudo python3 /opt/aps-conecta/gestion/provisionador/provisionador.py link",
-        ],
-        check=True,
-    )
-    link, printed = wizard_link(Path(console.name).read_text(encoding="utf-8"))
+link, printed = fresh_link()
 url = urlsplit(link)
-
-
-def other_computer(page):
-    """«Almacenamiento»'s other computer, the runner over SSH: refused until AIO's key, which the page shows, is
-    authorized there, then chosen; the backup goes back to the backup folder afterwards."""
-    page.check('#storage-backups input[value="ssh"]')
-    for field, value in SSH.items():
-        page.fill(f"#ssh-{field}", value)
-    page.click("#ssh-test")  # the first test also pulls AIO's borg image
-    expect(page.locator("#ssh-status")).to_contain_text(
-        "no acepta la clave de AIO", timeout=600_000
-    )
-    key = page.inner_text("#ssh-key").strip()
-    if not key.startswith("ssh-") or "PRIVATE" in key:
-        sys.exit(
-            f"«Almacenamiento» shows no public key for AIO's remote backups: {key!r}"
-        )
-    page.screenshot(path=evidence / "almacenamiento-ssh-clave.png")
-    authorized = f"/home/{SSH['user']}/.ssh/authorized_keys"
-    subprocess.run(
-        [
-            "sudo",
-            "sh",
-            "-c",
-            (
-                f"cat >> {authorized} && chown {SSH['user']}: {authorized} && chmod 600 "
-                f"{authorized}"
-            ),
-        ],
-        input=key + "\n",
-        text=True,
-        check=True,
-    )
-    page.click("#ssh-test")
-    expect(page.locator("#ssh-status")).to_contain_text(
-        "El otro computador responde", timeout=300_000
-    )
-    expect(page.locator('#storage-backups li[data-id="ssh"] span')).to_have_text(
-        "Se usará"
-    )
-    page.screenshot(path=evidence / "almacenamiento-ssh.png")
-    print(
-        f"the backup's other computer {SSH['user']}@{SSH['host']} refused AIO's key until it was authorized, then "
-        f"answered with Borg"
-    )
 
 
 with (
@@ -318,7 +249,7 @@ with (
     )
     expect(page.locator("#storage-backups li[data-state=chosen]")).to_have_count(0)
     expect(page.locator("#storage-continue")).to_be_disabled()
-    other_computer(page)
+    other_computer(page, evidence)
     page.check('#storage-backups input[value="folder"]')
     expect(page.locator("#storage-ssh")).to_be_hidden()
     expect(page.locator('#storage-backups li[data-id="folder"] span')).to_have_text(
