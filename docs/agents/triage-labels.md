@@ -1,13 +1,9 @@
-<!--
-  - SPDX-FileCopyrightText: 2026 APS Conecta
-  - SPDX-License-Identifier: AGPL-3.0-or-later
--->
+<!-- SPDX-FileCopyrightText: 2026 APS Conecta -->
+<!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
 
 # Triage Labels
 
-The skills speak in terms of five canonical triage roles. This file maps those roles to the
-actual label strings used in this repo's issue tracker (GitHub Issues on
-`APS-Conecta/gestion-aio`).
+The skills speak in terms of five canonical triage roles. This file maps those roles to the actual label strings used in this repo's issue tracker (GitHub Issues on `APS-Conecta/gestion-aio`).
 
 | Label in mattpocock/skills | Label in our tracker | Meaning                                  |
 | -------------------------- | -------------------- | ---------------------------------------- |
@@ -17,5 +13,4 @@ actual label strings used in this repo's issue tracker (GitHub Issues on
 | `ready-for-human`          | `ready-for-human`    | Requires human implementation            |
 | `wontfix`                  | `wontfix`            | Will not be actioned                     |
 
-When a skill mentions a role (e.g. "apply the AFK-ready triage label"), use the corresponding
-label string from this table.
+When a skill mentions a role (e.g. "apply the AFK-ready triage label"), use the corresponding label string from this table.
