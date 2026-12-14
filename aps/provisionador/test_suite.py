@@ -1,16 +1,36 @@
 # SPDX-FileCopyrightText: 2026 APS Conecta
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""The real suite port's answers to the name service's refusals and outages, with urlopen patched."""
+"""The real suite port's answers to the name service's refusals and outages, with urlopen patched (and docker exec,
+where a restored AIO holds the claim's credential)."""
 
+import contextlib
 import io
 import json
+import subprocess
 import tempfile
 import unittest
 import urllib.error
 from pathlib import Path
+from typing import ClassVar
 from unittest import mock
 
 import suite
+
+
+class Answer:
+    """The name service's answer to a request that succeeded, carrying `body` as its JSON."""
+
+    def __init__(self, body):
+        self.body = body
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def read(self):
+        return json.dumps(self.body).encode()
 
 
 def refusal(code):
@@ -75,21 +95,11 @@ class NameServiceAnswers(unittest.TestCase):
         )
         seen = {}
 
-        class Answer:
-            def __enter__(self):
-                return self
-
-            def __exit__(self, *exc):
-                return False
-
-            def read(self):
-                return b'{"name": "cesfam-prueba.gestion.apsconecta.cl"}'
-
         def urlopen(request, **_):
             seen["path"] = request.full_url
             seen["body"] = json.loads(request.data)
             seen["headers"] = {k.lower(): v for k, v in request.header_items()}
-            return Answer()
+            return Answer({"name": "cesfam-prueba.gestion.apsconecta.cl"})
 
         with mock.patch("suite.urllib.request.urlopen", side_effect=urlopen):
             self.assertEqual(self.suite.free(), "cesfam-prueba.gestion.apsconecta.cl")
@@ -97,6 +107,100 @@ class NameServiceAnswers(unittest.TestCase):
         self.assertEqual(seen["body"], {"code": "999009"})
         self.assertEqual(seen["headers"]["x-api-user"], "999009")
         self.assertEqual(seen["headers"]["x-api-key"], "the-credentials-password")
+        self.assertFalse(self.suite.credential.exists())
+
+    RESTORED: ClassVar[dict] = {
+        "domain": "cesfam-prueba.gestion.apsconecta.cl",
+        "secrets": {
+            "ACMEDNS_USERNAME": "999009",
+            "ACMEDNS_PASSWORD": "the-previous-servers-password",
+            "ACMEDNS_SUBDOMAIN": "cesfam-prueba",
+            "ACMEDNS_SERVER_URL": "https://names.test",
+        },
+    }
+    NEW: ClassVar[dict] = {
+        "name": "cesfam-prueba.gestion.apsconecta.cl",
+        "username": "999009",
+        "password": "the-new-password",
+        "subdomain": "cesfam-prueba",
+        "server_url": "https://names.test",
+    }
+
+    @contextlib.contextmanager
+    def restored_aio(self, config, answers):
+        """The name service answering each path with `answers[path]` (a dict, or an HTTPError to raise) and AIO's
+        mastercontainer holding `config` as its configuration.json (None: no file yet), through urlopen and docker
+        exec. Yields what was asked of each: the name service's requests and the stdin of each php run."""
+        asked = {"requests": [], "php": []}
+
+        def urlopen(request, **_):
+            path = request.full_url.removeprefix("https://names.test")
+            headers = {k.lower(): v for k, v in request.header_items()}
+            asked["requests"].append((path, headers.get("x-api-key")))
+            answer = answers[path]
+            if isinstance(answer, Exception):
+                raise answer
+            return Answer(answer)
+
+        def run(command, **kwargs):
+            if "php" in command:
+                asked["php"].append(json.loads(kwargs["input"]))
+                out = ""
+            elif config is None:
+                out = ""
+            else:
+                out = json.dumps(config)
+            return subprocess.CompletedProcess(command, 0, out, "")
+
+        with (
+            mock.patch("suite.urllib.request.urlopen", side_effect=urlopen),
+            mock.patch("suite.subprocess.run", side_effect=run),
+            mock.patch("sys.stderr", io.StringIO()),
+        ):
+            yield asked
+
+    def test_a_restored_aio_frees_its_name_with_the_restored_credential_then_claims_it(
+        self,
+    ):
+        with self.restored_aio(
+            self.RESTORED, {"/release": {}, "/claim": self.NEW}
+        ) as asked:
+            self.assertEqual(
+                self.suite.claim("999009", "cesfam-prueba.gestion.apsconecta.cl"),
+                "cesfam-prueba.gestion.apsconecta.cl",
+            )
+        self.assertEqual(
+            asked["requests"],
+            [("/release", "the-previous-servers-password"), ("/claim", None)],
+        )
+        self.assertEqual(json.loads(self.suite.credential.read_text()), self.NEW)
+        self.assertEqual(
+            asked["php"][-1]["secrets"]["ACMEDNS_PASSWORD"], "the-new-password"
+        )
+
+    def test_a_restored_credential_the_name_service_no_longer_knows_goes_on_to_the_claim(
+        self,
+    ):
+        with self.restored_aio(
+            self.RESTORED, {"/release": refusal(401), "/claim": self.NEW}
+        ) as asked:
+            self.suite.claim("999009", "cesfam-prueba.gestion.apsconecta.cl")
+        self.assertEqual(
+            [path for path, _ in asked["requests"]], ["/release", "/claim"]
+        )
+        self.assertEqual(json.loads(self.suite.credential.read_text()), self.NEW)
+
+    def test_an_outage_during_the_free_claims_nothing_and_writes_nothing(self):
+        with (
+            self.restored_aio(
+                self.RESTORED, {"/release": refusal(503), "/claim": self.NEW}
+            ) as asked,
+            self.assertRaises(suite.Unreachable) as raised,
+        ):
+            self.suite.claim("999009", "cesfam-prueba.gestion.apsconecta.cl")
+        self.assertEqual(str(raised.exception), suite.UNREACHABLE)
+        self.assertEqual([path for path, _ in asked["requests"]], ["/release"])
+        self.assertEqual(asked["php"], [])
         self.assertFalse(self.suite.credential.exists())
 
     def test_a_release_without_a_stored_claim_answers_none_without_asking(self):
