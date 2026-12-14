@@ -2,7 +2,9 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # A test build, on a pull request or a dispatch without a version: our five images built from the release commit, the
 # official images checked against upstream's v14.4.3 set, the bundle and the pre-release v0.0.0-ci.<run>; then the
-# bootstrap is run from that pre-release on fresh runners and in the clean-machine acceptance run, the thin Caddy
+# bootstrap is run from that pre-release on fresh runners and in the clean-machine acceptance run, which then restores
+# a backup onto a new server in a run of its own (a test build's alone, for a release's would take another production
+# certificate), the thin Caddy
 # image gets a staging certificate through the name service's CI deployment, and the Speech model image is checked
 # through its HTTP API on amd64 and on arm64. A release, dispatched from main with a new version (gh workflow run aps-release.yml --ref main -f version=v1.0.0),
 # needs no other step. Its candidate, built the same way for production's name service and Let's Encrypt with no
@@ -402,6 +404,19 @@ jobs:
     with:
       tag: ${{ needs.images.outputs.tag }}
       previous: ${{ needs.release.outputs.previous }}
+    secrets:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+
+  acceptance-restore:
+    name: Clean-machine restore from a backup onto a new server
+    needs: [images, release]
+    if: inputs.version == ''
+    permissions:
+      contents: read
+    uses: ./.github/workflows/aps-acceptance.yml
+    with:
+      tag: ${{ needs.images.outputs.tag }}
+      restore: true
     secrets:
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
 
