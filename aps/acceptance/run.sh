@@ -12,6 +12,15 @@
 # (hold-back.py), the one command of the release under test then upgrades the machine, check 18-upgrade drives
 # the reopened wizard to «Listo», and every check but those three runs. Either way the machine starts clean.
 #
+# With `restore` instead, the run is a restore from a backup onto a new server (#246), a test build's alone: a
+# release's would take another production certificate. The first server is installed to «Listo» on a test centre with
+# the staff's files on the second disk and the backup on the runner (15-wizard, then restore/back-up.py, which stores a
+# staff member's file and has AIO back up); a fresh VM then takes its place, the one command runs, and only the restore's
+# checks run, from aps/acceptance/restore/ but 15-wizard: restore/aio-restore.py restores on AIO's first-run page,
+# 15-wizard chooses the same centre, whose name «Dirección» takes back, and restore/restored.py walks the wizard to
+# «Listo», whose «Instalar» starts the restored suite, and finds the file back. Both VMs have one MAC address, and the
+# DHCP server ignores the client identifier each VM's new machine-id makes, so the second takes the first's lease.
+#
 # A check is an executable file aps/acceptance/checks/<NN>-<name>.<sh|py>; NN orders it. It runs on the
 # runner, from the repo root, with:
 #   TAG       the pre-release under test: a test build (v0.0.0-ci.*) or a release's candidate
@@ -48,16 +57,20 @@
 # VM_MEMORY_GIB, when the caller sets it, sizes the VM bigger instead: the upgrade path from a build with the
 # AI on needs a server above v1.1.0's own floor (#168). hardware.sh samples its hardware use from the one
 # command to the last check; the workflow attaches the peaks, whatever the outcome.
-# Usage: run.sh <tag> [<previous-release>]
+# Usage: run.sh <tag> [<previous-release> | restore]
 set -euo pipefail
-usage="usage: $0 <tag> [<previous-release>]"
+usage="usage: $0 <tag> [<previous-release> | restore]"
 [[ "${1:-}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]] || { echo "$usage" >&2; exit 2; }
-[[ -z "${2:-}" || "${2:-}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]] || { echo "$usage" >&2; exit 2; }
-previous="${2:-}"
+[[ -z "${2:-}" || "${2:-}" = restore || "${2:-}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]] \
+  || { echo "$usage" >&2; exit 2; }
+previous="" restore=""
+if [ "${2:-}" = restore ]; then restore=yes; else previous="${2:-}"; fi
+[[ -z "$restore" || "$1" == v0.0.0-ci.* ]] \
+  || { echo "the restore run is a test build's alone: a release's would take another production certificate" >&2; exit 2; }
 [[ "${GITHUB_ACTIONS:-}" = true && -c /dev/kvm ]] || { echo "$0 runs on a disposable GitHub runner with KVM only" >&2; exit 2; }
 cd "$(git rev-parse --show-toplevel)"
 work="$RUNNER_TEMP/acceptance"
-mkdir -p "$work/evidence"
+mkdir -p "$work/evidence" "$work/hardware"
 export TAG="$1" ADDRESS=192.168.77.10 MACHINE="$work/machine" CONSOLE="$work/console.txt" DATA_LABEL=datos
 export COMMAND="curl -fsSL https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/install.sh | sudo bash"
 one_command() { # <tag>: the one command of that release, as the manual prints it
@@ -69,7 +82,7 @@ TEST_PASSWORD="$(head -c 18 /dev/urandom | base64 | tr '+/' '-_')"
 printf '::add-mask::%s\n' "$TEST_PASSWORD"
 export TEST_PASSWORD
 
-password="" passphrase="" masked=()
+password="" passphrase="" masked=() sampling="" within=25
 secret() { # <variable> <command> [<jq filter>]: the secret the filter (.password by default) finds in the JSON the
   # command prints on the machine, masked in the log once found
   [ -z "${!1}" ] || return 0
@@ -115,15 +128,17 @@ blanked() { # <command>: what it printed on the machine, without the secrets mas
   printf '%s\n' "$log"
 }
 check() { # <check file> [<tag>]: one check, named for its evidence, with the release it tests (a check of the
-          # previous release runs under that release's tag); a failure is collected and remembered. 17-install
-          # and 18-upgrade wait up to 20 minutes for «Listo».
+          # previous release runs under that release's tag); a failure is collected and remembered. A check stops
+          # after $within minutes: 17-install and 18-upgrade wait up to 20 minutes for «Listo», and each of the
+          # restore's checks may wait on an install, a backup or two restores.
   local name rc=0
   name="$(basename "${1%.*}")"
   export EVIDENCE="$work/evidence/$name"
+  [ ! -e "$EVIDENCE" ] || EVIDENCE+="-again" # a check the restore run runs on each server
   echo "$(date +%s) $name" >> "$work/hardware/stages.txt"
   mkdir -p "$EVIDENCE"
   echo "::group::$name"
-  TAG="${2:-$TAG}" timeout 25m "$1" < /dev/null || rc=$?
+  TAG="${2:-$TAG}" timeout "${within}m" "$1" < /dev/null || rc=$?
   if [ "$rc" -eq 0 ]; then
     mask_secrets
     echo "::endgroup::"
@@ -137,7 +152,7 @@ check() { # <check file> [<tag>]: one check, named for its evidence, with the re
 }
 on_exit() { # a failure outside the checks names its stage and collects the same evidence
   local rc=$?
-  [ ! -s "$work/hardware/stages.txt" ] || aps/acceptance/hardware.sh report "$work/hardware" \
+  [ -z "$sampling" ] || aps/acceptance/hardware.sh report "$work/hardware" \
     || echo "::warning title=No hardware peaks::hardware.sh report failed; samples.txt holds what was sampled"
   [ "$rc" -eq 0 ] || [ -z "$stage" ] || { echo "::error title=Acceptance run failed::$stage"; collect "$work/evidence/run"; }
 }
@@ -148,11 +163,6 @@ image=debian-12-genericcloud-amd64-20261026-2643.qcow2
 curl -fsSL --retry 5 -o "$work/debian.qcow2" "https://cloud.debian.org/images/cloud/bookworm/20261026-2643/$image"
 echo "0464b5d4ae3aa4f658468d88da83af7857b71548b30d46dcb6282770955a747fb95a983476db90d25afd0653af607224c7ebd05122ab71faa106fd712aaad652  $work/debian.qcow2" \
   | sha512sum --check --quiet
-qemu-img create -q -f qcow2 -F qcow2 -b "$work/debian.qcow2" "$work/disk.qcow2" 60G
-# A server's second disk, as many establishments have one: «Almacenamiento» offers it and puts the staff's files on it,
-# for it has the most free space. Sparse, and its inode tables and journal left for the guest to zero when it mounts it.
-truncate -s 80G "$work/data.img"
-mkfs.ext4 -q -F -L "$DATA_LABEL" -E lazy_itable_init=1,lazy_journal_init=1 "$work/data.img"
 
 # The shared network: a tap device, DHCP and DNS from dnsmasq, NAT to the internet. For a test build its DNS has no
 # answer for Let's Encrypt's production service: the suite gets its certificate from the staging one; a release's
@@ -167,7 +177,7 @@ sudo iptables -t nat -A POSTROUTING -s 192.168.77.0/24 ! -o aps0 -j MASQUERADE
 sudo iptables -I FORWARD -i aps0 -j ACCEPT
 sudo iptables -I FORWARD -o aps0 -j ACCEPT
 sudo dnsmasq --interface=aps0 --except-interface=lo --bind-interfaces --dhcp-range="$ADDRESS,$ADDRESS,12h" \
-  "${blocked[@]}"
+  --dhcp-ignore-clid "${blocked[@]}"
 
 # The backup's other computer, as an establishment's or a Borg hosting service's: SSH and Borg on the runner, a user
 # with no password to log in with but a key, and a home where AIO's first backup makes the repository.
@@ -182,13 +192,6 @@ printf 'instance-id: gestion-acceptance\nlocal-hostname: gestion\n' > "$work/met
 cloud-localds "$work/seed.img" "$work/user-data" "$work/meta-data"
 memory="${VM_MEMORY_GIB:-12}" # the Model's minimum server, as the header names it, unless the caller sizes the VM
 [[ "$memory" =~ ^[0-9]+$ ]] || { echo "the VM's memory is not a number of GiB: $memory" >&2; exit 1; }
-: > "$work/evidence/serial.log" # the runner's own file, so the evidence upload can read it
-sudo qemu-system-x86_64 -accel kvm -cpu host -smp 4 -m "${memory}G" \
-  -drive "file=$work/disk.qcow2,if=virtio,format=qcow2" -drive "file=$work/seed.img,if=virtio,format=raw" \
-  -drive "file=$work/data.img,if=virtio,format=raw" \
-  -netdev tap,id=lan,ifname=aps0,script=no,downscript=no -device virtio-net-pci,netdev=lan \
-  -display none -serial "file:$work/evidence/serial.log" -daemonize
-
 cat > "$work/ssh_config" << SSH
 Host machine
   HostName $ADDRESS
@@ -203,13 +206,51 @@ Host machine
 SSH
 printf '#!/bin/sh\nexec ssh -F "%s" machine "$@"\n' "$work/ssh_config" > "$MACHINE"
 chmod +x "$MACHINE"
-for _ in $(seq 60); do "$MACHINE" true 2> /dev/null && break; sleep 5; done
-"$MACHINE" 'sudo cloud-init status --wait' > /dev/null
-# shellcheck disable=SC2016 # expands on the VM
-"$MACHINE" '. /etc/os-release; echo "$PRETTY_NAME, $(uname -m)"; [ "$ID $VERSION_ID" = "debian 12" ]'
+
+boot() { # <serial log>: a fresh Debian 12 VM at $ADDRESS, from a new system disk on the cloud image and a new second
+  # disk, its serial console logged to that file of the evidence
+  rm -f "$work/disk.qcow2" "$work/data.img" "$work/known_hosts"
+  qemu-img create -q -f qcow2 -F qcow2 -b "$work/debian.qcow2" "$work/disk.qcow2" 60G
+  # A server's second disk, as many establishments have one: «Almacenamiento» offers it and puts the staff's files on it,
+  # for it has the most free space. Sparse, and its inode tables and journal left for the guest to zero when it mounts it.
+  truncate -s 80G "$work/data.img"
+  mkfs.ext4 -q -F -L "$DATA_LABEL" -E lazy_itable_init=1,lazy_journal_init=1 "$work/data.img"
+  : > "$work/evidence/$1" # the runner's own file, so the evidence upload can read it
+  sudo qemu-system-x86_64 -accel kvm -cpu host -smp 4 -m "${memory}G" \
+    -drive "file=$work/disk.qcow2,if=virtio,format=qcow2" -drive "file=$work/seed.img,if=virtio,format=raw" \
+    -drive "file=$work/data.img,if=virtio,format=raw" \
+    -netdev tap,id=lan,ifname=aps0,script=no,downscript=no -device virtio-net-pci,netdev=lan,mac=52:54:00:12:34:56 \
+    -display none -serial "file:$work/evidence/$1" -pidfile "$work/vm.pid" -daemonize
+  for _ in $(seq 60); do "$MACHINE" true 2> /dev/null && break; sleep 5; done
+  "$MACHINE" 'sudo cloud-init status --wait' > /dev/null
+  # shellcheck disable=SC2016 # expands on the VM
+  "$MACHINE" '. /etc/os-release; echo "$PRETTY_NAME, $(uname -m)"; [ "$ID $VERSION_ID" = "debian 12" ]'
+}
+boot serial.log
+
+if [ -n "$restore" ]; then
+  within=60
+  # The first server, installed to «Listo» and backed up to the runner, then thrown away: its VM stops, and a fresh one
+  # takes its address. The second server's secrets are its own; the first's stay masked.
+  stage="install the first server and back it up"
+  one_command "$TAG"
+  failed=()
+  for check in aps/acceptance/checks/15-wizard.py aps/acceptance/restore/back-up.py; do
+    check "$check"
+    [ "${#failed[@]}" -eq 0 ] || { echo "failed: ${failed[*]}"; exit 1; }
+  done
+  stage="a fresh VM in the first server's place"
+  vm="$(sudo cat "$work/vm.pid")"
+  sudo kill "$vm"
+  while sudo kill -0 "$vm" 2> /dev/null; do sleep 1; done
+  for found in "$password" "$passphrase"; do [ -z "$found" ] || masked+=("$found"); done
+  password="" passphrase=""
+  boot serial-restored.log
+fi
 
 stage="sample the VM's hardware use"
 aps/acceptance/hardware.sh start "$work/hardware"
+sampling=yes
 stage="the one command"
 echo "$(date +%s) one-command" > "$work/hardware/stages.txt"
 if [ -n "$previous" ]; then
@@ -245,13 +286,17 @@ fi
 
 stage=""
 failed=()
-for check in aps/acceptance/checks/*; do
+checks=(aps/acceptance/checks/*)
+[ -z "$restore" ] \
+  || checks=(aps/acceptance/restore/aio-restore.py aps/acceptance/checks/15-wizard.py aps/acceptance/restore/restored.py)
+for check in "${checks[@]}"; do
   name="$(basename "${check%.*}")"
   case "$name" in
     15-wizard | 17-install) [ -z "$previous" ] || continue ;;  # their release's own checks ran at its install
     18-upgrade) continue ;;  # the upgrade phase runs it; a clean machine has no upgrade
   esac
   check "$check"
+  [ -z "$restore" ] || [ "${#failed[@]}" -eq 0 ] || break  # each of the restore's checks needs the one before
 done
 [ "${#failed[@]}" -eq 0 ] || { echo "failed: ${failed[*]}"; exit 1; }
 echo "acceptance: every check passed"
