@@ -52,7 +52,7 @@ import spreadsheet
 import teams
 from steps import apps, components, local_ai, passwords, people
 from steps import backups as steps_backups
-from suite import Suite, Taken, Unreachable
+from suite import Restored, Suite, Taken, Unreachable
 
 import brand
 import deis
@@ -101,6 +101,10 @@ IN_USE = (
     "APS Conecta puede liberarla; después presione «Reintentar»."
 )
 CENTRE_KEPT = "El centro ya no puede cambiarse: su dirección, {}, ya se obtuvo."
+RESTORED_ELSEWHERE = (
+    "En este servidor se restauró la instalación de {} desde una copia de seguridad. Vuelva a «Centro» y "
+    "elija ese mismo centro."
+)
 NO_ADDRESS = "Obtenga primero la dirección del centro en «Dirección»."
 TEAMS_KEPT = "Los equipos ya no pueden cambiarse: se presionó «Instalar»."
 DISK_GONE = "Ese disco ya no está en el servidor. Vuelva a abrir «Almacenamiento» para ver sus discos de ahora."
@@ -528,7 +532,7 @@ class Provisionador:
 
     def post_address(self, query, body):
         """POST /api/address: claim the centre's name through the suite port, which reuses a claim that succeeded
-        before, and publish the server's inside address. The name comes from the slug table; nothing is asked."""
+        before and takes back a restored server's own name, and publish the server's inside address. The name comes from the slug table; nothing is asked."""
         with self.state.change() as s:
             centre = s.get("centre")
             if centre is None:
@@ -539,6 +543,8 @@ class Provisionador:
                     claimed = self.suite.claim(centre["code"], name)
                 except Taken:
                     return 409, {"error": IN_USE.format(name)}
+                except Restored as restored:
+                    return 409, {"error": RESTORED_ELSEWHERE.format(restored.name)}
                 self.suite.publish(lan_ip())
                 s["address"] = {"name": claimed}
         return 200, {"address": self.address(self.state.read())}

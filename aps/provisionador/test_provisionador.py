@@ -696,6 +696,78 @@ class Direccion(WizardTest):
         self.assertEqual((self.suite.claims, self.suite.domain), (["999001"], NAME))
         self.assertEqual(self.suite.published, [provisionador.lan_ip()])
 
+    def restore(self, name=NAME, code="999001"):
+        """AIO's first-run restore brought the previous server's domain and its claim's credential back, among AIO's
+        secrets; this server stores no claim of its own (#246)."""
+        self.suite.domain = name
+        self.suite.restored_claim = {"name": name, "username": code}
+
+    def test_a_restored_server_frees_its_name_with_the_restored_credential_then_claims_it(
+        self,
+    ):
+        self.restore()
+        self.choose()
+        status, body = self.claim()
+        self.assertEqual(
+            (status, body), (200, {"address": {"name": NAME, "claimed": True}})
+        )
+        self.assertEqual(
+            (self.suite.freed, self.suite.claims, self.suite.domain),
+            (["999001"], ["999001"], NAME),
+        )
+        self.assertEqual(self.suite.credential, {"username": "999001", "name": NAME})
+
+    def test_a_restored_server_refuses_another_centre_naming_the_restored_address(
+        self,
+    ):
+        self.restore()
+        self.choose("999002")
+        status, body = self.claim()
+        self.assertEqual(status, 409)
+        for text in (NAME, "restauró", "«Centro»"):
+            self.assertIn(text, body["error"])
+        self.assertEqual(
+            (self.suite.freed, self.suite.claims, self.suite.credential),
+            ([], [], None),
+        )
+        self.assertEqual((self.suite.domain, self.address()["claimed"]), (NAME, False))
+
+    def test_an_outage_during_the_free_changes_nothing_and_a_retry_frees_then_claims(
+        self,
+    ):
+        self.restore()
+        self.choose()
+        self.suite.down = {"release"}
+        status, body = self.claim()
+        self.assertEqual(status, 503)
+        for text in ("servicio de nombres", "Reintentar"):
+            self.assertIn(text, body["error"])
+        self.assertEqual(
+            (self.suite.freed, self.suite.claims, self.suite.credential),
+            ([], [], None),
+        )
+        self.assertEqual(
+            (self.suite.restored_claim, self.suite.domain, self.address()["claimed"]),
+            ({"name": NAME, "username": "999001"}, NAME, False),
+        )
+        self.suite.down = set()
+        self.assertEqual(self.claim()[0], 200)
+        self.assertEqual(
+            (self.suite.freed, self.suite.claims), (["999001"], ["999001"])
+        )
+
+    def test_a_claim_that_fails_after_the_free_is_retried_without_freeing_again(self):
+        self.restore()
+        self.choose()
+        self.suite.down = {"claim"}
+        self.assertEqual(self.claim()[0], 503)
+        self.assertEqual((self.suite.freed, self.suite.claims), (["999001"], []))
+        self.suite.down = set()
+        self.assertEqual(self.claim()[0], 200)
+        self.assertEqual(
+            (self.suite.freed, self.suite.claims), (["999001"], ["999001"])
+        )
+
     def test_once_claimed_the_centre_keeps_its_name_and_only_its_point_can_move(self):
         self.choose()
         self.claim()

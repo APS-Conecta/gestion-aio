@@ -298,6 +298,21 @@ class Unreachable(Exception):
         super().__init__(message)
 
 
+class Restored(Exception):
+    """AIO holds another centre's name, which its first-run restore brought back from a backup (#246)."""
+
+    def __init__(self, name):
+        super().__init__(name)
+        self.name = name
+
+
+class Stale(Unreachable):
+    """The name service does not know the credential sent: its name was freed, or it never held one."""
+
+    def __init__(self):
+        super().__init__(REFUSED.format(code=401))
+
+
 # AIO's first-run setup (so its passphrase exists), then the name as its domain (the claim vouches for it), our
 # Caddy image as the reverse proxy and, among AIO's secrets, the values community-containers/caddy/caddy.json passes
 # it. The values arrive on stdin only.
@@ -706,8 +721,9 @@ class Suite:
         return bool(self.services.get("test_build"))
 
     def call(self, path, body, headers=()):
-        """The name service's JSON answer. A name in use is Taken; the claim limits, any other refusal, a server error
-        or a network failure is Unreachable with its Spanish message. Refusals are logged, never a credential."""
+        """The name service's JSON answer. A name in use is Taken; a credential it does not know is Stale; the claim
+        limits, any other refusal, a server error or a network failure is Unreachable with its Spanish message. Refusals
+        are logged, never a credential."""
         request = urllib.request.Request(
             self.services["url"] + path,
             data=json.dumps(body).encode(),
@@ -728,6 +744,8 @@ class Suite:
             )
             if error.code == 409:
                 raise Taken() from error
+            if error.code == 401:
+                raise Stale() from error
             if error.code == 429 and path == "/claim":
                 raise Unreachable(LIMITED) from error
             raise Unreachable(
@@ -751,13 +769,8 @@ class Suite:
             "name": credential["name"],
         }
 
-    def free(self):
-        """The machine's own name, freed by the stored claim's credential (#214): the name service drops the
-        name's records and the claim, and the stored claim goes. None when this machine holds no name;
-        Unreachable when the name service cannot be asked."""
-        credential = self.stored()
-        if credential is None:
-            return None
+    def _release(self, credential):
+        """The name service drops the name of the claim whose credential this is, with that credential."""
         self.call(
             "/release",
             {"code": credential["username"]},
@@ -766,14 +779,53 @@ class Suite:
                 ("X-Api-Key", credential["password"]),
             ),
         )
+
+    def free(self):
+        """The machine's own name, freed by the stored claim's credential (#214): the name service drops the
+        name's records and the claim, and the stored claim goes. None when this machine holds no name;
+        Unreachable when the name service cannot be asked."""
+        credential = self.stored()
+        if credential is None:
+            return None
+        self._release(credential)
         self.credential.unlink()
         return credential["name"]
 
+    def _restored_claim(self):
+        """What AIO's first-run restore brought back of the previous server's claim (#246): AIO's domain as the
+        name, and the claim's DEIS code and password among AIO's secrets, which Suite.claim put there; None while
+        this machine stores a claim of its own, and when AIO holds no domain or no such credential."""
+        if self.stored() is not None:
+            return None
+        found = self.mastercontainer(
+            "sh", "-c", f"cat {AIO_CONFIG} 2>/dev/null || true"
+        )
+        config = json.loads(found) if found.strip() else {}
+        secrets = config.get("secrets") or {}
+        if not config.get("domain") or not all(
+            secrets.get(key) for key in ("ACMEDNS_USERNAME", "ACMEDNS_PASSWORD")
+        ):
+            return None
+        return {
+            "name": config["domain"],
+            "username": secrets["ACMEDNS_USERNAME"],
+            "password": secrets["ACMEDNS_PASSWORD"],
+        }
+
     def claim(self, code, name):
-        """Claim the DEIS code's name unless a claim is stored, set AIO to the stored claim's name and return it. The
-        name service answers the name; `name`, the slug table's, is what the fake answers."""
+        """Claim the DEIS code's name unless a claim is stored, set AIO to the stored claim's name and return it. A
+        restored AIO's claim of the same name is freed first with its own credential, and one of another name is
+        Restored (#246). The name service answers the name; `name`, the slug table's, is what the fake answers."""
         credential = self.stored()
         if credential is None:
+            restored = self._restored_claim()
+            if restored and restored["name"] != name:
+                raise Restored(restored["name"])
+            if restored:
+                try:
+                    self._release(restored)
+                except Stale:
+                    pass  # the previous server, or an earlier try, freed the name already
             credential = self.call("/claim", {"code": code})
             write_root_only(self.credential, json.dumps(credential))
         values = {
@@ -1681,7 +1733,7 @@ class FakeSuite:
 
     def __init__(self):
         self.in_use = set()  # DEIS codes whose name another installation holds
-        # Calls in an outage: the name service's "claim" and "address", "aio" (the mastercontainer), "nextcloud"
+        # Calls in an outage: the name service's "claim", "release" and "address", "aio" (the mastercontainer), "nextcloud"
         # (Nextcloud's container), "issuer" (the ISP's intermediate, which the roots Nextcloud's container trusts do not
         # verify) and "eurooffice" (Euro-Office, which does not answer Nextcloud).
         self.down = set()
@@ -1690,6 +1742,9 @@ class FakeSuite:
         self.freed = []  # the DEIS codes whose names the machine freed (#214)
         self.credential = None  # the stored claim
         self.domain = None  # the name AIO is set to
+        # what AIO's first-run restore brought back of the previous server's claim among AIO's secrets (#246):
+        # {"name", "username"}, and "freed" once the name service dropped it
+        self.restored_claim = None
         self.published = []  # the inside addresses published
         # Each account, by its username.
         self.users = {
@@ -1810,6 +1865,14 @@ class FakeSuite:
         self.texts_built = []  # each build of the browser's texts: the theme folders and the enabled apps it found
 
     def claim(self, code, name):
+        if self.credential is None and self.restored_claim:
+            if self.restored_claim["name"] != name:
+                raise Restored(self.restored_claim["name"])
+            if not self.restored_claim.get("freed"):
+                if "release" in self.down:
+                    raise Unreachable()
+                self.freed.append(self.restored_claim["username"])
+                self.restored_claim["freed"] = True
         if self.credential is None:
             if "claim" in self.down:
                 raise Unreachable()
