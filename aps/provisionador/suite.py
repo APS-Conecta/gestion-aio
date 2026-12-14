@@ -129,6 +129,7 @@ FILES_STAY = (
     "archivos siga montado donde estaba y presione «Reintentar»; si vuelve a ocurrir, contacte a APS "
     "Conecta."
 )
+FREED = "freed {} with the credential AIO's restore brought back"  # the journal's line, which the restore run reads
 OWN_VOLUME = (
     "su propio volumen"  # where AIO keeps the staff's files without NEXTCLOUD_DATADIR
 )
@@ -824,6 +825,7 @@ class Suite:
             if restored:
                 try:
                     self._release(restored)
+                    print(FREED.format(name), file=sys.stderr)
                 except Stale:
                     pass  # the previous server, or an earlier try, freed the name already
             credential = self.call("/claim", {"code": code})
