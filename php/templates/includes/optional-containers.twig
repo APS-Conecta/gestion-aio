@@ -1,9 +1,9 @@
 <h2>Contenedores opcionales</h2>
-<p>En esta sección puede activar o desactivar contenedores opcionales.</p>
+<p>En esta sección puedes activar o desactivar contenedores opcionales.</p>
 {% if isAnyRunning == true %}
-    <p><strong>Tenga en cuenta:</strong> solo puede activar o desactivar las opciones de abajo cuando sus contenedores estén detenidos.</p>
+    <p><strong>Ten en cuenta:</strong> solo puedes activar o desactivar las opciones de abajo cuando tus contenedores estén detenidos.</p>
 {% else %}
-    <p><strong>Tenga en cuenta:</strong> guarde sus cambios con <strong>Guardar cambios</strong>, bajo la lista de contenedores opcionales. Los cambios no se guardan automáticamente.</p>
+    <p><strong>Ten en cuenta:</strong> guarda tus cambios con <strong>Guardar cambios</strong>, bajo la lista de contenedores opcionales. Los cambios no se guardan automáticamente.</p>
 {% endif %}
 <form id="options-form" method="POST" action="api/configuration" class="xhr">
     <input type="hidden" name="{{csrf.keys.name}}" value="{{csrf.name}}">
@@ -11,7 +11,7 @@
     <input type="hidden" name="options-form" value="options-form">
     <h3>Suite de oficina</h3>
     {% if isAnyRunning == false %}
-        <p>Elija su suite de oficina preferida. Solo puede activar una a la vez.</p>
+        <p>Elige tu suite de oficina preferida. Solo puedes activar una a la vez.</p>
     {% endif %}
     <div class="office-suite-cards">
         <input
@@ -76,7 +76,7 @@
                 <li>Buen rendimiento</li>
                 <li>Mejor compatibilidad con ODF</li>
                 <li>Mejor soporte para archivos antiguos</li>
-                <li>Mejor seguridad: los documentos nunca salen de su servidor</li>
+                <li>Mejor seguridad: los documentos nunca salen de tu servidor</li>
             </ul>
             {% if isAnyRunning == false %}
                 <a href="https://www.collaboraoffice.com/code/" target="_blank" class="office-learn-more" data-stop-event-propagation="true">
@@ -172,7 +172,7 @@
         <label for="fulltextsearch">
             Fulltextsearch (búsqueda de texto completo; requiere ~1 GB de RAM adicional y <a target="_blank" href="https://github.com/nextcloud/all-in-one/discussions/5768">no funciona en kernels sin Seccomp</a>)
             {% if is_fulltextsearch_enabled == false %}
-                . <strong>Tenga en cuenta:</strong> la indexación inicial puede tardar mucho y, durante ese tiempo, APS Conecta Gestión no estará disponible
+                . <strong>Ten en cuenta:</strong> la indexación inicial puede tardar mucho y, durante ese tiempo, APS Conecta Gestión no estará disponible
             {% endif %}
         </label>
     </p>
@@ -202,7 +202,7 @@
                 data-initial-state="false"
             {% endif %}
         >
-        <label for="talk">Talk (requiere los puertos {{ talk_port }}/TCP y {{ talk_port }}/UDP abiertos o reenviados en su firewall o router)</label>
+        <label for="talk">Talk (requiere los puertos {{ talk_port }}/TCP y {{ talk_port }}/UDP abiertos o reenviados en tu firewall o router)</label>
     </p>
     <p>
         <input
@@ -231,7 +231,7 @@
                 data-initial-state="false"
             {% endif %}
         >
-        <label for="docker-socket-proxy">Docker Socket Proxy (necesario para <a target="_blank" href="https://github.com/cloud-py-api/app_api#nextcloud-appapi">App API</a>) ⚠️ El contenedor Docker Socket Proxy está obsoleto. Use HaRP (proxy inverso de alta disponibilidad para ExApps) en su lugar.</label>
+        <label for="docker-socket-proxy">Docker Socket Proxy (necesario para <a target="_blank" href="https://github.com/cloud-py-api/app_api#nextcloud-appapi">App API</a>) ⚠️ El contenedor Docker Socket Proxy está obsoleto. Usa HaRP (proxy inverso de alta disponibilidad para ExApps) en su lugar.</label>
     </p>
     <p>
         <input
@@ -263,7 +263,7 @@
     </p>
     <input class="options-form-submit" type="submit" value="Guardar cambios" />
 </form>
-<p><strong>Requisitos mínimos del sistema:</strong> con cualquier contenedor opcional activado se requieren al menos 2 GB de RAM, una CPU de dos núcleos y 40 GB de almacenamiento. Al activar ClamAV, el servidor de grabación de Talk o Fulltextsearch, se requieren al menos 3 GB de RAM. El servidor de grabación de Talk requiere además 2 vCPU. Con todo activado, se requieren al menos 5 GB de RAM y una CPU de cuatro núcleos. Se recomienda al menos 1 GB de RAM más que el mínimo. Para más consejos y recomendaciones, vea <strong><a target="_blank" href="https://github.com/nextcloud/all-in-one/discussions/1335">esta documentación</a></strong></p>
+<p><strong>Requisitos mínimos del sistema:</strong> con cualquier contenedor opcional activado se requieren al menos 2 GB de RAM, una CPU de dos núcleos y 40 GB de almacenamiento. Al activar ClamAV, el servidor de grabación de Talk o Fulltextsearch, se requieren al menos 3 GB de RAM. El servidor de grabación de Talk requiere además 2 vCPU. Con todo activado, se requieren al menos 5 GB de RAM y una CPU de cuatro núcleos. Se recomienda al menos 1 GB de RAM más que el mínimo. Para más consejos y recomendaciones, consulta <strong><a target="_blank" href="https://github.com/nextcloud/all-in-one/discussions/1335">esta documentación</a></strong></p>
 {% if isAnyRunning == true %}
     <script type="text/javascript" src="disable-containers.js?v1"></script>
 {% endif %}
@@ -272,16 +272,16 @@
     <h3>Diccionarios de la oficina</h3>
 
     {% if collabora_dictionaries == "" %}
-        <p>Para tener los diccionarios correctos en la oficina, puede configurarlos a continuación:</p>
+        <p>Para tener los diccionarios correctos en la oficina, puedes configurarlos a continuación:</p>
         <form method="POST" action="api/configuration" class="xhr">
             <input type="text" name="collabora_dictionaries" placeholder="de_DE en_GB en_US es_ES fr_FR it nl pt_BR pt_PT ru" />
             <input type="hidden" name="{{csrf.keys.name}}" value="{{csrf.name}}">
             <input type="hidden" name="{{csrf.keys.value}}" value="{{csrf.value}}">
             <input type="submit" value="Enviar los diccionarios de la oficina" />
         </form>
-        <p>Debe asegurarse de que los diccionarios que ingrese sean válidos. Un ejemplo es <strong>de_DE en_GB en_US es_ES fr_FR it nl pt_BR pt_PT ru</strong>.</p>
+        <p>Debes asegurarte de que los diccionarios que ingreses sean válidos. Un ejemplo es <strong>de_DE en_GB en_US es_ES fr_FR it nl pt_BR pt_PT ru</strong>.</p>
     {% else %}
-        <p>Los diccionarios de la oficina están configurados actualmente en <strong>{{ collabora_dictionaries }}</strong>. Puede restablecerlos con el botón de abajo.</p>
+        <p>Los diccionarios de la oficina están configurados actualmente en <strong>{{ collabora_dictionaries }}</strong>. Puedes restablecerlos con el botón de abajo.</p>
         <form method="POST" action="api/configuration" class="xhr">
             <input type="hidden" name="delete_collabora_dictionaries" value="yes"/>
             <input type="hidden" name="{{csrf.keys.name}}" value="{{csrf.name}}">
@@ -293,17 +293,17 @@
     <h3>Opciones adicionales de la oficina</h3>
 
     {% if collabora_additional_options == "" %}
-        <p>Puede configurar a continuación opciones adicionales para la oficina.</p>
-        <p>(Sirve para configurar net.content_security_policy, entre otras. ¡No olvide enviar el valor!)</p>
+        <p>Puedes configurar a continuación opciones adicionales para la oficina.</p>
+        <p>(Sirve para configurar net.content_security_policy, entre otras. ¡No olvides enviar el valor!)</p>
         <form method="POST" action="api/configuration" class="xhr">
             <input type="text" name="collabora_additional_options" />
             <input type="hidden" name="{{csrf.keys.name}}" value="{{csrf.name}}">
             <input type="hidden" name="{{csrf.keys.value}}" value="{{csrf.value}}">
             <input type="submit" value="Enviar las opciones adicionales de la oficina" />
         </form>
-        <p>Debe asegurarse de que las opciones que ingrese sean válidas. Un ejemplo es <strong>--o:net.content_security_policy=frame-ancestors *.example.com:*;</strong>.</p>
+        <p>Debes asegurarte de que las opciones que ingreses sean válidas. Un ejemplo es <strong>--o:net.content_security_policy=frame-ancestors *.example.com:*;</strong>.</p>
     {% else %}
-        <p>Las opciones adicionales de la oficina están configuradas actualmente en <strong>{{ collabora_additional_options }}</strong>. Puede restablecerlas con el botón de abajo.</p>
+        <p>Las opciones adicionales de la oficina están configuradas actualmente en <strong>{{ collabora_additional_options }}</strong>. Puedes restablecerlas con el botón de abajo.</p>
         <form method="POST" action="api/configuration" class="xhr">
             <input type="hidden" name="delete_collabora_additional_options" value="yes"/>
             <input type="hidden" name="{{csrf.keys.name}}" value="{{csrf.name}}">

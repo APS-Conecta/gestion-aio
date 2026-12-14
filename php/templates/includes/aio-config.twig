@@ -1,8 +1,8 @@
 <details>
-    <summary>Haga clic aquí para ver la configuración actual de AIO y los enlaces a la documentación</summary>
+    <summary>Haz clic aquí para ver la configuración actual de AIO y los enlaces a la documentación</summary>
     {% if was_start_button_clicked == true %}
         <p>El archivo config.php de APS Conecta Gestión se guarda en el volumen de Docker nextcloud_aio_nextcloud y puede editarse siguiendo la <a target="_blank" href="https://github.com/nextcloud/all-in-one#how-to-edit-nextclouds-configphp-file-with-a-texteditor">documentación de config.php</a>.</p>
-        <p>Puede ejecutar los comandos occ habituales siguiendo la <a target="_blank" href="https://github.com/nextcloud/all-in-one#how-to-run-occ-commands">documentación de occ</a></strong>.</p>
+        <p>Puedes ejecutar los comandos occ habituales siguiendo la <a target="_blank" href="https://github.com/nextcloud/all-in-one#how-to-run-occ-commands">documentación de occ</a></strong>.</p>
     {% endif %}
 
     <p>
@@ -11,7 +11,7 @@
         {% else %}
             El directorio de datos de APS Conecta Gestión se guarda en el volumen de Docker {{ nextcloud_datadir }}.
         {% endif %}
-        Vea la <a target="_blank" href="https://github.com/nextcloud/all-in-one#how-to-change-the-default-location-of-nextclouds-datadir">documentación de NEXTCLOUD_DATADIR</a> para cambiarlo.
+        Consulta la <a target="_blank" href="https://github.com/nextcloud/all-in-one#how-to-change-the-default-location-of-nextclouds-datadir">documentación de NEXTCLOUD_DATADIR</a> para cambiarlo.
     </p>
 
     <p>
@@ -20,13 +20,13 @@
         {% else %}
             El contenedor del servidor de aplicaciones tiene acceso al directorio {{ nextcloud_mount }} y el almacenamiento externo local de APS Conecta Gestión está activado.
         {% endif %}
-        Vea la <a target="_blank" href="https://github.com/nextcloud/all-in-one#how-to-allow-the-nextcloud-container-to-access-directories-on-the-host">documentación de NEXTCLOUD_MOUNT</a> para cambiarlo.</p>
+        Consulta la <a target="_blank" href="https://github.com/nextcloud/all-in-one#how-to-allow-the-nextcloud-container-to-access-directories-on-the-host">documentación de NEXTCLOUD_MOUNT</a> para cambiarlo.</p>
 
-    <p>APS Conecta Gestión tiene configurado un límite de subida de {{ nextcloud_upload_limit }} (para subidas no fragmentadas; las subidas más grandes siempre son posibles cuando se fragmentan, como ocurre con los usuarios que iniciaron sesión y con las subidas públicas). Vea la <a target="_blank" href="https://github.com/nextcloud/all-in-one#how-to-adjust-the-upload-limit-for-nextcloud">documentación de NEXTCLOUD_UPLOAD_LIMIT</a> para cambiarlo.</p>
+    <p>APS Conecta Gestión tiene configurado un límite de subida de {{ nextcloud_upload_limit }} (para subidas no fragmentadas; las subidas más grandes siempre son posibles cuando se fragmentan, como ocurre con los usuarios que iniciaron sesión y con las subidas públicas). Consulta la <a target="_blank" href="https://github.com/nextcloud/all-in-one#how-to-adjust-the-upload-limit-for-nextcloud">documentación de NEXTCLOUD_UPLOAD_LIMIT</a> para cambiarlo.</p>
 
-    <p>APS Conecta Gestión tiene configurado un límite de memoria de {{ nextcloud_memory_limit }} por proceso PHP. Vea la <a target="_blank" href="https://github.com/nextcloud/all-in-one#how-to-adjust-the-php-memory-limit-for-nextcloud">documentación de NEXTCLOUD_MEMORY_LIMIT</a> para cambiarlo.</p>
+    <p>APS Conecta Gestión tiene configurado un límite de memoria de {{ nextcloud_memory_limit }} por proceso PHP. Consulta la <a target="_blank" href="https://github.com/nextcloud/all-in-one#how-to-adjust-the-php-memory-limit-for-nextcloud">documentación de NEXTCLOUD_MEMORY_LIMIT</a> para cambiarlo.</p>
 
-    <p>APS Conecta Gestión tiene configurado un tiempo máximo de {{ nextcloud_max_time }} segundos (importante para subir archivos grandes). Vea la <a target="_blank" href="https://github.com/nextcloud/all-in-one#how-to-adjust-the-max-execution-time-for-nextcloud">documentación de NEXTCLOUD_MAX_TIME</a> para cambiarlo.</p>
+    <p>APS Conecta Gestión tiene configurado un tiempo máximo de {{ nextcloud_max_time }} segundos (importante para subir archivos grandes). Consulta la <a target="_blank" href="https://github.com/nextcloud/all-in-one#how-to-adjust-the-max-execution-time-for-nextcloud">documentación de NEXTCLOUD_MAX_TIME</a> para cambiarlo.</p>
 
     <p>
         {% if is_dri_device_enabled == true and is_nvidia_gpu_enabled == true %}
@@ -38,7 +38,7 @@
         {% else %}
             La aceleración por hardware no está activada. Se recomienda activar la transcodificación por hardware para un mejor rendimiento.
         {% endif %}
-        Vea la <a target="_blank" href="https://github.com/nextcloud/all-in-one#how-to-enable-hardware-acceleration-for-nextcloud">documentación de aceleración por hardware</a> para cambiarlo.</p>
+        Consulta la <a target="_blank" href="https://github.com/nextcloud/all-in-one#how-to-enable-hardware-acceleration-for-nextcloud">documentación de aceleración por hardware</a> para cambiarlo.</p>
 
-    <p>Para más documentación sobre AIO, vea <strong><a target="_blank" href="https://github.com/nextcloud/all-in-one#nextcloud-all-in-one">esta página</a></strong>. Puede usar la búsqueda del navegador [CTRL]+[F] para buscar en la documentación. Encontrará documentación adicional <strong><a target="_blank" href="https://github.com/nextcloud/all-in-one/discussions/categories/wiki">aquí</a></strong>.</p>
+    <p>Para más documentación sobre AIO, consulta <strong><a target="_blank" href="https://github.com/nextcloud/all-in-one#nextcloud-all-in-one">esta página</a></strong>. Puedes usar la búsqueda del navegador [CTRL]+[F] para buscar en la documentación. Encontrarás documentación adicional <strong><a target="_blank" href="https://github.com/nextcloud/all-in-one/discussions/categories/wiki">aquí</a></strong>.</p>
 </details>

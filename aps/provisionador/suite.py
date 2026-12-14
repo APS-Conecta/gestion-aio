@@ -65,35 +65,35 @@ APP_KEY = (
     Path(__file__).resolve().parent / "apps.pub"
 )  # the app key's public half, in signify's format
 UNREACHABLE = (
-    "No se pudo conectar con el servicio de nombres de APS Conecta. Revise la conexión a internet del "
-    "servidor y presione «Reintentar»."
+    "No se pudo conectar con el servicio de nombres de APS Conecta. Revisa la conexión a internet del "
+    "servidor y presiona «Reintentar»."
 )
 LIMITED = (
     "El servicio de nombres de APS Conecta limita las direcciones que se obtienen desde una misma red cada día y "
-    "cada semana. Presione «Reintentar» más tarde."
+    "cada semana. Presiona «Reintentar» más tarde."
 )
-REFUSED = "El servicio de nombres de APS Conecta rechazó la solicitud (HTTP {code}). Contacte a APS Conecta."
-SUITE_DOWN = "El contenedor maestro de la suite no responde. Revise que Docker esté en marcha y presione «Reintentar»."
+REFUSED = "El servicio de nombres de APS Conecta rechazó la solicitud (HTTP {code}). Contacta a APS Conecta."
+SUITE_DOWN = "El contenedor maestro de la suite no responde. Revisa que Docker esté en marcha y presiona «Reintentar»."
 MOUNT_FAILED = (
-    "No se pudo montar el disco {} en {}. Revise que siga conectado y presione «Reintentar»; si vuelve a "
-    "ocurrir, contacte a APS Conecta."
+    "No se pudo montar el disco {} en {}. Revisa que siga conectado y presiona «Reintentar»; si vuelve a "
+    "ocurrir, contacta a APS Conecta."
 )
 REMOTE = {  # why another computer can't take AIO's backup, as Borg and SSH answer it
     "unreachable": (
-        "El otro computador no responde por SSH en {host}, puerto {port}. Revise su nombre o dirección, su "
-        "puerto y que esté encendido y conectado, y vuelva a probar."
+        "El otro computador no responde por SSH en {host}, puerto {port}. Revisa su nombre o dirección, su "
+        "puerto y que esté encendido y conectado, y vuelve a probar."
     ),
     "key": (
-        "El otro computador no acepta la clave de AIO para el usuario {user}. Agregue la clave pública de AIO, "
-        "que «Almacenamiento» muestra, a ~/.ssh/authorized_keys de ese usuario y vuelva a probar."
+        "El otro computador no acepta la clave de AIO para el usuario {user}. Agrega la clave pública de AIO, "
+        "que «Almacenamiento» muestra, a ~/.ssh/authorized_keys de ese usuario y vuelve a probar."
     ),
     "borg": (
-        "El otro computador responde, pero no tiene Borg instalado para el usuario {user}. Instale Borg en él y "
-        "vuelva a probar."
+        "El otro computador responde, pero no tiene Borg instalado para el usuario {user}. Instala Borg en él y "
+        "vuelve a probar."
     ),
     "folder": (
         "La carpeta {folder} del otro computador no se puede usar: no se puede escribir en ella o ya guarda "
-        "otros archivos. Elija otra carpeta y vuelva a probar."
+        "otros archivos. Elige otra carpeta y vuelve a probar."
     ),
 }
 
@@ -117,71 +117,71 @@ UNREACHABLE_SIGNS = (
     "network is unreachable",
 )
 UNWRITABLE = (
-    "No se pudo escribir en {}, el destino de la copia de seguridad. Revise que el disco esté conectado y "
-    "presione «Reintentar», o elija otro destino en «Almacenamiento»."
+    "No se pudo escribir en {}, el destino de la copia de seguridad. Revisa que el disco esté conectado y "
+    "presiona «Reintentar», o elige otro destino en «Almacenamiento»."
 )
 FILES_FAILED = (
-    "No se pudo preparar la carpeta {} para los archivos del personal. Presione «Reintentar»; si vuelve a "
-    "ocurrir, contacte a APS Conecta."
+    "No se pudo preparar la carpeta {} para los archivos del personal. Presiona «Reintentar»; si vuelve a "
+    "ocurrir, contacta a APS Conecta."
 )
 FILES_STAY = (
-    "AIO ya guarda los archivos del personal en {}, y la suite no los mueve a {}. Revise que el disco de los "
-    "archivos siga montado donde estaba y presione «Reintentar»; si vuelve a ocurrir, contacte a APS "
+    "AIO ya guarda los archivos del personal en {}, y la suite no los mueve a {}. Revisa que el disco de los "
+    "archivos siga montado donde estaba y presiona «Reintentar»; si vuelve a ocurrir, contacta a APS "
     "Conecta."
 )
 OWN_VOLUME = (
     "su propio volumen"  # where AIO keeps the staff's files without NEXTCLOUD_DATADIR
 )
 SUITE_REFUSED = (
-    "El contenedor maestro de la suite rechazó la instalación (HTTP {code}). Presione «Reintentar»; si "
-    "vuelve a ocurrir, contacte a APS Conecta."
+    "El contenedor maestro de la suite rechazó la instalación (HTTP {code}). Presiona «Reintentar»; si "
+    "vuelve a ocurrir, contacta a APS Conecta."
 )
 NOT_STARTED = (
-    "El contenedor maestro no logró iniciar todos los contenedores de la suite. Presione «Reintentar»; si "
-    "vuelve a ocurrir, contacte a APS Conecta."
+    "El contenedor maestro no logró iniciar todos los contenedores de la suite. Presiona «Reintentar»; si "
+    "vuelve a ocurrir, contacta a APS Conecta."
 )
 NEXTCLOUD_DOWN = (
-    "El contenedor de Nextcloud no responde. Presione «Reintentar»; si vuelve a ocurrir, contacte a APS "
+    "El contenedor de Nextcloud no responde. Presiona «Reintentar»; si vuelve a ocurrir, contacta a APS "
     "Conecta."
 )
-OCC_FAILED = "Nextcloud no pudo completar «occ {}». Presione «Reintentar»; si vuelve a ocurrir, contacte a APS Conecta."
+OCC_FAILED = "Nextcloud no pudo completar «occ {}». Presiona «Reintentar»; si vuelve a ocurrir, contacta a APS Conecta."
 DOWNLOAD_RETRIES = (
     5,
     15,
     30,
 )  # seconds before each new try of a GitHub download GitHub itself failed
 GITHUB_FAILED = (
-    "No se pudo descargar {} desde GitHub. Revise la conexión a internet del servidor y presione "
-    "«Reintentar»; si vuelve a ocurrir, contacte a APS Conecta."
+    "No se pudo descargar {} desde GitHub. Revisa la conexión a internet del servidor y presiona "
+    "«Reintentar»; si vuelve a ocurrir, contacta a APS Conecta."
 )
 GITHUB_LIMITED = (
-    "GitHub limitó las consultas de este servidor al pedir {}. Presione «Reintentar» en una hora; si "
-    "vuelve a ocurrir, contacte a APS Conecta."
+    "GitHub limitó las consultas de este servidor al pedir {}. Presiona «Reintentar» en una hora; si "
+    "vuelve a ocurrir, contacta a APS Conecta."
 )
 SEED_FAILED = (
-    "Nextcloud no pudo recibir las páginas de la Intranet. Presione «Reintentar»; si vuelve a ocurrir, "
-    "contacte a APS Conecta."
+    "Nextcloud no pudo recibir las páginas de la Intranet. Presiona «Reintentar»; si vuelve a ocurrir, "
+    "contacta a APS Conecta."
 )
 GROUP_ADMIN_FAILED = (
     "Nextcloud no pudo revisar ni asignar los administradores de grupo de las cuentas de cargo. "
-    "Presione «Reintentar»; si vuelve a ocurrir, contacte a APS Conecta."
+    "Presiona «Reintentar»; si vuelve a ocurrir, contacta a APS Conecta."
 )
 UNPACK_FAILED = (
-    "Nextcloud no pudo recibir los archivos de la aplicación. Presione «Reintentar»; si vuelve a ocurrir, "
-    "contacte a APS Conecta."
+    "Nextcloud no pudo recibir los archivos de la aplicación. Presiona «Reintentar»; si vuelve a ocurrir, "
+    "contacta a APS Conecta."
 )
 THEME_FAILED = (
-    "No se pudo instalar el tema de APS Conecta Gestión en el servidor de aplicaciones. Presione "
-    "«Reintentar»; si vuelve a ocurrir, contacte a APS Conecta."
+    "No se pudo instalar el tema de APS Conecta Gestión en el servidor de aplicaciones. Presiona "
+    "«Reintentar»; si vuelve a ocurrir, contacta a APS Conecta."
 )
 NO_BACKUP_PASSWORD = (
     "El contenedor maestro de la suite aún no tiene la contraseña de cifrado de las copias de "
-    "seguridad, que el archivo de contraseñas debe incluir. Presione «Reintentar»; si vuelve a "
-    "ocurrir, contacte a APS Conecta."
+    "seguridad, que el archivo de contraseñas debe incluir. Presiona «Reintentar»; si vuelve a "
+    "ocurrir, contacta a APS Conecta."
 )
 ISSUER_FAILED = (
-    "Nextcloud no pudo verificar ni importar el certificado intermedio del ISP. Presione «Reintentar»; si "
-    "vuelve a ocurrir, contacte a APS Conecta."
+    "Nextcloud no pudo verificar ni importar el certificado intermedio del ISP. Presiona «Reintentar»; si "
+    "vuelve a ocurrir, contacta a APS Conecta."
 )
 MASTERCONTAINER = "nextcloud-aio-mastercontainer"
 NEXTCLOUD = "nextcloud-aio-nextcloud"
@@ -214,7 +214,7 @@ OLLAMA_URL = (
 OLLAMA_API = OLLAMA_URL + "api/"  # Ollama's own API
 SPEECH = "nextcloud-aio-speech"  # the Speech model's container, as community-containers/speech names it
 SPEECH_URL = f"http://{SPEECH}:8000/"  # the Speech model, as Nextcloud reaches it inside the suite
-OLLAMA_FAILED = "«IA» no pudo {}. Presione «Reintentar»; si vuelve a ocurrir, contacte a APS Conecta."
+OLLAMA_FAILED = "«IA» no pudo {}. Presiona «Reintentar»; si vuelve a ocurrir, contacta a APS Conecta."
 PULL_WAIT = 2 * 60 * 60  # seconds a model's pull may take
 
 

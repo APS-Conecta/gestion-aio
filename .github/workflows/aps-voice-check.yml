@@ -1,0 +1,26 @@
+# SPDX-FileCopyrightText: 2026 APS Conecta
+# SPDX-License-Identifier: AGPL-3.0-or-later
+name: APS voice check
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions: {}
+jobs:
+  voice:
+    uses: APS-Conecta/.github/.github/workflows/voice-check.yml@fb0d43e4cf782e0a3e159f519efe03cc2ca9e792 # 2026-12-14
+    permissions:
+      contents: read
+    with:
+      paths: >-
+        aps docs/adr AGENTS.md CONTEXT.md .github/README.md php/containers.json community-containers/caddy/caddy.json
+        community-containers/ollama community-containers/speech
+        php/public/click-handlers.js php/public/containers-form-submit.js php/public/forms.js php/public/log-load.js
+        php/public/second-tab-warning.js php/src/Auth/AuthManager.php php/src/Controller/DockerController.php
+        php/src/Controller/LoginController.php php/src/Cron/BackupNotification.php php/src/Cron/CheckFreeDiskSpace.php
+        php/src/Cron/OutdatedNotification.php php/src/Cron/UpdateNotification.php php/src/Data/ConfigurationManager.php
+        php/src/Docker/DockerActionManager.php php/templates/already-installed.twig
+        php/templates/components/container-state.twig php/templates/containers.twig php/templates/includes/aio-config.twig
+        php/templates/includes/backup-dirs.twig
+        php/templates/includes/community-containers.twig php/templates/includes/optional-containers.twig
+        php/templates/layout.twig php/templates/log.twig php/templates/login.twig php/templates/setup.twig

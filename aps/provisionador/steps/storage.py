@@ -14,20 +14,20 @@ NAME = "Almacenamiento"
 NEEDS = ()
 FOLDER = "aps-conecta/archivos"  # the staff's files folder on the files disk
 GONE = (
-    "El disco elegido para los archivos del personal ya no está en el servidor. Conéctelo y presione "
+    "El disco elegido para los archivos del personal ya no está en el servidor. Conéctalo y presiona "
     "«Reintentar»."
 )
 BACKUP_GONE = (
-    "El disco elegido para la copia de seguridad ya no está en el servidor. Conéctelo y presione "
-    "«Reintentar», o elija otro destino en «Almacenamiento»."
+    "El disco elegido para la copia de seguridad ya no está en el servidor. Conéctalo y presiona "
+    "«Reintentar», o elige otro destino en «Almacenamiento»."
 )
 MOUNTED = "Disco {} montado en {}."
 NOT_MOUNTED = (
-    "El disco {} ya no queda montado en {} en cada arranque del servidor. Presione «Reintentar»; si vuelve a "
-    "ocurrir, contacte a APS Conecta."
+    "El disco {} ya no queda montado en {} en cada arranque del servidor. Presiona «Reintentar»; si vuelve a "
+    "ocurrir, contacta a APS Conecta."
 )
 ELSEWHERE = (
-    "AIO guarda los archivos del personal en {}, no en {}. Presione «Reintentar»; si vuelve a ocurrir, "
+    "AIO guarda los archivos del personal en {}, no en {}. Presiona «Reintentar»; si vuelve a ocurrir, "
     "contacte a APS Conecta."
 )
 

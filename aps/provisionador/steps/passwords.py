@@ -15,7 +15,7 @@ NEEDS = ("start",)
 FILE = "contrasenas.txt"  # in the Provisionador's folder
 ACCOUNTS = "first-passwords.json"  # beside it: each account's name and first password, by its username
 MISSING = (
-    "El archivo de contraseñas del servidor no está completo o pueden leerlo otros usuarios. Presione "
+    "El archivo de contraseñas del servidor no está completo o pueden leerlo otros usuarios. Presiona "
     "«Reintentar»."
 )
 
@@ -52,7 +52,7 @@ def text(context):
     secrets = context.suite.secrets()
     return (
         f"APS Conecta Gestión: contraseñas de https://{context.name}\n"
-        "Guarde este archivo en un lugar seguro y no lo comparta.\n\n"
+        "Guarda este archivo en un lugar seguro y no lo compartas.\n\n"
         "Administrador de la suite\n"
         "  Usuario: admin\n"
         f"  Contraseña: {secrets['administrator']}\n\n"

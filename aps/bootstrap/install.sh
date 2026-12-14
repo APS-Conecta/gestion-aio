@@ -71,7 +71,7 @@ apt_install() {
   export DEBIAN_FRONTEND=noninteractive
   { apt-get -qq -o DPkg::Lock::Timeout=300 update \
       && apt-get -qq -o DPkg::Lock::Timeout=300 install -y --no-install-recommends "$@"; } >/dev/null \
-    || die "no se pudo instalar $* con apt-get. Revise el mensaje anterior y vuelva a ejecutar el instalador."
+    || die "no se pudo instalar $* con apt-get. Revisa el mensaje anterior y vuelve a ejecutar el instalador."
 }
 
 check_host() {
@@ -95,7 +95,7 @@ check_host() {
   fi
   # A new mastercontainer would take the configuration in that volume as its own.
   if command -v docker >/dev/null 2>&1 && docker volume inspect nextcloud_aio_mastercontainer >/dev/null 2>&1; then
-    gaps+=("Docker conserva el volumen nextcloud_aio_mastercontainer de una instalación anterior de Nextcloud All-in-One, que el instalador no toca; elimínelo, o use otro servidor, antes de volver a ejecutar el instalador")
+    gaps+=("Docker conserva el volumen nextcloud_aio_mastercontainer de una instalación anterior de Nextcloud All-in-One, que el instalador no toca; elimínalo, o usa otro servidor, antes de volver a ejecutar el instalador")
   fi
   [ "${#gaps[@]}" -eq 0 ] && return 0
   printf '\nEste servidor no cumple los requisitos de APS Conecta Gestión. No se modificó nada.\n' >&2
@@ -115,11 +115,11 @@ handle_mastercontainer() {
       if [ "$installed" != "$(printf '%s\n' "$installed" "$RELEASE_TAG" | sort -V | tail -n 1)" ]; then
         upgrade_server "$installed"
       else
-        die "este servidor ya tiene APS Conecta Gestión $installed, una versión más nueva que $RELEASE_TAG. Use el instalador de la versión vigente:
+        die "este servidor ya tiene APS Conecta Gestión $installed, una versión más nueva que $RELEASE_TAG. Usa el instalador de la versión vigente:
   curl -fsSL $REPO_URL/releases/latest/download/install.sh | sudo bash
 No se modificó nada."
       fi ;;
-    *) die "este servidor ya tiene otra instalación de Nextcloud All-in-One (imagen $image), que el instalador no toca. Elimínela, o use otro servidor, antes de volver a ejecutar el instalador. No se modificó nada." ;;
+    *) die "este servidor ya tiene otra instalación de Nextcloud All-in-One (imagen $image), que el instalador no toca. Elimínala, o usa otro servidor, antes de volver a ejecutar el instalador. No se modificó nada." ;;
   esac
 }
 
@@ -129,9 +129,9 @@ fetch_and_verify() {
   trap 'rm -rf "$WORK_DIR"' EXIT
   say "Descargando y verificando APS Conecta Gestión $RELEASE_TAG..."
   curl -fsSL --retry 3 -o "$WORK_DIR/$bundle" "$url/$bundle" \
-    || die "no se pudo descargar $url/$bundle. Revise la conexión a internet del servidor y vuelva a ejecutar el instalador."
+    || die "no se pudo descargar $url/$bundle. Revisa la conexión a internet del servidor y vuelve a ejecutar el instalador."
   [ "$(sha256sum "$WORK_DIR/$bundle" | cut -d ' ' -f 1)" = "$BUNDLE_SHA256" ] \
-    || die "el paquete descargado no coincide con su suma de verificación. No se instaló nada; vuelva a ejecutar el instalador."
+    || die "el paquete descargado no coincide con su suma de verificación. No se instaló nada; vuelve a ejecutar el instalador."
 }
 
 # Docker's packages for this system, as "<distribution> <suite>", or nothing when Docker publishes none for it: any
@@ -161,7 +161,7 @@ install_docker() {
   say "Instalando Docker Engine desde los paquetes oficiales de Docker..."
   install -m 0755 -d /etc/apt/keyrings
   curl -fsSL --retry 3 -o /etc/apt/keyrings/docker.asc "https://download.docker.com/linux/$distribution/gpg" \
-    || die "no se pudo descargar la clave de los paquetes de Docker. Revise la conexión a internet del servidor."
+    || die "no se pudo descargar la clave de los paquetes de Docker. Revisa la conexión a internet del servidor."
   chmod a+r /etc/apt/keyrings/docker.asc
   printf 'Types: deb\nURIs: https://download.docker.com/linux/%s\nSuites: %s\nComponents: stable\nSigned-By: /etc/apt/keyrings/docker.asc\n' \
     "$distribution" "$suite" > /etc/apt/sources.list.d/docker.sources
@@ -202,8 +202,8 @@ upgrade_server() {
   need_provisionador_tools
   systemctl stop aps-provisionador.service >/dev/null 2>&1 || true  # this release's code must be the one that resumes
   python3 "$INSTALL_DIR/provisionador/provisionador.py" upgrade \
-    || die "no se pudo preparar la actualización de la suite. Revise el mensaje anterior y vuelva a ejecutar el instalador."
-  say "La suite se actualiza a $RELEASE_TAG. Abra el enlace para ver su progreso; las personas quedan como están."
+    || die "no se pudo preparar la actualización de la suite. Revisa el mensaje anterior y vuelve a ejecutar el instalador."
+  say "La suite se actualiza a $RELEASE_TAG. Abre el enlace para ver su progreso; las personas quedan como están."
 }
 
 # The Provisionador is a systemd service on the host, with the host's Python: no third image of ours.
@@ -213,7 +213,7 @@ need_provisionador_tools() {
   for c in python3 openssl qrencode; do command -v "$c" >/dev/null 2>&1 || missing+=("$c"); done
   if [ "${#missing[@]}" -gt 0 ]; then
     command -v apt-get >/dev/null 2>&1 \
-      || die "instale ${missing[*]} con el gestor de paquetes de este sistema y vuelva a ejecutar el instalador."
+      || die "instala ${missing[*]} con el gestor de paquetes de este sistema y vuelve a ejecutar el instalador."
     apt_install "${missing[@]}"
   fi
 }
@@ -235,7 +235,7 @@ WantedBy=multi-user.target
 EOF
   systemctl daemon-reload
   systemctl enable --now aps-provisionador.service >/dev/null 2>&1 \
-    || die "no se pudo iniciar el Provisionador. Revise su registro con: journalctl -u aps-provisionador"
+    || die "no se pudo iniciar el Provisionador. Revisa su registro con: journalctl -u aps-provisionador"
 }
 
 # The name «Dirección» claimed follows the server's inside address: every 10 minutes the host publishes it with
@@ -265,7 +265,7 @@ WantedBy=timers.target
 EOF
   systemctl daemon-reload
   systemctl enable --now aps-address.timer >/dev/null 2>&1 \
-    || die "no se pudo activar la publicación de la dirección interna. Revise: systemctl status aps-address.timer"
+    || die "no se pudo activar la publicación de la dirección interna. Revisa: systemctl status aps-address.timer"
 }
 
 # The store's apps update nightly after AIO's backup window: Nextcloud's own update command runs once the suite
@@ -294,7 +294,7 @@ WantedBy=timers.target
 EOF
   systemctl daemon-reload
   systemctl enable --now aps-apps.timer >/dev/null 2>&1 \
-    || die "no se pudo activar la actualización nocturna de las aplicaciones. Revise: systemctl status aps-apps.timer"
+    || die "no se pudo activar la actualización nocturna de las aplicaciones. Revisa: systemctl status aps-apps.timer"
 }
 
 # The link carries the wizard's secret: it goes to this console only.
@@ -306,9 +306,9 @@ print_link() {
 main() {
   local image="" volume=no
   [ "$(id -u)" -eq 0 ] \
-    || die "ejecute el instalador como administrador: curl -fsSL $REPO_URL/releases/latest/download/install.sh | sudo bash"
+    || die "ejecuta el instalador como administrador: curl -fsSL $REPO_URL/releases/latest/download/install.sh | sudo bash"
   if [ -z "$RELEASE_TAG" ] || [ -z "$BUNDLE_SHA256" ]; then
-    die "este archivo es la copia del repositorio y no trae la suma del paquete. Use el instalador publicado en $REPO_URL/releases"
+    die "este archivo es la copia del repositorio y no trae la suma del paquete. Usa el instalador publicado en $REPO_URL/releases"
   fi
   if command -v docker >/dev/null 2>&1; then
     image="$(docker container inspect -f '{{.Config.Image}}' nextcloud-aio-mastercontainer 2>/dev/null || true)"
