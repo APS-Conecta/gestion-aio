@@ -31,6 +31,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import time
 import urllib.error
 import urllib.request
 import wave
@@ -85,6 +86,9 @@ PEOPLE = (
         "no",
     ),
 )
+# On AIO's page: its passphrase, as its first-run page shows it, and the passwords AIO shows, or the operator types in
+# its restore form; every screenshot of the page masks them.
+AIO_SECRETS = "#initial-password, #initial-nextcloud-password, #borg-backup-password, input[name=borg_restore_password]"
 XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 # The fixed viewport of the checks' evidence screenshots.
 SHOT_VIEWPORT = {"width": 1280, "height": 900}
@@ -154,6 +158,13 @@ def aio_file(name):
     """One of AIO's files on the machine, as its mastercontainer holds it."""
     return machine(
         f"sudo docker exec nextcloud-aio-mastercontainer cat {AIO_DATA}/{name}"
+    )
+
+
+def aio_certificate():
+    """AIO's own :8080 certificate, as the machine serves it to itself, for a check to pin."""
+    return machine(
+        "openssl s_client -connect 127.0.0.1:8080 -noservername < /dev/null 2> /dev/null | openssl x509"
     )
 
 
@@ -276,6 +287,21 @@ def as_person(user, password, method, url, body=None, headers=None):
             return answer.status, answer.read()
     except urllib.error.HTTPError as error:
         return error.code, error.read()
+
+
+def as_person_when_up(user, password, method, url, body, deadline, waiting=None):
+    """What `as_person` answers once the suite answers at `url` with its certificate: a connection that fails is tried
+    again every 10 seconds until `deadline` (time.monotonic()), each failure shown first to `waiting`, which may fail the
+    check with its own reason."""
+    while True:
+        try:
+            return as_person(user, password, method, url, body)
+        except OSError as error:
+            if waiting:
+                waiting(error)
+            if time.monotonic() > deadline:
+                sys.exit(f"{url} does not answer with its certificate: {error}")
+            time.sleep(10)
 
 
 def node_id(user, password, url):
