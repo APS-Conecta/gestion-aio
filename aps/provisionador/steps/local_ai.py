@@ -165,7 +165,7 @@ DISABLED = (
 )
 SPEECH_STOPPED = (
     "El contenedor del modelo de voz no está en ejecución. Presiona «Reintentar»; si vuelve a ocurrir, "
-    "contacte a APS Conecta."
+    "contacta a APS Conecta."
 )
 SPEECH_STILL_ON = (
     "El modelo de voz sigue instalado aunque el servidor tiene {} GiB de memoria y se requieren al "
@@ -173,7 +173,7 @@ SPEECH_STILL_ON = (
 )
 IA_DISABLED = (
     "La aplicación «IA» no está activada en Nextcloud. Presiona «Reintentar»; si vuelve a ocurrir, "
-    "contacte a APS Conecta."
+    "contacta a APS Conecta."
 )
 READY = "«IA»: el modelo {} y el modelo de voz quedaron listos."
 READY_WITHOUT_SPEECH = "«IA»: el modelo {} quedó listo; el modelo de voz no corre."

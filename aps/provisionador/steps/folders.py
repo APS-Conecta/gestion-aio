@@ -18,7 +18,7 @@ NEEDS = ("groups",)
 MISSING = "Faltan estas carpetas de equipo: {}. Presiona «Reintentar»; si vuelve a ocurrir, contacta a APS Conecta."
 WRONG = (
     "Estas carpetas de equipo no tienen los permisos declarados: {}. Presiona «Reintentar»; si vuelve a ocurrir, "
-    "contacte a APS Conecta."
+    "contacta a APS Conecta."
 )
 KIND = "folder_grants"  # in the record: the groups the step granted permissions in each folder, by its mount point
 

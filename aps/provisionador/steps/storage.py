@@ -28,7 +28,7 @@ NOT_MOUNTED = (
 )
 ELSEWHERE = (
     "AIO guarda los archivos del personal en {}, no en {}. Presiona «Reintentar»; si vuelve a ocurrir, "
-    "contacte a APS Conecta."
+    "contacta a APS Conecta."
 )
 
 

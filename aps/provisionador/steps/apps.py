@@ -63,7 +63,7 @@ MISPACKED = (
 )
 DISABLED = (
     "Estas aplicaciones no están activadas en Nextcloud: {}. Presiona «Reintentar»; si vuelve a ocurrir, "
-    "contacte a APS Conecta."
+    "contacta a APS Conecta."
 )
 
 
