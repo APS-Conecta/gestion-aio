@@ -30,11 +30,11 @@ NEW = {
     "enabled": True,
 }  # an account that does not exist yet
 MISSING = (
-    "Las cuentas de estas personas no quedaron como las declara «Equipos»: {}. Presione «Reintentar»; si "
-    "vuelve a ocurrir, contacte a APS Conecta."
+    "Las cuentas de estas personas no quedaron como las declara «Equipos»: {}. Presiona «Reintentar»; si "
+    "vuelve a ocurrir, contacta a APS Conecta."
 )
-WRONG = "La planilla del personal tiene errores. Corríjalos en «Equipos» y presione «Reintentar»."
-CHANGED = "El personal cambió en «Equipos» después de aplicarse. Presione «Reintentar» para aplicar los cambios."
+WRONG = "La planilla del personal tiene errores. Corrígelos en «Equipos» y presiona «Reintentar»."
+CHANGED = "El personal cambió en «Equipos» después de aplicarse. Presiona «Reintentar» para aplicar los cambios."
 OWNED = True  # after «Listo» the Users page owns the people: an upgrade keeps this step green, never re-running it
 
 

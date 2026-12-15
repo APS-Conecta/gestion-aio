@@ -125,7 +125,7 @@ TOO_SMALL = (
 ).format(MINIMUM["memory_gib"])
 BELOW_MINIMUM = (
     TOO_SMALL
-    + " Desactívela en «Revisar», o amplíe el servidor y presione «Reintentar»."
+    + " Desactívala en «Revisar», o amplía el servidor y presiona «Reintentar»."
 )
 BELOW = (
     "El servidor tiene {} GiB de memoria y «IA» necesita al menos {} GiB: la actualización mantiene el motor tal "
@@ -133,47 +133,47 @@ BELOW = (
 )
 NO_SPEECH = (
     "«IA»: el modelo de voz no se instala: el servidor tiene {} GiB de memoria y se requieren al menos "
-    "{} GiB. Amplíe la memoria del servidor y presione «Reintentar» para instalarlo."
+    "{} GiB. Amplía la memoria del servidor y presiona «Reintentar» para instalarlo."
 )
 SPEECH_YES = "El modelo de voz se instalará."
 SPEECH_NO = "El modelo de voz no se instalará: el servidor tiene {} GiB de memoria y se requieren al menos {} GiB."
-SILENT = "«IA» no responde. Presione «Reintentar» en unos minutos; si vuelve a ocurrir, contacte a APS Conecta."
+SILENT = "«IA» no responde. Presiona «Reintentar» en unos minutos; si vuelve a ocurrir, contacta a APS Conecta."
 PULLING = "«IA»: se descarga el modelo {}; puede tardar varios minutos."
 MOVED = (
     "El modelo {} que publica Ollama ya no es el que fija esta versión de APS Conecta Gestión, y «IA» no "
-    "lo usa. Contacte a APS Conecta."
+    "lo usa. Contacta a APS Conecta."
 )
 STOPPED = (
-    "El contenedor de «IA» no está en ejecución. Presione «Reintentar»; si vuelve a ocurrir, contacte a APS "
+    "El contenedor de «IA» no está en ejecución. Presiona «Reintentar»; si vuelve a ocurrir, contacta a APS "
     "Conecta."
 )
 MISSING = (
-    "Ollama ya no tiene el modelo {} en la versión que fija APS Conecta Gestión. Presione «Reintentar»; si "
-    "vuelve a ocurrir, contacte a APS Conecta."
+    "Ollama ya no tiene el modelo {} en la versión que fija APS Conecta Gestión. Presiona «Reintentar»; si "
+    "vuelve a ocurrir, contacta a APS Conecta."
 )
 UNBUILT = (
-    "Ollama ya no tiene el modelo {} con el número de procesadores de este servidor. Presione «Reintentar»; si "
-    "vuelve a ocurrir, contacte a APS Conecta."
+    "Ollama ya no tiene el modelo {} con el número de procesadores de este servidor. Presiona «Reintentar»; si "
+    "vuelve a ocurrir, contacta a APS Conecta."
 )
 STILL_ON = (
-    "«IA» sigue activa aunque se desactivó en «Revisar». Presione «Reintentar»; si vuelve a ocurrir, contacte a "
+    "«IA» sigue activa aunque se desactivó en «Revisar». Presiona «Reintentar»; si vuelve a ocurrir, contacta a "
     "APS Conecta."
 )
 DISABLED = (
-    "El conector de «IA» no está activado en Nextcloud. Presione «Reintentar»; si vuelve a ocurrir, contacte a "
+    "El conector de «IA» no está activado en Nextcloud. Presiona «Reintentar»; si vuelve a ocurrir, contacta a "
     "APS Conecta."
 )
 SPEECH_STOPPED = (
-    "El contenedor del modelo de voz no está en ejecución. Presione «Reintentar»; si vuelve a ocurrir, "
-    "contacte a APS Conecta."
+    "El contenedor del modelo de voz no está en ejecución. Presiona «Reintentar»; si vuelve a ocurrir, "
+    "contacta a APS Conecta."
 )
 SPEECH_STILL_ON = (
     "El modelo de voz sigue instalado aunque el servidor tiene {} GiB de memoria y se requieren al "
-    "menos {} GiB. Presione «Reintentar»; si vuelve a ocurrir, contacte a APS Conecta."
+    "menos {} GiB. Presiona «Reintentar»; si vuelve a ocurrir, contacta a APS Conecta."
 )
 IA_DISABLED = (
-    "La aplicación «IA» no está activada en Nextcloud. Presione «Reintentar»; si vuelve a ocurrir, "
-    "contacte a APS Conecta."
+    "La aplicación «IA» no está activada en Nextcloud. Presiona «Reintentar»; si vuelve a ocurrir, "
+    "contacta a APS Conecta."
 )
 READY = "«IA»: el modelo {} y el modelo de voz quedaron listos."
 READY_WITHOUT_SPEECH = "«IA»: el modelo {} quedó listo; el modelo de voz no corre."

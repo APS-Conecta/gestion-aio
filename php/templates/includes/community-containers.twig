@@ -1,13 +1,13 @@
 <h2>Contenedores de la comunidad</h2>
-<p>En esta sección puede activar o desactivar contenedores opcionales de la comunidad, que no se incluyen por defecto en la instalación principal. Los aporta la comunidad, pueden ser útiles para distintos fines y se integran automáticamente en las copias de seguridad y las actualizaciones de AIO.</p>
-<p><strong>⚠️ Precaución: </strong>los contenedores de la comunidad los mantiene la comunidad y no son parte oficial de APS Conecta Gestión. Algunos pueden no ser compatibles con su sistema, no funcionar como se espera o dejar de mantenerse. Úselos bajo su propio riesgo. Lea la documentación de cada contenedor antes de agregarlo, ya que algunos son incompatibles entre sí. ¡Nunca los agregue todos a la vez!</p>
+<p>En esta sección puedes activar o desactivar contenedores opcionales de la comunidad, que no se incluyen por defecto en la instalación principal. Los aporta la comunidad, pueden ser útiles para distintos fines y se integran automáticamente en las copias de seguridad y las actualizaciones de AIO.</p>
+<p><strong>⚠️ Precaución: </strong>los contenedores de la comunidad los mantiene la comunidad y no son parte oficial de APS Conecta Gestión. Algunos pueden no ser compatibles con tu sistema, no funcionar como se espera o dejar de mantenerse. Úsalos bajo tu propio riesgo. Lee la documentación de cada contenedor antes de agregarlo, ya que algunos son incompatibles entre sí. ¡Nunca los agregues todos a la vez!</p>
 {% if is_desec_domain == true %}
     {% include 'includes/desec-domain-notice.twig' %}
 {% endif %}
 {% if isAnyRunning == true %}
-    <p><strong>Tenga en cuenta:</strong> solo puede activar o desactivar las opciones de abajo cuando sus contenedores estén detenidos.</p>
+    <p><strong>Ten en cuenta:</strong> solo puedes activar o desactivar las opciones de abajo cuando tus contenedores estén detenidos.</p>
 {% else %}
-    <p><strong>Tenga en cuenta:</strong> guarde sus cambios con <strong>Guardar cambios</strong>, bajo la lista de contenedores de la comunidad. Los cambios no se guardan automáticamente.</p>
+    <p><strong>Ten en cuenta:</strong> guarda tus cambios con <strong>Guardar cambios</strong>, bajo la lista de contenedores de la comunidad. Los cambios no se guardan automáticamente.</p>
 {% endif %}
 <details>
     <summary>Mostrar u ocultar los contenedores de la comunidad disponibles</summary>
@@ -40,6 +40,6 @@
             </p>
         {% endfor %}
 
-        <input id="community-form-submit" type="submit" value="Guardar cambios" data-confirm='¿Está seguro de que leyó la documentación de todos los contenedores de la comunidad que activó? Si no, no continúe, ya que esto podría dañar su instancia.' />
+        <input id="community-form-submit" type="submit" value="Guardar cambios" data-confirm='¿Estás seguro de que leíste la documentación de todos los contenedores de la comunidad que activaste? Si no, no continúes, ya que esto podría dañar tu instancia.' />
     </form>
 </details>

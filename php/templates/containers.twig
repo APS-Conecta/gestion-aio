@@ -68,7 +68,7 @@
             {% if is_daily_backup_running == true %}
                 <p><span class="status running"></span> Copia de seguridad diaria en ejecución. (<a href="log?id=nextcloud-aio-mastercontainer" target="_blank">Registros del mastercontainer</a>) (<a href="log?id=nextcloud-aio-borgbackup" target="_blank">Registros del contenedor de copias de seguridad</a>)</p>
                 {% if automatic_updates == true %}
-                    <p>Si la copia de seguridad es exitosa, se actualizarán sus contenedores, el mastercontainer y, los sábados, las aplicaciones de APS Conecta Gestión.</p>
+                    <p>Si la copia de seguridad es exitosa, se actualizarán tus contenedores, el mastercontainer y, los sábados, las aplicaciones de APS Conecta Gestión.</p>
                     {% if is_mastercontainer_update_available == true %}
                         <p>Cuando el mastercontainer se actualice, se reiniciará y no estará disponible por un momento. (<a href="log?id=nextcloud-aio-watchtower" target="_blank">Registros</a>)</p>
                     {% endif %}
@@ -76,21 +76,21 @@
                 {% if has_update_available == false %}
                     <p>Todo el proceso no debería tardar más de unos minutos.</p>
                 {% elseif automatic_updates == true %}
-                    <p>Todo el proceso puede tardar un rato, ya que se actualizarán sus contenedores.</p>
+                    <p>Todo el proceso puede tardar un rato, ya que se actualizarán tus contenedores.</p>
                 {% endif %}
                 <p><a href="" class="button reload">Recargar ↻</a></p>
-                <p>Si la copia de seguridad diaria queda atascada, puede destrabarla ejecutando <strong>sudo docker exec nextcloud-aio-mastercontainer rm /mnt/docker-aio-config/data/daily_backup_running</strong> y luego recargando esta interfaz.</p>
+                <p>Si la copia de seguridad diaria queda atascada, puedes destrabarla ejecutando <strong>sudo docker exec nextcloud-aio-mastercontainer rm /mnt/docker-aio-config/data/daily_backup_running</strong> y luego recargando esta interfaz.</p>
             {% elseif isWatchtowerRunning == true %}
-                <p><span class="status running"></span> Actualización del mastercontainer en curso. Cuando termine, el mastercontainer se reiniciará y no estará disponible por un momento. Espere a que finalice. (<a href="log?id=nextcloud-aio-watchtower" target="_blank">Registros</a>)</p>
+                <p><span class="status running"></span> Actualización del mastercontainer en curso. Cuando termine, el mastercontainer se reiniciará y no estará disponible por un momento. Espera a que finalice. (<a href="log?id=nextcloud-aio-watchtower" target="_blank">Registros</a>)</p>
                 <p><a href="" class="button reload">Recargar ↻</a></p>
             {% else %}
                 {% if is_backup_container_running == false and domain == "" %}
                     {% if isDomaincheckRunning == false %}
                         <h2>El contenedor domaincheck no está en ejecución</h2>
-                        <p>Esto no es lo esperado. Lo más probable es que el puerto {{ apache_port }} ya esté en uso en su servidor. Revise los registros del mastercontainer y del contenedor domaincheck para obtener más pistas. Debería poder resolverlo ajustando APACHE_PORT según la <strong><a target="_blank" href="https://github.com/nextcloud/all-in-one/blob/main/reverse-proxy.md">documentación del proxy inverso</a></strong>. Consejo: revise con detalle el comando docker run modificado de AIO.</p>
+                        <p>Esto no es lo esperado. Lo más probable es que el puerto {{ apache_port }} ya esté en uso en tu servidor. Revisa los registros del mastercontainer y del contenedor domaincheck para obtener más pistas. Deberías poder resolverlo ajustando APACHE_PORT según la <strong><a target="_blank" href="https://github.com/nextcloud/all-in-one/blob/main/reverse-proxy.md">documentación del proxy inverso</a></strong>. Consejo: revisa con detalle el comando docker run modificado de AIO.</p>
                     {% elseif is_mastercontainer_update_available == true %}
                         <h2>Actualización del mastercontainer</h2>
-                        <p>⚠️ Hay una actualización del mastercontainer disponible. Haga clic en el botón de abajo para actualizarlo. Después podrá continuar con la configuración.</p>
+                        <p>⚠️ Hay una actualización del mastercontainer disponible. Haz clic en el botón de abajo para actualizarlo. Después podrás continuar con la configuración.</p>
                         <form method="POST" action="api/docker/watchtower" target="overlay-log">
                             <input type="hidden" name="{{csrf.keys.name}}" value="{{csrf.name}}">
                             <input type="hidden" name="{{csrf.keys.value}}" value="{{csrf.value}}">
@@ -99,20 +99,20 @@
                     {% else %}
                         {% if not hasBackupLocation %}
                             <p>Instala y mantiene APS Conecta Gestión en este servidor: archivos, oficina y las aplicaciones APS, con respaldo diario y actualizaciones en conjunto.</p>
-                            <p>Puede crear una instancia nueva de AIO o restaurar una instancia anterior de AIO desde una copia de seguridad. Vea las dos secciones siguientes.</p>
+                            <p>Puedes crear una instancia nueva de AIO o restaurar una instancia anterior de AIO desde una copia de seguridad. Revisa las dos secciones siguientes.</p>
                             {{ include('includes/aio-config.twig') }}
                             <h2>Instancia nueva de AIO</h2>
                             {% if apache_port == '443' %}
-                                <p>AIO está actualmente en «modo normal», lo que significa que gestiona él mismo el proxy TLS. Esto también significa que no puede instalarse detrás de un servidor web o un proxy inverso (como Apache, Nginx, Caddy, Cloudflare Tunnel, entre otros). Si desea ejecutar AIO detrás de un servidor web o un proxy inverso, vea la <strong><a target="_blank" href="https://github.com/nextcloud/all-in-one/blob/main/reverse-proxy.md">documentación del proxy inverso</a></strong>. Consejo: revise con detalle el comando docker run modificado de AIO.</p>
+                                <p>AIO está actualmente en «modo normal», lo que significa que gestiona él mismo el proxy TLS. Esto también significa que no puede instalarse detrás de un servidor web o un proxy inverso (como Apache, Nginx, Caddy, Cloudflare Tunnel, entre otros). Si deseas ejecutar AIO detrás de un servidor web o un proxy inverso, consulta la <strong><a target="_blank" href="https://github.com/nextcloud/all-in-one/blob/main/reverse-proxy.md">documentación del proxy inverso</a></strong>. Consejo: revisa con detalle el comando docker run modificado de AIO.</p>
                             {% else %}
                                 <p>AIO está actualmente en «modo proxy inverso», lo que significa que puede instalarse detrás de un servidor web o un proxy inverso (como Apache, Nginx, Caddy, Cloudflare Tunnel, entre otros) y no gestiona él mismo el proxy TLS.</p>
                             {% endif %}
-                            <p>Escriba el dominio que se utilizará para APS Conecta Gestión y envíelo.</p>
+                            <p>Escribe el dominio que se utilizará para APS Conecta Gestión y envíalo.</p>
                             {% if skip_domain_validation == true %}
-                                <p><strong>Tenga en cuenta:</strong> la validación del dominio está desactivada, por lo que aquí se aceptará cualquier dominio. Asegúrese de no cometer un error de tipeo, ya que no podrá cambiarlo después.</p>
+                                <p><strong>Ten en cuenta:</strong> la validación del dominio está desactivada, por lo que aquí se aceptará cualquier dominio. Asegúrate de no cometer un error de tipeo, ya que no podrás cambiarlo después.</p>
                             {% endif %}
                             <form method="POST" action="api/configuration" class="xhr">
-                                <input type="text" id="domain" name="domain" value="{{ domain }}" placeholder="gestion.su-establecimiento.cl"/>
+                                <input type="text" id="domain" name="domain" value="{{ domain }}" placeholder="gestion.tu-establecimiento.cl"/>
                                 <input type="hidden" name="{{csrf.keys.name}}" value="{{csrf.name}}">
                                 <input type="hidden" name="{{csrf.keys.value}}" value="{{csrf.value}}">
                                 {% if skip_domain_validation == true %}
@@ -122,10 +122,10 @@
                             </form>
 
                             <details>
-                                <summary>¿No tiene un dominio? Obtenga uno gratuito de deSEC</summary>
-                                <p><a target="_blank" href="https://desec.io">deSEC</a> ofrece subdominios DNS dinámicos gratuitos bajo <strong>dedyn.io</strong>. AIO puede registrar por usted una cuenta y un subdominio automáticamente. Haga clic en el botón de abajo para comenzar; el registro se abre en una ventana pequeña, para que pueda ajustar los datos y completar la verificación del correo sin perder esta página. Al terminar, esta página se recarga con su nuevo dominio configurado. (Para que su instancia sea accesible públicamente, además debe asegurarse de que el puerto 443 esté abierto en el firewall de su servidor y, si corresponde, de que su router lo reenvíe a su servidor. Más abajo encontrará detalles sobre el reenvío de puertos).</p>
+                                <summary>¿No tienes un dominio? Obtén uno gratuito de deSEC</summary>
+                                <p><a target="_blank" href="https://desec.io">deSEC</a> ofrece subdominios DNS dinámicos gratuitos bajo <strong>dedyn.io</strong>. AIO puede registrarte una cuenta y un subdominio automáticamente. Haz clic en el botón de abajo para comenzar; el registro se abre en una ventana pequeña, para que puedas ajustar los datos y completar la verificación del correo sin perder esta página. Al terminar, esta página se recarga con tu nuevo dominio configurado. (Para que tu instancia sea accesible públicamente, además debes asegurarte de que el puerto 443 esté abierto en el firewall de tu servidor y, si corresponde, de que tu router lo reenvíe a tu servidor. Más abajo encontrarás detalles sobre el reenvío de puertos).</p>
                                 {% if desec_awaiting_verification or desec_account_registered %}
-                                    <p>⚠️ Ya hay un registro de deSEC en curso para <strong>{{ desec_email }}</strong>, pero aún no termina. Haga clic en el botón de abajo para continuarlo.</p>
+                                    <p>⚠️ Ya hay un registro de deSEC en curso para <strong>{{ desec_email }}</strong>, pero aún no termina. Haz clic en el botón de abajo para continuarlo.</p>
                                     <button type="button" class="button" data-desec-open>Continuar el registro en deSEC</button>
                                 {% else %}
                                     <button type="button" class="button" data-desec-open>Registrar un dominio gratuito con deSEC</button>
@@ -140,22 +140,22 @@
                             <script type="text/javascript" src="desec-modal.js"></script>
 
                             {% if skip_domain_validation == false %}
-                                <p>Asegúrese de que este servidor sea accesible en el puerto 443 (que el puerto 443/tcp esté abierto o reenviado en su firewall o router, y también el 443/udp si desea activar http3) y de que haya configurado correctamente el DNS del dominio que ingrese (establezca el registro A en su dirección IPv4 pública y, si necesita IPv6, el registro AAAA en su dirección IPv6 pública; un registro CNAME también es posible). Si su dominio no es aceptado, verá sugerencias sobre el problema en la esquina superior derecha.</p>
+                                <p>Asegúrate de que este servidor sea accesible en el puerto 443 (que el puerto 443/tcp esté abierto o reenviado en tu firewall o router, y también el 443/udp si deseas activar http3) y de que hayas configurado correctamente el DNS del dominio que ingreses (establece el registro A en tu dirección IPv4 pública y, si necesitas IPv6, el registro AAAA en tu dirección IPv6 pública; un registro CNAME también es posible). Si tu dominio no es aceptado, verás sugerencias sobre el problema en la esquina superior derecha.</p>
                                 <details>
-                                    <summary>Haga clic aquí para ver más sugerencias</summary>
-                                    <p>Si aún no tiene un dominio, la opción más sencilla es registrar el <strong>dominio gratuito de deSEC</strong> de esta página. También puede obtener un dominio gratuito de duckdns.org u otros, o usar <a target="_blank" href="https://github.com/nextcloud/all-in-one/discussions/6817">Tailscale</a>.</p>
-                                    <p>Si tiene una dirección IP pública dinámica, puede usar, por ejemplo, <a target="_blank" href="https://ddclient.net/">DDclient</a> con un proveedor de dominios compatible para actualizar el DNS.</p>
-                                    <p>Si solo desea instalar AIO de forma local, sin exponerlo a internet, o si no puede hacerlo, siga <a target="_blank" href="https://github.com/nextcloud/all-in-one/blob/main/local-instance.md">esta documentación</a>.</p>
-                                    <p>Si usa Cloudflare Proxy para su dominio, desactive temporalmente la función Proxy, ya que podría bloquear los intentos de validación del dominio.</p>
+                                    <summary>Haz clic aquí para ver más sugerencias</summary>
+                                    <p>Si aún no tienes un dominio, la opción más sencilla es registrar el <strong>dominio gratuito de deSEC</strong> de esta página. También puedes obtener un dominio gratuito de duckdns.org u otros, o usar <a target="_blank" href="https://github.com/nextcloud/all-in-one/discussions/6817">Tailscale</a>.</p>
+                                    <p>Si tienes una dirección IP pública dinámica, puedes usar, por ejemplo, <a target="_blank" href="https://ddclient.net/">DDclient</a> con un proveedor de dominios compatible para actualizar el DNS.</p>
+                                    <p>Si solo deseas instalar AIO de forma local, sin exponerlo a internet, o si no puedes hacerlo, sigue <a target="_blank" href="https://github.com/nextcloud/all-in-one/blob/main/local-instance.md">esta documentación</a>.</p>
+                                    <p>Si usas Cloudflare Proxy para tu dominio, desactiva temporalmente la función Proxy, ya que podría bloquear los intentos de validación del dominio.</p>
                                     {% if apache_port != '443' %}
-                                        <p>Si su dominio no es aceptado, vea <a target="_blank" href="https://github.com/nextcloud/all-in-one/blob/main/reverse-proxy.md#how-to-debug">estos pasos</a> para diagnosticar el problema.</p>
+                                        <p>Si tu dominio no es aceptado, consulta <a target="_blank" href="https://github.com/nextcloud/all-in-one/blob/main/reverse-proxy.md#how-to-debug">estos pasos</a> para diagnosticar el problema.</p>
                                     {% endif %}
-                                    <p><strong>Sugerencia:</strong> si la validación del dominio falla, pero está completamente seguro de que configuró todo correctamente, puede omitir la validación del dominio siguiendo <a target="_blank" href="https://github.com/nextcloud/all-in-one#how-to-skip-the-domain-validation">esta documentación</a>.</p>
+                                    <p><strong>Sugerencia:</strong> si la validación del dominio falla, pero estás completamente seguro de que configuraste todo correctamente, puedes omitir la validación del dominio siguiendo <a target="_blank" href="https://github.com/nextcloud/all-in-one#how-to-skip-the-domain-validation">esta documentación</a>.</p>
                                 </details>
                             {% endif %}
 
                             <h2>Restaurar una instancia anterior de AIO desde una copia de seguridad</h2>
-                            <p>Como alternativa, puede restaurar una instancia anterior de AIO desde una copia de seguridad.</p>
+                            <p>Como alternativa, puedes restaurar una instancia anterior de AIO desde una copia de seguridad.</p>
                         {% endif %}
 
                         {% if is_instance_restore_attempt == false %}
@@ -164,31 +164,31 @@
                                     {% if backup_exit_code > 0 %}
                                         <p><span class="status error"></span> ¡Falló la última {{ backupModeName }}! (<a href="log?id=nextcloud-aio-borgbackup" target="_blank">Registros</a>)</p>
                                         {% if borg_backup_mode == 'test' %}
-                                            <p>Ajuste la ruta o la contraseña de cifrado para que funcione.</p>
+                                            <p>Ajusta la ruta o la contraseña de cifrado para que funcione.</p>
                                         {% elseif borg_backup_mode == 'check' %}
-                                            <p>El archivo de la copia de seguridad parece estar dañado. Intente usar otro archivo de copia de seguridad intacto o intente repararlo siguiendo <a target="_blank" href="https://borgbackup.readthedocs.io/en/stable/faq.html#i-get-an-integrityerror-or-similar-what-now"><strong>esta documentación</strong></a></p>
+                                            <p>El archivo de la copia de seguridad parece estar dañado. Intenta usar otro archivo de copia de seguridad intacto o intenta repararlo siguiendo <a target="_blank" href="https://borgbackup.readthedocs.io/en/stable/faq.html#i-get-an-integrityerror-or-similar-what-now"><strong>esta documentación</strong></a></p>
                                             <details>
                                                 <summary>Mostrar la opción de reparación</summary>
-                                                <p>A continuación está la opción para reparar la integridad de su copia de seguridad. <strong>Tenga en cuenta:</strong> úsela solo después de haber leído la documentación anterior. (Ejecutará por usted el comando 'borg check --repair').</p>
+                                                <p>A continuación está la opción para reparar la integridad de tu copia de seguridad. <strong>Ten en cuenta:</strong> úsala solo después de haber leído la documentación anterior. (Ejecutará por ti el comando 'borg check --repair').</p>
                                                 <form method="POST" action="api/docker/backup-check-repair" target="overlay-log">
                                                     <input type="hidden" name="{{csrf.keys.name}}" value="{{csrf.name}}">
                                                     <input type="hidden" name="{{csrf.keys.value}}" value="{{csrf.value}}">
-                                                    <input type="submit" value="Comprobar y reparar la integridad de la copia de seguridad" data-confirm='¿Comprobar y reparar la integridad de la copia de seguridad? ¿Está seguro de que desea comprobar y reparar la integridad de la copia de seguridad? Esto solo debería hacerse después de leer la documentación mencionada.'/>
+                                                    <input type="submit" value="Comprobar y reparar la integridad de la copia de seguridad" data-confirm='¿Comprobar y reparar la integridad de la copia de seguridad? ¿Estás seguro de que deseas comprobar y reparar la integridad de la copia de seguridad? Esto solo debería hacerse después de leer la documentación mencionada.'/>
                                                 </form>
                                             </details>
                                         {% endif %}
                                     {% elseif backup_exit_code == 0 %}
                                         <p><span class="status success"></span> ¡La última {{ backupModeName }} fue exitosa! (<a href="log?id=nextcloud-aio-borgbackup" target="_blank">Registros</a>)</p>
                                         {% if borg_backup_mode == 'test' %}
-                                            <p>Si lo desea, compruebe a continuación la integridad del archivo de la copia de seguridad antes de iniciar la restauración, para asegurarse de que funcione. Sin embargo, esto puede tardar mucho según el tamaño del archivo y no es obligatorio.</p>
+                                            <p>Si lo deseas, comprueba a continuación la integridad del archivo de la copia de seguridad antes de iniciar la restauración, para asegurarte de que funcione. Sin embargo, esto puede tardar mucho según el tamaño del archivo y no es obligatorio.</p>
                                             <form method="POST" action="api/docker/backup-check" target="overlay-log">
                                                 <input type="hidden" name="{{csrf.keys.name}}" value="{{csrf.name}}">
                                                 <input type="hidden" name="{{csrf.keys.value}}" value="{{csrf.value}}">
                                                 <input type="submit" value="Comprobar la integridad de la copia de seguridad"/>
                                             </form>
                                         {% endif %}
-                                        <p>Elija la copia de seguridad que desea restaurar y haga clic en el botón de abajo para restaurarla. Esto restaurará toda la instancia de AIO. Tenga en cuenta que se conservará la frase de contraseña actual de AIO y que la frase de contraseña anterior no se restaurará desde la copia de seguridad.</p>
-                                        <p><strong>Importante:</strong> si la copia de seguridad que desea restaurar contenía algún <a target="_blank" href="https://github.com/nextcloud/all-in-one/tree/main/community-containers#community-containers">contenedor de la comunidad</a>, debe restaurar la misma copia una segunda vez después de este intento, para que los datos del contenedor de la comunidad también se restauren correctamente.</p>
+                                        <p>Elige la copia de seguridad que deseas restaurar y haz clic en el botón de abajo para restaurarla. Esto restaurará toda la instancia de AIO. Ten en cuenta que se conservará la frase de contraseña actual de AIO y que la frase de contraseña anterior no se restaurará desde la copia de seguridad.</p>
+                                        <p><strong>Importante:</strong> si la copia de seguridad que deseas restaurar contenía algún <a target="_blank" href="https://github.com/nextcloud/all-in-one/tree/main/community-containers#community-containers">contenedor de la comunidad</a>, debes restaurar la misma copia una segunda vez después de este intento, para que los datos del contenedor de la comunidad también se restauren correctamente.</p>
                                         <form method="POST" action="api/docker/restore" target="overlay-log" id="restore_selection">
                                             <input type="hidden" name="{{csrf.keys.name}}" value="{{csrf.name}}">
                                             <input type="hidden" name="{{csrf.keys.value}}" value="{{csrf.value}}">
@@ -198,13 +198,13 @@
                                                 {% endfor %}
                                             </select><br>
                                             <input type="checkbox" id="restore-exclude-previews" name="restore-exclude-previews"><label for="restore-exclude-previews">Excluir las vistas previas de la restauración, lo que la acelerará, pero provocará un escaneo de la carpeta de vistas previas la próxima vez que se inicie el servidor de aplicaciones</label><br>
-                                            <input type="submit" value="Restaurar la copia de seguridad seleccionada" data-confirm='⚠️ Importante: si la copia de seguridad que desea restaurar contenía algún contenedor de la comunidad, debe restaurar la misma copia una segunda vez después de este intento, para que los datos del contenedor de la comunidad también se restauren correctamente.'/>
+                                            <input type="submit" value="Restaurar la copia de seguridad seleccionada" data-confirm='⚠️ Importante: si la copia de seguridad que deseas restaurar contenía algún contenedor de la comunidad, debes restaurar la misma copia una segunda vez después de este intento, para que los datos del contenedor de la comunidad también se restauren correctamente.'/>
                                         </form>
                                     {% endif %}
                                 {% elseif borg_backup_mode == 'restore' %}
                                     {% if backup_exit_code > 0 %}
                                         <p><span class="status error"></span> ¡Falló la última restauración! (<a href="log?id=nextcloud-aio-borgbackup" target="_blank">Registros</a>)</p>
-                                        <p>¡La restauración falló inesperadamente! Ajuste la ruta y la contraseña de cifrado, pruébelas e intente restaurar de nuevo.</p>
+                                        <p>¡La restauración falló inesperadamente! Ajusta la ruta y la contraseña de cifrado, pruébalas e intenta restaurar de nuevo.</p>
                                     {% endif %}
                                 {% endif %}
                             {% endif %}
@@ -212,15 +212,15 @@
                             {% if not hasBackupLocation or borg_backup_mode not in ['test', 'check', ''] or backup_exit_code > 0 %}
                                 {% if borg_remote_repo and backup_exit_code > 0 %}
                                 <p>
-                                Puede que aún deba autorizar esta clave pública en su repositorio borg remoto:<br><strong>{{ borg_public_key }}</strong><br>
-                                Para volver a intentarlo, envíe de nuevo su ubicación y repita la prueba.
+                                Puede que aún debas autorizar esta clave pública en tu repositorio borg remoto:<br><strong>{{ borg_public_key }}</strong><br>
+                                Para volver a intentarlo, envía de nuevo la ubicación y repite la prueba.
                                 </p>
                                 {% endif %}
 
                                 <p>
-                                Ingrese a continuación la ubicación del archivo de la copia de seguridad en su servidor o una
+                                Ingresa a continuación la ubicación del archivo de la copia de seguridad en tu servidor o una
                                 <a target="_blank" href="https://borgbackup.readthedocs.io/en/stable/usage/general.html#repository-urls">URL de repositorio borg remoto</a>
-                                si está almacenado de forma remota, y la contraseña de cifrado del archivo; luego envíe todos los valores:
+                                si está almacenado de forma remota, y la contraseña de cifrado del archivo; luego envía todos los valores:
                                 </p>
                                 <form method="POST" action="api/configuration" class="xhr">
                                     <label>Ubicación local de la copia de seguridad</label> <input type="text" id="borg_restore_host_location" name="borg_restore_host_location" value="{{borg_backup_host_location}}" placeholder="/mnt/backup"/><br>
@@ -231,10 +231,10 @@
                                     <input type="submit" value="Enviar la ubicación y la contraseña de cifrado" />
                                 </form>
                                 {{ include('includes/backup-dirs.twig') }}
-                                <p>⚠️ Tenga en cuenta que el archivo de la copia de seguridad debe estar en una subcarpeta de la carpeta que ingrese aquí y que esa subcarpeta debe llamarse 'borg'; de lo contrario, el contenedor de copias de seguridad no podrá encontrar el archivo.</p>
+                                <p>⚠️ Ten en cuenta que el archivo de la copia de seguridad debe estar en una subcarpeta de la carpeta que ingreses aquí y que esa subcarpeta debe llamarse 'borg'; de lo contrario, el contenedor de copias de seguridad no podrá encontrar el archivo.</p>
                             {% endif %}
                         {% else %}
-                            <p><strong>¡Todo listo!</strong> Haga clic en el botón de abajo para probar la ruta y la contraseña de cifrado:</p>
+                            <p><strong>¡Todo listo!</strong> Haz clic en el botón de abajo para probar la ruta y la contraseña de cifrado:</p>
                             <form method="POST" action="api/docker/backup-test" target="overlay-log">
                                 <input type="hidden" name="{{csrf.keys.name}}" value="{{csrf.name}}">
                                 <input type="hidden" name="{{csrf.keys.value}}" value="{{csrf.value}}">
@@ -243,12 +243,12 @@
                         {% endif %}
                     {% endif %}
                     <h2>¿Cómo restablecer la instancia de AIO?</h2>
-                    <p>Si algo sale mal, por ejemplo durante la instalación inicial, puede restablecer la instancia siguiendo <a target="_blank" href="https://github.com/nextcloud/all-in-one#how-to-properly-reset-the-instance">esta documentación</a>.</p>
+                    <p>Si algo sale mal, por ejemplo durante la instalación inicial, puedes restablecer la instancia siguiendo <a target="_blank" href="https://github.com/nextcloud/all-in-one#how-to-properly-reset-the-instance">esta documentación</a>.</p>
                 {% endif %}
 
                 {% if was_start_button_clicked == true %}
                     {% if current_channel starts with 'latest' or current_channel starts with 'beta' or current_channel starts with 'develop' %}
-                        <p>Está usando el canal <a target="_blank" href="https://github.com/nextcloud/all-in-one#how-to-switch-the-channel"><strong>{{ current_channel }}</strong></a>. (<a href="log?id=nextcloud-aio-mastercontainer" target="_blank">Registros</a>)</p>
+                        <p>Estás usando el canal <a target="_blank" href="https://github.com/nextcloud/all-in-one#how-to-switch-the-channel"><strong>{{ current_channel }}</strong></a>. (<a href="log?id=nextcloud-aio-mastercontainer" target="_blank">Registros</a>)</p>
                     {% else %}
                         <p>No se encontró ningún canal. Esto significa que AIO no puede actualizarse a sí mismo ni a sus componentes, y tampoco podrá informar sobre actualizaciones. Las actualizaciones deben hacerse externamente.</p>
                     {% endif %}
@@ -264,7 +264,7 @@
                         {% if isApacheStarting != true %}
                             {% if hasBackupLocation %}
                                 <details>
-                                <summary>Haga clic aquí para mostrar las credenciales iniciales de APS Conecta Gestión</summary>
+                                <summary>Haz clic aquí para mostrar las credenciales iniciales de APS Conecta Gestión</summary>
                             {% endif %}
                                     <p>Usuario inicial de APS Conecta Gestión: <strong>admin</strong></p>
                             {% if hasBackupLocation %}
@@ -275,15 +275,15 @@
                             {% endif %}
                             <p><a href="https://{{ domain }}" class="button" target="_blank">Abrir APS Conecta Gestión ↗</a></p>
                             {% if not hasBackupLocation %}
-                                <p>Si APS Conecta Gestión no se abre al hacer clic en el botón de arriba, vea <strong><a target="_blank" href="https://github.com/nextcloud/all-in-one/discussions/2105">esta documentación</a></strong></p>
+                                <p>Si APS Conecta Gestión no se abre al hacer clic en el botón de arriba, consulta <strong><a target="_blank" href="https://github.com/nextcloud/all-in-one/discussions/2105">esta documentación</a></strong></p>
                             {% endif %}
                         {% else %}
                             {% if isAnyRestarting == false %}
-                                <p><span class="status running"></span> Los contenedores se están iniciando. Para ver más detalles, revise los registros de cada contenedor haciendo clic en <strong>Iniciando</strong>, junto a su nombre.</p>
+                                <p><span class="status running"></span> Los contenedores se están iniciando. Para ver más detalles, revisa los registros de cada contenedor haciendo clic en <strong>Iniciando</strong>, junto a su nombre.</p>
                                 <p><a href="" class="button reload">Recargar ↻</a></p>
                             {% else %}
                                 <p>Parece que al menos un contenedor no pudo iniciarse correctamente y se está reiniciando.</p>
-                                <p>Para romper este ciclo, puede detener los contenedores con el botón de abajo e investigar el problema en sus registros antes de iniciarlos de nuevo.</p>
+                                <p>Para romper este ciclo, puedes detener los contenedores con el botón de abajo e investigar el problema en sus registros antes de iniciarlos de nuevo.</p>
                                 <form method="POST" action="api/docker/stop" target="overlay-log">
                                     <input type="hidden" name="{{csrf.keys.name}}" value="{{csrf.name}}">
                                     <input type="hidden" name="{{csrf.keys.value}}" value="{{csrf.value}}">
@@ -310,19 +310,19 @@
 
                         {% if has_update_available == true %}
                             {% if is_mastercontainer_update_available == false %}
-                                <p>⚠️ Hay actualizaciones de contenedores disponibles. Haga clic en <strong>Detener contenedores</strong> y luego en <strong>Iniciar y actualizar contenedores</strong> para actualizarlos. Le recomendamos crear antes una copia de seguridad.</p>
+                                <p>⚠️ Hay actualizaciones de contenedores disponibles. Haz clic en <strong>Detener contenedores</strong> y luego en <strong>Iniciar y actualizar contenedores</strong> para actualizarlos. Te recomendamos crear antes una copia de seguridad.</p>
                             {% endif %}
                         {% else %}
                             {% if is_mastercontainer_update_available == false %}
-                                <p>Sus contenedores están actualizados.</p>
+                                <p>Tus contenedores están actualizados.</p>
                                 {% if newMajorVersionString != '' and isAnyRunning == true and isApacheStarting != true %}
                                     <details>
                                     <summary>Nota sobre <strong>Nextcloud Hub {{ newMajorVersionString }}</strong></summary>
-<p>Si aún no actualizó a Nextcloud Hub {{ newMajorVersionString }} y desea hacerlo ahora, haga clic en el botón de abajo. ⚠️ Advertencia: cree una copia de seguridad antes de hacer clic, ya que la actualización puede fallar y dejar su instancia inutilizable.</p>
+<p>Si aún no actualizaste a Nextcloud Hub {{ newMajorVersionString }} y deseas hacerlo ahora, haz clic en el botón de abajo. ⚠️ Advertencia: crea una copia de seguridad antes de hacer clic, ya que la actualización puede fallar y dejar tu instancia inutilizable.</p>
                                         <form method="POST" action="api/docker/nextcloud-upgrade-to-latest-major" target="overlay-log">
                                             <input type="hidden" name="{{csrf.keys.name}}" value="{{csrf.name}}">
                                             <input type="hidden" name="{{csrf.keys.value}}" value="{{csrf.value}}">
-                                            <input type="submit" value="Actualizar a Nextcloud Hub {{ newMajorVersionString }}" data-confirm="¿Actualizar a Nextcloud Hub {{ newMajorVersionString }}? Le recomendamos crear antes una copia de seguridad." />
+                                            <input type="submit" value="Actualizar a Nextcloud Hub {{ newMajorVersionString }}" data-confirm="¿Actualizar a Nextcloud Hub {{ newMajorVersionString }}? Te recomendamos crear antes una copia de seguridad." />
                                         </form>
                                     </details>
                                 {% endif %}
@@ -333,13 +333,13 @@
                     {% if isAnyRunning == true %}
                         {% if isApacheStarting != true %}
                             {% if is_mastercontainer_update_available == true %}
-                                <p>⚠️ Hay una actualización del mastercontainer disponible. Haga clic en el botón de abajo para detener sus contenedores y así actualizar el mastercontainer.</p>
+                                <p>⚠️ Hay una actualización del mastercontainer disponible. Haz clic en el botón de abajo para detener tus contenedores y así actualizar el mastercontainer.</p>
                                 {% if current_channel starts with 'latest' %}
-                                    <p>Puede ver el registro de cambios <a target="_blank" href="https://github.com/nextcloud/all-in-one/releases/latest"><strong>aquí</strong></a></p>
+                                    <p>Puedes ver el registro de cambios <a target="_blank" href="https://github.com/nextcloud/all-in-one/releases/latest"><strong>aquí</strong></a></p>
                                 {% elseif current_channel starts with 'beta' %}
-                                    <p>Puede ver el registro de cambios <a target="_blank" href="https://github.com/nextcloud/all-in-one/releases"><strong>aquí</strong></a></p>
+                                    <p>Puedes ver el registro de cambios <a target="_blank" href="https://github.com/nextcloud/all-in-one/releases"><strong>aquí</strong></a></p>
                                 {% elseif current_channel starts with 'develop' %}
-                                    <p>Puede ver todos los cambios <a target="_blank" href="https://github.com/nextcloud-releases/all-in-one/commits/main"><strong>aquí</strong></a></p>
+                                    <p>Puedes ver todos los cambios <a target="_blank" href="https://github.com/nextcloud-releases/all-in-one/commits/main"><strong>aquí</strong></a></p>
                                 {% endif %}
                             {% endif %}
                             <form method="POST" action="api/docker/stop" target="overlay-log">
@@ -356,10 +356,10 @@
                                 {% if is_desec_domain == true %}
                                     {% include 'includes/desec-domain-notice.twig' %}
                                 {% endif %}
-                                <p>Al hacer clic en el botón de abajo se descargarán todos los contenedores de Docker y se iniciarán. Esto puede tardar mucho según su conexión a internet: como el tamaño total es de unos pocos GB, puede tomar unos 5 a 10 minutos o más. ¡Tenga paciencia!</p>
+                                <p>Al hacer clic en el botón de abajo se descargarán todos los contenedores de Docker y se iniciarán. Esto puede tardar mucho según tu conexión a internet: como el tamaño total es de unos pocos GB, puede tomar unos 5 a 10 minutos o más. ¡Ten paciencia!</p>
                             {% endif %}
                             {% if is_mastercontainer_update_available == true %}
-                                <p>⚠️ Hay una actualización del mastercontainer disponible. Haga clic en el botón de abajo para actualizarlo.</p>
+                                <p>⚠️ Hay una actualización del mastercontainer disponible. Haz clic en el botón de abajo para actualizarlo.</p>
                                 <form method="POST" action="api/docker/watchtower" target="overlay-log">
                                     <input type="hidden" name="{{csrf.keys.name}}" value="{{csrf.name}}">
                                     <input type="hidden" name="{{csrf.keys.value}}" value="{{csrf.value}}">
@@ -375,7 +375,7 @@
                                             <input type="hidden" name="bypass_container_update" value="true">
                                         {% endif %}
                                         {% if newMajorVersionString != '' %}
-                                            <input type="checkbox" id="install_latest_major" name="install_latest_major"><label for="install_latest_major">Instalar Nextcloud Hub {{ newMajorVersionString }} (si no lo marca, se instalará Nextcloud Hub {{ oldMajorVersionString }})</label><br>
+                                            <input type="checkbox" id="install_latest_major" name="install_latest_major"><label for="install_latest_major">Instalar Nextcloud Hub {{ newMajorVersionString }} (si no lo marcas, se instalará Nextcloud Hub {{ oldMajorVersionString }})</label><br>
                                         {% endif %}
                                         <input type="submit" value="Descargar e iniciar contenedores" />
                                     </form>
@@ -397,7 +397,7 @@
                                         {% if bypass_container_update == true %}
                                             <input type="hidden" name="bypass_container_update" value="true">
                                         {% endif %}
-                                        <input class="button " type="submit" value="Iniciar y actualizar contenedores" data-confirm='¿Iniciar y actualizar contenedores? Le recomendamos crear antes una copia de seguridad.' />
+                                        <input class="button " type="submit" value="Iniciar y actualizar contenedores" data-confirm='¿Iniciar y actualizar contenedores? Te recomendamos crear antes una copia de seguridad.' />
                                     </form>
                                 {% endif %}
                             {% endif %}
@@ -411,14 +411,14 @@
                             {% if desec_password %}
                                 {# AIO created this account, so it generated and stored the password.
                                    Show it so the user can log in at desec.io if they ever need to. #}
-                                <p>Su dominio <strong>{{ domain }}</strong> se administra mediante <a target="_blank" href="https://desec.io">deSEC</a>. A continuación están las credenciales de su cuenta de deSEC. Puede usarlas para iniciar sesión en <a target="_blank" href="https://desec.io">desec.io</a> y administrar su dominio directamente.</p>
+                                <p>Tu dominio <strong>{{ domain }}</strong> se administra mediante <a target="_blank" href="https://desec.io">deSEC</a>. A continuación están las credenciales de tu cuenta de deSEC. Puedes usarlas para iniciar sesión en <a target="_blank" href="https://desec.io">desec.io</a> y administrar tu dominio directamente.</p>
                                 <p>Correo electrónico: <strong>{{ desec_email }}</strong></p>
                                 <p><details class="inline-details"><summary>Mostrar la contraseña de deSEC</summary><strong>{{ desec_password }}</strong></details></p>
-                                <p>Guarde estas credenciales en un lugar seguro.</p>
+                                <p>Guarda estas credenciales en un lugar seguro.</p>
                             {% else %}
                                 {# The user logged in with their own existing deSEC account; AIO never
                                    stored their password, so there is nothing to reveal. #}
-                                <p>Su dominio <strong>{{ domain }}</strong> se administra mediante su cuenta existente de <a target="_blank" href="https://desec.io">deSEC</a> (<strong>{{ desec_email }}</strong>). Inicie sesión en <a target="_blank" href="https://desec.io">desec.io</a> con su propia contraseña para administrar su dominio directamente.</p>
+                                <p>Tu dominio <strong>{{ domain }}</strong> se administra mediante tu cuenta existente de <a target="_blank" href="https://desec.io">deSEC</a> (<strong>{{ desec_email }}</strong>). Inicia sesión en <a target="_blank" href="https://desec.io">desec.io</a> con tu propia contraseña para administrar tu dominio directamente.</p>
                             {% endif %}
                         {% endif %}
 
@@ -428,11 +428,11 @@
                         {% else %}
                             {% if is_backup_container_running == false and not hasBackupLocation and isApacheStarting != true %}
                                 <h2>Copias de seguridad y restauración</h2>
-                                <p>Ingrese a continuación la ruta del directorio del servidor donde se crearán las copias de seguridad y envíela. Lo mejor es elegir una ubicación en una unidad aparte y no en su unidad raíz.</p>
+                                <p>Ingresa a continuación la ruta del directorio del servidor donde se crearán las copias de seguridad y envíala. Lo mejor es elegir una ubicación en una unidad aparte y no en tu unidad raíz.</p>
                                 <p>
                                 Para almacenar las copias de seguridad de forma remota, complete la
-                                <a target="_blank" href="https://borgbackup.readthedocs.io/en/stable/usage/general.html#repository-urls">URL del repositorio borg remoto y envíela</a>.
-                                Luego recibirá una clave pública SSH para autorizarla en el servidor remoto.
+                                <a target="_blank" href="https://borgbackup.readthedocs.io/en/stable/usage/general.html#repository-urls">URL del repositorio borg remoto y envíala</a>.
+                                Luego recibirás una clave pública SSH para autorizarla en el servidor remoto.
                                 </p>
                                 <form method="POST" action="api/configuration" class="xhr">
                                     <label>Ubicación local de la copia de seguridad</label> <input type="text" id="borg_backup_host_location" name="borg_backup_host_location" placeholder="/mnt/backup"/><br>
@@ -453,14 +453,14 @@
                                     {% if backup_exit_code > 0 %}
                                         <p><span class="status error"></span> ¡Falló la última {{ backupModeName }}! (<a href="log?id=nextcloud-aio-borgbackup" target="_blank">Registros</a>)</p>
                                         {% if borg_backup_mode == "check" %}
-                                            <p>La comprobación de la copia de seguridad no fue exitosa. Esto podría indicar un archivo dañado (revise los registros). Si es así, puede intentar repararlo siguiendo <a target="_blank" href="https://borgbackup.readthedocs.io/en/stable/faq.html#i-get-an-integrityerror-or-similar-what-now"><strong>esta documentación</strong></a></p>
+                                            <p>La comprobación de la copia de seguridad no fue exitosa. Esto podría indicar un archivo dañado (revisa los registros). Si es así, puedes intentar repararlo siguiendo <a target="_blank" href="https://borgbackup.readthedocs.io/en/stable/faq.html#i-get-an-integrityerror-or-similar-what-now"><strong>esta documentación</strong></a></p>
                                             <details>
                                                 <summary>Mostrar la opción de reparación</summary>
-                                                <p>A continuación está la opción para reparar la integridad de su copia de seguridad. <strong>Tenga en cuenta:</strong> úsela solo después de haber leído la documentación anterior. (Ejecutará por usted el comando 'borg check --repair').</p>
+                                                <p>A continuación está la opción para reparar la integridad de tu copia de seguridad. <strong>Ten en cuenta:</strong> úsala solo después de haber leído la documentación anterior. (Ejecutará por ti el comando 'borg check --repair').</p>
                                                 <form method="POST" action="api/docker/backup-check-repair" target="overlay-log">
                                                     <input type="hidden" name="{{csrf.keys.name}}" value="{{csrf.name}}">
                                                     <input type="hidden" name="{{csrf.keys.value}}" value="{{csrf.value}}">
-                                                    <input type="submit" value="Comprobar y reparar la integridad de la copia de seguridad" data-confirm='¿Comprobar y reparar la integridad de la copia de seguridad? ¿Está seguro de que desea comprobar y reparar la integridad de la copia de seguridad? Esto solo debería hacerse después de leer la documentación mencionada.'/>
+                                                    <input type="submit" value="Comprobar y reparar la integridad de la copia de seguridad" data-confirm='¿Comprobar y reparar la integridad de la copia de seguridad? ¿Estás seguro de que deseas comprobar y reparar la integridad de la copia de seguridad? Esto solo debería hacerse después de leer la documentación mencionada.'/>
                                                 </form>
                                             </details>
                                         {% endif %}
@@ -469,12 +469,12 @@
 
                                             {% if borg_remote_repo %}
                                             <p>
-                                            Puede que aún deba autorizar esta clave pública en su repositorio borg remoto:<br><strong>{{ borg_public_key }}</strong><br>
-                                            Para volver a intentarlo, haga clic en <strong>Crear copia de seguridad</strong>.
+                                            Puede que aún debas autorizar esta clave pública en tu repositorio borg remoto:<br><strong>{{ borg_public_key }}</strong><br>
+                                            Para volver a intentarlo, haz clic en <strong>Crear copia de seguridad</strong>.
                                             </p>
                                             {% endif %}
 
-                                            <p>Como la copia de seguridad inicial no fue exitosa, puede cambiar de nuevo la ruta de la copia. Después de enviar el nuevo valor, haga clic en <strong>Crear copia de seguridad</strong> para probarlo.</p>
+                                            <p>Como la copia de seguridad inicial no fue exitosa, puedes cambiar de nuevo la ruta de la copia. Después de enviar el nuevo valor, haz clic en <strong>Crear copia de seguridad</strong> para probarlo.</p>
                                             <form method="POST" action="api/configuration" class="xhr">
                                                 <label>Ubicación local de la copia de seguridad</label> <input type="text" name="borg_backup_host_location" placeholder="/mnt/backup"/><br>
                                                 <label>Repositorio borg remoto</label> <input type="text" name="borg_remote_repo" placeholder="ssh://user@host:port/path/to/repo"/><br>
@@ -495,33 +495,33 @@
                                 {% if is_backup_container_running == false and isApacheStarting == false %}
                                     {% if has_backup_run_once == true %}
                                         <details>
-                                        <summary>Haga clic aquí para mostrar todas las opciones de copia de seguridad (incluida una opción de actualizaciones automáticas)</summary>
+                                        <summary>Haz clic aquí para mostrar todas las opciones de copia de seguridad (incluida una opción de actualizaciones automáticas)</summary>
                                     {% endif %}
                                     <h3>Información de la copia de seguridad</h3>
                                     {% if has_backup_run_once == true %}
-                                        <p><details class="inline-details"><summary>Mostrar su contraseña de cifrado de las copias de seguridad</summary><strong id="borg-backup-password">{{ borgbackup_password }}</strong></details></p>
+                                        <p><details class="inline-details"><summary>Mostrar tu contraseña de cifrado de las copias de seguridad</summary><strong id="borg-backup-password">{{ borgbackup_password }}</strong></details></p>
                                     {% else %}
-                                        <p>Esta es su contraseña de cifrado de las copias de seguridad: <strong id="borg-backup-password">{{ borgbackup_password }}</strong></p>
+                                        <p>Esta es tu contraseña de cifrado de las copias de seguridad: <strong id="borg-backup-password">{{ borgbackup_password }}</strong></p>
                                     {% endif %}
-                                    <p>Guarde esta contraseña en un lugar seguro. Si la pierde, no podrá restaurar desde la copia de seguridad.</p>
-                                    <p>Se respaldarán todos los datos importantes de su instancia de APS Conecta Gestión, como la base de datos, sus archivos y los archivos de configuración del mastercontainer.</p>
-                                    <p>La copia de seguridad usa una herramienta llamada <a target="_blank" href="https://github.com/borgbackup/borg#what-is-borgbackup"><strong>BorgBackup</strong></a>, una conocida herramienta de copias de seguridad para servidores que respalda sus archivos de forma eficiente y los cifra al vuelo.</p>
+                                    <p>Guarda esta contraseña en un lugar seguro. Si la pierdes, no podrás restaurar desde la copia de seguridad.</p>
+                                    <p>Se respaldarán todos los datos importantes de tu instancia de APS Conecta Gestión, como la base de datos, tus archivos y los archivos de configuración del mastercontainer.</p>
+                                    <p>La copia de seguridad usa una herramienta llamada <a target="_blank" href="https://github.com/borgbackup/borg#what-is-borgbackup"><strong>BorgBackup</strong></a>, una conocida herramienta de copias de seguridad para servidores que respalda tus archivos de forma eficiente y los cifra al vuelo.</p>
                                     <p>Con esta herramienta, las copias de seguridad son incrementales, diferenciales, comprimidas y cifradas: solo la primera tomará un tiempo. Las siguientes deberían ser rápidas, ya que solo consideran los cambios.</p>
                                     {% if borg_remote_repo != '' %}
                                         <p>
                                         Las copias de seguridad se crean de forma remota en:<br>
                                         <strong>{{ borg_remote_repo }}</strong>
                                         {% if has_backup_run_once == true %}
-                                        <br/>Su clave pública SSH de borg es:<br><strong>{{ borg_public_key }}</strong>
+                                        <br/>Tu clave pública SSH de borg es:<br><strong>{{ borg_public_key }}</strong>
                                         {% endif %}
                                         </p>
                                     {% else %}
                                         <p>Las copias de seguridad se crearán en el siguiente directorio del servidor: <strong>{{ borg_backup_host_location }}/borg</strong></p>
                                     {% endif %}
-                                    <p>Tenga en cuenta que esta solución no respalda los archivos y carpetas montados en APS Conecta Gestión con la aplicación de almacenamiento externo, pero, una vez terminada la copia de seguridad inicial, puede agregar los volúmenes de Docker y rutas del servidor que desee respaldar.</p>
-                                    <p>Para saber cuánto tiempo se conservan las copias de seguridad, vea <strong><a target="_blank" href="https://github.com/nextcloud/all-in-one#how-to-adjust-borgs-retention-policy">esta documentación</a></strong>.</p>
-                                    <p>Las copias de seguridad diarias pueden activarse una vez terminada la copia inicial. Al activarlas, también podrá activar una opción para actualizar automáticamente todos los contenedores, APS Conecta Gestión y sus aplicaciones.</p>
-                                    <p>Para más documentación y opciones de esta solución de copias de seguridad, vea <strong><a target="_blank" href="https://github.com/nextcloud/all-in-one#backup">esta sección</a></strong> y las siguientes.</p>
+                                    <p>Ten en cuenta que esta solución no respalda los archivos y carpetas montados en APS Conecta Gestión con la aplicación de almacenamiento externo, pero, una vez terminada la copia de seguridad inicial, puedes agregar los volúmenes de Docker y rutas del servidor que desees respaldar.</p>
+                                    <p>Para saber cuánto tiempo se conservan las copias de seguridad, consulta <strong><a target="_blank" href="https://github.com/nextcloud/all-in-one#how-to-adjust-borgs-retention-policy">esta documentación</a></strong>.</p>
+                                    <p>Las copias de seguridad diarias pueden activarse una vez terminada la copia inicial. Al activarlas, también podrás activar una opción para actualizar automáticamente todos los contenedores, APS Conecta Gestión y sus aplicaciones.</p>
+                                    <p>Para más documentación y opciones de esta solución de copias de seguridad, consulta <strong><a target="_blank" href="https://github.com/nextcloud/all-in-one#backup">esta sección</a></strong> y las siguientes.</p>
 
                                     {% if isApacheStarting != true %}
                                         <h3>Creación de la copia de seguridad</h3>
@@ -529,23 +529,23 @@
                                         <form method="POST" action="api/docker/backup" target="overlay-log">
                                             <input type="hidden" name="{{csrf.keys.name}}" value="{{csrf.name}}">
                                             <input type="hidden" name="{{csrf.keys.value}}" value="{{csrf.value}}">
-                                            <input type="submit" value="Crear copia de seguridad" data-confirm='¿Crear una copia de seguridad? ¿Está seguro de que desea crear una copia de seguridad? Esto detendrá todos los contenedores en ejecución y creará la copia.' />
+                                            <input type="submit" value="Crear copia de seguridad" data-confirm='¿Crear una copia de seguridad? ¿Estás seguro de que deseas crear una copia de seguridad? Esto detendrá todos los contenedores en ejecución y creará la copia.' />
                                         </form>
 
                                         {% if has_backup_run_once == true %}
                                             <h3>Visor de copias de seguridad</h3>
-                                            <p>Existe un contenedor de la comunidad que permite acceder a sus copias de seguridad desde el navegador. Vea <a target="_blank" href="https://github.com/nextcloud/all-in-one/tree/main/community-containers/borgbackup-viewer"><strong>esta documentación</strong></a>.</p>
+                                            <p>Existe un contenedor de la comunidad que permite acceder a tus copias de seguridad desde el navegador. Consulta <a target="_blank" href="https://github.com/nextcloud/all-in-one/tree/main/community-containers/borgbackup-viewer"><strong>esta documentación</strong></a>.</p>
 
                                             <h3>Comprobación de la copia de seguridad</h3>
-                                            <p>Haga clic en el botón de abajo para comprobar la integridad de la copia de seguridad. Esta opción verifica que su copia esté intacta. No debería ser necesaria en la mayoría de los casos.</p>
+                                            <p>Haz clic en el botón de abajo para comprobar la integridad de la copia de seguridad. Esta opción verifica que tu copia esté intacta. No debería ser necesaria en la mayoría de los casos.</p>
                                             <form method="POST" action="api/docker/backup-check" target="overlay-log">
                                                 <input type="hidden" name="{{csrf.keys.name}}" value="{{csrf.name}}">
                                                 <input type="hidden" name="{{csrf.keys.value}}" value="{{csrf.value}}">
-                                                <input type="submit" value="Comprobar la integridad de la copia de seguridad" data-confirm='¿Comprobar la integridad de la copia de seguridad? ¿Está seguro de que desea comprobarla? Esto puede tardar mucho según el tamaño de su copia de seguridad.' />
+                                                <input type="submit" value="Comprobar la integridad de la copia de seguridad" data-confirm='¿Comprobar la integridad de la copia de seguridad? ¿Estás seguro de que deseas comprobarla? Esto puede tardar mucho según el tamaño de tu copia de seguridad.' />
                                             </form>
 
                                             <h3>Restauración de la copia de seguridad</h3>
-                                            <p>Elija la copia de seguridad que desea restaurar y haga clic en el botón de abajo para restaurarla. Esto sobrescribirá todos sus archivos con la copia elegida, por lo que le recomendamos crear antes una copia de seguridad. Puede comprobar la integridad antes de restaurar sus archivos, aunque no debería ser necesario en la mayoría de los casos. Tenga en cuenta que esto no restaurará los directorios adicionales elegidos para las copias de seguridad. La restauración debería ser bastante rápida, ya que usa rsync, que solo transfiere los archivos modificados.</p>
+                                            <p>Elige la copia de seguridad que deseas restaurar y haz clic en el botón de abajo para restaurarla. Esto sobrescribirá todos tus archivos con la copia elegida, por lo que te recomendamos crear antes una copia de seguridad. Puedes comprobar la integridad antes de restaurar tus archivos, aunque no debería ser necesario en la mayoría de los casos. Ten en cuenta que esto no restaurará los directorios adicionales elegidos para las copias de seguridad. La restauración debería ser bastante rápida, ya que usa rsync, que solo transfiere los archivos modificados.</p>
                                             <form method="POST" action="api/docker/restore" target="overlay-log" id="restore_selection">
                                                 <input type="hidden" name="{{csrf.keys.name}}" value="{{csrf.name}}">
                                                 <input type="hidden" name="{{csrf.keys.value}}" value="{{csrf.value}}">
@@ -554,13 +554,13 @@
                                                         <option value="{{ restore_time }}">{{ restore_time }} UTC</option>
                                                     {% endfor %}
                                                 </select>
-                                                <input type="submit" value="Restaurar la copia de seguridad seleccionada" data-confirm='¿Restaurar la copia de seguridad seleccionada? ¿Está seguro de que desea restaurarla? Esto detendrá todos los contenedores en ejecución y restaurará la copia seleccionada. Se recomienda crear antes una copia de seguridad. También puede comprobar su integridad.' />
+                                                <input type="submit" value="Restaurar la copia de seguridad seleccionada" data-confirm='¿Restaurar la copia de seguridad seleccionada? ¿Estás seguro de que deseas restaurarla? Esto detendrá todos los contenedores en ejecución y restaurará la copia seleccionada. Te recomendamos crear antes una copia de seguridad. También puedes comprobar su integridad.' />
                                             </form>
 
                                             <h3>Actualizar la lista de copias de seguridad</h3>
                                             <details>
-                                                <summary>Haga clic aquí para mostrar esta opción</summary>
-                                                <p>Si usa una herramienta externa de instantáneas para restaurar el servidor que ejecuta AIO, puede que la lista de copias de seguridad disponibles de arriba no esté actualizada. Haga clic en el botón de abajo para actualizarla.</p>
+                                                <summary>Haz clic aquí para mostrar esta opción</summary>
+                                                <p>Si usas una herramienta externa de instantáneas para restaurar el servidor que ejecuta AIO, puede que la lista de copias de seguridad disponibles de arriba no esté actualizada. Haz clic en el botón de abajo para actualizarla.</p>
                                                 <form method="POST" action="api/docker/backup-list" target="overlay-log">
                                                     <input type="hidden" name="{{csrf.keys.name}}" value="{{csrf.name}}">
                                                     <input type="hidden" name="{{csrf.keys.value}}" value="{{csrf.value}}">
@@ -570,7 +570,7 @@
 
                                             <h3>Copia de seguridad diaria y actualizaciones automáticas</h3>
                                             {% if daily_backup_time == "" %}
-                                                <p>Para activar las copias de seguridad diarias, ingrese una hora a continuación y envíela. Se crearán a esa hora, en formato de 24 horas: por ejemplo, <strong>04:00</strong> crea las copias a las 4:00 UTC y <strong>16:00</strong>, a las 16:00 UTC. Durante la copia, los contenedores se detienen y se reinician al terminar.</p>
+                                                <p>Para activar las copias de seguridad diarias, ingresa una hora a continuación y envíala. Se crearán a esa hora, en formato de 24 horas: por ejemplo, <strong>04:00</strong> crea las copias a las 4:00 UTC y <strong>16:00</strong>, a las 16:00 UTC. Durante la copia, los contenedores se detienen y se reinician al terminar.</p>
                                                 <form method="POST" action="api/configuration" class="xhr">
                                                     <input type="text" name="daily_backup_time" placeholder="04:00"/>
                                                     <input type="hidden" name="{{csrf.keys.name}}" value="{{csrf.name}}">
@@ -584,7 +584,7 @@
                                                 {% if automatic_updates == true %}
                                                     También se actualizarán automáticamente sus contenedores, el mastercontainer y, los sábados, las aplicaciones de APS Conecta Gestión.
                                                 {% endif %}
-                                                <p>Para cambiar la hora de la copia de seguridad, desactive primero las copias diarias, ingrese la nueva hora y vuelva a activarlas.</p>
+                                                <p>Para cambiar la hora de la copia de seguridad, desactiva primero las copias diarias, ingresa la nueva hora y vuelve a activarlas.</p>
                                                 <form method="POST" action="api/configuration" class="xhr">
                                                     <input type="hidden" name="delete_daily_backup_time" value="yes"/>
                                                     <input type="hidden" name="{{csrf.keys.name}}" value="{{csrf.name}}">
@@ -594,18 +594,18 @@
                                             {% endif %}
 
                                             <h3>Respaldar otros directorios y volúmenes de Docker del servidor</h3>
-                                            <p>A continuación puede ingresar directorios y volúmenes de Docker del servidor que se respaldarán en el mismo archivo de copia de seguridad de borg. Después de cualquier cambio, no olvide pulsar el botón de enviar.</p>
+                                            <p>A continuación puedes ingresar directorios y volúmenes de Docker del servidor que se respaldarán en el mismo archivo de copia de seguridad de borg. Después de cualquier cambio, no olvides pulsar el botón de enviar.</p>
                                             <form method="POST" action="api/configuration" class="xhr">
                                                 <textarea id="additional_backup_directories" name="additional_backup_directories" rows="4" cols="50" placeholder="/directorio/en/el/servidor&#10;mi_volumen_docker">{{ additional_backup_directories }}</textarea>
                                                 <input type="hidden" name="{{csrf.keys.name}}" value="{{csrf.name}}">
                                                 <input type="hidden" name="{{csrf.keys.value}}" value="{{csrf.value}}">
                                                 <input type="submit" value="Enviar las ubicaciones adicionales" />
                                             </form>
-                                            <p>Cada línea debe comenzar con una barra o con una letra o dígito. Solo se permiten <strong>a-z</strong>, <strong>A-Z</strong>, <strong>.</strong>, <strong>0-9</strong>, <strong>_</strong>, <strong>-</strong> y <strong>/</strong>. Si la entrada comienza con una letra o dígito, no admite barras. Dos entradas válidas son <strong>/directorio/en/el/servidor</strong> y <strong>mi_volumen_docker</strong>. ¡Asegúrese de que todos los directorios indicados existan o el contenedor de copias de seguridad no podrá iniciarse!</p>
-                                            <p>Indique por separado cada almacenamiento que desee respaldar, ya que no se montan de forma recursiva. Por ejemplo, si indica <strong>/</strong> como directorio adicional, solo se respaldarán los archivos y carpetas de la partición raíz, y no los de la partición EFI ni de ninguna otra. Las cachés y algunos otros directorios quedan excluidos. Si desea respaldar la partición raíz, detenga todos los servicios antes de la copia para que pueda hacerse correctamente. Para automatizarlo, vea <a target="_blank" href="https://github.com/nextcloud/all-in-one#how-to-stopstartupdate-containers-or-trigger-the-daily-backup-from-a-script-externally">esta documentación</a></p>
-                                            <p>Tenga en cuenta que los directorios y volúmenes elegidos no se restauran al restaurar su instancia; eso debe hacerse manualmente.</p>
+                                            <p>Cada línea debe comenzar con una barra o con una letra o dígito. Solo se permiten <strong>a-z</strong>, <strong>A-Z</strong>, <strong>.</strong>, <strong>0-9</strong>, <strong>_</strong>, <strong>-</strong> y <strong>/</strong>. Si la entrada comienza con una letra o dígito, no admite barras. Dos entradas válidas son <strong>/directorio/en/el/servidor</strong> y <strong>mi_volumen_docker</strong>. ¡Asegúrate de que todos los directorios indicados existan o el contenedor de copias de seguridad no podrá iniciarse!</p>
+                                            <p>Indica por separado cada almacenamiento que desees respaldar, ya que no se montan de forma recursiva. Por ejemplo, si indicas <strong>/</strong> como directorio adicional, solo se respaldarán los archivos y carpetas de la partición raíz, y no los de la partición EFI ni de ninguna otra. Las cachés y algunos otros directorios quedan excluidos. Si deseas respaldar la partición raíz, detén todos los servicios antes de la copia para que pueda hacerse correctamente. Para automatizarlo, consulta <a target="_blank" href="https://github.com/nextcloud/all-in-one#how-to-stopstartupdate-containers-or-trigger-the-daily-backup-from-a-script-externally">esta documentación</a></p>
+                                            <p>Ten en cuenta que los directorios y volúmenes elegidos no se restauran al restaurar tu instancia; eso debes hacerlo manualmente.</p>
                                             {% if additional_backup_directories != "" %}
-                                                <p>Esta opción está configurada. Para desactivarla, vacíe el campo y envíe los cambios.</p>
+                                                <p>Esta opción está configurada. Para desactivarla, vacía el campo y envía los cambios.</p>
                                             {% endif %}
                                         {% endif %}
 
@@ -615,12 +615,12 @@
                                         {% if borg_remote_repo %}
                                             o el repositorio remoto <strong>{{ borg_remote_repo }}</strong>
                                         {% endif %}
-                                        es incorrecta, o si desea restablecer la ubicación de la copia de seguridad por otro motivo, puede hacerlo con el botón de abajo.
+                                        es incorrecta, o si deseas restablecer la ubicación de la copia de seguridad por otro motivo, puedes hacerlo con el botón de abajo.
                                         </p>
                                         <form method="POST" action="api/docker/backup-reset-location" class="xhr">
                                             <input type="hidden" name="{{csrf.keys.name}}" value="{{csrf.name}}">
                                             <input type="hidden" name="{{csrf.keys.value}}" value="{{csrf.value}}">
-                                            <input type="submit" value="Restablecer la ubicación de la copia de seguridad" data-confirm='¿Está seguro de que desea restablecer la ubicación de la copia de seguridad?' />
+                                            <input type="submit" value="Restablecer la ubicación de la copia de seguridad" data-confirm='¿Estás seguro de que deseas restablecer la ubicación de la copia de seguridad?' />
                                         </form>
                                     {% endif %}
                                     {% if has_backup_run_once == true %}
@@ -635,22 +635,22 @@
                                 {% if isAnyRunning == true %}
                                     <h2>Limpieza del sistema Docker</h2>
                                     <details>
-                                        <summary>Haga clic aquí para mostrar el botón que limpia el sistema Docker.</summary>
-                                        <p>Con el botón de abajo puede ejecutar «docker system prune -a». Esto eliminará las imágenes, contenedores, redes, volúmenes y caché de compilación que no se usen. No eliminará datos de los contenedores en ejecución.</p>
+                                        <summary>Haz clic aquí para mostrar el botón que limpia el sistema Docker.</summary>
+                                        <p>Con el botón de abajo puedes ejecutar «docker system prune -a». Esto eliminará las imágenes, contenedores, redes, volúmenes y caché de compilación que no se usen. No eliminará datos de los contenedores en ejecución.</p>
                                         <form method="POST" action="api/docker/prune" target="overlay-log">
                                             <input type="hidden" name="{{csrf.keys.name}}" value="{{csrf.name}}">
                                             <input type="hidden" name="{{csrf.keys.value}}" value="{{csrf.value}}">
-                                            <input type="submit" value="Limpiar el sistema Docker" data-confirm="¿Ejecutar docker system prune -a? Esto eliminará las imágenes, contenedores, redes, volúmenes y caché de compilación que no se usen. No eliminará datos de los contenedores en ejecución. ¿Desea continuar?" />
+                                            <input type="submit" value="Limpiar el sistema Docker" data-confirm="¿Ejecutar docker system prune -a? Esto eliminará las imágenes, contenedores, redes, volúmenes y caché de compilación que no se usen. No eliminará datos de los contenedores en ejecución. ¿Deseas continuar?" />
                                         </form>
                                     </details>
                                 {% endif %}
                                 <h2>Cambio de la frase de contraseña de AIO</h2>
                                 <details>
-                                    <summary>Haga clic aquí para cambiar su frase de contraseña de AIO</summary>
-                                    <p>Puede cambiar su frase de contraseña de AIO a continuación:</p>
+                                    <summary>Haz clic aquí para cambiar tu frase de contraseña de AIO</summary>
+                                    <p>Puedes cambiar tu frase de contraseña de AIO a continuación:</p>
                                     <form method="POST" action="api/configuration" class="xhr">
-                                        <input type="password" autocomplete="current-password" name="current-master-password" placeholder="Su frase de contraseña actual de AIO" id="current-master-password" data-input-show-password>
-                                        <input type="password" autocomplete="new-password" name="new-master-password" placeholder="Su nueva frase de contraseña de AIO" id="new-master-password" data-input-show-password>
+                                        <input type="password" autocomplete="current-password" name="current-master-password" placeholder="Tu frase de contraseña actual de AIO" id="current-master-password" data-input-show-password>
+                                        <input type="password" autocomplete="new-password" name="new-master-password" placeholder="Tu nueva frase de contraseña de AIO" id="new-master-password" data-input-show-password>
                                         <input type="hidden" name="{{csrf.keys.name}}" value="{{csrf.name}}">
                                         <input type="hidden" name="{{csrf.keys.value}}" value="{{csrf.value}}">
                                         <input type="submit" value="Enviar el cambio de frase de contraseña" />
@@ -669,20 +669,20 @@
                             {% if timezone != "" %}
                                 <p>La zona horaria de APS Conecta Gestión está configurada actualmente en <strong>{{ timezone }}</strong>.</p>
                             {% endif %}
-                            <p><strong>Tenga en cuenta:</strong> puede cambiar la zona horaria cuando sus contenedores estén detenidos.</p>
+                            <p><strong>Ten en cuenta:</strong> puedes cambiar la zona horaria cuando tus contenedores estén detenidos.</p>
                         {% else %}
                             {% if timezone == "" %}
-                                <p>Para que ciertas funciones de APS Conecta Gestión muestren la hora correcta, configure la zona horaria que usan principalmente sus usuarios. Tenga en cuenta que esta configuración no se aplica al mastercontainer ni a ninguna opción de copia de seguridad.</p>
-                                <p>Puede configurar a continuación la zona horaria de APS Conecta Gestión (¡no olvide enviar el valor!):</p>
+                                <p>Para que ciertas funciones de APS Conecta Gestión muestren la hora correcta, configura la zona horaria que usan principalmente tus usuarios. Ten en cuenta que esta configuración no se aplica al mastercontainer ni a ninguna opción de copia de seguridad.</p>
+                                <p>Puedes configurar a continuación la zona horaria de APS Conecta Gestión (¡no olvides enviar el valor!):</p>
                                 <form method="POST" action="api/configuration" class="xhr">
                                     <input type="text" id="timezone" name="timezone" placeholder="America/Santiago" />
                                     <input type="hidden" name="{{csrf.keys.name}}" value="{{csrf.name}}">
                                     <input type="hidden" name="{{csrf.keys.value}}" value="{{csrf.value}}">
-                                    <input type="submit" value="Enviar la zona horaria" data-confirm='¿Está seguro de que es una zona horaria válida? Verifíquela en el artículo de Wikipedia, en la columna correcta. Si la zona horaria no es válida, el inicio fallará porque la base de datos no se inicializará correctamente, y quedará en un ciclo de inicio.' />
+                                    <input type="submit" value="Enviar la zona horaria" data-confirm='¿Estás seguro de que es una zona horaria válida? Verifícala en el artículo de Wikipedia, en la columna correcta. Si la zona horaria no es válida, el inicio fallará porque la base de datos no se inicializará correctamente, y quedará en un ciclo de inicio.' />
                                 </form>
-                                <p>Debe asegurarse de que la zona horaria que ingrese sea válida. Un ejemplo es <strong>America/Santiago</strong>. Puede obtener valores válidos en la columna 'TZ identifier' de esta lista: <a target="_blank" href="https://en.wikipedia.org/wiki/List_of_tz_database_time_zones#List"><strong>haga clic aquí</strong></a>. Si no ingresa nada, se usa <strong>Etc/UTC</strong>.</p>
+                                <p>Debes asegurarte de que la zona horaria que ingreses sea válida. Un ejemplo es <strong>America/Santiago</strong>. Puedes obtener valores válidos en la columna 'TZ identifier' de esta lista: <a target="_blank" href="https://en.wikipedia.org/wiki/List_of_tz_database_time_zones#List"><strong>haz clic aquí</strong></a>. Si no ingresas nada, se usa <strong>Etc/UTC</strong>.</p>
                             {% else %}
-                                <p>La zona horaria de APS Conecta Gestión está configurada actualmente en <strong>{{ timezone }}</strong>. Puede cambiarla con el botón de abajo.</p>
+                                <p>La zona horaria de APS Conecta Gestión está configurada actualmente en <strong>{{ timezone }}</strong>. Puedes cambiarla con el botón de abajo.</p>
                                 <form method="POST" action="api/configuration" class="xhr">
                                     <input type="hidden" name="delete_timezone" value="yes"/>
                                     <input type="hidden" name="{{csrf.keys.name}}" value="{{csrf.name}}">

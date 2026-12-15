@@ -24,7 +24,7 @@ WRITTEN = "Copia de seguridad: se pudo escribir en {}."
 REACHED = "Copia de seguridad: {} responde por SSH con Borg."
 KEPT = "Copia de seguridad: sigue en {}, donde AIO la guarda."
 NOT_A_COMPUTER = (
-    "Indique el otro computador de la copia de seguridad: su nombre o dirección, su puerto SSH (de 1 a "
+    "Indica el otro computador de la copia de seguridad: su nombre o dirección, su puerto SSH (de 1 a "
     "65535), el usuario y la carpeta del repositorio, sin espacios ni «..»."
 )
 HOST = re.compile(r"[A-Za-z0-9][A-Za-z0-9.-]*")  # a host's name or IPv4 address
@@ -33,8 +33,8 @@ REPOSITORY = re.compile(
     r"[A-Za-z0-9._/~-]+"
 )  # /path, ./repo as hosting services name it, or ~/path
 DIFFERS = (
-    "AIO guarda la copia de seguridad en {} a las {} UTC, no en {} a las {} UTC. Presione «Reintentar»; si vuelve "
-    "a ocurrir, contacte a APS Conecta."
+    "AIO guarda la copia de seguridad en {} a las {} UTC, no en {} a las {} UTC. Presiona «Reintentar»; si vuelve "
+    "a ocurrir, contacta a APS Conecta."
 )
 
 
