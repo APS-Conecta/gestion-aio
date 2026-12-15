@@ -1426,6 +1426,16 @@ class Almacenamiento(InstallTest):
             self.assertIn(reason, body["error"])
         self.assertEqual(self.storage()["files"], FakeSuite.SYSTEM_DISK["id"])
 
+    def test_a_restored_server_keeps_the_files_on_the_system_disk(self):
+        self.add("data")
+        self.suite.restored_files = True  # AIO's first-run restore, before «Instalar»
+        storage = self.storage()
+        self.assertEqual(storage["files"], FakeSuite.SYSTEM_DISK["id"])
+        self.assertIn("volumen propio de AIO", storage["disks"][1]["reasons"]["files"])
+        status, body = self.choose("data")
+        self.assertEqual(status, 400)
+        self.assertIn("volumen propio de AIO", body["error"])
+
     def test_once_instalar_was_pressed_the_files_disk_stays(self):
         self.add("data")
         self.claim()
@@ -1898,6 +1908,13 @@ class FilesDisk(InstallTest):
         self.assertEqual(
             (self.suite.mounts, self.suite.files_in, self.suite.restarts), ([], None, 0)
         )
+
+    def test_a_restore_after_another_disk_was_chosen_installs_in_place(self):
+        self.chosen("data", disk("data"))
+        self.suite.restored_files = True
+        self.install()
+        self.until("done")
+        self.assertEqual((self.suite.mounts, self.suite.files_in), ([], None))
 
     def test_a_chosen_disk_gone_turns_the_step_red_until_it_is_back(self):
         self.chosen("data", disk("data"))

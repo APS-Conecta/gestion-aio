@@ -567,6 +567,10 @@ class Provisionador:
             local_ai.chosen(self.suite.hardware(), self.suite.gpu(), state.get("model"))
         )
 
+    def restored(self, state):
+        """Whether AIO's first-run restore put the staff's files in its own volume before «Instalar» (#255)."""
+        return "install" not in state and self.suite.files_held()
+
     def storage(self, listed, files, backups, state):
         """GET /api/storage's answer, with AIO's public key for remote backups when the backup goes to another
         computer. During an upgrade the backup destination is the one AIO holds, {"kept": destination}, for after
@@ -578,6 +582,7 @@ class Provisionador:
             {"kept": held} if held else backups,
             "install" in state,
             self.ai_room(state),
+            self.restored(state),
         )
         return {
             **found,
@@ -626,7 +631,14 @@ class Provisionador:
             busy, state = self.snapshot()
             installed, (files, held) = "install" in state, stored(state)
             files, backups = body.get("files", files), body.get("backups", held)
-            found = disks.shown(listed, files, backups, installed, self.ai_room(state))
+            found = disks.shown(
+                listed,
+                files,
+                backups,
+                installed,
+                self.ai_room(state),
+                self.restored(state),
+            )
             by_id = {disk["id"]: disk for disk in found["disks"]}
             chosen = [("files", files, NOT_FOR_FILES)] if "files" in body else []
             place = (
@@ -832,7 +844,10 @@ class Provisionador:
             first = not state.get("install")
             if first:
                 found = disks.shown(
-                    self.suite.disks(), *stored(state), ai=self.ai_room(state)
+                    self.suite.disks(),
+                    *stored(state),
+                    ai=self.ai_room(state),
+                    restored=self.restored(state),
                 )
                 if not found["files"]:
                     return 409, {"error": NO_FILES_DISK}

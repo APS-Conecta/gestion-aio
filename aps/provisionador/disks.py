@@ -29,6 +29,7 @@ OTHER_FORMAT = "formato {}, no compatible"
 FREE_UNREAD = "no se pudo leer su espacio libre"
 USB_BACKUPS_ONLY = "disco USB: solo para copias"
 NO_ROOM = "sin espacio suficiente"
+RESTORED = "los archivos restaurados están en el volumen propio de AIO"
 
 
 def floors():
@@ -89,7 +90,7 @@ def most_free(disks):
     return max(disks, key=lambda disk: disk["free"], default=None)
 
 
-def shown(disks, files=None, backups=None, installed=False, ai=0):
+def shown(disks, files=None, backups=None, installed=False, ai=0, restored=False):
     """«Almacenamiento» as GET /api/storage answers it: each disk with why it may not hold each part, then the files disk
     and the backup destination.
 
@@ -106,7 +107,9 @@ def shown(disks, files=None, backups=None, installed=False, ai=0):
 
     `ai` is the room «IA» asks beside the program's, in bytes — the chosen Model's download and the engine's images
     — which the system disk needs while the choice is on and the floors apply, so the install does not fail halfway
-    for lack of space."""
+    for lack of space. `restored`: AIO's first-run restore put the staff's files in its own volume before «Instalar»;
+    they stay there, on the system disk, whatever was chosen, and every other disk is refused for them."""
+    files = None if restored else files
     listed = [{**disk, "reasons": reasons(disk)} for disk in disks]
     system = next(disk for disk in listed if disk["system"])
     floors = dict.fromkeys(FLOORS, 0) if installed else FLOORS
@@ -116,6 +119,8 @@ def shown(disks, files=None, backups=None, installed=False, ai=0):
     backup_disk = (backups or {}).get("disk")
     for disk in listed:
         if disk is not system:
+            if restored:
+                disk["reasons"]["files"] = RESTORED
             limit(
                 disk,
                 "files",

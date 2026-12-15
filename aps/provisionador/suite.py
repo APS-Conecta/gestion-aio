@@ -133,6 +133,9 @@ FREED = "freed {} with the credential AIO's restore brought back"  # the journal
 OWN_VOLUME = (
     "su propio volumen"  # where AIO keeps the staff's files without NEXTCLOUD_DATADIR
 )
+# That volume's folder, as Docker lists it, and a Nextcloud data folder's marks, as AIO's backup checks them.
+OWN_FOLDER = '{{if eq .Name "nextcloud_aio_nextcloud_data"}}{{.Mountpoint}}{{end}}'
+DATA_MARKS = (".ncdata", ".ocdata")
 SUITE_REFUSED = (
     "El contenedor maestro de la suite rechazó la instalación (HTTP {code}). Presiona «Reintentar»; si "
     "vuelve a ocurrir, contacta a APS Conecta."
@@ -1308,15 +1311,9 @@ class Suite:
             None,
         )
 
-    def place_files(self, folder):
-        """AIO keeps the staff's files in the folder from its next start of Nextcloud's container on, unless it already
-        does: the folder made as Nextcloud's container needs it (owned by its web user and group root, mode 750),
-        written where the bundle's mastercontainer start reads it, and the mastercontainer started again through that
-        start, which passes it to AIO as NEXTCLOUD_DATADIR; then AIO's page answers again. Once Nextcloud's container
-        exists the files are where AIO keeps them, so another folder is Unreachable, FILES_STAY, and nothing moves."""
-        held = self.files_folder()
-        if held == folder:
-            return
+    def files_held(self):
+        """Whether AIO already holds the staff's files: once Nextcloud's container exists, and before it when its data
+        folder carries a Nextcloud data folder's mark, as AIO's first-run restore leaves its own volume (#255)."""
         if host(
             "docker",
             "ps",
@@ -1326,6 +1323,21 @@ class Suite:
             f"name=^{NEXTCLOUD}$",
             failed=SUITE_DOWN,
         ).strip():
+            return True
+        own = host("docker", "volume", "ls", "--format", OWN_FOLDER, failed=SUITE_DOWN)
+        folder = self.files_folder() or own.strip()
+        return any(os.path.isfile(f"{folder}/{mark}") for mark in DATA_MARKS if folder)
+
+    def place_files(self, folder):
+        """AIO keeps the staff's files in the folder from its next start of Nextcloud's container on, unless it already
+        does: the folder made as Nextcloud's container needs it (owned by its web user and group root, mode 750),
+        written where the bundle's mastercontainer start reads it, and the mastercontainer started again through that
+        start, which passes it to AIO as NEXTCLOUD_DATADIR; then AIO's page answers again. Once Nextcloud's container
+        exists, or AIO holds the files anyhow (files_held), another folder is Unreachable, FILES_STAY; nothing moves."""
+        held = self.files_folder()
+        if held == folder:
+            return
+        if self.files_held():
             raise Unreachable(FILES_STAY.format(held or OWN_VOLUME, folder))
         try:
             os.makedirs(folder, exist_ok=True)
@@ -1776,6 +1788,7 @@ class FakeSuite:
         ]  # the server's disks, as the suite port reads them
         self.mounts = []  # each disk the port mounted for good, in turn: (its id, its mount point)
         self.files_in = None  # AIO's NEXTCLOUD_DATADIR: the folder it keeps the staff's files in; None, its own volume
+        self.restored_files = False  # whether AIO's first-run restore put the staff's files in its own volume (#255)
         self.files_at_start = (
             None  # where AIO kept the staff's files when its start was last pressed
         )
@@ -1952,9 +1965,12 @@ class FakeSuite:
     def files_folder(self):
         return self.files_in
 
+    def files_held(self):
+        return bool(self.starts) or self.restored_files
+
     def place_files(self, folder):
         if self.files_in != folder:
-            if self.starts:  # AIO's start created Nextcloud's container, whose data is where AIO keeps the files
+            if self.files_held():
                 raise Unreachable(
                     FILES_STAY.format(self.files_in or OWN_VOLUME, folder)
                 )
