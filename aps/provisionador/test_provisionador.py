@@ -230,7 +230,7 @@ class OneTimeLink(WizardTest):
         stranger = Browser(link.url)
         status, body = stranger.open(link.url)
         self.assertEqual(status, 401)
-        self.assertIn("vuelva a ejecutar", body["error"])
+        self.assertIn("vuelve a ejecutar", body["error"])
         self.assertEqual(stranger.get("/api/state")[0], 401)
 
     def test_a_link_opened_by_a_browser_with_a_session_is_spent_too(self):
@@ -1687,7 +1687,7 @@ class BackupDestination(InstallTest):
         self.until_step("Inicio de la suite", "running")
         status, body = self.choose(backups={"disk": "usb"})
         self.assertEqual(status, 409)
-        self.assertIn("Espere", body["error"])
+        self.assertIn("Espera", body["error"])
 
     def test_the_end_of_install_check_finds_aio_backing_up_elsewhere(self):
         self.claim()
@@ -6135,7 +6135,7 @@ class LocalAI(InstallTest):
         self.install()
         status, body = self.browser.request("POST", "/api/ai", {"on": True})
         self.assertEqual(status, 409)
-        self.assertIn("Espere", body["error"])
+        self.assertIn("Espera", body["error"])
         self.suite.release.set()
         self.until("done")
         self.assertFalse(self.browser.get("/api/state")[1]["ai"]["chosen"])

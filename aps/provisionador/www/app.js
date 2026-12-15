@@ -16,13 +16,13 @@ const STEP_STATES = { pending: 'Pendiente', running: 'En curso', green: 'Complet
 const ADMINISTRATOR = 'primer/a administrador/a de la suite'
 const APPLY = ' Los cambios se aplican al presionar «Reintentar» en «Revisar».'
 const DROPPED = 'Retirado/a: ya no está en la planilla'
-const CHOOSE_BACKUP = 'Elija dónde se guarda la copia de seguridad de cada noche.'
-const NO_BACKUP_DISK = 'Ningún disco del servidor tiene espacio suficiente para la copia de seguridad. Libere espacio o '
-	+ 'conecte otro disco y vuelva a abrir «Almacenamiento».'
-const NO_FILES_DISK = 'Ningún disco del servidor tiene espacio suficiente para los archivos del personal. Libere '
-	+ 'espacio o conecte otro disco y vuelva a abrir «Almacenamiento».'
+const CHOOSE_BACKUP = 'Elige dónde se guarda la copia de seguridad de cada noche.'
+const NO_BACKUP_DISK = 'Ningún disco del servidor tiene espacio suficiente para la copia de seguridad. Libera espacio o '
+	+ 'conecta otro disco y vuelve a abrir «Almacenamiento».'
+const NO_FILES_DISK = 'Ningún disco del servidor tiene espacio suficiente para los archivos del personal. Libera '
+	+ 'espacio o conecta otro disco y vuelve a abrir «Almacenamiento».'
 const SAME_DISK = 'La copia de seguridad queda en el mismo disco que los archivos del personal: si ese disco falla, '
-	+ 'se pierden ambos. Para protegerlos, conecte otro disco al servidor.'
+	+ 'se pierden ambos. Para protegerlos, conecta otro disco al servidor.'
 /**
  *
  * @param place
@@ -33,7 +33,7 @@ function KEPT_BACKUP(place) {
 }
 const AI = 'Instala el motor de IA en este servidor con el modelo que se ajuste a este servidor, el modelo de voz '
 	+ 'cuando la memoria lo permite, el conector de Nextcloud y la aplicación «IA», que revisa documentos y escribe '
-	+ 'boletines sin enviar datos fuera del servidor. Puede activarla o desactivarla aquí más adelante.'
+	+ 'boletines sin enviar datos fuera del servidor. Puedes activarla o desactivarla aquí más adelante.'
 let register = null
 let selected = null
 let map = null
@@ -61,10 +61,10 @@ async function api(method, path, body) {
 		})
 		answer = await response.json()
 	} catch {
-		throw new Error('No se pudo comunicar con el Provisionador. Revise la conexión e intente nuevamente.')
+		throw new Error('No se pudo comunicar con el Provisionador. Revisa la conexión e intenta nuevamente.')
 	}
 	if (!response.ok) {
-		throw Object.assign(new Error(answer.error || 'Ocurrió un error inesperado. Intente nuevamente.'), { answer })
+		throw Object.assign(new Error(answer.error || 'Ocurrió un error inesperado. Intenta nuevamente.'), { answer })
 	}
 	return answer
 }
@@ -185,7 +185,7 @@ function showResults(found) {
 		? 'Ningún establecimiento coincide con la búsqueda.'
 		: found.total > found.rows.length
 			? `Se muestran ${found.rows.length} de ${found.total} establecimientos. `
-			+ 'Precise la búsqueda para encontrar el suyo.'
+			+ 'Precisa la búsqueda para encontrar el tuyo.'
 			: `${found.total} ${found.total === 1 ? 'establecimiento' : 'establecimientos'}.`
 	$('results').replaceChildren(...found.rows.map((row) => {
 		const button = document.createElement('button')
@@ -214,7 +214,7 @@ function select(establishment, point) {
 		b.setAttribute('aria-pressed', String(b.dataset.code === establishment.code))
 	}
 	$('map-note').textContent = `${establishment.name}. Si el marcador no está sobre el establecimiento, `
-		+ 'haga clic en el lugar correcto o arrástrelo.'
+		+ 'haz clic en el lugar correcto o arrástralo.'
 	$('confirm').disabled = false
 	$('reset').disabled = false
 	say('')
@@ -453,7 +453,7 @@ async function upload() {
 		status(
 			'people-status',
 			plan.errors.length
-				? 'La planilla tiene errores: corríjalos y súbala de nuevo.'
+				? 'La planilla tiene errores: corrígelos y súbela de nuevo.'
 				: `Se cargó la planilla: ${plan.people.length} ${plan.people.length === 1 ? 'persona' : 'personas'}.`
 					+ (installed ? APPLY : ''),
 			plan.errors.length > 0,
@@ -488,9 +488,9 @@ async function reach(name) {
 		status('reach', `Este equipo abre https://${name} correctamente.`)
 	} else {
 		status('reach', `Este equipo no logra abrir https://${name}, aunque la suite ya responde en el servidor: `
-		+ 'el DNS de esta red descarta las respuestas que apuntan a direcciones internas. En el router, permita esas '
+		+ 'el DNS de esta red descarta las respuestas que apuntan a direcciones internas. En el router, permite esas '
 		+ `respuestas para ${name.split('.').slice(1).join('.')} (una excepción a la protección contra «DNS `
-		+ 'rebinding») y vuelva a conectar este equipo a la red. Esta página lo comprobará de nuevo por sí sola.', true)
+		+ 'rebinding») y vuelve a conectar este equipo a la red. Esta página lo comprobará de nuevo por sí sola.', true)
 	}
 	polling = setTimeout(() => reach(name), 15000)
 }
@@ -706,7 +706,7 @@ async function revisar() {
 			? state.people.map((person) => element('li', `${person.name} (${person.user})${person.admin ? `, ${ADMINISTRATOR}` : ''}`
 			+ (state.retired.includes(person.user) ? ', retirado/a' : '')))
 			: [element('li', state.errors.length
-					? 'La planilla del personal tiene errores: corríjala en «Equipos»'
+					? 'La planilla del personal tiene errores: corrígela en «Equipos»'
 					: 'Sin planilla del personal')]))
 		$('summary-people').append(...state.dropped.map((person) => element('li', `${person.name} (${person.user}), ${DROPPED.toLowerCase()}`)))
 		$('summary-cargo').replaceChildren(...state.cargo_accounts.map((account) => element('li', `${account.name} (${account.user})`)))
@@ -760,7 +760,7 @@ function choice(app) {
 function modelList(offered) {
 	const node = element('ul', '')
 	node.className = 'choices'
-	node.setAttribute('aria-label', 'Elija el modelo que «IA» instalará')
+	node.setAttribute('aria-label', 'Elige el modelo que «IA» instalará')
 	for (const model of offered) {
 		const radio = Object.assign(document.createElement('input'), { type: 'radio', name: 'ai-model', value: model.model, checked: model.picked })
 		const label = element('label', '')
@@ -832,7 +832,7 @@ function follow(state, jump = true) {
 	if (!install) {
 		status('install-status', '')
 	} else if (install.status === 'failed') {
-		status('install-status', 'Algunos pasos no se completaron; su motivo está en rojo. Presione «Reintentar».', true)
+		status('install-status', 'Algunos pasos no se completaron; su motivo está en rojo. Presiona «Reintentar».', true)
 	} else if (install.status === 'done') {
 		status('install-status', 'La instalación terminó.')
 		if (jump) {
@@ -914,12 +914,12 @@ async function listo(name) {
 		$('passwords').href = URL.createObjectURL(new Blob([passwords], { type: 'text/plain;charset=utf-8' }))
 		$('passwords').download = file
 		$('passwords').hidden = false
-		status('closed', 'El asistente de instalación se cerró y su enlace ya no funciona. Descargue ahora el archivo de '
+		status('closed', 'El asistente de instalación se cerró y su enlace ya no funciona. Descarga ahora el archivo de '
 		+ 'contraseñas, con la del administrador de la suite, la frase de contraseña de la página de AIO y la contraseña '
-		+ 'de cifrado de las copias de seguridad, sin la cual no se pueden restaurar, y guárdelo en un lugar seguro. Una '
+		+ 'de cifrado de las copias de seguridad, sin la cual no se pueden restaurar, y guárdalo en un lugar seguro. Una '
 		+ 'copia queda en el servidor, legible solo por root.')
 	} catch {
-		status('closed', 'No se pudo confirmar el cierre del asistente. Vuelva a ejecutar el comando de instalación: si el '
+		status('closed', 'No se pudo confirmar el cierre del asistente. Vuelve a ejecutar el comando de instalación: si el '
 		+ 'asistente sigue abierto, imprimirá un enlace nuevo para descargar el archivo de contraseñas; si ya se cerró, '
 		+ 'indicará dónde quedó en el servidor.', true)
 	}

@@ -82,7 +82,7 @@ with chromium(pinned=[certificate]) as browser:
         "login",
         [
             "Inicio de sesión en APS Conecta Gestión AIO",
-            "Inicie sesión con su frase de contraseña",
+            "Inicia sesión con tu frase de contraseña",
             "Iniciar sesión",
         ],
     )

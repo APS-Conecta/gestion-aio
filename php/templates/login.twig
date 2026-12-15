@@ -12,7 +12,7 @@
             {% if login_unblocked_notice %}
                 <p>{{ login_unblocked_notice }}</p>
             {% endif %}
-            <p>Inicie sesión con su frase de contraseña de APS Conecta Gestión AIO:</p>
+            <p>Inicia sesión con tu frase de contraseña de APS Conecta Gestión AIO:</p>
             <form method="POST" action="api/auth/login" class="xhr">
                 <input type="password" autocomplete="current-password" name="password" placeholder="Frase de contraseña" id="master-password" data-input-show-password>
                 <input type="hidden" name="{{csrf.keys.name}}" value="{{csrf.name}}">
@@ -20,8 +20,8 @@
                 <input type="submit" class="button" value="Iniciar sesión" />
             </form>
         {% else %}
-            <p>El inicio de sesión directo está bloqueado porque APS Conecta Gestión está en ejecución.<br>Use el <a target="_blank" href="https://github.com/nextcloud/all-in-one#how-to-easily-log-in-to-the-aio-interface"><strong>enlace de inicio de sesión desde APS Conecta Gestión</strong></a> para desbloquearlo.<br><br>
-            Si eso no es posible, puede desbloquear el inicio de sesión directo ejecutando<br><strong>sudo docker stop nextcloud-aio-apache</strong></p>
+            <p>El inicio de sesión directo está bloqueado porque APS Conecta Gestión está en ejecución.<br>Usa el <a target="_blank" href="https://github.com/nextcloud/all-in-one#how-to-easily-log-in-to-the-aio-interface"><strong>enlace de inicio de sesión desde APS Conecta Gestión</strong></a> para desbloquearlo.<br><br>
+            Si eso no es posible, puedes desbloquear el inicio de sesión directo ejecutando<br><strong>sudo docker stop nextcloud-aio-apache</strong></p>
         {% endif %}
     </div>
     <script type="text/javascript" src="before-unload.js"></script>

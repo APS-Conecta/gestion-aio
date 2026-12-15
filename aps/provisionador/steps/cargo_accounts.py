@@ -15,13 +15,13 @@ from steps.groups import members
 NAME = "Cuentas de cargo"
 NEEDS = ("groups",)
 MISSING = (
-    "Estas cuentas de cargo no existen o no están en sus grupos: {}. Presione «Reintentar»; si vuelve a "
-    "ocurrir, contacte a APS Conecta."
+    "Estas cuentas de cargo no existen o no están en sus grupos: {}. Presiona «Reintentar»; si vuelve a "
+    "ocurrir, contacta a APS Conecta."
 )
 GROUP_ADMINS = (
     "Los administradores de grupo de estas cuentas no quedaron como los declara «Equipos» (solo las "
     "cuentas de cargo: las de director y subdirector, de «Todo el personal»; las demás, solo de «Personal "
-    "fuera del equipo directivo»): {}. Presione «Reintentar»; si vuelve a ocurrir, contacte a APS "
+    "fuera del equipo directivo»): {}. Presiona «Reintentar»; si vuelve a ocurrir, contacta a APS "
     "Conecta."
 )
 KIND = "group_admins"  # in the record: the groups each cargo account was made a group admin of, by its username

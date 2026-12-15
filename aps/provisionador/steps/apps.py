@@ -48,22 +48,22 @@ ED25519 = bytes.fromhex(
     "302a300506032b6570032100"
 )  # the DER prefix of an Ed25519 public key
 FAILED = "«{}»: {}"  # an app's name and why it did not install
-NO_RELEASE = "No tiene una versión publicada compatible con Nextcloud {}. Contacte a APS Conecta."
+NO_RELEASE = "No tiene una versión publicada compatible con Nextcloud {}. Contacta a APS Conecta."
 UNSIGNED = (
-    "La versión {} no está firmada con la clave de aplicaciones de APS Conecta y no se instaló. Contacte a APS "
+    "La versión {} no está firmada con la clave de aplicaciones de APS Conecta y no se instaló. Contacta a APS "
     "Conecta."
 )
 ALTERED = (
-    "El paquete de la versión {} no coincide con su suma de verificación firmada y no se instaló. Presione "
-    "«Reintentar»; si vuelve a ocurrir, contacte a APS Conecta."
+    "El paquete de la versión {} no coincide con su suma de verificación firmada y no se instaló. Presiona "
+    "«Reintentar»; si vuelve a ocurrir, contacta a APS Conecta."
 )
 MISPACKED = (
-    "El paquete de la versión {} no contiene solo la aplicación en esa versión y no se instaló. Contacte a "
+    "El paquete de la versión {} no contiene solo la aplicación en esa versión y no se instaló. Contacta a "
     "APS Conecta."
 )
 DISABLED = (
-    "Estas aplicaciones no están activadas en Nextcloud: {}. Presione «Reintentar»; si vuelve a ocurrir, "
-    "contacte a APS Conecta."
+    "Estas aplicaciones no están activadas en Nextcloud: {}. Presiona «Reintentar»; si vuelve a ocurrir, "
+    "contacta a APS Conecta."
 )
 
 

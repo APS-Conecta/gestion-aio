@@ -107,7 +107,7 @@ def newest(directory):
     files = sorted(Path(directory).glob("establecimientos-deis-*.csv"))
     if not files:
         raise SystemExit(
-            f"No se encontró el registro DEIS en {directory}. Descargue el instalador nuevamente."
+            f"No se encontró el registro DEIS en {directory}. Descarga el instalador nuevamente."
         )
     return files[-1]
 

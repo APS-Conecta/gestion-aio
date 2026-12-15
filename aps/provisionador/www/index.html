@@ -35,14 +35,14 @@
 
   <main class="app-content">
     <section id="locked" hidden>
-      <h1>Abra el enlace de instalación</h1>
+      <h1>Abre el enlace de instalación</h1>
       <p id="locked-message"></p>
     </section>
 
     <section id="centro" hidden>
       <h1>Centro</h1>
-      <p class="lead">Busque su establecimiento en el registro DEIS<span id="register-date"></span>. Luego
-        confirme su ubicación en el mapa o muévala si no corresponde.</p>
+      <p class="lead">Busca tu establecimiento en el registro DEIS<span id="register-date"></span>. Luego
+        confirma su ubicación en el mapa o muévela si no corresponde.</p>
 
       <form id="search" class="filters" role="search">
         <label>Región<select name="region"><option value="">Todas</option></select></label>
@@ -58,8 +58,8 @@
         </div>
         <div>
           <div class="map" id="map" role="application" aria-label="Mapa del establecimiento"></div>
-          <p class="muted" id="map-note">Elija un establecimiento de la lista para verlo en el mapa.</p>
-          <p class="message error" id="map-error" hidden>No se pudo cargar el mapa de fondo. Revise la conexión a
+          <p class="muted" id="map-note">Elige un establecimiento de la lista para verlo en el mapa.</p>
+          <p class="message error" id="map-error" hidden>No se pudo cargar el mapa de fondo. Revisa la conexión a
             internet de este equipo; puede confirmar el punto oficial de todos modos.</p>
           <div class="actions">
             <button type="button" class="primary" id="confirm" disabled>Confirmar centro</button>
@@ -84,9 +84,9 @@
 
     <section id="equipos" hidden>
       <h1>Equipos</h1>
-      <p class="lead">Escriba los sectores, los programas y las unidades del establecimiento, uno por línea. Cada
+      <p class="lead">Escribe los sectores, los programas y las unidades del establecimiento, uno por línea. Cada
         uno será un equipo, con su carpeta compartida, y cada sector y cada unidad tendrá además su cuenta de
-        jefatura. Las unidades parten con las cinco habituales: quite las que el establecimiento no tenga y agregue
+        jefatura. Las unidades parten con las cinco habituales: quita las que el establecimiento no tenga y agrega
         las que falten (Vacunatorio, Laboratorio…). Dirección y Subdirección son unidades fijas y privadas, que no se
         escriben aquí: sus carpetas son del equipo directivo, y todo lo compartido es de todo el personal.</p>
       <div class="team-lists">
@@ -97,9 +97,9 @@
       <ul class="progress" id="teams" aria-label="Equipos del establecimiento" aria-live="polite"></ul>
       <p class="message" id="teams-status" role="status"></p>
       <h2>Personal</h2>
-      <p class="lead">Descargue la planilla del personal: su hoja «Instrucciones» explica cómo completarla y subirla,
-        como Excel o CSV. La instalación creará la cuenta de cada persona de la lista; para corregirla, suba la planilla
-        corregida. Si alguien dejó el establecimiento, márquelo y presione «Retirar»: su cuenta se desactiva y sale de
+      <p class="lead">Descarga la planilla del personal: su hoja «Instrucciones» explica cómo completarla y subirla,
+        como Excel o CSV. La instalación creará la cuenta de cada persona de la lista; para corregirla, sube la planilla
+        corregida. Si alguien dejó el establecimiento, márcalo y presiona «Retirar»: su cuenta se desactiva y sale de
         todos los grupos que asigna la instalación, y sus archivos y lo que compartió se conservan.</p>
       <div class="actions">
         <button type="button" id="people-template">Descargar la planilla</button>
@@ -121,7 +121,7 @@
 
     <section id="almacenamiento" hidden>
       <h1>Almacenamiento</h1>
-      <p class="lead">Estos son los discos del servidor y lo que puede guardar cada uno. Elija el disco de los archivos
+      <p class="lead">Estos son los discos del servidor y lo que puede guardar cada uno. Elige el disco de los archivos
         del personal, que no cambia una vez presionado «Instalar», y dónde se guarda la copia de seguridad de cada noche,
         que puede cambiar hasta «Listo». La instalación deja montado cada disco elegido en cada arranque del servidor, y
         no formatea ni borra ningún disco.</p>
@@ -137,7 +137,7 @@
           <label>Usuario<input id="ssh-user" autocomplete="off"></label>
           <label>Carpeta<input id="ssh-folder" autocomplete="off" placeholder="Por ejemplo: /srv/copias/aps-conecta"></label>
         </div>
-        <p class="muted" id="ssh-key-note" hidden>Agregue esta clave pública de AIO a ~/.ssh/authorized_keys del usuario
+        <p class="muted" id="ssh-key-note" hidden>Agrega esta clave pública de AIO a ~/.ssh/authorized_keys del usuario
           en el otro computador; un servicio de copias con Borg la pide al crear el repositorio:</p>
         <code id="ssh-key"></code>
         <div class="actions"><button type="button" id="ssh-test">Probar la conexión</button></div>
@@ -150,8 +150,8 @@
 
     <section id="revisar" hidden>
       <h1>Revisar</h1>
-      <p class="lead">Revise lo que se instalará, marque las aplicaciones opcionales que usará el establecimiento y
-        presione «Instalar». La instalación sigue por sí sola y esta página muestra el avance de cada paso.</p>
+      <p class="lead">Revisa lo que se instalará, marca las aplicaciones opcionales que usará el establecimiento y
+        presiona «Instalar». La instalación sigue por sí sola y esta página muestra el avance de cada paso.</p>
       <dl class="summary">
         <dt>Centro</dt><dd id="summary-centre"></dd>
         <dt>Dirección</dt><dd id="summary-address"></dd>
@@ -161,8 +161,8 @@
         <dt>Componentes</dt><dd><ul id="summary-components"></ul></dd>
         <dt>Aplicaciones</dt><dd><ul id="summary-apps"></ul></dd>
         <dt>Aplicaciones opcionales</dt><dd><ul class="choices" id="optional-apps"
-          aria-label="Marque las que usará el establecimiento"></ul></dd>
-        <dt>IA</dt><dd><ul class="choices" id="ai" aria-label="Marque si el establecimiento la usará"></ul></dd>
+          aria-label="Marca las que usará el establecimiento"></ul></dd>
+        <dt>IA</dt><dd><ul class="choices" id="ai" aria-label="Marca si el establecimiento la usará"></ul></dd>
         <dt>Archivos del personal</dt><dd id="summary-files"></dd>
         <dt>Copias de seguridad</dt><dd id="summary-backups"></dd>
       </dl>

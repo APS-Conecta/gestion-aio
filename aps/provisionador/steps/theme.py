@@ -15,8 +15,8 @@ source code and its licence.
 
 The text overrides (aps/theme/texts.json) are Spanish translations, Nextcloud's and its apps', that name the suite
 «Nextcloud», saying «APS Conecta Gestión» instead («Nextcloud Talk» is «Talk», and Euro-Office's «Nextcloud Office» is
-«Office»); one that names Nextcloud's company, editions, versions or community keeps upstream's. Nextcloud's server adds
-a theme's translations to its own on every screen and email it renders, and its browser gets them as
+«Office»), in «tú»; one that names Nextcloud's company, editions, versions or community keeps upstream's. Nextcloud's
+server adds a theme's translations to its own on every screen and email it renders, and its browser gets them as
 aps/images/nextcloud/browser-texts.php builds them.
 """
 
