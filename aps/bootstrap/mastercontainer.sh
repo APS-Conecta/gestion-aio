@@ -24,14 +24,14 @@ die() { printf '\nError: %s\n' "$*" >&2; exit 1; }
 
 keep="$1" trusted=() devices=() files=()
 pinned="$(grep -m 1 "^$MASTERCONTAINER@sha256:" "$INSTALL_DIR/images.lock")" \
-  || die "el paquete no indica la imagen del contenedor maestro. Infórmelo a APS Conecta."
+  || die "el paquete no indica la imagen del contenedor maestro. Infórmalo a APS Conecta."
 image="$MASTERCONTAINER:$(cat "$INSTALL_DIR/VERSION")"
 [ ! -d "$INSTALL_DIR/trusted-cacerts" ] || trusted=(--env "NEXTCLOUD_TRUSTED_CACERTS_DIR=$INSTALL_DIR/trusted-cacerts")
 [ ! -d "$DRI" ] || devices=(--device "$DRI")
 [ ! -s "$FILES" ] || files=(--env "NEXTCLOUD_DATADIR=$(cat "$FILES")")
 echo "Descargando el contenedor maestro..."
 docker pull --quiet "$pinned" >/dev/null \
-  || die "no se pudo descargar el contenedor maestro. Revise la conexión a internet y vuelva a ejecutar el instalador."
+  || die "no se pudo descargar el contenedor maestro. Revisa la conexión a internet y vuelve a ejecutar el instalador."
 docker tag "$pinned" "$image"
 docker rm -f nextcloud-aio-mastercontainer >/dev/null 2>&1 || true
 docker run --init --sig-proxy=false --name nextcloud-aio-mastercontainer --restart always --detach \
@@ -41,4 +41,4 @@ docker run --init --sig-proxy=false --name nextcloud-aio-mastercontainer --resta
   "$image" >/dev/null \
   || { docker rm -f nextcloud-aio-mastercontainer >/dev/null 2>&1
        [ "$keep" = keep ] || docker volume rm nextcloud_aio_mastercontainer >/dev/null 2>&1 || true
-       die "no se pudo iniciar el contenedor maestro. Revise que los puertos 80, 8080 y 8443 estén libres y vuelva a ejecutar el instalador."; }
+       die "no se pudo iniciar el contenedor maestro. Revisa que los puertos 80, 8080 y 8443 estén libres y vuelve a ejecutar el instalador."; }

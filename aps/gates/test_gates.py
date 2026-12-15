@@ -1773,7 +1773,7 @@ class BootstrapRefusals(unittest.TestCase):
             out,
         )
         self.assertIn(
-            "Elimínela, o use otro servidor, antes de volver a ejecutar el instalador. No se modificó nada.",
+            "Elimínala, o usa otro servidor, antes de volver a ejecutar el instalador. No se modificó nada.",
             out,
         )
 
@@ -1783,7 +1783,7 @@ class BootstrapRefusals(unittest.TestCase):
         )
         self.assertEqual((code, calls, made), (1, ["id -u", self.INSPECT], []), out)
         self.assertIn(
-            f"ya tiene APS Conecta Gestión v1.0.2, una versión más nueva que {self.TAG}. Use el "
+            f"ya tiene APS Conecta Gestión v1.0.2, una versión más nueva que {self.TAG}. Usa el "
             "instalador de la versión vigente:\n  curl -fsSL https://github.com/APS-Conecta/gestion-aio/"
             "releases/latest/download/install.sh | sudo bash\nNo se modificó nada.",
             out,
@@ -1957,7 +1957,7 @@ class BootstrapRefusals(unittest.TestCase):
         self.assertIn("No se modificó nada.", out)
         self.assertIn(
             "  - Docker conserva el volumen nextcloud_aio_mastercontainer de una instalación anterior de"
-            " Nextcloud All-in-One, que el instalador no toca; elimínelo, o use otro servidor, antes de"
+            " Nextcloud All-in-One, que el instalador no toca; elimínalo, o usa otro servidor, antes de"
             " volver a ejecutar el instalador\n",
             out,
         )

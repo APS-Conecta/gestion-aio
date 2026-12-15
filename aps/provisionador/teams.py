@@ -150,12 +150,12 @@ UNIT_POSITIONS = {
         "role-jefe-farmacia",
     ),
 }
-NOT_NAMES = "Escriba los sectores, los programas y las unidades como listas de nombres."
+NOT_NAMES = "Escribe los sectores, los programas y las unidades como listas de nombres."
 NOT_TEXT = "«{}» tiene caracteres que no son texto."
-TOO_LONG = "«{}» es demasiado largo: use a lo más {} caracteres."
+TOO_LONG = "«{}» es demasiado largo: usa a lo más {} caracteres."
 NOT_UNIT = (
     "«{}» ya está en uso: coinciden mayúsculas, minúsculas y tildes con una unidad fija (Dirección o "
-    "Subdirección), Recursos Humanos, un sector u otra unidad. Escriba otro nombre."
+    "Subdirección), Recursos Humanos, un sector u otra unidad. Escribe otro nombre."
 )
 
 

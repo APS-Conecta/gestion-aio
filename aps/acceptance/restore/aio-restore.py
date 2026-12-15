@@ -111,7 +111,7 @@ with chromium(pinned=[aio_certificate()]) as browser:
     page.goto(AIO)
     expect(
         page.get_by_text(
-            "Anote la frase de contraseña para acceder a la interfaz de AIO y no la pierda."
+            "Anota la frase de contraseña para acceder a la interfaz de AIO y no la pierdas."
         )
     ).to_be_visible()
     aio = AioRestore(
@@ -133,7 +133,7 @@ with chromium(pinned=[aio_certificate()]) as browser:
         sys.exit("the test passed before the runner authorized the new AIO key")
     aio.screenshot("restaurar-clave.png")
     authorize(
-        page.locator("p", has_text="Puede que aún deba autorizar esta clave pública")
+        page.locator("p", has_text="Puede que aún debas autorizar esta clave pública")
         .locator("strong")
         .inner_text()
         .strip()
@@ -147,7 +147,7 @@ with chromium(pinned=[aio_certificate()]) as browser:
 
     for turn in ("primera", "segunda"):
         more = page.locator(
-            "summary", has_text="Haga clic aquí para mostrar todas las opciones"
+            "summary", has_text="Haz clic aquí para mostrar todas las opciones"
         )
         if (
             more.is_visible()

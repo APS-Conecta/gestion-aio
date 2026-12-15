@@ -39,7 +39,9 @@ These shared rules are written once in APS-Conecta/.github. The rules of this re
 - Test only at the four seams of spec #1: the clean-machine acceptance run, the Provisionador's HTTP API
   with the fake suite port, the static gates, and the name service's HTTP API against a fake Cloudflare.
   Start each ticket with a red test at the lowest suitable seam.
-- Gate: `aps/gates/run.sh` runs the static gates exactly as CI does. Run it in the foreground before pushing.
+- Gate: `aps/gates/run.sh` runs the static gates exactly as CI does. Run it in the foreground before pushing. CI also
+  runs the job in `.github/workflows/aps-voice-check.yml`, which calls a reusable workflow (`uses:`): it runs that
+  workflow's steps at its pinned commit, with the inputs under `with:`.
 - Code style: one per language, each language's standard tool as shipped (rule 13 of «Estándares de código»), over our
   own files under `aps/` only; upstream paths and the vendored Leaflet are never formatted. The style gate,
   `aps/gates/style.sh`, checks it in `aps/gates/run.sh`, and `aps/gates/style.sh fix` writes what the tools fix. A

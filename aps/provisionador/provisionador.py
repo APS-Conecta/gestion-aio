@@ -90,63 +90,63 @@ COOKIE = "__Host-session"
 MAX_BODY = 1024 * 1024 * 4 // 3  # a people spreadsheet of about 8,000 people, in base64
 
 NOT_JSON = "La solicitud no es JSON válido."
-NO_SESSION = "Abra el enlace que mostró el comando de instalación."
+NO_SESSION = "Abre el enlace que mostró el comando de instalación."
 LINK_REFUSED = (
-    "Este enlace ya se usó o fue reemplazado. Para obtener uno nuevo, vuelva a ejecutar el "
+    "Este enlace ya se usó o fue reemplazado. Para obtener uno nuevo, vuelve a ejecutar el "
     "comando de instalación en el servidor."
 )
-NO_CENTRE = "Elija primero el centro en «Centro»."
+NO_CENTRE = "Elige primero el centro en «Centro»."
 IN_USE = (
     "La dirección {} ya está en uso por otra instalación. Si este establecimiento ya tenía una instalación, "
-    "APS Conecta puede liberarla; después presione «Reintentar»."
+    "APS Conecta puede liberarla; después presiona «Reintentar»."
 )
 CENTRE_KEPT = "El centro ya no puede cambiarse: su dirección, {}, ya se obtuvo."
 RESTORED_ELSEWHERE = (
-    "En este servidor se restauró la instalación de {} desde una copia de seguridad. Vuelva a «Centro» y "
-    "elija ese mismo centro."
+    "En este servidor se restauró la instalación de {} desde una copia de seguridad. Vuelve a «Centro» y "
+    "elige ese mismo centro."
 )
-NO_ADDRESS = "Obtenga primero la dirección del centro en «Dirección»."
+NO_ADDRESS = "Obtén primero la dirección del centro en «Dirección»."
 TEAMS_KEPT = "Los equipos ya no pueden cambiarse: se presionó «Instalar»."
-DISK_GONE = "Ese disco ya no está en el servidor. Vuelva a abrir «Almacenamiento» para ver sus discos de ahora."
+DISK_GONE = "Ese disco ya no está en el servidor. Vuelve a abrir «Almacenamiento» para ver sus discos de ahora."
 NOT_FOR_FILES = "Ese disco no puede guardar los archivos del personal: {}."
 FILES_KEPT = "El disco de los archivos del personal ya no puede cambiarse: se presionó «Instalar»."
 NOT_A_DESTINATION = (
-    "Indique dónde se guarda la copia de seguridad: la carpeta de copias de este servidor, un disco u otro "
+    "Indica dónde se guarda la copia de seguridad: la carpeta de copias de este servidor, un disco u otro "
     "computador."
 )
 NOT_FOR_BACKUP = "Ese lugar no puede guardar la copia de seguridad: {}."
 BACKUP_KEPT = "Tras «Listo», el destino de la copia de seguridad se cambia en la página de AIO, como explica el manual."
-STORAGE_BUSY = "Espere a que termine la instalación en curso para cambiar el destino de la copia de seguridad."
+STORAGE_BUSY = "Espera a que termine la instalación en curso para cambiar el destino de la copia de seguridad."
 BACKUP_LINE = "«Almacenamiento»: cambia el destino de la copia de seguridad."
 CHOOSE_BACKUP = (
-    "Elija en «Almacenamiento» dónde se guarda la copia de seguridad de cada noche."
+    "Elige en «Almacenamiento» dónde se guarda la copia de seguridad de cada noche."
 )
 NO_BACKUP_DISK = (
-    "Ningún disco del servidor tiene espacio suficiente para la copia de seguridad. Libere espacio o "
-    "conecte otro disco y vuelva a abrir «Almacenamiento»."
+    "Ningún disco del servidor tiene espacio suficiente para la copia de seguridad. Libera espacio o "
+    "conecta otro disco y vuelve a abrir «Almacenamiento»."
 )
 NO_FILES_DISK = (
-    "Ningún disco del servidor tiene espacio suficiente para los archivos del personal. Libere espacio o "
-    "conecte otro disco y vuelva a abrir «Almacenamiento»."
+    "Ningún disco del servidor tiene espacio suficiente para los archivos del personal. Libera espacio o "
+    "conecta otro disco y vuelve a abrir «Almacenamiento»."
 )
 NOT_SPREADSHEET = (
-    "Suba la planilla del personal como libro de Excel (.xlsx), con su hoja «Personal», o como CSV "
+    "Sube la planilla del personal como libro de Excel (.xlsx), con su hoja «Personal», o como CSV "
     "delimitado por «;»."
 )
 PEOPLE_KEPT = "La instalación terminó: el personal se administra ahora en «Cuentas», en APS Conecta Gestión."
-NOT_LISTED = "Marque en la lista del personal a las personas que retirará."
+NOT_LISTED = "Marca en la lista del personal a las personas que retirarás."
 FIRST_ADMIN = (
-    "{} es el primer administrador y no puede retirarse. Marque a otra persona como primer administrador "
-    "en la planilla y súbala de nuevo."
+    "{} es el primer administrador y no puede retirarse. Marca a otra persona como primer administrador "
+    "en la planilla y súbela de nuevo."
 )
 PEOPLE_WRONG = (
-    "La planilla del personal tiene errores. Corríjalos en «Equipos» y súbala de nuevo."
+    "La planilla del personal tiene errores. Corrígelos en «Equipos» y súbela de nuevo."
 )
-NO_PEOPLE = "Suba en «Equipos» la planilla del personal, con su primer administrador."
-NOT_OFFERED = "Elija solo entre las aplicaciones opcionales que ofrece «Revisar»."
-NOT_AI = "Indique si «IA» queda activada o desactivada."
-NOT_A_MODEL = "Elija solo entre los modelos que «Revisar» ofrece para este servidor."
-AI_BUSY = "Espere a que termine la instalación en curso para activar o desactivar «IA»."
+NO_PEOPLE = "Sube en «Equipos» la planilla del personal, con su primer administrador."
+NOT_OFFERED = "Elige solo entre las aplicaciones opcionales que ofrece «Revisar»."
+NOT_AI = "Indica si «IA» queda activada o desactivada."
+NOT_A_MODEL = "Elige solo entre los modelos que «Revisar» ofrece para este servidor."
+AI_BUSY = "Espera a que termine la instalación en curso para activar o desactivar «IA»."
 AI_LINE = {True: "«IA»: se activa.", False: "«IA»: se desactiva."}
 MODEL_LINE = "«IA»: cambia el modelo."
 NOT_LISTO = (
@@ -1072,7 +1072,7 @@ def running_server(state, timeout=60):
                 pass
         if time.monotonic() > deadline:
             raise SystemExit(
-                "El Provisionador no responde. Revise su registro con: journalctl -u aps-provisionador"
+                "El Provisionador no responde. Revisa su registro con: journalctl -u aps-provisionador"
             )
         time.sleep(0.5)
 
@@ -1097,7 +1097,7 @@ def print_link(state_dir):
     host = lan_ip() if server["host"] == "0.0.0.0" else server["host"]
     url = f"https://{host}:{server['port']}/#{code}"
     print(
-        "Abra este enlace en un computador o teléfono conectado a la red del establecimiento:\n"
+        "Abre este enlace en un computador o teléfono conectado a la red del establecimiento:\n"
     )
     print(f"    {url}\n", flush=True)
     if shutil.which("qrencode"):
@@ -1107,10 +1107,10 @@ def print_link(state_dir):
     print(
         "\nEl navegador advertirá que la conexión no es privada: el Provisionador usa un certificado propio"
     )
-    print("y temporal. Continúe solo si la huella SHA-256 del certificado es:\n")
+    print("y temporal. Continúa solo si la huella SHA-256 del certificado es:\n")
     print(f"    {server['fingerprint']}\n")
     print(
-        "El enlace sirve una sola vez. Para obtener uno nuevo, vuelva a ejecutar el comando de instalación."
+        "El enlace sirve una sola vez. Para obtener uno nuevo, vuelve a ejecutar el comando de instalación."
     )
 
 
@@ -1132,7 +1132,7 @@ def release(state, suite):
     install = state.read().get("install")
     if install and runner.unfinished(install):
         print(
-            "La instalación está en curso. Espere a que termine antes de liberar el nombre."
+            "La instalación está en curso. Espera a que termine antes de liberar el nombre."
         )
         return 1
     claim = suite.claimed()

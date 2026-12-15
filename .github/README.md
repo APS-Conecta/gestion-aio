@@ -50,34 +50,36 @@ gestion-aio/
 
 ## Instalación
 
-En un servidor que cumple los requisitos, ejecutar como administrador:
+En un servidor que cumple los requisitos, ejecuta como administrador:
 
 ```bash
 curl -fsSL https://github.com/APS-Conecta/gestion-aio/releases/latest/download/install.sh | sudo bash
 ```
 
-El comando instala la versión «Latest» e imprime el enlace de un solo uso del Provisionador. Abrir ese enlace en un computador o teléfono conectado a la red del establecimiento y seguir el asistente hasta «Listo». La guía completa está en [Instalar APS Conecta Gestión (un comando)](https://aps-conecta.github.io/documentation/administracion/instalar-gestion-aio.html).
+El comando instala la versión «Latest» e imprime el enlace de un solo uso del Provisionador. Abre ese enlace en un computador o teléfono conectado a la red del establecimiento y sigue el asistente hasta «Listo». La guía completa está en [Instalar APS Conecta Gestión (un comando)](https://aps-conecta.github.io/documentation/administracion/instalar-gestion-aio.html).
 
 ## Inicio rápido de desarrollo
 
-1. Clonar el repositorio: `git clone https://github.com/APS-Conecta/gestion-aio.git && cd gestion-aio`.
-2. Ejecutar las compuertas estáticas, las pruebas del Provisionador y las del servicio de nombres, como en CI: `aps/gates/run.sh`.
-3. Aplicar las correcciones de las herramientas de estilo a los archivos propios de `aps/`: `aps/gates/style.sh fix`.
+1. Clona el repositorio: `git clone https://github.com/APS-Conecta/gestion-aio.git && cd gestion-aio`.
+2. Ejecuta las compuertas estáticas, las pruebas del Provisionador y las del servicio de nombres, como en CI: `aps/gates/run.sh`.
+3. Aplica las correcciones de las herramientas de estilo a los archivos propios de `aps/`: `aps/gates/style.sh fix`.
 
 La prueba de aceptación en una máquina limpia la ejecuta CI con `.github/workflows/aps-acceptance.yml`, dentro del flujo de publicación.
+
+La revisión de voz de la organización la ejecuta CI con `.github/workflows/aps-voice-check.yml`, sobre las rutas que ese archivo nombra; qué revisa lo dice el encabezado de `scripts/voice-check.sh` de [APS-Conecta/.github](https://github.com/APS-Conecta/.github) en el commit que el archivo fija.
 
 ## Publicación de versiones
 
 Una versión se publica desde `main` con `.github/workflows/aps-release.yml`, sin otro paso:
 
-1. Fusionar en `main` los cambios de la versión.
-2. Lanzar el flujo con la versión nueva (aquí, v1.2.0):
+1. Fusiona en `main` los cambios de la versión.
+2. Lanza el flujo con la versión nueva (aquí, v1.2.0):
 
    ```bash
    gh workflow run aps-release.yml --ref main -f version=v1.2.0
    ```
 
-3. Seguir la ejecución en GitHub Actions: el flujo publica la candidata como versión previa, la deja como «Latest» después de que pasa sus comprobaciones y, si no pasa, la retira junto con su etiqueta para volver a publicar la misma versión.
+3. Sigue la ejecución en GitHub Actions: el flujo publica la candidata como versión previa, la deja como «Latest» después de que pasa sus comprobaciones y, si no pasa, la retira junto con su etiqueta para volver a publicar la misma versión.
 
 Un pull request que cambia el arranque, el Provisionador, las imágenes o la página de AIO publica además una versión de prueba, `v0.0.0-ci.<ejecución>`.
 
@@ -102,4 +104,4 @@ Este repositorio es un fork de [Nextcloud All-in-One](https://github.com/nextclo
 
 ## Licencia
 
-`AGPL-3.0-or-later`, en [LICENSE](https://github.com/APS-Conecta/gestion-aio/blob/main/LICENSE). Vea el [aviso legal](https://aps-conecta.github.io/documentation/aviso.html).
+`AGPL-3.0-or-later`, en [LICENSE](https://github.com/APS-Conecta/gestion-aio/blob/main/LICENSE). Consulta el [aviso legal](https://aps-conecta.github.io/documentation/aviso.html).

@@ -42,7 +42,7 @@ from suite import HIDDEN, write_root_only
 POLL = 1  # seconds between two readings of the suite while a step waits for it
 RECORD = "record.json"  # in the Provisionador's folder: what the steps set that administrators may change after «Listo»
 DIFFERS = (
-    "Nextcloud no conserva estos ajustes: {}. Presione «Reintentar»; si vuelve a ocurrir, contacte a APS "
+    "Nextcloud no conserva estos ajustes: {}. Presiona «Reintentar»; si vuelve a ocurrir, contacta a APS "
     "Conecta."
 )
 
