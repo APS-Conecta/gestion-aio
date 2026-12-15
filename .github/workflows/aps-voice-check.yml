@@ -8,7 +8,7 @@ on:
 permissions: {}
 jobs:
   voice:
-    uses: APS-Conecta/.github/.github/workflows/voice-check.yml@fb0d43e4cf782e0a3e159f519efe03cc2ca9e792 # 2026-12-14
+    uses: APS-Conecta/.github/.github/workflows/voice-check.yml@5e646ea565e5707c8f84c88155d6e72f306d64f1 # 2026-12-15
     permissions:
       contents: read
     with:
