@@ -28,8 +28,8 @@ APACHE = "nextcloud-aio-apache"
 WAIT = 15 * 60  # seconds: as long as AIO's start may take
 HEARTBEAT = 2 * 60  # seconds the log may stay silent while a container does not run
 NOT_RUNNING = (
-    "Estos contenedores de la suite no quedaron en ejecución: {}. Presione «Reintentar»; si vuelve a "
-    "ocurrir, contacte a APS Conecta."
+    "Estos contenedores de la suite no quedaron en ejecución: {}. Presiona «Reintentar»; si vuelve a "
+    "ocurrir, contacta a APS Conecta."
 )
 CONTAINER_LINE = "Contenedor «{}»: {}."
 STATES = {

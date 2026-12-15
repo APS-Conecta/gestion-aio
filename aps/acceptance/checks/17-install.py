@@ -189,7 +189,7 @@ passphrase, name = aio_config().get("password"), suite_name()
 if not passphrase:  # it stays in memory: run.sh masks it in the log
     sys.exit("AIO stored no passphrase")
 suite = f"https://{name}"
-router = f"En el router, permita esas respuestas para {name.split('.', 1)[1]}"
+router = f"En el router, permite esas respuestas para {name.split('.', 1)[1]}"
 dropped = (
     f"{suite}/**"  # what the page fetches to tell whether this computer opens the suite
 )

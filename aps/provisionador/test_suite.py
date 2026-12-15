@@ -215,7 +215,7 @@ class NameServiceAnswers(unittest.TestCase):
                 self.message("/claim", refusal(code)), suite.REFUSED.format(code=code)
             )
         self.assertIn("HTTP 401", suite.REFUSED.format(code=401))
-        self.assertIn("Contacte a APS Conecta", suite.REFUSED.format(code=401))
+        self.assertIn("Contacta a APS Conecta", suite.REFUSED.format(code=401))
 
     def test_a_server_error_or_a_network_failure_is_an_outage(self):
         for outcome in (

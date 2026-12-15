@@ -215,7 +215,7 @@ jobs:
         run: |
           if [ -n "$VERSION" ]; then
             title="APS Conecta Gestión $TAG (candidata)"
-            notes="Candidata en verificación en una máquina limpia: no la instale. Será la versión vigente solo si pasa todas las comprobaciones."
+            notes="Candidata en verificación en una máquina limpia: no la instales. Será la versión vigente solo si pasa todas las comprobaciones."
           else
             title="APS Conecta Gestión $TAG (prueba)"
             notes="Versión de prueba, no apta para establecimientos. Instalación: curl -fsSL https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/install.sh | sudo bash"
@@ -486,7 +486,7 @@ jobs:
         run: |
           gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --prerelease=false --latest \
             --title "APS Conecta Gestión $TAG" \
-            --notes "Instale APS Conecta Gestión en una máquina limpia con este comando: $COMMAND"
+            --notes "Instala APS Conecta Gestión en una máquina limpia con este comando: $COMMAND"
       - name: Within about 10 minutes, «Latest» is the release and the one command fetches the install.sh it checked
         env:
           GH_TOKEN: ${{ github.token }}

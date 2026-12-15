@@ -74,8 +74,8 @@ def pages(centre, declared):
         f" y de cada unidad ({joined(units)})" if units else ""
     )
     folders = (
-        "Todo lo compartido es de todo el personal: en «Archivos», usted lee, escribe, borra y comparte en "
-        f"{each}, y en {MOUNT}, donde puede editar esta página. Las carpetas {' y '.join(teams.PRIVATE)} son del "
+        "Todo lo compartido es de todo el personal: en «Archivos», lees, escribes, borras y compartes en "
+        f"{each}, y en {MOUNT}, donde puedes editar esta página. Las carpetas {' y '.join(teams.PRIVATE)} son del "
         f"equipo directivo: solo las ven {', '.join(directorate[:-1])} y {directorate[-1]}."
     )
     home = {

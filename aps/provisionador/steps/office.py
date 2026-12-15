@@ -33,7 +33,7 @@ SETTINGS = {
     }
 }
 SILENT = (
-    "Euro-Office no responde a Nextcloud. Presione «Reintentar» en unos minutos; si vuelve a ocurrir, contacte "
+    "Euro-Office no responde a Nextcloud. Presiona «Reintentar» en unos minutos; si vuelve a ocurrir, contacta "
     "a APS Conecta."
 )
 
