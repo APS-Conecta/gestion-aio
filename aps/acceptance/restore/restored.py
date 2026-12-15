@@ -4,7 +4,7 @@
 """The restore run's second server (run.sh restore), once 15-wizard chose the same centre and «Dirección» took its name
 back: the Provisionador's journal says it freed the name with the credential the restore brought back before claiming
 it. The operator walks on to «Listo»: «Equipos» as on the first server; «Almacenamiento», whose offer for the staff's
-files the check records, with the system disk chosen for them, as the manual says, and the backup folder; «Revisar»
+files the check records, the system disk already chosen for them, the others refused, and the backup folder; «Revisar»
 with every optional app and «IA» left off. «Instalar» starts the restored suite. The staff member's file is back, their
 first password from the first server still signs them in, and the suite answers at its name on this server."""
 
@@ -54,7 +54,9 @@ with at_almacenamiento() as page:
             f"{', chosen' if offered['files'] == disk['id'] else ''}"
         )
     system = next(disk for disk in offered["disks"] if disk["system"])
-    page.check(f'#storage-files input[value="{system["id"]}"]')
+    others = [disk["files"] for disk in offered["disks"] if not disk["system"]]
+    if offered["files"] != system["id"] or True in others or not others:
+        sys.exit("«Almacenamiento» does not hold the restored files to the system disk")
     expect(
         page.locator(f'#storage-files li[data-id="{system["id"]}"] span')
     ).to_have_text("Se usará")
