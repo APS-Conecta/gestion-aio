@@ -3440,6 +3440,7 @@ DIRECTORATE = {
 }
 # Every group folder the install makes for TEAMS, by its mount point, with each group's permissions in it.
 FOLDERS = {
+    "Protocolos y normativa": STAFF,
     "Sectores/Sector Norte": STAFF,
     "Sectores/Sector Sur": STAFF,
     "Programas/Atención Domiciliaria": STAFF,
@@ -3674,8 +3675,8 @@ class Equipos(InstallTest):
     def test_instalar_creates_no_team_group_and_each_folder_grants_exactly_its_groups(
         self,
     ):
-        """Every staff member manages each team's, unit's and the Intranet's folder; only the directorate's three
-        cargos manage Dirección and Subdirección, so nobody else sees them."""
+        """Every staff member manages the protocols folder, each team's, unit's and the Intranet's; only the directorate's
+        three cargos manage Dirección and Subdirección, so nobody else sees them."""
         self.claim()
         self.teams(**TEAMS)
         self.install()
@@ -3918,6 +3919,7 @@ class Equipos(InstallTest):
         held = self.folders()
         held["Sectores/Sector Norte"]["groups"]["all-staff"] = 1
         held["Unidades/Dirección"]["groups"]["all-staff"] = 1
+        held["Protocolos y normativa"]["groups"]["all-staff"] = 1
         held["Intranet"]["groups"]["all-staff"] = 1
         held["Intranet"]["groups"]["IntraVox Users"] = MANAGE
         first = {user: self.suite.users[user]["password"] for user in CARGO}
@@ -3926,7 +3928,11 @@ class Equipos(InstallTest):
         self.assertEqual(
             (steps[FOLDERS_STEP][0], steps[WELCOME_STEP][0]), ("failed", "failed")
         )
-        for mount in ("Sectores/Sector Norte", "Unidades/Dirección"):
+        for mount in (
+            "Sectores/Sector Norte",
+            "Unidades/Dirección",
+            "Protocolos y normativa",
+        ):
             self.assertIn(mount, steps[FOLDERS_STEP][1])
         self.assertIn("Intranet", steps[WELCOME_STEP][1])
         self.install()

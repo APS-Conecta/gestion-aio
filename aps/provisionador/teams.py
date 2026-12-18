@@ -98,6 +98,9 @@ BITS = {
     "share": 16,
 }  # each word's permissions, as Groupfolders lists them
 SHARED = {STAFF: MANAGE}  # a shared folder's grants: every staff member manages it
+PROTOCOLS = (
+    "Protocolos y normativa"  # the folder of the establishment's protocols and rules
+)
 UNITS = (
     "SOME",
     "Farmacia",
@@ -234,9 +237,10 @@ def bits(words):
 
 def folders(teams):
     """Every group folder but the Intranet, by its mount point, with each group's permissions in it: every staff
-    member manages each declared team's folder — sector, program or unidad — and the fixed private unidades' only
-    the directorate's cargos, which nobody else sees."""
+    member manages the protocols folder and each declared team's folder — sector, program or unidad — and the fixed
+    private unidades' only the directorate's cargos, which nobody else sees."""
     return {
+        PROTOCOLS: SHARED,
         **{f"Unidades/{unit}": DIRECTORATE for unit in PRIVATE},
         **{team["folder"]: SHARED for team in teams},
     }
