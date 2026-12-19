@@ -2378,12 +2378,14 @@ class StepRunner(InstallTest):
 class UpgradeTest(InstallTest):
     """An installed server, closed at «Listo», and the one command's upgrade of it, run to «Listo» again."""
 
-    def installed(self, files=None, backups=None, optional=()):
+    def installed(self, files=None, backups=None, optional=(), teams=None):
         """A finished, closed install, as the server holds it once the wizard ended: the Provisionador is stopped. With
         `files`, the staff's files went to that disk, by its id, and the backup to `backups`, the backup folder unless
-        given; `optional` are the optional apps ticked on «Revisar». Returns the wizard's state as GET /api/state
-        answered it at «Listo»."""
+        given; `optional` are the optional apps ticked on «Revisar»; `teams` is the body saved on «Equipos». Returns
+        the wizard's state as GET /api/state answered it at «Listo»."""
         self.claim()
+        if teams:
+            self.assertEqual(self.browser.request("POST", "/api/teams", teams)[0], 200)
         if files:
             self.assertEqual(self.choose(files, backups or {"folder": True})[0], 200)
         self.assertEqual(self.install(optional=list(optional))[0], 202)
@@ -2652,6 +2654,107 @@ class Upgrade(UpgradeTest):
         self.assertEqual(
             (after["people"], after["errors"], after["retired"]),
             (before["people"], [], before["retired"]),
+        )
+
+    def saved_by_v1_2_0(self):
+        """The saved state of a server v1.2.0 installed: «Equipos» saved no mark that its unidades are editable, as
+        POST /api/teams marks every save from v1.3.0 on."""
+        with provisionador.State(self.state).change() as s:
+            s.pop("unidades_editable", None)
+
+    def test_an_upgrade_from_v1_2_0_declares_the_standard_unidades_its_saved_teams_lack(
+        self,
+    ):
+        """v1.2.0 saved only the sectors and programs on «Equipos»: its unidades were the fixed five."""
+        self.installed(
+            teams={"sectors": ["Norte"], "programs": ["Cardiovascular"], "unidades": []}
+        )
+        self.saved_by_v1_2_0()
+        self.upgrading()
+        self.until("done")
+        declared = self.browser.get("/api/state")[1]["teams"]
+        self.assertEqual(
+            [team["name"] for team in declared[:2]],
+            ["Sector Norte", "Programa Cardiovascular"],
+        )
+        self.assertEqual(declared[2:], STANDARD_UNITS)
+        self.assertEqual(
+            self.grants(),
+            {
+                **UNITS_AND_INTRANET,
+                "Sectores/Sector Norte": STAFF,
+                "Programas/Cardiovascular": STAFF,
+            },
+        )
+        self.assertEqual(
+            self.suite.sub_admins, {**POSITION_ADMINS, "jefe.norte": {"staff-recovery"}}
+        )
+
+    def test_an_upgrade_keeps_the_empty_unidades_the_operator_saved_on_a_release_with_editable_unidades(
+        self,
+    ):
+        self.installed(teams={"sectors": ["Norte"], "programs": [], "unidades": []})
+        self.upgrading()
+        self.until("done")
+        declared = self.browser.get("/api/state")[1]["teams"]
+        self.assertEqual([team["name"] for team in declared], ["Sector Norte"])
+        self.assertEqual(
+            {mount for mount in self.grants() if mount.startswith("Unidades/")},
+            {"Unidades/Dirección", "Unidades/Subdirección"},
+        )
+
+    def test_a_second_upgrade_does_not_add_the_standard_unidades_again(self):
+        self.installed(teams={"sectors": ["Norte"], "programs": [], "unidades": []})
+        self.saved_by_v1_2_0()
+        self.upgraded()
+        self.upgraded()
+        self.assertEqual(
+            [team["name"] for team in provisionador.State(self.state).read()["teams"]],
+            ["Sector Norte", *[unit["name"] for unit in STANDARD_UNITS]],
+        )
+
+    def test_an_upgrade_keeps_the_unidades_the_operator_declared(self):
+        before = self.installed(
+            teams={"sectors": [], "programs": [], "unidades": ["SOME", "Vacunatorio"]}
+        )
+        self.saved_by_v1_2_0()  # a list that holds a unidad is kept with or without the mark
+        self.upgrading()
+        self.until("done")
+        self.assertEqual(self.browser.get("/api/state")[1]["teams"], before["teams"])
+        self.assertEqual(
+            {mount for mount in self.grants() if mount.startswith("Unidades/")},
+            {
+                "Unidades/SOME",
+                "Unidades/Vacunatorio",
+                "Unidades/Dirección",
+                "Unidades/Subdirección",
+            },
+        )
+
+    def test_an_install_under_way_with_no_saved_teams_keeps_declaring_the_standard_unidades(
+        self,
+    ):
+        self.browser.request("POST", "/api/centre", {"code": "999001"})
+        self.assertEqual(self.upgrade(), 0)
+        state = provisionador.State(self.state).read()
+        self.assertNotIn("teams", state)
+        self.assertNotIn("install", state)
+        self.assertEqual(self.browser.get("/api/state")[1]["teams"], STANDARD_UNITS)
+
+    def test_an_install_under_way_gains_the_standard_unidades_beside_the_teams_an_earlier_release_saved(
+        self,
+    ):
+        self.browser.request(
+            "POST",
+            "/api/teams",
+            {"sectors": ["Norte"], "programs": [], "unidades": []},
+        )
+        self.saved_by_v1_2_0()
+        self.assertEqual(self.upgrade(), 0)
+        self.assertNotIn("install", provisionador.State(self.state).read())
+        self.assertEqual(
+            [team["name"] for team in self.browser.get("/api/state")[1]["teams"]],
+            ["Sector Norte", *[unit["name"] for unit in STANDARD_UNITS]],
         )
 
     def test_an_install_under_way_keeps_an_empty_spreadsheet_an_earlier_release_kept_as_no_spreadsheet(
