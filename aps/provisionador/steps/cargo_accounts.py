@@ -4,7 +4,8 @@
 group admin of the groups teams.py has it administer: the director's and subdirector's of «Todo el personal», so they
 set a temporary password for any staff member, the jefaturas' of the recovery group alone, so the directorate's
 passwords are out of their reach; no other account is a group admin, but what an upgrade keeps of the group admins
-administrators made after «Listo» (`steps.kept`). An account that exists keeps its password."""
+administrators made after «Listo» (`steps.kept`). An account that exists keeps its password, and an account is in the
+cargo groups (teams.ROLES) of its own cargo alone."""
 
 import teams
 
@@ -66,6 +67,9 @@ def run(context):
         for group in account["groups"]:
             if account["user"] not in held.get(group, ()):
                 suite.occ("group:adduser", group, account["user"])
+        for group in teams.ROLES.keys() - {*account["groups"]}:  # a cargo it lost
+            if account["user"] in held.get(group, ()):
+                suite.occ("group:removeuser", group, account["user"])
     for user, groups in group_admin_changes(context).items():
         suite.group_admin(user, groups)
     return steps.record(context, KIND, declared_admins(context), check(context))

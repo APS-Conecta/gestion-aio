@@ -2437,6 +2437,45 @@ class Upgrade(UpgradeTest):
             },
         )
 
+    def test_an_upgrade_renames_a_cargo_group_whose_name_the_release_changed(self):
+        self.installed()
+        groups = self.suite.groups
+        groups["role-quimico-farmaceutico"]["name"] = (
+            "Químico Farmacéutico (Dir. Técnico Farmacia)"  # v1.2.0's name
+        )
+        self.upgraded()
+        self.assertEqual(
+            groups["role-quimico-farmaceutico"]["name"], "Químico/a Farmacéutico/a"
+        )
+
+    def test_an_upgrade_takes_a_cargo_account_out_of_the_cargo_it_lost_and_keeps_its_other_groups(
+        self,
+    ):
+        self.installed()
+        groups = self.suite.groups
+        groups["role-quimico-farmaceutico"]["members"].add(
+            "jefe.farmacia"
+        )  # v1.2.0 put the Farmacia jefatura in the pharmacists' cargo
+        groups["comite-calidad"] = {
+            "name": "Comité de Calidad",
+            "members": {"jefe.farmacia"},
+        }  # an administrator's group
+        self.upgraded()
+        self.assertEqual(
+            {
+                gid
+                for gid, group in groups.items()
+                if "jefe.farmacia" in group["members"]
+            },
+            {
+                "role-jefe-farmacia",
+                "cat-jefaturas",
+                "all-staff",
+                "staff-recovery",
+                "comite-calidad",
+            },
+        )
+
     def grants(self):
         """Each group folder's grants, by its mount point."""
         return {
@@ -3946,6 +3985,24 @@ class Equipos(InstallTest):
                 "subdirector": {"all-staff"},
             },
         )
+
+    def test_the_end_of_install_check_finds_a_group_with_another_name_and_reintentar_renames_it(
+        self,
+    ):
+        self.claim()
+        self.teams(**TEAMS)
+        self.suite.answering = False
+        self.install()
+        self.until_checked("Dirección de la suite")
+        group = self.suite.groups["role-quimico-farmaceutico"]
+        group["name"] = "Químico Farmacéutico (Dir. Técnico Farmacia)"
+        self.suite.answering = True
+        status, reason = self.steps(self.until("failed"))["Grupos y equipos"]
+        self.assertEqual(status, "failed")
+        self.assertIn("Químico/a Farmacéutico/a", reason)
+        self.install()
+        self.until("done")
+        self.assertEqual(group["name"], "Químico/a Farmacéutico/a")
 
     def test_every_staff_member_lands_on_the_welcome_page_which_names_the_establishment(
         self,

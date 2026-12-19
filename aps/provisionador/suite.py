@@ -170,6 +170,7 @@ GROUP_ADMIN_FAILED = (
     "Nextcloud no pudo revisar ni asignar los administradores de grupo de las cuentas de cargo. "
     "Presiona «Reintentar»; si vuelve a ocurrir, contacta a APS Conecta."
 )
+GROUP_NAME_FAILED = "Nextcloud no pudo cambiar el nombre de un grupo. Presiona «Reintentar»; si vuelve a ocurrir, contacta a APS Conecta."
 UNPACK_FAILED = (
     "Nextcloud no pudo recibir los archivos de la aplicación. Presiona «Reintentar»; si vuelve a ocurrir, "
     "contacta a APS Conecta."
@@ -517,6 +518,15 @@ foreach ($wanted as $gid) {
         $subAdmin->createSubAdmin($user, $group);
     }
 }
+"""
+
+
+# In the Nextcloud container, through Nextcloud's group API, as occ has no command to rename a group: the group $argv[1]
+# is named $argv[2], as the provisioning API's PUT /cloud/groups/{id} names it.
+GROUP_NAME = r"""
+require '/var/www/html/lib/base.php';
+$group = \OCP\Server::get(\OCP\IGroupManager::class)->get($argv[1]);
+exit($group !== null && $group->setDisplayName($argv[2]) ? 0 : 1);
 """
 
 
@@ -1011,6 +1021,11 @@ class Suite:
             password,
             OCC_FAILED.format(f"user:add {user}"),
         )
+
+    def group_name(self, group, name):
+        """The group's display name is `name`."""
+        args = ("php", "-r", GROUP_NAME, "--", group, name)
+        self.execute(NEXTCLOUD, args, failed=GROUP_NAME_FAILED)
 
     def group_admin(self, user, groups):
         """The account is a group admin of exactly these groups, none for an empty list."""
@@ -2255,9 +2270,12 @@ class FakeSuite:
         if app != "group" and self.apps.get(app, {}).get("enabled") != "yes":
             raise failed
         mounts = {folder["mount"]: id_ for id_, folder in self.group_folders.items()}
-        if (command, args) == ("group:list", ("--output=json",)):
+        if (command, args) == ("group:list", ("--info", "--output=json")):
             return json.dumps(
-                {gid: sorted(group["members"]) for gid, group in self.groups.items()}
+                {
+                    gid: {"displayName": g["name"], "users": sorted(g["members"])}
+                    for gid, g in self.groups.items()
+                }
             )
         if (
             command == "group:add"
@@ -2393,6 +2411,10 @@ class FakeSuite:
         self.users.setdefault(
             user, {"name": name, "password": password, "enabled": True}
         )
+
+    def group_name(self, group, name):
+        self._outage_guard("nextcloud")
+        self.groups[group]["name"] = name
 
     def group_admin(self, user, groups):
         self._outage_guard("nextcloud")
