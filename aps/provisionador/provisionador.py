@@ -1202,13 +1202,17 @@ def upgrade(suite, state, version):
     bootstrap restarts resumes the install by itself and «Listo» follows as at the first install. An install still
     under way — one the bootstrap cut short, or a wizard not yet closed — needs no reconcile: the resumed
     Provisionador carries it on as it is. Either way, a people spreadsheet kept as its text, as earlier releases kept
-    it, is kept as its rows, an empty one as none. Returns None; a failure of the suite's services raises."""
+    it, is kept as its rows, an empty one as none; and a saved team list with no unidad, as releases before editable
+    unidades saved it, gains the standard unidades those releases gave every server. Returns None; a failure of the
+    suite's services raises."""
     with state.change() as s:
         if isinstance(text := s.get("spreadsheet"), str):
             if text:
                 s["spreadsheet"] = spreadsheet.rows(text.encode())
             else:
                 s.pop("spreadsheet")
+        if "teams" in s and all(team["kind"] != "unidad" for team in s["teams"]):
+            s["teams"] += teams.declare([], [])
     data = state.read()
     install = data.get("install")
     if install and install.get("upgrade") and not install.get("listo"):
