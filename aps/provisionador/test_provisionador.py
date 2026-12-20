@@ -3339,12 +3339,12 @@ class AppsUpgrade(UpgradeTest):
     def test_an_upgrade_takes_aios_euro_office_connector_to_the_fork_s_release_keeping_the_office_settings(
         self,
     ):
-        """A server installed before #284 runs the store's connector AIO's start installed, the office step's settings
+        """A server installed from v1.3.0 runs the store's connector AIO's start installed, the office step's settings
         on it, and its lock holds no entry for it: the upgrade installs the fork's release over that copy, the lock
         records the fork's tag, and the office step's settings still hold."""
         self.installed()
         lock = self.lock()
-        lock.pop("eurooffice", None)
+        del lock["eurooffice"]
         (self.state / "apps.lock.json").write_text(json.dumps(lock, indent=1))
         settings = dict(self.suite.apps["eurooffice"])
         unpacked = len(self.suite.unpacked)
