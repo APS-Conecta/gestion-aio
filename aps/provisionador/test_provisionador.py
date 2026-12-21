@@ -449,11 +449,11 @@ class CentroChoice(WizardTest):
 
 class CentroNameSpacing(WizardTest):
     """The register stays as published, with the spacing of its names; the short name the suite shows collapses runs of
-    spaces (gestion-aio#299)."""
+    spaces, a non-breaking one and an edge one among them (gestion-aio#299)."""
 
     REGISTER = REGISTER.replace(
         "Centro de Salud Familiar Los Castaños,",
-        "Centro de Salud Familiar  Los  Castaños ,",
+        " Centro de Salud Familiar  Los\xa0Castaños ,",
     )
 
     def test_the_short_name_collapses_the_registers_repeated_spaces(self):
