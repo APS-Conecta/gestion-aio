@@ -73,8 +73,8 @@ def hyphenated(text):
 
 
 def short_name(row):
-    """«Centro de Salud Familiar Los Castaños» is «CESFAM Los Castaños»."""
-    name, long_type = row["nombre"], TYPES.get(row["tipo"], "")
+    """«Centro de Salud Familiar Los Castaños» is «CESFAM Los Castaños», with the register's runs of spaces collapsed."""
+    name, long_type = " ".join(row["nombre"].split()), TYPES.get(row["tipo"], "")
     if long_type and fold(name[: len(long_type)]) == fold(long_type):
         name = row["tipo"] + name[len(long_type) :]
     return name

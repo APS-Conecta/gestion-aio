@@ -447,6 +447,23 @@ class CentroChoice(WizardTest):
             )
 
 
+class CentroNameSpacing(WizardTest):
+    """The register stays as published, with the spacing of its names; the short name the suite shows collapses runs of
+    spaces, a non-breaking one and an edge one among them (gestion-aio#299)."""
+
+    REGISTER = REGISTER.replace(
+        "Centro de Salud Familiar Los Castaños,",
+        " Centro de Salud Familiar  Los\xa0Castaños ,",
+    )
+
+    def test_the_short_name_collapses_the_registers_repeated_spaces(self):
+        status, body = self.operator().request(
+            "POST", "/api/centre", {"code": "999001"}
+        )
+        self.assertEqual(status, 200, body)
+        self.assertEqual(body["centre"]["short_name"], "CESFAM Los Castaños")
+
+
 class HiddenTestEstablishment(WizardTest):
     """A test establishment beside the register, in establecimientos-prueba.csv: the API takes its code, as a
     tokened claim sends it, and «Dirección» names it from the slug table, but «Centro» never lists it."""
