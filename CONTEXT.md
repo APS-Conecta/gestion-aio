@@ -193,7 +193,7 @@ The cargo of every declared unidad's jefatura but SOME's and Farmacia's, held by
 **Jefe/a de Programa**:
 The cargo of every declared program's jefatura, held by its cargo account (`jefe.cardiovascular`, «Jefe/a de Programa
 Cardiovascular»), in Jefaturas. A program has no group and no member list: only its jefatura account. When a sector or
-unidad already holds the username, it is `jefe.programa-<program>` (`jefe.programa-dental`). Like a sector's, its
+unidad already holds the username, it is `jefe.programa-<program>` (`jefe.programa-dental`). A program whose `jefe.programa-<program>` a sector or unidad also holds is refused on «Equipos». Like a sector's, its
 jefatura administers the recovery group.
 
 **Recovery group** («Personal fuera del equipo directivo»):
