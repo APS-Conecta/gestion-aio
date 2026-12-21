@@ -2750,6 +2750,10 @@ class Upgrade(UpgradeTest):
         self.assertEqual(
             self.suite.sub_admins["jefe.cardiovascular"], {"staff-recovery"}
         )
+        self.assertEqual(
+            self.member_of("jefe.cardiovascular"),
+            {"role-jefe-programa", "cat-jefaturas", "all-staff", "staff-recovery"},
+        )
 
     def test_an_upgrade_keeps_the_empty_unidades_the_operator_saved_on_a_release_with_editable_unidades(
         self,
