@@ -2726,7 +2726,29 @@ class Upgrade(UpgradeTest):
             },
         )
         self.assertEqual(
-            self.suite.sub_admins, {**POSITION_ADMINS, "jefe.norte": {"staff-recovery"}}
+            self.suite.sub_admins,
+            {
+                **POSITION_ADMINS,
+                "jefe.norte": {"staff-recovery"},
+                "jefe.cardiovascular": {"staff-recovery"},
+            },
+        )
+
+    def test_an_upgrade_creates_the_jefatura_of_each_program_already_declared_and_no_other_account(
+        self,
+    ):
+        self.installed(
+            teams={"sectors": ["Norte"], "programs": ["Cardiovascular"], "unidades": []}
+        )
+        self.suite.users.pop("jefe.cardiovascular", None)
+        self.suite.sub_admins.pop("jefe.cardiovascular", None)
+        before = {user: dict(record) for user, record in self.suite.users.items()}
+        self.upgrading()
+        self.until("done")
+        self.assertEqual(set(self.suite.users) - set(before), {"jefe.cardiovascular"})
+        self.assertEqual({user: self.suite.users[user] for user in before}, before)
+        self.assertEqual(
+            self.suite.sub_admins["jefe.cardiovascular"], {"staff-recovery"}
         )
 
     def test_an_upgrade_keeps_the_empty_unidades_the_operator_saved_on_a_release_with_editable_unidades(
@@ -3542,6 +3564,8 @@ CARGO = {
     "jefe.estadistica-rem",
     "jefe.norte",
     "jefe.sur",
+    "jefe.atencion-domiciliaria",
+    "jefe.salud-mental-adulto",
 }
 # The 43 cargos by category, in order, as a SAPU names them: each cargo's group id and name.
 CARGOS = {
@@ -3706,6 +3730,34 @@ class Equipos(InstallTest):
         )
         self.assertEqual(self.browser.get("/api/state")[1]["teams"], body["teams"])
 
+    def test_each_declared_program_gets_its_jefatura_account_and_a_clash_with_a_sector_or_unidad_takes_programa_(
+        self,
+    ):
+        """«Cardiovascular» and «Dental» next to the unidad «Dental» give jefe.cardiovascular and
+        jefe.programa-dental, and a program that clashes with a sector takes the same prefix."""
+        self.claim()
+        status, body = self.teams(
+            sectors=["Norte"],
+            programs=["Cardiovascular", "Dental", "Norte"],
+            unidades=["Dental"],
+        )
+        self.assertEqual(status, 200)
+        accounts = {a["user"]: a for a in body["cargo_accounts"]}
+        self.assertEqual(
+            {
+                user: a["name"]
+                for user, a in accounts.items()
+                if a["name"].startswith("Jefe/a de Programa")
+            },
+            {
+                "jefe.cardiovascular": "Jefe/a de Programa Cardiovascular",
+                "jefe.programa-dental": "Jefe/a de Programa Dental",
+                "jefe.programa-norte": "Jefe/a de Programa Norte",
+            },
+        )
+        self.assertEqual(accounts["jefe.dental"]["name"], "Jefe/a de Dental")
+        self.assertEqual(accounts["jefe.norte"]["name"], "Jefe/a de Sector Norte")
+
     def test_a_unidad_name_that_clashes_or_runs_long_is_refused_with_its_name(self):
         """A unidad name that folds onto a sector, another unidad, a fixed private unidad or Recursos Humanos is
         refused, and one over 40 characters with it: each message names it, and nothing changes."""
@@ -3825,7 +3877,14 @@ class Equipos(InstallTest):
         )
         self.assertEqual(
             {a["user"] for a in state["cargo_accounts"]},
-            CARGO - {"jefe.norte", "jefe.sur"} | {"jefe.oriente"},
+            CARGO
+            - {
+                "jefe.norte",
+                "jefe.sur",
+                "jefe.atencion-domiciliaria",
+                "jefe.salud-mental-adulto",
+            }
+            | {"jefe.oriente"},
         )
         self.install()
         self.until("done")
@@ -5043,6 +5102,8 @@ class People(PeopleTest):
             "jefe.estadistica-rem",
             "jefe.norte",
             "jefe.sur",
+            "jefe.atencion-domiciliaria",
+            "jefe.salud-mental-adulto",
         }
         self.assertEqual(
             self.suite.groups["staff-recovery"],
