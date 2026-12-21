@@ -7,13 +7,13 @@ fixture carries errors, gaps and unclear parts on purpose — and the Model, rea
 connector alone, answers a report with findings, each well shaped and quoting the document; the Review runs at
 once, its passes one per chunk and one over their summaries. A second Review, asked together with the first,
 proves the engine's one Model request at a time (#232): while both are in flight, never two of the app's Model
-tasks run at once, so the second waits in TaskProcessing's queue — its 900 s request timeout not begun — instead
-of queueing inside Ollama behind the first, and both finish. Then an admin sets a test Off hours window through
-the admin setting, and in it the run engine opens an Edition of a daily Bulletin, takes the Readings of its
-documents and writes its Resumen, and the Edition is published whole and its Reader reads it. Last, the
-connector's model list refreshes (#232): its model-list call, which an admin's refresh or a Model change makes,
-reaches the Speech model's container, which answers the one model under the name the connector uses, and
-Nextcloud's log holds no error of the refresh — below the Speech model's floor the step installs no speech
+tasks run at once, a tick of AIO's cron among them (#258), so the second waits in TaskProcessing's queue — its 900 s
+request timeout not begun — instead of queueing inside Ollama behind the first, and both finish. Then an admin sets a
+test Off hours window through the admin setting, and in it the run engine opens an Edition of a daily Bulletin,
+takes the Readings of its documents and writes its Resumen, and the Edition is published whole and its Reader reads
+it. Last, the connector's model list refreshes (#232): its model-list call, which an admin's refresh or a Model
+change makes, reaches the Speech model's container, which answers the one model under the name the connector uses,
+and Nextcloud's log holds no error of the refresh — below the Speech model's floor the step installs no speech
 service, so the connector holds no speech address and the case rests, as 83-speech's own checks rest there.
 Nothing asserts the
 Model's wording: the report's shape and the Edition's own facts are all the check reads. The Model's answers take
@@ -62,6 +62,8 @@ REPORTED = (
 )  # seconds the Review of a document longer than one chunk may take on the CPU
 PUBLISHED = 9 * 60  # seconds the Edition's Readings and Resumen may take
 PAUSE = 15  # seconds between polls, each with the run engine's tick, as the scheduler would run it
+# One tick of AIO's cron, the image's /cron.sh: timeout stops its loop after the first cron.php run, which goes on.
+CRON = "sudo docker exec --detach --user www-data nextcloud-aio-nextcloud timeout --foreground 10 /cron.sh"
 
 
 def reviews_of(user, password, reviews, deadline):
@@ -69,7 +71,10 @@ def reviews_of(user, password, reviews, deadline):
     with never two of the app's Model tasks running at once while any is in flight: Model requests reach Ollama one
     at a time (#232), so a task asked together with another waits in TaskProcessing's queue, its 900 s request
     timeout not begun, where queueing inside Ollama behind the first would spend that timeout on the wait. It fails
-    the check naming where each Review stood when the deadline passed."""
+    the check naming where each Review stood when the deadline passed. AIO's cron ticks every 5 minutes, so only on
+    some runs a tick landed while one task ran and another waited, and claimed the waiting one (#258): the check ticks
+    it there once, so every run proves the cron leaves the waiting task in the queue."""
+    ticked = False
     while True:
         ia.tick()
         running = [task["customId"] for task in ia.running()]
@@ -77,6 +82,12 @@ def reviews_of(user, password, reviews, deadline):
             sys.exit(
                 f"{len(running)} of «IA»'s Model tasks run at once ({', '.join(running)}), so one queued behind "
                 "another spends its 900 s request timeout on the wait"
+            )
+        if running and len(ia.tasks()) > 1 and not ticked:
+            machine(CRON)
+            ticked = True
+            print(
+                "one tick of AIO's cron ran while a Model task ran and another waited"
             )
         states = []
         for name, review in reviews:
@@ -91,6 +102,10 @@ def reviews_of(user, password, reviews, deadline):
                 f"{data['review']['steps']}"
             )
         if all(state["state"] in ("done", "failed") for state in states):
+            if not ticked:
+                sys.exit(
+                    "no poll saw one of «IA»'s Model tasks run while another waited, so AIO's cron never ticked there"
+                )
             return states
         if time.monotonic() > deadline:
             where = ", ".join(

@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # The thin Nextcloud image: upstream v14.4.3's Nextcloud image without AIO's one-click 100-user cap,
 # with AIO's notifications and admin section in Spanish, Nextcloud's maintenance window at night, an
-# antivirus that deletes infected files, a second TaskProcessing worker beside AIO's own, and the theme's browser
-# texts rebuilt once the apps are installed and updated.
+# antivirus that deletes infected files, a second TaskProcessing worker beside AIO's own, a cron that leaves the
+# tasks to the workers, and the theme's browser texts rebuilt once the apps are installed and updated.
 # The cap is the block between upstream's "AIO one-click settings" markers in /entrypoint.sh and the
 # one-click keys of the image's aio.config.php; the build fails if any of it is left. Its start no longer
 # turns the support app back on, which the theme install step (aps/provisionador/steps/theme.py) turns off.
@@ -66,4 +66,12 @@ RUN set -eux; \
     sed 's/^\(command = .*\)$/\1 --taskTypes core:audio2text/' /etc/dinit.d/taskprocessing-worker \
         > /tmp/taskprocessing-worker-2; \
     cmp /tmp/taskprocessing-worker-2 /etc/dinit.d/taskprocessing-worker-2
+
+# AIO's cron leaves the tasks to those workers (#258): each run of cron.php takes the job classes cron-jobs.php names,
+# every one but TaskProcessing's SynchronousBackgroundJob, which claimed a queued Model task while AIO's worker ran
+# another. The build fails unless /cron.sh runs cron.php with them.
+COPY cron-jobs.php /
+RUN set -eux; \
+    sed -i 's|^\(    php -f /var/www/html/cron.php\) &$|\1 $(php /cron-jobs.php) \&|' /cron.sh; \
+    grep -qxF '    php -f /var/www/html/cron.php $(php /cron-jobs.php) &' /cron.sh
 CMD ["dinit", "--system", "--container", "php-fpm", "cron", "taskprocessing-worker", "taskprocessing-worker-2", "run-exec-commands", "is-nextcloud-online"]
