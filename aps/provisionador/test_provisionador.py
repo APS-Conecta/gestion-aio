@@ -7041,7 +7041,8 @@ class Office(InstallTest):
         self,
     ):
         eurooffice = self.suite.apps["eurooffice"]
-        eurooffice.update(sameTab="false", enableSharing="true")  # either opens a new tab
+        # an admin turned either one, which opens a new tab
+        eurooffice.update(sameTab="false", enableSharing="true")
         self.claim()
         self.install()
         self.assertEqual(self.steps(self.until("done"))[OFFICE], ("green", None))
