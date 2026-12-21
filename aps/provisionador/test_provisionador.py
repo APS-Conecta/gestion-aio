@@ -3762,6 +3762,23 @@ class Equipos(InstallTest):
         self.assertEqual(accounts["jefe.dental"]["name"], "Jefe/a de Dental")
         self.assertEqual(accounts["jefe.norte"]["name"], "Jefe/a de Sector Norte")
 
+    def test_a_program_whose_fallback_jefatura_is_taken_too_is_refused_naming_both_teams(
+        self,
+    ):
+        """Sector «Programa Dental» holds jefe.programa-dental, so program «Dental» next to unidad «Dental» is
+        refused on «Equipos» and changes nothing."""
+        self.claim()
+        status, body = self.teams(
+            sectors=["Programa Dental"], programs=["Dental"], unidades=["Dental"]
+        )
+        self.assertEqual(status, 400)
+        self.assertIn("«Sector Programa Dental»", body["error"])
+        self.assertIn("«Programa Dental»", body["error"])
+        self.assertNotIn(
+            "Sector Programa Dental",
+            json.dumps(self.browser.get("/api/state")[1]["teams"]),
+        )
+
     def test_a_unidad_name_that_clashes_or_runs_long_is_refused_with_its_name(self):
         """A unidad name that folds onto a sector, another unidad, a fixed private unidad or Recursos Humanos is
         refused, and one over 40 characters with it: each message names it, and nothing changes."""
