@@ -266,7 +266,8 @@ def unit_position(team):
 def cargo_accounts(teams, centre_type):
     """The cargo accounts, each with its username, name, groups and the groups it administers: one per position every
     establishment has, a jefatura per declared unidad — SOME's and Farmacia's own, every other's the shared «Jefe/a de
-    Unidad» — and a jefatura per sector, jefe.<the sector> (jefe.norte). The directorate's administer «Todo el
+    Unidad» — a jefatura per sector, jefe.<the sector> (jefe.norte), and one per program, jefe.<the program>
+    (jefe.cardiovascular), or jefe.programa-<the program> when a sector or unidad holds that username. The directorate's administer «Todo el
     personal», so they set a temporary password for every staff member; the others the recovery group alone."""
     accounts = {
         user: account(user, name.format(type=centre_type), role)
@@ -280,6 +281,14 @@ def cargo_accounts(teams, centre_type):
             user = "jefe." + team["id"].removeprefix(KINDS["sector"][0])
             accounts[user] = account(
                 user, f"Jefe/a de {team['name']}", "role-jefe-sector-mais"
+            )
+    for team in teams:  # after the others, so a program yields a username they hold
+        if team["kind"] == "program":
+            user = "jefe." + team["id"].removeprefix(KINDS["program"][0])
+            if user in accounts:
+                user = "jefe.programa-" + user.removeprefix("jefe.")
+            accounts[user] = account(
+                user, f"Jefe/a de {team['name']}", "role-jefe-programa"
             )
     return list(accounts.values())
 

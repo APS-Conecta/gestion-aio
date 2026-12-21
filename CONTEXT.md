@@ -159,7 +159,8 @@ page owns it.
 `/var/backups/aps-conecta` on the server: the backup destination on the system disk.
 
 **Team** (equipo):
-A sector, program or unidad of the establishment: a shared folder with no member list, where every staff member works.
+A sector, program or unidad of the establishment: a shared folder with no member list, where every staff member works,
+and its jefatura's cargo account.
 
 **Unidad** (unidad):
 One of the establishment's working units, declared on «Equipos»: the standard SOME, Farmacia, Dental, OIRS and
@@ -188,6 +189,12 @@ every staff member, the other jefaturas' for the recovery group's members alone.
 **Jefe/a de Unidad**:
 The cargo of every declared unidad's jefatura but SOME's and Farmacia's, held by its cargo account (`jefe.dental`,
 «Jefe/a de Dental»), in Jefaturas.
+
+**Jefe/a de Programa**:
+The cargo of every declared program's jefatura, held by its cargo account (`jefe.cardiovascular`, «Jefe/a de Programa
+Cardiovascular»), in Jefaturas. A program has no group and no member list: only its jefatura account. When a sector or
+unidad already holds the username, it is `jefe.programa-<program>` (`jefe.programa-dental`). Like a sector's, its
+jefatura administers the recovery group.
 
 **Recovery group** («Personal fuera del equipo directivo»):
 Every staff member outside the directorate: Director/a, Subdirector/a, Secretario/a de Dirección and their cargo
