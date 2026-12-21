@@ -2163,6 +2163,22 @@ class FakeSuite:
             if args[1] in self.apps:
                 self.apps[args[1]]["enabled"] = "no"
             return ""
+        if args == ("app:list", "--output=json"):
+            return json.dumps(
+                {
+                    state: {
+                        app: "1.0.0"
+                        for app, values in self.apps.items()
+                        if (values.get("enabled") == "yes") == (state == "enabled")
+                    }
+                    for state in ("enabled", "disabled")
+                }
+            )
+        if args[0] == "app:remove" and len(args) == 2:
+            if args[1] not in self.apps:
+                raise Unreachable(OCC_FAILED.format(" ".join(args)))
+            del self.apps[args[1]]  # its code, and without --keep-data its data
+            return ""
         if args[0] == "app:update" and len(args) == 2:
             if args[1] not in self.apps:
                 raise Unreachable(
