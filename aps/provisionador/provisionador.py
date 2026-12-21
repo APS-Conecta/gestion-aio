@@ -692,8 +692,8 @@ class Provisionador:
         """POST /api/teams {"sectors": [names], "programs": [names], "unidades": [names]}: the team each name
         becomes, with its folder, and the cargo accounts they bring once the centre is chosen; the unidades are the
         standard five while the request leaves them out, and a unidad name that clashes with a reserved name, a
-        sector or another unidad is refused. «Revisar» and «Instalar» follow the last ones posted; once «Instalar»
-        was pressed they stay."""
+        sector or another unidad is refused, as is a program whose jefe.programa-<program> a sector or unidad also holds.
+        «Revisar» and «Instalar» follow the last ones posted; once «Instalar» was pressed they stay."""
         try:
             declared = teams.declare(
                 body.get("sectors", []), body.get("programs", []), body.get("unidades")
