@@ -90,6 +90,8 @@ IA_APP = {
 CARGOS = (
     "cargos"  # «IA»'s app config key: the establishment's Cargo list, ia#12's contract
 )
+ESCRIBA_TEAMS = "escriba_teams"  # «IA»'s app config keys: the shared destinations, ia#160's contract
+ESCRIBA_MANAGERS = "escriba_managers"
 SPEECH_MODEL = "parakeet"  # the Speech model's name, as the connector sends it; the image takes any name (one model)
 # The least a server needs for the Model, #162's limits table ("Minimum server"), Nextcloud's local-model figures. The
 # bootstrap's own floor (aps/bootstrap/install.sh, MIN_MEMORY_GIB; the «IA» tests hold this to it) stays the least
@@ -311,18 +313,32 @@ def cargos():
     return sorted(teams.ROLES)
 
 
-def write_cargos(suite):
-    """The Cargo list into «IA»'s app config, with the command ia#12's contract names: an array-typed key."""
-    suite.occ(
-        "config:app:set", IA, CARGOS, "--type=array", f"--value={json.dumps(cargos())}"
-    )
+def app_config(context):
+    """What «IA»'s app config holds for the suite's cargos and teams, by key: the Cargo list and, as ia#160's
+    contract, the teams offered as shared destinations and the cargo groups that manage Dirección and Subdirección."""
+    return {
+        CARGOS: cargos(),
+        ESCRIBA_TEAMS: teams.escriba_teams(context.teams),
+        ESCRIBA_MANAGERS: [role for _, _, role in teams.POSITIONS],
+    }
 
 
-def cargo_differs(suite):
-    """Whether Nextcloud holds the Cargo list in «IA»'s app config, as config:list answers it, in step with the
-    suite's Cargo groups."""
-    held = json.loads(suite.occ("config:list"))["apps"].get(IA, {}).get(CARGOS)
-    return [] if held == cargos() else [DIFFERS.format(f"{IA}.{CARGOS}")]
+def write_app_config(context):
+    """The app config's keys into «IA»'s app config, with the command ia#12's contract names: array-typed keys."""
+    for key, value in app_config(context).items():
+        context.suite.occ(
+            "config:app:set", IA, key, "--type=array", f"--value={json.dumps(value)}"
+        )
+
+
+def app_config_differs(context):
+    """Whether Nextcloud holds each key in «IA»'s app config, as config:list answers it, in step with the suite."""
+    held = json.loads(context.suite.occ("config:list"))["apps"].get(IA, {})
+    return [
+        DIFFERS.format(f"{IA}.{key}")
+        for key, value in app_config(context).items()
+        if held.get(key) != value
+    ]
 
 
 def run(context):
@@ -412,11 +428,11 @@ def run(context):
         )
     ):
         return moved
-    write_cargos(suite)
+    write_app_config(context)
     context.log(
         (READY if wanted else READY_WITHOUT_SPEECH).format(model["model"])
     )  # the log at «Listo» names the Model and whether speech runs
-    return configure(suite, settings(model, wanted)) + cargo_differs(suite)
+    return configure(suite, settings(model, wanted)) + app_config_differs(context)
 
 
 def check(context):
@@ -447,4 +463,6 @@ def check(context):
             return [SPEECH_STOPPED]
     elif speech(suite) is not None:
         return [SPEECH_STILL_ON.format(memory, SPEECH_MEMORY_GIB)]
-    return differences(suite, settings(model, speech_on(memory))) + cargo_differs(suite)
+    return differences(suite, settings(model, speech_on(memory))) + app_config_differs(
+        context
+    )

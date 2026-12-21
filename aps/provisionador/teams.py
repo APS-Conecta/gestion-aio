@@ -270,43 +270,82 @@ def unit_position(team):
     )
 
 
+def jefaturas(teams):
+    """Each declared team's jefatura, by the team's id: username, display name and role. A unidad's is its own (see
+    unit_position), a sector's jefe.<the sector> (jefe.norte) and a program's jefe.<the program> (jefe.cardiovascular),
+    or jefe.programa-<the program> when a sector or unidad holds that username (a program whose jefe.programa-<the
+    program> a sector or unidad also holds is refused)."""
+    found, holder = {}, {}  # the jefatura and the team behind each username one took
+    for team in teams:
+        if team["kind"] == "unidad":
+            found[team["id"]] = unit_position(team)
+        elif team["kind"] == "sector":
+            user = "jefe." + team["id"].removeprefix(KINDS["sector"][0])
+            found[team["id"]] = (
+                user,
+                f"Jefe/a de {team['name']}",
+                "role-jefe-sector-mais",
+            )
+        else:
+            continue
+        holder[found[team["id"]][0]] = team["name"]
+    for team in teams:  # after the others, so a program yields a username they hold
+        if team["kind"] == "program":
+            user = "jefe." + team["id"].removeprefix(KINDS["program"][0])
+            if user in holder:
+                user = "jefe.programa-" + user.removeprefix("jefe.")
+                if user in holder:
+                    raise ValueError(
+                        PROGRAM_CLASH.format(team["name"], holder[user], user)
+                    )
+            holder[user] = team["name"]
+            found[team["id"]] = (
+                user,
+                f"Jefe/a de {team['name']}",
+                "role-jefe-programa",
+            )
+    return found
+
+
 def cargo_accounts(teams, centre_type):
     """The cargo accounts, each with its username, name, groups and the groups it administers: one per position every
-    establishment has, a jefatura per declared unidad — SOME's and Farmacia's own, every other's the shared «Jefe/a de
-    Unidad» — a jefatura per sector, jefe.<the sector> (jefe.norte), and one per program, jefe.<the program>
-    (jefe.cardiovascular), or jefe.programa-<the program> when a sector or unidad holds that username (a program whose
-    jefe.programa-<the program> a sector or unidad also holds is refused). The directorate's administer «Todo el
+    establishment has and the jefatura of each declared team (see jefaturas). The directorate's administer «Todo el
     personal», so they set a temporary password for every staff member; the others the recovery group alone."""
     accounts = {
         user: account(user, name.format(type=centre_type), role)
         for user, name, role in POSITIONS
     }
-    holder = {}  # the team behind each username a team's jefatura took
-    for team in teams:
-        if team["kind"] == "unidad":
-            user, name, role = unit_position(team)
-            holder[user] = team["name"]
-            accounts[user] = account(user, name, role)
-        elif team["kind"] == "sector":
-            user = "jefe." + team["id"].removeprefix(KINDS["sector"][0])
-            holder[user] = team["name"]
-            accounts[user] = account(
-                user, f"Jefe/a de {team['name']}", "role-jefe-sector-mais"
-            )
-    for team in teams:  # after the others, so a program yields a username they hold
-        if team["kind"] == "program":
-            user = "jefe." + team["id"].removeprefix(KINDS["program"][0])
-            if user in accounts:
-                user = "jefe.programa-" + user.removeprefix("jefe.")
-                if user in accounts:
-                    raise ValueError(
-                        PROGRAM_CLASH.format(team["name"], holder[user], user)
-                    )
-            holder[user] = team["name"]
-            accounts[user] = account(
-                user, f"Jefe/a de {team['name']}", "role-jefe-programa"
-            )
+    for user, name, role in jefaturas(teams).values():
+        accounts[user] = account(user, name, role)
     return list(accounts.values())
+
+
+def escriba_teams(teams):
+    """The teams «IA» offers as shared destinations, as its app config holds them: id, kind (sector, programa, unidad,
+    or equipo for the fixed Dirección and Subdirección), bare name, group folder mount point and jefatura username.
+    The ids are the teams' own, unidad-direccion and unidad-subdireccion for the fixed ones."""
+    jefe = jefaturas(teams)
+    declared = [
+        {
+            "id": team["id"],
+            "kind": "programa" if team["kind"] == "program" else team["kind"],
+            "name": team["name"].removeprefix((KINDS[team["kind"]][1] or "") + " "),
+            "folder": team["folder"],
+            "jefatura": jefe[team["id"]][0],
+        }
+        for team in teams
+    ]
+    fixed = [
+        {
+            "id": KINDS["unidad"][0] + hyphenated(name),
+            "kind": "equipo",
+            "name": name,
+            "folder": f"Unidades/{name}",
+            "jefatura": user,
+        }
+        for name, (user, _, _) in zip(PRIVATE, POSITIONS)
+    ]
+    return [*declared, *fixed]
 
 
 def account(user, name, role):
