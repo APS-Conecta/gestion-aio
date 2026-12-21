@@ -28,6 +28,9 @@ SETTINGS = {
             # ODF opens and edits (lossy) in Euro-Office, as in old gestion; OOXML keeps the connector's default.
             "defFormats": ODF,
             "editFormats": ODF,
+            # The same tab, under the suite's top bar: sameTab off or enableSharing on opens a new tab.
+            "sameTab": "true",
+            "enableSharing": "false",
             "DocumentServerInternalUrl": "http://nextcloud-aio-eurooffice/",
             "StorageUrl": "http://nextcloud-aio-apache.nextcloud-aio:23973/",
         },
