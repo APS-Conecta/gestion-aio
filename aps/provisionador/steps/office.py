@@ -1,13 +1,14 @@
 # SPDX-FileCopyrightText: 2026 APS Conecta
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """Office as in vanilla Nextcloud: Nextcloud's own Office entry, on for every staff member, creates and lists the
-documents, and Euro-Office, whose connector AIO's Nextcloud container installs with the component, opens them by
-default. Staff's browsers reach Euro-Office at the suite's name; Nextcloud and Euro-Office reach each other inside the
-suite's network, as AIO wires Collabora (apache's plain internal listener), so they never depend on its certificate."""
+documents, and Euro-Office opens them by default. Its connector is the Suite manifest's fork, which the step ensures in
+place of the copy AIO's Nextcloud container installs with the component (aps/keep-list.txt says why). Staff's browsers
+reach Euro-Office at the suite's name; Nextcloud and Euro-Office reach each other inside the suite's network, as AIO
+wires Collabora (apache's plain internal listener), so they never depend on its certificate."""
 
 import json
 
-from steps import configure, differences, until
+from steps import apps, configure, differences, until
 
 NAME = "Office con Euro-Office"
 NEEDS = ("start",)
@@ -39,8 +40,9 @@ SILENT = (
 
 
 def run(context):
-    for app in (OFFICE, EUROOFFICE):
-        context.suite.occ("app:enable", app)
+    if failed := apps.ensure(context, EUROOFFICE):
+        return failed
+    context.suite.occ("app:enable", OFFICE)
     wrong = configure(context.suite, SETTINGS)
     if wrong:
         return wrong
