@@ -160,6 +160,10 @@ NOT_UNIT = (
     "«{}» ya está en uso: coinciden mayúsculas, minúsculas y tildes con una unidad fija (Dirección o "
     "Subdirección), Recursos Humanos, un sector u otra unidad. Escribe otro nombre."
 )
+PROGRAM_CLASH = (
+    "No hay un nombre de usuario libre para la jefatura de «{}»: «{}» ya tiene {}. "
+    "Escribe otro nombre para uno de los dos."
+)
 
 
 def team(kind, typed):
@@ -211,6 +215,9 @@ def declare(sectors, programs, unidades=None):
                 elif kind == "sector":
                     taken.add(declared["id"].removeprefix(KINDS["sector"][0]))
                 found.setdefault(declared["id"], declared)
+    cargo_accounts(
+        found.values(), ""
+    )  # refuses a program whose jefatura has no free username
     return list(found.values())
 
 
@@ -273,12 +280,15 @@ def cargo_accounts(teams, centre_type):
         user: account(user, name.format(type=centre_type), role)
         for user, name, role in POSITIONS
     }
+    holder = {}  # the team behind each username a team's jefatura took
     for team in teams:
         if team["kind"] == "unidad":
             user, name, role = unit_position(team)
+            holder[user] = team["name"]
             accounts[user] = account(user, name, role)
         elif team["kind"] == "sector":
             user = "jefe." + team["id"].removeprefix(KINDS["sector"][0])
+            holder[user] = team["name"]
             accounts[user] = account(
                 user, f"Jefe/a de {team['name']}", "role-jefe-sector-mais"
             )
@@ -287,6 +297,11 @@ def cargo_accounts(teams, centre_type):
             user = "jefe." + team["id"].removeprefix(KINDS["program"][0])
             if user in accounts:
                 user = "jefe.programa-" + user.removeprefix("jefe.")
+                if user in accounts:
+                    raise ValueError(
+                        PROGRAM_CLASH.format(team["name"], holder[user], user)
+                    )
+            holder[user] = team["name"]
             accounts[user] = account(
                 user, f"Jefe/a de {team['name']}", "role-jefe-programa"
             )
