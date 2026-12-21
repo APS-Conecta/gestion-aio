@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """The suite's apps in the installed suite: every default app is enabled, and so is each optional app the
 operator ticked on «Revisar», and «IA» when the operator chose it, which its step installs off the Suite manifest,
-while no other optional app is installed. Each own and fork app runs the version of the
+while no other optional app is installed, nor AIO's Deck, Notes and Tasks (gestion-aio#296). Each own and fork app runs the version of the
 App release whose tag the lock file records. For a staff member, each app with a screen, an optional one when ticked,
 opens from its link in the app menu on its main page, which shows the app loaded, and the custom menu opens on
 «Inicio» once IntraVox loaded it."""
@@ -29,7 +29,7 @@ from browser import (
     suite_name,
 )
 from playwright.sync_api import Error
-from steps.apps import LOCK, MANIFEST, OPTIONAL
+from steps.apps import LOCK, MANIFEST, OPTIONAL, RETIRED
 from steps.local_ai import IA_APP
 
 # Each app with a screen, by its id: what its main page shows once the app loaded for a staff member, an ARIA role and
@@ -88,6 +88,11 @@ for app in APPS:
         wrong.append(
             f"{app['id']} runs {version}, not the App release the lock file records ({tag})"
         )
+wrong += [
+    f"{app} is installed, though the suite leaves it out of AIO's startup apps"
+    for app in RETIRED
+    if app in listed["enabled"] or app in listed["disabled"]
+]
 
 # staff, as the people step makes them
 password = person(USER, "Prueba Aplicaciones", teams.STAFF)
