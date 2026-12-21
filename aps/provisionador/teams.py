@@ -192,7 +192,8 @@ def team(kind, typed):
 def declare(sectors, programs, unidades=None):
     """The teams the typed sectors, programs and unidades become, sectors first, each once. The unidades are the
     standard five while the operator has not changed them (None); a unidad name that folds onto a reserved name, a
-    sector or another unidad is refused, for two teams would share a folder, a group or an account."""
+    sector or another unidad is refused, for two teams would share a folder, a group or an account; so is a program whose
+    jefe.programa-<the program> a sector or unidad also holds."""
     if unidades is None:
         unidades = list(UNITS)
     found, taken = {}, {hyphenated(name) for name in RESERVED}
@@ -215,9 +216,8 @@ def declare(sectors, programs, unidades=None):
                 elif kind == "sector":
                     taken.add(declared["id"].removeprefix(KINDS["sector"][0]))
                 found.setdefault(declared["id"], declared)
-    cargo_accounts(
-        found.values(), ""
-    )  # refuses a program whose jefatura has no free username
+    # refuses a program whose jefatura has no free username
+    cargo_accounts(found.values(), "")
     return list(found.values())
 
 
@@ -274,7 +274,8 @@ def cargo_accounts(teams, centre_type):
     """The cargo accounts, each with its username, name, groups and the groups it administers: one per position every
     establishment has, a jefatura per declared unidad — SOME's and Farmacia's own, every other's the shared «Jefe/a de
     Unidad» — a jefatura per sector, jefe.<the sector> (jefe.norte), and one per program, jefe.<the program>
-    (jefe.cardiovascular), or jefe.programa-<the program> when a sector or unidad holds that username. The directorate's administer «Todo el
+    (jefe.cardiovascular), or jefe.programa-<the program> when a sector or unidad holds that username (a program whose
+    jefe.programa-<the program> a sector or unidad also holds is refused). The directorate's administer «Todo el
     personal», so they set a temporary password for every staff member; the others the recovery group alone."""
     accounts = {
         user: account(user, name.format(type=centre_type), role)
