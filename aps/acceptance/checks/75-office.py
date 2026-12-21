@@ -151,15 +151,22 @@ def shown(data):
 
 
 def under_top_bar(context):
-    """Euro-Office opened in the staff member's own tab, below the suite's top bar, as on a desktop."""
+    """Euro-Office opened in the staff member's own tab, below the suite's top bar, as in a desktop browser (a phone
+    or tablet gets a new tab)."""
     if len(context.pages) != 1:
         sys.exit(f"Euro-Office opened in a new tab: {len(context.pages)} tabs")
-    bar, frame = (
-        context.pages[0].locator(s).bounding_box()
-        for s in ("#header", "#euroofficeFrame")
-    )
-    if not (bar and frame and bar["y"] + bar["height"] <= frame["y"] + 1):
-        sys.exit(f"the suite's top bar ({bar}) is not above Euro-Office ({frame})")
+    page = context.pages[0]
+    top_bar = page.locator("#header").bounding_box()  # None while hidden
+    editor_box = page.locator("#euroofficeFrame").bounding_box()
+    # 1 px allows for sub-pixel rounding between the two boxes
+    if not (
+        top_bar
+        and editor_box
+        and top_bar["y"] + top_bar["height"] <= editor_box["y"] + 1
+    ):
+        sys.exit(
+            f"the suite's top bar ({top_bar}) is not above Euro-Office ({editor_box})"
+        )
 
 
 def edit(context, line):

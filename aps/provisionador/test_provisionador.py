@@ -7049,6 +7049,23 @@ class Office(InstallTest):
             (eurooffice["sameTab"], eurooffice["enableSharing"]), ("true", "false")
         )
 
+    def test_the_end_of_install_check_flags_a_new_tab_for_euro_office_and_reintentar_sets_the_same_tab_again(
+        self,
+    ):
+        self.claim()
+        self.suite.down = {"issuer"}
+        self.install()
+        self.assertEqual(self.steps(self.until("failed"))[OFFICE], ("green", None))
+        self.suite.apps["eurooffice"]["sameTab"] = "false"
+        self.suite.down = set()
+        self.install()
+        status, reason = self.steps(self.until("failed"))[OFFICE]
+        self.assertEqual(status, "failed")
+        self.assertIn("eurooffice.sameTab", reason)
+        self.install()
+        self.until("done")
+        self.assertEqual(self.suite.apps["eurooffice"]["sameTab"], "true")
+
     def test_office_waits_for_euro_office_to_answer_nextcloud(self):
         self.claim()
         self.suite.down = {"eurooffice"}
