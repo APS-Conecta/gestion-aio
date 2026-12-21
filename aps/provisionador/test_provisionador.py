@@ -3386,6 +3386,38 @@ class AppsUpgrade(UpgradeTest):
         self.assertNotIn("eurooffice", self.suite.outdated)
         self.assertEqual(self.suite.apps["eurooffice"], settings)
 
+    def test_an_upgrade_removes_aios_deck_notes_and_tasks_once_and_an_app_installed_later_stays(
+        self,
+    ):
+        """A server an earlier release installed holds the Deck, Notes and Tasks AIO's startup apps added, and its record
+        names no removal: the upgrade removes them with Nextcloud's own removal, data and all, and the record keeps that
+        it did, so a Deck an administrator installs after that «Listo» stays at the next upgrade (gestion-aio#296)."""
+        self.installed()
+        record = json.loads((self.state / steps.RECORD).read_text(encoding="utf-8"))
+        del record[apps.KIND]  # the earlier release removed nothing
+        (self.state / steps.RECORD).write_text(json.dumps(record), encoding="utf-8")
+        for app in apps.RETIRED:
+            self.suite.apps[app] = {"enabled": "yes"}
+        self.suite.apps["tasks"]["enabled"] = "no"  # a disabled app holds its code too
+        self.upgraded()
+        self.assertFalse(set(apps.RETIRED) & set(self.suite.apps))
+        self.assertIn(("app:remove", "deck"), self.suite.commands, "no --keep-data")
+        self.suite.apps["deck"] = {"enabled": "yes"}
+        self.upgraded()
+        self.assertIn("deck", self.enabled())
+
+    def test_a_new_install_removes_nothing_and_a_deck_an_administrator_installs_later_stays(
+        self,
+    ):
+        self.installed()
+        self.assertFalse(
+            [c for c in self.suite.commands if c[0] == "app:remove"],
+            "nothing to remove",
+        )
+        self.suite.apps["deck"] = {"enabled": "yes"}
+        self.upgraded()
+        self.assertIn("deck", self.enabled())
+
 
 ESTABLISHMENT_STEP = "Establecimiento en las aplicaciones"
 

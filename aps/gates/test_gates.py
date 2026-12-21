@@ -1665,7 +1665,8 @@ class BootstrapRefusals(unittest.TestCase):
         "docker run --init --sig-proxy=false --name nextcloud-aio-mastercontainer --restart always --detach "
         "--publish 80:80 --publish 8080:8080 --publish 8443:8443 "
         "--volume nextcloud_aio_mastercontainer:/mnt/docker-aio-config "
-        f"--volume /var/run/docker.sock:/var/run/docker.sock:ro {IMAGE}:{TAG}"
+        "--volume /var/run/docker.sock:/var/run/docker.sock:ro "
+        f"--env NEXTCLOUD_STARTUP_APPS=twofactor_totp calendar contacts {IMAGE}:{TAG}"
     )
 
     def bootstrap(
@@ -1912,6 +1913,14 @@ class BootstrapRefusals(unittest.TestCase):
             runs, run, out = self.started(files, command)
             self.assertEqual(runs, [run], out)
             self.assertIn(f" --env NEXTCLOUD_DATADIR={files} ", run)
+
+    def test_every_start_leaves_deck_notes_and_tasks_out_of_aios_startup_apps(self):
+        """AIO's default startup apps less Deck, Notes and Tasks, which the suite never chose (gestion-aio#296)."""
+        runs, _run, out = self.started()
+        self.assertEqual(runs, [self.RUN], out)
+        self.assertIn(
+            " --env NEXTCLOUD_STARTUP_APPS=twofactor_totp calendar contacts ", runs[0]
+        )
 
     def test_with_no_stored_folder_aio_keeps_the_staff_files_in_its_own_volume(self):
         runs, _run, out = self.started()

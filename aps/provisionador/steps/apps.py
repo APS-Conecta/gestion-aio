@@ -14,6 +14,9 @@ from Nextcloud's open app store, as in vanilla Nextcloud.
 
 An app that fails to install or move is named with its reason while every other app installs or moves; «Reintentar»
 does again what failed.
+Deck, Notes and Tasks, which AIO's startup apps added before the bootstrap left them out (gestion-aio#296), are removed
+once per server with Nextcloud's own removal, data and all; the record keeps that they were, so one an administrator
+installs later stays.
 A step that configures an app gets it through `ensure`, not by needing this step, so another app's failure never holds
 it back.
 """
@@ -31,6 +34,8 @@ from pathlib import Path
 
 from suite import Unreachable, write_root_only
 
+import steps
+
 NAME = "Aplicaciones"
 NEEDS = ("start",)
 MANIFEST = json.loads(
@@ -43,6 +48,8 @@ OPTIONAL = {app["id"] for app in MANIFEST if app.get("optional")}
 STORE = [
     app["id"] for app in MANIFEST if app["source"] == "store"
 ]  # the store apps, in the manifest's order
+RETIRED = ("deck", "notes", "tasks")  # AIO's startup apps the suite never chose
+KIND = "retired_apps"  # in the record: that RETIRED went from this server
 LOCK = "apps.lock.json"  # in the Provisionador's folder: each installed own or fork app's tag
 ED25519 = bytes.fromhex(
     "302a300506032b6570032100"
@@ -285,10 +292,22 @@ def ensure(context, *wanted):
     )
 
 
+def retire(context):
+    """RETIRED removed with their data, as `occ app:remove` without --keep-data does, unless the record says they went."""
+    if KIND in steps.records(context):
+        return
+    listed = json.loads(context.suite.occ("app:list", "--output=json"))
+    for app in RETIRED:
+        if app in listed["enabled"] or app in listed["disabled"]:
+            context.suite.occ("app:remove", app)
+    steps.record(context, KIND, {"apps": RETIRED}, [])
+
+
 def run(context):
     reasons = install_missing(context, chosen(context))
     if context.upgrade:
         reasons += move_installed(context)
+    retire(context)
     context.suite.browser_texts()  # an app the theme overrides texts of may be new or moved
     return reasons
 
