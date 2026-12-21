@@ -37,7 +37,7 @@ from steps.local_ai import IA_APP
 SCREENS = {
     "intravox": ("heading", "Inicio"),
     "epidemiologia": ("navigation", "Epidemiología"),
-    "territorio": ("complementary", "Panel de activos comunitarios"),
+    "territorio": ("combobox", "Buscar lugares, activos o calles"),
     "farmacia": ("navigation", "Farmacia"),
     "estadistica": ("navigation", "Estadística"),
     "totem": ("navigation", "Totem"),
