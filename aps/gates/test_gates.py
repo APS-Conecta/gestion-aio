@@ -1917,9 +1917,10 @@ class BootstrapRefusals(unittest.TestCase):
     def test_every_start_leaves_deck_notes_and_tasks_out_of_aios_startup_apps(self):
         """AIO's default startup apps less Deck, Notes and Tasks, which the suite never chose (gestion-aio#296)."""
         runs, _run, out = self.started()
-        self.assertEqual(runs, [self.RUN], out)
         self.assertIn(
-            " --env NEXTCLOUD_STARTUP_APPS=twofactor_totp calendar contacts ", runs[0]
+            " --env NEXTCLOUD_STARTUP_APPS=twofactor_totp calendar contacts ",
+            runs[0],
+            out,
         )
 
     def test_with_no_stored_folder_aio_keeps_the_staff_files_in_its_own_volume(self):

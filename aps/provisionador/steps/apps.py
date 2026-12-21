@@ -14,9 +14,9 @@ from Nextcloud's open app store, as in vanilla Nextcloud.
 
 An app that fails to install or move is named with its reason while every other app installs or moves; «Reintentar»
 does again what failed.
-Deck, Notes and Tasks, which AIO's startup apps added before the bootstrap left them out (gestion-aio#296), are removed
-once per server with Nextcloud's own removal, data and all; the record keeps that they were, so one an administrator
-installs later stays.
+Deck, Notes and Tasks, which AIO's startup apps added before the bootstrap left them out (gestion-aio#296), go once per
+server, by Nextcloud's own removal, data and all; the record keeps that they went, so one an administrator installs
+later stays.
 A step that configures an app gets it through `ensure`, not by needing this step, so another app's failure never holds
 it back.
 """
@@ -48,8 +48,12 @@ OPTIONAL = {app["id"] for app in MANIFEST if app.get("optional")}
 STORE = [
     app["id"] for app in MANIFEST if app["source"] == "store"
 ]  # the store apps, in the manifest's order
-RETIRED = ("deck", "notes", "tasks")  # AIO's startup apps the suite never chose
-KIND = "retired_apps"  # in the record: that RETIRED went from this server
+UNCHOSEN = [
+    {"id": "deck", "name": "Deck"},
+    {"id": "notes", "name": "Notas"},
+    {"id": "tasks", "name": "Tareas"},
+]  # AIO's startup apps the suite never chose, as the manifest would list them
+KIND = "removed_startup_apps"  # in the record: that UNCHOSEN went from this server
 LOCK = "apps.lock.json"  # in the Provisionador's folder: each installed own or fork app's tag
 ED25519 = bytes.fromhex(
     "302a300506032b6570032100"
@@ -292,22 +296,24 @@ def ensure(context, *wanted):
     )
 
 
-def retire(context):
-    """RETIRED removed with their data, as `occ app:remove` without --keep-data does, unless the record says they went."""
+def remove_unchosen(context):
+    """UNCHOSEN removed, as `occ app:remove` without --keep-data removes an app with its data, unless the record says they
+    went; the «name»: reason of each that failed, and the record keeps that they went once none did."""
     if KIND in steps.records(context):
-        return
+        return []
     listed = json.loads(context.suite.occ("app:list", "--output=json"))
-    for app in RETIRED:
-        if app in listed["enabled"] or app in listed["disabled"]:
-            context.suite.occ("app:remove", app)
-    steps.record(context, KIND, {"apps": RETIRED}, [])
+    held = [
+        a for a in UNCHOSEN if a["id"] in {**listed["enabled"], **listed["disabled"]}
+    ]
+    reasons = failures(held, lambda app: context.suite.occ("app:remove", app["id"]))
+    return steps.record(context, KIND, {"apps": [a["id"] for a in UNCHOSEN]}, reasons)
 
 
 def run(context):
     reasons = install_missing(context, chosen(context))
     if context.upgrade:
         reasons += move_installed(context)
-    retire(context)
+    reasons += remove_unchosen(context)
     context.suite.browser_texts()  # an app the theme overrides texts of may be new or moved
     return reasons
 

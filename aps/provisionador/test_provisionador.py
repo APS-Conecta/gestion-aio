@@ -3386,25 +3386,50 @@ class AppsUpgrade(UpgradeTest):
         self.assertNotIn("eurooffice", self.suite.outdated)
         self.assertEqual(self.suite.apps["eurooffice"], settings)
 
+    def earlier_release(self):
+        """An installed server as an earlier release left it: AIO's startup apps added Deck, Notes and Tasks, a disabled
+        one among them, and the record names no removal."""
+        self.installed()
+        record = json.loads((self.state / steps.RECORD).read_text(encoding="utf-8"))
+        del record[apps.KIND]
+        (self.state / steps.RECORD).write_text(json.dumps(record), encoding="utf-8")
+        for app in apps.UNCHOSEN:
+            self.suite.apps[app["id"]] = {"enabled": "yes"}
+        self.suite.apps["tasks"]["enabled"] = "no"
+
     def test_an_upgrade_removes_aios_deck_notes_and_tasks_once_and_an_app_installed_later_stays(
         self,
     ):
-        """A server an earlier release installed holds the Deck, Notes and Tasks AIO's startup apps added, and its record
-        names no removal: the upgrade removes them with Nextcloud's own removal, data and all, and the record keeps that
-        it did, so a Deck an administrator installs after that «Listo» stays at the next upgrade (gestion-aio#296)."""
-        self.installed()
-        record = json.loads((self.state / steps.RECORD).read_text(encoding="utf-8"))
-        del record[apps.KIND]  # the earlier release removed nothing
-        (self.state / steps.RECORD).write_text(json.dumps(record), encoding="utf-8")
-        for app in apps.RETIRED:
-            self.suite.apps[app] = {"enabled": "yes"}
-        self.suite.apps["tasks"]["enabled"] = "no"  # a disabled app holds its code too
+        """The upgrade removes AIO's startup Deck, Notes and Tasks with Nextcloud's own removal, data and all, and the
+        record keeps that they went, so a Deck an administrator installs after that «Listo» stays (gestion-aio#296)."""
+        self.earlier_release()
         self.upgraded()
-        self.assertFalse(set(apps.RETIRED) & set(self.suite.apps))
+        self.assertFalse({app["id"] for app in apps.UNCHOSEN} & set(self.suite.apps))
         self.assertIn(("app:remove", "deck"), self.suite.commands, "no --keep-data")
         self.suite.apps["deck"] = {"enabled": "yes"}
         self.upgraded()
         self.assertIn("deck", self.enabled())
+
+    def test_an_app_that_fails_to_go_is_named_and_reintentar_removes_it(self):
+        self.earlier_release()
+        occ = self.suite.occ
+        self.suite.occ = lambda *args, **kwargs: (
+            occ("app:remove", "zz")
+            if args == ("app:remove", "notes")
+            else occ(*args, **kwargs)
+        )  # occ fails as it does for an app it cannot remove
+        self.upgrading()
+        reason = self.steps(self.until("failed"))[APPS_STEP][1]
+        self.assertIn(
+            "«Notas»: Nextcloud no pudo completar «occ app:remove zz»", reason
+        )
+        self.assertEqual(
+            {"notes"}, {a["id"] for a in apps.UNCHOSEN} & set(self.suite.apps)
+        )
+        self.suite.occ = occ
+        self.install()
+        self.until("done")
+        self.assertNotIn("notes", self.suite.apps)
 
     def test_a_new_install_removes_nothing_and_a_deck_an_administrator_installs_later_stays(
         self,

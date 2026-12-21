@@ -29,7 +29,7 @@ from browser import (
     suite_name,
 )
 from playwright.sync_api import Error
-from steps.apps import LOCK, MANIFEST, OPTIONAL, RETIRED
+from steps.apps import LOCK, MANIFEST, OPTIONAL, UNCHOSEN
 from steps.local_ai import IA_APP
 
 # Each app with a screen, by its id: what its main page shows once the app loaded for a staff member, an ARIA role and
@@ -89,9 +89,9 @@ for app in APPS:
             f"{app['id']} runs {version}, not the App release the lock file records ({tag})"
         )
 wrong += [
-    f"{app} is installed, though the suite leaves it out of AIO's startup apps"
-    for app in RETIRED
-    if app in listed["enabled"] or app in listed["disabled"]
+    f"{app['id']} is installed, though the suite leaves it out of AIO's startup apps"
+    for app in UNCHOSEN
+    if app["id"] in listed["enabled"] or app["id"] in listed["disabled"]
 ]
 
 # staff, as the people step makes them

@@ -12,7 +12,7 @@
 # none stored, AIO keeps the files in its own volume. The mastercontainer this start replaces is removed first; its
 # configuration volume stays, so an upgrade keeps everything AIO configured (a clean machine has none to keep, and with
 # `fresh` the volume a failed start made goes too, or the rerun would refuse it as another installation's). AIO's
-# startup apps are its default less Deck, Notes and Tasks, which the suite never chose (gestion-aio#296).
+# startup apps leave out Deck, Notes and Tasks, which the suite never chose (gestion-aio#296).
 # Usage: mastercontainer.sh fresh|keep
 set -euo pipefail
 
@@ -20,7 +20,7 @@ INSTALL_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 MASTERCONTAINER=ghcr.io/aps-conecta/gestion-mastercontainer
 DRI=/dev/dri  # the host's render devices, an AMD or Intel GPU's among them
 FILES=/var/lib/aps-conecta/files-folder  # the staff's files folder, as the Provisionador stores it (suite.py)
-STARTUP_APPS="twofactor_totp calendar contacts"
+STARTUP_APPS="twofactor_totp calendar contacts"  # AIO's default startup apps less Deck, Notes and Tasks
 
 die() { printf '\nError: %s\n' "$*" >&2; exit 1; }
 
