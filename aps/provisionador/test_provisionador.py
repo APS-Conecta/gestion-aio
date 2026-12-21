@@ -3336,6 +3336,30 @@ class AppsUpgrade(UpgradeTest):
         self.assertEqual(self.lock()["side_menu"], self.newest(menu))
         self.assertEqual(self.unpacked_since(unpacked), ["side_menu"])
 
+    def test_an_upgrade_takes_aios_euro_office_connector_to_the_fork_s_release_keeping_the_office_settings(
+        self,
+    ):
+        """A server installed from v1.3.0 runs the store's connector AIO's start installed, the office step's settings
+        on it, and its lock holds no entry for it: the upgrade installs the fork's release over that copy, the lock
+        records the fork's tag, and the office step's settings still hold."""
+        self.installed()
+        lock = self.lock()
+        del lock["eurooffice"]
+        (self.state / "apps.lock.json").write_text(json.dumps(lock, indent=1))
+        settings = dict(self.suite.apps["eurooffice"])
+        unpacked = len(self.suite.unpacked)
+        self.upgraded()
+        self.assertEqual(
+            self.unpacked_since(unpacked),
+            ["eurooffice"],
+            "the fork's release replaces the store copy",
+        )
+        self.assertEqual(
+            self.lock()["eurooffice"], self.newest(apps.BY_ID["eurooffice"])
+        )
+        self.assertNotIn("eurooffice", self.suite.outdated)
+        self.assertEqual(self.suite.apps["eurooffice"], settings)
+
 
 ESTABLISHMENT_STEP = "Establecimiento en las aplicaciones"
 
@@ -6944,8 +6968,44 @@ OFFICE = "Office con Euro-Office"
 
 
 class Office(InstallTest):
-    """Nextcloud's own Office entry, on for every staff member, and Euro-Office, which AIO's Nextcloud container
-    installs, opening its documents by default; Nextcloud and Euro-Office reach each other inside the suite."""
+    """Nextcloud's own Office entry, on for every staff member, and Euro-Office opening its documents by default, its
+    connector the Suite manifest's fork in place of the copy AIO's Nextcloud container installs; Nextcloud and
+    Euro-Office reach each other inside the suite."""
+
+    def test_instalar_puts_aps_s_euro_office_fork_over_aios_copy_and_locks_its_tag(
+        self,
+    ):
+        """The owner prefers APS's fork (APS-Conecta/eurooffice) to the store's copy AIO's start puts there (#284): the
+        install unpacks the fork's newest App release over it, the lock file records its tag, and the office step's
+        settings hold on it."""
+        self.claim()
+        self.install()
+        self.assertEqual(self.steps(self.until("done"))[OFFICE], ("green", None))
+        self.assertIn(
+            "eurooffice", self.lock(), "AIO's store copy leaves no lock entry"
+        )
+        fork = apps.BY_ID["eurooffice"]
+        self.assertEqual(fork["repo"], "APS-Conecta/eurooffice")
+        self.assertEqual(self.lock()["eurooffice"], self.newest(fork))
+        self.assertEqual(self.unpacked_since().count("eurooffice"), 1)
+        self.assertEqual(
+            (self.suite.apps["eurooffice"]["enabled"], self.suite.outdated),
+            ("yes", set()),
+            "Nextcloud upgraded its copy to the fork as it enabled the app again: no upgrade is pending",
+        )
+
+    def test_without_its_fork_the_office_and_the_apps_step_fail_naming_it_and_every_other_step_goes_on(
+        self,
+    ):
+        fork = apps.BY_ID["eurooffice"]
+        self.suite.app_releases[fork["repo"]] = {}
+        self.claim()
+        self.install()
+        steps = self.steps(install := self.until("failed"))
+        for step in (APPS_STEP, OFFICE):
+            self.assertEqual(steps[step][0], "failed", step)
+            self.assertIn(f"«{fork['name']}»: ", steps[step][1], step)
+        self.assertEqual(self.named(install, "green"), set(steps) - {APPS_STEP, OFFICE})
 
     def test_instalar_opens_the_office_entry_to_everyone_with_euro_office_as_its_editor(
         self,
