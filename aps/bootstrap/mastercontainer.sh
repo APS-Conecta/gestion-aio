@@ -11,7 +11,8 @@
 # «IA»'s Ollama among them. The staff's files folder the Provisionador stored is AIO's NEXTCLOUD_DATADIR; with
 # none stored, AIO keeps the files in its own volume. The mastercontainer this start replaces is removed first; its
 # configuration volume stays, so an upgrade keeps everything AIO configured (a clean machine has none to keep, and with
-# `fresh` the volume a failed start made goes too, or the rerun would refuse it as another installation's).
+# `fresh` the volume a failed start made goes too, or the rerun would refuse it as another installation's). AIO's
+# startup apps leave out Deck, Notes and Tasks, which the suite never chose (gestion-aio#296).
 # Usage: mastercontainer.sh fresh|keep
 set -euo pipefail
 
@@ -19,6 +20,7 @@ INSTALL_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 MASTERCONTAINER=ghcr.io/aps-conecta/gestion-mastercontainer
 DRI=/dev/dri  # the host's render devices, an AMD or Intel GPU's among them
 FILES=/var/lib/aps-conecta/files-folder  # the staff's files folder, as the Provisionador stores it (suite.py)
+STARTUP_APPS="twofactor_totp calendar contacts"  # AIO's default startup apps less Deck, Notes and Tasks
 
 die() { printf '\nError: %s\n' "$*" >&2; exit 1; }
 
@@ -37,7 +39,8 @@ docker rm -f nextcloud-aio-mastercontainer >/dev/null 2>&1 || true
 docker run --init --sig-proxy=false --name nextcloud-aio-mastercontainer --restart always --detach \
   --publish 80:80 --publish 8080:8080 --publish 8443:8443 \
   --volume nextcloud_aio_mastercontainer:/mnt/docker-aio-config \
-  --volume /var/run/docker.sock:/var/run/docker.sock:ro "${trusted[@]}" "${devices[@]}" "${files[@]}" \
+  --volume /var/run/docker.sock:/var/run/docker.sock:ro --env "NEXTCLOUD_STARTUP_APPS=$STARTUP_APPS" \
+  "${trusted[@]}" "${devices[@]}" "${files[@]}" \
   "$image" >/dev/null \
   || { docker rm -f nextcloud-aio-mastercontainer >/dev/null 2>&1
        [ "$keep" = keep ] || docker volume rm nextcloud_aio_mastercontainer >/dev/null 2>&1 || true
