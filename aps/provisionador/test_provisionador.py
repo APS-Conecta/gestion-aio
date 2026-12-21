@@ -7037,6 +7037,18 @@ class Office(InstallTest):
             ),
         )
 
+    def test_instalar_keeps_euro_office_in_the_same_tab_under_the_suites_top_bar(
+        self,
+    ):
+        eurooffice = self.suite.apps["eurooffice"]
+        eurooffice.update(sameTab="false", enableSharing="true")  # either opens a new tab
+        self.claim()
+        self.install()
+        self.assertEqual(self.steps(self.until("done"))[OFFICE], ("green", None))
+        self.assertEqual(
+            (eurooffice["sameTab"], eurooffice["enableSharing"]), ("true", "false")
+        )
+
     def test_office_waits_for_euro_office_to_answer_nextcloud(self):
         self.claim()
         self.suite.down = {"eurooffice"}

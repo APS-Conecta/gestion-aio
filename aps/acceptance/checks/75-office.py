@@ -3,7 +3,8 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """Office as in vanilla Nextcloud: a staff member signed in at the suite's name opens the Office entry from the custom
 menu and creates a blank DOCX there, which opens in Euro-Office; they type a line and save, and the DOCX Nextcloud keeps
-holds it. Reopened from the Office entry, Euro-Office shows that line, and a second one saves too."""
+holds it. Reopened from the Office entry, Euro-Office shows that line, and a second one saves too. Both times it opens
+in the staff member's own tab, under the suite's top bar."""
 
 import base64
 import contextlib
@@ -149,6 +150,18 @@ def shown(data):
     }
 
 
+def under_top_bar(context):
+    """Euro-Office opened in the staff member's own tab, below the suite's top bar, as on a desktop."""
+    if len(context.pages) != 1:
+        sys.exit(f"Euro-Office opened in a new tab: {len(context.pages)} tabs")
+    bar, frame = (
+        context.pages[0].locator(s).bounding_box()
+        for s in ("#header", "#euroofficeFrame")
+    )
+    if not (bar and frame and bar["y"] + bar["height"] <= frame["y"] + 1):
+        sys.exit(f"the suite's top bar ({bar}) is not above Euro-Office ({frame})")
+
+
 def edit(context, line):
     """Type the line at the document's end and save; Euro-Office stores the document once its editor closes."""
     page, frame = editor(context)
@@ -211,6 +224,7 @@ with chromium() as browser:
                 f"the Office entry did not create {FILE}: HTTP {created.value.status}"
             )
         editor(context)[0].screenshot(path=evidence / "created.png")
+        under_top_bar(context)
         edit(context, first)
         saved(first)
 
@@ -219,6 +233,7 @@ with chromium() as browser:
         office(page)
         page.get_by_text(FILE, exact=True).first.click()
         page, frame = editor(context)
+        under_top_bar(context)
         frame.locator("#editor_sdk").click(position={"x": 300, "y": 200})
         page.keyboard.press("Control+f")
         search = frame.locator("#search-bar-text")
@@ -247,5 +262,5 @@ with chromium() as browser:
         raise
 print(
     f"{USER} created {FILE} from the Office entry, edited it in Euro-Office, reopened it showing the saved line and "
-    "saved a second one"
+    "saved a second one, each time in the same tab under the suite's top bar"
 )
