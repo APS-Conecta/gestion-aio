@@ -6463,6 +6463,81 @@ class LocalAI(InstallTest):
         self.assertEqual(self.suite.apps["integration_openai"]["enabled"], "yes")
         self.assertNotIn("cargos", self.suite.apps.get(IA_APP, {}))
 
+    def test_the_install_gives_ia_its_teams_and_the_cargos_that_manage_dirección_and_subdirección(
+        self,
+    ):
+        """«IA»'s app config lists each declared team with its folder and jefatura, plus Dirección and Subdirección
+        once each as equipos, and the two cargo groups that manage them."""
+        self.claim()
+        self.browser.request(
+            "POST",
+            "/api/teams",
+            {"sectors": ["Norte"], "programs": ["Cardiovascular"], "unidades": []},
+        )
+        self.on(memory_gib=16)
+        listed = [
+            ("sector-norte", "sector", "Norte", "Sectores/Sector Norte", "jefe.norte"),
+            (
+                "prog-cardiovascular",
+                "programa",
+                "Cardiovascular",
+                "Programas/Cardiovascular",
+                "jefe.cardiovascular",
+            ),
+            (
+                "unidad-direccion",
+                "equipo",
+                "Dirección",
+                "Unidades/Dirección",
+                "director",
+            ),
+            (
+                "unidad-subdireccion",
+                "equipo",
+                "Subdirección",
+                "Unidades/Subdirección",
+                "subdirector",
+            ),
+        ]
+        self.assertEqual(
+            self.suite.apps[IA_APP]["escriba_teams"],
+            [
+                dict(zip(("id", "kind", "name", "folder", "jefatura"), row))
+                for row in listed
+            ],
+        )
+        self.assertEqual(
+            self.suite.apps[IA_APP]["escriba_managers"],
+            ["role-director-cesfam", "role-subdirector-jefe-tecnico"],
+        )
+
+    def test_a_teams_list_out_of_step_turns_the_check_red_and_reintentar_writes_it_again(
+        self,
+    ):
+        """The end-of-install check holds each key of «IA»'s app config in step, like the Cargo list."""
+        self.suite.down = {"issuer"}
+        self.suite.machine.update(memory_gib=16)
+        self.claim()
+        self.browser.request(
+            "POST", "/api/teams", {"sectors": ["Norte"], "programs": [], "unidades": []}
+        )
+        self.browser.request("POST", "/api/ai", {"on": True})
+        self.install()
+        self.assertEqual(self.steps(self.until("failed"))["IA"], ("green", None))
+        keys = ("escriba_teams", "escriba_managers")
+        right = {key: self.suite.apps[IA_APP][key] for key in keys}
+        for key in keys:
+            self.suite.apps[IA_APP][key] = []
+        self.suite.down = set()
+        self.install()
+        status, reason = self.steps(self.until("failed"))["IA"]
+        self.assertEqual(status, "failed")
+        for key in keys:
+            self.assertIn(f"{IA_APP}.{key}", reason)
+        self.install()
+        self.until("done")
+        self.assertEqual({key: self.suite.apps[IA_APP][key] for key in keys}, right)
+
     def test_a_cargo_list_out_of_step_turns_the_check_red_and_reintentar_writes_it_again(
         self,
     ):
