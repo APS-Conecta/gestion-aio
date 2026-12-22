@@ -216,7 +216,6 @@ OLLAMA_API = OLLAMA_URL + "api/"  # Ollama's own API
 SPEECH = "nextcloud-aio-speech"  # the Speech model's container, as community-containers/speech names it
 SPEECH_URL = f"http://{SPEECH}:8000/"  # the Speech model, as Nextcloud reaches it inside the suite
 OLLAMA_FAILED = "«IA» no pudo {}. Presiona «Reintentar»; si vuelve a ocurrir, contacta a APS Conecta."
-PULL_WAIT = 2 * 60 * 60  # seconds a model's pull may take
 
 
 def threaded(model):
@@ -1402,24 +1401,35 @@ class Suite:
             model["name"]: f"sha256:{model['digest']}" for model in listed["models"]
         }
 
-    def pull(self, model):
-        """Ollama pulls the model's tag from its registry; it resumes a pull cut short."""
-        command = (
-            "curl",
-            "-fsS",
-            "--max-time",
-            str(PULL_WAIT),
-            "--data-binary",
-            "@-",
-            OLLAMA_API + "pull",
-        )
-        self.execute(
-            NEXTCLOUD,
-            command,
-            json.dumps({"model": model, "stream": False}),
-            OLLAMA_FAILED.format(f"descargar el modelo {model}"),
-            timeout=PULL_WAIT + 60,
-        )
+    def pull(self, model, progress):
+        """Ollama pulls the model's tag from its registry, with no time limit, and `progress` hears each percent done
+        as it streams; it resumes a pull cut short. Unreachable when the pull ends short of success."""
+        failed = OLLAMA_FAILED.format(f"descargar el modelo {model}")
+        command = ["docker", "exec", "--interactive", "--user", "www-data", NEXTCLOUD]
+        command += ["curl", "-fsSN", "--data-binary", "@-", OLLAMA_API + "pull"]
+        done = False
+        try:
+            with subprocess.Popen(
+                command,
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+            ) as run:
+                run.stdin.write(json.dumps({"model": model}))
+                run.stdin.close()
+                for line in run.stdout:
+                    reading = json.loads(line)
+                    done = done or reading.get("status") == "success"
+                    if reading.get("total"):
+                        progress(reading.get("completed", 0) * 100 // reading["total"])
+                errors = run.stderr.read()
+        except (OSError, ValueError) as error:
+            print(f"{NEXTCLOUD} curl: {error}", file=sys.stderr)
+            raise Unreachable(DOWN[NEXTCLOUD]) from error
+        if run.returncode or not done:
+            print(f"{NEXTCLOUD} curl: {errors}", file=sys.stderr)
+            raise Unreachable(failed)
 
     def derive(self, model, threads):
         """Ollama builds the model the connector answers with, from the release's pin with this many threads: its
@@ -1794,7 +1804,9 @@ class FakeSuite:
         )  # the Docker volumes «IA» made, which outlive its container
         self.registry = {}  # what Ollama's registry serves, each model's tag with its digest
         self.pulled = {}  # the models Ollama holds in its volume, each tag with its digest
-        self.pulls = []  # each model Ollama was asked to pull, in turn
+        self.pulls = []  # each model Ollama pulled to the end, in turn
+        self.pull_failures = 0  # the pulls that fail before one succeeds
+        self.pull_percents = (5, 40, 100)  # what a pull reports as it goes
         self.derives = []  # each model Ollama was asked to build from the pin, in turn: (its tag, its threads)
         self.switched = (
             None  # the optional containers AIO was set to run; every other one is off
@@ -1996,8 +2008,13 @@ class FakeSuite:
         self._ollama_answers()
         return dict(self.pulled)
 
-    def pull(self, model):
+    def pull(self, model, progress):
         self._ollama_answers()
+        if self.pull_failures:
+            self.pull_failures -= 1
+            raise Unreachable(OLLAMA_FAILED.format(f"descargar el modelo {model}"))
+        for percent in self.pull_percents:
+            progress(percent)
         self.pulls.append(model)
         self.pulled[model] = self.registry[model]
 
