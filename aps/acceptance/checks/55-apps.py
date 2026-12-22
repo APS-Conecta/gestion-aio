@@ -10,6 +10,7 @@ opens from its link in the app menu on its main page, which shows the app loaded
 
 import json
 import os
+import secrets
 import sys
 from pathlib import Path
 
@@ -32,6 +33,7 @@ from browser import (
 from playwright.sync_api import Error
 from steps.apps import LOCK, MANIFEST, OPTIONAL, UNCHOSEN
 from steps.local_ai import IA_APP
+from steps.people import ADMINS
 
 # Each app with a screen, by its id: what its main page shows once the app loaded for a staff member, an ARIA role and
 # its name, in the app's own Spanish.
@@ -47,6 +49,7 @@ SCREENS = {
 }
 NAVIGATION = "/ocs/v2.php/core/navigation/apps?format=json"  # the app menu's links, as Nextcloud gives a person them
 USER = "apps-prueba"
+ADMIN = "apps-admin"
 
 listed = json.loads(occ("app:list --output=json"))
 state = provisionador_state()
@@ -96,6 +99,18 @@ release = os.environ["TAG"].removeprefix("v")
 if listed["enabled"].get(suite_app) != release:
     wrong.append(
         f"{suite_app} runs {listed['enabled'].get(suite_app)}, not the release {release}"
+    )
+admin_password = person(ADMIN, f"Administradora {secrets.token_hex(4)}", ADMINS)
+status, body = as_person(
+    ADMIN,
+    admin_password,
+    "GET",
+    f"https://{suite_name()}/ocs/v2.php/apps/{suite_app}/api/v1/version?format=json",
+)
+answered = json.loads(body)["ocs"]["data"]["version"] if status == 200 else None
+if answered != release:
+    wrong.append(
+        f"{suite_app} answered {ADMIN}, an administrator, {status} with version {answered}, not 200 with {release}"
     )
 wrong += [
     f"{app['id']} is installed, though the suite leaves it out of AIO's startup apps"

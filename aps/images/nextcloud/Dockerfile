@@ -56,7 +56,8 @@ RUN set -eux; \
     [ -n "$SUITE_VERSION" ]; \
     sed -i "s|<version>0.0.0</version>|<version>$SUITE_VERSION</version>|" /usr/src/nextcloud/apps/aps_suite/appinfo/info.xml; \
     grep -qF "<version>$SUITE_VERSION</version>" /usr/src/nextcloud/apps/aps_suite/appinfo/info.xml; \
-    sed -i 's|^# Remove the update skip file always$|php /var/www/html/occ app:enable aps_suite\n&|' /entrypoint.sh; \
+    sed -i 's|^# Remove the update skip file always$|rsync -rlD --delete /usr/src/nextcloud/apps/aps_suite/ /var/www/html/apps/aps_suite/\nphp /var/www/html/occ upgrade\nphp /var/www/html/occ app:enable aps_suite\n&|' /entrypoint.sh; \
+    grep -qxF 'rsync -rlD --delete /usr/src/nextcloud/apps/aps_suite/ /var/www/html/apps/aps_suite/' /entrypoint.sh; \
     grep -qxF 'php /var/www/html/occ app:enable aps_suite' /entrypoint.sh
 
 # browser-texts.php (its header says what it builds) runs once upstream's start installed and updated the apps; the

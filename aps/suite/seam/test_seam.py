@@ -21,7 +21,7 @@ APP = "aps_suite"
 OCS = "http://localhost/ocs/v2.php"
 
 
-def docker(*args, stdin=None, env=None):
+def docker(*args, stdin=None, env=None, check=True):
     """What `docker <args>` printed, its secrets in `env` (named in args with -e, never valued there)."""
     return subprocess.run(
         ["docker", *args],
@@ -29,7 +29,7 @@ def docker(*args, stdin=None, env=None):
         env={**os.environ, **(env or {})},
         capture_output=True,
         text=True,
-        check=True,
+        check=check,
     ).stdout
 
 
@@ -47,24 +47,7 @@ class SuiteSeam(unittest.TestCase):
         )  # fmt: skip
         cls.addClassCleanup(docker, "rm", "--force", "--volumes", cls.name)
         deadline = time.monotonic() + 300
-        while (
-            "installed: true"
-            not in subprocess.run(
-                [
-                    "docker",
-                    "exec",
-                    "--user",
-                    "www-data",
-                    cls.name,
-                    "php",
-                    "occ",
-                    "status",
-                ],
-                capture_output=True,
-                text=True,
-                check=False,
-            ).stdout
-        ):
+        while "installed: true" not in cls.occ("status", check=False):
             if time.monotonic() > deadline:
                 raise TimeoutError(
                     "the throwaway Nextcloud did not install within 300 s"
@@ -74,7 +57,7 @@ class SuiteSeam(unittest.TestCase):
         cls.occ("app:enable", APP)
 
     @classmethod
-    def occ(cls, *args, env=None):
+    def occ(cls, *args, env=None, check=True):
         return docker(
             "exec",
             "--user",
@@ -85,6 +68,7 @@ class SuiteSeam(unittest.TestCase):
             "occ",
             *args,
             env=env,
+            check=check,
         )
 
     @classmethod
