@@ -12,6 +12,7 @@ import sys
 import time
 import urllib.error
 import urllib.request
+from datetime import datetime, timedelta
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -61,7 +62,8 @@ before = machine(STARTED)
 with chromium() as browser:
     machine("sudo docker stop nextcloud-aio-apache")
     try:
-        page = browser.new_page(viewport={"width": 1280, "height": 900})
+        context = browser.new_context(viewport={"width": 1280, "height": 900})
+        page = context.new_page()
         page.clock.install()
         page.goto(suite)
         page.wait_for_selector("h1:visible")
@@ -78,6 +80,16 @@ with chromium() as browser:
         if FAILED not in text or ":8080" not in page.inner_html("#aio"):
             problems.append(
                 f"the page after the window lacks «{FAILED}» and AIO's address"
+            )
+        # A new tab starts its own window, so a visit hours later still shows the maintenance page.
+        later = context.new_page()
+        later.clock.install(time=datetime.now() + timedelta(hours=2))
+        later.goto(suite)
+        later.wait_for_selector("h1:visible")
+        text = shown(later)
+        if MAINTENANCE not in text or FAILED in text:
+            problems.append(
+                f"a new tab hours later lacks «{MAINTENANCE}» or shows «{FAILED}»"
             )
     finally:
         machine("sudo docker start nextcloud-aio-apache")

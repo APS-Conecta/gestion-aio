@@ -1021,24 +1021,11 @@ readonly class DockerActionManager {
         }
     }
 
-    // APS: the Caddy front keeps answering through AIO's night, so it stops only when it no longer runs the image
-    // the container definition names (its image updates with a release)
-    private function RunsCurrentImage(Container $container): bool {
-        $url = $this->BuildApiUrl(sprintf('containers/%s/json', urlencode($container->identifier)));
-        try {
-            $response = $this->sendHttpRequest('GET', $url);
-        } catch (RequestException $e) {
-            if ($e->getCode() === 404) {
-                return false;
-            }
-            throw $e;
-        }
-        $responseBody = json_decode((string)$response->getBody(), true, 512, JSON_THROW_ON_ERROR);
-        return $responseBody['State']['Running'] === true && $responseBody['Config']['Image'] === $this->BuildImageName($container);
-    }
-
     public function StopContainer(Container $container, bool $forceStopContainer = false): void {
-        if ($container->identifier === 'nextcloud-aio-caddy' && $this->RunsCurrentImage($container)) {
+        // APS: the Caddy front keeps answering through AIO's night; it stops only when its own image updates
+        if ($container->identifier === 'nextcloud-aio-caddy'
+            && $this->GetContainerRunningState($container) === ContainerState::Running
+            && $this->GetContainerUpdateState($container) === VersionState::Equal) {
             return;
         }
         if ($forceStopContainer) {

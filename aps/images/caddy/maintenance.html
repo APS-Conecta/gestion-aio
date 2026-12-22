@@ -32,14 +32,14 @@
   <main id="failed" data-state="failed" hidden>
     <h1>La suite no pudo volver a iniciar</h1>
     <p>Si eres administrador, abre la puerta de emergencia de AIO en
-      <a id="aio" href="#"></a> con la contraseña de AIO y revisa qué contenedor no inició.</p>
+      <a id="aio" href="#"></a> con la frase de contraseña de AIO y revisa qué contenedor no inició.</p>
     <p class="muted">Si no eres administrador, avísale: la suite no responde aún.</p>
   </main>
   <script>
     const WINDOW = 45 * 60 * 1000;
     const KEY = "aps-maintenance-since";
-    const since = Number(localStorage.getItem(KEY)) || Date.now();
-    localStorage.setItem(KEY, since);
+    const since = Number(sessionStorage.getItem(KEY)) || Date.now();
+    sessionStorage.setItem(KEY, since);
     document.getElementById("back").textContent = new Date(since + WINDOW)
       .toLocaleTimeString("es-CL", { hour: "2-digit", minute: "2-digit" });
     const aio = `https://${location.hostname}:8080`;
@@ -57,7 +57,7 @@
       try {
         const answer = await fetch("/", { cache: "no-store" });
         if (!answer.headers.has("x-aps-maintenance")) {
-          localStorage.removeItem(KEY);
+          sessionStorage.removeItem(KEY);
           location.reload();
         }
       } catch { /* still down */ }
