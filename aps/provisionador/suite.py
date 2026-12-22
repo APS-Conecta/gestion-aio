@@ -572,6 +572,13 @@ def downloads(listed, downloading):
     return read
 
 
+def exec_prefix(container, interactive):
+    """The `docker exec` words that run a command in the container as its web user, keeping stdin open when
+    `interactive`."""
+    flag = ["--interactive"] if interactive else []
+    return ["docker", "exec", *flag, "--user", "www-data", container]
+
+
 def host(*command, failed, timeout=120):
     """What a command on this server printed; a failure logs its errors only and is Unreachable with `failed`."""
     try:
@@ -845,18 +852,9 @@ class Suite:
         be a secret and is never logged; a failure logs its errors only and is Unreachable: the container's own message
         when it does not answer, `failed` when the command fails. A command without input gets no stdin: Docker's attach
         now and then loses an empty stdin's close, and a command reading it waits forever (#149)."""
-        interactive = ("--interactive",) if stdin else ()
         try:
             run = subprocess.run(
-                [
-                    "docker",
-                    "exec",
-                    *interactive,
-                    "--user",
-                    "www-data",
-                    container,
-                    *command,
-                ],
+                [*exec_prefix(container, bool(stdin)), *command],
                 input=stdin or None,
                 capture_output=True,
                 text=True,
@@ -1404,7 +1402,7 @@ class Suite:
     def pull(self, model, progress):
         """Ollama pulls the model's tag, with no time limit; `progress` hears each percent as it streams, and a
         pull that ends short of success is Unreachable. It resumes a pull cut short."""
-        command = ["docker", "exec", "--interactive", "--user", "www-data", NEXTCLOUD]
+        command = exec_prefix(NEXTCLOUD, True)
         command += ["curl", "-fsSN", "--data-binary", "@-", OLLAMA_API + "pull"]
         done = False
         try:

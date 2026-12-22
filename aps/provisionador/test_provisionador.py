@@ -34,6 +34,7 @@ from xml.etree import ElementTree
 
 import runner
 import steps
+import suite
 import teams
 from steps import apps, cargo_accounts, folders, local_ai, people, start, welcome
 from suite import FakeSuite, Suite, threaded
@@ -5789,6 +5790,7 @@ class LocalAI(InstallTest):
                 )
 
     def test_the_model_download_shows_its_progress_in_the_log(self):
+        self.suite.pull_percents = (5, 40, 45, 100)
         install = self.on(memory_gib=16)
         pulled = [
             t for t in self.texts(install) if t.startswith("«IA»: descarga del modelo")
@@ -5841,6 +5843,27 @@ class LocalAI(InstallTest):
         self.assertEqual(heard, [25])
         self.assertNotIn("--max-time", popen.call_args.args[0])
         self.assertEqual(popen.call_args.kwargs.get("timeout"), None)
+
+    def pull_stream(self, text):
+        """What `Suite.pull` raises on a stream that exits 0 and prints `text`."""
+        run = mock.MagicMock()
+        run.__enter__.return_value = run
+        run.stdout, run.returncode = io.StringIO(text), 0
+        with (
+            mock.patch("suite.subprocess.Popen", return_value=run),
+            self.assertRaises(provisionador.Unreachable) as caught,
+        ):
+            Suite.__new__(Suite).pull("gemma4:e2b", lambda percent: None)
+        return str(caught.exception)
+
+    def test_a_pull_that_ends_without_success_is_unreachable(self):
+        self.assertEqual(
+            self.pull_stream('{"status":"pulling","total":200,"completed":50}\n'),
+            suite.OLLAMA_FAILED.format("descargar el modelo gemma4:e2b"),
+        )
+
+    def test_a_pull_that_streams_what_is_not_json_is_unreachable(self):
+        self.assertEqual(self.pull_stream("not json\n"), suite.DOWN[suite.NEXTCLOUD])
 
     def test_speech_is_kept_when_it_rules_out_a_bigger_model(self):
         """Speech is budgeted first: at the Speech model's floor, where E4B would fit without it, the wizard
