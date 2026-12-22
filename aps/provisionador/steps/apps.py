@@ -32,9 +32,8 @@ import tempfile
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
-from suite import Unreachable, write_root_only
-
 import steps
+from suite import Unreachable, write_root_only
 
 NAME = "Aplicaciones"
 NEEDS = ("start",)

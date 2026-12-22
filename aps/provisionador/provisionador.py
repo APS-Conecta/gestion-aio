@@ -52,10 +52,10 @@ import spreadsheet
 import teams
 from steps import apps, components, local_ai, passwords, people
 from steps import backups as steps_backups
-from suite import Restored, Suite, Taken, Unreachable
 
 import brand
 import deis
+from suite import Restored, Suite, Taken, Unreachable
 
 HERE = Path(__file__).resolve().parent
 CONTENT_TYPES = {

@@ -55,6 +55,7 @@ from steps.apps import LOCK
 from steps.local_ai import BELOW, E2B, MINIMUM_SERVER_GIB
 from steps.passwords import FILE
 from steps.people import NAME as ACCOUNTS
+
 from suite import OLLAMA_URL
 
 LISTO_WITHIN = 20  # minutes: the release's images alone can take several to download

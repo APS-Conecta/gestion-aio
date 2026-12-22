@@ -17,10 +17,9 @@ import contextlib
 import threading
 import time
 
-from suite import NOT_STARTED, Unreachable
-
 from steps import POLL, until
 from steps.components import named
+from suite import NOT_STARTED, Unreachable
 
 NAME = "Inicio de la suite"
 NEEDS = ("components", "backups", "storage")

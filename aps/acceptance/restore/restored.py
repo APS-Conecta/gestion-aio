@@ -20,8 +20,9 @@ sys.path[:0] = [str(REPO / "aps" / "acceptance"), str(REPO / "aps" / "provisiona
 import notes
 from browser import as_person_when_up, data_folder, machine, suite_name
 from playwright.sync_api import expect
-from suite import FREED
 from wizard import at_almacenamiento, install
+
+from suite import FREED
 
 ANSWERED_WITHIN = 10  # minutes for the suite to answer at its name once «Listo» shows
 STORAGE = "() => fetch('/api/storage').then(r => r.json())"  # what «Almacenamiento» offers, from the page's session

@@ -73,7 +73,6 @@ from steps.people import CHANGED
 from steps.people import NAME as ACCOUNTS
 from steps.start import NAME as START
 from steps.storage import FOLDER as FILES_FOLDER
-from suite import MOUNTS
 from wizard import (
     CSV,
     DECLARED,
@@ -84,6 +83,8 @@ from wizard import (
     fresh_link,
     other_computer,
 )
+
+from suite import MOUNTS
 
 FIXED = (
     "Dirección",
