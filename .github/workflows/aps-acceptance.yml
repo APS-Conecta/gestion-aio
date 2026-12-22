@@ -78,8 +78,10 @@ jobs:
       cancel-in-progress: false
     permissions:
       contents: read
+      packages: write # the upgrade moves its run-only channel of the mastercontainer
     env:
       TEST_BUILD: ${{ startsWith(inputs.tag, 'v0.0.0-ci.') }}
+      UPGRADE_CHANNEL: upgrade-${{ github.run_id }}-${{ github.run_attempt }} # the upgrade's run-only channel
       ARTIFACTS: ${{ inputs.previous != '' && '-upgrade' || inputs.restore && '-restore' || '' }} # each job's own names
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -149,6 +151,11 @@ jobs:
             echo "::error::The production name service refused the claim: $(jq -r '.error // empty' "$claim" 2> /dev/null)"
             exit 1
           fi
+      - name: Log in to ghcr.io, where the upgrade moves its run-only channel (an upgrade only)
+        if: inputs.previous != ''
+        env:
+          TOKEN: ${{ github.token }}
+        run: printf '%s' "$TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
       - name: Run the one command on the VM, then every check
         id: run
         timeout-minutes: 150 # the run itself: the wait for the CI queue's turn is over by now
@@ -163,6 +170,15 @@ jobs:
           else
             aps/acceptance/run.sh "$TAG" "$PREVIOUS"
           fi
+      - name: Delete the run-only channel, the package version that holds it alone (an upgrade only)
+        if: always() && inputs.previous != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSIONS: /orgs/${{ github.repository_owner }}/packages/container/gestion-mastercontainer/versions
+        run: |
+          id="$(gh api --paginate "$VERSIONS" --jq ".[] | select(.metadata.container.tags == [\"$UPGRADE_CHANNEL\"]) | .id" || true)"
+          [ -n "$id" ] || { echo "No package version holds $UPGRADE_CHANNEL alone."; exit 0; }
+          gh api -X DELETE "$VERSIONS/$id" || echo "::warning::The run-only channel $UPGRADE_CHANNEL could not be deleted."
       - name: Release the name the run claimed
         if: always() && (steps.claim.outputs.code != '' || steps.run.outputs.code != '')
         env:
