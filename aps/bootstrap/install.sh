@@ -103,16 +103,17 @@ check_host() {
   exit 1
 }
 
-# A rerun goes on only with this release's own mastercontainer, which runs under the release's tag. A server that
-# holds an older release of ours is upgraded to this one (upgrade_server); one that holds a newer release, or
-# another AIO installation, is not touched.
+# A rerun goes on only with this release's own mastercontainer. The mastercontainer runs under its channel, so the
+# bundle's VERSION names the release the server holds. A server that holds an older release of ours is upgraded to this
+# one (upgrade_server); one that holds a newer release, or another AIO installation, is not touched.
 handle_mastercontainer() {
   local image=$1 installed
   case "$image" in
-    "$MASTERCONTAINER:$RELEASE_TAG") ;;
     "$MASTERCONTAINER":*)
-      installed="${image#"$MASTERCONTAINER":}"
-      if [ "$installed" != "$(printf '%s\n' "$installed" "$RELEASE_TAG" | sort -V | tail -n 1)" ]; then
+      installed="$(cat "$INSTALL_DIR/VERSION" 2>/dev/null || true)"
+      if [ "$installed" = "$RELEASE_TAG" ]; then
+        return 0
+      elif [ "$installed" != "$(printf '%s\n' "$installed" "$RELEASE_TAG" | sort -V | tail -n 1)" ]; then
         upgrade_server "$installed"
       else
         die "este servidor ya tiene APS Conecta Gestión $installed, una versión más nueva que $RELEASE_TAG. Usa el instalador de la versión vigente:
