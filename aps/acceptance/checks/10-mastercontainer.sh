@@ -16,5 +16,5 @@ pinned="$(grep -m 1 "^$image@sha256:" <<< "$lock")"
 read -r running runs id <<< "$("$MACHINE" "sudo docker inspect -f '{{.State.Running}} {{.Config.Image}} {{.Image}}' nextcloud-aio-mastercontainer")"
 expected="$("$MACHINE" "sudo docker image inspect -f '{{.Id}}' $pinned")"
 echo "nextcloud-aio-mastercontainer: running $running, $runs, $id; $TAG pins $pinned, $expected"
-[[ "$running" = true && "$runs" = "$image:$TAG" && "$id" = "$expected" ]] \
+[[ "$running" = true && "$runs" = "$image:$channel" && "$id" = "$expected" ]] \
   || { echo "the mastercontainer does not run $pinned as $image:$channel" >&2; exit 1; }
