@@ -47,7 +47,9 @@ class SuiteSeam(unittest.TestCase):
         )  # fmt: skip
         cls.addClassCleanup(docker, "rm", "--force", "--volumes", cls.name)
         # The entrypoint installs before it starts Apache: wait for both.
-        cls.wait(lambda: "installed: true" in cls.occ("status", check=False) and cls.web_up())
+        cls.wait(
+            lambda: "installed: true" in cls.occ("status", check=False) and cls.web_up()
+        )
         # What the thin image's start does at every start: enable the app, then start Apache. The restart drops
         # the running Apache's cached list of enabled apps, which `occ` cannot reach.
         cls.occ("app:enable", APP)
