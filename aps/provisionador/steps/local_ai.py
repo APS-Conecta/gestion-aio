@@ -53,9 +53,9 @@ import json
 from pathlib import Path
 
 import teams
-from suite import OLLAMA, OLLAMA_URL, SPEECH, SPEECH_URL, Unreachable, threaded
 
 from steps import DIFFERS, apps, configure, differences, until
+from suite import OLLAMA, OLLAMA_URL, SPEECH, SPEECH_URL, Unreachable, threaded
 
 NAME = "IA"
 NEEDS = ("start",)

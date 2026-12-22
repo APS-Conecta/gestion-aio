@@ -36,10 +36,10 @@ import runner
 import steps
 import teams
 from steps import apps, cargo_accounts, folders, local_ai, people, start, welcome
-from suite import FakeSuite, threaded
 
 import brand
 import provisionador
+from suite import FakeSuite, threaded
 
 HERE = Path(__file__).resolve().parent
 

@@ -30,8 +30,9 @@ from browser import (
 from playwright.sync_api import expect
 from steps.passwords import FILE
 from steps.storage import FOLDER
-from suite import MOUNTS
 from wizard import at_almacenamiento, install, other_computer
+
+from suite import MOUNTS
 
 PERSON = "ana.rojas"  # the staff member whose file the restore brings back
 SAVED = "Antes de la restauración.txt"  # the file they save before the backup
