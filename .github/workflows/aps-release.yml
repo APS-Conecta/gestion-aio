@@ -12,7 +12,9 @@
 # a real certificate for the production name of one of the register's hidden cut establishments (aps/deis/). Only once every
 # check passed does the candidate become the release «Latest», which the one command installs:
 #   curl -fsSL https://github.com/APS-Conecta/gestion-aio/releases/latest/download/install.sh | sudo bash
-# A candidate that did not pass is withdrawn with its tag. aps/gates/release.py holds this workflow to these rules.
+# The same job then moves the mastercontainer's stable channel to the release, and AIO's nightly job moves every server
+# that follows it; no other job moves stable or ci. A candidate that did not pass is withdrawn with its tag.
+# aps/gates/release.py holds this workflow to these rules.
 name: APS release
 
 on:
@@ -388,6 +390,7 @@ jobs:
     needs: [images, release]
     permissions:
       contents: read
+      packages: write
     uses: ./.github/workflows/aps-acceptance.yml
     with:
       tag: ${{ needs.images.outputs.tag }}
@@ -400,6 +403,7 @@ jobs:
     if: inputs.version != ''
     permissions:
       contents: read
+      packages: write
     uses: ./.github/workflows/aps-acceptance.yml
     with:
       tag: ${{ needs.images.outputs.tag }}
@@ -413,6 +417,7 @@ jobs:
     if: inputs.version == ''
     permissions:
       contents: read
+      packages: write
     uses: ./.github/workflows/aps-acceptance.yml
     with:
       tag: ${{ needs.images.outputs.tag }}
@@ -476,6 +481,7 @@ jobs:
     runs-on: ubuntu-24.04
     permissions:
       contents: write
+      packages: write
     env:
       TAG: ${{ needs.images.outputs.tag }}
       COMMAND: curl -fsSL https://github.com/${{ github.repository }}/releases/latest/download/install.sh | sudo bash
@@ -506,6 +512,13 @@ jobs:
           done
           echo "::error::After 10 minutes «Latest» is ${latest:-unknown}, and the one command's install.sh is $served, not $TAG's $expected"
           exit 1
+      - name: The release's mastercontainer becomes the stable channel, which AIO's nightly job moves each server to
+        env:
+          TOKEN: ${{ github.token }}
+          PINNED: ${{ needs.images.outputs.mastercontainer }}
+        run: |
+          printf '%s' "$TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          docker buildx imagetools create --tag "$MASTERCONTAINER:stable" "$PINNED"
 
   withdraw:
     name: A candidate that did not pass is withdrawn with its tag, so the version can be cut again
