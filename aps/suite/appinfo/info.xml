@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  SPDX-FileCopyrightText: 2026 APS Conecta
+  SPDX-License-Identifier: AGPL-3.0-or-later
+-->
+<info xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="https://apps.nextcloud.com/schema/apps/info.xsd">
+    <id>aps_suite</id>
+    <name>Administración de la suite</name>
+    <summary>Administración de la suite APS Conecta Gestión.</summary>
+    <description>Aquí el administrador del establecimiento administra la suite.</description>
+    <!-- 0.0.0 until the thin Nextcloud image's build sets the Suite release's version (aps/images/nextcloud/Dockerfile). -->
+    <version>0.0.0</version>
+    <licence>AGPL-3.0-or-later</licence>
+    <author>APS Conecta</author>
+    <namespace>ApsSuite</namespace>
+    <category>organization</category>
+    <bugs>https://github.com/APS-Conecta/gestion-aio/issues</bugs>
+    <dependencies>
+        <nextcloud min-version="34" max-version="34"/>
+    </dependencies>
+</info>
