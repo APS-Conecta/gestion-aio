@@ -5,12 +5,14 @@
 # Debian 12 VM on a network it shares with the runner, as a laptop shares the clinic's; run the one
 # command in it as an operator would; then run every check in aps/acceptance/checks/ in name order.
 #
-# With a <previous-release> argument, the run is the one command's upgrade path (#58): the previous release
+# With a <previous-release> argument, the run is the upgrade through AIO's own night (#321): the previous release
 # is installed first, driven by its own wizard-driving checks (15-wizard and 17-install) from a worktree at
 # its tag — they were green when it shipped, and what this tree's copy of them expects belongs to the release
-# under test —; one own or fork app goes back to an older App release through that release's own install
-# (hold-back.py), the one command of the release under test then upgrades the machine, check 18-upgrade drives
-# the reopened wizard to «Listo», and every check but those three runs. Either way the machine starts clean.
+# under test —; seed.py leaves the data the night must keep; the previous release's mastercontainer is recreated, by
+# this tree's mastercontainer.sh, under the run-only channel UPGRADE_CHANNEL, which first names the previous release's own
+# master digest in the registry; the channel moves to the candidate's master digest; night.sh runs AIO's nightly job;
+# and check 18-upgrade finds the server on the candidate's images with its data. It is the last check of that run: the
+# one command ran once, so the bundle on the machine stays the previous release's. Either way the machine starts clean.
 #
 # With `restore` instead, the run is a restore from a backup onto a new server (#246), a test build's alone: a
 # release's would take another production certificate. The first server is installed to «Listo» on a test centre with
@@ -37,13 +39,13 @@
 #                  another computer for the backup: the runner, at the shared network's address, with Borg and that user,
 #                  whose folder does not exist yet; the check that chooses it adds AIO's key to its authorized_keys
 #   KEPT           on the upgrade path only, a JSON file of where the previous release keeps the suite's data
-#                  (browser.py's layout), as it stood before the upgrade: 18-upgrade finds it unchanged after «Listo»
+#                  (browser.py's layout), as it stood before the upgrade: 18-upgrade finds it unchanged after the night
 #   RESTORE_ENCRYPTION, RESTORE_PASSWORD
 #                  on the restore path only, for the second server's checks: the first server's backup encryption
 #                  password and the first password of the staff member whose file comes back, held in run.sh alone
-#   HELD           on the upgrade path only, a JSON file of the own or fork app hold-back.py held back before the
-#                  upgrade: its id, the App release it went back to and the one the previous release locked, which
-#                  18-upgrade finds it at after «Listo»
+#   UPGRADE_CHANNEL, CANDIDATE_LOCK, SEEDED, PREVIOUS
+#                  on the upgrade path only: the run-only channel (the workflow names it, and deletes it at the end),
+#                  the candidate's images.lock, seed.py's JSON of what the night must keep, and the previous release
 # A check never prints a secret, not even to mask it: run.sh masks the ones it knows before the checks run.
 # python3 has Playwright with Chromium (aps-acceptance.yml installs it); browser.py is the one way to open it.
 # Exit 0 passes. A failing check is named in the log, its EVIDENCE gets every container's log and the
@@ -279,18 +281,32 @@ if [ -n "$previous" ]; then
   [ "${#failed[@]}" -eq 0 ] || { echo "failed: ${failed[*]}"; exit 1; }
   export KEPT="$work/kept.json"
   PYTHONPATH=aps/acceptance python3 -c 'import json, browser; print(json.dumps(browser.layout()))' > "$KEPT"
-  # One app goes back to an older App release, for the upgrade to move: files_upload_guard keeps no data of its own (no
-  # database table, no repair step), so its older release runs on what its newer one left.
-  stage="hold back one app before the upgrade"
-  export HELD="$work/held.json"
-  "$MACHINE" "sudo python3 - files_upload_guard" < aps/acceptance/hold-back.py > "$HELD"
-
-  stage="the upgrade"
+  stage="the upgrade through AIO's night"
   echo "$(date +%s) upgrade" >> "$work/hardware/stages.txt"
-  one_command "$TAG"
+  export PREVIOUS="$previous" SEEDED="$work/seeded.json" CANDIDATE_LOCK="$work/candidate-images.lock"
+  : "${UPGRADE_CHANNEL:?the workflow names the run-only channel}"
+  export UPGRADE_CHANNEL
+  PYTHONPATH=aps/acceptance python3 aps/acceptance/seed.py > "$SEEDED"
+  master=ghcr.io/aps-conecta/gestion-mastercontainer
+  curl -fsSL --retry 5 "https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/gestion-aio-$TAG.tar.gz" \
+    | tar -xzO images.lock > "$CANDIDATE_LOCK"
+  # The previous release's mastercontainer follows the channel, as a server installed from a release that follows
+  # `stable` does: the channel first names the previous release's own digest, which the server runs.
+  docker buildx imagetools create --tag "$master:$UPGRADE_CHANNEL" \
+    "$("$MACHINE" "grep -m 1 '^$master@sha256:' /opt/aps-conecta/gestion/images.lock")"
+  "$MACHINE" 'sudo tee /opt/aps-conecta/gestion/bootstrap/channel.sh > /dev/null' < aps/bootstrap/mastercontainer.sh
+  "$MACHINE" "sudo bash /opt/aps-conecta/gestion/bootstrap/channel.sh keep $UPGRADE_CHANNEL \
+    && sudo rm /opt/aps-conecta/gestion/bootstrap/channel.sh"
+  # The run-only channel moves to the candidate under a manifest of its own, so deleting it deletes no release's image.
+  docker buildx imagetools create --annotation "index:org.opencontainers.image.description=run-only channel $UPGRADE_CHANNEL" \
+    --tag "$master:$UPGRADE_CHANNEL" "$(grep -m 1 "^$master@sha256:" "$CANDIDATE_LOCK")"
+  aps/acceptance/night.sh
   failed=()
   check aps/acceptance/checks/18-upgrade.py
   [ "${#failed[@]}" -eq 0 ] || { echo "failed: ${failed[*]}"; exit 1; }
+  stage=""
+  echo "acceptance: the upgrade through AIO's night passed"
+  exit 0
 else
   one_command "$TAG"
 fi
@@ -302,10 +318,7 @@ checks=(aps/acceptance/checks/*)
   || checks=(aps/acceptance/restore/aio-restore.py aps/acceptance/checks/15-wizard.py aps/acceptance/restore/restored.py)
 for check in "${checks[@]}"; do
   name="$(basename "${check%.*}")"
-  case "$name" in
-    15-wizard | 17-install) [ -z "$previous" ] || continue ;;  # their release's own checks ran at its install
-    18-upgrade) continue ;;  # the upgrade phase runs it; a clean machine has no upgrade
-  esac
+  [ "$name" != 18-upgrade ] || continue  # the upgrade path runs it; a clean machine has no upgrade
   check "$check"
   [ -z "$restore" ] || [ "${#failed[@]}" -eq 0 ] || break  # each of the restore's checks needs the one before
 done

@@ -1074,24 +1074,24 @@ class ReleaseWorkflowGate(unittest.TestCase):
         "    if: inputs.version != ''\n"
     )
 
-    def gate(self, old="", new=""):
-        """The gate's exit code and output on the committed workflow with `old` replaced by `new`."""
+    def gate(self, old="", new="", others=None):
+        """The gate's exit code and output on a workflows folder holding the committed release workflow with `old`
+        replaced by `new`, and `others` ({file name: text}) beside it."""
         text = self.WORKFLOW.read_text(encoding="utf-8")
         if old:
             self.assertEqual(text.count(old), 1, f"the workflow holds {old!r} once")
             text = text.replace(old, new)
-        with tempfile.NamedTemporaryFile(
-            "w", encoding="utf-8", suffix=".yml"
-        ) as planted:
-            planted.write(text)
-            planted.flush()
+        with tempfile.TemporaryDirectory() as planted:
+            (Path(planted) / self.WORKFLOW.name).write_text(text, encoding="utf-8")
+            for name, other in (others or {}).items():
+                (Path(planted) / name).write_text(other, encoding="utf-8")
             r = subprocess.run(
                 [
                     sys.executable,
                     "-I",
                     str(GATES / "release.py"),
-                    "--workflow",
-                    planted.name,
+                    "--workflows",
+                    planted,
                 ],
                 capture_output=True,
                 check=False,
@@ -1180,6 +1180,64 @@ class ReleaseWorkflowGate(unittest.TestCase):
         code, out = self.gate(" --prerelease=false --latest ", " ")
         self.assertEqual(code, 1, out)
         self.assertIn("no job makes a release «Latest»", out)
+
+    CHANNEL_MOVE = '      - run: docker buildx imagetools create --tag "$MASTERCONTAINER:{channel}" "$PINNED"\n'
+
+    def test_the_publishing_job_moves_stable_and_no_other_job_does(self):
+        text = self.WORKFLOW.read_text(encoding="utf-8")
+        job = text.split("\n  publish:\n")[1].split("\n  withdraw:\n")[0]
+        self.assertIn(":stable", job)
+        self.assertEqual(text.count(":stable"), job.count(":stable"))
+
+    def test_a_job_other_than_the_publishing_one_moving_stable_or_ci_fails_naming_it(
+        self,
+    ):
+        for channel in ("stable", "ci"):
+            with self.subTest(channel=channel):
+                code, out = self.gate(
+                    "  publish:\n",
+                    "  mover:\n    runs-on: ubuntu-24.04\n    steps:\n"
+                    + self.CHANNEL_MOVE.format(channel=channel)
+                    + "\n  publish:\n",
+                )
+                self.assertEqual(code, 1, out)
+                self.assertIn(f"mover moves the {channel} channel", out)
+
+    def test_the_publishing_job_moving_ci_fails(self):
+        code, out = self.gate(
+            "    steps:\n      - name: Publish the release as «Latest»\n",
+            "    steps:\n"
+            + self.CHANNEL_MOVE.format(channel="ci")
+            + "      - name: Publish the release as «Latest»\n",
+        )
+        self.assertEqual(code, 1, out)
+        self.assertIn("publish moves the ci channel", out)
+
+    def test_latest_without_moving_stable_fails(self):
+        text = self.WORKFLOW.read_text(encoding="utf-8")
+        move = next(line for line in text.splitlines() if ":stable" in line)
+        code, out = self.gate(move + "\n", "")
+        self.assertEqual(code, 1, out)
+        self.assertIn("publish makes a release «Latest» without moving stable", out)
+
+    def test_another_workflow_s_job_moving_stable_fails_naming_its_file_and_job(self):
+        code, out = self.gate(
+            others={
+                "aps-acceptance.yml": "jobs:\n  upgrade:\n    runs-on: ubuntu-24.04\n    steps:\n"
+                + "      - run: docker push ghcr.io/aps-conecta/gestion-mastercontainer:stable\n"
+            }
+        )
+        self.assertEqual(code, 1, out)
+        self.assertIn("aps-acceptance.yml upgrade moves the stable channel", out)
+
+    def test_a_run_only_channel_is_none_of_the_two(self):
+        code, out = self.gate(
+            "  publish:\n",
+            "  rehearsal:\n    runs-on: ubuntu-24.04\n    steps:\n"
+            + self.CHANNEL_MOVE.format(channel="upgrade-1")
+            + "\n  publish:\n",
+        )
+        self.assertEqual(code, 0, out)
 
 
 class CiQueueGate(unittest.TestCase):
@@ -1655,6 +1713,7 @@ class BootstrapRefusals(unittest.TestCase):
     on any other, and every call is recorded. A `@DIR@` in a call's name stands for the test's own directory."""
 
     TAG = "v1.0.1"
+    CHANNEL = "stable"  # where a release's mastercontainer runs, whatever the release
     IMAGE = "ghcr.io/aps-conecta/gestion-mastercontainer"
     DIGEST = f"{IMAGE}@sha256:{'a' * 64}"
     INSPECT = (
@@ -1666,7 +1725,7 @@ class BootstrapRefusals(unittest.TestCase):
         "--publish 80:80 --publish 8080:8080 --publish 8443:8443 "
         "--volume nextcloud_aio_mastercontainer:/mnt/docker-aio-config "
         "--volume /var/run/docker.sock:/var/run/docker.sock:ro "
-        f"--env NEXTCLOUD_STARTUP_APPS=twofactor_totp calendar contacts {IMAGE}:{TAG}"
+        f"--env NEXTCLOUD_STARTUP_APPS=twofactor_totp calendar contacts {IMAGE}:{CHANNEL}"
     )
 
     def bootstrap(
@@ -1780,7 +1839,8 @@ class BootstrapRefusals(unittest.TestCase):
 
     def test_a_newer_release_of_ours_is_refused_naming_the_latest_installer(self):
         code, out, calls, made = self.bootstrap(
-            {self.INSPECT: (0, f"{self.IMAGE}:v1.0.2")}
+            {self.INSPECT: (0, f"{self.IMAGE}:{self.CHANNEL}")},
+            holds=(("VERSION", "v1.0.2\n"),),
         )
         self.assertEqual((code, calls, made), (1, ["id -u", self.INSPECT], []), out)
         self.assertIn(
@@ -1790,9 +1850,44 @@ class BootstrapRefusals(unittest.TestCase):
             out,
         )
 
+    def test_this_release_s_own_server_is_neither_upgraded_nor_downloaded_again(self):
+        _code, out, calls, _made = self.bootstrap(
+            {
+                self.INSPECT: (0, f"{self.IMAGE}:{self.CHANNEL}"),
+                "systemctl daemon-reload": (0, ""),
+                "systemctl enable --now aps-provisionador.service": (0, ""),
+                "systemctl enable --now aps-address.timer": (0, ""),
+                "systemctl enable --now aps-apps.timer": (0, ""),
+                "python3 @DIR@/gestion/provisionador/provisionador.py link": (0, ""),
+            },
+            holds=(
+                ("VERSION", f"{self.TAG}\n"),
+                ("provisionador/provisionador.py", ""),
+            ),
+        )
+        self.assertNotIn("Actualizando", out)
+        self.assertNotIn("una versión más nueva", out)
+        self.assertFalse(
+            any(c.startswith(("curl -fsSL --retry 3 -o", "docker run")) for c in calls),
+            calls,
+        )
+
+    def test_a_server_whose_release_is_unknown_retakes_the_installation(self):
+        _code, out, calls, _made = self.bootstrap(
+            {self.INSPECT: (0, f"{self.IMAGE}:{self.CHANNEL}")}
+        )
+        self.assertIn(
+            f"Retomando la instalación de APS Conecta Gestión {self.TAG} donde quedó...",
+            out,
+        )
+        self.assertTrue(
+            any(call.startswith("curl -fsSL --retry 3 -o ") for call in calls), calls
+        )
+
     def test_an_older_release_of_ours_is_upgraded_not_refused(self):
         code, out, calls, made = self.bootstrap(
-            {self.INSPECT: (0, f"{self.IMAGE}:v1.0.0")}
+            {self.INSPECT: (0, f"{self.IMAGE}:{self.CHANNEL}")},
+            holds=(("VERSION", "v1.0.0\n"),),
         )
         self.assertNotEqual(code, 0, out)
         self.assertIn(
@@ -1812,13 +1907,14 @@ class BootstrapRefusals(unittest.TestCase):
         self,
     ):
         run = self.RUN.replace(
-            f" {self.IMAGE}:{self.TAG}", f" --device @DIR@/dri {self.IMAGE}:{self.TAG}"
+            f" {self.IMAGE}:{self.CHANNEL}",
+            f" --device @DIR@/dri {self.IMAGE}:{self.CHANNEL}",
         )
         answers = {
             self.INSPECT: (1, ""),
             self.VOLUME: (0, "[]"),
             f"docker pull --quiet {self.DIGEST}": (0, ""),
-            f"docker tag {self.DIGEST} {self.IMAGE}:{self.TAG}": (0, ""),
+            f"docker tag {self.DIGEST} {self.IMAGE}:{self.CHANNEL}": (0, ""),
             "docker rm -f nextcloud-aio-mastercontainer": (0, ""),
             run: (0, ""),
             "systemctl stop aps-provisionador.service": (0, ""),
@@ -1835,7 +1931,7 @@ class BootstrapRefusals(unittest.TestCase):
         runs = [call for call in calls if call.startswith("docker run ")]
         self.assertEqual(len(runs), 1, calls)
         self.assertTrue(
-            runs[0].endswith(f"/dri {self.IMAGE}:{self.TAG}")
+            runs[0].endswith(f"/dri {self.IMAGE}:{self.CHANNEL}")
             and " --device " in runs[0],
             runs,
         )
@@ -1847,7 +1943,7 @@ class BootstrapRefusals(unittest.TestCase):
             self.INSPECT: (1, ""),
             self.VOLUME: (0, "[]"),
             f"docker pull --quiet {self.DIGEST}": (0, ""),
-            f"docker tag {self.DIGEST} {self.IMAGE}:{self.TAG}": (0, ""),
+            f"docker tag {self.DIGEST} {self.IMAGE}:{self.CHANNEL}": (0, ""),
             "docker rm -f nextcloud-aio-mastercontainer": (0, ""),
             self.RUN: (0, ""),
             "systemctl stop aps-provisionador.service": (0, ""),
@@ -1863,7 +1959,7 @@ class BootstrapRefusals(unittest.TestCase):
         self.assertEqual(code, 1, out)
         for call in (
             f"docker pull --quiet {self.DIGEST}",
-            f"docker tag {self.DIGEST} {self.IMAGE}:{self.TAG}",
+            f"docker tag {self.DIGEST} {self.IMAGE}:{self.CHANNEL}",
             "docker rm -f nextcloud-aio-mastercontainer",
             self.RUN,
             "systemctl stop aps-provisionador.service",
@@ -1879,7 +1975,7 @@ class BootstrapRefusals(unittest.TestCase):
         """The `docker run` calls of a mastercontainer start, through an upgrade the bootstrap cut short or through
         `command`, on a server whose Provisionador stored the staff's files folder `files`, or none."""
         run = self.RUN.replace(
-            f" {self.IMAGE}:{self.TAG}", f"{{files}} {self.IMAGE}:{self.TAG}"
+            f" {self.IMAGE}:{self.CHANNEL}", f"{{files}} {self.IMAGE}:{self.CHANNEL}"
         )
         run = run.replace(
             "{files}", f" --env NEXTCLOUD_DATADIR={files}" if files else ""
@@ -1888,7 +1984,7 @@ class BootstrapRefusals(unittest.TestCase):
             self.INSPECT: (1, ""),
             self.VOLUME: (0, "[]"),
             f"docker pull --quiet {self.DIGEST}": (0, ""),
-            f"docker tag {self.DIGEST} {self.IMAGE}:{self.TAG}": (0, ""),
+            f"docker tag {self.DIGEST} {self.IMAGE}:{self.CHANNEL}": (0, ""),
             "docker rm -f nextcloud-aio-mastercontainer": (0, ""),
             run: (0, ""),
             "systemctl stop aps-provisionador.service": (0, ""),
@@ -1922,6 +2018,36 @@ class BootstrapRefusals(unittest.TestCase):
             runs[0],
             out,
         )
+
+    def test_a_test_build_follows_ci_and_a_named_channel_replaces_the_default(self):
+        """The mastercontainer runs under the channel its release follows, or the one its caller names."""
+        for version, args, channel in (
+            ("v0.0.0-ci.7", (), "ci"),
+            (self.TAG, (), "stable"),
+            (self.TAG, ("upgrade-9",), "upgrade-9"),
+        ):
+            with self.subTest(version=version, args=args):
+                image = f"{self.IMAGE}:{channel}"
+                run = self.RUN.replace(f" {self.IMAGE}:{self.CHANNEL}", f" {image}")
+                code, out, calls, _made = self.bootstrap(
+                    {
+                        f"docker pull --quiet {self.DIGEST}": (0, ""),
+                        f"docker tag {self.DIGEST} {image}": (0, ""),
+                        "docker rm -f nextcloud-aio-mastercontainer": (0, ""),
+                        run: (0, ""),
+                    },
+                    holds=(
+                        ("VERSION", f"{version}\n"),
+                        ("images.lock", f"{self.DIGEST}\n"),
+                    ),
+                    command=("gestion/bootstrap/mastercontainer.sh", "keep", *args),
+                )
+                self.assertEqual(code, 0, out)
+                self.assertEqual(
+                    [call for call in calls if call.startswith("docker run ")],
+                    [run],
+                    out,
+                )
 
     def test_with_no_stored_folder_aio_keeps_the_staff_files_in_its_own_volume(self):
         runs, _run, out = self.started()
