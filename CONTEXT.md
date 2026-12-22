@@ -33,6 +33,10 @@ Ollama's image and of every Model of its list, theme and data.
 It contains no apps. No release carries a per-app screenshot (#220): the acceptance run's checks attach their own
 screenshots as their evidence.
 
+**Suite app** («Administración de la suite», `aps_suite`):
+The Nextcloud app of this repo (aps/suite), built into our thin Nextcloud image and enabled at every start. Only an
+administrator reaches it; its OCS API reports the Suite release's version.
+
 **Release candidate** (candidata):
 A Suite release before its clean-machine acceptance run: a pre-release under its version, never «Latest». It becomes the
 release «Latest» once every check passes, and is withdrawn otherwise.
