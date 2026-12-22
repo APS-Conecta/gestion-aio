@@ -242,13 +242,18 @@ def bits(words):
     return sum(BITS[word] for word in words)
 
 
+def unidad_folder(name):
+    """The mount point of a fixed private unidad's group folder."""
+    return f"Unidades/{name}"
+
+
 def folders(teams):
     """Every group folder but the Intranet, by its mount point, with each group's permissions in it: every staff
     member manages the protocols folder and each declared team's folder — sector, program or unidad — and the fixed
     private unidades' only the directorate's cargos, which nobody else sees."""
     return {
         PROTOCOLS: SHARED,
-        **{f"Unidades/{unit}": DIRECTORATE for unit in PRIVATE},
+        **{unidad_folder(unit): DIRECTORATE for unit in PRIVATE},
         **{team["folder"]: SHARED for team in teams},
     }
 
@@ -340,7 +345,7 @@ def escriba_teams(teams):
             "id": KINDS["unidad"][0] + hyphenated(name),
             "kind": "equipo",
             "name": name,
-            "folder": f"Unidades/{name}",
+            "folder": unidad_folder(name),
             "jefatura": user,
         }
         for name, (user, _, _) in zip(PRIVATE, POSITIONS)
