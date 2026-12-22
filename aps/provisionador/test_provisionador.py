@@ -1670,7 +1670,7 @@ class BackupDestination(InstallTest):
         self.assertIn("AIO", body["error"])
 
     def stopped_before_listo(self):
-        """An install the ISP's certificate stopped red after «Copias de seguridad» went green: before «Listo»."""
+        """An install the trusted CAs' import stopped red after «Copias de seguridad» went green: before «Listo»."""
         self.suite.down.add("cacerts")
         self.claim()
         self.choose(backups=self.FOLDER)
@@ -6182,7 +6182,7 @@ class LocalAI(InstallTest):
         self.suite.machine.update(memory_gib=16)
         self.suite.down = {
             "cacerts"
-        }  # the ISP's certificate step fails, so the install never reaches «Listo»
+        }  # the trusted CAs' import step fails, so the install never reaches «Listo»
         self.claim()
         self.browser.request("POST", "/api/ai", {"on": True})
         self.install()
@@ -6205,7 +6205,7 @@ class LocalAI(InstallTest):
         self.suite.machine.update(memory_gib=local_ai.SPEECH_MEMORY_GIB - 1)
         self.suite.down = {
             "cacerts"
-        }  # the ISP's certificate step fails, so the install never reaches «Listo»
+        }  # the trusted CAs' import step fails, so the install never reaches «Listo»
         self.claim()
         self.browser.request("POST", "/api/ai", {"on": True})
         self.install()
@@ -6533,7 +6533,7 @@ class LocalAI(InstallTest):
         again."""
         self.suite.down = {
             "cacerts"
-        }  # the ISP's certificate step fails: «IA» is green, «Listo» never comes
+        }  # the trusted CAs' import step fails: «IA» is green, «Listo» never comes
         self.suite.machine.update(memory_gib=16)
         self.claim()
         self.browser.request("POST", "/api/ai", {"on": True})
