@@ -5834,7 +5834,7 @@ class LocalAI(InstallTest):
         )
         run = mock.MagicMock()
         run.__enter__.return_value = run
-        run.stdout, run.stderr, run.returncode = stream, io.StringIO(""), 0
+        run.stdout, run.returncode = stream, 0
         heard = []
         with mock.patch("suite.subprocess.Popen", return_value=run) as popen:
             Suite.__new__(Suite).pull("gemma4:e2b", heard.append)

@@ -1402,19 +1402,14 @@ class Suite:
         }
 
     def pull(self, model, progress):
-        """Ollama pulls the model's tag from its registry, with no time limit, and `progress` hears each percent done
-        as it streams; it resumes a pull cut short. Unreachable when the pull ends short of success."""
-        failed = OLLAMA_FAILED.format(f"descargar el modelo {model}")
+        """Ollama pulls the model's tag, with no time limit; `progress` hears each percent as it streams, and a
+        pull that ends short of success is Unreachable. It resumes a pull cut short."""
         command = ["docker", "exec", "--interactive", "--user", "www-data", NEXTCLOUD]
         command += ["curl", "-fsSN", "--data-binary", "@-", OLLAMA_API + "pull"]
         done = False
         try:
             with subprocess.Popen(
-                command,
-                stdin=subprocess.PIPE,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                text=True,
+                command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True
             ) as run:
                 run.stdin.write(json.dumps({"model": model}))
                 run.stdin.close()
@@ -1423,13 +1418,11 @@ class Suite:
                     done = done or reading.get("status") == "success"
                     if reading.get("total"):
                         progress(reading.get("completed", 0) * 100 // reading["total"])
-                errors = run.stderr.read()
         except (OSError, ValueError) as error:
             print(f"{NEXTCLOUD} curl: {error}", file=sys.stderr)
             raise Unreachable(DOWN[NEXTCLOUD]) from error
         if run.returncode or not done:
-            print(f"{NEXTCLOUD} curl: {errors}", file=sys.stderr)
-            raise Unreachable(failed)
+            raise Unreachable(OLLAMA_FAILED.format(f"descargar el modelo {model}"))
 
     def derive(self, model, threads):
         """Ollama builds the model the connector answers with, from the release's pin with this many threads: its
