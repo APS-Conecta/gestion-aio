@@ -1074,24 +1074,24 @@ class ReleaseWorkflowGate(unittest.TestCase):
         "    if: inputs.version != ''\n"
     )
 
-    def gate(self, old="", new=""):
-        """The gate's exit code and output on the committed workflow with `old` replaced by `new`."""
+    def gate(self, old="", new="", others=None):
+        """The gate's exit code and output on a workflows folder holding the committed release workflow with `old`
+        replaced by `new`, and `others` ({file name: text}) beside it."""
         text = self.WORKFLOW.read_text(encoding="utf-8")
         if old:
             self.assertEqual(text.count(old), 1, f"the workflow holds {old!r} once")
             text = text.replace(old, new)
-        with tempfile.NamedTemporaryFile(
-            "w", encoding="utf-8", suffix=".yml"
-        ) as planted:
-            planted.write(text)
-            planted.flush()
+        with tempfile.TemporaryDirectory() as planted:
+            (Path(planted) / self.WORKFLOW.name).write_text(text, encoding="utf-8")
+            for name, other in (others or {}).items():
+                (Path(planted) / name).write_text(other, encoding="utf-8")
             r = subprocess.run(
                 [
                     sys.executable,
                     "-I",
                     str(GATES / "release.py"),
-                    "--workflow",
-                    planted.name,
+                    "--workflows",
+                    planted,
                 ],
                 capture_output=True,
                 check=False,
@@ -1219,6 +1219,16 @@ class ReleaseWorkflowGate(unittest.TestCase):
         code, out = self.gate(move + "\n", "")
         self.assertEqual(code, 1, out)
         self.assertIn("publish makes a release «Latest» without moving stable", out)
+
+    def test_another_workflow_s_job_moving_stable_fails_naming_its_file_and_job(self):
+        code, out = self.gate(
+            others={
+                "aps-acceptance.yml": "jobs:\n  upgrade:\n    runs-on: ubuntu-24.04\n    steps:\n"
+                + "      - run: docker push ghcr.io/aps-conecta/gestion-mastercontainer:stable\n"
+            }
+        )
+        self.assertEqual(code, 1, out)
+        self.assertIn("aps-acceptance.yml upgrade moves the stable channel", out)
 
     def test_a_run_only_channel_is_none_of_the_two(self):
         code, out = self.gate(
@@ -1838,6 +1848,40 @@ class BootstrapRefusals(unittest.TestCase):
             "instalador de la versión vigente:\n  curl -fsSL https://github.com/APS-Conecta/gestion-aio/"
             "releases/latest/download/install.sh | sudo bash\nNo se modificó nada.",
             out,
+        )
+
+    def test_this_release_s_own_server_is_neither_upgraded_nor_downloaded_again(self):
+        _code, out, calls, _made = self.bootstrap(
+            {
+                self.INSPECT: (0, f"{self.IMAGE}:{self.CHANNEL}"),
+                "systemctl daemon-reload": (0, ""),
+                "systemctl enable --now aps-provisionador.service": (0, ""),
+                "systemctl enable --now aps-address.timer": (0, ""),
+                "systemctl enable --now aps-apps.timer": (0, ""),
+                "python3 @DIR@/gestion/provisionador/provisionador.py link": (0, ""),
+            },
+            holds=(
+                ("VERSION", f"{self.TAG}\n"),
+                ("provisionador/provisionador.py", ""),
+            ),
+        )
+        self.assertNotIn("Actualizando", out)
+        self.assertNotIn("una versión más nueva", out)
+        self.assertFalse(
+            any(c.startswith(("curl -fsSL --retry 3 -o", "docker run")) for c in calls),
+            calls,
+        )
+
+    def test_a_server_whose_release_is_unknown_retakes_the_installation(self):
+        _code, out, calls, _made = self.bootstrap(
+            {self.INSPECT: (0, f"{self.IMAGE}:{self.CHANNEL}")}
+        )
+        self.assertIn(
+            f"Retomando la instalación de APS Conecta Gestión {self.TAG} donde quedó...",
+            out,
+        )
+        self.assertTrue(
+            any(call.startswith("curl -fsSL --retry 3 -o ") for call in calls), calls
         )
 
     def test_an_older_release_of_ours_is_upgraded_not_refused(self):

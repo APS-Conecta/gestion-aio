@@ -176,7 +176,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           VERSIONS: /orgs/${{ github.repository_owner }}/packages/container/gestion-mastercontainer/versions
         run: |
-          id="$(gh api --paginate "$VERSIONS" --jq ".[] | select(.metadata.container.tags == [\"$UPGRADE_CHANNEL\"]) | .id" || true)"
+          id="$(gh api --paginate "$VERSIONS" --jq ".[] | select(.metadata.container.tags == [\"$UPGRADE_CHANNEL\"]) | .id")" \
+            || { echo "::warning::The package versions could not be listed to delete the run-only channel $UPGRADE_CHANNEL."; exit 0; }
           [ -n "$id" ] || { echo "No package version holds $UPGRADE_CHANNEL alone."; exit 0; }
           gh api -X DELETE "$VERSIONS/$id" || echo "::warning::The run-only channel $UPGRADE_CHANNEL could not be deleted."
       - name: Release the name the run claimed
