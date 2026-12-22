@@ -9,6 +9,7 @@ opens from its link in the app menu on its main page, which shows the app loaded
 «Inicio» once IntraVox loaded it."""
 
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -88,6 +89,14 @@ for app in APPS:
         wrong.append(
             f"{app['id']} runs {version}, not the App release the lock file records ({tag})"
         )
+# «Administración de la suite» ships in our Nextcloud image, enabled, running the release's version; only an
+# administrator reads it.
+suite_app = "aps_suite"
+release = os.environ["TAG"].removeprefix("v")
+if listed["enabled"].get(suite_app) != release:
+    wrong.append(
+        f"{suite_app} runs {listed['enabled'].get(suite_app)}, not the release {release}"
+    )
 wrong += [
     f"{app['id']} is installed, though the suite leaves it out of AIO's startup apps"
     for app in UNCHOSEN
@@ -103,6 +112,14 @@ links = (
     if status == 200
     else {}
 )
+refused, _ = as_person(
+    USER,
+    password,
+    "GET",
+    f"{suite}/ocs/v2.php/apps/aps_suite/api/v1/version?format=json",
+)
+if refused != 403:
+    wrong.append(f"{suite_app} answered {USER}, a staff member, {refused}, not 403")
 with chromium() as browser:
     page = signed_in(browser, suite, USER, password)
     for app in (app for app in APPS if app["id"] in SCREENS and wanted(app)):
