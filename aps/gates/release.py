@@ -6,9 +6,11 @@ upgrade from the previous release, the one command on a fresh runner, the host c
 checks on amd64 and arm64. The restore onto a new server runs on test builds alone, so it is none of them. So a red
 run leaves nothing
 that the one command (releases/latest/download/install.sh) installs. That job also waits for each job that
-attaches files to the release (`gh release upload`), so «Latest» carries them all.
+attaches files to the release (`gh release upload`), so «Latest» carries them all, and it moves the
+mastercontainer's `stable` channel, which AIO's nightly job moves each server to. No other job moves `stable`, and none
+moves `ci`: the rule covers every file of .github/workflows/.
 
-It reads the workflow's jobs as written: each job's `needs`, its `if` and its lines.
+It reads the workflows' jobs as written: each job's `needs`, its `if` and its lines.
 """
 
 import argparse
@@ -16,7 +18,8 @@ import re
 import sys
 from pathlib import Path
 
-WORKFLOW = ".github/workflows/aps-release.yml"
+WORKFLOWS = ".github/workflows"
+RELEASE = "aps-release.yml"  # the workflow that publishes; every other file may move no channel
 CHECKS = (
     "acceptance",
     "acceptance-upgrade",
@@ -32,6 +35,13 @@ PUBLISHES = {
     "--latest=true",
     "--prerelease=false",
 }  # `gh release edit` flags that can make it «Latest»
+MOVES = re.compile(
+    r"(?:imagetools create|docker (?:tag|push))\b[^\n]*:(stable|ci)(?![\w.-])"
+)  # a command that points an image tag at an image: the channel it names
+MOVERS = {
+    "stable": {(RELEASE, "publish")},
+    "ci": set(),
+}  # each channel: the (workflow file, job) pairs that may move it
 
 
 def jobs(text):
@@ -86,6 +96,8 @@ def problems(text):
             found.append(
                 f"{name} makes a release «Latest» even when a check failed: if: {every[name]['if']}"
             )
+        if "stable" not in MOVES.findall(every[name]["text"]):
+            found.append(f"{name} makes a release «Latest» without moving stable")
         found += [
             f"{name} makes a release «Latest» before {job} attaches its files"
             for job in attaching
@@ -99,12 +111,26 @@ def problems(text):
     return found
 
 
+def channel_moves(file, text):
+    """Each job of `file` that moves a channel it may not, one line each."""
+    return [
+        f"{file} {name} moves the {channel} channel: only "
+        f"{', '.join(' '.join(m) for m in sorted(MOVERS[channel])) or 'no job'} may"
+        for name, job in jobs(text).items()
+        for channel in sorted(set(MOVES.findall(job["text"])))
+        if (file, name) not in MOVERS[channel]
+    ]
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--workflow", default=WORKFLOW)
-    path = parser.parse_args().workflow
+    parser.add_argument("--workflows", default=WORKFLOWS)
+    directory = Path(parser.parse_args().workflows)
+    path = directory / RELEASE
     try:
-        found = problems(Path(path).read_text(encoding="utf-8"))
+        found = problems(path.read_text(encoding="utf-8"))
+        for file in sorted(directory.glob("*.yml")):
+            found += channel_moves(file.name, file.read_text(encoding="utf-8"))
     except OSError as error:
         found = [f"it cannot be read: {error}"]
     if found:

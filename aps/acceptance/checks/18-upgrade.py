@@ -1,282 +1,120 @@
 #!/usr/bin/env python3
 # SPDX-FileCopyrightText: 2026 APS Conecta
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""The one command's upgrade of the installed previous release: rerunning it moves the server to the release under
-test. The bundle and the mastercontainer move to it, the suite stops and every install step but the people's runs
-again. A fresh link opens the wizard at the same install, whose log names the upgrade, and the operator looks at
-«Equipos». Where it rejects the people spreadsheet the previous release kept, they download the workbook the upgraded
-wizard offers, fill «Personal» with the install's people, with their cargos, and upload it, as 17-install does; once
-the other steps are done, the people's step alone is red, and «Reintentar» applies them. Where «Equipos» still loads the
-kept spreadsheet, nothing is uploaded and the people's step stays green throughout, for the Users page owns the people.
-«Almacenamiento» shows the backup destination AIO holds, which only AIO's page changes now. «Listo» follows as at the
-first install: the suite keeps its name and address, AIO's data folder on the same disk and mount point and its backup
-destination (run.sh's KEPT, as they stood before the upgrade), the passwords file is handed over again and the wizard
-closes. The own or fork app run.sh held back to an older App release (its HELD) runs the App release the previous
-release had locked, its newest admitted, and the lock file records it: the upgrade moved it.
-
-Where the previous release had the AI on (a test build in v1.1.0's state that ticked it, as run.sh's upgrade path
-installs it), the upgrade keeps it working: below the minimum server «IA» needs the summary under the choice on
-«Revisar» and the log both say why, naming the minimum, and no «IA» installs; at or above the minimum, «IA» installs —
-its row is the choice the wizard's state already holds, the row the operator ticked, so every installed app stays a
-default or a chosen one — the model stays at the release's pin on the address the connector points at, and the
-connector stays on (whether the model ANSWERS is the pin's own question: the weights it names load on no runner, a
-defect this run found and the ticket records, the same before and after the upgrade); where the previous release had
-the AI off, the upgrade installs no AI piece at all."""
+"""The upgrade through AIO's own night (run.sh). The previous release was installed with its one command; its
+mastercontainer was recreated under a run-only channel that first named the previous release's own master digest, the
+channel moved to the candidate's, and AIO's nightly job ran (night.sh). The mastercontainer runs the candidate's image
+under that channel, and every other container runs an image the candidate pins: the bundle the one command unpacked is
+still the previous release's, so the channel alone moved the server. Each image of ours that runs carries the label AIO's
+image prune reads, and the prune left no unused image with it behind. The staff's files, the accounts and the settings
+are as seed.py left them, the staff member signs in with their password and reads the file they saved, and the suite's
+data stays where the previous release kept it (run.sh's KEPT)."""
 
 import json
 import os
-import subprocess
 import sys
-import tempfile
 import time
 from pathlib import Path
-from urllib.parse import urlsplit
 
 REPO = Path(__file__).resolve().parents[3]
-sys.path[:0] = [str(REPO / "aps" / "acceptance"), str(REPO / "aps" / "provisionador")]
-import spreadsheet
-from browser import (
-    XLSX,
-    chromium,
-    hardware,
-    layout,
-    machine,
-    occ,
-    people_workbook,
-    provisionador_file,
-    provisionador_state,
-    suite_name,
-    upload_people,
-    verified,
-    wizard_link,
-)
-from playwright.sync_api import expect
-from steps.apps import LOCK
-from steps.local_ai import BELOW, E2B, MINIMUM_SERVER_GIB
-from steps.passwords import FILE
-from steps.people import NAME as ACCOUNTS
-from suite import OLLAMA_URL
+sys.path[:0] = [str(REPO / "aps" / "acceptance")]
+from browser import as_person, layout, machine, occ, suite_name
 
-LISTO_WITHIN = 20  # minutes: the release's images alone can take several to download
+MASTER = "nextcloud-aio-mastercontainer"
+OURS = "ghcr.io/aps-conecta/gestion-"
+LABEL = "org.opencontainers.image.vendor"
+READY_WITHIN = 10  # minutes for Nextcloud to finish its own upgrade
+PRUNED_WITHIN = 10  # minutes after the night for AIO's image prune
 
 
-def step_states(page):
-    """Each step on «Revisar», by its Spanish name, with its state."""
-    return dict(
-        page.eval_on_selector_all(
-            "#steps li",
-            "items => items.map(i => [i.querySelector('strong').textContent, i.dataset.state])",
+def docker(command):
+    """What `docker <command>` printed on the machine."""
+    return machine(f"sudo docker {command}").strip()
+
+
+def community(name):
+    """The image@digest a community container's own definition, which the candidate's mastercontainer holds, pins."""
+    service = json.loads(
+        docker(
+            f"exec {MASTER} cat /var/www/docker-aio/community-containers/{name}/{name}.json"
         )
-    )
+    )["aio_services_v1"][0]
+    return f"{service['image']}@{service['image_tag']}"
 
 
-def reload_people(page, state, backup):
-    """«Equipos» after the upgrade, then on through «Almacenamiento», which shows the backup destination AIO holds, to
-    «Revisar»: where «Equipos» rejects the people spreadsheet the previous release kept, the workbook the upgraded
-    wizard offers, filled with the install's people, uploaded; whether it had to."""
-    page.click(".step-link[data-step=equipos]")
-    expect(page.get_by_role("heading", name="Equipos")).to_be_visible()
-    rejected = page.locator("#people-errors li").all_inner_texts()
-    if rejected:
-        print(
-            f"«Equipos» rejects the spreadsheet the previous release kept: {rejected}"
-        )
-        page.screenshot(path=evidence / "equipos-rechaza.png")
-        workbook = people_workbook(page)
-        upload_people(
-            page,
-            spreadsheet.FILE,
-            XLSX,
-            workbook,
-            spreadsheet.read(
-                spreadsheet.rows(workbook),
-                state.get("teams", []),
-                state["centre"]["type"],
-            )[0],
-        )
-        page.screenshot(path=evidence / "equipos.png")
-    page.click("#teams-continue")
-    expect(page.get_by_role("heading", name="Almacenamiento")).to_be_visible()
-    expect(page.locator("#storage-status")).to_contain_text(
-        f"copia de seguridad de cada noche en {backup}, donde AIO"
-    )
-    expect(page.locator("#storage-backups input:enabled")).to_have_count(0)
-    page.screenshot(path=evidence / "almacenamiento.png")
-    page.click("#storage-continue")
-    expect(page.get_by_role("heading", name="Revisar")).to_be_visible()
-    return bool(rejected)
+tag, channel = os.environ["TAG"], os.environ["UPGRADE_CHANNEL"]
+lock = Path(os.environ["CANDIDATE_LOCK"]).read_text(encoding="utf-8").splitlines()
+seeded = json.loads(Path(os.environ["SEEDED"]).read_text(encoding="utf-8"))
+kept = json.loads(Path(os.environ["KEPT"]).read_text(encoding="utf-8"))
 
-
-tag = os.environ["TAG"]
-version = machine("cat /opt/aps-conecta/gestion/VERSION").strip()
-if version != tag:
-    sys.exit(f"the machine holds the bundle of {version}, not {tag}'s upgrade")
-name, state, kept = (
-    suite_name(),
-    provisionador_state(),
-    json.loads(Path(os.environ["KEPT"]).read_text()),
-)
-memory = hardware()[
-    "memory_gib"
-]  # an upgrade below the minimum server keeps the engine as it is and says why
-# the marking the one command's upgrade leaves, which it sets only over a finished, closed install
-if state.get("install", {}).get("upgrade") != tag:
-    sys.exit(
-        f"the wizard's state records no upgrade to {tag}: did the previous release's install ever finish?"
-    )
-
-with (
-    tempfile.NamedTemporaryFile() as console
-):  # one-command.sh masks the fresh link's secret before the check reads it
-    subprocess.run(
-        [
-            REPO / "aps" / "acceptance" / "one-command.sh",
-            console.name,
-            "sudo python3 /opt/aps-conecta/gestion/provisionador/provisionador.py link",
-        ],
-        check=True,
-    )
-    link, printed = wizard_link(Path(console.name).read_text(encoding="utf-8"))
-url = urlsplit(link)
-evidence = Path(os.environ["EVIDENCE"])
-with chromium(pinned=[verified(url.hostname, url.port, printed)]) as browser:
-    page = browser.new_page(viewport={"width": 1280, "height": 900})
-    page.goto(link)
-    expect(page.locator("#steps li")).not_to_have_count(
-        0
-    )  # the reconcile runs by itself
-    expect(page.locator("#log")).to_contain_text(
-        f"Comienza la actualización a {tag}", timeout=60_000
-    )
-    page.screenshot(path=evidence / "actualizacion.png")
-    reloaded, retried = reload_people(page, state, kept["backup"]), False
-    if state.get("ai") and memory < MINIMUM_SERVER_GIB:
-        # The upgrade of a server below the minimum «IA» needs: the summary under the choice says so, naming it
-        expect(page.locator("#ai p")).to_have_text(
-            BELOW.format(memory, MINIMUM_SERVER_GIB)
-        )
-        page.screenshot(path=evidence / "ia-local.png")
-    deadline = time.monotonic() + LISTO_WITHIN * 60
-    while not page.locator("#listo").is_visible():
-        states = step_states(page)
-        if (
-            reloaded
-            and not retried
-            and page.locator("#install").is_visible()
-            and [step for step, done in states.items() if done != "green"] == [ACCOUNTS]
-        ):
-            page.screenshot(path=evidence / "reintentar.png")
-            page.click("#install")  # «Reintentar» applies the people uploaded
-            retried = True
-        elif not reloaded and states.get(ACCOUNTS) not in (None, "green"):
-            page.screenshot(path=evidence / "personal.png")
-            sys.exit(
-                f"the upgrade re-ran the people's step: {page.inner_text('#steps')}"
-            )
-        if time.monotonic() > deadline:
-            page.screenshot(path=evidence / "actualizacion-failed.png")
-            sys.exit(
-                f"no «Listo» within {LISTO_WITHIN} minutes: {page.inner_text('#install-status')}\n"
-                f"{page.inner_text('#steps')}"
-            )
-        page.wait_for_timeout(2000)
-    if state.get("ai") and memory < MINIMUM_SERVER_GIB:
-        expect(page.locator("#log")).to_contain_text(
-            BELOW.format(memory, MINIMUM_SERVER_GIB)
-        )
-    expect(page.locator("#suite-address")).to_have_text(f"https://{name}")
-    expect(page.locator("#backups-place")).to_contain_text(kept["backup"])
-    page.screenshot(path=evidence / "listo.png")
-    with page.expect_download() as download:
-        page.click("#passwords")
-    handed = Path(download.value.path()).read_text(encoding="utf-8")
-    if page.evaluate("fetch('/api/state').then(r => r.status, () => 'closed')") not in (
-        "closed",
-        401,
-    ):
-        sys.exit("the wizard's session still works after the upgrade's «Listo»")
-
-if handed != provisionador_file(FILE):
-    sys.exit("the passwords file the upgrade handed over is not the machine's copy")
-# What the upgrade left of the AI: the engine kept as the previous release ran it — its Ollama container running,
-# the model at the digest the release pins, the connector on — «IA» installed on a server at its minimum, and no AI
-# piece at all where the previous release had the AI off. The settings and Cargo list «IA»'s own step brings — the
-# app after the connector, the Model's context, the request timeout, max_tokens — belong to the release that carries
-# them (#167); this check takes «IA»'s presence as its part of the upgrade's work. The model's ANSWER is not asked:
-# the weights the registry serves at this release's pin never load
-# on the pinned Ollama — every completion dies in the runner ("Gemma4Assistant requires ctx_other to be set",
-# killed; run 47526373623's Ollama log, its thirty retries all 500) — a defect of the pin itself, the same on a fresh
-# v1.1.0 install, recorded on the ticket; what the upgrade owns is that it changes nothing of it.
-# Each enabled app's version, by its id.
-listed = json.loads(occ("app:list --output=json"))["enabled"]
-enabled = set(listed)
-running = set(machine("sudo docker ps --format '{{.Names}}'").split())
-if state.get("ai"):
-    if "nextcloud-aio-ollama" not in running or "integration_openai" not in enabled:
-        sys.exit(
-            "the upgrade left the AI broken: no running Ollama container or no enabled connector"
-        )
-    pin = E2B  # the Model the wizard preselects on this CPU-only VM, which the upgrade installs at the
-    # digest the release pins
-    held = {
-        entry["name"]: f"sha256:{entry['digest']}"
-        for entry in json.loads(
-            machine(
-                f"sudo docker exec nextcloud-aio-nextcloud curl -fsS --max-time 120 {OLLAMA_URL}api/tags"
-            )
-        )["models"]
-    }
-    if held.get(pin["model"]) != pin["digest"]:
-        sys.exit(
-            f"the upgrade left the model {pin['model']} off the release's pin: {held.get(pin['model'])}"
-        )
-    if memory < MINIMUM_SERVER_GIB:
-        if "ia" in enabled:
-            sys.exit(
-                "the upgrade installed «IA» on a server below the minimum it needs"
-            )
-    elif "ia" not in enabled:
-        sys.exit(
-            "the upgrade installed no «IA» on a server at its minimum, though this release carries it"
-        )
-    print(
-        f"the AI kept working through the upgrade at {memory} GiB, its model at the release's pin, "
-        f"{'with «IA» installed' if 'ia' in enabled else 'with no «IA» installed'}"
-    )
-elif (
-    "ia" in enabled
-    or "integration_openai" in enabled
-    or "nextcloud-aio-ollama" in running
+bundle = machine("cat /opt/aps-conecta/gestion/VERSION").strip()
+if bundle != os.environ["PREVIOUS"]:
+    sys.exit(f"the machine holds the bundle of {bundle}: the one command ran again")
+master = next(line for line in lock if line.startswith(f"{OURS}mastercontainer@"))
+docker(
+    f"pull --quiet {master}"
+)  # the candidate's image, whose layers the night already pulled
+runs, running = docker(
+    f"inspect -f '{{{{.Config.Image}}}} {{{{.Image}}}}' {MASTER}"
+).split()
+if (runs, running) != (
+    f"{master.split('@')[0]}:{channel}",
+    docker(f"image inspect -f '{{{{.Id}}}}' {master}"),
 ):
+    sys.exit(f"after AIO's night the mastercontainer runs {runs}, not {tag}'s {master}")
+pins = set(lock)
+for name in docker("ps --format '{{.Names}}'").split():
+    if name == MASTER:
+        continue
+    image = docker(f"inspect -f '{{{{.Config.Image}}}}' {name}")
+    if image not in pins:
+        pins.add(community(name.removeprefix("nextcloud-aio-")))
+    if image not in pins:
+        sys.exit(f"after AIO's night {name} runs {image}, which {tag} does not pin")
+    if image.startswith(OURS):
+        label = docker(
+            f"image inspect -f '{{{{index .Config.Labels \"{LABEL}\"}}}}' {image}"
+        )
+        if label != "Nextcloud":
+            sys.exit(
+                f"{image} carries no {LABEL}=Nextcloud label, which AIO's image prune reads: {label!r}"
+            )
+    print(f"{name} runs {image}")
+
+deadline = time.monotonic() + READY_WITHIN * 60
+while (status := json.loads(occ("status --output=json")))["maintenance"] or status[
+    "needsDbUpgrade"
+]:
+    if time.monotonic() > deadline:
+        sys.exit(f"Nextcloud is not ready {READY_WITHIN} minutes after AIO's night")
+    time.sleep(10)
+if (users := sorted(json.loads(occ("user:list --output=json")))) != seeded["users"]:
+    sys.exit(f"the accounts changed: {seeded['users']} → {users}")
+setting = seeded["setting"]
+value = occ(f"config:app:get {setting['app']} {setting['key']}").strip()
+if value != setting["value"]:
     sys.exit(
-        "the upgrade installed an AI piece although the previous release had the AI off"
+        f"the setting {setting['app']} {setting['key']} is {value!r}, not {setting['value']!r}"
     )
-# The app run.sh held back: the upgrade moved it to the App release the previous release had locked.
-held = json.loads(Path(os.environ["HELD"]).read_text())
-runs, locked = (
-    listed.get(held["app"]),
-    json.loads(provisionador_file(LOCK)).get(held["app"]),
+code, text = as_person(
+    seeded["user"],
+    os.environ["TEST_PASSWORD"],
+    "GET",
+    f"https://{suite_name()}/remote.php/dav/files/{seeded['user']}/{seeded['file']}",
 )
-if (f"v{runs}", locked) != (held["newest"], held["newest"]):
-    sys.exit(
-        f"the upgrade left {held['app']}, held back at {held['held']}, running {runs} with the lock file's {locked}, "
-        f"not at its newest admitted App release {held['newest']}"
-    )
-after = provisionador_state()
-if after["address"]["name"] != state["address"]["name"]:
-    sys.exit(
-        f"the upgrade changed the suite's name: {state['address']['name']} → {after['address']['name']}"
-    )
+if (code, text.decode()) != (200, seeded["text"]):
+    sys.exit(f"{seeded['user']} does not read the file they saved: HTTP {code}")
 if (now := layout()) != kept:
-    sys.exit(f"the upgrade moved the suite's data: {kept} → {now}")
-people = (
-    "loaded its people again from the workbook it offers"
-    if reloaded
-    else "kept its people"
-)
-folder, source, point = kept["files"]
+    sys.exit(f"AIO's night moved the suite's data: {kept} → {now}")
+
+deadline = time.monotonic() + PRUNED_WITHIN * 60
+while left := docker(
+    f"image ls --filter dangling=true --filter label={LABEL}=Nextcloud --format '{{{{.Repository}}}} {{{{.ID}}}}'"
+):
+    if time.monotonic() > deadline:
+        sys.exit(f"AIO's image prune left these unused images behind:\n{left}")
+    time.sleep(10)
 print(
-    f"the upgrade to {version} reopened the wizard, kept https://{name}, {people}, AIO's data folder {folder} on "
-    f"{source} mounted at {point} and its backup at {kept['backup']}, moved {held['app']} from {held['held']} to "
-    f"{held['newest']}, and closed at «Listo» with the passwords file"
+    f"AIO's night moved the server to {tag}'s images through the channel {channel} alone, with the staff's files, the "
+    "accounts and the settings in place, and its image prune left no unused image behind"
 )
