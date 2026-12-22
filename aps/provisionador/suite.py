@@ -184,10 +184,6 @@ NO_BACKUP_PASSWORD = (
     "seguridad, que el archivo de contraseñas debe incluir. Presiona «Reintentar»; si vuelve a "
     "ocurrir, contacta a APS Conecta."
 )
-ISSUER_FAILED = (
-    "Nextcloud no pudo verificar ni importar el certificado intermedio del ISP. Presiona «Reintentar»; si "
-    "vuelve a ocurrir, contacta a APS Conecta."
-)
 MASTERCONTAINER = "nextcloud-aio-mastercontainer"
 NEXTCLOUD = "nextcloud-aio-nextcloud"
 DOWN = {MASTERCONTAINER: SUITE_DOWN, NEXTCLOUD: NEXTCLOUD_DOWN}
@@ -445,20 +441,6 @@ echo json_encode($listed, JSON_THROW_ON_ERROR);
 # waiting for it.
 OCC = """input=$(mktemp) && cat > "$input" && php /var/www/html/occ --no-ansi --no-interaction "$@" < "$input"
 status=$?; rm -f "$input"; exit $status"""
-
-
-# In the Nextcloud container, the CA certificate on stdin, in PEM: imported into Nextcloud's trusted certificates as $1
-# once it verifies against the roots the container trusts, as Nextcloud's own requests then do. An import already there
-# is kept.
-ISSUER = r"""
-set -eu
-php /var/www/html/occ security:certificates --output=json | grep -qF "\"$1\"" && exit 0
-dir=$(mktemp -d)
-trap 'rm -rf "$dir"' EXIT
-openssl x509 -out "$dir/$1"
-openssl verify "$dir/$1"
-php /var/www/html/occ security:certificates:import "$dir/$1"
-"""
 
 
 # In the Nextcloud container, the account $1 named $2, unless it exists, with the first password on stdin, which occ
@@ -940,13 +922,6 @@ class Suite:
         """The browser's texts of the apps Nextcloud holds now, as the image's browser-texts.php builds them from the
         theme folders."""
         self.execute(NEXTCLOUD, ("php", "/browser-texts.php"), failed=THEME_FAILED)
-
-    def trust_issuer(self, name, certificate):
-        """Nextcloud's own requests verify the ISP's site, which serves only its leaf certificate: the CA certificate
-        that issued it, `certificate` in PEM, is among Nextcloud's trusted certificates as `name`."""
-        self.execute(
-            NEXTCLOUD, ("sh", "-c", ISSUER, "sh", name), certificate, ISSUER_FAILED
-        )
 
     @staticmethod
     def download(url, what, method="GET"):
@@ -1763,8 +1738,8 @@ class FakeSuite:
     def __init__(self):
         self.in_use = set()  # DEIS codes whose name another installation holds
         # Calls in an outage: the name service's "claim", "release" and "address", "aio" (the mastercontainer), "nextcloud"
-        # (Nextcloud's container), "issuer" (the ISP's intermediate, which the roots Nextcloud's container trusts do not
-        # verify) and "eurooffice" (Euro-Office, which does not answer Nextcloud).
+        # (Nextcloud's container), "cacerts" (Nextcloud importing the CAs AIO trusts) and "eurooffice" (Euro-Office, which
+        # does not answer Nextcloud).
         self.down = set()
         self.limited = False  # the name service refuses claims over its limits
         self.claims = []  # the DEIS codes the name service gave a name
@@ -1883,7 +1858,6 @@ class FakeSuite:
         self.indexed = False  # whether full-text search's index was built
         self.commands = []  # every occ command, by its arguments
         self.imports = []  # the settings each config:import brought
-        self.issuers = {}  # the CA certificates Nextcloud trusts for the ISP's leaf: their PEM text, by their name
         self.app_key = ""  # the app key the suite ships; the tests sign their App releases with their own
         self.app_releases = {}  # GitHub's App releases, by repo, newest first: {tag: {file name: bytes}}
         self.store = set()  # the ids of the apps the open app store offers
@@ -2258,14 +2232,10 @@ class FakeSuite:
             }
         )
 
-    def trust_issuer(self, name, certificate):
-        self._outage_guard("nextcloud")
-        if "issuer" in self.down:
-            raise Unreachable(ISSUER_FAILED)
-        self.issuers.setdefault(name, certificate)
-
     def trust_cacerts(self):
         self._outage_guard("nextcloud")
+        if "cacerts" in self.down:
+            raise Unreachable(OCC_FAILED.format("security:certificates:import"))
         self.trusted = list(self.cacerts)
 
     def secrets(self):
