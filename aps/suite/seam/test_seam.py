@@ -46,15 +46,28 @@ class SuiteSeam(unittest.TestCase):
             env={"NEXTCLOUD_ADMIN_PASSWORD": cls.passwords["admin"]},
         )  # fmt: skip
         cls.addClassCleanup(docker, "rm", "--force", "--volumes", cls.name)
-        deadline = time.monotonic() + 300
-        while "installed: true" not in cls.occ("status", check=False):
-            if time.monotonic() > deadline:
-                raise TimeoutError(
-                    "the throwaway Nextcloud did not install within 300 s"
-                )
-            time.sleep(5)
-        # What the thin image's start does at every start.
+        # The entrypoint installs before it starts Apache: wait for both.
+        cls.wait(lambda: "installed: true" in cls.occ("status", check=False) and cls.web_up())
+        # What the thin image's start does at every start: enable the app, then start Apache. The restart drops
+        # the running Apache's cached list of enabled apps, which `occ` cannot reach.
         cls.occ("app:enable", APP)
+        docker("restart", cls.name)
+        cls.wait(cls.web_up)
+
+    @classmethod
+    def wait(cls, ready):
+        deadline = time.monotonic() + 300
+        while not ready():
+            if time.monotonic() > deadline:
+                raise TimeoutError("the throwaway Nextcloud was not ready within 300 s")
+            time.sleep(5)
+
+    @classmethod
+    def web_up(cls):
+        return "ok" == docker(
+            "exec", cls.name, "curl", "--silent", "--fail", "--write-out", "ok",
+            "--output", "/dev/null", "http://localhost/status.php", check=False,
+        )  # fmt: skip
 
     @classmethod
     def occ(cls, *args, env=None, check=True):
