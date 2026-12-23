@@ -389,6 +389,97 @@ class BrandGate(unittest.TestCase):
         self.assertIn("no brand token file", out)
 
 
+NOTES = REPO / "aps/release/novedades.sh"
+
+
+class NovedadesGate(unittest.TestCase):
+    """Each line of a notes file in aps/novedades/ names its audience."""
+
+    def setUp(self):
+        self.repo = Repo(
+            {"aps/novedades/one.txt": "Novedades: Ahora puede ver su agenda.\n"}
+        )
+        self.addCleanup(self.repo.close)
+
+    def test_lines_marked_for_staff_or_administrators_pass(self):
+        self.repo.write(
+            {
+                "aps/novedades/two.txt": "Administración: La copia de seguridad avisa.\n\n"
+            }
+        )
+        self.repo.commit()
+        code, out = run_gate("novedades.py", self.repo)
+        self.assertEqual(code, 0, out)
+
+    def test_a_line_with_no_audience_mark_fails_naming_its_place(self):
+        self.repo.write(
+            {"aps/novedades/two.txt": "Novedades: Una.\nSin marca: Otra.\nDos\n"}
+        )
+        self.repo.commit()
+        code, out = run_gate("novedades.py", self.repo)
+        self.assertEqual(code, 1, out)
+        self.assertIn("aps/novedades/two.txt:2", out)
+        self.assertIn("aps/novedades/two.txt:3", out)
+        self.assertNotIn("one.txt", out)
+
+
+class NovedadesNotes(unittest.TestCase):
+    """The release's notes: the lines of the files added since the previous release, grouped by audience."""
+
+    def setUp(self):
+        self.repo = Repo({"aps/novedades/old.txt": "Novedades: Una línea de antes.\n"})
+        self.addCleanup(self.repo.close)
+
+    def notes(self, *args):
+        return subprocess.run(
+            ["bash", str(NOTES), *args],
+            cwd=self.repo.path,
+            capture_output=True,
+            check=True,
+            text=True,
+        ).stdout
+
+    def test_two_lines_added_since_the_previous_release_are_both_in_the_notes(self):
+        self.repo.write(
+            {
+                "aps/novedades/a.txt": "Novedades: Primera para el personal.\n",
+                "aps/novedades/b.txt": "Administración: Segunda para administradores.\n",
+            }
+        )
+        self.repo.commit()
+        out = self.notes("v0.0.1")
+        self.assertIn("- Primera para el personal.", out)
+        self.assertIn("- Segunda para administradores.", out)
+        self.assertNotIn("de antes", out)
+
+    def test_with_no_previous_release_every_line_is_in_the_notes(self):
+        self.assertIn("- Una línea de antes.", self.notes(""))
+
+    def test_no_new_line_gives_no_notes(self):
+        self.assertEqual(self.notes("v0.0.1"), "")
+
+    def test_a_gh_failure_other_than_404_fails_with_no_notes(self):
+        bindir = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, bindir)
+        gh = bindir / "gh"
+        gh.write_text("#!/bin/sh\necho 'gh: HTTP 500' >&2\nexit 1\n")
+        gh.chmod(0o755)
+        result = subprocess.run(
+            ["bash", str(NOTES)],
+            check=False,
+            cwd=self.repo.path,
+            capture_output=True,
+            text=True,
+            env={
+                **os.environ,
+                "PATH": f"{bindir}:{os.environ['PATH']}",
+                "GITHUB_REPOSITORY": "o/r",
+            },
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(result.stdout, "")
+
+
 JOBS, IMAGE = "aps/provisionador/steps/jobs.py", "aps/images/nextcloud/Dockerfile"
 WINDOW = {
     JOBS: 'NAME = "Tareas"\nMAINTENANCE_WINDOW = 1\nSETTINGS = {}\n',
@@ -1205,9 +1296,8 @@ class ReleaseWorkflowGate(unittest.TestCase):
 
     def test_the_publishing_job_moving_ci_fails(self):
         code, out = self.gate(
-            "    steps:\n      - name: Publish the release as «Latest»\n",
-            "    steps:\n"
-            + self.CHANNEL_MOVE.format(channel="ci")
+            "      - name: Publish the release as «Latest»\n",
+            self.CHANNEL_MOVE.format(channel="ci")
             + "      - name: Publish the release as «Latest»\n",
         )
         self.assertEqual(code, 1, out)
