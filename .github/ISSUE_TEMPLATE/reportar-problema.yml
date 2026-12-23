@@ -1,0 +1,31 @@
+# SPDX-FileCopyrightText: 2026 APS Conecta
+# SPDX-License-Identifier: AGPL-3.0-or-later
+name: Reportar un problema
+description: Algo de la Suite no funciona como debería.
+type: Bug
+body:
+  - type: markdown
+    attributes:
+      value: >-
+        **Este reporte es público. Nunca incluyas datos de pacientes ni del personal**: nombres, RUT, correos,
+        teléfonos ni capturas de pantalla donde se vean.
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: ¿Qué pasó?
+      description: Cuenta qué estabas haciendo y qué viste.
+    validations:
+      required: true
+  - type: textarea
+    id: what-was-expected
+    attributes:
+      label: ¿Qué esperabas que pasara?
+    validations:
+      required: true
+  - type: input
+    id: where
+    attributes:
+      label: ¿En qué parte de la Suite?
+      description: Por ejemplo, Archivos, Calendario o la pantalla de inicio de sesión.
+    validations:
+      required: true

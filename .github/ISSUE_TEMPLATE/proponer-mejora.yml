@@ -1,0 +1,21 @@
+# SPDX-FileCopyrightText: 2026 APS Conecta
+# SPDX-License-Identifier: AGPL-3.0-or-later
+name: Proponer una mejora
+description: Algo que a tu equipo le serviría que la Suite hiciera.
+type: Task
+body:
+  - type: markdown
+    attributes:
+      value: "**Esta propuesta es pública. No incluyas datos de pacientes ni del personal.**"
+  - type: textarea
+    id: need
+    attributes:
+      label: ¿Qué necesita tu equipo?
+    validations:
+      required: true
+  - type: textarea
+    id: use
+    attributes:
+      label: ¿Para qué lo usaría?
+    validations:
+      required: true
