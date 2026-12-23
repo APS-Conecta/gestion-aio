@@ -96,6 +96,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0
       - name: Every official image is pinned by digest to upstream's set
         run: |
           base="$(sed -n 's/^# base: \([0-9a-f]\{40\}\) .*/\1/p' aps/keep-list.txt)"
@@ -124,7 +125,9 @@ jobs:
         env:
           TAG: ${{ steps.release.outputs.tag }}
           COMMIT: ${{ steps.release.outputs.commit }}
+          GH_TOKEN: ${{ github.token }}
         run: |
+          aps/release/novedades.sh > aps/images/nextcloud/novedades.md
           pinned="$(BUILD_FLAGS="--build-context suite=aps/suite --build-arg SUITE_VERSION=${TAG#v}" \
             aps/release/build-image.sh "$NEXTCLOUD" aps/images/nextcloud/Dockerfile aps/images/nextcloud "$TAG" "$COMMIT")"
           echo "pinned=$pinned" >> "$GITHUB_OUTPUT"
@@ -193,6 +196,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0
       - name: The release before this one, which the upgrade acceptance installs first
         id: previous
         if: inputs.version != ''
@@ -225,7 +229,9 @@ jobs:
             notes="Versión de prueba, no apta para establecimientos. Instalación: curl -fsSL https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/install.sh | sudo bash"
           fi
           gh release create "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --target "$COMMIT" --prerelease --latest=false \
-            --title "$title" --notes "$notes"
+            --title "$title" --notes "$notes
+
+$(aps/release/novedades.sh)"
           [ "$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isPrerelease --jq .isPrerelease)" = true ]
           latest="$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name 2>/dev/null || true)"
           [ "$latest" != "$TAG" ] || { echo "::error::$TAG became Latest"; exit 1; }
@@ -488,13 +494,20 @@ jobs:
       TAG: ${{ needs.images.outputs.tag }}
       COMMAND: curl -fsSL https://github.com/${{ github.repository }}/releases/latest/download/install.sh | sudo bash
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          ref: ${{ needs.images.outputs.commit }}
       - name: Publish the release as «Latest»
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --prerelease=false --latest \
             --title "APS Conecta Gestión $TAG" \
-            --notes "Instala APS Conecta Gestión en una máquina limpia con este comando: $COMMAND"
+            --notes "Instala APS Conecta Gestión en una máquina limpia con este comando: $COMMAND
+
+$(aps/release/novedades.sh)"
       - name: Within about 10 minutes, «Latest» is the release and the one command fetches the install.sh it checked
         env:
           GH_TOKEN: ${{ github.token }}
