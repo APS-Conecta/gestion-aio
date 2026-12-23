@@ -9,8 +9,8 @@ assert the suite state.
 «Dirección» claims the centre's name from the name service, which answers a credential that changes only that
 name's address records and, through acme-dns, its certificate's challenge record. The credential is stored
 root-only the moment it arrives and reused, so a name is claimed once. AIO is then set to the name, with our Caddy
-image as its reverse proxy, and the server's inside address is published; the host's timer publishes it again
-every 10 minutes (`provisionador.py publish`).
+image as its reverse proxy, and the server's inside address is published; the claim goes into the address
+container's volume, which publishes the address again every 10 minutes.
 
 «Instalar» drives AIO's own page as its interface does from a same-origin browser, signed in with the passphrase AIO
 keeps on this server: its optional-containers form, its backup settings and its start button. AIO closes that login once
@@ -51,6 +51,9 @@ from pathlib import Path
 from typing import ClassVar
 
 CREDENTIAL = Path("/var/lib/aps-conecta/name-service.json")
+# The address container's volume (community-containers/address), AIO backs it up: the claim it publishes from.
+ADDRESS_VOLUME = "nextcloud_aio_address"
+HELD = Path("/var/lib/docker/volumes") / ADDRESS_VOLUME / "_data" / "claim.json"
 # The staff's files folder the mastercontainer passes to AIO as NEXTCLOUD_DATADIR: written here, read by the bundle's
 # mastercontainer start (aps/bootstrap/mastercontainer.sh) at every start of the mastercontainer.
 FILES_FOLDER = Path("/var/lib/aps-conecta/files-folder")
@@ -324,11 +327,20 @@ $container = \AIO\DependencyInjection::GetContainer();
 $container->get(\AIO\Data\Setup::class)->Setup();
 $config = $container->get(\AIO\Data\ConfigurationManager::class);
 $in = json_decode(stream_get_contents(STDIN), true, 4, JSON_THROW_ON_ERROR);
-$config->aioCommunityContainers = ['caddy'];
+$config->aioCommunityContainers = ['caddy', 'address'];
 $config->setDomain($in['domain'], true);
 (function (array $values): void {
     $this->set('secrets', array_merge($this->get('secrets', []), $values));
 })->call($config, $in['secrets']);
+"""
+
+# The container from stdin's JSON joins AIO's community containers, the ones listed already kept.
+ADD_CONTAINER = r"""
+ini_set('display_errors', 'stderr');
+require '/var/www/docker-aio/php/vendor/autoload.php';
+$config = \AIO\DependencyInjection::GetContainer()->get(\AIO\Data\ConfigurationManager::class);
+$in = json_decode(stream_get_contents(STDIN), true, 4, JSON_THROW_ON_ERROR);
+$config->aioCommunityContainers = array_values(array_unique([...array_filter($config->aioCommunityContainers), $in['container']]));
 """
 
 
@@ -702,12 +714,13 @@ class AioPage:
 class Suite:
     """The real adapter, driving AIO, the name service and occ on this server."""
 
-    def __init__(self, services, credential=CREDENTIAL):
+    def __init__(self, services, credential=CREDENTIAL, held=HELD):
         """`services` is the release's services.json (aps/release/package.sh): the name service's `url`, the
         `suffix` of its names and the ACME directory, `acme_ca`, the certificates come from."""
         self.services = json.loads(Path(services).read_text(encoding="utf-8"))
         self.suffix = self.services["suffix"]
         self.credential = Path(credential)
+        self.held = Path(held)
         self.app_key = APP_KEY.read_text(encoding="ascii")
 
     @property
@@ -785,6 +798,7 @@ class Suite:
             return None
         self._release(credential)
         self.credential.unlink()
+        self.held.unlink(missing_ok=True)
         return credential["name"]
 
     def _restored_claim(self):
@@ -808,6 +822,26 @@ class Suite:
             "password": secrets["ACMEDNS_PASSWORD"],
         }
 
+    def _hand_over(self, credential):
+        """The claim, with the name service's address, into the address container's volume, root-only: the container
+        publishes the inside address from it, and a restore brings it back with the volume."""
+        subprocess.run(
+            ["docker", "volume", "create", ADDRESS_VOLUME],
+            check=True,
+            capture_output=True,
+        )
+        write_root_only(
+            self.held, json.dumps({**credential, "url": self.services["url"]})
+        )
+
+    def keep_address(self):
+        """An upgrade's step for a stored claim: it goes into the address container's volume and the container joins
+        AIO's community containers, as `claim` does for a new claim, for a server installed before the container."""
+        self._hand_over(self.stored())
+        self.mastercontainer(
+            "php", "-r", ADD_CONTAINER, stdin=json.dumps({"container": "address"})
+        )
+
     def claim(self, code, name):
         """Claim the DEIS code's name unless a claim is stored, set AIO to the stored claim's name and return it. A
         restored AIO's claim of the same name is freed first with its own credential, and one of another name is
@@ -825,6 +859,7 @@ class Suite:
                     pass  # the previous server, or an earlier try, freed the name already
             credential = self.call("/claim", {"code": code})
             write_root_only(self.credential, json.dumps(credential))
+        self._hand_over(credential)
         values = {
             "ACMEDNS_USERNAME": credential["username"],
             "ACMEDNS_PASSWORD": credential["password"],
@@ -1746,6 +1781,8 @@ class FakeSuite:
         self.freed = []  # the DEIS codes whose names the machine freed (#214)
         self.credential = None  # the stored claim
         self.domain = None  # the name AIO is set to
+        # the upgrade handed the stored claim to the address container
+        self.address_kept = False
         # what AIO's first-run restore brought back of the previous server's claim among AIO's secrets (#246):
         # {"name", "username"}, and "freed" once the name service dropped it
         self.restored_claim = None
@@ -1894,6 +1931,9 @@ class FakeSuite:
             "code": self.credential["username"],
             "name": self.credential["name"],
         }
+
+    def keep_address(self):
+        self.address_kept = True
 
     def free(self):
         """The fake's stored claim, freed with its own credential: the name it held, and None before a claim."""
