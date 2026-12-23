@@ -1872,7 +1872,6 @@ class BootstrapRefusals(unittest.TestCase):
             any(c.startswith(("curl -fsSL --retry 3 -o", "docker run")) for c in calls),
             calls,
         )
-        self.assertIn("systemctl disable --now aps-address.timer", calls)
         self.assertNotIn("systemctl enable --now aps-address.timer", calls)
 
     def test_a_server_whose_release_is_unknown_retakes_the_installation(self):

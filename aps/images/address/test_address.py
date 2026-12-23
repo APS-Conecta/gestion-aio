@@ -15,7 +15,7 @@ from pathlib import Path
 
 import address
 
-PASSWORD = "the-claims-password"
+CREDENTIAL = "the-claims-credential"
 
 
 class NameService(BaseHTTPRequestHandler):
@@ -49,7 +49,8 @@ class Publishing(unittest.TestCase):
 
     def hold(self):
         self.claim.write_text(
-            json.dumps({"username": "999009", "password": PASSWORD, "url": self.url}),
+            '{"username": "999009", "password": "%s", "url": "%s"}'
+            % (CREDENTIAL, self.url),
             encoding="utf-8",
         )
 
@@ -58,7 +59,7 @@ class Publishing(unittest.TestCase):
         address.once(self.claim, "192.168.1.20")
         self.assertEqual(
             NameService.seen,
-            [("/address", "999009", PASSWORD, {"address": "192.168.1.20"})],
+            [("/address", "999009", CREDENTIAL, {"address": "192.168.1.20"})],
         )
 
     def test_without_a_claim_nothing_is_sent(self):
@@ -74,7 +75,7 @@ class Publishing(unittest.TestCase):
         with contextlib.redirect_stderr(logged):
             address.once(self.claim, "192.168.1.20")
         self.assertIn("503", logged.getvalue())
-        self.assertNotIn(PASSWORD, logged.getvalue())
+        self.assertNotIn(CREDENTIAL, logged.getvalue())
         NameService.status = 200
         address.once(self.claim, "192.168.1.21")
         self.assertEqual(len(NameService.seen), 2)
