@@ -536,7 +536,7 @@ class ListedTestEstablishment(WizardTest):
 
 class ReleaseCommand(unittest.TestCase):
     """provisionador.py release: the machine's own name, freed by its claim's credential (#214) — refused while
-    an install runs, plain when no claim is held, and stopping the address timer once freed."""
+    an install runs, plain when no claim is held, and running nothing on the host once freed."""
 
     CLAIM: ClassVar[dict] = {
         "name": "cesfam-prueba.gestion.apsconecta.cl",
@@ -573,15 +573,11 @@ class ReleaseCommand(unittest.TestCase):
             any("no tiene un nombre reclamado" in str(c) for c in said.call_args_list)
         )
 
-    def test_frees_the_name_and_stops_the_address_timer(self):
+    def test_frees_the_name_and_runs_nothing_on_the_host(self):
         self.suite.credential = self.CLAIM
         with self.stop() as run, mock.patch("provisionador.print") as said:
             self.assertEqual(provisionador.release(self.state, self.suite), 0)
-        run.assert_called_once_with(
-            ["systemctl", "stop", "aps-address.timer"],
-            capture_output=True,
-            check=False,
-        )
+        run.assert_not_called()
         self.assertIsNone(self.suite.credential)
         self.assertEqual(self.suite.freed, ["999009"])
         self.assertTrue(any("Se liberó" in str(c) for c in said.call_args_list))
