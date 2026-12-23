@@ -1,0 +1,40 @@
+# SPDX-FileCopyrightText: 2026 APS Conecta
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# The nightly release run: when main has commits since «Latest», it dispatches aps-release.yml with the version
+# aps/release/version.sh derives, and that workflow checks the candidate and makes it «Latest» only if every check
+# passes; one that fails is withdrawn with its tag, so the next night cuts the same version again. With no commit since
+# «Latest», nothing happens. aps/gates/release.py holds every Action here pinned by commit.
+name: APS train
+
+on:
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  candidate:
+    name: Cut a candidate when main changed since «Latest»
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      actions: write
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Dispatch the release with the derived version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          latest="$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)"
+          version="$(aps/release/version.sh "$latest")"
+          if [ -z "$version" ]; then
+            echo "main has no commit since $latest: no candidate"
+            exit 0
+          fi
+          gh workflow run aps-release.yml --repo "$GITHUB_REPOSITORY" --ref main -f version="$version"
+          echo "Dispatched the candidate $version"
