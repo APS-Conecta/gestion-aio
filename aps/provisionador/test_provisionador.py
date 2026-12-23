@@ -2046,7 +2046,12 @@ class Instalar(InstallTest):
         commands = self.suite.commands
         self.assertLess(
             commands.index(
-                ("config:app:set", "aps_suite", "timezone", "--value=America/Punta_Arenas")
+                (
+                    "config:app:set",
+                    "aps_suite",
+                    "timezone",
+                    "--value=America/Punta_Arenas",
+                )
             ),
             commands.index(("aps_suite:steps",)),
         )

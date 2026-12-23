@@ -145,9 +145,7 @@ class SuiteSeam(unittest.TestCase):
         info = self.app / APP / "appinfo/info.xml"
         text = info.read_text()
         info.write_text(
-            re.sub(
-                VERSION, lambda m: f"<version>{m[1]}.{m[2]}.{int(m[3]) + 1}<", text
-            )
+            re.sub(VERSION, lambda m: f"<version>{m[1]}.{m[2]}.{int(m[3]) + 1}<", text)
         )
         self.occ("upgrade")
 
