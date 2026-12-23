@@ -33,7 +33,7 @@ if systemctl list-unit-files --no-legend 'aps-address.*' | grep -q .; then
 fi
 claim=/var/lib/docker/volumes/nextcloud_aio_address/_data/claim.json
 [ "$(stat -c '%U %a' "$claim")" = "root 600" ] || { echo "the claim in the address volume is not root-only" >&2; exit 1; }
-if docker logs nextcloud-aio-address 2>&1 | grep -qF "$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["password"])' "$claim")"; then
+if docker logs nextcloud-aio-address 2>&1 | grep -qFf <(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["password"])' "$claim"); then
   echo "the address container logged the claim's credential" >&2
   exit 1
 fi

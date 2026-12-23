@@ -334,6 +334,15 @@ $config->setDomain($in['domain'], true);
 })->call($config, $in['secrets']);
 """
 
+# The container from stdin's JSON joins AIO's community containers, the ones listed already kept.
+ADD_CONTAINER = r"""
+ini_set('display_errors', 'stderr');
+require '/var/www/docker-aio/php/vendor/autoload.php';
+$config = \AIO\DependencyInjection::GetContainer()->get(\AIO\Data\ConfigurationManager::class);
+$in = json_decode(stream_get_contents(STDIN), true, 4, JSON_THROW_ON_ERROR);
+$config->aioCommunityContainers = array_values(array_unique([...array_filter($config->aioCommunityContainers), $in['container']]));
+"""
+
 
 # AIO's backup destination, a folder or an ssh:// repository, set as its page sets it (ConfigurationController), from
 # stdin's JSON. A new destination once one was set goes through AIO's own reset first,
@@ -823,6 +832,14 @@ class Suite:
         )
         write_root_only(
             self.held, json.dumps({**credential, "url": self.services["url"]})
+        )
+
+    def keep_address(self):
+        """An upgrade's step for a stored claim: it goes into the address container's volume and the container joins
+        AIO's community containers, as `claim` does for a new claim, for a server installed before the container."""
+        self._hand_over(self.stored())
+        self.mastercontainer(
+            "php", "-r", ADD_CONTAINER, stdin=json.dumps({"container": "address"})
         )
 
     def claim(self, code, name):
@@ -1764,6 +1781,8 @@ class FakeSuite:
         self.freed = []  # the DEIS codes whose names the machine freed (#214)
         self.credential = None  # the stored claim
         self.domain = None  # the name AIO is set to
+        # the upgrade handed the stored claim to the address container
+        self.address_kept = False
         # what AIO's first-run restore brought back of the previous server's claim among AIO's secrets (#246):
         # {"name", "username"}, and "freed" once the name service dropped it
         self.restored_claim = None
@@ -1912,6 +1931,9 @@ class FakeSuite:
             "code": self.credential["username"],
             "name": self.credential["name"],
         }
+
+    def keep_address(self):
+        self.address_kept = True
 
     def free(self):
         """The fake's stored claim, freed with its own credential: the name it held, and None before a claim."""

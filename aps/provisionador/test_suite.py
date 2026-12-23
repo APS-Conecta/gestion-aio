@@ -16,6 +16,8 @@ from unittest import mock
 
 import suite
 
+import provisionador
+
 
 class Answer:
     """The name service's answer to a request that succeeded, carrying `body` as its JSON."""
@@ -196,6 +198,20 @@ class NameServiceAnswers(unittest.TestCase):
             {**self.NEW, "url": "https://names.test"},
         )
         self.assertEqual(self.suite.held.stat().st_mode & 0o777, 0o600)
+
+    def test_an_upgrade_with_a_stored_claim_hands_it_over_root_only_and_adds_the_address_container(
+        self,
+    ):
+        self.suite.credential.write_text(json.dumps(self.NEW), encoding="utf-8")
+        state = provisionador.State(self.suite.credential.parent / "state")
+        with self.restored_aio(None, {}) as asked:
+            provisionador.upgrade(self.suite, state, "v0.0.0-ci.1")
+        self.assertEqual(
+            json.loads(self.suite.held.read_text()),
+            {**self.NEW, "url": "https://names.test"},
+        )
+        self.assertEqual(self.suite.held.stat().st_mode & 0o777, 0o600)
+        self.assertEqual(asked["php"], [{"container": "address"}])
 
     def test_a_restored_credential_the_name_service_no_longer_knows_goes_on_to_the_claim(
         self,

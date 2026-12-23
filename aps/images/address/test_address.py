@@ -49,8 +49,7 @@ class Publishing(unittest.TestCase):
 
     def hold(self):
         self.claim.write_text(
-            '{"username": "999009", "password": "%s", "url": "%s"}'
-            % (CREDENTIAL, self.url),
+            f'{{"username": "999009", "password": "{CREDENTIAL}", "url": "{self.url}"}}',
             encoding="utf-8",
         )
 

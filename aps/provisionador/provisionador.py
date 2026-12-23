@@ -1185,7 +1185,8 @@ def upgrade(suite, state, version):
     Provisionador carries it on as it is. Either way, a people spreadsheet kept as its text, as earlier releases kept
     it, is kept as its rows, an empty one as none; and a team list saved before «Equipos» made the unidades editable,
     which holds none, gains the standard unidades those releases gave every server, once: every save since, and this
-    upgrade, mark the state `unidades_editable`, and a marked list is the operator's, even with no unidad. Returns
+    upgrade, mark the state `unidades_editable`, and a marked list is the operator's, even with no unidad. A stored claim
+    goes into the address container's volume and the container joins AIO's community containers. Returns
     None; a failure of the suite's services raises."""
     with state.change() as s:
         if isinstance(text := s.get("spreadsheet"), str):
@@ -1200,6 +1201,8 @@ def upgrade(suite, state, version):
         ):
             s["teams"] += teams.declare([], [])
         s["unidades_editable"] = True
+    if suite.claimed() is not None:
+        suite.keep_address()  # install.sh removed the host's address timer; the container takes over
     data = state.read()
     install = data.get("install")
     if install and install.get("upgrade") and not install.get("listo"):
