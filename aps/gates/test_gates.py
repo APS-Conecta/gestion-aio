@@ -470,7 +470,11 @@ class NovedadesNotes(unittest.TestCase):
             cwd=self.repo.path,
             capture_output=True,
             text=True,
-            env={**os.environ, "PATH": f"{bindir}:{os.environ['PATH']}", "GITHUB_REPOSITORY": "o/r"},
+            env={
+                **os.environ,
+                "PATH": f"{bindir}:{os.environ['PATH']}",
+                "GITHUB_REPOSITORY": "o/r",
+            },
         )
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(result.stdout, "")
