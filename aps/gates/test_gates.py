@@ -458,13 +458,13 @@ class NovedadesNotes(unittest.TestCase):
     def test_no_new_line_gives_no_notes(self):
         self.assertEqual(self.notes("v0.0.1"), "")
 
-    def test_a_gh_failure_other_than_404_fails_with_no_notes(self):
+    def run_without_argument(self, gh_script):
         bindir = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, bindir)
         gh = bindir / "gh"
-        gh.write_text("#!/bin/sh\necho 'gh: HTTP 500' >&2\nexit 1\n")
+        gh.write_text(f"#!/bin/sh\n{gh_script}\n")
         gh.chmod(0o755)
-        result = subprocess.run(
+        return subprocess.run(
             ["bash", str(NOTES)],
             check=False,
             cwd=self.repo.path,
@@ -476,8 +476,36 @@ class NovedadesNotes(unittest.TestCase):
                 "GITHUB_REPOSITORY": "o/r",
             },
         )
+
+    def test_a_gh_failure_other_than_404_fails_with_no_notes(self):
+        result = self.run_without_argument("echo 'gh: HTTP 500' >&2\nexit 1")
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(result.stdout, "")
+
+    def test_the_latest_release_from_gh_is_the_previous_release(self):
+        self.repo.write({"aps/novedades/a.txt": "Novedades: Primera para el personal.\n"})
+        self.repo.commit()
+        result = self.run_without_argument("echo v0.0.1")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("- Primera para el personal.", result.stdout)
+        self.assertNotIn("de antes", result.stdout)
+
+    def test_no_latest_release_puts_every_line_in_the_notes(self):
+        result = self.run_without_argument("echo 'gh: HTTP 404' >&2\nexit 1")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("- Una línea de antes.", result.stdout)
+
+    def test_a_file_with_no_final_newline_does_not_run_into_the_next(self):
+        self.repo.write(
+            {
+                "aps/novedades/a.txt": "Novedades: Primera para el personal.",
+                "aps/novedades/b.txt": "Administración: Segunda para administradores.\n",
+            }
+        )
+        self.repo.commit()
+        out = self.notes("v0.0.1")
+        self.assertIn("Novedades para el personal\n- Primera para el personal.\n", out)
+        self.assertIn("Para administradores\n- Segunda para administradores.\n", out)
 
 
 JOBS, IMAGE = "aps/provisionador/steps/jobs.py", "aps/images/nextcloud/Dockerfile"

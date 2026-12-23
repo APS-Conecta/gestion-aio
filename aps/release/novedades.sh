@@ -23,6 +23,6 @@ else
   files="$(git ls-files 'aps/novedades/*.txt')"
 fi
 for mark in "Novedades:Novedades para el personal" "Administración:Para administradores"; do
-  lines="$(printf '%s\n' "$files" | xargs -r cat | sed -n "s/^${mark%%:*}: /- /p")"
+  lines="$(printf '%s\n' "$files" | xargs -r awk 1 | sed -n "s/^${mark%%:*}: /- /p")"
   [ -z "$lines" ] || printf '%s\n%s\n\n' "${mark#*:}" "$lines"
 done
