@@ -281,15 +281,14 @@ def ocr(page):
 
 def check_zip(entries):
     """Refuses a ZIP that would expand to more than the reader takes."""
-    if (
-        len(entries) > MAX_ZIP_ENTRIES
-        or sum(entry.file_size for entry in entries) > MAX_ZIP_BYTES
-        or any(
-            entry.file_size >= RATIO_FROM
-            and entry.file_size > MAX_ZIP_RATIO * max(entry.compress_size, 1)
-            for entry in entries
-        )
-    ):
+    size = sum(entry.file_size for entry in entries)
+    if len(entries) > MAX_ZIP_ENTRIES or size > MAX_ZIP_BYTES:
+        raise Unreadable("too_large")
+
+
+def check_entry(entry):
+    size = entry.file_size
+    if size >= RATIO_FROM and size > MAX_ZIP_RATIO * max(entry.compress_size, 1):
         raise Unreadable("too_large")
 
 
@@ -298,6 +297,8 @@ def zipped(path):
         with zipfile.ZipFile(path) as archive:
             entries = archive.infolist()
             check_zip(entries)
+            for entry in entries:
+                check_entry(entry)
             names = set(archive.namelist())
             for name in names:
                 if re.fullmatch(

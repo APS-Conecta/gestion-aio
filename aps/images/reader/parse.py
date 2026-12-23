@@ -27,15 +27,24 @@ def answer(file, request, progress):
         documents, scanned = inside.read(
             file, request["name"], request["ocr_pages"], progress
         )
-        passages = []
+        passages, refused = [], None
         for name, pages in documents:
-            for passage in split(pages):
-                if name:  # «Convenio.pdf, página 3»
+            try:
+                found = split(pages)
+            except TooManyPassages as error:
+                if name is None:
+                    raise
+                refused = error  # it costs itself, not the files beside it
+                continue
+            if name:  # «Convenio.pdf, página 3»
+                for passage in found:
                     place = passage["place"]
                     passage["place"] = f"{name}, {place[0].lower()}{place[1:]}"
-                passages.append(passage)
+            passages += found
             if len(passages) > MAX_PASSAGES:
                 raise TooManyPassages
+        if refused and not passages:
+            raise refused
     except extract.NeedsOcr as error:
         return {"needs_ocr": error.needed, "pages": error.pages}
     except extract.Unreadable as error:
