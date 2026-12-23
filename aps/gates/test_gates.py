@@ -458,6 +458,22 @@ class NovedadesNotes(unittest.TestCase):
     def test_no_new_line_gives_no_notes(self):
         self.assertEqual(self.notes("v0.0.1"), "")
 
+    def test_a_gh_failure_other_than_404_fails_with_no_notes(self):
+        bindir = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, bindir)
+        gh = bindir / "gh"
+        gh.write_text("#!/bin/sh\necho 'gh: HTTP 500' >&2\nexit 1\n")
+        gh.chmod(0o755)
+        result = subprocess.run(
+            ["bash", str(NOTES)],
+            cwd=self.repo.path,
+            capture_output=True,
+            text=True,
+            env={**os.environ, "PATH": f"{bindir}:{os.environ['PATH']}", "GITHUB_REPOSITORY": "o/r"},
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(result.stdout, "")
+
 
 JOBS, IMAGE = "aps/provisionador/steps/jobs.py", "aps/images/nextcloud/Dockerfile"
 WINDOW = {

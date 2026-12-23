@@ -228,10 +228,9 @@ jobs:
             title="APS Conecta Gestión $TAG (prueba)"
             notes="Versión de prueba, no apta para establecimientos. Instalación: curl -fsSL https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/install.sh | sudo bash"
           fi
+          notes="$notes"$'\n\n'"$(aps/release/novedades.sh)"
           gh release create "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --target "$COMMIT" --prerelease --latest=false \
-            --title "$title" --notes "$notes
-
-$(aps/release/novedades.sh)"
+            --title "$title" --notes "$notes"
           [ "$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isPrerelease --jq .isPrerelease)" = true ]
           latest="$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name 2>/dev/null || true)"
           [ "$latest" != "$TAG" ] || { echo "::error::$TAG became Latest"; exit 1; }
@@ -503,11 +502,9 @@ $(aps/release/novedades.sh)"
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          notes="Instala APS Conecta Gestión en una máquina limpia con este comando: $COMMAND"$'\n\n'"$(aps/release/novedades.sh)"
           gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --prerelease=false --latest \
-            --title "APS Conecta Gestión $TAG" \
-            --notes "Instala APS Conecta Gestión en una máquina limpia con este comando: $COMMAND
-
-$(aps/release/novedades.sh)"
+            --title "APS Conecta Gestión $TAG" --notes "$notes"
       - name: Within about 10 minutes, «Latest» is the release and the one command fetches the install.sh it checked
         env:
           GH_TOKEN: ${{ github.token }}

@@ -7,7 +7,16 @@
 # Usage: novedades.sh [<previous>]
 set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
-previous=${1-$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name 2> /dev/null || true)}
+if [ $# -gt 0 ]; then
+  previous=$1
+elif latest="$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name 2>&1)"; then
+  previous=$latest
+elif [[ $latest == *"HTTP 404"* ]]; then
+  previous=
+else
+  echo "novedades.sh: cannot read the latest release: $latest" >&2
+  exit 1
+fi
 if [ -n "$previous" ]; then
   files="$(git diff --diff-filter=A --name-only "$previous" HEAD -- 'aps/novedades/*.txt')"
 else
