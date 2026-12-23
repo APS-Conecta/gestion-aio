@@ -871,8 +871,9 @@ class Provisionador:
         """POST /api/ai {"on": true|false} and/or {"model": tag}, «IA» on «Revisar», off by default: the choice
         and the Model pick are kept. A server below «IA»'s minimum refuses to turn it on, with the reason; turning
         it off always works. A Model the fit rule does not offer this server is refused, with the reason. Once
-        «Instalar» was pressed, a change runs the step again, then the end-of-install check, and «Listo» follows once
-        it is clean: the Model the step installs is the operator's pick, the preselected one while none was picked.
+        «Instalar» was pressed, a change runs the «IA» step, the account groups' step and every step that is not green
+        again, then the end-of-install check, and «Listo» follows once it is clean: the Model the step installs is the
+        operator's pick, the preselected one while none was picked.
         While the install runs, nothing changes."""
         on, model = body.get("on"), body.get("model")
         if "on" in body and not isinstance(on, bool):
@@ -908,7 +909,8 @@ class Provisionador:
                 if "model" in body:
                     s["model"] = model
                 if changed:
-                    s["install"]["steps"]["local_ai"] = {"status": "pending"}
+                    # «IA» makes its accounts, so their group follows it.
+                    runner.reopen(s["install"], "local_ai", "account_groups")
                     s["install"]["listo"] = False
                     runner.add_line(s["install"], AI_LINE[on] if turned else MODEL_LINE)
             if changed:

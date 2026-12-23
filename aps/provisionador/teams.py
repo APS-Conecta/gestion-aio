@@ -28,6 +28,12 @@ CATEGORIES = {
     "cat-tecnicos": "Técnicos",
     "cat-administrativos": "Administrativos",
 }
+# Two groups that grant no folder, app or role: the intranet's Directorio reads them, to hide the one and to offer the
+# other as «Cargos».
+SERVICE_ACCOUNTS = "service-accounts"
+CARGO_ACCOUNTS = "cargo-accounts"
+# The accounts no person holds, where the server has them: «IA»'s own and its Recordings account, both made by «IA».
+SERVICE_USERS = ("ia-lectura", "ia-grabaciones")
 # The cargos every establishment shares, in category order, each with the category its holders also join; {type} is the
 # centre's DEIS type.
 ROLES = {
@@ -222,11 +228,13 @@ def declare(sectors, programs, unidades=None):
 
 
 def groups(centre_type):
-    """Every group the install creates, by id, with its name: the staff-wide group, the recovery group, the categories
-    and the roles."""
+    """Every group the install creates, by id, with its name: the staff-wide group, the recovery group, the service
+    accounts' and the cargo accounts' groups, the categories and the roles."""
     return {
         STAFF: "Todo el personal",
         RECOVERY: "Personal fuera del equipo directivo",
+        SERVICE_ACCOUNTS: "Cuentas de servicio",
+        CARGO_ACCOUNTS: "Cargos",
         **CATEGORIES,
         **{role: name.format(type=centre_type) for role, (name, _) in ROLES.items()},
     }
