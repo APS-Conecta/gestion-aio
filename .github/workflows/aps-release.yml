@@ -142,6 +142,7 @@ jobs:
           TAG: ${{ steps.release.outputs.tag }}
           COMMIT: ${{ steps.release.outputs.commit }}
         run: |
+          cp aps/brand/tokens.css aps/brand/*.woff2 aps/images/caddy/
           pinned="$(aps/release/build-image.sh "$CADDY" aps/images/caddy/Dockerfile aps/images/caddy "$TAG" "$COMMIT")"
           echo "pinned=$pinned" >> "$GITHUB_OUTPUT"
       - name: Build the Speech model image for amd64 and arm64

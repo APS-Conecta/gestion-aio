@@ -1022,6 +1022,12 @@ readonly class DockerActionManager {
     }
 
     public function StopContainer(Container $container, bool $forceStopContainer = false): void {
+        // APS: the Caddy front keeps answering through AIO's night; it stops only when its own image updates
+        if ($container->identifier === 'nextcloud-aio-caddy'
+            && $this->GetContainerRunningState($container) === ContainerState::Running
+            && $this->GetContainerUpdateState($container) === VersionState::Equal) {
+            return;
+        }
         if ($forceStopContainer) {
             $maxShutDownTime = 10;
         } else {
