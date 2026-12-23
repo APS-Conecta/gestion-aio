@@ -1,0 +1,129 @@
+# SPDX-FileCopyrightText: 2026 APS Conecta
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""Word and Excel files from 97 to 2003, for the reader's parser. Ported from Findling's readers (`legacy_doc.py` and
+`legacy_xls.py` in street1983nk/nextcloud-search@fdb6c1b, AGPL-3.0). Its checks on the container's chains are left
+out: a file that never ends, or fills the memory, is ended by reader.py."""
+
+import re
+import struct
+
+import olefile
+import xlrd
+from extract import MAX_CELLS, Unreadable, plain
+
+# A Word piece of one byte a character is Latin-1 but for these ([MS-DOC] 2.9.73), which are Windows-1252's.
+SPECIAL = {
+    byte: bytes([byte]).decode("cp1252")
+    for byte in (*range(0x82, 0x8D), *range(0x91, 0x9D), 0x9F)
+}
+# What Word's control characters say: line, page and cell ends and the unbreakable hyphen; the rest say nothing.
+CONTROLS = dict.fromkeys(set(range(0x20)) - {0x09, 0x0A}) | str.maketrans(
+    {"\r": "\n", "\x0b": "\n", "\x0c": "\n", "\x07": "\t", "\x1e": "-"}
+)
+
+
+def read(path):
+    """The pages of an old Office file, told by what it holds and not by its name."""
+    try:
+        with olefile.OleFileIO(path) as ole:
+            if ole.exists("WordDocument"):
+                return doc(ole)
+            if not (ole.exists("Workbook") or ole.exists("Book")):
+                raise Unreadable("unsupported")
+        return xls(path)
+    except (Unreadable, MemoryError):
+        raise
+    except Exception as error:  # both libraries raise whatever a damaged file leads to
+        encrypted = str(error) == "Workbook is encrypted"
+        raise Unreadable("password" if encrypted else "damaged") from error
+
+
+def doc(ole):
+    """The text of a Word file, whose pieces its piece table lists in order: footnotes and headers come last."""
+    word = ole.openstream("WordDocument").read()
+    ident, version = struct.unpack_from("<HH", word)
+    (flags,) = struct.unpack_from("<H", word, 0x0A)
+    if flags & 0x0100:
+        raise Unreadable("password")
+    if ident == 0xA5DC or version < 0x00C1:  # Word 95 and before
+        raise Unreadable("unsupported")
+    table = ole.openstream("1Table" if flags & 0x0200 else "0Table").read()
+    start, size = struct.unpack_from("<II", word, 0x01A2)
+    end = start + size
+    while table[start] == 1:  # formats, which come before the pieces
+        start += 3 + struct.unpack_from("<H", table, start + 1)[0]
+    (length,) = struct.unpack_from("<I", table, start + 1)
+    if table[start] != 2 or start + 5 + length > end:
+        raise Unreadable("damaged")
+    count = (length - 4) // 12
+    ends = struct.unpack_from(f"<{count + 1}I", table, start + 5)
+    if ends[-1] > len(word):  # pieces that say the same bytes many times over
+        raise Unreadable("damaged")
+    parts = []
+    for index in range(count):
+        at = start + 5 + 4 * (count + 1) + 8 * index + 2
+        (place,) = struct.unpack_from("<I", table, at)
+        chars = ends[index + 1] - ends[index]
+        narrow = place & 0x40000000
+        place &= 0x3FFFFFFF
+        place, size = (place // 2, chars) if narrow else (place, 2 * chars)
+        if chars < 0 or place + size > len(word):
+            raise Unreadable("damaged")
+        piece = word[place : place + size]
+        if narrow:
+            parts.append(piece.decode("latin-1").translate(SPECIAL))
+        else:
+            parts.append(piece.decode("utf-16-le", "replace"))
+    # shortcut: an empty cell before another reads as a row's end, upgrade by reading the paragraphs' properties.
+    found = visible("".join(parts)).replace("\x07\x07", "\n").translate(CONTROLS)
+    return [(None, plain(found.split("\n")))]
+
+
+def visible(text):
+    """The text without its fields' instructions: a link or a page number keeps its result alone."""
+    kept, fields = (
+        [],
+        [],
+    )  # a field is open, and True while it still says its instructions
+    for part in re.split("([\x13-\x15])", text):
+        if part == "\x13":
+            fields.append(True)
+        elif part == "\x14" and fields:
+            fields[-1] = False
+        elif part == "\x15" and fields:
+            fields.pop()
+        elif not any(fields):
+            kept.append(part)
+    return "".join(kept)
+
+
+def xls(path):
+    pages, cells = [], 0
+    # Without ragged rows, one far cell would fill the memory with empty ones.
+    with xlrd.open_workbook(path, on_demand=True, ragged_rows=True) as book:
+        for index in range(book.nsheets):
+            sheet, lines = book.sheet_by_index(index), []
+            for row in range(sheet.nrows):
+                cells += sheet.row_len(row)
+                if cells > MAX_CELLS:
+                    raise Unreadable("too_large")
+                line = "\t".join(cell(c, book.datemode) for c in sheet.row(row))
+                if line.strip():
+                    lines.append(line.rstrip("\t"))
+            pages.append((f"Hoja «{sheet.name}»", plain(lines)))
+            book.unload_sheet(index)
+    return pages
+
+
+def cell(found, datemode):
+    """The cell as an XLSX says it."""
+    if found.ctype == xlrd.XL_CELL_DATE:
+        try:
+            return str(xlrd.xldate_as_datetime(found.value, datemode))
+        except (ValueError, OverflowError):  # a number no calendar has
+            pass
+    if found.ctype == xlrd.XL_CELL_BOOLEAN:
+        return str(bool(found.value))
+    if found.ctype == xlrd.XL_CELL_ERROR:
+        return xlrd.error_text_from_code.get(found.value, "")
+    return str(found.value).removesuffix(".0") if found.ctype != 1 else found.value

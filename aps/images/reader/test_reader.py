@@ -32,7 +32,8 @@ sys.stdout.write(f"{status}\\n{body.decode()}")
 """
 # Writes a tar of every test file to its output, inside the image, with the libraries it already has.
 MAKE = r'''
-import io, sys, tarfile, zipfile
+import io, struct, sys, tarfile, zipfile
+from email.message import EmailMessage
 import openpyxl
 import pypdfium2
 from PIL import Image
@@ -145,7 +146,7 @@ files["telefono.jpg"] = saved(scan(SCAN, dpi=700), "JPEG", quality=60)
 files["fax.tiff"] = saved(scan(SCAN[:2]), "TIFF", save_all=True, append_images=[scan(SCAN[2:])])
 files["largo.pdf"] = saved(scan(SCAN), "PDF", resolution=200.0, save_all=True, append_images=[scan(SCAN)] * 4)
 files["clave.pdf"] = pdf([["Reservado"]], encrypt=True)
-files["clave.docx"] = files["antiguo.doc"] = bytes.fromhex("d0cf11e0a1b11ae1") + bytes(512)
+files["clave.docx"] = files["roto.doc"] = bytes.fromhex("d0cf11e0a1b11ae1") + bytes(512)
 files["clave.odt"] = opendocument("text", "<o:text/>", protected=True)
 files["clave24.odt"] = zipped({"mimetype": "application/vnd.oasis.opendocument.text", "encrypted-package": "x",
     "META-INF/manifest.xml": '<m:manifest xmlns:m="m"><m:encryption-data/></m:manifest>'})
@@ -159,7 +160,86 @@ files["bomba.png"] = saved(Image.new("1", (20000, 20000)), "PNG")
 files["vacio.txt"] = files["vacio.pdf"] = b""
 files["blanco.pdf"] = pdf([[]])
 files["video.mp4"] = b"\0\0\0\x20ftypisom" + bytes(64)
-files["programa.zip"] = zipped({"a.txt": "hola"})
+
+def ole(streams):
+    """The container of an old Office file: one sector of table, one of names, then the streams."""
+    entry = lambda name, kind, right, child, start, size: (name.encode("utf-16-le").ljust(64, b"\0")
+        + struct.pack("<HBBIII", 2 * len(name) + 2, kind, 1, 2**32 - 1, right, child) + bytes(36) + struct.pack("<IQ", start, size))
+    table, data = [2**32 - 3, 2**32 - 2], b""
+    names = entry("Root Entry", 5, 2**32 - 1, 1, 2**32 - 2, 0)
+    for number, (name, stream) in enumerate(streams.items(), 1):
+        stream = stream.ljust(-(-max(len(stream), 4096) // 512) * 512, b"\0")
+        right = number + 1 if number < len(streams) else 2**32 - 1
+        names += entry(name, 2, right, 2**32 - 1, len(table), len(stream))
+        table += [*range(len(table) + 1, len(table) + len(stream) // 512), 2**32 - 2]
+        data += stream
+    head = bytes.fromhex("d0cf11e0a1b11ae1") + bytes(16) + struct.pack("<HHHHH6xIIIIIIIII", 62, 3, 65534, 9, 6, 0, 1, 1, 0, 4096, 2**32 - 2, 0, 2**32 - 2, 0)
+    free = lambda count: struct.pack("<I", 2**32 - 1) * count
+    table = struct.pack(f"<{len(table)}I", *table)
+    return head + struct.pack("<I", 0) + free(108) + table + free(128 - len(table) // 4) + names.ljust(512, b"\0") + data
+
+def doc(pieces, flags=0x0200):
+    """A Word 97 file; a piece in bytes is one byte a character, one in str two."""
+    word = bytearray(2048)
+    struct.pack_into("<HH", word, 0, 0xA5EC, 0x00C1)
+    struct.pack_into("<H", word, 0x0A, flags)
+    ends, places = [0], b""
+    for piece in pieces:
+        narrow = isinstance(piece, bytes)
+        places += struct.pack("<HIH", 0, len(word) * 2 | 0x40000000 if narrow else len(word), 0)
+        ends.append(ends[-1] + len(piece))
+        word += piece if narrow else piece.encode("utf-16-le")
+    table = struct.pack(f"<{len(ends)}I", *ends) + places
+    table = b"\x01\x02\x00ab\x02" + struct.pack("<I", len(table)) + table
+    struct.pack_into("<II", word, 0x01A2, 0, len(table))
+    return ole({"1Table": table, "WordDocument": bytes(word)})
+
+def xls(name, rows):
+    record = lambda kind, data: struct.pack("<HH", kind, len(data)) + data
+    start = lambda kind: record(0x0809, struct.pack("<HHHHII", 0x0600, kind, 0, 0, 0, 0))
+    sheet = start(0x10)
+    for r, row in enumerate(rows):
+        for c, value in enumerate(row):
+            if isinstance(value, str):
+                sheet += record(0x0204, struct.pack("<HHHHB", r, c, 0, len(value), 1) + value.encode("utf-16-le"))
+            elif value is not None:
+                sheet += record(0x0203, struct.pack("<HHHd", r, c, 0, value))
+    names = struct.pack("<BB", len(name), 0) + name.encode("latin-1")
+    at = len(start(5)) + 4 + 6 + len(names) + 4
+    return ole({"Workbook": start(5) + record(0x85, struct.pack("<IH", at, 0) + names) + record(0x0A, b"") + sheet + record(0x0A, b"")})
+
+files["oficio.doc"] = doc(["Oficio Nº 5\r".encode("cp1252"), "El plazo es de 10 €, según \x13 HYPERLINK x \x14la guía\x15.\r",
+    "Lunes\x07Rosa\x07\x07Martes\x07In\x1fés\x07\x07 «Fin» \x93bis\x94".encode("latin-1")])
+files["clave.doc"] = doc([b"x"], flags=0x0300)
+files["cortado.doc"] = files["oficio.doc"][:-2500]
+files["antiguo.ppt"] = ole({"PowerPoint Document": b"x"})
+files["turnos.xls"] = xls("Turnos", [["Lunes", "Rosa", 8], [], [None, "Inés", 2.5]])
+files["roto.xls"] = files["turnos.xls"][:1600]
+
+def mail(body, attached=(), **options):
+    message = EmailMessage()
+    message["Subject"], message["From"] = "Vacunación de marzo", "Dirección <direccion@example.org>"
+    message["Date"] = "Thu, 05 Mar 2026 14:30:00 -0300"
+    message.set_content(body, **options)
+    for name, data in attached:
+        message.add_attachment(data, maintype="application", subtype="octet-stream", filename=name)
+    return message
+
+files["aviso.eml"] = mail("Va el convenio.\n", [("Convenio de Vacunación.pdf", pdf([["Primera hoja"], ["La clave es zarigüeya"]])), ("dentro.zip", zipped({"a.txt": "tejón"}))]).as_bytes()
+files["html.eml"] = mail("<style>p {}</style><p>Hola,\nequipo</p><table><tr><td>Lunes</td><td>Rosa</td></tr></table>", subtype="html").as_bytes()
+whole = mail("Lo de abajo.\n")
+whole.add_attachment(mail("El turno es el lunes.\n", [("nota.txt", b"tej\xc3\xb3n")]))
+files["reenviado.eml"] = whole.as_bytes()
+files["roto.eml"] = b"hola"
+files["carpeta.zip"] = zipped({"Convenios/": "", "Convenios/Vacunas.pdf": pdf([["Primera hoja"], ["La clave es zarigüeya"]]), "ley.txt": "Artículo 1.- Uno.\nArtículo 2.- Dos.",
+    "aviso.eml": files["aviso.eml"], "otro.zip": zipped({"a.txt": "tejón"}), "roto.doc": files["roto.doc"], "video.mp4": files["video.mp4"], "__MACOSX/ley.txt": "tejón"})
+# Windows writes a name in its old alphabet, and says nothing of it.
+files["windows.zip"] = zipped({"Resoluci?n.txt": "hola"}).replace(b"Resoluci?n", "Resolución".encode("cp850"))
+files["escaneos.zip"] = zipped({"uno.pdf": files["escaneo.pdf"], "nota.txt": "hola", "dos.jpg": files["foto.jpg"]})
+files["bomba.zip"] = zipped({"a.txt": b"a" * (200 * 1024 ** 2)})
+files["zip.zip"] = zipped({"otro.zip": zipped({"a.txt": "tejón"})})
+files["roto.zip"] = files["carpeta.zip"][:-40]
+files["clave.zip"] = zipped({"a.txt": "hola"}).replace(b"PK\x03\x04\x14\0\0\0", b"PK\x03\x04\x14\0\x01\0").replace(b"PK\x01\x02\x14\x03\x14\0\0\0", b"PK\x01\x02\x14\x03\x14\0\x01\0")
 files["libro.epub.odt"] = zipped({"mimetype": "application/epub+zip", "a.xhtml": "hola"})
 files["sangria.txt"] = "\tArtículo 1.- Uno.\n\tArtículo 2.- Dos.\n".encode()
 long = Image.new("RGBA", (1700, 13000), "white")
@@ -303,6 +383,15 @@ class Files(unittest.TestCase):
             ("acta.odt", ["Sección «Acuerdos»"], ["Comprar vacunas."]),
             ("turnos.ods", ["Hoja «Turnos»"], ["Lunes\tRosa"]),
             ("turnos.xlsx", ["Hoja «Turnos»"], ["Lunes\tRosa\t8"]),
+            ("turnos.xls", ["Hoja «Turnos»"], ["Lunes\tRosa\t8\n\tInés\t2.5"]),
+            (
+                "oficio.doc",
+                ["Párrafo 1"],
+                [
+                    "Oficio Nº 5\nEl plazo es de 10 €, según la guía.",
+                    "Lunes\tRosa\nMartes\tInés\n«Fin» “bis”",
+                ],
+            ),
         ):
             with self.subTest(name):
                 answer = self.assertReads(name, places, *words)
@@ -311,6 +400,54 @@ class Files(unittest.TestCase):
             with self.subTest(name):
                 answer = self.assertReads(name, ["Diapositiva 1", "Diapositiva 2"])
                 self.assertEqual(answer["passages"][1]["text"], "Lavado de manos")
+
+    def test_an_email_gives_its_text_and_its_attachments(self):
+        head = "Asunto: Vacunación de marzo\nFecha: 05-03-2026 14:30\nDe: Dirección <direccion@example.org>\n"
+        for name, passages in (
+            (
+                "aviso.eml",
+                {
+                    "Correo": head + "Va el convenio.",
+                    "Convenio de Vacunación.pdf, página 1": "Primera hoja",
+                    "Convenio de Vacunación.pdf, página 2": "La clave es zarigüeya",
+                },
+            ),
+            ("html.eml", {"Correo": head + "Hola, equipo\nLunes Rosa"}),
+            (
+                "reenviado.eml",
+                {
+                    "Correo": head + "Lo de abajo.",
+                    "Correo adjunto.eml, correo": head + "El turno es el lunes.",
+                },
+            ),
+        ):
+            with self.subTest(name):
+                found = self.read(name)["passages"]
+                self.assertEqual({p["place"]: p["text"] for p in found}, passages)
+
+    def test_a_zip_gives_the_files_the_reader_knows_one_level_deep(self):
+        answer = self.assertReads(
+            "carpeta.zip",
+            [
+                *("Convenios/Vacunas.pdf, página 1", "Convenios/Vacunas.pdf, página 2"),
+                *("ley.txt, artículo 1", "ley.txt, artículo 2"),
+                "aviso.eml, correo",
+            ],
+            "zarigüeya",
+        )
+        self.assertNotIn("tejón", str(answer))
+        self.assertReads("windows.zip", ["Resolución.txt, párrafo 1"])
+
+    def test_scans_inside_a_zip_count_as_the_zip_s(self):
+        self.assertEqual(
+            self.read("escaneos.zip", ocr_pages=1), {"needs_ocr": 2, "pages": 3}
+        )
+        answer = self.assertReads(
+            "escaneos.zip",
+            ["uno.pdf, página 1", "nota.txt, párrafo 1", "dos.jpg, página 1"],
+            "señora directora",
+        )
+        self.assertTrue(answer["scanned"])
 
     def test_an_office_file_loses_no_word_and_no_column(self):
         for name, place, text in (
@@ -425,16 +562,20 @@ class Files(unittest.TestCase):
 
     def test_a_file_that_cannot_be_read_gives_its_reason_and_the_reader_goes_on(self):
         for reason, names in {
-            "password": ["clave.pdf", "clave.docx", "clave.odt", "clave24.odt"],
+            "password": [
+                *("clave.pdf", "clave.docx", "clave.odt", "clave24.odt"),
+                *("clave.doc", "clave.zip"),
+            ],
             "damaged": [
                 *("roto.pdf", "roto.docx", "roto.png", "falso.pdf", "vacio.pdf"),
-                "entidades.docx",
+                *("entidades.docx", "roto.doc", "cortado.doc", "roto.xls"),
+                *("roto.eml", "roto.zip"),
             ],
-            "too_large": ["bomba.docx", "bomba.png"],
+            "too_large": ["bomba.docx", "bomba.png", "bomba.zip"],
             "unsupported": [
-                "antiguo.doc",
+                "antiguo.ppt",
                 "video.mp4",
-                "programa.zip",
+                "zip.zip",
                 "libro.epub.odt",
             ],
             "no_text": ["vacio.txt", "blanco.pdf"],

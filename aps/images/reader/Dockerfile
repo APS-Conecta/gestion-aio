@@ -20,7 +20,7 @@ RUN set -eux; \
     install -d -o 65534 -g 65534 -m 700 /work
 COPY --from=fetch /opt/packages /usr/local/lib/python3.13/site-packages
 COPY THIRD-PARTY-NOTICES.md /usr/share/doc/reader/
-COPY extract.py parse.py reader.py split.py /opt/reader/
+COPY extract.py inside.py legacy.py parse.py reader.py split.py /opt/reader/
 USER 65534:65534
 VOLUME /work
 EXPOSE 8000
