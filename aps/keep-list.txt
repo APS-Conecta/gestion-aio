@@ -27,6 +27,7 @@ community-containers/ollama/ «IA»: Ollama, pinned by digest, one request at a 
 community-containers/speech/ «IA»: the Speech model, our own image each release pins beside Ollama's, CPU only with its threads capped and under the memory cap the Provisionador derives, on servers with 14 GiB or more; no volume of its own to back up
 community-containers/caddy/caddy.json the reverse proxy is our thin Caddy image, pinned per release, with the name service's acme-dns credential and the ACME directory; Spanish display name
 Containers/mastercontainer/headers.Caddyfile AIO's page serves its own fonts: its CSP allows fonts from itself
+Containers/mastercontainer/internal.Caddyfile the suite's token-checked routes on a private plain-HTTP listener, and not on port 8080
 php/containers.json official images pinned by digest to upstream v14.4.3's set; Nextcloud and Borg are our thin images; Spanish display names
 php/containers-schema.json an image_tag may be a sha256 digest pin; a memory_limit caps a container's memory
 php/src/Container/Container.php a container carries its memory_limit

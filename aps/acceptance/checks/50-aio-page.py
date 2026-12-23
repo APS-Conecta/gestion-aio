@@ -4,8 +4,8 @@
 """AIO's page, opened as an administrator later opens it for backups (the suite's login link, then the
 passphrase), says «APS Conecta Gestión» in Spanish: brand in the title and heading, Spanish text and
 controls, the source-code link, and no «Nextcloud» in what it shows. Its colours are the brand token file's and it
-serves Nunito Sans itself. Its backups go to the backup folder. Its settings route for the suite refuses a request
-without AIO's token in a header."""
+serves Nunito Sans itself. Its backups go to the backup folder. Its settings route for the suite is not served on that
+page's port; on AIO's private door it answers the token in a header and refuses a request without it."""
 
 import os
 import sys
@@ -15,12 +15,13 @@ sys.path[:0] = [
     str(Path(__file__).resolve().parents[1]),
     str(Path(__file__).resolve().parents[2] / "provisionador"),
 ]
-from browser import AIO_SECRETS, aio_certificate, aio_config, chromium, fonts
+from browser import AIO_SECRETS, aio_certificate, aio_config, chromium, fonts, machine
 from steps.backups import BACKUP_FOLDER
 
 import brand
 
 aio = f"https://{os.environ['ADDRESS']}:8080"
+PRIVATE_DOOR = "http://nextcloud-aio-mastercontainer:8081/api/aps/settings"  # on AIO's Docker network only
 evidence = Path(os.environ["EVIDENCE"])
 # The token behind the suite's login link and the passphrase stay in memory: never printed.
 config = aio_config()
@@ -84,16 +85,27 @@ with chromium(pinned=[certificate]) as browser:
             "Iniciar sesión",
         ],
     )
-    # The suite's settings route takes AIO's token from a header alone: no token, a wrong one and the right one in the
-    # URL are each refused with 401, though this page holds a session unblocked for the login form.
-    settings = f"{aio}/api/aps/settings"
-    for how, url, headers in (
-        ("no token", settings, {}),
-        ("a wrong token", settings, {"X-APS-Token": "wrong"}),
-        ("the token in the URL", f"{settings}?token={config['AIO_TOKEN']}", {}),
+    # The settings route is not served on AIO's published port, even to its token.
+    served = page.request.get(
+        f"{aio}/api/aps/settings", headers={"X-APS-Token": config["AIO_TOKEN"]}
+    ).status
+    if served != 404:
+        sys.exit(f"AIO's published port answered {served}, not 404, on the settings route")
+    # Inside Nextcloud's container, AIO's private door takes the token from a header alone: it answers the right one
+    # 200, and refuses no token, a wrong one and the right one in the URL with 401.
+    for how, path, header, want in (
+        ("the token", "", config["AIO_TOKEN"], 200),
+        ("no token", "", "", 401),
+        ("a wrong token", "", "wrong", 401),
+        ("the token in the URL", f"?token={config['AIO_TOKEN']}", "", 401),
     ):
-        if (status := page.request.get(url, headers=headers).status) != 401:
-            sys.exit(f"AIO's settings route answered {status}, not 401, to {how}")
+        status = machine(
+            f"sudo docker exec --interactive nextcloud-aio-nextcloud curl --silent --config - --output /dev/null "
+            f"--write-out '%{{http_code}}' {PRIVATE_DOOR}{path}",
+            f'header = "X-APS-Token: {header}"\n',
+        )
+        if status != str(want):
+            sys.exit(f"AIO's private door answered {status}, not {want}, to {how}")
     page.fill("#master-password", config["password"])
     page.click("input[type=submit]")
     page.wait_for_url("**/containers", timeout=60_000)

@@ -8,11 +8,8 @@ that runs this test; the container has a memory ceiling and is removed when the 
 import json
 import os
 import secrets
-import shutil
 import socket
-import ssl
 import subprocess
-import tempfile
 import threading
 import time
 import unittest
@@ -37,9 +34,9 @@ SETTINGS = {
 
 
 @contextmanager
-def aio_stand_in(address, token, certificate, key, seen, answer=SETTINGS):
+def aio_stand_in(address, token, seen, answer=SETTINGS):
     """What AIO's settings route answers: `answer` (SETTINGS) to the token in the X-APS-Token header, 401 to any other; each
-    request's path and token header go in `seen`. Serves https on `address`, a (host, port), with the given certificate."""
+    request's path and token header go in `seen`. Serves plain http on `address`, a (host, port), as AIO's private listener does."""
 
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):
@@ -55,10 +52,6 @@ def aio_stand_in(address, token, certificate, key, seen, answer=SETTINGS):
             pass
 
     server = HTTPServer(address, Handler)
-    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-    context.minimum_version = ssl.TLSVersion.TLSv1_2
-    context.load_cert_chain(certificate, key)
-    server.socket = context.wrap_socket(server.socket, server_side=True)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     try:
         yield
@@ -99,23 +92,13 @@ class SuiteSeam(unittest.TestCase):
         docker(
             "run", "--detach", "--name", cls.name, "--memory", "1g",
             "--add-host", f"{HOST}:host-gateway",
-            "--env", f"AIO_URL={HOST}:{cls.aio_address[1]}", "--env", "AIO_TOKEN",
+            "--env", f"APS_AIO_API=http://{HOST}:{cls.aio_address[1]}", "--env", "AIO_TOKEN",
             "--volume", f"{SUITE}:/var/www/html/custom_apps/{APP}:ro",
             "--env", "SQLITE_DATABASE=nextcloud", "--env", "NEXTCLOUD_ADMIN_USER=admin", "--env", "NEXTCLOUD_ADMIN_PASSWORD",
             IMAGE,
             env={"NEXTCLOUD_ADMIN_PASSWORD": cls.passwords["admin"], "AIO_TOKEN": cls.aio_token},
         )  # fmt: skip
         cls.addClassCleanup(docker, "rm", "--force", "--volumes", cls.name)
-        # The stand-in's certificate is the only one Nextcloud trusts for it, imported as the Provisionador's certificates
-        # step imports the root that signs AIO's page.
-        certs = Path(tempfile.mkdtemp())
-        cls.addClassCleanup(shutil.rmtree, certs)
-        cls.certificate, cls.key = certs / "aio.pem", certs / "aio.key"
-        subprocess.run(
-            ["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1", "-subj", f"/CN={HOST}",
-             "-addext", f"subjectAltName=DNS:{HOST}", "-keyout", cls.key, "-out", cls.certificate],
-            check=True, capture_output=True,
-        )  # fmt: skip
         # The entrypoint installs before it starts Apache: wait for both.
         cls.wait(
             lambda: "installed: true" in cls.occ("status", check=False) and cls.web_up()
@@ -123,8 +106,6 @@ class SuiteSeam(unittest.TestCase):
         # What the thin image's start does at every start: enable the app, then start Apache. The restart drops
         # the running Apache's cached list of enabled apps, which `occ` cannot reach.
         cls.occ("app:enable", APP)
-        docker("cp", str(cls.certificate), f"{cls.name}:/tmp/aio.pem")
-        cls.occ("security:certificates:import", "/tmp/aio.pem")
         # The stand-in answers on this machine's gateway, an address Nextcloud's client refuses otherwise.
         cls.occ(
             "config:system:set",
@@ -211,9 +192,7 @@ class SuiteSeam(unittest.TestCase):
         self.assertEqual(403, status)
 
     def stand_in(self):
-        return aio_stand_in(
-            self.aio_address, self.aio_token, self.certificate, self.key, self.aio_seen
-        )
+        return aio_stand_in(self.aio_address, self.aio_token, self.aio_seen)
 
     def test_an_administrator_reads_aios_settings_through_its_token(self):
         self.aio_seen.clear()
@@ -233,17 +212,13 @@ class SuiteSeam(unittest.TestCase):
     def test_aio_refusing_the_token_is_the_same_error(self):
         # AIO answering a token it does not hold (401, no body) is not a reading.
         wrong = secrets.token_hex(24)
-        with aio_stand_in(self.aio_address, wrong, self.certificate, self.key, []):
+        with aio_stand_in(self.aio_address, wrong, []):
             status, _ = self.ocs("admin", f"/apps/{APP}/api/v1/aio-settings")
         self.assertEqual(502, status)
 
     def test_an_answer_that_lacks_a_setting_is_the_same_error(self):
-        incomplete = json.dumps(
-            {k: v for k, v in SETTINGS.items() if k != "daily_backup"}
-        )
-        with aio_stand_in(
-            self.aio_address, self.aio_token, self.certificate, self.key, [], incomplete
-        ):
+        incomplete = {k: v for k, v in SETTINGS.items() if k != "daily_backup"}
+        with aio_stand_in(self.aio_address, self.aio_token, [], incomplete):
             status, _ = self.ocs("admin", f"/apps/{APP}/api/v1/aio-settings")
         self.assertEqual(502, status)
 

@@ -28,9 +28,9 @@ class AioSettingsController extends OCSController {
 	#[ApiRoute(verb: 'GET', url: '/api/v1/aio-settings')]
 	public function aioSettings(): DataResponse {
 		try {
-			// The token goes in a header, which AIO's access log does not hold, and is never logged here.
+			// AIO answers this route in plain HTTP on its private Docker network alone. The token goes in a header, which AIO's access log does not hold, and is never logged here.
 			$answer = $this->clientService->newClient()->get(
-				'https://' . getenv('AIO_URL') . '/api/aps/settings',
+				(getenv('APS_AIO_API') ?: 'http://nextcloud-aio-mastercontainer:8081') . '/api/aps/settings',
 				['headers' => ['X-APS-Token' => (string)getenv('AIO_TOKEN')], 'timeout' => 10],
 			);
 			$settings = array_intersect_key(json_decode((string)$answer->getBody(), true, 8, JSON_THROW_ON_ERROR), array_flip(self::KEYS));

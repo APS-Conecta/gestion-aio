@@ -6580,14 +6580,8 @@ class TrustedCertificates(InstallTest):
         self.until("done")
         self.assertEqual(
             self.suite.trusted,
-            ["letsencrypt-staging-1.crt", "letsencrypt-staging-2.crt", "aio-root.crt"],
+            ["letsencrypt-staging-1.crt", "letsencrypt-staging-2.crt"],
         )
-
-    def test_a_release_nextcloud_also_imports_the_root_that_signs_aios_page(self):
-        self.claim()
-        self.install()
-        self.until("done")
-        self.assertEqual(self.suite.trusted, ["aio-root.crt"])
 
 
 class InterruptedInstall(InstallTest):
