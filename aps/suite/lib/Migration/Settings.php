@@ -23,7 +23,7 @@ class Settings {
 	) {
 	}
 
-	/** An answer the install handed to the suite app, or $default. */
+	/** An answer the install handed to the Suite app, or $default. */
 	public function answer(string $key, string $default): string {
 		return $this->appConfig->getValueString('aps_suite', $key, $default);
 	}

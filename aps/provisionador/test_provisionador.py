@@ -2043,7 +2043,13 @@ class Instalar(InstallTest):
         self.assertEqual(
             self.suite.apps["aps_suite"]["timezone"], "America/Punta_Arenas"
         )
-        self.assertIn(("aps_suite:steps",), self.suite.commands)
+        commands = self.suite.commands
+        self.assertLess(
+            commands.index(
+                ("config:app:set", "aps_suite", "timezone", "--value=America/Punta_Arenas")
+            ),
+            commands.index(("aps_suite:steps",)),
+        )
         self.assertEqual(
             (
                 self.suite.apps["admin_audit"]["enabled"],

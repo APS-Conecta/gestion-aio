@@ -18,6 +18,9 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 SUITE = Path(__file__).resolve().parents[1]
+# An app's version element in appinfo/info.xml.
+VERSION = r"<version>(\d+)\.(\d+)\.(\d+)<"
+
 # Nextcloud 34.0.5, the version of the upstream image our thin image builds on (Containers/nextcloud/Dockerfile).
 IMAGE = "nextcloud:34.0.5-apache@sha256:d8ad0b77c863611b9fab6e72a82a5d35fbcb218b660f9f20fec9941a50806281"
 APP = "aps_suite"
@@ -141,10 +144,9 @@ class SuiteSeam(unittest.TestCase):
             self.addCleanup(file.unlink)
         info = self.app / APP / "appinfo/info.xml"
         text = info.read_text()
-        major, minor, patch = re.search(r"<version>(\d+)\.(\d+)\.(\d+)<", text).groups()
         info.write_text(
             re.sub(
-                r"<version>[^<]*<", f"<version>{major}.{minor}.{int(patch) + 1}<", text
+                VERSION, lambda m: f"<version>{m[1]}.{m[2]}.{int(m[3]) + 1}<", text
             )
         )
         self.occ("upgrade")
