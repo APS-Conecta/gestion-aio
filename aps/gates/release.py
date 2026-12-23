@@ -95,7 +95,7 @@ def signing(builder, text):
                 found.append(f"{name} builds our images without id-token: write")
             if "sigstore/cosign-installer@" not in job["text"]:
                 found.append(f"{name} builds our images without installing cosign")
-    if PUSHES.search(text.replace("build-image.sh", "")):
+    if PUSHES.search(text):
         found.append("a step pushes an image without build-image.sh")
     return found
 
