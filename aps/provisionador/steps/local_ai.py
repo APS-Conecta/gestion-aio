@@ -58,7 +58,7 @@ from suite import OLLAMA, OLLAMA_URL, SPEECH, SPEECH_URL, Unreachable, threaded
 from steps import DIFFERS, apps, configure, differences, until
 
 NAME = "IA"
-NEEDS = ("start",)
+NEEDS = ("start", "groups")  # the jefaturas' group administers «IA»
 MODELS = json.loads(
     (Path(__file__).resolve().parents[1] / "model.json").read_text(encoding="utf-8")
 )  # the release's Model list, each entry: its name, tag, digest, download size, memory need — from its published
@@ -92,6 +92,7 @@ CARGOS = (
 )
 ESCRIBA_TEAMS = "escriba_teams"  # «IA»'s app config keys: the shared destinations, ia#160's contract
 ESCRIBA_MANAGERS = "escriba_managers"
+ADMINISTRATION = "OCA\\Ia\\Settings\\Admin"  # «IA»'s administration class, which the jefaturas' group is delegated
 SPEECH_MODEL = "parakeet"  # the Speech model's name, as the connector sends it; the image takes any name (one model)
 # The least a server needs for the Model, #162's limits table ("Minimum server"), Nextcloud's local-model figures. The
 # bootstrap's own floor (aps/bootstrap/install.sh, MIN_MEMORY_GIB; the «IA» tests hold this to it) stays the least
@@ -177,6 +178,7 @@ IA_DISABLED = (
     "La aplicación «IA» no está activada en Nextcloud. Presiona «Reintentar»; si vuelve a ocurrir, "
     "contacta a APS Conecta."
 )
+UNDELEGATED = "Las jefaturas no pueden administrar «IA». Presiona «Reintentar»; si vuelve a ocurrir, contacta a APS Conecta."
 READY = "«IA»: el modelo {} y el modelo de voz quedaron listos."
 READY_WITHOUT_SPEECH = "«IA»: el modelo {} quedó listo; el modelo de voz no corre."
 
@@ -341,6 +343,19 @@ def app_config_differs(context):
     ]
 
 
+def delegated(suite):
+    """Whether the jefaturas' group holds «IA»'s administration, as occ shows it."""
+    for section in json.loads(suite.occ("admin-delegation:show", "--output=json")):
+        for setting in section["settings"]:
+            if setting["className"] == ADMINISTRATION:
+                groups = setting["delegatedGroups"]
+                # occ sorts the groups and keeps their keys: PHP writes an object once their order changed.
+                return teams.JEFATURAS in (
+                    groups.values() if isinstance(groups, dict) else groups
+                )
+    return False
+
+
 def run(context):
     suite = context.suite
     if not context.ai:
@@ -429,6 +444,8 @@ def run(context):
     ):
         return moved
     write_app_config(context)
+    if not delegated(suite):  # adding it twice fails
+        suite.occ("admin-delegation:add", ADMINISTRATION, teams.JEFATURAS)
     context.log(
         (READY if wanted else READY_WITHOUT_SPEECH).format(model["model"])
     )  # the log at «Listo» names the Model and whether speech runs
@@ -458,6 +475,8 @@ def check(context):
         return [UNBUILT.format(threaded(model["model"]))]
     if not apps.installed(IA_APP, apps.enabled(suite), apps.read_lock(context)):
         return [IA_DISABLED]
+    if not delegated(suite):
+        return [UNDELEGATED]
     if speech_on(memory):
         if (speech(suite) or {}).get("state") != "running":
             return [SPEECH_STOPPED]
