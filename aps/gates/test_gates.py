@@ -1213,6 +1213,60 @@ class ReleaseWorkflowGate(unittest.TestCase):
         self.assertEqual(code, 1, out)
         self.assertIn("publish moves the ci channel", out)
 
+    MOVE_CI = "  move-ci:\n"
+    MOVE_CI_NEEDS = (
+        "    needs: [images, release, bootstrap, host-checks, speech, certificate, acceptance, acceptance-restore]\n"
+        "    if: github.event_name == 'schedule'\n"
+    )
+
+    def test_the_nightly_job_moves_ci_and_no_other_job_does(self):
+        text = self.WORKFLOW.read_text(encoding="utf-8")
+        job = text.split(self.MOVE_CI)[1].split("\n  withdraw:\n")[0]
+        self.assertIn(":ci", job)
+        self.assertEqual(text.count(':ci"'), job.count(':ci"'))
+
+    def test_the_nightly_job_moving_ci_before_a_check_passed_fails_naming_it(self):
+        code, out = self.gate(
+            self.MOVE_CI_NEEDS,
+            self.MOVE_CI_NEEDS.replace(", acceptance-restore]", "]"),
+        )
+        self.assertEqual(code, 1, out)
+        self.assertIn(
+            "move-ci moves the ci channel without waiting for acceptance-restore", out
+        )
+
+    def test_the_nightly_job_moving_ci_whatever_the_checks_did_fails(self):
+        code, out = self.gate(
+            self.MOVE_CI_NEEDS, self.MOVE_CI_NEEDS.replace("if: ", "if: always() && ")
+        )
+        self.assertEqual(code, 1, out)
+        self.assertIn("move-ci moves the ci channel even when a check failed", out)
+
+    def test_the_nightly_job_moving_ci_outside_the_nightly_run_fails(self):
+        for replacement in (
+            "if: inputs.version == ''\n",
+            "if: github.event_name != 'schedule'\n",
+            "if: github.event_name == 'schedule' || inputs.version == ''\n",
+        ):
+            with self.subTest(replacement=replacement):
+                code, out = self.gate(
+                    "if: github.event_name == 'schedule'\n", replacement
+                )
+                self.assertEqual(code, 1, out)
+                self.assertIn(
+                    "move-ci moves the ci channel outside the nightly run", out
+                )
+
+    def test_a_workflow_that_never_moves_ci_fails(self):
+        move = next(
+            l
+            for l in self.WORKFLOW.read_text(encoding="utf-8").splitlines()
+            if ":ci" in l and "imagetools" in l
+        )
+        code, out = self.gate(move + "\n", "")
+        self.assertEqual(code, 1, out)
+        self.assertIn("no job moves ci", out)
+
     def test_latest_without_moving_stable_fails(self):
         text = self.WORKFLOW.read_text(encoding="utf-8")
         move = next(line for line in text.splitlines() if ":stable" in line)
