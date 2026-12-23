@@ -154,6 +154,11 @@ NVIDIA's Parakeet TDT 0.6B v3 (int8), the suite's one speech-to-text model, serv
 our «speech» community container beside Ollama, on a server with 14 GiB of memory or more; below that the step skips
 it and the install summary says why.
 
+**Reader** (lector):
+our own image (`aps/images/reader`) that turns one file into passages, each with its text and its place in the file, for
+«Buscar en documentos» in «IA», with OCR in Spanish for scans. It runs as two containers of the same image: the
+supervisor, on the suite's network, and the parser, which alone opens the file and has no network. It keeps no file.
+
 **Files disk** (disco de archivos):
 The disk the staff's files live on, chosen on «Almacenamiento» until «Instalar»: by default the one with the most free
 space that may hold them. The system disk may hold them with room for the suite's and the install's own files', and for
