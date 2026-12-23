@@ -44,8 +44,8 @@ supervisor has a volume of its own.
 
 ## Consequences
 
-- The memory cap is 1 GiB. Measured 2026-12-23: 43 MiB on 100 pages of text, 154 MiB with OCR, and 228 MiB
-  on a large photo from a phone, which is drawn smaller before it is read.
+- The memory cap is 1 GiB. Measured 2026-12-23: 43 MiB on 100 pages of text, 154 MiB with OCR, and 228
+  and 280 MiB on two large photos from a phone, which are drawn smaller before they are read.
 - Six Chilean laws gave every one of their articles by name. On law pages turned into poor scans (tilted, blurred,
   noisy, upside down), 97 % or more of the words came out right, at 3 to 5 seconds a page. The centre's own scans are
   still to be tested (#379).

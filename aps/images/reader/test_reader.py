@@ -113,7 +113,7 @@ files["detalles.docx"] = zipped({"word/document2.xml": f"<w:document {W}><w:p><w
 cell, row = "<b:table-cell{}><t:p>{}</t:p></b:table-cell>", "<b:table-row>{}</b:table-row>"
 inner = "<b:table>" + row.format(cell.format("", "Interna")) + "</b:table>"
 files["detalles.odt"] = opendocument("text", "<o:text><t:tracked-changes><t:p>Borrado</t:p></t:tracked-changes>"
-    "<t:p>El plazo es<o:annotation><t:p>Ojo</t:p></o:annotation> de diez días.</t:p><b:table>" + row.format(cell.format("", "Responsable")
+    "<t:p>El plazo es<o:annotation><t:p>Ojo</t:p></o:annotation> de<d:frame><d:text-box><t:p>Aviso</t:p></d:text-box></d:frame>diez días.</t:p><b:table b:name=\"x\">" + row.format(cell.format("", "Responsable")
     + f"<b:table-cell><t:p>Antes</t:p>{inner}<t:p>Después</t:p></b:table-cell>" + cell.format("", "Teléfono")) + "</b:table></o:text>")
 files["semana.ods"] = opendocument("spreadsheet", '<o:spreadsheet><b:table b:name="Semana">' + row.format('<b:table-cell b:number-columns-repeated="2"/><b:covered-table-cell/>'
     + cell.format(' b:number-columns-repeated="2"', "NOCHE") + '<b:table-cell b:number-columns-repeated="16379"/>') + "</b:table></o:spreadsheet>")
@@ -160,6 +160,11 @@ files["vacio.txt"] = files["vacio.pdf"] = b""
 files["blanco.pdf"] = pdf([[]])
 files["video.mp4"] = b"\0\0\0\x20ftypisom" + bytes(64)
 files["programa.zip"] = zipped({"a.txt": "hola"})
+files["libro.epub.odt"] = zipped({"mimetype": "application/epub+zip", "a.xhtml": "hola"})
+files["sangria.txt"] = "\tArtículo 1.- Uno.\n\tArtículo 2.- Dos.\n".encode()
+long = Image.new("RGBA", (1700, 13000), "white")
+long.paste(scan(SCAN).convert("RGBA"), (0, 0))
+files["captura.png"] = saved(long, "PNG")
 files["cien.pdf"] = pdf([[f"Página de la guía clínica número {n}"] + ["La atención de las personas es para todos los turnos del centro."] * 60 for n in range(100)])
 with tarfile.open(fileobj=sys.stdout.buffer, mode="w|") as tar:
     for name, data in files.items():
@@ -313,7 +318,7 @@ class Files(unittest.TestCase):
             (
                 "detalles.odt",
                 "Párrafo 1",
-                "El plazo es de diez días.\nResponsable\tAntes Interna Después\tTeléfono",
+                "Aviso\nEl plazo es de diez días.\nResponsable\tAntes Interna Después\tTeléfono",
             ),
             (
                 "guion.pdf",
@@ -327,6 +332,27 @@ class Files(unittest.TestCase):
                 self.assertEqual(
                     self.read(name)["passages"], [{"text": text, "place": place}]
                 )
+
+    def test_a_text_file_s_indented_articles_are_found(self):
+        self.assertReads("sangria.txt", ["Artículo 1", "Artículo 2"], "Uno.", "Dos.")
+
+    def test_a_word_a_scan_cuts_in_two_is_mended(self):
+        lines = ["Pida la aten-", "ción con el PR-", "01 de la sala."]
+        script = (
+            "import split, sys; "
+            "print(split.split([('Página 1', [(l, False) for l in sys.argv[1:]])]))"
+        )
+        found = docker(
+            "exec",
+            "-w",
+            "/opt/reader",
+            self.reader.parser,
+            "python3",
+            "-c",
+            script,
+            *lines,
+        )
+        self.assertIn("Pida la atención con el PR-01 de la sala.", found.decode())
 
     def test_a_file_whose_every_line_is_a_heading_still_comes_in_passages(self):
         self.assertReads(
@@ -373,6 +399,7 @@ class Files(unittest.TestCase):
             ("inclinado.png", ["Página 1"]),
             ("foto.jpg", ["Página 1"]),
             ("gris16.png", ["Página 1"]),
+            ("captura.png", ["Página 1"]),
             ("fax.tiff", ["Página 1", "Página 2"]),
         ):
             with self.subTest(name):
@@ -397,7 +424,12 @@ class Files(unittest.TestCase):
                 "entidades.docx",
             ],
             "too_large": ["bomba.docx", "bomba.png"],
-            "unsupported": ["antiguo.doc", "video.mp4", "programa.zip"],
+            "unsupported": [
+                "antiguo.doc",
+                "video.mp4",
+                "programa.zip",
+                "libro.epub.odt",
+            ],
             "no_text": ["vacio.txt", "blanco.pdf"],
         }.items():
             for name in names:
@@ -439,6 +471,17 @@ class Requests(unittest.TestCase):
         started = time.monotonic()
         self.assertEqual(self.reader.post("a.txt", b"hola")[0], 200)
         self.assertLess(time.monotonic() - started, 10)
+
+    def test_what_is_written_after_a_job_was_given_up_is_removed(self):
+        docker(
+            "exec",
+            self.reader.parser,
+            "touch",
+            "/work/late.result",
+            "/work/late.answer",
+        )
+        time.sleep(2)
+        self.assertEqual(self.reader.left(), ["/work/alive"])
 
     def test_nothing_a_document_started_outlives_it(self):
         parser = self.reader.parser

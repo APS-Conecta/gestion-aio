@@ -59,10 +59,11 @@ def age(path):
         return float("inf")
 
 
-def clear():
-    """Removes whatever a job left in WORK, following no link."""
+def clear(waiting=False):
+    """Removes whatever a job left in WORK, following no link; not that of a job still `waiting`, which has its file."""
     for path in WORK.iterdir():
-        if path == ALIVE:
+        job = path.name.partition(".")[0]
+        if path == ALIVE or (waiting and (WORK / f"{job}.file").exists()):
             continue
         if path.is_dir() and not path.is_symlink():
             shutil.rmtree(path, ignore_errors=True)
@@ -268,6 +269,7 @@ def parser():
             ALIVE.touch()
             for request in WORK.glob("*.request"):
                 parse(request)
+            clear(waiting=True)  # what was written after the supervisor gave a job up
         except OSError as error:  # a full disk, or a job the supervisor just cleared
             print(f"parser: {type(error).__name__}", file=sys.stderr, flush=True)
             for request in WORK.glob("*.request"):

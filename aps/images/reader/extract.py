@@ -109,7 +109,7 @@ def text(data, markdown):
         encodings = ("utf-8-sig", "cp1252")
     for encoding in encodings:
         try:
-            lines = data.decode(encoding).splitlines()
+            lines = [line.strip() for line in data.decode(encoding).splitlines()]
             break
         except UnicodeDecodeError:
             continue
@@ -235,21 +235,24 @@ def image(path, ocr_pages, progress):
 
 def on_paper(frame):
     """The image in greys, on white where it is transparent, no larger than OCR needs."""
-    frame.draft(
-        "L", None
-    )  # a JPEG is decoded in greys from the start: a phone's photo is large
+    # A JPEG is decoded in greys from the start: a phone's photo is large.
+    frame.draft("L", None)
     if frame.mode.startswith("I"):  # 16 bits a grey, which a plain conversion would cut
         frame = frame.convert("I").point(lambda grey: grey * (1 / 257))
     elif frame.has_transparency_data:
-        frame.thumbnail((OCR_PIXELS**0.5,) * 2)
+        shrink(frame)
         frame = frame.convert("RGBA")
         frame = Image.alpha_composite(Image.new("RGBA", frame.size, "white"), frame)
     page = frame.convert("L")
     page.info = frame.info
-    if page.width * page.height > OCR_PIXELS:
-        smaller = (OCR_PIXELS / (page.width * page.height)) ** 0.5
-        page.thumbnail((page.width * smaller, page.height * smaller))
+    shrink(page)
     return page
+
+
+def shrink(image):
+    smaller = (OCR_PIXELS / (image.width * image.height)) ** 0.5
+    if smaller < 1:
+        image.thumbnail((image.width * smaller, image.height * smaller))
 
 
 def ocr(page):
@@ -480,6 +483,8 @@ def opendocument(archive):
         for _, tag, _ in events(archive, "META-INF/manifest.xml")
     ):
         raise Unreadable("password")
+    if "content.xml" not in archive.namelist():
+        raise Unreadable("unsupported")
     pages, lines = [], []  # `lines` is the text, the sheet or the slide being read
     rows, cells = [], []  # those open now: a cell can hold a table
     slide = count = 0
@@ -509,14 +514,14 @@ def opendocument(archive):
         elif tag in CELLS and cells:
             found = " ".join(line for line, _ in cells.pop()).replace("\t", " ")
             # A run of equal cells is written once: the columns after it move unless it is unfolded.
-            times = int(attribute(element, "number-columns-repeated") or 1)
+            times = max(1, int(attribute(element, "number-columns-repeated") or 1))
             rows[-1].append((found, times))
         elif tag == "table-row" and rows:
             row = rows.pop()
             while row and not row[-1][0]:  # the empty cells out to the sheet's edge
                 row.pop()
             if row:
-                times = int(attribute(element, "number-rows-repeated") or 1)
+                times = max(1, int(attribute(element, "number-rows-repeated") or 1))
                 count += times * sum(repeated for _, repeated in row)
                 if count > MAX_CELLS:
                     raise Unreadable("too_large")
@@ -531,7 +536,7 @@ def opendocument_text(element):
     parts = [element.text or ""]
     for child in element:
         tag = local(child.tag)
-        if tag in ("tab", "line-break", "s"):
+        if tag in ("tab", "line-break", "s", "frame"):
             parts.append(" ")
         elif tag not in SKIPPED:
             parts.append(opendocument_text(child))

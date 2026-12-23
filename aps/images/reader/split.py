@@ -82,7 +82,9 @@ def units(pages):
 
     def close(page):
         nonlocal lines
-        whole = " ".join(" ".join(lines).split())
+        # A hyphen at a line's end stays in «PR-01» and goes from a word cut in two.
+        whole = re.sub(r"(?<=\w)-\n(?=[0-9A-ZÁÉÍÓÚÑ])", "-", "\n".join(lines))
+        whole = " ".join(re.sub(r"(?<=\w)-\n(?=\w)", "", whole).split())
         lines = []
         if whole:
             for index, sentence in enumerate(SENTENCE.split(whole)):
