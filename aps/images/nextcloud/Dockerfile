@@ -60,6 +60,10 @@ RUN set -eux; \
     grep -qxF 'rsync -rlD --delete /usr/src/nextcloud/apps/aps_suite/ /var/www/html/apps/aps_suite/' /entrypoint.sh; \
     grep -qxF 'php /var/www/html/occ app:enable aps_suite' /entrypoint.sh
 
+# The release's notes, staff's «Novedades» and administrators' (aps/release/novedades.sh builds the file), travel in the
+# suite app, so a server shows them with no download.
+COPY novedades.md /usr/src/nextcloud/apps/aps_suite/novedades.md
+
 # browser-texts.php (its header says what it builds) runs once upstream's start installed and updated the apps; the
 # build fails unless it follows the start's last app install or update.
 COPY browser-texts.php /
