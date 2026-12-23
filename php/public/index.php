@@ -39,6 +39,17 @@ $container->set(Guard::class, function () use ($responseFactory) {
     return $guard;
 });
 
+// The suite's token-checked routes answer before any session or middleware: the token comes from a header, never the URL.
+if (($_SERVER['REQUEST_METHOD'] ?? '') === 'GET' && parse_url($_SERVER['REQUEST_URI'] ?? '', PHP_URL_PATH) === '/api/aps/settings') {
+    $settings = $container->get(\AIO\Controller\ApsSuiteController::class)->ReadSettings($_SERVER['HTTP_X_APS_TOKEN'] ?? '');
+    http_response_code($settings === null ? 401 : 200);
+    if ($settings !== null) {
+        header('Content-Type: application/json');
+        echo json_encode($settings);
+    }
+    exit;
+}
+
 // Register Middleware To Be Executed On All Routes
 session_start([
     "name" => "__Host-Http-PHPSESSID", // Set cookie prefix to prevent other pages from overwriting this cookie. See https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Set-Cookie#cookie_prefixes

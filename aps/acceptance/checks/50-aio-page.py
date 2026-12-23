@@ -4,7 +4,8 @@
 """AIO's page, opened as an administrator later opens it for backups (the suite's login link, then the
 passphrase), says «APS Conecta Gestión» in Spanish: brand in the title and heading, Spanish text and
 controls, the source-code link, and no «Nextcloud» in what it shows. Its colours are the brand token file's and it
-serves Nunito Sans itself. Its backups go to the backup folder."""
+serves Nunito Sans itself. Its backups go to the backup folder. Its settings route for the suite refuses a request
+without AIO's token in a header."""
 
 import os
 import sys
@@ -83,6 +84,16 @@ with chromium(pinned=[certificate]) as browser:
             "Iniciar sesión",
         ],
     )
+    # The suite's settings route takes AIO's token from a header alone: no token, a wrong one and the right one in the
+    # URL are each refused with 401, though this page holds a session unblocked for the login form.
+    settings = f"{aio}/api/aps/settings"
+    for how, url, headers in (
+        ("no token", settings, {}),
+        ("a wrong token", settings, {"X-APS-Token": "wrong"}),
+        ("the token in the URL", f"{settings}?token={config['AIO_TOKEN']}", {}),
+    ):
+        if (status := page.request.get(url, headers=headers).status) != 401:
+            sys.exit(f"AIO's settings route answered {status}, not 401, to {how}")
     page.fill("#master-password", config["password"])
     page.click("input[type=submit]")
     page.wait_for_url("**/containers", timeout=60_000)
