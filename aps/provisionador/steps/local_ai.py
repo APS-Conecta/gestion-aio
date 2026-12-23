@@ -50,6 +50,7 @@ restarts the container on the same image, and nothing pulls the model again once
 """
 
 import json
+import time
 from pathlib import Path
 
 import teams
@@ -141,6 +142,11 @@ SPEECH_YES = "El modelo de voz se instalará."
 SPEECH_NO = "El modelo de voz no se instalará: el servidor tiene {} GiB de memoria y se requieren al menos {} GiB."
 SILENT = "«IA» no responde. Presiona «Reintentar» en unos minutos; si vuelve a ocurrir, contacta a APS Conecta."
 PULLING = "«IA»: se descarga el modelo {}; puede tardar varios minutos."
+PULLED = "«IA»: descarga del modelo {}: {} %."
+PULL_RETRY = "«IA»: la descarga del modelo {} se cortó; se reintenta."
+PULL_TRIES = 5  # attempts at a model's download before the step fails
+PULL_PAUSE = 30  # seconds between two attempts
+PULL_STEP = 10  # percent between two lines of the download's progress
 MOVED = (
     "El modelo {} que publica Ollama ya no es el que fija esta versión de APS Conecta Gestión, y «IA» no "
     "lo usa. Contacta a APS Conecta."
@@ -217,6 +223,28 @@ KEPT = {
         }
     }
 }
+
+
+def download(context, model):
+    """Ollama pulls the model, a line in the log at each PULL_STEP percent; a cut download is tried again, PULL_TRIES
+    attempts in all, and the last failure ends the step."""
+    context.log(PULLING.format(model))
+    for attempt in range(PULL_TRIES):
+        shown = 0
+
+        def progress(percent):
+            nonlocal shown
+            if (bucket := percent // PULL_STEP * PULL_STEP) not in (0, shown):
+                shown = bucket
+                context.log(PULLED.format(model, shown))
+
+        try:
+            return context.suite.pull(model, progress)
+        except Unreachable:
+            if attempt == PULL_TRIES - 1:
+                raise
+            context.log(PULL_RETRY.format(model))
+            time.sleep(PULL_PAUSE)
 
 
 def held(suite):
@@ -376,10 +404,9 @@ def run(context):
         if models is None:
             return [SILENT]
         if not pinned(models, E2B):
-            context.log(PULLING.format(E2B["model"]))
             # Ollama pulls by tag alone (it refuses a digest): once it re-tags the model, a fresh install pulls
             # another digest and stops here, MOVED, until a release moves the pin.
-            suite.pull(E2B["model"])
+            download(context, E2B["model"])
             if not pinned(suite.models(), E2B):
                 return [MOVED.format(E2B["model"])]
         if failed := apps.ensure(context, CONNECTOR):
@@ -406,10 +433,9 @@ def run(context):
     if models is None:
         return [SILENT]
     if not pinned(models, model):
-        context.log(PULLING.format(model["model"]))
         # Ollama pulls by tag alone (it refuses a digest): once it re-tags the model, a fresh install pulls another
         # digest and stops here, MOVED, until a release moves the pin.
-        suite.pull(model["model"])
+        download(context, model["model"])
         if not pinned(suite.models(), model):
             return [MOVED.format(model["model"])]
     suite.derive(model["model"], hardware["cpus"])
