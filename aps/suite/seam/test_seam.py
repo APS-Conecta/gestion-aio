@@ -29,7 +29,11 @@ OCS = "http://localhost/ocs/v2.php"
 
 
 HOST = "host.docker.internal"  # how the throwaway Nextcloud reaches this test's AIO stand-in
-SETTINGS = {"daily_backup_time": "06:00", "automatic_updates": True, "daily_backup": True}
+SETTINGS = {
+    "daily_backup_time": "06:00",
+    "automatic_updates": True,
+    "daily_backup": True,
+}
 
 
 @contextmanager
@@ -113,7 +117,12 @@ class SuiteSeam(unittest.TestCase):
         docker("cp", str(cls.certificate), f"{cls.name}:/tmp/aio.pem")
         cls.occ("security:certificates:import", "/tmp/aio.pem")
         # The stand-in answers on this machine's gateway, an address Nextcloud's client refuses otherwise.
-        cls.occ("config:system:set", "allow_local_remote_servers", "--type=boolean", "--value=true")
+        cls.occ(
+            "config:system:set",
+            "allow_local_remote_servers",
+            "--type=boolean",
+            "--value=true",
+        )
         docker("restart", cls.name)
         cls.wait(cls.web_up)
 
@@ -193,7 +202,9 @@ class SuiteSeam(unittest.TestCase):
         self.assertEqual(403, status)
 
     def stand_in(self):
-        return aio_stand_in(self.aio_port, self.aio_token, self.certificate, self.key, self.aio_seen)
+        return aio_stand_in(
+            self.aio_port, self.aio_token, self.certificate, self.key, self.aio_seen
+        )
 
     def test_an_administrator_reads_aios_settings_through_its_token(self):
         self.aio_seen.clear()

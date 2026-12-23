@@ -121,7 +121,11 @@ status, body = as_person(
     f"https://{suite_name()}/ocs/v2.php/apps/{suite_app}/api/v1/aio-settings?format=json",
 )
 read = json.loads(body)["ocs"]["data"] if status == 200 else status
-nightly = {"daily_backup_time": BACKUP_TIME, "automatic_updates": True, "daily_backup": True}
+nightly = {
+    "daily_backup_time": BACKUP_TIME,
+    "automatic_updates": True,
+    "daily_backup": True,
+}
 if read != nightly:
     wrong.append(f"{suite_app} read AIO's settings as {read}, not {nightly}")
 wrong += [
