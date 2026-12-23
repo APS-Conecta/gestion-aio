@@ -177,8 +177,7 @@ def layer(page):
         width, height = item.get_px_size()
         scan = scan or width * height >= SCAN_PIXELS
     found = page.get_textpage().get_text_range()
-    # PDFium marks a hyphen at a line's end so: kept in «PR-01», dropped in a word cut in two.
-    found = re.sub("\ufffe(?=[0-9A-ZÁÉÍÓÚÑ])", "-", found).replace("\ufffe", "")
+    found = found.replace("\ufffe", "-\n")  # how PDFium marks a hyphen at a line's end
     marks = [c for c in found if not c.isspace()]
     if not marks and not scan and not any(page.get_objects(max_depth=1)):
         return ""  # a blank page
@@ -252,7 +251,7 @@ def on_paper(frame):
 def shrink(image):
     smaller = (OCR_PIXELS / (image.width * image.height)) ** 0.5
     if smaller < 1:
-        image.thumbnail((image.width * smaller, image.height * smaller))
+        image.thumbnail((max(1, image.width * smaller), max(1, image.height * smaller)))
 
 
 def ocr(page):

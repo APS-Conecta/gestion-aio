@@ -82,9 +82,9 @@ def units(pages):
 
     def close(page):
         nonlocal lines
-        # A hyphen at a line's end stays in «PR-01» and goes from a word cut in two.
-        whole = re.sub(r"(?<=\w)-\n(?=[0-9A-ZÁÉÍÓÚÑ])", "-", "\n".join(lines))
-        whole = " ".join(re.sub(r"(?<=\w)-\n(?=\w)", "", whole).split())
+        # A hyphen at a line's end goes from a word cut in two and stays in «PR-01» or a RUT.
+        whole = re.sub(r"(?<=[^\W\d_])-\n(?=[a-záéíóúüñ])", "", "\n".join(lines))
+        whole = " ".join(re.sub(r"(?<=\w)-\n(?=\w)", "-", whole).split())
         lines = []
         if whole:
             for index, sentence in enumerate(SENTENCE.split(whole)):
