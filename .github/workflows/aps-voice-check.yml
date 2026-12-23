@@ -13,7 +13,8 @@ jobs:
       contents: read
     with:
       paths: >-
-        aps docs/adr AGENTS.md CONTEXT.md .github/README.md .github/workflows/aps-release.yml php/containers.json
+        aps docs/adr AGENTS.md CONTEXT.md .github/README.md .github/ISSUE_TEMPLATE .github/workflows/aps-release.yml
+        php/containers.json
         community-containers/caddy/caddy.json
         community-containers/ollama community-containers/speech
         php/public/click-handlers.js php/public/containers-form-submit.js php/public/forms.js php/public/log-load.js
