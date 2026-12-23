@@ -483,7 +483,9 @@ class NovedadesNotes(unittest.TestCase):
         self.assertEqual(result.stdout, "")
 
     def test_the_latest_release_from_gh_is_the_previous_release(self):
-        self.repo.write({"aps/novedades/a.txt": "Novedades: Primera para el personal.\n"})
+        self.repo.write(
+            {"aps/novedades/a.txt": "Novedades: Primera para el personal.\n"}
+        )
         self.repo.commit()
         result = self.run_without_argument("echo v0.0.1")
         self.assertEqual(result.returncode, 0, result.stderr)
