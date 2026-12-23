@@ -90,7 +90,9 @@ with chromium(pinned=[certificate]) as browser:
         f"{aio}/api/aps/settings", headers={"X-APS-Token": config["AIO_TOKEN"]}
     ).status
     if served != 404:
-        sys.exit(f"AIO's published port answered {served}, not 404, on the settings route")
+        sys.exit(
+            f"AIO's published port answered {served}, not 404, on the settings route"
+        )
     # Inside Nextcloud's container, AIO's private door takes the token from a header alone: it answers the right one
     # 200, and refuses no token, a wrong one and the right one in the URL with 401.
     for how, path, header, want in (
