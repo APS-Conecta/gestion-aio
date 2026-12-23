@@ -4534,9 +4534,7 @@ class AccountGroups(UpgradeTest):
         self.installed(teams=TEAMS)
         for gid in ("cargo-accounts", "service-accounts"):
             del self.suite.groups[gid]
-        self.assertEqual(self.upgrade(), 0)
-        self.start()
-        self.browser = self.operator()
+        self.upgrading()
         self.until("done")
         self.assert_groups(CARGO, ())
 
