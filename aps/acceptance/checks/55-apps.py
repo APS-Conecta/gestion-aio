@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """The suite's apps in the installed suite: every default app is enabled, and so is each optional app the
 operator ticked on «Revisar», and «IA» when the operator chose it, which its step installs off the Suite manifest,
-while no other optional app is installed, nor AIO's Deck, Notes and Tasks (gestion-aio#296). Each own and fork app runs the version of the
+while no other optional app is enabled (own and fork) or installed (store), nor AIO's Deck, Notes and Tasks (gestion-aio#296). Each own and fork app runs the version of the
 App release whose tag aps/pins.json pins. For a staff member, each app with a screen, an optional one when ticked,
 opens from its link in the app menu on its main page, which shows the app loaded, and the custom menu opens on
 «Inicio» once IntraVox loaded it. With «Recursos Humanos» ticked, one change an HR officer makes through the app's OCS
@@ -93,8 +93,10 @@ for app in APPS:
     )
     if wanted(app) and not version:
         wrong.append(f"{app['id']} is not enabled")
+    # The image puts every pinned app's folder in custom_apps, which app:list lists as disabled until enabled.
     if not wanted(app) and (
-        app["id"] in listed["enabled"] or app["id"] in listed["disabled"]
+        app["id"] in listed["enabled"]
+        or (app["source"] == "store" and app["id"] in listed["disabled"])
     ):
         wrong.append(f"{app['id']} was not ticked on «Revisar» but is installed")
     if wanted(app) and app["source"] != "store" and version and tag != f"v{version}":

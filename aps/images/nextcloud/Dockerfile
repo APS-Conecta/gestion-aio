@@ -70,6 +70,12 @@ RUN set -eux; \
     sed -i 's|^# Remove the update skip file always$|rsync -rlD --delete /usr/src/nextcloud/apps/aps_suite/ /var/www/html/apps/aps_suite/\nphp /var/www/html/occ upgrade\nphp /var/www/html/occ app:enable aps_suite\n&|' /entrypoint.sh; \
     grep -qxF 'rsync -rlD --delete /usr/src/nextcloud/apps/aps_suite/ /var/www/html/apps/aps_suite/' /entrypoint.sh; \
     grep -qxF 'php /var/www/html/occ app:enable aps_suite' /entrypoint.sh
+# Each start copies the pinned apps into custom_apps before the last occ upgrade, which upgrades the app a moved pin
+# brought; the build fails unless the copy's line is above that line.
+RUN set -eux; \
+    copy="$(grep -n -F 'for app in /usr/src/nextcloud/aps_apps/*; do rsync' /entrypoint.sh | head -n 1 | cut -d: -f1)"; \
+    upgrade="$(grep -n -x 'php /var/www/html/occ upgrade' /entrypoint.sh | tail -n 1 | cut -d: -f1)"; \
+    [ "$copy" -lt "$upgrade" ]
 
 # browser-texts.php (its header says what it builds) runs once upstream's start installed and updated the apps; the
 # build fails unless it follows the start's last app install or update.

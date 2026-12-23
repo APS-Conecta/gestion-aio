@@ -3086,6 +3086,22 @@ class ReleaseApps(unittest.TestCase):
                 self.assertIn(f"{self.REPO} {tag}: ", out)
                 self.assertIn(message, out)
                 self.assertFalse((apps_folder / self.APP).exists())
+        two = assets["SHA256SUMS"] + f"{'0' * 64}  otra.tar.gz\n".encode()
+        without = {k: v for k, v in assets.items() if k != package}
+        for defect, (release, message) in {
+            "a second tarball in SHA256SUMS": (
+                {**assets, "SHA256SUMS": two, "SHA256SUMS.minisig": KEY.sign(two)},
+                f"{self.REPO} {tag}: ",
+            ),
+            "a tarball that is not there": (without, "::error::"),
+        }.items():
+            with self.subTest(defect):
+                code, out, apps_folder = self.build(release, tag)
+                self.assertEqual(code, 1, out)
+                self.assertIn(message, out)
+                if "second" in defect:
+                    self.assertIn("name 2 tarballs, not one", out)
+                self.assertFalse((apps_folder / self.APP).exists())
 
 
 class AppsUpgrade(UpgradeTest):
