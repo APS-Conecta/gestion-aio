@@ -1070,7 +1070,7 @@ class ReleaseWorkflowGate(unittest.TestCase):
 
     WORKFLOW = REPO / ".github" / "workflows" / "aps-release.yml"
     PUBLISH = (
-        "needs: [images, release, bootstrap, host-checks, speech, acceptance, acceptance-upgrade]\n"
+        "needs: [images, release, bootstrap, host-checks, speech, reader, acceptance, acceptance-upgrade]\n"
         "    if: inputs.version != ''\n"
     )
 
@@ -1113,14 +1113,16 @@ class ReleaseWorkflowGate(unittest.TestCase):
             out,
         )
 
-    def test_latest_before_the_speech_model_image_s_checks_passed_fails_naming_them(
-        self,
-    ):
-        code, out = self.gate(self.PUBLISH, self.PUBLISH.replace(" speech,", ""))
-        self.assertEqual(code, 1, out)
-        self.assertIn(
-            "publish makes a release «Latest» without waiting for speech", out
-        )
+    def test_latest_before_an_image_s_own_checks_passed_fails_naming_them(self):
+        for job in ("speech", "reader"):
+            with self.subTest(job):
+                code, out = self.gate(
+                    self.PUBLISH, self.PUBLISH.replace(f" {job},", "")
+                )
+                self.assertEqual(code, 1, out)
+                self.assertIn(
+                    f"publish makes a release «Latest» without waiting for {job}", out
+                )
 
     def test_latest_before_a_later_attaching_job_fails_naming_it(self):
         """Whatever attaches files to the release — none does today, the acceptance run's screenshots were the
