@@ -33,8 +33,8 @@ that shares its id. AIO already runs a nightly job: backup, master container upd
 
 - Our own update engine on the host (the host timers and the one command rerun): rejected. It needs a person, duplicates
   what AIO's job does, and cannot keep an administrator's changes.
-- Moving `stable` back to an older release: rejected. A server cannot run older images than the ones it runs, so the
-  fix goes forward.
+- Moving `stable` back to an older release: rejected. A server cannot go back to older images than the ones it runs, so
+  the fix goes forward.
 
 ## Consequences
 
