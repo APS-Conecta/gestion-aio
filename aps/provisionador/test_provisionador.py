@@ -3576,6 +3576,8 @@ REM_FOLDER = "REM"  # Estadística finds its team folder by this exact mount poi
 # All staff read it; SOME reads, writes and deletes in it, and does not share it.
 REM_GRANTS = {"all-staff": 1, "role-jefe-some": 1 | 6 | 8}
 REM_STEP = "Estadística para SOME"
+# As the app rewrote them: who fills the planillas instead of SOME.
+REM_KEPT = {"all-staff": 1, "role-estadistica-rem": 1 | 6 | 8}
 ESTADISTICA_SETTINGS = "OCA\\Estadistica\\Settings\\AdminSettings"
 DELEGATED = ("admin-delegation:add", ESTADISTICA_SETTINGS, "role-jefe-some")
 
@@ -3630,12 +3632,11 @@ class EstadisticaForSome(UpgradeTest):
         self,
     ):
         self.installed(optional=[REM_APP])
-        kept = {"all-staff": 1, "role-estadistica-rem": 1 | 6 | 8}
         self.rem().clear()
-        self.rem().update(kept)  # Estadística rewrote who fills the planillas
+        self.rem().update(REM_KEPT)  # Estadística rewrote who fills the planillas
         self.suite.delegated[ESTADISTICA_SETTINGS].insert(0, "role-informatico")
         self.upgraded()
-        self.assertEqual(self.rem(), kept)
+        self.assertEqual(self.rem(), REM_KEPT)
         self.assertEqual(
             self.suite.delegated,
             {ESTADISTICA_SETTINGS: ["role-informatico", "role-jefe-some"]},
@@ -3651,12 +3652,24 @@ class EstadisticaForSome(UpgradeTest):
         self.until_checked("Dirección de la suite")
         # Another group's delegation stays, and does not stand in for SOME's.
         self.suite.delegated = {ESTADISTICA_SETTINGS: ["role-informatico"]}
+        self.rem().clear()
+        self.rem().update(REM_KEPT)  # Estadística rewrote who fills the planillas
+        # A grant lost elsewhere, so that «Reintentar» runs the folders step again.
+        some = next(
+            folder
+            for folder in self.suite.group_folders.values()
+            if folder["mount"] == "Unidades/SOME"
+        )
+        del some["groups"]["all-staff"]
         self.suite.answering = True
-        status, reason = self.steps(self.until("failed"))[REM_STEP]
+        steps = self.steps(self.until("failed"))
+        self.assertEqual(steps[FOLDERS_STEP][0], "failed")
+        status, reason = steps[REM_STEP]
         self.assertEqual(status, "failed")
         self.assertIn("SOME no puede configurar Estadística", reason)
         self.install()
         self.until("done")
+        self.assertEqual(self.rem(), REM_KEPT)
         self.assertEqual(
             self.suite.delegated,
             {ESTADISTICA_SETTINGS: ["role-informatico", "role-jefe-some"]},

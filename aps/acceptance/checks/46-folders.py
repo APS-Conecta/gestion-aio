@@ -154,24 +154,23 @@ if apps:
         if not writes(officer, f"Unidades/{unit}")
     ]
 if rem in ticked:
-    if (
-        status := as_person(
-            person,
-            password(person),
-            "PROPFIND",
-            url(person, rem),
-            headers={"Depth": "0"},
-        )[0]
-    ) != 207:
-        wrong.append(f"{person} does not see {rem}: HTTP {status}")
-    status = as_person(
+    propfind = as_person(
+        person,
+        password(person),
+        "PROPFIND",
+        url(person, rem),
+        headers={"Depth": "0"},
+    )[0]
+    if propfind != 207:
+        wrong.append(f"{person} does not see {rem}: HTTP {propfind}")
+    put = as_person(
         person, password(person), "PUT", url(person, f"{rem}/{NOTE}"), person.encode()
     )[0]
-    if status != 403:
-        wrong.append(f"{person} storing a file in {rem} was answered {status}, not 403")
+    if put != 403:
+        wrong.append(f"{person} storing a file in {rem} was answered {put}, not 403")
     if not writes("jefe.some", rem):
         wrong.append(f"jefe.some does not write in {rem}")
-    print(f"{person} reads {rem} and cannot write in it; jefe.some writes in it")
+    print(f"{person} in {rem}: PROPFIND {propfind}, PUT {put}")
 if wrong:
     sys.exit("\n".join(wrong))
 print(
