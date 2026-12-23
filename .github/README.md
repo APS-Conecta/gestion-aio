@@ -26,7 +26,7 @@ La suite APS Conecta Gestión en un repositorio: el fork de Nextcloud All-in-One
 ```text
 gestion-aio/
 ├── .ci/                       script de CI del original
-├── .github/                   flujos de CI: los aps-* de APS y los del original, desactivados; y esta página
+├── .github/                   flujos de CI: los aps-* de APS y los del original, desactivados; esta página; y los formularios de issues
 ├── Containers/                imágenes de los contenedores de AIO
 ├── app/                       aplicación de Nextcloud del original con el enlace de acceso a AIO
 ├── aps/                       la capa APS: arranque, Provisionador, compuertas, servicio de nombres, marca, tema y publicación

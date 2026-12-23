@@ -46,6 +46,20 @@ RUN set -eux; \
 RUN set -eux; \
     printf 'zend.exception_ignore_args = On\n' > /usr/local/etc/php/conf.d/zz-aps.ini
 
+# «Administración de la suite» (aps/suite) ships in the image as Nextcloud's apps/aps_suite, enabled at every start
+# before browser-texts.php runs, and carries the Suite release's version, which the release build passes as
+# SUITE_VERSION (aps/release/build-image.sh); the build fails without it or if the start does not enable the app.
+ARG SUITE_VERSION
+COPY --from=suite appinfo /usr/src/nextcloud/apps/aps_suite/appinfo
+COPY --from=suite lib /usr/src/nextcloud/apps/aps_suite/lib
+RUN set -eux; \
+    [ -n "$SUITE_VERSION" ]; \
+    sed -i "s|<version>0.0.0</version>|<version>$SUITE_VERSION</version>|" /usr/src/nextcloud/apps/aps_suite/appinfo/info.xml; \
+    grep -qF "<version>$SUITE_VERSION</version>" /usr/src/nextcloud/apps/aps_suite/appinfo/info.xml; \
+    sed -i 's|^# Remove the update skip file always$|rsync -rlD --delete /usr/src/nextcloud/apps/aps_suite/ /var/www/html/apps/aps_suite/\nphp /var/www/html/occ upgrade\nphp /var/www/html/occ app:enable aps_suite\n&|' /entrypoint.sh; \
+    grep -qxF 'rsync -rlD --delete /usr/src/nextcloud/apps/aps_suite/ /var/www/html/apps/aps_suite/' /entrypoint.sh; \
+    grep -qxF 'php /var/www/html/occ app:enable aps_suite' /entrypoint.sh
+
 # browser-texts.php (its header says what it builds) runs once upstream's start installed and updated the apps; the
 # build fails unless it follows the start's last app install or update.
 COPY browser-texts.php /
@@ -74,4 +88,10 @@ COPY cron-jobs.php /
 RUN set -eux; \
     sed -i 's|^\(    php -f /var/www/html/cron.php\) &$|\1 $(php /cron-jobs.php) \&|' /cron.sh; \
     grep -qxF '    php -f /var/www/html/cron.php $(php /cron-jobs.php) &' /cron.sh
-CMD ["dinit", "--system", "--container", "php-fpm", "cron", "taskprocessing-worker", "taskprocessing-worker-2", "run-exec-commands", "is-nextcloud-online"]
+# «Recursos Humanos»'s Record sheet shows a change within a minute (APS-Conecta/recursos-humanos#1): a third service
+# runs a background-job worker for its RecordSheetRewrite job alone, since cron.php runs every 5 minutes, and a worker
+# for every job class would claim the Model's TaskProcessing task (#258). The script waits for the app, which the
+# operator may tick later.
+COPY record-sheet-worker.sh /
+COPY record-sheet-worker /etc/dinit.d/
+CMD ["dinit", "--system", "--container", "php-fpm", "cron", "taskprocessing-worker", "taskprocessing-worker-2", "record-sheet-worker", "run-exec-commands", "is-nextcloud-online"]

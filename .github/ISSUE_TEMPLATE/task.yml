@@ -1,0 +1,15 @@
+name: Task
+description: A piece of work to do.
+type: Task
+body:
+  - type: textarea
+    id: what-to-build
+    attributes:
+      label: What to build
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance-criteria
+    attributes:
+      label: Acceptance criteria
+      description: How we will know it is done.

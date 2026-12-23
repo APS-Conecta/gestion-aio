@@ -36,8 +36,9 @@ These shared rules are written once in APS-Conecta/.github. The rules of this re
 - The Conventional Commit scope names the component (`aps`, `provisionador`, `bootstrap`, `mastercontainer`,
   `nextcloud`, …), in commits and PR titles alike. A rollback of `main` is a revert.
 - No tracked file outside the DEIS register names an establishment's DEIS code.
-- Test only at the four seams of spec #1: the clean-machine acceptance run, the Provisionador's HTTP API
-  with the fake suite port, the static gates, and the name service's HTTP API against a fake Cloudflare.
+- Test only at the five seams of spec #1 and #302: the clean-machine acceptance run, the Provisionador's HTTP API
+  with the fake suite port, the static gates, the name service's HTTP API against a fake Cloudflare, and seam 2 of
+  spec APS-Conecta/gestion-aio#302 (`aps/suite/seam`, the `suite-seam` job in `.github/workflows/aps-gates.yml`).
   Start each ticket with a red test at the lowest suitable seam.
 - Gate: `aps/gates/run.sh` runs the static gates exactly as CI does. Run it in the foreground before pushing. CI also
   runs the job in `.github/workflows/aps-voice-check.yml`, which calls a reusable workflow (`uses:`): it runs that

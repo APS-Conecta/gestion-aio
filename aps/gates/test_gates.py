@@ -2099,5 +2099,30 @@ class BootstrapRefusals(unittest.TestCase):
         )
 
 
+class IssueForms(unittest.TestCase):
+    """The Site opens each form by its file name, and a repo's own forms hide the org's (APS-Conecta/sitio#1)."""
+
+    def test_each_form_has_its_file_name_and_issue_type(self):
+        types = {
+            p.name: re.findall(r"^type: (\w+)$", p.read_text(), re.MULTILINE)
+            for p in (REPO / ".github/ISSUE_TEMPLATE").glob("*.yml")
+        }
+        self.assertEqual(
+            types,
+            {
+                "reportar-problema.yml": ["Bug"],
+                "proponer-mejora.yml": ["Task"],
+                "solicitar-recurso.yml": ["Task"],
+                "bug.yml": ["Bug"],
+                "task.yml": ["Task"],
+            },
+        )
+
+    def test_the_voice_check_reads_the_forms(self):
+        workflow = (REPO / ".github/workflows/aps-voice-check.yml").read_text()
+        paths = workflow.split("paths: >-\n", 1)[1].split()
+        self.assertIn(".github/ISSUE_TEMPLATE", paths)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -6,11 +6,17 @@ operator ticked on «Revisar», and «IA» when the operator chose it, which its
 while no other optional app is installed, nor AIO's Deck, Notes and Tasks (gestion-aio#296). Each own and fork app runs the version of the
 App release whose tag the lock file records. For a staff member, each app with a screen, an optional one when ticked,
 opens from its link in the app menu on its main page, which shows the app loaded, and the custom menu opens on
-«Inicio» once IntraVox loaded it."""
+«Inicio» once IntraVox loaded it. With «Recursos Humanos» ticked, one change an HR officer makes through the app's OCS
+API v1 shows in the Record sheet in Unidades/Recursos Humanos within 90 s, which the image's background-job worker
+for the app's rewrite job takes, not the cron of every 5 minutes."""
 
 import json
+import os
+import secrets
 import sys
+import time
 from pathlib import Path
+from urllib.parse import quote
 
 sys.path[:0] = [
     str(Path(__file__).resolve().parents[1]),
@@ -31,6 +37,7 @@ from browser import (
 from playwright.sync_api import Error
 from steps.apps import LOCK, MANIFEST, OPTIONAL, UNCHOSEN
 from steps.local_ai import IA_APP
+from steps.people import ADMINS
 
 # Each app with a screen, by its id: what its main page shows once the app loaded for a staff member, an ARIA role and
 # its name, in the app's own Spanish.
@@ -38,7 +45,7 @@ SCREENS = {
     "intravox": ("heading", "Inicio"),
     "epidemiologia": ("navigation", "Epidemiología"),
     "territorio": ("combobox", "Buscar lugares, activos o calles"),
-    "farmacia": ("navigation", "Farmacia"),
+    "farmacia": ("group", "Vista"),
     "estadistica": ("navigation", "Estadística"),
     "totem": ("navigation", "Totem"),
     "recursos_humanos": ("heading", "Mis días"),
@@ -46,6 +53,7 @@ SCREENS = {
 }
 NAVIGATION = "/ocs/v2.php/core/navigation/apps?format=json"  # the app menu's links, as Nextcloud gives a person them
 USER = "apps-prueba"
+ADMIN = "apps-admin"
 
 listed = json.loads(occ("app:list --output=json"))
 state = provisionador_state()
@@ -88,21 +96,100 @@ for app in APPS:
         wrong.append(
             f"{app['id']} runs {version}, not the App release the lock file records ({tag})"
         )
+# «Administración de la suite» ships in our Nextcloud image, enabled, running the release's version; only an
+# administrator reads it.
+suite_app = "aps_suite"
+release = os.environ["TAG"].removeprefix("v")
+if listed["enabled"].get(suite_app) != release:
+    wrong.append(
+        f"{suite_app} runs {listed['enabled'].get(suite_app)}, not the release {release}"
+    )
+admin_password = person(ADMIN, f"Administradora {secrets.token_hex(4)}", ADMINS)
+status, body = as_person(
+    ADMIN,
+    admin_password,
+    "GET",
+    f"https://{suite_name()}/ocs/v2.php/apps/{suite_app}/api/v1/version?format=json",
+)
+answered = json.loads(body)["ocs"]["data"]["version"] if status == 200 else None
+if answered != release:
+    wrong.append(
+        f"{suite_app} answered {ADMIN}, an administrator, {status} with version {answered}, not 200 with {release}"
+    )
 wrong += [
     f"{app['id']} is installed, though the suite leaves it out of AIO's startup apps"
     for app in UNCHOSEN
     if app["id"] in listed["enabled"] or app["id"] in listed["disabled"]
 ]
 
+
+def record_sheet(user, password):
+    """The Record sheet's bytes in `user`'s files, or None while the folder has none."""
+    path = quote("Unidades/Recursos Humanos/Planilla de respaldo.xlsx")
+    status, body = as_person(
+        user, password, "GET", f"{suite}/remote.php/dav/files/{user}/{path}"
+    )
+    return body if status == 200 else None
+
+
+def rut(body):
+    """A RUT with its verifier digit, for the eight-digit `body`."""
+    total = sum(int(digit) * (2 + i % 6) for i, digit in enumerate(reversed(body)))
+    verifier = 11 - total % 11
+    return f"{body}-{'0' if verifier == 11 else 'K' if verifier == 10 else verifier}"
+
+
+suite = f"https://{suite_name()}"
+if "recursos_humanos" in ticked:
+    officer = person("apps-rrhh", "Oficial Recursos Humanos", "role-recursos-humanos")
+    joiner = f"apps-ficha-{secrets.token_hex(4)}"
+    person(joiner, "Ingreso Recursos Humanos", teams.STAFF)
+    before = record_sheet("apps-rrhh", officer)
+    status, _ = as_person(
+        "apps-rrhh",
+        officer,
+        "POST",
+        f"{suite}/ocs/v2.php/apps/recursos_humanos/api/v1/people?format=json",
+        json.dumps(
+            {
+                "uid": joiner,
+                "rut": rut(str(20_000_000 + secrets.randbelow(1_000_000))),
+                "givenNames": "Ingreso",
+                "surnames": "Prueba",
+                "startDate": "2019-03-04",
+                "regime": "estatutoAps",
+                "regimeFrom": "2019-03-04",
+            }
+        ).encode(),
+        {"Content-Type": "application/json"},
+    )
+    if status != 200 and status != 201:
+        wrong.append(f"apps-rrhh completing a record was answered {status}")
+    deadline = time.monotonic() + 90
+    while record_sheet("apps-rrhh", officer) in (before, None):
+        if time.monotonic() > deadline:
+            wrong.append("the Record sheet did not change within 90 s of a change")
+            break
+        time.sleep(5)
+    else:
+        print("the Record sheet shows a change within 90 s")
+
 # staff, as the people step makes them
 password = person(USER, "Prueba Aplicaciones", teams.STAFF)
-suite = f"https://{suite_name()}"
 status, body = as_person(USER, password, "GET", f"{suite}{NAVIGATION}")
 links = (
     {entry["id"]: entry["href"] for entry in json.loads(body)["ocs"]["data"]}
     if status == 200
     else {}
 )
+refused, _ = as_person(
+    USER,
+    password,
+    "GET",
+    f"{suite}/ocs/v2.php/apps/aps_suite/api/v1/version?format=json",
+)
+if refused != 403:
+    wrong.append(f"{suite_app} answered {USER}, a staff member, {refused}, not 403")
 with chromium() as browser:
     page = signed_in(browser, suite, USER, password)
     for app in (app for app in APPS if app["id"] in SCREENS and wanted(app)):

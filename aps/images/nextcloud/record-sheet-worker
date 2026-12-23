@@ -1,0 +1,8 @@
+# SPDX-FileCopyrightText: 2026 APS Conecta
+# SPDX-License-Identifier: AGPL-3.0-or-later
+type = process
+command = sh /record-sheet-worker.sh
+run-as = www-data
+term-signal = TERM
+restart = yes
+options = shares-console

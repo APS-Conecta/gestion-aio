@@ -1,0 +1,22 @@
+# SPDX-FileCopyrightText: 2026 APS Conecta
+# SPDX-License-Identifier: AGPL-3.0-or-later
+name: Solicitar un recurso
+description: Una guía, plantilla o planilla que falta.
+type: Task
+body:
+  - type: markdown
+    attributes:
+      value: "**Esta solicitud es pública. No incluyas datos de pacientes ni del personal.**"
+  - type: textarea
+    id: resource
+    attributes:
+      label: ¿Qué guía, plantilla o planilla falta?
+    validations:
+      required: true
+  - type: textarea
+    id: audience
+    attributes:
+      label: ¿Para quién es?
+      description: El equipo, la unidad o el cargo que la usaría.
+    validations:
+      required: true
