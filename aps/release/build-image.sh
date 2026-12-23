@@ -3,7 +3,8 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Builds one of our images from the checked-out tree for the <platforms> (linux/amd64 when none are given) and pushes
 # it by digest, with the vendor label AIO's own image prune reads (Containers/mastercontainer/cron.sh); publishes it
-# under <tag> only if it carries the release <commit> as its revision. Prints <image>@<digest>.
+# under <tag> only if it carries the release <commit> as its revision and is signed (keyless, by the calling workflow's
+# identity: cosign needs the job's id-token: write). Prints <image>@<digest>.
 # BUILD_FLAGS, when set, adds its words to the docker buildx build command (a build argument, a named context).
 # Usage: build-image.sh <image> <dockerfile> <context> <tag> <commit> [<platforms>]
 set -euo pipefail
@@ -27,5 +28,6 @@ for _ in 1 2 3 4 5 6 7 8 9 10 11 12; do
   sleep 5
 done
 aps/release/revision.sh "$image@$digest" "$commit" >&2
+cosign sign --yes "$image@$digest" >&2
 docker buildx imagetools create --tag "$image:$tag" "$image@$digest" >&2
 echo "$image@$digest"

@@ -66,6 +66,7 @@ jobs:
     permissions:
       contents: read
       packages: write
+      id-token: write # cosign signs each image keyless, as this workflow
     outputs:
       tag: ${{ steps.release.outputs.tag }}
       commit: ${{ steps.release.outputs.commit }}
@@ -113,6 +114,7 @@ jobs:
                             if (toupper($(i + 1)) == "AS") stages[$(i + 2)] }
                  END { if (bad) { print "::error::" FILENAME " has bases not pinned by digest:" bad; exit 1 } }' "$dockerfile"
           done
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
       - name: Log in to ghcr.io and set up buildx
         env:
           TOKEN: ${{ github.token }}
@@ -176,6 +178,14 @@ jobs:
           aps/release/brand.sh
           pinned="$(aps/release/build-image.sh "$MASTERCONTAINER" Containers/mastercontainer/Dockerfile . "$TAG" "$COMMIT")"
           echo "pinned=$pinned" >> "$GITHUB_OUTPUT"
+      - name: Each of our images carries a signature of this workflow
+        env:
+          PINNED: ${{ steps.nextcloud.outputs.pinned }} ${{ steps.borgbackup.outputs.pinned }} ${{ steps.caddy.outputs.pinned }} ${{ steps.speech.outputs.pinned }} ${{ steps.mastercontainer.outputs.pinned }}
+        run: |
+          for image in $PINNED; do
+            cosign verify --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+              --certificate-identity-regexp "^https://github.com/$GITHUB_REPOSITORY/\.github/workflows/aps-release\.yml@" "$image" > /dev/null
+          done
 
   release:
     name: Publish the pre-release
