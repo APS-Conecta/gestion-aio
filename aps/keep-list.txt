@@ -18,6 +18,7 @@ CONTRIBUTING.md removed: upstream's contributing guide gives way to the org's Co
 .github/workflows/aps-gates.yml APS static gates and PR-title check
 .github/workflows/aps-acceptance.yml APS clean-machine acceptance run on a fresh Debian 12 VM
 .github/workflows/aps-release.yml APS release pipeline: our five images, the Speech model image checked on amd64 and arm64, the bundle, test pre-releases, the bootstrap and staging-certificate proofs, and releases made «Latest» once their candidate passed
+.github/workflows/aps-train.yml APS nightly release run: dispatches aps-release.yml with the version aps/release/version.sh derives when main changed since «Latest»
 .github/workflows/aps-name-service.yml APS name service: the production deployment, from main only
 .github/workflows/aps-name-release.yml APS name release: frees a DEIS code's name and its records
 .github/workflows/aps-agent-rules.yml the org's shared agent rules check, rendered from APS-Conecta/.github with the block in AGENTS.md

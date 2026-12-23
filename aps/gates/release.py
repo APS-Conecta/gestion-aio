@@ -8,7 +8,8 @@ run leaves nothing
 that the one command (releases/latest/download/install.sh) installs. That job also waits for each job that
 attaches files to the release (`gh release upload`), so «Latest» carries them all, and it moves the
 mastercontainer's `stable` channel, which AIO's nightly job moves each server to. No other job moves `stable`, and none
-moves `ci`: the rule covers every file of .github/workflows/.
+moves `ci`: the rule covers every file of .github/workflows/. Every Action on the release path (the release workflow, the
+acceptance workflow it calls and the nightly train that dispatches it) is pinned by commit.
 
 It reads the workflows' jobs as written: each job's `needs`, its `if` and its lines.
 """
@@ -20,6 +21,14 @@ from pathlib import Path
 
 WORKFLOWS = ".github/workflows"
 RELEASE = "aps-release.yml"  # the workflow that publishes; every other file may move no channel
+RELEASE_PATH = (
+    RELEASE,
+    "aps-acceptance.yml",
+    "aps-train.yml",
+)  # the workflows an unattended release runs
+USES = re.compile(
+    r"(?m)^\s*(?:-\s*)?uses:\s*([^\s#]+)"
+)  # an Action or reusable workflow a job runs
 CHECKS = (
     "acceptance",
     "acceptance-upgrade",
@@ -111,6 +120,15 @@ def problems(text):
     return found
 
 
+def unpinned(file, text):
+    """Each Action of `file` that is neither a local workflow nor pinned by a 40-character commit."""
+    return [
+        f"{file} uses {use}: not pinned by commit"
+        for use in USES.findall(text)
+        if not use.startswith("./") and not re.search(r"@[0-9a-f]{40}$", use)
+    ]
+
+
 def channel_moves(file, text):
     """Each job of `file` that moves a channel it may not, one line each."""
     return [
@@ -130,7 +148,10 @@ def main():
     try:
         found = problems(path.read_text(encoding="utf-8"))
         for file in sorted(directory.glob("*.yml")):
-            found += channel_moves(file.name, file.read_text(encoding="utf-8"))
+            text = file.read_text(encoding="utf-8")
+            found += channel_moves(file.name, text)
+            if file.name in RELEASE_PATH:
+                found += unpinned(file.name, text)
     except OSError as error:
         found = [f"it cannot be read: {error}"]
     if found:

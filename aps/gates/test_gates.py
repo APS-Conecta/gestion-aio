@@ -1063,6 +1063,63 @@ class ReleaseBundle(unittest.TestCase):
         self.assertIn(b'"test_build": true', files["services.json"])
 
 
+CHECKOUT_PIN = "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1"
+
+
+def one_step_job(uses):
+    """A workflow of one job with one step that uses `uses`."""
+    return f"jobs:\n  a:\n    steps:\n      - uses: {uses}\n"
+
+
+class ReleaseVersion(unittest.TestCase):
+    """aps/release/version.sh: the nightly candidate's version, from the commit types since «Latest»."""
+
+    def run_version(self, *subjects, tag="v1.2.3"):
+        """The script's completed process in a repo whose `tag` holds one commit, followed by one commit per subject."""
+        with tempfile.TemporaryDirectory() as tmp:
+            git(tmp, "init", "-q")
+            git(tmp, "config", "user.name", "t")
+            git(tmp, "config", "user.email", "t@example.org")
+            git(tmp, "commit", "-q", "--allow-empty", "-m", "chore: first")
+            git(tmp, "tag", tag)
+            for subject in subjects:
+                git(tmp, "commit", "-q", "--allow-empty", "-m", subject)
+            return subprocess.run(
+                [str(REPO / "aps" / "release" / "version.sh"), tag],
+                cwd=tmp,
+                capture_output=True,
+                check=False,
+                text=True,
+            )
+
+    def version(self, *subjects):
+        """What the script prints, its exit code being 0."""
+        r = self.run_version(*subjects)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return r.stdout.strip()
+
+    def test_a_tag_that_is_not_vx_y_z_fails(self):
+        r = self.run_version(tag="1.2.3")
+        self.assertEqual(r.returncode, 1, r.stderr)
+        self.assertIn("is not vX.Y.Z", r.stderr)
+
+    def test_no_commit_since_latest_prints_nothing(self):
+        self.assertEqual(self.version(), "")
+
+    def test_fix_and_chore_commits_give_a_patch(self):
+        self.assertEqual(self.version("fix(php): a", "chore: b"), "v1.2.4")
+
+    def test_a_feat_commit_gives_a_minor_whatever_its_neighbours(self):
+        self.assertEqual(self.version("fix: a", "feat(aps): b", "chore: c"), "v1.3.0")
+
+    def test_a_breaking_commit_never_gives_a_major(self):
+        self.assertEqual(self.version("fix!: a"), "v1.2.4")
+        self.assertEqual(self.version("feat!: a"), "v1.3.0")
+
+    def test_a_type_inside_a_subject_does_not_count(self):
+        self.assertEqual(self.version("fix: add feat: x"), "v1.2.4")
+
+
 class ReleaseWorkflowGate(unittest.TestCase):
     """aps/gates/release.py: the release workflow, as committed and with one defect planted, makes a release «Latest»
     only once every check of that candidate passed and every file it carries is attached, and creates every release as a
@@ -1236,6 +1293,41 @@ class ReleaseWorkflowGate(unittest.TestCase):
             "  rehearsal:\n    runs-on: ubuntu-24.04\n    steps:\n"
             + self.CHANNEL_MOVE.format(channel="upgrade-1")
             + "\n  publish:\n",
+        )
+        self.assertEqual(code, 0, out)
+
+    def test_an_action_not_pinned_by_commit_fails_naming_it_on_each_release_path_file(
+        self,
+    ):
+        pinned = f"{CHECKOUT_PIN} # v7.0.1"
+        one_step = one_step_job(pinned)
+        for file, text in (
+            (None, None),
+            ("aps-acceptance.yml", one_step),
+            ("aps-train.yml", one_step),
+        ):
+            with self.subTest(file=file):
+                moving = pinned.split("@")[0] + "@v7"
+                if file is None:
+                    code, out = self.gate(
+                        f"      - uses: {pinned}\n"
+                        "        with:\n          persist-credentials: false\n"
+                        "      - name: Every official image",
+                        f"      - uses: {moving}\n"
+                        "        with:\n          persist-credentials: false\n"
+                        "      - name: Every official image",
+                    )
+                else:
+                    code, out = self.gate(others={file: text.replace(pinned, moving)})
+                self.assertEqual(code, 1, out)
+                self.assertIn(f"uses {moving}: not pinned by commit", out)
+
+    def test_actions_pinned_by_commit_and_local_workflows_pass(self):
+        code, out = self.gate(
+            others={
+                "aps-train.yml": one_step_job(CHECKOUT_PIN)
+                + "  b:\n    uses: ./.github/workflows/aps-release.yml\n"
+            }
         )
         self.assertEqual(code, 0, out)
 
