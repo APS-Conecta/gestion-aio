@@ -2099,6 +2099,188 @@ class BootstrapRefusals(unittest.TestCase):
         )
 
 
+class FakeRegistry:
+    """A registry that serves each image's digest for the tag asked, over HTTP like ghcr.io."""
+
+    def __init__(self, digests):
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):  # the anonymous token
+                self.send_response(200)
+                self.end_headers()
+                self.wfile.write(b'{"token": "t"}')
+
+            def do_HEAD(self):
+                image, _, tag = self.path.removeprefix("/v2/").rpartition("/manifests/")
+                self.send_response(200)
+                self.send_header("Docker-Content-Digest", digests[(image, tag)])
+                self.end_headers()
+
+            def log_message(self, *args):
+                pass
+
+        self.server = http.server.HTTPServer(("127.0.0.1", 0), Handler)
+        self.url = f"http://127.0.0.1:{self.server.server_port}"
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def close(self):
+        self.server.shutdown()
+        self.server.server_close()
+
+
+class UpstreamMerge(unittest.TestCase):
+    """The nightly merge of upstream AIO's patch tags (aps/release/upstream/merge.py)."""
+
+    DOCKERFILE = "FROM php\nENV NEXTCLOUD_VERSION={}\n"
+    OFFICIAL: ClassVar[dict] = {
+        "nextcloud-aio-apache": "nextcloud-releases/aio-apache",
+        "nextcloud-aio-redis": "nextcloud-releases/aio-redis",
+    }
+    OURS: ClassVar[str] = "ghcr.io/aps-conecta/gestion-nextcloud"
+
+    def containers(self, tags, ours="%AIO_CHANNEL%", name="Apache"):
+        """php/containers.json as AIO lays it out: each service's image_tag before its image."""
+        services = [
+            {
+                "container_name": container,
+                "image_tag": tags[container],
+                "display_name": name,
+                "image": f"ghcr.io/{image}",
+            }
+            for container, image in self.OFFICIAL.items()
+        ] + [
+            {
+                "container_name": "nextcloud-aio-nextcloud",
+                "image_tag": ours,
+                "display_name": "Nextcloud",
+                "image": self.OURS,
+            }
+        ]
+        return json.dumps({"aio_services_v1": services}, indent=2) + "\n"
+
+    def channel(self):
+        return dict.fromkeys(self.OFFICIAL, "%AIO_CHANNEL%")
+
+    def setUp(self):
+        self.upstream = Repo(
+            {
+                "Containers/nextcloud/Dockerfile": self.DOCKERFILE.format("34.0.5"),
+                "php/containers.json": self.containers(self.channel()),
+            }
+        )
+        self.addCleanup(self.upstream.close)
+        git(self.upstream.path, "tag", "-d", "v0.0.1")
+        git(self.upstream.path, "tag", "v14.4.3")
+        self.fork = tempfile.TemporaryDirectory()
+        self.addCleanup(self.fork.cleanup)
+        git(self.fork.name, "clone", "-q", str(self.upstream.path), ".")
+        git(self.fork.name, "config", "user.email", "t@example.org")
+        git(self.fork.name, "config", "user.name", "t")
+        self.pinned = {
+            container: f"sha256:{i:064x}" for i, container in enumerate(self.OFFICIAL)
+        }
+        self.write_fork(
+            {
+                "aps/keep-list.txt": f"# base: {self.upstream.base} upstream fixture v14.4.3\n"
+                "aps/ APS layer\n",
+                "php/containers.json": self.containers(self.pinned, ours="v1.0.0"),
+            }
+        )
+        self.served = {
+            (image, tag): f"sha256:{n:064x}"
+            for n, (image, tag) in enumerate(
+                (image, tag)
+                for image in self.OFFICIAL.values()
+                for tag in ("v14.4.4", "v14.10.0")
+            )
+        }
+        self.registry = FakeRegistry(self.served)
+        self.addCleanup(self.registry.close)
+
+    def write_fork(self, files):
+        for name, text in files.items():
+            (Path(self.fork.name) / name).parent.mkdir(parents=True, exist_ok=True)
+            (Path(self.fork.name) / name).write_text(text)
+        git(self.fork.name, "add", "-A")
+        git(self.fork.name, "commit", "-q", "-m", "fork")
+
+    def release(self, tag, files):
+        self.upstream.write(files)
+        sha = self.upstream.commit()
+        git(self.upstream.path, "tag", tag)
+        return sha
+
+    def merge(self):
+        r = subprocess.run(
+            [
+                sys.executable,
+                "-I",
+                str(REPO / "aps/release/upstream/merge.py"),
+                "--repo",
+                self.fork.name,
+                "--upstream",
+                str(self.upstream.path),
+                "--registry",
+                self.registry.url,
+            ],
+            capture_output=True,
+            check=False,
+            text=True,
+        )
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return r.stdout
+
+    def fork_tags(self):
+        listed = json.loads((Path(self.fork.name) / "php/containers.json").read_text())
+        return {s["container_name"]: s["image_tag"] for s in listed["aio_services_v1"]}
+
+    def test_a_newer_patch_tag_moves_the_official_digests_and_the_base(self):
+        self.write_fork({"php/other.php": "ours\n"})
+        self.release("v14.4.4", {"README.md": "4\n"})
+        sha = self.release("v14.10.0", {"README.md": "10\n"})
+        self.assertEqual(self.merge(), "tag=v14.10.0\n")
+        fork = Path(self.fork.name)
+        self.assertEqual(
+            self.fork_tags(),
+            {
+                **{
+                    container: self.served[(image, "v14.10.0")]
+                    for container, image in self.OFFICIAL.items()
+                },
+                "nextcloud-aio-nextcloud": "v1.0.0",
+            },
+        )
+        self.assertEqual((fork / "php/other.php").read_text(), "ours\n")
+        self.assertIn(
+            f"# base: {sha} upstream fixture v14.10.0\n",
+            (fork / "aps/keep-list.txt").read_text(),
+        )
+
+    def test_a_conflicting_tag_is_named_and_leaves_the_branch_as_it_was(self):
+        self.write_fork(
+            {"php/containers.json": self.containers(self.pinned, name="Ours")}
+        )
+        self.release(
+            "v14.4.4",
+            {"php/containers.json": self.containers(self.channel(), name="Theirs")},
+        )
+        head = git(self.fork.name, "rev-parse", "HEAD")
+        self.assertEqual(
+            self.merge(), "conflicting_tag=v14.4.4\nconflicts=php/containers.json\n"
+        )
+        self.assertEqual(git(self.fork.name, "rev-parse", "HEAD"), head)
+        self.assertEqual(git(self.fork.name, "status", "--porcelain"), "")
+
+    def test_a_new_aio_major_or_nextcloud_major_is_ignored(self):
+        self.release("v15.0.0", {"README.md": "15\n"})
+        self.release(
+            "v14.4.4",
+            {"Containers/nextcloud/Dockerfile": self.DOCKERFILE.format("35.0.0")},
+        )
+        head = git(self.fork.name, "rev-parse", "HEAD")
+        self.assertEqual(self.merge(), "")
+        self.assertEqual(git(self.fork.name, "rev-parse", "HEAD"), head)
+
+
 class IssueForms(unittest.TestCase):
     """The Site opens each form by its file name, and a repo's own forms hide the org's (APS-Conecta/sitio#1)."""
 
