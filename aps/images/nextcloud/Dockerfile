@@ -88,4 +88,10 @@ COPY cron-jobs.php /
 RUN set -eux; \
     sed -i 's|^\(    php -f /var/www/html/cron.php\) &$|\1 $(php /cron-jobs.php) \&|' /cron.sh; \
     grep -qxF '    php -f /var/www/html/cron.php $(php /cron-jobs.php) &' /cron.sh
-CMD ["dinit", "--system", "--container", "php-fpm", "cron", "taskprocessing-worker", "taskprocessing-worker-2", "run-exec-commands", "is-nextcloud-online"]
+# «Recursos Humanos»'s Record sheet shows a change within a minute (APS-Conecta/recursos-humanos#1): a third service
+# runs a background-job worker for its RecordSheetRewrite job alone, since cron.php runs every 5 minutes, and a worker
+# for every job class would claim the Model's TaskProcessing task (#258). The script waits for the app, which the
+# operator may tick later.
+COPY record-sheet-worker.sh /
+COPY record-sheet-worker /etc/dinit.d/
+CMD ["dinit", "--system", "--container", "php-fpm", "cron", "taskprocessing-worker", "taskprocessing-worker-2", "record-sheet-worker", "run-exec-commands", "is-nextcloud-online"]
