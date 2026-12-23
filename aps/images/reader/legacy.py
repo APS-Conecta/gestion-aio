@@ -59,7 +59,8 @@ def doc(ole):
     ends = struct.unpack_from(f"<{count + 1}I", table, start + 5)
     if ends[-1] > len(word):  # pieces that say the same bytes many times over
         raise Unreadable("damaged")
-    rows, inside = tables(word, table)
+    data = ole.openstream("Data").read() if ole.exists("Data") else b""
+    rows, inside = tables(word, table, data)
     parts = []
     for index in range(count):
         at = start + 5 + 4 * (count + 1) + 8 * index + 2
@@ -89,42 +90,57 @@ def doc(ole):
     return [(None, plain(found.split("\n")))]
 
 
-def tables(word, table):
+def tables(word, table, data):
     """Where a table's rows end, and where the paragraphs inside one do, as places in `word`: the same character ends
     a cell and a row, and only the paragraph's properties tell them apart ([MS-DOC] 2.4.3)."""
     rows, inside = set(), set()
     start, size = struct.unpack_from("<II", word, 0x0102)
     count = max(0, (size - 4) // 8)
-    for (number,) in struct.iter_unpack(
-        "<I", table[start + 4 * (count + 1) : start + size]
-    ):
+    numbers = table[start + 4 * (count + 1) :][: 4 * count]
+    for (number,) in struct.iter_unpack("<I", numbers[: len(numbers) // 4 * 4]):
         page = word[512 * (number & 0x3FFFFF) :][:512]
-        runs = page[511]
-        for run in range(runs):
-            (stop,) = struct.unpack_from("<I", page, 4 * (run + 1))
-            at = 2 * page[4 * (runs + 1) + 13 * run]
-            if not at:
-                continue
-            length = 2 * page[at] - 1 if page[at] else 2 * page[at + 1]
-            at += 1 if page[at] else 2
-            found = properties(page[at + 2 : at + length])
-            if found.get(0x2417):
-                rows.add(stop)
-            elif found.get(0x2416):
-                inside.add(stop)
+        try:
+            for stop, found in paragraphs(page, data):
+                if found.get(0x2417):
+                    rows.add(stop)
+                elif found.get(0x2416):
+                    inside.add(stop)
+        except (
+            IndexError,
+            struct.error,
+        ):  # a damaged page costs its rows, not the text
+            continue
     return rows, inside
 
 
-def properties(data):
+def paragraphs(page, data):
+    """Each paragraph of a page of properties, as the place where it ends and its properties."""
+    runs = page[511]
+    for run in range(runs):
+        (stop,) = struct.unpack_from("<I", page, 4 * (run + 1))
+        at = 2 * page[4 * (runs + 1) + 13 * run]
+        if at:
+            length = 2 * page[at] - 1 if page[at] else 2 * page[at + 1]
+            at += 1 if page[at] else 2
+            yield stop, properties(page[at + 2 : at + length], data)
+
+
+def properties(listed, data=b""):
     """A paragraph's properties of one byte, by their code, up to its table's measures, which come last."""
     found, at = {}, 0
-    while at + 2 < len(data):
-        (code,) = struct.unpack_from("<H", data, at)
-        found[code] = data[at + 2]
-        size = (1, 1, 2, 4, 2, 2, 1 + data[at + 2], 3)[code >> 13]
+    while at + 2 < len(listed):
+        (code,) = struct.unpack_from("<H", listed, at)
+        if code in (
+            0x6645,
+            0x6646,
+        ):  # too many for the page, as a wide table's: they are in `data`
+            (place,) = struct.unpack_from("<I", listed, at + 2)
+            (length,) = struct.unpack_from("<H", data, place)
+            return found | properties(data[place + 2 :][:length])
         if code == 0xD608:  # the one whose length takes two bytes
             break
-        at += 2 + size
+        found[code] = listed[at + 2]
+        at += 2 + (1, 1, 2, 4, 2, 2, 1 + listed[at + 2], 3)[code >> 13]
     return found
 
 

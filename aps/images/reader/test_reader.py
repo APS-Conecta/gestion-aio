@@ -199,15 +199,15 @@ def doc(pieces, flags=0x0200, rows=(), inside=()):
     for n, (stop, row) in enumerate(marks):
         struct.pack_into("<I", page, 4 * (n + 1), stop)
         page[4 * (len(marks) + 1) + 13 * n] = (400 + 12 * n) // 2
-        # The paragraph's style, one property of two bytes, that it is in a table, and that it ends a row.
-        page[400 + 12 * n : 411 + 12 * n] = b"\x06" + bytes(2) + struct.pack("<HBHB", 0x2416, 1, 0x2417, row) + bytes(2)
+        # The paragraph's style, that it is in a table and that it ends a row; the last row's are in Data, as a wide one's.
+        page[400 + 12 * n : 411 + 12 * n] = b"\x06" + bytes(2) + (struct.pack("<HIxx", 0x6646, 8) if n == len(marks) - 1 else struct.pack("<HBHBxx", 0x2416, 1, 0x2417, row))
     pages = struct.pack("<III", 2048, len(word), len(word) // 512)
     word += page
     table = struct.pack(f"<{len(ends)}I", *ends) + places
     table = b"\x01\x02\x00ab\x02" + struct.pack("<I", len(table)) + table
     struct.pack_into("<II", word, 0x01A2, 0, len(table))
     struct.pack_into("<II", word, 0x0102, len(table), len(pages))
-    return ole({"1Table": table + pages, "WordDocument": bytes(word)})
+    return ole({"1Table": table + pages, "WordDocument": bytes(word), "Data": bytes(8) + struct.pack("<HHBHB", 6, 0x2416, 1, 0x2417, 1)})
 
 def xls(name, rows, times=()):
     record = lambda kind, data: struct.pack("<HH", kind, len(data)) + data
@@ -232,7 +232,7 @@ after = lambda text: utf16(table[: table.index(text)])
 files["oficio.doc"] = doc(["Oficio Nº 5\r".encode("cp1252"), "El plazo es de 10 €, según \x13 HYPERLINK x \x14la guía\x15.\r", "\x93bis\x94\r".encode("latin-1"), table],
     rows=[(3, after("Martes")), (3, after("Uno")), (3, after("Fin"))], inside=[(3, after("Dos"))])
 files["clave.doc"] = doc([b"x"], flags=0x0300)
-files["cortado.doc"] = files["oficio.doc"][:-2500]
+files["cortado.doc"] = files["oficio.doc"][:-7000]
 files["antiguo.ppt"] = ole({"PowerPoint Document": b"x"})
 files["turnos.xls"] = xls("Turnos", [["Lunes", "Rosa", 8], [], [None, "Inés", 2.5]], times=[8.5 / 24, 46086.5])
 files["roto.xls"] = files["turnos.xls"][:1600]

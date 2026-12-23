@@ -220,7 +220,7 @@ def decoded(data, charset=None):
     for encoding in (charset or "utf-8", "utf-8"):
         try:
             return data.decode(encoding)
-        except (LookupError, UnicodeDecodeError):
+        except (LookupError, ValueError):
             continue
     return data.decode("cp1252", "replace")
 
