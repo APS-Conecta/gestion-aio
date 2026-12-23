@@ -7,8 +7,9 @@ checks on amd64 and arm64. The restore onto a new server runs on test builds alo
 run leaves nothing
 that the one command (releases/latest/download/install.sh) installs. That job also waits for each job that
 attaches files to the release (`gh release upload`), so «Latest» carries them all, and it moves the
-mastercontainer's `stable` channel, which AIO's nightly job moves each server to. No other job moves `stable`, and none
-moves `ci`: the rule covers every file of .github/workflows/.
+mastercontainer's `stable` channel, which AIO's nightly job moves each server to. No other job moves `stable`. Only the
+nightly test build's `move-ci` moves `ci`, once every check of that test build passed: the rule covers every file of
+.github/workflows/.
 
 It reads the workflows' jobs as written: each job's `needs`, its `if` and its lines.
 """
@@ -30,6 +31,14 @@ CHECKS = (
 STATUS = re.compile(
     r"\b(always|failure|cancelled)\s*\("
 )  # each lets a job run after a needed job failed
+TEST_CHECKS = (
+    "acceptance",
+    "acceptance-restore",
+    "bootstrap",
+    "certificate",
+    "host-checks",
+    "speech",
+)  # the jobs that check a test build
 PUBLISHES = {
     "--latest",
     "--latest=true",
@@ -40,7 +49,7 @@ MOVES = re.compile(
 )  # a command that points an image tag at an image: the channel it names
 MOVERS = {
     "stable": {(RELEASE, "publish")},
-    "ci": set(),
+    "ci": {(RELEASE, "move-ci")},
 }  # each channel: the (workflow file, job) pairs that may move it
 
 
@@ -103,6 +112,19 @@ def problems(text):
             for job in attaching
             if job not in every[name]["needs"]
         ]
+    movers = [n for n, j in every.items() if "ci" in MOVES.findall(j["text"])]
+    if not movers:
+        found.append("no job moves ci")
+    for name in movers:
+        found += [
+            f"{name} moves the ci channel without waiting for {check}"
+            for check in TEST_CHECKS
+            if check not in every[name]["needs"]
+        ]
+        if STATUS.search(every[name]["if"]):
+            found.append(f"{name} moves the ci channel even when a check failed")
+        if "schedule" not in every[name]["if"]:
+            found.append(f"{name} moves the ci channel outside the nightly run")
     for check in CHECKS:
         if check not in every:
             found.append(f"no job {check} checks the candidate")

@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: 2026 APS Conecta
 # SPDX-License-Identifier: AGPL-3.0-or-later
-# A test build, on a pull request or a dispatch without a version: our five images built from the release commit, the
+# A test build, on a pull request, a nightly run of main or a dispatch without a version: our five images built from the release commit, the
 # official images checked against upstream's v14.4.3 set, the bundle and the pre-release v0.0.0-ci.<run>; then the
 # bootstrap is run from that pre-release on fresh runners and in the clean-machine acceptance run, which then restores
 # a backup onto a new server in a run of its own (a test build's alone, for a release's would take another production
@@ -13,7 +13,7 @@
 # check passed does the candidate become the release «Latest», which the one command installs:
 #   curl -fsSL https://github.com/APS-Conecta/gestion-aio/releases/latest/download/install.sh | sudo bash
 # The same job then moves the mastercontainer's stable channel to the release, and AIO's nightly job moves every server
-# that follows it; no other job moves stable or ci. A candidate that did not pass is withdrawn with its tag.
+# that follows it; only the nightly test build's move-ci job moves ci, once every check of that build passed. A candidate that did not pass is withdrawn with its tag.
 # aps/gates/release.py holds this workflow to these rules.
 name: APS release
 
@@ -35,6 +35,8 @@ on:
       - community-containers/speech/**
       - Containers/mastercontainer/**
       - php/**
+  schedule:
+    - cron: "17 2 * * *" # the nightly test build of main
   workflow_dispatch:
     inputs:
       version:
@@ -521,6 +523,22 @@ jobs:
         run: |
           printf '%s' "$TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
           docker buildx imagetools create --tag "$MASTERCONTAINER:stable" "$PINNED"
+
+  move-ci:
+    name: A green nightly build of main becomes the ci channel, which the test server takes in its own night
+    needs: [images, release, bootstrap, host-checks, speech, certificate, acceptance, acceptance-restore]
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-24.04
+    permissions:
+      packages: write
+    steps:
+      - name: The build's mastercontainer becomes the ci channel
+        env:
+          TOKEN: ${{ github.token }}
+          PINNED: ${{ needs.images.outputs.mastercontainer }}
+        run: |
+          printf '%s' "$TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          docker buildx imagetools create --tag "$MASTERCONTAINER:ci" "$PINNED"
 
   withdraw:
     name: A candidate that did not pass is withdrawn with its tag, so the version can be cut again
