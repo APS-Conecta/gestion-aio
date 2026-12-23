@@ -106,21 +106,20 @@ def main():
     tag = newest(args.repo, args.upstream)
     if not tag or version(tag) <= version(base_tag):
         return 0
-    if (
-        version(tag)[0] != version(base_tag)[0]
-        or nextcloud_major(args.repo, tag) != nextcloud_major(args.repo, base_tag)
-    ):
+    if version(tag)[0] != version(base_tag)[0] or nextcloud_major(
+        args.repo, tag
+    ) != nextcloud_major(args.repo, base_tag):
         print(f"newer major {tag} not taken", file=sys.stderr)
         return 0
     # asked before the merge, so a registry that does not answer leaves the branch as it was
     digests = {
-        s["image"]: digest(args.registry, s["image"])
-        for s in official(args.repo, tag)
+        s["image"]: digest(args.registry, s["image"]) for s in official(args.repo, tag)
     }
     merged = git(args.repo, "merge", "--no-ff", "--no-edit", tag, check=False)
     if merged.returncode:
         files = git(args.repo, "diff", "--name-only", "--diff-filter=U").stdout.split()
-        git(args.repo, "merge", "--abort", check=False)  # a merge git refused to start has none
+        # a merge git refused to start has none to abort
+        git(args.repo, "merge", "--abort", check=False)
         print(f"conflicting_tag={tag}")
         print("conflicts=" + ",".join(files or ["(not a file conflict)"]))
         return 0

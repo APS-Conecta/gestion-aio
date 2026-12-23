@@ -2269,7 +2269,9 @@ class UpstreamMerge(unittest.TestCase):
         self.assertEqual(git(self.fork.name, "rev-parse", "HEAD"), head)
         self.assertEqual(git(self.fork.name, "status", "--porcelain"), "")
 
-    def test_a_merge_git_refuses_to_start_is_named_and_leaves_the_branch_as_it_was(self):
+    def test_a_merge_git_refuses_to_start_is_named_and_leaves_the_branch_as_it_was(
+        self,
+    ):
         self.release("v14.4.4", {"README.md": "4\n"})
         (Path(self.fork.name) / "README.md").write_text("untracked\n")
         head = git(self.fork.name, "rev-parse", "HEAD")
@@ -2286,7 +2288,9 @@ class UpstreamMerge(unittest.TestCase):
         self.assertEqual(self.merge(), "")
         self.assertIn("v15.0.0", self.log)
         self.assertEqual(git(self.fork.name, "rev-parse", "HEAD"), head)
-        self.assertEqual(self.fork_tags(), {**self.pinned, "nextcloud-aio-nextcloud": "v1.0.0"})
+        self.assertEqual(
+            self.fork_tags(), {**self.pinned, "nextcloud-aio-nextcloud": "v1.0.0"}
+        )
 
     def test_a_new_nextcloud_major_is_ignored(self):
         self.release(
