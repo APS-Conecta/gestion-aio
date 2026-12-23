@@ -123,7 +123,7 @@ def problems(text):
         ]
         if STATUS.search(every[name]["if"]):
             found.append(f"{name} moves the ci channel even when a check failed")
-        if "schedule" not in every[name]["if"]:
+        if every[name]["if"].strip() != "github.event_name == 'schedule'":
             found.append(f"{name} moves the ci channel outside the nightly run")
     for check in CHECKS:
         if check not in every:

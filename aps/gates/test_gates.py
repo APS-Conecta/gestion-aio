@@ -1221,7 +1221,7 @@ class ReleaseWorkflowGate(unittest.TestCase):
 
     def test_the_nightly_job_moves_ci_and_no_other_job_does(self):
         text = self.WORKFLOW.read_text(encoding="utf-8")
-        job = text.split(self.MOVE_CI)[1].split("\n  publish:\n")[0]
+        job = text.split(self.MOVE_CI)[1].split("\n  withdraw:\n")[0]
         self.assertIn(":ci", job)
         self.assertEqual(text.count(':ci"'), job.count(':ci"'))
 
@@ -1243,11 +1243,19 @@ class ReleaseWorkflowGate(unittest.TestCase):
         self.assertIn("move-ci moves the ci channel even when a check failed", out)
 
     def test_the_nightly_job_moving_ci_outside_the_nightly_run_fails(self):
-        code, out = self.gate(
-            "if: github.event_name == 'schedule'\n", "if: inputs.version == ''\n"
-        )
-        self.assertEqual(code, 1, out)
-        self.assertIn("move-ci moves the ci channel outside the nightly run", out)
+        for replacement in (
+            "if: inputs.version == ''\n",
+            "if: github.event_name != 'schedule'\n",
+            "if: github.event_name == 'schedule' || inputs.version == ''\n",
+        ):
+            with self.subTest(replacement=replacement):
+                code, out = self.gate(
+                    "if: github.event_name == 'schedule'\n", replacement
+                )
+                self.assertEqual(code, 1, out)
+                self.assertIn(
+                    "move-ci moves the ci channel outside the nightly run", out
+                )
 
     def test_a_workflow_that_never_moves_ci_fails(self):
         move = next(
