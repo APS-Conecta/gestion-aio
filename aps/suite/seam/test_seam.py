@@ -37,15 +37,15 @@ SETTINGS = {
 
 
 @contextmanager
-def aio_stand_in(port, token, certificate, key, seen):
-    """What AIO's settings route answers: SETTINGS to the token in the X-APS-Token header, 401 to any other; each
-    request's path and token header go in `seen`. Serves https on `port` with the given certificate."""
+def aio_stand_in(address, token, certificate, key, seen, answer=SETTINGS):
+    """What AIO's settings route answers: `answer` (SETTINGS) to the token in the X-APS-Token header, 401 to any other; each
+    request's path and token header go in `seen`. Serves https on `address`, a (host, port), with the given certificate."""
 
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):
             seen.append((self.path, self.headers.get("X-APS-Token")))
             right = self.headers.get("X-APS-Token") == token
-            body = json.dumps(SETTINGS).encode() if right else b""
+            body = json.dumps(answer).encode() if right else b""
             self.send_response(200 if right else 401)
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
@@ -54,8 +54,9 @@ def aio_stand_in(port, token, certificate, key, seen):
         def log_message(self, *args):
             pass
 
-    server = HTTPServer(("0.0.0.0", port), Handler)
+    server = HTTPServer(address, Handler)
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.minimum_version = ssl.TLSVersion.TLSv1_2
     context.load_cert_chain(certificate, key)
     server.socket = context.wrap_socket(server.socket, server_side=True)
     threading.Thread(target=server.serve_forever, daemon=True).start()
@@ -64,6 +65,13 @@ def aio_stand_in(port, token, certificate, key, seen):
     finally:
         server.shutdown()
         server.server_close()
+
+
+def bridge_gateway():
+    """The docker bridge's gateway, where `host-gateway` points a container: the one address the stand-in listens on."""
+    return docker(
+        "network", "inspect", "bridge", "--format", "{{(index .IPAM.Config 0).Gateway}}"
+    ).strip()
 
 
 def docker(*args, stdin=None, env=None, check=True):
@@ -85,20 +93,21 @@ class SuiteSeam(unittest.TestCase):
         cls.passwords = {"admin": secrets.token_hex(16)}
         cls.aio_token = secrets.token_hex(24)
         with socket.socket() as free:
-            free.bind(("", 0))
-            cls.aio_port = free.getsockname()[1]
+            free.bind((bridge_gateway(), 0))
+            cls.aio_address = free.getsockname()
         cls.aio_seen = []
         docker(
             "run", "--detach", "--name", cls.name, "--memory", "1g",
             "--add-host", f"{HOST}:host-gateway",
-            "--env", f"AIO_URL={HOST}:{cls.aio_port}", "--env", "AIO_TOKEN",
+            "--env", f"AIO_URL={HOST}:{cls.aio_address[1]}", "--env", "AIO_TOKEN",
             "--volume", f"{SUITE}:/var/www/html/custom_apps/{APP}:ro",
             "--env", "SQLITE_DATABASE=nextcloud", "--env", "NEXTCLOUD_ADMIN_USER=admin", "--env", "NEXTCLOUD_ADMIN_PASSWORD",
             IMAGE,
             env={"NEXTCLOUD_ADMIN_PASSWORD": cls.passwords["admin"], "AIO_TOKEN": cls.aio_token},
         )  # fmt: skip
         cls.addClassCleanup(docker, "rm", "--force", "--volumes", cls.name)
-        # The stand-in's certificate is the only one Nextcloud trusts for it, as a release trusts AIO's.
+        # The stand-in's certificate is the only one Nextcloud trusts for it, imported as the Provisionador's certificates
+        # step imports the root that signs AIO's page.
         certs = Path(tempfile.mkdtemp())
         cls.addClassCleanup(shutil.rmtree, certs)
         cls.certificate, cls.key = certs / "aio.pem", certs / "aio.key"
@@ -203,7 +212,7 @@ class SuiteSeam(unittest.TestCase):
 
     def stand_in(self):
         return aio_stand_in(
-            self.aio_port, self.aio_token, self.certificate, self.key, self.aio_seen
+            self.aio_address, self.aio_token, self.certificate, self.key, self.aio_seen
         )
 
     def test_an_administrator_reads_aios_settings_through_its_token(self):
@@ -221,10 +230,20 @@ class SuiteSeam(unittest.TestCase):
         self.assertEqual("No se pudo leer la configuración de AIO.", data["message"])
         self.assertNotIn(self.aio_token, json.dumps(data))
 
-    def test_an_answer_that_lacks_a_setting_is_the_same_error(self):
+    def test_aio_refusing_the_token_is_the_same_error(self):
         # AIO answering a token it does not hold (401, no body) is not a reading.
         wrong = secrets.token_hex(24)
-        with aio_stand_in(self.aio_port, wrong, self.certificate, self.key, []):
+        with aio_stand_in(self.aio_address, wrong, self.certificate, self.key, []):
+            status, _ = self.ocs("admin", f"/apps/{APP}/api/v1/aio-settings")
+        self.assertEqual(502, status)
+
+    def test_an_answer_that_lacks_a_setting_is_the_same_error(self):
+        incomplete = json.dumps(
+            {k: v for k, v in SETTINGS.items() if k != "daily_backup"}
+        )
+        with aio_stand_in(
+            self.aio_address, self.aio_token, self.certificate, self.key, [], incomplete
+        ):
             status, _ = self.ocs("admin", f"/apps/{APP}/api/v1/aio-settings")
         self.assertEqual(502, status)
 

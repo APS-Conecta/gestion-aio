@@ -556,6 +556,15 @@ set -eu
 for ca in /usr/local/share/ca-certificates/*.crt; do php /var/www/html/occ security:certificates:import "$ca"; done
 """
 
+# In the Nextcloud container: the root that signs AIO's page certificate, read from stdin, imported into Nextcloud's
+# trusted certificates, so the suite app's call to AIO verifies it in a release as in a test build.
+AIO_ROOT = r"""
+set -eu
+cat > /tmp/aio-root.crt
+php /var/www/html/occ security:certificates:import /tmp/aio-root.crt
+rm -f /tmp/aio-root.crt
+"""
+
 
 def downloads(listed, downloading):
     """A reader of AIO's start answer, given its text so far each time more arrives: it hands `downloading` each
@@ -1030,11 +1039,14 @@ class Suite:
 
     def trust_cacerts(self):
         """Nextcloud's own requests trust the CAs that AIO's folder of trusted CAs holds, as Talk does; a release has
-        none."""
+        none; so does the root that signs AIO's own page, in a release as in a test build."""
+        failed = OCC_FAILED.format("security:certificates:import")
+        self.execute(NEXTCLOUD, ("sh", "-c", CACERTS, "sh"), failed=failed)
         self.execute(
             NEXTCLOUD,
-            ("sh", "-c", CACERTS, "sh"),
-            failed=OCC_FAILED.format("security:certificates:import"),
+            ("sh", "-c", AIO_ROOT, "sh"),
+            self.mastercontainer("cat", AIO_AUTHORITY),
+            failed,
         )
 
     def secrets(self):
@@ -2236,7 +2248,7 @@ class FakeSuite:
         self._outage_guard("nextcloud")
         if "cacerts" in self.down:
             raise Unreachable(OCC_FAILED.format("security:certificates:import"))
-        self.trusted = list(self.cacerts)
+        self.trusted = [*self.cacerts, "aio-root.crt"]
 
     def secrets(self):
         self._outage_guard()
