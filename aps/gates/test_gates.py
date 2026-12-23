@@ -466,6 +466,7 @@ class NovedadesNotes(unittest.TestCase):
         gh.chmod(0o755)
         result = subprocess.run(
             ["bash", str(NOTES)],
+            check=False,
             cwd=self.repo.path,
             capture_output=True,
             text=True,
