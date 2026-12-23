@@ -45,7 +45,7 @@ SCREENS = {
     "intravox": ("heading", "Inicio"),
     "epidemiologia": ("navigation", "Epidemiología"),
     "territorio": ("combobox", "Buscar lugares, activos o calles"),
-    "farmacia": ("navigation", "Farmacia"),
+    "farmacia": ("group", "Vista"),
     "estadistica": ("navigation", "Estadística"),
     "totem": ("navigation", "Totem"),
     "recursos_humanos": ("heading", "Mis días"),
