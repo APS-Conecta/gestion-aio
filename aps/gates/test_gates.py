@@ -2099,6 +2099,109 @@ class BootstrapRefusals(unittest.TestCase):
         )
 
 
+class UpstreamMerge(unittest.TestCase):
+    """The nightly merge of upstream AIO's patch tags (aps/release/upstream/merge.py)."""
+
+    DOCKERFILE = "FROM php\nENV NEXTCLOUD_VERSION={}\n"
+    DIGESTS = "nextcloud sha256:{}\nborg sha256:{}\n"
+
+    def setUp(self):
+        self.upstream = Repo(
+            {
+                "Containers/nextcloud/Dockerfile": self.DOCKERFILE.format("34.0.5"),
+                "php/containers.json": self.DIGESTS.format("a1", "b1"),
+            }
+        )
+        self.addCleanup(self.upstream.close)
+        git(self.upstream.path, "tag", "-d", "v0.0.1")
+        git(self.upstream.path, "tag", "v14.4.3")
+        self.fork = tempfile.TemporaryDirectory()
+        self.addCleanup(self.fork.cleanup)
+        git(self.fork.name, "clone", "-q", str(self.upstream.path), ".")
+        git(self.fork.name, "config", "user.email", "t@example.org")
+        git(self.fork.name, "config", "user.name", "t")
+        self.write_fork(
+            {
+                "aps/keep-list.txt": f"# base: {self.upstream.base} upstream fixture v14.4.3\n"
+                "aps/ APS layer\n"
+            }
+        )
+
+    def write_fork(self, files):
+        for name, text in files.items():
+            (Path(self.fork.name) / name).parent.mkdir(parents=True, exist_ok=True)
+            (Path(self.fork.name) / name).write_text(text)
+        git(self.fork.name, "add", "-A")
+        git(self.fork.name, "commit", "-q", "-m", "fork")
+
+    def release(self, tag, files):
+        self.upstream.write(files)
+        sha = self.upstream.commit()
+        git(self.upstream.path, "tag", tag)
+        return sha
+
+    def merge(self):
+        r = subprocess.run(
+            [
+                sys.executable,
+                "-I",
+                str(REPO / "aps/release/upstream/merge.py"),
+                "--repo",
+                self.fork.name,
+                "--upstream",
+                str(self.upstream.path),
+            ],
+            capture_output=True,
+            check=False,
+            text=True,
+        )
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return r.stdout
+
+    def test_a_newer_patch_tag_moves_the_digests_and_the_base(self):
+        self.write_fork({"php/other.php": "ours\n"})
+        self.release(
+            "v14.4.4", {"php/containers.json": self.DIGESTS.format("a2", "b1")}
+        )
+        sha = self.release(
+            "v14.10.0", {"php/containers.json": self.DIGESTS.format("a3", "b1")}
+        )
+        self.assertEqual(self.merge(), "tag=v14.10.0\n")
+        fork = Path(self.fork.name)
+        self.assertEqual(
+            (fork / "php/containers.json").read_text(), self.DIGESTS.format("a3", "b1")
+        )
+        self.assertEqual((fork / "php/other.php").read_text(), "ours\n")
+        self.assertIn(
+            f"# base: {sha} upstream fixture v14.10.0\n",
+            (fork / "aps/keep-list.txt").read_text(),
+        )
+
+    def test_a_conflicting_tag_is_named_and_leaves_the_branch_as_it_was(self):
+        self.write_fork({"php/containers.json": self.DIGESTS.format("a1", "ours")})
+        self.release(
+            "v14.4.4", {"php/containers.json": self.DIGESTS.format("a1", "b2")}
+        )
+        head = git(self.fork.name, "rev-parse", "HEAD")
+        self.assertEqual(
+            self.merge(), "conflicting_tag=v14.4.4\nconflicts=php/containers.json\n"
+        )
+        self.assertEqual(git(self.fork.name, "rev-parse", "HEAD"), head)
+        self.assertEqual(git(self.fork.name, "status", "--porcelain"), "")
+
+    def test_a_new_aio_major_or_nextcloud_major_is_ignored(self):
+        self.release(
+            "v15.0.0", {"php/containers.json": self.DIGESTS.format("a2", "b2")}
+        )
+        self.release(
+            "v14.4.4",
+            {"Containers/nextcloud/Dockerfile": self.DOCKERFILE.format("35.0.0")},
+        )
+        head = git(self.fork.name, "rev-parse", "HEAD")
+        self.assertEqual(self.merge(), "")
+        self.assertEqual(git(self.fork.name, "rev-parse", "HEAD"), head)
+
+
 class IssueForms(unittest.TestCase):
     """The Site opens each form by its file name, and a repo's own forms hide the org's (APS-Conecta/sitio#1)."""
 
