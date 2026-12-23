@@ -6521,7 +6521,16 @@ class LocalAI(InstallTest):
         self.install()
         self.until("done")
         self.assertEqual(self.delegations(), once)
+        self.assertEqual(self.browser.request("POST", "/api/close", {})[0], 200)
+        self.stop()
+        checked = len(self.suite.commands)
         self.assertEqual(self.upgrade(), 0)
+        self.start()  # the Provisionador resumes the install by itself
+        self.browser = self.operator()
+        self.until("done")
+        self.assertIn(
+            ("admin-delegation:show", "--output=json"), self.suite.commands[checked:]
+        )
         self.assertEqual(self.delegations(), once)
 
     def test_a_missing_delegation_turns_the_check_red_and_reintentar_gives_it_again(
