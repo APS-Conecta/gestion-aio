@@ -12,9 +12,12 @@ It prints `key=value` lines for the workflow's output file: `tag=<tag>` when the
 """
 
 import argparse
+import json
 import re
 import subprocess
 import sys
+import urllib.parse
+import urllib.request
 from pathlib import Path
 
 KEEP_LIST = "aps/keep-list.txt"
@@ -22,6 +25,14 @@ UPSTREAM = "https://github.com/nextcloud/all-in-one.git"
 TAG = re.compile(r"refs/tags/v(\d+)\.(\d+)\.(\d+)$")
 NEXTCLOUD = re.compile(r"(?m)^ENV NEXTCLOUD_VERSION=(\d+)\.")
 NEXTCLOUD_DOCKERFILE = "Containers/nextcloud/Dockerfile"
+IMAGE_LINE = re.compile(r'^      "image": "([^"]+)"')
+CONTAINERS = "php/containers.json"
+REGISTRY = "https://ghcr.io"
+OURS = "ghcr.io/aps-conecta/"  # our images: each release builds and pins them
+MANIFESTS = (
+    "application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json, "
+    "application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json"
+)
 
 
 def git(repo, *args, check=True):
@@ -38,6 +49,27 @@ def nextcloud_major(repo, tag):
     return NEXTCLOUD.search(git(repo, "show", f"{tag}:{NEXTCLOUD_DOCKERFILE}").stdout)[
         1
     ]
+
+
+def digest(registry, image, tag):
+    """The sha256 digest the registry serves for `image:tag`, asked anonymously."""
+    name = image.split("/", 1)[1]
+    scope = urllib.parse.quote(f"repository:{name}:pull")
+    with urllib.request.urlopen(f"{registry}/token?scope={scope}", timeout=60) as r:
+        token = json.load(r)["token"]
+    request = urllib.request.Request(
+        f"{registry}/v2/{name}/manifests/{tag}",
+        method="HEAD",
+        headers={"Authorization": f"Bearer {token}", "Accept": MANIFESTS},
+    )
+    with urllib.request.urlopen(request, timeout=60) as r:
+        return r.headers["Docker-Content-Digest"]
+
+
+def official(repo, tag):
+    """The services of upstream's container list at `tag` that are not our own images."""
+    listed = json.loads(git(repo, "show", f"{tag}:{CONTAINERS}").stdout)
+    return [s for s in listed["aio_services_v1"] if not s["image"].startswith(OURS)]
 
 
 def candidates(repo, upstream, base_tag):
@@ -59,6 +91,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--repo", default=".")
     parser.add_argument("--upstream", default=UPSTREAM)
+    parser.add_argument("--registry", default=REGISTRY)
     args = parser.parse_args()
     keep_list = Path(args.repo) / KEEP_LIST
     header = re.search(r"(?m)^# base: (\S+) (.*) (\S+)$", keep_list.read_text())
@@ -82,6 +115,11 @@ def main():
     )
     if not tag:
         return 0
+    # asked before the merge, so a registry that does not answer leaves the branch as it was
+    digests = {
+        s["image"]: digest(args.registry, s["image"], tag)
+        for s in official(args.repo, tag)
+    }
     merged = git(args.repo, "merge", "--no-ff", "--no-edit", tag, check=False)
     if merged.returncode:
         files = git(args.repo, "diff", "--name-only", "--diff-filter=U").stdout.split()
@@ -89,6 +127,16 @@ def main():
         print(f"conflicting_tag={tag}")
         print("conflicts=" + ",".join(files or ["(not a file conflict)"]))
         return 0
+    containers = Path(args.repo) / CONTAINERS
+    lines = containers.read_text().splitlines(keepends=True)
+    tag_line = None
+    for i, line in enumerate(lines):
+        if line.startswith('      "image_tag": '):
+            tag_line = i
+        elif (m := IMAGE_LINE.match(line)) and m[1] in digests:
+            # a service lists its image_tag before its image
+            lines[tag_line] = f'      "image_tag": "{digests[m[1]]}",\n'
+    containers.write_text("".join(lines))
     sha = git(args.repo, "rev-parse", f"{tag}^{{commit}}").stdout.strip()
     keep_list.write_text(
         keep_list.read_text().replace(header[0], f"# base: {sha} {header[2]} {tag}")
