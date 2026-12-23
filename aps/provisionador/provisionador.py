@@ -908,7 +908,8 @@ class Provisionador:
                 if "model" in body:
                     s["model"] = model
                 if changed:
-                    s["install"]["steps"]["local_ai"] = {"status": "pending"}
+                    for name in ("local_ai", "account_groups"):  # «IA» makes accounts
+                        s["install"]["steps"][name] = {"status": "pending"}
                     s["install"]["listo"] = False
                     runner.add_line(s["install"], AI_LINE[on] if turned else MODEL_LINE)
             if changed:
