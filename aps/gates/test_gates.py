@@ -2110,9 +2110,7 @@ class FakeRegistry:
                 self.wfile.write(b'{"token": "t"}')
 
             def do_HEAD(self):
-                image, tag = re.fullmatch(
-                    r"/v2/(.+)/manifests/(.+)", self.path
-                ).groups()
+                image, _, tag = self.path.removeprefix("/v2/").rpartition("/manifests/")
                 self.send_response(200)
                 self.send_header("Docker-Content-Digest", digests[(image, tag)])
                 self.end_headers()
