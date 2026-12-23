@@ -28,30 +28,46 @@ The declaration of every path where this repo differs from upstream, each with a
 conformance gate enforces it.
 
 **Suite release**:
-A published version of this repo: bootstrap (carrying its bundle's checksum), our images, the pins of the official images, of
-Ollama's image and of every Model of its list, theme and data.
-It contains no apps. No release carries a per-app screenshot (#220): the acceptance run's checks attach their own
+One tested set, published as a version of this repo: our master container, our thin Nextcloud image (which carries our
+apps at pinned versions, the theme and the Suite app), Caddy, Borg and Speech images, and a small address container, all
+pinned by digest and signed at build, with the pins of Ollama's image and of every Model of its list. A server takes it
+only through its channel. No release carries a per-app screenshot (#220): the acceptance run's checks attach their own
 screenshots as their evidence.
 
 **Suite app** («Administración de la suite», `aps_suite`):
 The Nextcloud app of this repo (aps/suite), built into our thin Nextcloud image and enabled at every start. Only an
-administrator reaches it; its OCS API reports the Suite release's version.
+administrator reaches it; its OCS API reports the Suite release's version. Its admin section is «Administración de la
+suite», where an administrator manages the suite in one place.
 
 **Release candidate** (candidata):
 A Suite release before its clean-machine acceptance run: a pre-release under its version, never «Latest». It becomes the
 release «Latest» once every check passes, and is withdrawn otherwise.
 
 **Upgrade** (actualización):
-Rerunning the one command on an installed server moves it to the latest release: the bundle and the mastercontainer move to
-it, the suite stops, every install step but the people's runs again (their Users page owns them), keeping the group admins
-and folder grants administrators added after «Listo» (but for IntraVox's own groups, which the suite never
-uses), the files disk with AIO's data folder on it, and the backup destination AIO holds, which
-an administrator may have changed on AIO's page, and the reopened wizard shows the reconcile to «Listo». Between releases, AIO's nightly job — on, after the 06:00 UTC backup — keeps the containers on the
-release's pins, and the manifest's store apps update nightly, each by its id and no other app (an own or fork app
-moves only with a release, never with the store's copy of its id, whatever upstream publishes: the store gate,
-aps/gates/store.py, on every PR and nightly, fails while the store offers a fork's id above that fork's newest App
-release for the release's Nextcloud version — for AIO's Nextcloud entrypoint still updates every app on
-Saturdays).
+A server moves to a newer Suite release through AIO's own nightly job on its channel: backup, update, start, inside the
+ventana nocturna and with no wizard. AIO's Nextcloud start still updates every app the store offers above the
+installed version, so the store gate (aps/gates/store.py) fails while the store offers a fork app's id above that
+fork's newest App release. Rerunning the one command with a newer release starts the same update at once. An
+Upgrade never deletes files, accounts, the database, volumes or backups, and keeps the settings an administrator changed
+after the install, except the safety list the Suite app sets again after every update. A server that missed nights runs
+each release's steps in turn. ADR 0007 records why.
+
+**Channel** (canal):
+The tag of the master container a server follows: `stable` for establishments, `ci` for the test server. `ci` moves
+with the nightly test build of main once its checks pass; `stable` moves to a release one day after it became «Latest»,
+or the same night when the owner marked it urgent, and never back.
+
+**Ventana nocturna**:
+The night hour AIO's backup time sets, 02:00 Chile time by default, in which the nightly backup, the Upgrade and the
+restart happen. An administrator moves it in «Administración de la suite».
+
+**En mantenimiento**:
+The branded page our Caddy front shows, with the expected return time, while the suite is stopped in the ventana
+nocturna. If the suite does not answer after the window, it shows «La suite no pudo volver a iniciar» and points to AIO's
+emergency door.
+
+**Mi equipo**:
+The Suite app's page where a jefatura manages only their own team, without being a Nextcloud administrator.
 
 **Test establishment** (establecimiento de prueba):
 APS Conecta's own entries beside the DEIS register, under codes outside DEIS's. «Centro» never lists them, and only
@@ -237,10 +253,12 @@ and fork app against it before unpacking it.
 
 **Suite manifest**:
 The only list of the apps the suite adds, and of the forks that replace a component's app; the other components' apps
-come with AIO's switches, and «IA»'s app and connector with its step.
+come with AIO's switches, and «IA»'s app and connector with its step. The pin file replaces it, and it goes when the last
+Provisionador step that reads it is ported.
 
 **Lock file**:
-The per-server record of the installed app tags.
+The per-server record of the installed app tags. The thin Nextcloud image, which carries each app at its pinned version,
+replaces it, and it goes with the Suite manifest.
 
 **Brand token file** (ficha de tokens de marca):
 The one committed source of the palette and the font pairing, by role. No other file carries a brand colour; the theme
