@@ -4,8 +4,7 @@
 """Full-text search as staff use it: a person whose username has a dot, as cargo accounts' do, uploads a document
 after the install, and Nextcloud's search finds it through full-text search by a word only its text holds. Vanilla's
 index job indexes it; AIO's cron runs that job every 12 minutes, and the check runs it at once instead of waiting. The
-person then searches that word from the top bar, and full-text search lists the document there. The browser step waits on the search's state — its «Buscando …» note clears before
-its results are read — and carries the page's console story, printed when it fails (#216)."""
+person then searches that word from the top bar, and full-text search lists the document there. The browser step waits on the search's state, its results section, and carries the page's console story, printed when it fails (#216)."""
 
 import io
 import json
@@ -61,6 +60,28 @@ def docx(text):
     return packed.getvalue()
 
 
+def answered(asked, response):
+    """Record the status and time to answer of a unified-search request."""
+    if response.request in asked:
+        asked[response.request][1:] = [response.status, time.monotonic()]
+
+
+def report(asked):
+    """Each unified-search request with its status and time to answer, or «no answer»."""
+    return [
+        f"{request.url.split('/search/providers/')[1].split('?')[0]}: "
+        + (f"{status} in {end - start:.1f} s" if status else "no answer")
+        for request, (start, status, end) in asked.items()
+    ] or ["no request sent"]
+
+
+def verdict(asked):
+    """Why the results section did not show: the search stalled, or every request answered."""
+    if asked and all(status for _, status, _ in asked.values()):
+        return "the results section never rendered"
+    return "the search stalled"
+
+
 suite = f"https://{suite_name()}"
 password = person(USER, "Prueba Búsqueda")
 word = (
@@ -100,17 +121,29 @@ while True:
 with chromium() as browser:
     page = signed_in(browser, suite, USER, password)
     console = faults(page)
+    asked = {}  # each unified-search request the page sends: its start time, status and end time
+    page.on(
+        "request",
+        lambda request: (
+            "/search/providers/" in request.url
+            and asked.setdefault(request, [time.monotonic(), None, None])
+        ),
+    )
+    page.on("response", lambda response: answered(asked, response))
     try:
         page.click(".unified-search-input__button")  # the top bar's search
         page.get_by_role("dialog").get_by_role("textbox").first.fill(word)
-        # The search's state, not a clock (#151, #216): its «Buscando …» note clears before
-        # its results are read, so a stalled search fails naming the stall.
-        expect(page.get_by_text("Buscando …")).to_be_hidden(timeout=90_000)
-        expect(page.locator(f'[aria-labelledby="{HEADING}"]')).to_contain_text(
-            FILE, timeout=60_000
-        )
+        # The search's state, not a clock (#151, #216, #223): the results section appears, or the failure says
+        # whether a request got no answer (the search stalled) or every one answered (the section never rendered).
+        try:
+            expect(page.locator(f'[aria-labelledby="{HEADING}"]')).to_contain_text(
+                FILE, timeout=90_000
+            )
+        except AssertionError:
+            raise AssertionError(verdict(asked)) from None
         expect(page.locator(f"#{HEADING}")).to_have_text("Búsqueda de texto completo")
     except AssertionError:
+        print(f"the page's unified-search requests: {report(asked)}", file=sys.stderr)
         print(f"the page's console, as the search failed: {console}", file=sys.stderr)
         raise
     if console:
