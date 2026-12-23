@@ -2,10 +2,12 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """Merge upstream AIO's newest patch tag in our major into the checked-out branch.
 
-Reads the keep-list's `# base:` header for the tag we follow, and takes the newest upstream tag that has the same AIO
-major and the same Nextcloud major (the `NEXTCLOUD_VERSION` of Containers/nextcloud/Dockerfile): a new major of
-either is never taken. The merge moves the official images' digests in php/containers.json, and the header moves to the
-new tag. A merge that conflicts is aborted and leaves the branch as it was.
+Reads the keep-list's `# base:` header for the tag we follow, and takes upstream's newest release tag when it has the
+same AIO major and the same Nextcloud major (the `NEXTCLOUD_VERSION` of Containers/nextcloud/Dockerfile): a new major
+of either is never taken. Upstream publishes its official images only under the channel tag `latest`, which holds
+the newest release's images, so no older tag is taken. The merge moves the official images' digests in
+php/containers.json, and the header moves to the new tag. A merge that conflicts is aborted and leaves the branch as
+it was.
 
 It prints `key=value` lines for the workflow's output file: `tag=<tag>` when the branch took a tag, and
 `conflicting_tag=<tag>` and `conflicts=<files>` (comma separated) when the merge of that tag conflicts. It prints nothing when no tag is newer.
@@ -28,6 +30,7 @@ NEXTCLOUD_DOCKERFILE = "Containers/nextcloud/Dockerfile"
 IMAGE_LINE = re.compile(r'^      "image": "([^"]+)"')
 CONTAINERS = "php/containers.json"
 REGISTRY = "https://ghcr.io"
+CHANNEL = "latest"  # the tag upstream's containers.json resolves for its images
 OURS = "ghcr.io/aps-conecta/"  # our images: each release builds and pins them
 MANIFESTS = (
     "application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json, "
@@ -51,7 +54,7 @@ def nextcloud_major(repo, tag):
     ]
 
 
-def digest(registry, image, tag):
+def digest(registry, image, tag=CHANNEL):
     """The sha256 digest the registry serves for `image:tag`, asked anonymously."""
     name = image.split("/", 1)[1]
     scope = urllib.parse.quote(f"repository:{name}:pull")
@@ -72,19 +75,15 @@ def official(repo, tag):
     return [s for s in listed["aio_services_v1"] if not s["image"].startswith(OURS)]
 
 
-def candidates(repo, upstream, base_tag):
-    """Upstream's tags newer than `base_tag` with its AIO major, newest first."""
+def newest(repo, upstream):
+    """Upstream's newest release tag of all majors."""
     refs = git(repo, "ls-remote", "--tags", upstream, "refs/tags/v*").stdout
-    found = {
+    found = [
         tuple(int(n) for n in m.groups())
         for line in refs.splitlines()
         if (m := TAG.search(line.split("\t")[1]))
-    }
-    return [
-        "v" + ".".join(map(str, v))
-        for v in sorted(found, reverse=True)
-        if v[0] == version(base_tag)[0] and v > version(base_tag)
     ]
+    return "v" + ".".join(map(str, max(found))) if found else None
 
 
 def main():
@@ -104,26 +103,24 @@ def main():
         args.upstream,
         "refs/tags/v*:refs/tags/v*",
     )
-    current = nextcloud_major(args.repo, base_tag)
-    tag = next(
-        (
-            t
-            for t in candidates(args.repo, args.upstream, base_tag)
-            if nextcloud_major(args.repo, t) == current
-        ),
-        None,
-    )
-    if not tag:
+    tag = newest(args.repo, args.upstream)
+    if not tag or version(tag) <= version(base_tag):
+        return 0
+    if (
+        version(tag)[0] != version(base_tag)[0]
+        or nextcloud_major(args.repo, tag) != nextcloud_major(args.repo, base_tag)
+    ):
+        print(f"newer major {tag} not taken", file=sys.stderr)
         return 0
     # asked before the merge, so a registry that does not answer leaves the branch as it was
     digests = {
-        s["image"]: digest(args.registry, s["image"], tag)
+        s["image"]: digest(args.registry, s["image"])
         for s in official(args.repo, tag)
     }
     merged = git(args.repo, "merge", "--no-ff", "--no-edit", tag, check=False)
     if merged.returncode:
         files = git(args.repo, "diff", "--name-only", "--diff-filter=U").stdout.split()
-        git(args.repo, "merge", "--abort")
+        git(args.repo, "merge", "--abort", check=False)  # a merge git refused to start has none
         print(f"conflicting_tag={tag}")
         print("conflicts=" + ",".join(files or ["(not a file conflict)"]))
         return 0

@@ -2100,7 +2100,7 @@ class BootstrapRefusals(unittest.TestCase):
 
 
 class FakeRegistry:
-    """A registry that serves each image's digest for the tag asked, over HTTP like ghcr.io."""
+    """A registry that serves each image's digest for the tag asked and answers 404 for any other, over HTTP like ghcr.io."""
 
     def __init__(self, digests):
         class Handler(http.server.BaseHTTPRequestHandler):
@@ -2111,8 +2111,10 @@ class FakeRegistry:
 
             def do_HEAD(self):
                 image, _, tag = self.path.removeprefix("/v2/").rpartition("/manifests/")
-                self.send_response(200)
-                self.send_header("Docker-Content-Digest", digests[(image, tag)])
+                found = digests.get((image, tag))
+                self.send_response(200 if found else 404)
+                if found:
+                    self.send_header("Docker-Content-Digest", found)
                 self.end_headers()
 
             def log_message(self, *args):
@@ -2186,12 +2188,8 @@ class UpstreamMerge(unittest.TestCase):
             }
         )
         self.served = {
-            (image, tag): f"sha256:{n:064x}"
-            for n, (image, tag) in enumerate(
-                (image, tag)
-                for image in self.OFFICIAL.values()
-                for tag in ("v14.4.4", "v14.10.0")
-            )
+            (image, "latest"): f"sha256:{n:064x}"
+            for n, image in enumerate(self.OFFICIAL.values())
         }
         self.registry = FakeRegistry(self.served)
         self.addCleanup(self.registry.close)
@@ -2227,6 +2225,7 @@ class UpstreamMerge(unittest.TestCase):
             text=True,
         )
         self.assertEqual(r.returncode, 0, r.stderr)
+        self.log = r.stderr
         return r.stdout
 
     def fork_tags(self):
@@ -2243,7 +2242,7 @@ class UpstreamMerge(unittest.TestCase):
             self.fork_tags(),
             {
                 **{
-                    container: self.served[(image, "v14.10.0")]
+                    container: self.served[(image, "latest")]
                     for container, image in self.OFFICIAL.items()
                 },
                 "nextcloud-aio-nextcloud": "v1.0.0",
@@ -2270,8 +2269,26 @@ class UpstreamMerge(unittest.TestCase):
         self.assertEqual(git(self.fork.name, "rev-parse", "HEAD"), head)
         self.assertEqual(git(self.fork.name, "status", "--porcelain"), "")
 
-    def test_a_new_aio_major_or_nextcloud_major_is_ignored(self):
+    def test_a_merge_git_refuses_to_start_is_named_and_leaves_the_branch_as_it_was(self):
+        self.release("v14.4.4", {"README.md": "4\n"})
+        (Path(self.fork.name) / "README.md").write_text("untracked\n")
+        head = git(self.fork.name, "rev-parse", "HEAD")
+        self.assertEqual(
+            self.merge(),
+            "conflicting_tag=v14.4.4\nconflicts=(not a file conflict)\n",
+        )
+        self.assertEqual(git(self.fork.name, "rev-parse", "HEAD"), head)
+
+    def test_a_new_aio_major_is_ignored(self):
+        self.release("v14.4.4", {"README.md": "4\n"})
         self.release("v15.0.0", {"README.md": "15\n"})
+        head = git(self.fork.name, "rev-parse", "HEAD")
+        self.assertEqual(self.merge(), "")
+        self.assertIn("v15.0.0", self.log)
+        self.assertEqual(git(self.fork.name, "rev-parse", "HEAD"), head)
+        self.assertEqual(self.fork_tags(), {**self.pinned, "nextcloud-aio-nextcloud": "v1.0.0"})
+
+    def test_a_new_nextcloud_major_is_ignored(self):
         self.release(
             "v14.4.4",
             {"Containers/nextcloud/Dockerfile": self.DOCKERFILE.format("35.0.0")},

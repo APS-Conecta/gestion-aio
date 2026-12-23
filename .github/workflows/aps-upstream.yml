@@ -47,7 +47,11 @@ jobs:
           git push origin "HEAD:refs/heads/$branch"
           pr=$(gh pr create --head "$branch" --base main --title "chore(release): merge upstream AIO $TAG" \
             --body "Merges upstream AIO $TAG. The official images' digests move to that tag's set; the pull request merges itself once every check is green.")
-          sleep 60 # the checks register on the pull request
+          for _ in $(seq 10); do # the checks register on the pull request
+            [ -n "$(gh pr checks "$pr" --json name --jq '.[].name')" ] && break
+            sleep 30
+          done
+          [ -n "$(gh pr checks "$pr" --json name --jq '.[].name')" ] || { echo "no check registered" >&2; exit 1; }
           gh pr checks "$pr" --watch --interval 60
           gh pr merge "$pr" --merge
       - name: Open an issue for a tag that conflicts
