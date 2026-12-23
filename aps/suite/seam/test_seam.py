@@ -8,10 +8,17 @@ that runs this test; the container has a memory ceiling and is removed when the 
 import json
 import os
 import secrets
+import shutil
+import socket
+import ssl
 import subprocess
+import tempfile
+import threading
 import time
 import unittest
 import xml.etree.ElementTree as ET
+from contextlib import contextmanager
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
 SUITE = Path(__file__).resolve().parents[1]
@@ -19,6 +26,40 @@ SUITE = Path(__file__).resolve().parents[1]
 IMAGE = "nextcloud:34.0.5-apache@sha256:d8ad0b77c863611b9fab6e72a82a5d35fbcb218b660f9f20fec9941a50806281"
 APP = "aps_suite"
 OCS = "http://localhost/ocs/v2.php"
+
+
+HOST = "host.docker.internal"  # how the throwaway Nextcloud reaches this test's AIO stand-in
+SETTINGS = {"daily_backup_time": "06:00", "automatic_updates": True, "daily_backup": True}
+
+
+@contextmanager
+def aio_stand_in(port, token, certificate, key, seen):
+    """What AIO's settings route answers: SETTINGS to the token in the X-APS-Token header, 401 to any other; each
+    request's path and token header go in `seen`. Serves https on `port` with the given certificate."""
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            seen.append((self.path, self.headers.get("X-APS-Token")))
+            right = self.headers.get("X-APS-Token") == token
+            body = json.dumps(SETTINGS).encode() if right else b""
+            self.send_response(200 if right else 401)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args):
+            pass
+
+    server = HTTPServer(("0.0.0.0", port), Handler)
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.load_cert_chain(certificate, key)
+    server.socket = context.wrap_socket(server.socket, server_side=True)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        yield
+    finally:
+        server.shutdown()
+        server.server_close()
 
 
 def docker(*args, stdin=None, env=None, check=True):
@@ -38,14 +79,30 @@ class SuiteSeam(unittest.TestCase):
     def setUpClass(cls):
         cls.name = f"aps-suite-seam-{secrets.token_hex(4)}"
         cls.passwords = {"admin": secrets.token_hex(16)}
+        cls.aio_token = secrets.token_hex(24)
+        with socket.socket() as free:
+            free.bind(("", 0))
+            cls.aio_port = free.getsockname()[1]
+        cls.aio_seen = []
         docker(
             "run", "--detach", "--name", cls.name, "--memory", "1g",
+            "--add-host", f"{HOST}:host-gateway",
+            "--env", f"AIO_URL={HOST}:{cls.aio_port}", "--env", "AIO_TOKEN",
             "--volume", f"{SUITE}:/var/www/html/custom_apps/{APP}:ro",
             "--env", "SQLITE_DATABASE=nextcloud", "--env", "NEXTCLOUD_ADMIN_USER=admin", "--env", "NEXTCLOUD_ADMIN_PASSWORD",
             IMAGE,
-            env={"NEXTCLOUD_ADMIN_PASSWORD": cls.passwords["admin"]},
+            env={"NEXTCLOUD_ADMIN_PASSWORD": cls.passwords["admin"], "AIO_TOKEN": cls.aio_token},
         )  # fmt: skip
         cls.addClassCleanup(docker, "rm", "--force", "--volumes", cls.name)
+        # The stand-in's certificate is the only one Nextcloud trusts for it, as a release trusts AIO's.
+        certs = Path(tempfile.mkdtemp())
+        cls.addClassCleanup(shutil.rmtree, certs)
+        cls.certificate, cls.key = certs / "aio.pem", certs / "aio.key"
+        subprocess.run(
+            ["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1", "-subj", f"/CN={HOST}",
+             "-addext", f"subjectAltName=DNS:{HOST}", "-keyout", cls.key, "-out", cls.certificate],
+            check=True, capture_output=True,
+        )  # fmt: skip
         # The entrypoint installs before it starts Apache: wait for both.
         cls.wait(
             lambda: "installed: true" in cls.occ("status", check=False) and cls.web_up()
@@ -53,6 +110,10 @@ class SuiteSeam(unittest.TestCase):
         # What the thin image's start does at every start: enable the app, then start Apache. The restart drops
         # the running Apache's cached list of enabled apps, which `occ` cannot reach.
         cls.occ("app:enable", APP)
+        docker("cp", str(cls.certificate), f"{cls.name}:/tmp/aio.pem")
+        cls.occ("security:certificates:import", "/tmp/aio.pem")
+        # The stand-in answers on this machine's gateway, an address Nextcloud's client refuses otherwise.
+        cls.occ("config:system:set", "allow_local_remote_servers", "--type=boolean", "--value=true")
         docker("restart", cls.name)
         cls.wait(cls.web_up)
 
@@ -129,6 +190,36 @@ class SuiteSeam(unittest.TestCase):
 
     def test_a_staff_member_is_refused(self):
         status, _ = self.ocs(self.staff(), f"/apps/{APP}/api/v1/version")
+        self.assertEqual(403, status)
+
+    def stand_in(self):
+        return aio_stand_in(self.aio_port, self.aio_token, self.certificate, self.key, self.aio_seen)
+
+    def test_an_administrator_reads_aios_settings_through_its_token(self):
+        self.aio_seen.clear()
+        with self.stand_in():
+            status, data = self.ocs("admin", f"/apps/{APP}/api/v1/aio-settings")
+        self.assertEqual(200, status)
+        self.assertEqual(SETTINGS, data)
+        # The token is in the header and nowhere in the path.
+        self.assertEqual([("/api/aps/settings", self.aio_token)], self.aio_seen)
+
+    def test_unreachable_aio_is_a_clear_error_that_holds_no_token(self):
+        status, data = self.ocs("admin", f"/apps/{APP}/api/v1/aio-settings")
+        self.assertEqual(502, status)
+        self.assertEqual("No se pudo leer la configuración de AIO.", data["message"])
+        self.assertNotIn(self.aio_token, json.dumps(data))
+
+    def test_an_answer_that_lacks_a_setting_is_the_same_error(self):
+        # AIO answering a token it does not hold (401, no body) is not a reading.
+        wrong = secrets.token_hex(24)
+        with aio_stand_in(self.aio_port, wrong, self.certificate, self.key, []):
+            status, _ = self.ocs("admin", f"/apps/{APP}/api/v1/aio-settings")
+        self.assertEqual(502, status)
+
+    def test_a_staff_member_is_refused_aios_settings(self):
+        with self.stand_in():
+            status, _ = self.ocs(self.staff(), f"/apps/{APP}/api/v1/aio-settings")
         self.assertEqual(403, status)
 
 
