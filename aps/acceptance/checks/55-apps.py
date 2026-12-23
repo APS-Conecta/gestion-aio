@@ -6,13 +6,17 @@ operator ticked on «Revisar», and «IA» when the operator chose it, which its
 while no other optional app is installed, nor AIO's Deck, Notes and Tasks (gestion-aio#296). Each own and fork app runs the version of the
 App release whose tag the lock file records. For a staff member, each app with a screen, an optional one when ticked,
 opens from its link in the app menu on its main page, which shows the app loaded, and the custom menu opens on
-«Inicio» once IntraVox loaded it."""
+«Inicio» once IntraVox loaded it. With «Recursos Humanos» ticked, one change an HR officer makes through the app's OCS
+API v1 shows in the Record sheet in Unidades/Recursos Humanos within 90 s, which the image's background-job worker
+for the app's rewrite job takes, not the cron of every 5 minutes."""
 
 import json
 import os
 import secrets
 import sys
+import time
 from pathlib import Path
+from urllib.parse import quote
 
 sys.path[:0] = [
     str(Path(__file__).resolve().parents[1]),
@@ -42,7 +46,7 @@ SCREENS = {
     "intravox": ("heading", "Inicio"),
     "epidemiologia": ("navigation", "Epidemiología"),
     "territorio": ("combobox", "Buscar lugares, activos o calles"),
-    "farmacia": ("navigation", "Farmacia"),
+    "farmacia": ("group", "Vista"),
     "estadistica": ("navigation", "Estadística"),
     "totem": ("navigation", "Totem"),
     "recursos_humanos": ("heading", "Mis días"),
@@ -134,9 +138,60 @@ wrong += [
     if app["id"] in listed["enabled"] or app["id"] in listed["disabled"]
 ]
 
+
+def record_sheet(user, password):
+    """The Record sheet's bytes in `user`'s files, or None while the folder has none."""
+    path = quote("Unidades/Recursos Humanos/Planilla de respaldo.xlsx")
+    status, body = as_person(
+        user, password, "GET", f"{suite}/remote.php/dav/files/{user}/{path}"
+    )
+    return body if status == 200 else None
+
+
+def rut(body):
+    """A RUT with its verifier digit, for the eight-digit `body`."""
+    total = sum(int(digit) * (2 + i % 6) for i, digit in enumerate(reversed(body)))
+    verifier = 11 - total % 11
+    return f"{body}-{'0' if verifier == 11 else 'K' if verifier == 10 else verifier}"
+
+
+suite = f"https://{suite_name()}"
+if "recursos_humanos" in ticked:
+    officer = person("apps-rrhh", "Oficial Recursos Humanos", "role-recursos-humanos")
+    joiner = f"apps-ficha-{secrets.token_hex(4)}"
+    person(joiner, "Ingreso Recursos Humanos", teams.STAFF)
+    before = record_sheet("apps-rrhh", officer)
+    status, _ = as_person(
+        "apps-rrhh",
+        officer,
+        "POST",
+        f"{suite}/ocs/v2.php/apps/recursos_humanos/api/v1/people?format=json",
+        json.dumps(
+            {
+                "uid": joiner,
+                "rut": rut(str(20_000_000 + secrets.randbelow(1_000_000))),
+                "givenNames": "Ingreso",
+                "surnames": "Prueba",
+                "startDate": "2019-03-04",
+                "regime": "estatutoAps",
+                "regimeFrom": "2019-03-04",
+            }
+        ).encode(),
+        {"Content-Type": "application/json"},
+    )
+    if status != 200 and status != 201:
+        wrong.append(f"apps-rrhh completing a record was answered {status}")
+    deadline = time.monotonic() + 90
+    while record_sheet("apps-rrhh", officer) in (before, None):
+        if time.monotonic() > deadline:
+            wrong.append("the Record sheet did not change within 90 s of a change")
+            break
+        time.sleep(5)
+    else:
+        print("the Record sheet shows a change within 90 s")
+
 # staff, as the people step makes them
 password = person(USER, "Prueba Aplicaciones", teams.STAFF)
-suite = f"https://{suite_name()}"
 status, body = as_person(USER, password, "GET", f"{suite}{NAVIGATION}")
 links = (
     {entry["id"]: entry["href"] for entry in json.loads(body)["ocs"]["data"]}
