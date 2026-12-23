@@ -337,7 +337,7 @@ class Files(unittest.TestCase):
         self.assertReads("sangria.txt", ["Artículo 1", "Artículo 2"], "Uno.", "Dos.")
 
     def test_a_word_a_scan_cuts_in_two_is_mended(self):
-        lines = ["Pida la aten-", "ción con el PR-", "01 de la sala."]
+        lines = ["Lee la aten-", "ción con el PR-", "01 de la sala."]
         script = (
             "import split, sys; "
             "print(split.split([('Página 1', [(l, False) for l in sys.argv[1:]])]))"
@@ -352,7 +352,7 @@ class Files(unittest.TestCase):
             script,
             *lines,
         )
-        self.assertIn("Pida la atención con el PR-01 de la sala.", found.decode())
+        self.assertIn("Lee la atención con el PR-01 de la sala.", found.decode())
 
     def test_a_file_whose_every_line_is_a_heading_still_comes_in_passages(self):
         self.assertReads(
