@@ -23,12 +23,18 @@ RUN set -eux; \
 # dns-provider.sed turns upstream's deSEC block in /start.sh into acmedns; the build fails if any deSEC line is left.
 FROM upstream
 COPY --from=builder /usr/bin/caddy /usr/local/bin/caddy
-COPY dns-provider.sed /tmp/
+# The maintenance page and the brand it reads: the release workflow copies aps/brand's token file and fonts beside
+# this Dockerfile first. maintenance.sed gives the suite's block in /Caddyfile its handle_errors.
+COPY dns-provider.sed maintenance.sed /tmp/
+COPY --chown=33:33 maintenance.html /maintenance/index.html
+COPY --chown=33:33 tokens.css fraunces.woff2 nunito-sans.woff2 /maintenance/
 USER root
 RUN set -eux; \
     sed -i -f /tmp/dns-provider.sed /start.sh; \
     if grep -in desec /start.sh; then exit 1; fi; \
     grep -q 'dns acmedns' /start.sh; \
     grep -qF 'dir {$ACME_CA:' /start.sh; \
-    rm /tmp/dns-provider.sed
+    sed -i -f /tmp/maintenance.sed /Caddyfile; \
+    grep -q 'handle_errors' /Caddyfile; \
+    rm /tmp/dns-provider.sed /tmp/maintenance.sed
 USER www-data
