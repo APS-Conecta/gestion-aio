@@ -7,10 +7,8 @@
   provisionador.py link    print a fresh one-time link to the running wizard, its QR code and the
                            certificate's fingerprint (the bootstrap's last step, on every run); once the
                            wizard closed at «Listo», the suite's address instead
-  provisionador.py publish publish the server's inside address at its claimed name (the host's timer,
-                           every 10 minutes)
-  provisionador.py release free this machine's claimed name with the claim's own credential, stopping
-                           the address timer; an install in progress waits (#214)
+  provisionador.py release free this machine's claimed name with the claim's own credential; an
+                           install in progress waits (#214)
   provisionador.py upgrade stop the suite and set every install step but an owned one to run again
                            (the bootstrap's upgrade of an installed server to this release; the
                            restarted Provisionador then resumes the install by itself)
@@ -1130,19 +1128,9 @@ def print_link(state_dir):
     )
 
 
-def publish(suite):
-    """Publish the inside address the server reports at the claimed name; nothing before the claim."""
-    try:
-        suite.publish(lan_ip())
-    except Unreachable as outage:
-        print(outage, file=sys.stderr)
-        return 1
-    return 0
-
-
 def release(state, suite):
     """Free this machine's claimed name with the claim's own credential (#214): the name service drops the name's
-    records and the claim, the stored claim goes and the timer that republishes the machine's address stops. The
+    records and the claim, and the stored claim and the address container's copy go. The
     wizard's install, if running, is left alone and the operator is told to wait; what stops working is said
     before anything is freed, and an outage of the name service keeps the claim."""
     install = state.read().get("install")
@@ -1156,22 +1144,14 @@ def release(state, suite):
         print("Esta máquina no tiene un nombre reclamado.")
         return 0
     print(
-        f"Se liberará el nombre de {claim['name']}: sus registros y la credencial se quitarán y el"
-        " temporizador"
+        f"Se liberará el nombre de {claim['name']}: sus registros y la credencial se quitarán."
     )
-    print(
-        "de la dirección se detendrá. La dirección dejará de responder y su certificado no se renovará."
-    )
+    print("La dirección dejará de responder y su certificado no se renovará.")
     try:
         suite.free()
     except Unreachable as outage:
         print(outage, file=sys.stderr)
         return 1
-    subprocess.run(
-        ["systemctl", "stop", "aps-address.timer"],
-        capture_output=True,
-        check=False,
-    )
     print(f"Se liberó el nombre de {claim['name']}.")
     return 0
 
@@ -1241,7 +1221,7 @@ def main(argv=None):
     )
     parser.add_argument(
         "command",
-        choices=("serve", "link", "publish", "release", "upgrade", "update-apps"),
+        choices=("serve", "link", "release", "upgrade", "update-apps"),
     )
     parser.add_argument(
         "--state",
@@ -1253,8 +1233,6 @@ def main(argv=None):
     if args.command == "link":
         print_link(args.state)
         return 0
-    if args.command == "publish":
-        return publish(Suite(SERVICES))
     if args.command == "release":
         return release(State(args.state), Suite(SERVICES))
     if args.command == "update-apps":
