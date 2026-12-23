@@ -86,9 +86,14 @@ with chromium(pinned=[certificate]) as browser:
         ],
     )
     # The settings route is not served on AIO's published port, even to its token.
-    served = page.request.get(
-        f"{aio}/api/aps/settings", headers={"X-APS-Token": config["AIO_TOKEN"]}
-    ).status
+    # The request skips certificate checks: it proves the route is absent, and nothing trusts AIO's internal CA.
+    served = (
+        browser.new_context(ignore_https_errors=True)
+        .request.get(
+            f"{aio}/api/aps/settings", headers={"X-APS-Token": config["AIO_TOKEN"]}
+        )
+        .status
+    )
     if served != 404:
         sys.exit(
             f"AIO's published port answered {served}, not 404, on the settings route"
