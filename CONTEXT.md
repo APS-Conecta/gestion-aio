@@ -189,6 +189,12 @@ under «Unidades», and its jefatura is a cargo account: `jefe.<unidad>`, «Jefe
 and Farmacia's (`jefe.farmacia`), which keep their own cargos. Dirección and Subdirección are fixed private unidades
 the operator never declares, and Recursos Humanos keeps arriving with its optional app.
 
+**REM folder** (carpeta «REM»):
+Estadística's team folder, made when the operator ticks Estadística on «Revisar»: every staff member reads it, the
+jefatura of SOME reads, writes and deletes in it without sharing it, and Estadística keeps its groups from then on. It
+is no Team's folder. The install also delegates Estadística's settings to that jefatura, and only adds: another group's
+delegation stays.
+
 **Person** (persona):
 A staff member loaded from the people spreadsheet.
 
