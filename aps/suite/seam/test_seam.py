@@ -126,20 +126,21 @@ class SuiteSeam(unittest.TestCase):
     def setUp(self):
         for key in ("steps", "set", "timezone"):
             self.occ("config:app:delete", APP, key, check=False)
-        for key in ("default_timezone", "logtimezone"):
+        self.occ("config:app:delete", "core", "backgroundjobs_mode", check=False)
+        for key in ("default_timezone", "logtimezone", "maintenance_window_start"):
             self.occ("config:system:delete", key, check=False)
 
     def zone(self):
         return self.occ("config:system:get", "default_timezone", check=False).strip()
 
-    def release(self, *steps):
+    def release(self, *steps, setting="default_timezone", value=None):
         """What a newer release brings: each step's file in lib/Steps and a higher version, run by Nextcloud's upgrade;
-        a step sets the timezone to its own name."""
+        a step sets `setting` to `value`, its own name by default."""
         for step in steps:
             file = self.app / APP / "lib/Steps" / f"{step}.php"
             file.write_text(
                 "<?php use OCA\\ApsSuite\\Migration\\Settings;"
-                f"return static fn (Settings $s) => $s->system('default_timezone', '{step}');"
+                f"return static fn (Settings $s) => $s->system('{setting}', {json.dumps(value or step)});"
             )
             self.addCleanup(file.unlink)
         info = self.app / APP / "appinfo/info.xml"
@@ -179,8 +180,35 @@ class SuiteSeam(unittest.TestCase):
         self.release("0004-first", "0005-second")
         self.assertEqual("0005-second", self.zone())
         self.assertEqual(
-            ["0001-timezone", "0004-first", "0005-second"],
+            ["0001-timezone", "0002-jobs", "0004-first", "0005-second"],
             json.loads(self.occ("config:app:get", APP, "steps")),
+        )
+
+    def test_a_fresh_instance_gets_cron_and_the_night_maintenance_window(self):
+        self.occ("aps_suite:steps")
+        self.assertEqual(
+            ("cron", "1"),
+            (
+                self.occ("config:app:get", "core", "backgroundjobs_mode").strip(),
+                self.occ("config:system:get", "maintenance_window_start").strip(),
+            ),
+        )
+
+    def test_an_administrators_maintenance_window_is_kept_when_a_newer_step_sets_it(
+        self,
+    ):
+        self.occ("aps_suite:steps")
+        self.occ("config:system:set", "maintenance_window_start", "--type=integer", "--value=5")
+        self.release("0006-window", setting="maintenance_window_start", value=3)
+        self.assertEqual(
+            "5", self.occ("config:system:get", "maintenance_window_start").strip()
+        )
+
+    def test_an_untouched_maintenance_window_moves_to_a_newer_step_value(self):
+        self.occ("aps_suite:steps")
+        self.release("0007-window", setting="maintenance_window_start", value=3)
+        self.assertEqual(
+            "3", self.occ("config:system:get", "maintenance_window_start").strip()
         )
 
     def test_the_app_is_enabled(self):
