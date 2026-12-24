@@ -47,11 +47,13 @@ from typing import ClassVar
 from urllib.parse import parse_qs
 
 import disks
+import recovery
 import runner
 import spreadsheet
 import teams
 from steps import apps, components, local_ai, passwords, people
 from steps import backups as steps_backups
+from steps.storage import BACKUP_GONE
 from suite import Restored, Suite, Taken, Unreachable
 
 import brand
@@ -149,9 +151,8 @@ NOT_A_MODEL = "Elige solo entre los modelos que «Revisar» ofrece para este ser
 AI_BUSY = "Espera a que termine la instalación en curso para activar o desactivar «IA»."
 AI_LINE = {True: "«IA»: se activa.", False: "«IA»: se desactiva."}
 MODEL_LINE = "«IA»: cambia el modelo."
-NOT_LISTO = (
-    "El archivo de contraseñas se entrega en «Listo», cuando la instalación terminó."
-)
+NOT_LISTO = "La hoja de recuperación y el archivo de contraseñas se entregan en «Listo», cuando la instalación terminó."
+NO_SHEET = "Antes de cerrar el asistente, descarga la hoja de recuperación."
 CLOSED = (
     "El asistente de instalación se cerró en «Listo»: APS Conecta Gestión está instalada en https://{}.\n"
     "El archivo de contraseñas quedó en este servidor, legible solo por root: {}"
@@ -330,6 +331,11 @@ def stored(state):
 def upgrading(state):
     """Whether the install under way is the one command's upgrade of an installed server."""
     return bool(state.get("install", {}).get("upgrade"))
+
+
+def sheet_pending(state):
+    """Whether «Listo» still waits for the Recovery sheet's download: at a first install alone."""
+    return not (upgrading(state) or state.get("sheet"))
 
 
 class Provisionador:
@@ -783,6 +789,7 @@ class Provisionador:
             else "failed",
             "steps": runner.progress(install),
             "log": install.get("log", []),
+            "sheet_pending": sheet_pending(state),
         }
         if install["steps"].get("components", {}).get("status") == "green":
             try:
@@ -921,12 +928,31 @@ class Provisionador:
             "install": self.progress(busy, state),
         }
 
+    def post_sheet(self, query, body):
+        """POST /api/sheet, at «Listo»: the Recovery sheet, which the page hands to the operator as a download. Its key
+        travels only in this answer."""
+        state = self.state.read()
+        if not state.get("install", {}).get("listo"):
+            return 409, {"error": NOT_LISTO}
+        try:
+            sheet = recovery.text(
+                state["address"]["name"], stored(state)[1], self.suite
+            )
+        except LookupError:
+            return 409, {"error": BACKUP_GONE}
+        with self.state.change() as s:
+            s["sheet"] = True
+        return 200, {"sheet": sheet, "file": recovery.FILE}
+
     def post_close(self, query, body):
-        """POST /api/close, at «Listo»: the passwords file, whose copy stays on the server. The wizard then closes: the
-        link and every session stop working and the Provisionador stops."""
+        """POST /api/close, at «Listo» once the Recovery sheet was downloaded (an upgrade does not ask for it): the
+        passwords file, whose copy stays on the server. The wizard then closes: the link and every session stop working
+        and the Provisionador stops."""
         with self.state.change() as s:
             if not s.get("install", {}).get("listo"):
                 return 409, {"error": NOT_LISTO}
+            if sheet_pending(s):
+                return 409, {"error": NO_SHEET}
             kept = (self.state.dir / passwords.FILE).read_text(encoding="utf-8")
             s.update(link=None, sessions=[], closed=True)
         self.closed = True
@@ -946,6 +972,7 @@ class Provisionador:
         ("POST", "/api/retire"): post_retire,
         ("POST", "/api/install"): post_install,
         ("POST", "/api/ai"): post_ai,
+        ("POST", "/api/sheet"): post_sheet,
         ("POST", "/api/close"): post_close,
     }
 

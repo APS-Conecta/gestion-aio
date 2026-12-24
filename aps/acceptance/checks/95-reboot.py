@@ -3,7 +3,8 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """The staff's files come back after a reboot: a staff member stores a file in their own files, which lands in AIO's
 data folder (on the second disk when «Almacenamiento» moved it there), AIO's backup runs as its nightly job would and
-leaves an archive in the backup destination, the machine reboots, and once it answers again that folder is mounted from
+leaves an archive in the backup destination, which the Recovery sheet 17-install downloaded opens with its location and
+key, the machine reboots, and once it answers again that folder is mounted from
 the same disk as before, the suite answers at its name and the file comes back, the same bytes. The archive holds that
 file and AIO's database dump but nothing of the home of «IA»'s Recordings account, where a Piece's Recording and
 Transcript were placed before the backup (APS-Conecta/ia ADR 0005), while it holds the same Piece placed in a home whose
@@ -27,8 +28,10 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[3]
 sys.path[:0] = [str(REPO / "aps" / "acceptance"), str(REPO / "aps" / "provisionador")]
 import ia
+import recovery
 from browser import (
     NEXTCLOUD,
+    SHEET,
     aio_config,
     aio_file,
     as_person,
@@ -158,11 +161,16 @@ print(
 image = machine(
     "sudo docker inspect --format '{{.Config.Image}}' nextcloud-aio-borgbackup"
 ).strip()
+sheet = recovery.fields(machine(f"sudo cat {SHEET}"))  # holds the key: never printed
+if sheet["Carpeta"] != destination:
+    sys.exit(
+        f"the Recovery sheet names {sheet['Carpeta']}, not the backup's {destination}"
+    )
 listed = machine(
     f"sudo sh -c 'IFS= read -r BORG_PASSPHRASE && export BORG_PASSPHRASE && exec docker run --rm "
-    f"--env BORG_PASSPHRASE --volume {destination}:/mnt/borgbackup --entrypoint borg {image} "
+    f"--env BORG_PASSPHRASE --volume {sheet['Carpeta']}:/mnt/borgbackup --entrypoint borg {image} "
     f"list --short /mnt/borgbackup/borg::{archive} {ARCHIVED} {DUMP}'",
-    config["secrets"]["BORGBACKUP_PASSWORD"] + "\n",
+    sheet["Clave de las copias"] + "\n",
 )
 held_back = {line.removeprefix(f"{ARCHIVED}/") for line in listed.splitlines()}
 recorded = sorted(path for path in held_back if path.startswith(f"{RECORDINGS}/"))
