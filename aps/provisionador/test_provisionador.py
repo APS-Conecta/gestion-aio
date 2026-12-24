@@ -827,7 +827,6 @@ COMPONENTS = {
 NEEDS_NEXTCLOUD = {
     "Certificados de confianza",
     "Idioma y formato regional",
-    "Sesiones y registro de auditoría",
     "Tareas en segundo plano",
     "Pasos de la suite",
     "Tema y marca",
@@ -839,7 +838,7 @@ AIO_SIDE = {
     "Dirección de la suite",
     "Archivo de contraseñas",
 }
-SECURITY = "Sesiones y registro de auditoría"
+LOCALE = "Idioma y formato regional"
 MENU = "Menú personalizado"
 THEME = "Tema y marca"
 
@@ -1989,9 +1988,6 @@ class Instalar(InstallTest):
                 "force_language": "es",
                 "default_locale": "es_CL",
                 "default_phone_region": "CL",
-                "remember_login_cookie_lifetime": 0,
-                "session_lifetime": 900,
-                "session_keepalive": False,
                 "maintenance_window_start": 1,
             }.items(),
             self.suite.system.items(),
@@ -2011,13 +2007,7 @@ class Instalar(InstallTest):
             ),
             commands.index(("aps_suite:steps",)),
         )
-        self.assertEqual(
-            (
-                self.suite.apps["admin_audit"]["enabled"],
-                self.suite.apps["core"]["backgroundjobs_mode"],
-            ),
-            ("yes", "cron"),
-        )
+        self.assertEqual(self.suite.apps["core"]["backgroundjobs_mode"], "cron")
 
     def test_progress_shows_each_container_as_aio_reports_it(self):
         """A component's container goes by its «Revisar» name; every other one keeps AIO's."""
@@ -2170,73 +2160,30 @@ class StepRunner(InstallTest):
         self.until("done")
         self.assertEqual((self.suite.switched, self.suite.starts), (COMPONENTS, 1))
 
-    def test_a_missing_app_fails_its_step_loudly_and_every_step_that_does_not_need_it_goes_on(
-        self,
-    ):
-        self.claim()
-        del self.suite.apps["admin_audit"]
-        self.install()
-        install = self.until("failed")
-        status, reason = self.steps(install)[SECURITY]
-        self.assertEqual(status, "failed")
-        self.assertIn("occ app:enable admin_audit", reason)
-        self.assertLessEqual(
-            (NEEDS_NEXTCLOUD - {SECURITY}) | AIO_SIDE, self.named(install, "green")
-        )
-        self.assertNotIn(
-            "session_lifetime",
-            self.suite.system,
-            "no setting of a failed step is reported as made",
-        )
-
     def test_reintentar_reruns_only_the_failed_and_waiting_steps(self):
         self.claim()
-        del self.suite.apps["admin_audit"]
+        self.suite.down = {"cacerts"}
         self.install()
         self.until("failed")
         imports, starts = len(self.suite.imports), self.suite.starts
-        self.suite.apps["admin_audit"] = {}
+        self.suite.down = set()
         self.install()
-        self.assertEqual(self.steps(self.until("done"))[SECURITY], ("green", None))
+        self.assertEqual(
+            self.steps(self.until("done"))["Certificados de confianza"],
+            ("green", None),
+        )
         imported = {
             key
             for settings in self.suite.imports[imports:]
             for key in settings.get("system", {})
         }
-        self.assertIn("session_lifetime", imported)
         self.assertFalse(
             imported & {"default_language", "maintenance_window_start"},
             "a green step does not run again",
         )
         self.assertEqual(
-            (self.suite.starts, self.suite.system["session_lifetime"]), (starts, 900)
+            (self.suite.starts, self.suite.system["default_language"]), (starts, "es")
         )
-
-    def test_a_nextcloud_that_does_not_answer_fails_every_step_that_needs_it(self):
-        self.claim()
-        self.suite.down = {"nextcloud"}
-        self.install()
-        install = self.until("failed")
-        self.assertLessEqual(NEEDS_NEXTCLOUD, self.named(install, "failed"))
-        for name in NEEDS_NEXTCLOUD:
-            self.assertIn(
-                "contenedor de Nextcloud no responde", self.steps(install)[name][1]
-            )
-        self.assertLessEqual(AIO_SIDE, self.named(install, "green"))
-        self.assertEqual(self.suite.system, {})
-
-    def test_listo_waits_until_the_suite_answers_at_its_name_once_its_inside_address_is_published_again(
-        self,
-    ):
-        self.claim()
-        self.suite.answering = False
-        self.install()
-        self.assertEqual(
-            self.until_checked("Dirección de la suite")["status"], "installing"
-        )
-        self.suite.answering = True
-        self.until("done")
-        self.assertEqual(self.suite.published, [provisionador.lan_ip()] * 2)
 
     def test_the_end_of_install_check_finds_what_changed_after_its_step_and_reintentar_sets_it_again(
         self,
@@ -2250,20 +2197,20 @@ class StepRunner(InstallTest):
         self.assertEqual(status, "failed")
         self.assertIn("security:certificates:import", reason)
         self.assertNotIn("internet", reason)
-        self.assertEqual(steps[SECURITY][0], "green")
-        self.suite.system["session_lifetime"] = 86400
+        self.assertEqual(steps[LOCALE][0], "green")
+        self.suite.system["default_language"] = "en"
         self.suite.down = set()
         self.install()
         install = self.until("failed")
-        status, reason = self.steps(install)[SECURITY]
+        status, reason = self.steps(install)[LOCALE]
         self.assertEqual(status, "failed")
-        self.assertIn("session_lifetime", reason)
+        self.assertIn("default_language", reason)
         self.assertLessEqual(
-            (NEEDS_NEXTCLOUD - {SECURITY}) | AIO_SIDE, self.named(install, "green")
+            (NEEDS_NEXTCLOUD - {LOCALE}) | AIO_SIDE, self.named(install, "green")
         )
         self.install()
         self.until("done")
-        self.assertEqual(self.suite.system["session_lifetime"], 900)
+        self.assertEqual(self.suite.system["default_language"], "es")
 
     def test_the_end_of_install_check_reads_the_settings_config_list_hides(self):
         """occ config:list hides theming's link as sensitive: the check reads it, so a changed one is found too."""

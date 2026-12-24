@@ -1824,7 +1824,6 @@ class FakeSuite:
         # Each installed app's settings, as Nextcloud ships them: Nextcloud's own voice and its Dashboard on.
         self.apps = {
             "core": {},
-            "admin_audit": {},
             "theming": {},
             "office": {},
             "eurooffice": {},
