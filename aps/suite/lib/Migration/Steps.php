@@ -13,7 +13,8 @@ use OCP\Migration\IRepairStep;
 
 /**
  * Runs the pending steps of lib/Steps in file-name order: each file returns a function of Settings. The ids of the
- * steps run are kept, so a first install runs every step and a server behind runs those it has not run.
+ * steps run are kept, so a first install runs every step and a server behind runs those it has not run. A step that
+ * answers false is not ready (its app is not there yet): it stays pending and the later steps go on.
  */
 class Steps implements IRepairStep {
 	public function __construct(
@@ -39,7 +40,9 @@ class Steps implements IRepairStep {
 			if (in_array($id, $done, true)) {
 				continue;
 			}
-			(require $file)($this->settings);
+			if ((require $file)($this->settings) === false) {
+				continue;
+			}
 			$done[] = $id;
 			$this->appConfig->setValueString('aps_suite', 'steps', json_encode($done));
 		}

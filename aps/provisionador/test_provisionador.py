@@ -7016,12 +7016,12 @@ class CustomMenu(InstallTest):
         )
 
 
-SEARCH, ANTIVIRUS = "Índice de búsqueda de texto completo", "Antivirus"
+STEPS, ANTIVIRUS = "Pasos de la suite", "Antivirus"
 
 
 class SearchAndAntivirus(InstallTest):
-    """Full-text search and the antivirus as AIO sets them up with their switches: the install builds the search index,
-    whose files provider is the Suite manifest's fork in place of AIO's store copy, and the antivirus deletes the
+    """Full-text search and the antivirus as AIO sets them up with their switches: the suite app builds the search index
+    (its steps, which the install runs), whose files provider is the Suite manifest's fork in place of AIO's store copy, and the antivirus deletes the
     infected files it finds. When AIO turned their apps off, each step fails saying so and every other step goes on."""
 
     def test_instalar_builds_the_index_and_upgrades_aios_files_provider_to_the_fork(
@@ -7056,10 +7056,33 @@ class SearchAndAntivirus(InstallTest):
         self.assertIn("ClamAV no respondió a tiempo", steps[ANTIVIRUS][1])
         self.assertIn(
             "búsqueda de texto completo porque su contenedor no respondió a tiempo",
-            steps[SEARCH][1],
+            steps[STEPS][1],
         )
-        self.assertEqual(self.named(install, "failed"), {SEARCH, ANTIVIRUS})
+        self.assertEqual(self.named(install, "failed"), {STEPS, ANTIVIRUS})
         self.assertFalse(self.suite.indexed)
+
+    def test_with_the_search_apps_off_the_handover_and_the_suite_steps_still_run(self):
+        self.suite.apps["fulltextsearch"]["enabled"] = "no"
+        self.claim()
+        self.install()
+        steps = self.steps(self.until("failed"))
+        self.assertIn("búsqueda de texto completo", steps[STEPS][1])
+        self.assertIn(("aps_suite:steps",), self.suite.commands)
+        self.assertEqual(self.suite.apps["aps_suite"]["timezone"], "America/Santiago")
+
+    def test_the_end_of_install_check_finds_the_search_apps_turned_off_after_their_step(
+        self,
+    ):
+        self.claim()
+        self.suite.down = {"cacerts"}
+        self.install()
+        self.assertEqual(self.steps(self.until("failed"))[STEPS], ("green", None))
+        self.suite.apps["fulltextsearch"]["enabled"] = "no"
+        self.suite.down = set()
+        self.install()
+        status, reason = self.steps(self.until("failed"))[STEPS]
+        self.assertEqual(status, "failed")
+        self.assertIn("búsqueda de texto completo", reason)
 
 
 OFFICE = "Office con Euro-Office"

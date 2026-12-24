@@ -2123,6 +2123,8 @@ class FakeSuite:
             )
             return ""
         if args == ("aps_suite:steps",):
+            # The suite app's search step builds the index, as the search apps are on.
+            self.indexed = self.apps.get("fulltextsearch", {}).get("enabled") == "yes"
             return ""
         if args[0] == "config:app:set" and "--type=array" in args[3:]:
             value = next(arg for arg in args[3:] if arg.startswith("--value="))
@@ -2193,13 +2195,6 @@ class FakeSuite:
             if args[2] not in self.groups or args[2] in groups:
                 raise Unreachable(OCC_FAILED.format(" ".join(args)))
             groups.append(args[2])
-            return ""
-        if args == ("fulltextsearch:index", "--no-readline"):
-            if (
-                self.apps["fulltextsearch"].get("enabled") != "yes"
-            ):  # a disabled app's commands are not there
-                raise Unreachable(OCC_FAILED.format(" ".join(args)))
-            self.indexed = True
             return ""
         raise AssertionError(f"the fake suite runs no occ {args}")
 
