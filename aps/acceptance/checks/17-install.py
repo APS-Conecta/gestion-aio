@@ -104,7 +104,7 @@ SWITCHES = {
     "isHarpEnabled": False,
     "isDockerSocketProxyEnabled": False,
     "isWhiteboardEnabled": False,
-    "aio_community_containers": "caddy ollama",
+    "aio_community_containers": "caddy address ollama",
     "borg_backup_host_location": BACKUP_FOLDER,
     "borg_remote_repo": "",
 }
