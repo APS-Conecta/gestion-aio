@@ -1856,6 +1856,7 @@ class FakeSuite:
             set()
         )  # apps whose code changed while enabled: Nextcloud waits for their upgrade
         self.indexed = False  # whether full-text search's index was built
+        self.delegated = {}  # the groups each administration class is delegated to
         self.commands = []  # every occ command, by its arguments
         self.imports = []  # the settings each config:import brought
         self.app_key = ""  # the app key the suite ships; the tests sign their App releases with their own
@@ -2116,6 +2117,13 @@ class FakeSuite:
             for app, values in settings.get("apps", {}).items():
                 self.apps.setdefault(app, {}).update(values)
             return ""
+        if args[0] == "config:app:set" and args[1] == "aps_suite":
+            self.apps.setdefault(args[1], {})[args[2]] = args[3].removeprefix(
+                "--value="
+            )
+            return ""
+        if args == ("aps_suite:steps",):
+            return ""
         if args[0] == "config:app:set" and "--type=array" in args[3:]:
             value = next(arg for arg in args[3:] if arg.startswith("--value="))
             self.apps.setdefault(args[1], {})[args[2]] = json.loads(
@@ -2165,6 +2173,27 @@ class FakeSuite:
             return ""
         if args[0] == "theming:config" and len(args) == 3:
             return self._theming(*args[1:])
+        if args == ("admin-delegation:show", "--output=json"):
+            return json.dumps(
+                [
+                    {
+                        "id": "ia",
+                        "settings": [
+                            {
+                                "className": name,
+                                "delegatedGroups": dict(enumerate(groups)),
+                            }
+                            for name, groups in self.delegated.items()
+                        ],
+                    }
+                ]
+            )
+        if args[0] == "admin-delegation:add" and len(args) == 3:
+            groups = self.delegated.setdefault(args[1], [])
+            if args[2] not in self.groups or args[2] in groups:
+                raise Unreachable(OCC_FAILED.format(" ".join(args)))
+            groups.append(args[2])
+            return ""
         if args == ("fulltextsearch:index", "--no-readline"):
             if (
                 self.apps["fulltextsearch"].get("enabled") != "yes"
