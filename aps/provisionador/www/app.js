@@ -920,6 +920,9 @@ function downloadSheet() {
  * @param sheetPending whether the Recovery sheet is still to be downloaded
  */
 async function listo(name, sheetPending) {
+	if (sheetPending) {
+		$('listo-title').textContent = 'Falta la hoja de recuperación'
+	}
 	show('listo')
 	$('suite-address').textContent = `https://${name}`
 	$('suite-address').href = `https://${name}`

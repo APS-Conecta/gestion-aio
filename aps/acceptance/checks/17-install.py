@@ -30,7 +30,8 @@ the name's answer, the router change, and otherwise that this computer opens the
 underneath, and AIO keeps the staff's files on it, as «Listo» says, with where the backup goes. AIO reports our
 components on, every other optional one off (Talk recording follows the hardware: 70-talk checks it) and nightly backups
 to the backup folder. AIO's passphrase reaches the browser only in the passwords file, and on the machine only root
-reads the file AIO keeps it in; no answer carries a private key."""
+reads the file AIO keeps it in; no answer carries a private key, and the backup's encryption password is in no URL the
+browser requested nor in the Provisionador's journal."""
 
 import json
 import os
@@ -39,7 +40,7 @@ import sys
 import tempfile
 import time
 from pathlib import Path
-from urllib.parse import quote, urlsplit
+from urllib.parse import quote, unquote, urlsplit
 
 REPO = Path(__file__).resolve().parents[3]
 sys.path[:0] = [str(REPO / "aps" / "acceptance"), str(REPO / "aps" / "provisionador")]
@@ -433,6 +434,13 @@ if carried:
         f"these answers of the wizard carried AIO's passphrase, the administrator's password or the backup's "
         f"encryption password: {carried}"
     )
+journal = machine("sudo journalctl --unit aps-provisionador --no-pager --output cat")
+for place, texts in (
+    ("a URL the browser requested", [unquote(url) for url, _ in answers]),
+    ("the Provisionador's journal", [journal]),
+):  # the key, the URL and the journal line are never printed
+    if any(backup_password in text for text in texts):
+        sys.exit(f"AIO's backup encryption password is in {place}")
 kept = provisionador_file(FILE)
 if not (
     handed == kept

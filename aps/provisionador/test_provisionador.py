@@ -7291,6 +7291,30 @@ class RecoverySheet(InstallTest):
         self.assertFalse(self.progress()["sheet_pending"])
         self.assertEqual(self.browser.request("POST", "/api/close", {})[0], 200)
 
+    def reach_listo_under_an_earlier_release(self):
+        """«Listo» as an earlier release leaves it: no record that the sheet is pending."""
+        self.listed()
+        with provisionador.State(self.state).change() as s:
+            s.pop("sheet_pending", None)
+
+    def test_a_server_at_listo_from_an_earlier_release_is_not_asked(self):
+        self.reach_listo_under_an_earlier_release()
+        self.assertFalse(self.progress()["sheet_pending"])
+        self.assertEqual(self.browser.request("POST", "/api/close", {})[0], 200)
+
+    def test_a_later_run_does_not_ask_a_server_from_an_earlier_release(self):
+        self.reach_listo_under_an_earlier_release()
+        self.browser.request("POST", "/api/ai", {"on": True})
+        self.until("done")
+        self.assertFalse(self.progress()["sheet_pending"])
+
+    def test_a_later_run_does_not_ask_for_a_sheet_already_handed_over(self):
+        self.listed()
+        self.sheet()
+        self.browser.request("POST", "/api/ai", {"on": True})
+        self.until("done")
+        self.assertFalse(self.progress()["sheet_pending"])
+
     def test_no_sheet_before_listo(self):
         self.claim()
         status, body = self.browser.request("POST", "/api/sheet", {})

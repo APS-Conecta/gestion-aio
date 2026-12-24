@@ -20,8 +20,8 @@
 Its one public surface is the HTTP API under /api, which the page in www/ uses and the wizard-API tests
 drive. The state lives in one JSON file on the server, so a reload, a restart or a rerun resumes it.
 The link's secret and the sessions are stored only as SHA-256 hashes, and only `link` prints a secret,
-to the operator's console. At «Listo» the wizard hands over the passwords file and closes: the link and
-every session stop working, and the Provisionador stops for good.
+to the operator's console. At «Listo», at a first install, the wizard hands over the Recovery sheet first, and only
+then the passwords file, and closes: the link and every session stop working, and the Provisionador stops for good.
 """
 
 import argparse
@@ -334,8 +334,8 @@ def upgrading(state):
 
 
 def sheet_pending(state):
-    """Whether «Listo» still waits for the Recovery sheet's download: at a first install alone."""
-    return not (upgrading(state) or state.get("sheet"))
+    """Whether «Listo» still waits for the Recovery sheet's download, as the run that reached it recorded."""
+    return state.get("sheet_pending", False)
 
 
 class Provisionador:
@@ -941,7 +941,7 @@ class Provisionador:
         except LookupError:
             return 409, {"error": BACKUP_GONE}
         with self.state.change() as s:
-            s["sheet"] = True
+            s["sheet_pending"] = False
         return 200, {"sheet": sheet, "file": recovery.FILE}
 
     def post_close(self, query, body):
