@@ -4,8 +4,7 @@
 OpenAI-style speech-to-text endpoint, POST /v1/audio/transcriptions, which integration_openai's audio-to-text provider
 reaches through its speech address, and the model list, GET /v1/models, which the connector's model-list call asks
 when its list refreshes: the one model under the name the suite's connector asks for (gestion-aio#232 — it answered
-501, and the refresh failed every time it ran). The list also names the device in use, «gpu» or «cpu»: load() picks
-it at start from SPEECH_DEVICE.
+501, and the refresh failed every time it ran).
 
 The request is multipart: `file` (required), `model` and `language` (optional: there is one model, and it finds the
 language itself), `response_format` (`json`, the default, or `verbose_json`). The audio is decoded by its content
@@ -18,7 +17,6 @@ It answers one request at a time (HTTPServer handles each before it accepts the 
 reads nothing from the network: the model is part of the image.
 """
 
-import ctypes
 import io
 import json
 import os
@@ -145,14 +143,10 @@ def answer(recognizer, form):
     }
 
 
-def model_list(used):
+def model_list():
     """OpenAI's model list for the one model this image serves, under the name the suite's connector asks for,
-    which its model-list call reads when the list refreshes, and the device in use."""
-    return {
-        "object": "list",
-        "data": [{"id": MODEL_NAME, "object": "model"}],
-        "device": used,
-    }
+    which its model-list call reads when the list refreshes."""
+    return {"object": "list", "data": [{"id": MODEL_NAME, "object": "model"}]}
 
 
 def error(refusal):
@@ -160,7 +154,7 @@ def error(refusal):
     return {"error": {"message": str(refusal), "type": "invalid_request_error"}}
 
 
-def handler(recognizer, used):
+def handler(recognizer):
     class Handler(BaseHTTPRequestHandler):
         def reply(self, status, body):
             """One JSON answer, as both endpoints send it."""
@@ -175,7 +169,7 @@ def handler(recognizer, used):
             try:
                 if self.path.split("?")[0] != MODELS:
                     raise Refused(404, f"Only {MODELS} is served.")
-                body = model_list(used)
+                body = model_list()
             except Refused as refusal:
                 self.reply(refusal.status, error(refusal))
                 return
@@ -214,12 +208,9 @@ def handler(recognizer, used):
 
 def transducer(provider, count):
     """The model's recognizer on sherpa-onnx's provider, «cpu» or «cuda». A build without CUDA would answer «cuda»
-    on the CPU without saying so, and only a driver that shows a GPU can run it, so both are checked first."""
-    if provider == "cuda":
-        if "+cuda" not in sherpa_onnx.__version__:
-            raise RuntimeError("this image's sherpa-onnx is built without CUDA")
-        if ctypes.CDLL("libcuda.so.1").cuInit(0) != 0:
-            raise RuntimeError("the NVIDIA driver shows no GPU")
+    on the CPU without saying so, so the build is checked first."""
+    if provider == "cuda" and "+cuda" not in sherpa_onnx.__version__:
+        raise RuntimeError("this image's sherpa-onnx is built without CUDA")
     return sherpa_onnx.OfflineRecognizer.from_transducer(
         encoder=f"{MODEL}/encoder.int8.onnx",
         decoder=f"{MODEL}/decoder.int8.onnx",
@@ -232,23 +223,23 @@ def transducer(provider, count):
     )
 
 
-def load(wanted, count, build=transducer):
-    """The recognizer and the device it runs on. The GPU is used only when the model loads on it and answers a warm-up
-    of one second of silence; otherwise the log says why and the CPU is used: speech never stops because of the GPU."""
+def load(wanted, count):
+    """The recognizer. The GPU is used only when the model loads on it and answers a warm-up of one second of silence;
+    a GPU that raises an error at start leads to the CPU, and the log says why."""
     if wanted != "cpu":
         try:
-            recognizer = build("cuda", count)
+            recognizer = transducer("cuda", count)
             transcribe(recognizer, numpy.zeros(RATE, numpy.float32))
-            return recognizer, "gpu"
+            return recognizer
         except (OSError, RuntimeError, ValueError, MemoryError) as failure:
             print(f"GPU not used, running on the CPU: {failure}", flush=True)
-    return build("cpu", count), "cpu"
+    return transducer("cpu", count)
 
 
 def main():
     count = threads()
-    recognizer, used = load(device(), count)
-    server = HTTPServer(("", PORT), handler(recognizer, used))
+    recognizer = load(device(), count)
+    server = HTTPServer(("", PORT), handler(recognizer))
     print(f"Speech model ready on port {PORT} with {count} threads", flush=True)
     server.serve_forever()
 

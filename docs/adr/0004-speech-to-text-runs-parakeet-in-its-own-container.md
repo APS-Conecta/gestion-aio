@@ -36,7 +36,5 @@ in 1.3 GB of memory.
 
 The Speech model may run on an NVIDIA GPU. `speech.py` reads `SPEECH_DEVICE` at start: `auto` (the default), `gpu` or
 `cpu`; any other value stops the start. With `auto` or `gpu`, `load()` uses the GPU only when the image's sherpa-onnx
-is built with CUDA, the NVIDIA driver shows a GPU, and the model loads on it and answers a warm-up; otherwise it logs
-why and uses the CPU. `GET /v1/models` names the device in use. The image in `aps/images/speech` has no CUDA build, so
-it runs on the CPU.
-
+is built with CUDA and the model loads on the GPU and answers a warm-up; otherwise it logs why and uses the CPU. The
+image in `aps/images/speech` has no CUDA build, so it runs on the CPU.

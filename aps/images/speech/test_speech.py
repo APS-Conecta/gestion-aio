@@ -287,11 +287,7 @@ class ModelList(unittest.TestCase):
         self.assertEqual(status, 200, answer)
         self.assertEqual(
             answer,
-            {
-                "object": "list",
-                "data": [{"id": SPEECH_MODEL, "object": "model"}],
-                "device": "cpu",
-            },
+            {"object": "list", "data": [{"id": SPEECH_MODEL, "object": "model"}]},
             answer,
         )
 
@@ -304,7 +300,7 @@ class ModelList(unittest.TestCase):
         )
 
 
-# Runs in the image: speech.load for a GPU, with the case argv[1] names standing in for what this machine lacks.
+# Runs in the image: speech.load for a GPU, with a stand-in recognizer whose warm-up does what argv[1] names.
 LOAD = """
 import sys, types
 sys.path.insert(0, "/opt/speech")
@@ -322,13 +318,8 @@ class Recognizer:
         if self.provider == "cuda" and sys.argv[1] == "the warm-up fails":
             raise RuntimeError("out of memory")
 
-build = [Recognizer]
-if sys.argv[1] in ("no driver", "no device"):
-    speech.sherpa_onnx.__version__ += "+cuda"
-    build = []
-if sys.argv[1] == "no device":
-    speech.ctypes.CDLL = lambda name: types.SimpleNamespace(cuInit=lambda flags: 100)
-print(speech.load("gpu", 1, *build)[1])
+speech.transducer = Recognizer
+print(speech.load("gpu", 1).provider)
 """
 
 
@@ -345,7 +336,6 @@ class Device(unittest.TestCase):
                 status, answer = ask(container, URL, "POST", content_type, body)
                 self.assertEqual(status, 200, answer)
                 self.assertTrue(answer["text"])
-                self.assertEqual(ask(container, MODELS_URL, "GET")[1]["device"], "cpu")
                 self.assertEqual(
                     "GPU not used, running on the CPU: this image's sherpa-onnx" in log,
                     setting != "cpu",
@@ -353,28 +343,23 @@ class Device(unittest.TestCase):
                 )
 
     def test_the_gpu_is_used_only_when_it_answers_the_warm_up(self):
-        for case, device, reason in (
-            ("the warm-up passes", "gpu", ""),
+        for case, provider, reason in (
+            ("the warm-up passes", "cuda", ""),
             ("the warm-up fails", "cpu", "out of memory"),
-            ("no driver", "cpu", "libcuda.so.1"),
-            ("no device", "cpu", "the NVIDIA driver shows no GPU"),
         ):
             with self.subTest(case):
                 run = run_once("--entrypoint", "python3", IMAGE, "-c", LOAD, case)
                 self.assertEqual(run.returncode, 0, run.stderr)
                 *log, used = run.stdout.splitlines()
-                self.assertEqual(used, device, run.stdout)
+                self.assertEqual(used, provider, run.stdout)
                 self.assertEqual(bool(log), bool(reason), run.stdout)
                 self.assertIn(reason, "".join(log))
 
     def test_an_unknown_speech_device_stops_it_naming_the_variable(self):
-        container, log = serve("--env", "SPEECH_DEVICE=cuda")
-        self.addCleanup(stop, container)
-        self.assertNotIn("ready", log)  # serve() returns once it is ready or has ended
-        ended = subprocess.run(
-            ["docker", "logs", container], capture_output=True, text=True, check=False
-        )
-        self.assertIn("SPEECH_DEVICE must be one of auto, gpu, cpu", ended.stderr)
+        run = run_once("--env", "SPEECH_DEVICE=cuda", IMAGE)
+        self.assertNotEqual(run.returncode, 0)
+        self.assertIn("SPEECH_DEVICE must be one of auto, gpu, cpu", run.stderr)
+        self.assertNotIn("ready", run.stdout)
 
 
 class Licence(unittest.TestCase):
