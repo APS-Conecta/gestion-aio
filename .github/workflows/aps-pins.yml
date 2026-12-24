@@ -1,0 +1,40 @@
+# SPDX-FileCopyrightText: 2026 APS Conecta
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Every night, moves each app of aps/pins.json to its newest App release that the app key vouches for and that admits the
+# image's Nextcloud major (aps/release/pins/move.py), in one pull request that merges itself once every check is green.
+# APS_PINS_TOKEN pushes the branch and opens the pull request: a pull request the job's own token opens starts no check.
+name: APS pins
+
+on:
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  move:
+    name: Move the app pins
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Move the pins
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 -I aps/release/pins/move.py aps/pins.json aps/provisionador/apps.pub aps/suite/appinfo/info.xml | tee "$RUNNER_TEMP/moved"
+      - name: Open the pull request and let it merge itself
+        env:
+          GH_TOKEN: ${{ secrets.APS_PINS_TOKEN }}
+        run: |
+          if git diff --quiet aps/pins.json; then exit 0; fi
+          branch="chore/pins-$(date -u +%Y%m%d)"
+          git config user.name "APS Conecta pins"
+          git config user.email "pins@users.noreply.github.com"
+          git switch -c "$branch"
+          git commit -m "chore(release): move app pins" -- aps/pins.json
+          git push "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "$branch"
+          url="$(gh pr create --title "chore(release): move app pins" --head "$branch" --body-file "$RUNNER_TEMP/moved")"
+          gh pr merge "$url" --auto --squash
