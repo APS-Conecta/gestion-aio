@@ -2,10 +2,11 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """The people spreadsheet the operator downloads on «Equipos» as an Excel workbook built for the centre, fills in and
 uploads, as Excel or as CSV with «;»: a first row naming the columns, then one person per row. A person's cargo is blank
-or one of the cargo names teams.py gives; exactly one person is the first administrator, «sí» in «Primer
-administrador», and not one retired with «Retirar». Headers, cargos and «sí» are read without accents or capitals. The
-suite's administrator and the cargo accounts keep their usernames. Both formats become the same rows, each numbered by
-its line; each error names its line, and a spreadsheet with any error loads nobody.
+or one of the cargo names teams.py gives, their sector or unidad blank or one «Equipos» declares; exactly one person
+is the first administrator, «sí» in «Primer administrador», and not one retired with «Retirar». Headers, cargos and
+«sí» are read without accents or capitals. The suite's administrator and the cargo accounts keep their usernames.
+Both formats become the same rows, each numbered by its line; each error names its line, and a spreadsheet with any
+error loads nobody.
 """
 
 import csv
@@ -48,6 +49,15 @@ GUIDE = (
             "en «Todo el personal»."
         ),
         "Enfermera/o",
+    ),
+    (
+        "Sector o unidad",
+        "No",
+        (
+            "Uno de la lista de la celda: donde trabaja la persona. Déjalo vacío si no trabaja en ningún sector "
+            "ni unidad."
+        ),
+        "Farmacia",
     ),
     (
         "Primer administrador",
@@ -118,6 +128,7 @@ NOT_TEXT = "Línea {}: el nombre tiene caracteres que no son texto."
 TOO_LONG = "Línea {}: «{}» es demasiado largo: el nombre y los apellidos deben sumar a lo más {} caracteres."
 BAD_EMAIL = "Línea {}: el correo «{}» no es válido."
 NO_CARGO = "Línea {}: el cargo «{}» no está en la lista de cargos del establecimiento. Corrígelo o déjalo vacío."
+NO_TEAM = "Línea {}: «{}» no es un sector ni una unidad declarada en «Equipos». Corrígelo o déjalo vacío."
 BAD_FIRST_ADMIN = "Línea {}: «Primer administrador» dice «{}». Escribe «sí» o «no»."
 SECOND_ADMIN = (
     "Línea {}: la línea {} ya marca al primer administrador. Marca solo una persona."
@@ -130,14 +141,23 @@ NO_ADMIN = (
 EMPTY = "La planilla no tiene personas. Agrega una por línea, bajo la que nombra las columnas."
 
 
-def template(centre_type):
+def places(declared):
+    """The sectors and unidades a person may be placed in, by name, with each one's Team group id."""
+    return {
+        team["name"]: group for team in declared if (group := teams.team_group(team))
+    }
+
+
+def template(centre_type, declared):
     """The blank workbook for a centre of that type: «Instrucciones» first, explaining each column with an example, then
-    «Personal» with the headers, whose Cargo and Primer administrador cells take a value of the hidden «Listas»: the
-    cargo names in category order, and «sí» and «no»."""
+    «Personal» with the headers, whose Cargo, Sector o unidad and Primer administrador cells take a value of the hidden
+    «Listas»: the cargo names in category order, the declared sectors and unidades, and «sí» and «no»."""
     cargos = [teams.groups(centre_type)[role] for role in teams.ROLES]
+    names = [*places(declared)]
     lists = {
         "Cargo": f"{LISTS}!$A$1:$A${len(cargos)}",
         "Primer administrador": f"{LISTS}!$B$1:$B${len(ANSWERS)}",
+        "Sector o unidad": f"{LISTS}!$C$1:$C${max(len(names), 1)}",
     }
     return workbook.write(
         [
@@ -155,14 +175,16 @@ def template(centre_type):
             {
                 "name": PERSONAL,
                 "header": True,
-                "widths": (18, 20, 24, 30, 44, 22),
+                "widths": (18, 20, 24, 30, 44, 28, 22),
                 "rows": [COLUMNS],
                 "tips": [(takes, lists.get(column)) for column, _, takes, _ in GUIDE],
             },
             {
                 "name": LISTS,
                 "hidden": True,
-                "rows": list(itertools.zip_longest(cargos, ANSWERS, fillvalue="")),
+                "rows": list(
+                    itertools.zip_longest(cargos, ANSWERS, names, fillvalue="")
+                ),
             },
         ]
     )
@@ -199,8 +221,9 @@ def rows(data):
 
 def read(rows, declared, centre_type, retired=()):
     """The people the spreadsheet's rows load, each with its username, display name, email, the group id of its cargo
-    (None when blank) and whether it is the first administrator, and its errors in Spanish: nobody while it has one. No
-    spreadsheet (None) loads nobody. `retired` holds the usernames retired with «Retirar»."""
+    (None when blank), its Team group id (None when blank) and whether it is the first administrator, and its errors in
+    Spanish: nobody while it has one. No spreadsheet (None) loads nobody. `retired` holds the usernames retired with
+    «Retirar»."""
     if rows is None:
         return [], []
     if (
@@ -221,6 +244,7 @@ def read(rows, declared, centre_type, retired=()):
             for account in teams.cargo_accounts(declared, centre_type)
         },
     }
+    units = {fold(name): group for name, group in places(declared).items()}
     people, errors, seen, admins, lines = [], [], {}, [], 0
     for line, row in rows[1:]:
         cells = trimmed(row)
@@ -232,7 +256,9 @@ def read(rows, declared, centre_type, retired=()):
         elif len(cells) != len(COLUMNS):
             errors.append(WIDTH.format(line, len(cells), len(COLUMNS)))
         else:
-            found, wrong = person(line, cells, cargos, reserved, retired, seen, admins)
+            found, wrong = person(
+                line, cells, cargos, units, reserved, retired, seen, admins
+            )
             people += [found] if found else []
             errors += wrong
     if not lines:
@@ -250,10 +276,11 @@ def trimmed(row):
     return cells
 
 
-def person(line, cells, cargos, reserved, retired, seen, admins):
+def person(line, cells, cargos, units, reserved, retired, seen, admins):
     """The person a line with every column loads, or None, and its errors. `cargos` holds each cargo's group id by its
-    folded name; `seen` and `admins` gather the usernames and the first administrators' lines so far."""
-    user, first, last, email, cargo, admin = cells
+    folded name, `units` each sector's and unidad's Team group id; `seen` and `admins` gather the usernames and the
+    first administrators' lines so far."""
+    user, first, last, email, cargo, unit, admin = cells
     user, email = user.lower(), email.lower()
     name = " ".join(unicodedata.normalize("NFC", f"{first} {last}").split())
     errors = []
@@ -275,6 +302,8 @@ def person(line, cells, cargos, reserved, retired, seen, admins):
         errors.append(BAD_EMAIL.format(line, email))
     if cargo and fold(cargo) not in cargos:
         errors.append(NO_CARGO.format(line, cargo))
+    if unit and fold(unit) not in units:
+        errors.append(NO_TEAM.format(line, unit))
     if fold(admin) not in FIRST_ADMIN:
         errors.append(BAD_FIRST_ADMIN.format(line, admin))
     elif FIRST_ADMIN[fold(admin)]:
@@ -286,5 +315,6 @@ def person(line, cells, cargos, reserved, retired, seen, admins):
         "name": name,
         "email": email,
         "cargo": cargos.get(fold(cargo)),
+        "team": units.get(fold(unit)),
         "admin": FIRST_ADMIN[fold(admin)],
     }, errors

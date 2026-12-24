@@ -23,7 +23,7 @@ def members(suite):
 
 def run(context):
     found = held(context.suite)
-    for group, name in teams.groups(context.centre["type"]).items():
+    for group, name in teams.groups(context.centre["type"], context.teams).items():
         if group not in found:
             context.suite.occ("group:add", f"--display-name={name}", group)
         elif found[group]["displayName"] != name:
@@ -35,7 +35,7 @@ def check(context):
     found = held(context.suite)
     missing = [
         name
-        for group, name in teams.groups(context.centre["type"]).items()
+        for group, name in teams.groups(context.centre["type"], context.teams).items()
         if found.get(group, {}).get("displayName") != name
     ]
     return [MISSING.format(", ".join(missing))] if missing else []
