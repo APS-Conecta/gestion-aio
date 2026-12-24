@@ -133,12 +133,17 @@ DIRECTORATE = dict.fromkeys(
 # The folder of an optional app that keeps the folder's groups itself, by the app's id: the install creates it with
 # these grants only when the operator ticked the app, and leaves its groups to the app from then on. «Recursos Humanos»
 # gives its restricted folder to HR's cargo group and its Overview groups, and «IA» knows the folder by this exact mount
-# point.
+# point. Estadística finds «REM» by its mount point too: all staff read it, and SOME, who coordinates the REM, reads,
+# writes and deletes in it without sharing it.
 APP_FOLDERS = {
     "recursos_humanos": (
         "Unidades/Recursos Humanos",
         {**DIRECTORATE, "role-recursos-humanos": MANAGE},
-    )
+    ),
+    "estadistica": (
+        "REM",
+        {STAFF: ("read",), "role-jefe-some": ("read", "write", "delete")},
+    ),
 }
 # The positions every establishment has, whatever its unidades: username, name and role.
 POSITIONS = (

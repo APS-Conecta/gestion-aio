@@ -314,6 +314,59 @@ class SuiteManifestGate(unittest.TestCase):
                 self.assertNotIn("Traceback", out)
 
 
+class AppPinsGate(unittest.TestCase):
+    PINS: ClassVar = {
+        "APS-Conecta/inicio": "v1.2.3",
+        "APS-Conecta/propia": "v0.1.0",
+        "APS-Conecta/opcional": "v2.0.0",
+        "APS-Conecta/ia": "v0.2.0",
+    }
+
+    def check(self, pins):
+        repo = Repo(
+            {
+                "aps/provisionador/apps.json": json.dumps(MANIFEST),
+                "aps/pins.json": pins if isinstance(pins, str) else json.dumps(pins),
+            }
+        )
+        self.addCleanup(repo.close)
+        return run_gate("app_pins.py", repo)
+
+    def test_every_own_and_fork_app_and_ia_pinned_once_with_a_tag_passes(self):
+        code, out = self.check(self.PINS)
+        self.assertEqual(code, 0, out)
+
+    def test_each_planted_defect_fails_naming_its_repo(self):
+        without = {k: v for k, v in self.PINS.items() if k != "APS-Conecta/propia"}
+        defects = {
+            "an app without a pin": (without, "APS-Conecta/propia: it has no pin"),
+            "a pin for no app": (
+                {**self.PINS, "APS-Conecta/tienda": "v1.0.0"},
+                "APS-Conecta/tienda: it is not an own or fork app",
+            ),
+            "a branch for a tag": (
+                {**self.PINS, "APS-Conecta/propia": "main"},
+                "APS-Conecta/propia: 'main' is not a release tag",
+            ),
+            "a digest for a tag": (
+                {**self.PINS, "APS-Conecta/propia": {"tag": "v1.0.0"}},
+                "APS-Conecta/propia: ",
+            ),
+        }
+        for defect, (pins, message) in defects.items():
+            with self.subTest(defect):
+                code, out = self.check(pins)
+                self.assertEqual(code, 1, out)
+                self.assertIn(message, out)
+
+    def test_a_pin_file_that_is_not_an_object_fails(self):
+        for pins in ("{[", [], ["v1.0.0"]):
+            with self.subTest(pins):
+                code, out = self.check(pins)
+                self.assertEqual(code, 1, out)
+                self.assertNotIn("Traceback", out)
+
+
 # Fixture colours only: the gate itself proves no brand colour is written here.
 TOKENS = """:root {
   --aps-violet: #123abc;
