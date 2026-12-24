@@ -4,9 +4,9 @@
 """The Provisionador: the single web wizard that runs the install, opened through the one-time link.
 
   provisionador.py serve   serve the wizard over HTTPS (the systemd unit the bootstrap installs)
-  provisionador.py link    print a fresh one-time link to the running wizard, its QR code and the
-                           certificate's fingerprint (the bootstrap's last step, on every run); once the
-                           wizard closed at «Listo», the suite's address instead
+  provisionador.py link    print a fresh one-time link to the running wizard, its QR code, the SSH tunnel
+                           recipe and the certificate's fingerprint (the bootstrap's last step, on every
+                           run); once the wizard closed at «Listo», the suite's address instead
   provisionador.py publish publish the server's inside address at its claimed name (the host's timer,
                            every 10 minutes)
   provisionador.py release free this machine's claimed name with the claim's own credential, stopping
@@ -50,6 +50,7 @@ import disks
 import runner
 import spreadsheet
 import teams
+import tunnel
 from steps import apps, components, local_ai, passwords, people
 from steps import backups as steps_backups
 from suite import Restored, Suite, Taken, Unreachable
@@ -1122,8 +1123,10 @@ def print_link(state_dir):
         subprocess.run(
             ["qrencode", "-t", "ANSIUTF8", "-m", "2"], input=url.encode(), check=False
         )
+    print()
+    print(tunnel.recipe(server["port"], f"/#{code}"))
     print(
-        "\nEl navegador advertirá que la conexión no es privada: el Provisionador usa un certificado propio"
+        "El navegador advertirá que la conexión no es privada: el Provisionador usa un certificado propio"
     )
     print("y temporal. Continúa solo si la huella SHA-256 del certificado es:\n")
     print(f"    {server['fingerprint']}\n")
