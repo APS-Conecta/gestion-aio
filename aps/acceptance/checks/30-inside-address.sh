@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # SPDX-FileCopyrightText: 2026 APS Conecta
 # SPDX-License-Identifier: AGPL-3.0-or-later
-# The name's address record holds the server's inside address and follows a change: the host's timer has run the
-# updater on its own schedule (a minute after the install, then every 10 minutes) and it succeeded; run once more
-# here, as the timer does, it publishes the new address through the name service, and apsconecta.cl's own
-# nameserver answers it. From inside the suite's containers, HTTPS to the name reaches the suite even while the host
-# drops what its containers send it.
+# The name's address record holds the server's inside address and follows a change: the address container is
+# running, the host has no address timer, the claim in the container's volume is root-only and its credential is in
+# no log of the container. Restarted here, the container publishes the new address through the name service at
+# once, and apsconecta.cl's own nameserver answers it. From inside the suite's containers, HTTPS to the name reaches
+# the suite even while the host drops what its containers send it.
 set -euo pipefail
 name="$("$MACHINE" 'sudo docker exec nextcloud-aio-mastercontainer cat /mnt/docker-aio-config/data/configuration.json' | jq -r '.domain // empty')"
 [ -n "$name" ] || { echo "the suite has no name: «Dirección» claimed none" >&2; exit 1; }
@@ -21,17 +21,24 @@ record() { # <address>: the zone's nameserver answers it for the name within two
   echo "$name holds ${answer:-nothing}, not $1" >&2
   return 1
 }
-update() { "$MACHINE" 'sudo systemctl start aps-address.service'; }
+update() { "$MACHINE" 'sudo docker restart nextcloud-aio-address > /dev/null'; }
 
-timer="$("$MACHINE" 'systemctl is-active aps-address.timer
-  systemctl show aps-address.timer --property=TimersMonotonic,LastTriggerUSec
-  systemctl show aps-address.service --property=Result')"
-echo "$timer"
-if ! grep -qx active <<< "$timer" || ! grep -q 'OnUnitActiveUSec=10min' <<< "$timer" \
-    || ! grep -qE '^LastTriggerUSec=[A-Z][a-z]{2} [0-9]{4}-' <<< "$timer" || ! grep -qx Result=success <<< "$timer"; then
-  echo "the inside-address timer has not run the updater on its own, successfully, every 10 minutes" >&2
+"$MACHINE" sudo bash -s << 'CONTAINER'
+set -euo pipefail
+[ "$(docker inspect --format '{{.State.Running}}' nextcloud-aio-address)" = true ] \
+  || { echo "the address container is not running" >&2; exit 1; }
+if systemctl list-unit-files --no-legend 'aps-address.*' | grep -q .; then
+  echo "the host still has an address timer" >&2
   exit 1
 fi
+claim=/var/lib/docker/volumes/nextcloud_aio_address/_data/claim.json
+[ "$(stat -c '%U %a' "$claim")" = "root 600" ] || { echo "the claim in the address volume is not root-only" >&2; exit 1; }
+if docker logs nextcloud-aio-address 2>&1 | grep -qFf <(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["password"])' "$claim"); then
+  echo "the address container logged the claim's credential" >&2
+  exit 1
+fi
+echo "the address container runs, the host has no address timer, and the claim is root-only and in no log"
+CONTAINER
 record "$ADDRESS"
 # shellcheck disable=SC2016 # expands on the machine
 "$MACHINE" sudo bash -s "$ADDRESS" "$moved" << 'MOVE'

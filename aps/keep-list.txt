@@ -17,7 +17,7 @@ CONTRIBUTING.md removed: upstream's contributing guide gives way to the org's Co
 .git-blame-ignore-revs the reformats of our own files under aps/ by the style tools, which git blame and GitHub skip
 .github/workflows/aps-gates.yml APS static gates and PR-title check
 .github/workflows/aps-acceptance.yml APS clean-machine acceptance run on a fresh Debian 12 VM
-.github/workflows/aps-release.yml APS release pipeline: our five images, the Speech model image checked on amd64 and arm64, the bundle, test pre-releases, the bootstrap and staging-certificate proofs, and releases made «Latest» once their candidate passed
+.github/workflows/aps-release.yml APS release pipeline: our six images, the Speech model image checked on amd64 and arm64, the bundle, test pre-releases, the bootstrap and staging-certificate proofs, and releases made «Latest» once their candidate passed
 .github/workflows/aps-name-service.yml APS name service: the production deployment, from main only
 .github/workflows/aps-name-release.yml APS name release: frees a DEIS code's name and its records
 .github/workflows/aps-agent-rules.yml the org's shared agent rules check, rendered from APS-Conecta/.github with the block in AGENTS.md
@@ -25,6 +25,7 @@ CONTRIBUTING.md removed: upstream's contributing guide gives way to the org's Co
 .github/workflows/watchtower-update.yml adds explicit least-privilege workflow permissions to satisfy code-scanning policy
 community-containers/ollama/ «IA»: Ollama, pinned by digest, one request at a time under the memory cap the Provisionador derives, serving the Model's 8192-token context, with the GPU AIO's switches pass
 community-containers/speech/ «IA»: the Speech model, our own image each release pins beside Ollama's, CPU only with its threads capped and under the memory cap the Provisionador derives, on servers with 14 GiB or more; no volume of its own to back up
+community-containers/address/ the address container: our own image each release pins, on the host's network, publishing the server's inside address every 10 minutes from the claim in its volume, which AIO backs up
 community-containers/caddy/caddy.json the reverse proxy is our thin Caddy image, pinned per release, with the name service's acme-dns credential and the ACME directory; Spanish display name
 Containers/mastercontainer/headers.Caddyfile AIO's page serves its own fonts: its CSP allows fonts from itself
 php/containers.json official images pinned by digest to upstream v14.4.3's set; Nextcloud and Borg are our thin images; Spanish display names
