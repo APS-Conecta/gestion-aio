@@ -5643,7 +5643,7 @@ class Recording(InstallTest):
             )
 
 
-class LocalAI(InstallTest):
+class LocalAI(UpgradeTest):
     """«IA», the optional install step, off by default and changeable once «Instalar» was pressed, the one row
     «Revisar» offers: one choice installs every piece — our «ollama»
     community container with the GPU the suite port found, one request at a time under a memory cap derived from the
@@ -5833,13 +5833,11 @@ class LocalAI(InstallTest):
         self.assertTrue(storage["disks"][0]["files"])
         self.assertTrue(storage["disks"][0]["backups"])
 
-    def upgraded(self):
+    def closed_and_upgraded(self):
         """The wizard closed, then the one command's upgrade, through to «Listo»."""
         self.assertEqual(self.browser.request("POST", "/api/close", {})[0], 200)
         self.stop()
-        self.assertEqual(self.upgrade(), 0)
-        self.start()
-        self.browser = self.operator()
+        self.upgrading()
         return self.until("done")
 
     def admin_picks(self, model):
@@ -5899,7 +5897,7 @@ class LocalAI(InstallTest):
         self.until("done")
         # The admin's page points at the Model's own tag; the step serves it under the one it builds.
         self.admin_picks(E4B["model"])
-        install = self.upgraded()
+        install = self.closed_and_upgraded()
         self.assertEqual(self.steps(install)["IA"], ("green", None))
         self.assertEqual(self.connector_model(), threaded(E4B["model"]))
         self.assertIn(local_ai.READY.format(E4B["model"]), self.texts(install))
@@ -5934,7 +5932,7 @@ class LocalAI(InstallTest):
         self.on(memory_gib=16, model=E4B["model"])
         # At the Speech model's floor E4B no longer fits beside the Speech model's cap.
         self.suite.machine.update(memory_gib=local_ai.SPEECH_MEMORY_GIB)
-        install = self.upgraded()
+        install = self.closed_and_upgraded()
         self.assertEqual(self.steps(install)["IA"], ("green", None))
         self.assertEqual(self.connector_model(), threaded(PIN["model"]))
         self.assertIn(
@@ -5946,7 +5944,7 @@ class LocalAI(InstallTest):
     ):
         self.on(memory_gib=16, model=E4B["model"])
         self.admin_picks("otro:1b")
-        install = self.upgraded()
+        install = self.closed_and_upgraded()
         self.assertEqual(self.connector_model(), threaded(PIN["model"]))
         self.assertIn(
             local_ai.GIVEN_WAY.format("otro:1b", PIN["model"]), self.texts(install)
@@ -6167,7 +6165,7 @@ class LocalAI(InstallTest):
         self.suite.found_gpu = "dri"
         self.on(memory_gib=12)
         before = len(self.suite.commands)
-        install = self.upgraded()
+        install = self.closed_and_upgraded()
         self.assertEqual(self.steps(install)["IA"], ("green", None))
         self.assertNotIn(
             ("app:enable", "integration_openai"),
@@ -6211,7 +6209,7 @@ class LocalAI(InstallTest):
 
     def test_an_upgrade_runs_the_speech_model_again_under_the_same_rule(self):
         self.on(memory_gib=16)
-        install = self.upgraded()
+        install = self.closed_and_upgraded()
         self.assertEqual(self.steps(install)["IA"], ("green", None))
         self.assertTrue(self.suite.speech)
         self.assertIn(
