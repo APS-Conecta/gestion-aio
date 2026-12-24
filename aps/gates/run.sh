@@ -22,5 +22,6 @@ aps/gates/style.sh
 python3 -I aps/provisionador/deis.py slugs > /dev/null
 python3 -I -B -m unittest discover -s aps/provisionador
 python3 -I -B -m unittest discover -s aps/acceptance
+python3 -I -B -m unittest discover -s aps/release/pins
 node --test aps/name-service/names.test.mjs
 echo "gates: green"
