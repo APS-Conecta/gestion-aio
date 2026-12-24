@@ -3393,7 +3393,9 @@ class EstadisticaForSome(UpgradeTest):
         )
 
     def test_without_the_app_its_settings_are_not_delegated_and_the_step_names_it(self):
-        self.suite.app_releases["APS-Conecta/estadistica"] = {}
+        self.suite.store.discard("estadistica")
+        # settings written for it do not install it
+        self.suite.absent.add("estadistica")
         self.claim()
         self.install(optional=[REM_APP])
         status, reason = self.steps(self.until("failed"))[REM_STEP]
