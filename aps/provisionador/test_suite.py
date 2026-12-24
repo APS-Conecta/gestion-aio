@@ -229,5 +229,44 @@ class NameServiceAnswers(unittest.TestCase):
             )
 
 
+class NvidiaGpu(unittest.TestCase):
+    """The GPU the real port reports of a server with an NVIDIA card, from stand-ins of its device, docker and
+    nvidia-smi."""
+
+    def gpu(self, printed, vendors=()):
+        """What gpu() reads where nvidia-smi prints `printed` and the render devices' vendor files are `vendors`."""
+
+        def run(command, **kwargs):
+            out = {"docker": '{"nvidia": {}, "runc": {}}', "nvidia-smi": printed}
+            return subprocess.CompletedProcess(command, 0, out[command[0]], "")
+
+        with (
+            mock.patch.object(Path, "exists", return_value=True),
+            mock.patch.object(Path, "glob", return_value=list(vendors)),
+            mock.patch.object(subprocess, "run", run),
+        ):
+            return suite.Suite.gpu()
+
+    def test_its_memory_is_what_its_driver_reports_of_the_first_card_rounded_up_to_gib(
+        self,
+    ):
+        for printed, gib in (("8188\n", 8), ("24564\n", 24), ("12282\n4096\n", 12)):
+            with self.subTest(printed):
+                self.assertEqual(
+                    self.gpu(printed), {"vendor": "nvidia", "memory_gib": gib}
+                )
+
+    def test_a_driver_that_reports_no_memory_leaves_no_nvidia_gpu(self):
+        self.assertIsNone(self.gpu("[N/A]\n"))
+
+    def test_an_amd_or_intel_render_device_is_reported_with_no_memory_counted(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            vendor = Path(tmp) / "vendor"
+            vendor.write_text("0x8086\n", encoding="ascii")
+            self.assertEqual(
+                self.gpu("[N/A]\n", [vendor]), {"vendor": "dri", "memory_gib": 0}
+            )
+
+
 if __name__ == "__main__":
     unittest.main()
