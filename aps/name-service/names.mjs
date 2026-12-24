@@ -9,14 +9,17 @@
 // name is freed and claimed anew, records and all, so a wiped machine's hold never blocks the next install
 // (#214). The cut establishments' codes (`cuts`, by code their slug) — a release's two certificate-issuing jobs'
 // rows (#218) — claim only with APS's token on every deployment, are never listed in «Centro», and are never
-// freed and replaced. The CI queue's one turn, taken and given back with
-// APS's token as well, serializes the jobs that use one deployment of the service — the CI deployment's certificate
+// freed and replaced. The CI queue's turns, taken and given back with
+// APS's token as well, order the jobs that use one deployment of the service — the CI deployment's certificate
 // proofs and acceptance runs — in place of a GitHub concurrency group, which keeps one pending job and drops older
-// waiters (#181); a turn nobody gives back expires after the minutes its taker asked for.
+// waiters (#181). Each job deploys its commit's service on that deployment, so a job whose commit changes what
+// the deployment serves holds the only turn (#434); the others hold TURNS at once, each claiming a name of its own.
+// A turn nobody gives back expires after the minutes its taker asked for.
 
 import { CloudflareError, dnsRecords } from './cloudflare.mjs'
 
 const IPV4 = /^(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(\.(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3}$/
+const TURNS = 3 // the CI queue's turns held at once, by jobs that leave the deployment as main has it
 const CHALLENGE = /^[A-Za-z0-9_-]{43}$/ // an ACME DNS-01 value (base64url SHA-256), as acme-dns checks it
 const IPV4_MAPPED = /^::ffff:[0-9a-f]{1,4}:[0-9a-f]{1,4}$/ // an IPv4 address dressed as IPv6, normalized
 const CHANGES_PER_MINUTE = 5 // Cloudflare changes one code may make: a certificate takes one or two
@@ -341,10 +344,11 @@ export function nameService({ storage, fetch, token, zone, suffix, slugs, tests 
 	}
 
 	/**
-	 * The CI queue's one turn: a holder asks for it `minutes` long, and while another holds it the answer names
-	 * that holder and when its turn expires. A turn nobody gives back expires with its minutes, so a run that dies
-	 * holding it blocks the queue no longer than it asked to; only APS's token takes a turn, so the CI jobs alone
-	 * queue on it.
+	 * The CI queue's turns: a holder asks for one `minutes` long. Up to TURNS are held at once, but a holder that
+	 * is not `shared` (its run changes what the deployment serves, or is from before turns were shared) takes one
+	 * only while none is held and keeps the only one. Where the turns are all held, or one is alone, the answer names the holder whose turn ends first
+	 * and when. A turn nobody gives back expires with its minutes, so a run that dies holding it blocks the queue
+	 * no longer than it asked to; only APS's token takes a turn, so the CI jobs alone queue on it.
 	 *
 	 * @param request
 	 * @param body
@@ -353,24 +357,51 @@ export function nameService({ storage, fetch, token, zone, suffix, slugs, tests 
 		if (!(await byAps(request))) {
 			return answer(401, { error: "a turn needs APS's token" })
 		}
-		const wellShaped = shaped(body, 'holder', 'minutes') && typeof body.holder === 'string' && body.holder !== ''
+		const wellShaped = (shaped(body, 'holder', 'minutes') || (shaped(body, 'holder', 'minutes', 'shared') && typeof body.shared === 'boolean'))
+			&& typeof body.holder === 'string' && body.holder !== ''
 			&& Number.isInteger(body.minutes) && body.minutes >= 1 && body.minutes <= 1440
 		if (!wellShaped) {
-			return answer(400, { error: 'a turn is {"holder": "<name>", "minutes": <n>}' })
+			return answer(400, { error: 'a turn is {"holder": "<name>", "minutes": <n>, "shared": <true or false, optional>}' })
 		}
 		return exclusive('queue', async () => {
-			const held = await storage.get('queue')
-			if (held && held.holder !== body.holder && held.until > now()) {
-				return answer(409, { holder: held.holder, until: held.until })
+			const others = (await turnsHeld()).filter((turn) => turn.holder !== body.holder)
+			const [first] = others
+			if (first && (body.shared !== true || others.length >= TURNS || others.some((turn) => turn.alone))) {
+				return answer(409, { holder: first.holder, until: first.until })
 			}
 			const until = now() + body.minutes * 60_000
-			await storage.put({ queue: { holder: body.holder, until } })
+			await holdTurns([...others, { holder: body.holder, until, alone: body.shared !== true }])
 			return answer(200, { holder: body.holder, until })
 		})
 	}
 
 	/**
-	 * Gives the CI queue's turn back, its holder's own request alone: one whose turn expired and was taken by
+	 * The turns held now, the one that ends first at the head. They live under `turns`; `queue` keeps the turn that
+	 * ends last in the shape of a server from before the turns were shared, which then refuses a second holder. A
+	 * live `queue` with no live turn behind it was written by such a server: its holder holds the deployment alone.
+	 */
+	async function turnsHeld() {
+		const held = ((await storage.get('turns')) ?? []).filter((turn) => turn.until > now()).sort((a, b) => a.until - b.until)
+		const old = await storage.get('queue')
+		return held.length === 0 && old?.until > now() ? [{ ...old, alone: true }] : held
+	}
+
+	/**
+	 * Stores the turns held, and `queue` as the turn that ends last; none held deletes both.
+	 *
+	 * @param turns
+	 */
+	async function holdTurns(turns) {
+		const sorted = [...turns].sort((a, b) => a.until - b.until)
+		if (sorted.length === 0) {
+			return storage.delete(['turns', 'queue'])
+		}
+		const { holder, until } = sorted.at(-1)
+		return storage.put({ turns: sorted, queue: { holder, until } })
+	}
+
+	/**
+	 * Gives a CI queue turn back, its holder's own request alone: one whose turn expired and was taken by
 	 * another changes nothing.
 	 *
 	 * @param request
@@ -384,11 +415,11 @@ export function nameService({ storage, fetch, token, zone, suffix, slugs, tests 
 			return answer(400, { error: 'giving a turn back is {"holder": "<name>"}' })
 		}
 		return exclusive('queue', async () => {
-			const held = await storage.get('queue')
-			if (!held || held.holder !== body.holder) {
+			const held = await turnsHeld()
+			if (!held.some((turn) => turn.holder === body.holder)) {
 				return answer(404, { error: `${body.holder} holds no turn` })
 			}
-			await storage.delete(['queue'])
+			await holdTurns(held.filter((turn) => turn.holder !== body.holder))
 			return answer(200, { holder: body.holder })
 		})
 	}

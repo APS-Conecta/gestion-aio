@@ -48,7 +48,7 @@ function deployment({ suffix = 'gestion.apsconecta.cl', table = SLUGS, tests = {
 		/** A release with a credential, in the headers /address and /update take, instead of APS's token. */
 		releaseAs: (credential, code = credential.username) => post('/release', { code }, as(credential)),
 		/** The CI queue's turn, taken or given back with APS's token. */
-		queue: (holder, minutes, token = TOKEN) => post('/queue', { holder, minutes }, { Authorization: `Bearer ${token}` }),
+		queue: (holder, minutes, token = TOKEN, shared) => post('/queue', { holder, minutes, ...(shared === undefined ? {} : { shared }) }, { Authorization: `Bearer ${token}` }),
 		unqueue: (holder, token = TOKEN) => post('/unqueue', { holder }, { Authorization: `Bearer ${token}` }),
 	}
 }
@@ -401,18 +401,18 @@ test('unknown paths, other methods and bodies that are not JSON are refused', as
 	assert.equal(get.status, 405)
 })
 
-test("the CI queue's turn is taken with APS's token and held until its holder gives it back", async () => {
+test("the CI queue's turn is taken with APS's token and a holder that is not shared keeps it until it gives it back", async () => {
 	const names = deployment()
 	assert.equal((await names.queue('certificate-46728.1', 30, 'a-wrong-token')).status, 401)
 	assert.equal((await names.unqueue('certificate-46728.1', 'a-wrong-token')).status, 401)
 	assert.equal((await names.post('/queue', { holder: 'certificate-46728.1', minutes: 30 })).status, 401)
-	let { status, body } = await names.queue('certificate-46728.1', 30)
+	let { status, body } = await names.queue('certificate-46728.1', 30, TOKEN, false)
 	assert.equal(status, 200)
 	assert.deepEqual(body, { holder: 'certificate-46728.1', until: 30 * 60_000 })
 	;({ status, body } = await names.queue('acceptance-46732.1', 30))
 	assert.equal(status, 409)
 	assert.deepEqual(body, { holder: 'certificate-46728.1', until: 30 * 60_000 })
-	assert.equal((await names.queue('certificate-46728.1', 30)).status, 200, 'the holder takes it again')
+	assert.equal((await names.queue('certificate-46728.1', 30, TOKEN, false)).status, 200, 'the holder takes it again')
 	assert.equal((await names.unqueue('acceptance-46732.1')).status, 404, 'another holder cannot give it back')
 	assert.equal((await names.queue('acceptance-46732.1', 30)).status, 409, 'and the holder keeps it')
 	assert.equal((await names.unqueue('certificate-46728.1')).status, 200)
@@ -422,13 +422,13 @@ test("the CI queue's turn is taken with APS's token and held until its holder gi
 
 test("the CI queue's turn survives a redeploy, and one nobody gives back expires with its minutes", async () => {
 	const names = deployment()
-	await names.queue('certificate-46728.1', 30)
+	await names.queue('certificate-46728.1', 30, TOKEN, false)
 	names.restart()
 	let { status, body } = await names.queue('acceptance-46732.1', 30)
 	assert.equal(status, 409, 'a redeploy keeps the turn')
 	assert.deepEqual(body, { holder: 'certificate-46728.1', until: 30 * 60_000 })
 	names.clock.ms += 30 * 60_000
-	;({ status, body } = await names.queue('acceptance-46732.1', 20))
+	;({ status, body } = await names.queue('acceptance-46732.1', 20, TOKEN, false))
 	assert.equal(status, 200, 'the expired turn is taken over')
 	assert.deepEqual(body, { holder: 'acceptance-46732.1', until: 30 * 60_000 + 20 * 60_000 })
 	assert.equal((await names.unqueue('certificate-46728.1')).status, 404, 'the dead holder cannot give the new one\'s turn back')
@@ -447,6 +447,7 @@ test('a turn is {"holder": "<name>", "minutes": <n>} and giving it back is {"hol
 		{ holder: 'a-run', minutes: 1441 },
 		{ holder: '', minutes: 30 },
 		{ holder: 7, minutes: 30 },
+		{ holder: 'a-run', minutes: 30, shared: 'yes' },
 	]) {
 		const { status, body: answer } = await names.post('/queue', body, as)
 		assert.equal(status, 400, JSON.stringify(body))
@@ -458,4 +459,55 @@ test('a turn is {"holder": "<name>", "minutes": <n>} and giving it back is {"hol
 		assert.match(answer.error, /giving a turn back is/)
 	}
 	assert.equal((await names.post('/queue', { holder: 'a-run', minutes: 1440 }, as)).status, 200, 'a whole day is the longest turn')
+})
+
+test('two CI turns are held at once up to TURNS and one more waits for the first to end', async () => {
+	const names = deployment()
+	const holders = ['a-1.1', 'b-2.1', 'c-3.1']
+	for (const holder of holders) {
+		assert.equal((await names.queue(holder, 30, TOKEN, true)).status, 200, `${holder} holds a turn beside the others`)
+	}
+	const { status, body } = await names.queue('d-4.1', 30, TOKEN, true)
+	assert.equal(status, 409, 'the fourth waits')
+	assert.deepEqual(body, { holder: 'a-1.1', until: 30 * 60_000 }, 'for the turn that ends first')
+	assert.equal((await names.unqueue('b-2.1')).status, 200)
+	assert.equal((await names.queue('d-4.1', 30, TOKEN, true)).status, 200, 'a turn given back is the waiter\'s')
+	assert.equal((await names.queue('a-1.1', 30, TOKEN, true)).status, 200, 'a holder renews its own turn when all are held')
+})
+
+test('a CI job that changes the deployment waits until no turn is held, and holds the only one', async () => {
+	const names = deployment()
+	await names.queue('a-1.1', 30, TOKEN, true)
+	await names.queue('b-2.1', 30, TOKEN, true)
+	assert.equal((await names.queue('c-3.1', 30)).status, 409, 'turns are held')
+	await names.unqueue('a-1.1')
+	assert.equal((await names.queue('c-3.1', 30)).status, 409, 'one turn is still held')
+	await names.unqueue('b-2.1')
+	assert.equal((await names.queue('c-3.1', 30)).status, 200, 'none is held')
+	assert.equal((await names.queue('d-4.1', 30, TOKEN, true)).status, 409, 'it holds the only one')
+	assert.equal((await names.unqueue('c-3.1')).status, 200)
+	assert.equal((await names.queue('d-4.1', 30, TOKEN, true)).status, 200)
+})
+
+test('a server from before the shared turns reads the storage the new one leaves and refuses a second holder', async () => {
+	const names = deployment()
+	await names.queue('a-1.1', 30, TOKEN, true)
+	await names.queue('b-2.1', 40, TOKEN, true)
+	// main's reader: one {holder, until}, a second holder refused while it holds
+	const held = await names.storage.get('queue')
+	assert.ok(held && held.holder !== 'c-3.1' && held.until > names.clock.ms, 'an old server refuses a second holder')
+	assert.deepEqual(held, { holder: 'b-2.1', until: 40 * 60_000 }, 'naming the turn that ends last')
+	await names.unqueue('a-1.1')
+	await names.unqueue('b-2.1')
+	assert.equal(await names.storage.get('queue'), undefined, 'none held leaves no queue')
+})
+
+test('a turn an old server wrote is held alone: a shared request waits', async () => {
+	const names = deployment()
+	await names.storage.put({ queue: { holder: 'old-1.1', until: names.clock.ms + 30 * 60_000 } })
+	const { status, body } = await names.queue('a-1.1', 30, TOKEN, true)
+	assert.equal(status, 409)
+	assert.equal(body.holder, 'old-1.1')
+	assert.equal((await names.unqueue('old-1.1')).status, 200)
+	assert.equal((await names.queue('a-1.1', 30, TOKEN, true)).status, 200)
 })
