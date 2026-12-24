@@ -8,7 +8,11 @@ under that channel, and every other container runs an image the candidate pins: 
 still the previous release's, so the channel alone moved the server. Each image of ours that runs carries the label AIO's
 image prune reads, and the prune left no unused image with it behind. The staff's files, the accounts and the settings
 are as seed.py left them, the staff member signs in with their password and reads the file they saved, and the suite's
-data stays where the previous release kept it (run.sh's KEPT)."""
+data stays where the previous release kept it (run.sh's KEPT).
+
+With HELD_IMAGES, it instead follows a night whose backup failed (#409): every container runs the image it ran before,
+the mastercontainer's own included, and the administrator's notices report the failed backup — and, with updates on,
+that the update was held back and why."""
 
 import json
 import os
@@ -18,13 +22,18 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[3]
 sys.path[:0] = [str(REPO / "aps" / "acceptance")]
-from browser import as_person, layout, machine, occ, suite_name
+from browser import aio_config, as_person, images, layout, machine, occ, suite_name
 
 MASTER = "nextcloud-aio-mastercontainer"
 OURS = "ghcr.io/aps-conecta/gestion-"
 LABEL = "org.opencontainers.image.vendor"
 READY_WITHIN = 10  # minutes for Nextcloud to finish its own upgrade
 PRUNED_WITHIN = 10  # minutes after the night for AIO's image prune
+NOTICE_WITHIN = 10  # minutes for the night's job, which sends the notice last
+FAILED = "¡Falló la copia de seguridad diaria!"
+HELD = (
+    "La actualización de esta noche quedó retenida porque la copia de seguridad falló"
+)
 
 
 def docker(command):
@@ -41,6 +50,51 @@ def community(name):
     )["aio_services_v1"][0]
     return f"{service['image']}@{service['image_tag']}"
 
+
+def failure_notices():
+    """The messages of the administrator's notices that a backup failed; none while Nextcloud does not answer."""
+    try:
+        code, text = as_person(
+            "admin",
+            aio_config()["secrets"]["NEXTCLOUD_PASSWORD"],
+            "GET",
+            f"https://{suite_name()}/ocs/v2.php/apps/notifications/api/v2/notifications?format=json",
+            headers={"OCS-APIRequest": "true"},
+        )
+    except OSError:
+        return []
+    if code != 200:
+        return []
+    return [
+        notice["message"]
+        for notice in json.loads(text)["ocs"]["data"]
+        if FAILED in notice["subject"]
+    ]
+
+
+def night_without_backup(before):
+    if (now := images()) != before:
+        sys.exit(f"a night without a backup changed the images: {before} → {now}")
+    paused = bool(os.environ["UPDATES_PAUSED"])
+    deadline = time.monotonic() + NOTICE_WITHIN * 60
+    while True:
+        found = failure_notices()
+        if found and (paused or any(HELD in message for message in found)):
+            break
+        if time.monotonic() > deadline:
+            sys.exit(f"no notice of the failed backup as expected: {found}")
+        time.sleep(10)
+    if paused and any(HELD in message for message in found):
+        sys.exit("with updates paused, a notice says an update was held back")
+    print(
+        f"the suite is back on the images it ran, updates {'paused' if paused else 'held back'}, "
+        "and the administrator is told the backup failed"
+    )
+
+
+if held_images := os.environ.get("HELD_IMAGES"):
+    night_without_backup(json.loads(Path(held_images).read_text(encoding="utf-8")))
+    sys.exit(0)
 
 tag, channel = os.environ["TAG"], os.environ["UPGRADE_CHANNEL"]
 lock = Path(os.environ["CANDIDATE_LOCK"]).read_text(encoding="utf-8").splitlines()
