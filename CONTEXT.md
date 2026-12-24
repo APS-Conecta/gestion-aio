@@ -179,15 +179,29 @@ page owns it.
 `/var/backups/aps-conecta` on the server: the backup destination on the system disk.
 
 **Team** (equipo):
-A sector, program or unidad of the establishment: a shared folder with no member list, where every staff member works,
-and its jefatura's cargo account.
+A sector, program or unidad of the establishment: a shared folder where every staff member works, and its jefatura's
+cargo account. A sector or a unidad also has a Team group.
+
+**Sector** (sector):
+A territorial Team, drawn on the territory map.
+
+**Programa** (programa):
+A transversal Team: staff from any sector or unidad work in it (Programa Infantil coordinates children's care). It has
+only its jefatura account, no member list and no Team group.
 
 **Unidad** (unidad):
-One of the establishment's working units, declared on «Equipos»: the standard SOME, Farmacia, Dental, OIRS and
-Estadística-REM, or any other the operator adds (Vacunatorio, Laboratorio…). Like any team it has its shared folder
+A physical unit inside the CESFAM, such as an office, declared on «Equipos»: the standard SOME, Farmacia, Dental, OIRS
+and Estadística-REM, or any other the operator adds (Vacunatorio, Laboratorio…). Like any team it has its shared folder
 under «Unidades», and its jefatura is a cargo account: `jefe.<unidad>`, «Jefe/a de <Unidad>», but SOME's (`jefe.some`)
 and Farmacia's (`jefe.farmacia`), which keep their own cargos. Dirección and Subdirección are fixed private unidades
 the operator never declares, and Recursos Humanos keeps arriving with its optional app.
+
+**Team group** (grupo de equipo):
+The group of a sector or a unidad: id `team-<slug>`, never `role-`, named as the Team. Its members are the people
+«Sector o unidad» places in it and its jefe cargo account, which alone administers it.
+
+**Sector o unidad**:
+The planilla's column that places a person in one declared sector or unidad, or in none when blank.
 
 **REM folder** (carpeta «REM»):
 Estadística's team folder, made when the operator ticks Estadística on «Revisar»: every staff member reads it, the
@@ -200,7 +214,8 @@ A staff member loaded from the people spreadsheet.
 
 **People spreadsheet** (planilla):
 The workbook the operator downloads on «Equipos», fills in and uploads, saved as Excel or CSV: one person per row with
-usuario, nombre, apellidos, correo, cargo and primer administrador, the cargo chosen from the establishment's list.
+usuario, nombre, apellidos, correo, cargo, «Sector o unidad» and primer administrador, the cargo chosen from the
+establishment's list.
 
 **Cargo**:
 A person's job, chosen from the establishment's list. It places the person in one category: Jefaturas, Clínicos,
@@ -208,9 +223,10 @@ Técnicos or Administrativos. Farmacia's are two: «Jefe/a de Farmacia (Director
 the cargo account `jefe.farmacia`, and «Químico/a Farmacéutico/a», in Clínicos, which any number of people may hold.
 
 **Cargo account** (cuenta de cargo):
-A standing account for a position: director, subdirector, the jefaturas. Each one can set a temporary password for a
-staff member and create, disable or delete staff accounts, never an administrator's: the director's and subdirector's for
-every staff member, the other jefaturas' for the recovery group's members alone.
+A standing account for a position: director, subdirector, the jefaturas. The director's and subdirector's administer
+«Todo el personal»: each can set a temporary password for a staff member and create, disable or delete staff accounts,
+never an administrator's. A sector's or unidad's jefatura does so through its Team group, for that group's members; a
+program's administers no group.
 The group «Cargos» holds exactly the cargo accounts.
 
 **Service account** (cuenta de servicio):
@@ -225,13 +241,8 @@ The cargo of every declared unidad's jefatura but SOME's and Farmacia's, held by
 **Jefe/a de Programa**:
 The cargo of every declared program's jefatura, held by its cargo account (`jefe.cardiovascular`, «Jefe/a de Programa
 Cardiovascular»), in Jefaturas. A program has no group and no member list: only its jefatura account. When a sector or
-unidad already holds the username, it is `jefe.programa-<program>` (`jefe.programa-dental`). A program whose `jefe.programa-<program>` a sector or unidad also holds is refused on «Equipos». Like a sector's, its
-jefatura administers the recovery group.
-
-**Recovery group** («Personal fuera del equipo directivo»):
-Every staff member outside the directorate: Director/a, Subdirector/a, Secretario/a de Dirección and their cargo
-accounts. The jefaturas set temporary passwords for its members; the directorate's come from the director, the
-subdirector or an administrator.
+unidad already holds the username, it is `jefe.programa-<program>` (`jefe.programa-dental`). A program
+whose `jefe.programa-<program>` a sector or unidad also holds is refused on «Equipos».
 
 **Retire** (retirar):
 Disable a person's account and remove it from every group the install manages, keeping their files and shares.

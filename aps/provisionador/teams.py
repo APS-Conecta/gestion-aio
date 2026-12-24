@@ -3,15 +3,16 @@
 """The establishment's teams and what the install declares from them, in one place: the groups, the group folders with
 each group's permissions, and the cargo accounts.
 
-A team is a sector, a program or a unidad the operator declares on «Equipos», a shared folder with no member list.
+A team is a sector, a program or a unidad the operator declares on «Equipos», a shared folder. A sector's or a unidad's
+has a Team group (team-<slug>): the people the planilla places in it and its jefatura, which alone administers it.
 «Norte», «Sector Norte» and «sector norte» are one team, Sector Norte: its id is sector-norte and its folder
 Sectores/Sector Norte. «Cardiovascular» and «Programa Cardiovascular» are Programa Cardiovascular,
 prog-cardiovascular, in Programas/Cardiovascular. A unidad is one of the establishment's working units: its folder is
 Unidades/<name> and its jefatura is the cargo account jefe.<its slug> (jefe.dental, «Jefe/a de Dental»), but SOME's
 and Farmacia's own (jefe.some, jefe.farmacia); its name may clash with no sector, unidad or fixed private unidad.
 Group ids are old gestion's; their names are Spanish, and a name that names the kind of establishment names the
-centre's DEIS type (Director/a de SAPU). Groups do not nest: an account is in the staff-wide group, outside the
-directorate also in the recovery group, its role's category and its role, and each folder grants groups.
+centre's DEIS type (Director/a de SAPU). Groups do not nest: an account is in the staff-wide group, its role's category,
+its role and its Team group, and each folder grants groups.
 """
 
 import re
@@ -20,7 +21,6 @@ import unicodedata
 from deis import fold, hyphenated
 
 STAFF = "all-staff"
-RECOVERY = "staff-recovery"  # every staff member outside the directorate, whose passwords the jefaturas reset
 JEFATURAS = "cat-jefaturas"
 CATEGORIES = {
     JEFATURAS: "Jefaturas",
@@ -232,23 +232,24 @@ def declare(sectors, programs, unidades=None):
     return list(found.values())
 
 
-def groups(centre_type):
-    """Every group the install creates, by id, with its name: the staff-wide group, the recovery group, the service
-    accounts' and the cargo accounts' groups, the categories and the roles."""
+def team_group(team):
+    """The id of a sector's or a unidad's Team group, never a cargo's «role-»; None for a program, which has none."""
+    if team["kind"] == "program":
+        return None
+    return "team-" + team["id"].removeprefix(KINDS[team["kind"]][0])
+
+
+def groups(centre_type, declared=()):
+    """Every group the install creates, by id, with its name: the staff-wide group, the service accounts' and the cargo
+    accounts' groups, the declared sectors' and unidades' Team groups, the categories and the roles."""
     return {
         STAFF: "Todo el personal",
-        RECOVERY: "Personal fuera del equipo directivo",
         SERVICE_ACCOUNTS: "Cuentas de servicio",
         CARGO_ACCOUNTS: "Cargos",
+        **{team_group(team): team["name"] for team in declared if team_group(team)},
         **CATEGORIES,
         **{role: name.format(type=centre_type) for role, (name, _) in ROLES.items()},
     }
-
-
-def staff(role):
-    """The staff-wide groups of an account with that role, or with none: «Todo el personal» and, outside the
-    directorate, the recovery group."""
-    return [STAFF] if role in DIRECTORATE else [STAFF, RECOVERY]
 
 
 def bits(words):
@@ -328,13 +329,15 @@ def jefaturas(teams):
 def cargo_accounts(teams, centre_type):
     """The cargo accounts, each with its username, name, groups and the groups it administers: one per position every
     establishment has and the jefatura of each declared team (see jefaturas). The directorate's administer «Todo el
-    personal», so they set a temporary password for every staff member; the others the recovery group alone."""
+    personal», so they set a temporary password for every staff member; a sector's or unidad's is a member and admin of
+    its Team group; a program's administers none."""
     accounts = {
         user: account(user, name.format(type=centre_type), role)
         for user, name, role in POSITIONS
     }
-    for user, name, role in jefaturas(teams).values():
-        accounts[user] = account(user, name, role)
+    team_groups = {team["id"]: team_group(team) for team in teams}
+    for team_id, (user, name, role) in jefaturas(teams).items():
+        accounts[user] = account(user, name, role, team_groups[team_id])
     return list(accounts.values())
 
 
@@ -366,11 +369,12 @@ def escriba_teams(teams):
     return [*declared, *fixed]
 
 
-def account(user, name, role):
-    """A jefatura cargo account with that role."""
+def account(user, name, role, group=None):
+    """A jefatura cargo account with that role, a member of its Team group, `group`, if it has one."""
+    own = [group] if group else []
     return {
         "user": user,
         "name": name,
-        "groups": [role, JEFATURAS, *staff(role)],
-        "administers": [STAFF if role in DIRECTORATE else RECOVERY],
+        "groups": [role, JEFATURAS, STAFF, *own],
+        "administers": [STAFF] if role in DIRECTORATE else own,
     }

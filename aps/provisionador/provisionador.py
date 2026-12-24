@@ -191,7 +191,7 @@ def plan(state):
             {"user": account["user"], "name": account["name"]}
             for account in teams.cargo_accounts(declared, centre["type"])
         ],
-        "groups": teams.groups(centre["type"]),
+        "groups": teams.groups(centre["type"], declared),
         "people": loaded,
         "errors": errors,
         "retired": retired,
@@ -710,12 +710,14 @@ class Provisionador:
     def get_spreadsheet(self, query, body):
         """GET /api/spreadsheet: the blank people workbook, built for the centre's type once it is chosen, for the
         operator to fill in: its file name and its bytes, base64."""
-        centre = self.state.read().get("centre")
+        state = self.state.read()
+        centre = state.get("centre")
         if centre is None:
             return 409, {"error": NO_CENTRE}
+        workbook = spreadsheet.template(centre["type"], declared_teams(state))
         return 200, {
             "file": spreadsheet.FILE,
-            "content": base64.b64encode(spreadsheet.template(centre["type"])).decode(),
+            "content": base64.b64encode(workbook).decode(),
         }
 
     def post_people(self, query, body):
