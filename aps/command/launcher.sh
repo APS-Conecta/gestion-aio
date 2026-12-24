@@ -12,6 +12,8 @@ die() { printf '%s\n' "$@" "No se cambió nada." >&2; exit 1; }
 
 [ "$(id -u)" -eq 0 ] || die "Ejecuta este comando como administrador: sudo aps-conecta"
 docker info > /dev/null 2>&1 || die "Docker no responde. Reinícialo con: sudo systemctl restart docker"
+[ -z "$(docker ps -q --filter 'name=^aps-conecta-command$')" ] \
+  || die "Este comando ya se está ejecutando en este servidor. Espera a que termine y vuelve a ejecutar: sudo aps-conecta"
 image="$(docker container inspect -f '{{.Image}}' "$MASTER" 2> /dev/null || true)"
 [ -n "$image" ] || image="$(docker image ls -q "$IMAGE" | head -n 1)"
 [ -n "$image" ] || die "La imagen del contenedor maestro no está en este servidor. Vuelve a ejecutar el instalador."

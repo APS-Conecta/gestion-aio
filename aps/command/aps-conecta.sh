@@ -70,22 +70,22 @@ refuse_unless_free() {
   refuse_if_under_way
 }
 
-disk() { # <whose> <folder on the server>: its line when the folder is missing or nearly full
+disk() { # <whose, with its preposition> <folder on the server>: its line when the folder is missing or nearly full
   local free
   free="$(df -Pk "$HOST$2" 2> /dev/null | awk 'NR == 2 {print int($4 / 1048576)}')" || free=""
   if [ -z "$free" ]; then
-    say "- No se encuentra el disco de $1 ($2)."
+    say "- No se encuentra el disco $1 ($2)."
   elif [ "$free" -lt "$MIN_FREE_GB" ]; then
-    say "- Queda menos de $MIN_FREE_GB GB en el disco de $1 ($2)."
+    say "- Queda menos de $MIN_FREE_GB GB en el disco $1 ($2)."
   fi
 }
 report_disks() {
   local lines files backup
   files="$(fact files)" backup="$(fact backup)"
   lines="$(
-    disk "el sistema" "$(docker info -f '{{.DockerRootDir}}')"
-    case "$files" in /*) disk "los archivos" "$files" ;; esac
-    case "$backup" in /*) disk "la copia de seguridad" "$backup" ;; esac
+    disk "del sistema" "$(docker info -f '{{.DockerRootDir}}')"
+    case "$files" in /*) disk "de los archivos" "$files" ;; esac
+    case "$backup" in /*) disk "de la copia de seguridad" "$backup" ;; esac
   )"
   if [ -z "$lines" ]; then say "Discos: con espacio."; else say "Discos:" && say "$lines"; fi
 }
@@ -99,7 +99,7 @@ report_backup() {
   if [ -z "$when" ]; then
     say "Copia de seguridad: todavía no hay ninguna."
   else
-    say "Última copia de seguridad: $when."
+    say "Última copia de seguridad: $when UTC."
     [ -z "$age" ] || [ "$age" -lt "$STALE_HOURS" ] || say "- Tiene $STALE_HOURS horas o más."
   fi
   # AIO's own reading of the last operation (GetBackupcontainerExitCode); no container, no operation.
@@ -117,6 +117,7 @@ restart() {
     *) refuse "No se reinició." ;;
   esac
   refuse_if_under_way # a night may have started while the question waited
+  trap '' HUP         # a terminal that closes from here on must not leave the suite stopped
   if ! up "$MASTER"; then
     [ "$(state_of "$MASTER")" != missing ] \
       || refuse "El contenedor maestro no existe. Con internet, vuelve a ejecutar el instalador:  $INSTALLER"

@@ -18,7 +18,7 @@ MASTER = "nextcloud-aio-mastercontainer"
 SUITE = ["nextcloud-aio-apache", "nextcloud-aio-nextcloud"]
 
 FAKE = """#!{python}
-import json, os, sys
+import json, os, signal, sys
 path = os.environ["SERVER"]
 server = json.load(open(path))
 name, args = os.path.basename(sys.argv[0]), sys.argv[1:]
@@ -43,7 +43,8 @@ elif name == "getent":
     containers.update(server.get("starts_after_diagnosis", {{}}))
 elif name == "docker":
     if args[0] == "ps":
-        out = "\\n".join(n for n, s in containers.items() if s.startswith("running"))
+        named = [a[6:-1] for a in args if a.startswith("name=^")]
+        out = "\\n".join(n for n, s in containers.items() if s.startswith("running") and n in (named or containers))
     elif args[0] == "info":
         out, code = ("", 1) if server.get("no_docker") else ("/var/lib/docker", 0)
     elif args[0] == "inspect":
@@ -57,6 +58,8 @@ elif name == "docker":
     elif args[0] == "exec" and args[-1].endswith("StopContainers.php"):
         for c in server["suite"]:
             containers[c] = "exited "
+        if server.get("hangs_up"):
+            os.kill(os.getppid(), signal.SIGHUP)
     elif args[0] == "exec" and args[-1].endswith("StartContainers.php"):
         for c in server["suite"]:
             containers[c] = "running healthy"
@@ -164,7 +167,7 @@ class Diagnosis(Case):
             "La suite funciona.",
             "https://cesfam.example responde",
             "Discos: con espacio.",
-            "Última copia de seguridad: 2026-12-24 04:00:00.",
+            "Última copia de seguridad: 2026-12-24 04:00:00 UTC.",
         ):
             self.assertIn(said, out)
 
@@ -179,6 +182,18 @@ class Diagnosis(Case):
             ["StopContainers.php", "StartContainers.php"],
         )
         self.assertTrue(all("--user www-data" in c for c in changes), changes)
+
+    def test_a_terminal_that_closes_during_the_restart_does_not_leave_the_suite_stopped(
+        self,
+    ):
+        self.server["containers"]["nextcloud-aio-nextcloud"] = "exited "
+        self.server["hangs_up"] = True
+        code, out, changes = self.command("s\n")
+        self.assertEqual(code, 0, out)
+        self.assertIn("StartContainers.php", changes[-1])
+        self.assertEqual(
+            self.server["containers"]["nextcloud-aio-nextcloud"], "running healthy"
+        )
 
     def test_a_stopped_mastercontainer_alone_is_started_and_the_suite_left_running(
         self,
@@ -243,6 +258,16 @@ class Diagnosis(Case):
                 self.assertIn(said, out)
             else:
                 self.assertIn("Discos: con espacio.", out)
+
+    def test_each_disk_below_the_floor_is_named_in_correct_spanish(self):
+        self.server["free"] = dict.fromkeys(self.server["free"], 4)
+        _code, out, _changes = self.command()
+        for whose in (
+            "del sistema (/var/lib/docker)",
+            "de los archivos (/mnt/datos/files)",
+            "de la copia de seguridad (/mnt/copias/borg)",
+        ):
+            self.assertIn(f"- Queda menos de 5 GB en el disco {whose}.", out)
 
     def test_an_old_or_missing_backup_is_said(self):
         facts = dict(self.server["facts"])
@@ -368,6 +393,12 @@ class Launcher(Case):
         code, out, changes = self.launch()
         self.assertEqual((code, changes), (1, []), out)
         self.assertIn("sudo aps-conecta", out)
+
+    def test_a_second_run_while_one_works_is_told_to_wait(self):
+        self.server["containers"]["aps-conecta-command"] = "running "
+        code, out, changes = self.launch()
+        self.assertEqual((code, changes), (1, []), out)
+        self.assertIn("Este comando ya se está ejecutando", out)
 
     def test_it_runs_the_mastercontainers_own_image_without_a_pull_even_stopped(self):
         self.server["containers"][MASTER] = "exited "
