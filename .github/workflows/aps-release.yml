@@ -138,6 +138,10 @@ jobs:
         run: |
           pinned="$(aps/release/build-image.sh "$BORGBACKUP" aps/images/borgbackup/Dockerfile aps/images/borgbackup "$TAG" "$COMMIT")"
           echo "pinned=$pinned" >> "$GITHUB_OUTPUT"
+      - name: A restore with the thin Borg image keeps what the backup skips
+        env:
+          BORG_IMAGE: ${{ steps.borgbackup.outputs.pinned }}
+        run: python3 -I aps/images/borgbackup/test_restore.py
       - name: Build the thin Caddy image
         id: caddy
         env:
