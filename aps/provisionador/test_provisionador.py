@@ -5833,6 +5833,89 @@ class LocalAI(InstallTest):
         self.assertTrue(storage["disks"][0]["files"])
         self.assertTrue(storage["disks"][0]["backups"])
 
+    def upgraded(self):
+        """The wizard closed, then the one command's upgrade, through to «Listo»."""
+        self.assertEqual(self.browser.request("POST", "/api/close", {})[0], 200)
+        self.stop()
+        self.assertEqual(self.upgrade(), 0)
+        self.start()
+        self.browser = self.operator()
+        return self.until("done")
+
+    def admin_picks(self, model):
+        """A Nextcloud admin points the connector at another Model, as «IA»'s admin page does after «Listo»."""
+        self.suite.apps["integration_openai"]["default_completion_model_id"] = model
+
+    def connector_model(self):
+        return self.suite.apps["integration_openai"]["default_completion_model_id"]
+
+    def test_the_install_writes_into_ia_the_contract_it_switches_the_model_with(self):
+        # AIO holds a time of its own, not one «IA» could have guessed: the step reads it from AIO.
+        with mock.patch("steps.backups.BACKUP_TIME", "04:30"):
+            install = self.on(memory_gib=16)
+        self.assertEqual(self.steps(install)["IA"], ("green", None))
+        held = self.suite.apps[IA_APP]
+        off = {"llm_extra_params": '{"reasoning_effort": "none"}'}
+        self.assertEqual(
+            {
+                key: held[key]
+                for key in ("engine_url", "models", "preselected_model", "backup_time")
+            },
+            {
+                "engine_url": "http://nextcloud-aio-ollama:11434/",
+                "models": [
+                    {
+                        "model": "gemma4:e2b",
+                        "name": "Gemma 4 E2B",
+                        "download_gb": 4.6,
+                        "settings": off,
+                    },
+                    {
+                        "model": "gemma4:e4b",
+                        "name": "Gemma 4 E4B",
+                        "download_gb": 6.6,
+                        "settings": off,
+                    },
+                ],
+                "preselected_model": "gemma4:e2b",
+                "backup_time": "04:30",
+            },
+        )
+
+    def test_an_upgrade_keeps_the_fitting_model_the_admin_chose(self):
+        self.on(memory_gib=16)
+        # The admin's page points at the Model's own tag; the step serves it under the one it builds.
+        self.admin_picks(E4B["model"])
+        install = self.upgraded()
+        self.assertEqual(self.steps(install)["IA"], ("green", None))
+        self.assertEqual(self.connector_model(), threaded(E4B["model"]))
+        self.assertIn(local_ai.READY.format(E4B["model"]), self.texts(install))
+        self.assertEqual(self.suite.pulls, [PIN["model"], E4B["model"]])
+
+    def test_a_model_that_no_longer_fits_gives_way_to_the_preselected_one_and_the_log_says_so(
+        self,
+    ):
+        self.on(memory_gib=16, model=E4B["model"])
+        # At the Speech model's floor E4B no longer fits beside the Speech model's cap.
+        self.suite.machine.update(memory_gib=local_ai.SPEECH_MEMORY_GIB)
+        install = self.upgraded()
+        self.assertEqual(self.steps(install)["IA"], ("green", None))
+        self.assertEqual(self.connector_model(), threaded(PIN["model"]))
+        self.assertIn(
+            local_ai.GIVEN_WAY.format(E4B["model"], PIN["model"]), self.texts(install)
+        )
+
+    def test_a_model_off_the_list_gives_way_to_the_preselected_one_not_the_operators_pick(
+        self,
+    ):
+        self.on(memory_gib=16, model=E4B["model"])
+        self.admin_picks("otro:1b")
+        install = self.upgraded()
+        self.assertEqual(self.connector_model(), threaded(PIN["model"]))
+        self.assertIn(
+            local_ai.GIVEN_WAY.format("otro:1b", PIN["model"]), self.texts(install)
+        )
+
     def on(self, model=None, **machine):
         """«IA» turned on before «Instalar», on a server with this hardware and this Model picked, through to
         «Listo»."""
@@ -6047,13 +6130,8 @@ class LocalAI(InstallTest):
     ):
         self.suite.found_gpu = "dri"
         self.on(memory_gib=12)
-        self.assertEqual(self.browser.request("POST", "/api/close", {})[0], 200)
         before = len(self.suite.commands)
-        self.stop()
-        self.assertEqual(self.upgrade(), 0)
-        self.start()
-        self.browser = self.operator()
-        install = self.until("done")
+        install = self.upgraded()
         self.assertEqual(self.steps(install)["IA"], ("green", None))
         self.assertNotIn(
             ("app:enable", "integration_openai"),
@@ -6097,12 +6175,7 @@ class LocalAI(InstallTest):
 
     def test_an_upgrade_runs_the_speech_model_again_under_the_same_rule(self):
         self.on(memory_gib=16)
-        self.assertEqual(self.browser.request("POST", "/api/close", {})[0], 200)
-        self.stop()
-        self.assertEqual(self.upgrade(), 0)
-        self.start()
-        self.browser = self.operator()
-        install = self.until("done")
+        install = self.upgraded()
         self.assertEqual(self.steps(install)["IA"], ("green", None))
         self.assertTrue(self.suite.speech)
         self.assertIn(

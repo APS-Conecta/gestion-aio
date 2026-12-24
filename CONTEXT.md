@@ -146,7 +146,22 @@ engine images.
 the language model the admin chose from the Model list — on «IA»'s admin page after «Listo», and before it the
 operator's pick on «Revisar», the preselected one while none was picked. The
 engine serves it under a tag the suite builds from the Model's pin on the server, with the CPUs the suite may run on as its
-thread count.
+thread count. A rerun or an upgrade keeps the Model the connector holds while the fit rule allows it, and switches to
+the preselected one, saying so in the install log, once it does not.
+
+**«IA» contract** (contrato de «IA»):
+what the «IA» step writes into «IA»'s app config at every run, for «IA»'s admin page and Off-hours runs:
+
+- `engine_url` (string): the engine's base address, `http://nextcloud-aio-ollama:11434/`; Ollama's API is under `api/`.
+- `models` (array): the Models that fit this server, in Model list order, each an object with `model` (the Ollama
+  tag), `name` (the label), `download_gb` (number, the download size in GB) and `settings` (the connector settings of
+  the Model's own, by `integration_openai` key: `llm_extra_params`, a JSON string; no key when the Model needs none, and
+  a switch to it then clears the connector's).
+- `preselected_model` (string): the tag of the preselected Model, one of `models`.
+- `backup_time` (string): the time of AIO's nightly backup, `HH:MM` UTC, written once the install is done.
+
+The connector's `default_completion_model_id` holds the Model in use: its tag, or its tag with `-aps`, the one the suite
+builds with this server's CPUs as its thread count.
 
 **Speech model** (modelo de voz):
 NVIDIA's Parakeet TDT 0.6B v3 (int8), the suite's one speech-to-text model, served on the CPU by our own image
