@@ -28,8 +28,9 @@ text-generation provider, and Estadística's nota appears. Then «IA», the suit
 and the establishment's Cargo list, the suite's Cargo groups' ids, is written into its app config, as ia#12's contract,
 and kept in step on a rerun.
 
-At every run «IA»'s app config also gets the «IA» contract, and the connector's Model, which an admin may choose on
-«IA»'s page, is kept while the fit rule allows it (CONTEXT.md).
+At every run «IA»'s app config also gets the «IA» contract (CONTEXT.md), and the connector's Model, which an admin may
+choose on «IA»'s page, is kept while the server can run it, also once the Model list no longer carries it: the contract
+then says so. When the server cannot, the preselected one takes its place once it answers, and the old one goes.
 
 The Speech model runs beside Ollama the same way, through our «speech» community container
 (community-containers/speech), on a server with at least 14 GiB of memory, under its own memory cap, which the engine's
@@ -144,7 +145,7 @@ SPEECH_YES = "El modelo de voz se instalará."
 SPEECH_NO = "El modelo de voz no se instalará: el servidor tiene {} GiB de memoria y se requieren al menos {} GiB."
 SILENT = "«IA» no responde. Presiona «Reintentar» en unos minutos; si vuelve a ocurrir, contacta a APS Conecta."
 PULLING = "«IA»: se descarga el modelo {}; puede tardar varios minutos."
-GIVEN_WAY = "«IA»: el modelo {} ya no está entre los que este servidor puede usar: pasa a usar {}."
+GIVEN_WAY = "«IA»: este servidor ya no puede usar el modelo {}: pasa a usar {}."
 MOVED = (
     "El modelo {} que publica Ollama ya no es el que fija esta versión de APS Conecta Gestión, y «IA» no "
     "lo usa. Contacta a APS Conecta."
@@ -278,17 +279,21 @@ def fits(hardware):
     )
 
 
-def fitting(hardware, gpu):
-    """The Models the fit rule allows on this server, as «Revisar» offers them: speech is budgeted first — its
-    cap counted whenever the memory rule runs it — and a Model fits when the suite's floor, that cap and the
-    Model's need, from its published requirements, fit in the server's memory. The GPU-only Models wait for the
-    GPU's own rule (#237): a CPU-and-GPU Model is offered wherever the server can hold it."""
+def room_for(hardware, need):
+    """Whether the server's memory holds a Model that needs `need` GiB, speech budgeted first: beside the suite's
+    floor and the Speech model's cap, counted whenever the memory rule runs it."""
     speech = SPEECH_CAP_GIB if speech_on(hardware["memory_gib"]) else 0
+    return SUITE_MEMORY_GIB + speech + need <= hardware["memory_gib"]
+
+
+def fitting(hardware, gpu):
+    """The Models the fit rule allows on this server, as «Revisar» offers them: those whose need, from their published
+    requirements, the server's memory has room for. The GPU-only Models wait for the GPU's own rule (#237): a
+    CPU-and-GPU Model is offered wherever the server can hold it."""
     return [
         model
         for model in MODELS
-        if not model["gpu_only"]
-        and SUITE_MEMORY_GIB + speech + model["memory_gib"] <= hardware["memory_gib"]
+        if not model["gpu_only"] and room_for(hardware, model["memory_gib"])
     ]
 
 
@@ -310,14 +315,24 @@ def chosen(hardware, gpu, pick):
     )
 
 
-def served(context, hardware):
-    """The Model the step serves, and the tag the connector held, None on a fresh install: the held one, unless it is
-    the first write or the operator's pick just moved on «Revisar»."""
-    apps_held = json.loads(context.suite.occ("config:list"))["apps"]
-    held = apps_held.get(APP, {}).get("default_completion_model_id")
-    held = held and held.removesuffix(threaded(""))  # the tag, without our suffix
-    pick = context.model if context.repick or held is None else held
-    return chosen(hardware, context.suite.gpu(), pick), held
+def served(context, hardware, models):
+    """The Model the step serves, of the ones Ollama holds or may pull, and the tag the connector held, None on a fresh
+    install: the held one, unless it is the first write or the operator's pick just moved on «Revisar»."""
+    suite = context.suite
+    apps_held = json.loads(suite.occ("config:list"))["apps"]
+    tag = apps_held.get(APP, {}).get("default_completion_model_id")
+    tag = tag and tag.removesuffix(threaded(""))  # the tag, without our suffix
+    if context.repick or tag is None:
+        return chosen(hardware, suite.gpu(), context.model), tag
+    if (
+        entry(tag) is None
+        and tag in (models or {})
+        and room_for(hardware, suite.model_memory(tag))
+    ):
+        # Off the Model list, no release pins it: the digest Ollama holds counts, and the connector settings it came
+        # with stay, so it has none of its own to write.
+        return {"model": tag, "digest": models[tag], "thinking": True}, tag
+    return chosen(hardware, suite.gpu(), tag), tag
 
 
 def room(model):
@@ -332,7 +347,7 @@ def cargos():
     return sorted(teams.ROLES)
 
 
-def app_config(context):
+def app_config(context, model):
     """What «IA»'s app config holds, by key: the Cargo list; as ia#160's contract, the teams offered as shared
     destinations and the cargo groups that manage Dirección and Subdirección; and the «IA» contract but its backup
     time, which `finish` writes."""
@@ -346,16 +361,17 @@ def app_config(context):
             for model in models
         ],
         "preselected_model": preselected(models, gpu)["model"],
+        "off_list_model": "" if entry(model["model"]) else model["model"],
         CARGOS: cargos(),
         ESCRIBA_TEAMS: teams.escriba_teams(context.teams),
         ESCRIBA_MANAGERS: [role for _, _, role in teams.POSITIONS],
     }
 
 
-def write_app_config(context):
+def write_app_config(context, model):
     """The app config's keys into «IA»'s app config, with the command ia#12's contract names: the lists as
     array-typed keys."""
-    for key, value in app_config(context).items():
+    for key, value in app_config(context, model).items():
         kind = "string" if isinstance(value, str) else "array"
         text = value if kind == "string" else json.dumps(value)
         context.suite.occ(
@@ -363,12 +379,12 @@ def write_app_config(context):
         )
 
 
-def app_config_differs(context):
+def app_config_differs(context, model):
     """Whether Nextcloud holds each key in «IA»'s app config, as config:list answers it, in step with the suite."""
     held = json.loads(context.suite.occ("config:list"))["apps"].get(IA, {})
     return [
         DIFFERS.format(f"{IA}.{key}")
-        for key, value in app_config(context).items()
+        for key, value in app_config(context, model).items()
         if held.get(key) != value
     ]
 
@@ -419,9 +435,6 @@ def run(context):
         return configure(suite, KEPT)
     if not fits(hardware):
         return [BELOW_MINIMUM]
-    model, held_before = served(context, hardware)
-    if held_before not in (None, model["model"]) and not context.repick:
-        context.log(GIVEN_WAY.format(held_before, model["model"]))
     wanted = speech_on(hardware["memory_gib"])
     if (
         not wanted
@@ -439,6 +452,8 @@ def run(context):
     models = until(lambda: held(suite), lambda found: found is not None, WAIT)
     if models is None:
         return [SILENT]
+    model, before = served(context, hardware, models)
+    gives_way = before not in (None, model["model"]) and not context.repick
     if not pinned(models, model):
         context.log(PULLING.format(model["model"]))
         # Ollama pulls by tag alone (it refuses a digest): once it re-tags the model, a fresh install pulls another
@@ -447,13 +462,22 @@ def run(context):
         if not pinned(suite.models(), model):
             return [MOVED.format(model["model"])]
     suite.derive(model["model"], hardware["cpus"])
+    if gives_way:  # the old Model answers until the new one does
+        suite.answer(threaded(model["model"]))
+        context.log(GIVEN_WAY.format(before, model["model"]))
     if failed := apps.ensure(context, CONNECTOR, IA_APP):
         return failed
-    write_app_config(context)
+    write_app_config(context, model)
     context.log(
         (READY if wanted else READY_WITHOUT_SPEECH).format(model["model"])
     )  # the log at «Listo» names the Model and whether speech runs
-    return configure(suite, settings(model, wanted)) + app_config_differs(context)
+    left = configure(suite, settings(model, wanted)) + app_config_differs(
+        context, model
+    )
+    if gives_way and not left:
+        for tag in {before, threaded(before)} & set(models):
+            suite.remove_model(tag)
+    return left
 
 
 def check(context):
@@ -464,7 +488,7 @@ def check(context):
         return [STOPPED]
     models = held(suite)
     hardware = suite.hardware()
-    model, _ = served(context, hardware)
+    model, _ = served(context, hardware, models)
     if not pinned(models, model):
         return [MISSING.format(model["model"])]
     if APP not in apps.enabled(suite):
@@ -485,7 +509,7 @@ def check(context):
     elif speech(suite) is not None:
         return [SPEECH_STILL_ON.format(memory, SPEECH_MEMORY_GIB)]
     return differences(suite, settings(model, speech_on(memory))) + app_config_differs(
-        context
+        context, model
     )
 
 

@@ -146,8 +146,9 @@ engine images.
 the language model the admin chose from the Model list — on «IA»'s admin page after «Listo», and before it the
 operator's pick on «Revisar», the preselected one while none was picked. The
 engine serves it under a tag the suite builds from the Model's pin on the server, with the CPUs the suite may run on as its
-thread count. A rerun or an upgrade keeps the Model the connector holds while the fit rule allows it, and switches to
-the preselected one, saying so in the install log, once it does not.
+thread count. A rerun or an upgrade keeps the Model the connector holds while the server can run it, also once the Model
+list no longer carries it. Only when the server cannot does the preselected one take its place, which the install log
+says: the old Model answers until the new one is downloaded and answers, and is deleted then.
 
 **«IA» contract** (contrato de «IA»):
 what the «IA» step writes into «IA»'s app config at every run, for «IA»'s admin page and Off-hours runs:
@@ -158,6 +159,9 @@ what the «IA» step writes into «IA»'s app config at every run, for «IA»'s 
   the Model's own, by `integration_openai` key: `llm_extra_params`, a JSON string; no key when the Model needs none, and
   a switch to it then clears the connector's).
 - `preselected_model` (string): the tag of the preselected Model, one of `models`.
+- `off_list_model` (string): the tag of the Model in use when the Model list no longer carries it, which asks the admin
+  for another; empty while it does. A switch on «IA»'s page leaves it until the next run: the notice stands only while
+  the connector still holds that tag.
 - `backup_time` (string): the time of AIO's nightly backup, `HH:MM` UTC, written once the install is done.
 
 The connector's `default_completion_model_id` holds the Model in use: its tag, or its tag with `-aps`, the one the suite

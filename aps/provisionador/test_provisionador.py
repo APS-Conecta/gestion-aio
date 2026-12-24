@@ -951,6 +951,7 @@ def publish(suite):
         local_ai.IA,
     }
     suite.registry = {model["model"]: model["digest"] for model in MODELS}
+    suite.model_needs = {model["model"]: model["memory_gib"] for model in MODELS}
 
 
 RELEASE = "v0.0.0-ci.1"  # the release an upgrade brings, as its bundle's VERSION names it: a test build's tag
@@ -5844,9 +5845,14 @@ class LocalAI(UpgradeTest):
         """A Nextcloud admin points the connector at another Model, as «IA»'s admin page does after «Listo»."""
         self.suite.apps["integration_openai"]["default_completion_model_id"] = model
 
+    def without(self, model):
+        """A release whose Model list no longer carries the Model."""
+        kept = [listed for listed in MODELS if listed != model]
+        return mock.patch.object(local_ai, "MODELS", kept)
+
     def given_way(self, install):
         """The log's lines saying a Model gave way to another."""
-        return [line for line in self.texts(install) if "ya no está entre" in line]
+        return [line for line in self.texts(install) if "pasa a usar" in line]
 
     def connector_model(self):
         return self.suite.apps["integration_openai"]["default_completion_model_id"]
@@ -5949,7 +5955,53 @@ class LocalAI(UpgradeTest):
             local_ai.GIVEN_WAY.format(E4B["model"], PIN["model"]), self.texts(install)
         )
 
-    def test_a_model_off_the_list_gives_way_to_the_preselected_one_not_the_operators_pick(
+    def test_an_upgrade_keeps_the_model_in_use_after_it_left_the_list_and_tells_ia(
+        self,
+    ):
+        self.on(memory_gib=16, model=E4B["model"])
+        self.assertEqual(self.suite.apps[IA_APP]["off_list_model"], "")
+        connector = dict(self.suite.apps["integration_openai"])
+        with self.without(E4B):
+            install = self.closed_and_upgraded()
+        self.assertEqual(self.steps(install)["IA"], ("green", None))
+        self.assertEqual(self.suite.apps["integration_openai"], connector)
+        self.assertEqual(self.suite.pulls, [E4B["model"]])
+        self.assertEqual(self.given_way(install), [])
+        contract = self.suite.apps[IA_APP]
+        self.assertEqual(contract["off_list_model"], E4B["model"])
+        self.assertEqual([m["model"] for m in contract["models"]], [PIN["model"]])
+
+    def test_a_model_off_the_list_gives_way_once_the_server_cannot_hold_it(self):
+        self.on(memory_gib=16, model=E4B["model"])
+        self.suite.machine.update(memory_gib=local_ai.SPEECH_MEMORY_GIB)
+        with self.without(E4B):
+            install = self.closed_and_upgraded()
+        self.assertEqual(self.connector_model(), threaded(PIN["model"]))
+        self.assertEqual(self.suite.apps[IA_APP]["off_list_model"], "")
+        self.assertEqual(len(self.given_way(install)), 1)
+
+    def test_the_model_in_use_stays_until_the_one_that_replaces_it_answers(self):
+        self.on(memory_gib=16, model=E4B["model"])
+        old = {E4B["model"], threaded(E4B["model"])}
+        self.suite.machine.update(memory_gib=local_ai.SPEECH_MEMORY_GIB)
+        self.suite.mute = {threaded(PIN["model"])}
+        self.assertEqual(self.browser.request("POST", "/api/close", {})[0], 200)
+        self.stop()
+        self.upgrading()
+        status, reason = self.steps(self.until("failed"))["IA"]
+        self.assertEqual(status, "failed")
+        self.assertIn(threaded(PIN["model"]), reason)
+        self.assertEqual(self.connector_model(), threaded(E4B["model"]))
+        self.assertLessEqual(old, set(self.suite.pulled))
+        self.suite.mute = set()
+        self.install()
+        install = self.until("done")
+        self.assertEqual(self.connector_model(), threaded(PIN["model"]))
+        self.assertEqual(old & set(self.suite.pulled), set())
+        self.assertIn(PIN["model"], self.suite.pulled)
+        self.assertEqual(len(self.given_way(install)), 1)
+
+    def test_a_model_the_engine_does_not_hold_gives_way_to_the_preselected_one_not_the_operators_pick(
         self,
     ):
         self.on(memory_gib=16, model=E4B["model"])

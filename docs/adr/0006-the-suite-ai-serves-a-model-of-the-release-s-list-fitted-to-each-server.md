@@ -27,6 +27,10 @@ ruling of 2026-11-10, ADR 0002): the list is built from each Model's published r
 - «Revisar» lists the Models the fit rule allows, each with its download size, and preselects one: E2B on a CPU-only
   server, the biggest fitting Model on a GPU. The Operator can pick another fitting one; the step pulls the chosen
   Model, checks its digest and writes its connector settings.
+- An upgrade never changes the Model in use, also once the list no longer carries it: it keeps answering and «IA» asks
+  the admins for another (the owner's ruling of 2026-12-24, #239). Off the list, its need is the size the engine holds,
+  rounded up to GiB, which for the listed ones gives the need the list states. Only when the server cannot run it does
+  the preselected Model take its place, and the old one is deleted once the new one answers.
 - The fit rule budgets speech first: speech runs on servers with 14 GiB or more, under its own cap, and a Model fits
   when the suite's floor, that cap and the Model's need fit in the server's memory. Speech is kept whenever memory
   allows it, even if that rules out a bigger Model. CPU-only servers are offered E2B and E4B only.

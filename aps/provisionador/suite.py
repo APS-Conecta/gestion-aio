@@ -34,6 +34,7 @@ import html
 import http.client
 import io
 import json
+import math
 import os
 import re
 import socket
@@ -217,6 +218,7 @@ SPEECH = "nextcloud-aio-speech"  # the Speech model's container, as community-co
 SPEECH_URL = f"http://{SPEECH}:8000/"  # the Speech model, as Nextcloud reaches it inside the suite
 OLLAMA_FAILED = "«IA» no pudo {}. Presiona «Reintentar»; si vuelve a ocurrir, contacta a APS Conecta."
 PULL_WAIT = 2 * 60 * 60  # seconds a model's pull may take
+ANSWER_WAIT = 10 * 60  # seconds a model may take to load and give its first word
 
 
 def threaded(model):
@@ -1388,19 +1390,69 @@ class Suite:
             timeout=30 * 60,
         )
 
+    def _held_models(self):
+        """The models Ollama holds, as its API lists them; Unreachable while it does not answer."""
+        listed = self.execute(
+            NEXTCLOUD,
+            ("curl", "-fsS", "--max-time", "20", OLLAMA_API + "tags"),
+            failed=OLLAMA_FAILED.format("responder"),
+        )
+        return json.loads(listed)["models"]
+
     def models(self):
         """The models Ollama holds, each tag's digest as its registry names it; Unreachable while it does not
         answer."""
-        listed = json.loads(
-            self.execute(
-                NEXTCLOUD,
-                ("curl", "-fsS", "--max-time", "20", OLLAMA_API + "tags"),
-                failed=OLLAMA_FAILED.format("responder"),
-            )
-        )
         return {
-            model["name"]: f"sha256:{model['digest']}" for model in listed["models"]
+            model["name"]: f"sha256:{model['digest']}" for model in self._held_models()
         }
+
+    def model_memory(self, model):
+        """The memory a model Ollama holds needs, in GiB: its size rounded up, which for the Model list's gives the
+        need the list states."""
+        sizes = {held["name"]: held["size"] for held in self._held_models()}
+        return math.ceil(sizes[model] / 2**30)
+
+    def _ask_ollama(self, method, path, body, doing, wait=60):
+        """Ollama's API at `path`, with the JSON body; Unreachable, naming what «IA» was `doing`, when it refuses or
+        takes longer than `wait` seconds."""
+        self.execute(
+            NEXTCLOUD,
+            (
+                "curl",
+                "-fsS",
+                "--max-time",
+                str(wait),
+                "--request",
+                method,
+                "--data-binary",
+                "@-",
+                OLLAMA_API + path,
+            ),
+            json.dumps(body),
+            OLLAMA_FAILED.format(doing),
+            timeout=wait + 60,
+        )
+
+    def answer(self, model):
+        """One word asked of a model, which loads it; Unreachable when it gives none."""
+        self._ask_ollama(
+            "POST",
+            "generate",
+            {
+                "model": model,
+                "prompt": "Hola",
+                "stream": False,
+                "options": {"num_predict": 1},
+            },
+            f"responder con el modelo {model}",
+            ANSWER_WAIT,
+        )
+
+    def remove_model(self, model):
+        """A model Ollama holds, deleted from its volume."""
+        self._ask_ollama(
+            "DELETE", "delete", {"model": model}, f"quitar el modelo {model}"
+        )
 
     def pull(self, model):
         """Ollama pulls the model's tag from its registry; it resumes a pull cut short."""
@@ -1426,25 +1478,15 @@ class Suite:
         weights, already held at the pin's digest, under a tag of this server alone, so the engine's runner — which
         counts every CPU it can see unless the model says how many — runs with as many threads as the CPUs the
         suite may run on."""
-        self.execute(
-            NEXTCLOUD,
-            (
-                "curl",
-                "-fsS",
-                "--max-time",
-                "60",
-                "--data-binary",
-                "@-",
-                OLLAMA_API + "create",
-            ),
-            json.dumps(
-                {
-                    "model": threaded(model),
-                    "from": model,
-                    "parameters": {"num_thread": threads},
-                }
-            ),
-            OLLAMA_FAILED.format(f"crear el modelo {threaded(model)}"),
+        self._ask_ollama(
+            "POST",
+            "create",
+            {
+                "model": threaded(model),
+                "from": model,
+                "parameters": {"num_thread": threads},
+            },
+            f"crear el modelo {threaded(model)}",
         )
 
     def switch(self, components):
@@ -1795,6 +1837,8 @@ class FakeSuite:
         self.registry = {}  # what Ollama's registry serves, each model's tag with its digest
         self.pulled = {}  # the models Ollama holds in its volume, each tag with its digest
         self.pulls = []  # each model Ollama was asked to pull, in turn
+        self.model_needs = {}  # the memory each model needs, in GiB, by its tag
+        self.mute = set()  # the models Ollama holds that give no answer
         self.derives = []  # each model Ollama was asked to build from the pin, in turn: (its tag, its threads)
         self.switched = (
             None  # the optional containers AIO was set to run; every other one is off
@@ -1996,6 +2040,19 @@ class FakeSuite:
     def models(self):
         self._ollama_answers()
         return dict(self.pulled)
+
+    def model_memory(self, model):
+        self._ollama_answers()
+        return self.model_needs[model]
+
+    def answer(self, model):
+        self._ollama_answers()
+        if model in self.mute or model not in self.pulled:
+            raise Unreachable(OLLAMA_FAILED.format(f"responder con el modelo {model}"))
+
+    def remove_model(self, model):
+        self._ollama_answers()
+        del self.pulled[model]
 
     def pull(self, model):
         self._ollama_answers()
