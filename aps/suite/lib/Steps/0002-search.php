@@ -1,0 +1,18 @@
+<?php
+
+// SPDX-FileCopyrightText: 2026 APS Conecta
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+declare(strict_types=1);
+
+use OCA\ApsSuite\Migration\Settings;
+
+// Full-text search's first index, built with vanilla's own command as AIO's first start does; vanilla's index job keeps
+// it current. The step waits until AIO has the search apps on.
+return static function (Settings $settings): bool {
+	if (!$settings->appEnabled('fulltextsearch')) {
+		return false;
+	}
+	$settings->occ('fulltextsearch:index', '--no-readline');
+	return true;
+};
