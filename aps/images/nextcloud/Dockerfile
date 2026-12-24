@@ -28,8 +28,8 @@ RUN set -eux; \
     if grep -xFf /tmp/upstream-lines /entrypoint.sh "$admin"; then exit 1; fi; \
     rm /tmp/aio-texts.sed /tmp/upstream-lines
 
-# The hour (UTC) Nextcloud's heavy daily jobs start, which upstream's entrypoint sets at every start; the jobs install
-# step (aps/provisionador/steps/jobs.py) declares the same one, and aps/gates/maintenance_window.py holds them equal.
+# The hour (UTC) Nextcloud's heavy daily jobs start, which upstream's entrypoint sets at every start; the jobs
+# step (aps/suite/lib/Steps/0002-jobs.php) sets the same one, and aps/gates/maintenance_window.py holds them equal.
 ENV NEXTCLOUD_MAINTENANCE_WINDOW=1
 
 # The antivirus deletes what its background scan finds infected: upstream's start sets its infected-file action to
