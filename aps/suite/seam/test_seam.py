@@ -174,11 +174,11 @@ class SuiteSeam(unittest.TestCase):
             {key: self.occ("config:system:get", key).strip() for key in LOCALE},
         )
 
-    def test_an_administrators_locale_is_kept_when_the_steps_run_again(self):
+    def test_an_administrators_locale_is_kept_through_an_update(self):
         self.occ("aps_suite:steps")
         self.occ("config:system:set", "default_locale", "--value=es_ES")
         self.occ("config:app:delete", APP, "steps")
-        self.occ("aps_suite:steps")
+        self.release()
         self.assertEqual(
             "es_ES", self.occ("config:system:get", "default_locale").strip()
         )
