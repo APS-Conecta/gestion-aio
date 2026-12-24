@@ -830,7 +830,7 @@ NEEDS_NEXTCLOUD = {
     "Idioma y formato regional",
     "Sesiones y registro de auditoría",
     "Tareas en segundo plano",
-    "Zona horaria",
+    "Pasos de la suite",
     "Tema y marca",
 }
 AIO_SIDE = {
@@ -1990,14 +1990,27 @@ class Instalar(InstallTest):
                 "force_language": "es",
                 "default_locale": "es_CL",
                 "default_phone_region": "CL",
-                "default_timezone": "America/Punta_Arenas",
-                "logtimezone": "America/Punta_Arenas",
                 "remember_login_cookie_lifetime": 0,
                 "session_lifetime": 900,
                 "session_keepalive": False,
                 "maintenance_window_start": 1,
             }.items(),
             self.suite.system.items(),
+        )
+        self.assertEqual(
+            self.suite.apps["aps_suite"]["timezone"], "America/Punta_Arenas"
+        )
+        commands = self.suite.commands
+        self.assertLess(
+            commands.index(
+                (
+                    "config:app:set",
+                    "aps_suite",
+                    "timezone",
+                    "--value=America/Punta_Arenas",
+                )
+            ),
+            commands.index(("aps_suite:steps",)),
         )
         self.assertEqual(
             (
@@ -2193,8 +2206,7 @@ class StepRunner(InstallTest):
         }
         self.assertIn("session_lifetime", imported)
         self.assertFalse(
-            imported
-            & {"default_language", "default_timezone", "maintenance_window_start"},
+            imported & {"default_language", "maintenance_window_start"},
             "a green step does not run again",
         )
         self.assertEqual(
@@ -3394,10 +3406,19 @@ class EstadisticaForSome(UpgradeTest):
         )
 
     def test_without_the_app_its_settings_are_not_delegated_and_the_step_names_it(self):
-        self.suite.app_releases["APS-Conecta/estadistica"] = {}
-        self.claim()
-        self.install(optional=[REM_APP])
-        status, reason = self.steps(self.until("failed"))[REM_STEP]
+        self.suite.store.discard("estadistica")
+        occ = self.suite.occ
+
+        def occ_without_the_app(*args, **kwargs):
+            # settings written for the app do not install it: Nextcloud has no code to enable
+            if args == ("app:enable", "estadistica"):
+                raise provisionador.Unreachable(args)
+            return occ(*args, **kwargs)
+
+        with mock.patch.object(self.suite, "occ", occ_without_the_app):
+            self.claim()
+            self.install(optional=[REM_APP])
+            status, reason = self.steps(self.until("failed"))[REM_STEP]
         self.assertEqual(status, "failed")
         self.assertIn("«Estadística»", reason)
         self.assertEqual(self.delegations(), [])

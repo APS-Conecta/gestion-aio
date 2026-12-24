@@ -2129,6 +2129,13 @@ class FakeSuite:
             for app, values in settings.get("apps", {}).items():
                 self.apps.setdefault(app, {}).update(values)
             return ""
+        if args[0] == "config:app:set" and args[1] == "aps_suite":
+            self.apps.setdefault(args[1], {})[args[2]] = args[3].removeprefix(
+                "--value="
+            )
+            return ""
+        if args == ("aps_suite:steps",):
+            return ""
         if args[0] == "config:app:set" and "--type=array" in args[3:]:
             value = next(arg for arg in args[3:] if arg.startswith("--value="))
             self.apps.setdefault(args[1], {})[args[2]] = json.loads(
