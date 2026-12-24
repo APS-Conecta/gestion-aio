@@ -5846,6 +5846,10 @@ class LocalAI(InstallTest):
         """A Nextcloud admin points the connector at another Model, as «IA»'s admin page does after «Listo»."""
         self.suite.apps["integration_openai"]["default_completion_model_id"] = model
 
+    def given_way(self, install):
+        """The log's lines saying a Model gave way to another."""
+        return [line for line in self.texts(install) if "ya no está entre" in line]
+
     def connector_model(self):
         return self.suite.apps["integration_openai"]["default_completion_model_id"]
 
@@ -5884,13 +5888,45 @@ class LocalAI(InstallTest):
 
     def test_an_upgrade_keeps_the_fitting_model_the_admin_chose(self):
         self.on(memory_gib=16)
+        # A pick moved on «Revisar» is written once: the upgrade after it does not write it over the admin's.
+        self.assertEqual(
+            self.browser.request("POST", "/api/ai", {"model": E4B["model"]})[0], 200
+        )
+        self.until("done")
+        self.assertEqual(
+            self.browser.request("POST", "/api/ai", {"model": PIN["model"]})[0], 200
+        )
+        self.until("done")
         # The admin's page points at the Model's own tag; the step serves it under the one it builds.
         self.admin_picks(E4B["model"])
         install = self.upgraded()
         self.assertEqual(self.steps(install)["IA"], ("green", None))
         self.assertEqual(self.connector_model(), threaded(E4B["model"]))
         self.assertIn(local_ai.READY.format(E4B["model"]), self.texts(install))
-        self.assertEqual(self.suite.pulls, [PIN["model"], E4B["model"]])
+        self.assertEqual(self.given_way(install), [])
+
+    def test_turning_it_off_and_on_again_keeps_the_model_the_admin_chose(self):
+        self.on(memory_gib=16)
+        self.admin_picks(E4B["model"])
+        for turned in (False, True):
+            self.assertEqual(
+                self.browser.request("POST", "/api/ai", {"on": turned})[0], 200
+            )
+            install = self.until("done")
+        self.assertEqual(self.connector_model(), threaded(E4B["model"]))
+        self.assertEqual(self.given_way(install), [])
+
+    def test_with_no_backup_time_held_the_contract_carries_none(self):
+        with mock.patch.object(self.suite, "nightly_backup"):
+            self.suite.machine.update(memory_gib=16)
+            self.claim()
+            self.assertEqual(
+                self.browser.request("POST", "/api/ai", {"on": True})[0], 200
+            )
+            self.install()
+            install = self.until("failed")
+        self.assertEqual(self.steps(install)["IA"], ("green", None))
+        self.assertNotIn("backup_time", self.suite.apps[IA_APP])
 
     def test_a_model_that_no_longer_fits_gives_way_to_the_preselected_one_and_the_log_says_so(
         self,
