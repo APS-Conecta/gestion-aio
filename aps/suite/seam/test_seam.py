@@ -25,6 +25,19 @@ VERSION = r"<version>(\d+)\.(\d+)\.(\d+)<"
 IMAGE = "nextcloud:34.0.5-apache@sha256:d8ad0b77c863611b9fab6e72a82a5d35fbcb218b660f9f20fec9941a50806281"
 APP = "aps_suite"
 OCS = "http://localhost/ocs/v2.php"
+# The Centro answers the install hands to the suite app, and the app setting each one becomes.
+CENTRE = {
+    "centre_code": "999001",
+    "centre_type": "CESFAM",
+    "centre_comuna_cut": "13101",
+    "centre_short_name": "CESFAM Los Castaños",
+}
+CENTRE_SETTINGS = {
+    "centre_code": ("estadistica", "deis_code"),
+    "centre_type": ("estadistica", "establishment_type"),
+    "centre_comuna_cut": ("estadistica", "comuna_cut"),
+    "centre_short_name": ("recursos_humanos", "establishment"),
+}
 
 
 def docker(*args, stdin=None, env=None, check=True):
@@ -124,22 +137,24 @@ class SuiteSeam(unittest.TestCase):
         return user
 
     def setUp(self):
-        for key in ("steps", "set", "timezone"):
+        for key in ("steps", "set", "timezone", *CENTRE):
             self.occ("config:app:delete", APP, key, check=False)
+        for app, key in CENTRE_SETTINGS.values():
+            self.occ("config:app:delete", app, key, check=False)
         for key in ("default_timezone", "logtimezone"):
             self.occ("config:system:delete", key, check=False)
 
     def zone(self):
         return self.occ("config:system:get", "default_timezone", check=False).strip()
 
-    def release(self, *steps):
+    def release(self, *steps, sets="$s->system('default_timezone', '{step}')"):
         """What a newer release brings: each step's file in lib/Steps and a higher version, run by Nextcloud's upgrade;
-        a step sets the timezone to its own name."""
+        a step runs `sets`, by default the timezone set to its own name."""
         for step in steps:
             file = self.app / APP / "lib/Steps" / f"{step}.php"
             file.write_text(
                 "<?php use OCA\\ApsSuite\\Migration\\Settings;"
-                f"return static fn (Settings $s) => $s->system('default_timezone', '{step}');"
+                f"return static fn (Settings $s) => {sets.format(step=step)};"
             )
             self.addCleanup(file.unlink)
         info = self.app / APP / "appinfo/info.xml"
@@ -179,8 +194,57 @@ class SuiteSeam(unittest.TestCase):
         self.release("0004-first", "0005-second")
         self.assertEqual("0005-second", self.zone())
         self.assertEqual(
-            ["0001-timezone", "0004-first", "0005-second"],
+            ["0001-timezone", "0002-establishment", "0004-first", "0005-second"],
             json.loads(self.occ("config:app:get", APP, "steps")),
+        )
+
+    def hand_over(self, **answers):
+        for key, value in {**CENTRE, **answers}.items():
+            self.occ("config:app:set", APP, key, f"--value={value}")
+
+    def held(self):
+        return {
+            key: self.occ("config:app:get", app, name, check=False).strip()
+            for key, (app, name) in CENTRE_SETTINGS.items()
+        }
+
+    def test_the_centre_handed_to_the_suite_app_becomes_the_apps_establishment_settings(
+        self,
+    ):
+        self.hand_over()
+        self.occ("aps_suite:steps")
+        self.assertEqual(CENTRE, self.held())
+
+    def test_an_administrators_establishment_setting_is_kept_when_a_newer_step_sets_it_again(
+        self,
+    ):
+        self.hand_over()
+        self.occ("aps_suite:steps")
+        self.occ("config:app:set", "recursos_humanos", "establishment", "--value=Otro")
+        self.release(
+            "0006-newer", sets="$s->app('recursos_humanos', 'establishment', 'Nuevo')"
+        )
+        self.assertEqual({**CENTRE, "centre_short_name": "Otro"}, self.held())
+
+    def test_an_untouched_establishment_setting_moves_to_a_newer_step_value(self):
+        self.hand_over()
+        self.occ("aps_suite:steps")
+        self.release(
+            "0007-newer", sets="$s->app('recursos_humanos', 'establishment', 'Nuevo')"
+        )
+        self.assertEqual({**CENTRE, "centre_short_name": "Nuevo"}, self.held())
+
+    def test_a_server_with_no_centre_handed_over_keeps_its_establishment_settings(self):
+        self.occ("config:app:set", "estadistica", "deis_code", "--value=999009")
+        self.occ("aps_suite:steps")
+        self.assertEqual("999009", self.held()["centre_code"])
+
+    def test_a_code_that_is_not_six_digits_stops_the_step_and_sets_nothing(self):
+        self.hand_over(centre_code="99905")
+        self.occ("aps_suite:steps", check=False)
+        self.assertEqual(set(), set(self.held().values()) - {""})
+        self.assertEqual(
+            ["0001-timezone"], json.loads(self.occ("config:app:get", APP, "steps"))
         )
 
     def test_the_app_is_enabled(self):
