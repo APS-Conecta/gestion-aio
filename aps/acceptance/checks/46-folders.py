@@ -8,8 +8,9 @@ folder, and
 finds neither Dirección nor Subdirección in their files, nor Recursos Humanos when «Recursos Humanos» was ticked on
 «Revisar»; the Secretario/a de Dirección sees each of them and writes and deletes a file in each. With «Recursos
 Humanos» ticked, a staff member occ gives the Recursos Humanos cargo, with the run's test password, sees Recursos
-Humanos, but neither Dirección nor Subdirección, and writes and deletes a file in it. The passwords are masked in the
-log, never printed."""
+Humanos, but neither Dirección nor Subdirección, and writes and deletes a file in it. With «Estadística» ticked, the
+person the spreadsheet loaded sees the folder REM and cannot write in it, and SOME's jefatura writes and deletes a file
+in it. The passwords are masked in the log, never printed."""
 
 import json
 import sys
@@ -63,10 +64,11 @@ unit_names = [
     team["name"] for team in declared if team["kind"] == "unidad"
 ]  # the unidades the operator declared, a standard one removed and another added (17-install)
 # The units of the ticked optional apps' folders: Recursos Humanos when «Recursos Humanos» was ticked.
+ticked = teams.app_folders(state.get("optional", []))
 apps = [
-    mount.removeprefix("Unidades/")
-    for mount in teams.app_folders(state.get("optional", []))
+    mount.removeprefix("Unidades/") for mount in ticked if mount.startswith("Unidades/")
 ]
+rem = teams.APP_FOLDERS["estadistica"][0]  # Estadística's folder, outside Unidades
 restricted = {*teams.PRIVATE, *apps}  # the units only their cargos see
 made = {}  # the password of each account this check makes, by username
 if not (staff and secretaries and all(shared)):
@@ -151,6 +153,24 @@ if apps:
         for unit in apps
         if not writes(officer, f"Unidades/{unit}")
     ]
+if rem in ticked:
+    propfind = as_person(
+        person,
+        password(person),
+        "PROPFIND",
+        url(person, rem),
+        headers={"Depth": "0"},
+    )[0]
+    if propfind != 207:
+        wrong.append(f"{person} does not see {rem}: HTTP {propfind}")
+    put = as_person(
+        person, password(person), "PUT", url(person, f"{rem}/{NOTE}"), person.encode()
+    )[0]
+    if put != 403:
+        wrong.append(f"{person} storing a file in {rem} was answered {put}, not 403")
+    if not writes("jefe.some", rem):
+        wrong.append(f"jefe.some does not write in {rem}")
+    print(f"{person} in {rem}: PROPFIND {propfind}, PUT {put}")
 if wrong:
     sys.exit("\n".join(wrong))
 print(
