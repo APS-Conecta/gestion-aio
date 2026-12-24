@@ -98,6 +98,17 @@ class Move(unittest.TestCase):
         self.assertEqual(code, 0, out)
         self.assertEqual(json.loads(after), {OLD: "v1.2.0"})
 
+    def test_a_newer_release_with_no_files_is_skipped_for_the_proven_older_one(self):
+        self.publish(OLD, app_release("vieja", nextcloud=MAJOR, version="1.0.0"))
+        self.publish(OLD, app_release("vieja", nextcloud=MAJOR, version="1.1.0"))
+        self.published[OLD].append(
+            {"tag_name": "v1.3.0", "draft": False, "prerelease": False}
+        )
+        code, out, after = self.move({OLD: "v1.0.0"})
+        self.assertEqual(code, 0, out)
+        self.assertEqual(out.splitlines(), [f"{OLD}: v1.0.0 -> v1.1.0"])
+        self.assertEqual(json.loads(after), {OLD: "v1.1.0"})
+
 
 if __name__ == "__main__":
     unittest.main()
