@@ -39,16 +39,9 @@ release_name() {
   lx start "$SUITE" > /dev/null 2>&1 || true
   internet del "$SUITE" > /dev/null 2>&1 || true
   for try in 1 2 3 4 5 6; do
-    lx exec "$SUITE" -- python3 -c '
-import os, sys
-folder = "/opt/aps-conecta/gestion/provisionador"
-if os.path.isdir(folder):
-    sys.path.insert(0, folder)
-    import provisionador, suite
-    name = suite.Suite(provisionador.SERVICES).free()
-    if name:
-        print(f"released {name}")
-' && return 0
+    # The empty state skips release's unfinished-install refusal: the server is deleted next.
+    lx exec "$SUITE" -- sh -c '[ ! -d /opt/aps-conecta/gestion/provisionador ] ||
+      python3 /opt/aps-conecta/gestion/provisionador/provisionador.py release --state "$(mktemp -d)"' && return 0
     [ "$try" = 6 ] || sleep 5
   done
   echo "rehearsal: the suite's name was not released; the next rehearsal's claim replaces it (#214)" >&2
@@ -56,13 +49,15 @@ if os.path.isdir(folder):
 
 remove() { # <server>
   [ "$1" != "$SUITE" ] || release_name
-  lx delete --force "$1"
+  lx delete --force "$1" || return 1  # set -e is ignored under `||`, so a failure is returned by hand
   echo "removed $1"
 }
 
 remove_each() { # [<jq filter>]
-  local server
-  for server in $(servers "${1:-}"); do remove "$server"; done
+  local names server failed=0
+  names="$(servers "${1:-}")" || return 1
+  for server in $names; do remove "$server" || failed=1; done
+  return "$failed"
 }
 
 up() {

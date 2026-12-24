@@ -1787,7 +1787,8 @@ class DockerPackages(unittest.TestCase):
 
 class Rehearsal(unittest.TestCase):
     """aps/acceptance/rehearsal/rehearsal.sh (#417): an agent's throwaway LXD servers on the development VPS. `lxc`,
-    `free`, `df` and `date` are fakes first on PATH: `lxc` keeps its servers in a file and records every call."""
+    `free`, `df`, `date`, `flock` and `sleep` are fakes first on PATH: `lxc` keeps its servers in a file, records
+    every call, and fails the calls that hold the case's `fail` text."""
 
     SCRIPT = REPO / "aps" / "acceptance" / "rehearsal" / "rehearsal.sh"
     GIB = 1024**3
@@ -1801,6 +1802,10 @@ with open(here / "calls", "a") as calls:
     calls.write(json.dumps(args) + "\\n")
 state = here / "servers.json"
 servers = json.loads(state.read_text())
+if os.environ["FAIL"] and os.environ["FAIL"] in " ".join(args):
+    sys.exit(1)
+if args[0] == "start" and any(s["name"] == args[1] and s["status"] == "Running" for s in servers):
+    sys.exit(1)
 if args[0] == "list":
     print(json.dumps(servers))
 elif args[0] == "launch":
@@ -1808,8 +1813,6 @@ elif args[0] == "launch":
     servers.append({"name": args[2], "status": "Running", "created_at": created})
 elif args[0] == "delete":
     servers = [s for s in servers if s["name"] != args[-1]]
-elif args[0] == "exec" and os.environ.get("FAIL_EXEC", "") in args[-1] and os.environ.get("FAIL_EXEC"):
-    sys.exit(1)
 state.write_text(json.dumps(servers))
 """
 
@@ -1821,6 +1824,7 @@ state.write_text(json.dumps(servers))
         disk=200 * 10**9,
         time="1200",
         fail="",
+        flock=0,
     ):
         """The exit code, the output, every lxc call and the servers left, of `rehearsal.sh <command>` with those
         servers, each (name, age in hours), that much memory and disk available, at that UTC time."""
@@ -1845,6 +1849,8 @@ state.write_text(json.dumps(servers))
             "free": f"#!/bin/sh\necho '       total used free shared buff available'\necho 'Mem: 1 1 1 1 1 {memory}'\n",
             "df": f"#!/bin/sh\necho Avail\necho {disk}\n",
             "date": f"#!/bin/sh\necho {time}\n",
+            "flock": f"#!/bin/sh\nexit {flock}\n",
+            "sleep": "#!/bin/sh\n",
         }
         for name, text in fakes.items():
             (tmp / name).write_text(text)
@@ -1854,7 +1860,7 @@ state.write_text(json.dumps(servers))
             env={
                 **os.environ,
                 "PATH": f"{tmp}:{os.environ['PATH']}",
-                "FAIL_EXEC": fail,
+                "FAIL": fail,
             },
             capture_output=True,
             text=True,
@@ -1972,9 +1978,59 @@ state.write_text(json.dumps(servers))
         )
         self.assertEqual(code, 0, out)
         self.assertEqual(left, ["gestion"])
-        release = next(i for i, c in enumerate(calls) if "suite.Suite" in c[-1])
+        release = next(
+            i for i, c in enumerate(calls) if "provisionador.py release" in c[-1]
+        )
         self.assertLess(release, calls.index(["delete", "--force", "ensayo-suite"]))
         self.assertFalse([c for c in calls if "gestion" in c])
+
+    def test_down_fails_when_the_servers_cannot_be_listed(self):
+        code, out, calls, left = self.run_script(
+            "down", servers=[("ensayo-suite", 1)], fail="list"
+        )
+        self.assertNotEqual(code, 0, out)
+        self.assertEqual(self.changes(calls), [])
+        self.assertEqual(left, ["ensayo-suite"])
+
+    def test_down_tries_every_server_and_fails_when_one_is_not_removed(self):
+        code, out, _, left = self.run_script(
+            "down",
+            servers=[("ensayo-copias", 1), ("ensayo-suite", 1)],
+            fail="delete --force ensayo-copias",
+        )
+        self.assertNotEqual(code, 0, out)
+        self.assertEqual(left, ["ensayo-copias"])
+        self.assertIn("removed ensayo-suite", out)
+        self.assertNotIn("removed ensayo-copias", out)
+
+    def test_down_removes_the_rehearsal_when_the_name_cannot_be_released(self):
+        code, out, calls, left = self.run_script(
+            "down",
+            servers=[("ensayo-suite", 1), ("ensayo-copias", 1)],
+            fail="provisionador.py release",
+        )
+        self.assertEqual(code, 0, out)
+        self.assertEqual(
+            len([c for c in calls if "provisionador.py release" in c[-1]]), 6
+        )
+        self.assertIn("was not released", out)
+        self.assertEqual(left, [])
+
+    def test_a_second_command_is_refused_while_one_is_running(self):
+        code, out, calls, _ = self.run_script("up", flock=1)
+        self.assertNotEqual(code, 0)
+        self.assertIn("another rehearsal command is running", out)
+        self.assertEqual(calls, [])
+
+    def test_restart_reboots_a_server_that_is_already_running(self):
+        code, out, calls, _ = self.run_script(
+            "restart", "ensayo-suite", servers=[("ensayo-suite", 1)]
+        )
+        self.assertEqual(code, 0, out)
+        self.assertEqual(
+            calls,
+            [["start", "ensayo-suite"], ["restart", "--force", "ensayo-suite"]],
+        )
 
     def test_power_and_internet_are_cut_and_given_back(self):
         for command, expected in (
