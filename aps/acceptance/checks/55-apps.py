@@ -3,12 +3,13 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """The suite's apps in the installed suite: every default app is enabled, and so is each optional app the
 operator ticked on «Revisar», and «IA» when the operator chose it, which its step installs off the Suite manifest,
-while no other optional app is installed, nor AIO's Deck, Notes and Tasks (gestion-aio#296). Each own and fork app runs the version of the
-App release whose tag the lock file records. For a staff member, each app with a screen, an optional one when ticked,
+while no other optional app is enabled (own and fork) or installed (store), nor AIO's Deck, Notes and Tasks (gestion-aio#296). Each own and fork app runs the version of the
+App release whose tag aps/pins.json pins. For a staff member, each app with a screen, an optional one when ticked,
 opens from its link in the app menu on its main page, which shows the app loaded, and the custom menu opens on
 «Inicio» once IntraVox loaded it. With «Recursos Humanos» ticked, one change an HR officer makes through the app's OCS
 API v1 shows in the Record sheet in Unidades/Recursos Humanos within 90 s, which the image's background-job worker
-for the app's rewrite job takes, not the cron of every 5 minutes."""
+for the app's rewrite job takes, not the cron of every 5 minutes. With «Estadística» ticked, its settings answer
+SOME's jefatura, and not the staff member."""
 
 import json
 import os
@@ -27,6 +28,7 @@ from browser import (
     as_person,
     chromium,
     custom_menu,
+    first_password,
     occ,
     person,
     provisionador_file,
@@ -35,9 +37,10 @@ from browser import (
     suite_name,
 )
 from playwright.sync_api import Error
-from steps.apps import LOCK, MANIFEST, OPTIONAL, UNCHOSEN
+from steps.apps import MANIFEST, OPTIONAL, UNCHOSEN
 from steps.backups import BACKUP_TIME
 from steps.local_ai import IA_APP
+from steps.passwords import FILE
 from steps.people import ADMINS
 
 # Each app with a screen, by its id: what its main page shows once the app loaded for a staff member, an ARIA role and
@@ -60,7 +63,13 @@ listed = json.loads(occ("app:list --output=json"))
 state = provisionador_state()
 ticked = set(state.get("optional", []))
 ai_on = bool(state.get("ai"))
-lock = json.loads(provisionador_file(LOCK))
+pins = json.loads(
+    Path(__file__)
+    .resolve()
+    .parents[2]
+    .joinpath("pins.json")
+    .read_text(encoding="utf-8")
+)
 APPS = [
     *MANIFEST,
     IA_APP,
@@ -82,20 +91,22 @@ def loaded(page, role, name):
 
 wrong = []
 for app in APPS:
-    version, tag = listed["enabled"].get(app["id"]), lock.get(app["id"])
+    version, tag = listed["enabled"].get(app["id"]), pins.get(app.get("repo"))
     print(
         f"{app['id']} ({app['source']}{', optional' if app['id'] in OPTIONAL else ''}): "
-        f"{'enabled ' + version if version else 'not enabled'}{', lock ' + tag if tag else ''}"
+        f"{'enabled ' + version if version else 'not enabled'}{', pin ' + tag if tag else ''}"
     )
     if wanted(app) and not version:
         wrong.append(f"{app['id']} is not enabled")
+    # The image puts every pinned app's folder in custom_apps, which app:list lists as disabled until enabled.
     if not wanted(app) and (
-        app["id"] in listed["enabled"] or app["id"] in listed["disabled"]
+        app["id"] in listed["enabled"]
+        or (app["source"] == "store" and app["id"] in listed["disabled"])
     ):
         wrong.append(f"{app['id']} was not ticked on «Revisar» but is installed")
     if wanted(app) and app["source"] != "store" and version and tag != f"v{version}":
         wrong.append(
-            f"{app['id']} runs {version}, not the App release the lock file records ({tag})"
+            f"{app['id']} runs {version}, not the App release aps/pins.json pins ({tag})"
         )
 # «Administración de la suite» ships in our Nextcloud image, enabled, running the release's version; only an
 # administrator reads it.
@@ -221,6 +232,18 @@ with chromium() as browser:
         )
     else:
         print(f"the custom menu opens on «Inicio» for {USER}")
+# SOME configures Estadística without being a Nextcloud admin: the install delegated its settings to the jefatura.
+if "estadistica" in ticked:
+    some = first_password(provisionador_file(FILE), "jefe.some")  # never printed
+    for user, secret, expected in (("jefe.some", some, 200), (USER, password, 403)):
+        status, _ = as_person(
+            user, secret, "GET", f"{suite}/index.php/apps/estadistica/admin/ingests"
+        )
+        print(f"Estadística's settings answered {status} to {user}")
+        if status != expected:
+            wrong.append(
+                f"Estadística's settings answered {status} to {user}, not {expected}"
+            )
 if wrong:
     sys.exit("\n".join(wrong))
 print(

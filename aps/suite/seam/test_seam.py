@@ -7,9 +7,12 @@ that runs this test; the container has a memory ceiling and is removed when the 
 
 import json
 import os
+import re
 import secrets
+import shutil
 import socket
 import subprocess
+import tempfile
 import threading
 import time
 import unittest
@@ -19,6 +22,9 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
 SUITE = Path(__file__).resolve().parents[1]
+# An app's version element in appinfo/info.xml.
+VERSION = r"<version>(\d+)\.(\d+)\.(\d+)<"
+
 # Nextcloud 34.0.5, the version of the upstream image our thin image builds on (Containers/nextcloud/Dockerfile).
 IMAGE = "nextcloud:34.0.5-apache@sha256:d8ad0b77c863611b9fab6e72a82a5d35fbcb218b660f9f20fec9941a50806281"
 APP = "aps_suite"
@@ -83,6 +89,11 @@ class SuiteSeam(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.name = f"aps-suite-seam-{secrets.token_hex(4)}"
+        # A copy the tests add steps to and bump the version of, as a newer release would; the container reads it.
+        cls.app = Path(tempfile.mkdtemp(prefix="aps-suite-seam-"))
+        cls.addClassCleanup(shutil.rmtree, cls.app)
+        shutil.copytree(SUITE, cls.app / APP, ignore=shutil.ignore_patterns("seam"))
+        cls.app.chmod(0o755)
         cls.passwords = {"admin": secrets.token_hex(16)}
         cls.aio_token = secrets.token_hex(24)
         with socket.socket() as free:
@@ -93,7 +104,7 @@ class SuiteSeam(unittest.TestCase):
             "run", "--detach", "--name", cls.name, "--memory", "1g",
             "--add-host", f"{HOST}:host-gateway",
             "--env", f"APS_AIO_API=http://{HOST}:{cls.aio_address[1]}", "--env", "AIO_TOKEN",
-            "--volume", f"{SUITE}:/var/www/html/custom_apps/{APP}:ro",
+            "--volume", f"{cls.app / APP}:/var/www/html/custom_apps/{APP}:ro",
             "--env", "SQLITE_DATABASE=nextcloud", "--env", "NEXTCLOUD_ADMIN_USER=admin", "--env", "NEXTCLOUD_ADMIN_PASSWORD",
             IMAGE,
             env={"NEXTCLOUD_ADMIN_PASSWORD": cls.passwords["admin"], "AIO_TOKEN": cls.aio_token},
@@ -171,6 +182,66 @@ class SuiteSeam(unittest.TestCase):
             env={"OC_PASS": cls.passwords[user]},
         )
         return user
+
+    def setUp(self):
+        for key in ("steps", "set", "timezone"):
+            self.occ("config:app:delete", APP, key, check=False)
+        for key in ("default_timezone", "logtimezone"):
+            self.occ("config:system:delete", key, check=False)
+
+    def zone(self):
+        return self.occ("config:system:get", "default_timezone", check=False).strip()
+
+    def release(self, *steps):
+        """What a newer release brings: each step's file in lib/Steps and a higher version, run by Nextcloud's upgrade;
+        a step sets the timezone to its own name."""
+        for step in steps:
+            file = self.app / APP / "lib/Steps" / f"{step}.php"
+            file.write_text(
+                "<?php use OCA\\ApsSuite\\Migration\\Settings;"
+                f"return static fn (Settings $s) => $s->system('default_timezone', '{step}');"
+            )
+            self.addCleanup(file.unlink)
+        info = self.app / APP / "appinfo/info.xml"
+        text = info.read_text()
+        info.write_text(
+            re.sub(VERSION, lambda m: f"<version>{m[1]}.{m[2]}.{int(m[3]) + 1}<", text)
+        )
+        self.occ("upgrade")
+
+    def test_a_fresh_instance_gets_the_default_timezone(self):
+        self.occ("aps_suite:steps")
+        self.assertEqual("America/Santiago", self.zone())
+
+    def test_a_fresh_instance_gets_the_timezone_handed_to_the_suite_app(self):
+        self.occ("config:app:set", APP, "timezone", "--value=America/Punta_Arenas")
+        self.occ("aps_suite:steps")
+        self.assertEqual(
+            ("America/Punta_Arenas",) * 2,
+            (self.zone(), self.occ("config:system:get", "logtimezone").strip()),
+        )
+
+    def test_an_untouched_instance_moves_to_a_newer_default(self):
+        self.occ("aps_suite:steps")
+        self.release("0002-newer")
+        self.assertEqual("0002-newer", self.zone())
+
+    def test_an_administrators_timezone_is_kept_when_a_newer_step_changes_the_default(
+        self,
+    ):
+        self.occ("aps_suite:steps")
+        self.occ("config:system:set", "default_timezone", "--value=Europe/Madrid")
+        self.release("0003-newer")
+        self.assertEqual("Europe/Madrid", self.zone())
+
+    def test_an_instance_two_steps_behind_runs_both_pending_steps_in_order(self):
+        self.occ("aps_suite:steps")
+        self.release("0004-first", "0005-second")
+        self.assertEqual("0005-second", self.zone())
+        self.assertEqual(
+            ["0001-timezone", "0004-first", "0005-second"],
+            json.loads(self.occ("config:app:get", APP, "steps")),
+        )
 
     def test_the_app_is_enabled(self):
         self.assertIn(APP, json.loads(self.occ("app:list", "--output=json"))["enabled"])
