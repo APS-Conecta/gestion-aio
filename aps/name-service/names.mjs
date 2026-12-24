@@ -370,16 +370,34 @@ export function nameService({ storage, fetch, token, zone, suffix, slugs, tests 
 				return answer(409, { holder: first.holder, until: first.until })
 			}
 			const until = now() + body.minutes * 60_000
-			await storage.put({ queue: [...others, { holder: body.holder, until, alone: body.shared !== true }] })
+			await holdTurns([...others, { holder: body.holder, until, alone: body.shared !== true }])
 			return answer(200, { holder: body.holder, until })
 		})
 	}
 
 	/**
-	 * The turns held now, the one that ends first at the head. A deployment from before the turns stored one.
+	 * The turns held now, the one that ends first at the head. They live under `turns`; `queue` keeps the turn that
+	 * ends last in the shape of a server from before the turns were shared, which then refuses a second holder. A
+	 * live `queue` with no live turn behind it was written by such a server: its holder holds the deployment alone.
 	 */
 	async function turnsHeld() {
-		return [].concat((await storage.get('queue')) ?? []).filter((turn) => turn.until > now()).sort((a, b) => a.until - b.until)
+		const held = ((await storage.get('turns')) ?? []).filter((turn) => turn.until > now()).sort((a, b) => a.until - b.until)
+		const old = await storage.get('queue')
+		return held.length === 0 && old?.until > now() ? [{ ...old, alone: true }] : held
+	}
+
+	/**
+	 * Stores the turns held, and `queue` as the turn that ends last; none held deletes both.
+	 *
+	 * @param turns
+	 */
+	async function holdTurns(turns) {
+		const sorted = [...turns].sort((a, b) => a.until - b.until)
+		if (sorted.length === 0) {
+			return storage.delete(['turns', 'queue'])
+		}
+		const { holder, until } = sorted.at(-1)
+		return storage.put({ turns: sorted, queue: { holder, until } })
 	}
 
 	/**
@@ -401,7 +419,7 @@ export function nameService({ storage, fetch, token, zone, suffix, slugs, tests 
 			if (!held.some((turn) => turn.holder === body.holder)) {
 				return answer(404, { error: `${body.holder} holds no turn` })
 			}
-			await storage.put({ queue: held.filter((turn) => turn.holder !== body.holder) })
+			await holdTurns(held.filter((turn) => turn.holder !== body.holder))
 			return answer(200, { holder: body.holder })
 		})
 	}

@@ -488,3 +488,26 @@ test('a CI job that changes the deployment waits until no turn is held, and hold
 	assert.equal((await names.unqueue('c-3.1')).status, 200)
 	assert.equal((await names.queue('d-4.1', 30, TOKEN, true)).status, 200)
 })
+
+test('a server from before the shared turns reads the storage the new one leaves and refuses a second holder', async () => {
+	const names = deployment()
+	await names.queue('a-1.1', 30, TOKEN, true)
+	await names.queue('b-2.1', 40, TOKEN, true)
+	// main's reader: one {holder, until}, a second holder refused while it holds
+	const held = await names.storage.get('queue')
+	assert.ok(held && held.holder !== 'c-3.1' && held.until > names.clock.ms, 'an old server refuses a second holder')
+	assert.deepEqual(held, { holder: 'b-2.1', until: 40 * 60_000 }, 'naming the turn that ends last')
+	await names.unqueue('a-1.1')
+	await names.unqueue('b-2.1')
+	assert.equal(await names.storage.get('queue'), undefined, 'none held leaves no queue')
+})
+
+test('a turn an old server wrote is held alone: a shared request waits', async () => {
+	const names = deployment()
+	await names.storage.put({ queue: { holder: 'old-1.1', until: names.clock.ms + 30 * 60_000 } })
+	const { status, body } = await names.queue('a-1.1', 30, TOKEN, true)
+	assert.equal(status, 409)
+	assert.equal(body.holder, 'old-1.1')
+	assert.equal((await names.unqueue('old-1.1')).status, 200)
+	assert.equal((await names.queue('a-1.1', 30, TOKEN, true)).status, 200)
+})
