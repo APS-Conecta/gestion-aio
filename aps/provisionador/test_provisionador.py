@@ -258,6 +258,15 @@ class OneTimeLink(WizardTest):
         self.assertEqual(Browser(first.url).open(first.url)[0], 401)
         self.assertEqual(Browser(second.url).open(second.url)[0], 200)
 
+    def test_the_link_comes_with_the_ssh_tunnel_recipe_and_its_localhost_form(self):
+        link = self.link()
+        lan = urlsplit(link.url)
+        self.assertIn(
+            f"ssh -L {lan.port}:localhost:{lan.port} <usuario>@<servidor>", link.output
+        )
+        tunnelled = f"https://localhost:{lan.port}/#{lan.fragment}"
+        self.assertIn(tunnelled, link.output)
+
     def test_the_printed_fingerprint_is_the_served_certificate_and_the_one_the_wizard_shows(
         self,
     ):

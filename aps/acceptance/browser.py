@@ -37,6 +37,7 @@ import urllib.request
 import wave
 import zipfile
 from pathlib import Path
+from urllib.parse import urlsplit
 from xml.etree import ElementTree
 
 from playwright.sync_api import expect, sync_playwright
@@ -146,12 +147,21 @@ def verified(host, port, printed):
 
 def wizard_link(output):
     """The one-time link and the fingerprint in what the one command (or the wizard's `link`) printed through
-    one-command.sh, which masked the link's secret in the CI log."""
+    one-command.sh, which masked the link's secret in the CI log. The same console carries the SSH tunnel recipe
+    with the link's localhost form (#211)."""
     links = re.findall(r"https://\S+#[\w-]+", output)
+    lan = [link for link in links if urlsplit(link).hostname != "localhost"]
     printed = re.findall(r"(?:[0-9A-F]{2}:){31}[0-9A-F]{2}", output)
-    if not (links and printed):
+    if not (lan and printed):
         sys.exit("no one-time link and certificate fingerprint were printed")
-    return links[-1], printed[-1]
+    url = urlsplit(lan[-1])
+    recipe = f"ssh -L {url.port}:localhost:{url.port} <usuario>@<servidor>"
+    if (
+        recipe not in output
+        or f"https://localhost:{url.port}/#{url.fragment}" not in links
+    ):
+        sys.exit("the SSH tunnel recipe was not printed beside the one-time link")
+    return lan[-1], printed[-1]
 
 
 def aio_file(name):
