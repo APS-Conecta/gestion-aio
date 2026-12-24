@@ -25,6 +25,15 @@ VERSION = r"<version>(\d+)\.(\d+)\.(\d+)<"
 IMAGE = "nextcloud:34.0.5-apache@sha256:d8ad0b77c863611b9fab6e72a82a5d35fbcb218b660f9f20fec9941a50806281"
 APP = "aps_suite"
 OCS = "http://localhost/ocs/v2.php"
+# The keys of Euro-Office's connector the office step sets.
+OFFICE_KEYS = (
+    "defFormats",
+    "editFormats",
+    "sameTab",
+    "enableSharing",
+    "DocumentServerInternalUrl",
+    "StorageUrl",
+)
 
 
 def docker(*args, stdin=None, env=None, check=True):
@@ -128,18 +137,21 @@ class SuiteSeam(unittest.TestCase):
             self.occ("config:app:delete", APP, key, check=False)
         for key in ("default_timezone", "logtimezone"):
             self.occ("config:system:delete", key, check=False)
+        for key in OFFICE_KEYS:
+            self.occ("config:app:delete", "eurooffice", key, check=False)
 
     def zone(self):
         return self.occ("config:system:get", "default_timezone", check=False).strip()
 
-    def release(self, *steps):
+    def release(self, *steps, setting=None):
         """What a newer release brings: each step's file in lib/Steps and a higher version, run by Nextcloud's upgrade;
-        a step sets the timezone to its own name."""
+        a step sets the timezone to its own name, or `setting`'s PHP call when it gives one."""
         for step in steps:
             file = self.app / APP / "lib/Steps" / f"{step}.php"
+            call = setting or f"system('default_timezone', '{step}')"
             file.write_text(
                 "<?php use OCA\\ApsSuite\\Migration\\Settings;"
-                f"return static fn (Settings $s) => $s->system('default_timezone', '{step}');"
+                f"return static fn (Settings $s) => $s->{call};"
             )
             self.addCleanup(file.unlink)
         info = self.app / APP / "appinfo/info.xml"
@@ -179,9 +191,49 @@ class SuiteSeam(unittest.TestCase):
         self.release("0004-first", "0005-second")
         self.assertEqual("0005-second", self.zone())
         self.assertEqual(
-            ["0001-timezone", "0004-first", "0005-second"],
+            ["0001-timezone", "0002-office", "0004-first", "0005-second"],
             json.loads(self.occ("config:app:get", APP, "steps")),
         )
+
+    def eurooffice(self, key):
+        return self.occ("config:app:get", "eurooffice", key, check=False).strip()
+
+    def test_a_fresh_instance_gets_the_office_settings(self):
+        self.occ("aps_suite:steps")
+        self.assertIn(
+            "office", json.loads(self.occ("app:list", "--output=json"))["enabled"]
+        )
+        self.assertEqual(
+            (
+                self.eurooffice("sameTab"),
+                self.eurooffice("enableSharing"),
+                self.eurooffice("DocumentServerInternalUrl"),
+                self.eurooffice("StorageUrl"),
+                json.loads(self.eurooffice("defFormats")),
+                json.loads(self.eurooffice("editFormats")),
+            ),
+            (
+                "true",
+                "false",
+                "http://nextcloud-aio-eurooffice/",
+                "http://nextcloud-aio-apache.nextcloud-aio:23973/",
+                {"odt": True, "ods": True, "odp": True},
+                {"odt": True, "ods": True, "odp": True},
+            ),
+        )
+
+    def test_an_office_key_an_administrator_changed_is_kept_when_a_newer_step_sets_it(
+        self,
+    ):
+        self.occ("aps_suite:steps")
+        self.occ("config:app:set", "eurooffice", "sameTab", "--value=false")
+        self.release("0006-office", setting="app('eurooffice', 'sameTab', 'true')")
+        self.assertEqual("false", self.eurooffice("sameTab"))
+
+    def test_an_untouched_office_key_moves_to_a_newer_step_value(self):
+        self.occ("aps_suite:steps")
+        self.release("0007-office", setting="app('eurooffice', 'sameTab', 'moved')")
+        self.assertEqual("moved", self.eurooffice("sameTab"))
 
     def test_the_app_is_enabled(self):
         self.assertIn(APP, json.loads(self.occ("app:list", "--output=json"))["enabled"])
