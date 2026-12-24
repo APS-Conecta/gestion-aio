@@ -262,6 +262,10 @@ The only list of the apps the suite adds, and of the forks that replace a compon
 come with AIO's switches, and «IA»'s app and connector with its step. The pin file replaces it, and it goes when the last
 Provisionador step that reads it is ported.
 
+**Pin file** (`aps/pins.json`):
+The App release tag of each own and fork app, by repo, and of «IA»'s app. The release build proves each pinned release
+against the app key and bakes it into our Nextcloud image; upstream's image digests stay in AIO's container list.
+
 **Lock file**:
 The per-server record of the installed app tags. The thin Nextcloud image, which carries each app at its pinned version,
 replaces it, and it goes with the Suite manifest.
