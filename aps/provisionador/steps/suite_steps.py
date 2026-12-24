@@ -19,8 +19,6 @@ def run(context):
     # The search step of the suite app waits for these apps; the first of them is the manifest's fork, which comes in here.
     if failed := apps.ensure(context, "files_fulltextsearch"):
         return failed
-    if set(SEARCH_APPS) - apps.enabled(suite):
-        return [OFF]
     suite.occ(
         "config:app:set",
         "aps_suite",
@@ -28,3 +26,8 @@ def run(context):
         f"--value={context.centre['timezone']}",
     )
     suite.occ("aps_suite:steps")
+    return check(context)
+
+
+def check(context):
+    return [OFF] if set(SEARCH_APPS) - apps.enabled(context.suite) else []

@@ -2124,7 +2124,7 @@ class FakeSuite:
             return ""
         if args == ("aps_suite:steps",):
             # The suite app's search step builds the index, as the search apps are on.
-            self.indexed = True
+            self.indexed = self.apps.get("fulltextsearch", {}).get("enabled") == "yes"
             return ""
         if args[0] == "config:app:set" and "--type=array" in args[3:]:
             value = next(arg for arg in args[3:] if arg.startswith("--value="))

@@ -7061,6 +7061,29 @@ class SearchAndAntivirus(InstallTest):
         self.assertEqual(self.named(install, "failed"), {STEPS, ANTIVIRUS})
         self.assertFalse(self.suite.indexed)
 
+    def test_with_the_search_apps_off_the_handover_and_the_suite_steps_still_run(self):
+        self.suite.apps["fulltextsearch"]["enabled"] = "no"
+        self.claim()
+        self.install()
+        steps = self.steps(self.until("failed"))
+        self.assertIn("búsqueda de texto completo", steps[STEPS][1])
+        self.assertIn(("aps_suite:steps",), self.suite.commands)
+        self.assertEqual(self.suite.apps["aps_suite"]["timezone"], "America/Santiago")
+
+    def test_the_end_of_install_check_finds_the_search_apps_turned_off_after_their_step(
+        self,
+    ):
+        self.claim()
+        self.suite.down = {"cacerts"}
+        self.install()
+        self.assertEqual(self.steps(self.until("failed"))[STEPS], ("green", None))
+        self.suite.apps["fulltextsearch"]["enabled"] = "no"
+        self.suite.down = set()
+        self.install()
+        status, reason = self.steps(self.until("failed"))[STEPS]
+        self.assertEqual(status, "failed")
+        self.assertIn("búsqueda de texto completo", reason)
+
 
 OFFICE = "Office con Euro-Office"
 

@@ -255,6 +255,35 @@ class SuiteSeam(unittest.TestCase):
             "the newer step ran and the index was not built again",
         )
 
+    def test_a_step_waiting_for_the_search_apps_does_not_hold_back_the_next_one(self):
+        self.search_step()
+        self.occ("aps_suite:steps")
+        self.release("0003-newer")
+        self.assertEqual(
+            ("0003-newer", ["0001-timezone", "0003-newer"]),
+            (self.zone(), json.loads(self.occ("config:app:get", APP, "steps"))),
+            "the search step stays pending and the newer step runs",
+        )
+
+    def test_an_upgrade_leaves_the_search_index_to_the_steps_command(self):
+        self.search_step()
+        self.occ("aps_suite:steps")
+        self.occ("app:enable", SEARCH_APP)
+        self.release("0003-newer")
+        self.assertEqual(
+            (0, "0003-newer"),
+            (self.indexed(), self.zone()),
+            "the upgrade runs in maintenance mode and builds no index",
+        )
+        self.occ("aps_suite:steps")
+        self.assertEqual(
+            (1, True),
+            (
+                self.indexed(),
+                "0002-search" in json.loads(self.occ("config:app:get", APP, "steps")),
+            ),
+        )
+
     def test_the_app_is_enabled(self):
         self.assertIn(APP, json.loads(self.occ("app:list", "--output=json"))["enabled"])
 
