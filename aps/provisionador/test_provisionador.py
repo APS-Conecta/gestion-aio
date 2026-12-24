@@ -3571,6 +3571,120 @@ class AppsEstablishment(InstallTest):
         )
 
 
+REM_APP = "estadistica"
+REM_FOLDER = "REM"  # Estadística finds its team folder by this exact mount point
+# All staff read it; SOME reads, writes and deletes in it, and does not share it.
+REM_GRANTS = {"all-staff": 1, "role-jefe-some": 1 | 6 | 8}
+REM_STEP = "Estadística para SOME"
+# As the app rewrote them: who fills the planillas instead of SOME.
+REM_KEPT = {"all-staff": 1, "role-estadistica-rem": 1 | 6 | 8}
+ESTADISTICA_SETTINGS = "OCA\\Estadistica\\Settings\\AdminSettings"
+DELEGATED = ("admin-delegation:add", ESTADISTICA_SETTINGS, "role-jefe-some")
+
+
+class EstadisticaForSome(UpgradeTest):
+    """Ticked, Estadística gets its team folder «REM», whose groups it keeps from then on, and its settings are
+    delegated to SOME's jefatura."""
+
+    def rem(self):
+        """«REM»'s groups, None without the folder."""
+        return next(
+            (
+                folder["groups"]
+                for folder in self.suite.group_folders.values()
+                if folder["mount"] == REM_FOLDER
+            ),
+            None,
+        )
+
+    def delegations(self):
+        return [c for c in self.suite.commands if c[0] == "admin-delegation:add"]
+
+    def test_instalar_with_estadistica_makes_the_rem_folder_and_delegates_its_settings_to_some(
+        self,
+    ):
+        self.installed(optional=[REM_APP])
+        self.assertEqual(self.rem(), REM_GRANTS)
+        self.assertEqual(self.delegations(), [DELEGATED])
+
+    def test_without_estadistica_there_is_no_rem_folder_and_no_delegation(self):
+        self.installed()
+        self.upgraded()
+        self.assertIsNone(self.rem())
+        self.assertEqual(self.delegations(), [])
+
+    def test_an_upgrade_of_a_server_without_them_makes_the_folder_and_the_delegation(
+        self,
+    ):
+        self.installed(optional=[REM_APP])
+        # As an earlier release, or an administrator who took the delegation from SOME, left it.
+        self.suite.group_folders = {
+            id_: folder
+            for id_, folder in self.suite.group_folders.items()
+            if folder["mount"] != REM_FOLDER
+        }
+        self.suite.delegated = {}
+        self.upgraded()
+        self.assertEqual(self.rem(), REM_GRANTS)
+        self.assertEqual(self.delegations(), [DELEGATED, DELEGATED])
+
+    def test_an_upgrade_keeps_the_groups_the_app_set_and_another_groups_delegation(
+        self,
+    ):
+        self.installed(optional=[REM_APP])
+        self.rem().clear()
+        self.rem().update(REM_KEPT)  # Estadística rewrote who fills the planillas
+        self.suite.delegated[ESTADISTICA_SETTINGS].insert(0, "role-informatico")
+        self.upgraded()
+        self.assertEqual(self.rem(), REM_KEPT)
+        self.assertEqual(
+            self.suite.delegated,
+            {ESTADISTICA_SETTINGS: ["role-informatico", "role-jefe-some"]},
+        )
+        self.assertEqual(self.delegations(), [DELEGATED])
+
+    def test_a_missing_delegation_turns_the_check_red_and_reintentar_gives_it_again(
+        self,
+    ):
+        self.claim()
+        self.suite.answering = False
+        self.install(optional=[REM_APP])
+        self.until_checked("Dirección de la suite")
+        # Another group's delegation stays, and does not stand in for SOME's.
+        self.suite.delegated = {ESTADISTICA_SETTINGS: ["role-informatico"]}
+        self.rem().clear()
+        self.rem().update(REM_KEPT)  # Estadística rewrote who fills the planillas
+        # A grant lost elsewhere, so that «Reintentar» runs the folders step again.
+        some = next(
+            folder
+            for folder in self.suite.group_folders.values()
+            if folder["mount"] == "Unidades/SOME"
+        )
+        del some["groups"]["all-staff"]
+        self.suite.answering = True
+        steps = self.steps(self.until("failed"))
+        self.assertEqual(steps[FOLDERS_STEP][0], "failed")
+        status, reason = steps[REM_STEP]
+        self.assertEqual(status, "failed")
+        self.assertIn("SOME no puede configurar Estadística", reason)
+        self.install()
+        self.until("done")
+        self.assertEqual(self.rem(), REM_KEPT)
+        self.assertEqual(
+            self.suite.delegated,
+            {ESTADISTICA_SETTINGS: ["role-informatico", "role-jefe-some"]},
+        )
+
+    def test_without_the_app_its_settings_are_not_delegated_and_the_step_names_it(self):
+        self.suite.app_releases["APS-Conecta/estadistica"] = {}
+        self.claim()
+        self.install(optional=[REM_APP])
+        status, reason = self.steps(self.until("failed"))[REM_STEP]
+        self.assertEqual(status, "failed")
+        self.assertIn("«Estadística»", reason)
+        self.assertEqual(self.delegations(), [])
+
+
 TEAMS = {
     "sectors": ["Norte", "Sector Sur", "sector norte", " "],
     "programs": ["Programa Atención Domiciliaria", "Salud Mental/Adulto"],
