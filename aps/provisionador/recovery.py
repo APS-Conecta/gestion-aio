@@ -8,7 +8,6 @@ import re
 from html import escape, unescape
 from types import SimpleNamespace
 
-from steps import backups as steps_backups
 from steps.storage import backup_disk, disk_name
 
 FILE = "hoja-de-recuperacion.html"
@@ -45,8 +44,8 @@ def fields(sheet):
 
 
 def text(name, choice, suite):
-    """The sheet's HTML for the suite at `name`, whose backup goes where `choice`, «Almacenamiento»'s, says; raises
-    LookupError when the backup disk is gone."""
+    """The sheet's HTML for the suite at `name`, whose backup goes where `choice`, «Almacenamiento»'s, says. A backup
+    disk that is gone since «Listo» is not named, and its folder still is, as AIO holds it."""
     context = SimpleNamespace(suite=suite, backups=choice)
     ssh = (choice or {}).get("ssh")
     if ssh:
@@ -57,9 +56,12 @@ def text(name, choice, suite):
             ("Carpeta", ssh["folder"]),
         ]
     else:
-        disk = backup_disk(context)
+        try:
+            disk = backup_disk(context)
+        except LookupError:
+            disk = None
         place = [("Disco", disk_name(disk))] if disk else []
-        place.append(("Carpeta", steps_backups.destination(context)))
+        place.append(("Carpeta", suite.backup_settings()[0]))
     fields = [
         ("Dirección de la suite", f"https://{name}"),
         *place,

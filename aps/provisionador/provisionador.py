@@ -53,7 +53,6 @@ import spreadsheet
 import teams
 from steps import apps, components, local_ai, passwords, people
 from steps import backups as steps_backups
-from steps.storage import BACKUP_GONE
 from suite import Restored, Suite, Taken, Unreachable
 
 import brand
@@ -934,12 +933,7 @@ class Provisionador:
         state = self.state.read()
         if not state.get("install", {}).get("listo"):
             return 409, {"error": NOT_LISTO}
-        try:
-            sheet = recovery.text(
-                state["address"]["name"], stored(state)[1], self.suite
-            )
-        except LookupError:
-            return 409, {"error": BACKUP_GONE}
+        sheet = recovery.text(state["address"]["name"], stored(state)[1], self.suite)
         with self.state.change() as s:
             s["sheet_pending"] = False
         return 200, {"sheet": sheet, "file": recovery.FILE}

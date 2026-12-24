@@ -38,7 +38,6 @@ import runner
 import steps
 import teams
 from steps import apps, cargo_accounts, folders, local_ai, people, start, welcome
-from steps.storage import BACKUP_GONE
 from suite import FakeSuite, threaded
 
 import brand
@@ -7364,12 +7363,17 @@ class RecoverySheet(InstallTest):
             ),
         )
 
-    def test_a_backup_disk_that_is_gone_is_said_and_the_wizard_stays_open(self):
+    def test_with_the_backup_disk_gone_the_sheet_names_its_folder_and_the_wizard_closes(
+        self,
+    ):
         self.listed({"disk": "copias"}, [disk("copias")])
         self.suite.found_disks.pop()
-        status, body = self.browser.request("POST", "/api/sheet", {})
-        self.assertEqual((status, body["error"]), (409, BACKUP_GONE))
-        self.assertEqual(self.browser.request("POST", "/api/close", {})[0], 409)
+        fields = recovery.fields(self.sheet())
+        self.assertNotIn("Disco", fields)
+        self.assertEqual(
+            fields["Carpeta"], "/mnt/aps-conecta/copias/aps-conecta/copias"
+        )
+        self.assertEqual(self.browser.request("POST", "/api/close", {})[0], 200)
 
     def test_the_sheet_names_the_other_computer_as_almacenamiento_asked_for_it(self):
         self.listed({"ssh": RemoteBackup.HOSTED})
