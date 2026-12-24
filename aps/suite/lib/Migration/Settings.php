@@ -11,8 +11,8 @@ use OCP\IAppConfig;
 use OCP\IConfig;
 
 /**
- * What a step may read and set. A system setting changes only while it still holds the value the suite set before:
- * the suite records each value it sets, so one the administrator changed is kept.
+ * What a step may read and set. A system or app setting changes only while it still holds the value the suite set
+ * before: the suite records each value it sets, so one the administrator changed is kept.
  */
 class Settings {
 	private const SET = 'set';
@@ -29,12 +29,21 @@ class Settings {
 	}
 
 	public function system(string $key, string $value): void {
+		$this->keep($key, $value, $this->config->getSystemValue($key), fn () => $this->config->setSystemValue($key, $value));
+	}
+
+	/** An app's setting, recorded as "app.key". */
+	public function app(string $app, string $key, string $value): void {
+		$this->keep("$app.$key", $value, $this->appConfig->getValueString($app, $key, ''), fn () => $this->appConfig->setValueString($app, $key, $value));
+	}
+
+	private function keep(string $id, string $value, mixed $held, callable $write): void {
 		$set = json_decode($this->appConfig->getValueString('aps_suite', self::SET, '{}'), true);
-		if (isset($set[$key]) && $set[$key] !== $this->config->getSystemValue($key)) {
+		if (isset($set[$id]) && $set[$id] !== $held) {
 			return;
 		}
-		$this->config->setSystemValue($key, $value);
-		$set[$key] = $value;
+		$write();
+		$set[$id] = $value;
 		$this->appConfig->setValueString('aps_suite', self::SET, json_encode($set));
 	}
 }
