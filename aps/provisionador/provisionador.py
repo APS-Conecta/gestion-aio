@@ -809,6 +809,7 @@ class Provisionador:
             optional=frozenset(state.get("optional", ())),
             ai=bool(state.get("ai")),
             model=state.get("model"),
+            repick=state.get("install", {}).get("repick", False),
             teams=declared_teams(state),
             people=loaded,
             retired=retired,
@@ -872,8 +873,8 @@ class Provisionador:
         and the Model pick are kept. A server below «IA»'s minimum refuses to turn it on, with the reason; turning
         it off always works. A Model the fit rule does not offer this server is refused, with the reason. Once
         «Instalar» was pressed, a change runs the «IA» step, the account groups' step and every step that is not green
-        again, then the end-of-install check, and «Listo» follows once it is clean: the Model the step installs is the
-        operator's pick, the preselected one while none was picked.
+        again, then the end-of-install check, and «Listo» follows once it is clean: a pick that moves is the Model the
+        step installs; a change of the choice alone keeps the Model the connector holds, while the fit rule allows it.
         While the install runs, nothing changes."""
         on, model = body.get("on"), body.get("model")
         if "on" in body and not isinstance(on, bool):
@@ -911,6 +912,8 @@ class Provisionador:
                 if changed:
                     # «IA» makes its accounts, so their group follows it.
                     runner.reopen(s["install"], "local_ai", "account_groups")
+                    if moved:  # the step writes the new pick, not the Model the connector holds
+                        s["install"]["repick"] = True
                     s["install"]["listo"] = False
                     runner.add_line(s["install"], AI_LINE[on] if turned else MODEL_LINE)
             if changed:

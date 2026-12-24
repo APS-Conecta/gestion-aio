@@ -2124,10 +2124,10 @@ class FakeSuite:
             return ""
         if args == ("aps_suite:steps",):
             return ""
-        if args[0] == "config:app:set" and "--type=array" in args[3:]:
-            value = next(arg for arg in args[3:] if arg.startswith("--value="))
-            self.apps.setdefault(args[1], {})[args[2]] = json.loads(
-                value[len("--value=") :]
+        if args[0] == "config:app:set" and args[3].startswith("--type="):
+            value = args[4].removeprefix("--value=")
+            self.apps.setdefault(args[1], {})[args[2]] = (
+                json.loads(value) if args[3] == "--type=array" else value
             )
             return ""
         if args == ("status", "--output=json"):

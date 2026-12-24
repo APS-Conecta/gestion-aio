@@ -28,6 +28,9 @@ text-generation provider, and Estadística's nota appears. Then «IA», the suit
 and the establishment's Cargo list, the suite's Cargo groups' ids, is written into its app config, as ia#12's contract,
 and kept in step on a rerun.
 
+At every run «IA»'s app config also gets the «IA» contract, and the connector's Model, which an admin may choose on
+«IA»'s page, is kept while the fit rule allows it (CONTEXT.md).
+
 The Speech model runs beside Ollama the same way, through our «speech» community container
 (community-containers/speech), on a server with at least 14 GiB of memory, under its own memory cap, which the engine's
 budget counts beside the suite's floor: the connector gains the speech address
@@ -141,6 +144,7 @@ SPEECH_YES = "El modelo de voz se instalará."
 SPEECH_NO = "El modelo de voz no se instalará: el servidor tiene {} GiB de memoria y se requieren al menos {} GiB."
 SILENT = "«IA» no responde. Presiona «Reintentar» en unos minutos; si vuelve a ocurrir, contacta a APS Conecta."
 PULLING = "«IA»: se descarga el modelo {}; puede tardar varios minutos."
+GIVEN_WAY = "«IA»: el modelo {} ya no está entre los que este servidor puede usar: pasa a usar {}."
 MOVED = (
     "El modelo {} que publica Ollama ya no es el que fija esta versión de APS Conecta Gestión, y «IA» no "
     "lo usa. Contacta a APS Conecta."
@@ -181,6 +185,15 @@ READY = "«IA»: el modelo {} y el modelo de voz quedaron listos."
 READY_WITHOUT_SPEECH = "«IA»: el modelo {} quedó listo; el modelo de voz no corre."
 
 
+def model_settings(model):
+    """The connector settings of the Model's own: thinking off, or it spends max_tokens before it answers."""
+    return (
+        {}
+        if model["thinking"]
+        else {"llm_extra_params": '{"reasoning_effort": "none"}'}
+    )
+
+
 # The connector's request timeout and answer length, #162's limits table, so «IA»'s chunk size is predictable, and the
 # Model's thinking off (the ticket's note of 2026-11-19: gemma4:e2b thinks by default and spends max_tokens before it
 # answers), as the connector's llm_extra_params carries it into every chat request, with or without the Speech model.
@@ -196,10 +209,7 @@ def settings(model, speech):
         "request_timeout": "900",
         "max_tokens": "1000",
     }
-    if not model[
-        "thinking"
-    ]:  # it thinks by default and spends max_tokens before it answers
-        app |= {"llm_extra_params": '{"reasoning_effort": "none"}'}
+    app |= model_settings(model)
     if speech:
         app |= {"stt_url": SPEECH_URL + "v1", "default_stt_model_id": SPEECH_MODEL}
     return {"apps": {APP: app}}
@@ -291,14 +301,23 @@ def preselected(models, gpu):
 
 
 def chosen(hardware, gpu, pick):
-    """The Model the operator picked — by its tag — while the fit rule still allows it; the preselected one
-    otherwise, and below «IA»'s minimum, where none fits, E2B, which an upgrade below the minimum keeps (v1.1.0's
-    pin). The row's summary and the step answer this one question, so a pick the server grew out of falls back
-    where «Revisar» shows it."""
+    """The Model picked — by its tag: the operator's on «Revisar», or the one the connector holds — while the fit rule
+    still allows it; the preselected one otherwise, and below «IA»'s minimum, where none fits, E2B, which an upgrade
+    below the minimum keeps (v1.1.0's pin)."""
     models = fitting(hardware, gpu) or [E2B]
     return next(
         (model for model in models if model["model"] == pick), preselected(models, gpu)
     )
+
+
+def served(context, hardware):
+    """The Model the step serves, and the tag the connector held, None on a fresh install: the held one, unless it is
+    the first write or the operator's pick just moved on «Revisar»."""
+    apps_held = json.loads(context.suite.occ("config:list"))["apps"]
+    held = apps_held.get(APP, {}).get("default_completion_model_id")
+    held = held and held.removesuffix(threaded(""))  # the tag, without our suffix
+    pick = context.model if context.repick or held is None else held
+    return chosen(hardware, context.suite.gpu(), pick), held
 
 
 def room(model):
@@ -314,9 +333,19 @@ def cargos():
 
 
 def app_config(context):
-    """What «IA»'s app config holds for the suite's cargos and teams, by key: the Cargo list and, as ia#160's
-    contract, the teams offered as shared destinations and the cargo groups that manage Dirección and Subdirección."""
+    """What «IA»'s app config holds, by key: the Cargo list; as ia#160's contract, the teams offered as shared
+    destinations and the cargo groups that manage Dirección and Subdirección; and the «IA» contract but its backup
+    time, which `finish` writes."""
+    gpu = context.suite.gpu()
+    models = fitting(context.suite.hardware(), gpu)
     return {
+        "engine_url": OLLAMA_URL,
+        "models": [
+            {key: model[key] for key in ("model", "name", "download_gb")}
+            | {"settings": model_settings(model)}
+            for model in models
+        ],
+        "preselected_model": preselected(models, gpu)["model"],
         CARGOS: cargos(),
         ESCRIBA_TEAMS: teams.escriba_teams(context.teams),
         ESCRIBA_MANAGERS: [role for _, _, role in teams.POSITIONS],
@@ -324,10 +353,13 @@ def app_config(context):
 
 
 def write_app_config(context):
-    """The app config's keys into «IA»'s app config, with the command ia#12's contract names: array-typed keys."""
+    """The app config's keys into «IA»'s app config, with the command ia#12's contract names: the lists as
+    array-typed keys."""
     for key, value in app_config(context).items():
+        kind = "string" if isinstance(value, str) else "array"
+        text = value if kind == "string" else json.dumps(value)
         context.suite.occ(
-            "config:app:set", IA, key, "--type=array", f"--value={json.dumps(value)}"
+            "config:app:set", IA, key, f"--type={kind}", f"--value={text}"
         )
 
 
@@ -387,7 +419,9 @@ def run(context):
         return configure(suite, KEPT)
     if not fits(hardware):
         return [BELOW_MINIMUM]
-    model = chosen(hardware, suite.gpu(), context.model)
+    model, held_before = served(context, hardware)
+    if held_before not in (None, model["model"]) and not context.repick:
+        context.log(GIVEN_WAY.format(held_before, model["model"]))
     wanted = speech_on(hardware["memory_gib"])
     if (
         not wanted
@@ -430,7 +464,7 @@ def check(context):
         return [STOPPED]
     models = held(suite)
     hardware = suite.hardware()
-    model = chosen(hardware, suite.gpu(), context.model)
+    model, _ = served(context, hardware)
     if not pinned(models, model):
         return [MISSING.format(model["model"])]
     if APP not in apps.enabled(suite):
@@ -453,3 +487,15 @@ def check(context):
     return differences(suite, settings(model, speech_on(memory))) + app_config_differs(
         context
     )
+
+
+def finish(context):
+    """AIO's nightly backup time into the «IA» contract: AIO holds it only after the backup step's finish."""
+    suite = context.suite
+    if not context.ai or IA not in apps.enabled(suite):
+        return None
+    time = suite.backup_settings()[1]
+    if time is None:  # the backup step's own finish failed, and says why
+        return None
+    suite.occ("config:app:set", IA, "backup_time", "--type=string", f"--value={time}")
+    return differences(suite, {"apps": {IA: {"backup_time": time}}})
