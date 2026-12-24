@@ -78,17 +78,11 @@ from wizard import (
     CSV,
     DECLARED,
     LISTO_WITHIN,
-    PROGRAMS,
-    SECTORS,
-    UNIDADES,
+    declare_teams,
     fresh_link,
     other_computer,
 )
 
-FIXED = (
-    "Dirección",
-    "Subdirección",
-)  # the fixed private unidades «Equipos» always shows
 RETIRED = "luis.vera"  # retired with «Retirar» while the install runs
 CHOSEN = list(
     chosen(hardware()).values()
@@ -215,12 +209,7 @@ with (
     page.goto(link)
     page.click("#continue")
     expect(page.get_by_role("heading", name="Equipos")).to_be_visible()
-    page.fill("#sectors", "\n".join(SECTORS))
-    page.fill("#programs", "\n".join(PROGRAMS))
-    page.fill("#unidades", "\n".join(UNIDADES))
-    expect(page.locator("#teams li strong")).to_have_text(
-        [team["name"] for team in DECLARED] + list(FIXED)
-    )
+    declare_teams(page)
     workbook = people_workbook(page)
     for file, kind, data in (
         ("planilla-personal.csv", "text/csv", CSV),
