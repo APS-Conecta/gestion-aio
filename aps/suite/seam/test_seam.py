@@ -198,7 +198,12 @@ class SuiteSeam(unittest.TestCase):
         self,
     ):
         self.occ("aps_suite:steps")
-        self.occ("config:system:set", "maintenance_window_start", "--type=integer", "--value=5")
+        self.occ(
+            "config:system:set",
+            "maintenance_window_start",
+            "--type=integer",
+            "--value=5",
+        )
         self.release("0006-window", setting="maintenance_window_start", value=3)
         self.assertEqual(
             "5", self.occ("config:system:get", "maintenance_window_start").strip()
