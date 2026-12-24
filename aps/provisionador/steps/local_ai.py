@@ -7,26 +7,25 @@ the connector — an own app the Suite manifest no longer lists, for the step al
 state shows the app installed while the choice is off.
 
 On, our «ollama» community container (community-containers/ollama) runs beside Nextcloud through AIO's
-community-container switch, as Caddy does, with the GPU the suite port found: an NVIDIA one through the NVIDIA Container
-Toolkit, an AMD or Intel one through the DRI devices, otherwise the CPU. Ollama answers one request at a time (its
-definition says so) with the Model's context, 8192 tokens, which its definition sets, under a memory cap: what the
-server's memory — the least of the container's own cgroup limit, /proc/meminfo and the physical pages, so a limited
-container, an LXD box among them, reads its own limit and not its host's — leaves beside the suite's own floor and the
-Speech model's cap when the memory rule runs it, on a server that reaches the minimum server, 12 GiB of memory on
-x86_64 with AVX2, which the step refuses below naming the minimum; the bootstrap's own 6 GiB floor stays the least for
-the rest of the suite. The Model is one of the release's Model list in model.json, fitted to this server: the
-operator's pick of the ones «Revisar» offers — the fit rule's, which budgets speech first — or the preselected one,
-E2B on a CPU-only server and on an NVIDIA GPU the biggest its memory holds. It is pulled by its tag and kept only at its pinned
-digest, and the suite builds from it, under a tag of the server alone, the model the engine answers with: as many
-threads as the CPUs the suite may run on, which the engine's runner uses only when the model says so — it counts every
-CPU it can see otherwise, and no limit on its container changes what it counts. Nextcloud's OpenAI-compatible connector
-(integration_openai, a store app outside the Suite manifest, which the step gets through `apps.ensure`) points at
-Ollama with that model and its chat endpoint on, a 900 s request timeout and max_tokens of 1000, so «IA»'s chunk size is
-predictable, and the Model's own connector settings, such as its thinking off, which would spend its tokens before it
-answers: the suite then has a
-text-generation provider, and Estadística's nota appears. Then «IA», the suite's app that works the Model, installs,
-and the establishment's Cargo list, the suite's Cargo groups' ids, is written into its app config, as ia#12's contract,
-and kept in step on a rerun.
+community-container switch, as Caddy does, with the dedicated GPU the suite port found: an NVIDIA one through the NVIDIA
+Container Toolkit, an AMD one through our «ollama-rocm» definition, Ollama's ROCm image, otherwise, integrated graphics
+too, the CPU. Ollama answers one request at a time (its definition says so) with the Model's context, 8192 tokens, which
+its definition sets, under a memory cap: what the server's memory — the least of the container's own cgroup limit,
+/proc/meminfo and the physical pages, so a limited container, an LXD box among them, reads its own limit and not its
+host's — leaves beside the suite's own floor and the Speech model's cap when the memory rule runs it, on a server that
+reaches the minimum server, 12 GiB of memory on x86_64 with AVX2, which the step refuses below naming the minimum; the
+bootstrap's own 6 GiB floor stays the least for the rest of the suite. The Model is one of the release's Model list in
+model.json, fitted to this server: the operator's pick of the ones «Revisar» offers — the fit rule's, which budgets
+speech first — or the preselected one, E2B on a CPU-only server and on a dedicated GPU the biggest its memory holds. It
+is pulled by its tag and kept only at its pinned digest, and the suite builds from it, under a tag of the server alone,
+the model the engine answers with: as many threads as the CPUs the suite may run on, which the engine's runner uses only
+when the model says so — it counts every CPU it can see otherwise, and no limit on its container changes what it counts.
+Nextcloud's OpenAI-compatible connector (integration_openai, a store app outside the Suite manifest, which the step gets
+through `apps.ensure`) points at Ollama with that model and its chat endpoint on, a 900 s request timeout and max_tokens
+of 1000, so «IA»'s chunk size is predictable, and the Model's own connector settings, such as its thinking off, which
+would spend its tokens before it answers: the suite then has a text-generation provider, and Estadística's nota appears.
+Then «IA», the suite's app that works the Model, installs, and the establishment's Cargo list, the suite's Cargo groups'
+ids, is written into its app config, as ia#12's contract, and kept in step on a rerun.
 
 The Speech model runs beside Ollama the same way, through our «speech» community container
 (community-containers/speech), on a server with at least 14 GiB of memory, under its own memory cap, which the engine's
@@ -118,7 +117,7 @@ WAIT = 2 * 60  # seconds Ollama may take to answer once its container started
 # What «Revisar» says the server offers the model, by the vendor of the GPU the suite port found.
 FOUND = {
     "nvidia": "El servidor tiene una GPU NVIDIA con su NVIDIA Container Toolkit: «IA» la usará.",
-    "dri": "El servidor tiene una GPU AMD o Intel: «IA» la usará.",
+    "amd": "El servidor tiene una GPU AMD (sin probar): «IA» la usará.",
     None: "El servidor no tiene ninguna GPU que «IA» pueda usar: usará el procesador y responderá más lento.",
 }
 
@@ -269,7 +268,7 @@ def fits(hardware):
 
 
 def vendor(gpu):
-    """The vendor of the GPU the suite port found, "nvidia" or "dri"; None with none."""
+    """The vendor of the GPU the suite port found, "nvidia" or "amd"; None with none."""
     return gpu and gpu["vendor"]
 
 

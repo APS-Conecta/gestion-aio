@@ -233,9 +233,9 @@ class NvidiaGpu(unittest.TestCase):
     """The GPU the real port reports of a server with an NVIDIA card, from stand-ins of its device, docker and
     nvidia-smi."""
 
-    def gpu(self, printed, vendors=(), runtimes='{"nvidia": {}, "runc": {}}'):
-        """What gpu() reads where nvidia-smi prints `printed` (None: it is not installed), the render devices' vendor
-        files are `vendors` and docker prints `runtimes`."""
+    def gpu(self, printed, runtimes='{"nvidia": {}, "runc": {}}'):
+        """What gpu() reads where nvidia-smi prints `printed` (None: it is not installed), docker prints `runtimes`
+        and the server has no render device."""
 
         def run(command, **kwargs):
             out = {"docker": runtimes, "nvidia-smi": printed}
@@ -245,7 +245,7 @@ class NvidiaGpu(unittest.TestCase):
 
         with (
             mock.patch.object(Path, "exists", return_value=True),
-            mock.patch.object(Path, "glob", return_value=list(vendors)),
+            mock.patch.object(Path, "glob", return_value=[]),
             mock.patch.object(subprocess, "run", run),
         ):
             return suite.Suite.gpu()
@@ -268,17 +268,81 @@ class NvidiaGpu(unittest.TestCase):
                     self.gpu(printed), {"vendor": "nvidia", "memory_gib": 0}
                 )
 
-    def test_an_amd_or_intel_render_device_is_reported_with_no_memory_counted(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            vendor = Path(tmp) / "vendor"
-            vendor.write_text("0x8086\n", encoding="ascii")
-            self.assertEqual(
-                self.gpu(None, [vendor], '{"runc": {}}'),
-                {"vendor": "dri", "memory_gib": 0},
-            )
-
     def test_without_dockers_nvidia_runtime_or_a_render_device_there_is_no_gpu(self):
         self.assertIsNone(self.gpu("8188\n", runtimes='{"runc": {}}'))
+
+
+class AmdGpu(unittest.TestCase):
+    """The GPU the real port reports of a server with no NVIDIA card, from stand-ins of the kernel's folder of GPUs
+    and of /dev/kfd: a dedicated AMD card with the memory the kernel reports, and none for anything else, integrated
+    graphics among them."""
+
+    def gpu(self, *cards, kfd=True):
+        """What gpu() reads where each of `cards` is the files (name: text) the kernel gives a render device, and
+        /dev/kfd is there, or not."""
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name)
+        (root / "drm").mkdir()
+        for number, files in enumerate(cards):
+            device = root / "drm" / f"renderD{128 + number}" / "device"
+            device.mkdir(parents=True)
+            for name, text in files.items():
+                (device / name).write_text(text, encoding="ascii")
+        if kfd:
+            (root / "kfd").touch()
+        with (
+            mock.patch.object(suite, "NVIDIA_DEVICE", root / "nvidia0"),
+            mock.patch.object(suite, "DRM", root / "drm"),
+            mock.patch.object(suite, "KFD", root / "kfd"),
+        ):
+            return suite.Suite.gpu()
+
+    @staticmethod
+    def card(memory, maker="samsung"):
+        """The files of an AMD card whose video memory is `memory` bytes: amdgpu names the chip maker of a
+        dedicated card's memory, and of no integrated GPU's."""
+        return {
+            "mem_info_vram_total": f"{memory}\n",
+            "mem_info_vram_vendor": f"{maker}\n",
+        }
+
+    def test_a_dedicated_amd_card_s_memory_is_what_the_kernel_reports_rounded_up_to_gib(
+        self,
+    ):
+        for memory, gib in ((17163091968, 16), (8573157376, 8), (4 * 2**30, 4)):
+            with self.subTest(memory):
+                self.assertEqual(
+                    self.gpu(self.card(memory)), {"vendor": "amd", "memory_gib": gib}
+                )
+
+    def test_with_several_cards_the_biggest_dedicated_one_counts_and_an_integrated_one_does_not(
+        self,
+    ):
+        small, big = self.card(8 * 2**30), self.card(16 * 2**30, "micron")
+        integrated = self.card(32 * 2**30, "unknown")
+        self.assertEqual(
+            self.gpu(small, integrated, big), {"vendor": "amd", "memory_gib": 16}
+        )
+
+    def test_integrated_graphics_and_a_card_rocm_cannot_use_are_no_gpu(self):
+        for label, cards, kfd in (
+            (
+                "an AMD APU, which the kernel gives no chip maker",
+                [self.card(2**30, "unknown")],
+                True,
+            ),
+            (
+                "an AMD APU, whose newer kernel hides the chip maker",
+                [{"mem_info_vram_total": f"{2**30}\n"}],
+                True,
+            ),
+            ("Intel integrated graphics", [{"vendor": "0x8086\n"}], True),
+            ("a card without AMD's compute interface", [self.card(16 * 2**30)], False),
+            ("no render device", [], True),
+        ):
+            with self.subTest(label):
+                self.assertIsNone(self.gpu(*cards, kfd=kfd))
 
 
 if __name__ == "__main__":

@@ -921,8 +921,11 @@ def nvidia(memory_gib=8):
     return {"vendor": "nvidia", "memory_gib": memory_gib}
 
 
-# an AMD or Intel GPU, integrated ones among them
-DRI = {"vendor": "dri", "memory_gib": 0}
+def amd(memory_gib=8):
+    """A dedicated AMD GPU as the suite port reports it, with its own memory."""
+    return {"vendor": "amd", "memory_gib": memory_gib}
+
+
 versions = itertools.count(1)
 
 
@@ -5669,12 +5672,15 @@ class LocalAI(InstallTest):
         for gpu, found in (
             (None, "ninguna GPU"),
             (nvidia(), "una GPU NVIDIA"),
-            (DRI, "una GPU AMD o Intel"),
+            (amd(), "una GPU AMD (sin probar)"),
         ):
             self.suite.found_gpu = gpu
             ai = self.browser.get("/api/state")[1]["ai"]
             self.assertEqual(ai["chosen"], False, gpu)
             self.assertIn(found, ai["gpu"])
+            self.assertEqual(
+                "sin probar" in ai["gpu"], bool(gpu and gpu["vendor"] == "amd")
+            )
             # No optional app «IA» any more: the one row carries the choice, and it says what it installs.
             self.assertNotIn(IA_APP, self.chosen())
 
@@ -5757,12 +5763,13 @@ class LocalAI(InstallTest):
                     [m["name"] for m in ai["models"] if m["picked"]], ["Gemma 4 E2B"]
                 )
 
-    def test_revisar_offers_an_nvidia_gpu_the_models_its_memory_holds_and_preselects_the_biggest(
+    def test_revisar_offers_a_dedicated_gpu_the_models_its_memory_holds_and_preselects_the_biggest(
         self,
     ):
-        """Beside the CPU's E2B and E4B, the larger Models whose need fits in the GPU's memory are
+        """NVIDIA's or AMD's: beside the CPU's E2B and E4B, the larger Models whose need fits in the GPU's memory are
         offered — each need at its edge — and the biggest that fits the GPU is preselected. A GPU too small for any
-        Model leaves E2B, and so do no GPU and an AMD or Intel one, integrated graphics among them."""
+        Model leaves E2B, and so does none: integrated graphics, which the suite port reports as none, give the
+        CPU's list."""
         self.claim()
         cpu, qwen, both = (
             ["gemma4:e2b", "gemma4:e4b"],
@@ -5781,17 +5788,59 @@ class LocalAI(InstallTest):
             (local_ai.MINIMUM_SERVER_GIB, 24, both, "gemma4:12b"),
             (local_ai.SPEECH_MEMORY_GIB, 7, qwen, "qwen3.5:9b"),
         ):
-            with self.subTest((server, gpu_gib)):
-                self.suite.machine.update(memory_gib=server)
-                self.suite.found_gpu = gpu_gib and nvidia(gpu_gib)
-                models = self.browser.get("/api/state")[1]["ai"]["models"]
-                self.assertEqual([m["model"] for m in models], offered)
-                self.assertEqual([m["model"] for m in models if m["picked"]], [picked])
-        self.suite.found_gpu = DRI
-        self.suite.machine.update(memory_gib=32)
-        models = self.browser.get("/api/state")[1]["ai"]["models"]
-        self.assertEqual([m["model"] for m in models], cpu)
-        self.assertEqual([m["model"] for m in models if m["picked"]], ["gemma4:e2b"])
+            for dedicated in (nvidia, amd):
+                with self.subTest((server, gpu_gib, dedicated.__name__)):
+                    self.suite.machine.update(memory_gib=server)
+                    self.suite.found_gpu = gpu_gib and dedicated(gpu_gib)
+                    models = self.browser.get("/api/state")[1]["ai"]["models"]
+                    self.assertEqual([m["model"] for m in models], offered)
+                    self.assertEqual(
+                        [m["model"] for m in models if m["picked"]], [picked]
+                    )
+
+    def test_an_amd_gpu_runs_the_engine_the_suite_port_gives_it_with_the_biggest_model_it_holds(
+        self,
+    ):
+        self.suite.found_gpu = amd(8)
+        install = self.on(memory_gib=16)
+        self.assertEqual(self.steps(install)["IA"], ("green", None))
+        self.assertEqual(
+            self.suite.ollama,
+            {
+                "gpu": "amd",
+                "memory_gib": 16
+                - bootstrap_floors()["memory_gib"]
+                - local_ai.SPEECH_CAP_GIB,
+            },
+        )
+        self.assertEqual(self.suite.pulls, [MODELS[-1]["model"]])
+
+    def test_a_server_that_gains_or_loses_its_card_keeps_one_engine_and_its_models(
+        self,
+    ):
+        """The upgrade runs the step again on the server it finds: the engine follows the card, there is one engine
+        before and after, and what Ollama holds is not pulled again."""
+        self.on(memory_gib=16)
+        ollama = [("nextcloud-aio-ollama", "IA (Ollama)", "running")]
+        self.assertEqual(self.suite.ollama["gpu"], None)
+        for found, engine in ((amd(4), "amd"), (None, None), (nvidia(4), "nvidia")):
+            self.assertEqual(self.browser.request("POST", "/api/close", {})[0], 200)
+            self.stop()
+            self.suite.found_gpu = found
+            self.assertEqual(self.upgrade(), 0)
+            self.start()
+            self.browser = self.operator()
+            install = self.until("done")
+            self.assertEqual(self.steps(install)["IA"], ("green", None), engine)
+            self.assertEqual(self.suite.ollama["gpu"], engine)
+            engines = [
+                c for c in self.suite.containers() if c["id"] == "nextcloud-aio-ollama"
+            ]
+            self.assertEqual(
+                [(c["id"], c["name"], c["state"]) for c in engines], ollama
+            )
+            self.assertEqual(self.suite.pulls, [PIN["model"]])
+            self.assertEqual(self.suite.pulled[PIN["model"]], PIN["digest"])
 
     def test_speech_is_kept_when_it_rules_out_a_bigger_model(self):
         """Speech is budgeted first: at the Speech model's floor, where E4B would fit without it, the wizard
@@ -6091,7 +6140,7 @@ class LocalAI(InstallTest):
     def test_an_upgrade_runs_it_again_idempotently_and_keeps_the_pins_the_settings_and_the_cargo_list(
         self,
     ):
-        self.suite.found_gpu = DRI
+        self.suite.found_gpu = amd(4)
         self.on(memory_gib=12)
         self.assertEqual(self.browser.request("POST", "/api/close", {})[0], 200)
         before = len(self.suite.commands)
@@ -6113,7 +6162,7 @@ class LocalAI(InstallTest):
         )
         self.assertEqual(
             self.suite.ollama,
-            {"gpu": "dri", "memory_gib": 12 - bootstrap_floors()["memory_gib"]},
+            {"gpu": "amd", "memory_gib": 12 - bootstrap_floors()["memory_gib"]},
         )
         self.assertEqual(
             (self.suite.pulled[PIN["model"]], self.suite.pulls),
@@ -6216,7 +6265,7 @@ class LocalAI(InstallTest):
         upgrade's step installs «IA»'s app — at its App release, with the connector's tuning and the Cargo list —
         under the choice the wizard's state already holds: v1.1.0 offered no row to tick, and the row the upgrade
         runs with is the operator's own, so every installed app stays a default or a chosen one."""
-        self.suite.found_gpu = DRI
+        self.suite.found_gpu = amd(4)
         self.on(memory_gib=local_ai.MINIMUM_SERVER_GIB)
         self.assertEqual(self.browser.request("POST", "/api/close", {})[0], 200)
         self.stop()
@@ -6255,7 +6304,7 @@ class LocalAI(InstallTest):
         needs, keeps the engine through the upgrade exactly as v1.1.0 ran it — the suite's own floor and cap, the
         pinned model, the connector — installs no «IA» piece, and the summary the operator reads says why, naming
         the minimum."""
-        self.suite.found_gpu = DRI
+        self.suite.found_gpu = amd(4)
         self.on(memory_gib=local_ai.MINIMUM_SERVER_GIB)
         self.assertEqual(self.browser.request("POST", "/api/close", {})[0], 200)
         self.stop()
@@ -6309,7 +6358,7 @@ class LocalAI(InstallTest):
         summary under the choice carries no note, for the owner's ruling covers servers between the floor and the
         minimum alone."""
         floor = bootstrap_floors()["memory_gib"]
-        self.suite.found_gpu = DRI
+        self.suite.found_gpu = amd(4)
         self.on(memory_gib=local_ai.MINIMUM_SERVER_GIB)
         self.assertEqual(self.browser.request("POST", "/api/close", {})[0], 200)
         self.stop()

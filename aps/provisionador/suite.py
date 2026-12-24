@@ -254,10 +254,9 @@ def total_memory():
     return None
 
 
-VENDORS = {
-    "0x1002": "AMD",
-    "0x8086": "Intel",
-}  # the PCI vendors whose GPUs Ollama reaches through the DRI devices
+NVIDIA_DEVICE = Path("/dev/nvidia0")  # an NVIDIA GPU, once its driver is loaded
+DRM = Path("/sys/class/drm")  # the kernel's folder of GPUs
+KFD = Path("/dev/kfd")  # AMD's compute interface, which ROCm needs
 # The folder whose filesystem is the system disk: Docker's storage, or /var/lib before Docker exists, as the bootstrap's
 # disk check reads it.
 DOCKER_STORAGE = ("/var/lib/docker", "/var/lib")
@@ -1090,12 +1089,13 @@ class Suite:
 
     @staticmethod
     def gpu():
-        """The GPU of this server that Ollama can use, as its vendor and, in GiB, the memory the Models are sized to,
-        and None for none, so the CPU: "nvidia" for an NVIDIA one that Docker reaches through the NVIDIA Container
-        Toolkit's runtime, with its own memory as its driver reports it, rounded up as the server's is, or 0 when it
-        cannot be read, and "dri" for an AMD or Intel one's render device, which the bootstrap hands to AIO, with none
-        counted."""
-        if Path("/dev/nvidia0").exists():
+        """The dedicated GPU of this server that Ollama can use, as its vendor and, in GiB, the memory the Models are
+        sized to, and None for none, so the CPU, integrated graphics included: "nvidia" for an NVIDIA one that Docker
+        reaches through the NVIDIA Container Toolkit's runtime, with its own memory as its driver reports it, rounded
+        up as the server's is, or 0 when it cannot be read, and "amd" for an AMD one that ROCm reaches through
+        /dev/kfd, with its own memory as the kernel reports it. The kernel names the chip maker of a dedicated card's
+        memory and of no integrated GPU's, so the biggest card that has one is the AMD GPU."""
+        if NVIDIA_DEVICE.exists():
             try:
                 info = subprocess.run(
                     ["docker", "info", "--format", "{{json .Runtimes}}"],
@@ -1124,11 +1124,19 @@ class Suite:
                     return {"vendor": "nvidia", "memory_gib": math.ceil(mib / 1024)}
             except (OSError, ValueError, subprocess.TimeoutExpired):
                 pass
-        devices = Path("/sys/class/drm").glob("renderD*/device/vendor")
+        memory = []
+        for card in DRM.glob("renderD*/device") if KFD.exists() else ():
+            try:
+                maker = (card / "mem_info_vram_vendor").read_text(encoding="ascii")
+                if maker.strip() != "unknown":  # an APU's reads so, or has no such file
+                    memory.append(
+                        int((card / "mem_info_vram_total").read_text(encoding="ascii"))
+                    )
+            except (OSError, ValueError):  # not amdgpu's, or an integrated GPU's
+                continue
         return (
-            {"vendor": "dri", "memory_gib": 0}  # its memory is not read
-            if {path.read_text(encoding="ascii").strip() for path in devices}
-            & VENDORS.keys()
+            {"vendor": "amd", "memory_gib": math.ceil(max(memory) / 2**30)}
+            if memory
             else None
         )
 
@@ -1792,7 +1800,7 @@ class FakeSuite:
         # install.sh's floors (Recording tests) and a CPU the Model needs («IA» tests); "limit_gib", which a
         # test may set, is the container's cgroup limit, which the port reads beside /proc/meminfo and the physical
         # pages and takes the least of
-        self.found_gpu = None  # the GPU the server offers Ollama, as gpu() answers it, or None, the CPU
+        self.found_gpu = None  # the dedicated GPU the server offers Ollama, as gpu() answers it, or None, the CPU
         self.found_disks = [
             dict(self.SYSTEM_DISK)
         ]  # the server's disks, as the suite port reads them
