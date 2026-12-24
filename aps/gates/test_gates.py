@@ -15,6 +15,7 @@ import tarfile
 import tempfile
 import threading
 import unittest
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import ClassVar
 
@@ -1756,6 +1757,224 @@ class DockerPackages(unittest.TestCase):
 
     def test_another_system_gets_none(self):
         self.assertEqual(self.repo("ID=fedora\nVERSION_CODENAME=\n"), "")
+
+
+class Rehearsal(unittest.TestCase):
+    """aps/acceptance/rehearsal/rehearsal.sh (#417): an agent's throwaway LXD servers on the development VPS. `lxc`,
+    `free`, `df` and `date` are fakes first on PATH: `lxc` keeps its servers in a file and records every call."""
+
+    SCRIPT = REPO / "aps" / "acceptance" / "rehearsal" / "rehearsal.sh"
+    GIB = 1024**3
+    LXC = """#!/usr/bin/env python3
+import json, os, sys
+from datetime import datetime, timezone
+from pathlib import Path
+here = Path(__file__).parent
+args = sys.argv[1:]
+with open(here / "calls", "a") as calls:
+    calls.write(json.dumps(args) + "\\n")
+state = here / "servers.json"
+servers = json.loads(state.read_text())
+if args[0] == "list":
+    print(json.dumps(servers))
+elif args[0] == "launch":
+    created = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000000001Z")
+    servers.append({"name": args[2], "status": "Running", "created_at": created})
+elif args[0] == "delete":
+    servers = [s for s in servers if s["name"] != args[-1]]
+elif args[0] == "exec" and os.environ.get("FAIL_EXEC", "") in args[-1] and os.environ.get("FAIL_EXEC"):
+    sys.exit(1)
+state.write_text(json.dumps(servers))
+"""
+
+    def run_script(
+        self,
+        *command,
+        servers=(),
+        memory=32 * GIB,
+        disk=200 * 10**9,
+        time="1200",
+        fail="",
+    ):
+        """The exit code, the output, every lxc call and the servers left, of `rehearsal.sh <command>` with those
+        servers, each (name, age in hours), that much memory and disk available, at that UTC time."""
+        tmp = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        now = datetime.now(timezone.utc)
+        (tmp / "servers.json").write_text(
+            json.dumps(
+                [
+                    {
+                        "name": name,
+                        "status": "Running",
+                        "created_at": (now - timedelta(hours=age)).strftime(
+                            "%Y-%m-%dT%H:%M:%S.000000001Z"
+                        ),
+                    }
+                    for name, age in servers
+                ]
+            )
+        )
+        fakes = {
+            "lxc": self.LXC,
+            "free": f"#!/bin/sh\necho '       total used free shared buff available'\necho 'Mem: 1 1 1 1 1 {memory}'\n",
+            "df": f"#!/bin/sh\necho Avail\necho {disk}\n",
+            "date": f"#!/bin/sh\necho {time}\n",
+        }
+        for name, text in fakes.items():
+            (tmp / name).write_text(text)
+            (tmp / name).chmod(0o755)
+        r = subprocess.run(
+            ["bash", str(self.SCRIPT), *command],
+            env={
+                **os.environ,
+                "PATH": f"{tmp}:{os.environ['PATH']}",
+                "FAIL_EXEC": fail,
+            },
+            capture_output=True,
+            text=True,
+            check=False,
+            stdin=subprocess.DEVNULL,
+        )
+        calls = tmp / "calls"
+        return (
+            r.returncode,
+            r.stdout + r.stderr,
+            [json.loads(line) for line in calls.read_text().splitlines()]
+            if calls.exists()
+            else [],
+            [s["name"] for s in json.loads((tmp / "servers.json").read_text())],
+        )
+
+    @staticmethod
+    def changes(calls):
+        return [c for c in calls if c[0] != "list"]
+
+    def test_up_creates_the_suite_and_the_backup_server_at_their_sizes(self):
+        code, out, calls, left = self.run_script("up")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(left, ["ensayo-suite", "ensayo-copias"])
+        launches = {c[2]: c for c in calls if c[0] == "launch"}
+        for flag in (
+            "limits.cpu=4",
+            "limits.memory=8GiB",
+            "security.nesting=true",
+            "security.syscalls.intercept.mknod=true",
+            "security.syscalls.intercept.setxattr=true",
+        ):
+            self.assertIn(flag, launches["ensayo-suite"])
+        self.assertIn("limits.memory=1GiB", launches["ensayo-copias"])
+        self.assertIn("ensayo-suite", out)
+        self.assertNotRegex(out, r"(?i)password|PRIVATE|ssh-(ed25519|rsa) ")
+
+    def test_a_server_outside_ensayo_is_refused_before_lxc_is_called(self):
+        for command in ("power-off", "restart", "offline", "online"):
+            for name in ("gestion", "ensayo-:gestion", "ensayo-", ""):
+                with self.subTest(command=command, name=name):
+                    code, out, calls, _ = self.run_script(command, name)
+                    self.assertNotEqual(code, 0)
+                    self.assertIn("ensayo-", out)
+                    self.assertEqual(calls, [])
+
+    def test_a_second_rehearsal_is_refused_with_its_reason(self):
+        code, out, calls, left = self.run_script(
+            "up", servers=[("ensayo-suite", 1), ("gestion", 500)]
+        )
+        self.assertNotEqual(code, 0)
+        self.assertIn("one rehearsal at a time", out)
+        self.assertEqual(self.changes(calls), [])
+        self.assertEqual(left, ["ensayo-suite", "gestion"])
+
+    def test_too_little_memory_or_disk_is_refused_with_its_reason(self):
+        for case, limit, reason in (
+            (
+                {"memory": 12 * self.GIB - 1},
+                {"memory": 12 * self.GIB},
+                "12 GiB of memory",
+            ),
+            ({"disk": 80 * 10**9 - 1}, {"disk": 80 * 10**9}, "80 GB of disk"),
+        ):
+            with self.subTest(reason=reason):
+                code, out, calls, _ = self.run_script("up", **case)
+                self.assertNotEqual(code, 0)
+                self.assertIn(reason, out)
+                self.assertEqual(self.changes(calls), [])
+                self.assertEqual(self.run_script("up", **limit)[0], 0)
+
+    def test_nothing_but_removal_runs_in_the_closed_hours(self):
+        for time, open_ in (
+            ("0529", True),
+            ("0530", False),
+            ("0759", False),
+            ("0800", True),
+        ):
+            for command in (
+                ("up",),
+                ("power-off", "ensayo-suite"),
+                ("offline", "ensayo-suite"),
+            ):
+                with self.subTest(time=time, command=command):
+                    code, out, calls, _ = self.run_script(*command, time=time)
+                    self.assertEqual(code == 0, open_, out)
+                    if not open_:
+                        self.assertIn("05:30 and 08:00 UTC", out)
+                        self.assertEqual(self.changes(calls), [])
+        self.assertEqual(
+            self.run_script("down", time="0600", servers=[("ensayo-suite", 1)])[3], []
+        )
+
+    def test_a_server_left_more_than_a_day_is_removed_first(self):
+        code, out, _, left = self.run_script(
+            "up", servers=[("ensayo-suite", 25), ("gestion", 500)]
+        )
+        self.assertEqual(code, 0, out)
+        self.assertEqual(left, ["gestion", "ensayo-suite", "ensayo-copias"])
+        code, out, _, left = self.run_script("up", servers=[("ensayo-suite", 23)])
+        self.assertNotEqual(code, 0, out)
+        self.assertEqual(left, ["ensayo-suite"])
+
+    def test_a_failed_creation_removes_what_it_created(self):
+        code, out, _, left = self.run_script(
+            "up", servers=[("gestion", 500)], fail="borgbackup"
+        )
+        self.assertNotEqual(code, 0, out)
+        self.assertEqual(left, ["gestion"])
+
+    def test_down_releases_the_suites_name_and_removes_the_rehearsal_alone(self):
+        code, out, calls, left = self.run_script(
+            "down",
+            servers=[("ensayo-suite", 1), ("ensayo-copias", 1), ("gestion", 500)],
+        )
+        self.assertEqual(code, 0, out)
+        self.assertEqual(left, ["gestion"])
+        release = next(i for i, c in enumerate(calls) if "suite.Suite" in c[-1])
+        self.assertLess(release, calls.index(["delete", "--force", "ensayo-suite"]))
+        self.assertFalse([c for c in calls if "gestion" in c])
+
+    def test_power_and_internet_are_cut_and_given_back(self):
+        for command, expected in (
+            ("power-off", ["stop", "--force", "ensayo-suite"]),
+            ("restart", ["start", "ensayo-suite"]),
+        ):
+            with self.subTest(command=command):
+                code, out, calls, _ = self.run_script(command, "ensayo-suite")
+                self.assertEqual(code, 0, out)
+                self.assertEqual(calls, [expected])
+        for command, verb in (("offline", "replace"), ("online", "del")):
+            with self.subTest(command=command):
+                code, out, calls, _ = self.run_script(command, "ensayo-suite")
+                self.assertEqual(code, 0, out)
+                self.assertEqual(calls[-1][:2], ["exec", "ensayo-suite"])
+                self.assertIn(f"ip route {verb} blackhole", calls[-1][-1])
+
+    def test_the_rehearsal_has_a_test_centre_no_ci_run_picks(self):
+        deis = runpy.run_path(str(REPO / "aps" / "provisionador" / "deis.py"))
+        register = deis["Register"](deis["newest"](REPO / "aps" / "deis"))
+        (code,) = [
+            r["codigo"] for r in register.every if r["nombre"].endswith(" Ensayo")
+        ]
+        # CI picks among the listed rows and the cut ones, and, on the upgrade path, the previous release's first
+        # test row.
+        self.assertIn(code, register.test_codes[1:])
 
 
 class BootstrapRefusals(unittest.TestCase):
