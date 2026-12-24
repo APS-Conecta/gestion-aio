@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: 2026 APS Conecta
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""The Speech model: NVIDIA's Parakeet TDT 0.6B v3 (int8) through sherpa-onnx, on the CPU, behind a minimal
+"""The Speech model: NVIDIA's Parakeet TDT 0.6B v3 (int8) through sherpa-onnx, behind a minimal
 OpenAI-style speech-to-text endpoint, POST /v1/audio/transcriptions, which integration_openai's audio-to-text provider
 reaches through its speech address, and the model list, GET /v1/models, which the connector's model-list call asks
 when its list refreshes: the one model under the name the suite's connector asks for (gestion-aio#232 — it answered
@@ -41,6 +41,7 @@ SHORTEST = (
 )  # samples: no word is shorter than a tenth of a second, and the model fails under 80 samples
 MAX_BYTES = 25 * 1024 * 1024  # OpenAI's own limit on an upload
 FORMATS = ("json", "verbose_json")
+DEVICES = ("auto", "gpu", "cpu")  # SPEECH_DEVICE's values
 
 
 class Refused(Exception):
@@ -61,6 +62,16 @@ def threads():
             )
         return int(configured)
     return max(1, min(4, os.process_cpu_count() // 2))
+
+
+def device():
+    """SPEECH_DEVICE when it is set, otherwise auto."""
+    configured = os.environ.get("SPEECH_DEVICE", "") or "auto"
+    if configured not in DEVICES:
+        sys.exit(
+            f"SPEECH_DEVICE must be one of {', '.join(DEVICES)}, not {configured!r}"
+        )
+    return configured
 
 
 def fields(content_type, body):
@@ -103,6 +114,14 @@ def samples(data):
     return numpy.concatenate(pieces) if pieces else numpy.zeros(0, numpy.float32)
 
 
+def transcribe(recognizer, audio):
+    """The text the recognizer hears in the samples."""
+    stream = recognizer.create_stream()
+    stream.accept_waveform(RATE, audio)
+    recognizer.decode_stream(stream)
+    return stream.result.text.strip()
+
+
 def answer(recognizer, form):
     """OpenAI's JSON for the form's audio."""
     if "file" not in form:
@@ -111,12 +130,7 @@ def answer(recognizer, form):
     if response_format not in FORMATS:
         raise Refused(400, f"The response_format must be one of {', '.join(FORMATS)}.")
     audio = samples(form["file"])
-    text = ""
-    if audio.size >= SHORTEST:
-        stream = recognizer.create_stream()
-        stream.accept_waveform(RATE, audio)
-        recognizer.decode_stream(stream)
-        text = stream.result.text.strip()
+    text = transcribe(recognizer, audio) if audio.size >= SHORTEST else ""
     if response_format == "json":
         return {"text": text}
     duration = round(audio.size / RATE, 3)
@@ -192,18 +206,39 @@ def handler(recognizer):
     return Handler
 
 
-def main():
-    count = threads()
-    recognizer = sherpa_onnx.OfflineRecognizer.from_transducer(
+def transducer(provider, count):
+    """The model's recognizer on sherpa-onnx's provider, «cpu» or «cuda». A build without CUDA would answer «cuda»
+    on the CPU without saying so, so the build is checked first."""
+    if provider == "cuda" and "+cuda" not in sherpa_onnx.__version__:
+        raise RuntimeError("this image's sherpa-onnx is built without CUDA")
+    return sherpa_onnx.OfflineRecognizer.from_transducer(
         encoder=f"{MODEL}/encoder.int8.onnx",
         decoder=f"{MODEL}/decoder.int8.onnx",
         joiner=f"{MODEL}/joiner.int8.onnx",
         tokens=f"{MODEL}/tokens.txt",
         num_threads=count,
-        provider="cpu",
+        provider=provider,
         decoding_method="greedy_search",
         model_type="nemo_transducer",
     )
+
+
+def load(wanted, count):
+    """The recognizer. The GPU is used only when the model loads on it and answers a warm-up of one second of silence;
+    a GPU that raises an error at start leads to the CPU, and the log says why."""
+    if wanted != "cpu":
+        try:
+            recognizer = transducer("cuda", count)
+            transcribe(recognizer, numpy.zeros(RATE, numpy.float32))
+            return recognizer
+        except (OSError, RuntimeError, ValueError, MemoryError) as failure:
+            print(f"GPU not used, running on the CPU: {failure}", flush=True)
+    return transducer("cpu", count)
+
+
+def main():
+    count = threads()
+    recognizer = load(device(), count)
     server = HTTPServer(("", PORT), handler(recognizer))
     print(f"Speech model ready on port {PORT} with {count} threads", flush=True)
     server.serve_forever()
