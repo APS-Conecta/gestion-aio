@@ -361,6 +361,17 @@ with (
     if page.evaluate("fetch('/api/state').then(r => r.status)") != 200:
         sys.exit("the wizard closed before the Recovery sheet was downloaded")
     page.screenshot(path=evidence / "falta-hoja.png")
+    refusal = (
+        "La hoja no se pudo preparar."  # a refused download leaves «Listo» unfinished
+    )
+    page.route(
+        "**/api/sheet",
+        lambda route: route.fulfill(status=503, json={"error": refusal}),
+        times=1,
+    )
+    page.click("#sheet")
+    expect(page.locator("#sheet-status")).to_have_text(refusal)
+    expect(page.locator("#listo-title")).to_have_text("Falta la hoja de recuperación")
     sheet = recovery_sheet(page)
     with page.expect_download() as download:
         page.click("#passwords")
