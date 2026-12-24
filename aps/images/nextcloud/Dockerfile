@@ -33,7 +33,7 @@ RUN set -eux; \
 ENV NEXTCLOUD_MAINTENANCE_WINDOW=1
 
 # The antivirus deletes what its background scan finds infected: upstream's start sets its infected-file action to
-# only_log, and here to delete, as the antivirus install step (aps/provisionador/steps/antivirus.py) declares it; the
+# only_log, and here to delete, as the Suite app's antivirus step (aps/suite/lib/Steps/0002-antivirus.php) sets it; the
 # build fails if upstream's line is left.
 RUN set -eux; \
     sed -i 's/\( files_antivirus av_infected_action --value=\)"only_log"$/\1"delete"/' /entrypoint.sh; \

@@ -7016,13 +7016,13 @@ class CustomMenu(InstallTest):
         )
 
 
-SEARCH, ANTIVIRUS = "Índice de búsqueda de texto completo", "Antivirus"
+SEARCH = "Índice de búsqueda de texto completo"
 
 
-class SearchAndAntivirus(InstallTest):
-    """Full-text search and the antivirus as AIO sets them up with their switches: the install builds the search index,
-    whose files provider is the Suite manifest's fork in place of AIO's store copy, and the antivirus deletes the
-    infected files it finds. When AIO turned their apps off, each step fails saying so and every other step goes on."""
+class Search(InstallTest):
+    """Full-text search as AIO sets it up with its switch: the install builds the search index, whose files provider is
+    the Suite manifest's fork in place of AIO's store copy. When AIO turned its app off, the step fails saying so and
+    every other step goes on."""
 
     def test_instalar_builds_the_index_and_upgrades_aios_files_provider_to_the_fork(
         self,
@@ -7037,28 +7037,18 @@ class SearchAndAntivirus(InstallTest):
             "no upgrade is pending for the connector",
         )
 
-    def test_the_antivirus_deletes_the_infected_files_it_finds(self):
-        self.claim()
-        self.install()
-        self.until("done")
-        self.assertEqual(
-            self.suite.apps["files_antivirus"]["av_infected_action"], "delete"
-        )
-
     def test_an_app_aio_turned_off_fails_its_step_saying_so_and_every_other_step_goes_on(
         self,
     ):
-        for app in ("files_antivirus", "fulltextsearch"):
-            self.suite.apps[app]["enabled"] = "no"
+        self.suite.apps["fulltextsearch"]["enabled"] = "no"
         self.claim()
         self.install()
         steps = self.steps(install := self.until("failed"))
-        self.assertIn("ClamAV no respondió a tiempo", steps[ANTIVIRUS][1])
         self.assertIn(
             "búsqueda de texto completo porque su contenedor no respondió a tiempo",
             steps[SEARCH][1],
         )
-        self.assertEqual(self.named(install, "failed"), {SEARCH, ANTIVIRUS})
+        self.assertEqual(self.named(install, "failed"), {SEARCH})
         self.assertFalse(self.suite.indexed)
 
 

@@ -128,6 +128,9 @@ class SuiteSeam(unittest.TestCase):
             self.occ("config:app:delete", APP, key, check=False)
         for key in ("default_timezone", "logtimezone"):
             self.occ("config:system:delete", key, check=False)
+        self.occ(
+            "config:app:delete", "files_antivirus", "av_infected_action", check=False
+        )
 
     def zone(self):
         return self.occ("config:system:get", "default_timezone", check=False).strip()
@@ -161,6 +164,19 @@ class SuiteSeam(unittest.TestCase):
             (self.zone(), self.occ("config:system:get", "logtimezone").strip()),
         )
 
+    def test_a_fresh_instance_gets_the_antivirus_deleting_what_it_finds_infected(self):
+        self.occ(
+            "config:app:set",
+            "files_antivirus",
+            "av_infected_action",
+            "--value=only_log",
+        )
+        self.occ("aps_suite:steps")
+        self.assertEqual(
+            "delete",
+            self.occ("config:app:get", "files_antivirus", "av_infected_action").strip(),
+        )
+
     def test_an_untouched_instance_moves_to_a_newer_default(self):
         self.occ("aps_suite:steps")
         self.release("0002-newer")
@@ -179,7 +195,7 @@ class SuiteSeam(unittest.TestCase):
         self.release("0004-first", "0005-second")
         self.assertEqual("0005-second", self.zone())
         self.assertEqual(
-            ["0001-timezone", "0004-first", "0005-second"],
+            ["0001-timezone", "0002-antivirus", "0004-first", "0005-second"],
             json.loads(self.occ("config:app:get", APP, "steps")),
         )
 
