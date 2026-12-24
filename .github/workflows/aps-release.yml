@@ -25,6 +25,7 @@ on:
       - aps/acceptance/**
       - aps/bootstrap/**
       - aps/brand/**
+      - aps/command/**
       - aps/deis/**
       - aps/images/**
       - aps/name-service/**
