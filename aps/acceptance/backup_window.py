@@ -5,31 +5,33 @@ aps/provisionador/steps/backups.py), so an acceptance run whose span overlaps th
 suite (#207). The acceptance job calls `backup_window.py wait` right after it takes the CI queue's turn: a run
 that would overlap the window sleeps until it is over, then starts. Nothing here retries a check."""
 
-import re
 import sys
 import time
 from datetime import datetime, timezone
 from pathlib import Path
 
-BACKUPS = Path(__file__).resolve().parents[1] / "provisionador" / "steps" / "backups.py"
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "provisionador"))
+from steps.backups import BACKUP_TIME, BACKUP_WINDOW_END
+
 # A green run's span from the queue's turn to the job's end: 41 min (run 48214288258) and 43 min in all
 # (run 48153352143), the longest of the green runs of December 2026; the next whole five minutes.
 SPAN_MINUTES = 45
 DAY = 24 * 60
 
 
-def _minute_of_day(name):
-    """The minute of the UTC day that backups.py's constant `name` holds."""
-    hour, minute = re.search(
-        rf'(?m)^{name} = "(\d\d):(\d\d)"', BACKUPS.read_text("utf-8")
-    ).groups()
+def _minute_of_day(clock):
+    """The minute of the UTC day that an 'HH:MM' constant holds."""
+    hour, minute = clock.split(":")
     return int(hour) * 60 + int(minute)
+
+
+START, END = _minute_of_day(BACKUP_TIME), _minute_of_day(BACKUP_WINDOW_END)
 
 
 def minutes_to_wait(now):
     """Minutes `now` (an aware datetime) must wait: 0 when a run starting then ends before the window or
     starts after it, else the time to the window's end."""
-    start, end = _minute_of_day("BACKUP_TIME"), _minute_of_day("BACKUP_WINDOW_END")
+    start, end = START, END
     minute = (
         now.astimezone(timezone.utc).hour * 60 + now.astimezone(timezone.utc).minute
     )
