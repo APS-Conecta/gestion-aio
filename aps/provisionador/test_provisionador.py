@@ -6962,6 +6962,9 @@ class Branding(InstallTest):
             value for translations in texts.values() for value in translations.values()
         ]
         self.assertFalse([value for value in said if "Nextcloud" in str(value)])
+        calendar = texts["custom_apps/calendar/l10n/es.json"].values()
+        unshipped = re.compile(r"\b(tareas|deck)\b", re.IGNORECASE)  # gestion-aio#157
+        self.assertFalse([value for value in calendar if unshipped.search(value)])
         welcome = [
             v
             for k, v in texts["custom_apps/spreed/l10n/es.json"].items()
