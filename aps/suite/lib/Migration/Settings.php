@@ -7,6 +7,7 @@ declare(strict_types=1);
 
 namespace OCA\ApsSuite\Migration;
 
+use OCP\App\IAppManager;
 use OCP\IAppConfig;
 use OCP\IConfig;
 
@@ -20,6 +21,7 @@ class Settings {
 	public function __construct(
 		private IConfig $config,
 		private IAppConfig $appConfig,
+		private IAppManager $appManager,
 	) {
 	}
 
@@ -28,7 +30,7 @@ class Settings {
 		return $this->appConfig->getValueString('aps_suite', $key, $default);
 	}
 
-	public function system(string $key, string $value): void {
+	public function system(string $key, mixed $value): void {
 		$set = json_decode($this->appConfig->getValueString('aps_suite', self::SET, '{}'), true);
 		if (isset($set[$key]) && $set[$key] !== $this->config->getSystemValue($key)) {
 			return;
@@ -36,5 +38,9 @@ class Settings {
 		$this->config->setSystemValue($key, $value);
 		$set[$key] = $value;
 		$this->appConfig->setValueString('aps_suite', self::SET, json_encode($set));
+	}
+
+	public function enableApp(string $app): void {
+		$this->appManager->enableApp($app);
 	}
 }
