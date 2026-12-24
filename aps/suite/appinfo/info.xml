@@ -15,6 +15,14 @@
     <namespace>ApsSuite</namespace>
     <category>organization</category>
     <bugs>https://github.com/APS-Conecta/gestion-aio/issues</bugs>
+    <repair-steps>
+        <post-migration>
+            <step>OCA\ApsSuite\Migration\Steps</step>
+        </post-migration>
+    </repair-steps>
+    <commands>
+        <command>OCA\ApsSuite\Command\RunSteps</command>
+    </commands>
     <dependencies>
         <nextcloud min-version="34" max-version="34"/>
     </dependencies>

@@ -3,7 +3,8 @@
 # The thin Nextcloud image: upstream v14.4.3's Nextcloud image without AIO's one-click 100-user cap,
 # with AIO's notifications and admin section in Spanish, Nextcloud's maintenance window at night, an
 # antivirus that deletes infected files, a second TaskProcessing worker beside AIO's own, a cron that leaves the
-# tasks to the workers, and the theme's browser texts rebuilt once the apps are installed and updated.
+# tasks to the workers, our own and fork apps at the tags aps/pins.json pins, and the theme's browser texts rebuilt once
+# the apps are installed and updated.
 # The cap is the block between upstream's "AIO one-click settings" markers in /entrypoint.sh and the
 # one-click keys of the image's aio.config.php; the build fails if any of it is left. Its start no longer
 # turns the support app back on, which the theme install step (aps/provisionador/steps/theme.py) turns off.
@@ -46,6 +47,16 @@ RUN set -eux; \
 RUN set -eux; \
     printf 'zend.exception_ignore_args = On\n' > /usr/local/etc/php/conf.d/zz-aps.ini
 
+# Our own and fork apps ship in the image at the tags aps/pins.json pins, each proven at the build by aps/release/apps.py
+# and passed as the named context `apps`. Every start puts each app's folder in Nextcloud's custom_apps in place of any
+# copy there (AIO's store copy of a fork too), before the start's occ upgrade moves the ones already installed; the
+# Provisionador's apps step enables them. The build fails without an app or if the start does not copy them.
+COPY --from=apps . /usr/src/nextcloud/aps_apps
+RUN set -eux; \
+    [ -n "$(ls /usr/src/nextcloud/aps_apps)" ]; \
+    sed -i 's|^# Remove the update skip file always$|for app in /usr/src/nextcloud/aps_apps/*; do rsync -rlD --delete "$app/" "/var/www/html/custom_apps/$(basename "$app")/"; done\n&|' /entrypoint.sh; \
+    grep -qxF 'for app in /usr/src/nextcloud/aps_apps/*; do rsync -rlD --delete "$app/" "/var/www/html/custom_apps/$(basename "$app")/"; done' /entrypoint.sh
+
 # «Administración de la suite» (aps/suite) ships in the image as Nextcloud's apps/aps_suite, enabled at every start
 # before browser-texts.php runs, and carries the Suite release's version, which the release build passes as
 # SUITE_VERSION (aps/release/build-image.sh); the build fails without it or if the start does not enable the app.
@@ -59,6 +70,12 @@ RUN set -eux; \
     sed -i 's|^# Remove the update skip file always$|rsync -rlD --delete /usr/src/nextcloud/apps/aps_suite/ /var/www/html/apps/aps_suite/\nphp /var/www/html/occ upgrade\nphp /var/www/html/occ app:enable aps_suite\n&|' /entrypoint.sh; \
     grep -qxF 'rsync -rlD --delete /usr/src/nextcloud/apps/aps_suite/ /var/www/html/apps/aps_suite/' /entrypoint.sh; \
     grep -qxF 'php /var/www/html/occ app:enable aps_suite' /entrypoint.sh
+# Each start copies the pinned apps into custom_apps before the last occ upgrade, which upgrades the app a moved pin
+# brought; the build fails unless the copy's line is above that line.
+RUN set -eux; \
+    copy="$(grep -n -F 'for app in /usr/src/nextcloud/aps_apps/*; do rsync' /entrypoint.sh | head -n 1 | cut -d: -f1)"; \
+    upgrade="$(grep -n -x 'php /var/www/html/occ upgrade' /entrypoint.sh | tail -n 1 | cut -d: -f1)"; \
+    [ "$copy" -lt "$upgrade" ]
 
 # The release's notes, staff's «Novedades» and administrators' (aps/release/novedades.sh builds the file), travel in the
 # suite app, so a server shows them with no download.
