@@ -126,7 +126,13 @@ class SuiteSeam(unittest.TestCase):
     def setUp(self):
         for key in ("steps", "set", "timezone"):
             self.occ("config:app:delete", APP, key, check=False)
-        for key in ("default_timezone", "logtimezone"):
+        for key in (
+            "default_timezone",
+            "logtimezone",
+            "remember_login_cookie_lifetime",
+            "session_lifetime",
+            "session_keepalive",
+        ):
             self.occ("config:system:delete", key, check=False)
 
     def zone(self):
@@ -161,6 +167,24 @@ class SuiteSeam(unittest.TestCase):
             (self.zone(), self.occ("config:system:get", "logtimezone").strip()),
         )
 
+    def test_a_fresh_instance_gets_the_security_settings(self):
+        self.occ("app:disable", "admin_audit")
+        self.occ("aps_suite:steps")
+        self.assertEqual(
+            ["0", "900", "false"],
+            [
+                self.occ("config:system:get", key).strip()
+                for key in (
+                    "remember_login_cookie_lifetime",
+                    "session_lifetime",
+                    "session_keepalive",
+                )
+            ],
+        )
+        self.assertIn(
+            "admin_audit", json.loads(self.occ("app:list", "--output=json"))["enabled"]
+        )
+
     def test_an_untouched_instance_moves_to_a_newer_default(self):
         self.occ("aps_suite:steps")
         self.release("0002-newer")
@@ -179,7 +203,7 @@ class SuiteSeam(unittest.TestCase):
         self.release("0004-first", "0005-second")
         self.assertEqual("0005-second", self.zone())
         self.assertEqual(
-            ["0001-timezone", "0004-first", "0005-second"],
+            ["0001-timezone", "0002-security", "0004-first", "0005-second"],
             json.loads(self.occ("config:app:get", APP, "steps")),
         )
 
