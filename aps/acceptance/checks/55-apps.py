@@ -31,6 +31,7 @@ from browser import (
     first_password,
     occ,
     person,
+    provisionador_file,
     provisionador_state,
     signed_in,
     suite_name,
