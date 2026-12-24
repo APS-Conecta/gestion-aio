@@ -2478,6 +2478,7 @@ class Upgrade(UpgradeTest):
                 "cat-jefaturas",
                 "all-staff",
                 "staff-recovery",
+                "cargo-accounts",
                 "comite-calidad",
             },
         )
@@ -2662,7 +2663,11 @@ class Upgrade(UpgradeTest):
             self.suite.automatic_updates, True
         )  # the release's backups step ran again
         self.assertFalse(
-            [c for c in self.suite.commands[before:] if c[0].startswith("user:")],
+            [
+                c
+                for c in self.suite.commands[before:]
+                if c[0].startswith("user:") and c[0] != "user:list"  # a read
+            ],
             "the upgrade touched the people's accounts",
         )
         self.assertEqual(
@@ -2758,7 +2763,13 @@ class Upgrade(UpgradeTest):
         )
         self.assertEqual(
             self.member_of("jefe.cardiovascular"),
-            {"role-jefe-programa", "cat-jefaturas", "all-staff", "staff-recovery"},
+            {
+                "role-jefe-programa",
+                "cat-jefaturas",
+                "all-staff",
+                "staff-recovery",
+                "cargo-accounts",
+            },
         )
 
     def test_an_upgrade_keeps_the_empty_unidades_the_operator_saved_on_a_release_with_editable_unidades(
@@ -3907,7 +3918,13 @@ class Equipos(InstallTest):
         members = {gid: group["members"] for gid, group in self.suite.groups.items()}
         self.assertEqual(
             {gid for gid, users in members.items() if "jefe.vacunatorio" in users},
-            {"role-jefe-unidad", "cat-jefaturas", "all-staff", "staff-recovery"},
+            {
+                "role-jefe-unidad",
+                "cat-jefaturas",
+                "all-staff",
+                "staff-recovery",
+                "cargo-accounts",
+            },
         )
         self.assertEqual(self.suite.sub_admins["jefe.vacunatorio"], {"staff-recovery"})
         passwords = self.browser.request("POST", "/api/close", {})[1]["passwords"]
@@ -4001,6 +4018,8 @@ class Equipos(InstallTest):
             {
                 "all-staff",
                 "staff-recovery",
+                "service-accounts",
+                "cargo-accounts",
                 *CARGOS,
                 *(role for roles in CARGOS.values() for role in roles),
             },
@@ -4094,7 +4113,7 @@ class Equipos(InstallTest):
         ):
             self.assertEqual(
                 {gid for gid, users in members.items() if user in users},
-                set(groups),
+                {*groups, "cargo-accounts"},
                 user,
             )
         self.assertEqual(
@@ -4440,6 +4459,87 @@ HEADERS = ["Usuario", "Nombre", "Apellidos", "Correo", "Cargo", "Primer administ
 RELATIONSHIP_ID = (
     "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}id"
 )
+
+
+# «IA»'s own accounts (ia@c44bb72: IaAccount, RecordingsAccount), which its repair step makes as the app is enabled.
+IA_ACCOUNTS = {"ia-lectura": "IA", "ia-grabaciones": "Grabaciones de «Escriba Virtual»"}
+ACCOUNTS_STEP = "Cuentas de servicio y de cargo"
+
+
+class AccountGroups(UpgradeTest):
+    """«Cuentas de servicio» holds «IA»'s accounts, when the server has them, and «Cargos» the cargo accounts."""
+
+    def with_ia(self):
+        """«IA» turned on: enabling its app makes its accounts, as its repair step does."""
+        occ = self.suite.occ
+
+        def repairing(*args, **kwargs):
+            answer = occ(*args, **kwargs)
+            if args == ("app:enable", IA_APP):
+                for user, name in IA_ACCOUNTS.items():
+                    self.suite.users[user] = {"name": name, "enabled": False}
+            return answer
+
+        self.suite.occ = repairing
+        self.suite.machine.update(memory_gib=local_ai.SPEECH_MEMORY_GIB)
+        self.assertEqual(self.browser.request("POST", "/api/ai", {"on": True})[0], 200)
+
+    def assert_groups(self, cargo, service):
+        self.assertEqual(
+            {
+                (group["name"], frozenset(group["members"]))
+                for gid, group in self.suite.groups.items()
+                if gid in ("cargo-accounts", "service-accounts")
+            },
+            {
+                ("Cargos", frozenset(cargo)),
+                ("Cuentas de servicio", frozenset(service)),
+            },
+        )
+
+    def test_each_group_holds_exactly_its_accounts_and_a_drift_fails_the_check_until_reintentar(
+        self,
+    ):
+        self.claim()
+        self.teams(**TEAMS)
+        self.with_ia()
+        self.suite.answering = False
+        self.install()
+        self.until_checked("Dirección de la suite")
+        self.assert_groups(CARGO, IA_ACCOUNTS)
+        for gid, gone in (
+            ("cargo-accounts", "director"),
+            ("service-accounts", "ia-lectura"),
+        ):
+            self.suite.groups[gid]["members"] ^= {gone, "jefa"}
+        self.suite.users["jefa"] = {"name": "Jefa", "enabled": True}
+        self.suite.answering = True
+        status, reason = self.steps(self.until("failed"))[ACCOUNTS_STEP]
+        self.assertEqual(status, "failed")
+        self.assertIn("Cargos, Cuentas de servicio", reason)
+        self.install()
+        self.until("done")
+        self.assert_groups(CARGO, IA_ACCOUNTS)
+
+    def test_turning_ia_on_after_listo_puts_its_accounts_in_the_service_group(self):
+        self.claim()
+        self.teams(**TEAMS)
+        self.install()
+        self.until("done")
+        self.assert_groups(CARGO, ())
+        self.with_ia()
+        self.until("done")
+        self.assert_groups(CARGO, IA_ACCOUNTS)
+
+    def test_an_upgrade_gives_an_installed_server_both_groups(self):
+        self.installed(teams=TEAMS)
+        for gid in ("cargo-accounts", "service-accounts"):
+            del self.suite.groups[gid]
+        self.upgrading()
+        self.until("done")
+        self.assert_groups(CARGO, ())
+
+    teams = Equipos.teams
 
 
 class OpenedWorkbook:
@@ -5511,7 +5611,15 @@ class PeopleChanges(PeopleTest):
         )
         self.assertEqual(
             (self.suite.users["director"]["enabled"], self.member_of("director")),
-            (True, {"role-director-cesfam", "cat-jefaturas", "all-staff"}),
+            (
+                True,
+                {
+                    "role-director-cesfam",
+                    "cat-jefaturas",
+                    "all-staff",
+                    "cargo-accounts",
+                },
+            ),
             "a cargo account stays",
         )
 
