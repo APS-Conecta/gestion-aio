@@ -4757,6 +4757,13 @@ class Planilla(InstallTest):
             },
         )
 
+    def test_with_no_sector_or_unidad_the_sector_o_unidad_list_is_empty(self):
+        self.browser.request("POST", "/api/centre", {"code": "999001"})
+        self.browser.request("POST", "/api/teams", {"unidades": []})
+        rules = OpenedWorkbook(self.download()).validations("Personal")
+        (rule,) = [r for cells, r in rules.items() if cells.startswith("F")]
+        self.assertEqual((rule["type"], rule["list"][1]), ("list", [""]))
+
     def test_instrucciones_explains_each_column_with_an_example_row_that_loads_and_how_to_save_and_upload_it(
         self,
     ):
