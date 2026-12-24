@@ -1074,6 +1074,7 @@ class ReleaseBundle(unittest.TestCase):
                 "images.lock",
                 "services.json",
                 "bootstrap",
+                "command",
                 "provisionador",
                 "deis",
                 "brand",
@@ -1081,7 +1082,12 @@ class ReleaseBundle(unittest.TestCase):
             },
         )
         self.assertLessEqual(
-            {"bootstrap/install.sh", "bootstrap/mastercontainer.sh"}, set(files)
+            {
+                "bootstrap/install.sh",
+                "bootstrap/mastercontainer.sh",
+                "command/launcher.sh",
+            },
+            set(files),
         )
         self.assertFalse([r for r in self.ROOTS for t in files.values() if r in t])
         self.assertEqual(

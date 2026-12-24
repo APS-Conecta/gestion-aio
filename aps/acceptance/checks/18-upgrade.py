@@ -107,6 +107,16 @@ if (code, text.decode()) != (200, seeded["text"]):
 if (now := layout()) != kept:
     sys.exit(f"AIO's night moved the suite's data: {kept} → {now}")
 
+# «sudo aps-conecta» runs what the night's mastercontainer ships, so it says the new release. The previous release may
+# have left no launcher: this tree's is put in its place, and it is the image that names the release.
+machine(
+    "test -x /usr/local/sbin/aps-conecta || sudo install -m 0755 /dev/stdin /usr/local/sbin/aps-conecta",
+    (REPO / "aps" / "command" / "launcher.sh").read_text(encoding="utf-8"),
+)
+said = machine("sudo aps-conecta < /dev/null || true")
+if f"APS Conecta Gestión {tag}\n" not in said:
+    sys.exit(f"after AIO's night the command does not say {tag}:\n{said}")
+
 deadline = time.monotonic() + PRUNED_WITHIN * 60
 while left := docker(
     f"image ls --filter dangling=true --filter label={LABEL}=Nextcloud --format '{{{{.Repository}}}} {{{{.ID}}}}'"
