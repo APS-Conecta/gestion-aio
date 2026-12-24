@@ -825,7 +825,6 @@ COMPONENTS = {
 # This ticket's steps, by what they need of the suite: Nextcloud's command line, or AIO and the name service alone.
 # Later tickets add steps of their own; these tests go by these.
 NEEDS_NEXTCLOUD = {
-    "Certificados de confianza",
     "Idioma y formato regional",
     "Sesiones y registro de auditoría",
     "Tareas en segundo plano",
@@ -1626,8 +1625,8 @@ class BackupDestination(InstallTest):
         self.assertIn("AIO", body["error"])
 
     def stopped_before_listo(self):
-        """An install the trusted CAs' import stopped red after «Copias de seguridad» went green: before «Listo»."""
-        self.suite.down.add("cacerts")
+        """An install the Suite app's pending steps stopped red after «Copias de seguridad» went green: before «Listo»."""
+        self.suite.down.add("steps")
         self.claim()
         self.choose(backups=self.FOLDER)
         self.install()
@@ -2243,12 +2242,12 @@ class StepRunner(InstallTest):
     ):
         """A setting that changed once its step went green keeps «Listo» away until «Reintentar» reruns that step."""
         self.claim()
-        self.suite.down = {"cacerts"}
+        self.suite.down = {"steps"}
         self.install()
         steps = self.steps(self.until("failed"))
-        status, reason = steps["Certificados de confianza"]
+        status, reason = steps["Pasos de la suite"]
         self.assertEqual(status, "failed")
-        self.assertIn("security:certificates:import", reason)
+        self.assertIn("aps_suite:steps", reason)
         self.assertNotIn("internet", reason)
         self.assertEqual(steps[SECURITY][0], "green")
         self.suite.system["session_lifetime"] = 86400
@@ -2268,7 +2267,7 @@ class StepRunner(InstallTest):
     def test_the_end_of_install_check_reads_the_settings_config_list_hides(self):
         """occ config:list hides theming's link as sensitive: the check reads it, so a changed one is found too."""
         self.claim()
-        self.suite.down = {"cacerts"}
+        self.suite.down = {"steps"}
         self.install()
         self.assertEqual(self.steps(self.until("failed"))[THEME], ("green", None))
         self.suite.apps["theming"]["url"] = "https://nextcloud.com"
@@ -2285,7 +2284,7 @@ class StepRunner(InstallTest):
         self,
     ):
         self.claim()
-        self.suite.down = {"cacerts"}
+        self.suite.down = {"steps"}
         self.install()
         self.assertEqual(self.steps(self.until("failed"))[THEME], ("green", None))
         self.suite.apps["theming"]["slogan"] = "un hogar seguro para todos tus datos"
@@ -2302,7 +2301,7 @@ class StepRunner(InstallTest):
         self,
     ):
         self.claim()
-        self.suite.down = {"cacerts"}
+        self.suite.down = {"steps"}
         self.install()
         self.assertEqual(self.steps(self.until("failed"))[THEME], ("green", None))
         placed = self.suite.themes["apsconecta"]["defaults.php"]
@@ -2320,7 +2319,7 @@ class StepRunner(InstallTest):
         """The theme step green while the install failed elsewhere, `change` to Nextcloud's system settings: the
         end-of-install check flags the help link, and «Reintentar» sets it again."""
         self.claim("999004")
-        self.suite.down = {"cacerts"}
+        self.suite.down = {"steps"}
         self.install()
         self.assertEqual(self.steps(self.until("failed"))[THEME], ("green", None))
         change(self.suite.system)
@@ -3266,7 +3265,7 @@ class AppsEstablishment(InstallTest):
             )
 
         self.claim()
-        self.suite.down = {"cacerts"}
+        self.suite.down = {"steps"}
         self.install()
         self.assertEqual(
             self.steps(self.until("failed"))[ESTABLISHMENT_STEP], ("green", None)
@@ -5362,7 +5361,7 @@ class PeopleChanges(PeopleTest):
     def test_moving_the_first_administrator_takes_the_old_one_out_of_admin_and_retiring_them_out_of_every_group(
         self,
     ):
-        self.suite.down = {"cacerts"}
+        self.suite.down = {"steps"}
         self.install()
         self.until("failed")
         self.upload(
@@ -5493,7 +5492,7 @@ class PeopleChanges(PeopleTest):
         self.assertIn("«pedro.munoz»", errors[0])
 
     def test_reintentar_answers_409_while_the_spreadsheet_has_errors(self):
-        self.suite.down = {"cacerts"}
+        self.suite.down = {"steps"}
         self.install()
         self.assertEqual(self.steps(self.until("failed"))[PEOPLE_STEP], ("green", None))
         self.upload(spreadsheet("ana.rojas;Ana;Rojas;;Cardiólogo/a;sí"))
@@ -6119,8 +6118,8 @@ class LocalAI(InstallTest):
         """The Speech model's container, stopped once its step went green, keeps «Listo» away until «Reintentar»."""
         self.suite.machine.update(memory_gib=16)
         self.suite.down = {
-            "cacerts"
-        }  # the trusted CAs' import step fails, so the install never reaches «Listo»
+            "steps"
+        }  # the Suite app's pending steps fail, so the install never reaches «Listo»
         self.claim()
         self.browser.request("POST", "/api/ai", {"on": True})
         self.install()
@@ -6142,8 +6141,8 @@ class LocalAI(InstallTest):
         """The Speech model's container, on below its floor, keeps «Listo» away: it belongs up only there."""
         self.suite.machine.update(memory_gib=local_ai.SPEECH_MEMORY_GIB - 1)
         self.suite.down = {
-            "cacerts"
-        }  # the trusted CAs' import step fails, so the install never reaches «Listo»
+            "steps"
+        }  # the Suite app's pending steps fail, so the install never reaches «Listo»
         self.claim()
         self.browser.request("POST", "/api/ai", {"on": True})
         self.install()
@@ -6411,7 +6410,7 @@ class LocalAI(InstallTest):
         self,
     ):
         """The end-of-install check holds each key of «IA»'s app config in step, like the Cargo list."""
-        self.suite.down = {"cacerts"}
+        self.suite.down = {"steps"}
         self.suite.machine.update(memory_gib=16)
         self.claim()
         self.browser.request(
@@ -6440,8 +6439,8 @@ class LocalAI(InstallTest):
         """The end-of-install check holds the Cargo list in step with the suite's Cargo groups, and a rerun writes it
         again."""
         self.suite.down = {
-            "cacerts"
-        }  # the trusted CAs' import step fails: «IA» is green, «Listo» never comes
+            "steps"
+        }  # the Suite app's pending steps fail: «IA» is green, «Listo» never comes
         self.suite.machine.update(memory_gib=16)
         self.claim()
         self.browser.request("POST", "/api/ai", {"on": True})
@@ -6474,22 +6473,6 @@ class LocalAI(InstallTest):
         self.until("done")
         self.assertFalse(self.browser.get("/api/state")[1]["ai"]["chosen"])
         self.assertIsNone(self.suite.ollama)
-
-
-class TrustedCertificates(InstallTest):
-    """Nextcloud trusts what AIO's own folder of trusted CAs holds, which AIO also gives Talk: a test build's Let's
-    Encrypt staging roots, so server-side calls through the suite's name verify its staging certificate; a release holds
-    none and Nextcloud imports nothing of it."""
-
-    def test_in_a_test_build_nextcloud_imports_each_ca_aio_trusts(self):
-        self.suite.cacerts = ["letsencrypt-staging-1.crt", "letsencrypt-staging-2.crt"]
-        self.claim()
-        self.install()
-        self.until("done")
-        self.assertEqual(
-            self.suite.trusted,
-            ["letsencrypt-staging-1.crt", "letsencrypt-staging-2.crt"],
-        )
 
 
 class InterruptedInstall(InstallTest):
@@ -7131,7 +7114,7 @@ class Office(InstallTest):
         self,
     ):
         self.claim()
-        self.suite.down = {"cacerts"}
+        self.suite.down = {"steps"}
         self.install()
         self.assertEqual(self.steps(self.until("failed"))[OFFICE], ("green", None))
         self.suite.apps["eurooffice"]["sameTab"] = "false"
