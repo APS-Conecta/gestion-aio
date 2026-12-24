@@ -1250,6 +1250,21 @@ class ReleaseWorkflowGate(unittest.TestCase):
         self.assertEqual(code, 1, out)
         self.assertIn("bootstrap passes even when it fails", out)
 
+    def test_a_check_of_a_release_that_can_be_skipped_fails_naming_the_job(self):
+        """A job a check needs counts too: skipped, it skips the check with it."""
+        image = "    name: Build our images from the release commit\n"
+        group = "    if: github.event_name != 'pull_request' || startsWith(github.head_ref, 'group/')\n"
+        command = "    name: The one command on a fresh runner\n"
+        for job, old, new in (
+            ("images", image, image + "    if: github.event_name == 'pull_request'\n"),
+            ("release", group, "    if: startsWith(github.head_ref, 'group/')\n"),
+            ("bootstrap", command, command + "    if: inputs.version == ''\n"),
+        ):
+            with self.subTest(job=job):
+                code, out = self.gate(old, new)
+                self.assertEqual(code, 1, out)
+                self.assertIn(f"{job} can skip a check of a release", out)
+
     def test_a_release_created_that_could_become_latest_fails(self):
         code, out = self.gate(" --prerelease --latest=false ", " --prerelease ")
         self.assertEqual(code, 1, out)
