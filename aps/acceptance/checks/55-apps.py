@@ -148,13 +148,6 @@ def record_sheet(user, password):
     return body if status == 200 else None
 
 
-def rut(body):
-    """A RUT with its verifier digit, for the eight-digit `body`."""
-    total = sum(int(digit) * (2 + i % 6) for i, digit in enumerate(reversed(body)))
-    verifier = 11 - total % 11
-    return f"{body}-{'0' if verifier == 11 else 'K' if verifier == 10 else verifier}"
-
-
 suite = f"https://{suite_name()}"
 if "recursos_humanos" in ticked:
     officer = person("apps-rrhh", "Oficial Recursos Humanos", "role-recursos-humanos")
@@ -165,22 +158,12 @@ if "recursos_humanos" in ticked:
         "apps-rrhh",
         officer,
         "POST",
-        f"{suite}/ocs/v2.php/apps/recursos_humanos/api/v1/people?format=json",
-        json.dumps(
-            {
-                "uid": joiner,
-                "rut": rut(str(20_000_000 + secrets.randbelow(1_000_000))),
-                "givenNames": "Ingreso",
-                "surnames": "Prueba",
-                "startDate": "2019-03-04",
-                "regime": "estatutoAps",
-                "regimeFrom": "2019-03-04",
-            }
-        ).encode(),
+        f"{suite}/ocs/v2.php/apps/recursos_humanos/api/v1/people/{joiner}/start-date?format=json",
+        json.dumps({"startDate": "2019-03-04", "reason": "Acceptance check"}).encode(),
         {"Content-Type": "application/json"},
     )
     if status != 200 and status != 201:
-        wrong.append(f"apps-rrhh completing a record was answered {status}")
+        wrong.append(f"apps-rrhh correcting a start date was answered {status}")
     deadline = time.monotonic() + 90
     while record_sheet("apps-rrhh", officer) in (before, None):
         if time.monotonic() > deadline:
