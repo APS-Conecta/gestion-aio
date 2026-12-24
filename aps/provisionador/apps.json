@@ -10,7 +10,7 @@
   {"id": "contacts", "name": "Contactos", "source": "store"},
   {"id": "side_menu", "name": "Menú personalizado", "source": "fork", "repo": "APS-Conecta/side_menu"},
   {"id": "farmacia", "name": "Farmacia", "source": "own", "repo": "APS-Conecta/farmacia", "optional": true, "summary": "Arsenal farmacológico del establecimiento con información de seguridad clínica."},
-  {"id": "estadistica", "name": "Estadística", "source": "own", "repo": "APS-Conecta/estadistica", "optional": true, "summary": "Cifras REM frente al promedio nacional y de pares, y avance de las Metas Sanitarias."},
+  {"id": "estadistica", "name": "Estadística", "source": "own", "repo": "APS-Conecta/estadistica", "optional": true, "summary": "Planillas REM del establecimiento y avance de sus Metas Sanitarias, solo con las cifras de este centro."},
   {"id": "totem", "name": "Tótem", "source": "own", "repo": "APS-Conecta/totem", "optional": true, "summary": "Turnos de atención en la sala de espera: el paciente toma su turno y la pantalla lo llama."},
   {"id": "recursos_humanos", "name": "Recursos Humanos", "source": "own", "repo": "APS-Conecta/recursos-humanos", "optional": true, "summary": "Feriado legal, días administrativos y permisos del personal del establecimiento, con su registro oficial."}
 ]

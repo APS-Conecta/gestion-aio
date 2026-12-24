@@ -189,6 +189,12 @@ under «Unidades», and its jefatura is a cargo account: `jefe.<unidad>`, «Jefe
 and Farmacia's (`jefe.farmacia`), which keep their own cargos. Dirección and Subdirección are fixed private unidades
 the operator never declares, and Recursos Humanos keeps arriving with its optional app.
 
+**REM folder** (carpeta «REM»):
+Estadística's team folder, made when the operator ticks Estadística on «Revisar»: every staff member reads it, the
+jefatura of SOME reads, writes and deletes in it without sharing it, and Estadística keeps its groups from then on. It
+is no Team's folder. The install also delegates Estadística's settings to that jefatura, and only adds: another group's
+delegation stays.
+
 **Person** (persona):
 A staff member loaded from the people spreadsheet.
 
@@ -261,6 +267,10 @@ and fork app against it before unpacking it.
 The only list of the apps the suite adds, and of the forks that replace a component's app; the other components' apps
 come with AIO's switches, and «IA»'s app and connector with its step. The pin file replaces it, and it goes when the last
 Provisionador step that reads it is ported.
+
+**Pin file** (`aps/pins.json`):
+The App release tag of each own and fork app, by repo, and of «IA»'s app. The release build proves each pinned release
+against the app key and bakes it into our Nextcloud image; upstream's image digests stay in AIO's container list.
 
 **Lock file**:
 The per-server record of the installed app tags. The thin Nextcloud image, which carries each app at its pinned version,

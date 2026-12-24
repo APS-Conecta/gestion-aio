@@ -15,6 +15,7 @@ import json
 import os
 import posixpath
 import re
+import shutil
 import ssl
 import subprocess
 import sys
@@ -894,23 +895,6 @@ def forged(assets):
     return {**assets, "SHA256SUMS.minisig": forger.sign(assets["SHA256SUMS"])}
 
 
-def undownloadable(assets, app):
-    """An App release's assets without the app's tarball, which then fails to download."""
-    return {
-        name: data for name, data in assets.items() if name != f"{app['id']}.tar.gz"
-    }
-
-
-def unsigned(name):
-    """The pattern of a failed app's «name»: reason when the app key did not sign its App release."""
-    return f"«{name}»: [^«]*clave de aplicaciones de APS Conecta"
-
-
-def not_downloaded(app):
-    """A failed app's «name»: reason when its tarball did not download."""
-    return f"«{app['name']}»: No se pudo descargar {app['id']}.tar.gz"
-
-
 RELEASED = [
     app for app in apps.MANIFEST if app["source"] != "store"
 ]  # the own and fork apps
@@ -960,21 +944,12 @@ def app_release(app, nextcloud=FakeSuite.nextcloud, key=KEY, extra=(), version=N
     }
 
 
-PUBLISHED = {
-    **{app["repo"]: dict([app_release(app["id"])]) for app in RELEASED},
-    # «IA»'s app, which its step installs off the manifest, published as any own app.
-    local_ai.IA_APP["repo"]: dict([app_release(local_ai.IA_APP["id"])]),
-}
-
-
 def publish(suite):
-    """GitHub serves one compatible App release of each own and fork app, signed with the test app key, which the
-    suite ships; the open app store offers every store app, «IA»'s connector among them; Ollama's registry serves
-    the release's Models, each at its pinned digest."""
-    suite.app_key = KEY.public
-    suite.app_releases = {repo: dict(releases) for repo, releases in PUBLISHED.items()}
-    suite.store = {app["id"] for app in apps.MANIFEST if app["source"] == "store"} | {
-        "integration_openai"
+    """Nextcloud holds the code of every manifest app and of «IA»'s app, which the image carries, and the open app store
+    offers «IA»'s connector; Ollama's registry serves the release's Models, each at its pinned digest."""
+    suite.store = {app["id"] for app in apps.MANIFEST} | {
+        "integration_openai",
+        local_ai.IA,
     }
     suite.registry = {model["model"]: model["digest"] for model in MODELS}
 
@@ -1082,25 +1057,6 @@ class InstallTest(WizardTest):
             for app, values in self.suite.apps.items()
             if values.get("enabled") == "yes"
         }
-
-    def lock(self):
-        """The lock file: each installed own or fork app's tag, by its id."""
-        return json.loads((self.state / "apps.lock.json").read_text())
-
-    def newest(self, app):
-        """The tag of the newest App release GitHub serves of the app."""
-        return next(iter(self.suite.app_releases[app["repo"]]))
-
-    def release_newer(self, app, **release):
-        """GitHub serves a newer App release of the app, before the ones it served."""
-        repo = app["repo"]
-        self.suite.app_releases[repo] = dict(
-            [app_release(app["id"], **release), *self.suite.app_releases[repo].items()]
-        )
-
-    def unpacked_since(self, count=0):
-        """The ids of the apps unpacked after the first `count` unpacks, in turn."""
-        return [app for app, _ in self.suite.unpacked[count:]]
 
     def member_of(self, user):
         return {
@@ -2912,10 +2868,9 @@ class StoreApps(unittest.TestCase):
 
 
 class Apps(InstallTest):
-    """The Suite manifest's apps: every default app and the optional apps ticked on «Revisar». An own or fork app comes
-    from its newest App release compatible with the running Nextcloud, verified against the app key, and the lock file
-    records its tag; a store app comes from the open app store. One app that fails is named in red while every other
-    app and step goes on, and «Reintentar» installs it."""
+    """The Suite manifest's apps: every default app and the optional apps ticked on «Revisar». An own or fork app is
+    enabled from the code our Nextcloud image carries, with no download; a store app comes from the open app store. One
+    app that fails is named in red while every other app and step goes on, and «Reintentar» installs it."""
 
     def context(self):
         """What a step that configures an app gets, as the Provisionador's install gives it."""
@@ -2941,62 +2896,35 @@ class Apps(InstallTest):
         )
         self.assertTrue(all(a["summary"] for a in state["optional_apps"]))
 
-    def test_instalar_enables_every_default_app_and_records_each_own_and_fork_apps_tag(
+    def test_instalar_enables_every_default_app_and_an_own_or_fork_app_is_never_downloaded(
         self,
     ):
         self.claim()
-        self.install()
-        self.until("done")
+        with (
+            mock.patch.object(
+                self.suite, "asset", side_effect=AssertionError("downloaded")
+            ),
+            mock.patch.object(
+                self.suite, "latest", side_effect=AssertionError("looked up")
+            ),
+        ):
+            self.install()
+            self.until("done")
         self.assertLessEqual(DEFAULT_APPS, self.enabled())
         self.assertFalse(
             OPTIONAL_APPS & self.enabled(), "no optional app is installed unless ticked"
         )
-        self.assertEqual(
-            self.suite.api_calls,
-            0,
-            "the latest releases are compatible: GitHub's API is not called",
-        )
-        defaults = [app for app in RELEASED if not app.get("optional")]
-        self.assertEqual(self.lock(), {app["id"]: self.newest(app) for app in defaults})
-        self.assertEqual(
-            self.suite.unpacked,
-            [
-                (
-                    app["id"],
-                    self.suite.app_releases[app["repo"]][self.newest(app)][
-                        f"{app['id']}.tar.gz"
-                    ],
-                )
-                for app in defaults
-            ],
-        )
-
-    def test_instalar_takes_the_custom_menu_from_aps_s_fork_and_locks_its_tag(self):
-        """The custom menu is APS's fork (APS-Conecta/side_menu), the owner's «just in case» ruling on the release
-        round, not a store app: the install unpacks the fork's newest App release and the lock file records its tag,
-        which no store app ever leaves behind."""
-        menu = apps.BY_ID["side_menu"]
-        self.claim()
-        self.install()
-        self.until("done")
-        self.assertIn("side_menu", self.enabled())
-        self.assertIn("side_menu", self.lock(), "a store app leaves no lock entry")
-        self.assertIn(
-            "side_menu", self.unpacked_since(), "a store app is never unpacked"
-        )
-        self.assertEqual(self.lock()["side_menu"], self.newest(menu))
+        self.assertEqual((self.suite.api_calls, self.suite.unpacked), (0, []))
+        self.assertFalse((self.state / "apps.lock.json").exists())
 
     def test_only_the_ticked_optional_apps_install_and_the_choice_stays(self):
         self.claim()
         self.assertEqual(self.install(optional=["farmacia"])[0], 202)
         self.until("done")
         self.assertIn("farmacia", self.enabled())
-        unpacked = set(self.unpacked_since())
         self.assertFalse(
-            {"estadistica", "totem", "recursos_humanos", "ia"}
-            & (unpacked | self.enabled() | set(self.lock()))
+            {"estadistica", "totem", "recursos_humanos", "ia"} & self.enabled()
         )
-        self.assertIn("farmacia", self.lock())
         chosen = {
             a["id"]: a["chosen"]
             for a in self.browser.get("/api/state")[1]["optional_apps"]
@@ -3011,26 +2939,6 @@ class Apps(InstallTest):
             },
         )
 
-    def test_ticked_recursos_humanos_installs_only_a_release_the_app_key_signed_and_the_lock_file_records_its_tag(
-        self,
-    ):
-        app = apps.BY_ID[HR_APP]
-        good = dict(self.suite.app_releases[app["repo"]])
-        tag, assets = next(iter(good.items()))
-        self.suite.app_releases[app["repo"]] = {tag: forged(assets)}
-        self.claim()
-        self.install(optional=[HR_APP])
-        status, reason = self.steps(self.until("failed"))[APPS_STEP]
-        self.assertEqual(status, "failed")
-        self.assertRegex(reason, unsigned("Recursos Humanos"))
-        self.assertNotIn(HR_APP, set(self.unpacked_since()) | set(self.lock()))
-        self.suite.app_releases[app["repo"]] = good
-        self.install()
-        self.until("done")
-        self.assertIn(HR_APP, self.enabled())
-        self.assertEqual(self.lock()[HR_APP], tag)
-        self.assertIn((HR_APP, assets[f"{HR_APP}.tar.gz"]), self.suite.unpacked)
-
     def test_an_optional_app_the_manifest_does_not_offer_is_refused(self):
         self.claim()
         for optional in (["intravox"], ["desconocida"], "farmacia", [["farmacia"]]):
@@ -3039,119 +2947,22 @@ class Apps(InstallTest):
             self.assertIn("aplicaciones opcionales", body["error"])
         self.assertEqual((self.progress(), self.suite.starts), (None, 0))
 
-    def test_the_newest_release_compatible_with_the_running_nextcloud_installs(self):
-        app = RELEASED[0]
-        compatible = self.newest(app)
-        self.release_newer(app, nextcloud=FakeSuite.nextcloud + 1)
-        self.claim()
-        self.install()
-        self.until("done")
-        self.assertEqual(self.lock()[app["id"]], compatible)
-        self.assertEqual(
-            self.suite.api_calls,
-            1,
-            "only the app whose latest release is incompatible asks the API",
-        )
-
-    def test_a_release_whose_bounds_name_a_minor_version_admits_that_major(self):
-        app = RELEASED[0]
-        tag, assets = app_release(app["id"], nextcloud=f"{FakeSuite.nextcloud}.0.1")
-        self.suite.app_releases[app["repo"]] = {tag: assets}
-        self.claim()
-        self.install()
-        self.until("done")
-        self.assertEqual(self.lock()[app["id"]], tag)
-
-    def test_a_package_with_more_than_the_app_or_an_old_release_under_a_new_tag_is_refused_with_its_reason(
-        self,
-    ):
-        outside, republished = [app for app in RELEASED if not app.get("optional")][:2]
-        self.suite.app_releases[outside["repo"]] = dict(
-            [app_release(outside["id"], extra=["otra/appinfo/info.xml"])]
-        )
-        old = next(iter(self.suite.app_releases[republished["repo"]].values()))
-        self.suite.app_releases[republished["repo"]] = {
-            app_release(republished["id"])[0]: old
-        }
-        self.claim()
-        self.install()
-        reason = self.steps(self.until("failed"))[APPS_STEP][1]
-        for app in (outside, republished):
-            self.assertRegex(
-                reason,
-                f"«{app['name']}»: [^«]*no contiene solo la aplicación en esa versión",
-            )
-        self.assertFalse(
-            {outside["id"], republished["id"]} & set(self.unpacked_since())
-        )
-
-    def test_a_bad_signature_or_checksum_refuses_that_app_with_its_reason_and_reintentar_installs_it(
-        self,
-    ):
-        # Apps no other step configures: the welcome page ensures IntraVox, and would fail with it.
-        signed, tampered = [
-            app
-            for app in RELEASED
-            if not app.get("optional") and app["id"] != "intravox"
-        ][:2]
-        good = {
-            app["repo"]: dict(self.suite.app_releases[app["repo"]])
-            for app in (signed, tampered)
-        }
-        tag, assets = next(iter(good[signed["repo"]].items()))
-        self.suite.app_releases[signed["repo"]] = {tag: forged(assets)}
-        tag, assets = next(iter(good[tampered["repo"]].items()))
-        package = f"{tampered['id']}.tar.gz"
-        self.suite.app_releases[tampered["repo"]] = {
-            tag: {**assets, package: assets[package] + b"\0"}
-        }
-        self.claim()
-        self.install()
-        install = self.until("failed")
-        status, reason = self.steps(install)[APPS_STEP]
-        self.assertEqual(status, "failed")
-        self.assertRegex(reason, unsigned(signed["name"]))
-        self.assertRegex(reason, f"«{tampered['name']}»: [^«]*suma de verificación")
-        unpacked = self.unpacked_since()
-        self.assertFalse(
-            {signed["id"], tampered["id"]} & (set(unpacked) | set(self.lock()))
-        )
-        self.assertLessEqual(
-            DEFAULT_APPS - {signed["id"], tampered["id"]}, self.enabled()
-        )
-        self.assertEqual(
-            self.named(install, "failed"), {APPS_STEP}, "every other step goes on"
-        )
-        self.suite.app_releases.update(good)
-        self.install()
-        self.until("done")
-        self.assertLessEqual(DEFAULT_APPS, self.enabled())
-        self.assertEqual(
-            self.unpacked_since(len(unpacked)),
-            [signed["id"], tampered["id"]],
-            "«Reintentar» installs only the apps that failed",
-        )
-        self.assertLessEqual({signed["id"], tampered["id"]}, set(self.lock()))
-
-    def test_a_failed_download_or_a_store_app_that_does_not_install_names_that_app_and_reintentar_installs_it(
+    def test_an_app_the_image_lacks_or_a_store_app_that_does_not_install_names_that_app_and_reintentar_installs_it(
         self,
     ):
         app, store = (
             RELEASED[0],
             next(a for a in apps.MANIFEST if a["source"] == "store"),
         )
-        releases = self.suite.app_releases[app["repo"]]
-        tag = next(iter(releases))
-        releases[tag] = undownloadable(releases[tag], app)
-        self.suite.store.remove(store["id"])
+        self.suite.store.difference_update({app["id"], store["id"]})
         self.claim()
         self.install()
         reason = self.steps(self.until("failed"))[APPS_STEP][1]
-        self.assertIn(not_downloaded(app), reason)
-        self.assertIn(
-            f"«{store['name']}»: Nextcloud no pudo completar «occ app:enable {store['id']}»",
-            reason,
-        )
+        for failed in (app, store):
+            self.assertIn(
+                f"«{failed['name']}»: Nextcloud no pudo completar «occ app:enable {failed['id']}»",
+                reason,
+            )
         self.assertLessEqual(DEFAULT_APPS - {app["id"], store["id"]}, self.enabled())
         publish(self.suite)
         self.install()
@@ -3179,10 +2990,8 @@ class Apps(InstallTest):
         app = RELEASED[0]
         self.assertEqual(apps.ensure(self.context(), app["id"]), [])
         self.assertIn(app["id"], self.enabled())
-        self.assertEqual(self.lock(), {app["id"]: self.newest(app)})
-        unpacked, commands = len(self.suite.unpacked), len(self.suite.commands)
+        commands = len(self.suite.commands)
         self.assertEqual(apps.ensure(self.context(), app["id"]), [])
-        self.assertEqual(len(self.suite.unpacked), unpacked)
         self.assertNotIn(
             "app:enable", {command[0] for command in self.suite.commands[commands:]}
         )
@@ -3191,22 +3000,20 @@ class Apps(InstallTest):
         self,
     ):
         ensured, other = [app for app in RELEASED if not app.get("optional")][:2]
-        for app in (ensured, other):
-            tag, assets = next(iter(self.suite.app_releases[app["repo"]].items()))
-            package = f"{app['id']}.tar.gz"
-            self.suite.app_releases[app["repo"]] = {
-                tag: {**assets, package: assets[package] + b"\0"}
-            }
+        self.suite.store.difference_update({ensured["id"], other["id"]})
         reasons = apps.ensure(self.context(), ensured["id"])
         self.assertEqual(len(reasons), 1)
-        self.assertRegex(reasons[0], f"^«{ensured['name']}»: [^«]*suma de verificación")
+        self.assertIn(
+            f"«{ensured['name']}»: Nextcloud no pudo completar «occ app:enable {ensured['id']}»",
+            reasons[0],
+        )
         self.claim()
         self.install()
         reason = self.steps(self.until("failed"))[APPS_STEP][1]
         for app in (ensured, other):
             self.assertIn(f"«{app['name']}»: ", reason)
 
-    def test_the_end_of_install_check_finds_a_disabled_app_and_reintentar_enables_its_locked_release_again(
+    def test_the_end_of_install_check_finds_a_disabled_app_and_reintentar_enables_it_again(
         self,
     ):
         app = RELEASED[0]
@@ -3214,194 +3021,104 @@ class Apps(InstallTest):
         self.suite.answering = False
         self.install()
         self.until_checked("Dirección de la suite")
-        locked = self.lock()[app["id"]]
         self.suite.apps[app["id"]]["enabled"] = "no"
-        self.release_newer(app)
         self.suite.answering = True
         status, reason = self.steps(self.until("failed"))[APPS_STEP]
         self.assertEqual(status, "failed")
         self.assertIn(app["name"], reason)
         self.install()
         self.until("done")
-        self.assertEqual(
-            self.lock()[app["id"]],
-            locked,
-            "a retry installs the tag the lock file records",
-        )
         self.assertIn(app["id"], self.enabled())
+
+
+class ReleaseApps(unittest.TestCase):
+    """The release build downloads each pinned App release, proves it against the app key and unpacks it for the
+    Nextcloud image, or stops naming the release (aps/release/apps.py)."""
+
+    REPO, APP = "APS-Conecta/propia", "propia"
+
+    def build(self, assets, tag="v1.0.0"):
+        """The script's exit code and output over a release with these assets, served from a folder, and the
+        folder the apps were unpacked into."""
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp)
+        served = tmp / self.REPO / "releases" / "download" / tag
+        served.mkdir(parents=True)
+        for name, data in assets.items():
+            (served / name).write_bytes(data)
+        (tmp / "pins.json").write_text(json.dumps({self.REPO: tag}))
+        (tmp / "app.pub").write_text(KEY.public)
+        run = subprocess.run(
+            [
+                sys.executable,
+                "-I",
+                str(HERE.parent / "release" / "apps.py"),
+                tmp / "pins.json",
+                tmp / "app.pub",
+                tmp / "apps",
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+            env={**os.environ, "APPS_BASE": tmp.as_uri()},
+        )
+        return run.returncode, run.stdout + run.stderr, tmp / "apps"
+
+    def test_a_signed_release_is_unpacked_as_its_app_folder(self):
+        tag, assets = app_release(self.APP, version="1.0.0")
+        code, out, apps_folder = self.build(assets, tag)
+        self.assertEqual(code, 0, out)
+        self.assertTrue((apps_folder / self.APP / "appinfo" / "info.xml").is_file())
+
+    def test_a_release_the_app_key_did_not_sign_an_altered_tarball_or_a_mispacked_one_stops_the_build(
+        self,
+    ):
+        tag, assets = app_release(self.APP, version="1.0.0")
+        package = f"{self.APP}.tar.gz"
+        _, outside = app_release(
+            self.APP, version="1.0.0", extra=["otra/appinfo/info.xml"]
+        )
+        _, older = app_release(self.APP, version="0.9.0")
+        defects = {
+            "unsigned": (forged(assets), "did not sign"),
+            "altered": (
+                {**assets, package: assets[package] + b"\0"},
+                "not the one its SHA256SUMS name",
+            ),
+            "more than the app": (outside, "is not only propia at that version"),
+            "an old release under a new tag": (
+                older,
+                "is not only propia at that version",
+            ),
+        }
+        for defect, (release, message) in defects.items():
+            with self.subTest(defect):
+                code, out, apps_folder = self.build(release, tag)
+                self.assertEqual(code, 1, out)
+                self.assertIn(f"{self.REPO} {tag}: ", out)
+                self.assertIn(message, out)
+                self.assertFalse((apps_folder / self.APP).exists())
+        two = assets["SHA256SUMS"] + f"{'0' * 64}  otra.tar.gz\n".encode()
+        without = {k: v for k, v in assets.items() if k != package}
+        for defect, (release, message) in {
+            "a second tarball in SHA256SUMS": (
+                {**assets, "SHA256SUMS": two, "SHA256SUMS.minisig": KEY.sign(two)},
+                f"{self.REPO} {tag}: ",
+            ),
+            "a tarball that is not there": (without, "::error::"),
+        }.items():
+            with self.subTest(defect):
+                code, out, apps_folder = self.build(release, tag)
+                self.assertEqual(code, 1, out)
+                self.assertIn(message, out)
+                if "second" in defect:
+                    self.assertIn("name 2 tarballs, not one", out)
+                self.assertFalse((apps_folder / self.APP).exists())
 
 
 class AppsUpgrade(UpgradeTest):
-    """The one command's upgrade moves each installed own and fork app of the Suite manifest to its newest App release
-    that the running Nextcloud admits, by the same proof as a first install, when that one's tag is newer than the
-    lock file's, and the lock file records it; an older or equal release moves nothing, nor does «Reintentar» without
-    an upgrade. An app whose move fails keeps its version and is named with its reason while every other app moves,
-    and «Reintentar» moves it."""
-
-    def test_an_upgrade_moves_an_installed_own_app_to_its_newest_admitted_release_and_rewrites_its_lock_tag(
-        self,
-    ):
-        app = OWN_DEFAULTS[0]
-        tag, assets = app_release(app["id"], version="9.9.0")
-        self.suite.app_releases[app["repo"]] = {tag: assets}
-        self.installed()
-        unpacked = len(self.suite.unpacked)
-        # Newer by number, not by text.
-        newer, moved = app_release(app["id"], version="9.10.0")
-        self.suite.app_releases[app["repo"]] = {newer: moved, tag: assets}
-        self.upgraded()
-        self.assertEqual(self.lock()[app["id"]], newer)
-        self.assertEqual(
-            self.suite.unpacked[unpacked:],
-            [(app["id"], moved[f"{app['id']}.tar.gz"])],
-            "the upgrade unpacks the newer release of that app alone",
-        )
-        self.assertIn(app["id"], self.enabled())
-        self.assertNotIn(
-            app["id"], self.suite.outdated, "Nextcloud's upgrade of the app ran"
-        )
-
-    def test_reintentar_without_an_upgrade_moves_no_installed_app(self):
-        # A store app no other step ensures fails the first «Instalar».
-        app, store = OWN_DEFAULTS[0], apps.BY_ID["calendar"]
-        self.suite.store.remove(store["id"])
-        self.claim()
-        self.install()
-        self.until("failed")
-        locked, unpacked = self.lock(), len(self.suite.unpacked)
-        self.release_newer(app)
-        self.suite.store.add(store["id"])
-        self.install()
-        self.until("done")
-        self.assertIn(store["id"], self.enabled())
-        self.assertEqual(self.lock(), locked)
-        self.assertEqual(self.unpacked_since(unpacked), [])
-
-    def test_an_upgrade_moves_no_app_whose_newest_admitted_release_is_older_or_equal(
-        self,
-    ):
-        withdrawn, unadmitted = OWN_DEFAULTS[:2]
-        # It installs at this release, which GitHub withdraws before the upgrade.
-        self.release_newer(withdrawn)
-        self.installed()
-        locked, unpacked = self.lock(), len(self.suite.unpacked)
-        self.suite.app_releases[withdrawn["repo"]].pop(locked[withdrawn["id"]])
-        self.release_newer(unadmitted, nextcloud=FakeSuite.nextcloud + 1)
-        self.upgraded()
-        self.assertEqual(self.lock(), locked)
-        self.assertEqual(
-            self.unpacked_since(unpacked),
-            [],
-            "every other app's newest admitted release is the one it runs",
-        )
-
-    def test_a_failed_move_keeps_the_apps_version_and_names_it_while_every_other_app_moves_and_reintentar_moves_it(
-        self,
-    ):
-        refused, unreachable, moving = OWN_DEFAULTS[:3]
-        self.installed()
-        locked, unpacked = self.lock(), len(self.suite.unpacked)
-        for app in (refused, unreachable, moving):
-            self.release_newer(app)
-        good = {
-            app["repo"]: dict(self.suite.app_releases[app["repo"]])
-            for app in (refused, unreachable)
-        }
-        tag, assets = next(iter(good[refused["repo"]].items()))
-        self.suite.app_releases[refused["repo"]][tag] = forged(assets)
-        tag, assets = next(iter(good[unreachable["repo"]].items()))
-        self.suite.app_releases[unreachable["repo"]][tag] = undownloadable(
-            assets, unreachable
-        )
-        self.upgrading()
-        install = self.until("failed")
-        status, reason = self.steps(install)[APPS_STEP]
-        self.assertEqual(status, "failed")
-        self.assertRegex(reason, unsigned(refused["name"]))
-        self.assertIn(not_downloaded(unreachable), reason)
-        self.assertEqual(
-            self.named(install, "failed"), {APPS_STEP}, "every other step goes on"
-        )
-        for app in (refused, unreachable):
-            self.assertEqual(self.lock()[app["id"]], locked[app["id"]])
-            self.assertIn(app["id"], self.enabled())
-        self.assertEqual(self.unpacked_since(unpacked), [moving["id"]])
-        self.assertEqual(self.lock()[moving["id"]], self.newest(moving))
-        self.suite.app_releases.update(good)
-        self.install()
-        self.until("done")
-        self.assertEqual(
-            self.unpacked_since(unpacked),
-            [moving["id"], refused["id"], unreachable["id"]],
-            "«Reintentar» moves only the apps whose move failed",
-        )
-        for app in (refused, unreachable):
-            self.assertEqual(self.lock()[app["id"]], self.newest(app))
-
-    def test_an_upgrade_takes_the_stores_custom_menu_to_the_fork_s_release_and_a_later_one_moves_it(
-        self,
-    ):
-        """A server installed from v1.1.0 has the store's custom menu enabled, its settings on it, and no lock entry
-        for it: the upgrade installs the fork's release over the store copy, keeping the settings, and the lock
-        records the fork's tag, which a later upgrade moves to a newer release as any fork app's."""
-        menu = apps.BY_ID["side_menu"]
-        self.installed()
-        # v1.1.0's manifest had the custom menu from the store: its lock holds no entry for it, and the settings its
-        # install wrote sit on the store's copy, an operator's own among them.
-        lock = self.lock()
-        del lock["side_menu"]
-        (self.state / "apps.lock.json").write_text(json.dumps(lock, indent=1))
-        self.suite.apps["side_menu"]["icon-opacity"] = "90"
-        unpacked = len(self.suite.unpacked)
-        self.upgraded()
-        self.assertEqual(self.lock()["side_menu"], self.newest(menu))
-        self.assertEqual(
-            self.unpacked_since(unpacked),
-            ["side_menu"],
-            "the fork's release replaces the store copy",
-        )
-        self.assertIn("side_menu", self.enabled())
-        self.assertNotIn("side_menu", self.suite.outdated)
-        self.assertEqual(
-            self.suite.apps["side_menu"],
-            {
-                "enabled": "yes",
-                "background-color": TOKENS["--aps-violet-dark"],
-                "background-color-to": TOKENS["--aps-violet-dark"],
-                "icon-opacity": "90",
-            },
-            "the fork's release keeps the settings, the menu step's colour included",
-        )
-        # With gestion-aio#197, a later upgrade moves it as any fork app.
-        self.release_newer(menu)
-        unpacked = len(self.suite.unpacked)
-        self.upgraded()
-        self.assertEqual(self.lock()["side_menu"], self.newest(menu))
-        self.assertEqual(self.unpacked_since(unpacked), ["side_menu"])
-
-    def test_an_upgrade_takes_aios_euro_office_connector_to_the_fork_s_release_keeping_the_office_settings(
-        self,
-    ):
-        """A server installed from v1.3.0 runs the store's connector AIO's start installed, the office step's settings
-        on it, and its lock holds no entry for it: the upgrade installs the fork's release over that copy, the lock
-        records the fork's tag, and the office step's settings still hold."""
-        self.installed()
-        lock = self.lock()
-        del lock["eurooffice"]
-        (self.state / "apps.lock.json").write_text(json.dumps(lock, indent=1))
-        settings = dict(self.suite.apps["eurooffice"])
-        unpacked = len(self.suite.unpacked)
-        self.upgraded()
-        self.assertEqual(
-            self.unpacked_since(unpacked),
-            ["eurooffice"],
-            "the fork's release replaces the store copy",
-        )
-        self.assertEqual(
-            self.lock()["eurooffice"], self.newest(apps.BY_ID["eurooffice"])
-        )
-        self.assertNotIn("eurooffice", self.suite.outdated)
-        self.assertEqual(self.suite.apps["eurooffice"], settings)
+    """The one command's upgrade removes AIO's Deck, Notes and Tasks once; our image's start moves the own and fork
+    apps."""
 
     def earlier_release(self):
         """An installed server as an earlier release left it: AIO's startup apps added Deck, Notes and Tasks, a disabled
@@ -3570,6 +3287,120 @@ class AppsEstablishment(InstallTest):
         self.assertEqual(
             recursos_humanos_establishment(self.suite), "CESFAM Doctor Juan Pérez"
         )
+
+
+REM_APP = "estadistica"
+REM_FOLDER = "REM"  # Estadística finds its team folder by this exact mount point
+# All staff read it; SOME reads, writes and deletes in it, and does not share it.
+REM_GRANTS = {"all-staff": 1, "role-jefe-some": 1 | 6 | 8}
+REM_STEP = "Estadística para SOME"
+# As the app rewrote them: who fills the planillas instead of SOME.
+REM_KEPT = {"all-staff": 1, "role-estadistica-rem": 1 | 6 | 8}
+ESTADISTICA_SETTINGS = "OCA\\Estadistica\\Settings\\AdminSettings"
+DELEGATED = ("admin-delegation:add", ESTADISTICA_SETTINGS, "role-jefe-some")
+
+
+class EstadisticaForSome(UpgradeTest):
+    """Ticked, Estadística gets its team folder «REM», whose groups it keeps from then on, and its settings are
+    delegated to SOME's jefatura."""
+
+    def rem(self):
+        """«REM»'s groups, None without the folder."""
+        return next(
+            (
+                folder["groups"]
+                for folder in self.suite.group_folders.values()
+                if folder["mount"] == REM_FOLDER
+            ),
+            None,
+        )
+
+    def delegations(self):
+        return [c for c in self.suite.commands if c[0] == "admin-delegation:add"]
+
+    def test_instalar_with_estadistica_makes_the_rem_folder_and_delegates_its_settings_to_some(
+        self,
+    ):
+        self.installed(optional=[REM_APP])
+        self.assertEqual(self.rem(), REM_GRANTS)
+        self.assertEqual(self.delegations(), [DELEGATED])
+
+    def test_without_estadistica_there_is_no_rem_folder_and_no_delegation(self):
+        self.installed()
+        self.upgraded()
+        self.assertIsNone(self.rem())
+        self.assertEqual(self.delegations(), [])
+
+    def test_an_upgrade_of_a_server_without_them_makes_the_folder_and_the_delegation(
+        self,
+    ):
+        self.installed(optional=[REM_APP])
+        # As an earlier release, or an administrator who took the delegation from SOME, left it.
+        self.suite.group_folders = {
+            id_: folder
+            for id_, folder in self.suite.group_folders.items()
+            if folder["mount"] != REM_FOLDER
+        }
+        self.suite.delegated = {}
+        self.upgraded()
+        self.assertEqual(self.rem(), REM_GRANTS)
+        self.assertEqual(self.delegations(), [DELEGATED, DELEGATED])
+
+    def test_an_upgrade_keeps_the_groups_the_app_set_and_another_groups_delegation(
+        self,
+    ):
+        self.installed(optional=[REM_APP])
+        self.rem().clear()
+        self.rem().update(REM_KEPT)  # Estadística rewrote who fills the planillas
+        self.suite.delegated[ESTADISTICA_SETTINGS].insert(0, "role-informatico")
+        self.upgraded()
+        self.assertEqual(self.rem(), REM_KEPT)
+        self.assertEqual(
+            self.suite.delegated,
+            {ESTADISTICA_SETTINGS: ["role-informatico", "role-jefe-some"]},
+        )
+        self.assertEqual(self.delegations(), [DELEGATED])
+
+    def test_a_missing_delegation_turns_the_check_red_and_reintentar_gives_it_again(
+        self,
+    ):
+        self.claim()
+        self.suite.answering = False
+        self.install(optional=[REM_APP])
+        self.until_checked("Dirección de la suite")
+        # Another group's delegation stays, and does not stand in for SOME's.
+        self.suite.delegated = {ESTADISTICA_SETTINGS: ["role-informatico"]}
+        self.rem().clear()
+        self.rem().update(REM_KEPT)  # Estadística rewrote who fills the planillas
+        # A grant lost elsewhere, so that «Reintentar» runs the folders step again.
+        some = next(
+            folder
+            for folder in self.suite.group_folders.values()
+            if folder["mount"] == "Unidades/SOME"
+        )
+        del some["groups"]["all-staff"]
+        self.suite.answering = True
+        steps = self.steps(self.until("failed"))
+        self.assertEqual(steps[FOLDERS_STEP][0], "failed")
+        status, reason = steps[REM_STEP]
+        self.assertEqual(status, "failed")
+        self.assertIn("SOME no puede configurar Estadística", reason)
+        self.install()
+        self.until("done")
+        self.assertEqual(self.rem(), REM_KEPT)
+        self.assertEqual(
+            self.suite.delegated,
+            {ESTADISTICA_SETTINGS: ["role-informatico", "role-jefe-some"]},
+        )
+
+    def test_without_the_app_its_settings_are_not_delegated_and_the_step_names_it(self):
+        self.suite.app_releases["APS-Conecta/estadistica"] = {}
+        self.claim()
+        self.install(optional=[REM_APP])
+        status, reason = self.steps(self.until("failed"))[REM_STEP]
+        self.assertEqual(status, "failed")
+        self.assertIn("«Estadística»", reason)
+        self.assertEqual(self.delegations(), [])
 
 
 TEAMS = {
@@ -4344,7 +4175,7 @@ class Equipos(InstallTest):
 
     def test_a_failed_optional_app_leaves_the_folders_and_the_welcome_page_green(self):
         optional = next(app for app in RELEASED if app.get("optional"))
-        self.suite.app_releases[optional["repo"]] = {}
+        self.suite.store.discard(optional["id"])
         self.claim()
         self.install(optional=[optional["id"]])
         steps = self.steps(self.until("failed"))
@@ -6128,7 +5959,7 @@ class LocalAI(InstallTest):
                 "default_stt_model_id": local_ai.SPEECH_MODEL,
             },
         )
-        # «IA» installs after the connector, from the App release the lock file pins, with the Cargo list in its app
+        # «IA» installs after the connector, from the image's code, with the Cargo list in its app
         # config, ia#12's contract: the suite's Cargo groups' ids.
         enabled = [
             command for command in self.suite.commands if command[:1] == ("app:enable",)
@@ -6138,11 +5969,6 @@ class LocalAI(InstallTest):
             enabled.index(("app:enable", IA_APP)),
         )
         self.assertEqual(self.suite.apps[IA_APP]["enabled"], "yes")
-        tag, assets = next(
-            iter(self.suite.app_releases[local_ai.IA_APP["repo"]].items())
-        )
-        self.assertEqual(self.lock()[IA_APP], tag)
-        self.assertIn((IA_APP, assets[f"{IA_APP}.tar.gz"]), self.suite.unpacked)
         self.assertEqual(self.suite.apps[IA_APP]["cargos"], sorted(teams.ROLES))
         self.assertIn("role-jefe-farmacia", self.suite.apps[IA_APP]["cargos"])
         self.assertIn(
@@ -6259,16 +6085,15 @@ class LocalAI(InstallTest):
         self,
     ):
         self.on(memory_gib=16)
-        cargos, unpacked = self.suite.apps[IA_APP]["cargos"], len(self.suite.unpacked)
+        cargos = self.suite.apps[IA_APP]["cargos"]
         status, body = self.browser.request("POST", "/api/ai", {"on": False})
         self.assertEqual((status, body["ai"]["chosen"]), (200, False), body)
         install = self.until("done")
         self.assertIn("«IA»: se desactiva.", self.texts(install))
         self.assertEqual(self.suite.apps["integration_openai"]["enabled"], "no")
-        # The app is disabled, its data kept: only its enable goes, never an unpack.
+        # The app is disabled, its data kept.
         self.assertEqual(self.suite.apps[IA_APP]["enabled"], "no")
         self.assertEqual(self.suite.apps[IA_APP]["cargos"], cargos)
-        self.assertNotIn(IA_APP, self.unpacked_since(unpacked))
         self.assertIsNone(self.suite.ollama)
         self.assertFalse(self.suite.speech)
         listed = {c["id"] for c in self.suite.containers()}
@@ -6290,7 +6115,7 @@ class LocalAI(InstallTest):
         self.suite.found_gpu = "dri"
         self.on(memory_gib=12)
         self.assertEqual(self.browser.request("POST", "/api/close", {})[0], 200)
-        before, tag = len(self.suite.commands), self.lock()[IA_APP]
+        before = len(self.suite.commands)
         self.stop()
         self.assertEqual(self.upgrade(), 0)
         self.start()
@@ -6305,7 +6130,7 @@ class LocalAI(InstallTest):
         self.assertNotIn(
             ("app:enable", IA_APP),
             self.suite.commands[before:],
-            "the lock file pins «IA», which installs again at its tag only",
+            "an upgrade leaves «IA», already enabled, as it is",
         )
         self.assertEqual(
             self.suite.ollama,
@@ -6320,7 +6145,6 @@ class LocalAI(InstallTest):
             self.suite.pulled,
             "the upgrade rebuilt the model with this server's CPUs as its thread count",
         )
-        self.assertEqual(self.lock()[IA_APP], tag)
         self.assertEqual(
             (
                 self.suite.apps["integration_openai"]["default_completion_model_id"],
@@ -6355,21 +6179,6 @@ class LocalAI(InstallTest):
         self.assertEqual(
             self.suite.apps["integration_openai"]["stt_url"], f"http://{SPEECH}:8000/v1"
         )
-
-    def test_an_upgrade_moves_the_app_to_its_newest_admitted_release(self):
-        """The app left the Suite manifest for its step, which owns it: an upgrade moves it to its newest admitted
-        App release, as the Aplicaciones step moves the manifest's own apps, and only while the choice is on."""
-        self.on(memory_gib=16)
-        self.assertEqual(self.browser.request("POST", "/api/close", {})[0], 200)
-        self.release_newer(local_ai.IA_APP, version="9.10.0")
-        self.stop()
-        self.assertEqual(self.upgrade(), 0)
-        self.start()
-        self.browser = self.operator()
-        install = self.until("done")
-        self.assertEqual(self.steps(install)["IA"], ("green", None))
-        self.assertEqual(self.lock()[IA_APP], "v9.10.0")
-        self.assertEqual(self.suite.apps[IA_APP]["enabled"], "yes")
 
     def test_the_end_of_install_check_finds_the_speech_model_stopped_and_reintentar_starts_it_again(
         self,
@@ -6444,7 +6253,6 @@ class LocalAI(InstallTest):
         install = self.until("done")
         self.assertEqual(self.steps(install)["IA"], ("green", None))
         self.assertIn(IA_APP, self.enabled())
-        self.assertEqual(self.lock()[IA_APP], self.newest(local_ai.IA_APP))
         self.assertEqual(
             self.suite.apps[local_ai.APP],
             {
@@ -6584,7 +6392,6 @@ class LocalAI(InstallTest):
         self.assertIn("12 GiB de memoria y un procesador x86_64 con AVX2", reason)
         self.assertEqual((self.suite.ollama, self.suite.pulls), (None, []))
         self.assertNotIn("integration_openai", self.suite.apps)
-        self.assertNotIn(IA_APP, set(self.unpacked_since()))
         for below in (
             {"memory_gib": 16, "avx2": False},
             {"memory_gib": 16, "x86_64": False},
@@ -6599,47 +6406,19 @@ class LocalAI(InstallTest):
         self.install()
         self.assertEqual(self.steps(self.until("done"))["IA"], ("green", None))
 
-    def test_ia_installs_only_from_an_app_release_the_app_key_signed_which_the_lock_file_pins(
+    def test_ia_without_its_app_in_the_image_names_it_in_red_and_sets_no_cargo_list(
         self,
     ):
-        good = dict(self.suite.app_releases[local_ai.IA_APP["repo"]])
-        tag, assets = next(iter(good.items()))
-        self.suite.app_releases[local_ai.IA_APP["repo"]] = {tag: forged(assets)}
+        """A server whose image lacks «IA»'s app: the step names it in red and writes no Cargo list, while the connector
+        and the Model answer."""
+        self.suite.store.discard(local_ai.IA)
         self.suite.machine.update(memory_gib=16)
         self.claim()
         self.browser.request("POST", "/api/ai", {"on": True})
         self.install()
         status, reason = self.steps(self.until("failed"))["IA"]
         self.assertEqual(status, "failed")
-        self.assertRegex(reason, unsigned("IA"))
-        self.assertEqual(
-            self.suite.apps["integration_openai"]["enabled"],
-            "yes",
-            "the connector went on",
-        )
-        self.assertNotIn(IA_APP, set(self.unpacked_since()) | set(self.lock()))
-        self.assertNotIn("cargos", self.suite.apps.get(IA_APP, {}))
-        self.suite.app_releases[local_ai.IA_APP["repo"]] = good
-        self.install()
-        self.until("done")
-        self.assertEqual(self.lock()[IA_APP], tag)
-        self.assertIn((IA_APP, assets[f"{IA_APP}.tar.gz"]), self.suite.unpacked)
-
-    def test_ia_without_a_published_app_release_names_it_in_red_and_sets_no_cargo_list(
-        self,
-    ):
-        """«IA» ships only after its privacy review (#164) and quality test, so its App releases come later: until the
-        first one, the step names it in red and writes no Cargo list, while the connector and the Model answer."""
-        self.suite.app_releases[local_ai.IA_APP["repo"]] = {}
-        self.suite.machine.update(memory_gib=16)
-        self.claim()
-        self.browser.request("POST", "/api/ai", {"on": True})
-        self.install()
-        status, reason = self.steps(self.until("failed"))["IA"]
-        self.assertEqual(status, "failed")
-        self.assertRegex(
-            reason, "«IA»: [^«]*versión publicada compatible con Nextcloud"
-        )
+        self.assertIn("«IA»: Nextcloud no pudo completar «occ app:enable ia»", reason)
         self.assertIn(
             ("nextcloud-aio-ollama", "running"),
             {(c["id"], c["state"]) for c in self.suite.containers()},
@@ -7289,7 +7068,7 @@ class CustomMenu(InstallTest):
         self,
     ):
         fork = apps.BY_ID["side_menu"]
-        self.suite.app_releases[fork["repo"]] = {}
+        self.suite.store.discard(fork["id"])
         self.claim()
         self.install()
         steps = self.steps(install := self.until("failed"))
@@ -7319,11 +7098,10 @@ class SearchAndAntivirus(InstallTest):
         self.install()
         self.until("done")
         self.assertTrue(self.suite.indexed)
-        self.assertIn("files_fulltextsearch", self.unpacked_since())
         self.assertEqual(
             (self.suite.apps["files_fulltextsearch"]["enabled"], self.suite.outdated),
             ("yes", set()),
-            "Nextcloud upgraded its copy to the fork as it enabled the app again: no upgrade is pending",
+            "no upgrade is pending for the connector",
         )
 
     def test_the_antivirus_deletes_the_infected_files_it_finds(self):
@@ -7350,24 +7128,6 @@ class SearchAndAntivirus(InstallTest):
         self.assertEqual(self.named(install, "failed"), {SEARCH, ANTIVIRUS})
         self.assertFalse(self.suite.indexed)
 
-    def test_a_corrupted_fork_release_fails_the_search_step_naming_the_fork_and_why(
-        self,
-    ):
-        fork, package = (
-            apps.BY_ID["files_fulltextsearch"],
-            "files_fulltextsearch.tar.gz",
-        )
-        tag, assets = next(iter(self.suite.app_releases[fork["repo"]].items()))
-        self.suite.app_releases[fork["repo"]] = {
-            tag: {**assets, package: assets[package] + b"\0"}
-        }
-        self.claim()
-        self.install()
-        status, reason = self.steps(self.until("failed"))[SEARCH]
-        self.assertEqual(status, "failed")
-        self.assertRegex(reason, f"^«{fork['name']}»: [^«]*suma de verificación")
-        self.assertFalse(self.suite.indexed)
-
 
 OFFICE = "Office con Euro-Office"
 
@@ -7377,40 +7137,19 @@ class Office(InstallTest):
     connector the Suite manifest's fork in place of the copy AIO's Nextcloud container installs; Nextcloud and
     Euro-Office reach each other inside the suite."""
 
-    def test_instalar_puts_aps_s_euro_office_fork_over_aios_copy_and_locks_its_tag(
+    def test_instalar_leaves_the_euro_office_connector_enabled_with_no_upgrade_pending(
         self,
     ):
-        """The owner prefers APS's fork (APS-Conecta/eurooffice) to the store's copy AIO's start puts there (#284): the
-        install unpacks the fork's newest App release over it, the lock file records its tag, and the office step's
-        settings hold on it."""
+        """The owner prefers APS's fork (APS-Conecta/eurooffice) to the store's copy AIO's start puts there (#284): our
+        image's start puts the fork over it, and the office step's settings hold on it."""
         self.claim()
         self.install()
         self.assertEqual(self.steps(self.until("done"))[OFFICE], ("green", None))
-        self.assertIn(
-            "eurooffice", self.lock(), "AIO's store copy leaves no lock entry"
-        )
-        fork = apps.BY_ID["eurooffice"]
-        self.assertEqual(fork["repo"], "APS-Conecta/eurooffice")
-        self.assertEqual(self.lock()["eurooffice"], self.newest(fork))
-        self.assertEqual(self.unpacked_since().count("eurooffice"), 1)
         self.assertEqual(
             (self.suite.apps["eurooffice"]["enabled"], self.suite.outdated),
             ("yes", set()),
-            "Nextcloud upgraded its copy to the fork as it enabled the app again: no upgrade is pending",
+            "no upgrade is pending for the connector",
         )
-
-    def test_without_its_fork_the_office_and_the_apps_step_fail_naming_it_and_every_other_step_goes_on(
-        self,
-    ):
-        fork = apps.BY_ID["eurooffice"]
-        self.suite.app_releases[fork["repo"]] = {}
-        self.claim()
-        self.install()
-        steps = self.steps(install := self.until("failed"))
-        for step in (APPS_STEP, OFFICE):
-            self.assertEqual(steps[step][0], "failed", step)
-            self.assertIn(f"«{fork['name']}»: ", steps[step][1], step)
-        self.assertEqual(self.named(install, "green"), set(steps) - {APPS_STEP, OFFICE})
 
     def test_instalar_opens_the_office_entry_to_everyone_with_euro_office_as_its_editor(
         self,
