@@ -5914,6 +5914,16 @@ class LocalAI(UpgradeTest):
         self.assertEqual(self.connector_model(), threaded(E4B["model"]))
         self.assertEqual(self.given_way(install), [])
 
+    def test_a_model_picked_while_it_is_off_is_the_one_it_serves_once_on_again(self):
+        self.on(memory_gib=16)
+        for change in ({"on": False}, {"model": E4B["model"]}, {"on": True}):
+            self.assertEqual(
+                self.browser.request("POST", "/api/ai", change)[0], 200, change
+            )
+            install = self.until("done")
+        self.assertEqual(self.steps(install)["IA"], ("green", None))
+        self.assertEqual(self.connector_model(), threaded(E4B["model"]))
+
     def test_with_no_backup_time_held_the_contract_carries_none(self):
         with mock.patch.object(self.suite, "nightly_backup"):
             self.suite.machine.update(memory_gib=16)

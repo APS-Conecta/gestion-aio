@@ -201,8 +201,9 @@ def run(state, context):
         install = s["install"]
         install["listo"] = green(install)
         if install["listo"]:
-            # A new pick is written by now: a later rerun keeps the admin's Model.
-            install.pop("repick", None)
+            if context.ai:
+                # A new pick is written by now: a later rerun keeps the admin's Model. With «IA» off nothing wrote it.
+                install.pop("repick", None)
             add_line(install, LISTO)
 
 
