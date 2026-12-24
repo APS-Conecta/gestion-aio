@@ -16,7 +16,7 @@ Speech model's cap when the memory rule runs it, on a server that reaches the mi
 x86_64 with AVX2, which the step refuses below naming the minimum; the bootstrap's own 6 GiB floor stays the least for
 the rest of the suite. The Model is one of the release's Model list in model.json, fitted to this server: the
 operator's pick of the ones «Revisar» offers — the fit rule's, which budgets speech first — or the preselected one,
-E2B on a CPU-only server. It is pulled by its tag and kept only at its pinned
+E2B on a CPU-only server and on an NVIDIA GPU the biggest its memory holds. It is pulled by its tag and kept only at its pinned
 digest, and the suite builds from it, under a tag of the server alone, the model the engine answers with: as many
 threads as the CPUs the suite may run on, which the engine's runner uses only when the model says so — it counts every
 CPU it can see otherwise, and no limit on its container changes what it counts. Nextcloud's OpenAI-compatible connector
@@ -115,7 +115,7 @@ ENGINE_GB = 7
 # carries it; this step's upgrade path below stays the previous release's.
 MINIMUM_SERVER_GIB = 12
 WAIT = 2 * 60  # seconds Ollama may take to answer once its container started
-# What «Revisar» says the server offers the model, by the GPU the suite port found.
+# What «Revisar» says the server offers the model, by the vendor of the GPU the suite port found.
 FOUND = {
     "nvidia": "El servidor tiene una GPU NVIDIA con su NVIDIA Container Toolkit: «IA» la usará.",
     "dri": "El servidor tiene una GPU AMD o Intel: «IA» la usará.",
@@ -268,26 +268,38 @@ def fits(hardware):
     )
 
 
+def vendor(gpu):
+    """The vendor of the GPU the suite port found, "nvidia" or "dri"; None with none."""
+    return gpu and gpu["vendor"]
+
+
+def gpu_holds(gpu, model):
+    """Whether the Model's need fits in the GPU's own memory."""
+    return gpu is not None and model["memory_gib"] <= gpu["memory_gib"]
+
+
 def fitting(hardware, gpu):
     """The Models the fit rule allows on this server, as «Revisar» offers them: speech is budgeted first — its
-    cap counted whenever the memory rule runs it — and a Model fits when the suite's floor, that cap and the
-    Model's need, from its published requirements, fit in the server's memory. The GPU-only Models wait for the
-    GPU's own rule (#237): a CPU-and-GPU Model is offered wherever the server can hold it."""
+    cap counted whenever the memory rule runs it. A CPU Model fits when the suite's floor, that cap and the
+    Model's need, from its published requirements, fit in the server's memory. On a GPU, a Model also fits when its
+    need fits in the GPU's memory, on a server that reaches the minimum, which holds the suite and speech."""
     speech = SPEECH_CAP_GIB if speech_on(hardware["memory_gib"]) else 0
     return [
         model
         for model in MODELS
-        if not model["gpu_only"]
-        and SUITE_MEMORY_GIB + speech + model["memory_gib"] <= hardware["memory_gib"]
+        if (
+            not model["gpu_only"]
+            and SUITE_MEMORY_GIB + speech + model["memory_gib"]
+            <= hardware["memory_gib"]
+        )
+        or (fits(hardware) and gpu_holds(gpu, model))
     ]
 
 
 def preselected(models, gpu):
-    """The Model «Revisar» preselects among the fitting ones: on a CPU-only server E2B — the smallest, whose
-    answers arrive in time — and on a GPU the biggest."""
-    if gpu is None and E2B in models:
-        return E2B
-    return max(models, key=lambda model: model["memory_gib"])
+    """The Model «Revisar» preselects among the fitting ones: the biggest the GPU's memory holds, for the list runs
+    from the smallest to the biggest, and with none E2B — the smallest, whose answers arrive in time on a CPU."""
+    return next((model for model in reversed(models) if gpu_holds(gpu, model)), E2B)
 
 
 def chosen(hardware, gpu, pick):
@@ -368,7 +380,7 @@ def run(context):
         # no Speech model — the server is below the Model's minimum — and no app.
         suite.switch_ollama(
             {
-                "gpu": suite.gpu(),
+                "gpu": vendor(suite.gpu()),
                 "memory_gib": hardware["memory_gib"] - SUITE_MEMORY_GIB,
             }
         )
@@ -395,7 +407,7 @@ def run(context):
         context.log(NO_SPEECH.format(hardware["memory_gib"], SPEECH_MEMORY_GIB))
     suite.switch_ollama(
         {
-            "gpu": suite.gpu(),
+            "gpu": vendor(suite.gpu()),
             "memory_gib": hardware["memory_gib"]
             - SUITE_MEMORY_GIB
             - (SPEECH_CAP_GIB if wanted else 0),
