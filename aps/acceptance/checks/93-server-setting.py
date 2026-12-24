@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 # SPDX-FileCopyrightText: 2026 APS Conecta
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""allow_local_remote_servers has Nextcloud's default, which the checks before this one ran the suite's services with,
-and keeps it over a restart of Nextcloud's container; a value an administrator sets is kept over one too. notify_push's
-own self-test passes with the default. The check leaves the default."""
+"""allow_local_remote_servers has Nextcloud's default, on a clean machine and on an upgraded server, and keeps it over a
+restart of Nextcloud's container; a value an administrator sets is kept over one too. notify_push's own self-test passes
+with the default. On a clean machine the checks before this one ran the suite's services with it. The check leaves the
+default."""
 
 import sys
 import time
