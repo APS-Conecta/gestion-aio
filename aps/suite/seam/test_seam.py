@@ -24,6 +24,12 @@ VERSION = r"<version>(\d+)\.(\d+)\.(\d+)<"
 # Nextcloud 34.0.5, the version of the upstream image our thin image builds on (Containers/nextcloud/Dockerfile).
 IMAGE = "nextcloud:34.0.5-apache@sha256:d8ad0b77c863611b9fab6e72a82a5d35fbcb218b660f9f20fec9941a50806281"
 APP = "aps_suite"
+LOCALE = {
+    "default_language": "es",
+    "force_language": "es",
+    "default_locale": "es_CL",
+    "default_phone_region": "CL",
+}
 OCS = "http://localhost/ocs/v2.php"
 
 
@@ -126,7 +132,7 @@ class SuiteSeam(unittest.TestCase):
     def setUp(self):
         for key in ("steps", "set", "timezone"):
             self.occ("config:app:delete", APP, key, check=False)
-        for key in ("default_timezone", "logtimezone"):
+        for key in ("default_timezone", "logtimezone", *LOCALE):
             self.occ("config:system:delete", key, check=False)
 
     def zone(self):
@@ -161,6 +167,22 @@ class SuiteSeam(unittest.TestCase):
             (self.zone(), self.occ("config:system:get", "logtimezone").strip()),
         )
 
+    def test_a_fresh_instance_gets_spanish_with_chiles_formats(self):
+        self.occ("aps_suite:steps")
+        self.assertEqual(
+            LOCALE,
+            {key: self.occ("config:system:get", key).strip() for key in LOCALE},
+        )
+
+    def test_an_administrators_locale_is_kept_when_the_steps_run_again(self):
+        self.occ("aps_suite:steps")
+        self.occ("config:system:set", "default_locale", "--value=es_ES")
+        self.occ("config:app:delete", APP, "steps")
+        self.occ("aps_suite:steps")
+        self.assertEqual(
+            "es_ES", self.occ("config:system:get", "default_locale").strip()
+        )
+
     def test_an_untouched_instance_moves_to_a_newer_default(self):
         self.occ("aps_suite:steps")
         self.release("0002-newer")
@@ -179,7 +201,7 @@ class SuiteSeam(unittest.TestCase):
         self.release("0004-first", "0005-second")
         self.assertEqual("0005-second", self.zone())
         self.assertEqual(
-            ["0001-timezone", "0004-first", "0005-second"],
+            ["0001-timezone", "0002-locale", "0004-first", "0005-second"],
             json.loads(self.occ("config:app:get", APP, "steps")),
         )
 
