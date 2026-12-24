@@ -28,6 +28,7 @@ on:
       - aps/deis/**
       - aps/images/**
       - aps/name-service/**
+      - aps/pins.json
       - aps/provisionador/**
       - aps/release/**
       - aps/theme/**
@@ -128,7 +129,8 @@ jobs:
           TAG: ${{ steps.release.outputs.tag }}
           COMMIT: ${{ steps.release.outputs.commit }}
         run: |
-          pinned="$(BUILD_FLAGS="--build-context suite=aps/suite --build-arg SUITE_VERSION=${TAG#v}" \
+          python3 -I aps/release/apps.py aps/pins.json aps/provisionador/apps.pub "$RUNNER_TEMP/apps"
+          pinned="$(BUILD_FLAGS="--build-context suite=aps/suite --build-context apps=$RUNNER_TEMP/apps --build-arg SUITE_VERSION=${TAG#v}" \
             aps/release/build-image.sh "$NEXTCLOUD" aps/images/nextcloud/Dockerfile aps/images/nextcloud "$TAG" "$COMMIT")"
           echo "pinned=$pinned" >> "$GITHUB_OUTPUT"
       - name: Build the thin Borg image

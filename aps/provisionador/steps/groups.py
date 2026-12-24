@@ -1,7 +1,6 @@
 # SPDX-FileCopyrightText: 2026 APS Conecta
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""The groups: the staff-wide group, the four categories and the roles every establishment shares, by the ids and names
-teams.py gives them."""
+"""The groups teams.py declares, by the ids and names it gives them."""
 
 import json
 

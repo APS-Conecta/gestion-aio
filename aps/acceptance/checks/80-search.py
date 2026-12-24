@@ -4,8 +4,7 @@
 """Full-text search as staff use it: a person whose username has a dot, as cargo accounts' do, uploads a document
 after the install, and Nextcloud's search finds it through full-text search by a word only its text holds. Vanilla's
 index job indexes it; AIO's cron runs that job every 12 minutes, and the check runs it at once instead of waiting. The
-person then searches that word from the top bar, and full-text search lists the document there. The browser step waits on the search's state — its «Buscando …» note clears before
-its results are read — and carries the page's console story, printed when it fails (#216)."""
+person then searches that word from the top bar, and full-text search lists the document there. The browser step waits on the search's state, its results section, and carries the page's console story, printed when it fails (#216)."""
 
 import io
 import json
@@ -19,6 +18,7 @@ sys.path[:0] = [
     str(Path(__file__).resolve().parents[1]),
     str(Path(__file__).resolve().parents[2] / "provisionador"),
 ]
+import searches
 from browser import (
     as_person,
     chromium,
@@ -100,17 +100,26 @@ while True:
 with chromium() as browser:
     page = signed_in(browser, suite, USER, password)
     console = faults(page)
+    asked = {}  # each unified-search request the page sends: its start time, status and end time
+    page.on("request", lambda request: searches.asked_request(asked, request))
+    page.on("response", lambda response: searches.answered(asked, response))
     try:
         page.click(".unified-search-input__button")  # the top bar's search
         page.get_by_role("dialog").get_by_role("textbox").first.fill(word)
-        # The search's state, not a clock (#151, #216): its «Buscando …» note clears before
-        # its results are read, so a stalled search fails naming the stall.
-        expect(page.get_by_text("Buscando …")).to_be_hidden(timeout=90_000)
-        expect(page.locator(f'[aria-labelledby="{HEADING}"]')).to_contain_text(
-            FILE, timeout=60_000
-        )
+        # The search's state, not a clock (#151, #216, #223): the results section appears, or the failure says
+        # whether a request got no answer (the search stalled) or every one answered (the section never rendered).
+        try:
+            expect(page.locator(f'[aria-labelledby="{HEADING}"]')).to_contain_text(
+                FILE, timeout=90_000
+            )
+        except AssertionError as error:
+            raise AssertionError(searches.verdict(asked)) from error
         expect(page.locator(f"#{HEADING}")).to_have_text("Búsqueda de texto completo")
     except AssertionError:
+        print(
+            f"the page's unified-search requests: {searches.report(asked)}",
+            file=sys.stderr,
+        )
         print(f"the page's console, as the search failed: {console}", file=sys.stderr)
         raise
     if console:
