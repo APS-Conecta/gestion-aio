@@ -379,7 +379,9 @@ echo \AIO\DependencyInjection::GetContainer()->get(\AIO\Data\ConfigurationManage
 # from the JSON object on stdin: on, the named container joins AIO's community containers — with AIO's NVIDIA switch
 # as the GPU found asks and its memory cap among AIO's secrets when it takes one — and AIO's own code recreates and
 # starts it, as AIO's start does; off, it stops, AIO removes it, keeping its volume, and it leaves the list. AIO's
-# start, every night too, then starts it with the suite only while it is listed.
+# start, every night too, then starts it with the suite only while it is listed. «ollama» has a definition per image,
+# «ollama» and «ollama-rocm», which carry one container name and one volume: the one the list holds is the one removed,
+# and the one the input names ("definition") is the one created.
 SWITCH_CONTAINER = r"""
 ini_set('display_errors', 'stderr');
 require '/var/www/docker-aio/php/vendor/autoload.php';
@@ -390,8 +392,10 @@ $fetcher = $di->get(\AIO\ContainerDefinitionFetcher::class);
 $in = json_decode(stream_get_contents(STDIN), true, 4, JSON_THROW_ON_ERROR);
 $name = $in['container'];
 $id = 'nextcloud-aio-' . $name;
-$others = array_values(array_filter($config->aioCommunityContainers, fn($c) => $c !== '' && $c !== $name));
-if (in_array($name, $config->aioCommunityContainers, true)) {
+$definition = $in['definition'] ?? $name;
+$definitions = $name === 'ollama' ? ['ollama', 'ollama-rocm'] : [$name];
+$others = array_values(array_filter($config->aioCommunityContainers, fn($c) => $c !== '' && !in_array($c, $definitions, true)));
+if (array_intersect($definitions, $config->aioCommunityContainers)) {
     $container = $fetcher->GetContainerById($id);
     $docker->StopContainer($container);
     $docker->DeleteContainer($container);
@@ -412,7 +416,7 @@ if (isset($in['memory'])) {
         $this->set('secrets', array_merge($this->get('secrets', []), [$secret => $memory]));
     })->call($config, strtoupper($name) . '_MEMORY_LIMIT', $in['memory']);
 }
-$config->aioCommunityContainers = [...$others, $name];
+$config->aioCommunityContainers = [...$others, $definition];
 $container = $fetcher->GetContainerById($id);
 $docker->CreateVolumes($container);
 $docker->PullImage($container, true);
@@ -1377,9 +1381,9 @@ class Suite:
                 time.sleep(5)
 
     def switch_ollama(self, settings):
-        """«IA»'s container on, with these settings, the GPU found ("gpu") and the memory cap ("memory_gib"),
-        or, with None, off: it stops and AIO no longer runs it, and its volume, with the models, stays. AIO's own code
-        pulls its pinned image, which can take minutes."""
+        """«IA»'s container on, with these settings, the vendor of the GPU found ("gpu"), which for "amd" takes the ROCm
+        image's definition, and the memory cap ("memory_gib"), or, with None, off: it stops and AIO no longer runs it,
+        and its volume, with the models, stays. AIO's own code pulls its pinned image, which can take minutes."""
         on = settings is not None
         self.mastercontainer(
             "php",
@@ -1388,6 +1392,9 @@ class Suite:
             stdin=json.dumps(
                 {
                     "container": "ollama",
+                    "definition": (
+                        "ollama-rocm" if on and settings["gpu"] == "amd" else "ollama"
+                    ),
                     "on": on,
                     "nvidia": on and settings["gpu"] == "nvidia",
                     "memory": str(settings["memory_gib"] * 2**30) if on else "",

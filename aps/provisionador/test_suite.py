@@ -16,6 +16,8 @@ from unittest import mock
 
 import suite
 
+REPO = Path(__file__).resolve().parents[2]
+
 
 class Answer:
     """The name service's answer to a request that succeeded, carrying `body` as its JSON."""
@@ -343,6 +345,119 @@ class AmdGpu(unittest.TestCase):
         ):
             with self.subTest(label):
                 self.assertIsNone(self.gpu(*cards, kfd=kfd))
+
+
+# AIO's services as SWITCH_CONTAINER reaches them, standing in for the mastercontainer's: the community containers AIO
+# runs come in on argv, and what the script does to Docker is printed, then the list it leaves.
+AIO_STAND_IN = r"""<?php
+namespace AIO { class DependencyInjection { static function GetContainer() { return new \Services(); } } }
+namespace {
+    class Config {
+        public $aioCommunityContainers;
+        private $kept = [];
+        function set($key, $value) { $this->kept[$key] = $value; }
+        function get($key, $default) { return $this->kept[$key] ?? $default; }
+    }
+    class Docker { function __call($method, $args) { echo "$method $args[0]\n"; } }
+    class Fetcher {
+        function __construct(private Config $config) {}
+        function GetContainerById($id) { return "$id of " . implode(',', $this->config->aioCommunityContainers); }
+    }
+    class Services {
+        function get($class) {
+            global $config, $docker, $fetcher;
+            return match ($class) { 'AIO\Data\ConfigurationManager' => $config, 'AIO\Docker\DockerActionManager' => $docker,
+                'AIO\ContainerDefinitionFetcher' => $fetcher };
+        }
+    }
+    $config = new Config(); $config->aioCommunityContainers = json_decode($argv[1]);
+    $docker = new Docker(); $fetcher = new Fetcher($config);
+    register_shutdown_function(fn() => print('list ' . implode(',', $config->aioCommunityContainers) . "\n"));
+"""
+
+
+class OllamaEngine(unittest.TestCase):
+    """«IA»'s engine as AIO runs it: one definition per image, «ollama» and «ollama-rocm», under one container name
+    and one volume, so a switch leaves one engine running and the downloaded models in place."""
+
+    @staticmethod
+    def definition(name):
+        path = REPO / "community-containers" / name / f"{name}.json"
+        return json.loads(path.read_text(encoding="utf-8"))["aio_services_v1"]
+
+    def switch(self, listed, settings):
+        """What the real port's switch does to Docker and to the community containers `listed`, run by PHP over
+        stand-ins of AIO's services."""
+        port = mock.Mock()
+        suite.Suite.switch_ollama(port, settings)
+        (_, _, script), kwargs = port.mastercontainer.call_args
+        body = "\n".join(line for line in script.splitlines() if "autoload" not in line)
+        with tempfile.TemporaryDirectory() as tmp:
+            file = Path(tmp) / "switch.php"
+            file.write_text(f"{AIO_STAND_IN}{body}\n}}\n", encoding="utf-8")
+            return subprocess.run(
+                ["php", str(file), json.dumps(listed)],
+                input=kwargs["stdin"],
+                capture_output=True,
+                text=True,
+                check=True,
+            ).stdout.splitlines()
+
+    def test_an_amd_gpu_gets_ollama_s_pinned_rocm_image_and_the_devices_rocm_needs_and_no_other_does(
+        self,
+    ):
+        (standard,), (rocm,) = self.definition("ollama"), self.definition("ollama-rocm")
+        # ollama/ollama:0.40.16-rocm, the version the standard image is pinned to; the devices are the ones of
+        # `docker run` for AMD GPUs in Ollama's docs/docker.mdx at v0.40.16.
+        self.assertEqual(
+            (rocm["image"], rocm["image_tag"]),
+            (
+                "ollama/ollama",
+                "sha256:85b3c895222b1ddc9d63c40b20fc74f37a37593dcbbdfbf28910a925e43ead00",
+            ),
+        )
+        self.assertEqual(rocm["devices"], ["/dev/kfd", "/dev/dri"])
+        # Ollama enables Vulkan on any GPU device its container can reach, an integrated GPU's too.
+        self.assertNotIn("devices", standard)
+        differing = ("display_name", "image_tag", "devices", "enable_nvidia_gpu")
+        self.assertEqual(
+            {k: v for k, v in rocm.items() if k not in differing},
+            {k: v for k, v in standard.items() if k not in differing},
+        )
+
+    def test_the_switch_leaves_one_engine_under_the_definition_the_gpu_asks_for(self):
+        for listed, gpu, left in (
+            (["caddy"], None, "caddy,ollama"),
+            (["caddy"], "amd", "caddy,ollama-rocm"),
+            (["caddy", "ollama"], "amd", "caddy,ollama-rocm"),
+            (["caddy", "ollama-rocm"], "nvidia", "caddy,ollama"),
+            (["caddy", "ollama-rocm"], None, "caddy,ollama"),
+            (["caddy", "ollama-rocm"], "amd", "caddy,ollama-rocm"),
+        ):
+            with self.subTest((listed, gpu)):
+                done = self.switch(listed, {"gpu": gpu, "memory_gib": 8})
+                # The engine AIO ran is stopped and removed, by the one name both definitions carry, before the
+                # other's is created: its volume, with the models, is not touched.
+                running = [
+                    f"{step} nextcloud-aio-ollama of {','.join(listed)}"
+                    for step in ("StopContainer", "DeleteContainer")
+                    if {"ollama", "ollama-rocm"} & set(listed)
+                ]
+                self.assertEqual(done[: len(running)], running)
+                self.assertEqual(
+                    [line for line in done if line.startswith("CreateContainer")],
+                    [f"CreateContainer nextcloud-aio-ollama of {left}"],
+                )
+                self.assertEqual(done[-1], f"list {left}")
+
+    def test_off_removes_whichever_engine_is_listed(self):
+        for engine in ("ollama", "ollama-rocm"):
+            with self.subTest(engine):
+                done = self.switch(["caddy", engine], None)
+                self.assertIn(
+                    f"DeleteContainer nextcloud-aio-ollama of caddy,{engine}", done
+                )
+                self.assertEqual(done[-1], "list caddy")
 
 
 if __name__ == "__main__":

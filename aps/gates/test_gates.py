@@ -591,6 +591,37 @@ class PinsGate(unittest.TestCase):
                     f"{path}: c1 runs ollama/ollama:0.40.16, not pinned by digest", out
                 )
 
+    def test_an_amd_server_s_engine_image_is_held_to_the_pin_as_the_standard_one_is(
+        self,
+    ):
+        """The committed keep-list declares the ROCm definition the engine runs on a dedicated AMD GPU, so its image,
+        left at a tag, fails the gate naming its file and container."""
+        keep = (REPO / "aps/keep-list.txt").read_text(encoding="utf-8")
+        files = {
+            "aps/keep-list.txt": keep,
+            "php/containers.json": (REPO / "php/containers.json").read_text(
+                encoding="utf-8"
+            ),
+        }
+        for line in keep.splitlines():
+            if line.startswith("community-containers/"):
+                path = REPO / line.split()[0]
+                for found in sorted(path.glob("*.json")) if path.is_dir() else [path]:
+                    files[str(found.relative_to(REPO))] = found.read_text(
+                        encoding="utf-8"
+                    )
+        rocm = "community-containers/ollama-rocm/ollama-rocm.json"
+        code, out = self.gate(**files)
+        self.assertEqual(code, 0, out)
+        unpinned = json.loads(files[rocm])
+        unpinned["aio_services_v1"][0]["image_tag"] = "0.40.16-rocm"
+        code, out = self.gate(**{**files, rocm: json.dumps(unpinned)})
+        self.assertEqual(code, 1, out)
+        self.assertIn(
+            f"{rocm}: nextcloud-aio-ollama runs ollama/ollama:0.40.16-rocm, not pinned by digest",
+            out,
+        )
+
     def test_a_bare_model_tag_or_a_model_without_its_digest_fails_naming_it(self):
         for model, digest in (
             ("gemma4:e2b", None),
