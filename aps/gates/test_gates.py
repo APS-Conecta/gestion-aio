@@ -1464,6 +1464,7 @@ class CiQueueGate(unittest.TestCase):
         needle = (
             "if: env.TEST_BUILD == 'true'\n        env:\n"
             "          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}\n"
+            "          GH_TOKEN: ${{ github.token }}\n"
             "        run: aps/name-service/queue.sh take acceptance 200"
         )
         code, out = self.gate(
