@@ -26,6 +26,7 @@ step="$(basename "$2" .php)"
 lock=unlocked; [ ! -e "$CONFIG/data/daily_backup_running" ] || lock=locked
 echo "$step $lock failed=${BACKUP_FAILED:-} held=${UPDATE_HELD_BACK:-}" >> "$JOURNAL"
 [ "$step" != CreateBackup ] || exit "${BACKUP_STEP:-0}"
+[ "$step" != StartContainers ] || exit "${START_STEP:-0}"
 [ "$step $WATCHTOWER" != "UpdateMastercontainer 1" ] || kill "$PPID"
 """
 
@@ -103,6 +104,16 @@ class Night(unittest.TestCase):
                         "BackupNotification unlocked failed=1 held=1",
                     ],
                 )
+
+    def test_a_failed_backup_whose_images_are_missing_pulls_them_and_starts(self):
+        self.assertEqual(
+            self.night(BORG_EXIT="1", START_STEP="255")[1:],
+            [
+                "StartContainers unlocked failed=1 held=1",
+                "StartAndUpdateContainers unlocked failed=1 held=",
+                "BackupNotification unlocked failed=1 held=",
+            ],
+        )
 
     def test_with_updates_paused_a_failed_backup_brings_the_suite_back_with_none_held(
         self,

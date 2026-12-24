@@ -144,7 +144,9 @@ if [ "$AUTOMATIC_UPDATES" = 1 ]; then
 else
     if [ "$START_CONTAINERS" = 1 ]; then
         echo "Starting containers without updating them..."
-        su-exec www-data php /var/www/docker-aio/php/src/Cron/StartContainers.php
+        # APS: a mastercontainer that is already newer than the suite names images this server does not have yet
+        su-exec www-data php /var/www/docker-aio/php/src/Cron/StartContainers.php \
+            || { UPDATE_HELD_BACK=''; su-exec www-data php /var/www/docker-aio/php/src/Cron/StartAndUpdateContainers.php; }
     fi
 fi
 
