@@ -3394,11 +3394,18 @@ class EstadisticaForSome(UpgradeTest):
 
     def test_without_the_app_its_settings_are_not_delegated_and_the_step_names_it(self):
         self.suite.store.discard("estadistica")
-        # settings written for it do not install it
-        self.suite.absent.add("estadistica")
-        self.claim()
-        self.install(optional=[REM_APP])
-        status, reason = self.steps(self.until("failed"))[REM_STEP]
+        occ = self.suite.occ
+
+        def occ_without_the_app(*args, **kwargs):
+            # settings written for the app do not install it: Nextcloud has no code to enable
+            if args == ("app:enable", "estadistica"):
+                raise provisionador.Unreachable(args)
+            return occ(*args, **kwargs)
+
+        with mock.patch.object(self.suite, "occ", occ_without_the_app):
+            self.claim()
+            self.install(optional=[REM_APP])
+            status, reason = self.steps(self.until("failed"))[REM_STEP]
         self.assertEqual(status, "failed")
         self.assertIn("«Estadística»", reason)
         self.assertEqual(self.delegations(), [])

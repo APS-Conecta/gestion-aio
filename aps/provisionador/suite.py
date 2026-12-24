@@ -1862,7 +1862,6 @@ class FakeSuite:
         self.app_key = ""  # the app key the suite ships; the tests sign their App releases with their own
         self.app_releases = {}  # GitHub's App releases, by repo, newest first: {tag: {file name: bytes}}
         self.store = set()  # the ids of the apps the open app store offers
-        self.absent = set()  # the ids of apps Nextcloud has no code for, whatever settings were written for them
         self.unpacked = []  # each app id and tarball unpacked into custom_apps, in turn
         self.api_calls = 0  # the calls to GitHub's API
         self.themes = {}  # each theme folder in Nextcloud's themes folder: its files by their path in it
@@ -2127,9 +2126,7 @@ class FakeSuite:
         if args == ("status", "--output=json"):
             return json.dumps({"installed": True, "version": f"{self.nextcloud}.0.0.0"})
         if args[0] == "app:enable" and len(args) == 2:
-            if args[1] in self.absent or (
-                args[1] not in self.apps and args[1] not in self.store
-            ):
+            if args[1] not in self.apps and args[1] not in self.store:
                 raise Unreachable(OCC_FAILED.format(" ".join(args)))
             if self.apps.setdefault(args[1], {}).get("enabled") != "yes":
                 self.outdated.discard(
