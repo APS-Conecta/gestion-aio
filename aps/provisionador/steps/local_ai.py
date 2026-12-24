@@ -144,6 +144,7 @@ SILENT = "«IA» no responde. Presiona «Reintentar» en unos minutos; si vuelve
 PULLING = "«IA»: se descarga el modelo {}; puede tardar varios minutos."
 PULLED = "«IA»: descarga del modelo {}: {} %."
 PULL_RETRY = "«IA»: la descarga del modelo {} se cortó; se reintenta."
+SWITCH_RETRY = "«IA»: la descarga de su contenedor se cortó; se reintenta."
 PULL_TRIES = 5  # attempts at a model's download before the step fails
 PULL_PAUSE = 30  # seconds between two attempts
 PULL_STEP = 10  # percent between two lines of the download's progress
@@ -225,11 +226,24 @@ KEPT = {
 }
 
 
+def retried(context, attempt, again):
+    """What `attempt` returns; an Unreachable one is tried again after PULL_PAUSE seconds, PULL_TRIES attempts in all,
+    with `again` in the log, and the last failure ends the step."""
+    for number in range(PULL_TRIES):
+        try:
+            return attempt()
+        except Unreachable:
+            if number == PULL_TRIES - 1:
+                raise
+            context.log(again)
+            time.sleep(PULL_PAUSE)
+
+
 def download(context, model):
-    """Ollama pulls the model, a line in the log at each PULL_STEP percent; a cut download is tried again, PULL_TRIES
-    attempts in all, and the last failure ends the step."""
+    """Ollama pulls the model, a line in the log at each PULL_STEP percent; a cut download is tried again."""
     context.log(PULLING.format(model))
-    for attempt in range(PULL_TRIES):
+
+    def pull():
         shown = 0
 
         def progress(percent):
@@ -238,13 +252,14 @@ def download(context, model):
                 shown = bucket
                 context.log(PULLED.format(model, shown))
 
-        try:
-            return context.suite.pull(model, progress)
-        except Unreachable:
-            if attempt == PULL_TRIES - 1:
-                raise
-            context.log(PULL_RETRY.format(model))
-            time.sleep(PULL_PAUSE)
+        return context.suite.pull(model, progress)
+
+    return retried(context, pull, PULL_RETRY.format(model))
+
+
+def start(context, settings):
+    """«IA»'s container on: AIO pulls its image, and a pull cut short is tried again."""
+    retried(context, lambda: context.suite.switch_ollama(settings), SWITCH_RETRY)
 
 
 def held(suite):
@@ -394,11 +409,12 @@ def run(context):
         context.log(BELOW.format(hardware["memory_gib"], MINIMUM_SERVER_GIB))
         # The previous release's engine alone: the cap, the pin and the connector at the settings that release left,
         # no Speech model — the server is below the Model's minimum — and no app.
-        suite.switch_ollama(
+        start(
+            context,
             {
                 "gpu": suite.gpu(),
                 "memory_gib": hardware["memory_gib"] - SUITE_MEMORY_GIB,
-            }
+            },
         )
         models = until(lambda: held(suite), lambda found: found is not None, WAIT)
         if models is None:
@@ -420,13 +436,14 @@ def run(context):
         not wanted
     ):  # the AI still works: the skip is no failure, and the install summary says why
         context.log(NO_SPEECH.format(hardware["memory_gib"], SPEECH_MEMORY_GIB))
-    suite.switch_ollama(
+    start(
+        context,
         {
             "gpu": suite.gpu(),
             "memory_gib": hardware["memory_gib"]
             - SUITE_MEMORY_GIB
             - (SPEECH_CAP_GIB if wanted else 0),
-        }
+        },
     )
     suite.switch_speech({"memory_gib": SPEECH_CAP_GIB} if wanted else None)
     models = until(lambda: held(suite), lambda found: found is not None, WAIT)

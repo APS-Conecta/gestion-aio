@@ -5920,6 +5920,17 @@ class LocalAI(InstallTest):
         retries = self.texts(install).count(local_ai.PULL_RETRY.format(PIN["model"]))
         self.assertEqual(retries, local_ai.PULL_TRIES - 1)
 
+    def test_a_cut_image_pull_of_the_ai_container_is_tried_again_without_the_operator(
+        self,
+    ):
+        self.suite.switch_failures = local_ai.PULL_TRIES - 1
+        with mock.patch.object(local_ai, "PULL_PAUSE", 0):
+            install = self.on(memory_gib=16)
+        self.assertEqual(self.steps(install)["IA"], ("green", None))
+        self.assertEqual(self.suite.pulls, [PIN["model"]])
+        retries = self.texts(install).count(local_ai.SWITCH_RETRY)
+        self.assertEqual(retries, local_ai.PULL_TRIES - 1)
+
     def test_a_download_that_keeps_failing_ends_the_step_and_reintentar_runs_it_again(
         self,
     ):

@@ -1797,6 +1797,7 @@ class FakeSuite:
         self.pulled = {}  # the models Ollama holds in its volume, each tag with its digest
         self.pulls = []  # each model Ollama pulled to the end, in turn
         self.pull_failures = 0  # the pulls that fail before one succeeds
+        self.switch_failures = 0  # the starts of «IA» that fail before one succeeds
         self.pull_percents = (5, 40, 100)  # what a pull reports as it goes
         self.derives = []  # each model Ollama was asked to build from the pin, in turn: (its tag, its threads)
         self.switched = (
@@ -1973,6 +1974,9 @@ class FakeSuite:
         """«IA»'s container, as AIO creates and starts it with the settings, or stops and removes it, its volume
         kept."""
         self._outage_guard()
+        if settings is not None and self.switch_failures:
+            self.switch_failures -= 1
+            raise Unreachable(SUITE_DOWN)
         self.ollama = settings
         if settings is None:
             self.states.pop(OLLAMA, None)
