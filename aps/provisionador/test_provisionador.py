@@ -6992,7 +6992,12 @@ class CustomMenu(InstallTest):
         self.claim()
         self.install()
         self.until("done")
-        violet = ("config:app:set", "aps_suite", "menu_color", f"--value={TOKENS['--aps-violet-dark']}")
+        violet = (
+            "config:app:set",
+            "aps_suite",
+            "menu_color",
+            f"--value={TOKENS['--aps-violet-dark']}",
+        )
         self.assertLess(
             self.suite.commands.index(violet),
             self.suite.commands.index(("aps_suite:steps",)),
