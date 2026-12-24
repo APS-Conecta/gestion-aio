@@ -25,6 +25,8 @@ VERSION = r"<version>(\d+)\.(\d+)\.(\d+)<"
 IMAGE = "nextcloud:34.0.5-apache@sha256:d8ad0b77c863611b9fab6e72a82a5d35fbcb218b660f9f20fec9941a50806281"
 APP = "aps_suite"
 OCS = "http://localhost/ocs/v2.php"
+MENU_APP = "side_menu"
+MENU_KEYS = ("background-color", "background-color-to")
 
 
 def docker(*args, stdin=None, env=None, check=True):
@@ -124,8 +126,10 @@ class SuiteSeam(unittest.TestCase):
         return user
 
     def setUp(self):
-        for key in ("steps", "set", "timezone"):
+        for key in ("steps", "set", "timezone", "menu_color"):
             self.occ("config:app:delete", APP, key, check=False)
+        for key in MENU_KEYS:
+            self.occ("config:app:delete", MENU_APP, key, check=False)
         for key in ("default_timezone", "logtimezone"):
             self.occ("config:system:delete", key, check=False)
 
@@ -142,12 +146,22 @@ class SuiteSeam(unittest.TestCase):
                 f"return static fn (Settings $s) => $s->system('default_timezone', '{step}');"
             )
             self.addCleanup(file.unlink)
+        self.upgrade()
+
+    def upgrade(self):
+        """A higher version, run by Nextcloud's upgrade."""
         info = self.app / APP / "appinfo/info.xml"
         text = info.read_text()
         info.write_text(
             re.sub(VERSION, lambda m: f"<version>{m[1]}.{m[2]}.{int(m[3]) + 1}<", text)
         )
         self.occ("upgrade")
+
+    def menu(self):
+        return tuple(
+            self.occ("config:app:get", MENU_APP, key, check=False).strip()
+            for key in MENU_KEYS
+        )
 
     def test_a_fresh_instance_gets_the_default_timezone(self):
         self.occ("aps_suite:steps")
@@ -179,9 +193,29 @@ class SuiteSeam(unittest.TestCase):
         self.release("0004-first", "0005-second")
         self.assertEqual("0005-second", self.zone())
         self.assertEqual(
-            ["0001-timezone", "0004-first", "0005-second"],
+            ["0001-timezone", "0002-menu", "0004-first", "0005-second"],
             json.loads(self.occ("config:app:get", APP, "steps")),
         )
+
+    def test_a_fresh_instance_paints_the_menu_in_the_colour_handed_to_the_suite_app(
+        self,
+    ):
+        self.occ("config:app:set", APP, "menu_color", "--value=#2468ac")
+        self.occ("aps_suite:steps")
+        self.assertEqual(("#2468ac",) * 2, self.menu())
+
+    def test_an_administrators_menu_colour_is_kept_when_a_newer_step_changes_it(self):
+        self.occ("config:app:set", APP, "menu_color", "--value=#2468ac")
+        self.occ("aps_suite:steps")
+        self.occ("config:app:set", MENU_APP, "background-color", "--value=#123456")
+        step = self.app / APP / "lib/Steps/0090-newer-menu.php"
+        step.write_text(
+            "<?php use OCA\\ApsSuite\\Migration\\Settings;"
+            "return static fn (Settings $s) => $s->app('side_menu', 'background-color', '#abcdef');"
+        )
+        self.addCleanup(step.unlink)
+        self.upgrade()
+        self.assertEqual("#123456", self.menu()[0])
 
     def test_the_app_is_enabled(self):
         self.assertIn(APP, json.loads(self.occ("app:list", "--output=json"))["enabled"])

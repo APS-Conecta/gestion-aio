@@ -840,7 +840,6 @@ AIO_SIDE = {
     "Archivo de contraseñas",
 }
 SECURITY = "Sesiones y registro de auditoría"
-MENU = "Menú personalizado"
 THEME = "Tema y marca"
 
 
@@ -6984,20 +6983,22 @@ class Branding(InstallTest):
 
 
 class CustomMenu(InstallTest):
-    """The custom menu wears the brand's dark violet once its step ensured its app; without the app, its step and the
-    apps step fail naming it, and nothing else waits for it."""
+    """The install hands the brand's dark violet to the Suite app, whose step paints the custom menu; without the menu's
+    app, the apps step fails naming it, and nothing else waits for it."""
 
-    def test_the_custom_menu_takes_the_brand_token_files_dark_violet(self):
+    def test_the_brand_token_files_dark_violet_is_handed_to_the_suite_app_before_its_steps_run(
+        self,
+    ):
         self.claim()
         self.install()
         self.until("done")
-        menu = self.suite.apps["side_menu"]
-        self.assertEqual(
-            (menu["background-color"], menu["background-color-to"]),
-            (TOKENS["--aps-violet-dark"],) * 2,
+        violet = ("config:app:set", "aps_suite", "menu_color", f"--value={TOKENS['--aps-violet-dark']}")
+        self.assertLess(
+            self.suite.commands.index(violet),
+            self.suite.commands.index(("aps_suite:steps",)),
         )
 
-    def test_without_its_app_the_menu_and_the_apps_step_fail_naming_it_and_every_other_step_goes_on(
+    def test_without_its_app_the_apps_step_fails_naming_it_and_every_other_step_goes_on(
         self,
     ):
         fork = apps.BY_ID["side_menu"]
@@ -7005,12 +7006,9 @@ class CustomMenu(InstallTest):
         self.claim()
         self.install()
         steps = self.steps(install := self.until("failed"))
-        for step in (APPS_STEP, MENU):
-            self.assertEqual(steps[step][0], "failed", step)
-            self.assertIn(
-                f"«{apps.BY_ID['side_menu']['name']}»: ", steps[step][1], step
-            )
-        self.assertEqual(self.named(install, "green"), set(steps) - {APPS_STEP, MENU})
+        self.assertEqual(steps[APPS_STEP][0], "failed")
+        self.assertIn(f"«{fork['name']}»: ", steps[APPS_STEP][1])
+        self.assertEqual(self.named(install, "green"), set(steps) - {APPS_STEP})
         self.assertNotIn(
             "side_menu", self.suite.apps, "nothing configures an app that is not there"
         )

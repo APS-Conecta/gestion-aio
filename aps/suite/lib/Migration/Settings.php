@@ -29,12 +29,21 @@ class Settings {
 	}
 
 	public function system(string $key, string $value): void {
+		$this->keeping($key, $this->config->getSystemValue($key), fn () => $this->config->setSystemValue($key, $value), $value);
+	}
+
+	/** An app's setting, kept the same way. */
+	public function app(string $app, string $key, string $value): void {
+		$this->keeping("$app/$key", $this->appConfig->getValueString($app, $key), fn () => $this->appConfig->setValueString($app, $key, $value), $value);
+	}
+
+	private function keeping(string $name, mixed $current, callable $write, string $value): void {
 		$set = json_decode($this->appConfig->getValueString('aps_suite', self::SET, '{}'), true);
-		if (isset($set[$key]) && $set[$key] !== $this->config->getSystemValue($key)) {
+		if (isset($set[$name]) && $set[$name] !== $current) {
 			return;
 		}
-		$this->config->setSystemValue($key, $value);
-		$set[$key] = $value;
+		$write();
+		$set[$name] = $value;
 		$this->appConfig->setValueString('aps_suite', self::SET, json_encode($set));
 	}
 }
