@@ -128,20 +128,20 @@ stays off.
 
 **IA**:
 The suite's AI, an optional install step, off by default, that the operator turns on or off on «Revisar» while the wizard is
-open: one choice carries every piece. Our «ollama» community container beside Nextcloud, on the server's GPU when it has
-one, serves the Model, and Nextcloud's OpenAI-compatible connector points at it, so Nextcloud's apps have a
-text-generation provider. The «IA» app, which reviews documents and writes Bulletins with the Model, installs with the
-same choice, which the Suite manifest no longer offers apart. No data leaves the server.
+open: one choice carries every piece. Our «ollama» community container beside Nextcloud, on the server's dedicated
+NVIDIA or AMD GPU when it has one, serves the Model, and Nextcloud's OpenAI-compatible connector points at it, so
+Nextcloud's apps have a text-generation provider. The «IA» app, which reviews documents and writes Bulletins with the
+Model, installs with the same choice, which the Suite manifest no longer offers apart. No data leaves the server.
 
 **Model list** (lista de modelos):
 the language models a Suite release may serve, each with its tag, digest, download size, memory need — from its
 published requirements — where it runs (CPU and GPU, or GPU only) and its connector settings: Gemma 4 E2B, Gemma 4 E4B,
 Qwen 3.5 9B and Gemma 4 12B. Each release pins every Model by its tag and digest, and the pins gate asks Ollama's
 registry that every tag still serves its pin. «Revisar» offers the Models the fit rule allows — speech budgeted first,
-E2B and E4B alone on a CPU-only server, and on an NVIDIA GPU also the larger ones its memory holds — each with its
-download size, and preselects the biggest one an NVIDIA GPU's memory holds, and E2B where there is no such GPU or it
-holds none; the Operator can pick another fitting one, and the disk check counts the chosen Model's download with the
-engine images.
+E2B and E4B alone on a CPU-only server, integrated graphics counting as one, and on a dedicated NVIDIA or AMD GPU also
+the larger ones its memory holds — each with its download size, marks an AMD GPU «sin probar», and preselects the
+biggest one such a GPU's memory holds, and E2B where there is no such GPU or it holds none; the Operator can pick
+another fitting one, and the disk check counts the chosen Model's download with the engine images.
 
 **Model** (modelo):
 the language model the admin chose from the Model list — on «IA»'s admin page after «Listo», and before it the
