@@ -44,16 +44,15 @@ class Unpinned(Exception):
     """An image a repo file names is not pinned by digest; the message names that file."""
 
 
-def ask(url, service, headers=None, method="GET"):
-    """What `service` serves at the URL, and the URL it ended at; a failure to answer names the service."""
+def ask(url, service, headers=None):
+    """What `service` serves at the URL; a failure to answer names the service."""
     request = urllib.request.Request(
         url,
-        method=method,
         headers={"User-Agent": "aps-conecta-gestion", **(headers or {})},
     )
     try:
         with urllib.request.urlopen(request, timeout=60) as response:
-            return response.geturl(), response.read()
+            return response.read()
     except (OSError, http.client.HTTPException) as error:
         raise Unanswered(f"{service} did not answer: {error}") from error
 
@@ -79,7 +78,7 @@ def nextcloud_version(repo, registry):
         ask(
             f"{registry}/token?scope=repository:{name}:pull&service={service}",
             "the image registry",
-        )[1]
+        )
     )["token"]
     auth = {"Authorization": f"Bearer {token}"}
     manifest = json.loads(
@@ -87,7 +86,7 @@ def nextcloud_version(repo, registry):
             f"{registry}/v2/{name}/manifests/{digest}",
             "the image registry",
             {**auth, "Accept": MANIFESTS},
-        )[1]
+        )
     )
     if "manifests" in manifest:  # a list of images: the amd64 one
         digest = next(
@@ -100,14 +99,14 @@ def nextcloud_version(repo, registry):
                 f"{registry}/v2/{name}/manifests/{digest}",
                 "the image registry",
                 {**auth, "Accept": MANIFESTS},
-            )[1]
+            )
         )
     env = json.loads(
         ask(
             f"{registry}/v2/{name}/blobs/{manifest['config']['digest']}",
             "the image registry",
             auth,
-        )[1]
+        )
     )["config"]["Env"]
     line = next((line for line in env if line.startswith("NEXTCLOUD_VERSION=")), None)
     if line is None:
@@ -142,7 +141,7 @@ def problems(repo, apps_url, registry):
     ids = {app["repo"]: app["id"] for app in manifest if "repo" in app} | IA
     pins = json.loads((repo / PINS).read_text(encoding="utf-8"))
     version = nextcloud_version(repo, registry)
-    store = json.loads(ask(apps_url, "the app store")[1])
+    store = json.loads(ask(apps_url, "the app store"))
     found = []
     for pinned, tag in pins.items():
         above = offered(store, ids[pinned], version)
