@@ -7,6 +7,7 @@ declare(strict_types=1);
 
 namespace OCA\ApsSuite\Migration;
 
+use OC\Installer;
 use OCP\App\IAppManager;
 use OCP\IAppConfig;
 use OCP\IConfig;
@@ -22,6 +23,7 @@ class Settings {
 		private IConfig $config,
 		private IAppConfig $appConfig,
 		private IAppManager $appManager,
+		private Installer $installer,
 	) {
 	}
 
@@ -41,6 +43,8 @@ class Settings {
 	}
 
 	public function enableApp(string $app): void {
+		// What `occ app:enable` does: a shipped app that was never enabled has no installed version until installApp.
+		$this->installer->installApp($app);
 		$this->appManager->enableApp($app);
 	}
 }
