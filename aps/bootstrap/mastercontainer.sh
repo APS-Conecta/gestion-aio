@@ -15,6 +15,7 @@
 # configuration volume stays, so an upgrade keeps everything AIO configured (a clean machine has none to keep, and with
 # `fresh` the volume a failed start made goes too, or the rerun would refuse it as another installation's). AIO's
 # startup apps leave out Deck, Notes and Tasks, which the suite never chose (gestion-aio#296).
+# The mastercontainer reads the Caddy front's volume, so AIO's page on 8080 presents the suite's own certificate.
 # Usage: mastercontainer.sh fresh|keep [<channel>]
 set -euo pipefail
 
@@ -45,6 +46,7 @@ docker rm -f nextcloud-aio-mastercontainer >/dev/null 2>&1 || true
 docker run --init --sig-proxy=false --name nextcloud-aio-mastercontainer --restart always --detach \
   --publish 80:80 --publish 8080:8080 --publish 8443:8443 \
   --volume nextcloud_aio_mastercontainer:/mnt/docker-aio-config \
+  --volume nextcloud_aio_caddy:/mnt/suite-caddy:ro \
   --volume /var/run/docker.sock:/var/run/docker.sock:ro --env "NEXTCLOUD_STARTUP_APPS=$STARTUP_APPS" \
   "${trusted[@]}" "${devices[@]}" "${files[@]}" \
   "$image" >/dev/null \
