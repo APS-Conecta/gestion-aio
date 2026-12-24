@@ -10,7 +10,9 @@
 # its tag — they were green when it shipped, and what this tree's copy of them expects belongs to the release
 # under test —; seed.py leaves the data the night must keep; the previous release's mastercontainer is recreated, by
 # this tree's mastercontainer.sh, under the run-only channel UPGRADE_CHANNEL, which first names the previous release's own
-# master digest in the registry; the channel moves to the candidate's master digest; night.sh runs AIO's nightly job;
+# master digest in the registry; the channel moves to the candidate's master digest; night.sh runs AIO's nightly job,
+# twice with a backup destination that cannot be written, after which check 18-upgrade finds the images unchanged and,
+# with updates on, the notice that the update was held back; the destination repaired, night.sh runs the job again
 # and check 18-upgrade finds the server on the candidate's images with its data. It is the last check of that run: the
 # one command ran once, so the bundle on the machine stays the previous release's. Either way the machine starts clean.
 #
@@ -46,6 +48,9 @@
 #   UPGRADE_CHANNEL, CANDIDATE_LOCK, SEEDED, PREVIOUS
 #                  on the upgrade path only: the run-only channel (the workflow names it, and deletes it at the end),
 #                  the candidate's images.lock, seed.py's JSON of what the night must keep, and the previous release
+#   HELD_IMAGES, UPDATES_PAUSED
+#                  on the upgrade path's nights without a backup only: the image each container ran before them, and
+#                  line 2 of AIO's backup time file, empty while updates are on
 # A check never prints a secret, not even to mask it: run.sh masks the ones it knows before the checks run.
 # python3 has Playwright with Chromium (aps-acceptance.yml installs it); browser.py is the one way to open it.
 # Exit 0 passes. A failing check is named in the log, its EVIDENCE gets every container's log and the
@@ -300,8 +305,27 @@ if [ -n "$previous" ]; then
   # The run-only channel moves to the candidate under a manifest of its own, so deleting it deletes no release's image.
   docker buildx imagetools create --annotation "index:org.opencontainers.image.description=run-only channel $UPGRADE_CHANNEL" \
     --tag "$master:$UPGRADE_CHANNEL" "$(grep -m 1 "^$master@sha256:" "$CANDIDATE_LOCK")"
-  aps/acceptance/night.sh
+  # Two nights with a backup destination that cannot be written, the first with updates paused: the suite comes back on
+  # the images it ran (#409). The previous release's mastercontainer runs this tree's nightly job and notice for them;
+  # its update, on the night after the destination is repaired, replaces both.
+  for file in Containers/mastercontainer/daily-backup.sh:/daily-backup.sh \
+    php/src/Cron/BackupNotification.php:/var/www/docker-aio/php/src/Cron/BackupNotification.php; do
+    "$MACHINE" "sudo docker exec -i nextcloud-aio-mastercontainer sh -c 'cat > ${file#*:}'" < "${file%:*}"
+  done
+  export HELD_IMAGES="$work/images-before.txt"
+  "$MACHINE" "sudo docker ps -q | xargs sudo docker inspect -f '{{.Name}} {{.Image}}' | sort" > "$HELD_IMAGES"
+  sudo chmod -R a-w "/home/$BACKUP_SSH_USER"
   failed=()
+  for updates in automaticUpdatesAreNotEnabled ''; do # line 2 of AIO's backup time file
+    "$MACHINE" "sudo docker exec nextcloud-aio-mastercontainer sh -c 'f=/mnt/docker-aio-config/data/daily_backup_time \
+      && sed \"2s/.*/$updates/\" \$f > /tmp/time && cat /tmp/time > \$f'"
+    aps/acceptance/night.sh
+    UPDATES_PAUSED="$updates" check aps/acceptance/checks/18-upgrade.py
+    [ "${#failed[@]}" -eq 0 ] || { echo "failed: ${failed[*]}"; exit 1; }
+  done
+  unset HELD_IMAGES
+  sudo chmod -R u+w "/home/$BACKUP_SSH_USER"
+  aps/acceptance/night.sh
   check aps/acceptance/checks/18-upgrade.py
   [ "${#failed[@]}" -eq 0 ] || { echo "failed: ${failed[*]}"; exit 1; }
   stage=""
