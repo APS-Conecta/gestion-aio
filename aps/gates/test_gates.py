@@ -1066,6 +1066,7 @@ class ReleaseBundle(unittest.TestCase):
             ("gestion-caddy", "2"),
             ("gestion-speech", "3"),
             ("gestion-borgbackup", "4"),
+            ("gestion-address", "5"),
         )
     ]
     ROOTS = re.findall(
@@ -1120,7 +1121,7 @@ class ReleaseBundle(unittest.TestCase):
             },
         )
 
-    def test_images_lock_pins_each_of_our_images_by_digest_the_speech_model_among_them(
+    def test_images_lock_pins_each_of_our_images_by_digest_the_address_container_among_them(
         self,
     ):
         lock = self.bundle("v1.0.0")["images.lock"].decode().splitlines()
@@ -1935,7 +1936,7 @@ class BootstrapRefusals(unittest.TestCase):
                 self.INSPECT: (0, f"{self.IMAGE}:{self.CHANNEL}"),
                 "systemctl daemon-reload": (0, ""),
                 "systemctl enable --now aps-provisionador.service": (0, ""),
-                "systemctl enable --now aps-address.timer": (0, ""),
+                "systemctl disable --now aps-address.timer": (0, ""),
                 "systemctl enable --now aps-apps.timer": (0, ""),
                 "python3 @DIR@/gestion/provisionador/provisionador.py link": (0, ""),
             },
@@ -1950,6 +1951,7 @@ class BootstrapRefusals(unittest.TestCase):
             any(c.startswith(("curl -fsSL --retry 3 -o", "docker run")) for c in calls),
             calls,
         )
+        self.assertNotIn("systemctl enable --now aps-address.timer", calls)
 
     def test_a_server_whose_release_is_unknown_retakes_the_installation(self):
         _code, out, calls, _made = self.bootstrap(

@@ -1,0 +1,23 @@
+{
+    "aio_services_v1": [
+        {
+            "container_name": "nextcloud-aio-address",
+            "display_name": "Dirección de la suite",
+            "documentation": "https://github.com/APS-Conecta/gestion-aio/tree/main/community-containers/address",
+            "image": "ghcr.io/aps-conecta/gestion-address",
+            "image_tag": "%AIO_CHANNEL%",
+            "internal_port": "host",
+            "restart": "unless-stopped",
+            "volumes": [
+                {
+                    "source": "nextcloud_aio_address",
+                    "destination": "/data",
+                    "writeable": true
+                }
+            ],
+            "backup_volumes": [
+                "nextcloud_aio_address"
+            ]
+        }
+    ]
+}
