@@ -28,22 +28,30 @@ containers = server["containers"]
 if name == "id":
     out = server["uid"]
 elif name == "php":
+    code = 1 if server.get("php_fails") else 0
     out = "".join(f"{{k}}={{v}}\\n" for k, v in server["facts"]) + "".join(f"container={{c}}\\n" for c in server["suite"])
 elif name == "curl":
+    server["curls_left"] = server.get("curls_left", 1000) - 1
     broken = server["stuck"] or any(containers.get(c) != "running healthy" for c in server["suite"])
+    broken = broken or server["curls_left"] < 0
     out, code = ("", 7) if broken else ('{{"installed":true,"maintenance":false}}', 0)
 elif name == "df":
     free = server["free"].get(args[-1])
     out, code = ("", 1) if free is None else (f"head\\nfs 0 0 {{free * 1048576}} 0% /", 0)
 elif name == "getent":
     code = 2
+    containers.update(server.get("starts_after_diagnosis", {{}}))
 elif name == "docker":
     if args[0] == "ps":
         out = "\\n".join(n for n, s in containers.items() if s.startswith("running"))
     elif args[0] == "info":
-        out = "/var/lib/docker"
+        out, code = ("", 1) if server.get("no_docker") else ("/var/lib/docker", 0)
     elif args[0] == "inspect":
-        out, code = (containers[args[-1]], 0) if args[-1] in containers else ("", 1)
+        if args[-1] not in containers:
+            print()  # as Docker's CLI does: an empty line, then the failure
+            code = 1
+        else:
+            out = str(server.get("exit_code", 0)) if "ExitCode" in args[2] else containers[args[-1]]
     elif args[0] in ("start", "restart"):
         containers[args[-1]] = "running healthy"
     elif args[0] == "exec" and args[-1].endswith("StopContainers.php"):
@@ -52,10 +60,11 @@ elif name == "docker":
     elif args[0] == "exec" and args[-1].endswith("StartContainers.php"):
         for c in server["suite"]:
             containers[c] = "running healthy"
+        containers.update(server.get("stays", {{}}))
     elif args[0] == "container":
         out, code = ("sha256:running", 0) if MASTER in containers else ("", 1)
     elif args[:2] == ["image", "ls"]:
-        out = "sha256:tagged"
+        out = "" if server.get("no_image") else "sha256:tagged"
     elif args[:2] == ["image", "inspect"]:
         out = "v1.2.3"
     elif args[0] != "run":
@@ -189,7 +198,30 @@ class Diagnosis(Case):
     def test_an_unhealthy_container_counts_as_down(self):
         self.server["containers"]["nextcloud-aio-apache"] = "running unhealthy"
         _code, out, _changes = self.command("n\n")
-        self.assertIn("- apache está detenido.", out)
+        self.assertIn("- apache está con problemas.", out)
+
+    def test_a_missing_container_is_said_not_to_exist(self):
+        del self.server["containers"]["nextcloud-aio-apache"]
+        _code, out, _changes = self.command("n\n")
+        self.assertIn("- apache no existe.", out)
+
+    def test_a_container_still_down_after_the_restart_is_named_with_its_state(self):
+        self.server["containers"]["nextcloud-aio-apache"] = "exited "
+        self.server["stays"] = {"nextcloud-aio-apache": "running unhealthy"}
+        code, out, _changes = self.command("s\n")
+        self.assertEqual(code, 1, out)
+        self.assertIn(
+            "- apache está con problemas.", out.split("sigue sin responder.")[1]
+        )
+
+    def test_the_suite_is_asked_once_so_the_answer_cannot_contradict_itself(self):
+        self.server["curls_left"] = 1
+        code, out, changes = self.command("s\n")
+        self.assertEqual((code, changes), (0, []), out)
+        self.assertIn("La suite funciona.", out)
+        self.assertIn("No se cambió nada.", out)
+        self.assertNotIn("¿Reiniciar ahora?", out)
+        self.assertNotIn("no responde en este servidor", out)
 
     def test_a_suite_that_stays_down_is_said_so(self):
         self.server["stuck"] = True
@@ -228,6 +260,32 @@ class Diagnosis(Case):
             else:
                 self.assertNotIn("48 horas", out)
 
+    def test_a_failed_last_backup_operation_is_said(self):
+        self.server["containers"]["nextcloud-aio-borgbackup"] = "exited "
+        facts = dict(self.server["facts"])
+        said = "- La última operación de copia terminó con un error."
+        for exit_code, when in (
+            (0, "2026-12-24 04:00:00"),
+            (2, "2026-12-24 04:00:00"),
+            (2, ""),
+        ):
+            self.server["exit_code"] = exit_code
+            self.server["facts"] = list({**facts, "backup_time": when}.items())
+            code, out, changes = self.command()
+            self.assertEqual((code, changes), (0, []), out)
+            self.assertEqual(said in out, exit_code > 0, out)
+
+    def test_a_remote_backup_destination_has_no_disk_to_check(self):
+        facts = {
+            **dict(self.server["facts"]),
+            "backup": "ssh://borg@copias.example/./repo",
+        }
+        self.server["facts"] = list(facts.items())
+        code, out, _changes = self.command()
+        self.assertEqual(code, 0, out)
+        self.assertIn("Discos: con espacio.", out)
+        self.assertNotIn("disco de la copia", out)
+
 
 class Refusals(Case):
     def refused(self, said):
@@ -251,6 +309,31 @@ class Refusals(Case):
             self.refused("en curso")
             del self.server["containers"][name]
 
+    def test_a_night_that_starts_while_the_question_waits_is_refused(self):
+        self.server["containers"]["nextcloud-aio-nextcloud"] = "exited "
+        self.server["starts_after_diagnosis"] = {"nextcloud-aio-borgbackup": "running "}
+        self.refused("en curso")
+
+    def test_a_night_the_mastercontainer_resumes_keeps_the_suite(self):
+        (self.dir / "data" / "daily_backup_running").touch()
+        for name in (MASTER, "nextcloud-aio-nextcloud"):
+            self.server["containers"][name] = "exited "
+        code, out, changes = self.command("s\n")
+        self.assertEqual((code, changes), (1, [f"docker restart {MASTER}"]), out)
+        self.assertIn("en curso", out)
+        self.assertIn("La suite queda a cargo de esa tarea", out)
+        self.assertNotIn("No se cambió nada", out)
+
+    def test_a_missing_mastercontainer_points_to_the_installer(self):
+        del self.server["containers"][MASTER]
+        self.refused("El contenedor maestro no existe. Con internet")
+        _code, out, _changes = self.command("s\n")
+        self.assertIn("releases/latest/download/install.sh | sudo bash", out)
+
+    def test_an_unreadable_configuration_is_said(self):
+        self.server["php_fails"] = True
+        self.refused("No se pudo leer la configuración de la suite.")
+
     def test_a_lock_left_with_the_mastercontainer_stopped_does_not_block(self):
         (self.dir / "data" / "daily_backup_running").touch()
         self.server["containers"][MASTER] = "exited "
@@ -266,6 +349,19 @@ class Refusals(Case):
 class Launcher(Case):
     def launch(self):
         return self.run_script(self.script("launcher.sh"))
+
+    def test_docker_not_answering_is_said(self):
+        self.server["no_docker"] = True
+        code, out, changes = self.launch()
+        self.assertEqual((code, changes), (1, []), out)
+        self.assertIn("Docker no responde", out)
+
+    def test_without_an_image_on_the_server_it_says_so(self):
+        del self.server["containers"][MASTER]
+        self.server["no_image"] = True
+        code, out, changes = self.launch()
+        self.assertEqual((code, changes), (1, []), out)
+        self.assertIn("La imagen del contenedor maestro no está en este servidor", out)
 
     def test_without_root_it_explains_and_starts_nothing(self):
         self.server["uid"] = "1000"
