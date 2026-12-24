@@ -312,8 +312,8 @@ if [ -n "$previous" ]; then
     php/src/Cron/BackupNotification.php:/var/www/docker-aio/php/src/Cron/BackupNotification.php; do
     "$MACHINE" "sudo docker exec -i nextcloud-aio-mastercontainer sh -c 'cat > ${file#*:}'" < "${file%:*}"
   done
-  export HELD_IMAGES="$work/images-before.txt"
-  "$MACHINE" "sudo docker ps -q | xargs sudo docker inspect -f '{{.Name}} {{.Image}}' | sort" > "$HELD_IMAGES"
+  export HELD_IMAGES="$work/images-before.json"
+  PYTHONPATH=aps/acceptance python3 -c 'import json, browser; print(json.dumps(browser.images()))' > "$HELD_IMAGES"
   sudo chmod -R a-w "/home/$BACKUP_SSH_USER"
   failed=()
   for updates in automaticUpdatesAreNotEnabled ''; do # line 2 of AIO's backup time file

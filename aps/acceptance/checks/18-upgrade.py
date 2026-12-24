@@ -22,7 +22,7 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[3]
 sys.path[:0] = [str(REPO / "aps" / "acceptance")]
-from browser import aio_config, as_person, layout, machine, occ, suite_name
+from browser import aio_config, as_person, images, layout, machine, occ, suite_name
 
 MASTER = "nextcloud-aio-mastercontainer"
 OURS = "ghcr.io/aps-conecta/gestion-"
@@ -73,11 +73,8 @@ def failure_notices():
 
 
 def night_without_backup(before):
-    now = machine(
-        "sudo docker ps -q | xargs sudo docker inspect -f '{{.Name}} {{.Image}}' | sort"
-    )
-    if now != before:
-        sys.exit(f"a night without a backup changed the images:\n{before}\n→\n{now}")
+    if (now := images()) != before:
+        sys.exit(f"a night without a backup changed the images: {before} → {now}")
     paused = bool(os.environ["UPDATES_PAUSED"])
     deadline = time.monotonic() + NOTICE_WITHIN * 60
     while True:
@@ -96,7 +93,7 @@ def night_without_backup(before):
 
 
 if held_images := os.environ.get("HELD_IMAGES"):
-    night_without_backup(Path(held_images).read_text(encoding="utf-8"))
+    night_without_backup(json.loads(Path(held_images).read_text(encoding="utf-8")))
     sys.exit(0)
 
 tag, channel = os.environ["TAG"], os.environ["UPGRADE_CHANNEL"]

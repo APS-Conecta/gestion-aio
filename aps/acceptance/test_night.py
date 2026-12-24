@@ -115,6 +115,21 @@ class Night(unittest.TestCase):
             ],
         )
 
+    def test_a_run_without_a_backup_stops_the_containers_after_the_pull(self):
+        self.assertEqual(
+            self.steps(self.night(DAILY_BACKUP="0")),
+            [
+                "UpdateMastercontainer",
+                "PullContainerImages",
+                "StopContainers",
+                "StartAndUpdateContainers",
+            ],
+        )
+        self.assertEqual(
+            self.steps(self.night(DAILY_BACKUP="0", WATCHTOWER="1")),
+            ["UpdateMastercontainer"],
+        )
+
     def test_the_new_mastercontainer_goes_on_with_the_night_without_a_second_backup(
         self,
     ):

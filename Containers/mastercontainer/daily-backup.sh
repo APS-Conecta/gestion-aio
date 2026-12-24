@@ -69,13 +69,6 @@ while docker ps --format "{{.Names}}" | grep -q "^nextcloud-aio-borgbackup$"; do
     sleep 30
 done
 
-# Stop containers if required
-# shellcheck disable=SC2235
-if [ "$CHECK_BACKUP" != 1 ] && ([ "$DAILY_BACKUP" != 1 ] || [ "$STOP_CONTAINERS" = 1 ]); then
-    echo "Stopping containers..."
-    su-exec www-data php /var/www/docker-aio/php/src/Cron/StopContainers.php
-fi
-
 # Execute the backup itself and some related tasks (also stops the containers)
 export BACKUP_FAILED=''
 if [ "$DAILY_BACKUP" = 1 ] && [ "$BACKED_UP" != 1 ]; then
@@ -129,6 +122,13 @@ fi
 if [ "$AUTOMATIC_UPDATES" = 1 ]; then
     echo "Updating container images..."
     su-exec www-data php /var/www/docker-aio/php/src/Cron/PullContainerImages.php
+fi
+
+# Stop containers if required
+# shellcheck disable=SC2235
+if [ "$CHECK_BACKUP" != 1 ] && ([ "$DAILY_BACKUP" != 1 ] || [ "$STOP_CONTAINERS" = 1 ]); then
+    echo "Stopping containers..."
+    su-exec www-data php /var/www/docker-aio/php/src/Cron/StopContainers.php
 fi
 
 # Execute backup check
