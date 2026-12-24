@@ -61,9 +61,6 @@ AIO_BACK = (
     5 * 60
 )  # seconds AIO's page may take to answer again once the mastercontainer started again
 WWW_DATA = 33  # the user Nextcloud's container runs as, who owns its data folder (Containers/nextcloud/entrypoint.sh)
-APP_KEY = (
-    Path(__file__).resolve().parent / "apps.pub"
-)  # the app key's public half, in signify's format
 UNREACHABLE = (
     "No se pudo conectar con el servicio de nombres de APS Conecta. Revisa la conexión a internet del "
     "servidor y presiona «Reintentar»."
@@ -708,7 +705,6 @@ class Suite:
         self.services = json.loads(Path(services).read_text(encoding="utf-8"))
         self.suffix = self.services["suffix"]
         self.credential = Path(credential)
-        self.app_key = APP_KEY.read_text(encoding="ascii")
 
     @property
     def test_build(self):
@@ -944,49 +940,6 @@ class Suite:
                         (GITHUB_LIMITED if limited else GITHUB_FAILED).format(what)
                     ) from error
                 time.sleep(wait)
-
-    def latest(self, repo):
-        """The tag of the repo's latest release, from where GitHub redirects /releases/latest, with no API call; None
-        when the repo has none."""
-        final = self.download(
-            f"https://github.com/{repo}/releases/latest",
-            f"la última versión de {repo}",
-            "HEAD",
-        )
-        found = re.search(r"/releases/tag/([^/?#]+)$", final)
-        return found and urllib.parse.unquote(found.group(1))
-
-    def releases(self, repo):
-        """The tags of the repo's published releases, newest first, from one call to GitHub's API."""
-        listed = self.download(
-            f"https://api.github.com/repos/{repo}/releases?per_page=100",
-            f"las versiones de {repo}",
-        )
-        try:
-            return [
-                r["tag_name"]
-                for r in json.loads(listed)
-                if not (r["draft"] or r["prerelease"])
-            ]
-        except (ValueError, TypeError, KeyError) as error:
-            raise Unreachable(
-                GITHUB_FAILED.format(f"las versiones de {repo}")
-            ) from error
-
-    def asset(self, repo, tag, name):
-        """One file of the repo's release."""
-        return self.download(
-            f"https://github.com/{repo}/releases/download/{tag}/{name}", name
-        )
-
-    def unpack(self, app, tarball):
-        """Unpack the app's tarball into Nextcloud's custom_apps, in place of any copy there."""
-        self.execute(
-            NEXTCLOUD,
-            ("sh", "-c", UNPACK, "sh", app),
-            base64.b64encode(tarball).decode(),
-            UNPACK_FAILED.format(app),
-        )
 
     def add_user(self, user, name, password):
         """The account, with its name and first password, unless it exists: an existing account keeps its own."""
@@ -1859,8 +1812,6 @@ class FakeSuite:
         self.delegated = {}  # the groups each administration class is delegated to
         self.commands = []  # every occ command, by its arguments
         self.imports = []  # the settings each config:import brought
-        self.app_key = ""  # the app key the suite ships; the tests sign their App releases with their own
-        self.app_releases = {}  # GitHub's App releases, by repo, newest first: {tag: {file name: bytes}}
         self.store = set()  # the ids of the apps the open app store offers
         self.unpacked = []  # each app id and tarball unpacked into custom_apps, in turn
         self.api_calls = 0  # the calls to GitHub's API
@@ -2202,25 +2153,6 @@ class FakeSuite:
             self.indexed = True
             return ""
         raise AssertionError(f"the fake suite runs no occ {args}")
-
-    def latest(self, repo):
-        return next(iter(self.app_releases.get(repo, {})), None)
-
-    def releases(self, repo):
-        self.api_calls += 1
-        return list(self.app_releases.get(repo, {}))
-
-    def asset(self, repo, tag, name):
-        """A file the release does not hold fails to download."""
-        if name not in self.app_releases.get(repo, {}).get(tag, {}):
-            raise Unreachable(GITHUB_FAILED.format(name))
-        return self.app_releases[repo][tag][name]
-
-    def unpack(self, app, tarball):
-        self._outage_guard("nextcloud")
-        self.unpacked.append((app, tarball))
-        if self.apps.setdefault(app, {}).get("enabled") == "yes":
-            self.outdated.add(app)
 
     def _theming(self, key, value):
         """Theming's settings as occ theming:config stores them; an image is a file of a placed theme folder."""
