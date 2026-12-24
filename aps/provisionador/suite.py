@@ -34,6 +34,7 @@ import html
 import http.client
 import io
 import json
+import math
 import os
 import re
 import socket
@@ -1088,9 +1089,10 @@ class Suite:
 
     @staticmethod
     def gpu():
-        """The GPU of this server that Ollama can use: "nvidia" for an NVIDIA one that Docker reaches through the
-        NVIDIA Container Toolkit's runtime, "dri" for an AMD or Intel one's render device, which the bootstrap hands
-        to AIO, and None for none, so the CPU."""
+        """The GPU of this server that Ollama can use, as its vendor and, in GiB, the memory the Models are sized to,
+        and None for none, so the CPU: "nvidia" for an NVIDIA one that Docker reaches through the NVIDIA Container
+        Toolkit's runtime, with its own memory as its driver reports it, rounded up as the server's is, and "dri" for
+        an AMD or Intel one's render device, which the bootstrap hands to AIO, with none counted."""
         if Path("/dev/nvidia0").exists():
             try:
                 info = subprocess.run(
@@ -1101,16 +1103,28 @@ class Suite:
                     check=False,
                 )
                 if "nvidia" in json.loads(info.stdout or "{}"):
-                    return "nvidia"
-            except (OSError, ValueError, subprocess.TimeoutExpired):
+                    query = subprocess.run(
+                        [
+                            "nvidia-smi",
+                            "--query-gpu=memory.total",
+                            "--format=csv,noheader,nounits",
+                        ],
+                        capture_output=True,
+                        text=True,
+                        timeout=30,
+                        check=True,
+                    )
+                    first = int(query.stdout.split()[0])  # MiB; AIO gives one GPU
+                    return {"vendor": "nvidia", "memory_gib": math.ceil(first / 1024)}
+            except (OSError, ValueError, IndexError, subprocess.SubprocessError):
                 pass
         devices = Path("/sys/class/drm").glob("renderD*/device/vendor")
-        return (
-            "dri"
-            if {path.read_text(encoding="ascii").strip() for path in devices}
+        if (
+            not {path.read_text(encoding="ascii").strip() for path in devices}
             & VENDORS.keys()
-            else None
-        )
+        ):
+            return None
+        return {"vendor": "dri", "memory_gib": 0}  # its memory is not read
 
     @staticmethod
     def disks():
@@ -1772,7 +1786,7 @@ class FakeSuite:
         # install.sh's floors (Recording tests) and a CPU the Model needs («IA» tests); "limit_gib", which a
         # test may set, is the container's cgroup limit, which the port reads beside /proc/meminfo and the physical
         # pages and takes the least of
-        self.found_gpu = None  # the GPU the server offers Ollama: "nvidia", "dri" (AMD or Intel) or None, the CPU
+        self.found_gpu = None  # the GPU the server offers Ollama, as gpu() answers it, or None, the CPU
         self.found_disks = [
             dict(self.SYSTEM_DISK)
         ]  # the server's disks, as the suite port reads them

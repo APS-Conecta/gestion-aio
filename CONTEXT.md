@@ -138,8 +138,8 @@ the language models a Suite release may serve, each with its tag, digest, downlo
 published requirements — where it runs (CPU and GPU, or GPU only) and its connector settings: Gemma 4 E2B, Gemma 4 E4B,
 Qwen 3.5 9B and Gemma 4 12B. Each release pins every Model by its tag and digest, and the pins gate asks Ollama's
 registry that every tag still serves its pin. «Revisar» offers the Models the fit rule allows — speech budgeted first,
-E2B and E4B alone on a CPU-only server — each with its download size, and preselects E2B there, the biggest fitting one
-on a GPU; the Operator can pick another fitting one, and the disk check counts the chosen Model's download with the
+E2B and E4B alone on a CPU-only server, and on an NVIDIA GPU also the larger ones its memory holds — each with its
+download size, and preselects E2B on a CPU, the biggest one the GPU holds on a GPU; the Operator can pick another fitting one, and the disk check counts the chosen Model's download with the
 engine images.
 
 **Model** (modelo):
