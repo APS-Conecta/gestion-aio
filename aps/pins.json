@@ -1,5 +1,5 @@
 {
-  "APS-Conecta/IntraVox": "v3.3.0",
+  "APS-Conecta/IntraVox": "v3.4.1",
   "APS-Conecta/epidemiologia": "v0.13.1",
   "APS-Conecta/territorio": "v0.84.1",
   "APS-Conecta/files-upload-guard": "v0.1.4",
@@ -7,7 +7,7 @@
   "APS-Conecta/eurooffice": "v11.0.11",
   "APS-Conecta/side_menu": "v6.2.2",
   "APS-Conecta/farmacia": "v0.16.0",
-  "APS-Conecta/estadistica": "v0.5.2",
+  "APS-Conecta/estadistica": "v0.6.0",
   "APS-Conecta/totem": "v0.5.2",
   "APS-Conecta/recursos-humanos": "v0.3.0",
   "APS-Conecta/ia": "v0.3.0"
