@@ -205,6 +205,12 @@ the cargo account `jefe.farmacia`, and «Químico/a Farmacéutico/a», in Clíni
 A standing account for a position: director, subdirector, the jefaturas. Each one can set a temporary password for a
 staff member and create, disable or delete staff accounts, never an administrator's: the director's and subdirector's for
 every staff member, the other jefaturas' for the recovery group's members alone.
+The group «Cargos» holds exactly the cargo accounts.
+
+**Service account** (cuenta de servicio):
+An account no person holds: «IA»'s own (`ia-lectura`) and its Recordings account (`ia-grabaciones`), where «IA» made
+them. The group «Cuentas de servicio» holds exactly the service accounts the server has. Neither it nor «Cargos»
+grants a folder, an app or a role.
 
 **Jefe/a de Unidad**:
 The cargo of every declared unidad's jefatura but SOME's and Farmacia's, held by its cargo account (`jefe.dental`,
