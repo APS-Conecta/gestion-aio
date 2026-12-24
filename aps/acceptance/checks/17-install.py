@@ -274,6 +274,14 @@ with (
             for account in teams.cargo_accounts(DECLARED, centre["type"])
         ]
     )
+    expect(page.locator("#summary-groups li")).to_have_text(
+        [
+            f"{team['name']}: {count} integrante{'s' if count > 1 else ''}"
+            for team in DECLARED
+            if (group := teams.team_group(team))
+            for count in [1 + sum(person["team"] == group for person in people)]
+        ]
+    )
     expect(page.locator("#summary-components li")).to_have_text(CHOSEN)
     expect(page.locator("#summary-backups")).to_have_text(
         f"Cada noche, en la carpeta {BACKUP_FOLDER} del servidor."
