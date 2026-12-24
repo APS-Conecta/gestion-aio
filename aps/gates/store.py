@@ -1,17 +1,17 @@
 # SPDX-FileCopyrightText: 2026 APS Conecta
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""Store gate: the store never offers a fork app's id above that fork's newest App release, for the Nextcloud
-version the release's thin image runs.
+"""Store gate: the store never offers the id of an own or fork app above the release the pin file pins, for the
+Nextcloud version the release's thin image runs.
 
 An own or fork app moves only with an APS's signed App release: the Provisionador's nightly update-apps asks
 Nextcloud to update the manifest's store apps alone (issue #152, the ruling of #200), but AIO's Nextcloud
 entrypoint still runs `occ app:update --all` on Saturdays, and Nextcloud replaces any app whose id the store
-offers above the version installed, wherever that copy came from. So this gate asks the app store for each
-fork's id — reading a release by the platform's lower bound alone, no nightly, no pre-release; the PHP version
-spec and the release channel are deliberately ignored, erring toward alarm — and fails while the store's
-newest stands above the fork's newest App release, naming both: release the fork above it before any Saturday
-update installs the store's copy. It runs on every PR and nightly (aps-gates.yml), for upstream can publish at
-any time.
+offers above the version installed, wherever that copy came from. So this gate asks the app store for the id of
+each app the pin file (aps/pins.json) pins — reading a release by the platform's lower bound alone, no nightly,
+no pre-release; the PHP version spec and the release channel are deliberately ignored, erring toward alarm — and
+fails while the store's newest stands above the pinned release, naming both: release the app above it before
+any Saturday update installs the store's copy. It runs on every PR and nightly (aps-gates.yml), for upstream can
+publish at any time.
 """
 
 import argparse
@@ -27,7 +27,8 @@ MANIFEST = "aps/provisionador/apps.json"
 IMAGE = "aps/images/nextcloud/Dockerfile"
 APPS = "https://apps.nextcloud.com/api/v1/apps.json"
 REGISTRY = "https://ghcr.io"
-GITHUB = "https://github.com"
+PINS = "aps/pins.json"
+IA = {"APS-Conecta/ia": "ia"}  # «IA»'s app is not in the manifest: its id is named here
 FROM = re.compile(r"(?m)^FROM\s+(\S+)")
 MANIFESTS = (
     "application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json, "
@@ -114,14 +115,6 @@ def nextcloud_version(repo, registry):
     return line.split("=", 1)[1]
 
 
-def latest(repo, github):
-    """The tag of the repo's latest release, from where GitHub redirects /releases/latest; None when it has no
-    release to name."""
-    final = ask(f"{github}/{repo}/releases/latest", "GitHub", method="HEAD")[0]
-    found = re.search(r"/releases/tag/([^/?#]+)$", final)
-    return found and urllib.parse.unquote(found[1])
-
-
 def admits(release, version):
     """Whether the store's release counts for the Nextcloud `version`: the platform's lower bound alone — the
     upper one Nextcloud ignores — and no nightly, no pre-release (a version with a «-»)."""
@@ -143,22 +136,20 @@ def offered(store, app_id, version):
     )
 
 
-def problems(repo, apps_url, registry, github):
-    """One line per fork app whose id the store offers, for the release's Nextcloud version, above the fork's
-    newest App release."""
-    apps = json.loads((repo / MANIFEST).read_text(encoding="utf-8"))
+def problems(repo, apps_url, registry):
+    """One line per pinned app whose id the store offers, for the release's Nextcloud version, above its pin."""
+    manifest = json.loads((repo / MANIFEST).read_text(encoding="utf-8"))
+    ids = {app["repo"]: app["id"] for app in manifest if "repo" in app} | IA
+    pins = json.loads((repo / PINS).read_text(encoding="utf-8"))
     version = nextcloud_version(repo, registry)
     store = json.loads(ask(apps_url, "the app store")[1])
     found = []
-    for app in [app for app in apps if app["source"] == "fork"]:
-        tag = latest(app["repo"], github)
-        if tag is None:
-            continue  # a fork without an App release has nothing the store could overtake
-        above = offered(store, app["id"], version)
+    for pinned, tag in pins.items():
+        above = offered(store, ids[pinned], version)
         if above is not None and numbers(above) > numbers(tag):
             found.append(
-                f"{app['id']}: the store offers {above} for Nextcloud {version}, above {app['repo']}'s newest "
-                f"App release {tag}; release the fork above the store first"
+                f"{ids[pinned]}: the store offers {above} for Nextcloud {version}, above {pinned}'s pinned "
+                f"release {tag}; release the app above the store first"
             )
     return found
 
@@ -174,12 +165,9 @@ def main():
         default=REGISTRY,
         help="the image registry the base image lives in",
     )
-    parser.add_argument(
-        "--github", default=GITHUB, help="where the fork repos' releases are asked"
-    )
     args = parser.parse_args()
     try:
-        found = problems(Path(args.repo), args.apps_url, args.registry, args.github)
+        found = problems(Path(args.repo), args.apps_url, args.registry)
     except Unpinned as unpinned:
         print(f"store: {unpinned}")
         return 2
