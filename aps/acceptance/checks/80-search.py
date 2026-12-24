@@ -18,6 +18,7 @@ sys.path[:0] = [
     str(Path(__file__).resolve().parents[1]),
     str(Path(__file__).resolve().parents[2] / "provisionador"),
 ]
+import searches
 from browser import (
     as_person,
     chromium,
@@ -60,28 +61,6 @@ def docx(text):
     return packed.getvalue()
 
 
-def answered(asked, response):
-    """Record the status and time to answer of a unified-search request."""
-    if response.request in asked:
-        asked[response.request][1:] = [response.status, time.monotonic()]
-
-
-def report(asked):
-    """Each unified-search request with its status and time to answer, or «no answer»."""
-    return [
-        f"{request.url.split('/search/providers/')[1].split('?')[0]}: "
-        + (f"{status} in {end - start:.1f} s" if status else "no answer")
-        for request, (start, status, end) in asked.items()
-    ] or ["no request sent"]
-
-
-def verdict(asked):
-    """Why the results section did not show: the search stalled, or every request answered."""
-    if asked and all(status for _, status, _ in asked.values()):
-        return "the results section never rendered"
-    return "the search stalled"
-
-
 suite = f"https://{suite_name()}"
 password = person(USER, "Prueba Búsqueda")
 word = (
@@ -122,14 +101,8 @@ with chromium() as browser:
     page = signed_in(browser, suite, USER, password)
     console = faults(page)
     asked = {}  # each unified-search request the page sends: its start time, status and end time
-    page.on(
-        "request",
-        lambda request: (
-            "/search/providers/" in request.url
-            and asked.setdefault(request, [time.monotonic(), None, None])
-        ),
-    )
-    page.on("response", lambda response: answered(asked, response))
+    page.on("request", lambda request: searches.asked_request(asked, request))
+    page.on("response", lambda response: searches.answered(asked, response))
     try:
         page.click(".unified-search-input__button")  # the top bar's search
         page.get_by_role("dialog").get_by_role("textbox").first.fill(word)
@@ -139,11 +112,14 @@ with chromium() as browser:
             expect(page.locator(f'[aria-labelledby="{HEADING}"]')).to_contain_text(
                 FILE, timeout=90_000
             )
-        except AssertionError:
-            raise AssertionError(verdict(asked)) from None
+        except AssertionError as error:
+            raise AssertionError(searches.verdict(asked)) from error
         expect(page.locator(f"#{HEADING}")).to_have_text("Búsqueda de texto completo")
     except AssertionError:
-        print(f"the page's unified-search requests: {report(asked)}", file=sys.stderr)
+        print(
+            f"the page's unified-search requests: {searches.report(asked)}",
+            file=sys.stderr,
+        )
         print(f"the page's console, as the search failed: {console}", file=sys.stderr)
         raise
     if console:
