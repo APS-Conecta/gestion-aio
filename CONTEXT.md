@@ -46,8 +46,9 @@ release «Latest» once every check passes, and is withdrawn otherwise.
 **Upgrade** (actualización):
 A server moves to a newer Suite release through AIO's own nightly job on its channel: backup, update, start, inside the
 ventana nocturna and with no wizard. AIO's Nextcloud start still updates every app the store offers above the
-installed version, so the store gate (aps/gates/store.py) fails while the store offers a fork app's id above that
-fork's newest App release. Rerunning the one command with a newer release starts the same update at once. An
+installed version, so the store gate (aps/gates/store.py) fails while the store offers the id of any app of ours
+(own, fork or «IA») above its pin in aps/pins.json. Rerunning the one command with a newer release starts the same
+update at once. An
 Upgrade never deletes files, accounts, the database, volumes or backups, and keeps the settings an administrator changed
 after the install, except the safety list the Suite app sets again after every update. A server that missed nights runs
 each release's steps in turn. ADR 0007 records why.
