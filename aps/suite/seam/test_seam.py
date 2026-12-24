@@ -200,9 +200,11 @@ class SuiteSeam(unittest.TestCase):
 
     def test_a_fresh_instance_gets_the_office_settings(self):
         self.occ("aps_suite:steps")
+        self.assertIn(
+            "office", json.loads(self.occ("app:list", "--output=json"))["enabled"]
+        )
         self.assertEqual(
             (
-                self.occ("config:app:get", "office", "enabled").strip(),
                 self.eurooffice("sameTab"),
                 self.eurooffice("enableSharing"),
                 self.eurooffice("DocumentServerInternalUrl"),
@@ -211,7 +213,6 @@ class SuiteSeam(unittest.TestCase):
                 json.loads(self.eurooffice("editFormats")),
             ),
             (
-                "yes",
                 "true",
                 "false",
                 "http://nextcloud-aio-eurooffice/",
