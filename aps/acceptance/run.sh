@@ -307,14 +307,16 @@ if [ -n "$previous" ]; then
     --tag "$master:$UPGRADE_CHANNEL" "$(grep -m 1 "^$master@sha256:" "$CANDIDATE_LOCK")"
   # Two nights with a backup destination that cannot be written, the first with updates paused: the suite comes back on
   # the images it ran (#409). The previous release's mastercontainer runs this tree's nightly job and notice for them;
-  # its update, on the night after the destination is repaired, replaces both.
+  # its update, on the night after the destination is repaired, replaces both. The backup folder is the server's own and
+  # Borg runs as root there, so its files are made immutable: taking write permission away would not stop it.
   for file in Containers/mastercontainer/daily-backup.sh:/daily-backup.sh \
     php/src/Cron/BackupNotification.php:/var/www/docker-aio/php/src/Cron/BackupNotification.php; do
     "$MACHINE" "sudo docker exec -i nextcloud-aio-mastercontainer sh -c 'cat > ${file#*:}'" < "${file%:*}"
   done
   export HELD_IMAGES="$work/images-before.json"
   PYTHONPATH=aps/acceptance python3 -c 'import json, browser; print(json.dumps(browser.images()))' > "$HELD_IMAGES"
-  sudo chmod -R a-w "/home/$BACKUP_SSH_USER"
+  destination=$(PYTHONPATH=aps/acceptance python3 -c 'import browser; print(browser.aio_config()["borg_backup_host_location"])')
+  "$MACHINE" "sudo chattr -R +i '$destination'"
   failed=()
   for updates in automaticUpdatesAreNotEnabled ''; do # line 2 of AIO's backup time file
     "$MACHINE" "sudo docker exec nextcloud-aio-mastercontainer sh -c 'f=/mnt/docker-aio-config/data/daily_backup_time \
@@ -324,7 +326,7 @@ if [ -n "$previous" ]; then
     [ "${#failed[@]}" -eq 0 ] || { echo "failed: ${failed[*]}"; exit 1; }
   done
   unset HELD_IMAGES
-  sudo chmod -R u+w "/home/$BACKUP_SSH_USER"
+  "$MACHINE" "sudo chattr -R -i '$destination'"
   aps/acceptance/night.sh
   check aps/acceptance/checks/18-upgrade.py
   [ "${#failed[@]}" -eq 0 ] || { echo "failed: ${failed[*]}"; exit 1; }
