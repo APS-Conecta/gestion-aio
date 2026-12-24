@@ -3730,6 +3730,7 @@ class Equipos(InstallTest):
             "Dirección",
             "subdirección",
             "Recursos Humanos",
+            "Sector Norte",
             "x" * 41,
         ):
             status, answer = self.teams(
@@ -4727,6 +4728,7 @@ class Planilla(InstallTest):
         self,
     ):
         self.browser.request("POST", "/api/centre", {"code": "999003"})
+        self.browser.request("POST", "/api/teams", TEAMS)
         book = OpenedWorkbook(self.download())
         self.assertEqual(
             [(name, hidden) for name, (_, hidden) in book.sheets.items()],
@@ -4752,7 +4754,22 @@ class Planilla(InstallTest):
             },
             {
                 "E": ("list", "stop", ("Listas", cargos)),
-                "F": ("list", "stop", ("Listas", list(teams.UNITS))),
+                "F": (
+                    "list",
+                    "stop",
+                    (
+                        "Listas",
+                        [
+                            "Sector Norte",
+                            "Sector Sur",
+                            "SOME",
+                            "Farmacia",
+                            "Dental",
+                            "OIRS",
+                            "Estadística-REM",
+                        ],
+                    ),
+                ),
                 "G": ("list", "stop", ("Listas", ["sí", "no"])),
             },
         )

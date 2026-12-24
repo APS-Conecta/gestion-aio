@@ -225,6 +225,7 @@ def declare(sectors, programs, unidades=None):
                         raise ValueError(NOT_UNIT.format(declared["name"]))
                     taken.add(slug)
                 elif kind == "sector":
+                    taken.add(declared["id"])  # «Sector Norte» is its name too
                     taken.add(declared["id"].removeprefix(KINDS["sector"][0]))
                 found.setdefault(declared["id"], declared)
     # refuses a program whose jefatura has no free username
