@@ -921,7 +921,8 @@ def nvidia(memory_gib=8):
     return {"vendor": "nvidia", "memory_gib": memory_gib}
 
 
-DRI = {"vendor": "dri", "memory_gib": 0}  # an AMD or Intel GPU, integrated ones among them
+# an AMD or Intel GPU, integrated ones among them
+DRI = {"vendor": "dri", "memory_gib": 0}
 versions = itertools.count(1)
 
 

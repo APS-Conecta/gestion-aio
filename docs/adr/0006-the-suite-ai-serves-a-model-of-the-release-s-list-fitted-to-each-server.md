@@ -24,9 +24,9 @@ ruling of 2026-11-10, ADR 0002): the list is built from each Model's published r
   thinking off. All four are Apache-2.0. The single-Model pin is gone.
 - The pins gate (`aps/gates/pins.py`) checks every Model on the list against Ollama's registry: a tag that moved off its
   pinned digest, or that the registry no longer serves, fails the gate naming the Model, before a release ships.
-- «Revisar» lists the Models the fit rule allows, each with its download size, and preselects one: E2B on a CPU-only
-  server, the biggest fitting Model on a GPU. The Operator can pick another fitting one; the step pulls the chosen
-  Model, checks its digest and writes its connector settings.
+- «Revisar» lists the Models the fit rule allows, each with its download size, and preselects one: the biggest an NVIDIA
+  GPU's memory holds, and E2B where there is no such GPU or it holds none. The Operator can pick another fitting one;
+  the step pulls the chosen Model, checks its digest and writes its connector settings.
 - The fit rule budgets speech first: speech runs on servers with 14 GiB or more, under its own cap, and a Model fits
   when the suite's floor, that cap and the Model's need fit in the server's memory. Speech is kept whenever memory
   allows it, even if that rules out a bigger Model. CPU-only servers are offered E2B and E4B only.

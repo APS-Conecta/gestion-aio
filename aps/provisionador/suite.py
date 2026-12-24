@@ -30,6 +30,7 @@ browser's texts.
 """
 
 import base64
+import contextlib
 import html
 import http.client
 import io
@@ -1091,8 +1092,9 @@ class Suite:
     def gpu():
         """The GPU of this server that Ollama can use, as its vendor and, in GiB, the memory the Models are sized to,
         and None for none, so the CPU: "nvidia" for an NVIDIA one that Docker reaches through the NVIDIA Container
-        Toolkit's runtime, with its own memory as its driver reports it, rounded up as the server's is, and "dri" for
-        an AMD or Intel one's render device, which the bootstrap hands to AIO, with none counted."""
+        Toolkit's runtime, with its own memory as its driver reports it, rounded up as the server's is, or 0 when it
+        cannot be read, and "dri" for an AMD or Intel one's render device, which the bootstrap hands to AIO, with none
+        counted."""
         if Path("/dev/nvidia0").exists():
             try:
                 info = subprocess.run(
@@ -1103,28 +1105,32 @@ class Suite:
                     check=False,
                 )
                 if "nvidia" in json.loads(info.stdout or "{}"):
-                    query = subprocess.run(
-                        [
-                            "nvidia-smi",
-                            "--query-gpu=memory.total",
-                            "--format=csv,noheader,nounits",
-                        ],
-                        capture_output=True,
-                        text=True,
-                        timeout=30,
-                        check=True,
-                    )
-                    first = int(query.stdout.split()[0])  # MiB; AIO gives one GPU
-                    return {"vendor": "nvidia", "memory_gib": math.ceil(first / 1024)}
-            except (OSError, ValueError, IndexError, subprocess.SubprocessError):
+                    mib = 0
+                    with contextlib.suppress(
+                        OSError, ValueError, IndexError, subprocess.SubprocessError
+                    ):
+                        query = subprocess.run(
+                            [
+                                "nvidia-smi",
+                                "--query-gpu=memory.total",
+                                "--format=csv,noheader,nounits",
+                            ],
+                            capture_output=True,
+                            text=True,
+                            timeout=30,
+                            check=True,
+                        )
+                        mib = int(query.stdout.split()[0])  # AIO gives one GPU
+                    return {"vendor": "nvidia", "memory_gib": math.ceil(mib / 1024)}
+            except (OSError, ValueError, subprocess.TimeoutExpired):
                 pass
         devices = Path("/sys/class/drm").glob("renderD*/device/vendor")
-        if (
-            not {path.read_text(encoding="ascii").strip() for path in devices}
+        return (
+            {"vendor": "dri", "memory_gib": 0}  # its memory is not read
+            if {path.read_text(encoding="ascii").strip() for path in devices}
             & VENDORS.keys()
-        ):
-            return None
-        return {"vendor": "dri", "memory_gib": 0}  # its memory is not read
+            else None
+        )
 
     @staticmethod
     def disks():

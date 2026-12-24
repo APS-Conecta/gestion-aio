@@ -233,11 +233,14 @@ class NvidiaGpu(unittest.TestCase):
     """The GPU the real port reports of a server with an NVIDIA card, from stand-ins of its device, docker and
     nvidia-smi."""
 
-    def gpu(self, printed, vendors=()):
-        """What gpu() reads where nvidia-smi prints `printed` and the render devices' vendor files are `vendors`."""
+    def gpu(self, printed, vendors=(), runtimes='{"nvidia": {}, "runc": {}}'):
+        """What gpu() reads where nvidia-smi prints `printed` (None: it is not installed), the render devices' vendor
+        files are `vendors` and docker prints `runtimes`."""
 
         def run(command, **kwargs):
-            out = {"docker": '{"nvidia": {}, "runc": {}}', "nvidia-smi": printed}
+            out = {"docker": runtimes, "nvidia-smi": printed}
+            if out[command[0]] is None:
+                raise FileNotFoundError(command[0])
             return subprocess.CompletedProcess(command, 0, out[command[0]], "")
 
         with (
@@ -256,16 +259,26 @@ class NvidiaGpu(unittest.TestCase):
                     self.gpu(printed), {"vendor": "nvidia", "memory_gib": gib}
                 )
 
-    def test_a_driver_that_reports_no_memory_leaves_no_nvidia_gpu(self):
-        self.assertIsNone(self.gpu("[N/A]\n"))
+    def test_a_driver_that_reports_no_memory_keeps_the_nvidia_gpu_with_none_counted(
+        self,
+    ):
+        for printed in ("[N/A]\n", None):
+            with self.subTest(printed):
+                self.assertEqual(
+                    self.gpu(printed), {"vendor": "nvidia", "memory_gib": 0}
+                )
 
     def test_an_amd_or_intel_render_device_is_reported_with_no_memory_counted(self):
         with tempfile.TemporaryDirectory() as tmp:
             vendor = Path(tmp) / "vendor"
             vendor.write_text("0x8086\n", encoding="ascii")
             self.assertEqual(
-                self.gpu("[N/A]\n", [vendor]), {"vendor": "dri", "memory_gib": 0}
+                self.gpu(None, [vendor], '{"runc": {}}'),
+                {"vendor": "dri", "memory_gib": 0},
             )
+
+    def test_without_dockers_nvidia_runtime_or_a_render_device_there_is_no_gpu(self):
+        self.assertIsNone(self.gpu("8188\n", runtimes='{"runc": {}}'))
 
 
 if __name__ == "__main__":
