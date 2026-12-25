@@ -267,7 +267,11 @@ A staff member loaded from the people spreadsheet.
 **People spreadsheet** (planilla):
 The workbook the operator downloads on «Equipos», fills in and uploads, saved as Excel or CSV: one person per row with
 usuario, nombre, apellidos, correo, cargo, «Sector o unidad» and primer administrador, the cargo chosen from the
-establishment's list.
+establishment's list. It starts with the grey rows, and its download waits until «Equipos» is saved.
+
+**Grey row** (fila gris):
+The planilla's locked row for a cargo account: its username, its cargo and, for a sector's or a unidad's jefatura,
+«Sector o unidad». An upload skips it by its content, in Excel and in CSV; it need not be there.
 
 **Cargo**:
 A person's job, chosen from the establishment's list. It places the person in one category: Jefaturas, Clínicos,
@@ -275,7 +279,8 @@ Técnicos or Administrativos. Farmacia's are two: «Jefe/a de Farmacia (Director
 the cargo account `jefe.farmacia`, and «Químico/a Farmacéutico/a», in Clínicos, which any number of people may hold.
 
 **Cargo account** (cuenta de cargo):
-A standing account for a position: director, subdirector, the jefaturas. The director's and subdirector's administer
+A standing account for a position: director, subdirector, the jefaturas. Cargo accounts alone hold these positions'
+cargos, one holder per post: the planilla offers them to no person and its upload refuses them. The director's and subdirector's administer
 «Todo el personal»: each can set a temporary password for a staff member and create, disable or delete staff accounts,
 never an administrator's. A sector's or unidad's jefatura does so through its Team group, for that group's members; a
 program's administers no group.
