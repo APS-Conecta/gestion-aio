@@ -2234,9 +2234,11 @@ class CiQueueGate(unittest.TestCase):
         round ends green when its turn has not come, so the next round keeps waiting, and fails on any other error.
         """
         jobs = runpy.run_path(str(GATES / "release.py"))["jobs"]
-        for name, waits, job in (
-            ("aps-acceptance.yml", "turn", "clean-machine"),
-            ("aps-release.yml", "certificate-turn", "certificate"),
+        night = runpy.run_path(str(REPO / "aps" / "acceptance" / "backup_window.py"))
+        window = night["SPAN_MINUTES"] + night["END"] - night["START"]
+        for name, waits, job, also in (
+            ("aps-acceptance.yml", "turn", "clean-machine", window),
+            ("aps-release.yml", "certificate-turn", "certificate", 0),
         ):
             every = jobs(
                 (REPO / ".github" / "workflows" / name).read_text(encoding="utf-8")
@@ -2250,6 +2252,14 @@ class CiQueueGate(unittest.TestCase):
             ]
             self.assertIn(
                 "timeout-minutes:", take, f"{job}'s own wait fails before its limit"
+            )
+            limit, *steps = map(
+                int, re.findall(r"timeout-minutes: (\d+)", every[job]["text"])
+            )
+            self.assertLessEqual(
+                sum(steps) + also,
+                limit - 30,
+                f"{job}'s longest waits and its run leave half an hour for its other steps",
             )
             rounds = every[waits]["text"]
             self.assertIn("max-parallel: 1", rounds)
