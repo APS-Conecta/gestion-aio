@@ -28,6 +28,13 @@ def git(repo, *args):
     ).stdout.strip()
 
 
+def write(folder, files):
+    for name, text in files.items():
+        path = folder / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+
+
 class Repo:
     """A throwaway git repo: an 'upstream' base commit, then fork changes on top."""
 
@@ -42,10 +49,7 @@ class Repo:
         git(self.path, "tag", "v0.0.1")
 
     def write(self, files):
-        for name, text in files.items():
-            p = self.path / name
-            p.parent.mkdir(parents=True, exist_ok=True)
-            p.write_text(text)
+        write(self.path, files)
 
     def delete(self, name):
         git(self.path, "rm", "-q", name)
@@ -763,9 +767,9 @@ class PinsGate(unittest.TestCase):
 
 
 class StandIn(http.server.BaseHTTPRequestHandler):
-    """The two services the store gate asks, each serving what its test set up: the app store's list of apps, the
-    image registry's token, manifests and config. The answers live on the
-    server each test starts, in its `answers`: (method, path): (status, headers, body)."""
+    """The services two gates ask, each serving what its test set up: the app store's list of apps for the store gate,
+    and Ollama's registry for the pins gate's Models. The answers live on the server each test starts, in its
+    `answers`: (method, path): (status, headers, body)."""
 
     def log_message(self, *args):
         pass  # the stand-in answers, not chats
@@ -997,18 +1001,12 @@ cp "$SERVED/${1##*/}" "$to"
         self.tmp = Path(tmp.name)
         self.served = self.tmp / "served"
         self.server = self.tmp / "server"
-        self.write(self.server, self.OLD | self.AIO)
+        write(self.server, self.OLD | self.AIO)
         (self.server / "occ").chmod(0o755)
-        self.write(self.tmp / "bin", {"curl": self.CURL})
+        write(self.tmp / "bin", {"curl": self.CURL})
         (self.tmp / "bin/curl").chmod(0o755)
         self.key = self.signer("release")
         self.serve(self.key, self.NEW)
-
-    def write(self, folder, files):
-        for name, text in files.items():
-            path = folder / name
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(text)
 
     def gpg(self, home, *args):
         return subprocess.run(
@@ -1036,7 +1034,7 @@ cp "$SERVED/${1##*/}" "$to"
     def serve(self, home, files):
         """Serves `files` as the release 34.0.7, signed by the key in `home`."""
         shutil.rmtree(self.served, ignore_errors=True)
-        self.write(self.served / "nextcloud", files)
+        write(self.served / "nextcloud", files)
         archive = self.served / "nextcloud-34.0.7.tar.bz2"
         with tarfile.open(archive, "w:bz2") as tar:
             tar.add(self.served / "nextcloud", "nextcloud")
@@ -1071,11 +1069,11 @@ cp "$SERVED/${1##*/}" "$to"
         )
         return r.returncode, r.stdout + r.stderr
 
-    def refused(self, said, key=None):
+    def refused(self, said, key=None, left=OLD | AIO):
         code, out = self.build(key)
         self.assertNotEqual(code, 0, out)
         self.assertIn(said, out)
-        self.assertEqual(self.held(), self.OLD | self.AIO)
+        self.assertEqual(self.held(), left)
 
     def test_the_release_replaces_the_code_and_keeps_what_aio_added(self):
         code, out = self.build()
@@ -1101,6 +1099,19 @@ cp "$SERVED/${1##*/}" "$to"
     def test_a_release_that_does_not_download_is_refused(self):
         (self.served / "nextcloud-34.0.7.tar.bz2.asc").unlink()
         self.refused("nextcloud-34.0.7.tar.bz2.asc")
+
+    def test_a_server_newer_than_the_release_is_refused(self):
+        newer = (
+            self.OLD | self.AIO | {"version.php": "$OC_VersionString = '34.0.10';\n"}
+        )
+        write(self.server, newer)
+        self.refused("Nextcloud 34.0.10, newer than 34.0.7", left=newer)
+
+    def test_a_server_already_at_the_release_is_accepted(self):
+        write(self.server, {"version.php": self.NEW["version.php"]})
+        code, out = self.build()
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.held(), self.NEW | self.AIO)
 
     def test_the_repo_holds_nextclouds_release_key_which_the_image_pins(self):
         listed = subprocess.run(
