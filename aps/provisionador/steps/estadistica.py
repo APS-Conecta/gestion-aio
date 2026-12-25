@@ -9,7 +9,7 @@ import json
 from steps import apps
 
 NAME = "Estadística para SOME"
-NEEDS = ("groups",)  # SOME's jefatura group holds the delegation
+NEEDS = ("suite_steps",)  # SOME's jefatura group holds the delegation
 APP = "estadistica"
 ADMINISTRATION = "OCA\\Estadistica\\Settings\\AdminSettings"
 SOME = "role-jefe-some"

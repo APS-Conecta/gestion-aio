@@ -12,6 +12,7 @@ use OCP\App\IAppManager;
 use OCP\IAppConfig;
 use OCP\ICertificateManager;
 use OCP\IConfig;
+use OCP\IGroupManager;
 
 /**
  * What a step may read and set. A setting changes only while it still holds the value the suite set before:
@@ -27,6 +28,7 @@ class Settings {
 		private IAppManager $apps,
 		private ICertificateManager $certificates,
 		private Installer $installer,
+		private IGroupManager $groups,
 	) {
 	}
 
@@ -44,9 +46,22 @@ class Settings {
 		$this->keep("$app/$key", $this->appConfig->getValueString($app, $key), $value, fn () => $this->appConfig->setValueString($app, $key, $value));
 	}
 
+	/** The group $id, made when it is missing, and its display name. */
+	public function group(string $id, string $name): void {
+		// A name equal to the id is createGroup's own, left when the naming failed or the run was cut there: nobody chose it.
+		$current = $this->groups->get($id)?->getDisplayName();
+		$this->keep("group:$id", $current === $id ? null : $current, $name, function () use ($id, $name): void {
+			// createGroup answers the group that is there already.
+			if (!$this->groups->createGroup($id)?->setDisplayName($name)) {
+				throw new \RuntimeException("Nextcloud no pudo crear el grupo «{$id}» o darle su nombre");
+			}
+		});
+	}
+
+	/** A $current of null is a thing that is not there or was never named, which nobody can have changed. */
 	private function keep(string $id, mixed $current, string|int $value, callable $write): void {
 		$set = json_decode($this->appConfig->getValueString('aps_suite', self::SET, '{}'), true);
-		if ($current !== ($set[$id] ?? ($current === '' ? '' : $value))) {
+		if ($current !== null && $current !== ($set[$id] ?? ($current === '' ? '' : $value))) {
 			return;
 		}
 		$write();

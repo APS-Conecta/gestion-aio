@@ -21,7 +21,7 @@ import teams
 from steps import passwords
 
 NAME = "Cuentas del personal"
-NEEDS = ("groups",)
+NEEDS = ("suite_steps",)
 ADMINS = "admin"  # Nextcloud's administrators
 NEW = {
     "display_name": None,

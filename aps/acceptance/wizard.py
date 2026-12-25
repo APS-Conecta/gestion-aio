@@ -54,18 +54,24 @@ CSV = "".join(";".join(row) + "\r\n" for row in (spreadsheet.COLUMNS, *PEOPLE)).
 )
 
 
+def print_link(console):
+    """What `provisionador.py link` prints, a fresh one-time link to the wizard, kept in the file `console`;
+    one-command.sh masks the link's secret before a check reads it."""
+    subprocess.run(
+        [
+            REPO / "aps" / "acceptance" / "one-command.sh",
+            console,
+            "sudo python3 /opt/aps-conecta/gestion/provisionador/provisionador.py link",
+        ],
+        check=True,
+    )
+
+
 def fresh_link():
     """A fresh one-time link to the wizard and the fingerprint printed with it, as an operator who comes back asks for
-    them (`provisionador.py link`); one-command.sh masks the link's secret before the check reads it."""
+    them."""
     with tempfile.NamedTemporaryFile() as console:
-        subprocess.run(
-            [
-                REPO / "aps" / "acceptance" / "one-command.sh",
-                console.name,
-                "sudo python3 /opt/aps-conecta/gestion/provisionador/provisionador.py link",
-            ],
-            check=True,
-        )
+        print_link(console.name)
         return wizard_link(Path(console.name).read_text(encoding="utf-8"))
 
 

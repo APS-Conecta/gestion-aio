@@ -18,7 +18,7 @@ else
   exit 1
 fi
 if [ -n "$previous" ]; then
-  files="$(git diff --diff-filter=A --name-only "$previous" HEAD -- 'aps/novedades/*.txt')"
+  files="$(git diff -M100% --diff-filter=A --name-only "$previous" HEAD -- 'aps/novedades/*.txt')"
 else
   files="$(git ls-files 'aps/novedades/*.txt')"
 fi
