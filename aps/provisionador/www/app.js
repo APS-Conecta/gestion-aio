@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // The Provisionador's page: it exchanges the link's secret (the URL fragment, never sent in a request
 // line) for a session, then drives «Centro», «Dirección», «Equipos», «Almacenamiento», «Revisar» and «Listo» through
-// the HTTP API.
+// the HTTP API. Before them, on a test build, it asks whether this is a new installation or a copy to restore.
 'use strict'
 
 // Leaflet's global: index.html loads leaflet.js before this script.
@@ -80,6 +80,9 @@ function show(step) {
 	clearTimeout(polling)
 	if (step !== 'revisar' && step !== 'listo') {
 		$('log-panel').hidden = true
+	}
+	for (const before of ['inicio', 'copias']) { // the first question and its answer, outside the steps
+		$(before).hidden = before !== step
 	}
 	for (const link of document.querySelectorAll('.step-link')) {
 		const current = link.dataset.step === step
@@ -695,6 +698,63 @@ function folderName(storage) {
 	return `Carpeta de copias de este servidor, ${storage.folder}`
 }
 
+// «Restaurar una copia»: where the recovery sheet says the copies are, a disk or a folder, and their key, sent in a
+// request's body alone. The copies found are listed newest first, with the establishment they are of; what the copies
+// say reaches the page as text.
+/**
+ *
+ */
+async function copias() {
+	show('copias')
+	if (!$('copies-look').disabled) { // unless copies are being opened
+		status('copies-status', '')
+	}
+	try {
+		const { disks, folder } = await api('GET', '/api/copies')
+		$('copies-disks').replaceChildren(...disks.map((disk) => placeRow('copies', disk.id, diskName(disk), disk, false)))
+		$('copies-folder').value ||= folder
+	} catch (e) {
+		status('copies-status', e.message, true)
+	}
+}
+
+/**
+ *
+ * @param event
+ */
+async function lookForCopies(event) {
+	event.preventDefault()
+	const chosen = $('copies').querySelector('input[name=copies]:checked')?.value
+	const place = chosen === 'folder' ? { folder: $('copies-folder').value.trim() } : { disk: chosen }
+	$('copies-look').disabled = true
+	$('copies-found').hidden = true
+	status('copies-status', 'Abriendo las copias… La primera vez puede tardar varios minutos.')
+	try {
+		showCopies(await api('POST', '/api/copies', { place, key: $('copies-key').value }))
+	} catch (e) {
+		status('copies-status', e.message, true)
+	}
+	$('copies-look').disabled = false
+}
+
+/**
+ *
+ * @param found
+ */
+function showCopies(found) {
+	const { copies, centre, address } = found
+	status('copies-status', copies.length === 1 ? 'Se encontró 1 copia.' : `Se encontraron ${copies.length} copias.`)
+	$('copies-of').textContent = centre
+		? `Son de ${centre.name} (${centre.comuna}, ${centre.region}), con la dirección https://${address}.`
+		: `Son de la instalación con la dirección https://${address}.`
+	$('copies-list').replaceChildren(...copies.map((copy) => item(
+		new Date(copy.time).toLocaleString('es-CL', { dateStyle: 'full', timeStyle: 'short' }),
+		'',
+		copy.size === null ? 'Tamaño desconocido' : copy.size < 1e9 ? `${Math.ceil(copy.size / 1e6)} MB` : gigabytes(copy.size),
+	)))
+	$('copies-found').hidden = false
+}
+
 // «Revisar»: one summary of what will be installed, then «Instalar»; the progress follows each step and, once AIO runs
 // our components, each container as AIO reports it, until «Listo».
 /**
@@ -1076,8 +1136,18 @@ async function start() {
 	} else if (state.centre) {
 		direccion()
 	} else {
-		show('centro')
+		show(state.copies ? 'inicio' : 'centro')
 	}
+	$('new-install').addEventListener('click', () => show('centro'))
+	$('restore').addEventListener('click', copias)
+	$('copies-back').addEventListener('click', () => show('inicio'))
+	$('copies-disks-again').addEventListener('click', copias)
+	$('copies').addEventListener('submit', lookForCopies)
+	$('copies').addEventListener('change', (event) => {
+		if (event.target.name === 'copies') {
+			$('copies-folder-field').hidden = event.target.value !== 'folder'
+		}
+	})
 	const form = $('search')
 	form.addEventListener('submit', (e) => e.preventDefault())
 	form.region.addEventListener('change', fillComunas)
