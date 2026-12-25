@@ -6900,13 +6900,13 @@ class CustomMenu(InstallTest):
         )
 
 
-SEARCH = "Índice de búsqueda de texto completo"
+STEPS = "Pasos de la suite"
 
 
 class Search(InstallTest):
-    """Full-text search as AIO sets it up with its switch: the install builds the search index, whose files provider is
-    the Suite manifest's fork in place of AIO's store copy. When AIO turned its app off, the step fails saying so and
-    every other step goes on."""
+    """Full-text search as AIO sets it up with its switch: the suite app builds the search index in its steps, which the
+    install runs, and the files provider is the Suite manifest's fork in place of AIO's store copy. When AIO turned its
+    app off, the step fails saying so and every other step goes on."""
 
     def test_instalar_builds_the_index_and_upgrades_aios_files_provider_to_the_fork(
         self,
@@ -6930,10 +6930,33 @@ class Search(InstallTest):
         steps = self.steps(install := self.until("failed"))
         self.assertIn(
             "búsqueda de texto completo porque su contenedor no respondió a tiempo",
-            steps[SEARCH][1],
+            steps[STEPS][1],
         )
-        self.assertEqual(self.named(install, "failed"), {SEARCH})
+        self.assertEqual(self.named(install, "failed"), {STEPS})
         self.assertFalse(self.suite.indexed)
+
+    def test_with_the_search_apps_off_the_handover_and_the_suite_steps_still_run(self):
+        self.suite.apps["fulltextsearch"]["enabled"] = "no"
+        self.claim()
+        self.install()
+        steps = self.steps(self.until("failed"))
+        self.assertIn("búsqueda de texto completo", steps[STEPS][1])
+        self.assertIn(("aps_suite:steps",), self.suite.commands)
+        self.assertEqual(self.suite.apps["aps_suite"]["timezone"], "America/Santiago")
+
+    def test_the_end_of_install_check_finds_the_search_apps_turned_off_after_their_step(
+        self,
+    ):
+        self.claim()
+        self.suite.down = {"cacerts"}
+        self.install()
+        self.assertEqual(self.steps(self.until("failed"))[STEPS], ("green", None))
+        self.suite.apps["fulltextsearch"]["enabled"] = "no"
+        self.suite.down = set()
+        self.install()
+        status, reason = self.steps(self.until("failed"))[STEPS]
+        self.assertEqual(status, "failed")
+        self.assertIn("búsqueda de texto completo", reason)
 
 
 class Listo(InstallTest):

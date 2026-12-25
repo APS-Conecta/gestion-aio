@@ -111,6 +111,31 @@ def picked(table, pick):
     }
 
 
+SEARCH_APP = "fulltextsearch"
+SEARCH_STEP = "0002-search.php"
+INDEX_RUNS = "/tmp/fulltextsearch-index-runs"  # in the container: a line for each run of the stand-in's index command
+STAND_IN_INFO = """<?xml version="1.0"?>
+<info><id>fulltextsearch</id><name>Full text search</name><summary>Stand-in</summary><description>Stand-in</description>
+<version>1.0.0</version><licence>agpl</licence><author>APS Conecta</author><namespace>FullTextSearch</namespace>
+<category>search</category><dependencies><nextcloud min-version="34" max-version="34"/></dependencies>
+<commands><command>OCA\\FullTextSearch\\Command\\Index</command></commands></info>"""
+STAND_IN_INDEX = f"""<?php
+namespace OCA\\FullTextSearch\\Command;
+use Symfony\\Component\\Console\\Command\\Command;
+use Symfony\\Component\\Console\\Input\\InputInterface;
+use Symfony\\Component\\Console\\Input\\InputOption;
+use Symfony\\Component\\Console\\Output\\OutputInterface;
+class Index extends Command {{
+	protected function configure(): void {{
+		$this->setName('fulltextsearch:index')->addOption('no-readline', null, InputOption::VALUE_NONE);
+	}}
+	protected function execute(InputInterface $input, OutputInterface $output): int {{
+		return false === file_put_contents('{INDEX_RUNS}', "run\\n", FILE_APPEND) ? 1 : 0;
+	}}
+}}
+"""
+
+
 def docker(*args, stdin=None, env=None, check=True):
     """What `docker <args>` printed, its secrets in `env` (named in args with -e, never valued there)."""
     return subprocess.run(
@@ -130,12 +155,21 @@ class SuiteSeam(unittest.TestCase):
         # A copy the tests add steps to and bump the version of, as a newer release would; the container reads it.
         cls.app = Path(tempfile.mkdtemp(prefix="aps-suite-seam-"))
         cls.addClassCleanup(shutil.rmtree, cls.app)
-        shutil.copytree(SUITE, cls.app / APP, ignore=shutil.ignore_patterns("seam"))
+        shutil.copytree(
+            SUITE, cls.app / APP, ignore=shutil.ignore_patterns("seam", SEARCH_STEP)
+        )
+        # A stand-in for full-text search, whose index command records each run (vanilla's app is not in the image).
+        stand_in = cls.app / SEARCH_APP
+        (stand_in / "appinfo").mkdir(parents=True)
+        (stand_in / "lib/Command").mkdir(parents=True)
+        (stand_in / "appinfo/info.xml").write_text(STAND_IN_INFO)
+        (stand_in / "lib/Command/Index.php").write_text(STAND_IN_INDEX)
         cls.app.chmod(0o755)
         cls.passwords = {"admin": secrets.token_hex(16)}
         docker(
             "run", "--detach", "--name", cls.name, "--memory", "1g",
             "--volume", f"{cls.app / APP}:/var/www/html/custom_apps/{APP}:ro",
+            "--volume", f"{cls.app / SEARCH_APP}:/var/www/html/custom_apps/{SEARCH_APP}:ro",
             "--env", "SQLITE_DATABASE=nextcloud", "--env", "NEXTCLOUD_ADMIN_USER=admin", "--env", "NEXTCLOUD_ADMIN_PASSWORD",
             IMAGE,
             env={"NEXTCLOUD_ADMIN_PASSWORD": cls.passwords["admin"]},
@@ -228,6 +262,19 @@ class SuiteSeam(unittest.TestCase):
         self.occ(
             "config:app:delete", "files_antivirus", "av_infected_action", check=False
         )
+        self.occ("app:disable", SEARCH_APP, check=False)
+        docker("exec", self.name, "rm", "-f", INDEX_RUNS)
+        (self.app / APP / "lib/Steps" / SEARCH_STEP).unlink(missing_ok=True)
+
+    def search_step(self):
+        """The suite's own search step joins the app's copy, as the image carries it."""
+        shutil.copy(SUITE / "lib/Steps" / SEARCH_STEP, self.app / APP / "lib/Steps")
+
+    def indexed(self):
+        """How many times the index command ran."""
+        return docker(
+            "exec", self.name, "sh", "-c", f"cat {INDEX_RUNS} 2>/dev/null; true"
+        ).count("run")
 
     def zone(self):
         return self.occ("config:system:get", "default_timezone", check=False).strip()
@@ -522,6 +569,66 @@ class SuiteSeam(unittest.TestCase):
         self.assertEqual(set(), set(self.held().values()) - {""})
         self.assertNotIn(
             "0009-establishment", json.loads(self.occ("config:app:get", APP, "steps"))
+        )
+
+    def ran(self):
+        """The ids of the steps that ran."""
+        return json.loads(self.occ("config:app:get", APP, "steps"))
+
+    def test_a_fresh_instance_builds_the_search_index_once_the_search_apps_are_on(self):
+        self.search_step()
+        self.occ("aps_suite:steps")
+        self.assertEqual(
+            (0, False),
+            (self.indexed(), "0002-search" in self.ran()),
+            "the step waits while the search apps are off",
+        )
+        self.occ("app:enable", SEARCH_APP)
+        self.occ("aps_suite:steps")
+        self.assertEqual(
+            (1, True),
+            (self.indexed(), "0002-search" in self.ran()),
+        )
+
+    def test_an_update_does_not_build_the_search_index_again(self):
+        self.search_step()
+        self.occ("app:enable", SEARCH_APP)
+        self.occ("aps_suite:steps")
+        self.release("0003-newer")
+        self.occ("aps_suite:steps")
+        self.assertEqual(
+            (1, "0003-newer"),
+            (self.indexed(), self.zone()),
+            "the newer step ran and the index was not built again",
+        )
+
+    def test_a_step_waiting_for_the_search_apps_does_not_hold_back_the_next_one(self):
+        self.search_step()
+        self.occ("aps_suite:steps")
+        self.release("0003-newer")
+        self.assertEqual(
+            ("0003-newer", False),
+            (self.zone(), "0002-search" in self.ran()),
+            "the search step stays pending and the newer step runs",
+        )
+
+    def test_an_upgrade_leaves_the_search_index_to_the_steps_command(self):
+        self.search_step()
+        self.occ("aps_suite:steps")
+        self.occ("app:enable", SEARCH_APP)
+        self.release("0003-newer")
+        self.assertEqual(
+            (0, "0003-newer"),
+            (self.indexed(), self.zone()),
+            "the upgrade runs in maintenance mode and builds no index",
+        )
+        self.occ("aps_suite:steps")
+        self.assertEqual(
+            (1, True),
+            (
+                self.indexed(),
+                "0002-search" in self.ran(),
+            ),
         )
 
     def test_the_app_is_enabled(self):

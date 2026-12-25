@@ -6,10 +6,15 @@ steps, which set the suite's Nextcloud settings and keep what an administrator c
 import json
 
 import brand
-from steps import components
+from steps import apps, components
 
 NAME = "Pasos de la suite"
 NEEDS = ("start",)
+SEARCH_APPS = ("fulltextsearch", "fulltextsearch_elasticsearch", "files_fulltextsearch")
+OFF = (
+    "AIO desactivó la búsqueda de texto completo porque su contenedor no respondió a tiempo cuando se inició "
+    "Nextcloud. Contacta a APS Conecta."
+)
 
 
 def answers(context):
@@ -31,6 +36,14 @@ def answers(context):
 
 def run(context):
     suite = context.suite
+    # The search step of the suite app waits for these apps; the files provider is the manifest's fork, which comes in here.
+    if failed := apps.ensure(context, "files_fulltextsearch"):
+        return failed
     for key, value in answers(context).items():
         suite.occ("config:app:set", "aps_suite", key, f"--value={value}")
     suite.occ("aps_suite:steps")
+    return check(context)
+
+
+def check(context):
+    return [OFF] if set(SEARCH_APPS) - apps.enabled(context.suite) else []

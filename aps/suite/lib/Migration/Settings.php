@@ -7,6 +7,7 @@ declare(strict_types=1);
 
 namespace OCA\ApsSuite\Migration;
 
+use OCP\App\IAppManager;
 use OCP\IAppConfig;
 use OCP\IConfig;
 
@@ -21,6 +22,7 @@ class Settings {
 	public function __construct(
 		private IConfig $config,
 		private IAppConfig $appConfig,
+		private IAppManager $apps,
 	) {
 	}
 
@@ -51,5 +53,18 @@ class Settings {
 	/** An app's setting, always set to $value: the safety list keeps it, so no administrator's value outlives a step. */
 	public function enforceApp(string $app, string $key, string $value): void {
 		$this->appConfig->setValueString($app, $key, $value);
+	}
+
+	public function appEnabled(string $app): bool {
+		return $this->apps->isEnabledForAnyone($app);
+	}
+
+	/** Runs an occ command as a separate process, so a command of an app that came after this process started is there. */
+	public function occ(string ...$args): void {
+		$command = array_map('escapeshellarg', [PHP_BINARY, \OC::$SERVERROOT . '/occ', ...$args]);
+		exec(implode(' ', $command) . ' >/dev/null 2>&1', $output, $code);
+		if ($code !== 0) {
+			throw new \RuntimeException('occ ' . $args[0] . ' failed');
+		}
 	}
 }
