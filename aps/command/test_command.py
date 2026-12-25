@@ -2,33 +2,63 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """«sudo aps-conecta», driven through its command line: the launcher on the server and what it runs in the
 mastercontainer's image, with `docker`, `php`, `curl`, `df`, `id` and `sleep` faked first on PATH, and for «disco» the
-server's own disk tools too. The fake server is one JSON file the fakes read and change; its disks are plain files."""
+server's own disk tools too. The fake server is one JSON file the fakes read and change; its disks are plain files.
+«abrir» and «cerrar» run the real thing on this machine: the page's own container, with the image's Caddy, in front of a
+stand-in for AIO's page."""
 
+import contextlib
+import http.client
+import http.server
 import json
 import os
 import re
 import shutil
+import socket
+import ssl
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 import unittest
 from pathlib import Path
+from urllib.parse import urlsplit
 
 COMMAND = Path(__file__).resolve().parent
 PROVISIONADOR = COMMAND.parent / "provisionador"
+REPO = COMMAND.parents[1]
+MASTERCONTAINER = REPO / "Containers/mastercontainer"
+sys.path[:0] = [str(PROVISIONADOR)]
+import tunnel
+
+import provisionador
+
 MASTER = "nextcloud-aio-mastercontainer"
 SUITE = ["nextcloud-aio-apache", "nextcloud-aio-nextcloud"]
 
 FAKE = """#!{python} -IS
 import json, os, signal, subprocess, sys
 path = os.environ["SERVER"]
-server = json.load(open(path))
 name, args = os.path.basename(sys.argv[0]), sys.argv[1:]
+real = os.environ["PATH"].split(":", 1)[1]
+if name == "php" and not args[0].endswith("facts.php"):  # beside a fake that writes the server's file
+    os.environ["PATH"] = real
+    os.execvp("php", ["php", *args])
+server = json.load(open(path))
 server["calls"].append(" ".join([name, *args]))
 out, code = "", 0
 containers = server["containers"]
 if name == "id":
     out = server["uid"]
+elif name == "docker" and "page" in server and "aps-conecta-page" in " ".join(args):
+    json.dump(server, open(path, "w"))
+    os.environ["PATH"] = real
+    args = [a.replace("aps-conecta-page", server["page"]["name"]) for a in args]
+    if args[0] == "create":  # the image's Caddy and its configuration, without the rest of the image
+        args[args.index("sha256:running")] = server["page"]["image"]
+        args[args.index("www-data")] = "33:33"
+        args[1:1] = ["--memory", "256m", "--volume", server["page"]["caddyfile"] + ":/aps/page.Caddyfile:ro"]
+    os.execvp("docker", ["docker", *args])
 elif name == "php":
     code = 1 if server.get("php_fails") else 0
     out = "".join(f"{{k}}={{v}}\\n" for k, v in server["facts"]) + "".join(f"container={{c}}\\n" for c in server["suite"])
@@ -67,6 +97,8 @@ elif name == "docker":
         disk = [sys.executable, "-I", "-B", os.environ["DISK_PY"], *args[args.index("sh", -4) + 1 :]]
         done = subprocess.run(disk, stdout=subprocess.PIPE, text=True)
         server, out, code = json.load(open(path)), done.stdout.rstrip("\\n"), done.returncode
+    elif args[0] == "exec" and "/certificate?server_name=cesfam.example" in args[-1]:
+        out = server.get("certificate", "")
     elif args[0] == "exec" and args[-1].endswith("daily_backup_time"):
         out = "06:00"
     elif args[0] == "exec" and args[-1].endswith("configuration.json"):
@@ -265,12 +297,13 @@ class Case(unittest.TestCase):
         ]
         return r.returncode, r.stdout + r.stderr, changes
 
-    def command(self, answer="", args=()):
+    def command(self, answer="", args=(), replaced=()):
         script = self.script(
             "aps-conecta.sh",
             (
                 ("\nHOST=/host\n", f"\nHOST={self.dir}/host\n"),
                 ("\nDATA=/mnt/docker-aio-config/data\n", f"\nDATA={self.dir}/data\n"),
+                *replaced,
             ),
         )
         return self.run_script(script, answer, args)
@@ -913,8 +946,7 @@ if sys.argv[1] == {command!r}:
         )
 
     def test_the_image_carries_every_file_the_disks_part_needs(self):
-        repo = COMMAND.parents[1]
-        dockerfile = repo / "Containers/mastercontainer/Dockerfile"
+        dockerfile = MASTERCONTAINER / "Dockerfile"
         for copied in re.findall(
             r"^COPY (?:--\S+ )?(aps/.+)$", dockerfile.read_text(), re.MULTILINE
         ):
@@ -922,7 +954,11 @@ if sys.argv[1] == {command!r}:
             for file in files:
                 target = self.dir / "image" / folder.strip("/") / Path(file).name
                 target.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copy(repo / file, target)
+                shutil.copy(REPO / file, target)
+        for used in re.findall(
+            r"/aps/[\w/]+\.\w+", (COMMAND / "aps-conecta.sh").read_text()
+        ):
+            self.assertTrue((self.dir / "image" / used.strip("/")).is_file(), used)
         disk = self.dir / "image/aps/command/disk.py"
         load = f"import runpy; runpy.run_path({str(disk)!r})"
         loaded = subprocess.run(
@@ -942,6 +978,334 @@ if sys.argv[1] == {command!r}:
             self.assertIn("--rm --pull never", run)
             self.assertIn("--name aps-conecta-disk --privileged --pid host", run)
         self.assertNotIn("privileged", (COMMAND / "launcher.sh").read_text())
+
+
+def certificate(folder, name, days=90):
+    """A certificate for `name` that stands for `days` days, and its key, one PEM text each."""
+    key, cert = folder / "key.pem", folder / "cert.pem"
+    subprocess.run(
+        [
+            *("openssl", "req", "-x509", "-newkey", "ec", "-nodes"),
+            *("-pkeyopt", "ec_paramgen_curve:prime256v1", "-subj", f"/CN={name}"),
+            *("-addext", f"subjectAltName=DNS:{name}", "-days", str(days)),
+            *("-keyout", key, "-out", cert),
+        ],
+        check=True,
+        capture_output=True,
+    )
+    return cert.read_text(), key.read_text()
+
+
+def free_port():
+    with socket.create_server(("127.0.0.1", 0)) as held:
+        return held.getsockname()[1]
+
+
+class AioStandIn(http.server.BaseHTTPRequestHandler):
+    """AIO's page as the way in meets it: its token opens the sign-in form for one session, with a redirect that is
+    relative as AIO's is; without that session the form is refused. A request that no browser says a person made is refused."""
+
+    TOKEN = "aio-token-of-the-test"
+
+    def do_GET(self):
+        url = urlsplit(self.path)
+        session = "__Host-session=unblocked" in self.headers.get("Cookie", "")
+        body = b""
+        if self.headers.get("Sec-Fetch-Site") != "none":
+            self.send_response(403)
+        elif url.path == "/api/auth/getlogin":
+            right = url.query == f"token={self.TOKEN}"
+            self.send_response(302)
+            self.send_header("Location", "../../login" if right else "../..")
+            if right:
+                self.send_header(
+                    "Set-Cookie", "__Host-session=unblocked; Path=/; Secure"
+                )
+        else:
+            self.send_response(200)
+            body = b"AIO asks for its passphrase" if session else b"AIO is blocked"
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *_args):
+        pass
+
+
+class Page(Case):
+    """«abrir» and «cerrar»: whoever has the link reaches AIO's sign-in, nobody else reaches anything, and it closes."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.image = re.search(
+            r"^FROM (caddy:\S+) AS caddy$",
+            (MASTERCONTAINER / "Dockerfile").read_text(),
+            re.MULTILINE,
+        )[1]
+        subprocess.run(["docker", "pull", "--quiet", cls.image], check=True)
+
+    def setUp(self):
+        super().setUp()
+        for name in ("curl", "sleep"):
+            (self.dir / "bin" / name).unlink()
+        self.name = f"aps-conecta-page-test-{os.getpid()}"
+        self.addCleanup(self.docker, "rm", "-f", self.name)
+        certificate(self.dir, "aio.internal")
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        context.load_cert_chain(self.dir / "cert.pem", self.dir / "key.pem")
+        self.aio = http.server.ThreadingHTTPServer(("127.0.0.1", 0), AioStandIn)
+        self.aio.socket = context.wrap_socket(self.aio.socket, server_side=True)
+        threading.Thread(target=self.aio.serve_forever, daemon=True).start()
+        self.addCleanup(self.aio.server_close)
+        self.addCleanup(self.aio.shutdown)
+        caddyfile = self.script(
+            "page.Caddyfile",
+            (("127.0.0.1:8080", f"127.0.0.1:{self.aio.server_port}"),),
+        )
+        self.dir.chmod(0o755)  # the page's container reads the file as another user
+        self.server["page"] = {
+            "name": self.name,
+            "image": self.image,
+            "caddyfile": str(caddyfile),
+        }
+        (self.dir / "data" / "configuration.json").write_text(
+            json.dumps({"AIO_TOKEN": AioStandIn.TOKEN})
+        )
+        self.cert, self.key = certificate(self.dir, "cesfam.example")
+        self.server["certificate"] = self.cert + self.key
+
+    def docker(self, *args):
+        return subprocess.run(
+            ["docker", *args], capture_output=True, text=True, check=False
+        )
+
+    def run_action(self, action, replaced=()):
+        code, out, _changes = self.command(
+            args=(action,),
+            replaced=(
+                ("php /aps/opening.php", f"php {COMMAND}/opening.php"),
+                ("/aps/provisionador/tunnel.txt", f"{PROVISIONADOR}/tunnel.txt"),
+                *replaced,
+            ),
+        )
+        return code, out
+
+    def open(self, replaced=()):
+        """The links «abrir» printed, by their host, and all it said."""
+        code, out = self.run_action("abrir", replaced)
+        self.assertEqual(code, 0, out)
+        links = [urlsplit(link) for link in re.findall(r"https://\S+", out)]
+        return {link.hostname: link for link in links}, out
+
+    def ask(self, link, path=None, cookies="", trusted=None, **headers):
+        """What the page's port answers to a request for `path` (the link's own by default) under the link's name:
+        the status, the headers and the body, or None when it hangs up without a word."""
+        context = ssl.create_default_context(cadata=trusted)
+        if not trusted:
+            context.check_hostname, context.verify_mode = False, ssl.CERT_NONE
+        address = "127.0.0.1" if link.hostname == "cesfam.example" else link.hostname
+        client = http.client.HTTPSConnection(link.hostname, link.port, context=context)
+        with contextlib.closing(client):
+            client.sock = context.wrap_socket(
+                socket.create_connection((address, link.port), timeout=20),
+                server_hostname=link.hostname,
+            )
+            try:
+                sent = {"Sec-Fetch-Site": "none", "Cookie": cookies, **headers}
+                client.request("GET", path or link.path, headers=sent)
+                answer = client.getresponse()
+                return answer.status, answer.headers, answer.read().decode()
+            except http.client.RemoteDisconnected:
+                return None
+
+    def enters(self, link, trusted=None):
+        """Whether a browser that opens the link lands on AIO's sign-in form."""
+        status, headers, _body = self.ask(link, trusted=trusted)
+        self.assertEqual((status, headers["Location"]), (302, "../../login"))
+        cookies = [c.split(";")[0] for c in headers.get_all("Set-Cookie")]
+        answer = self.ask(link, "/login", "; ".join(cookies), trusted)
+        return answer is not None and answer[2] == "AIO asks for its passphrase"
+
+    def closed(self, link):
+        try:
+            socket.create_connection(("127.0.0.1", link.port), timeout=5).close()
+        except ConnectionRefusedError:
+            return True
+        return False
+
+    def test_each_link_opens_aios_sign_in_and_the_suites_name_brings_no_warning(self):
+        links, out = self.open()
+        self.assertEqual(len(links), 3, out)
+        self.assertTrue(self.enters(links["cesfam.example"], trusted=self.cert))
+        for host in links.keys() - {"cesfam.example"}:
+            self.assertTrue(self.enters(links[host]), host)
+        link = links["localhost"]
+        self.assertIn(tunnel.recipe(link.port, link.path), out)
+        self.assertIn("30 minutos", out)
+        (address,) = links.keys() - {"cesfam.example", "localhost"}
+        served = ssl.get_server_certificate((address, link.port))
+        self.assertIn(provisionador.fingerprint(served), out)
+
+    def test_it_opens_with_the_suite_stopped_and_during_a_night_and_touches_neither(
+        self,
+    ):
+        self.server["containers"].update(dict.fromkeys(SUITE, "exited "))
+        (self.dir / "data" / "daily_backup_running").touch()
+        links, _out = self.open()
+        self.assertTrue(self.enters(links["cesfam.example"], trusted=self.cert))
+        self.assertEqual(
+            self.server["containers"],
+            {MASTER: "running healthy", **dict.fromkeys(SUITE, "exited ")},
+        )
+
+    def test_without_the_secret_the_port_hangs_up_without_a_word(self):
+        links, _out = self.open()
+        link = links["localhost"]
+        wrong = link.path[:-1] + ("A" if link.path[-1] != "A" else "B")
+        for path in ("/", "/login", wrong, link.path + "/", "/api/auth/getlogin"):
+            self.assertIsNone(self.ask(link, path), path)
+        self.assertIsNone(self.ask(link, "/login", f"__Host-aps-pagina={wrong[1:]}"))
+        self.assertIsNone(self.ask(link, "/", Host="other.example"))
+        with self.assertRaises(ssl.SSLError):  # nor does it say its name to a stranger
+            self.ask(link._replace(netloc=f"127.0.0.1:{link.port}"), "/")
+
+    def test_the_secret_is_in_no_argument_log_or_process(self):
+        links, _out = self.open()
+        key = links["localhost"].path[1:]
+        self.enters(links["localhost"])
+        self.ask(links["localhost"], f"/{key}/x")
+        self.aio.shutdown()
+        self.aio.server_close()
+        # an AIO that is gone is an error, which Caddy logs
+        self.ask(links["localhost"])
+        secrets = [key, AioStandIn.TOKEN, self.key.splitlines()[1]]
+        for where, text in (
+            ("calls", "\n".join(self.server["calls"])),
+            ("the container", self.docker("inspect", self.name).stdout),
+            ("the processes", self.docker("top", self.name, "-eo", "pid,args").stdout),
+        ):
+            self.assertFalse([s for s in secrets if s in text], where)
+        self.assertEqual(
+            self.docker(
+                "inspect", "-f", "{{.HostConfig.LogConfig.Type}}", self.name
+            ).stdout.strip(),
+            "none",
+        )
+
+    def test_aios_own_caddy_keeps_the_token_out_of_its_log_when_php_is_down(self):
+        page, private, names = (free_port() for _ in range(3))
+        text = (MASTERCONTAINER / "internal.Caddyfile").read_text()
+        for port, free in ((":8080", page), (":8081", private), (":9876", names)):
+            self.assertIn(port, text)
+            text = text.replace(port, f":{free}")
+        caddyfile = self.dir / "internal.Caddyfile"
+        caddyfile.write_text(text)
+        validator = subprocess.Popen(
+            ["php", "-S", f"127.0.0.1:{names}", REPO / "php/domain-validator.php"],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        self.addCleanup(validator.wait)
+        self.addCleanup(validator.kill)
+        started = self.docker(
+            *("run", "--detach", "--name", self.name, "--memory", "256m"),
+            *("--network", "host", "--tmpfs", "/mnt", "--env", "CADDY_LOG_LEVEL=WARN"),
+            *("--volume", f"{caddyfile}:/internal.Caddyfile:ro"),
+            *("--volume", f"{MASTERCONTAINER}/headers.Caddyfile:/headers.Caddyfile:ro"),
+            *("--volume", f"{REPO}/php/public:/var/www/docker-aio/php/public:ro"),
+            *(self.image, "caddy", "run", "--config", "/internal.Caddyfile"),
+        )
+        self.assertEqual(started.returncode, 0, started.stderr)
+        link = urlsplit(f"https://localhost:{page}/api/auth/getlogin")
+        deadline = time.monotonic() + 30
+        while True:
+            try:
+                status, _headers, _body = self.ask(link, f"{link.path}?token=its-token")
+                break
+            except OSError:  # Caddy or the validator is still starting
+                self.assertLess(time.monotonic(), deadline, "Caddy does not answer")
+                time.sleep(0.5)
+        self.assertEqual(status, 502)
+        log = self.docker("logs", self.name).stderr
+        self.assertIn("/api/auth/getlogin?token=REDACTED", log)
+        self.assertNotIn("its-token", log)
+
+    def test_a_second_opening_closes_the_first(self):
+        first, _out = self.open()
+        second, _out = self.open()
+        self.assertNotEqual(first["localhost"].path, second["localhost"].path)
+        self.assertIsNone(self.ask(second["localhost"], first["localhost"].path))
+        if first["localhost"].port != second["localhost"].port:
+            self.assertTrue(self.closed(first["localhost"]))
+        self.assertTrue(self.enters(second["localhost"]))
+
+    def test_it_closes_when_told_and_closing_twice_is_no_error(self):
+        links, _out = self.open()
+        for _ in range(2):
+            code, out = self.run_action("cerrar")
+            self.assertEqual(code, 0, out)
+            self.assertIn("La página de AIO está cerrada.", out)
+            self.assertTrue(self.closed(links["localhost"]))
+
+    def test_it_closes_by_itself_with_nobody_watching(self):
+        links, _out = self.open([("seconds=$((PAGE_MINUTES * 60))", "seconds=5")])
+        self.assertTrue(self.enters(links["localhost"]))
+        deadline = time.monotonic() + 30
+        while not self.closed(links["localhost"]):
+            self.assertLess(time.monotonic(), deadline, "the page stays open")
+            time.sleep(0.5)
+        while self.docker("inspect", self.name).returncode == 0:
+            self.assertLess(time.monotonic(), deadline, "its container stays")
+            time.sleep(0.5)
+
+    def test_it_lasts_30_minutes_and_docker_never_starts_it_again(self):
+        self.open()
+        kept = self.docker(
+            "inspect",
+            "-f",
+            '{{join .Args " "}}|{{.HostConfig.RestartPolicy.Name}}|{{.HostConfig.AutoRemove}}',
+            self.name,
+        ).stdout.strip()
+        self.assertRegex(kept, r"^-s KILL 1800 caddy run .*\|no\|true$")
+
+    def test_without_a_certificate_that_stands_the_name_is_not_offered(self):
+        cert, key = certificate(self.dir, "cesfam.example", days=1)
+        two_days = [("seconds=$((PAGE_MINUTES * 60))", "seconds=172800")]
+        for held, replaced in (("", ()), (cert + self.key, ()), (cert + key, two_days)):
+            self.server["certificate"] = held
+            links, out = self.open(replaced)
+            self.assertNotIn("cesfam.example", links)
+            self.assertIn("El certificado de cesfam.example no está vigente", out)
+            self.assertEqual(len(links), 2, out)
+            for link in links.values():
+                self.assertTrue(self.enters(link))
+
+    def test_a_page_that_does_not_open_leaves_nothing_behind(self):
+        configuration = self.dir / "data" / "configuration.json"
+        silent = "La página de AIO no respondió"
+        for text, image, said in (
+            ("{}", self.image, silent),  # AIO has no token yet
+            (configuration.read_text(), "aps-no-such-image", silent),
+            ("", self.image, "No se pudo preparar la página de AIO."),
+        ):
+            configuration.write_text(text)
+            self.server["page"]["image"] = image
+            code, out = self.run_action("abrir", [("seq 15", "seq 1")])
+            self.assertEqual(code, 1, out)
+            self.assertIn(said, out)
+            self.assertNotIn("https://", out)
+            self.assertNotEqual(self.docker("inspect", self.name).returncode, 0)
+
+    def test_it_needs_a_finished_wizard_and_the_mastercontainer(self):
+        self.server["containers"][MASTER] = "exited "
+        code, out = self.run_action("abrir")
+        self.assertEqual(code, 1, out)
+        self.assertIn("El contenedor maestro está detenido.", out)
+        self.state.write_text(json.dumps({"closed": False}, indent=1))
+        code, out = self.run_action("abrir")
+        self.assertEqual(code, 1, out)
+        self.assertIn("El asistente de instalación no ha terminado", out)
+        self.assertNotEqual(self.docker("inspect", self.name).returncode, 0)
 
 
 class Launcher(Case):
@@ -980,6 +1344,10 @@ class Launcher(Case):
         self.assertIn("--pull never", run)
         self.assertIn("--entrypoint /aps/aps-conecta.sh sha256:running", run)
         self.assertIn("--env APS_VERSION=v1.2.3", run)
+
+    def test_docker_keeps_nothing_of_what_the_command_says(self):
+        _code, _out, (run,) = self.launch()
+        self.assertIn("--log-driver none", run)
 
     def test_without_the_mastercontainer_it_runs_the_image_the_server_holds(self):
         del self.server["containers"][MASTER]
