@@ -1,8 +1,9 @@
 # SPDX-FileCopyrightText: 2026 APS Conecta
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """The people spreadsheet the operator downloads on «Equipos» as an Excel workbook built for the centre, fills in and
-uploads, as Excel or as CSV with «;»: a first row naming the columns, then one person per row. A person's cargo is blank
-or one of the cargo names teams.py gives, their sector or unidad blank or one «Equipos» declares; exactly one person
+uploads, as Excel or as CSV with «;»: a first row naming the columns, one grey row per cargo account, which the upload
+skips, then one person per row. A person's cargo is blank or one of the cargo names teams.py gives but those cargo
+accounts hold, their sector or unidad blank or one «Equipos» declares; exactly one person
 is the first administrator, «sí» in «Primer administrador», and not one retired with «Retirar». Headers, cargos and
 «sí» are read without accents or capitals. The suite's administrator and the cargo accounts keep their usernames.
 Both formats become the same rows, each numbered by its line; each error names its line, and a spreadsheet with any
@@ -45,8 +46,8 @@ GUIDE = (
         "Cargo",
         "No",
         (
-            "Uno de la lista de la celda. Si el suyo no está, déjalo vacío: la persona tendrá igual su cuenta, "
-            "en «Todo el personal»."
+            "Uno de la lista de la celda, donde no están los de las filas grises. Si el suyo no está, déjalo "
+            "vacío: la persona tendrá igual su cuenta, en «Todo el personal»."
         ),
         "Enfermera/o",
     ),
@@ -75,8 +76,18 @@ HOW = (
         "Cómo completarla",
         "",
         (
-            "Escribe una persona por fila en la hoja «Personal», desde la fila 2, sin cambiar la "
-            "primera. Al seleccionar una celda, verás qué acepta su columna."
+            "Escribe una persona por fila en la hoja «Personal», debajo de las filas grises. Al seleccionar una "
+            "celda, verás qué acepta su columna."
+        ),
+    ),
+    (
+        "Las filas grises",
+        "",
+        (
+            "Son las cuentas de cargo que crea la instalación, como «director»: no llevan nombre ni correo, y no "
+            "se cambian. Cada cargo de esas filas es solo de su cuenta: quien ocupa el puesto va más abajo, en su "
+            "propia fila, con el cargo de su profesión. Si cambias los equipos, descarga la planilla de nuevo. La "
+            "hoja está protegida sin contraseña."
         ),
     ),
     (
@@ -123,12 +134,26 @@ BAD_USER = (
 )
 REPEATED = "Línea {}: el usuario «{}» ya está en la línea {}."
 RESERVED = "Línea {}: el usuario «{}» está reservado para {}."
+# whom a cargo account's username is reserved for, RESERVED's last word
+CARGO_ACCOUNT = "la cuenta de cargo «{}». Deja su fila gris como viene en la planilla; para una persona, usa otro usuario"
 NO_NAME = "Línea {}: faltan el nombre o los apellidos."
 NOT_TEXT = "Línea {}: el nombre tiene caracteres que no son texto."
 TOO_LONG = "Línea {}: «{}» es demasiado largo: el nombre y los apellidos deben sumar a lo más {} caracteres."
 BAD_EMAIL = "Línea {}: el correo «{}» no es válido."
 NO_CARGO = "Línea {}: el cargo «{}» no está en la lista de cargos del establecimiento. Corrígelo o déjalo vacío."
 NO_TEAM = "Línea {}: «{}» no es un sector ni una unidad declarada en «Equipos». Corrígelo o déjalo vacío."
+HELD_CARGO = (
+    "Línea {}: el cargo «{}» es de una cuenta de cargo, en la fila gris {}. Usa el cargo de su profesión o déjalo "
+    "vacío."
+)
+NOT_DECLARED = (
+    "Línea {}: el cargo «{}» es solo de una cuenta de cargo. Declara su equipo en «Equipos» o usa el cargo de su "
+    "profesión."
+)
+NOT_GREY = (
+    "Línea {}: la fila gris «{}» no es de ninguna cuenta de cargo de «Equipos». Descarga la planilla de nuevo y "
+    "agrega en ella a las personas."
+)
 BAD_FIRST_ADMIN = "Línea {}: «Primer administrador» dice «{}». Escribe «sí» o «no»."
 SECOND_ADMIN = (
     "Línea {}: la línea {} ya marca al primer administrador. Marca solo una persona."
@@ -148,12 +173,34 @@ def places(declared):
     }
 
 
+def grey_rows(centre_type, declared):
+    """The grey row of each cargo account: its username, its cargo and the sector or unidad it leads, if any."""
+    names = teams.groups(centre_type, declared)
+    return [
+        (
+            account["user"],
+            "",
+            "",
+            "",
+            names[account["cargo"]],
+            names.get(account["team"], ""),
+            "",
+        )
+        for account in teams.cargo_accounts(declared, centre_type)
+    ]
+
+
 def template(centre_type, declared):
     """The blank workbook for a centre of that type: «Instrucciones» first, explaining each column with an example, then
-    «Personal» with the headers, whose Cargo, Sector o unidad and Primer administrador cells take a value of the hidden
-    «Listas»: the cargo names in category order, the declared sectors and unidades, and «sí» and «no»."""
-    cargos = [teams.groups(centre_type)[role] for role in teams.ROLES]
-    names = [*places(declared)]
+    «Personal» with the headers and the grey rows, locked. Below them the Cargo, Sector o unidad and Primer
+    administrador cells take a value of the hidden «Listas»: the cargo names in category order but those cargo accounts
+    hold, the declared sectors and unidades, and «sí» and «no»."""
+    cargos = [
+        name
+        for role, name in teams.groups(centre_type).items()
+        if role in teams.ROLES and role not in teams.HELD
+    ]
+    names, grey = [*places(declared)], grey_rows(centre_type, declared)
     lists = {
         "Cargo": f"{LISTS}!$A$1:$A${len(cargos)}",
         "Primer administrador": f"{LISTS}!$B$1:$B${len(ANSWERS)}",
@@ -176,7 +223,8 @@ def template(centre_type, declared):
                 "name": PERSONAL,
                 "header": True,
                 "widths": (18, 20, 24, 30, 44, 28, 22),
-                "rows": [COLUMNS],
+                "locked": len(grey),
+                "rows": [COLUMNS, *grey],
                 "tips": [(takes, lists.get(column)) for column, _, takes, _ in GUIDE],
             },
             {
@@ -219,11 +267,12 @@ def rows(data):
     return found
 
 
-def read(rows, declared, centre_type, retired=()):
+def read(rows, declared, centre_type, retired=(), one_holder=True):
     """The people the spreadsheet's rows load, each with its username, display name, email, the group id of its cargo
     (None when blank), its Team group id (None when blank) and whether it is the first administrator, and its errors in
-    Spanish: nobody while it has one. No spreadsheet (None) loads nobody. `retired` holds the usernames retired with
-    «Retirar»."""
+    Spanish: nobody while it has one. A grey row as the download gives it is skipped, wherever it is. No spreadsheet
+    (None) loads nobody. `retired` holds the usernames retired with «Retirar»; `one_holder` is False for a spreadsheet
+    of a release whose uploads let a person take a cargo account's cargo, who keeps it."""
     if rows is None:
         return [], []
     if (
@@ -237,19 +286,25 @@ def read(rows, declared, centre_type, retired=()):
         for role, name in teams.groups(centre_type).items()
         if role in teams.ROLES
     }
+    accounts = teams.cargo_accounts(declared, centre_type)
     reserved = {
         ADMINISTRATOR: "el administrador de la suite",
         **{
-            account["user"]: f"la cuenta de cargo «{account['name']}»"
-            for account in teams.cargo_accounts(declared, centre_type)
+            account["user"]: CARGO_ACCOUNT.format(account["name"])
+            for account in accounts
         },
+    }
+    grey = [[fold(cell) for cell in row] for row in grey_rows(centre_type, declared)]
+    held = {
+        role: [account for account in accounts if account["cargo"] == role]
+        for role in (teams.HELD if one_holder else ())
     }
     units = {fold(name): group for name, group in places(declared).items()}
     people, errors, seen, admins, lines = [], [], {}, [], 0
     for line, row in rows[1:]:
         cells = trimmed(row)
-        if not any(cells):
-            continue  # a line with no data
+        if not any(cells) or [fold(cell) for cell in cells] in grey:
+            continue  # a line with no data, or a grey row
         lines += 1
         if any("\n" in cell or "\r" in cell for cell in cells):
             errors.append(SPANS.format(line))
@@ -257,7 +312,7 @@ def read(rows, declared, centre_type, retired=()):
             errors.append(WIDTH.format(line, len(cells), len(COLUMNS)))
         else:
             found, wrong = person(
-                line, cells, cargos, units, reserved, retired, seen, admins
+                line, cells, cargos, units, reserved, held, retired, seen, admins
             )
             people += [found] if found else []
             errors += wrong
@@ -276,14 +331,19 @@ def trimmed(row):
     return cells
 
 
-def person(line, cells, cargos, units, reserved, retired, seen, admins):
+def person(line, cells, cargos, units, reserved, held, retired, seen, admins):
     """The person a line with every column loads, or None, and its errors. `cargos` holds each cargo's group id by its
-    folded name, `units` each sector's and unidad's Team group id; `seen` and `admins` gather the usernames and the
-    first administrators' lines so far."""
+    folded name, `units` each sector's and unidad's Team group id, `held` the accounts of each cargo only cargo accounts
+    hold; `seen` and `admins` gather the usernames and the first administrators' lines so far."""
     user, first, last, email, cargo, unit, admin = cells
     user, email = user.lower(), email.lower()
     name = " ".join(unicodedata.normalize("NFC", f"{first} {last}").split())
-    errors = []
+    role, team, errors = cargos.get(fold(cargo)), units.get(fold(unit)), []
+    if not (first or last or email) and (user in reserved or role in held):
+        # a grey row, but not as this «Equipos» gives it
+        if user in reserved:
+            return None, [RESERVED.format(line, user, reserved[user])]
+        return None, [NOT_GREY.format(line, user)]
     if not USER.fullmatch(user):
         errors.append(BAD_USER.format(line, user))
     elif user in seen:
@@ -300,9 +360,15 @@ def person(line, cells, cargos, units, reserved, retired, seen, admins):
         errors.append(TOO_LONG.format(line, name, LONGEST))
     if email and not EMAIL.fullmatch(email):
         errors.append(BAD_EMAIL.format(line, email))
-    if cargo and fold(cargo) not in cargos:
+    if cargo and not role:
         errors.append(NO_CARGO.format(line, cargo))
-    if unit and fold(unit) not in units:
+    elif holders := held.get(role):
+        own = [account for account in holders if account["team"] == team] or holders
+        named = ", ".join(f"«{account['user']}»" for account in own)
+        errors.append(HELD_CARGO.format(line, cargo, named))
+    elif role in held:
+        errors.append(NOT_DECLARED.format(line, cargo))
+    if unit and not team:
         errors.append(NO_TEAM.format(line, unit))
     if fold(admin) not in FIRST_ADMIN:
         errors.append(BAD_FIRST_ADMIN.format(line, admin))
@@ -314,7 +380,7 @@ def person(line, cells, cargos, units, reserved, retired, seen, admins):
         "user": user,
         "name": name,
         "email": email,
-        "cargo": cargos.get(fold(cargo)),
-        "team": units.get(fold(unit)),
+        "cargo": role,
+        "team": team,
         "admin": FIRST_ADMIN[fold(admin)],
     }, errors

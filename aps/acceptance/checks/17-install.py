@@ -5,7 +5,7 @@
 «Dirección» goes on to «Equipos», where the operator types the sectors, the programs and the unidades — the list
 starts with the standard five, and the operator removes one the centre lacks (Dental) and adds one it has
 (Vacunatorio) — and sees the team each becomes, with the fixed private Dirección and Subdirección among them,
-downloads the people workbook, uploads the people as Excel saves a CSV, then in a workbook made from the downloaded one,
+downloads the people workbook, which waits for them, uploads the people as Excel saves a CSV, then in the downloaded workbook, its grey rows kept,
 and each time sees the people the install will create with their cargos, on a page in the brand fonts with no console
 error and no content-security-policy violation, then to «Almacenamiento», which lists the system disk and the machine's
 second disk, ext4 and not mounted: the staff's files go to the second disk, which has the most free space, and the
@@ -215,6 +215,9 @@ with (
     page.goto(link)
     page.click("#continue")
     expect(page.get_by_role("heading", name="Equipos")).to_be_visible()
+    expect(
+        page.locator("#people-template")
+    ).to_be_disabled()  # until the teams are saved
     declare_teams(page)
     workbook = people_workbook(page)
     for file, kind, data in (

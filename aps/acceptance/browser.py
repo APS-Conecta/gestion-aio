@@ -485,7 +485,7 @@ def custom_menu(page):
 
 
 def people_workbook(page):
-    """On «Equipos», the workbook «Descargar la planilla» gives, with PEOPLE typed into «Personal» below its headers,
+    """On «Equipos», the workbook «Descargar la planilla» gives, with PEOPLE typed into «Personal» below its grey rows,
     as a spreadsheet program saves them: inline strings, a blank cell left out."""
     import spreadsheet  # aps/provisionador's, on the path of every check that loads people
 
@@ -512,7 +512,7 @@ def people_workbook(page):
     root = ElementTree.fromstring(parts[part])
     table = root.find("{*}sheetData")
     namespace = table.tag.removesuffix("sheetData")
-    for number, values in enumerate(PEOPLE, 2):
+    for number, values in enumerate(PEOPLE, int(table[-1].get("r")) + 1):
         row = ElementTree.SubElement(table, f"{namespace}row", r=str(number))
         for column, value in zip("ABCDEFG", values):
             if value:
