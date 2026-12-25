@@ -2695,6 +2695,12 @@ class Upgrade(UpgradeTest):
         self.upgraded()
         self.assertEqual((self.suite.stops, self.suite.starts), (1, 2))
 
+    def test_an_upgrade_leaves_paused_updates_paused(self):
+        self.installed()
+        self.suite.automatic_updates = False
+        self.upgraded()
+        self.assertIs(self.suite.automatic_updates, False)
+
     def test_a_newer_release_after_an_upgrade_that_failed_before_the_suite_started_runs_by_itself(
         self,
     ):
@@ -2940,6 +2946,15 @@ class StoreApps(unittest.TestCase):
             set(apps.STORE),
             "an own or fork app keeps its App release's code",
         )
+
+    def test_while_updates_are_paused_no_store_app_is_updated(self):
+        suite = FakeSuite()
+        publish(suite)
+        for app in apps.MANIFEST:
+            suite.apps.setdefault(app["id"], {"enabled": "yes"})
+        suite.automatic_updates = False
+        self.assertEqual(command(suite, "update-apps"), 0)
+        self.assertEqual(suite.commands, [])
 
     def test_a_store_app_never_installed_fails_the_update_naming_it(self):
         # an unfinished server: its install never enabled contacts, a store app of the manifest
