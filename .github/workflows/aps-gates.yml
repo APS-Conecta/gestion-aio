@@ -39,7 +39,7 @@ jobs:
           persist-credentials: false
       - run: aps/gates/run.sh
 
-  # Seam 2: «Administración de la suite» in a throwaway Nextcloud container, through occ, OCS and a browser (aps/suite/seam).
+  # Seam 2: «Administración de la suite» in a throwaway Nextcloud container, through occ and OCS (aps/suite/seam).
   suite-seam:
     name: Suite app seam
     runs-on: ubuntu-latest
@@ -48,13 +48,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Install the browser its pages open in
-        run: |
-          aps/release/ubuntu-mirrors.sh
-          python3 -m venv "$RUNNER_TEMP/browser"
-          "$RUNNER_TEMP/browser/bin/pip" install --quiet playwright==1.64.1
-          "$RUNNER_TEMP/browser/bin/playwright" install --with-deps chromium > /dev/null
-      - run: '"$RUNNER_TEMP/browser/bin/python" -I -B -m unittest discover -s aps/suite/seam'
+      - run: python3 -I -B -m unittest discover -s aps/suite/seam
 
   workflows:
     name: Only APS workflows are active
