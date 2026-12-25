@@ -156,9 +156,10 @@ if [ "$AUTOMATIC_UPDATES" = 1 ]; then
 fi
 
 # Stop containers if required
-# APS: the backup, which stops them, was the old mastercontainer's: a Caddy whose image changed is still up
+# APS: the backup, which stops them, was the old mastercontainer's: a Caddy whose image changed is still up, until this
+# stop or the night's one restart
 # shellcheck disable=SC2235
-if [ "$CHECK_BACKUP" != 1 ] && ([ "$DAILY_BACKUP" != 1 ] || [ "$STOP_CONTAINERS" = 1 ] || [ "$BACKED_UP" = 1 ]); then
+if [ "$CHECK_BACKUP" != 1 ] && ([ "$DAILY_BACKUP" != 1 ] || [ "$STOP_CONTAINERS" = 1 ] || { [ "$BACKED_UP" = 1 ] && [ -z "$RESTARTED" ]; }); then
     echo "Stopping containers..."
     su-exec www-data php /var/www/docker-aio/php/src/Cron/StopContainers.php
 fi
