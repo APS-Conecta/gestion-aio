@@ -1864,6 +1864,7 @@ class BootstrapRefusals(unittest.TestCase):
         "docker run --init --sig-proxy=false --name nextcloud-aio-mastercontainer --restart always --detach "
         "--publish 80:80 --publish 8080:8080 --publish 8443:8443 "
         "--volume nextcloud_aio_mastercontainer:/mnt/docker-aio-config "
+        "--volume nextcloud_aio_caddy:/mnt/suite-caddy:ro "
         "--volume /var/run/docker.sock:/var/run/docker.sock:ro "
         f"--env NEXTCLOUD_STARTUP_APPS=twofactor_totp calendar contacts {IMAGE}:{CHANNEL}"
     )
