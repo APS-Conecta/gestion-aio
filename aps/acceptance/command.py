@@ -34,7 +34,7 @@ def expect(code, out, wanted, *said):
         sys.exit(f"exit {code}, not {wanted}, or missing from the output: {said}")
 
 
-def without_secret(text):
+def redacted(text):
     """`text` with a placeholder in place of what each link in it holds after its host: the secret of «abrir»."""
     return re.sub(r"(https://[^/\s]+/)\S+", r"\1<secret>", text)
 
@@ -44,7 +44,7 @@ def open_page():
     code, out = run(f"{COMMAND} abrir")
     links = [urlsplit(link) for link in re.findall(r"https://\S+", out)]
     said = "La página de AIO está abierta por 30 minutos."
-    expect(code, without_secret(out), 0, said)
+    expect(code, redacted(out), 0, said)
     return {link.hostname: link for link in links}
 
 
@@ -54,9 +54,7 @@ def visit(page, link):
     try:
         page.goto(urlunsplit(link))
     except Exception as error:  # noqa: BLE001 its message carries the link
-        raise SystemExit(
-            f"the link did not open: {without_secret(str(error))}"
-        ) from None
+        raise SystemExit(f"the link did not open: {redacted(str(error))}") from None
 
 
 def answers_at(port):
