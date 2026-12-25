@@ -15,8 +15,8 @@ every 10 minutes (`provisionador.py publish`).
 «Instalar» drives AIO's own page as its interface does from a same-origin browser, signed in with the passphrase AIO
 keeps on this server: its optional-containers form, its backup settings and its start button. AIO closes that login once
 Apache runs. The first time its page opens, AIO makes the backup's encryption password, which the Provisionador only
-reads. The passphrase and that password leave this process only in the passwords file. The containers' progress is AIO's
-own reading of their state, as its page lists them. The server's cores and memory, which decide Talk recording, are read
+reads. The passphrase leaves this process only in the passwords file, and the backup's encryption password only in that
+file and in the Recovery sheet. The containers' progress is AIO's own reading of their state, as its page lists them. The server's cores and memory, which decide Talk recording, are read
 here too, as are the GPU «IA» can use and the disks «Almacenamiento» lists. Before AIO's start, the
 «Almacenamiento» step has the port mount the files disk for good (an /etc/fstab entry, an immutable empty mount point,
 the mount) and start the mastercontainer again through the bundle's start, which hands AIO the staff's files folder.

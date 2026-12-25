@@ -120,7 +120,12 @@ for people also what «Equipos» declares now. «Listo» needs it clean.
 
 **Passwords file** (archivo de contraseñas):
 The root-only file on the server with each person's first password, the administrator's, AIO's passphrase and the
-encryption password of AIO's backup, which a restore asks for. «Listo» hands it over; then the wizard closes.
+encryption password of AIO's backup, which a restore asks for. «Listo» hands it over, at a first install once the
+Recovery sheet was downloaded; then the wizard closes.
+
+**Recovery sheet** (hoja de recuperación):
+One printable page with the suite's address, where the Backup destination is and the key that opens the copies, and no
+account or other secret. «Listo» is finished at a first install only once it was downloaded.
 
 **Component** (componente):
 An optional AIO container the suite runs, switched on with AIO's own switch: Talk, Euro-Office, Imaginary, ClamAV and
