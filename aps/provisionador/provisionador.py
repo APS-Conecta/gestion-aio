@@ -1182,9 +1182,10 @@ def update_apps(suite, wait, retry=30):
     """The nightly update of the manifest's store apps (steps/apps.py), as the host's timer runs it after AIO's
     backup window: while the suite is down, as it is while AIO's nightly job backs it up and restarts its containers,
     it waits `wait` seconds, asking again every `retry` seconds. An own or fork app is never updated from the store:
-    it moves only with an APS's signed App release, on install and on an upgrade, whatever upstream publishes — so
-    only the store's apps come here, and the store gate (aps/gates/store.py) watches the day the store would overtake
-    a fork. Returns the exit code; what Nextcloud printed, naming each app it updated, goes to the journal."""
+    it comes from the image at its pin in aps/pins.json, on install and on an upgrade, whatever upstream publishes —
+    so only the store's apps come here, and the store gate (aps/gates/store.py) guards every id of ours (own, fork and
+    «IA») against its pin. Returns the exit code; what Nextcloud printed, naming each app it updated, goes to the
+    journal."""
     deadline = time.monotonic() + wait
     while True:
         try:
