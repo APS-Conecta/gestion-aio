@@ -43,8 +43,8 @@ MOVED = {
         "maintenance_window_start": (1, 5),
     },
     "0003-menu": {
-        "side_menu/background-color": ("#5315a8", "#123456"),
-        "side_menu/background-color-to": ("#5315a8", "#123456"),
+        "side_menu/background-color": ("#654321", "#123456"),
+        "side_menu/background-color-to": ("#654321", "#123456"),
     },
     "0004-office": {
         "office/enabled": ("yes", "no"),
@@ -442,7 +442,7 @@ class SuiteSeam(unittest.TestCase):
 
     def run_steps(self):
         """What the install and the one command do: hand the answers over, then run the pending steps."""
-        self.hand_over(menu_color="#5315a8")
+        self.hand_over(menu_color="#654321")
         self.occ("aps_suite:steps")
 
     def upgraded(self, settings):

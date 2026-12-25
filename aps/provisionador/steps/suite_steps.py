@@ -38,7 +38,8 @@ def answers(context):
 
 def run(context):
     suite = context.suite
-    # The search step of the suite app waits for these apps; the files provider is the manifest's fork, which comes in here.
+    # The search step of the suite app waits for these apps; the files provider is the manifest's fork, which comes in
+    # here.
     if failed := apps.ensure(context, "files_fulltextsearch"):
         return failed
     for key, value in answers(context).items():
