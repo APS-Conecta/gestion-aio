@@ -61,6 +61,12 @@ MOVED = {
             "http://otro/",
         ),
     },
+    "0006-locale": {
+        "default_language": ("es", "en"),
+        "force_language": ("es", "en"),
+        "default_locale": ("es_CL", "es_ES"),
+        "default_phone_region": ("CL", "ES"),
+    },
     "0009-establishment": {
         "estadistica/deis_code": ("999001", "999009"),
         "estadistica/establishment_type": ("CESFAM", "SAPU"),
@@ -311,10 +317,10 @@ class SuiteSeam(unittest.TestCase):
             [
                 "0001-timezone",
                 "0002-jobs",
-                "0002-locale",
                 "0003-menu",
                 "0004-office",
                 "0005-antivirus",
+                "0006-locale",
                 "0009-establishment",
                 "0004-first",
                 "0005-second",
