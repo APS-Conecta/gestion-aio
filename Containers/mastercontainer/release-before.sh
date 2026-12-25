@@ -1,0 +1,104 @@
+#!/bin/bash
+# SPDX-FileCopyrightText: 2026 APS Conecta
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# The release the server ran before the night's update, with the backup made with it: what a server needs to go back to
+# both without internet. daily-backup.sh sources it and notes them after each good backup, before anything is replaced:
+#   release=<the mastercontainer's version>
+#   backup=<the backup's name in the repository>
+#   updating=yes  from here until the suite answers after a night that ran the update, or before a later night's backup
+#                 on other images than these
+#   image=<container> <the image as the container names it> <image id>   one per container of the suite
+# A backup does not carry the record and a restore leaves it (aps/images/borgbackup/Dockerfile).
+RECORD=/mnt/docker-aio-config/release-before/record
+ARCHIVES=/mnt/docker-aio-config/data/backup_archives.list # Borg's own list, oldest first (Containers/borgbackup/start.sh)
+KEPT="release-before" # the tag that keeps an image, in its own repository, where its digest finds it too
+HOLDER="aps-conecta-$KEPT" # never started: Watchtower removes the mastercontainer's old image unless a container has it
+VENDOR=org.opencontainers.image.vendor
+ROOM_GB=5 # AIO's own low-space threshold (php/src/Cron/CheckFreeDiskSpace.php)
+
+write_record() { # the lines on stdin: whole, or not at all
+  mkdir -p "${RECORD%/*}" && cat > "$RECORD.new" && sync "$RECORD.new" && mv "$RECORD.new" "$RECORD" && sync "${RECORD%/*}"
+}
+recorded() { sed -n "s/^$1=//p" "$RECORD" 2> /dev/null; }
+
+suite_images() { # the image= lines of the containers there are, stopped or not
+  docker ps --all --filter 'name=^nextcloud-aio-' --format '{{.Names}}' | sort \
+    | xargs -r docker container inspect --format 'image={{slice .Name 1}} {{.Config.Image}} {{.Image}}'
+}
+updated_last() { # of the image= lines on stdin, those of containers whose image changes with the suite's own update alone
+  grep '^image=' | grep -vE '^image=nextcloud-aio-(mastercontainer|borgbackup|watchtower|domaincheck) '
+}
+on_recorded_images() { [ "$(suite_images | updated_last)" = "$(updated_last < "$RECORD")" ]; }
+
+keep_image() { # <the image as its container names it> <image id>
+  local repository="${1%%@*}"
+  [[ "${repository##*/}" != *:* ]] || repository="${repository%:*}"
+  docker tag "$2" "$repository:$KEPT-$(cut -c 8-19 <<< "$2")"
+}
+
+# Removes the suite's images that no container has and the record does not name. AIO's own prune leaves them all where
+# Docker keeps its images in containerd: there an image pulled by its digest is not a dangling one.
+drop_images() {
+  local needed unused
+  needed="$(docker ps --all --quiet | xargs -r docker container inspect --format '{{.Image}}')" && [ -n "$needed" ] || return 0
+  needed+=$'\n'"$(recorded image | sed 's/.* //')"
+  unused="$({
+    docker image ls --no-trunc --quiet --filter "label=$VENDOR=Nextcloud"
+    docker image ls --no-trunc --format '{{.ID}} {{.Tag}}' | sed -n "s/ $KEPT-.*//p"
+  } | sort -u | grep -vxF "$needed")"
+  [ -z "$unused" ] || xargs docker image rm --force <<< "$unused"
+}
+
+# After tonight's good backup. When it cannot, the record it has stays true: its images stay too.
+note_release() {
+  local backup images release name reference id unfinished updating="$AUTOMATIC_UPDATES"
+  backup="$(tail -n 1 "$ARCHIVES")"
+  backup="${backup%%,*}"
+  images="$(suite_images)"
+  id="$(sed -n 's/^image=nextcloud-aio-mastercontainer .* //p' <<< "$images")"
+  [[ "$backup" == *-nextcloud-aio ]] && [ -n "$id" ] || return 1
+  release="$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.version"}}' "$id")"
+  unfinished="$(recorded updating)"
+  if [ -n "$unfinished" ]; then
+    # The mastercontainer may be the new release's already. A suite on the recorded images still ran that release, and
+    # tonight's backup is the one to go back to. Any other may have data that release cannot read: the way back stays the
+    # backup from before the update, while there is one.
+    if on_recorded_images; then
+      updating=1 # with tonight's update paused too
+      release="$(recorded release)"
+      images="$(grep '^image=' "$RECORD")"
+    elif grep -qF "$(recorded backup)," "$ARCHIVES"; then
+      echo "The last update did not end: the record keeps the release and the backup from before it."
+      return 0
+    fi
+  fi
+  while read -r name reference id; do
+    keep_image "$reference" "$id" || return 1
+    if [ "$name" = image=nextcloud-aio-mastercontainer ]; then
+      docker rm --force "$HOLDER" &> /dev/null
+      docker create --pull never --name "$HOLDER" "$id" > /dev/null || return 1
+    fi
+  done <<< "$images"
+  {
+    printf 'release=%s\nbackup=%s\n' "$release" "$backup"
+    [ "$updating" != 1 ] || echo updating=yes
+    echo "$images"
+  } | write_record || return 1
+  # after an unfinished update, the new release's images are here already, and internet may not be
+  [ -n "$unfinished" ] || drop_images
+}
+
+update_ended() { # the suite answers after its update
+  [ -z "$(recorded updating)" ] || sed '/^updating=/d' "$RECORD" | write_record
+}
+
+# Before the backup: with little room on the system disk the release before goes, or no backup would be good again.
+make_room() {
+  [ "$(df -Pk "${ARCHIVES%/*}" | awk 'NR == 2 {print int($4 / 1048576)}')" -lt "$ROOM_GB" ] || return 0
+  echo "Less than $ROOM_GB GB free: removing the images the suite does not need..."
+  if [ -z "$(recorded updating)" ]; then
+    rm -f "$RECORD"
+    docker rm --force "$HOLDER" &> /dev/null
+  fi
+  drop_images
+}

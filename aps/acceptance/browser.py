@@ -50,6 +50,7 @@ ROOTS = STAGING_ROOTS if TEST_BUILD else None  # None: the system's roots
 AIO_DATA = "/mnt/docker-aio-config/data"  # in AIO's mastercontainer: its configuration and its other files
 # AIO's backup as its nightly job makes it, then the suite started again.
 NIGHT = "sudo docker exec --env DAILY_BACKUP=1 --env START_CONTAINERS=1 nextcloud-aio-mastercontainer /daily-backup.sh"
+LABEL = "org.opencontainers.image.vendor=Nextcloud"  # which AIO's image prune and the night find the suite's images by
 NEXTCLOUD = "sudo docker exec --interactive --user www-data nextcloud-aio-nextcloud"  # runs in Nextcloud's container
 PROVISIONADOR_DATA = "/var/lib/aps-conecta/provisionador"  # on the machine: the Provisionador's state and its files
 STORED = "Antes de retirarse.txt"  # 17-install has the retired person store it first, the username as its text
@@ -187,10 +188,11 @@ def aio_file(name):
     )
 
 
-def aio_certificate():
-    """AIO's own :8080 certificate, as the machine serves it to itself, for a check to pin."""
+def aio_certificate(address="127.0.0.1:8080"):
+    """AIO's own :8080 certificate, or another of the machine's own ones, as it serves it to itself at `address`, for a
+    check to pin."""
     return machine(
-        "openssl s_client -connect 127.0.0.1:8080 -noservername < /dev/null 2> /dev/null | openssl x509"
+        f"openssl s_client -connect {address} -noservername < /dev/null 2> /dev/null | openssl x509"
     )
 
 
@@ -255,6 +257,31 @@ def images():
     return machine(
         "sudo docker ps -q | xargs sudo docker inspect -f '{{.Name}} {{.Image}}' | sort"
     ).splitlines()
+
+
+def release_before(version):
+    """What the server remembers after a good night (Containers/mastercontainer/release-before.sh), as the image id of
+    each container then: the release `version` with the newest backup. The server has each of those images, and of the
+    suite's images only those and the ones a container has."""
+    read = f"sudo docker exec --workdir {AIO_DATA} nextcloud-aio-mastercontainer"
+    kept = machine(f"{read} cat ../release-before/record")
+    lines = [line.split("=", 1) for line in kept.splitlines()]
+    values = dict(line for line in lines if line[0] != "image")
+    newest = machine(f"{read} tail -n 1 backup_archives.list").split(",")[0]
+    if (values["release"], values["backup"]) != (version, newest):
+        sys.exit(f"the server remembers {values}, not {version} with {newest}")
+    images = {
+        name: image
+        for name, _, image in (value.split() for key, value in lines if key == "image")
+    }
+    machine(f"sudo docker image inspect {' '.join(images.values())} > /dev/null")
+    in_use = machine(
+        "sudo docker ps -aq | xargs sudo docker inspect -f '{{.Image}}'"
+    ).split()
+    held = machine(f"sudo docker image ls -q --no-trunc --filter label={LABEL}")
+    if left := set(held.split()) - set(in_use) - set(images.values()):
+        sys.exit(f"the server has images of neither {version} nor its suite: {left}")
+    return images
 
 
 def suite_name():

@@ -66,11 +66,35 @@ defaults:
   run:
     shell: bash # -eo pipefail
 
+env:
+  TEST_BUILD: ${{ startsWith(inputs.tag, 'v0.0.0-ci.') }}
+  JOB: ${{ inputs.restore && (inputs.previous != '' && 'restore-older' || 'restore') || 'acceptance' }} # its turn and its centre are its own (centre.py's JOBS)
+
 jobs:
+  turn:
+    name: The CI queue's turn, round ${{ matrix.round }}
+    runs-on: ubuntu-24.04
+    strategy:
+      max-parallel: 1
+      matrix:
+        round: [1, 2, 3, 4]
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Wait for the turn, and leave the wait to the next round when it has not come (124)
+        if: env.TEST_BUILD == 'true'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: timeout 340m aps/name-service/queue.sh take "$JOB" 30 || [ $? -eq 124 ]
+
   clean-machine:
     name: The one command on a fresh Debian 12 VM
+    needs: turn
     runs-on: ubuntu-24.04
-    timeout-minutes: 360 # the wait for the CI queue's turn comes before the run, and can outlast it
+    timeout-minutes: 360 # GitHub's most: the turn, the backup window and the run fit in it
     # A test build waits for the CI queue's turn, not in this group — the step that takes the turn says
     # why (#181) — so its group is this job's alone: the run's acceptance and its restores, which claim names of
     # their own (aps/acceptance/centre.py), run at once (#475).
@@ -81,8 +105,6 @@ jobs:
       contents: read
       packages: write # a run with a previous release moves its run-only channel of the mastercontainer
     env:
-      TEST_BUILD: ${{ startsWith(inputs.tag, 'v0.0.0-ci.') }}
-      JOB: ${{ inputs.restore && (inputs.previous != '' && 'restore-older' || 'restore') || 'acceptance' }} # its turn and its centre are its own (centre.py's JOBS)
       UPGRADE_CHANNEL: upgrade-${{ github.run_id }}-${{ github.run_attempt }} # the run-only channel
       ARTIFACTS: ${{ inputs.restore && inputs.previous != '' && '-restore-older' || inputs.previous != '' && '-upgrade' || inputs.restore && '-restore' || '' }} # each job's own names
     steps:
@@ -108,8 +130,9 @@ jobs:
       # service deploy and claim at once. The queue is the name service's own turns (aps/name-service/queue.sh), not a
       # GitHub concurrency group, which keeps only one pending job and lets a newer waiter cancel the older one
       # (#181); a turn a dead run leaves behind expires. A release claims the production name instead, under its own group.
-      - name: Wait for the CI queue's turn
+      - name: Take the CI queue's turn anew, for the run
         if: env.TEST_BUILD == 'true'
+        timeout-minutes: 60 # the turn job took it: this waits only when that turn expired or this job alone is re-run
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: aps/name-service/queue.sh take "$JOB" 200

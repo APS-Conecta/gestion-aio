@@ -1,7 +1,8 @@
 # SPDX-FileCopyrightText: 2026 APS Conecta
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """The answers the wizard hands to the Suite app (`aps_suite`) as its app configuration, and the Suite app's pending
-steps, which set the suite's Nextcloud settings, make its groups and keep what an administrator changed later."""
+steps, which set the suite's Nextcloud settings and its brand, make its groups and keep what an administrator changed
+later."""
 
 import json
 import sys
@@ -26,9 +27,9 @@ NO_TEAMS = (
 
 
 def answers(context):
-    """The wizard's answers and the brand's menu colour, by the Suite app's configuration key (CONTEXT.md, «Suite
-    answers»)."""
-    centre = context.centre
+    """The wizard's answers and the brand's menu colour and theming, by the Suite app's configuration key (CONTEXT.md,
+    «Suite answers»)."""
+    centre, tokens = context.centre, brand.tokens()
     return {
         "timezone": centre["timezone"],
         "centre_code": centre["code"],
@@ -41,7 +42,18 @@ def answers(context):
             ensure_ascii=False,
         ),
         "components": json.dumps(list(components.chosen(context.suite.hardware()))),
-        "menu_color": brand.tokens()["--aps-violet-dark"],
+        "menu_color": tokens["--aps-violet-dark"],
+        "theming": json.dumps(
+            {
+                "name": brand.SUITE,
+                "productName": brand.SUITE,
+                "url": brand.SITE,
+                "slogan": brand.MOTTO,
+                "primary_color": tokens["--aps-violet"],
+                "background_color": tokens["--aps-violet-dark"],
+            },
+            ensure_ascii=False,
+        ),
         # A server reaches «Listo», which an upgrade starts from and a copy is made after, only with its first index
         # built; the copy holds the index.
         **({"search_index": "built"} if context.upgrade or context.restored else {}),

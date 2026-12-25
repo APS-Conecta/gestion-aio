@@ -5,8 +5,8 @@
 #   gestion-aio-<tag>.tar.gz          the bundle: VERSION, images.lock (every image the release runs, by digest),
 #                                     services.json, the mastercontainer's start, the bootstrap's committed copy (the
 #                                     Provisionador reads the disk floors there and won't start without it), the
-#                                     Provisionador, the fixed groups it reads (the Suite app's), the DEIS register, the
-#                                     brand and the theme;
+#                                     Provisionador, the fixed groups it reads (the Suite app's), the DEIS register and
+#                                     the brand;
 #                                     a test build's also trusted-cacerts/, Let's Encrypt's staging roots, one per file
 #   install.sh                        the stable-name bootstrap, with the tag and bundle checksum filled in
 #   gestion-aio-<tag>-install.sh      the same bootstrap under its versioned name
@@ -47,7 +47,7 @@ jq -n --arg url "$url" --arg suffix "$suffix" --arg acme_ca "$acme_ca" --argjson
 mkdir -p "$out"
 tar --sort=name --owner=0 --group=0 --numeric-owner --mtime=@0 --exclude='test_*.py' -czf "$out/$bundle" \
   -C "$stage" VERSION images.lock services.json "${trusted[@]}" \
-  -C "$PWD/aps" bootstrap/install.sh bootstrap/mastercontainer.sh command/launcher.sh provisionador deis brand theme \
+  -C "$PWD/aps" bootstrap/install.sh bootstrap/mastercontainer.sh command/launcher.sh provisionador deis brand \
   suite/appinfo/info.xml suite/lib/groups.json
 sha="$(sha256sum "$out/$bundle" | cut -d ' ' -f 1)"
 sed -e "s|^RELEASE_TAG=\"\"$|RELEASE_TAG=\"$tag\"|" \

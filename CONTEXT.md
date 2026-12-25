@@ -47,12 +47,15 @@ What the install wizard hands to the Suite app as its app configuration before t
 key each: `timezone`; the «Centro» answers `centre_code` (the DEIS code), `centre_type` (the register's type),
 `centre_comuna_cut` (the comuna's CUT) and `centre_short_name`; `address`, the Dirección; `teams`, the teams declared on
 «Equipos», each with its Team group's id, and `components`, the Components turned on by AIO's switch, both as JSON;
-`menu_color`, the brand's dark violet; and, at an upgrade or on a Restored server, `search_index`, `built`: the server
-has its first search index. The establishment step (`0009-establishment`) turns the «Centro» answers into Estadística's
-`deis_code`, `establishment_type` and `comuna_cut` and Recursos Humanos' `establishment`, and keeps what an
-administrator changed afterwards. The groups step (`0011-groups`) runs every time: it makes each group that is missing,
-the fixed ones of `aps/suite/lib/groups.json` and the Team groups of `teams`, and keeps a group name an administrator
-changed. A server whose install handed over no «Centro» keeps the settings and the groups it holds.
+`menu_color`, the brand's dark violet; `theming`, the suite's name, address, motto and colours as Nextcloud's theming
+takes them, as JSON; and, at an upgrade or on a Restored server, `search_index`, `built`: the server has its first search
+index. The establishment step (`0009-establishment`) turns the «Centro» answers into Estadística's `deis_code`,
+`establishment_type` and `comuna_cut` and Recursos Humanos' `establishment`, and keeps what an administrator changed
+afterwards. The groups step (`0011-groups`) runs every time: it makes each group that is missing, the fixed ones of
+`aps/suite/lib/groups.json` and the Team groups of `teams`, and keeps a group name an administrator changed. The theme
+step (`0012-theme`) runs every time too: it sets the brand again and writes the establishment's name into the theme from
+its own setting `establishment_name`, which is `centre_short_name` until an administrator changes it. A server whose
+install handed over no «Centro» or no `theming` keeps the settings, the groups and the look it holds.
 
 **Release candidate** (candidata):
 A Suite release before its clean-machine acceptance run: a pre-release under its version, never «Latest». It becomes the
@@ -61,8 +64,10 @@ release «Latest» once every check passes, and is withdrawn otherwise.
 **Upgrade** (actualización):
 A server moves to a newer Suite release through AIO's own nightly job on its channel: backup, update, start, inside the
 ventana nocturna and with no wizard. A night whose backup fails updates nothing: the suite starts on the images it ran,
-or, when that start fails because the mastercontainer is already newer, on the ones the mastercontainer names. AIO's
-Nextcloud start still updates every app the store offers above the
+or, when that start fails because the mastercontainer is already newer, on the ones the mastercontainer names. After
+each good backup, before anything is replaced, the server records the Suite release it ran and that backup, and keeps
+that release's images until the next good night, so that going back needs no internet
+(`Containers/mastercontainer/release-before.sh`). AIO's Nextcloud start still updates every app the store offers above the
 installed version, so the store gate (aps/gates/store.py) fails while the store offers the id of any app of ours
 (own, fork or «IA») above its pin in aps/pins.json. Rerunning the one command with a newer release starts the same
 update at once. An
@@ -110,8 +115,9 @@ The person who runs the install.
 **Repair command** (comando de reparación, `sudo aps-conecta`):
 The one command the installer leaves on the server: it says whether the suite, its address, its disks and its last
 backup are well, and offers a restart, unless the night or the start without the server's graphics card has the suite
-already. With `disco` it prepares a new Backup disk. The server keeps only its launcher; what it runs ships in the
-mastercontainer's image.
+already. With `disco` it prepares a new Backup disk. With `abrir` it opens AIO's page to the server's network for 30
+minutes, on a free port and only for whoever has the link it prints; `cerrar` closes it before. The server keeps only its
+launcher; what it runs ships in the mastercontainer's image.
 
 **Provisionador**:
 The single web wizard that runs the install, opened through the one-time link. It first asks «Instalación nueva» or
@@ -190,10 +196,11 @@ published requirements — where it runs (CPU and GPU, or GPU only) and its conn
 Qwen 3.5 9B and Gemma 4 12B. Each release pins every Model by its tag and digest, and the pins gate asks Ollama's
 registry that every tag still serves its pin. «Revisar» offers the Models the fit rule allows — speech budgeted first,
 E2B and E4B alone on a CPU-only server, integrated graphics counting as one, and on a dedicated GPU also the larger ones
-its memory holds — each with its download size, and preselects the biggest one the GPU's memory holds, and E2B when it
-holds none, cannot be read or is not there. It marks an AMD or Intel GPU «sin probar», and says what an NVIDIA one lacks
-when Docker does not reach it. The Operator can pick another fitting one, and the disk check counts the chosen Model's
-download with the engine images.
+its memory holds — each with its download size, and preselects E2B on every server: with a GPU, every other one says
+that APS Conecta has not tested it on a graphics card. It marks an AMD or Intel GPU «sin probar», and says what an
+NVIDIA one lacks when Docker does not reach it. The Operator can pick another fitting one, and the disk check counts the chosen Model's
+download with the engine images. Once «Instalar» was pressed, «Revisar» marks the Model in use instead, wherever it was
+chosen, and shows it also when it is none of those.
 
 **Model** (modelo):
 the language model the admin chose from the Model list — on «IA»'s admin page after «Listo», and before it the
@@ -203,7 +210,7 @@ thread count. A rerun or an upgrade keeps the Model the connector holds while th
 list no longer carries it. Only when the server cannot, or the engine no longer holds one that left the list, does the
 preselected one take its place, which the install log says: the old Model answers until the new one is downloaded and
 answers, and is deleted then. One fitted to the GPU alone also gives way when Ollama does not use the GPU, or it does
-not answer: to the Model in use when the processor can run it, and otherwise to E2B.
+not answer: to the Model in use when the processor can run it, also one off the Model list, and otherwise to E2B.
 
 **«IA» contract** (contrato de «IA»):
 what the «IA» step writes into «IA»'s app config at every run, for «IA»'s admin page and Off-hours runs:

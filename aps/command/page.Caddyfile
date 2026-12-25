@@ -1,0 +1,52 @@
+# SPDX-FileCopyrightText: 2026 APS Conecta
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# The way in to AIO's page that «sudo aps-conecta abrir» opens for 30 minutes (aps-conecta.sh), in a container of its own
+# on the server's network. The link's path is a Basic login of this opening alone, which Caddy compares with its bcrypt
+# hash in constant time; the cookie the link leaves carries it from then on. Any other well-formed HTTPS request
+# is hung up on; what is not one gets only the HTTP server's generic refusal. The link itself becomes AIO's token
+# sign-in, which opens AIO's passphrase form even while the suite runs; the browser never sees the token.
+{
+	admin off
+	persist_config off
+	auto_https disable_redirects
+	skip_install_trust
+	storage file_system /tmp/caddy
+	servers {
+		# as AIO's own page (internal.Caddyfile)
+		protocols h1
+	}
+}
+
+https://{$APS_NAME}:{$APS_PORT}, https://{$APS_ADDRESS}:{$APS_PORT}, https://localhost:{$APS_PORT} {
+	tls {
+		# the suite's certificate, when opening.php found one that stands; any other name gets a passing one
+		load /run/aps-page/certs
+		issuer internal
+	}
+	route {
+		@link path_regexp key ^/([0-9A-Za-z]{64})$
+		# the cookie's login, which the link's own replaces
+		request_header Authorization "Basic {cookie.__Host-aps-pagina}"
+		request_header @link Authorization "Basic {re.key.1}"
+		basic_auth {
+			aps {file./run/aps-page/hash}
+		}
+		header @link +Set-Cookie "__Host-aps-pagina={re.key.1}; Path=/; Secure; HttpOnly; SameSite=Lax"
+		rewrite @link /api/auth/getlogin?token={file./run/aps-page/token}
+		reverse_proxy https://127.0.0.1:8080 {
+			header_up -Authorization
+			transport http {
+				# AIO's own authority signs it, and the loopback is the server itself
+				tls_insecure_skip_verify
+			}
+		}
+	}
+	handle_errors {
+		abort
+	}
+}
+
+# Another host's name, though the certificate was one of the above.
+https://:{$APS_PORT} {
+	abort
+}
