@@ -845,10 +845,6 @@ COMPONENTS = {
 # This ticket's steps, by what they need of the suite: Nextcloud's command line, or AIO and the name service alone.
 # Later tickets add steps of their own; these tests go by these.
 NEEDS_NEXTCLOUD = {
-    "Certificados de confianza",
-    "Idioma y formato regional",
-    "Sesiones y registro de auditoría",
-    "Tareas en segundo plano",
     "Pasos de la suite",
     "Tema y marca",
 }
@@ -859,8 +855,6 @@ AIO_SIDE = {
     "Dirección de la suite",
     "Archivo de contraseñas",
 }
-SECURITY = "Sesiones y registro de auditoría"
-MENU = "Menú personalizado"
 THEME = "Tema y marca"
 
 
@@ -1009,7 +1003,7 @@ class InstallTest(WizardTest):
         self.browser.request("POST", "/api/centre", {"code": code})
         self.assertEqual(self.browser.request("POST", "/api/address", {})[0], 200)
         self.browser.request(
-            "POST", "/api/people", csv_file(spreadsheet("ana;Ana;Rojas;;;sí"))
+            "POST", "/api/people", csv_file(spreadsheet("ana;Ana;Rojas;;;;sí"))
         )
 
     def install(self, **body):
@@ -1652,8 +1646,8 @@ class BackupDestination(InstallTest):
         self.assertIn("AIO", body["error"])
 
     def stopped_before_listo(self):
-        """An install the trusted CAs' import stopped red after «Copias de seguridad» went green: before «Listo»."""
-        self.suite.down.add("cacerts")
+        """An install the Suite app's pending steps stopped red after «Copias de seguridad» went green: before «Listo»."""
+        self.suite.down.add("steps")
         self.claim()
         self.choose(backups=self.FOLDER)
         self.install()
@@ -2009,21 +2003,21 @@ class Instalar(InstallTest):
             self.suite.automatic_updates, True
         )  # AIO's nightly job updates the store's apps
         self.assertEqual(self.suite.starts, 1)
-        self.assertLessEqual(
-            {
-                "default_language": "es",
-                "force_language": "es",
-                "default_locale": "es_CL",
-                "default_phone_region": "CL",
-                "remember_login_cookie_lifetime": 0,
-                "session_lifetime": 900,
-                "session_keepalive": False,
-                "maintenance_window_start": 1,
-            }.items(),
-            self.suite.system.items(),
-        )
+        state = self.browser.get("/api/state")[1]
+        handed = dict(self.suite.apps["aps_suite"])
+        self.assertEqual(json.loads(handed.pop("teams")), state["teams"])
+        self.assertEqual(set(json.loads(handed.pop("components"))), COMPONENTS)
         self.assertEqual(
-            self.suite.apps["aps_suite"]["timezone"], "America/Punta_Arenas"
+            handed,
+            {
+                "timezone": "America/Punta_Arenas",
+                "centre_code": "999002",
+                "centre_type": "CECOSF",
+                "centre_comuna_cut": "12101",
+                "centre_short_name": "CECOSF Estrecho",
+                "address": state["address"]["name"],
+                "menu_color": TOKENS["--aps-violet-dark"],
+            },
         )
         commands = self.suite.commands
         self.assertLess(
@@ -2036,13 +2030,6 @@ class Instalar(InstallTest):
                 )
             ),
             commands.index(("aps_suite:steps",)),
-        )
-        self.assertEqual(
-            (
-                self.suite.apps["admin_audit"]["enabled"],
-                self.suite.apps["core"]["backgroundjobs_mode"],
-            ),
-            ("yes", "cron"),
         )
 
     def test_progress_shows_each_container_as_aio_reports_it(self):
@@ -2196,47 +2183,27 @@ class StepRunner(InstallTest):
         self.until("done")
         self.assertEqual((self.suite.switched, self.suite.starts), (COMPONENTS, 1))
 
-    def test_a_missing_app_fails_its_step_loudly_and_every_step_that_does_not_need_it_goes_on(
-        self,
-    ):
-        self.claim()
-        del self.suite.apps["admin_audit"]
-        self.install()
-        install = self.until("failed")
-        status, reason = self.steps(install)[SECURITY]
-        self.assertEqual(status, "failed")
-        self.assertIn("occ app:enable admin_audit", reason)
-        self.assertLessEqual(
-            (NEEDS_NEXTCLOUD - {SECURITY}) | AIO_SIDE, self.named(install, "green")
-        )
-        self.assertNotIn(
-            "session_lifetime",
-            self.suite.system,
-            "no setting of a failed step is reported as made",
-        )
-
     def test_reintentar_reruns_only_the_failed_and_waiting_steps(self):
         self.claim()
-        del self.suite.apps["admin_audit"]
+        self.suite.down = {"steps"}
         self.install()
         self.until("failed")
         imports, starts = len(self.suite.imports), self.suite.starts
-        self.suite.apps["admin_audit"] = {}
+        self.suite.down = set()
         self.install()
-        self.assertEqual(self.steps(self.until("done"))[SECURITY], ("green", None))
+        self.assertEqual(
+            self.steps(self.until("done"))["Pasos de la suite"], ("green", None)
+        )
         imported = {
             key
             for settings in self.suite.imports[imports:]
             for key in settings.get("system", {})
         }
-        self.assertIn("session_lifetime", imported)
         self.assertFalse(
-            imported & {"default_language", "maintenance_window_start"},
+            imported & {"theme"},
             "a green step does not run again",
         )
-        self.assertEqual(
-            (self.suite.starts, self.suite.system["session_lifetime"]), (starts, 900)
-        )
+        self.assertEqual(self.suite.starts, starts)
 
     def test_a_nextcloud_that_does_not_answer_fails_every_step_that_needs_it(self):
         self.claim()
@@ -2269,32 +2236,32 @@ class StepRunner(InstallTest):
     ):
         """A setting that changed once its step went green keeps «Listo» away until «Reintentar» reruns that step."""
         self.claim()
-        self.suite.down = {"cacerts"}
+        self.suite.down = {"steps"}
         self.install()
         steps = self.steps(self.until("failed"))
-        status, reason = steps["Certificados de confianza"]
+        status, reason = steps["Pasos de la suite"]
         self.assertEqual(status, "failed")
-        self.assertIn("security:certificates:import", reason)
+        self.assertIn("aps_suite:steps", reason)
         self.assertNotIn("internet", reason)
-        self.assertEqual(steps[SECURITY][0], "green")
-        self.suite.system["session_lifetime"] = 86400
+        self.assertEqual(steps[THEME][0], "green")
+        self.suite.system["enforce_theme"] = "dark"
         self.suite.down = set()
         self.install()
         install = self.until("failed")
-        status, reason = self.steps(install)[SECURITY]
+        status, reason = self.steps(install)[THEME]
         self.assertEqual(status, "failed")
-        self.assertIn("session_lifetime", reason)
+        self.assertIn("enforce_theme", reason)
         self.assertLessEqual(
-            (NEEDS_NEXTCLOUD - {SECURITY}) | AIO_SIDE, self.named(install, "green")
+            (NEEDS_NEXTCLOUD - {THEME}) | AIO_SIDE, self.named(install, "green")
         )
         self.install()
         self.until("done")
-        self.assertEqual(self.suite.system["session_lifetime"], 900)
+        self.assertEqual(self.suite.system["enforce_theme"], "light")
 
     def test_the_end_of_install_check_reads_the_settings_config_list_hides(self):
         """occ config:list hides theming's link as sensitive: the check reads it, so a changed one is found too."""
         self.claim()
-        self.suite.down = {"cacerts"}
+        self.suite.down = {"steps"}
         self.install()
         self.assertEqual(self.steps(self.until("failed"))[THEME], ("green", None))
         self.suite.apps["theming"]["url"] = "https://nextcloud.com"
@@ -2311,7 +2278,7 @@ class StepRunner(InstallTest):
         self,
     ):
         self.claim()
-        self.suite.down = {"cacerts"}
+        self.suite.down = {"steps"}
         self.install()
         self.assertEqual(self.steps(self.until("failed"))[THEME], ("green", None))
         self.suite.apps["theming"]["slogan"] = "un hogar seguro para todos tus datos"
@@ -2328,7 +2295,7 @@ class StepRunner(InstallTest):
         self,
     ):
         self.claim()
-        self.suite.down = {"cacerts"}
+        self.suite.down = {"steps"}
         self.install()
         self.assertEqual(self.steps(self.until("failed"))[THEME], ("green", None))
         placed = self.suite.themes["apsconecta"]["defaults.php"]
@@ -2346,7 +2313,7 @@ class StepRunner(InstallTest):
         """The theme step green while the install failed elsewhere, `change` to Nextcloud's system settings: the
         end-of-install check flags the help link, and «Reintentar» sets it again."""
         self.claim("999004")
-        self.suite.down = {"cacerts"}
+        self.suite.down = {"steps"}
         self.install()
         self.assertEqual(self.steps(self.until("failed"))[THEME], ("green", None))
         change(self.suite.system)
@@ -2433,7 +2400,7 @@ class Upgrade(UpgradeTest):
             {
                 **POSITION_ADMINS,
                 "ana": {"cat-clinicos"},
-                "jefe.some": {"staff-recovery", "cat-administrativos"},
+                "jefe.some": {"team-some", "cat-administrativos"},
             },
         )
 
@@ -2471,7 +2438,7 @@ class Upgrade(UpgradeTest):
                 "role-jefe-farmacia",
                 "cat-jefaturas",
                 "all-staff",
-                "staff-recovery",
+                "team-farmacia",
                 "cargo-accounts",
                 "comite-calidad",
             },
@@ -2586,20 +2553,53 @@ class Upgrade(UpgradeTest):
         )
         self.assertEqual(
             self.suite.sub_admins["jefe.some"],
-            {"staff-recovery", "cat-administrativos"},
+            {"team-some", "cat-administrativos"},
         )
 
-    def test_an_upgrade_gives_recursos_humanos_the_establishments_name_on_a_server_installed_without_it(
+    def test_an_upgrade_leaves_out_the_steps_the_release_no_longer_has(self):
+        self.installed()
+        with provisionador.State(self.state).change() as s:
+            s["install"]["steps"]["jobs"] = {"status": "green"}
+            s["install"]["steps"]["locale"] = {"status": "failed", "reason": "…"}
+        self.upgraded()
+        held = provisionador.State(self.state).read()["install"]["steps"]
+        self.assertEqual(held.keys() & {"jobs", "locale"}, set())
+
+    def test_an_upgrade_an_earlier_release_began_runs_the_steps_this_release_adds(self):
+        self.installed()
+        with provisionador.State(self.state).change() as s:
+            del s["closed"]
+            s["install"].update(listo=False, upgrade="v0.0.1")
+            del s["install"]["steps"]["suite_steps"]
+            s["install"]["steps"]["jobs"] = {"status": "pending"}
+            s["install"]["steps"]["theme"] = {"status": "pending"}
+        self.suite.commands.clear()
+        self.upgraded()
+        self.assertIn(("aps_suite:steps",), self.suite.commands)
+
+    def test_a_wizard_left_open_is_not_at_listo_until_the_steps_this_release_adds_are_green(
         self,
     ):
         self.installed()
-        self.suite.apps.pop(
-            "recursos_humanos", None
-        )  # as a release that set nothing for Recursos Humanos left it
+        with provisionador.State(self.state).change() as s:
+            del s["closed"]
+            del s["install"]["steps"]["suite_steps"]
+        self.suite.down = {"steps"}
+        self.assertEqual(self.upgrade(), 0)
+        self.start()
+        self.browser = self.operator()
+        self.until("failed")
+        self.assertEqual(self.close()[0], 409)
+        self.suite.down = set()
+        self.assertEqual(self.install()[0], 202)
+        self.until("done")
+        self.assertEqual(self.close()[0], 200)
+
+    def test_an_upgrade_tells_the_suite_app_the_search_index_is_built(self):
+        self.installed()
+        self.assertNotIn("search_index", self.suite.apps["aps_suite"])
         self.upgraded()
-        self.assertEqual(
-            recursos_humanos_establishment(self.suite), "CESFAM Los Castaños"
-        )
+        self.assertEqual(self.suite.apps["aps_suite"]["search_index"], "built")
 
     def test_an_upgrade_leaves_the_welcome_page_as_staff_left_it(self):
         self.installed()
@@ -2686,7 +2686,7 @@ class Upgrade(UpgradeTest):
         before = self.installed()
         with provisionador.State(self.state).change() as s:
             s["spreadsheet"] = spreadsheet(
-                "ana;Ana;Rojas;;;sí"
+                "ana;Ana;Rojas;;;;sí"
             )  # the one claim() uploads, kept as its text
         self.assertEqual(self.upgrade(), 0)
         self.start()
@@ -2732,8 +2732,7 @@ class Upgrade(UpgradeTest):
             self.suite.sub_admins,
             {
                 **POSITION_ADMINS,
-                "jefe.norte": {"staff-recovery"},
-                "jefe.cardiovascular": {"staff-recovery"},
+                "jefe.norte": {"team-norte"},
             },
         )
 
@@ -2750,16 +2749,13 @@ class Upgrade(UpgradeTest):
         self.until("done")
         self.assertEqual(set(self.suite.users) - set(before), {"jefe.cardiovascular"})
         self.assertEqual({user: self.suite.users[user] for user in before}, before)
-        self.assertEqual(
-            self.suite.sub_admins["jefe.cardiovascular"], {"staff-recovery"}
-        )
+        self.assertNotIn("jefe.cardiovascular", self.suite.sub_admins)
         self.assertEqual(
             self.member_of("jefe.cardiovascular"),
             {
                 "role-jefe-programa",
                 "cat-jefaturas",
                 "all-staff",
-                "staff-recovery",
                 "cargo-accounts",
             },
         )
@@ -3206,117 +3202,6 @@ class AppsUpgrade(UpgradeTest):
         self.assertIn("deck", self.enabled())
 
 
-ESTABLISHMENT_STEP = "Establecimiento en las aplicaciones"
-
-
-def recursos_humanos_establishment(suite):
-    """The establishment's name Recursos Humanos prints on each Receipt, from its app settings; None unset."""
-    return (
-        json.loads(suite.occ("config:list"))["apps"]
-        .get("recursos_humanos", {})
-        .get("establishment")
-    )
-
-
-class AppsEstablishment(InstallTest):
-    """Estadística reads the centre from its app settings: the DEIS code, the register's type and the comuna's CUT;
-    Recursos Humanos reads the establishment's name."""
-
-    REGISTER = (
-        REGISTER
-        + "99905,CESFAM,Centro de Salud Familiar Código Corto,Calle Cinco 500,13101,Santiago,13,"
-        "Metropolitana de Santiago,Servicio de Salud Metropolitano Central,Municipal,-33.46,-70.65\n"
-    )
-
-    def held(self):
-        return {
-            key: json.loads(
-                self.suite.occ("config:app:get", "estadistica", key, "--output=json")
-            )
-            for key in ("deis_code", "establishment_type", "comuna_cut")
-        }
-
-    def test_instalar_with_estadistica_gives_it_the_centres_establishment(self):
-        self.claim("999002")
-        self.install(optional=["estadistica"])
-        self.until("done")
-        self.assertEqual(self.suite.apps["estadistica"]["enabled"], "yes")
-        self.assertEqual(
-            self.held(),
-            {
-                "deis_code": "999002",
-                "establishment_type": "CECOSF",
-                "comuna_cut": "12101",
-            },
-        )
-
-    def test_without_estadistica_the_keys_are_set_so_an_estadistica_enabled_later_finds_them(
-        self,
-    ):
-        self.claim("999003")
-        self.install()
-        self.until("done")
-        self.assertNotEqual(self.suite.apps["estadistica"].get("enabled"), "yes")
-        self.assertEqual(
-            self.held(),
-            {
-                "deis_code": "999003",
-                "establishment_type": "SAPU",
-                "comuna_cut": "05201",
-            },
-        )
-
-    def test_a_code_that_is_not_six_digits_stops_the_step_naming_it(self):
-        self.claim("99905")
-        self.install(optional=["estadistica"])
-        status, reason = self.steps(self.until("failed"))[ESTABLISHMENT_STEP]
-        self.assertEqual(status, "failed")
-        self.assertIn("«99905», no tiene seis dígitos", reason)
-        self.assertNotIn("deis_code", self.suite.apps["estadistica"])
-        self.assertIsNone(recursos_humanos_establishment(self.suite))
-
-    def test_a_rerun_sets_the_keys_again_only_when_nextcloud_no_longer_holds_them(self):
-        def writes():
-            return sum(
-                "estadistica" in settings.get("apps", {})
-                for settings in self.suite.imports
-            )
-
-        self.claim()
-        self.suite.down = {"cacerts"}
-        self.install()
-        self.assertEqual(
-            self.steps(self.until("failed"))[ESTABLISHMENT_STEP], ("green", None)
-        )
-        self.install()
-        self.until("failed")
-        self.assertEqual(writes(), 1, "Reintentar does not rerun a green step")
-        self.suite.apps["estadistica"]["deis_code"] = "999004"
-        self.suite.apps["recursos_humanos"]["establishment"] = "CESFAM Otro Nombre"
-        self.suite.down = set()
-        self.install()
-        status, reason = self.steps(self.until("failed"))[ESTABLISHMENT_STEP]
-        self.assertEqual(status, "failed")
-        self.assertIn("estadistica.deis_code", reason)
-        self.assertIn("recursos_humanos.establishment", reason)
-        self.install()
-        self.until("done")
-        self.assertEqual((self.held()["deis_code"], writes()), ("999001", 2))
-        self.assertEqual(
-            recursos_humanos_establishment(self.suite), "CESFAM Los Castaños"
-        )
-
-    def test_instalar_gives_recursos_humanos_the_establishments_name_for_its_receipts(
-        self,
-    ):
-        self.claim("999004")
-        self.install()
-        self.until("done")
-        self.assertEqual(
-            recursos_humanos_establishment(self.suite), "CESFAM Doctor Juan Pérez"
-        )
-
-
 REM_APP = "estadistica"
 REM_FOLDER = "REM"  # Estadística finds its team folder by this exact mount point
 # All staff read it; SOME reads, writes and deletes in it, and does not share it.
@@ -3513,6 +3398,16 @@ CARGO = {
     "jefe.atencion-domiciliaria",
     "jefe.salud-mental-adulto",
 }
+# The Team groups of TEAMS: one per sector and unidad.
+TEAM_GROUPS = (
+    "team-norte",
+    "team-sur",
+    "team-some",
+    "team-farmacia",
+    "team-dental",
+    "team-oirs",
+    "team-estadistica-rem",
+)
 # The 43 cargos by category, in order, as a SAPU names them: each cargo's group id and name.
 CARGOS = {
     "cat-jefaturas": {
@@ -3594,11 +3489,17 @@ FOLDERS = {
 POSITION_ADMINS = {
     "director": {"all-staff"},
     "subdirector": {"all-staff"},
-    "jefe.farmacia": {"staff-recovery"},
-    "jefe.some": {"staff-recovery"},
-    "jefe.dental": {"staff-recovery"},
-    "jefe.oirs": {"staff-recovery"},
-    "jefe.estadistica-rem": {"staff-recovery"},
+    "jefe.farmacia": {"team-farmacia"},
+    "jefe.some": {"team-some"},
+    "jefe.dental": {"team-dental"},
+    "jefe.oirs": {"team-oirs"},
+    "jefe.estadistica-rem": {"team-estadistica-rem"},
+}
+# The group admins an install with TEAMS makes: a program's jefatura administers none.
+TEAM_ADMINS = {
+    **POSITION_ADMINS,
+    "jefe.norte": {"team-norte"},
+    "jefe.sur": {"team-sur"},
 }
 # The group folders an install without teams makes: FOLDERS but the teams' own.
 UNITS_AND_INTRANET = {
@@ -3735,6 +3636,7 @@ class Equipos(InstallTest):
             "Dirección",
             "subdirección",
             "Recursos Humanos",
+            "Sector Norte",
             "x" * 41,
         ):
             status, answer = self.teams(
@@ -3790,11 +3692,13 @@ class Equipos(InstallTest):
                 "role-jefe-unidad",
                 "cat-jefaturas",
                 "all-staff",
-                "staff-recovery",
+                "team-vacunatorio",
                 "cargo-accounts",
             },
         )
-        self.assertEqual(self.suite.sub_admins["jefe.vacunatorio"], {"staff-recovery"})
+        self.assertEqual(
+            self.suite.sub_admins["jefe.vacunatorio"], {"team-vacunatorio"}
+        )
         passwords = self.close()[1]["passwords"]
         self.assertIn(
             "Usuario: jefe.vacunatorio\n  Contraseña: "
@@ -3866,7 +3770,7 @@ class Equipos(InstallTest):
         )
         self.assertIn("Sectores/Sector Oriente", self.folders())
 
-    def test_instalar_creates_no_team_group_and_each_folder_grants_exactly_its_groups(
+    def test_instalar_creates_the_team_groups_and_each_folder_grants_exactly_its_groups(
         self,
     ):
         """Every staff member manages the protocols folder, each team's, unit's and the Intranet's; only the directorate's
@@ -3885,7 +3789,7 @@ class Equipos(InstallTest):
             made,
             {
                 "all-staff",
-                "staff-recovery",
+                *TEAM_GROUPS,
                 "service-accounts",
                 "cargo-accounts",
                 *CARGOS,
@@ -3917,7 +3821,7 @@ class Equipos(InstallTest):
             csv_file(
                 spreadsheet(
                     *(
-                        f"p{n};Persona;{n};;{name};{'sí' if n == 0 else ''}"
+                        f"p{n};Persona;{n};;{name};;{'sí' if n == 0 else ''}"
                         for n, name in enumerate(cargos.values())
                     )
                 )
@@ -3937,12 +3841,9 @@ class Equipos(InstallTest):
         for n, (role, category) in enumerate(
             (role, category) for category, roles in CARGOS.items() for role in roles
         ):
-            outside = (
-                [] if role in DIRECTORATE else ["staff-recovery"]
-            )  # the directorate's cargos are not in it
             self.assertEqual(
                 self.member_of(f"p{n}") - {"admin"},
-                {"all-staff", *outside, category, role},
+                {"all-staff", category, role},
                 role,
             )
 
@@ -3959,15 +3860,15 @@ class Equipos(InstallTest):
             ("director", ("role-director-cesfam", "cat-jefaturas", "all-staff")),
             (
                 "jefe.farmacia",
-                ("role-jefe-farmacia", "cat-jefaturas", "all-staff", "staff-recovery"),
+                ("role-jefe-farmacia", "cat-jefaturas", "all-staff", "team-farmacia"),
             ),
             (
                 "jefe.some",
-                ("role-jefe-some", "cat-jefaturas", "all-staff", "staff-recovery"),
+                ("role-jefe-some", "cat-jefaturas", "all-staff", "team-some"),
             ),
             (
                 "jefe.dental",
-                ("role-jefe-unidad", "cat-jefaturas", "all-staff", "staff-recovery"),
+                ("role-jefe-unidad", "cat-jefaturas", "all-staff", "team-dental"),
             ),
             (
                 "jefe.norte",
@@ -3975,7 +3876,7 @@ class Equipos(InstallTest):
                     "role-jefe-sector-mais",
                     "cat-jefaturas",
                     "all-staff",
-                    "staff-recovery",
+                    "team-norte",
                 ),
             ),
         ):
@@ -4007,11 +3908,7 @@ class Equipos(InstallTest):
         self.until("done")
         self.assertEqual(
             self.suite.sub_admins,
-            {
-                **{name: {"staff-recovery"} for name in CARGO | {"jefe.oriente"}},
-                "director": {"all-staff"},
-                "subdirector": {"all-staff"},
-            },
+            {**TEAM_ADMINS, "jefe.oriente": {"team-oriente"}},
         )
 
     def test_the_end_of_install_check_finds_a_missing_and_an_extra_group_admin_and_reintentar_restores_the_set(
@@ -4031,14 +3928,7 @@ class Equipos(InstallTest):
         self.assertIn("ana, director, jefe.norte", reason)
         self.install()
         self.until("done")
-        self.assertEqual(
-            self.suite.sub_admins,
-            {
-                **{name: {"staff-recovery"} for name in CARGO},
-                "director": {"all-staff"},
-                "subdirector": {"all-staff"},
-            },
-        )
+        self.assertEqual(self.suite.sub_admins, TEAM_ADMINS)
 
     def test_the_end_of_install_check_finds_a_group_with_another_name_and_reintentar_renames_it(
         self,
@@ -4276,10 +4166,10 @@ class Equipos(InstallTest):
 # As Excel saves it: a byte order mark, CRLF, the empty columns and rows a sheet may carry, an email in capitals.
 # The header as a spreadsheet program may write it, and a cargo typed without accents or capitals.
 SPREADSHEET = (
-    "\ufeff Usuario ;NOMBRE;apellidos;Correo;Cargo;primer Administrador;;\r\n"
-    "ana.rojas;Ana María;Rojas Núñez;Ana.Rojas@Example.org;Enfermera/o;sí;;\r\n"
-    ";;;;;;;\r\n"
-    "pedro.munoz;Pedro;Muñoz  Tapia;pedro.munoz@example.org;medico general / de familia;;;\r\n"
+    "\ufeff Usuario ;NOMBRE;apellidos;Correo;Cargo;SECTOR o Unidad;primer Administrador;;\r\n"
+    "ana.rojas;Ana María;Rojas Núñez;Ana.Rojas@Example.org;Enfermera/o; sector NORTE ;sí;;\r\n"
+    ";;;;;;;;\r\n"
+    "pedro.munoz;Pedro;Muñoz  Tapia;pedro.munoz@example.org;medico general / de familia;;;;\r\n"
 )
 PEOPLE = [
     {
@@ -4287,6 +4177,7 @@ PEOPLE = [
         "name": "Ana María Rojas Núñez",
         "email": "ana.rojas@example.org",
         "cargo": "role-enfermeria",
+        "team": "team-norte",
         "admin": True,
     },
     {
@@ -4294,6 +4185,7 @@ PEOPLE = [
         "name": "Pedro Muñoz Tapia",
         "email": "pedro.munoz@example.org",
         "cargo": "role-medico",
+        "team": None,
         "admin": False,
     },
 ]
@@ -4302,8 +4194,9 @@ CHANGED = people.CHANGED
 
 
 def spreadsheet(*lines):
-    return "Usuario;Nombre;Apellidos;Correo;Cargo;Primer administrador\n" + "".join(
-        f"{line}\n" for line in lines
+    return (
+        "Usuario;Nombre;Apellidos;Correo;Cargo;Sector o unidad;Primer administrador\n"
+        + "".join(f"{line}\n" for line in lines)
     )
 
 
@@ -4323,7 +4216,15 @@ def workbook_file(data):
     }
 
 
-HEADERS = ["Usuario", "Nombre", "Apellidos", "Correo", "Cargo", "Primer administrador"]
+HEADERS = [
+    "Usuario",
+    "Nombre",
+    "Apellidos",
+    "Correo",
+    "Cargo",
+    "Sector o unidad",
+    "Primer administrador",
+]
 RELATIONSHIP_ID = (
     "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}id"
 )
@@ -4539,7 +4440,7 @@ def filled(data, rows):
     namespace = table.tag.removesuffix("sheetData")
     for number, values in enumerate(rows, 2):
         row = ElementTree.SubElement(table, f"{namespace}row", r=str(number))
-        for column, value in zip("ABCDEF", values):
+        for column, value in zip("ABCDEFG", values):
             if value:
                 cell = ElementTree.SubElement(
                     row, f"{namespace}c", r=f"{column}{number}", t="inlineStr"
@@ -4594,7 +4495,7 @@ EXCEL_PARTS = {
         + LINK.format("rId5", "worksheet", "worksheets/sheet2.xml")
         + LINK.format("rId6", "worksheet", "worksheets/sheet3.xml")
     ),
-    "xl/sharedStrings.xml": f'<sst {MAIN} count="13" uniqueCount="13">'
+    "xl/sharedStrings.xml": f'<sst {MAIN} count="14" uniqueCount="14">'
     + "".join(
         f"<si><t>{text}</t></si>"
         for text in (
@@ -4610,18 +4511,18 @@ EXCEL_PARTS = {
     '<rPh sb="0" eb="5"><t>ペドロ</t></rPh></si><si><t>Muñoz</t></si></sst>',
     "xl/worksheets/sheet1.xml": f"<worksheet {MAIN}><sheetData/></worksheet>",
     "xl/worksheets/sheet3.xml": f"<worksheet {MAIN}><sheetData/></worksheet>",
-    "xl/worksheets/sheet2.xml": f'<worksheet {MAIN}><sheetData><row r="1" spans="1:6">'
+    "xl/worksheets/sheet2.xml": f'<worksheet {MAIN}><sheetData><row r="1" spans="1:7">'
     + "".join(
         f'<c r="{column}1" s="1" t="s"><v>{n}</v></c>'
-        for n, column in enumerate("ABCDEF")
+        for n, column in enumerate("ABCDEFG")
     )
     + "</row>"
-    '<row r="2" spans="1:8"><c r="A2" t="s"><v>6</v></c><c r="B2" t="s"><v>7</v></c>'
-    '<c r="C2" t="s"><v>8</v></c><c r="E2" t="s"><v>9</v></c><c r="F2" t="s"><v>10</v></c>'
-    '<c r="G2" s="1"/><c r="H2" s="1"/></row>'
+    '<row r="2" spans="1:8"><c r="A2" t="s"><v>7</v></c><c r="B2" t="s"><v>8</v></c>'
+    '<c r="C2" t="s"><v>9</v></c><c r="E2" t="s"><v>10</v></c><c r="G2" t="s"><v>11</v></c>'
+    '<c r="H2" s="1"/><c r="I2" s="1"/></row>'
     '<row r="3" spans="1:6" ht="20" customHeight="1"/>'
-    '<row r="4"><c r="A4"><v>2026</v></c><c r="B4" t="s"><v>11</v></c>'
-    '<c r="C4" t="s"><v>12</v></c></row></sheetData></worksheet>',
+    '<row r="4"><c r="A4"><v>2026</v></c><c r="B4" t="s"><v>12</v></c>'
+    '<c r="C4" t="s"><v>13</v></c></row></sheetData></worksheet>',
 }
 # As LibreOffice Calc saves it, here with inline strings: the package's own relationships first, «Personal» last, behind
 # the hidden «Listas», and the sheet's target from the package's root.
@@ -4646,16 +4547,16 @@ LIBREOFFICE_PARTS = {
         f'<row r="{number}">'
         + "".join(
             f'<c r="{column}{number}" s="0" t="inlineStr"><is><t>{value}</t></is></c>'
-            for column, value in zip("ABCDEF", values)
+            for column, value in zip("ABCDEFG", values)
             if value
         )
         + "</row>"
         for number, values in enumerate(
             (
                 HEADERS,
-                ("ana.rojas", "Ana María", "Rojas Núñez", "", "Enfermera/o", "sí"),
+                ("ana.rojas", "Ana María", "Rojas Núñez", "", "Enfermera/o", "", "sí"),
                 (),
-                ("2026", "Pedro Pablo", "Muñoz", "", "", ""),
+                ("2026", "Pedro Pablo", "Muñoz", "", "", "", ""),
             ),
             1,
         )
@@ -4669,6 +4570,7 @@ SAVED = [
         "name": "Ana María Rojas Núñez",
         "email": "",
         "cargo": "role-enfermeria",
+        "team": None,
         "admin": True,
     },
     {
@@ -4676,6 +4578,7 @@ SAVED = [
         "name": "Pedro Pablo Muñoz",
         "email": "",
         "cargo": None,
+        "team": None,
         "admin": False,
     },
 ]
@@ -4683,8 +4586,8 @@ SAVED = [
 
 # Ana's surname and email corrected; Pedro's cargo moved from Médico General, a Clínico, to Jefe/a de Programa.
 CORRECTED = spreadsheet(
-    "ana.rojas;Ana María;Rojas Muñoz;ana.rojas@salud.example.org;Enfermera/o;sí",
-    "pedro.munoz;Pedro;Muñoz Tapia;pedro.munoz@example.org;Jefe/a de Programa;",
+    "ana.rojas;Ana María;Rojas Muñoz;ana.rojas@salud.example.org;Enfermera/o;;sí",
+    "pedro.munoz;Pedro;Muñoz Tapia;pedro.munoz@example.org;Jefe/a de Programa;;",
 )
 
 
@@ -4731,6 +4634,7 @@ class Planilla(InstallTest):
         self,
     ):
         self.browser.request("POST", "/api/centre", {"code": "999003"})
+        self.browser.request("POST", "/api/teams", TEAMS)
         book = OpenedWorkbook(self.download())
         self.assertEqual(
             [(name, hidden) for name, (_, hidden) in book.sheets.items()],
@@ -4744,8 +4648,8 @@ class Planilla(InstallTest):
             column, last = re.fullmatch(r"([A-Z])2:\1(\d+)", cells).groups()
             self.assertGreater(int(last), 8000, cells)  # a sheet of about 8,000 people
             rules[column] = rule
-        self.assertEqual(sorted(rules), list("ABCDEF"))
-        self.assertEqual([rules[column]["message"][0] for column in "ABCDEF"], HEADERS)
+        self.assertEqual(sorted(rules), list("ABCDEFG"))
+        self.assertEqual([rules[column]["message"][0] for column in "ABCDEFG"], HEADERS)
         self.assertTrue(all(rule["message"][1] for rule in rules.values()))
         cargos = [name for roles in CARGOS.values() for name in roles.values()]
         self.assertEqual(
@@ -4756,9 +4660,32 @@ class Planilla(InstallTest):
             },
             {
                 "E": ("list", "stop", ("Listas", cargos)),
-                "F": ("list", "stop", ("Listas", ["sí", "no"])),
+                "F": (
+                    "list",
+                    "stop",
+                    (
+                        "Listas",
+                        [
+                            "Sector Norte",
+                            "Sector Sur",
+                            "SOME",
+                            "Farmacia",
+                            "Dental",
+                            "OIRS",
+                            "Estadística-REM",
+                        ],
+                    ),
+                ),
+                "G": ("list", "stop", ("Listas", ["sí", "no"])),
             },
         )
+
+    def test_with_no_sector_or_unidad_the_sector_o_unidad_list_is_empty(self):
+        self.browser.request("POST", "/api/centre", {"code": "999001"})
+        self.browser.request("POST", "/api/teams", {"unidades": []})
+        rules = OpenedWorkbook(self.download()).validations("Personal")
+        (rule,) = [r for cells, r in rules.items() if cells.startswith("F")]
+        self.assertEqual((rule["type"], rule["list"][1]), ("list", [""]))
 
     def test_instrucciones_explains_each_column_with_an_example_row_that_loads_and_how_to_save_and_upload_it(
         self,
@@ -4769,8 +4696,8 @@ class Planilla(InstallTest):
         columns = {row[0]: dict(zip(heading, row)) for row in rows if row[0] in HEADERS}
         self.assertEqual(list(columns), HEADERS)
         self.assertEqual(
-            [columns[header]["Obligatoria"] for header in HEADERS[:5]],
-            ["Sí", "Sí", "Sí", "No", "No"],
+            [columns[header]["Obligatoria"] for header in HEADERS[:6]],
+            ["Sí", "Sí", "Sí", "No", "No", "No"],
         )
         self.assertTrue(
             all(
@@ -4818,7 +4745,7 @@ class People(PeopleTest):
     ):
         text = (
             SPREADSHEET.removeprefix("\ufeff")
-            + "luis.vera;Luis;Vera;;Kinesiólogo/a;no\r\n"
+            + "luis.vera;Luis;Vera;;Kinesiólogo/a;;no\r\n"
         )
         loaded = self.upload(text, "cp1252")[1]
         self.assertEqual(loaded, self.upload(text)[1])
@@ -4833,16 +4760,16 @@ class People(PeopleTest):
     ):
         errors = self.errors(
             spreadsheet(
-                "Ana Rojas;Ana;Rojas;;;sí",  # 2
-                "luis;Luis;;;;",  # 3
-                "marta;Marta;Díaz;marta@ejemplo;;",  # 4
-                "marta;Marta;Díaz;;;",  # 5
-                "jose;José;Pérez;;Cardiólogo/a;",  # 6
-                "rosa;Rosa;Soto;;;quizás",  # 7
-                "carla;Carla;Vera;;;;extra",  # 8
-                "juan;Juan Pablo de la Santísima Trinidad;González Hernández de los Ríos y Valdivieso;;;",  # 9
-                '"ema";"Ema\nLuz";Mora;;;',  # 10 and 11
-                "tomas;Tomás;Ruiz;;;si",
+                "Ana Rojas;Ana;Rojas;;;;sí",  # 2
+                "luis;Luis;;;;;",  # 3
+                "marta;Marta;Díaz;marta@ejemplo;;;",  # 4
+                "marta;Marta;Díaz;;;;",  # 5
+                "jose;José;Pérez;;Cardiólogo/a;;",  # 6
+                "rosa;Rosa;Soto;;;;quizás",  # 7
+                "carla;Carla;Vera;;;;;extra",  # 8
+                "juan;Juan Pablo de la Santísima Trinidad;González Hernández de los Ríos y Valdivieso;;;;",  # 9
+                '"ema";"Ema\nLuz";Mora;;;;',  # 10 and 11
+                "tomas;Tomás;Ruiz;;;;si",
             )
         )  # 12
         self.assertEqual(
@@ -4905,6 +4832,7 @@ class People(PeopleTest):
                 "Rojas Núñez",
                 "Ana.Rojas@Example.org",
                 "Enfermera/o",
+                "Sector Norte",
                 "sí",
             ],
             [
@@ -4913,9 +4841,10 @@ class People(PeopleTest):
                 "Muñoz Tapia",
                 "pedro.munoz@example.org",
                 "medico general / de familia",
+                "",
                 "no",
             ],
-            ["luis.vera", "Luis", "Vera", "", "", ""],
+            ["luis.vera", "Luis", "Vera", "", "", "", ""],
         ]
         self.assertEqual(
             self.same_rows(rows),
@@ -4927,6 +4856,7 @@ class People(PeopleTest):
                         "name": "Luis Vera",
                         "email": "",
                         "cargo": None,
+                        "team": None,
                         "admin": False,
                     },
                 ],
@@ -4936,8 +4866,8 @@ class People(PeopleTest):
         people, errors = self.same_rows(
             [
                 *rows,
-                ["jose", "José", "Pérez", "", "Cardiólogo/a", ""],
-                ["Rosa Soto", "Rosa", "Soto", "", "TENS – Farmacia / PNAC", ""],
+                ["jose", "José", "Pérez", "", "Cardiólogo/a", "", ""],
+                ["Rosa Soto", "Rosa", "Soto", "", "TENS – Farmacia / PNAC", "", ""],
             ]
         )
         self.assertEqual(
@@ -4960,7 +4890,7 @@ class People(PeopleTest):
             spreadsheet(
                 *(
                     f"persona.{n:04d};Nombre Segundo Nombre;Apellido Paterno Apellido Materno;persona.{n:04d}@example.org;"
-                    f"Técnico/a en Rehabilitación;{'sí' if n == 0 else 'no'}"
+                    f"Técnico/a en Rehabilitación;;{'sí' if n == 0 else 'no'}"
                     for n in range(8000)
                 )
             )
@@ -4969,16 +4899,16 @@ class People(PeopleTest):
 
     def test_the_first_line_must_name_the_columns(self):
         errors = self.errors(
-            "Usuario,Nombre,Apellidos,Correo,Cargo,Primer administrador\nana,Ana,Rojas,,,sí\n"
+            "Usuario,Nombre,Apellidos,Correo,Cargo,Sector o unidad,Primer administrador\nana,Ana,Rojas,,,,sí\n"
         )
         self.assertEqual(len(errors), 1)
         self.assertTrue(errors[0].startswith("Línea 1:"), errors)
 
     def test_exactly_one_first_administrator_is_required(self):
-        none = self.errors(spreadsheet("ana;Ana;Rojas;;;no", "pedro;Pedro;Muñoz;;;"))
+        none = self.errors(spreadsheet("ana;Ana;Rojas;;;;no", "pedro;Pedro;Muñoz;;;;"))
         self.assertEqual(len(none), 1)
         self.assertIn("«Primer administrador»", none[0])
-        two = self.errors(spreadsheet("ana;Ana;Rojas;;;sí", "pedro;Pedro;Muñoz;;;Sí"))
+        two = self.errors(spreadsheet("ana;Ana;Rojas;;;;sí", "pedro;Pedro;Muñoz;;;;Sí"))
         self.assertEqual([error.split(":")[0] for error in two], ["Línea 3"])
 
     def test_the_usernames_of_the_suites_administrator_and_of_every_cargo_account_are_reserved(
@@ -4992,7 +4922,7 @@ class People(PeopleTest):
         reserved = ["admin", "Director", *cargo]
         errors = self.errors(
             spreadsheet(
-                "ana;Ana;Rojas;;;sí", *(f"{user};Ana;Rojas;;;" for user in reserved)
+                "ana;Ana;Rojas;;;;sí", *(f"{user};Ana;Rojas;;;;" for user in reserved)
             )
         )
         self.assertEqual(
@@ -5006,7 +4936,7 @@ class People(PeopleTest):
     def test_a_teams_change_reads_the_spreadsheet_again_and_instalar_waits_for_one_without_errors(
         self,
     ):
-        self.upload(SPREADSHEET + "jefe.oriente;Olga;Pinto;;;\r\n")
+        self.upload(SPREADSHEET + "jefe.oriente;Olga;Pinto;;;;\r\n")
         status, body = self.browser.request(
             "POST",
             "/api/teams",
@@ -5086,11 +5016,11 @@ class People(PeopleTest):
         )
         self.assertEqual(
             self.member_of("ana.rojas"),
-            {"admin", "all-staff", "staff-recovery", "cat-clinicos", "role-enfermeria"},
+            {"admin", "all-staff", "team-norte", "cat-clinicos", "role-enfermeria"},
         )
         self.assertEqual(
             self.member_of("pedro.munoz"),
-            {"all-staff", "staff-recovery", "cat-clinicos", "role-medico"},
+            {"all-staff", "cat-clinicos", "role-medico"},
         )
 
     def test_several_people_may_hold_the_pharmacists_cargo_and_each_joins_clinicos(
@@ -5098,9 +5028,9 @@ class People(PeopleTest):
     ):
         self.upload(
             spreadsheet(
-                "quimica.uno;Química;Uno;;Químico/a Farmacéutico/a;sí",
-                "quimico.dos;Químico;Dos;;quimico/a farmaceutico/a;",  # typed without accents or capitals
-                "quimica.tres;Química;Tres;;Químico/a Farmacéutico/a;",
+                "quimica.uno;Química;Uno;;Químico/a Farmacéutico/a;;sí",
+                "quimico.dos;Químico;Dos;;quimico/a farmaceutico/a;;",  # typed without accents or capitals
+                "quimica.tres;Química;Tres;;Químico/a Farmacéutico/a;;",
             )
         )
         self.install()
@@ -5110,7 +5040,6 @@ class People(PeopleTest):
                 self.member_of(user) - {"admin"},
                 {
                     "all-staff",
-                    "staff-recovery",
                     "cat-clinicos",
                     "role-quimico-farmaceutico",
                 },
@@ -5121,57 +5050,61 @@ class People(PeopleTest):
         self,
     ):
         self.upload(
-            spreadsheet("ana.rojas;Ana;Rojas;;;sí", "luis.vera;Luis;Vera;;  ;no")
+            spreadsheet("ana.rojas;Ana;Rojas;;;;sí", "luis.vera;Luis;Vera;;  ;;no")
         )
         self.install()
         self.until("done")
         self.assertEqual(
             (self.member_of("ana.rojas"), self.member_of("luis.vera")),
-            ({"admin", "all-staff", "staff-recovery"}, {"all-staff", "staff-recovery"}),
+            ({"admin", "all-staff"}, {"all-staff"}),
         )
 
-    def test_the_jefaturas_administer_the_staff_outside_the_directorate_and_the_director_and_subdirector_everyone(
-        self,
-    ):
-        """The recovery group holds every staff member but the directorate's people and cargo accounts: the jefaturas
-        set temporary passwords for its members alone, the director and subdirector cargo accounts for every staff
-        member."""
+    def test_each_sector_and_unidad_gets_a_team_group_its_jefatura_administers(self):
+        """Each Team group holds the people «Sector o unidad» places in it and its jefatura, which alone administers it;
+        a program has none, its jefatura administers no group and no recovery group is made."""
         self.upload(
             spreadsheet(
-                "ana.rojas;Ana;Rojas;;Enfermera/o;sí",
-                "luis.vera;Luis;Vera;;;",
-                "olga.pinto;Olga;Pinto;;Subdirector/a Médico o Jefe Técnico;",
-                "rosa.diaz;Rosa;Díaz;;Secretario/a de Dirección;",
+                "ana.rojas;Ana;Rojas;;Enfermera/o;Sector Norte;sí",
+                "luis.vera;Luis;Vera;;;farmacia;",
+                "olga.pinto;Olga;Pinto;;;;",
             )
         )
         self.install()
         self.until("done")
-        jefaturas = {
-            "jefe.farmacia",
-            "jefe.some",
-            "jefe.dental",
-            "jefe.oirs",
-            "jefe.estadistica-rem",
-            "jefe.norte",
-            "jefe.sur",
-            "jefe.atencion-domiciliaria",
-            "jefe.salud-mental-adulto",
-        }
+        groups = self.suite.groups
         self.assertEqual(
-            self.suite.groups["staff-recovery"],
-            {
-                "name": "Personal fuera del equipo directivo",
-                "members": {"ana.rojas", "luis.vera", *jefaturas},
-            },
+            {gid for gid in groups if gid.startswith("team-")}, set(TEAM_GROUPS)
         )
         self.assertEqual(
-            self.suite.sub_admins,
+            {gid: groups[gid] for gid in ("team-norte", "team-farmacia", "team-sur")},
             {
-                "director": {"all-staff"},
-                "subdirector": {"all-staff"},
-                **{name: {"staff-recovery"} for name in jefaturas},
+                "team-norte": {
+                    "name": "Sector Norte",
+                    "members": {"ana.rojas", "jefe.norte"},
+                },
+                "team-farmacia": {
+                    "name": "Farmacia",
+                    "members": {"luis.vera", "jefe.farmacia"},
+                },
+                "team-sur": {"name": "Sector Sur", "members": {"jefe.sur"}},
             },
         )
+        self.assertNotIn("staff-recovery", groups)
+        self.assertEqual(self.member_of("olga.pinto"), {"all-staff"})
+        self.assertEqual(self.suite.sub_admins, TEAM_ADMINS)
+
+    def test_a_team_that_equipos_does_not_declare_is_refused_naming_the_row(self):
+        errors = self.errors(
+            spreadsheet(
+                "ana;Ana;Rojas;;;;sí",
+                "luis;Luis;Vera;;;Sector Oriente;",
+                "olga;Olga;Pinto;;;Programa Atención Domiciliaria;",
+            )
+        )
+        self.assertEqual(
+            [error.split(":")[0] for error in errors], ["Línea 3", "Línea 4"]
+        )
+        self.assertIn("«Sector Oriente» no es un sector ni una unidad", errors[0])
 
     def test_the_passwords_file_lists_each_persons_first_password(self):
         self.upload(SPREADSHEET)
@@ -5248,7 +5181,6 @@ class PeopleChanges(PeopleTest):
             self.member_of("pedro.munoz"),
             {
                 "all-staff",
-                "staff-recovery",
                 "cat-jefaturas",
                 "role-jefe-programa",
                 "comite-calidad",
@@ -5379,13 +5311,13 @@ class PeopleChanges(PeopleTest):
     def test_moving_the_first_administrator_takes_the_old_one_out_of_admin_and_retiring_them_out_of_every_group(
         self,
     ):
-        self.suite.down = {"cacerts"}
+        self.suite.down = {"steps"}
         self.install()
         self.until("failed")
         self.upload(
             spreadsheet(
-                "ana.rojas;Ana María;Rojas Núñez;ana.rojas@example.org;Enfermera/o;",
-                "pedro.munoz;Pedro;Muñoz Tapia;pedro.munoz@example.org;Médico General / de Familia;sí",
+                "ana.rojas;Ana María;Rojas Núñez;ana.rojas@example.org;Enfermera/o;;",
+                "pedro.munoz;Pedro;Muñoz Tapia;pedro.munoz@example.org;Médico General / de Familia;;sí",
             )
         )
         self.install()
@@ -5409,7 +5341,7 @@ class PeopleChanges(PeopleTest):
             "name": "Comité de Calidad",
             "members": {"pedro.munoz"},
         }  # an admin's
-        status, body = self.upload(spreadsheet("ana.rojas;Ana;Rojas;;Enfermera/o;sí"))
+        status, body = self.upload(spreadsheet("ana.rojas;Ana;Rojas;;Enfermera/o;;sí"))
         self.assertEqual(
             (status, body["dropped"]),
             (200, [{"user": "pedro.munoz", "name": "Pedro Muñoz Tapia"}]),
@@ -5423,12 +5355,12 @@ class PeopleChanges(PeopleTest):
     def test_a_dropped_person_listed_again_is_enabled_in_their_teams_unless_retirar_retired_them(
         self,
     ):
-        listed = SPREADSHEET + "luis.vera;Luis;Vera Soto;;Kinesiólogo/a;\r\n"
+        listed = SPREADSHEET + "luis.vera;Luis;Vera Soto;;Kinesiólogo/a;;\r\n"
         self.upload(listed)
         self.retire("luis.vera")
         self.until_people()
         teams = self.member_of("pedro.munoz")
-        self.upload(spreadsheet("ana.rojas;Ana;Rojas;;Enfermera/o;sí"))
+        self.upload(spreadsheet("ana.rojas;Ana;Rojas;;Enfermera/o;;sí"))
         self.suite.answering = True
         self.until("failed")
         self.suite.answering = False
@@ -5453,7 +5385,7 @@ class PeopleChanges(PeopleTest):
         )
 
     def test_a_dropped_person_who_never_got_an_account_is_forgotten(self):
-        self.upload(SPREADSHEET + "luis.vera;Luis;Vera;;Kinesiólogo/a;\r\n")
+        self.upload(SPREADSHEET + "luis.vera;Luis;Vera;;Kinesiólogo/a;;\r\n")
         self.upload(SPREADSHEET)
         self.install()
         self.until("done")
@@ -5504,16 +5436,16 @@ class PeopleChanges(PeopleTest):
         self.assertEqual(self.browser.get("/api/state")[1]["retired"], [])
         self.retire("pedro.munoz")
         errors = self.errors(
-            spreadsheet("ana.rojas;Ana;Rojas;;;", "pedro.munoz;Pedro;Muñoz;;;sí")
+            spreadsheet("ana.rojas;Ana;Rojas;;;;", "pedro.munoz;Pedro;Muñoz;;;;sí")
         )
         self.assertEqual([error.split(":")[0] for error in errors], ["Línea 3"])
         self.assertIn("«pedro.munoz»", errors[0])
 
     def test_reintentar_answers_409_while_the_spreadsheet_has_errors(self):
-        self.suite.down = {"cacerts"}
+        self.suite.down = {"steps"}
         self.install()
         self.assertEqual(self.steps(self.until("failed"))[PEOPLE_STEP], ("green", None))
-        self.upload(spreadsheet("ana.rojas;Ana;Rojas;;Cardiólogo/a;sí"))
+        self.upload(spreadsheet("ana.rojas;Ana;Rojas;;Cardiólogo/a;;sí"))
         self.assertEqual(self.steps(self.progress())[PEOPLE_STEP], ("failed", CHANGED))
         status, body = self.install()
         self.assertEqual(status, 409)
@@ -5541,14 +5473,14 @@ class PeopleChanges(PeopleTest):
         self.assertEqual((ana["name"], ana["email"]), ("Ana Rojas", "ana@example.org"))
         self.assertEqual(
             self.member_of("pedro.munoz"),
-            {"all-staff", "staff-recovery", "cat-clinicos", "role-medico-oftalmologo"},
+            {"all-staff", "cat-clinicos", "role-medico-oftalmologo"},
         )
 
     def test_the_end_of_install_check_flags_a_listed_persons_disabled_account_and_reintentar_enables_it(
         self,
     ):
         self.retire("pedro.munoz")
-        self.upload(SPREADSHEET + "luis.vera;Luis;Vera Soto;;Kinesiólogo/a;\r\n")
+        self.upload(SPREADSHEET + "luis.vera;Luis;Vera Soto;;Kinesiólogo/a;;\r\n")
         self.until_people()
         self.suite.users["luis.vera"]["enabled"] = False
         self.suite.answering = True
@@ -5583,7 +5515,7 @@ class PeopleChanges(PeopleTest):
         self.install()
         self.until("done")
         for status, body in (
-            self.upload(spreadsheet("luis;Luis;Vera;;;sí")),
+            self.upload(spreadsheet("luis;Luis;Vera;;;;sí")),
             self.retire("pedro.munoz"),
         ):
             self.assertEqual(status, 409)
@@ -6448,8 +6380,8 @@ class LocalAI(UpgradeTest):
         """The Speech model's container, stopped once its step went green, keeps «Listo» away until «Reintentar»."""
         self.suite.machine.update(memory_gib=16)
         self.suite.down = {
-            "cacerts"
-        }  # the trusted CAs' import step fails, so the install never reaches «Listo»
+            "steps"
+        }  # the Suite app's pending steps fail, so the install never reaches «Listo»
         self.claim()
         self.browser.request("POST", "/api/ai", {"on": True})
         self.install()
@@ -6471,8 +6403,8 @@ class LocalAI(UpgradeTest):
         """The Speech model's container, on below its floor, keeps «Listo» away: it belongs up only there."""
         self.suite.machine.update(memory_gib=local_ai.SPEECH_MEMORY_GIB - 1)
         self.suite.down = {
-            "cacerts"
-        }  # the trusted CAs' import step fails, so the install never reaches «Listo»
+            "steps"
+        }  # the Suite app's pending steps fail, so the install never reaches «Listo»
         self.claim()
         self.browser.request("POST", "/api/ai", {"on": True})
         self.install()
@@ -6743,7 +6675,7 @@ class LocalAI(UpgradeTest):
     def test_the_jefaturas_administer_ia_once_after_an_install_a_rerun_and_an_upgrade(
         self,
     ):
-        self.suite.down = {"cacerts"}
+        self.suite.down = {"steps"}
         self.suite.machine.update(memory_gib=16)
         self.claim()
         self.browser.request("POST", "/api/ai", {"on": True})
@@ -6775,7 +6707,7 @@ class LocalAI(UpgradeTest):
     def test_a_missing_delegation_turns_the_check_red_and_reintentar_gives_it_again(
         self,
     ):
-        self.suite.down = {"cacerts"}
+        self.suite.down = {"steps"}
         self.suite.machine.update(memory_gib=16)
         self.claim()
         self.browser.request("POST", "/api/ai", {"on": True})
@@ -6799,7 +6731,7 @@ class LocalAI(UpgradeTest):
         self,
     ):
         """The end-of-install check holds each key of «IA»'s app config in step, like the Cargo list."""
-        self.suite.down = {"cacerts"}
+        self.suite.down = {"steps"}
         self.suite.machine.update(memory_gib=16)
         self.claim()
         self.browser.request(
@@ -6828,8 +6760,8 @@ class LocalAI(UpgradeTest):
         """The end-of-install check holds the Cargo list in step with the suite's Cargo groups, and a rerun writes it
         again."""
         self.suite.down = {
-            "cacerts"
-        }  # the trusted CAs' import step fails: «IA» is green, «Listo» never comes
+            "steps"
+        }  # the Suite app's pending steps fail: «IA» is green, «Listo» never comes
         self.suite.machine.update(memory_gib=16)
         self.claim()
         self.browser.request("POST", "/api/ai", {"on": True})
@@ -6862,22 +6794,6 @@ class LocalAI(UpgradeTest):
         self.until("done")
         self.assertFalse(self.browser.get("/api/state")[1]["ai"]["chosen"])
         self.assertIsNone(self.suite.ollama)
-
-
-class TrustedCertificates(InstallTest):
-    """Nextcloud trusts what AIO's own folder of trusted CAs holds, which AIO also gives Talk: a test build's Let's
-    Encrypt staging roots, so server-side calls through the suite's name verify its staging certificate; a release holds
-    none and Nextcloud imports nothing of it."""
-
-    def test_in_a_test_build_nextcloud_imports_each_ca_aio_trusts(self):
-        self.suite.cacerts = ["letsencrypt-staging-1.crt", "letsencrypt-staging-2.crt"]
-        self.claim()
-        self.install()
-        self.until("done")
-        self.assertEqual(
-            self.suite.trusted,
-            ["letsencrypt-staging-1.crt", "letsencrypt-staging-2.crt"],
-        )
 
 
 class InterruptedInstall(InstallTest):
@@ -7375,20 +7291,27 @@ class Branding(InstallTest):
 
 
 class CustomMenu(InstallTest):
-    """The custom menu wears the brand's dark violet once its step ensured its app; without the app, its step and the
-    apps step fail naming it, and nothing else waits for it."""
+    """The install hands the brand's dark violet to the Suite app, whose step paints the custom menu; without the menu's
+    app, the apps step fails naming it, and nothing else waits for it."""
 
-    def test_the_custom_menu_takes_the_brand_token_files_dark_violet(self):
+    def test_the_brand_token_files_dark_violet_is_handed_to_the_suite_app_before_its_steps_run(
+        self,
+    ):
         self.claim()
         self.install()
         self.until("done")
-        menu = self.suite.apps["side_menu"]
-        self.assertEqual(
-            (menu["background-color"], menu["background-color-to"]),
-            (TOKENS["--aps-violet-dark"],) * 2,
+        violet = (
+            "config:app:set",
+            "aps_suite",
+            "menu_color",
+            f"--value={TOKENS['--aps-violet-dark']}",
+        )
+        self.assertLess(
+            self.suite.commands.index(violet),
+            self.suite.commands.index(("aps_suite:steps",)),
         )
 
-    def test_without_its_app_the_menu_and_the_apps_step_fail_naming_it_and_every_other_step_goes_on(
+    def test_without_its_app_the_apps_step_fails_naming_it_and_every_other_step_goes_on(
         self,
     ):
         fork = apps.BY_ID["side_menu"]
@@ -7396,24 +7319,21 @@ class CustomMenu(InstallTest):
         self.claim()
         self.install()
         steps = self.steps(install := self.until("failed"))
-        for step in (APPS_STEP, MENU):
-            self.assertEqual(steps[step][0], "failed", step)
-            self.assertIn(
-                f"«{apps.BY_ID['side_menu']['name']}»: ", steps[step][1], step
-            )
-        self.assertEqual(self.named(install, "green"), set(steps) - {APPS_STEP, MENU})
+        self.assertEqual(steps[APPS_STEP][0], "failed")
+        self.assertIn(f"«{fork['name']}»: ", steps[APPS_STEP][1])
+        self.assertEqual(self.named(install, "green"), set(steps) - {APPS_STEP})
         self.assertNotIn(
             "side_menu", self.suite.apps, "nothing configures an app that is not there"
         )
 
 
-SEARCH, ANTIVIRUS = "Índice de búsqueda de texto completo", "Antivirus"
+STEPS = "Pasos de la suite"
 
 
-class SearchAndAntivirus(InstallTest):
-    """Full-text search and the antivirus as AIO sets them up with their switches: the install builds the search index,
-    whose files provider is the Suite manifest's fork in place of AIO's store copy, and the antivirus deletes the
-    infected files it finds. When AIO turned their apps off, each step fails saying so and every other step goes on."""
+class Search(InstallTest):
+    """Full-text search as AIO sets it up with its switch: the suite app builds the search index in its steps, which the
+    install runs, and the files provider is the Suite manifest's fork in place of AIO's store copy. When AIO turned its
+    app off, the step fails saying so and every other step goes on."""
 
     def test_instalar_builds_the_index_and_upgrades_aios_files_provider_to_the_fork(
         self,
@@ -7428,122 +7348,42 @@ class SearchAndAntivirus(InstallTest):
             "no upgrade is pending for the connector",
         )
 
-    def test_the_antivirus_deletes_the_infected_files_it_finds(self):
-        self.claim()
-        self.install()
-        self.until("done")
-        self.assertEqual(
-            self.suite.apps["files_antivirus"]["av_infected_action"], "delete"
-        )
-
     def test_an_app_aio_turned_off_fails_its_step_saying_so_and_every_other_step_goes_on(
         self,
     ):
-        for app in ("files_antivirus", "fulltextsearch"):
-            self.suite.apps[app]["enabled"] = "no"
+        self.suite.apps["fulltextsearch"]["enabled"] = "no"
         self.claim()
         self.install()
         steps = self.steps(install := self.until("failed"))
-        self.assertIn("ClamAV no respondió a tiempo", steps[ANTIVIRUS][1])
         self.assertIn(
             "búsqueda de texto completo porque su contenedor no respondió a tiempo",
-            steps[SEARCH][1],
+            steps[STEPS][1],
         )
-        self.assertEqual(self.named(install, "failed"), {SEARCH, ANTIVIRUS})
+        self.assertEqual(self.named(install, "failed"), {STEPS})
         self.assertFalse(self.suite.indexed)
 
-
-OFFICE = "Office con Euro-Office"
-
-
-class Office(InstallTest):
-    """Nextcloud's own Office entry, on for every staff member, and Euro-Office opening its documents by default, its
-    connector the Suite manifest's fork in place of the copy AIO's Nextcloud container installs; Nextcloud and
-    Euro-Office reach each other inside the suite."""
-
-    def test_instalar_leaves_the_euro_office_connector_enabled_with_no_upgrade_pending(
-        self,
-    ):
-        """The owner prefers APS's fork (APS-Conecta/eurooffice) to the store's copy AIO's start puts there (#284): our
-        image's start puts the fork over it, and the office step's settings hold on it."""
+    def test_with_the_search_apps_off_the_handover_and_the_suite_steps_still_run(self):
+        self.suite.apps["fulltextsearch"]["enabled"] = "no"
         self.claim()
         self.install()
-        self.assertEqual(self.steps(self.until("done"))[OFFICE], ("green", None))
-        self.assertEqual(
-            (self.suite.apps["eurooffice"]["enabled"], self.suite.outdated),
-            ("yes", set()),
-            "no upgrade is pending for the connector",
-        )
+        steps = self.steps(self.until("failed"))
+        self.assertIn("búsqueda de texto completo", steps[STEPS][1])
+        self.assertIn(("aps_suite:steps",), self.suite.commands)
+        self.assertEqual(self.suite.apps["aps_suite"]["timezone"], "America/Santiago")
 
-    def test_instalar_opens_the_office_entry_to_everyone_with_euro_office_as_its_editor(
-        self,
-    ):
-        self.suite.apps["office"]["enabled"] = (
-            '["admin"]'  # only an admin group would see the entry
-        )
-        self.claim()
-        self.install()
-        self.assertEqual(self.steps(self.until("done"))[OFFICE], ("green", None))
-        eurooffice = self.suite.apps["eurooffice"]
-        self.assertEqual(
-            (self.suite.apps["office"]["enabled"], eurooffice["enabled"]),
-            ("yes", "yes"),
-        )
-        odf = {"odt": True, "ods": True, "odp": True}
-        self.assertEqual(
-            (
-                json.loads(eurooffice["defFormats"]),
-                json.loads(eurooffice["editFormats"]),
-            ),
-            (odf, odf),
-        )
-        self.assertEqual(
-            (eurooffice["DocumentServerInternalUrl"], eurooffice["StorageUrl"]),
-            (
-                "http://nextcloud-aio-eurooffice/",
-                "http://nextcloud-aio-apache.nextcloud-aio:23973/",
-            ),
-        )
-
-    def test_instalar_keeps_euro_office_in_the_same_tab_under_the_suites_top_bar(
-        self,
-    ):
-        eurooffice = self.suite.apps["eurooffice"]
-        # an admin turned either one, which opens a new tab
-        eurooffice.update(sameTab="false", enableSharing="true")
-        self.claim()
-        self.install()
-        self.assertEqual(self.steps(self.until("done"))[OFFICE], ("green", None))
-        self.assertEqual(
-            (eurooffice["sameTab"], eurooffice["enableSharing"]), ("true", "false")
-        )
-
-    def test_the_end_of_install_check_flags_a_new_tab_for_euro_office_and_reintentar_sets_the_same_tab_again(
+    def test_the_end_of_install_check_finds_the_search_apps_turned_off_after_their_step(
         self,
     ):
         self.claim()
-        self.suite.down = {"cacerts"}
+        self.suite.store.remove("calendar")  # another step stops the install
         self.install()
-        self.assertEqual(self.steps(self.until("failed"))[OFFICE], ("green", None))
-        self.suite.apps["eurooffice"]["sameTab"] = "false"
-        self.suite.down = set()
+        self.assertEqual(self.steps(self.until("failed"))[STEPS], ("green", None))
+        self.suite.apps["fulltextsearch"]["enabled"] = "no"
+        self.suite.store.add("calendar")
         self.install()
-        status, reason = self.steps(self.until("failed"))[OFFICE]
+        status, reason = self.steps(self.until("failed"))[STEPS]
         self.assertEqual(status, "failed")
-        self.assertIn("eurooffice.sameTab", reason)
-        self.install()
-        self.until("done")
-        self.assertEqual(self.suite.apps["eurooffice"]["sameTab"], "true")
-
-    def test_office_waits_for_euro_office_to_answer_nextcloud(self):
-        self.claim()
-        self.suite.down = {"eurooffice"}
-        self.install()
-        self.until_step(OFFICE, "running")
-        time.sleep(1.5)
-        self.assertEqual(self.steps(self.progress())[OFFICE][0], "running")
-        self.suite.down = set()
-        self.assertEqual(self.steps(self.until("done"))[OFFICE], ("green", None))
+        self.assertIn("búsqueda de texto completo", reason)
 
 
 class Listo(InstallTest):

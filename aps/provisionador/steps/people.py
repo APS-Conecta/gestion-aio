@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 APS Conecta
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """Each person the people spreadsheet loads gets an account with their display name, email and groups: the staff-wide
-group, outside the directorate the recovery group, their cargo's and its category's and, for the first administrator,
+group, their cargo's and its category's, their Team group and, for the first administrator,
 Nextcloud's admin group. A person retired with «Retirar» keeps their account, files and shares, disabled and in none of
 the groups the install manages (teams.py's and admin), and so does a person a corrected spreadsheet drops once the
 install made their account, until a later spreadsheet lists them again. A corrected spreadsheet takes a person out of
@@ -42,8 +42,9 @@ def groups(person):
     """Every group the person's account is in."""
     cargo = person["cargo"]
     return {
-        *teams.staff(cargo),
+        teams.STAFF,
         *([cargo, teams.ROLES[cargo][1]] if cargo else []),
+        *([person["team"]] if person["team"] else []),
         *([ADMINS] if person["admin"] else []),
     }
 
@@ -72,7 +73,7 @@ def differences(context, found):
     the account of a person retired, or dropped from the spreadsheet once the install made it, disabled. A person the
     spreadsheet no longer lists is reconciled while their account exists."""
     managed, retired = (
-        {*teams.groups(context.centre["type"]), ADMINS},
+        {*teams.groups(context.centre["type"], context.teams), ADMINS},
         set(context.retired),
     )
     listed = {person["user"]: person for person in context.people}

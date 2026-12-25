@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """The cargo accounts teams.py declares, each in its groups, with a first password the passwords file lists, and each a
 group admin of the groups teams.py has it administer: the director's and subdirector's of «Todo el personal», so they
-set a temporary password for any staff member, the jefaturas' of the recovery group alone, so the directorate's
-passwords are out of their reach; no other account is a group admin, but what an upgrade keeps of the group admins
+set a temporary password for any staff member, a sector's or unidad's jefatura of its own Team group alone, so the
+directorate's passwords are out of their reach; no other account is a group admin, but what an upgrade keeps of the group admins
 administrators made after «Listo» (`steps.kept`). An account that exists keeps its password, and an account is in the
 cargo groups (teams.ROLES) of its own cargo alone."""
 
@@ -21,9 +21,8 @@ MISSING = (
 )
 GROUP_ADMINS = (
     "Los administradores de grupo de estas cuentas no quedaron como los declara «Equipos» (solo las "
-    "cuentas de cargo: las de director y subdirector, de «Todo el personal»; las demás, solo de «Personal "
-    "fuera del equipo directivo»): {}. Presiona «Reintentar»; si vuelve a ocurrir, contacta a APS "
-    "Conecta."
+    "cuentas de cargo: las de director y subdirector, de «Todo el personal»; las de jefatura de sector y de "
+    "unidad, solo de su equipo): {}. Presiona «Reintentar»; si vuelve a ocurrir, contacta a APS Conecta."
 )
 KIND = "group_admins"  # in the record: the groups each cargo account was made a group admin of, by its username
 

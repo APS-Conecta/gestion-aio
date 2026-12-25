@@ -51,8 +51,15 @@ print(
 )
 wrong = [
     f"group {group} is {groups.get(group, 'missing')}, not «{name}»"
-    for group, name in teams.groups(centre_type).items()
+    for group, name in teams.groups(centre_type, declared).items()
     if groups.get(group) != name
+]
+
+wrong += [
+    f"group {group} exists: no recovery group, and a Team group only per sector and unidad"
+    for group in groups
+    if group == "staff-recovery"
+    or (group.startswith("team-") and group not in teams.groups(centre_type, declared))
 ]
 
 held = folder_grants()

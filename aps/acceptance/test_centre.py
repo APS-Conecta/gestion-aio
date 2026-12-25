@@ -1,0 +1,66 @@
+# SPDX-FileCopyrightText: 2026 APS Conecta
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""The centre each job of a test build's run claims a CI name for (#475): over the register's own list, three different
+ones whatever the run, and hardly ever the ones of another run."""
+
+import os
+import subprocess
+import sys
+import unittest
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(REPO / "aps" / "provisionador"))
+
+import centre
+
+import deis
+
+CODES = sorted(
+    r["codigo"] for r in deis.Register(deis.newest(REPO / "aps" / "deis")).listed
+)
+
+
+class Centre(unittest.TestCase):
+    def picked(self, run, attempt=1):
+        """The centres the three jobs of a run claim."""
+        return {centre.centre(CODES, job, run, attempt) for job in centre.JOBS}
+
+    def test_the_three_jobs_of_any_run_claim_three_different_centres(self):
+        self.assertEqual(centre.JOBS, ("certificate", "acceptance", "restore"))
+        for run in range(len(CODES)):
+            self.assertEqual(len(self.picked(run)), 3, run)
+        self.assertEqual(len(self.picked(51698654589, attempt=2)), 3)
+
+    def test_two_runs_share_a_centre_at_no_more_than_four_distances_of_the_whole_list(
+        self,
+    ):
+        shared = [d for d in range(1, len(CODES)) if self.picked(0) & self.picked(d)]
+        self.assertLessEqual(len(shared), 4, shared)
+
+    def test_a_job_picks_the_same_centre_again_in_the_same_attempt_and_the_next_in_a_new_one(
+        self,
+    ):
+        first, again, rerun = (
+            centre.centre(CODES, "restore", 7, attempt) for attempt in (1, 1, 2)
+        )
+        self.assertEqual(first, again)
+        self.assertEqual(CODES.index(rerun), CODES.index(first) + 1)
+
+    def test_run_as_a_command_it_prints_the_job_s_code_for_the_run_in_the_environment(
+        self,
+    ):
+        run = subprocess.run(
+            [sys.executable, "-I", REPO / "aps/acceptance/centre.py", "certificate"],
+            env={
+                **os.environ,
+                "GITHUB_RUN_ID": "51698654589",
+                "GITHUB_RUN_ATTEMPT": "1",
+            },
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        self.assertEqual(
+            run.stdout, centre.centre(CODES, "certificate", 51698654589, 1) + "\n"
+        )
