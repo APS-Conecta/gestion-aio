@@ -2651,9 +2651,7 @@ class UpstreamMerge(unittest.TestCase):
         self.addCleanup(self.registry.close)
 
     def write_fork(self, files):
-        for name, text in files.items():
-            (Path(self.fork.name) / name).parent.mkdir(parents=True, exist_ok=True)
-            (Path(self.fork.name) / name).write_text(text)
+        write(Path(self.fork.name), files)
         git(self.fork.name, "add", "-A")
         git(self.fork.name, "commit", "-q", "-m", "fork")
 
