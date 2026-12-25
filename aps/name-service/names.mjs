@@ -14,12 +14,13 @@
 // proofs and acceptance runs — in place of a GitHub concurrency group, which keeps one pending job and drops older
 // waiters (#181). Each job deploys its commit's service on that deployment, so up to TURNS jobs hold a turn at once
 // only while they deploy the same service, each claiming a name of its own (#434).
-// A turn nobody gives back expires after the minutes its taker asked for.
+// A turn nobody gives back expires after the minutes its taker asked for. Waiters get theirs in the order they asked (#435).
 
 import { CloudflareError, dnsRecords } from './cloudflare.mjs'
 
 const IPV4 = /^(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(\.(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3}$/
 const TURNS = 3 // the CI queue's turns held at once, by jobs that deploy the same service
+const PLACE = 10 * 60_000 // a waiter asks each minute; one silent this long, its run ended, loses its place
 const CHALLENGE = /^[A-Za-z0-9_-]{43}$/ // an ACME DNS-01 value (base64url SHA-256), as acme-dns checks it
 const IPV4_MAPPED = /^::ffff:[0-9a-f]{1,4}:[0-9a-f]{1,4}$/ // an IPv4 address dressed as IPv6, normalized
 const CHANGES_PER_MINUTE = 5 // Cloudflare changes one code may make: a certificate takes one or two
@@ -346,7 +347,9 @@ export function nameService({ storage, fetch, token, zone, suffix, slugs, tests 
 	/**
 	 * The CI queue's turns: a holder asks for one `minutes` long and names the `service` its run deploys. Up to
 	 * TURNS are held at once, all of one service: a holder of another, or one that names none, waits until no turn is
-	 * held. A refusal names the holder whose turn ends first and when. A turn nobody gives back expires with its
+	 * held. Nor does anyone pass an earlier waiter, whose place under `waiting` lasts PLACE from its last request; a
+	 * holder that renews its turn passes them all. A refusal names the holder whose turn ends first and when or, with
+	 * none held, the first waiter and when its place lapses. A turn nobody gives back expires with its
 	 * minutes, so a run that dies holding it blocks the queue no longer than it asked to; only APS's token takes a
 	 * turn, so the CI jobs alone queue on it.
 	 *
@@ -364,12 +367,20 @@ export function nameService({ storage, fetch, token, zone, suffix, slugs, tests 
 			return answer(400, { error: 'a turn is {"holder": "<name>", "minutes": <n>, "service": "<what the run deploys, optional>"}' })
 		}
 		return exclusive('queue', async () => {
-			const others = (await turnsHeld()).filter((turn) => turn.holder !== body.holder)
-			const [first] = others
-			if (first && (others.length >= TURNS || !body.service || others.some((turn) => turn.service !== body.service))) {
+			const mine = ({ holder }) => holder === body.holder
+			const held = await turnsHeld()
+			const others = held.filter((turn) => !mine(turn))
+			const waiting = ((await storage.get('waiting')) ?? []).filter((waiter) => waiter.until > now())
+			const place = waiting.some(mine) ? waiting.findIndex(mine) : waiting.length
+			const ahead = held.some(mine) ? [] : waiting.slice(0, place)
+			const [first] = [...others, ...ahead]
+			if (first && (ahead.length > 0 || others.length >= TURNS || !body.service || others.some((turn) => turn.service !== body.service))) {
+				waiting[place] = { holder: body.holder, until: now() + PLACE }
+				await storage.put({ waiting })
 				return answer(409, { holder: first.holder, until: first.until })
 			}
 			const until = now() + body.minutes * 60_000
+			await storage.put({ waiting: waiting.filter((waiter) => !mine(waiter)) })
 			await holdTurns([...others, { holder: body.holder, until, service: body.service }])
 			return answer(200, { holder: body.holder, until })
 		})
