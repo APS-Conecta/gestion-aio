@@ -11,6 +11,7 @@ set -euo pipefail
 [ "$#" -gt 0 ] || { echo "usage: $0 <command> [<argument>…]" >&2; exit 2; }
 refused='unexpected (http )?status.*: (429|5[0-9][0-9])|failed to do request|did not answer'
 refused+='|connection (reset|refused)|broken pipe|unexpected eof|i/o timeout|tls handshake timeout'
+refused+='|stream error: stream id|server sent goaway|client connection lost'
 errors="$(mktemp)"
 trap 'rm -f "$errors"' EXIT
 try=1
