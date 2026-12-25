@@ -617,13 +617,28 @@ test('a CI job gets its turn while the service on the deployment changes between
 
 // aps/name-service/queue.sh against this service and a stand-in GitHub.
 const REPO = new URL('../../', import.meta.url)
-const jobName = (workflow, job) => readFileSync(new URL(`.github/workflows/${workflow}.yml`, REPO), 'utf8')
-	.match(new RegExp(`^  ${job}:\\n    name: (.*)$`, 'm'))[1]
+/**
+ * A job's name as its workflow gives it, which is how GitHub lists it.
+ *
+ * @param workflow
+ * @param job
+ */
+function jobName(workflow, job) {
+	return readFileSync(new URL(`.github/workflows/${workflow}.yml`, REPO), 'utf8')
+		.match(new RegExp(`^  ${job}:\\n    name: (.*)$`, 'm'))[1]
+}
+
 const VM = jobName('aps-acceptance', 'clean-machine')
 const CERTIFICATE = jobName('aps-release', 'certificate')
 const ACCEPTANCE = `${jobName('aps-release', 'acceptance')} / ${VM}`
 const RESTORE = `${jobName('aps-release', 'acceptance-restore')} / ${VM}`
-const jobsPath = (run, attempt) => `/repos/APS-Conecta/gestion-aio/actions/runs/${run}/attempts/${attempt}/jobs?per_page=100`
+/**
+ * @param run
+ * @param attempt
+ */
+function jobsPath(run, attempt) {
+	return `/repos/APS-Conecta/gestion-aio/actions/runs/${run}/attempts/${attempt}/jobs?per_page=100`
+}
 const says = (...jobs) => ({ status: 200, body: JSON.stringify({ jobs: jobs.map(([name, status]) => ({ name, status })) }) })
 const LOST = says([ACCEPTANCE, 'in_progress'], [RESTORE, 'completed'])
 const TOOLS = {
@@ -678,11 +693,16 @@ async function runner(t, names, github) {
 		const LOCAL = `http://127.0.0.1:${server.address().port}`
 		const child = spawn('aps/name-service/queue.sh', ['take', name, '30'], {
 			cwd: REPO,
+			timeout: 20_000,
+			killSignal: 'SIGKILL', // one that never waits asks forever
 			env: { PATH: `${tools}:${PATH}`, REAL_PATH: PATH, LOCAL, CLOUDFLARE_API_TOKEN: TOKEN, GITHUB_REPOSITORY: 'APS-Conecta/gestion-aio', GITHUB_RUN_ID: String(run), GITHUB_RUN_ATTEMPT: '1' },
 		})
 		let output = ''
-		child.stdout.on('data', (data) => { output += data })
-		child.stderr.on('data', (data) => { output += data })
+		for (const stream of [child.stdout, child.stderr]) {
+			stream.on('data', (data) => {
+				output += data
+			})
+		}
 		child.on('error', reject)
 		child.on('close', (code, signal) => code === 0 || signal === 'SIGTERM' ? resolve(code === 0 ? 'turn' : 'waits') : reject(new Error(output)))
 	})
@@ -743,12 +763,24 @@ test('the turn a waiter gives back goes to the one that has waited longest', asy
 	assert.equal(await take('acceptance', 60), 'turn')
 })
 
+test('a waiter behind the place of a job that has ended waits for the place to lapse', async (t) => {
+	const names = deployment()
+	await names.queue('a-1.1', 30, TOKEN, 'main')
+	await names.queue('restore-51-2', 200, TOKEN, 'before')
+	await names.unqueue('a-1.1')
+	const { take, given } = await runner(t, names, () => LOST)
+	assert.equal(await take('certificate', 60), 'waits')
+	assert.deepEqual(given, [['restore-51-2', 404]], 'it holds no turn to give back')
+})
+
 test('of two waiters that see the same ended job at once, one gives its turn back and the first in line gets it', async (t) => {
 	const names = deployment()
 	await names.queue('restore-51-2', 200, TOKEN, 'before')
 	await names.queue('acceptance-60-1', 30, TOKEN, 'main')
 	let both
-	const seen = new Promise((resolve) => { both = resolve })
+	const seen = new Promise((resolve) => {
+		both = resolve
+	})
 	let waiters = 0
 	const { take, given } = await runner(t, names, async (path) => {
 		if (path !== jobsPath(51, 2)) {

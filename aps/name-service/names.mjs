@@ -414,7 +414,7 @@ export function nameService({ storage, fetch, token, zone, suffix, slugs, tests 
 	}
 
 	/**
-	 * Gives a CI queue turn back, its holder's own request alone: one whose turn expired and was taken by
+	 * Gives back the CI queue turn of the holder that the request names: one whose turn expired and was taken by
 	 * another changes nothing.
 	 *
 	 * @param request

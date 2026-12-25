@@ -79,6 +79,7 @@ jobs:
         round: [1, 2, 3, 4]
     permissions:
       contents: read
+      actions: read # whether the job that holds the CI queue's turn has ended
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -87,6 +88,7 @@ jobs:
         if: env.TEST_BUILD == 'true'
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
         run: timeout 340m aps/name-service/queue.sh take "$JOB" 30 || [ $? -eq 124 ]
 
   clean-machine:
@@ -102,6 +104,7 @@ jobs:
       cancel-in-progress: false
     permissions:
       contents: read
+      actions: read # whether the job that holds the CI queue's turn has ended
       packages: write # the upgrade moves its run-only channel of the mastercontainer
     env:
       UPGRADE_CHANNEL: upgrade-${{ github.run_id }}-${{ github.run_attempt }} # the upgrade's run-only channel
@@ -134,6 +137,7 @@ jobs:
         timeout-minutes: 60 # the turn job took it: this waits only when that turn expired or this job alone is re-run
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
         run: aps/name-service/queue.sh take "$JOB" 200
       # AIO's nightly backup stops the suite from 06:00 UTC (#207): a run whose span would overlap that window,
       # counted from here, waits until the window is over. A release has no turn to take; it decides here too.

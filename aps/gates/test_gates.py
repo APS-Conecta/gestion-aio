@@ -2673,6 +2673,7 @@ class CiQueueGate(unittest.TestCase):
             "        timeout-minutes: 60 # the turn job took it: this waits only when that turn expired or this job alone is re-run\n"
             "        env:\n"
             "          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}\n"
+            "          GH_TOKEN: ${{ github.token }}\n"
             '        run: aps/name-service/queue.sh take "$JOB" 200'
         )
         code, out = self.gate(
