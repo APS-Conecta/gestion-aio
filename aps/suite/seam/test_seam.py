@@ -290,7 +290,7 @@ class SuiteSeam(unittest.TestCase):
         info.write_text(
             re.sub(VERSION, lambda m: f"<version>{m[1]}.{m[2]}.{int(m[3]) + 1}<", text)
         )
-        self.occ("upgrade")
+        return self.occ("upgrade")
 
     def menu(self):
         return tuple(
@@ -617,9 +617,26 @@ class SuiteSeam(unittest.TestCase):
                 "El paso «0000-broken» falló: Sin arreglo.\n", red.exception.stdout
             )
             self.assertEqual(
+                ["El paso «0000-broken» falló: Sin arreglo."],
+                json.loads(
+                    self.occ("config:app:get", APP, "failed", "--default-value=[]")
+                ),
+                "what the wizard reads",
+            )
+            self.assertEqual(
                 [*sorted({**MOVED, **SAFETY, "0007-certificates": {}}), "0099-counted"],
                 self.ran(),
             )
+        logged = [
+            json.loads(line)
+            for line in docker(
+                "exec", self.name, "cat", "data/nextcloud.log"
+            ).splitlines()
+        ]
+        self.assertIn(
+            (APP, "El paso «0000-broken» falló: Sin arreglo."),
+            [(entry["app"], entry["message"]) for entry in logged],
+        )
         self.occ("config:app:set", APP, "mended", "--value=yes")
         self.run_steps()
         self.assertIn("0000-broken", self.ran())
@@ -630,8 +647,8 @@ class SuiteSeam(unittest.TestCase):
         self,
     ):
         self.step("0000-error", "throw new \\Error('Sin arreglo.')")
-        self.step("0000-exception", "throw new \\RuntimeException('Sin red')")
-        self.release()
+        self.step("0000-exception", "throw new \\RuntimeException()")
+        upgrade = self.release()
         status = json.loads(self.occ("status", "--output=json"))
         self.assertEqual(
             (False, False), (status["maintenance"], status["needsDbUpgrade"])
@@ -640,8 +657,12 @@ class SuiteSeam(unittest.TestCase):
         self.assertEqual("America/Santiago", self.zone(), "the later steps ran")
         severity, text = self.warning()
         self.assertEqual("error", severity)
-        self.assertIn("El paso «0000-error» falló: Sin arreglo.", text)
-        self.assertIn("El paso «0000-exception» falló: Sin red.", text)
+        for failure in (
+            "El paso «0000-error» falló: Sin arreglo.",
+            "El paso «0000-exception» falló: RuntimeException.",
+        ):
+            self.assertIn(failure, text)
+            self.assertIn(f"Repair warning: {failure}", upgrade)
 
     def test_a_fresh_instance_builds_the_search_index_once_the_search_apps_are_on(self):
         self.search_step()

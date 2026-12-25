@@ -1667,6 +1667,7 @@ class FakeSuite:
         # Calls in an outage: the name service's "claim", "release" and "address", "aio" (the mastercontainer), "nextcloud"
         # (Nextcloud's container) and "steps" (Nextcloud's pending steps of the Suite app).
         self.down = set()
+        self.failed_steps = []  # the suite app's sentence for each of its steps that fails
         self.limited = False  # the name service refuses claims over its limits
         self.claims = []  # the DEIS codes the name service gave a name
         self.freed = []  # the DEIS codes whose names the machine freed (#214)
@@ -2035,6 +2036,8 @@ class FakeSuite:
             return json.dumps({"system": self.system, "apps": apps})
         if args[0] == "config:app:get" and args[3:] == ("--output=json",):
             return json.dumps(self.apps[args[1]][args[2]])
+        if args == ("config:app:get", "aps_suite", "failed", "--default-value=[]"):
+            return json.dumps(self.apps["aps_suite"].get("failed", []))
         if args == ("config:import",):
             settings = json.loads(stdin)
             self.imports.append(settings)
@@ -2048,7 +2051,8 @@ class FakeSuite:
             )
             return ""
         if args == ("aps_suite:steps",):
-            if "steps" in self.down:
+            self.apps.setdefault("aps_suite", {})["failed"] = self.failed_steps
+            if "steps" in self.down or self.failed_steps:
                 raise Unreachable(OCC_FAILED.format("aps_suite:steps"))
             # The suite app's search step builds the index, as the search apps are on.
             self.indexed = self.apps.get("fulltextsearch", {}).get("enabled") == "yes"

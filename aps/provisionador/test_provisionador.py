@@ -2195,6 +2195,28 @@ class StepRunner(InstallTest):
         )
         self.assertEqual(self.suite.starts, starts)
 
+    def test_the_suite_steps_that_fail_are_all_named_with_their_reasons(self):
+        self.claim()
+        self.suite.failed_steps = [
+            "El paso «0003-menu» falló: Sin arreglo.",
+            "El paso «0008-security» falló: RuntimeException.",
+        ]
+        self.install()
+        install = self.until("failed")
+        self.assertEqual({"Pasos de la suite"}, self.named(install, "failed"))
+        self.assertEqual(
+            "El paso «0003-menu» falló: Sin arreglo. "
+            "El paso «0008-security» falló: RuntimeException. "
+            "Nextcloud no pudo completar «occ aps_suite:steps». Presiona «Reintentar»; si vuelve a ocurrir, "
+            "contacta a APS Conecta.",
+            self.steps(install)["Pasos de la suite"][1],
+        )
+        self.suite.failed_steps = []
+        self.install()
+        self.assertEqual(
+            ("green", None), self.steps(self.until("done"))["Pasos de la suite"]
+        )
+
     def test_a_nextcloud_that_does_not_answer_fails_every_step_that_needs_it(self):
         self.claim()
         self.suite.down = {"nextcloud"}
