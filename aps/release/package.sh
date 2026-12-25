@@ -48,7 +48,7 @@ mkdir -p "$out"
 tar --sort=name --owner=0 --group=0 --numeric-owner --mtime=@0 --exclude='test_*.py' -czf "$out/$bundle" \
   -C "$stage" VERSION images.lock services.json "${trusted[@]}" \
   -C "$PWD/aps" bootstrap/install.sh bootstrap/mastercontainer.sh command/launcher.sh provisionador deis brand theme \
-  suite/lib/groups.json
+  suite/appinfo/info.xml suite/lib/groups.json
 sha="$(sha256sum "$out/$bundle" | cut -d ' ' -f 1)"
 sed -e "s|^RELEASE_TAG=\"\"$|RELEASE_TAG=\"$tag\"|" \
     -e "s|^BUNDLE_SHA256=\"\"$|BUNDLE_SHA256=\"$sha\"|" aps/bootstrap/install.sh > "$out/install.sh"

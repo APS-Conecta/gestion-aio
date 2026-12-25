@@ -200,6 +200,22 @@ def declare(sectors, programs, unidades=None):
     return list(found.values())
 
 
+def of_folders(mounts):
+    """The teams whose folders are among the group folders' mount points, as `declare` gives them; ValueError when they
+    cannot be teams together."""
+    fixed = {unidad_folder(name) for name in RESERVED}
+    return declare(
+        *(
+            [
+                name
+                for parent, _, name in (mount.partition("/") for mount in mounts)
+                if parent == held and name and f"{parent}/{name}" not in fixed
+            ]
+            for _, _, held, _ in KINDS.values()
+        )
+    )
+
+
 def team_group(team):
     """The id of a sector's or a unidad's Team group, never a cargo's «role-»; None for a program, which has none."""
     if team["kind"] == "program":

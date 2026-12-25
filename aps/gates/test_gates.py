@@ -1792,6 +1792,7 @@ class ReleaseBundle(unittest.TestCase):
                 "bootstrap/install.sh",
                 "bootstrap/mastercontainer.sh",
                 "command/launcher.sh",
+                "suite/appinfo/info.xml",
                 "suite/lib/groups.json",
             },
             set(files),

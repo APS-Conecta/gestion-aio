@@ -4,12 +4,13 @@
 steps, which set the suite's Nextcloud settings, make its groups and keep what an administrator changed later."""
 
 import json
+import sys
 
 import teams
 from suite import Unreachable
 
 import brand
-from steps import apps, components
+from steps import apps, components, folders
 
 NAME = "Pasos de la suite"
 NEEDS = ("start",)
@@ -50,10 +51,16 @@ def answers(context):
 def run(context):
     suite = context.suite
     if context.restored and not context.upgrade:
-        # «Equipos» did not ask for them: the copy brought them, as this step of the old server wrote them.
+        # «Equipos» did not ask for them: the copy brought them, as this step of the old server wrote them, or, from a
+        # release without the Suite app, by their folders alone.
         held = json.loads(
             suite.occ("config:app:get", "aps_suite", "teams", "--default-value=null")
         )
+        if held is None:
+            try:
+                held = teams.of_folders(folders.listed(suite)) or None
+            except ValueError as refused:
+                print(f"teams of the copy: {refused}", file=sys.stderr)
         if held is None:
             return [NO_TEAMS]
         context.adopt(

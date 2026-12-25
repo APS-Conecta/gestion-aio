@@ -8294,6 +8294,7 @@ class RestoreACopy(WizardTest):
             "copies": [[name, size] for name, size in zip(self.NIGHTS, (3000, 2000))],
             "address": NAME,
             "code": "999001",
+            "version": None,
         }
         self.folder = self.register.parent / "copias"
         self.folder.mkdir()
