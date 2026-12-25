@@ -51,6 +51,12 @@ def started(listed):
     return listed.get(APACHE, {}).get("state") == "running"
 
 
+def lacking(suite):
+    """Whether Apache runs, so AIO's login is closed, beside a container that is stopped."""
+    listed = states(suite)
+    return started(listed) and any(c["state"] == "stopped" for c in listed.values())
+
+
 def late(listed):
     """The containers that do not run, by the names the operator reads."""
     return [named(c) for c in listed.values() if c["state"] != "running"]

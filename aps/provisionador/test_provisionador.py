@@ -2696,6 +2696,27 @@ class Upgrade(UpgradeTest):
         self.until("done")
         self.assertEqual((self.suite.stops, self.suite.starts), (0, 1))
 
+    def test_a_wizard_not_closed_gets_the_container_the_release_adds_to_its_running_suite(
+        self,
+    ):
+        """AIO creates it only at a start, and a start needs the suite stopped: the address container is the first."""
+        added = "nextcloud-aio-address"
+        for down, ended in ((set(), "done"), ({"steps"}, "failed")):
+            with self.subTest(ended=ended):
+                self.setUp()
+                self.suite.states = {"nextcloud-aio-apache": ("Apache", "stopped")}
+                self.suite.down = set(down)
+                self.claim()
+                self.install()
+                self.until(ended)
+                self.stop()
+                self.suite.down = set()
+                self.suite.states[added] = ("Dirección de la suite", "stopped")
+                self.upgrading()
+                self.until("done")
+                self.assertEqual(self.suite.states[added][1], "running")
+                self.assertEqual((self.suite.stops, self.suite.starts), (1, 2))
+
     def test_reintentar_finishes_an_upgrade_that_failed_once_the_suite_started(self):
         self.installed()
         self.suite.down = {"steps"}

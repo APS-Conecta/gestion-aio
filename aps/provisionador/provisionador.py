@@ -53,7 +53,7 @@ import runner
 import spreadsheet
 import teams
 import tunnel
-from steps import apps, components, local_ai, passwords, people
+from steps import apps, components, local_ai, passwords, people, start
 from steps import backups as steps_backups
 from suite import Restored, Suite, Taken, Unreachable
 
@@ -1312,8 +1312,9 @@ def upgrade(suite, state, version):
     bootstrap restarts resumes the install by itself and «Listo» follows as at the first install. So does an upgrade
     that finds an unfinished one, whichever steps that one left green, for the stop takes down what they started. A
     first install still under way, or a wizard not yet closed at «Listo», needs no reconcile: the resumed
-    Provisionador carries it on as it is. Either way, a people spreadsheet kept as its text, as earlier releases kept
-    it, is kept as its rows, an empty one as none; and a team list saved before «Equipos» made the unidades editable,
+    Provisionador carries it on as it is, with its start again when this release adds a container the running suite
+    lacks, as only a start of the stopped suite creates one. Either way, a people spreadsheet kept as its text, as
+    earlier releases kept it, is kept as its rows, an empty one as none; and a team list saved before «Equipos» made the unidades editable,
     which holds none, gains the standard unidades those releases gave every server, once: every save since, and this
     upgrade, mark the state `unidades_editable`, and a marked list is the operator's, even with no unidad. A stored claim
     goes into the address container's volume and the container joins AIO's community containers. Returns
@@ -1337,7 +1338,14 @@ def upgrade(suite, state, version):
     install = data.get("install", {})
     # Closed at «Listo», or an unfinished upgrade.
     if not (data.get("closed") if install.get("listo") else install.get("upgrade")):
-        return  # an install still under way: the resumed Provisionador carries it on
+        # An install still under way: the resumed Provisionador carries it on.
+        if install and start.lacking(suite):
+            # Before the stop: one that fails half-way still leaves the start to run.
+            with state.change() as s:
+                runner.reopen(s["install"], "start")
+                s["install"]["listo"] = False
+            suite.stop()
+        return
     suite.stop()
     with state.change() as s:
         runner.set_upgrade(s["install"], version)
