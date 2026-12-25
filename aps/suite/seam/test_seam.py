@@ -43,6 +43,15 @@ MOVED = {
 }
 MENU_APP = "side_menu"
 MENU_KEYS = ("background-color", "background-color-to")
+# The keys of Euro-Office's connector the office step sets.
+OFFICE_KEYS = (
+    "defFormats",
+    "editFormats",
+    "sameTab",
+    "enableSharing",
+    "DocumentServerInternalUrl",
+    "StorageUrl",
+)
 
 
 def docker(*args, stdin=None, env=None, check=True):
@@ -151,6 +160,8 @@ class SuiteSeam(unittest.TestCase):
             self.occ("config:app:delete", app, key, check=False)
         for key in ("default_timezone", "logtimezone", "maintenance_window_start"):
             self.occ("config:system:delete", key, check=False)
+        for key in OFFICE_KEYS:
+            self.occ("config:app:delete", "eurooffice", key, check=False)
 
     def zone(self):
         return self.occ("config:system:get", "default_timezone", check=False).strip()
@@ -208,7 +219,14 @@ class SuiteSeam(unittest.TestCase):
         self.release("0004-first", "0005-second")
         self.assertEqual("0005-second", self.zone())
         self.assertEqual(
-            ["0001-timezone", "0002-jobs", "0003-menu", "0004-first", "0005-second"],
+            [
+                "0001-timezone",
+                "0002-jobs",
+                "0002-office",
+                "0003-menu",
+                "0004-first",
+                "0005-second",
+            ],
             json.loads(self.occ("config:app:get", APP, "steps")),
         )
 
@@ -326,6 +344,46 @@ class SuiteSeam(unittest.TestCase):
             sets="$s->app('side_menu', 'background-color', '#abcdef')",
         )
         self.assertEqual("#123456", self.menu()[0])
+
+    def eurooffice(self, key):
+        return self.occ("config:app:get", "eurooffice", key, check=False).strip()
+
+    def test_a_fresh_instance_gets_the_office_settings(self):
+        self.occ("aps_suite:steps")
+        self.assertIn(
+            "office", json.loads(self.occ("app:list", "--output=json"))["enabled"]
+        )
+        self.assertEqual(
+            (
+                self.eurooffice("sameTab"),
+                self.eurooffice("enableSharing"),
+                self.eurooffice("DocumentServerInternalUrl"),
+                self.eurooffice("StorageUrl"),
+                json.loads(self.eurooffice("defFormats")),
+                json.loads(self.eurooffice("editFormats")),
+            ),
+            (
+                "true",
+                "false",
+                "http://nextcloud-aio-eurooffice/",
+                "http://nextcloud-aio-apache.nextcloud-aio:23973/",
+                {"odt": True, "ods": True, "odp": True},
+                {"odt": True, "ods": True, "odp": True},
+            ),
+        )
+
+    def test_an_office_key_an_administrator_changed_is_kept_when_a_newer_step_sets_it(
+        self,
+    ):
+        self.occ("aps_suite:steps")
+        self.occ("config:app:set", "eurooffice", "sameTab", "--value=false")
+        self.release("0006-office", sets="$s->app('eurooffice', 'sameTab', 'true')")
+        self.assertEqual("false", self.eurooffice("sameTab"))
+
+    def test_an_untouched_office_key_moves_to_a_newer_step_value(self):
+        self.occ("aps_suite:steps")
+        self.release("0007-office", sets="$s->app('eurooffice', 'sameTab', 'moved')")
+        self.assertEqual("moved", self.eurooffice("sameTab"))
 
     def test_the_app_is_enabled(self):
         self.assertIn(APP, json.loads(self.occ("app:list", "--output=json"))["enabled"])

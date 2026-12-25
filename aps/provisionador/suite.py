@@ -1636,15 +1636,6 @@ class Suite:
         except OSError:
             return False
 
-    def eurooffice_answers(self):
-        """Whether Euro-Office answers Nextcloud, by its connector's own check: Euro-Office converts a file it fetches
-        from Nextcloud."""
-        try:
-            self.occ("eurooffice:documentserver", "--check")
-            return True
-        except Unreachable:
-            return False
-
 
 class FakeSuite:
     """The in-memory suite of the wizard-API tests, with the name service it claims from."""
@@ -1779,7 +1770,6 @@ class FakeSuite:
             "core": {},
             "admin_audit": {},
             "theming": {},
-            "office": {},
             "eurooffice": {},
             **{
                 app: {"enabled": "yes"}
@@ -1865,12 +1855,6 @@ class FakeSuite:
 
     def answers(self, name, address):
         return self.answering and name == self.domain
-
-    def eurooffice_answers(self):
-        return (
-            not self.down & {"nextcloud", "eurooffice"}
-            and self.apps.get("eurooffice", {}).get("enabled") == "yes"
-        )
 
     def _outage_guard(self, part="aio"):
         if part in self.down:
