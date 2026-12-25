@@ -2570,6 +2570,12 @@ class Upgrade(UpgradeTest):
             {"staff-recovery", "cat-administrativos"},
         )
 
+    def test_an_upgrade_tells_the_suite_app_the_search_index_is_built(self):
+        self.installed()
+        self.assertNotIn("search_index", self.suite.apps["aps_suite"])
+        self.upgraded()
+        self.assertEqual(self.suite.apps["aps_suite"]["search_index"], "built")
+
     def test_an_upgrade_leaves_the_welcome_page_as_staff_left_it(self):
         self.installed()
         intranet = next(

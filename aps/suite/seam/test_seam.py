@@ -80,15 +80,6 @@ SAFETY = {
 }
 MENU_APP = "side_menu"
 MENU_KEYS = ("background-color", "background-color-to")
-# The keys of Euro-Office's connector the office step sets.
-OFFICE_KEYS = (
-    "defFormats",
-    "editFormats",
-    "sameTab",
-    "enableSharing",
-    "DocumentServerInternalUrl",
-    "StorageUrl",
-)
 # The Centro answers the install hands to the suite app, and the app setting each one becomes.
 CENTRE = {
     "centre_code": "999001",
@@ -111,8 +102,11 @@ def picked(table, pick):
     }
 
 
+FRESH = (
+    "/tmp/fresh"  # in the container: the fresh instance's database and configuration
+)
 SEARCH_APP = "fulltextsearch"
-SEARCH_STEP = "0002-search.php"
+SEARCH_STEP = "0010-search.php"
 INDEX_RUNS = "/tmp/fulltextsearch-index-runs"  # in the container: a line for each run of the stand-in's index command
 STAND_IN_INFO = """<?xml version="1.0"?>
 <info><id>fulltextsearch</id><name>Full text search</name><summary>Stand-in</summary><description>Stand-in</description>
@@ -184,6 +178,10 @@ class SuiteSeam(unittest.TestCase):
         cls.occ("app:enable", APP)
         docker("restart", cls.name)
         cls.wait(cls.web_up)
+        docker(
+            "exec", cls.name, "sh", "-c",
+            f"mkdir {FRESH} && cp -a config/config.php data/nextcloud.db* {FRESH}/",
+        )  # fmt: skip
 
     @classmethod
     def wait(cls, ready):
@@ -242,29 +240,14 @@ class SuiteSeam(unittest.TestCase):
         return user
 
     def setUp(self):
-        for key in ("steps", "set", "timezone", "menu_color", *CENTRE):
-            self.occ("config:app:delete", APP, key, check=False)
-        for app, key in (
-            ("core", "backgroundjobs_mode"),
-            *((MENU_APP, key) for key in MENU_KEYS),
-            *CENTRE_SETTINGS.values(),
-        ):
-            self.occ("config:app:delete", app, key, check=False)
-        for key in (
-            "default_timezone",
-            "logtimezone",
-            "maintenance_window_start",
-            *LOCALE,
-        ):
-            self.occ("config:system:delete", key, check=False)
-        for key in OFFICE_KEYS:
-            self.occ("config:app:delete", "eurooffice", key, check=False)
-        self.occ(
-            "config:app:delete", "files_antivirus", "av_infected_action", check=False
-        )
-        self.occ("app:disable", SEARCH_APP, check=False)
-        docker("exec", self.name, "rm", "-f", INDEX_RUNS)
+        """Each test starts from the fresh instance, whose app is at its own version and holds no search step."""
+        shutil.copy(SUITE / "appinfo/info.xml", self.app / APP / "appinfo/info.xml")
         (self.app / APP / "lib/Steps" / SEARCH_STEP).unlink(missing_ok=True)
+        docker(
+            "exec", self.name, "sh", "-c",
+            f"rm -rf {INDEX_RUNS} config/config.php data/nextcloud.db* data/files_external"
+            f" && cp -a {FRESH}/config.php config/ && cp -a {FRESH}/nextcloud.db* data/",
+        )  # fmt: skip
 
     def search_step(self):
         """The suite's own search step joins the app's copy, as the image carries it."""
@@ -357,6 +340,8 @@ class SuiteSeam(unittest.TestCase):
         self.assertEqual("Europe/Madrid", self.zone())
 
     def test_an_instance_two_steps_behind_runs_both_pending_steps_in_order(self):
+        self.search_step()
+        self.occ("app:enable", SEARCH_APP)
         self.run_steps()
         self.release("0004-first", "0005-second")
         self.assertEqual("0005-second", self.zone())
@@ -369,6 +354,7 @@ class SuiteSeam(unittest.TestCase):
                 "0005-antivirus",
                 "0006-locale",
                 "0009-establishment",
+                "0010-search",
                 "0004-first",
                 "0005-second",
             ],
@@ -580,14 +566,14 @@ class SuiteSeam(unittest.TestCase):
         self.occ("aps_suite:steps")
         self.assertEqual(
             (0, False),
-            (self.indexed(), "0002-search" in self.ran()),
+            (self.indexed(), "0010-search" in self.ran()),
             "the step waits while the search apps are off",
         )
         self.occ("app:enable", SEARCH_APP)
         self.occ("aps_suite:steps")
         self.assertEqual(
             (1, True),
-            (self.indexed(), "0002-search" in self.ran()),
+            (self.indexed(), "0010-search" in self.ran()),
         )
 
     def test_an_update_does_not_build_the_search_index_again(self):
@@ -602,13 +588,20 @@ class SuiteSeam(unittest.TestCase):
             "the newer step ran and the index was not built again",
         )
 
+    def test_an_upgraded_server_does_not_build_the_index_its_install_built(self):
+        self.search_step()
+        self.occ("app:enable", SEARCH_APP)
+        self.occ("config:app:set", APP, "search_index", "--value=built")
+        self.occ("aps_suite:steps")
+        self.assertEqual((0, True), (self.indexed(), "0010-search" in self.ran()))
+
     def test_a_step_waiting_for_the_search_apps_does_not_hold_back_the_next_one(self):
         self.search_step()
         self.occ("aps_suite:steps")
         self.release("0003-newer")
         self.assertEqual(
             ("0003-newer", False),
-            (self.zone(), "0002-search" in self.ran()),
+            (self.zone(), "0010-search" in self.ran()),
             "the search step stays pending and the newer step runs",
         )
 
@@ -627,7 +620,7 @@ class SuiteSeam(unittest.TestCase):
             (1, True),
             (
                 self.indexed(),
-                "0002-search" in self.ran(),
+                "0010-search" in self.ran(),
             ),
         )
 

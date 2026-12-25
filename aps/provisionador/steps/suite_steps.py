@@ -31,6 +31,8 @@ def answers(context):
         "teams": json.dumps(context.teams, ensure_ascii=False),
         "components": json.dumps(list(components.chosen(context.suite.hardware()))),
         "menu_color": brand.tokens()["--aps-violet-dark"],
+        # A server reaches «Listo», which an upgrade starts from, only with its first index built.
+        **({"search_index": "built"} if context.upgrade else {}),
     }
 
 
