@@ -252,6 +252,9 @@ def provisionador_state():
     return json.loads(provisionador_file("state.json"))
 
 
+SHEET = "/root/hoja-de-recuperacion.html"  # on the machine: the Recovery sheet 17-install keeps for 95-reboot
+
+
 def first_password(passwords, user):
     """The first password the passwords file's text lists for `user`, or None; a check keeps it in memory, unprinted
     (run.sh masks it)."""

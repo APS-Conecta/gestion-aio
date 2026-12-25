@@ -357,7 +357,8 @@ export CADDY_LOG_LEVEL
 
 # Check if ghcr.io is reachable
 # Solves issues like https://github.com/nextcloud/all-in-one/discussions/5268
-if ! curl --no-progress-meter https://ghcr.io/v2/ >/dev/null; then
+# APS: a server already set up starts without internet, so «sudo aps-conecta» can bring the suite back.
+if ! curl --no-progress-meter https://ghcr.io/v2/ >/dev/null && ! [ -f /mnt/docker-aio-config/data/configuration.json ]; then
     print_red "Could not reach https://ghcr.io."
     echo "Most likely is something blocking access to it."
     echo "You should be able to fix this by following https://dockerlabs.collabnix.com/intermediate/networking/Configuring_DNS.html"
