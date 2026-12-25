@@ -7,7 +7,7 @@ declare(strict_types=1);
 
 use OCA\ApsSuite\Migration\Settings;
 
-// The APS brand, on the safety list: every run sets it again, so the step always answers false. Theming says what the
+// The APS brand, on the Safety list: every run sets it again, so the step always answers false. Theming says what the
 // install hands over, with the theme's logo and the dark violet as backdrop, light only. Nextcloud's own voice goes
 // quiet: its announcements, first-login slides, usage survey and support apps, its help links, its «get your own free
 // account» link, its update banners and its iOS app banner are off. «¿Contraseña olvidada?» opens the help page, which

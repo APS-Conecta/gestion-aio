@@ -88,7 +88,7 @@ MOVED = {
         "recursos_humanos/establishment": ("CESFAM Los Castaños", "Otro"),
     },
 }
-# The same for the steps of the safety list, which set their settings at every update, whatever a person put there.
+# The same for the steps of the Safety list, which set their settings at every update, whatever a person put there.
 SAFETY = {
     "0005-antivirus": {"files_antivirus/av_infected_action": ("delete", "only_log")},
     "0008-security": {
@@ -590,9 +590,15 @@ class SuiteSeam(Seam):
         self.release()
         self.run_steps()
         self.assert_held(held)
-        self.assertEqual(
-            sorted(picked(SAFETY, 0)), self.put_back(), "all was in place"
+        self.assertEqual(sorted(picked(SAFETY, 0)), self.put_back(), "all was in place")
+
+    def test_a_safety_value_a_newer_release_changes_is_not_said_to_be_put_back(self):
+        self.run_steps()
+        self.release(
+            "0098-newer", sets="$s->enforceSystem('remember_login_cookie_lifetime', 60)"
         )
+        self.assert_held({"remember_login_cookie_lifetime": 60})
+        self.assertEqual([], self.put_back())
 
     def test_a_server_whose_safety_steps_ran_once_gets_its_safety_list_back(self):
         """A build before this list ran its steps once: their ids are kept, and no record of the values they set."""
@@ -1321,12 +1327,13 @@ class ThemeSeam(Seam):
         self.put({"skeletondirectory": "/srv/plantilla"})
         self.occ("theming:config", "slogan", "Otro lema")
         self.occ("theming:config", "logo", f"{THEMES}/apsconecta/brand/favicon.svg")
+        self.occ("theming:config", "favicon", "--reset")
         self.release()
         self.assert_brand()
         self.assert_held({"skeletondirectory": "/srv/plantilla"})
         # The settings under the names the step gives them: theming's own command takes «background».
-        said = {*BRAND, "theming/slogan", "theming/logo", "theming/background"}
-        said = sorted(said - {"theming/backgroundMime"})
+        said = {f"theming/{key}" for key in ("slogan", "logo", "favicon", "background")}
+        said = sorted(said | set(BRAND) - {"theming/backgroundMime"})
         self.assertEqual(said, self.put_back())
         self.release()
         self.assert_brand()
