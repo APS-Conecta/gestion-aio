@@ -1853,6 +1853,86 @@ class CiQueueGate(unittest.TestCase):
         self.assertIn("aps/name-service/queue.sh is missing", out)
 
 
+class NameServiceDeploy(unittest.TestCase):
+    """aps/name-service/deploy.sh puts the name service up in one change, its secret in the same version (#478): with a
+    second change for the secret, another job's deploy in between makes Cloudflare refuse it."""
+
+    # Stand-ins for curl, npm and the wrangler npm installs: each call's arguments go to the log, and wrangler keeps what
+    # the file it is given holds.
+    CURL = """#!/usr/bin/env bash
+cat > /dev/null
+echo "curl $*" >> "$CALLS"
+echo '{"result":[{"id":"acc"}]}'
+"""
+    NPM = """#!/usr/bin/env bash
+mkdir -p aps/name-service/node_modules/.bin
+cp "$(dirname "$0")/wrangler" aps/name-service/node_modules/.bin/wrangler
+"""
+    WRANGLER = """#!/usr/bin/env bash
+echo "wrangler $*" >> "$CALLS"
+while [ "$#" -gt 1 ]; do [ "$1" = --secrets-file ] && cat "$2" > "$SECRETS"; shift; done
+exit "$WRANGLER_EXIT"
+"""
+
+    TOKEN = 'made-up "$token" of the test'
+
+    def deploy(self, target, wrangler_exit=0):
+        """deploy.sh's exit code, wrangler's calls and the secrets it read, once the token is seen to reach neither a
+        command line, nor the output, nor a file of the tree."""
+        repo = Repo(
+            {
+                "aps/name-service/deploy.sh": (
+                    REPO / "aps/name-service/deploy.sh"
+                ).read_text(encoding="utf-8"),
+                "aps/provisionador/deis.py": "print('{}')\n",
+            }
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            tools = Path(tmp)
+            for name in ("curl", "npm", "wrangler"):
+                (tools / name).write_text(getattr(self, name.upper()), encoding="utf-8")
+                (tools / name).chmod(0o755)
+            (tools / "secrets").touch()
+            r = subprocess.run(
+                ["bash", "aps/name-service/deploy.sh", target],
+                cwd=repo.path,
+                env={
+                    "PATH": f"{tools}:{os.environ['PATH']}",
+                    "CALLS": str(tools / "calls"),
+                    "SECRETS": str(tools / "secrets"),
+                    "WRANGLER_EXIT": str(wrangler_exit),
+                    "CLOUDFLARE_API_TOKEN": self.TOKEN,
+                },
+                capture_output=True,
+                check=False,
+                text=True,
+            )
+            calls = (tools / "calls").read_text(encoding="utf-8")
+            secrets = (tools / "secrets").read_text(encoding="utf-8")
+        self.addCleanup(repo.close)
+        self.assertNotIn("made-up", calls + r.stdout + r.stderr)
+        files = [p for p in repo.path.rglob("*") if p.is_file()]
+        self.assertEqual([p for p in files if b"made-up" in p.read_bytes()], [])
+        wrangler = [c for c in calls.splitlines() if c.startswith("wrangler")]
+        return r.returncode, wrangler, secrets
+
+    def test_each_deployment_changes_once_with_the_secret_in_the_same_version(self):
+        for target, env in (("ci", "ci"), ("production", "")):
+            with self.subTest(target):
+                code, calls, secrets = self.deploy(target)
+                self.assertEqual(code, 0)
+                self.assertEqual(len(calls), 1, calls)
+                self.assertIn(f"--env {env} deploy", calls[0])
+                self.assertEqual(
+                    json.loads(secrets), {"CLOUDFLARE_API_TOKEN": self.TOKEN}
+                )
+
+    def test_a_refused_deploy_fails_and_is_not_tried_again(self):
+        code, calls, _ = self.deploy("ci", wrangler_exit=1)
+        self.assertNotEqual(code, 0)
+        self.assertEqual(len(calls), 1, calls)
+
+
 class TestEstablishmentsGate(unittest.TestCase):
     """aps/gates/test-establishments.py: a release's two certificate-issuing jobs claim the register's two cut
     establishments — the upgrade path the first of the previous release's register, the from-scratch acceptance
