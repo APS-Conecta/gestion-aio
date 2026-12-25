@@ -2090,6 +2090,9 @@ done
                 f'{head}failed to do request: Head "{self.DIGEST_URL}": dial tcp 140.82.121.33:443: i/o timeout',
                 f"{head}failed to copy: read tcp 10.0.0.1:4->140.82.121.33:443: read: connection reset by peer",
                 f"{head}failed to copy: httpReadSeeker: failed open: unexpected EOF",
+                f"{head}failed to copy: stream error: stream ID 3; INTERNAL_ERROR; received from peer",
+                f"{head}failed to copy: http2: server sent GOAWAY and closed the connection",
+                f"{head}failed to copy: http2: client connection lost",
             ):
                 with self.subTest(fails=fails, error=error):
                     r, calls, waits = self.build(error, fails=fails)
