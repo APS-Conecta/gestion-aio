@@ -1,0 +1,2 @@
+Administración: Si la suite no vuelve después de la noche, el servidor la reinicia una vez por sí solo. Si sigue sin responder, la página muestra el comando «sudo aps-conecta» para repararla. Nunca restaura una copia por su cuenta.
+Novedades: Cuando la suite no está disponible, la página dice qué pasa: si está en mantenimiento y a qué hora vuelve, o si hay que avisarle a quien la administra.
