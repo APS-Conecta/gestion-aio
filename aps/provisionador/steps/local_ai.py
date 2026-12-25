@@ -50,12 +50,16 @@ the choice, and the install's log, say why, naming the minimum. At or above the 
 under the choice the wizard's state already holds — the row the operator ticked is the record, and every installed app
 stays a default or a chosen one.
 
+At each boot `fit_model` applies the same rule to the Model in use, for a server that lost its graphics card between two
+runs of the step: the preselected Model takes the place of one that only the card could hold.
+
 Off, the connector and the app are disabled — the app keeps its data — and the engine's and the Speech model's
 containers stop and leave AIO's list; Ollama's volume, with the model, stays. A Suite release pins Ollama's image (its
 definition's image_tag) and every Model of its list by digest, and only a release moves them: AIO's nightly job
 restarts the container on the same image, and nothing pulls the model again once Ollama holds it at its digest.
 """
 
+import contextlib
 import json
 import time
 from pathlib import Path
@@ -213,6 +217,17 @@ PLACES = {
 UNUSED_GPU = "«IA»: el modelo {} necesita la tarjeta gráfica y el motor no logra usarla: queda el modelo {}."
 # What follows it for a Model of the list alone: «IA» offers no other.
 USE_THE_GPU = " Para usar el primero, actualiza el controlador de la tarjeta y elígelo en la administración de «IA»."
+# What the administrators are told at a boot whose server cannot run the Model in use, and what follows it when the one
+# that takes its place is still to be downloaded.
+REFITTED = "«IA» cambia de modelo"
+REFITTED_WHY = (
+    "El servidor no encuentra una tarjeta gráfica que «IA» pueda usar, y el modelo {} la necesita. «IA» pasa a usar {}, "
+    "que corre en el procesador. Si la tarjeta vuelve, puedes elegir otro modelo en la administración de «IA»."
+)
+TO_DOWNLOAD = (
+    " Primero debe descargar el modelo nuevo de internet ({} GB). Hasta entonces «IA» puede responder muy lento o no "
+    "responder."
+)
 
 
 def model_settings(model):
@@ -646,6 +661,38 @@ def check(context):
         return [SPEECH_STILL_ON.format(memory, SPEECH_MEMORY_GIB)]
     return differences(suite, settings(model, speech_on(memory))) + app_config_differs(
         context, model
+    )
+
+
+def fit_model(context):
+    """The Model in use, at the server's boot, by the step's own rule: one that only a card the server lost could hold
+    gives way to the preselected one, once that one is there and answers. The administrators are told once, before a
+    download that may wait for the internet; `context.told` remembers it. The old Model stays in Ollama, so what a run
+    already asked of it is answered; the step removes it at its next run. Nothing changes with «IA» off or while the
+    connector points elsewhere. An Unreachable leaves the old Model in use, for the caller to try again."""
+    suite = context.suite
+    if ollama(suite) is None or differences(
+        suite, {"apps": {APP: {"url": OLLAMA_URL + "v1"}}}
+    ):
+        return
+    models, hardware, tag = suite.models(), suite.hardware(), in_use(suite)
+    model = kept(suite, hardware, suite.gpu(), tag, models)
+    if tag in (None, model["model"]):
+        return
+    if not context.told:
+        why = REFITTED_WHY.format((entry(tag) or {"name": tag})["name"], model["name"])
+        if not pinned(models, model):
+            why += TO_DOWNLOAD.format(model["download_gb"])
+        context.log(why)
+        with contextlib.suppress(Unreachable):  # its notifications may be off
+            suite.notify(REFITTED, why)
+        context.told = True
+    ready(context, model, models, hardware["cpus"])
+    suite.answer(threaded(model["model"]))
+    used = {"default_completion_model_id": threaded(model["model"])}
+    suite.occ(
+        "config:import",
+        stdin=json.dumps({"apps": {APP: used | model_settings(model)}}),
     )
 
 

@@ -968,6 +968,14 @@ class Suite:
             OCC_FAILED.format(" ".join(args)),
         )
 
+    def notify(self, subject, message):
+        """A notification for each administrator, through AIO's own script; one with the same subject takes its place."""
+        self.execute(
+            NEXTCLOUD,
+            ("bash", "/notify.sh", subject, message),
+            failed=OCC_FAILED.format("notification:generate"),
+        )
+
     def browser_texts(self):
         """The browser's texts of the apps Nextcloud holds now, as the image's browser-texts.php builds them from the
         theme folders."""
@@ -2054,6 +2062,7 @@ class FakeSuite:
         self.indexed = False  # whether full-text search's index was built
         self.delegated = {}  # the groups each administration class is delegated to
         self.commands = []  # every occ command, by its arguments
+        self.notified = []  # what the administrators were told: each subject and message
         self.store = set()  # the ids of the apps the open app store offers
         self.unpacked = []  # each app id and tarball unpacked into custom_apps, in turn
         self.api_calls = 0  # the calls to GitHub's API
@@ -2174,6 +2183,10 @@ class FakeSuite:
             self.states.pop(SPEECH, None)
         else:
             self.states[SPEECH] = ("IA (modelo de voz)", "running")
+
+    def notify(self, subject, message):
+        self._outage_guard("nextcloud")
+        self.notified.append((subject, message))
 
     def _ollama_answers(self):
         self._outage_guard("nextcloud")

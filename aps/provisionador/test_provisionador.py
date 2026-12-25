@@ -6841,6 +6841,9 @@ class LocalAI(UpgradeTest):
         self.assertEqual({model for model, _ in seen}, {threaded(GPU_ONLY["model"])})
         self.assertEqual([told for _, told in seen[:4]], [0, 0, 0, 1])
         self.assertGreater(len(seen), 2 * local_ai.PULL_TRIES)
+        self.assertEqual(
+            self.suite.mute, set(), "it did not wait for the new one's answer"
+        )
         self.assertEqual(self.connector_model(), threaded(PIN["model"]))
         self.assertEqual(len(self.suite.notified), 1)
 

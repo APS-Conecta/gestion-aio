@@ -16,6 +16,8 @@
                            restarted Provisionador then resumes the install by itself)
   provisionador.py update-apps update the store's apps through Nextcloud's own command, waiting out
                            AIO's backup window (the host's timer, nightly after it)
+  provisionador.py fit-model change «IA»'s Model when only a graphics card the server lost could hold it
+                           (the host's unit, at each boot)
 
 Its one public surface is the HTTP API under /api, which the page in www/ uses and the wizard-API tests
 drive. The state lives in one JSON file on the server, so a reload, a restart or a rerun resumes it.
@@ -1330,6 +1332,21 @@ def update_apps(suite, wait, retry=30):
             time.sleep(retry)
 
 
+def fit_model(suite, retry=60):
+    """At the server's boot, «IA» is left with a Model this server can run (steps/local_ai.py): asked again every
+    `retry` seconds, with no limit, while the suite starts, is down or has no internet for a download."""
+    context = SimpleNamespace(
+        suite=suite, log=lambda text: print(text, flush=True), told=False
+    )
+    while True:
+        try:
+            local_ai.fit_model(context)
+            return 0
+        except Unreachable as outage:
+            print(outage, file=sys.stderr)
+            time.sleep(retry)
+
+
 def upgrade(suite, state, version):
     """The one command's upgrade of an installed server (install.sh calls it once the new release's bundle and
     mastercontainer are in place): the suite's containers stop, for AIO's page lets its forms be posted again only
@@ -1382,7 +1399,15 @@ def main(argv=None):
     )
     parser.add_argument(
         "command",
-        choices=("serve", "link", "publish", "release", "upgrade", "update-apps"),
+        choices=(
+            "serve",
+            "link",
+            "publish",
+            "release",
+            "upgrade",
+            "update-apps",
+            "fit-model",
+        ),
     )
     parser.add_argument(
         "--state",
@@ -1400,6 +1425,8 @@ def main(argv=None):
         return release(State(args.state), Suite(SERVICES))
     if args.command == "update-apps":
         return update_apps(Suite(SERVICES), 60 * 60)
+    if args.command == "fit-model":
+        return fit_model(Suite(SERVICES))
     if args.command == "upgrade":
         version = VERSION.read_text(encoding="utf-8").strip()
         upgrade(Suite(SERVICES), State(args.state), version)
