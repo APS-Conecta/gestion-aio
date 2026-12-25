@@ -21,9 +21,9 @@ here too, as are the GPU «IA» can use and the disks «Almacenamiento» lists. 
 «Almacenamiento» step has the port mount the files disk for good (an /etc/fstab entry, an immutable empty mount point,
 the mount) and start the mastercontainer again through the bundle's start, which hands AIO the staff's files folder.
 Every later install step runs occ in the Nextcloud container; «IA» switches its community containers on or
-off through AIO's own code in its mastercontainer, as AIO's start would — Ollama's and, on a server with memory enough
-for it, the Speech model's — and asks Ollama, through Nextcloud's container, which models it holds and to pull one.
-The apps step downloads App releases from GitHub, without a token, and unpacks
+off through AIO's own code in its mastercontainer, as AIO's start would — Ollama's, the reader's and, on a server with
+memory enough for it, the Speech model's — and asks Ollama, through Nextcloud's container, which models it holds and to
+pull one. The apps step downloads App releases from GitHub, without a token, and unpacks
 the ones it verified into Nextcloud's custom_apps, and has aps/images/nextcloud/browser-texts.php build the browser's
 texts.
 """
@@ -1361,24 +1361,26 @@ class Suite:
                     raise
                 time.sleep(5)
 
+    def _switch_container(self, container, on, **settings):
+        """SWITCH_CONTAINER's run for one of «IA»'s community containers, with the settings it takes."""
+        self.mastercontainer(
+            "php",
+            "-r",
+            SWITCH_CONTAINER,
+            stdin=json.dumps({"container": container, "on": on, **settings}),
+            timeout=30 * 60,
+        )
+
     def switch_ollama(self, settings):
         """«IA»'s container on, with these settings, the vendor of the GPU found ("gpu") and the memory cap
         ("memory_gib"), or, with None, off: it stops and AIO no longer runs it, and its volume, with the models, stays.
         AIO's own code pulls its pinned image, which can take minutes."""
         on = settings is not None
-        self.mastercontainer(
-            "php",
-            "-r",
-            SWITCH_CONTAINER,
-            stdin=json.dumps(
-                {
-                    "container": "ollama",
-                    "on": on,
-                    "nvidia": on and settings["gpu"] == "nvidia",
-                    "memory": str(settings["memory_gib"] * 2**30) if on else "",
-                }
-            ),
-            timeout=30 * 60,
+        self._switch_container(
+            "ollama",
+            on,
+            nvidia=on and settings["gpu"] == "nvidia",
+            memory=str(settings["memory_gib"] * 2**30) if on else "",
         )
 
     def switch_speech(self, settings):
@@ -1387,19 +1389,16 @@ class Suite:
         stops and AIO removes it, and it leaves the list (it has no volume). AIO's own code pulls its pinned image,
         which can take minutes."""
         on = settings is not None
-        self.mastercontainer(
-            "php",
-            "-r",
-            SWITCH_CONTAINER,
-            stdin=json.dumps(
-                {
-                    "container": "speech",
-                    "on": on,
-                    "memory": str(settings["memory_gib"] * 2**30) if on else "",
-                }
-            ),
-            timeout=30 * 60,
+        self._switch_container(
+            "speech",
+            on,
+            memory=str(settings["memory_gib"] * 2**30) if on else "",
         )
+
+    def switch_reader(self, on):
+        """The reader's two containers on, under the memory caps of their definition, or off, as the Speech model's:
+        their shared volume holds one document at a time and stays, empty."""
+        self._switch_container("reader", on)
 
     def _held_models(self, path="tags"):
         """The models Ollama holds, or with "ps" those it has loaded, as its API lists them; Unreachable while it does
@@ -1410,17 +1409,6 @@ class Suite:
             failed=OLLAMA_FAILED.format("responder"),
         )
         return json.loads(listed)["models"]
-
-    def switch_reader(self, on):
-        """The reader's two containers on, under the memory caps of their definition, or off, as the Speech model's:
-        their shared volume holds one document at a time and stays, empty."""
-        self.mastercontainer(
-            "php",
-            "-r",
-            SWITCH_CONTAINER,
-            stdin=json.dumps({"container": "reader", "on": on}),
-            timeout=30 * 60,
-        )
 
     def models(self):
         """The models Ollama holds, each tag's digest as its registry names it; Unreachable while it does not

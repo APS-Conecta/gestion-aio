@@ -94,8 +94,8 @@ RETIRED = "luis.vera"  # retired with «Retirar» while the install runs
 CHOSEN = list(
     chosen(hardware()).values()
 )  # «Revisar» lists them, and the progress names their containers so
-# As «Revisar» leaves them: every component on, every other optional container off, «IA»'s community
-# container beside Caddy's (AIO joins the community containers with spaces), and nightly backups to the backup folder.
+# As «Revisar» leaves them: every component on, every other optional container off, the community containers of
+# «IA»'s engine and reader beside Caddy's (AIO joins them with spaces), and nightly backups to the backup folder.
 SWITCHES = {
     "isTalkEnabled": True,
     "officeSuite": "eurooffice",
@@ -105,7 +105,7 @@ SWITCHES = {
     "isHarpEnabled": False,
     "isDockerSocketProxyEnabled": False,
     "isWhiteboardEnabled": False,
-    "aio_community_containers": "caddy ollama",
+    "aio_community_containers": "caddy ollama reader",
     "borg_backup_host_location": BACKUP_FOLDER,
     "borg_remote_repo": "",
 }

@@ -2,9 +2,9 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """«IA», the suite's AI: an optional step, off by default, that the operator turns on or off on «Revisar»
 whenever the wizard is open, once «Instalar» was pressed too. One choice carries every piece: the engine, the Model,
-the Speech model when the server's memory allows it, the connector and the «IA» app, which the step installs after
-the connector — an own app the Suite manifest no longer lists, for the step alone owns it, as it owns the engine: no
-state shows the app installed while the choice is off.
+the Speech model when the server's memory allows it, the reader, the connector and the «IA» app, which the step installs
+after the connector — an own app the Suite manifest no longer lists, for the step alone owns it, as it owns the engine:
+no state shows the app installed while the choice is off.
 
 On, our «ollama» community container (community-containers/ollama) runs beside Nextcloud through AIO's
 community-container switch, as Caddy does, with the dedicated GPU the suite port found: an NVIDIA one through the NVIDIA

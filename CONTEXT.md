@@ -29,10 +29,10 @@ conformance gate enforces it.
 
 **Suite release**:
 One tested set, published as a version of this repo: our master container, our thin Nextcloud image (which carries our
-apps at pinned versions, the theme and the Suite app), Caddy, Borg and Speech images, and a small address container, all
-pinned by digest and signed at build, with the pins of Ollama's image and of every Model of its list. A server takes it
-only through its channel. No release carries a per-app screenshot (#220): the acceptance run's checks attach their own
-screenshots as their evidence.
+apps at pinned versions, the theme and the Suite app), Caddy, Borg, Speech and reader images, and a small address
+container, all pinned by digest and signed at build, with the pins of Ollama's image and of every Model of its list. A
+server takes it only through its channel. No release carries a per-app screenshot (#220): the acceptance run's checks
+attach their own screenshots as their evidence.
 
 **Suite app** («Administración de la suite», `aps_suite`):
 The Nextcloud app of this repo (aps/suite), built into our thin Nextcloud image and enabled at every start. Only an
