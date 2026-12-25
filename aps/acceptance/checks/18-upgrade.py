@@ -43,7 +43,9 @@ def docker(command):
 def holds(image):
     """The image's layers and configuration. Its id tells less: containerd's store takes it from the manifest, and the
     channel has one of its own."""
-    return docker(f"image inspect -f '{{{{json .RootFS}}}} {{{{json .Config}}}}' {image}")
+    return docker(
+        f"image inspect -f '{{{{json .RootFS}}}} {{{{json .Config}}}}' {image}"
+    )
 
 
 def community(name):
