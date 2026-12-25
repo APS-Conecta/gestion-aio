@@ -50,6 +50,12 @@ readonly class DockerController {
             return;
         }
 
+        // APS: only a Nextcloud that is made again gets a new token and key pair; one that runs signs in with those it has
+        if ($id === 'nextcloud-aio-nextcloud') {
+            $this->configurationManager->aioToken = bin2hex(random_bytes(24));
+            [$this->configurationManager->aioUnblockLoginPrivateKey, $this->configurationManager->aioUnblockLoginPublicKey] = AuthManager::generateKeyPair();
+        }
+
         $this->dockerActionManager->DeleteContainer($container);
         $this->dockerActionManager->CreateVolumes($container);
         $this->dockerActionManager->PullImage($container, $pullImage, $addToStreamingResponseBody);
@@ -299,9 +305,6 @@ readonly class DockerController {
     }
 
     public function startTopContainer(bool $pullImage, ?\Closure $addToStreamingResponseBody = null) : void {
-        $this->configurationManager->aioToken = bin2hex(random_bytes(24));
-        [$this->configurationManager->aioUnblockLoginPrivateKey, $this->configurationManager->aioUnblockLoginPublicKey] = AuthManager::generateKeyPair();
-
         // Stop domaincheck since apache would not be able to start otherwise
         $this->StopDomaincheckContainer();
 

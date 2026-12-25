@@ -1,0 +1,2 @@
+Administración: Si la suite funciona sin la tarjeta gráfica del servidor porque no pudo usarla, la página de AIO lo dice y te indica qué revisar.
+Administración: El botón de AIO en «Vista general» abre el inicio de sesión de AIO también después de iniciar los contenedores con la suite ya en funcionamiento.

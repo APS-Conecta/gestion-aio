@@ -1,0 +1,1 @@
+Administración: Al instalar la suite en un servidor nuevo, el asistente restaura una copia de seguridad: eliges la fecha y el disco para los archivos del personal, y la suite vuelve con sus archivos, cuentas y dirección.

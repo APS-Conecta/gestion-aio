@@ -3,11 +3,11 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """«sudo aps-conecta abrir» on the installed server, with the usual web ports taken by another program: from another
 computer's browser, the link under the suite's name opens AIO's login with no certificate warning and the passphrase
-enters, with the suite running and with it stopped, its Caddy front too; the link with the server's address opens the
-login. Its stop button leaves a Nextcloud that updates itself alone. Without the secret the port hangs up, and the
-secret is in no log, argument or process on the server. A second opening and «cerrar» leave nothing that answers, and
-neither does an opening whose command was killed once its time is up: the one minute this check gives it in place of the
-30, for a check cannot wait that long."""
+enters, with the suite running and with it stopped, its Caddy front too, and the page says the server's graphics card is
+in use; the link with the server's address opens the login. Its stop button leaves a Nextcloud that updates itself
+alone. Without the secret the port hangs up, and the secret is in no log, argument or process on the server. A second
+opening and «cerrar» leave nothing that answers, and neither does an opening whose command was killed once its time is
+up: the one minute this check gives it in place of the 30, for a check cannot wait that long."""
 
 import http.client
 import os
@@ -25,6 +25,7 @@ from command import (
     MASTER,
     PAGE,
     answers_at,
+    enter,
     expect,
     nextcloud_updating,
     open_page,
@@ -33,6 +34,7 @@ from command import (
 )
 
 ADDRESS = os.environ["ADDRESS"]
+CARD = "La aceleración por hardware está activada con el dispositivo /dev/dri."  # run.sh's stand-in for one
 USUAL = (81, 3000, 5000, 8000, 8081, 8082, 8088, 8181, 8443, 8888, 9000, 9090, 9443)
 HOLDER = f"""import socket, time
 held = []
@@ -57,11 +59,9 @@ def enters(link, stop_refused=False):
     stop button only says that the suite updates, when `stop_refused`."""
     with chromium() as browser:
         page = browser.new_page(locale="es-CL")
-        visit(page, link)
-        page.fill("#master-password", passphrase)
-        page.click("input[type=submit]")
-        page.wait_for_url("**/containers", timeout=60_000)
-        page.wait_for_selector("h1")
+        enter(page, link, passphrase)
+        if CARD not in page.content():
+            sys.exit(f"AIO's page does not say «{CARD}»")
         if stop_refused:
             page.click("form[action='api/docker/stop'] input[type=submit]")
             page.frame_locator("#overlay-log").get_by_text(

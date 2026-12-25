@@ -136,6 +136,15 @@ def visit(page, link):
         raise SystemExit(f"the link did not open: {redacted(str(error))}") from None
 
 
+def enter(page, link, passphrase):
+    """Opens one of those links and signs in to AIO's page with the passphrase."""
+    visit(page, link)
+    page.fill("#master-password", passphrase)
+    page.click("input[type=submit]")
+    page.wait_for_url("**/containers", timeout=60_000)
+    page.wait_for_selector("h1")
+
+
 def answers_at(port):
     """Whether anything on the machine takes a connection from the runner at `port`."""
     try:
