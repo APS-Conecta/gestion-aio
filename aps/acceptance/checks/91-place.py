@@ -4,14 +4,17 @@
 """«Administración de la suite», opened by an administrator from Nextcloud's administration settings: it shows the
 installed version and a history with no line yet, and links the settings of each of our apps that is on, which open. The
 pause turns AIO's automatic updates off with the daily backup on, and Nextcloud's start then updates none of the store's
-apps; resuming turns them on, and its start updates them. Both changes are in the history and in Nextcloud's audit log.
-The page fits a phone."""
+apps; resuming turns them on, and its start updates them. Moving the night window moves AIO's backup time, and the time
+«IA» holds, to the same hour in UTC and keeps the pause as it is; it goes back to its first hour at the end. Every change
+is in the history and in Nextcloud's audit log. The page fits a phone."""
 
 import json
 import os
 import sys
 import time
+from datetime import datetime
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from browser import (
@@ -22,6 +25,7 @@ from browser import (
     faults,
     machine,
     occ,
+    server_setting,
     signed_in,
     suite_name,
 )
@@ -41,6 +45,7 @@ SETTINGS = {
 CONTAINER = "nextcloud-aio-nextcloud"
 # What `occ app:update` prints for an app the store has nothing newer for, and for one it updated.
 UPDATE_TRIED = ("is up-to-date or no updates could be found", " updated")
+WINDOW = "Hora de tu centro"
 wrong = []
 
 
@@ -103,13 +108,39 @@ with chromium() as browser:
         if page.evaluate("document.documentElement.scrollWidth") > 390:
             wrong.append("the page is wider than a phone's screen")
         page.set_viewport_size({"width": 1280, "height": 900})
+    offset = datetime.now(ZoneInfo(server_setting("default_timezone"))).utcoffset()
+    first = aio_file("daily_backup_time").split("\n")
+    hour = (datetime.strptime(first[0], "%H:%M") + offset).hour
+    there = (hour + 12) % 24  # its night never begins while this check runs
+    if abs((datetime.now(ZoneInfo("UTC")) + offset).hour - there) in (0, 1, 23):
+        there = (hour + 9) % 24
+    moves = []
+    for start, end in ((hour, there), (there, hour)):
+        page.get_by_role("combobox", name=WINDOW).focus()
+        page.keyboard.type(f"{end:02}:00")
+        page.get_by_role("option").filter(has_text=f"{end:02}:00–").wait_for()
+        page.keyboard.press("Enter")
+        moves.append(
+            f"Movió la ventana nocturna de las {start:02}:00 a las {end:02}:00."
+        )
+        lines.filter(has_text=moves[-1]).wait_for()
+        page.screenshot(path=evidence / f"place-window-{end:02}.png")
+        utc = (datetime(2026, 1, 1, end) - offset).strftime("%H:%M")
+        held = aio_file("daily_backup_time").split("\n")
+        if held != [utc, *first[1:]]:
+            wrong.append(f"the window at {end}:00 left AIO's backup file as {held}")
+        if "ia" in enabled and occ("config:app:get ia backup_time").strip() != utc:
+            wrong.append(f"«IA» does not hold {utc}, the time AIO holds")
     audit = occ("config:system:get logfile_audit").strip()
     said = [
         json.loads(row)["message"]
         for row in machine(f"{NEXTCLOUD} cat {audit}").splitlines()
     ]
-    for line in ("Pausó", "Reanudó"):
-        entry = f"{line} las actualizaciones automáticas."
+    for entry in (
+        "Pausó las actualizaciones automáticas.",
+        "Reanudó las actualizaciones automáticas.",
+        *moves,
+    ):
         if (lines.filter(has_text=entry).count(), said.count(entry)) != (1, 1):
             wrong.append(f"«{entry}» is not once in the history and the audit log")
     if found:
@@ -126,4 +157,6 @@ with chromium() as browser:
             print(f"{app}'s link opens its settings")
 if wrong:
     sys.exit("\n".join(wrong))
-print("the place shows the version, pauses and resumes, and opens each app's settings")
+print(
+    "the place shows the version, pauses and resumes, moves the night window and opens each app's settings"
+)

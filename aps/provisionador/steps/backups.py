@@ -4,7 +4,8 @@
 server, the aps-conecta/copias folder of the backup disk, which «Almacenamiento» mounted for good, or a repository on
 another computer over SSH. The destination is tested first, so «Listo» never comes with a backup that cannot be made: a
 file written in the folder and removed at once, or the other computer reached with AIO's key and Borg alone. After
-«Listo» AIO's page owns the destination: an upgrade keeps the one AIO holds, untested, and sets only the time.
+«Listo» AIO's page owns the destination and «Administración de la suite» the time: an upgrade keeps the ones AIO holds,
+the destination untested.
 AIO gets the time only once the install is done, as «Listo» comes: its nightly backup stops the suite, so at 06:00 UTC
 during an install it would cut Nextcloud's first install short for good, or stop Nextcloud under the steps then running.
 AIO's automatic updates are on too, unless an administrator paused them: AIO's nightly job
@@ -107,10 +108,8 @@ def finish(context):
         )
     except LookupError:
         return [BACKUP_GONE]
-    context.suite.nightly_backup(BACKUP_TIME)
+    # a window an administrator moved stays
+    wanted = target, context.suite.backup_settings()[1] or BACKUP_TIME
+    context.suite.nightly_backup(wanted[1])
     held = context.suite.backup_settings()
-    return (
-        [DIFFERS.format(*held, target, BACKUP_TIME)]
-        if held != (target, BACKUP_TIME)
-        else None
-    )
+    return [DIFFERS.format(*held, *wanted)] if held != wanted else None

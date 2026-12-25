@@ -46,6 +46,16 @@ BRANDED = """() => getComputedStyle(document.documentElement)
                      .getPropertyValue('--color-primary-element').trim().toLowerCase()"""
 
 
+def asked(token, change):
+    """The status AIO's private door answers Nextcloud's container with when it posts `change` with `token`."""
+    quoted = change.replace("\\", "\\\\").replace('"', '\\"')
+    return machine(
+        f"sudo docker exec --interactive nextcloud-aio-nextcloud curl --silent --config - --output /dev/null "
+        f"--write-out '%{{http_code}}' {PRIVATE_DOOR}",
+        f'header = "X-APS-Token: {token}"\ndata = "{quoted}"\n',
+    )
+
+
 def check_page(page, name, texts):
     """The page is AIO's Spanish «APS Conecta Gestión» page and shows every text (buttons included)."""
     shown = (
@@ -138,19 +148,26 @@ with chromium() as browser:
         (config["AIO_TOKEN"], '{"borg_remote_repo":"ssh://otro/copias"}', 400),
         (config["AIO_TOKEN"], '{"automatic_updates":false,"apache_port":"1"}', 400),
         (config["AIO_TOKEN"], '{"automatic_updates":"no"}', 400),
+        (config["AIO_TOKEN"], '{"daily_backup_time":"24:00"}', 400),
+        (config["AIO_TOKEN"], '{"daily_backup_time":"04:00\\n"}', 400),
+        (config["AIO_TOKEN"], '{"daily_backup_time":4}', 400),
         (config["AIO_TOKEN"], "", 400),
         ("wrong", '{"automatic_updates":false}', 401),
     ):
-        quoted = change.replace('"', '\\"')
-        status = machine(
-            f"sudo docker exec --interactive nextcloud-aio-nextcloud curl --silent --config - --output /dev/null "
-            f"--write-out '%{{http_code}}' {PRIVATE_DOOR}",
-            f'header = "X-APS-Token: {header}"\ndata = "{quoted}"\n',
-        )
+        status = asked(header, change)
         if status != str(want) or aio_file("daily_backup_time") != held:
             sys.exit(f"AIO's private door answered {status}, not {want}, to {change!r}")
-    # What the server noted of its updates, in made-up files; its own folder waits aside and comes back whatever happens.
+    # While a night runs, which its lock file says, the night window does not move.
+    lock = "/mnt/docker-aio-config/data/daily_backup_running"
     master = "sudo docker exec --interactive nextcloud-aio-mastercontainer"
+    machine(f"{master} touch {lock}")
+    try:
+        status = asked(config["AIO_TOKEN"], '{"daily_backup_time":"18:00"}')
+    finally:
+        machine(f"{master} rm {lock}")
+    if status != "400" or aio_file("daily_backup_time") != held:
+        sys.exit(f"while a night ran, AIO's private door answered {status} to a move")
+    # What the server noted of its updates, in made-up files; its own folder waits aside and comes back whatever happens.
     machine(f"{master} sh -c '[ ! -e {NOTED} ] || mv {NOTED} {NOTED}.aside'")
     try:
         machine(f"{master} mkdir {NOTED}")

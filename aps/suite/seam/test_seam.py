@@ -1843,7 +1843,7 @@ class PlaceSeam(PlacePage):
                 page.set_viewport_size(size)
                 for paused, line, note in (
                     (True, PAUSED, "Las actualizaciones están pausadas hasta que"),
-                    (False, RESUMED, "se actualizan de noche"),
+                    (False, RESUMED, "se actualizan en la ventana nocturna"),
                 ):
                     with self.subTest(size=size["width"], paused=paused):
                         page.get_by_text(SWITCH).click()
@@ -1927,10 +1927,23 @@ class PlaceSeam(PlacePage):
             self.assertEqual(1, line.count())
 
 
-WINDOW = "Ventana nocturna (hora de tu centro)"
+WINDOW = "Hora de tu centro"
 CLOSED = "Durante esa hora la suite se cierra y nadie puede usarla"
 CLOCK = "Cuando cambie la hora"
-MONTHS = "enero febrero marzo abril mayo junio julio agosto septiembre octubre noviembre diciembre".split()
+MONTHS = [
+    "enero",
+    "febrero",
+    "marzo",
+    "abril",
+    "mayo",
+    "junio",
+    "julio",
+    "agosto",
+    "septiembre",
+    "octubre",
+    "noviembre",
+    "diciembre",
+]
 
 
 def utc(local, zone):
@@ -2039,6 +2052,7 @@ class NightWindowSeam(PlacePage):
     def test_an_administrator_moves_the_window_on_the_page_with_the_keyboard_alone(
         self,
     ):
+        self.occ("aps_suite:steps")
         self.in_zone("America/Santiago")
         was = (
             datetime(2026, 1, 1, 6)
@@ -2057,8 +2071,9 @@ class NightWindowSeam(PlacePage):
                 with self.subTest(size=size["width"]):
                     page.set_viewport_size(size)
                     window.focus()
-                    page.keyboard.type(shown[:5])
-                    expect(page.get_by_role("option", name=shown)).to_be_visible()
+                    page.keyboard.type(shown[:2])
+                    # The window that ends at that hour is not offered.
+                    expect(page.get_by_role("option")).to_have_text([shown])
                     self.assertLessEqual(
                         page.evaluate("document.documentElement.scrollWidth"),
                         size["width"],
