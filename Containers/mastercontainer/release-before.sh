@@ -8,8 +8,12 @@
 #   updating=yes  from here until the suite answers after a night that ran the update, or before a later night's backup
 #                 on other images than these
 #   image=<container> <the image as the container names it> <image id>   one per container of the suite
-# A backup does not carry the record and a restore leaves it (aps/images/borgbackup/Dockerfile).
+# Beside it, the release that failed on this server, which the night does not install again: its mastercontainer image's
+# digest in the registry (sha256:…), one per line when the image has several. Whoever goes back to the release before
+# writes it; the night only reads it, and removes it once the channel names a newer release.
+# A backup does not carry the two and a restore leaves them (aps/images/borgbackup/Dockerfile).
 RECORD=/mnt/docker-aio-config/release-before/record
+FAILED=/mnt/docker-aio-config/release-before/failed
 ARCHIVES=/mnt/docker-aio-config/data/backup_archives.list # Borg's own list, oldest first (Containers/borgbackup/start.sh)
 KEPT="release-before" # the tag that keeps an image, in its own repository, where its digest finds it too
 HOLDER="aps-conecta-$KEPT" # never started: Watchtower removes the mastercontainer's old image unless a container has it
@@ -86,6 +90,19 @@ note_release() {
   } | write_record || return 1
   # after an unfinished update, the new release's images are here already, and internet may not be
   [ -n "$unfinished" ] || drop_images
+}
+
+# Whether tonight's update would install the release that failed here, as it may when the channel cannot be read. The
+# channel never moves back (ADR 0007), so any other release it names is newer, and the mark goes; but not when it names
+# the one this server runs, which updates nothing.
+failed_release_next() {
+  local image id channel
+  [ -e "$FAILED" ] || return 1
+  read -r image id <<< "$(docker container inspect --format '{{.Config.Image}} {{.Image}}' nextcloud-aio-mastercontainer)"
+  channel="$(timeout 60 su-exec www-data php "$CRON/ChannelDigest.php" "${image%:*}" "${image##*:}")" || return 0
+  ! grep -qxF "$channel" "$FAILED" || return 0
+  docker image inspect --format '{{.RepoDigests}}' "$id" | grep -qF "@$channel" || rm -f "$FAILED"
+  return 1
 }
 
 update_ended() { # the suite answers after its update
