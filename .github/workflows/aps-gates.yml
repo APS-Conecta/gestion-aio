@@ -32,7 +32,7 @@ jobs:
   # An edit of the pull request's title or body runs the title check alone; a new base branch runs every job. A job
   # skipped here takes another name: under its own, the newer «skipped» would hide the head's result.
   gates:
-    name: ${{ (github.event.action != 'edited' || github.event.changes.base) && 'Static gates' || 'Static gates (skipped on an edit)' }}
+    name: Static gates${{ github.event.action == 'edited' && !github.event.changes.base && ' (skipped on an edit)' || '' }}
     if: &unless-text-edit github.event.action != 'edited' || github.event.changes.base
     runs-on: ubuntu-latest
     steps:
@@ -44,7 +44,7 @@ jobs:
 
   # Seam 2: «Administración de la suite» in a throwaway Nextcloud container, through occ, OCS and a browser (aps/suite/seam).
   suite-seam:
-    name: ${{ (github.event.action != 'edited' || github.event.changes.base) && 'Suite app seam' || 'Suite app seam (skipped on an edit)' }}
+    name: Suite app seam${{ github.event.action == 'edited' && !github.event.changes.base && ' (skipped on an edit)' || '' }}
     if: *unless-text-edit
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -61,7 +61,7 @@ jobs:
       - run: '"$RUNNER_TEMP/browser/bin/python" -I -B -m unittest discover -s aps/suite/seam'
 
   workflows:
-    name: ${{ (github.event.action != 'edited' || github.event.changes.base) && 'Only APS workflows are active' || 'Only APS workflows are active (skipped on an edit)' }}
+    name: Only APS workflows are active${{ github.event.action == 'edited' && !github.event.changes.base && ' (skipped on an edit)' || '' }}
     if: *unless-text-edit
     runs-on: ubuntu-latest
     permissions:
