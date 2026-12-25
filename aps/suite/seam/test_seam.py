@@ -185,6 +185,10 @@ class SuiteSeam(unittest.TestCase):
         # What the thin image's start does at every start: enable the app, then start Apache. The restart drops
         # the running Apache's cached list of enabled apps, which `occ` cannot reach.
         cls.occ("app:enable", APP)
+        # Apache would answer from the last test's app settings for 3 s after setUp puts the fresh database back.
+        cls.occ(
+            "config:system:set", "cache_app_config", "--type=boolean", "--value=false"
+        )
         docker("restart", cls.name)
         cls.wait(cls.web_up)
         docker(
