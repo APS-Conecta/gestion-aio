@@ -153,19 +153,22 @@ stays off.
 
 **IA**:
 The suite's AI, an optional install step, off by default, that the operator turns on or off on «Revisar» while the wizard is
-open: one choice carries every piece. Our «ollama» community container beside Nextcloud, on the server's GPU when it has
-one, serves the Model, and Nextcloud's OpenAI-compatible connector points at it, so Nextcloud's apps have a
-text-generation provider. The «IA» app, which reviews documents and writes Bulletins with the Model, installs with the
-same choice, which the Suite manifest no longer offers apart. No data leaves the server.
+open: one choice carries every piece. Our «ollama» community container beside Nextcloud, on the server's dedicated GPU,
+of any brand, when it has one that Ollama can use, serves the Model, and Nextcloud's OpenAI-compatible connector points at
+it, so Nextcloud's apps have a text-generation provider. The «IA» app, which reviews documents and writes Bulletins with
+the Model, installs with the same choice, which the Suite manifest no longer offers apart. Once the Model is loaded, the
+install log says where Ollama runs it: the graphics card, part of it there, or the processor. No data leaves the server.
 
 **Model list** (lista de modelos):
 the language models a Suite release may serve, each with its tag, digest, download size, memory need — from its
 published requirements — where it runs (CPU and GPU, or GPU only) and its connector settings: Gemma 4 E2B, Gemma 4 E4B,
 Qwen 3.5 9B and Gemma 4 12B. Each release pins every Model by its tag and digest, and the pins gate asks Ollama's
 registry that every tag still serves its pin. «Revisar» offers the Models the fit rule allows — speech budgeted first,
-E2B and E4B alone on a CPU-only server — each with its download size, and preselects E2B there, the biggest fitting one
-on a GPU; the Operator can pick another fitting one, and the disk check counts the chosen Model's download with the
-engine images.
+E2B and E4B alone on a CPU-only server, integrated graphics counting as one, and on a dedicated GPU also the larger ones
+its memory holds — each with its download size, and preselects the biggest one the GPU's memory holds, and E2B when it
+holds none, cannot be read or is not there. It marks an AMD or Intel GPU «sin probar», and says what an NVIDIA one lacks
+when Docker does not reach it. The Operator can pick another fitting one, and the disk check counts the chosen Model's
+download with the engine images.
 
 **Model** (modelo):
 the language model the admin chose from the Model list — on «IA»'s admin page after «Listo», and before it the
@@ -174,7 +177,8 @@ engine serves it under a tag the suite builds from the Model's pin on the server
 thread count. A rerun or an upgrade keeps the Model the connector holds while the server can run it, also once the Model
 list no longer carries it. Only when the server cannot, or the engine no longer holds one that left the list, does the
 preselected one take its place, which the install log says: the old Model answers until the new one is downloaded and
-answers, and is deleted then.
+answers, and is deleted then. One fitted to the GPU alone also gives way when Ollama does not use the GPU, or it does
+not answer: to the Model in use when the processor can run it, and otherwise to E2B.
 
 **«IA» contract** (contrato de «IA»):
 what the «IA» step writes into «IA»'s app config at every run, for «IA»'s admin page and Off-hours runs:
