@@ -121,11 +121,16 @@ def opened(suite, place, folders, key):
     return read
 
 
+def contents(folder):
+    """The names in the folder, a Path, but the one a Linux filesystem makes in its own root."""
+    return {path.name for path in folder.iterdir()} - {"lost+found"}
+
+
 def look(folder):
     """Unopened unless the folder, a Path, holds a Borg repository that nobody is writing to. Borg alone cannot say it:
     every AIO signs its locks as the same host (BORG_HOST_ID), so AIO's Borg takes another server's lock for a dead one
     of its own and removes it."""
-    held = {path.name for path in folder.iterdir()} - {"lost+found"}
+    held = contents(folder)
     repository = folder / BORG
     unused = repository.is_dir() and not any(repository.iterdir())
     if not held or held == {BORG} and unused:

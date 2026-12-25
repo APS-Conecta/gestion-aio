@@ -1637,8 +1637,8 @@ class Suite:
         read-only mount lies an overlay that keeps on the system disk what Borg writes to open a repository. All of it
         goes afterwards, and AIO forgets the copies and their key. `place` is a folder's path or a disk as `disks` lists
         it: one nobody mounted is mounted read-only, replaying no journal, and unmounted again. The copies are in the
-        first of its `folders` that exists. Unopened when none does, or when AIO holds a backup container of its own
-        page's doing."""
+        first of its `folders` that exists. Unopened when none does, as another program's place when it holds anything
+        and as an empty one otherwise, or when AIO holds a backup container of its own page's doing."""
         if VIEW.exists():
             self.close_copies_view()
         elif self._there(BORGBACKUP):
@@ -1661,7 +1661,8 @@ class Suite:
                 (source / part for part in folders if (source / part).is_dir()), None
             )
             if folder is None:
-                raise copies.Unopened(copies.EMPTY)
+                held = copies.contents(source)
+                raise copies.Unopened(copies.OTHER if held else copies.EMPTY)
             host(
                 "mount",
                 "-t",
@@ -1694,7 +1695,8 @@ class Suite:
     def close_copies_view(self):
         """What `copies_view` leaves behind, also when the Provisionador stopped halfway: nothing. The containers go
         first, for they hold the mounts, and the folders only once nothing is mounted there: rmdir never reaches into a
-        disk. AIO is restarted first when it may still be at the test, or it would make its container afterwards."""
+        disk; Unreachable when one stays. AIO is restarted first when it may still be at the test, or it would make its
+        container afterwards."""
         if not VIEW.exists():
             return
         if (VIEW / TESTING).exists():
@@ -1703,12 +1705,16 @@ class Suite:
             if self._there(container):
                 host("docker", "rm", "--force", container, failed=SUITE_DOWN)
         self._forget_copies()
-        for folder in (VIEW / "copies", VIEW / "from"):
-            while folder.exists() and mounted(folder):
-                host("umount", str(folder), failed=copies.NOT_OPENED)
-            if folder.exists():
-                folder.rmdir()
-        shutil.rmtree(VIEW)
+        try:
+            for folder in (VIEW / "copies", VIEW / "from"):
+                while folder.exists() and mounted(folder):
+                    host("umount", str(folder), failed=copies.NOT_OPENED)
+                if folder.exists():
+                    folder.rmdir()
+            shutil.rmtree(VIEW)
+        except OSError as error:
+            print(f"copies: {error}", file=sys.stderr)
+            raise Unreachable(copies.NOT_OPENED) from error
 
     def _forget_copies(self):
         """AIO as it was before its test of the copies, when it was asked for one: without their place, key and list, and

@@ -7,11 +7,13 @@ answered by a stand-in for the server."""
 import contextlib
 import io
 import json
+import os
 import shutil
 import subprocess
 import tempfile
 import unittest
 import urllib.error
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import ClassVar
 from unittest import mock
@@ -403,16 +405,33 @@ class CopiesView(PortTest):
             self.assert_nothing_left()
 
     def test_a_folder_that_is_not_there_holds_no_copy(self):
-        for place, folders in (
-            (str(self.folder / "no-existe"), ("",)),
-            (self.DISK, ("otra",)),
+        with (
+            self.assertRaisesRegex(copies.Unopened, "no hay ninguna copia"),
+            self.suite.copies_view(str(self.folder / "no-existe")),
         ):
+            self.fail("a view of nothing")
+        self.assert_nothing_left()
+
+    def test_a_disk_without_the_copies_folder_is_empty_or_holds_another_programs_files(
+        self,
+    ):
+        empty, other = "no hay ninguna copia", "los guardó otro programa"
+
+        def assert_unopened(why):
             with (
-                self.assertRaisesRegex(copies.Unopened, "no hay ninguna copia"),
-                self.suite.copies_view(place, folders),
+                self.assertRaisesRegex(copies.Unopened, why),
+                self.suite.copies_view(self.DISK, ("otra",)),
             ):
                 self.fail("a view of nothing")
             self.assert_nothing_left()
+
+        assert_unopened(other)  # the copies, in a folder nobody named
+        shutil.rmtree(self.place / "aps-conecta")
+        assert_unopened(empty)
+        (self.place / "lost+found").mkdir()
+        assert_unopened(empty)
+        (self.place / "respaldo.tib").touch()
+        assert_unopened(other)
 
     def test_nothing_stays_when_the_look_fails_or_a_mount_does(self):
         with self.assertRaises(ZeroDivisionError), self.suite.copies_view(self.DISK):
@@ -460,6 +479,28 @@ class CopiesView(PortTest):
                 self.suite.close_copies_view()
                 self.assert_nothing_left()
                 self.assertEqual(self.machine.aio, {})
+
+    def test_a_folder_that_cannot_be_removed_is_said_and_goes_the_next_time(self):
+        self.cut_short("read")
+        for cause, patched in (
+            (
+                "rmdir: busy",
+                mock.patch("suite.Path.rmdir", side_effect=OSError("rmdir: busy")),
+            ),
+            (  # the port's shutil alone: the stand-in server unmounts with its own
+                "rmtree: busy",
+                mock.patch(
+                    "suite.shutil", **{"rmtree.side_effect": OSError("rmtree: busy")}
+                ),
+            ),
+        ):
+            with self.subTest(cause):
+                with patched, self.assertRaises(suite.Unreachable) as raised:
+                    self.suite.close_copies_view()
+                self.assertEqual(str(raised.exception), copies.NOT_OPENED)
+                self.assertIn(cause, self.stderr.getvalue())
+        self.suite.close_copies_view()
+        self.assert_nothing_left()
 
     def test_aio_still_at_its_test_is_restarted_before_its_container_goes(self):
         restart = ["docker", "restart", suite.MASTERCONTAINER]
@@ -514,6 +555,106 @@ class CopiesView(PortTest):
         self.assertEqual(self.machine.passphrase, self.KEY)
         self.assertNotIn(self.KEY, json.dumps(self.machine.ran))
         self.assertNotIn(self.KEY, self.stderr.getvalue())
+
+
+class BorgsReading(unittest.TestCase):
+    """The command the reader container runs, with a stand-in for the parts of Borg it imports."""
+
+    BORG: ClassVar[dict] = {
+        "__init__": "",
+        "logger": "def setup_logging(): pass",
+        "repository": """
+import contextlib, json
+
+@contextlib.contextmanager
+def Repository(path):
+    with open(path) as held:
+        yield json.load(held)
+""",
+        "helpers": """
+from types import SimpleNamespace
+
+class Error(Exception): pass
+
+class Manifest:
+    NO_OPERATION_CHECK = ()
+
+    def load(repository, operations):
+        return SimpleNamespace(archives=repository), None
+""",
+        "archive": """
+import json
+from types import SimpleNamespace
+
+class Archive:
+    def __init__(self, repository, key, manifest, name):
+        self.files = repository[name]["files"]
+        self.metadata = {"size": repository[name]["size"]}
+        self.pipeline = SimpleNamespace(fetch_many=lambda ids: [json.dumps(self.files[path]).encode() for path in ids])
+
+    def iter_items(self, wanted):
+        items = [SimpleNamespace(path=path, chunks=[SimpleNamespace(id=path)]) for path in self.files]
+        return filter(wanted, items)
+""",
+    }
+
+    def test_borgs_reading_lists_the_newest_copies_first_and_no_more_than_the_most(
+        self,
+    ):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        folder = Path(tmp.name)
+        (folder / "borg").mkdir()
+        for module, text in self.BORG.items():
+            (folder / "borg" / f"{module}.py").write_text(text)
+        last = datetime(2026, 3, 1, 5, tzinfo=UTC)
+        for made, listed in ((365, 365), (366, 366), (367, 366)):
+            newest_first = [
+                f"{last - timedelta(days=age):%Y%m%d_%H%M%S}-nextcloud-aio"
+                for age in range(made)
+            ]
+            archives = {
+                name: {
+                    "size": 1000 + age,
+                    "files": {
+                        "nextcloud_aio_volumes/otro.json": {},
+                        copies.CONFIG: {
+                            "domain": f"hace-{age}.gestion.apsconecta.cl",
+                            "secrets": {"ACMEDNS_USERNAME": f"code-{age}"},
+                        },
+                    },
+                }
+                for age, name in enumerate(newest_first)
+            }
+            archives["zz-otro"] = {"size": 1, "files": {}}
+            unsorted = sorted(archives, key=lambda name: name[::-1])
+            self.assertNotIn(unsorted, (sorted(archives), sorted(archives)[::-1]))
+            repository = folder / "repository"
+            repository.write_text(
+                json.dumps({name: archives[name] for name in unsorted})
+            )
+            with self.subTest(made=made):
+                run = subprocess.run(
+                    copies.reading(str(repository)),
+                    env={**os.environ, "PYTHONPATH": str(folder)},
+                    capture_output=True,
+                    text=True,
+                    timeout=60,
+                    check=False,
+                )
+                self.assertEqual((run.returncode, run.stderr), (0, ""))
+                self.assertEqual(
+                    json.loads(run.stdout),
+                    {
+                        "archives": made + 1,
+                        "copies": [
+                            [name, 1000 + age]
+                            for age, name in enumerate(newest_first[:listed])
+                        ],
+                        "address": "hace-0.gestion.apsconecta.cl",
+                        "code": "code-0",
+                    },
+                )
 
 
 if __name__ == "__main__":
