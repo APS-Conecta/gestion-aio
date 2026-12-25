@@ -27,9 +27,10 @@ file serve both. On the processor, with Chilean Spanish, against sherpa-onnx (20
 - It makes fewer word errors: 3.4 against 5.1 per 100 words in live-sized pieces, and 4.5 against 5.0 on the 40
   utterances above.
 - It takes about 40 % more processor time, and is still about 6 times faster than real time on 2 threads.
-- Both engines lose whole sentences, with no error, in some clips of 30 s or more, and transcribe.cpp writes a few
-  English words in some clips of 28 s or more. So `parts()` in `aps/images/speech/speech.py` cuts audio of more than
-  20 s at its quietest point, into parts of 19 s at most. This makes both rarer; it does not rule them out.
+- Both engines lose whole sentences, with no error, in some clips of 30 s or more, and transcribe.cpp writes English
+  words in some clips of 28 s or more. So `parts()` in `aps/images/speech/speech.py` cuts audio of more than 20 s at its
+  quietest point, into parts of 19 s at most. Cut so (ticket #491), 52 clips of 30 s lost no sentence and held no English
+  word; of 32 clips of 60 s none lost a sentence, but one speaker's still held English words, in parts of 13 s.
 
 transcribe.cpp has one main maintainer. The second choice is NVIDIA's own NeMo-Speech.cpp: the same kind of engine, for
 the same model.
