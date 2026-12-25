@@ -4,7 +4,8 @@
 
 The step goes by AIO's own reading of the containers. Once Apache runs, AIO started the suite (and closed its login), so
 the step does not press start again. After a Provisionador restart cut the step short, AIO goes on with the start it was
-sent; while it does, the step waits for it instead of sending another one.
+sent; while it does, the step waits for it instead of sending another one. A suite AIO started without a container (the
+address container alone never keeps it closed), or one this release adds, stops first and starts again with it.
 
 Every reading the step makes goes through one reader, which writes to the install's log each container's state as first
 read and whenever it changes; a thread reads only while AIO's start runs, and the step reads again once it is joined.
@@ -49,6 +50,11 @@ def states(suite):
 
 def started(listed):
     return listed.get(APACHE, {}).get("state") == "running"
+
+
+def lacking(listed):
+    """Whether AIO started the suite without a container: Apache runs beside one that is stopped."""
+    return started(listed) and any(c["state"] == "stopped" for c in listed.values())
 
 
 def late(listed):
@@ -123,15 +129,20 @@ def reading(read):
 def run(context):
     read = Reader(context)
     listed = read()
-    if started(listed):
+    lacks = lacking(listed)
+    if started(listed) and not lacks:
         read.started()
-    elif "start" in context.interrupted and any(
-        c["state"] != "stopped" for c in listed.values()
+    elif (
+        not lacks
+        and "start" in context.interrupted
+        and any(c["state"] != "stopped" for c in listed.values())
     ):
         if not started(until(read, started, WAIT)):
             return [NOT_STARTED]
         read.started()
     else:
+        if lacks:
+            context.suite.stop()
         with reading(read):
             context.suite.start(read.downloading)
         read.started()

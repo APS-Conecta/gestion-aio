@@ -9,8 +9,8 @@ assert the suite state.
 «Dirección» claims the centre's name from the name service, which answers a credential that changes only that
 name's address records and, through acme-dns, its certificate's challenge record. The credential is stored
 root-only the moment it arrives and reused, so a name is claimed once. AIO is then set to the name, with our Caddy
-image as its reverse proxy, and the server's inside address is published; the host's timer publishes it again
-every 10 minutes (`provisionador.py publish`).
+image as its reverse proxy, and the server's inside address is published; the address container, which comes with
+Caddy and gets the same credential, publishes it again every 10 minutes.
 
 «Instalar» drives AIO's own page as its interface does from a same-origin browser, signed in with the passphrase AIO
 keeps on this server: its optional-containers form, its backup settings and its start button. AIO closes that login once
@@ -24,16 +24,13 @@ Every later install step runs occ in the Nextcloud container; «IA» switches it
 off through AIO's own code in its mastercontainer, as AIO's start would — Ollama's and, on a server with memory enough
 for it, the Speech model's — and asks Ollama, through Nextcloud's container, which models it holds and to pull one.
 The apps step downloads App releases from GitHub, without a token, and unpacks
-the ones it verified into Nextcloud's custom_apps; the theme step places the theme folder in Nextcloud's themes folder,
-which upstream's updates keep, and the theme and apps steps have aps/images/nextcloud/browser-texts.php build the
-browser's texts.
+the ones it verified into Nextcloud's custom_apps, and has aps/images/nextcloud/browser-texts.php build the browser's
+texts.
 """
 
-import base64
 import contextlib
 import html
 import http.client
-import io
 import json
 import math
 import os
@@ -43,7 +40,6 @@ import socket
 import ssl
 import subprocess
 import sys
-import tarfile
 import tempfile
 import threading
 import time
@@ -177,8 +173,8 @@ UNPACK_FAILED = (
     "Nextcloud no pudo recibir los archivos de la aplicación. Presiona «Reintentar»; si vuelve a ocurrir, "
     "contacta a APS Conecta."
 )
-THEME_FAILED = (
-    "No se pudo instalar el tema de APS Conecta Gestión en el servidor de aplicaciones. Presiona "
+TEXTS_FAILED = (
+    "No se pudieron preparar los textos de APS Conecta Gestión en el servidor de aplicaciones. Presiona "
     "«Reintentar»; si vuelve a ocurrir, contacta a APS Conecta."
 )
 NO_BACKUP_PASSWORD = (
@@ -345,7 +341,6 @@ TOUCHED, TESTING, NEW = "touched", "testing", "new"
 READER = "aps-conecta-copies"  # the container that reads them
 MOUNTS = "/mnt/aps-conecta"  # where a disk the port mounts for good is mounted, under its filesystem's UUID
 FSTAB = Path("/etc/fstab")  # what the server mounts at boot
-HIDDEN = "***REMOVED SENSITIVE VALUE***"  # what occ config:list shows of a value Nextcloud counts as sensitive
 # How AIO's start answer ends once every container started (DockerController::getStreamingResponseHtmlEnd); when one
 # fails, it stops short or Slim's error page follows.
 STARTED = "</body>\n</html>"
@@ -400,7 +395,6 @@ $config->setDomain($in['domain'], true);
     $this->set('secrets', array_merge($this->get('secrets', []), $values));
 })->call($config, $in['secrets']);
 """
-
 
 # AIO's backup destination, a folder or an ssh:// repository, set as its page sets it (ConfigurationController), from
 # stdin's JSON. A new destination once one was set goes through AIO's own reset first,
@@ -620,20 +614,6 @@ echo json_encode((object) $admins, JSON_THROW_ON_ERROR);
 UNPACK = """set -eu
 rm -rf "/var/www/html/custom_apps/${1:?}"
 base64 -d | tar -xzf - -C /var/www/html/custom_apps"""
-
-
-# In the Nextcloud container, the theme folder named $1 in Nextcloud's themes folder (upstream's updates keep it,
-# Containers/nextcloud/upgrade.exclude), replaced whole by the tar archive that arrives on stdin in base64.
-THEME = r"""
-set -eu
-cd /var/www/html/themes
-rm -rf ".$1.new" ".$1.old"
-mkdir ".$1.new"
-base64 -d | tar -x -C ".$1.new"
-if [ -e "$1" ]; then mv "$1" ".$1.old"; fi
-mv ".$1.new" "$1"
-rm -rf ".$1.old"
-"""
 
 
 def downloads(listed, downloading):
@@ -988,40 +968,10 @@ class Suite:
             OCC_FAILED.format(" ".join(args)),
         )
 
-    def theme(self, name, files):
-        """The theme folder `name` in Nextcloud's themes folder holds the files, by their path in it, and no other."""
-        archive = io.BytesIO()
-        with tarfile.open(fileobj=archive, mode="w") as tar:
-            for path, data in sorted(files.items()):
-                info = tarfile.TarInfo(path)
-                info.size, info.mode = len(data), 0o644
-                tar.addfile(info, io.BytesIO(data))
-        self.execute(
-            NEXTCLOUD,
-            ("sh", "-c", THEME, "sh", name),
-            base64.b64encode(archive.getvalue()).decode(),
-            THEME_FAILED,
-        )
-
-    def theme_file(self, name, path):
-        """The text of the file at `path` in the theme folder `name` in Nextcloud's themes folder: empty when there is
-        none."""
-        return self.execute(
-            NEXTCLOUD,
-            (
-                "sh",
-                "-c",
-                'cat "/var/www/html/themes/$1/$2" 2>/dev/null || true',
-                "sh",
-                name,
-                path,
-            ),
-        )
-
     def browser_texts(self):
         """The browser's texts of the apps Nextcloud holds now, as the image's browser-texts.php builds them from the
         theme folders."""
-        self.execute(NEXTCLOUD, ("php", "/browser-texts.php"), failed=THEME_FAILED)
+        self.execute(NEXTCLOUD, ("php", "/browser-texts.php"), failed=TEXTS_FAILED)
 
     @staticmethod
     def download(url, what, method="GET"):
@@ -1950,10 +1900,6 @@ class FakeSuite:
     nextcloud = 34  # the major version of the Nextcloud it runs
     ADMINISTRATOR = "primera-contraseña-del-administrador"
     PASSPHRASE = "frase de contraseña de AIO"
-    # The app settings occ config:list hides, as Nextcloud's own list of sensitive ones names them.
-    SENSITIVE: ClassVar[dict] = {
-        "theming": ("imprintUrl", "privacyUrl", "slogan", "url")
-    }
     BACKUP_PASSWORD = "clave-de-cifrado-de-aio"
     SSH_KEY = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAPSConectaGestionFakeKeyForRemoteBackups root@nextcloud-aio"
     PERMISSIONS: ClassVar[dict] = {
@@ -2083,21 +2029,11 @@ class FakeSuite:
         self.release.set()
         self.dies = False  # the Provisionador dies while AIO's start runs; AIO goes on
         self.system = {}  # Nextcloud's system settings
-        # Each installed app's settings, as Nextcloud ships them: Nextcloud's own voice and its Dashboard on.
+        # Each installed app's settings, as Nextcloud ships them: its Dashboard on.
         self.apps = {
             "core": {},
-            "theming": {},
             "eurooffice": {},
-            **{
-                app: {"enabled": "yes"}
-                for app in (
-                    "nextcloud_announcements",
-                    "firstrunwizard",
-                    "survey_client",
-                    "support",
-                    "dashboard",
-                )
-            },
+            "dashboard": {"enabled": "yes"},
         }
         # The apps AIO's start installs and sets up with the components' switches: the antivirus, which only logs what
         # its background scan finds infected, and full-text search, with the store's files provider.
@@ -2118,12 +2054,10 @@ class FakeSuite:
         self.indexed = False  # whether full-text search's index was built
         self.delegated = {}  # the groups each administration class is delegated to
         self.commands = []  # every occ command, by its arguments
-        self.imports = []  # the settings each config:import brought
         self.store = set()  # the ids of the apps the open app store offers
         self.unpacked = []  # each app id and tarball unpacked into custom_apps, in turn
         self.api_calls = 0  # the calls to GitHub's API
-        self.themes = {}  # each theme folder in Nextcloud's themes folder: its files by their path in it
-        self.texts_built = []  # each build of the browser's texts: the theme folders and the enabled apps it found
+        self.texts_built = []  # each build of the browser's texts: the enabled apps it found
 
     def claim(self, code, name):
         if self.credential is None and self.restored_claim:
@@ -2400,21 +2334,11 @@ class FakeSuite:
         if args[0].startswith("user:"):
             return self._users(*args)
         if args == ("config:list",):
-            apps = {
-                app: {
-                    key: HIDDEN if key in self.SENSITIVE.get(app, ()) else value
-                    for key, value in values.items()
-                }
-                for app, values in self.apps.items()
-            }
-            return json.dumps({"system": self.system, "apps": apps})
-        if args[0] == "config:app:get" and args[3:] == ("--output=json",):
-            return json.dumps(self.apps[args[1]][args[2]])
+            return json.dumps({"system": self.system, "apps": self.apps})
         if args == ("config:app:get", "aps_suite", "failed", "--default-value=[]"):
             return json.dumps(self.failed_steps)
         if args == ("config:import",):
             settings = json.loads(stdin)
-            self.imports.append(settings)
             self.system.update(settings.get("system", {}))
             for app, values in settings.get("apps", {}).items():
                 self.apps.setdefault(app, {}).update(values)
@@ -2491,8 +2415,6 @@ class FakeSuite:
                     args[1]
                 )  # the store's copy replaces the app's code as it stays enabled
             return ""
-        if args[0] == "theming:config" and len(args) == 3:
-            return self._theming(*args[1:])
         if args == ("admin-delegation:show", "--output=json"):
             return json.dumps(
                 [
@@ -2516,43 +2438,10 @@ class FakeSuite:
             return ""
         raise AssertionError(f"the fake suite runs no occ {args}")
 
-    def _theming(self, key, value):
-        """Theming's settings as occ theming:config stores them; an image is a file of a placed theme folder."""
-        theming = self.apps["theming"]
-        if key == "background" and value == "backgroundColor":
-            theming["backgroundMime"] = value
-        elif key in ("logo", "logoheader", "favicon", "background"):
-            name, _, path = value.removeprefix("/var/www/html/themes/").partition("/")
-            if path not in self.themes.get(name, {}):
-                raise Unreachable(OCC_FAILED.format(f"theming:config {key} {value}"))
-            theming[f"{key}Mime"] = "image/svg+xml"
-        else:
-            theming[key] = (
-                value in ("1", "true", "yes", "on")
-                if key == "disable-user-theming"
-                else value
-            )
-        return ""
-
-    def theme(self, name, files):
-        self._outage_guard("nextcloud")
-        self.themes[name] = dict(files)
-
-    def theme_file(self, name, path):
-        self._outage_guard("nextcloud")
-        return self.themes.get(name, {}).get(path, b"").decode()
-
     def browser_texts(self):
         self._outage_guard("nextcloud")
         self.texts_built.append(
-            {
-                "themes": set(self.themes),
-                "apps": {
-                    app
-                    for app, values in self.apps.items()
-                    if values.get("enabled") == "yes"
-                },
-            }
+            {app for app, values in self.apps.items() if values.get("enabled") == "yes"}
         )
 
     def secrets(self):

@@ -217,6 +217,17 @@ class Transcriptions(unittest.TestCase):
             [(0.0, answer["duration"], answer["text"])],
         )
 
+    def test_spanish_comes_back_in_spanish(self):
+        # Parakeet TDT 0.6B v3 answered «I'm sorry with my amiga Veronica and gymnasium» (gestion-aio#505)
+        sample = (FIXTURES / "chilean-exercise.wav").read_bytes()
+        status, answer = self.transcribe(sample)
+        self.assertEqual(status, 200, answer)
+        self.assertEqual(
+            " ".join(re.findall(r"\w+", answer["text"].lower())),
+            "voy a hacer ejercicio con mi amiga verónica y estamos buscando gimnasio no te entiendo nada"
+            " hoy voy a realizar uno de mis sueños de la infancia",
+        )
+
     def test_webm_and_mp4_named_file_mp3_are_decoded_by_their_content(self):
         length = seconds(FIXTURES / "chilean-question.wav")
         for name in ("chilean-question.webm", "chilean-question.mp4"):
@@ -358,7 +369,7 @@ class ModelList(unittest.TestCase):
 class Licence(unittest.TestCase):
     def test_the_model_s_cc_by_4_0_licence_and_its_credits_ship_inside_the_image(self):
         text = in_image("cat", "/usr/share/doc/parakeet/MODEL-LICENSE")
-        self.assertIn("NVIDIA's Parakeet TDT 0.6B v3", text)
+        self.assertIn("Moondream trained NVIDIA's Parakeet TDT 0.6B v3", text)
         self.assertIn("handy-computer converted", text)
         self.assertIn(
             "Creative Commons Attribution 4.0 International Public License", text

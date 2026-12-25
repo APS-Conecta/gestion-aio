@@ -38,7 +38,7 @@ check is clean, and asks `kept` what an upgrade leaves of the rest; a step whose
 import json
 import time
 
-from suite import HIDDEN, write_root_only
+from suite import write_root_only
 
 POLL = 1  # seconds between two readings of the suite while a step waits for it
 RECORD = "record.json"  # in the Provisionador's folder: what the steps set that administrators may change after «Listo»
@@ -58,18 +58,8 @@ def until(read, done, wait):
 
 def differences(suite, settings):
     """Of Nextcloud's settings, {"system": {key: value}, "apps": {app: {key: value}}}, those it does not hold, as one
-    Spanish reason in a list, or none. An app setting occ config:list hides as sensitive, such as theming's url, is read
-    with config:app:get."""
+    Spanish reason in a list, or none."""
     held = json.loads(suite.occ("config:list"))
-
-    def app_value(app, key):
-        value = held["apps"].get(app, {}).get(key)
-        return (
-            json.loads(suite.occ("config:app:get", app, key, "--output=json"))
-            if value == HIDDEN
-            else value
-        )
-
     wrong = [
         key
         for key, value in settings.get("system", {}).items()
@@ -79,7 +69,7 @@ def differences(suite, settings):
         f"{app}.{key}"
         for app, values in settings.get("apps", {}).items()
         for key, value in values.items()
-        if app_value(app, key) != value
+        if held["apps"].get(app, {}).get(key) != value
     ]
     return [DIFFERS.format(", ".join(wrong))] if wrong else []
 

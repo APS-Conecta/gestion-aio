@@ -10,6 +10,7 @@ first password from the first server still signs them in, and the suite answers 
 
 import json
 import os
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -24,6 +25,7 @@ from suite import FREED
 from wizard import at_almacenamiento, install
 
 ANSWERED_WITHIN = 10  # minutes for the suite to answer at its name once «Listo» shows
+ADDRESS_WITHIN = 2  # minutes for the name's record to answer this server's address
 STORAGE = "() => fetch('/api/storage').then(r => r.json())"  # what «Almacenamiento» offers, from the page's session
 
 kept = notes.read()
@@ -86,3 +88,31 @@ print(
     f"{kept['user']} gets {kept['file']} back at https://{name} with their first password from the first server; "
     f"AIO keeps the staff's files in {folder}, on {disk} at {point}"
 )
+
+# The address container came with Caddy, with this server's own claim, and the name follows this server.
+if (
+    machine(
+        "sudo docker inspect --format '{{.State.Running}}' nextcloud-aio-address"
+    ).strip()
+    != "true"
+):
+    sys.exit("the restored server's address container is not running")
+nameserver = subprocess.run(
+    ["dig", "+short", "NS", "apsconecta.cl"], capture_output=True, text=True, check=True
+).stdout.split()[0]
+deadline = time.monotonic() + ADDRESS_WITHIN * 60
+while (
+    subprocess.run(
+        ["dig", "+short", "A", name, f"@{nameserver}"],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.strip()
+    != os.environ["ADDRESS"]
+):
+    if time.monotonic() > deadline:
+        sys.exit(
+            f"{name} does not answer this server's address {os.environ['ADDRESS']}"
+        )
+    time.sleep(5)
+print(f"the address container runs, and {name} holds {os.environ['ADDRESS']}")

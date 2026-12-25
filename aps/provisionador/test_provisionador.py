@@ -556,9 +556,24 @@ class ListedTestEstablishment(WizardTest):
         self.assertEqual(self.browser.get("/api/establishments")[1]["total"], 5)
 
 
+class PublishCommand(unittest.TestCase):
+    """provisionador.py publish, which the address timer of a release up to v1.4.0 runs from this release's bundle
+    when its upgrade stopped half-way: the server's only publisher until the upgrade ends."""
+
+    def test_an_earlier_release_s_timer_still_publishes_the_inside_address(self):
+        suite = FakeSuite()
+        suite.credential = ReleaseCommand.CLAIM
+        with mock.patch("provisionador.Suite", return_value=suite):
+            self.assertEqual(provisionador.main(["publish"]), 0)
+            self.assertEqual(suite.published, [provisionador.lan_ip()])
+            suite.down = {"address"}
+            with mock.patch("sys.stderr", io.StringIO()):
+                self.assertEqual(provisionador.main(["publish"]), 1)
+
+
 class ReleaseCommand(unittest.TestCase):
     """provisionador.py release: the machine's own name, freed by its claim's credential (#214) — refused while
-    an install runs, plain when no claim is held, and stopping the address timer once freed."""
+    an install runs, plain when no claim is held, and running nothing on the host once freed."""
 
     CLAIM: ClassVar[dict] = {
         "name": "cesfam-prueba.gestion.apsconecta.cl",
@@ -595,15 +610,11 @@ class ReleaseCommand(unittest.TestCase):
             any("no tiene un nombre reclamado" in str(c) for c in said.call_args_list)
         )
 
-    def test_frees_the_name_and_stops_the_address_timer(self):
+    def test_frees_the_name_and_runs_nothing_on_the_host(self):
         self.suite.credential = self.CLAIM
         with self.stop() as run, mock.patch("provisionador.print") as said:
             self.assertEqual(provisionador.release(self.state, self.suite), 0)
-        run.assert_called_once_with(
-            ["systemctl", "stop", "aps-address.timer"],
-            capture_output=True,
-            check=False,
-        )
+        run.assert_not_called()
         self.assertIsNone(self.suite.credential)
         self.assertEqual(self.suite.freed, ["999009"])
         self.assertTrue(any("Se liberó" in str(c) for c in said.call_args_list))
@@ -847,7 +858,6 @@ COMPONENTS = {
 # Later tickets add steps of their own; these tests go by these.
 NEEDS_NEXTCLOUD = {
     "Pasos de la suite",
-    "Tema y marca",
 }
 AIO_SIDE = {
     "Componentes",
@@ -856,7 +866,6 @@ AIO_SIDE = {
     "Dirección de la suite",
     "Archivo de contraseñas",
 }
-THEME = "Tema y marca"
 
 
 def openssl(*args, data=None):
@@ -2040,6 +2049,17 @@ class Instalar(InstallTest):
         )
         self.assertEqual(set(json.loads(handed.pop("components"))), COMPONENTS)
         self.assertEqual(
+            json.loads(handed.pop("theming")),
+            {
+                "name": "APS Conecta Gestión",
+                "productName": "APS Conecta Gestión",
+                "url": "https://apsconecta.cl",
+                "slogan": MOTTO,
+                "primary_color": TOKENS["--aps-violet"],
+                "background_color": TOKENS["--aps-violet-dark"],
+            },
+        )
+        self.assertEqual(
             handed,
             {
                 "timezone": "America/Punta_Arenas",
@@ -2232,22 +2252,13 @@ class StepRunner(InstallTest):
             },
             "the steps that need the groups wait for the suite app's steps",
         )
-        imports, starts = len(self.suite.imports), self.suite.starts
+        starts = self.suite.starts
         self.suite.down = set()
         self.install()
         self.assertEqual(
             self.steps(self.until("done"))["Pasos de la suite"], ("green", None)
         )
-        imported = {
-            key
-            for settings in self.suite.imports[imports:]
-            for key in settings.get("system", {})
-        }
-        self.assertFalse(
-            imported & {"theme"},
-            "a green step does not run again",
-        )
-        self.assertEqual(self.suite.starts, starts)
+        self.assertEqual(self.suite.starts, starts, "a green step does not run again")
 
     def test_the_suite_steps_that_fail_are_all_named_with_their_reasons(self):
         self.claim()
@@ -2296,115 +2307,6 @@ class StepRunner(InstallTest):
         self.suite.answering = True
         self.until("done")
         self.assertEqual(self.suite.published, [provisionador.lan_ip()] * 2)
-
-    def test_the_end_of_install_check_finds_what_changed_after_its_step_and_reintentar_sets_it_again(
-        self,
-    ):
-        """A setting that changed once its step went green keeps «Listo» away until «Reintentar» reruns that step."""
-        self.claim()
-        self.suite.down = {"steps"}
-        self.install()
-        steps = self.steps(self.until("failed"))
-        status, reason = steps["Pasos de la suite"]
-        self.assertEqual(status, "failed")
-        self.assertIn("aps_suite:steps", reason)
-        self.assertNotIn("internet", reason)
-        self.assertEqual(steps[THEME][0], "green")
-        self.suite.system["enforce_theme"] = "dark"
-        self.suite.down = set()
-        self.install()
-        install = self.until("failed")
-        status, reason = self.steps(install)[THEME]
-        self.assertEqual(status, "failed")
-        self.assertIn("enforce_theme", reason)
-        self.assertLessEqual(
-            (NEEDS_NEXTCLOUD - {THEME}) | AIO_SIDE, self.named(install, "green")
-        )
-        self.install()
-        self.until("done")
-        self.assertEqual(self.suite.system["enforce_theme"], "light")
-
-    def test_the_end_of_install_check_reads_the_settings_config_list_hides(self):
-        """occ config:list hides theming's link as sensitive: the check reads it, so a changed one is found too."""
-        self.claim()
-        self.suite.down = {"steps"}
-        self.install()
-        self.assertEqual(self.steps(self.until("failed"))[THEME], ("green", None))
-        self.suite.apps["theming"]["url"] = "https://nextcloud.com"
-        self.suite.down = set()
-        self.install()
-        status, reason = self.steps(self.until("failed"))[THEME]
-        self.assertEqual(status, "failed")
-        self.assertIn("theming.url", reason)
-        self.install()
-        self.until("done")
-        self.assertEqual(self.suite.apps["theming"]["url"], "https://apsconecta.cl")
-
-    def test_the_end_of_install_check_flags_a_slogan_that_is_not_the_motto_and_reintentar_sets_it_again(
-        self,
-    ):
-        self.claim()
-        self.suite.down = {"steps"}
-        self.install()
-        self.assertEqual(self.steps(self.until("failed"))[THEME], ("green", None))
-        self.suite.apps["theming"]["slogan"] = "un hogar seguro para todos tus datos"
-        self.suite.down = set()
-        self.install()
-        status, reason = self.steps(self.until("failed"))[THEME]
-        self.assertEqual(status, "failed")
-        self.assertIn("theming.slogan", reason)
-        self.install()
-        self.until("done")
-        self.assertEqual(self.suite.apps["theming"]["slogan"], MOTTO)
-
-    def test_the_end_of_install_check_flags_a_changed_defaults_php_and_reintentar_places_it_again(
-        self,
-    ):
-        self.claim()
-        self.suite.down = {"steps"}
-        self.install()
-        self.assertEqual(self.steps(self.until("failed"))[THEME], ("green", None))
-        placed = self.suite.themes["apsconecta"]["defaults.php"]
-        self.suite.themes["apsconecta"]["defaults.php"] = b"<?php // Nextcloud's own"
-        self.suite.down = set()
-        self.install()
-        status, reason = self.steps(self.until("failed"))[THEME]
-        self.assertEqual(status, "failed")
-        self.assertIn("defaults.php", reason)
-        self.install()
-        self.until("done")
-        self.assertEqual(self.suite.themes["apsconecta"]["defaults.php"], placed)
-
-    def help_link_flagged_then_set_again(self, change):
-        """The theme step green while the install failed elsewhere, `change` to Nextcloud's system settings: the
-        end-of-install check flags the help link, and «Reintentar» sets it again."""
-        self.claim("999004")
-        self.suite.down = {"steps"}
-        self.install()
-        self.assertEqual(self.steps(self.until("failed"))[THEME], ("green", None))
-        change(self.suite.system)
-        self.suite.down = set()
-        self.install()
-        status, reason = self.steps(self.until("failed"))[THEME]
-        self.assertEqual(status, "failed")
-        self.assertIn("lost_password_link", reason)
-        self.install()
-        self.until("done")
-        self.assertEqual(self.suite.system["lost_password_link"], HELP_LINK)
-
-    def test_the_end_of_install_check_flags_a_missing_help_link_and_reintentar_sets_it_again(
-        self,
-    ):
-        self.help_link_flagged_then_set_again(
-            lambda system: system.pop("lost_password_link", None)
-        )
-
-    def test_the_end_of_install_check_flags_a_changed_help_link_and_reintentar_sets_it_again(
-        self,
-    ):
-        self.help_link_flagged_then_set_again(
-            lambda system: system.update(lost_password_link="https://nextcloud.com")
-        )
 
 
 class UpgradeTest(InstallTest):
@@ -2627,7 +2529,7 @@ class Upgrade(UpgradeTest):
             s["install"].update(listo=False, upgrade="v0.0.1")
             del s["install"]["steps"]["suite_steps"]
             s["install"]["steps"]["jobs"] = {"status": "pending"}
-            s["install"]["steps"]["theme"] = {"status": "pending"}
+            s["install"]["steps"]["welcome"] = {"status": "pending"}
         self.suite.commands.clear()
         self.upgraded()
         self.assertIn(("aps_suite:steps",), self.suite.commands)
@@ -2692,6 +2594,41 @@ class Upgrade(UpgradeTest):
         self.assertEqual(self.install()[0], 202)
         self.until("done")
         self.assertEqual((self.suite.stops, self.suite.starts), (0, 1))
+
+    def test_a_wizard_not_closed_gets_the_container_the_release_adds_to_its_running_suite(
+        self,
+    ):
+        """AIO creates it only at a start, and a start needs the suite stopped: the address container is the first."""
+        added = "nextcloud-aio-address"
+        for down, ended in ((set(), "done"), ({"steps"}, "failed")):
+            with self.subTest(ended=ended):
+                self.setUp()
+                self.suite.states = {"nextcloud-aio-apache": ("Apache", "stopped")}
+                self.suite.down = set(down)
+                self.claim()
+                self.install()
+                self.until(ended)
+                self.stop()
+                self.suite.down = set()
+                self.suite.states[added] = ("Dirección de la suite", "stopped")
+                self.upgrading()
+                self.until("done")
+                self.assertEqual(self.suite.states[added][1], "running")
+                self.assertEqual((self.suite.stops, self.suite.starts), (1, 2))
+
+    def test_reintentar_starts_the_container_aio_opened_the_suite_without(self):
+        self.suite.states = {"nextcloud-aio-apache": ("Apache", "stopped")}
+        self.suite.down = {"steps"}
+        self.claim()
+        self.install()
+        self.until("failed")
+        self.suite.down = set()
+        self.suite.states["nextcloud-aio-address"] = ("Dirección", "stopped")
+        with provisionador.State(self.state).change() as s:
+            s["install"]["steps"]["start"] = {"status": "failed"}
+        self.assertEqual(self.install()[0], 202)
+        self.until("done")
+        self.assertEqual((self.suite.stops, self.suite.starts), (1, 2))
 
     def test_reintentar_finishes_an_upgrade_that_failed_once_the_suite_started(self):
         self.installed()
@@ -3132,19 +3069,17 @@ class Apps(InstallTest):
         self.assertLessEqual(DEFAULT_APPS, self.enabled())
 
     def test_an_app_that_installs_on_reintentar_gets_its_browser_texts_then(self):
-        """The browser texts are built again once «Reintentar» installs an app the theme step, already green, found
-        missing, rather than at the next start of Nextcloud's container."""
+        """The browser texts are built again once «Reintentar» installs an app that was missing, rather than at the next
+        start of Nextcloud's container."""
         self.suite.store.remove("calendar")
         self.claim()
         self.install()
-        steps = self.steps(self.until("failed"))
-        self.assertEqual((steps[THEME][0], steps[APPS_STEP][0]), ("green", "failed"))
+        self.assertEqual(self.steps(self.until("failed"))[APPS_STEP][0], "failed")
+        self.assertNotIn("calendar", self.suite.texts_built[-1])
         publish(self.suite)
         self.install()
         self.until("done")
-        built = self.suite.texts_built[-1]
-        self.assertIn("calendar", built["apps"])
-        self.assertIn("apsconecta", built["themes"])
+        self.assertIn("calendar", self.suite.texts_built[-1])
 
     def test_a_step_that_configures_an_app_ensures_it_and_ensuring_it_again_installs_nothing(
         self,
@@ -4148,8 +4083,8 @@ class Equipos(InstallTest):
             "yes"  # an administrator turned Nextcloud's Dashboard back on
         )
         self.suite.answering = True
-        steps = self.steps(self.until("failed"))
-        self.assertEqual(steps[WELCOME_STEP][0], "failed")
+        steps = self.steps(install := self.until("failed"))
+        self.assertEqual(self.named(install, "failed"), {WELCOME_STEP})
         self.assertIn("dashboard.enabled", steps[WELCOME_STEP][1])
         self.install()
         self.until("done")
@@ -7757,161 +7692,7 @@ class InstallLog(InstallTest):
 
 
 TOKENS = brand.tokens()
-SUITE = "APS Conecta Gestión"
 MOTTO = "La salud que compartimos es la que mejora"
-HELP_PAGE = "contrasena.html"  # in the theme folder
-HELP_LINK = "https://cesfam-doctor-juan-perez.gestion.apsconecta.cl/themes/apsconecta/contrasena.html"
-OFF = ("nextcloud_announcements", "firstrunwizard", "survey_client", "support")
-
-
-class Branding(InstallTest):
-    """Every page says «APS Conecta Gestión» in the brand token file's colours and fonts: the theme folder goes into
-    Nextcloud's themes folder, theming takes the name, the colours, the logo and the backdrop, and Nextcloud's own voice
-    goes quiet."""
-
-    def setUp(self):
-        super().setUp()
-        self.claim("999004")
-        self.install()
-        self.until("done")
-        self.theme = self.suite.themes["apsconecta"]
-
-    def test_the_theme_carries_the_brand_token_file_its_fonts_the_art_in_its_colours_and_the_centres_name(
-        self,
-    ):
-        self.assertEqual(
-            self.theme["brand/tokens.css"], (brand.FOLDER / "tokens.css").read_bytes()
-        )
-        self.assertEqual(
-            self.theme["brand/nunito-sans.woff2"],
-            (brand.FOLDER / "nunito-sans.woff2").read_bytes(),
-        )
-        self.assertIn(
-            '@import url("../../brand/tokens.css")',
-            self.theme["core/css/server.css"].decode(),
-        )
-        self.assertEqual(
-            self.theme["core/css/site.css"].decode(),
-            ':root { --aps-establishment: "CESFAM Doctor Juan Pérez"; }\n',
-        )
-        for art in (
-            "core/img/logo.svg",
-            "core/img/logoheader.svg",
-            "brand/favicon.svg",
-        ):
-            self.assertTrue(self.theme[art].startswith(b"<svg"), art)
-            self.assertNotIn(b"var(--aps-", self.theme[art], art)
-            self.assertIn(TOKENS["--aps-logo-gold"].encode(), self.theme[art], art)
-        self.assertIn(TOKENS["--aps-violet"].encode(), self.theme["brand/favicon.svg"])
-
-    def test_theming_says_aps_conecta_gestion_in_the_token_files_colours_with_the_themes_logo(
-        self,
-    ):
-        theming = self.suite.apps["theming"]
-        self.assertEqual(self.suite.system["theme"], "apsconecta")
-        named = ("name", "productName", "primary_color", "background_color")
-        self.assertEqual(
-            {key: theming.get(key) for key in named},
-            {
-                "name": SUITE,
-                "productName": SUITE,
-                "primary_color": TOKENS["--aps-violet"],
-                "background_color": TOKENS["--aps-violet-dark"],
-            },
-        )
-        self.assertEqual(
-            [
-                theming.get(f"{image}Mime")
-                for image in ("logo", "logoheader", "favicon", "background")
-            ],
-            ["image/svg+xml"] * 3 + ["backgroundColor"],
-        )
-        self.assertEqual(
-            (self.suite.system["enforce_theme"], theming["disable-user-theming"]),
-            ("light", True),
-        )
-
-    def test_theming_takes_the_motto_as_its_slogan(self):
-        self.assertEqual(self.suite.apps["theming"]["slogan"], MOTTO)
-
-    def test_the_theme_carries_the_lost_password_help_page_naming_the_centre(self):
-        self.assertIn("CESFAM Doctor Juan Pérez", self.theme[HELP_PAGE].decode())
-
-    def test_the_theme_names_the_suite_its_address_and_the_motto_on_nextclouds_legacy_screens(
-        self,
-    ):
-        defaults = self.theme["defaults.php"].decode()
-        for named in (SUITE, "https://apsconecta.cl", MOTTO):
-            self.assertIn(named, defaults)
-        self.assertNotIn("nextcloud.com", defaults)
-
-    def test_lost_password_opens_the_help_page_on_the_suites_direccion(self):
-        self.assertEqual(self.suite.system["lost_password_link"], HELP_LINK)
-
-    def test_nextclouds_announcements_slides_survey_support_help_signup_and_update_banners_are_off(
-        self,
-    ):
-        self.assertEqual(
-            {app: self.suite.apps[app]["enabled"] for app in OFF},
-            dict.fromkeys(OFF, "no"),
-        )
-        self.assertLessEqual(
-            {
-                "knowledgebaseenabled": False,
-                "simpleSignUpLink.shown": False,
-                "updatechecker": False,
-                "skeletondirectory": "",
-                "customclient_ios_appid": "",
-            }.items(),
-            self.suite.system.items(),
-        )
-        self.assertNotIn("nextcloud.com", self.suite.apps["theming"]["url"])
-
-    def test_text_overrides_say_aps_conecta_gestion_where_nextclouds_spanish_names_the_suite_nextcloud(
-        self,
-    ):
-        texts = {
-            path: json.loads(data)["translations"]
-            for path, data in self.theme.items()
-            if path.endswith("/l10n/es.json")
-        }
-        self.assertLessEqual(
-            {
-                "core/l10n/es.json",
-                "apps/settings/l10n/es.json",
-                "custom_apps/spreed/l10n/es.json",
-                "custom_apps/files_antivirus/l10n/es.json",
-                "custom_apps/fulltextsearch/l10n/es.json",
-                "custom_apps/eurooffice/l10n/es.json",
-            },
-            set(texts),
-        )
-        said = [
-            value for translations in texts.values() for value in translations.values()
-        ]
-        self.assertFalse([value for value in said if "Nextcloud" in str(value)])
-        calendar = texts["custom_apps/calendar/l10n/es.json"].values()
-        unshipped = re.compile(r"\b(tareas|deck)\b", re.IGNORECASE)  # gestion-aio#157
-        self.assertFalse([value for value in calendar if unshipped.search(value)])
-        welcome = [
-            v
-            for k, v in texts["custom_apps/spreed/l10n/es.json"].items()
-            if k.startswith("# Welcome to")
-        ]
-        self.assertTrue(
-            welcome and welcome[0].startswith("# Bienvenido/a a Talk"), welcome
-        )
-
-    def test_the_browser_texts_are_built_once_the_theme_is_in_place(self):
-        self.assertIn("apsconecta", self.suite.texts_built[-1]["themes"])
-
-    def test_everyones_personal_settings_link_the_source_code_and_its_licence(self):
-        notice = self.theme[
-            "apps/settings/templates/settings/personal/development.notice.php"
-        ].decode()
-        self.assertIn('href="https://github.com/APS-Conecta/gestion-aio"', notice)
-        self.assertIn('href="https://www.gnu.org/licenses/agpl-3.0.html"', notice)
-        self.assertNotIn("nextcloud.com", notice)
 
 
 class CustomMenu(InstallTest):

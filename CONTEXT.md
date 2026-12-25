@@ -39,19 +39,23 @@ The Nextcloud app of this repo (aps/suite), built into our thin Nextcloud image 
 administrator reaches it; its OCS API reports the Suite release's version. Its admin section is «Administración de la
 suite», where an administrator manages the suite in one place. A step of it that fails holds back no other: the wizard
 names it, Nextcloud's «Vista general» shows it to an administrator, and it runs again at the next update or with
-«Reintentar».
+«Reintentar». «Vista general» also warns an administrator when ClamAV is on by AIO's switch and the antivirus app is off
+or ClamAV does not answer.
 
 **Suite answers**:
 What the install wizard hands to the Suite app as its app configuration before the Suite app's pending steps run, one
 key each: `timezone`; the «Centro» answers `centre_code` (the DEIS code), `centre_type` (the register's type),
 `centre_comuna_cut` (the comuna's CUT) and `centre_short_name`; `address`, the Dirección; `teams`, the teams declared on
 «Equipos», each with its Team group's id, and `components`, the Components turned on by AIO's switch, both as JSON;
-`menu_color`, the brand's dark violet; and, at an upgrade, `search_index`, `built`: the server has its first search
+`menu_color`, the brand's dark violet; `theming`, the suite's name, address, motto and colours as Nextcloud's theming
+takes them, as JSON; and, at an upgrade, `search_index`, `built`: the server has its first search
 index. The establishment step (`0009-establishment`) turns the «Centro» answers into Estadística's `deis_code`,
 `establishment_type` and `comuna_cut` and Recursos Humanos' `establishment`, and keeps what an administrator changed
 afterwards. The groups step (`0011-groups`) runs every time: it makes each group that is missing, the fixed ones of
-`aps/suite/lib/groups.json` and the Team groups of `teams`, and keeps a group name an administrator changed. A server
-whose install handed over no «Centro» keeps the settings and the groups it holds.
+`aps/suite/lib/groups.json` and the Team groups of `teams`, and keeps a group name an administrator changed. The theme
+step (`0012-theme`) runs every time too: it sets the brand again and writes the establishment's name into the theme from
+its own setting `establishment_name`, which is `centre_short_name` until an administrator changes it. A server whose
+install handed over no «Centro» or no `theming` keeps the settings, the groups and the look it holds.
 
 **Release candidate** (candidata):
 A Suite release before its clean-machine acceptance run: a pre-release under its version, never «Latest». It becomes the
@@ -108,8 +112,9 @@ The person who runs the install.
 
 **Repair command** (comando de reparación, `sudo aps-conecta`):
 The one command the installer leaves on the server: it says whether the suite, its address, its disks and its last
-backup are well, and offers a restart. With `disco` it prepares a new Backup disk. The server keeps only its launcher;
-what it runs ships in the mastercontainer's image.
+backup are well, and offers a restart, unless the night or the start without the server's graphics card has the suite
+already. With `disco` it prepares a new Backup disk. The server keeps only its launcher; what it runs ships in the
+mastercontainer's image.
 
 **Provisionador**:
 The single web wizard that runs the install, opened through the one-time link. A test build's first asks «Instalación
@@ -208,10 +213,10 @@ The connector's `default_completion_model_id` holds the Model in use: its tag, o
 builds with this server's CPUs as its thread count.
 
 **Speech model** (modelo de voz):
-NVIDIA's Parakeet TDT 0.6B v3 (8-bit), the suite's one speech-to-text model, served on the CPU by our own image
-(`aps/images/speech`), which each Suite release builds for amd64 and arm64 and pins by digest. «IA» runs it as
-our «speech» community container beside Ollama, on a server with 14 GiB of memory or more; below that the step skips
-it and the install summary says why.
+Parakeet Ultra (8-bit), NVIDIA's Parakeet TDT 0.6B v3 as Moondream trained it further, the suite's one speech-to-text
+model, served on the CPU by our own image (`aps/images/speech`), which each Suite release builds for amd64 and arm64
+and pins by digest. «IA» runs it as our «speech» community container beside Ollama, on a server with 14 GiB of memory or
+more; below that the step skips it and the install summary says why.
 
 **Files disk** (disco de archivos):
 The disk the staff's files live on, chosen on «Almacenamiento» until «Instalar»: by default the one with the most free

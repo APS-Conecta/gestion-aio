@@ -5,25 +5,25 @@
 #   gestion-aio-<tag>.tar.gz          the bundle: VERSION, images.lock (every image the release runs, by digest),
 #                                     services.json, the mastercontainer's start, the bootstrap's committed copy (the
 #                                     Provisionador reads the disk floors there and won't start without it), the
-#                                     Provisionador, the fixed groups it reads (the Suite app's), the DEIS register, the
-#                                     brand and the theme;
+#                                     Provisionador, the fixed groups it reads (the Suite app's), the DEIS register and
+#                                     the brand;
 #                                     a test build's also trusted-cacerts/, Let's Encrypt's staging roots, one per file
 #   install.sh                        the stable-name bootstrap, with the tag and bundle checksum filled in
 #   gestion-aio-<tag>-install.sh      the same bootstrap under its versioned name
 #   SHA256SUMS                        checksums of the three
 # Usage: package.sh <tag> <mastercontainer image@digest> <nextcloud image@digest> <caddy image@digest>
-#                   <speech image@digest> <borgbackup image@digest> <out-dir>
+#                   <speech image@digest> <borgbackup image@digest> <address image@digest> <out-dir>
 set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
-[ "$#" -eq 7 ] || { echo "usage: $0 <tag> <mastercontainer-ref> <nextcloud-ref> <caddy-ref> <speech-ref> <borgbackup-ref> <out-dir>" >&2; exit 2; }
-tag=$1 mastercontainer=$2 nextcloud=$3 caddy=$4 speech=$5 borgbackup=$6 out=$7
+[ "$#" -eq 8 ] || { echo "usage: $0 <tag> <mastercontainer-ref> <nextcloud-ref> <caddy-ref> <speech-ref> <borgbackup-ref> <address-ref> <out-dir>" >&2; exit 2; }
+tag=$1 mastercontainer=$2 nextcloud=$3 caddy=$4 speech=$5 borgbackup=$6 address=$7 out=$8
 bundle="gestion-aio-$tag.tar.gz"
 
 stage="$(mktemp -d)"
 trap 'rm -rf "$stage"' EXIT
 printf '%s\n' "$tag" > "$stage/VERSION"
 {
-  printf '%s\n' "$mastercontainer" "$nextcloud" "$caddy" "$speech" "$borgbackup"
+  printf '%s\n' "$mastercontainer" "$nextcloud" "$caddy" "$speech" "$borgbackup" "$address"
   jq -r '.aio_services_v1[] | select(.image_tag | startswith("sha256:")) | "\(.image)@\(.image_tag)"' php/containers.json
 } > "$stage/images.lock"
 # The one choice between test builds and releases: a test build claims names under ci.gestion.apsconecta.cl from
@@ -47,7 +47,7 @@ jq -n --arg url "$url" --arg suffix "$suffix" --arg acme_ca "$acme_ca" --argjson
 mkdir -p "$out"
 tar --sort=name --owner=0 --group=0 --numeric-owner --mtime=@0 --exclude='test_*.py' -czf "$out/$bundle" \
   -C "$stage" VERSION images.lock services.json "${trusted[@]}" \
-  -C "$PWD/aps" bootstrap/install.sh bootstrap/mastercontainer.sh command/launcher.sh provisionador deis brand theme \
+  -C "$PWD/aps" bootstrap/install.sh bootstrap/mastercontainer.sh command/launcher.sh provisionador deis brand \
   suite/lib/groups.json
 sha="$(sha256sum "$out/$bundle" | cut -d ' ' -f 1)"
 sed -e "s|^RELEASE_TAG=\"\"$|RELEASE_TAG=\"$tag\"|" \
