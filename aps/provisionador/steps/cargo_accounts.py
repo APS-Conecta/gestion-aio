@@ -7,14 +7,15 @@ directorate's passwords are out of their reach; no other account is a group admi
 administrators made after «Listo» (`steps.kept`). An account that exists keeps its password, and an account is in the
 cargo groups (teams.ROLES) of its own cargo alone."""
 
+import json
+
 import teams
 
 import steps
 from steps import passwords
-from steps.groups import members
 
 NAME = "Cuentas de cargo"
-NEEDS = ("groups",)
+NEEDS = ("suite_steps",)
 MISSING = (
     "Estas cuentas de cargo no existen o no están en sus grupos: {}. Presiona «Reintentar»; si vuelve a "
     "ocurrir, contacta a APS Conecta."
@@ -25,6 +26,12 @@ GROUP_ADMINS = (
     "unidad, solo de su equipo): {}. Presiona «Reintentar»; si vuelve a ocurrir, contacta a APS Conecta."
 )
 KIND = "group_admins"  # in the record: the groups each cargo account was made a group admin of, by its username
+
+
+def members(suite):
+    """Each group's members, by the group's id."""
+    held = json.loads(suite.occ("group:list", "--info", "--output=json")) or {}
+    return {group: info["users"] for group, info in held.items()}
 
 
 def declared_admins(context):

@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """Behaviour of the static gates and the release bundle, driven through their command lines."""
 
+import hashlib
 import http.server
 import json
 import os
@@ -17,6 +18,7 @@ import threading
 import unittest
 from pathlib import Path
 from typing import ClassVar
+from unittest import mock
 
 GATES = Path(__file__).resolve().parent
 REPO = GATES.parents[1]
@@ -518,6 +520,29 @@ class NovedadesNotes(unittest.TestCase):
         self.assertIn("- Primera para el personal.", out)
         self.assertIn("- Segunda para administradores.", out)
         self.assertNotIn("de antes", out)
+
+    def test_a_file_like_a_deleted_one_is_in_the_notes_and_a_renamed_one_is_not(self):
+        line = "Novedades: Ahora puede ver en la agenda de su equipo las horas de cada persona"
+        self.repo.write(
+            {
+                "aps/novedades/deleted.txt": f"{line} libres.\n",
+                "aps/novedades/renamed.txt": "Administración: La copia avisa.\n",
+            }
+        )
+        self.repo.commit()
+        self.repo.delete("aps/novedades/deleted.txt")
+        self.repo.delete("aps/novedades/renamed.txt")
+        self.repo.write(
+            {
+                "aps/novedades/similar.txt": f"{line} ocupadas.\n",
+                "aps/novedades/moved.txt": "Administración: La copia avisa.\n",
+            }
+        )
+        self.repo.commit()
+        out = self.notes("HEAD~1")
+        self.assertIn("ocupadas.", out)
+        self.assertNotIn("libres.", out)
+        self.assertNotIn("La copia avisa.", out)
 
     def test_with_no_previous_release_every_line_is_in_the_notes(self):
         self.assertIn("- Una línea de antes.", self.notes(""))
@@ -1129,9 +1154,9 @@ class AioStartAnswer(unittest.TestCase):
     once AIO writes another text, the gates fail instead of the install's log going quiet."""
 
     def test_aio_writes_before_each_image_download_the_text_the_suite_port_reads(self):
-        text = runpy.run_path(str(REPO / "aps" / "provisionador" / "suite.py"))[
-            "DOWNLOADING"
-        ]
+        port = REPO / "aps" / "provisionador" / "suite.py"
+        with mock.patch("sys.path", [str(port.parent), *sys.path]):
+            text = runpy.run_path(str(port))["DOWNLOADING"]
         pull = (REPO / "php" / "src" / "Docker" / "DockerActionManager.php").read_text(
             encoding="utf-8"
         )
@@ -1612,6 +1637,7 @@ class ReleaseBundle(unittest.TestCase):
                 "deis",
                 "brand",
                 "theme",
+                "suite",
             },
         )
         self.assertLessEqual(
@@ -1619,6 +1645,7 @@ class ReleaseBundle(unittest.TestCase):
                 "bootstrap/install.sh",
                 "bootstrap/mastercontainer.sh",
                 "command/launcher.sh",
+                "suite/lib/groups.json",
             },
             set(files),
         )
@@ -2754,15 +2781,23 @@ class BootstrapRefusals(unittest.TestCase):
     )
 
     def bootstrap(
-        self, answers, holds=(), dri=False, files=None, command=("install.sh",)
+        self,
+        answers,
+        holds=(),
+        dri=False,
+        files=None,
+        command=("install.sh",),
+        served=False,
     ):
         """The exit code, the output and the calls made of the release's install.sh, with `answers` as
         {call: (exit code, output)} (nothing answers a call that fails loudly); `holds` names files the server already
         holds, with their text, under the install folder, where the bundle's mastercontainer start always is; `dri`,
         whether the server has render devices; `files`, the staff's files folder the Provisionador stored; `command`,
-        what runs, relative to the test's own directory; and what that folder's parent holds afterwards besides the
-        test's own files."""
-        tmp = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        what runs, relative to the test's own directory; `served`, whether the release's bundle can be downloaded; and
+        what that folder's parent holds afterwards besides the test's own files. `self.server` is the test's own
+        directory, for `run_again`."""
+        tmp = self.server = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        (tmp / "units").mkdir()
         if dri:
             (tmp / "dri").mkdir()
         if files:
@@ -2796,12 +2831,29 @@ class BootstrapRefusals(unittest.TestCase):
             for old, new in replaced:
                 self.assertEqual(text.count(old), 1, old)
                 text = text.replace(old, new)
+            text = text.replace("/etc/systemd/system/", f"{tmp}/units/")
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_text(text, encoding="utf-8")
-        for name, content in holds:
-            path = tmp / "gestion" / name
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(content, encoding="utf-8")
+        if served:
+            bundled = {
+                "VERSION": f"{self.TAG}\n",
+                "images.lock": f"{self.DIGEST}\n",
+                "provisionador/provisionador.py": "",
+            }
+            write(tmp / "gestion", bundled)
+            (tmp / "release").mkdir()
+            bundle = tmp / "release" / f"gestion-aio-{self.TAG}.tar.gz"
+            with tarfile.open(bundle, "w:gz") as tar:
+                tar.add(tmp / "gestion", arcname=".")
+            script = (tmp / "install.sh").read_text(encoding="utf-8")
+            checksum = hashlib.sha256(bundle.read_bytes()).hexdigest()
+            write(tmp, {"install.sh": script.replace("0" * 64, checksum)})
+        write(tmp / "gestion", dict(holds))
+        return self.run_again(answers, command)
+
+    def run_again(self, answers, command=("install.sh",)):
+        """`command` on the server the last `bootstrap` left, with these `answers`; it returns what `bootstrap` does."""
+        tmp = self.server
         answers = {
             call.replace("@DIR@", str(tmp)): value for call, value in answers.items()
         }
@@ -2819,14 +2871,17 @@ class BootstrapRefusals(unittest.TestCase):
             "esac",
             "",
         ]
-        (tmp / "bin").mkdir()
-        faked = ("docker", "id", "curl", "python3", "systemctl", "qrencode") + (
-            ("df",) if any(call.startswith("df ") for call in answers) else ()
+        (tmp / "bin").mkdir(exist_ok=True)
+        served = (tmp / "release").exists()
+        faked = (
+            ("docker", "id", "python3", "systemctl", "qrencode")
+            + (() if served else ("curl",))  # the host's own, for a served bundle
+            + (("df",) if any(call.startswith("df ") for call in answers) else ())
         )  # the host's own df, unless the case answers it
         for name in faked:
             (tmp / "bin" / name).write_text("\n".join(fake), encoding="utf-8")
             (tmp / "bin" / name).chmod(0o755)
-        (tmp / "calls").touch()
+        (tmp / "calls").write_text("", encoding="utf-8")
         r = subprocess.run(
             [shutil.which("bash"), str(tmp / command[0]), *command[1:]],
             capture_output=True,
@@ -2835,11 +2890,13 @@ class BootstrapRefusals(unittest.TestCase):
             env={
                 "PATH": f"{tmp / 'bin'}:{os.environ['PATH']}",
                 "CALLS": str(tmp / "calls"),
+                **({"GESTION_DOWNLOAD_URL": f"file://{tmp}/release"} if served else {}),
             },
         )
         made = sorted(
             {p.name for p in tmp.iterdir()}
             - {"install.sh", "bin", "calls", "gestion", "dri", "files-folder"}
+            - {"units", "release"}
         )
         return (
             r.returncode,
@@ -2928,6 +2985,17 @@ class BootstrapRefusals(unittest.TestCase):
             any(call.startswith("curl -fsSL --retry 3 -o ") for call in calls), calls
         )
 
+    def upgrade_answers(self, run, answer):
+        """What the mastercontainer's start through the `docker run` call `run` answers, and `answer` as the upgrade's."""
+        return {
+            f"docker pull --quiet {self.DIGEST}": (0, ""),
+            f"docker tag {self.DIGEST} {self.IMAGE}:{self.CHANNEL}": (0, ""),
+            "docker rm -f nextcloud-aio-mastercontainer": (0, ""),
+            run: (0, ""),
+            "systemctl stop aps-provisionador.service": (0, ""),
+            "python3 @DIR@/gestion/provisionador/provisionador.py upgrade": answer,
+        }
+
     def test_a_server_with_render_devices_mounts_their_folder_in_the_mastercontainer(
         self,
     ):
@@ -2939,12 +3007,7 @@ class BootstrapRefusals(unittest.TestCase):
         answers = {
             self.INSPECT: (1, ""),
             self.VOLUME: (0, "[]"),
-            f"docker pull --quiet {self.DIGEST}": (0, ""),
-            f"docker tag {self.DIGEST} {self.IMAGE}:{self.CHANNEL}": (0, ""),
-            "docker rm -f nextcloud-aio-mastercontainer": (0, ""),
-            run: (0, ""),
-            "systemctl stop aps-provisionador.service": (0, ""),
-            "python3 @DIR@/gestion/provisionador/provisionador.py upgrade": (1, ""),
+            **self.upgrade_answers(run, (1, "")),
         }
         code, out, calls, _made = self.bootstrap(
             answers,
@@ -2968,14 +3031,8 @@ class BootstrapRefusals(unittest.TestCase):
         answers = {
             self.INSPECT: (1, ""),
             self.VOLUME: (0, "[]"),
-            f"docker pull --quiet {self.DIGEST}": (0, ""),
-            f"docker tag {self.DIGEST} {self.IMAGE}:{self.CHANNEL}": (0, ""),
-            "docker rm -f nextcloud-aio-mastercontainer": (0, ""),
-            self.RUN: (0, ""),
-            "systemctl stop aps-provisionador.service": (0, ""),
-            "python3 @DIR@/gestion/provisionador/provisionador.py upgrade": (
-                1,
-                "La instalación de este servidor no terminó...",
+            **self.upgrade_answers(
+                self.RUN, (1, "La instalación de este servidor no terminó...")
             ),
         }
         code, out, calls, made = self.bootstrap(
@@ -2997,6 +3054,41 @@ class BootstrapRefusals(unittest.TestCase):
         self.assertIn("no se pudo preparar la actualización", out)
         self.assertEqual(made, [])
 
+    def test_the_same_release_finishes_an_upgrade_that_failed_and_then_changes_nothing(
+        self,
+    ):
+        stop = "systemctl stop aps-provisionador.service"
+        upgrade = "python3 @DIR@/gestion/provisionador/provisionador.py upgrade"
+        pull = f"docker pull --quiet {self.DIGEST}"
+        answers = {
+            self.INSPECT: (0, f"{self.IMAGE}:{self.CHANNEL}"),
+            **self.upgrade_answers(self.RUN, (0, "")),
+        }  # nothing answers past the upgrade, so each run ends at the Provisionador's start
+        retaken = {self.INSPECT: (1, ""), self.VOLUME: (0, "[]")}
+        for failure, version, first in (
+            ("the suite's stop", "v1.0.0", {upgrade: (1, "")}),
+            ("the mastercontainer's download", "v1.0.0", {pull: (1, "")}),
+            ("a retaken upgrade", self.TAG, {**retaken, upgrade: (1, "")}),
+        ):
+            with self.subTest(failure=failure):
+                code, out, _calls, _made = self.bootstrap(
+                    answers | first, holds=(("VERSION", f"{version}\n"),), served=True
+                )
+                self.assertEqual(code, 1, out)
+                self.assertIn("vuelve a ejecutar el instalador.", out)
+                _code, out, calls, _made = self.run_again(answers)
+                ran = upgrade.replace("@DIR@", str(self.server))
+                self.assertEqual(
+                    [c for c in calls if c in (self.RUN, stop, ran)],
+                    [self.RUN, stop, ran],
+                    out,
+                )
+                self.assertIn(f"La suite se actualiza a {self.TAG}.", out)
+                _code, out, calls, _made = self.run_again(answers)
+                self.assertEqual(
+                    calls, ["id -u", self.INSPECT, "systemctl daemon-reload"], out
+                )
+
     def started(self, files=None, command=("install.sh",)):
         """The `docker run` calls of a mastercontainer start, through an upgrade the bootstrap cut short or through
         `command`, on a server whose Provisionador stored the staff's files folder `files`, or none."""
@@ -3009,12 +3101,7 @@ class BootstrapRefusals(unittest.TestCase):
         answers = {
             self.INSPECT: (1, ""),
             self.VOLUME: (0, "[]"),
-            f"docker pull --quiet {self.DIGEST}": (0, ""),
-            f"docker tag {self.DIGEST} {self.IMAGE}:{self.CHANNEL}": (0, ""),
-            "docker rm -f nextcloud-aio-mastercontainer": (0, ""),
-            run: (0, ""),
-            "systemctl stop aps-provisionador.service": (0, ""),
-            "python3 @DIR@/gestion/provisionador/provisionador.py upgrade": (1, ""),
+            **self.upgrade_answers(run, (1, "")),
         }
         _code, out, calls, _ = self.bootstrap(
             answers,

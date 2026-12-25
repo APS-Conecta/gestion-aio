@@ -39,6 +39,18 @@ $container->set(Guard::class, function () use ($responseFactory) {
     return $guard;
 });
 
+// The suite's token-checked routes answer before any session or middleware: the token comes from a header, never the URL.
+// The path is compared as it came: parse_url reads //x/api/aps/settings as the host x, and Caddy keeps only the plain path off the published port.
+if (($_SERVER['REQUEST_METHOD'] ?? '') === 'GET' && strtok($_SERVER['REQUEST_URI'] ?? '', '?') === '/api/aps/settings') {
+    $settings = $container->get(\AIO\Controller\ApsSuiteController::class)->ReadSettings($_SERVER['HTTP_X_APS_TOKEN'] ?? '');
+    http_response_code($settings === null ? 401 : 200);
+    if ($settings !== null) {
+        header('Content-Type: application/json');
+        echo json_encode($settings);
+    }
+    exit;
+}
+
 // Register Middleware To Be Executed On All Routes
 session_start([
     "name" => "__Host-Http-PHPSESSID", // Set cookie prefix to prevent other pages from overwriting this cookie. See https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Set-Cookie#cookie_prefixes
