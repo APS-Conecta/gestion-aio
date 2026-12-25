@@ -59,10 +59,11 @@
           <ul class="progress" id="copies-disks" aria-label="Discos conectados a este servidor"></ul>
           <ul class="progress">
             <li><label><input type="radio" name="copies" value="folder"><strong>Una carpeta de este servidor</strong></label></li>
+            <li><label><input type="radio" name="copies" value="ssh"><strong>Otro computador (SSH)</strong></label></li>
           </ul>
           <label id="copies-folder-field" hidden>Carpeta<input id="copies-folder" spellcheck="false"></label>
         </fieldset>
-        <label class="copies-key">Clave de las copias<input id="copies-key" autocomplete="off" autocapitalize="none" spellcheck="false"></label>
+        <label class="copies-key" id="copies-key-field">Clave de las copias<input id="copies-key" autocomplete="off" autocapitalize="none" spellcheck="false"></label>
         <div class="actions">
           <button type="submit" class="primary" id="copies-look">Buscar las copias</button>
           <button type="button" id="copies-disks-again">Volver a buscar discos</button>
@@ -77,6 +78,7 @@
         <form id="restore-copy" method="post" hidden>
           <h2>Disco para los archivos del personal</h2>
           <ul class="progress" id="restore-files" aria-label="Discos para los archivos del personal"></ul>
+          <p id="restore-download" hidden></p>
           <ul class="choices confirm"><li><label><input type="checkbox" id="restore-lost"><strong id="restore-loses"></strong></label></li></ul>
           <div class="actions"><button type="submit" class="primary" id="restore-start">Restaurar esta copia</button></div>
           <p class="message" id="restore-status" role="status"></p>
@@ -183,11 +185,14 @@
           <label>Usuario<input id="ssh-user" autocomplete="off"></label>
           <label>Carpeta<input id="ssh-folder" autocomplete="off" placeholder="Por ejemplo: /srv/copias/aps-conecta"></label>
         </div>
-        <p class="muted" id="ssh-key-note" hidden>Agrega esta clave pública de AIO a ~/.ssh/authorized_keys del usuario
-          en el otro computador; un servicio de copias con Borg la pide al crear el repositorio:</p>
+        <p class="muted" id="ssh-key-note" hidden>Agrega esta línea, la clave pública de este servidor, a
+          ~/.ssh/authorized_keys del usuario en el otro computador si aún no está; en un servicio de copias con Borg,
+          agrégala a las claves de su cuenta:</p>
         <code id="ssh-key"></code>
-        <div class="actions"><button type="button" id="ssh-test">Probar la conexión</button></div>
-        <p class="message" id="ssh-status" role="status"></p>
+        <div id="ssh-check">
+          <div class="actions"><button type="button" id="ssh-test">Probar la conexión</button></div>
+          <p class="message" id="ssh-status" role="status"></p>
+        </div>
       </fieldset>
       <p class="message error" id="storage-warning" hidden></p>
       <p class="message" id="storage-status" role="status"></p>

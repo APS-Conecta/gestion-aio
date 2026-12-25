@@ -81,14 +81,19 @@ MOUNT_FAILED = (
     "ocurrir, contacta a APS Conecta."
 )
 UNMOUNT_FAILED = "El disco {} sigue montado en {}. Pide ayuda a APS Conecta."
-REMOTE = {  # why another computer can't take AIO's backup, as Borg and SSH answer it
+REMOTE = {  # why another computer can't take AIO's backup or give its copies, as Borg and SSH answer it
     "unreachable": (
         "El otro computador no responde por SSH en {host}, puerto {port}. Revisa su nombre o dirección, su "
         "puerto y que esté encendido y conectado, y vuelve a probar."
     ),
     "key": (
-        "El otro computador no acepta la clave de AIO para el usuario {user}. Agrega la clave pública de AIO, "
-        "que «Almacenamiento» muestra, a ~/.ssh/authorized_keys de ese usuario y vuelve a probar."
+        "El otro computador no acepta la clave de este servidor para el usuario {user}. Agrega la línea que el "
+        "asistente muestra junto a los datos de ese computador a ~/.ssh/authorized_keys de ese usuario y vuelve a "
+        "probar."
+    ),
+    "changed": (
+        "El computador que responde en {host} no se identifica como antes, y la conexión se detuvo: podría ser otro en "
+        "su lugar. Pregunta a quien lo administra si lo cambió o lo reinstaló, y contacta a APS Conecta."
     ),
     "borg": (
         "El otro computador responde, pero no tiene Borg instalado para el usuario {user}. Instala Borg en él y "
@@ -98,26 +103,59 @@ REMOTE = {  # why another computer can't take AIO's backup, as Borg and SSH answ
         "La carpeta {folder} del otro computador no se puede usar: no se puede escribir en ella o ya guarda "
         "otros archivos. Elige otra carpeta y vuelve a probar."
     ),
+    "empty": (
+        "El otro computador responde, pero en su carpeta {folder} no hay copias que el usuario {user} pueda abrir: no "
+        "existe, está vacía, guarda otra cosa o no le da acceso. Revisa el usuario y la carpeta en la hoja de "
+        "recuperación."
+    ),
 }
 
 
+def remote_failure(said):
+    """Why the other computer did not do what Borg asked over SSH, a key of REMOTE, by what both printed: "empty" when
+    there is no repository to open, "folder" for any other reason of Borg's."""
+    said = said.lower()  # SSH's own failures first: Borg asks «Is borg working on the server?» after any of them
+    return next(
+        (why for why, signs in REMOTE_SIGNS if any(sign in said for sign in signs)),
+        "folder",
+    )
+
+
 def remote_refusal(why, repo):
-    """The Spanish reason, as Unreachable, why the other computer can't take AIO's backup: why, a key of REMOTE."""
+    """The Spanish reason, as RemoteRefusal, why the other computer can't take AIO's backup or give its copies: why, a
+    key of REMOTE."""
     user, host, port, folder = re.fullmatch(
         r"ssh://([^@]+)@([^:]+):(\d+)(/.*)", repo
     ).groups()
-    return Unreachable(
+    return RemoteRefusal(
         REMOTE[why].format(user=user, host=host, port=port, folder=folder)
     )
 
 
-# What SSH says when the other computer can't be reached at all.
-UNREACHABLE_SIGNS = (
-    "connection refused",
-    "could not resolve",
-    "no route to host",
-    "timed out",
-    "network is unreachable",
+# What SSH and Borg say of each failure, in lower case.
+REMOTE_SIGNS = (
+    ("key", ("permission denied (publickey",)),
+    ("changed", ("host key verification failed",)),
+    (
+        "unreachable",
+        (
+            "connection refused",
+            "could not resolve",
+            "no route to host",
+            "timed out",
+            "network is unreachable",
+        ),
+    ),
+    ("borg", ("command not found", "borg: not found", "is borg working")),
+    (
+        "empty",
+        (
+            "does not exist",
+            "is not a valid repository",
+            "path not allowed",
+            "permission denied: '",
+        ),
+    ),
 )
 UNWRITABLE = (
     "No se pudo escribir en {}, el destino de la copia de seguridad. Revisa que el disco esté conectado y "
@@ -199,7 +237,17 @@ AIO_BACKUP_TIME = (
 )
 # AIO's key for remote backups, as its borg container sees the mastercontainer's volume (Containers/borgbackup/start.sh)
 AIO_VOLUME = "/nextcloud_aio_volumes/nextcloud_aio_mastercontainer"
+AIO_IN_BORG = f"nextcloud_aio_mastercontainer:{AIO_VOLUME}"  # that volume there, as `docker run` mounts it
 BORG_KEY = f"{AIO_VOLUME}/data/id_borg"
+# How each computer AIO's key was tried on identified itself; named as the key is, a restore leaves it alone too.
+BORG_HOSTS = f"{BORG_KEY}.hosts"
+# SSH as Borg runs it in the thin Borg image: a computer is taken as it identifies itself the first time and refused once
+# that changes. SSH says its failures on the container's own stderr, for Borg may end before it passes them on.
+BORG_RSH = (
+    f"ssh -E /proc/1/fd/2 -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile={BORG_HOSTS} -o BatchMode=yes "
+    f"-o ConnectTimeout=20 -i {BORG_KEY}"
+)
+BORG_HOME = "nextcloud_aio_backup_cache:/root"  # the home of AIO's borg container, and with it what its SSH knows
 IMAGES = (
     Path(__file__).resolve().parent.parent / "images.lock"
 )  # the bundle's pins, the thin Borg image among them
@@ -367,6 +415,10 @@ class Unreachable(Exception):
 
     def __init__(self, message=UNREACHABLE):
         super().__init__(message)
+
+
+class RemoteRefusal(Unreachable):
+    """The other computer does not take AIO's backup or give its copies; the Spanish message says why."""
 
 
 class Restored(Exception):
@@ -1632,28 +1684,12 @@ class Suite:
         env = {
             "BORG_REPO": repo,
             "BORG_PASSPHRASE": passphrase,
-            "BORG_RSH": f"ssh -o StrictHostKeyChecking=accept-new -o BatchMode=yes -o ConnectTimeout=20 "
-            f"-i {BORG_KEY}",
+            "BORG_RSH": BORG_RSH,
         }
         answer = self.borg("borg", "info", env=env, failed=None)
         if answer is None:
             return True
-        said = answer.lower()  # SSH's own failures first: Borg asks «Is borg working on the server?» after any of them
-        why = (
-            "key"
-            if "permission denied (publickey" in said
-            else "unreachable"
-            if any(sign in said for sign in UNREACHABLE_SIGNS)
-            else "borg"
-            if any(
-                sign in said
-                for sign in ("command not found", "borg: not found", "is borg working")
-            )
-            else None
-            if "does not exist" in said or "is not a valid repository" in said
-            else "folder"
-        )
-        if why:
+        if (why := remote_failure(answer)) != "empty":
             raise remote_refusal(why, repo)
         if (
             self.borg(
@@ -1713,12 +1749,13 @@ class Suite:
             print(f"{command[0]} in AIO's borg image: {error}", file=sys.stderr)
             raise Unreachable(failed) from error
 
-    def borg(self, *command, env=None, failed=None, timeout=600):
-        """A command in the thin Borg image, with the mastercontainer's volume where AIO's borg container has it. None
-        when it succeeds, what it printed when it fails and `failed` is None, Unreachable with `failed` otherwise."""
+    def borg(self, *command, env=None, failed=None, timeout=600, volumes=()):
+        """A command in the thin Borg image, with the mastercontainer's volume where AIO's borg container has it, and any
+        of `volumes` besides. None when it succeeds, what it printed when it fails and `failed` is None, Unreachable with
+        `failed` otherwise."""
         run = self._borg_run(
             command,
-            ("--volume", f"nextcloud_aio_mastercontainer:{AIO_VOLUME}"),
+            [part for held in (AIO_IN_BORG, *volumes) for part in ("--volume", held)],
             env or {},
             failed or SUITE_DOWN,
             timeout,
@@ -1739,7 +1776,8 @@ class Suite:
         goes afterwards, and AIO forgets the copies and their key. `place` is a folder's path or a disk as `disks` lists
         it: one nobody mounted is mounted read-only, replaying no journal, and unmounted again. The copies are in the
         first of its `folders` that exists. Unopened when none does, as another program's place when it holds anything
-        and as an empty one otherwise, or when AIO holds a backup container of its own page's doing."""
+        and as an empty one otherwise, or when AIO holds a backup container of its own page's doing. A repository on
+        another computer is its own view: nothing is mounted."""
         if VIEW.exists():
             self.close_copies_view()
         elif self._there(BORGBACKUP):
@@ -1747,6 +1785,9 @@ class Suite:
         VIEW.mkdir(mode=0o700, parents=True)
         source, layers = VIEW / "from", VIEW / "copies"
         try:
+            if copies.elsewhere(place):
+                yield place
+                return
             for folder in (source, layers, VIEW / "upper", VIEW / "work"):
                 folder.mkdir()
             path = place["mounted"] if isinstance(place, dict) else place
@@ -1832,22 +1873,42 @@ class Suite:
 
     def read_copies(self, folder, key):
         """Borg's own reading of the copies in the folder with their key (copies.READ): its exit code and what it
-        printed."""
-        repository = f"/copies/{copies.BORG}"
+        printed. On another computer Borg reads them over SSH with AIO's key; RemoteRefusal says why it does not reach
+        them."""
+        remote = copies.elsewhere(folder)
+        env = {"BORG_PASSPHRASE": key}
+        if remote:
+            env["BORG_RSH"] = BORG_RSH
+            repository, options = folder, ("--volume", AIO_IN_BORG)
+        else:
+            repository = f"/copies/{copies.BORG}"
+            options = ("--network", "none", "--volume", f"{folder}:/copies")
         run = self._borg_run(
             copies.reading(repository),
-            ("--name", READER, "--network", "none", "--volume", f"{folder}:/copies"),
-            {"BORG_PASSPHRASE": key},
+            ("--name", READER, *options),
+            env,
             copies.NOT_OPENED,
             600,
         )
         if run.returncode:
             print(f"copies: {run.stderr[-2000:]}", file=sys.stderr)
+            if remote and (why := remote_failure(run.stderr)) != "folder":
+                raise remote_refusal(why, folder)
         return run.returncode, run.stdout
 
     def test_copies(self, folder, key):
         """AIO's own test of a backup's place and key, as its first-run page runs it before a restore: it opens the
-        copies in the folder, or Unreachable."""
+        copies in the folder, or Unreachable. For another computer, AIO's SSH is first told how the computer identified
+        itself to `read_copies`, or it would take any that answers."""
+        remote = copies.elsewhere(folder)
+        if remote:
+            self.borg(
+                "sh",
+                "-c",
+                f"install -D -m 600 {BORG_HOSTS} /root/.ssh/known_hosts",
+                failed=copies.NOT_OPENED,
+                volumes=(BORG_HOME,),
+            )
         kept = self.mastercontainer("sh", "-c", f"[ ! -e {AIO_CONFIG} ] || echo kept")
         (VIEW / TOUCHED).write_text("" if kept.strip() else NEW, encoding="utf-8")
         self.mastercontainer("php", "-r", SET_UP)
@@ -1855,12 +1916,14 @@ class Suite:
         page.post(
             "/api/configuration",
             {
-                "borg_restore_host_location": str(folder),
-                "borg_restore_remote_repo": "",
+                "borg_restore_host_location": "" if remote else str(folder),
+                "borg_restore_remote_repo": folder if remote else "",
                 "borg_restore_password": key,
             },
         )
-        self._run_borg(page, "/api/docker/backup-test", {}, copies.NOT_OPENED, 600)
+        # over the network AIO's test may take long, for it downloads every copy's list of files
+        wait = 7200 if remote else 600
+        self._run_borg(page, "/api/docker/backup-test", {}, copies.NOT_OPENED, wait)
 
     def restore(self, archive):
         """AIO's own restore of that archive over what this server holds, from the folder `test_copies` just opened, or
@@ -2115,7 +2178,8 @@ class FakeSuite:
         self.tested = []  # each backup destination tested, in turn: a folder written to or a repository reached
         self.repository = None  # where AIO's borg.config holds the repository its backups went to, None before any
         self.ssh_key_made = False  # whether AIO's key for remote backups was made
-        self.remote_answer = None  # why the other computer refuses AIO's backup, a key of REMOTE, or None: it takes it
+        # why the other computer refuses AIO's backup or a look at its copies, a key of REMOTE, or None: it does not
+        self.remote_answer = None
         self.remote_kept = False  # whether it keeps the test's repository whole, as an append-only hosting account does
         self.automatic_updates = (
             None  # whether AIO's nightly update job is on, as the backups step sets it
@@ -2368,6 +2432,9 @@ class FakeSuite:
     def copies_view(self, place, folders=("",)):
         self._outage_guard()
         self.viewed.append(place["id"] if isinstance(place, dict) else place)
+        if copies.elsewhere(place):
+            yield place
+            return
         if self.viewed[-1] not in self.copies_folders:
             raise copies.Unopened(copies.EMPTY)
         yield self.copies_folders[self.viewed[-1]]
@@ -2377,6 +2444,8 @@ class FakeSuite:
 
     def read_copies(self, folder, key):
         self._outage_guard()
+        if copies.elsewhere(folder) and self.remote_answer:
+            raise remote_refusal(self.remote_answer, folder)
         if key != self.copies_key:
             return 52, ""
         return self.borg_code, json.dumps(self.copies)

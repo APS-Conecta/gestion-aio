@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-FileCopyrightText: 2026 APS Conecta
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""The restore run's second server (run.sh restore), once open-copies left the first server's copies in the folder the
+"""The restore run's last server (run.sh restore), once open-copies left the first server's copies in the folder the
 wizard offers, on the system disk. The operator picks the copy's date and the disk for the staff's files. Nothing starts
 until they accept what is lost, nor onto the disk that holds the copies. The restore onto the second disk is cut
 half-way, its Provisionador killed; the wizard says so, asks for that disk while it is not connected, restores the same
@@ -20,16 +20,16 @@ REPO = Path(__file__).resolve().parents[3]
 sys.path[:0] = [str(REPO / "aps" / "acceptance"), str(REPO / "aps" / "provisionador")]
 import copies
 import notes
-from browser import (
-    aio_config,
-    files_folder,
-    machine,
-)
+from browser import machine
 from playwright.sync_api import expect
 from steps.backups import BACKUP_FOLDER
-from steps.storage import FOLDER
-from suite import AIO_BACKUP_TIME, MASTERCONTAINER, MOUNTS
-from wizard import at_fresh_link, data_disk, kill_during, look_for_copies
+from wizard import (
+    at_fresh_link,
+    data_disk,
+    kill_during,
+    look_for_copies,
+    restored_files,
+)
 
 MINUTE = 60_000  # as Playwright counts
 KEY = os.environ["RESTORE_ENCRYPTION"]
@@ -132,20 +132,5 @@ print(f"restored {kept['archive']}; «Dirección» has {kept['name']}")
 
 if as_they_are() != before:
     sys.exit("the restore wrote in the copies' folder")
-folder = f"{MOUNTS}/{data_id}/{FOLDER}"
-if files_folder() != folder:
-    sys.exit(f"AIO keeps the staff's files in {files_folder()}, not in {folder}")
-machine(f"sudo test -d '{folder}/{kept['user']}/files'")
-config = aio_config()
-if config.get("borg_backup_host_location") or config.get("borg_remote_repo"):
-    sys.exit("AIO holds a backup destination before «Instalar»")
-machine(f"sudo docker exec {MASTERCONTAINER} test ! -e {AIO_BACKUP_TIME}")
-if KEY in machine("sudo journalctl --no-pager --output cat"):
-    sys.exit("the copies' key is in the journal")
-if holding := machine(
-    "sudo grep -rslF -f - /var/lib/aps-conecta || true", stdin=KEY
-).strip():
-    sys.exit(f"the copies' key is in {holding}")
-print(
-    f"the copies are as they were, the files are in {folder}, and AIO has nowhere to back up to and no time for it"
-)
+print("the copies are as they were")
+restored_files(data_id, kept["user"], KEY)

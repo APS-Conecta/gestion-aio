@@ -518,6 +518,8 @@ async function reach(name) {
  */
 async function almacenamiento() {
 	show('almacenamiento')
+	$('storage-warning').before($('storage-ssh'))
+	$('ssh-check').hidden = false
 	try {
 		showStorage(await api('GET', '/api/storage'))
 	} catch (e) {
@@ -627,12 +629,20 @@ async function choosePlace(event) {
 	}
 }
 
+// The other computer, as «Almacenamiento» and «Restaurar una copia» ask for it with the same fields.
+/**
+ *
+ */
+function remote() {
+	return { host: $('ssh-host').value.trim(), port: Number($('ssh-port').value), user: $('ssh-user').value.trim(), folder: $('ssh-folder').value.trim() }
+}
+
 // The other computer: AIO's key made and shown, the computer tested at once; a refusal says why, with the key to add.
 /**
  *
  */
 async function testRemote() {
-	const ssh = { host: $('ssh-host').value.trim(), port: Number($('ssh-port').value), user: $('ssh-user').value.trim(), folder: $('ssh-folder').value.trim() }
+	const ssh = remote()
 	status('ssh-status', 'Probando el otro computador…')
 	try {
 		showStorage(await api('POST', '/api/storage', { backups: { ssh } }))
@@ -702,15 +712,19 @@ function folderName(storage) {
 	return `Carpeta de copias de este servidor, ${storage.folder}`
 }
 
-// «Restaurar una copia»: where the recovery sheet says the copies are, a disk or a folder, and their key, sent in a
-// request's body alone. The copies found are listed newest first, with the establishment they are of; what the copies
-// say reaches the page as text. The one picked is restored on the disk picked for the files, once the operator accepts
-// what is lost; a restore that was cut says why and is asked again, on the disk it began to write.
+// «Restaurar una copia»: where the recovery sheet says the copies are, a disk, a folder or another computer, and their
+// key, sent in a request's body alone. Another computer is asked for with the fields of «Almacenamiento», and the search
+// for copies is its test: a refusal says why, with the key to add. The copies found are listed newest first, with the
+// establishment they are of; what the copies say reaches the page as text. The one picked is restored on the disk picked
+// for the files, once the operator accepts what is lost; a restore that was cut says why and is asked again, on the disk it began to write.
 /**
  *
  */
 async function copias() {
 	show('copias')
+	$('copies-key-field').before($('storage-ssh'))
+	$('ssh-check').hidden = true
+	copiesPlace()
 	if (!$('copies-look').disabled) { // unless copies are being opened
 		status('copies-status', '')
 	}
@@ -730,20 +744,36 @@ async function copias() {
 	}
 }
 
+// The place picked for the copies, with the fields it asks for shown.
+/**
+ *
+ */
+function copiesPlace() {
+	const chosen = $('copies').querySelector('input[name=copies]:checked')?.value
+	$('copies-folder-field').hidden = chosen !== 'folder'
+	$('storage-ssh').hidden = chosen !== 'ssh'
+	return chosen
+}
+
 /**
  *
  * @param event
  */
 async function lookForCopies(event) {
 	event.preventDefault()
-	const chosen = $('copies').querySelector('input[name=copies]:checked')?.value
-	looked = { place: chosen === 'folder' ? { folder: $('copies-folder').value.trim() } : { disk: chosen }, key: $('copies-key').value }
+	const chosen = copiesPlace()
+	const place = chosen === 'folder'
+		? { folder: $('copies-folder').value.trim() }
+		: chosen === 'ssh' ? { ssh: remote() } : { disk: chosen }
+	looked = { place, key: $('copies-key').value }
 	$('copies-look').disabled = true
 	$('copies-found').hidden = true
 	status('copies-status', 'Abriendo las copias… La primera vez puede tardar varios minutos.')
 	try {
 		showCopies(await api('POST', '/api/copies', looked))
+		showKey(null)
 	} catch (e) {
+		showKey(e.answer?.key)
 		status('copies-status', e.message, true)
 	}
 	$('copies-look').disabled = false
@@ -760,9 +790,7 @@ function showCopies(found) {
 		? `Son de ${centre.name} (${centre.comuna}, ${centre.region}), con la dirección https://${address}.`
 		: `Son de la instalación con la dirección https://${address}.`
 	$('copies-list').replaceChildren(...copies.map((copy) => {
-		const node = item(moment(copy.time), '', copy.size === null
-			? 'Tamaño desconocido'
-			: copy.size < 1e9 ? `${Math.ceil(copy.size / 1e6)} MB` : gigabytes(copy.size))
+		const node = item(moment(copy.time), '', copy.size === null ? 'Tamaño desconocido' : copySize(copy.size))
 		const radio = Object.assign(document.createElement('input'), { type: 'radio', name: 'copy', value: copy.archive })
 		radio.addEventListener('change', () => pick(copy))
 		const label = element('label', '')
@@ -784,9 +812,22 @@ function moment(time) {
 
 /**
  *
+ * @param bytes
+ */
+function copySize(bytes) {
+	return bytes < 1e9 ? `${Math.ceil(bytes / 1e6)} MB` : gigabytes(bytes)
+}
+
+// The date picked: what is lost with it and, on another computer, how much AIO's two readings of the copy may download.
+/**
+ *
  * @param copy
  */
 function pick(copy) {
+	const [size, twice] = copy.size === null ? ['', ''] : [` y ocupa ${copySize(copy.size)}`, ` hasta ${copySize(2 * copy.size)},`]
+	$('restore-download').hidden = !looked.place.ssh
+	$('restore-download').textContent = `Esta copia está en otro computador${size}. Al restaurarla se puede descargar completa dos veces,${twice} `
+		+ 'y eso puede tardar horas. Deja encendidos este servidor y el otro computador.'
 	$('restore-loses').textContent = `Entiendo que se pierde todo lo guardado después del ${moment(copy.time)}: archivos, cuentas y datos de las aplicaciones.`
 	$('restore-lost').checked = false
 	status('restore-status', '')
@@ -827,7 +868,7 @@ function followRestore(restore, listed = false) {
 	if (running) {
 		$('copies-found').hidden = true
 		status('copies-status', `Restaurando la copia del ${moment(restore.time)}: puede tardar horas, según su tamaño. Deja el `
-		+ 'servidor encendido y el disco de las copias conectado; esta página avanza por sí sola.')
+		+ 'servidor encendido y el disco o el computador de las copias conectado; esta página avanza por sí sola.')
 		clearTimeout(polling)
 		polling = setTimeout(() => api('GET', '/api/state').then((state) => followRestore(state.restore), () => followRestore(restore)), 3000)
 	} else if (restore.status === 'done') {
@@ -1239,7 +1280,7 @@ async function start() {
 	$('restore-copy').addEventListener('submit', restoreCopy)
 	$('copies').addEventListener('change', (event) => {
 		if (event.target.name === 'copies') {
-			$('copies-folder-field').hidden = event.target.value !== 'folder'
+			copiesPlace()
 		}
 	})
 	const form = $('search')

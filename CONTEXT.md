@@ -154,8 +154,9 @@ account or other secret. «Listo» is finished at a first install only once it w
 
 **Copies view** (vista de las copias):
 What the wizard opens on «Restaurar una copia», before the server has its Dirección: another server's Backup
-destination, on a connected disk or in a folder, read-only under a layer that takes what Borg writes. The wizard reads
-the dates, the sizes and the establishment there and has AIO test the copies and restore the one the operator picks. It
+destination, on a connected disk or in a folder, read-only under a layer that takes what Borg writes, or on another
+computer over SSH, which takes AIO's key and is refused once it identifies itself differently. The wizard reads the
+dates, the sizes and the establishment there and has AIO test the copies and restore the one the operator picks. It
 refuses copies in use and breaks no lock. When the look or the restore ends, or the Provisionador starts again after one
 cut short, nothing of it stays: no mount, no container, no key.
 

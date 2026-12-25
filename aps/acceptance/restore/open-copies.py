@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-FileCopyrightText: 2026 APS Conecta
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""The restore run's second server (run.sh restore), right after the one command: the wizard's first question, answered
+"""The restore run's last server (run.sh restore), right after the one command: the wizard's first question, answered
 «Restaurar una copia» with what the first server's Recovery sheet says. The first server's copies are on a connected
 disk nobody mounted, and beside them a folder each with copies in use, with none and with another program's files. With
 the right disk and key the page lists the first server's one copy, with its size and establishment; with a wrong key and
@@ -15,7 +15,6 @@ import os
 import re
 import subprocess
 import sys
-import time
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -27,12 +26,10 @@ from browser import SHOT_VIEWPORT, chromium, faults, machine, verified
 from playwright.sync_api import expect
 from steps.backups import BACKUP_FOLDER, COPIES
 from suite import AIO_DATA, BORGBACKUP, READER, VIEW
-from wizard import SSH, fresh_link, kill_during, look_for_copies
+from wizard import SSH, copies_look, fresh_link, kill_during, look_for_copies
 
 FOLDERS = "/srv/copias-de-prueba"
 IN_USE, EMPTY, OTHER = (f"{FOLDERS}/{name}" for name in ("en-uso", "vacia", "otras"))
-OPENED_WITHIN = 20  # minutes: the first look also pulls AIO's borg image
-OPENING = "Abriendo las copias"
 KEY = os.environ["RESTORE_ENCRYPTION"]
 kept = notes.read()
 evidence = Path(os.environ["EVIDENCE"])
@@ -80,21 +77,8 @@ def nothing_left(after):
         sys.exit(f"after {after}, the server still has {left}")
 
 
-def look(page, place, key=KEY):
-    """What the page says once it looked; the key is in no process's command line meanwhile."""
-    look_for_copies(page, place, key)
-    deadline = time.monotonic() + OPENED_WITHIN * 60
-    while OPENING in (said := page.inner_text("#copies-status")):
-        if key in machine("sudo ps -ww -eo args"):
-            sys.exit("the copies' key is in a process's command line")
-        if time.monotonic() > deadline:
-            sys.exit(f"the copies were not opened within {OPENED_WITHIN} minutes")
-        page.wait_for_timeout(500)
-    return said
-
-
 def refused(page, place, reason, key=KEY):
-    said = look(page, place, key)
+    said = copies_look(page, place, key)
     if said != reason or page.locator("#copies-found").is_visible():
         sys.exit(f"{place}: the page says «{said}», not «{reason}»")
     nothing_left(f"the refusal of {place}")
@@ -135,7 +119,7 @@ with chromium(pinned=[verified(url.hostname, url.port, printed)]) as browser:
     page.click("#restore")
     expect(page.locator(f'#copies-disks input[value="{data_id}"]')).to_be_enabled()
 
-    said = look(page, data_id)
+    said = copies_look(page, data_id, KEY)
     page.screenshot(
         path=evidence / "copias.png", full_page=True, mask=[page.locator("#copies-key")]
     )
@@ -164,7 +148,7 @@ with chromium(pinned=[verified(url.hostname, url.port, printed)]) as browser:
     expect(page.locator("#copies-status")).to_contain_text("No se pudo comunicar")
     nothing_left("a look whose Provisionador was killed")
     print("the Provisionador, killed during a look, left nothing once it started again")
-    if look(page, data_id) != "Se encontró 1 copia.":
+    if copies_look(page, data_id, KEY) != "Se encontró 1 copia.":
         sys.exit("the look after the killed one does not list the copy")
     nothing_left("the last look")
 

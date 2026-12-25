@@ -352,14 +352,14 @@ class CopiesView(PortTest):
         "no acepta la clave": (
             (81, "copias@otro.example: Permission denied (publickey,password).\n"),
         ),
-        "cambió su identificación": (
+        "no se identifica como antes": (
             (
                 81,
                 "Host key for otro.example has changed and you have requested strict checking.\nHost key verification failed.\n",
             ),
         ),
         "no tiene Borg": ((81, "Remote: bash: line 1: borg: command not found\n"),),
-        "no hay copias que ese usuario pueda abrir": (
+        "no hay copias que el usuario copias pueda abrir": (
             (13, f"Repository {THERE} does not exist.\n"),
             (15, f"{THERE} is not a valid repository. Check repo config.\n"),
             (83, "Repository path not allowed: /srv/copias\n"),

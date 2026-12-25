@@ -57,7 +57,7 @@ import teams
 import tunnel
 from steps import apps, components, local_ai, passwords, people, start, storage
 from steps import backups as steps_backups
-from suite import Restored, Suite, Taken, Unreachable
+from suite import RemoteRefusal, Restored, Suite, Taken, Unreachable
 
 import brand
 import deis
@@ -620,10 +620,12 @@ class Provisionador:
         }
 
     def post_copies(self, query, body):
-        """POST /api/copies {"place": {"disk": id} | {"folder": path}, "key": the copies' key}: the copies there, newest
-        first, each with its time and the bytes it takes restored, and the suite they are of: its address and, when
-        the register has its DEIS code, its establishment. The key is kept nowhere: it goes to Borg and to AIO's own
-        test, and AIO forgets it before the answer."""
+        """POST /api/copies {"place": {"disk": id} | {"folder": path} | {"ssh": {host, port, user, folder}}, "key": the
+        copies' key}: the copies there, newest first, each with its time and the bytes it takes restored, and the suite
+        they are of: its address and, when the register has its DEIS code, its establishment. The copies' key is kept
+        nowhere: it goes to Borg and to AIO's own test, and AIO forgets it before the answer. Another computer is
+        reached with AIO's own key, which is made first when AIO has none; its refusal carries that key's public half,
+        as POST /api/storage's does."""
 
         def look(place, key):
             opened = copies.opened(self.suite, *place, key)
@@ -637,9 +639,18 @@ class Provisionador:
         time, and only before the server has an address of its own. A 202 goes on in the background, and that work gives
         the copies back."""
         place, key = body.get("place"), body.get("key")
-        if not isinstance(place, dict) or place.keys() not in ({"disk"}, {"folder"}):
+        if not isinstance(place, dict) or place.keys() not in (
+            {"disk"},
+            {"folder"},
+            {"ssh"},
+        ):
             return 400, {"error": copies.NO_PLACE}
         [(kind, where)] = place.items()
+        if kind == "ssh":
+            try:
+                where = steps_backups.remote(where)
+            except ValueError as refused:
+                return 400, {"error": str(refused)}
         if not isinstance(where, str) or kind == "folder" and not where.startswith("/"):
             return 400, {"error": copies.NO_PLACE}
         if not (isinstance(key, str) and key.strip()):
@@ -661,10 +672,14 @@ class Provisionador:
                 if reason := disks.reasons(where)["backups"]:
                     return 400, {"error": copies.UNFIT.format(reason)}
                 folders = (steps_backups.COPIES, steps_backups.BACKUP_FOLDER[1:])
+            elif kind == "ssh":
+                public = self.suite.ssh_key()
             status, answer = act((where, folders), key.strip())
             return status, answer
         except copies.Unopened as why:
             return 400, {"error": str(why)}
+        except RemoteRefusal as why:
+            return 400, {"error": str(why), "key": public}
         except (Unreachable, OSError) as error:
             print(f"copies: {error}", file=sys.stderr)
             return 503, {"error": copies.NOT_OPENED}
@@ -712,6 +727,8 @@ class Provisionador:
             held = (
                 where["drive"]
                 if isinstance(where, dict)
+                else None
+                if copies.elsewhere(where)
                 else disks.holder(listed, os.path.realpath(where))
             )
             if held == files["drive"]:
@@ -792,7 +809,7 @@ class Provisionador:
                 s["ai"] = "ollama" in containers and local_ai.fits(
                     self.suite.hardware()
                 )
-        except copies.Unopened as why:
+        except (copies.Unopened, RemoteRefusal) as why:
             with self.state.change() as s:
                 s["restore"].update(status="failed", reason=str(why))
         except Exception:  # noqa: BLE001 whatever stops it, the operator gets a reason and may repeat it

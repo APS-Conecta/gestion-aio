@@ -1,0 +1,1 @@
+Administración: El asistente también restaura copias guardadas en otro computador: muestra la línea que debes agregar en él para darle acceso, dice qué falta si no logra conectarse y avisa cuánto se puede descargar antes de empezar.

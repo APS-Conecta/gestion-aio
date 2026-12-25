@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-FileCopyrightText: 2026 APS Conecta
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""The restore run's second server (run.sh restore), once restore-copy restored the copy and «Dirección» took the first
+"""The restore run's last server (run.sh restore), once restore-copy restored the copy and «Dirección» took the first
 server's name back: the Provisionador's journal says it freed the name with the credential the restore brought back
 before claiming it. The operator walks on to «Listo» without «Equipos»: «Almacenamiento», where the second disk holds
 the staff's files for good, and the backup folder, which holds the first server's copies; «Revisar», where «Instalar»
