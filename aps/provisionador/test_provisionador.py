@@ -8843,12 +8843,14 @@ class RestoreOntoThisServer(UpgradeTest):
         self.assertEqual(self.suite.group_folders, {})
 
     def test_a_copy_from_before_the_suite_app_gives_its_teams_by_their_folders(self):
+        """Beside the folders an administrator made after «Listo», which are no team's, and with a sector whose name is
+        the longest one «Equipos» takes."""
         self.suite.found_disks.pop()  # the first server's
         self.suite.found_disks.pop()
         self.installed(
             optional=["recursos_humanos"],
             teams={
-                "sectors": ["Norte"],
+                "sectors": ["Norte", "A" * 60],
                 "programs": ["Cardiovascular"],
                 "unidades": ["SOME", "Vacunatorio"],
             },
@@ -8856,6 +8858,16 @@ class RestoreOntoThisServer(UpgradeTest):
         old = self.suite
         teams_held = json.loads(old.apps.pop("aps_suite")["teams"])
         old.apps["groupfolders"]["enabled"] = "yes"
+        extra = (
+            "Unidades/Comité de Calidad y Seguridad del Paciente",
+            "Unidades/vacunatorio",
+            "Unidades/Sector Norte",
+            "Unidades/Vacunatorio/Fotos",
+            "Sectores/Actas",
+            "Programas/Programa Mujer",
+        )
+        for mount in extra:
+            old.occ("groupfolders:create", mount)
         accounts = set(old.users)
         self.new_server(old)
         self.restored()
@@ -8863,6 +8875,8 @@ class RestoreOntoThisServer(UpgradeTest):
         now = json.loads(self.suite.apps["aps_suite"]["teams"])
         self.assertCountEqual(now, teams_held)
         self.assertEqual(set(self.suite.users), accounts)
+        mounts = {f["mount"] for f in self.suite.group_folders.values()}
+        self.assertLessEqual(set(extra), mounts)
 
     def test_a_copy_this_release_cannot_carry_on_is_refused_before_anything_changes(
         self,
