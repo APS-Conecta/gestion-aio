@@ -1682,8 +1682,7 @@ class FakeSuite:
     def __init__(self):
         self.in_use = set()  # DEIS codes whose name another installation holds
         # Calls in an outage: the name service's "claim", "release" and "address", "aio" (the mastercontainer), "nextcloud"
-        # (Nextcloud's container), "cacerts" (Nextcloud importing the CAs AIO trusts) and "eurooffice" (Euro-Office, which
-        # does not answer Nextcloud).
+        # (Nextcloud's container) and "cacerts" (Nextcloud importing the CAs AIO trusts).
         self.down = set()
         self.limited = False  # the name service refuses claims over its limits
         self.claims = []  # the DEIS codes the name service gave a name

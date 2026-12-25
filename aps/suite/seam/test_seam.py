@@ -40,6 +40,21 @@ MOVED = {
         "side_menu/background-color": ("#5315a8", "#123456"),
         "side_menu/background-color-to": ("#5315a8", "#123456"),
     },
+    "0004-office": {
+        "office/enabled": ("yes", "no"),
+        "eurooffice/defFormats": ('{"odt":true,"ods":true,"odp":true}', "{}"),
+        "eurooffice/editFormats": ('{"odt":true,"ods":true,"odp":true}', "{}"),
+        "eurooffice/sameTab": ("true", "false"),
+        "eurooffice/enableSharing": ("false", "true"),
+        "eurooffice/DocumentServerInternalUrl": (
+            "http://nextcloud-aio-eurooffice/",
+            "http://otro/",
+        ),
+        "eurooffice/StorageUrl": (
+            "http://nextcloud-aio-apache.nextcloud-aio:23973/",
+            "http://otro/",
+        ),
+    },
 }
 MENU_APP = "side_menu"
 MENU_KEYS = ("background-color", "background-color-to")
@@ -222,8 +237,8 @@ class SuiteSeam(unittest.TestCase):
             [
                 "0001-timezone",
                 "0002-jobs",
-                "0002-office",
                 "0003-menu",
+                "0004-office",
                 "0004-first",
                 "0005-second",
             ],
