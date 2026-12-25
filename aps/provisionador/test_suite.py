@@ -337,7 +337,8 @@ class CopiesView(PortTest):
     }
 
     # A repository on another computer, and what the computer answers when it does not give its copies, as OpenSSH 10.3 and
-    # Borg 1.4.5 told it of a server with Borg 1.4.0.
+    # Borg 1.4.5 told it of a server with Borg 1.4.0; the connections that end before login, of a listener on 127.0.0.1
+    # that closes or resets them.
     THERE = "ssh://copias@otro.example:22/srv/copias"
     HINT = "Connection closed by remote host. Is borg working on the server?\n"
     ANSWERS: ClassVar[dict] = {
@@ -347,6 +348,12 @@ class CopiesView(PortTest):
             (
                 81,
                 "ssh: Could not resolve hostname otro.example: Name does not resolve\n",
+            ),
+            (81, "Connection closed by 127.0.0.1 port 40000\n"),
+            (81, "Connection reset by 127.0.0.1 port 40000\n"),
+            (
+                81,
+                "kex_exchange_identification: read: Connection reset by peer\nConnection reset by 127.0.0.1 port 40000\n",
             ),
         ),
         "no acepta la clave": (
@@ -358,7 +365,10 @@ class CopiesView(PortTest):
                 "Host key for otro.example has changed and you have requested strict checking.\nHost key verification failed.\n",
             ),
         ),
-        "no tiene Borg": ((81, "Remote: bash: line 1: borg: command not found\n"),),
+        "no tiene Borg": (
+            (81, "Remote: bash: line 1: borg: command not found\n"),
+            (81, ""),
+        ),
         "no hay copias que el usuario copias pueda abrir": (
             (13, f"Repository {THERE} does not exist.\n"),
             (15, f"{THERE} is not a valid repository. Check repo config.\n"),

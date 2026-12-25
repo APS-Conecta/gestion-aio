@@ -852,6 +852,7 @@ async function restoreCopy(event) {
 		status('restore-status', '')
 		followRestore(restore)
 	} catch (e) {
+		showKey(e.answer?.key)
 		status('restore-status', e.message, true)
 	}
 	$('restore-start').disabled = false

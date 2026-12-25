@@ -116,7 +116,11 @@ def remote_failure(said):
     there is no repository to open, "folder" for any other reason of Borg's."""
     said = said.lower()  # SSH's own failures first: Borg asks «Is borg working on the server?» after any of them
     return next(
-        (why for why, signs in REMOTE_SIGNS if any(sign in said for sign in signs)),
+        (
+            why
+            for why, signs in REMOTE_SIGNS
+            if any(re.search(sign, said) for sign in signs)
+        ),
         "folder",
     )
 
@@ -132,9 +136,9 @@ def remote_refusal(why, repo):
     )
 
 
-# What SSH and Borg say of each failure, in lower case.
+# What SSH and Borg say of each failure, as patterns searched in their words in lower case.
 REMOTE_SIGNS = (
-    ("key", ("permission denied (publickey",)),
+    ("key", (r"permission denied \(publickey",)),
     ("changed", ("host key verification failed",)),
     (
         "unreachable",
@@ -144,6 +148,7 @@ REMOTE_SIGNS = (
             "no route to host",
             "timed out",
             "network is unreachable",
+            r"connection (closed|reset) by \S+ port",  # before login; Borg's own hint names no port
         ),
     ),
     ("borg", ("command not found", "borg: not found", "is borg working")),

@@ -157,8 +157,9 @@ What the wizard opens on «Restaurar una copia», before the server has its Dire
 destination, on a connected disk or in a folder, read-only under a layer that takes what Borg writes, or on another
 computer over SSH, which takes AIO's key and is refused once it identifies itself differently. The wizard reads the
 dates, the sizes and the establishment there and has AIO test the copies and restore the one the operator picks. It
-refuses copies in use and breaks no lock. When the look or the restore ends, or the Provisionador starts again after one
-cut short, nothing of it stays: no mount, no container, no key.
+refuses copies in use. On a disk or in a folder it breaks no lock; on another computer, Borg there removes a lock only
+when the process of that computer that held it has ended. When the look or the restore ends, or the Provisionador starts
+again after one cut short, nothing of it stays: no mount, no container, no key.
 
 **Restored server** (servidor restaurado):
 A server whose wizard restored a copy before the install. AIO's own restore, repeated where AIO needs it twice, brings
