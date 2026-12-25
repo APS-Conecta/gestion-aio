@@ -234,6 +234,23 @@ class Night(unittest.TestCase):
             ],
         )
 
+    def test_a_mastercontainer_that_starts_again_never_stops_the_suite_the_night_started(
+        self,
+    ):
+        self.night(WATCHTOWER="1")
+        self.assertIn(
+            "StopContainers", self.steps(self.night(DIES="StartAndUpdateContainers"))
+        )
+        self.assertEqual(
+            self.steps(self.night()),
+            [
+                "UpdateMastercontainer",
+                "PullContainerImages",
+                "StartAndUpdateContainers",
+                "BackupNotification",
+            ],
+        )
+
     def test_the_night_goes_on_without_a_suite_that_does_not_answer(self):
         """Apache's before the backup, Nextcloud's after it, which would keep the next nights from coming. AIO names no
         suite to ask here, so Nextcloud's container is waited for."""

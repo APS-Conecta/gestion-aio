@@ -156,10 +156,10 @@ if [ "$AUTOMATIC_UPDATES" = 1 ]; then
 fi
 
 # Stop containers if required
-# APS: the backup, which stops them, was the old mastercontainer's: a Caddy whose image changed is still up, until this
-# stop or the night's one restart
+# APS: the backup, which stops them, was the old mastercontainer's: a Caddy whose image changed is still up. Once the
+# night started the suite, a mastercontainer that starts again leaves it running
 # shellcheck disable=SC2235
-if [ "$CHECK_BACKUP" != 1 ] && ([ "$DAILY_BACKUP" != 1 ] || [ "$STOP_CONTAINERS" = 1 ] || { [ "$BACKED_UP" = 1 ] && [ -z "$RESTARTED" ]; }); then
+if [ "$CHECK_BACKUP" != 1 ] && ([ "$DAILY_BACKUP" != 1 ] || [ "$STOP_CONTAINERS" = 1 ] || { [ "$BACKED_UP" = 1 ] && ! grep -qsx started "$NIGHT_LOCK"; }); then
     echo "Stopping containers..."
     su-exec www-data php /var/www/docker-aio/php/src/Cron/StopContainers.php
 fi
@@ -185,6 +185,7 @@ start_containers() {
 # APS: the suite is asked until it answers, and restarted once when it does not
 SUITE_DOWN=''
 if [ "$AUTOMATIC_UPDATES" = 1 ] || [ "$START_CONTAINERS" = 1 ]; then
+    [ ! -f "$NIGHT_LOCK" ] || echo started >> "$NIGHT_LOCK"
     start_containers
     bring_back || SUITE_DOWN=1
 elif [ "$CHECK_BACKUP" != 1 ]; then
