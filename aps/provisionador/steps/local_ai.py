@@ -18,7 +18,7 @@ Speech model's cap when the memory rule runs it, on a server that reaches the mi
 x86_64 with AVX2, which the step refuses below naming the minimum; the bootstrap's own 6 GiB floor stays the least for
 the rest of the suite. The Model is one of the release's Model list in model.json, fitted to this server: the
 operator's pick of the ones «Revisar» offers — the fit rule's, which budgets speech first — or the preselected one,
-the biggest the GPU's memory holds, and E2B with no GPU or none it holds; one that only a GPU runs gives way when Ollama
+E2B on every server, for APS Conecta has run no Model on a graphics card; one that only a GPU runs gives way when Ollama
 does not use the GPU. It is pulled by its tag and kept only at its pinned digest, and the suite builds from it, under a
 tag of the server alone, the model the engine answers with: as many threads as the CPUs the suite may run on, which the
 engine's runner uses only when the model says so — it counts every CPU it can see otherwise, and no limit on its
@@ -82,7 +82,7 @@ def entry(tag):
 E2B = entry(
     "gemma4:e2b"
 )  # the Model v1.1.0 pinned, which its keep path below the minimum serves, and the
-# smallest, which a CPU-only server preselects
+# smallest, whose answers arrive in time on a CPU: «Revisar» preselects it on every server
 CONNECTOR = {
     "id": APP,
     "name": "Conector de la IA",
@@ -134,6 +134,9 @@ FOUND = {
     "sin eso, «IA» puede quedar en el procesador y responder más lento.",
     None: "El servidor no tiene ninguna GPU que «IA» pueda usar: usará el procesador y responderá más lento.",
 }
+
+# What «Revisar» says of each Model but E2B on a server with a card, until a real card has run it (#538).
+UNTESTED = "APS Conecta no lo ha probado en una tarjeta gráfica."
 
 TOO_SMALL = (
     "El servidor no alcanza el mínimo de «IA», {} GiB de memoria y un procesador x86_64 con AVX2."
@@ -372,22 +375,12 @@ def fitting(hardware, gpu):
     ]
 
 
-def preselected(models, gpu):
-    """The Model «Revisar» preselects among the fitting ones: the biggest the GPU's memory holds, for the list runs
-    from the smallest to the biggest, and with none E2B — the smallest, whose answers arrive in time on a CPU."""
-    return next(
-        (model for model in reversed(models) if gpu_holds(gpu, model["memory_gib"])),
-        E2B,
-    )
-
-
 def chosen(hardware, gpu, pick):
     """The Model picked — by its tag: the operator's on «Revisar», or the one the connector holds — while the fit rule
-    still allows it; the preselected one otherwise, and below «IA»'s minimum, where none fits, E2B, which an upgrade
-    below the minimum keeps (v1.1.0's pin)."""
-    models = fitting(hardware, gpu) or [E2B]
+    still allows it; E2B, the preselected one, otherwise, which an upgrade below «IA»'s minimum keeps too (v1.1.0's
+    pin)."""
     return next(
-        (model for model in models if model["model"] == pick), preselected(models, gpu)
+        (model for model in fitting(hardware, gpu) if model["model"] == pick), E2B
     )
 
 
@@ -461,16 +454,14 @@ def app_config(context, model):
     """What «IA»'s app config holds, by key: the Cargo list; as ia#160's contract, the teams offered as shared
     destinations and the cargo groups that manage Dirección and Subdirección; and the «IA» contract but its backup
     time, which `finish` writes."""
-    gpu = context.suite.gpu()
-    models = fitting(context.suite.hardware(), gpu)
     return {
         "engine_url": OLLAMA_URL,
         "models": [
             {key: model[key] for key in ("model", "name", "download_gb")}
             | {"settings": model_settings(model)}
-            for model in models
+            for model in fitting(context.suite.hardware(), context.suite.gpu())
         ],
-        "preselected_model": preselected(models, gpu)["model"],
+        "preselected_model": E2B["model"],
         "off_list_model": "" if entry(model["model"]) else model["model"],
         CARGOS: cargos(),
         ESCRIBA_TEAMS: teams.escriba_teams(context.teams),

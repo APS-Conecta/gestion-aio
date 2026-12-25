@@ -461,7 +461,8 @@ class Provisionador:
         """«IA» as «Revisar» shows it: whether it is on, the GPU the suite port found, whether this server reaches
         «IA»'s minimum and, when it does not, why — the row cannot be turned on — and, on a server that does reach
         it, whether the Speech model will run and why, all before «Instalar» — and the Models the fit rule allows,
-        each with its name and download size, and the Model in use when it is none of them, with no download size:
+        each with its name and download size and, with a GPU, every one but E2B with the note that it is untested on
+        one, and the Model in use when it is none of them, with no download size:
         the one `marked` answers is marked, so the Operator can pick another fitting one; while an upgrade runs on a
         server between the suite's own floor and the minimum «IA» needs, why the upgrade keeps the engine as it is and
         installs no app — the summary's line under the choice."""
@@ -492,6 +493,7 @@ class Provisionador:
                     "download_gb": model["download_gb"],
                     "picked": model["model"] == marked,
                 }
+                | ({"note": local_ai.UNTESTED} if gpu and model != local_ai.E2B else {})
                 for model in local_ai.fitting(hardware, gpu)
             ]
             if not any(model["picked"] for model in shown["models"]):

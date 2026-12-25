@@ -763,7 +763,8 @@ function choice(app) {
 	return node
 }
 
-// «IA»'s Models: the ones the fit rule allows this server, each with its download size, the picked one's radio
+// «IA»'s Models: the ones the fit rule allows this server, each with its download size and, on a server with a graphics
+// card, the note that it is untested on one (E2B has none), the picked one's radio
 // checked — the Model in use, which also has a row when it is none of those, or before «Instalar» the operator's pick or
 // the preselected one — and choosing another one changes it.
 /**
@@ -777,7 +778,8 @@ function modelList(offered) {
 	for (const model of offered) {
 		const radio = Object.assign(document.createElement('input'), { type: 'radio', name: 'ai-model', value: model.model, checked: model.picked })
 		const label = element('label', '')
-		label.append(radio, element('strong', model.name), element('span', model.download_gb ? `${model.download_gb.toFixed(1).replace('.', ',')} GB` : 'modelo actual'))
+		const size = model.download_gb ? `${model.download_gb.toFixed(1).replace('.', ',')} GB` : 'modelo actual'
+		label.append(radio, element('strong', model.name), element('span', model.note ? `${size} · ${model.note}` : size))
 		const row = element('li', '')
 		row.append(label)
 		node.append(row)
