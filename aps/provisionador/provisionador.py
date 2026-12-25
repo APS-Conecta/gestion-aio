@@ -1251,8 +1251,9 @@ def upgrade(suite, state, version):
     """The one command's upgrade of an installed server (install.sh calls it once the new release's bundle and
     mastercontainer are in place): the suite's containers stop, for AIO's page lets its forms be posted again only
     while they do not run, and every install step but an owned one is set to run again, so the Provisionador the
-    bootstrap restarts resumes the install by itself and «Listo» follows as at the first install. An install still
-    under way — one the bootstrap cut short, or a wizard not yet closed — needs no reconcile: the resumed
+    bootstrap restarts resumes the install by itself and «Listo» follows as at the first install. So does an upgrade
+    that finds an unfinished one, whichever steps that one left green, for the stop takes down what they started. A
+    first install still under way, or a wizard not yet closed at «Listo», needs no reconcile: the resumed
     Provisionador carries it on as it is. Either way, a people spreadsheet kept as its text, as earlier releases kept
     it, is kept as its rows, an empty one as none; and a team list saved before «Equipos» made the unidades editable,
     which holds none, gains the standard unidades those releases gave every server, once: every save since, and this
@@ -1272,11 +1273,9 @@ def upgrade(suite, state, version):
             s["teams"] += teams.declare([], [])
         s["unidades_editable"] = True
     data = state.read()
-    install = data.get("install")
-    if install and install.get("upgrade") and not install.get("listo"):
-        suite.stop()  # a cut-short upgrade: stop the suite again, in case it came back up
-        return
-    if not install or not install.get("listo") or not data.get("closed"):
+    install = data.get("install", {})
+    # Closed at «Listo», or an unfinished upgrade.
+    if not (data.get("closed") if install.get("listo") else install.get("upgrade")):
         return  # an install still under way: the resumed Provisionador carries it on
     suite.stop()
     with state.change() as s:
