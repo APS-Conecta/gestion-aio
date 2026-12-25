@@ -24,6 +24,8 @@ COPY community-containers /var/www/docker-aio/community-containers
 COPY php /var/www/docker-aio/php
 COPY --chmod=775 Containers/mastercontainer/*.sh /
 COPY --chmod=664 Containers/mastercontainer/*.Caddyfile /
+# APS: what «sudo aps-conecta» runs (aps/command/launcher.sh starts it in a container of this image).
+COPY --chmod=775 aps/command/aps-conecta.sh aps/command/facts.php /aps/
 COPY Containers/mastercontainer/dinit.d/ /etc/dinit.d/
 
 WORKDIR /var/www/docker-aio
