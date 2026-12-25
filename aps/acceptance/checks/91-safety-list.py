@@ -19,7 +19,8 @@ def audit_log(expected, when):
 
 occ("app:disable admin_audit")
 audit_log("no", "switched off")
-occ("config:app:set aps_suite installed_version --value=0.0.1")
+# A test build's version is 0.0.0-ci.<run>, which is older than 0.0.1.
+occ("config:app:set aps_suite installed_version --value=0.0.0-ci.0")
 print(occ("upgrade"))
 audit_log("yes", "after an update")
 print("the audit log, switched off, is back on after an update")
