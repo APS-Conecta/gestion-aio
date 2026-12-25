@@ -21,8 +21,8 @@ that shares its id. AIO already runs a nightly job: backup, master container upd
 - A Suite release is one tested set of signed images pinned by digest; our thin Nextcloud image carries our apps at the
   pin file's versions, the theme and the Suite app, which installs or upgrades them at start.
 - The Suite app owns the suite's Nextcloud settings in versioned steps. A step changes a setting only while it holds the
-  value the suite set before; a repair step after every update sets a short safety list again (antivirus, audit log,
-  no «Recordarme», the nightly backup, the APS brand).
+  value the suite set before; a repair step after every update sets a short safety list again (antivirus, audit log and
+  session security, the nightly backup, the APS brand).
 - A nightly release run publishes «Latest» only when every check passes. `stable` moves one day later, or the same night
   when the owner marks the release urgent, and never moves back: a release found bad after it moved is followed by an
   urgent fix.

@@ -1,2 +1,0 @@
-Novedades: Tu sesión ya no se cierra a los 15 minutos: mientras tengas la suite abierta, sigues dentro. Si el computador es compartido, cierra tu sesión al irte.
-Administración: La suite ya no cierra sesiones por tiempo con una página abierta. Si nadie la tiene abierta, la sesión termina a las 24 horas. En un computador compartido, cada persona debe cerrar su sesión al irse. Si definiste otra duración, se mantiene.
