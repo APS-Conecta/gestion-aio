@@ -1861,6 +1861,91 @@ class ReleaseWorkflowGate(unittest.TestCase):
         self.assertEqual(code, 1, out)
         self.assertIn("publish moves the ci channel", out)
 
+    MOVE_CI = "  move-ci:\n"
+    MOVE_CI_NEEDS = (
+        "    needs: [images, release, bootstrap, host-checks, speech, certificate, acceptance, acceptance-restore]\n"
+        "    if: github.event_name == 'schedule'\n"
+    )
+
+    def test_the_nightly_job_moves_ci_and_no_other_job_does(self):
+        text = self.WORKFLOW.read_text(encoding="utf-8")
+        job = text.split(self.MOVE_CI)[1].split("\n  withdraw:\n")[0]
+        self.assertIn(":ci", job)
+        self.assertEqual(text.count(':ci"'), job.count(':ci"'))
+
+    def test_the_nightly_job_moving_ci_before_a_check_passed_fails_naming_it(self):
+        code, out = self.gate(
+            self.MOVE_CI_NEEDS,
+            self.MOVE_CI_NEEDS.replace(", acceptance-restore]", "]"),
+        )
+        self.assertEqual(code, 1, out)
+        self.assertIn(
+            "move-ci moves the ci channel without waiting for acceptance-restore", out
+        )
+
+    def test_the_nightly_job_moving_ci_whatever_the_checks_did_fails(self):
+        code, out = self.gate(
+            self.MOVE_CI_NEEDS, self.MOVE_CI_NEEDS.replace("if: ", "if: always() && ")
+        )
+        self.assertEqual(code, 1, out)
+        self.assertIn("move-ci moves the ci channel even when a check failed", out)
+
+    def test_the_nightly_job_moving_ci_outside_the_nightly_run_fails(self):
+        for replacement in (
+            "if: inputs.version == ''\n",
+            "if: github.event_name != 'schedule'\n",
+            "if: github.event_name == 'schedule' || inputs.version == ''\n",
+            "if: github.event_name == 'schedule' || startsWith(github.head_ref, 'group/')\n",
+        ):
+            with self.subTest(replacement=replacement):
+                code, out = self.gate(
+                    "if: github.event_name == 'schedule'\n", replacement
+                )
+                self.assertEqual(code, 1, out)
+                self.assertIn(
+                    "move-ci moves the ci channel outside the nightly run", out
+                )
+
+    def test_a_check_of_the_nightly_build_that_passes_when_it_fails_fails(self):
+        for check, needs in (
+            (
+                "certificate",
+                "    needs: [images, release]\n    if: inputs.version == '' #",
+            ),
+            (
+                "acceptance-restore",
+                "    needs: [images, release]\n    if: inputs.version == ''\n",
+            ),
+        ):
+            with self.subTest(check=check):
+                code, out = self.gate(needs, "    continue-on-error: true\n" + needs)
+                self.assertEqual(code, 1, out)
+                self.assertIn(f"{check} passes even when it fails", out)
+
+    def test_a_newer_run_of_main_that_leaves_an_older_one_running_fails(self):
+        """The older run could end last and move ci back to its build."""
+        for old, new in (
+            ("|| github.head_ref || github.ref }}", "|| github.run_id }}"),
+            (
+                "cancel-in-progress: ${{ inputs.version == '' }}",
+                "cancel-in-progress: false",
+            ),
+        ):
+            with self.subTest(new=new):
+                code, out = self.gate(old, new)
+                self.assertEqual(code, 1, out)
+                self.assertIn("a newer run of main does not cancel an older one", out)
+
+    def test_a_workflow_that_never_moves_ci_fails(self):
+        move = next(
+            l
+            for l in self.WORKFLOW.read_text(encoding="utf-8").splitlines()
+            if ":ci" in l and "imagetools" in l
+        )
+        code, out = self.gate(move + "\n", "")
+        self.assertEqual(code, 1, out)
+        self.assertIn("no job moves ci", out)
+
     def test_latest_without_moving_stable_fails(self):
         text = self.WORKFLOW.read_text(encoding="utf-8")
         move = next(line for line in text.splitlines() if ":stable" in line)
