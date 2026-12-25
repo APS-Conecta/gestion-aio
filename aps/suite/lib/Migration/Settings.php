@@ -74,6 +74,13 @@ class Settings {
 		$this->config->setSystemValue($key, $value);
 	}
 
+	/** Deletes a system setting the suite does not set any more, while it holds $value, the one the suite set. */
+	public function forgetSystem(string $key, int|bool $value): void {
+		if ($this->config->getSystemValue($key) === $value) {
+			$this->config->deleteSystemValue($key);
+		}
+	}
+
 	/** An app's setting of the safety list: always set to $value, whatever an administrator put there. */
 	public function enforceApp(string $app, string $key, string $value): void {
 		$this->appConfig->setValueString($app, $key, $value);
