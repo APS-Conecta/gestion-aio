@@ -178,6 +178,11 @@ def occ(command, stdin=""):
     return machine(f"{NEXTCLOUD} php occ --no-ansi {command}", stdin)
 
 
+def server_setting(key):
+    """The system setting `key` as Nextcloud holds it, or None when nothing holds it: Nextcloud's default."""
+    return json.loads(occ("config:list system"))["system"].get(key)
+
+
 def files_folder():
     """The folder AIO keeps the staff's files in: the mastercontainer's NEXTCLOUD_DATADIR, None for AIO's own volume."""
     env = machine(

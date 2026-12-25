@@ -3,8 +3,8 @@
 # The thin Nextcloud image: upstream v14.4.3's Nextcloud image without AIO's one-click 100-user cap,
 # with AIO's notifications and admin section in Spanish, Nextcloud's maintenance window at night, an
 # antivirus that deletes infected files, a second TaskProcessing worker beside AIO's own, a cron that leaves the
-# tasks to the workers, our own and fork apps at the tags aps/pins.json pins, and the theme's browser texts rebuilt once
-# the apps are installed and updated.
+# tasks to the workers, our own and fork apps at the tags aps/pins.json pins, the theme's browser texts rebuilt once
+# the apps are installed and updated, and Nextcloud's default for allow_local_remote_servers.
 # The cap is the block between upstream's "AIO one-click settings" markers in /entrypoint.sh and the
 # one-click keys of the image's aio.config.php; the build fails if any of it is left. Its start no longer
 # turns the support app back on, which the theme install step (aps/provisionador/steps/theme.py) turns off.
@@ -39,6 +39,14 @@ RUN set -eux; \
     sed -i 's/\( files_antivirus av_infected_action --value=\)"only_log"$/\1"delete"/' /entrypoint.sh; \
     grep -q ' files_antivirus av_infected_action --value="delete"$' /entrypoint.sh; \
     if grep -n only_log /entrypoint.sh; then exit 1; fi
+
+# Upstream's start writes allow_local_remote_servers at every start. Ours returns it to Nextcloud's default once per
+# server, since a start's value cannot be told from an administrator's, and writes it no more: what an administrator
+# sets afterwards is kept. The build fails if upstream's line is left.
+RUN set -eux; \
+    sed -i '/^php \/var\/www\/html\/occ config:system:set allow_local_remote_servers /c [ "$(php /var/www/html/occ config:app:get aps_suite default_remote_servers)" = yes ] || { php /var/www/html/occ config:system:delete allow_local_remote_servers \&\& php /var/www/html/occ config:app:set aps_suite default_remote_servers --value=yes; }' /entrypoint.sh; \
+    grep -q 'config:system:delete allow_local_remote_servers' /entrypoint.sh; \
+    if grep -n 'config:system:set allow_local_remote_servers' /entrypoint.sh; then exit 1; fi
 
 # PHP as the suite must run it: no call arguments in an exception's trace, so a Model task that fails (Ollama
 # stopped) logs no prompt, which keeps "no document text in any log" true (APS-Conecta/gestion-aio#167, the ticket's
