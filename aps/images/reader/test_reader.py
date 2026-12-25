@@ -7,11 +7,13 @@ itself makes them (MAKE), so no hostile file is committed.
 Usage: READER_IMAGE=<image reference> python3 -I aps/images/reader/test_reader.py
 """
 
+import contextlib
 import io
 import json
 import os
 import subprocess
 import tarfile
+import threading
 import time
 import unittest
 from urllib.parse import urlencode
@@ -161,6 +163,9 @@ files["falso.pdf"] = b"no es un PDF"
 files["entidades.docx"] = zipped({"word/document.xml": f'<!DOCTYPE d [<!ENTITY a "aaaa">]><w:document {W}>&a;</w:document>'})
 files["bomba.docx"] = zipped({"word/document.xml": b"a" * (200 * 1024 ** 2)})
 files["bomba.png"] = saved(Image.new("1", (20000, 20000)), "PNG")
+# As many passages as it gives, each of quotes, which JSON doubles, under four headings: too long an answer.
+quotes = '"' * 190
+files["comillas.md"] = (("".join(f"{'#' * level} {quotes}\n" for level in range(1, 5)) + "\n" + quotes * 7 + "\n\n") * 3990).encode()
 files["vacio.txt"] = files["vacio.pdf"] = b""
 files["blanco.pdf"] = pdf([[]])
 files["video.mp4"] = b"\0\0\0\x20ftypisom" + bytes(64)
@@ -674,7 +679,10 @@ class Files(unittest.TestCase):
                 *("ciclo.xls", "largo.xls", "tablas.xls", "doble.xls"),
                 *("roto.eml", "roto.zip"),
             ],
-            "too_large": ["bomba.docx", "bomba.png", "bomba.zip", "lejos.xlsx"],
+            "too_large": [
+                *("bomba.docx", "bomba.png", "bomba.zip", "lejos.xlsx"),
+                "comillas.md",
+            ],
             "unsupported": [
                 "antiguo.ppt",
                 "viejo.pptx",
@@ -688,6 +696,28 @@ class Files(unittest.TestCase):
                 with self.subTest(name):
                     self.assertEqual(self.read(name), {"reason": reason})
         self.assertReads("simple.docx", ["Párrafo 1"])
+
+    def test_a_stop_half_way_leaves_no_file(self):
+        reader = Reader()
+        self.addCleanup(reader.close)
+
+        def post():
+            with contextlib.suppress(subprocess.CalledProcessError):
+                reader.post("largo.pdf", self.files["largo.pdf"])  # 5 scans
+
+        client = threading.Thread(target=post)
+        client.start()
+        self.addCleanup(client.join)
+        for _ in range(100):
+            if any(name.endswith(".request") for name in reader.left()):
+                break
+            time.sleep(0.1)
+        else:
+            self.fail("the file was never being read")
+        docker("stop", reader.supervisor, reader.parser)
+        look = ("--entrypoint", "find", IMAGE, "/work", "-type", "f")
+        found = docker("run", "--rm", "--volume", f"{reader.volume}:/work", *look)
+        self.assertEqual(found.decode().split(), ["/work/alive"])
 
     def test_no_file_is_left_and_no_log_holds_a_document_s_words_or_name(self):
         for name in ("acta.txt", "roto.pdf", "acta.docx", "acta.zzz"):
