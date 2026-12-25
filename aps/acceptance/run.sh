@@ -10,15 +10,20 @@
 # its tag — they were green when it shipped, and what this tree's copy of them expects belongs to the release
 # under test —; seed.py leaves the data the night must keep; the previous release's mastercontainer is recreated, by
 # this tree's mastercontainer.sh, under the run-only channel UPGRADE_CHANNEL, which first names the previous release's own
-# master digest in the registry; the channel moves to the candidate's master digest; night.sh runs AIO's nightly job;
-# and check 18-upgrade finds the server on the candidate's images with its data. It is the last check of that run: the
+# master digest in the registry; the channel moves to the candidate's master digest; night.sh runs AIO's nightly job,
+# twice with a backup destination that cannot be written, after which check 18-upgrade finds the images unchanged and,
+# with updates on, the notice that the update was held back; the destination repaired, night.sh runs the job again
+# and check 18-upgrade finds the server on the candidate's images with its data, and the previous release remembered with
+# its images (#420); 93-server-setting and 94-nextcloud then run on the upgraded server, and after one more night
+# 18-upgrade finds the candidate remembered and the previous release's images gone. Those are that run's last checks: the
 # one command ran once, so the bundle on the machine stays the previous release's. Either way the machine starts clean.
 #
 # With `restore` instead, the run is a restore from a backup onto a new server (#246), a test build's alone: a
 # release's would take another production certificate. The first server is installed to «Listo» on a test centre with
 # the staff's files on the second disk and the backup on the runner (15-wizard, then restore/back-up.py, which stores a
 # staff member's file and has AIO back up); a fresh VM then takes its place, the one command runs, and only the restore's
-# checks run, from aps/acceptance/restore/ but 15-wizard: restore/aio-restore.py restores on AIO's first-run page,
+# checks run, from aps/acceptance/restore/ but 15-wizard: restore/open-copies.py opens the first server's copies from a
+# disk in the wizard and leaves the server as it was; restore/aio-restore.py restores on AIO's first-run page,
 # 15-wizard chooses the same centre, whose name «Dirección» takes back, and restore/restored.py walks the wizard to
 # «Listo», whose «Instalar» starts the restored suite, and finds the file back. Both VMs have one MAC address, and the
 # DHCP server ignores the client identifier each VM's new machine-id makes, so the second takes the first's lease.
@@ -38,20 +43,28 @@
 #   BACKUP_SSH_HOST, BACKUP_SSH_USER, BACKUP_SSH_FOLDER
 #                  another computer for the backup: the runner, at the shared network's address, with Borg and that user,
 #                  whose folder does not exist yet; the check that chooses it adds AIO's key to its authorized_keys
+#   QMP            the VM's QEMU control socket, host:port on the runner, through which 94-disk connects more disks
 #   KEPT           on the upgrade path only, a JSON file of where the previous release keeps the suite's data
 #                  (browser.py's layout), as it stood before the upgrade: 18-upgrade finds it unchanged after the night
+#   JOB       the workflow's job, acceptance or restore, which names a test build's centre (centre.py)
 #   RESTORE_ENCRYPTION, RESTORE_PASSWORD
 #                  on the restore path only, for the second server's checks: the first server's backup encryption
 #                  password and the first password of the staff member whose file comes back, held in run.sh alone
 #   UPGRADE_CHANNEL, CANDIDATE_LOCK, SEEDED, PREVIOUS
 #                  on the upgrade path only: the run-only channel (the workflow names it, and deletes it at the end),
 #                  the candidate's images.lock, seed.py's JSON of what the night must keep, and the previous release
+#   IMAGES_BEFORE  on the upgrade path only: the image each container ran before AIO's nights
+#   NIGHT_AFTER    set on the upgrade path's last check, after the good night that follows the upgrade
+#   HELD_IMAGES, UPDATES_PAUSED
+#                  on the upgrade path's nights without a backup only: IMAGES_BEFORE, and line 2 of AIO's backup time
+#                  file, empty while updates are on
 # A check never prints a secret, not even to mask it: run.sh masks the ones it knows before the checks run.
 # python3 has Playwright with Chromium (aps-acceptance.yml installs it); browser.py is the one way to open it.
 # Exit 0 passes. A failing check is named in the log, its EVIDENCE gets every container's log and the
 # Provisionador's journal (the name's credential, AIO's passphrase, its secrets and the first passwords blanked out) and
 # the disk usage, and the workflow attaches it to the run. In a test build, the check that has the wizard claim a CI
-# name writes its DEIS code as code= to $GITHUB_OUTPUT first, and the workflow releases it; a release's workflow claims
+# name writes its DEIS code as code= to $GITHUB_OUTPUT first, takes it back when the claim is refused, and the workflow
+# releases what is left; a release's workflow claims
 # a cut establishment's production name before run.sh, the wizard takes that claim, and the workflow releases it.
 # A test build gets a staging certificate and the checks trust the staging roots alone (browser.py); a release's
 # candidate gets a real one, which the system's real roots alone verify.
@@ -76,7 +89,8 @@ if [ "${2:-}" = restore ]; then restore=yes; else previous="${2:-}"; fi
 cd "$(git rev-parse --show-toplevel)"
 work="$RUNNER_TEMP/acceptance"
 mkdir -p "$work/evidence" "$work/hardware"
-export TAG="$1" ADDRESS=192.168.77.10 MACHINE="$work/machine" CONSOLE="$work/console.txt" DATA_LABEL=datos
+export TAG="$1" ADDRESS=192.168.77.10 MACHINE="$work/machine" CONSOLE="$work/console.txt" DATA_LABEL=datos \
+  QMP=127.0.0.1:4444
 export COMMAND="curl -fsSL https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/install.sh | sudo bash"
 one_command() { # <tag>: the one command of that release, as the manual prints it
   export COMMAND="curl -fsSL https://github.com/$GITHUB_REPOSITORY/releases/download/$1/install.sh | sudo bash"
@@ -134,8 +148,9 @@ blanked() { # <command>: what it printed on the machine, without the secrets mas
 }
 check() { # <check file> [<tag>]: one check, named for its evidence, with the release it tests (a check of the
           # previous release runs under that release's tag); a failure is collected and remembered. A check stops
-          # after $within minutes: 17-install and 18-upgrade wait up to 20 minutes for «Listo», and each of the
-          # restore's checks may wait on an install, a backup or two restores.
+          # after $within minutes: 17-install and 18-upgrade wait up to 20 minutes for «Listo», 92-maintenance runs two
+          # nights whose suite does not come back at once, and each of the restore's checks may wait on an install, a
+          # backup or two restores.
   local name rc=0
   name="$(basename "${1%.*}")"
   export EVIDENCE="$work/evidence/$name"
@@ -225,7 +240,7 @@ boot() { # <serial log>: a fresh Debian 12 VM at $ADDRESS, from a new system dis
     -drive "file=$work/disk.qcow2,if=virtio,format=qcow2" -drive "file=$work/seed.img,if=virtio,format=raw" \
     -drive "file=$work/data.img,if=virtio,format=raw" \
     -netdev tap,id=lan,ifname=aps0,script=no,downscript=no -device virtio-net-pci,netdev=lan,mac=52:54:00:12:34:56 \
-    -display none -serial "file:$work/evidence/$1" -pidfile "$work/vm.pid" -daemonize
+    -qmp "tcp:$QMP,server=on,wait=off" -display none -serial "file:$work/evidence/$1" -pidfile "$work/vm.pid" -daemonize
   for _ in $(seq 60); do "$MACHINE" true 2> /dev/null && break; sleep 5; done
   "$MACHINE" 'sudo cloud-init status --wait' > /dev/null
   # shellcheck disable=SC2016 # expands on the VM
@@ -300,14 +315,45 @@ if [ -n "$previous" ]; then
   # The run-only channel moves to the candidate under a manifest of its own, so deleting it deletes no release's image.
   docker buildx imagetools create --annotation "index:org.opencontainers.image.description=run-only channel $UPGRADE_CHANNEL" \
     --tag "$master:$UPGRADE_CHANNEL" "$(grep -m 1 "^$master@sha256:" "$CANDIDATE_LOCK")"
-  aps/acceptance/night.sh
+  # Two nights with a backup destination that cannot be written, the first with updates paused: the suite comes back on
+  # the images it ran (#409). The previous release's mastercontainer runs this tree's nightly job and notice for them;
+  # its update, on the night after the destination is repaired, replaces both. The backup folder is the server's own and
+  # Borg runs as root there, so its files are made immutable: taking write permission away would not stop it.
+  for file in Containers/mastercontainer/daily-backup.sh:/daily-backup.sh \
+    Containers/mastercontainer/suite-back.sh:/suite-back.sh \
+    Containers/mastercontainer/release-before.sh:/release-before.sh \
+    php/src/Cron/BackupNotification.php:/var/www/docker-aio/php/src/Cron/BackupNotification.php; do
+    "$MACHINE" "sudo docker exec -i nextcloud-aio-mastercontainer sh -c 'cat > ${file#*:}'" < "${file%:*}"
+  done
+  export IMAGES_BEFORE="$work/images-before.json"
+  PYTHONPATH=aps/acceptance python3 -c 'import json, browser; print(json.dumps(browser.images()))' > "$IMAGES_BEFORE"
+  destination=$(PYTHONPATH=aps/acceptance python3 -c 'import browser; print(browser.aio_config()["borg_backup_host_location"])')
+  "$MACHINE" "sudo chattr -R +i '$destination'"
   failed=()
+  for updates in automaticUpdatesAreNotEnabled ''; do # line 2 of AIO's backup time file
+    "$MACHINE" "sudo docker exec nextcloud-aio-mastercontainer sh -c 'f=/mnt/docker-aio-config/data/daily_backup_time \
+      && sed \"2s/.*/$updates/\" \$f > /tmp/time && cat /tmp/time > \$f'"
+    aps/acceptance/night.sh
+    HELD_IMAGES="$IMAGES_BEFORE" UPDATES_PAUSED="$updates" check aps/acceptance/checks/18-upgrade.py
+    [ "${#failed[@]}" -eq 0 ] || { echo "failed: ${failed[*]}"; exit 1; }
+  done
+  "$MACHINE" "sudo chattr -R -i '$destination'"
+  aps/acceptance/night.sh
   check aps/acceptance/checks/18-upgrade.py
+  check aps/acceptance/checks/93-server-setting.py
+  check aps/acceptance/checks/94-nextcloud.py
+  [ "${#failed[@]}" -eq 0 ] || { echo "failed: ${failed[*]}"; exit 1; }
+  aps/acceptance/night.sh
+  NIGHT_AFTER=yes check aps/acceptance/checks/18-upgrade.py
   [ "${#failed[@]}" -eq 0 ] || { echo "failed: ${failed[*]}"; exit 1; }
   stage=""
   echo "acceptance: the upgrade through AIO's night passed"
   exit 0
 else
+  # A stand-in for an AMD or Intel graphics card, which the suite gives its containers; the VM's kernel has no driver to
+  # make one, so 95-reboot's reboot takes it away.
+  [ -n "$restore" ] || "$MACHINE" 'sudo mkdir /dev/dri && sudo mknod --mode=660 /dev/dri/renderD128 c 1 3 \
+    && sudo chgrp render /dev/dri/renderD128'
   one_command "$TAG"
 fi
 
@@ -315,11 +361,14 @@ stage=""
 failed=()
 checks=(aps/acceptance/checks/*)
 [ -z "$restore" ] \
-  || checks=(aps/acceptance/restore/aio-restore.py aps/acceptance/checks/15-wizard.py aps/acceptance/restore/restored.py)
+  || checks=(aps/acceptance/restore/open-copies.py aps/acceptance/restore/aio-restore.py
+    aps/acceptance/checks/15-wizard.py aps/acceptance/restore/restored.py)
 for check in "${checks[@]}"; do
   name="$(basename "${check%.*}")"
   [ "$name" != 18-upgrade ] || continue  # the upgrade path runs it; a clean machine has no upgrade
-  check "$check"
+  limit="$within"
+  [ "$name" != 92-maintenance ] || limit=40
+  within="$limit" check "$check"
   [ -z "$restore" ] || [ "${#failed[@]}" -eq 0 ] || break  # each of the restore's checks needs the one before
 done
 [ "${#failed[@]}" -eq 0 ] || { echo "failed: ${failed[*]}"; exit 1; }

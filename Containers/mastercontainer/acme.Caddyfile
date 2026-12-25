@@ -39,6 +39,9 @@ https://:8443 {
     import headers.Caddyfile
     header Strict-Transport-Security max-age=31536000;
 
+	# The suite's token-checked routes are answered on the private listener, never on this published port.
+	respond /api/aps/* 404
+
 	root * /var/www/docker-aio/php/public
 	php_fastcgi unix//run/php.sock
 	file_server

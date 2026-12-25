@@ -37,6 +37,7 @@ import urllib.request
 import wave
 import zipfile
 from pathlib import Path
+from urllib.parse import urlsplit
 from xml.etree import ElementTree
 
 from playwright.sync_api import expect, sync_playwright
@@ -47,11 +48,15 @@ STAGING_ROOTS = Path(__file__).with_name("letsencrypt-staging-roots.pem")
 TEST_BUILD = os.environ["TAG"].startswith("v0.0.0-ci.")
 ROOTS = STAGING_ROOTS if TEST_BUILD else None  # None: the system's roots
 AIO_DATA = "/mnt/docker-aio-config/data"  # in AIO's mastercontainer: its configuration and its other files
+# AIO's backup as its nightly job makes it, then the suite started again.
+NIGHT = "sudo docker exec --env DAILY_BACKUP=1 --env START_CONTAINERS=1 nextcloud-aio-mastercontainer /daily-backup.sh"
+LABEL = "org.opencontainers.image.vendor=Nextcloud"  # which AIO's image prune and the night find the suite's images by
 NEXTCLOUD = "sudo docker exec --interactive --user www-data nextcloud-aio-nextcloud"  # runs in Nextcloud's container
 PROVISIONADOR_DATA = "/var/lib/aps-conecta/provisionador"  # on the machine: the Provisionador's state and its files
 STORED = "Antes de retirarse.txt"  # 17-install has the retired person store it first, the username as its text
-# The people 17-install uploads on «Equipos», each with a cargo, and 18-upgrade uploads again where the upgraded wizard
-# rejects the spreadsheet the previous release kept; 47-people checks them but the one retired.
+# The people 17-install uploads on «Equipos», each with a cargo and some in a sector or
+# unidad, and 18-upgrade uploads again where the upgraded wizard rejects the spreadsheet the previous release kept;
+# 47-people checks them but the one retired.
 PEOPLE = (
     (
         "ana.rojas",
@@ -59,6 +64,7 @@ PEOPLE = (
         "Rojas Núñez",
         "ana.rojas@example.org",
         "Enfermera/o",
+        "",
         "sí",
     ),
     (
@@ -67,6 +73,7 @@ PEOPLE = (
         "Muñoz Tapia",
         "pedro.munoz@example.org",
         "medico general / de familia",
+        "sector norte",
         "no",
     ),
     (
@@ -75,6 +82,7 @@ PEOPLE = (
         "Vera Soto",
         "luis.vera@example.org",
         "TENS – Procedimientos / Vacunatorio",
+        "Sector Norte",
         "no",
     ),
     (
@@ -83,6 +91,16 @@ PEOPLE = (
         "Díaz Fuentes",
         "rosa.diaz@example.org",
         "Secretario/a de Dirección",
+        "",
+        "no",
+    ),
+    (
+        "marta.soto",
+        "Marta",
+        "Soto Lagos",
+        "marta.soto@example.org",
+        "TENS – Farmacia / PNAC",
+        "Farmacia",
         "no",
     ),
 )
@@ -146,12 +164,21 @@ def verified(host, port, printed):
 
 def wizard_link(output):
     """The one-time link and the fingerprint in what the one command (or the wizard's `link`) printed through
-    one-command.sh, which masked the link's secret in the CI log."""
+    one-command.sh, which masked the link's secret in the CI log. The same console carries the SSH tunnel recipe
+    with the link's localhost form (#211)."""
     links = re.findall(r"https://\S+#[\w-]+", output)
+    lan = [link for link in links if urlsplit(link).hostname != "localhost"]
     printed = re.findall(r"(?:[0-9A-F]{2}:){31}[0-9A-F]{2}", output)
-    if not (links and printed):
+    if not (lan and printed):
         sys.exit("no one-time link and certificate fingerprint were printed")
-    return links[-1], printed[-1]
+    url = urlsplit(lan[-1])
+    recipe = f"ssh -L {url.port}:localhost:{url.port} <usuario>@<servidor>"
+    if (
+        recipe not in output
+        or f"https://localhost:{url.port}/#{url.fragment}" not in links
+    ):
+        sys.exit("the SSH tunnel recipe was not printed beside the one-time link")
+    return lan[-1], printed[-1]
 
 
 def aio_file(name):
@@ -161,10 +188,11 @@ def aio_file(name):
     )
 
 
-def aio_certificate():
-    """AIO's own :8080 certificate, as the machine serves it to itself, for a check to pin."""
+def aio_certificate(address="127.0.0.1:8080"):
+    """AIO's own :8080 certificate, or another of the machine's own ones, as it serves it to itself at `address`, for a
+    check to pin."""
     return machine(
-        "openssl s_client -connect 127.0.0.1:8080 -noservername < /dev/null 2> /dev/null | openssl x509"
+        f"openssl s_client -connect {address} -noservername < /dev/null 2> /dev/null | openssl x509"
     )
 
 
@@ -176,6 +204,11 @@ def aio_config():
 def occ(command, stdin=""):
     """What Nextcloud's command line printed for `command`, its arguments as one shell command line."""
     return machine(f"{NEXTCLOUD} php occ --no-ansi {command}", stdin)
+
+
+def server_setting(key):
+    """The system setting `key` as Nextcloud holds it, or None when nothing holds it: Nextcloud's default."""
+    return json.loads(occ("config:list system"))["system"].get(key)
 
 
 def files_folder():
@@ -219,6 +252,38 @@ def layout():
     }
 
 
+def images():
+    """Each running container's name and image, sorted, which a night without a backup keeps."""
+    return machine(
+        "sudo docker ps -q | xargs sudo docker inspect -f '{{.Name}} {{.Image}}' | sort"
+    ).splitlines()
+
+
+def release_before(version):
+    """What the server remembers after a good night (Containers/mastercontainer/release-before.sh), as the image id of
+    each container then: the release `version` with the newest backup. The server has each of those images, and of the
+    suite's images only those and the ones a container has."""
+    read = f"sudo docker exec --workdir {AIO_DATA} nextcloud-aio-mastercontainer"
+    kept = machine(f"{read} cat ../release-before/record")
+    lines = [line.split("=", 1) for line in kept.splitlines()]
+    values = dict(line for line in lines if line[0] != "image")
+    newest = machine(f"{read} tail -n 1 backup_archives.list").split(",")[0]
+    if (values["release"], values["backup"]) != (version, newest):
+        sys.exit(f"the server remembers {values}, not {version} with {newest}")
+    images = {
+        name: image
+        for name, _, image in (value.split() for key, value in lines if key == "image")
+    }
+    machine(f"sudo docker image inspect {' '.join(images.values())} > /dev/null")
+    in_use = machine(
+        "sudo docker ps -aq | xargs sudo docker inspect -f '{{.Image}}'"
+    ).split()
+    held = machine(f"sudo docker image ls -q --no-trunc --filter label={LABEL}")
+    if left := set(held.split()) - set(in_use) - set(images.values()):
+        sys.exit(f"the server has images of neither {version} nor its suite: {left}")
+    return images
+
+
 def suite_name():
     """The suite's name, which «Dirección» claimed: AIO's domain."""
     name = aio_config().get("domain")
@@ -235,6 +300,9 @@ def provisionador_file(name):
 def provisionador_state():
     """The Provisionador's state on the machine: what the operator chose in the wizard."""
     return json.loads(provisionador_file("state.json"))
+
+
+SHEET = "/root/hoja-de-recuperacion.html"  # on the machine: the Recovery sheet 17-install keeps for 95-reboot
 
 
 def first_password(passwords, user):
@@ -453,7 +521,7 @@ def custom_menu(page):
 
 
 def people_workbook(page):
-    """On «Equipos», the workbook «Descargar la planilla» gives, with PEOPLE typed into «Personal» below its headers,
+    """On «Equipos», the workbook «Descargar la planilla» gives, with PEOPLE typed into «Personal» below its grey rows,
     as a spreadsheet program saves them: inline strings, a blank cell left out."""
     import spreadsheet  # aps/provisionador's, on the path of every check that loads people
 
@@ -480,9 +548,9 @@ def people_workbook(page):
     root = ElementTree.fromstring(parts[part])
     table = root.find("{*}sheetData")
     namespace = table.tag.removesuffix("sheetData")
-    for number, values in enumerate(PEOPLE, 2):
+    for number, values in enumerate(PEOPLE, int(table[-1].get("r")) + 1):
         row = ElementTree.SubElement(table, f"{namespace}row", r=str(number))
-        for column, value in zip("ABCDEF", values):
+        for column, value in zip("ABCDEFG", values):
             if value:
                 cell = ElementTree.SubElement(
                     row, f"{namespace}c", r=f"{column}{number}", t="inlineStr"

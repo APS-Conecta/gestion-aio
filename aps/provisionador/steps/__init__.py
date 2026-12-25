@@ -14,19 +14,21 @@ A step module, whose name is its id, declares:
                   also what «Equipos» declares now), None or [] when it is clean
   finish(context) optional, its work once the end-of-install check is clean, as «Listo» comes: what no install may run
                   under, such as AIO's nightly backup, which stops the suite; it answers as its check does
-All three answer the same way; only the suite port raises, Unreachable with its Spanish reason, and the runner turns
-that into the step's reason too.
+All three answer the same way; the suite port, and a step's own helper, raise Unreachable with its Spanish reason, and
+the runner turns that into the step's reason too.
 The context holds the suite port (`suite`), the centre (`centre`), its claimed name (`name`), the server's inside
 address (`inside`), the folder the Provisionador keeps its files in (`folder`), whether the run is an upgrade's
 (`upgrade`), the ids of the steps a Provisionador restart cut short (`interrupted`) and of the optional apps the
 operator ticked on «Revisar» (`optional`), whether «IA» is on (`ai`) and the Model its operator picked, by its
-tag, None while the preselected one serves (`model`), the files disk chosen on «Almacenamiento»,
-by its id, None when none was (`files`), the backup destination chosen there, {"folder": True}, {"disk": id} or {"ssh":
-{host, port, user, folder}}, None when none was (`backups`), and the teams declared on «Equipos» (`teams`, as teams.py
-names them), the people its spreadsheet loads (`people`, as spreadsheet.py reads them) and the usernames retired there
-(`retired`), as they were when «Instalar» or «Reintentar» was pressed; `declared()` answers those people and usernames
-as «Equipos» declares them now, and `log(text)` adds our own Spanish line, never a secret nor what occ or AIO printed,
-to the install's log. A new step is a new module: no other file lists the steps.
+tag, or the one in use as an upgrade began, None before any (`model`), whether that pick moved on «Revisar» and is still
+to be written (`repick`),
+the files disk chosen on «Almacenamiento», by its id, None when none was (`files`), the backup destination chosen
+there, {"folder": True}, {"disk": id} or {"ssh": {host, port, user, folder}}, None when none was (`backups`), and the
+teams declared on «Equipos» (`teams`, as teams.py names them), the people its spreadsheet loads (`people`, as
+spreadsheet.py reads them) and the usernames retired there (`retired`), as they were when «Instalar» or «Reintentar» was
+pressed; `declared()` answers those people and usernames as «Equipos» declares them now, and `log(text)` adds our own
+Spanish line, never a secret nor what occ or AIO printed, to the install's log. A new step is a new module: no other
+file lists the steps.
 A step that configures an app gets it through `steps.apps.ensure`, a manifest app by its id and one outside the manifest
 («IA»'s connector and app) by its record: that orders the step after its app, never NEEDS "apps". A step that sets what
 administrators may change after «Listo» answers its check through `record`, which keeps what the step set once the
@@ -37,7 +39,7 @@ check is clean, and asks `kept` what an upgrade leaves of the rest; a step whose
 import json
 import time
 
-from suite import HIDDEN, write_root_only
+from suite import write_root_only
 
 POLL = 1  # seconds between two readings of the suite while a step waits for it
 RECORD = "record.json"  # in the Provisionador's folder: what the steps set that administrators may change after «Listo»
@@ -57,18 +59,8 @@ def until(read, done, wait):
 
 def differences(suite, settings):
     """Of Nextcloud's settings, {"system": {key: value}, "apps": {app: {key: value}}}, those it does not hold, as one
-    Spanish reason in a list, or none. An app setting occ config:list hides as sensitive, such as theming's url, is read
-    with config:app:get."""
+    Spanish reason in a list, or none."""
     held = json.loads(suite.occ("config:list"))
-
-    def app_value(app, key):
-        value = held["apps"].get(app, {}).get(key)
-        return (
-            json.loads(suite.occ("config:app:get", app, key, "--output=json"))
-            if value == HIDDEN
-            else value
-        )
-
     wrong = [
         key
         for key, value in settings.get("system", {}).items()
@@ -78,7 +70,7 @@ def differences(suite, settings):
         f"{app}.{key}"
         for app, values in settings.get("apps", {}).items()
         for key, value in values.items()
-        if app_value(app, key) != value
+        if held["apps"].get(app, {}).get(key) != value
     ]
     return [DIFFERS.format(", ".join(wrong))] if wrong else []
 

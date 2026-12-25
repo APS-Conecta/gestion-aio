@@ -3,89 +3,45 @@
 """The establishment's teams and what the install declares from them, in one place: the groups, the group folders with
 each group's permissions, and the cargo accounts.
 
-A team is a sector, a program or a unidad the operator declares on «Equipos», a shared folder with no member list.
+A team is a sector, a program or a unidad the operator declares on «Equipos», a shared folder. A sector's or a unidad's
+has a Team group (team-<slug>): the people the planilla places in it and its jefatura, which alone administers it.
 «Norte», «Sector Norte» and «sector norte» are one team, Sector Norte: its id is sector-norte and its folder
 Sectores/Sector Norte. «Cardiovascular» and «Programa Cardiovascular» are Programa Cardiovascular,
 prog-cardiovascular, in Programas/Cardiovascular. A unidad is one of the establishment's working units: its folder is
 Unidades/<name> and its jefatura is the cargo account jefe.<its slug> (jefe.dental, «Jefe/a de Dental»), but SOME's
 and Farmacia's own (jefe.some, jefe.farmacia); its name may clash with no sector, unidad or fixed private unidad.
 Group ids are old gestion's; their names are Spanish, and a name that names the kind of establishment names the
-centre's DEIS type (Director/a de SAPU). Groups do not nest: an account is in the staff-wide group, outside the
-directorate also in the recovery group, its role's category and its role, and each folder grants groups.
+centre's DEIS type (Director/a de SAPU). Groups do not nest: an account is in the staff-wide group, its role's category,
+its role and its Team group, and each folder grants groups.
 """
 
+import json
 import re
 import unicodedata
+from pathlib import Path
 
 from deis import fold, hyphenated
 
 STAFF = "all-staff"
-RECOVERY = "staff-recovery"  # every staff member outside the directorate, whose passwords the jefaturas reset
 JEFATURAS = "cat-jefaturas"
-CATEGORIES = {
-    JEFATURAS: "Jefaturas",
-    "cat-clinicos": "Clínicos",
-    "cat-tecnicos": "Técnicos",
-    "cat-administrativos": "Administrativos",
-}
 # Two groups that grant no folder, app or role: the intranet's Directorio reads them, to hide the one and to offer the
 # other as «Cargos».
 SERVICE_ACCOUNTS = "service-accounts"
 CARGO_ACCOUNTS = "cargo-accounts"
 # The accounts no person holds, where the server has them: «IA»'s own and its Recordings account, both made by «IA».
 SERVICE_USERS = ("ia-lectura", "ia-grabaciones")
-# The cargos every establishment shares, in category order, each with the category its holders also join; {type} is the
-# centre's DEIS type.
+# The groups every establishment has, by id: each one's name, {type} the centre's DEIS type, and a cargo's category,
+# whose group its holders also join. The Suite app, whose groups step makes them (0011-groups), carries the file.
+FIXED = json.loads(
+    (Path(__file__).resolve().parents[1] / "suite/lib/groups.json").read_text(
+        encoding="utf-8"
+    )
+)  # aps/suite, or suite/ in the bundle
+# The cargos, in category order: each one's name and category.
 ROLES = {
-    "role-director-cesfam": ("Director/a de {type}", JEFATURAS),
-    "role-subdirector-jefe-tecnico": ("Subdirector/a Médico o Jefe Técnico", JEFATURAS),
-    "role-jefe-sector-mais": ("Jefe/a de Sector (Gestión MAIS)", JEFATURAS),
-    "role-jefe-some": ("Jefe/a de SOME", JEFATURAS),
-    "role-jefe-farmacia": ("Jefe/a de Farmacia (Director/a Técnico/a)", JEFATURAS),
-    "role-jefe-unidad": ("Jefe/a de Unidad", JEFATURAS),
-    "role-jefe-programa": ("Jefe/a de Programa", JEFATURAS),
-    "role-medico-gestor": ("Médico/a Gestor/a", JEFATURAS),
-    "role-jefe-apoyo-clinico": ("Jefe/a de Apoyo Clínico", JEFATURAS),
-    "role-jefe-servicios-generales": ("Jefe/a de Servicios Generales", JEFATURAS),
-    "role-medico": ("Médico General / de Familia", "cat-clinicos"),
-    "role-dentista": ("Cirujano Dentista", "cat-clinicos"),
-    "role-quimico-farmaceutico": ("Químico/a Farmacéutico/a", "cat-clinicos"),
-    "role-enfermeria": ("Enfermera/o", "cat-clinicos"),
-    "role-matroneria": ("Matrona/Matrón", "cat-clinicos"),
-    "role-kinesiologo": ("Kinesiólogo/a", "cat-clinicos"),
-    "role-psicologo": ("Psicólogo/a", "cat-clinicos"),
-    "role-trabajador-social": ("Trabajador/a Social", "cat-clinicos"),
-    "role-nutricionista": ("Nutricionista", "cat-clinicos"),
-    "role-terapeuta-ocupacional": ("Terapeuta Ocupacional", "cat-clinicos"),
-    "role-fonoaudiologo": ("Fonoaudiólogo/a", "cat-clinicos"),
-    "role-tecnologo-medico": ("Tecnólogo/a Médico/a", "cat-clinicos"),
-    "role-educador-parvulos": ("Educador/a de Párvulos", "cat-clinicos"),
-    "role-profesor-educacion-fisica": (
-        "Profesor/a de Educación Física",
-        "cat-clinicos",
-    ),
-    "role-gestor-comunitario": ("Gestor/a Comunitario/a", "cat-clinicos"),
-    "role-medico-oftalmologo": ("Médico/a Oftalmólogo/a", "cat-clinicos"),
-    "role-tens-procedimientos": ("TENS – Procedimientos / Vacunatorio", "cat-tecnicos"),
-    "role-tens-farmacia": ("TENS – Farmacia / PNAC", "cat-tecnicos"),
-    "role-tons": ("TONS (Técnico en Odontología)", "cat-tecnicos"),
-    "role-podologo": ("Podólogo/a", "cat-tecnicos"),
-    "role-tecnico-rehabilitacion": ("Técnico/a en Rehabilitación", "cat-tecnicos"),
-    "role-facilitador-intercultural": ("Facilitador/a Intercultural", "cat-tecnicos"),
-    "role-tecnico-salud": ("Técnico/a de Salud", "cat-tecnicos"),
-    "role-administrativo-some": ("Administrativo SOME", "cat-administrativos"),
-    "role-oirs": ("Encargado/a OIRS", "cat-administrativos"),
-    "role-estadistica-rem": ("Encargado/a de Estadística (REM)", "cat-administrativos"),
-    "role-conductor": ("Conductor (Ambulancia / Traslado)", "cat-administrativos"),
-    "role-auxiliar-servicio": ("Auxiliar de Servicio", "cat-administrativos"),
-    "role-informatico": ("Informático/a (Soporte TI)", "cat-administrativos"),
-    "role-recursos-humanos": ("Recursos Humanos", "cat-administrativos"),
-    "role-abastecimiento-finanzas": (
-        "Abastecimiento y Finanzas",
-        "cat-administrativos",
-    ),
-    "role-secretario-direccion": ("Secretario/a de Dirección", "cat-administrativos"),
-    "role-guardia-seguridad": ("Guardia de Seguridad", "cat-administrativos"),
+    group: (fixed["name"], fixed["category"])
+    for group, fixed in FIXED.items()
+    if "category" in fixed
 }
 # By kind: the team id's prefix, the word the team's name starts with, the folder its folders sit in and the longest
 # name it takes — a unidad's is 40 characters, so «Jefe/a de <Unidad>» stays within Nextcloud's 64-character display
@@ -164,6 +120,17 @@ UNIT_POSITIONS = {
         "role-jefe-farmacia",
     ),
 }
+# The cargo of each kind of team's jefatura; a unidad of UNIT_POSITIONS has its own.
+JEFATURA_ROLES = {
+    "sector": "role-jefe-sector-mais",
+    "program": "role-jefe-programa",
+    "unidad": "role-jefe-unidad",
+}
+# The cargos only cargo accounts hold, one holder per post, whether «Equipos» declares their team or not.
+HELD = {
+    *(role for *_, role in (*POSITIONS, *UNIT_POSITIONS.values())),
+    *JEFATURA_ROLES.values(),
+}
 NOT_NAMES = "Escribe los sectores, los programas y las unidades como listas de nombres."
 NOT_TEXT = "«{}» tiene caracteres que no son texto."
 TOO_LONG = "«{}» es demasiado largo: usa a lo más {} caracteres."
@@ -225,6 +192,7 @@ def declare(sectors, programs, unidades=None):
                         raise ValueError(NOT_UNIT.format(declared["name"]))
                     taken.add(slug)
                 elif kind == "sector":
+                    taken.add(declared["id"])  # «Sector Norte» is its name too
                     taken.add(declared["id"].removeprefix(KINDS["sector"][0]))
                 found.setdefault(declared["id"], declared)
     # refuses a program whose jefatura has no free username
@@ -232,23 +200,23 @@ def declare(sectors, programs, unidades=None):
     return list(found.values())
 
 
-def groups(centre_type):
-    """Every group the install creates, by id, with its name: the staff-wide group, the recovery group, the service
-    accounts' and the cargo accounts' groups, the categories and the roles."""
+def team_group(team):
+    """The id of a sector's or a unidad's Team group, never a cargo's «role-»; None for a program, which has none."""
+    if team["kind"] == "program":
+        return None
+    return "team-" + team["id"].removeprefix(KINDS[team["kind"]][0])
+
+
+def groups(centre_type, declared=()):
+    """Every group the install creates, by id, with its name: the staff-wide group, the service accounts' and the cargo
+    accounts' groups, the categories, the roles and the declared sectors' and unidades' Team groups."""
     return {
-        STAFF: "Todo el personal",
-        RECOVERY: "Personal fuera del equipo directivo",
-        SERVICE_ACCOUNTS: "Cuentas de servicio",
-        CARGO_ACCOUNTS: "Cargos",
-        **CATEGORIES,
-        **{role: name.format(type=centre_type) for role, (name, _) in ROLES.items()},
+        **{
+            group: fixed["name"].format(type=centre_type)
+            for group, fixed in FIXED.items()
+        },
+        **{team_group(team): team["name"] for team in declared if team_group(team)},
     }
-
-
-def staff(role):
-    """The staff-wide groups of an account with that role, or with none: «Todo el personal» and, outside the
-    directorate, the recovery group."""
-    return [STAFF] if role in DIRECTORATE else [STAFF, RECOVERY]
 
 
 def bits(words):
@@ -284,7 +252,7 @@ def unit_position(team):
     return fixed or (
         "jefe." + team["id"].removeprefix(KINDS["unidad"][0]),
         f"Jefe/a de {team['name']}",
-        "role-jefe-unidad",
+        JEFATURA_ROLES["unidad"],
     )
 
 
@@ -302,7 +270,7 @@ def jefaturas(teams):
             found[team["id"]] = (
                 user,
                 f"Jefe/a de {team['name']}",
-                "role-jefe-sector-mais",
+                JEFATURA_ROLES["sector"],
             )
         else:
             continue
@@ -320,21 +288,23 @@ def jefaturas(teams):
             found[team["id"]] = (
                 user,
                 f"Jefe/a de {team['name']}",
-                "role-jefe-programa",
+                JEFATURA_ROLES["program"],
             )
     return found
 
 
 def cargo_accounts(teams, centre_type):
-    """The cargo accounts, each with its username, name, groups and the groups it administers: one per position every
-    establishment has and the jefatura of each declared team (see jefaturas). The directorate's administer «Todo el
-    personal», so they set a temporary password for every staff member; the others the recovery group alone."""
+    """The cargo accounts, each with its username, name, cargo, Team group (None without one), groups and the groups it
+    administers: one per position every establishment has and the jefatura of each declared team (see jefaturas). The
+    directorate's administer «Todo el personal», so they set a temporary password for every staff member; a sector's or
+    unidad's is a member and admin of its Team group; a program's administers none."""
     accounts = {
         user: account(user, name.format(type=centre_type), role)
         for user, name, role in POSITIONS
     }
-    for user, name, role in jefaturas(teams).values():
-        accounts[user] = account(user, name, role)
+    team_groups = {team["id"]: team_group(team) for team in teams}
+    for team_id, (user, name, role) in jefaturas(teams).items():
+        accounts[user] = account(user, name, role, team_groups[team_id])
     return list(accounts.values())
 
 
@@ -366,11 +336,14 @@ def escriba_teams(teams):
     return [*declared, *fixed]
 
 
-def account(user, name, role):
-    """A jefatura cargo account with that role."""
+def account(user, name, role, group=None):
+    """A jefatura cargo account with that role, a member of its Team group, `group`, if it has one."""
+    own = [group] if group else []
     return {
         "user": user,
         "name": name,
-        "groups": [role, JEFATURAS, *staff(role)],
-        "administers": [STAFF if role in DIRECTORATE else RECOVERY],
+        "cargo": role,
+        "team": group,
+        "groups": [role, JEFATURAS, STAFF, *own],
+        "administers": [STAFF] if role in DIRECTORATE else own,
     }

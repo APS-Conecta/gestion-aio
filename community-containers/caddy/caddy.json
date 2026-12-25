@@ -8,6 +8,9 @@
             "image_tag": "%AIO_CHANNEL%",
             "internal_port": "443",
             "restart": "unless-stopped",
+            "depends_on": [
+                "nextcloud-aio-address"
+            ],
             "ports": [
                 {
                   "ip_binding": "",
@@ -60,6 +63,24 @@
                 "touch '/mnt/ncdata/admin/files/nextcloud-aio-caddy/allowed-countries.txt'",
                 "echo 'Scanning nextcloud-aio-caddy folder for admin user...'",
                 "php /var/www/html/occ files:scan --path='/admin/files/nextcloud-aio-caddy'"
+            ]
+        },
+        {
+            "container_name": "nextcloud-aio-address",
+            "display_name": "Dirección de la suite",
+            "image": "ghcr.io/aps-conecta/gestion-address",
+            "image_tag": "%AIO_CHANNEL%",
+            "internal_port": "host",
+            "restart": "unless-stopped",
+            "environment": [
+                "ACMEDNS_USERNAME=%ACMEDNS_USERNAME%",
+                "ACMEDNS_PASSWORD=%ACMEDNS_PASSWORD%",
+                "ACMEDNS_SERVER_URL=%ACMEDNS_SERVER_URL%"
+            ],
+            "secrets": [
+                "ACMEDNS_USERNAME",
+                "ACMEDNS_PASSWORD",
+                "ACMEDNS_SERVER_URL"
             ]
         }
     ]

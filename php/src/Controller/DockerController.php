@@ -32,7 +32,15 @@ readonly class DockerController {
 
         // Start all dependencies first and then itself
         foreach($container->dependsOn as $dependency) {
-            $this->PerformRecursiveContainerStart($dependency, $pullImage, $addToStreamingResponseBody);
+            try {
+                $this->PerformRecursiveContainerStart($dependency, $pullImage, $addToStreamingResponseBody);
+            } catch (\Exception $e) {
+                // APS: the suite opens without the address container; the next start tries it again
+                if ($dependency !== 'nextcloud-aio-address') {
+                    throw $e;
+                }
+                error_log($e->getMessage());
+            }
         }
 
         // Don't start if container is already running

@@ -44,24 +44,34 @@ SECTORS, PROGRAMS, UNIDADES = (
     ["SOME", "Farmacia", "Vacunatorio", "OIRS", "Estadística-REM"],
 )  # as an operator types them, the unidades with Dental removed and Vacunatorio added; 45-equipos checks them
 DECLARED = teams.declare(SECTORS, PROGRAMS, UNIDADES)
+FIXED = (
+    "Dirección",
+    "Subdirección",
+)  # the fixed private unidades «Equipos» always shows
 # As Excel saves a Spanish sheet as plain CSV: «;» and Windows-1252.
 CSV = "".join(";".join(row) + "\r\n" for row in (spreadsheet.COLUMNS, *PEOPLE)).encode(
     "cp1252"
 )
 
 
+def print_link(console):
+    """What `provisionador.py link` prints, a fresh one-time link to the wizard, kept in the file `console`;
+    one-command.sh masks the link's secret before a check reads it."""
+    subprocess.run(
+        [
+            REPO / "aps" / "acceptance" / "one-command.sh",
+            console,
+            "sudo python3 /opt/aps-conecta/gestion/provisionador/provisionador.py link",
+        ],
+        check=True,
+    )
+
+
 def fresh_link():
     """A fresh one-time link to the wizard and the fingerprint printed with it, as an operator who comes back asks for
-    them (`provisionador.py link`); one-command.sh masks the link's secret before the check reads it."""
+    them."""
     with tempfile.NamedTemporaryFile() as console:
-        subprocess.run(
-            [
-                REPO / "aps" / "acceptance" / "one-command.sh",
-                console.name,
-                "sudo python3 /opt/aps-conecta/gestion/provisionador/provisionador.py link",
-            ],
-            check=True,
-        )
+        print_link(console.name)
         return wizard_link(Path(console.name).read_text(encoding="utf-8"))
 
 
@@ -109,6 +119,17 @@ def other_computer(page, evidence):
     )
 
 
+def declare_teams(page):
+    """The sectors, programs and unidades typed on «Equipos», and its list showing them: the page sends them a moment
+    after the last key, and a people spreadsheet uploaded before that names teams nobody declared yet."""
+    page.fill("#sectors", "\n".join(SECTORS))
+    page.fill("#programs", "\n".join(PROGRAMS))
+    page.fill("#unidades", "\n".join(UNIDADES))
+    expect(page.locator("#teams li strong")).to_have_text(
+        [team["name"] for team in DECLARED] + list(FIXED)
+    )
+
+
 @contextlib.contextmanager
 def at_almacenamiento():
     """A page on «Almacenamiento», as the operator reaches it from a fresh link: «Dirección» goes on to «Equipos», where
@@ -125,18 +146,29 @@ def at_almacenamiento():
         page.goto(link)
         page.click("#continue")
         expect(page.get_by_role("heading", name="Equipos")).to_be_visible()
-        page.fill("#sectors", "\n".join(SECTORS))
-        page.fill("#programs", "\n".join(PROGRAMS))
-        page.fill("#unidades", "\n".join(UNIDADES))
+        declare_teams(page)
         upload_people(page, "planilla-personal.csv", "text/csv", CSV, people)
         page.click("#teams-continue")
         expect(page.get_by_role("heading", name="Almacenamiento")).to_be_visible()
         yield page
 
 
+def recovery_sheet(page):
+    """The Recovery sheet, downloaded on «Listo» as the operator does, then the wizard closed: its text, which holds the
+    backup's key, so a check keeps it in memory."""
+    with page.expect_download() as download:
+        page.click("#sheet")
+    sheet = Path(download.value.path()).read_text(encoding="utf-8")
+    expect(page.locator("#listo-title")).to_have_text("Listo")
+    expect(page.locator("#closed")).to_contain_text(
+        "se cerró y su enlace ya no funciona"
+    )
+    return sheet
+
+
 def install(page, evidence):
-    """«Instalar» pressed on «Revisar» and waited on to «Listo»; an install that stops fails the check with the page's
-    reasons."""
+    """«Instalar» pressed on «Revisar» and waited on to «Listo», whose Recovery sheet it downloads; an install that
+    stops fails the check with the page's reasons."""
     page.click("#install")
     expect(page.locator("#install")).to_be_hidden(timeout=60_000)
     deadline = time.monotonic() + LISTO_WITHIN * 60
@@ -148,3 +180,4 @@ def install(page, evidence):
                 f"{page.inner_text('#steps')}"
             )
         page.wait_for_timeout(2000)
+    recovery_sheet(page)

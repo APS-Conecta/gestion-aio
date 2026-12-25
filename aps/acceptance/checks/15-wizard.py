@@ -2,10 +2,12 @@
 # SPDX-FileCopyrightText: 2026 APS Conecta
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """The one-time link the one command printed opens the wizard in a browser that trusts the wizard's certificate because
-its fingerprint is the printed one. The operator reaches «Centro», under a header that shows the suite's motto, on a
-page in the brand fonts with no console error and no content-security-policy violation. A test build's run chooses a centre there, picked so concurrent runs claim different names under the name
-service's CI deployment, and writes its DEIS code to $GITHUB_OUTPUT before the claim, so the run releases it. A
-release's run never holds a real establishment's production name: before the one command it claimed the name of one
+its fingerprint is the printed one. The operator, who answers a test build's first question with «Instalación nueva»,
+reaches «Centro», under a header that shows the suite's motto, on a page in the brand fonts with no console error and no
+content-security-policy violation. A test build's run chooses the
+centre of its job there (centre.py), so jobs and runs at once claim different names under the name service's CI
+deployment, and names its DEIS code to the workflow before the claim, so the run releases it, unless another run holds
+the name. A release's run never holds a real establishment's production name: before the one command it claimed the name of one
 of the register's cut establishments with APS's token (aps-acceptance.yml). The check hands that claim to the machine
 root-only, where the suite port takes it instead of claiming, sends the cut establishment, which «Centro» never lists,
 to the wizard's API, and the page resumes at «Dirección». «Dirección» shows the centre's name from the slug table, with
@@ -14,12 +16,14 @@ masks it)."""
 
 import json
 import os
+import re
 import sys
 from pathlib import Path
 from urllib.parse import urlsplit
 
 REPO = Path(__file__).resolve().parents[3]
 sys.path[:0] = [str(REPO / "aps" / "acceptance"), str(REPO / "aps" / "provisionador")]
+import centre
 from browser import (
     SHOT_VIEWPORT,
     TEST_BUILD,
@@ -34,6 +38,7 @@ from playwright.sync_api import expect
 
 import brand
 import deis
+from provisionador import IN_USE
 
 NAME_SERVICE = (
     "https://gestion-nombres-ci.apsconecta.workers.dev"
@@ -48,13 +53,7 @@ if services["url"] != NAME_SERVICE:
 register = deis.Register(deis.newest(REPO / "aps" / "deis"))
 slugs = deis.slugs(register.every)
 if TEST_BUILD:
-    codes = sorted(r["codigo"] for r in register.listed)
-    turn = (
-        int(os.environ["GITHUB_RUN_ID"])
-        + int(os.environ["GITHUB_RUN_ATTEMPT"])
-        + len(codes) // 2
-    )
-    code = codes[turn % len(codes)]
+    code = centre.of_this_run(register, os.environ["JOB"])
 else:  # the run's claim, which holds the credential: never printed
     claim = Path(os.environ["RUNNER_TEMP"], "acceptance", "claim.json").read_text(
         encoding="utf-8"
@@ -78,6 +77,8 @@ with chromium(pinned=[verified(url.hostname, url.port, printed)]) as browser:
     page = browser.new_page(viewport=SHOT_VIEWPORT)
     found = faults(page)
     page.goto(link)
+    if TEST_BUILD:
+        page.click("#new-install")  # a test build's first question
     expect(page.get_by_role("heading", name="Centro")).to_be_visible()
     expect(page.get_by_role("banner").get_by_text(brand.MOTTO)).to_be_visible()
     page.wait_for_timeout(3000)  # the map draws its tiles
@@ -87,9 +88,17 @@ with chromium(pinned=[verified(url.hostname, url.port, printed)]) as browser:
         page.select_option("#search [name=comuna]", row["comuna_codigo"])
         page.fill("#search [name=name]", row["nombre"])
         page.click(f'#results button[data-code="{code}"]')
-        with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
-            output.write(f"code={code}\n")
+        take_back = centre.release_at_the_end(code)
         page.click("#confirm")
+        expect(page.locator("#address-status")).to_have_text(
+            re.compile("^Dirección asignada|ya está en uso"), timeout=180_000
+        )
+        if page.locator("#address-status").text_content() == IN_USE.format(name):
+            take_back()
+            sys.exit(
+                f"the name service refused the claim of {name}, which is held already: by another run, by a run that "
+                "ended without releasing it or, on a restore's second server, by its first"
+            )
     else:
         machine(
             "sudo sh -c 'umask 077 && cat > /var/lib/aps-conecta/name-service.json'",

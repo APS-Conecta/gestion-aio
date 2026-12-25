@@ -8,7 +8,7 @@
 # The release pipeline fills RELEASE_TAG and BUNDLE_SHA256 (aps/release/package.sh); the committed copy
 # refuses to run. Order: check the host without changing it; verify the bundle's checksum; install
 # Docker Engine when missing; unpack the bundle; start the mastercontainer as upstream's readme does,
-# from the digest the bundle names; start the Provisionador and the inside-address timer and print the
+# from the digest the bundle names; start the Provisionador and print the
 # one-time link. A rerun once this release's mastercontainer exists changes nothing else: it restores the
 # bundle when its folder is gone, makes sure the Provisionador and the timers run and prints a fresh link to
 # the same wizard state; once the wizard closed at «Listo», the Provisionador stays stopped and the rerun
@@ -16,8 +16,8 @@
 # release: the bundle and the mastercontainer move to it, the suite stops and every install step but the
 # people's runs again, and the reopened wizard shows its progress as at the install. A newer release of
 # ours, another AIO installation's mastercontainer, or the configuration volume one left behind without a
-# bundle of ours, is refused before anything changes. An upgrade the bootstrap cut short, with its bundle
-# unpacked but no mastercontainer running, is retaken where it stood.
+# bundle of ours, is refused before anything changes. An upgrade the bootstrap cut short, its bundle unpacked
+# but its last step not done or its mastercontainer gone, is retaken where it stood.
 # Everything runs inside main, so a truncated download never runs half a script.
 # GESTION_DOWNLOAD_URL is the tamper test's seam: it serves the release assets from elsewhere, under the
 # same verification.
@@ -61,6 +61,7 @@ MIN_BACKUP_GB=5
 
 REPO_URL=https://github.com/APS-Conecta/gestion-aio
 INSTALL_DIR=/opt/aps-conecta/gestion
+UPGRADING="$INSTALL_DIR/upgrading"  # there from an upgrade's unpacked bundle until its last step is done
 MASTERCONTAINER=ghcr.io/aps-conecta/gestion-mastercontainer
 WORK_DIR=""
 
@@ -112,7 +113,7 @@ handle_mastercontainer() {
     "$MASTERCONTAINER":*)
       installed="$(cat "$INSTALL_DIR/VERSION" 2>/dev/null || true)"
       if [ "$installed" = "$RELEASE_TAG" ]; then
-        return 0
+        [ ! -e "$UPGRADING" ] || upgrade_server ""
       elif [ "$installed" != "$(printf '%s\n' "$installed" "$RELEASE_TAG" | sort -V | tail -n 1)" ]; then
         upgrade_server "$installed"
       else
@@ -169,10 +170,11 @@ install_docker() {
   apt_install docker-ce docker-ce-cli containerd.io
 }
 
-unpack() {
+unpack() { # [<a file the bundle's folder carries from the moment it is in place>]
   rm -rf "$INSTALL_DIR.new"
   mkdir -p "$INSTALL_DIR.new"
   tar -xzf "$WORK_DIR/gestion-aio-$RELEASE_TAG.tar.gz" -C "$INSTALL_DIR.new"
+  [ -z "${1:-}" ] || touch "$INSTALL_DIR.new/$1"
   rm -rf "$INSTALL_DIR"
   mv "$INSTALL_DIR.new" "$INSTALL_DIR"
 }
@@ -187,7 +189,7 @@ start_mastercontainer() {
 # The one command's upgrade of an installed server to this release: the bundle and the mastercontainer move to it,
 # the suite stops and every install step but the people's is set to run again, and the restarted Provisionador
 # resumes the wizard by itself (provisionador.py upgrade). With no tag, an upgrade or install the bootstrap cut
-# short — its bundle unpacked, its mastercontainer gone — is retaken where it stood.
+# short — its bundle unpacked, but $UPGRADING still there or its mastercontainer gone — is retaken where it stood.
 upgrade_server() {
   local installed="${1:-}"
   if [ -n "$installed" ]; then
@@ -197,13 +199,15 @@ upgrade_server() {
   fi
   if [ "$(cat "$INSTALL_DIR/VERSION" 2>/dev/null || true)" != "$RELEASE_TAG" ]; then
     fetch_and_verify
-    unpack
+    unpack "${UPGRADING##*/}"
   fi
+  touch "$UPGRADING"
   start_mastercontainer keep
   need_provisionador_tools
   systemctl stop aps-provisionador.service >/dev/null 2>&1 || true  # this release's code must be the one that resumes
   python3 "$INSTALL_DIR/provisionador/provisionador.py" upgrade \
     || die "no se pudo preparar la actualización de la suite. Revisa el mensaje anterior y vuelve a ejecutar el instalador."
+  rm "$UPGRADING"
   say "La suite se actualiza a $RELEASE_TAG. Abre el enlace para ver su progreso; las personas quedan como están."
 }
 
@@ -239,34 +243,11 @@ EOF
     || die "no se pudo iniciar el Provisionador. Revisa su registro con: journalctl -u aps-provisionador"
 }
 
-# The name «Dirección» claimed follows the server's inside address: every 10 minutes the host publishes it with
-# the claim's root-only credential (until the claim, there is nothing to publish).
-start_address_timer() {
-  cat > /etc/systemd/system/aps-address.service <<EOF
-[Unit]
-Description=APS Conecta Gestión: publica la dirección interna del servidor
-After=network-online.target
-Wants=network-online.target
-
-[Service]
-Type=oneshot
-ExecStart=/usr/bin/python3 $INSTALL_DIR/provisionador/provisionador.py publish
-EOF
-  cat > /etc/systemd/system/aps-address.timer <<EOF
-[Unit]
-Description=APS Conecta Gestión: publica la dirección interna del servidor cada 10 minutos
-
-[Timer]
-OnActiveSec=1min
-OnUnitActiveSec=10min
-AccuracySec=1s
-
-[Install]
-WantedBy=timers.target
-EOF
-  systemctl daemon-reload
-  systemctl enable --now aps-address.timer >/dev/null 2>&1 \
-    || die "no se pudo activar la publicación de la dirección interna. Revisa: systemctl status aps-address.timer"
+# The address container, which comes with Caddy, publishes the inside address of the claimed name; an earlier release's host
+# timer for it goes (the daemon reloads when the apps timer is installed).
+remove_address_timer() {
+  systemctl disable --now aps-address.timer >/dev/null 2>&1 || true
+  rm -f /etc/systemd/system/aps-address.service /etc/systemd/system/aps-address.timer
 }
 
 # The store's apps update nightly after AIO's backup window: Nextcloud's own update command runs once the suite
@@ -296,6 +277,12 @@ EOF
   systemctl daemon-reload
   systemctl enable --now aps-apps.timer >/dev/null 2>&1 \
     || die "no se pudo activar la actualización nocturna de las aplicaciones. Revisa: systemctl status aps-apps.timer"
+}
+
+# «sudo aps-conecta», the repair command: the launcher alone stays on the server; what it runs ships in the
+# mastercontainer's image.
+install_command() {
+  install -m 0755 "$INSTALL_DIR/command/launcher.sh" /usr/local/sbin/aps-conecta
 }
 
 # The link carries the wizard's secret: it goes to this console only.
@@ -335,8 +322,9 @@ main() {
     start_mastercontainer fresh
   fi
   start_provisionador
-  start_address_timer
+  remove_address_timer
   start_apps_timer
+  install_command
   print_link
 }
 

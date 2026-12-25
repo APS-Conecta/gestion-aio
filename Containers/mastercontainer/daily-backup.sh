@@ -6,6 +6,11 @@ fi
 
 echo "Daily backup script has started"
 
+# shellcheck source=Containers/mastercontainer/suite-back.sh
+source /suite-back.sh # APS: how the suite comes back after the night, and what the maintenance page says meanwhile
+# shellcheck source=Containers/mastercontainer/release-before.sh
+source /release-before.sh # APS: the release and the backup from before the update
+
 # Check if initial configuration has been done, otherwise this script should do nothing.
 CONFIG_FILE=/mnt/docker-aio-config/data/configuration.json
 if ! [ -f "$CONFIG_FILE" ] || (! grep -q "wasStartButtonClicked.*1" "$CONFIG_FILE" && ! grep -q "wasStartButtonClicked.*true" "$CONFIG_FILE"); then
@@ -33,7 +38,35 @@ fi
 if [ "$LOCK_FILE_PRESENT" = 0 ] || ! [ -f "/mnt/docker-aio-config/data/daily_backup_running" ]; then
     find "/mnt/docker-aio-config/session/" -mindepth 1 -delete
 fi
+# APS: the mastercontainer's update, which follows a good backup, recreates the mastercontainer, and the new one runs
+# this script again: the lock file, written within the hour, says tonight's backup is made
+BACKED_UP=0
+if [ "$LOCK_FILE_PRESENT" = 1 ] && [ -n "$(find "/mnt/docker-aio-config/data/" -name daily_backup_running -mmin -60)" ] \
+    && grep -qx backed-up "/mnt/docker-aio-config/data/daily_backup_running"; then
+    BACKED_UP=1
+fi
+# APS: and it says whether the night restarted the suite already, which it does once
+RESTARTED=''
+if [ "$LOCK_FILE_PRESENT" = 1 ] && grep -qsx restarted "/mnt/docker-aio-config/data/daily_backup_running"; then
+    RESTARTED=1
+fi
 su-exec www-data touch "/mnt/docker-aio-config/data/daily_backup_running"
+if [ "$BACKED_UP" != 1 ]; then
+    echo "${RESTARTED:+restarted}" > "/mnt/docker-aio-config/data/daily_backup_running"
+fi
+
+# APS: each wait for a suite that does not answer ends after an hour, so that the backups go on. While Nextcloud updates
+# itself it ends after six: an update cut halfway leaves the apps off, or a Nextcloud that does not start again
+nextcloud_updates() { # itself, or its apps
+    docker exec nextcloud-aio-nextcloud pgrep -f '/data/update.log|occ (upgrade|app:update)' &>/dev/null
+}
+WAITS=120
+hour_over() { # <container>: whether this wait for it, 30 seconds each, is one too many
+    WAITS=$((WAITS - 1))
+    [ "$WAITS" -lt 0 ] || return 1
+    [ "$WAITS" -lt -600 ] || ! nextcloud_updates || return 1
+    echo "$1 did not answer in time. Going on without it..."
+}
 
 # Check if apache is running/stopped, watchtower is stopped and backupcontainer is stopped
 LOCAL_APACHE_PORT="$(docker inspect nextcloud-aio-apache --format "{{.Config.Env}}" | grep -o 'APACHE_PORT=[0-9]\+' | grep -o '[0-9]\+' | head -1)"
@@ -45,7 +78,7 @@ else
     docker network connect nextcloud-aio nextcloud-aio-mastercontainer &>/dev/null
 
     # Wait for apache to start
-    while docker ps --format "{{.Names}}" | grep -q "^nextcloud-aio-apache$" && ! nc -z nextcloud-aio-apache "$LOCAL_APACHE_PORT"; do
+    while docker ps --format "{{.Names}}" | grep -q "^nextcloud-aio-apache$" && ! nc -z nextcloud-aio-apache "$LOCAL_APACHE_PORT" && ! hour_over nextcloud-aio-apache; do
         echo "Waiting for apache to become available"
         sleep 30
     done
@@ -58,6 +91,51 @@ while docker ps --format "{{.Names}}" | grep -q "^nextcloud-aio-borgbackup$"; do
     echo "Waiting for borgbackup to stop"
     sleep 30
 done
+# APS: lost-card.sh, after a boot, and the repair command stop and start the suite too: the night goes on when they are
+# done, and they leave the suite to it
+take_suite
+
+# APS: the night that goes on in a new mastercontainer began when the first one said
+if [ "$CHECK_BACKUP" != 1 ] && { [ "$BACKED_UP" != 1 ] || [ ! -f "$NIGHT_STATE" ]; }; then
+    tell_page night
+fi
+
+# Execute the backup itself and some related tasks (also stops the containers)
+export BACKUP_FAILED=''
+if [ "$DAILY_BACKUP" = 1 ] && [ "$BACKED_UP" != 1 ]; then
+    # APS: a suite the last update left down, and which answers by now on that update's images, has ended it
+    if [ -n "$(recorded updating)" ] && ! on_recorded_images && read_suite && suite_answers; then
+        update_ended
+    fi
+    make_room # APS
+    echo "Creating daily backup..."
+    su-exec www-data php /var/www/docker-aio/php/src/Cron/CreateBackup.php || BACKUP_FAILED=1
+    if ! docker ps --format "{{.Names}}" | grep -q "^nextcloud-aio-borgbackup$"; then
+        echo "Something seems to be wrong: the borg container should be started at this step."
+    fi
+    while docker ps --format "{{.Names}}" | grep -q "^nextcloud-aio-borgbackup$"; do
+        echo "Waiting for backup container to stop"
+        sleep 30
+    done
+    if [ "$(docker inspect nextcloud-aio-borgbackup --format "{{.State.ExitCode}}")" != 0 ]; then
+        BACKUP_FAILED=1
+    fi
+    if [ -z "$BACKUP_FAILED" ]; then
+        note_release || echo "The release before tonight's update could not be noted."
+        echo backed-up >> "/mnt/docker-aio-config/data/daily_backup_running"
+    fi
+fi
+
+# APS: no update without tonight's good backup: the suite comes back on the images it ran before, the mastercontainer's
+# own included. Without the lock file Nextcloud starts with its apps' updates off.
+export UPDATE_HELD_BACK=''
+if [ -n "$BACKUP_FAILED" ] && [ "$AUTOMATIC_UPDATES" = 1 ]; then
+    echo "The backup failed: tonight's update is held back."
+    UPDATE_HELD_BACK=1
+    AUTOMATIC_UPDATES=0
+    START_CONTAINERS=1
+    rm -f "/mnt/docker-aio-config/data/daily_backup_running"
+fi
 
 # Update the mastercontainer
 if [ "$AUTOMATIC_UPDATES" = 1 ]; then
@@ -84,23 +162,12 @@ if [ "$AUTOMATIC_UPDATES" = 1 ]; then
 fi
 
 # Stop containers if required
+# APS: the backup, which stops them, was the old mastercontainer's: a Caddy whose image changed is still up. Once the
+# night started the suite, a mastercontainer that starts again leaves it running
 # shellcheck disable=SC2235
-if [ "$CHECK_BACKUP" != 1 ] && ([ "$DAILY_BACKUP" != 1 ] || [ "$STOP_CONTAINERS" = 1 ]); then
+if [ "$CHECK_BACKUP" != 1 ] && ([ "$DAILY_BACKUP" != 1 ] || [ "$STOP_CONTAINERS" = 1 ] || { [ "$BACKED_UP" = 1 ] && ! grep -qsx started "$NIGHT_LOCK"; }); then
     echo "Stopping containers..."
     su-exec www-data php /var/www/docker-aio/php/src/Cron/StopContainers.php
-fi
-
-# Execute the backup itself and some related tasks (also stops the containers)
-if [ "$DAILY_BACKUP" = 1 ]; then
-    echo "Creating daily backup..."
-    su-exec www-data php /var/www/docker-aio/php/src/Cron/CreateBackup.php
-    if ! docker ps --format "{{.Names}}" | grep -q "^nextcloud-aio-borgbackup$"; then
-        echo "Something seems to be wrong: the borg container should be started at this step."
-    fi
-    while docker ps --format "{{.Names}}" | grep -q "^nextcloud-aio-borgbackup$"; do
-        echo "Waiting for backup container to stop"
-        sleep 30
-    done
 fi
 
 # Execute backup check
@@ -110,18 +177,34 @@ if [ "$CHECK_BACKUP" = 1 ]; then
 fi
 
 # Start and/or update containers
-if [ "$AUTOMATIC_UPDATES" = 1 ]; then
-    echo "Starting and updating containers..."
-    su-exec www-data php /var/www/docker-aio/php/src/Cron/StartAndUpdateContainers.php
-else
-    if [ "$START_CONTAINERS" = 1 ]; then
+start_containers() {
+    if [ "$AUTOMATIC_UPDATES" = 1 ]; then
+        echo "Starting and updating containers..."
+        su-exec www-data php /var/www/docker-aio/php/src/Cron/StartAndUpdateContainers.php
+    else
         echo "Starting containers without updating them..."
-        su-exec www-data php /var/www/docker-aio/php/src/Cron/StartContainers.php
+        # APS: a mastercontainer that is already newer than the suite names images this server does not have yet
+        su-exec www-data php /var/www/docker-aio/php/src/Cron/StartContainers.php \
+            || { UPDATE_HELD_BACK=''; su-exec www-data php /var/www/docker-aio/php/src/Cron/StartAndUpdateContainers.php; }
     fi
+}
+# APS: the suite is asked until it answers, and restarted once when it does not
+SUITE_DOWN=''
+if [ "$AUTOMATIC_UPDATES" = 1 ] || [ "$START_CONTAINERS" = 1 ]; then
+    [ ! -f "$NIGHT_LOCK" ] || echo started >> "$NIGHT_LOCK"
+    start_containers
+    if ! bring_back; then
+        SUITE_DOWN=1
+    elif [ "$AUTOMATIC_UPDATES" = 1 ]; then
+        update_ended
+    fi
+elif [ "$CHECK_BACKUP" != 1 ]; then
+    clear_page
 fi
 
 # Delete the lock file
 rm -f "/mnt/docker-aio-config/data/daily_backup_running"
+flock -u 8 # APS: the night starts nothing more, so the repair command may (take_suite)
 
 # Send backup notification
 # shellcheck disable=SC2235
@@ -130,7 +213,8 @@ if [ "$DAILY_BACKUP" = 1 ] && ([ "$AUTOMATIC_UPDATES" = 1 ] || [ "$START_CONTAIN
     if ! docker ps --format "{{.Names}}" | grep -q "^nextcloud-aio-nextcloud$"; then
         echo "Something seems to be wrong: Nextcloud should be started at this step."
     else
-        while docker ps --format "{{.Names}}" | grep -q "^nextcloud-aio-nextcloud$" && ! nc -z nextcloud-aio-nextcloud 9000; do
+        WAITS=120
+        while [ -z "$SUITE_DOWN" ] && docker ps --format "{{.Names}}" | grep -q "^nextcloud-aio-nextcloud$" && ! nc -z nextcloud-aio-nextcloud 9000 && ! hour_over nextcloud-aio-nextcloud; do
             echo "Waiting for the Nextcloud container to start"
             sleep 30
             if [ "$(docker inspect nextcloud-aio-nextcloud --format "{{.State.Restarting}}")" = "true" ]; then

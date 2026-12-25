@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """Behaviour of the static gates and the release bundle, driven through their command lines."""
 
+import hashlib
 import http.server
 import json
 import os
@@ -9,6 +10,7 @@ import re
 import runpy
 import shlex
 import shutil
+import signal
 import subprocess
 import sys
 import tarfile
@@ -17,6 +19,7 @@ import threading
 import unittest
 from pathlib import Path
 from typing import ClassVar
+from unittest import mock
 
 GATES = Path(__file__).resolve().parent
 REPO = GATES.parents[1]
@@ -26,6 +29,13 @@ def git(repo, *args):
     return subprocess.run(
         ["git", "-C", str(repo), *args], check=True, capture_output=True, text=True
     ).stdout.strip()
+
+
+def write(folder, files):
+    for name, text in files.items():
+        path = folder / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
 
 
 class Repo:
@@ -42,10 +52,7 @@ class Repo:
         git(self.path, "tag", "v0.0.1")
 
     def write(self, files):
-        for name, text in files.items():
-            p = self.path / name
-            p.parent.mkdir(parents=True, exist_ok=True)
-            p.write_text(text)
+        write(self.path, files)
 
     def delete(self, name):
         git(self.path, "rm", "-q", name)
@@ -442,15 +449,169 @@ class BrandGate(unittest.TestCase):
         self.assertIn("no brand token file", out)
 
 
-JOBS, IMAGE = "aps/provisionador/steps/jobs.py", "aps/images/nextcloud/Dockerfile"
+NOTES = REPO / "aps/release/novedades.sh"
+
+
+class NovedadesGate(unittest.TestCase):
+    """Each line of a notes file in aps/novedades/ names its audience."""
+
+    def setUp(self):
+        self.repo = Repo(
+            {"aps/novedades/one.txt": "Novedades: Ahora puede ver su agenda.\n"}
+        )
+        self.addCleanup(self.repo.close)
+
+    def test_lines_marked_for_staff_or_administrators_pass(self):
+        self.repo.write(
+            {
+                "aps/novedades/two.txt": "Administración: La copia de seguridad avisa.\n\n"
+            }
+        )
+        self.repo.commit()
+        code, out = run_gate("novedades.py", self.repo)
+        self.assertEqual(code, 0, out)
+
+    def test_a_line_with_no_audience_mark_fails_naming_its_place(self):
+        self.repo.write(
+            {"aps/novedades/two.txt": "Novedades: Una.\nSin marca: Otra.\nDos\n"}
+        )
+        self.repo.commit()
+        code, out = run_gate("novedades.py", self.repo)
+        self.assertEqual(code, 1, out)
+        self.assertIn("aps/novedades/two.txt:2", out)
+        self.assertIn("aps/novedades/two.txt:3", out)
+        self.assertNotIn("one.txt", out)
+
+    def test_a_file_the_release_would_miss_or_cannot_read_fails_naming_it(self):
+        files = ("two.md", "sub/three.txt", "año.txt", "with space.txt")
+        self.repo.write({f"aps/novedades/{f}": "Novedades: Una.\n" for f in files})
+        self.repo.commit()
+        code, out = run_gate("novedades.py", self.repo)
+        self.assertEqual(code, 1, out)
+        for file in files:
+            self.assertIn(f"aps/novedades/{file}: ", out)
+        self.assertNotIn("one.txt", out)
+
+
+class NovedadesNotes(unittest.TestCase):
+    """The release's notes: the lines of the files added since the previous release, grouped by audience."""
+
+    def setUp(self):
+        self.repo = Repo({"aps/novedades/old.txt": "Novedades: Una línea de antes.\n"})
+        self.addCleanup(self.repo.close)
+
+    def notes(self, *args):
+        return subprocess.run(
+            ["bash", str(NOTES), *args],
+            cwd=self.repo.path,
+            capture_output=True,
+            check=True,
+            text=True,
+        ).stdout
+
+    def test_two_lines_added_since_the_previous_release_are_both_in_the_notes(self):
+        self.repo.write(
+            {
+                "aps/novedades/a.txt": "Novedades: Primera para el personal.\n",
+                "aps/novedades/b.txt": "Administración: Segunda para administradores.\n",
+            }
+        )
+        self.repo.commit()
+        out = self.notes("v0.0.1")
+        self.assertIn("- Primera para el personal.", out)
+        self.assertIn("- Segunda para administradores.", out)
+        self.assertNotIn("de antes", out)
+
+    def test_a_file_like_a_deleted_one_is_in_the_notes_and_a_renamed_one_is_not(self):
+        line = "Novedades: Ahora puede ver en la agenda de su equipo las horas de cada persona"
+        self.repo.write(
+            {
+                "aps/novedades/deleted.txt": f"{line} libres.\n",
+                "aps/novedades/renamed.txt": "Administración: La copia avisa.\n",
+            }
+        )
+        self.repo.commit()
+        self.repo.delete("aps/novedades/deleted.txt")
+        self.repo.delete("aps/novedades/renamed.txt")
+        self.repo.write(
+            {
+                "aps/novedades/similar.txt": f"{line} ocupadas.\n",
+                "aps/novedades/moved.txt": "Administración: La copia avisa.\n",
+            }
+        )
+        self.repo.commit()
+        out = self.notes("HEAD~1")
+        self.assertIn("ocupadas.", out)
+        self.assertNotIn("libres.", out)
+        self.assertNotIn("La copia avisa.", out)
+
+    def test_with_no_previous_release_every_line_is_in_the_notes(self):
+        self.assertIn("- Una línea de antes.", self.notes(""))
+
+    def test_no_new_line_gives_no_notes(self):
+        self.assertEqual(self.notes("v0.0.1"), "")
+
+    def run_without_argument(self, gh_script):
+        bindir = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, bindir)
+        gh = bindir / "gh"
+        gh.write_text(f"#!/bin/sh\n{gh_script}\n")
+        gh.chmod(0o755)
+        return subprocess.run(
+            ["bash", str(NOTES)],
+            check=False,
+            cwd=self.repo.path,
+            capture_output=True,
+            text=True,
+            env={
+                **os.environ,
+                "PATH": f"{bindir}:{os.environ['PATH']}",
+                "GITHUB_REPOSITORY": "o/r",
+            },
+        )
+
+    def test_a_gh_failure_other_than_404_fails_with_no_notes(self):
+        result = self.run_without_argument("echo 'gh: HTTP 500' >&2\nexit 1")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(result.stdout, "")
+
+    def test_the_latest_release_from_gh_is_the_previous_release(self):
+        self.repo.write(
+            {"aps/novedades/a.txt": "Novedades: Primera para el personal.\n"}
+        )
+        self.repo.commit()
+        result = self.run_without_argument("echo v0.0.1")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("- Primera para el personal.", result.stdout)
+        self.assertNotIn("de antes", result.stdout)
+
+    def test_no_latest_release_puts_every_line_in_the_notes(self):
+        result = self.run_without_argument("echo 'gh: HTTP 404' >&2\nexit 1")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("- Una línea de antes.", result.stdout)
+
+    def test_a_file_with_no_final_newline_does_not_run_into_the_next(self):
+        self.repo.write(
+            {
+                "aps/novedades/a.txt": "Novedades: Primera para el personal.",
+                "aps/novedades/b.txt": "Administración: Segunda para administradores.\n",
+            }
+        )
+        self.repo.commit()
+        out = self.notes("v0.0.1")
+        self.assertIn("Novedades para el personal\n- Primera para el personal.\n", out)
+        self.assertIn("Para administradores\n- Segunda para administradores.\n", out)
+
+
+JOBS, IMAGE = "aps/suite/lib/Steps/0002-jobs.php", "aps/images/nextcloud/Dockerfile"
 WINDOW = {
-    JOBS: 'NAME = "Tareas"\nMAINTENANCE_WINDOW = 1\nSETTINGS = {}\n',
+    JOBS: "\t$settings->system('maintenance_window_start', 1);\n",
     IMAGE: "FROM nextcloud\nENV NEXTCLOUD_MAINTENANCE_WINDOW=1\n",
 }
 
 
 class MaintenanceWindowGate(unittest.TestCase):
-    """The jobs install step and the thin Nextcloud image name one maintenance-window hour, the same one."""
+    """The jobs step of the Suite app and the thin Nextcloud image name one maintenance-window hour, the same one."""
 
     def setUp(self):
         self.repo = Repo(WINDOW)
@@ -468,7 +629,7 @@ class MaintenanceWindowGate(unittest.TestCase):
         self.assertIn(f"{IMAGE}: 5", out)
 
     def test_a_file_that_names_no_hour_fails_naming_it(self):
-        for path, text in ((JOBS, 'NAME = "Tareas"\n'), (IMAGE, "FROM nextcloud\n")):
+        for path, text in ((JOBS, "<?php\n"), (IMAGE, "FROM nextcloud\n")):
             with self.subTest(path):
                 repo = Repo({**WINDOW, path: text})
                 self.addCleanup(repo.close)
@@ -632,17 +793,21 @@ class PinsGate(unittest.TestCase):
 
 
 class StandIn(http.server.BaseHTTPRequestHandler):
-    """The three services the store gate asks, each serving what its test set up: the app store's list of apps, the
-    image registry's token, manifests and config, and GitHub's latest-release redirects. The answers live on the
-    server each test starts, in its `answers`: (method, path): (status, headers, body)."""
+    """The services two gates ask, each serving what its test set up: the app store's list of apps for the store gate,
+    and Ollama's registry for the pins gate's Models. The answers live on the server each test starts, in its
+    `answers`: (method, path): (status, headers, body), or a list of them, each given once; a status of None cuts the
+    connection with no answer."""
 
     def log_message(self, *args):
         pass  # the stand-in answers, not chats
 
     def _answer(self):
-        status, headers, body = self.server.answers.get(
+        answer = self.server.answers.get(
             (self.command, self.path.split("?", 1)[0]), (404, {}, b"")
         )
+        status, headers, body = answer.pop(0) if isinstance(answer, list) else answer
+        if status is None:
+            return
         self.send_response(status)
         for name, value in headers.items():
             self.send_header(name, value)
@@ -653,17 +818,31 @@ class StandIn(http.server.BaseHTTPRequestHandler):
     do_GET = do_HEAD = _answer
 
 
-class StoreGate(unittest.TestCase):
-    """The store gate: the store never offers a fork app's id above that fork's newest App release, for the
-    Nextcloud version the release's thin image runs. update-apps updates the manifest's store apps alone, but AIO's
-    Nextcloud entrypoint still runs `occ app:update --all` on Saturdays, and Nextcloud replaces any app whose id the
-    store offers above the version installed, wherever that copy came from: the gate — on every PR and nightly — is
-    the alarm that a fork needs a release above the store's."""
+def without_sleep(test):
+    """The environment in which `sleep` waits for nothing, and the file that lists the seconds it was asked for."""
+    tools = tempfile.TemporaryDirectory()
+    test.addCleanup(tools.cleanup)
+    waits = Path(tools.name) / "waits"
+    waits.touch()
+    sleep = Path(tools.name) / "sleep"
+    sleep.write_text(f'#!/bin/sh\necho "$1" >> "{waits}"\n', encoding="utf-8")
+    sleep.chmod(0o755)
+    return {**os.environ, "PATH": f"{tools.name}:{os.environ['PATH']}"}, waits
 
-    NAME = "nextcloud-releases/aio-nextcloud"  # the thin image's base, as its FROM line names it
-    LIST = "sha256:" + "1" * 64  # the amd64 image list the registry serves
-    IMAGE = "sha256:" + "2" * 64  # the amd64 image's manifest
-    CONFIG = "sha256:" + "3" * 64  # the image's config, which names the version
+
+class StoreGate(unittest.TestCase):
+    """The store gate: the store never offers the id of an own or fork app above the release the pin file pins, for
+    the Nextcloud version the release's thin image runs. update-apps updates the manifest's store apps alone, but
+    AIO's Nextcloud entrypoint still runs `occ app:update --all` on Saturdays, and Nextcloud replaces any app whose
+    id the store offers above the version installed, wherever that copy came from: the gate — on every PR and
+    nightly — is the alarm that an app needs a release above the store's."""
+
+    # The thin image's Dockerfile: its base image, which holds Nextcloud 34.0.5, and the version it ships.
+    IMAGE = (
+        "FROM ghcr.io/nextcloud-releases/aio-nextcloud:20261029_150718"
+        "@sha256:4e955a9bd3e34d66dd2cd7a30ad0c21559848fa3b9d6304b065c5a1253dbd2ac\n"
+        "ENV NEXTCLOUD_VERSION=34.0.7\n"
+    )
     MANIFEST: ClassVar[list] = [
         {
             "id": "intravox",
@@ -671,83 +850,55 @@ class StoreGate(unittest.TestCase):
             "source": "fork",
             "repo": "APS-Conecta/IntraVox",
         },
+        {
+            "id": "epidemiologia",
+            "name": "Epidemiología",
+            "source": "own",
+            "repo": "APS-Conecta/epidemiologia",
+        },
         {"id": "groupfolders", "name": "Carpetas de equipo", "source": "store"},
     ]
 
-    def gate(
-        self, manifest, store, tags, env=("NEXTCLOUD_VERSION=34.0.5",), apps_url=None
-    ):
-        """Runs the store gate on a repo whose manifest and thin image `manifest` and the FROM line name, against a
-        local stand-in for the store (the list `store`), the registry (the image config's `env`) and GitHub (each
-        repo's latest release tag in `tags`); `apps_url` overrides where the store's list is asked. Returns the exit
-        code and what the gate printed."""
+    PINS: ClassVar[dict] = {
+        "APS-Conecta/IntraVox": "v3.2.3",
+        "APS-Conecta/epidemiologia": "v0.13.1",
+    }
+
+    def gate(self, manifest, store, pins, image=IMAGE, apps_url=None, first=()):
+        """Runs the store gate, as aps/gates/run.sh does, on a repo whose manifest and thin image are `manifest` and
+        `image`, against a local stand-in for the store (the list `store`, once it gave the statuses `first`), and the
+        pin file `pins`; `apps_url` overrides where the store's list is asked. Returns the exit code and what the gate
+        printed."""
         repo = Repo(
             {
                 "aps/provisionador/apps.json": json.dumps(manifest),
-                "aps/images/nextcloud/Dockerfile": f"FROM ghcr.io/{self.NAME}:20261029_150718@{self.LIST}\n",
+                "aps/pins.json": json.dumps(pins),
+                "aps/images/nextcloud/Dockerfile": image,
             }
         )
         self.addCleanup(repo.close)
-        answers = {
-            ("GET", "/apps.json"): (200, {}, json.dumps(store).encode()),
-            ("GET", "/token"): (200, {}, b'{"token": "ci"}'),
-            ("GET", f"/v2/{self.NAME}/manifests/{self.LIST}"): (
-                200,
-                {},
-                json.dumps(
-                    {
-                        "manifests": [
-                            {
-                                "digest": self.IMAGE,
-                                "platform": {"architecture": "amd64"},
-                            }
-                        ]
-                    }
-                ).encode(),
-            ),
-            ("GET", f"/v2/{self.NAME}/manifests/{self.IMAGE}"): (
-                200,
-                {},
-                json.dumps({"config": {"digest": self.CONFIG}}).encode(),
-            ),
-            ("GET", f"/v2/{self.NAME}/blobs/{self.CONFIG}"): (
-                200,
-                {},
-                json.dumps({"config": {"Env": list(env)}}).encode(),
-            ),
-        }
-        for slug, tag in tags.items():
-            # urllib follows the latest-release redirect with a GET, as redirects turn HEAD into GET
-            answers[("HEAD", f"/{slug}/releases/latest")] = (
-                302,
-                {"Location": f"/{slug}/releases/tag/{tag}"},
-                b"",
-            )
-            for method in ("GET", "HEAD"):
-                answers[(method, f"/{slug}/releases/tag/{tag}")] = (
-                    200,
-                    {},
-                    b"",
-                )
         server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), StandIn)
-        server.answers = answers
+        server.answers = {
+            ("GET", "/apps.json"): [
+                *((status, {}, b"") for status in first),
+                (200, {}, json.dumps(store).encode()),
+            ]
+        }
         self.addCleanup(server.server_close)
         threading.Thread(target=server.serve_forever, daemon=True).start()
-        origin = f"http://127.0.0.1:{server.server_address[1]}"
+        run = (GATES / "run.sh").read_text(encoding="utf-8").splitlines()
+        [command] = [line for line in run if "aps/gates/store.py" in line]
+        env, self.waits = without_sleep(self)
         r = subprocess.run(
             [
-                sys.executable,
-                "-I",
-                str(GATES / "store.py"),
+                *command.split(),
                 "--repo",
                 str(repo.path),
                 "--apps-url",
-                apps_url or f"{origin}/apps.json",
-                "--registry",
-                origin,
-                "--github",
-                origin,
+                apps_url or f"http://127.0.0.1:{server.server_address[1]}/apps.json",
             ],
+            cwd=REPO,
+            env=env,
             capture_output=True,
             check=False,
             text=True,
@@ -761,53 +912,82 @@ class StoreGate(unittest.TestCase):
             "isNightly": nightly,
         }
 
-    def test_the_store_below_the_forks_newest_release_passes(self):
+    def test_the_store_below_the_pin_passes(self):
         code, out = self.gate(
             self.MANIFEST,
             [{"id": "intravox", "releases": [self.release("3.2.0")]}],
-            {"APS-Conecta/IntraVox": "v3.2.3"},
+            self.PINS,
         )
         self.assertEqual(code, 0, out)
 
-    def test_a_fork_the_store_does_not_list_passes(self):
+    def test_an_app_the_store_does_not_list_passes(self):
         code, out = self.gate(
             self.MANIFEST,
             [{"id": "groupfolders", "releases": [self.release("9.0.4")]}],
-            {"APS-Conecta/IntraVox": "v3.2.3"},
+            self.PINS,
         )
         self.assertEqual(code, 0, out)
 
-    def test_the_store_above_the_forks_newest_release_fails_naming_it_and_both_versions(
+    def test_the_store_above_the_pin_fails_naming_it_and_both_versions(
         self,
     ):
         code, out = self.gate(
             self.MANIFEST,
             [{"id": "intravox", "releases": [self.release("3.3.0")]}],
-            {"APS-Conecta/IntraVox": "v3.2.3"},
+            self.PINS,
         )
         self.assertEqual(code, 1, out)
-        for expected in ("intravox", "3.3.0", "v3.2.3", "34.0.5"):
+        for expected in ("intravox", "3.3.0", "v3.2.3", "34.0.7"):
             self.assertIn(expected, out)
 
-    def test_a_release_the_nextcloud_version_does_not_admit_never_counts(self):
-        # the store's 4.0.0 starts at Nextcloud 35: the release's 34.0.5 does not see it
+    def test_the_store_above_an_own_apps_pin_fails_naming_it(self):
         code, out = self.gate(
             self.MANIFEST,
-            [{"id": "intravox", "releases": [self.release("4.0.0", spec=">=35 <=35")]}],
-            {"APS-Conecta/IntraVox": "v3.2.3"},
+            [{"id": "epidemiologia", "releases": [self.release("0.14.0")]}],
+            self.PINS,
+        )
+        self.assertEqual(code, 1, out)
+        for expected in ("epidemiologia", "0.14.0", "v0.13.1"):
+            self.assertIn(expected, out)
+
+    def test_the_pin_file_decides_not_the_suite_manifest(self):
+        # the manifest lists IntraVox, but the pin file pins no app of it: nothing to guard
+        code, out = self.gate(
+            self.MANIFEST,
+            [{"id": "intravox", "releases": [self.release("3.3.0")]}],
+            {"APS-Conecta/epidemiologia": "v0.13.1"},
         )
         self.assertEqual(code, 0, out)
 
-    def test_the_upper_bound_nextcloud_ignores_does_not_save_the_fork(self):
+    def test_the_store_above_the_ia_apps_pin_fails(self):
+        # «IA»'s app is not in the manifest: the gate names its id itself
+        code, out = self.gate(
+            self.MANIFEST,
+            [{"id": "ia", "releases": [self.release("0.4.0")]}],
+            {"APS-Conecta/ia": "v0.3.0"},
+        )
+        self.assertEqual(code, 1, out)
+        self.assertIn("0.4.0", out)
+
+    def test_a_release_the_nextcloud_version_does_not_admit_never_counts(self):
+        # the store's 4.0.0 starts at Nextcloud 35: the release's 34.0.7 does not see it
+        code, out = self.gate(
+            self.MANIFEST,
+            [{"id": "intravox", "releases": [self.release("4.0.0", spec=">=35 <=35")]}],
+            self.PINS,
+        )
+        self.assertEqual(code, 0, out)
+
+    def test_the_upper_bound_nextcloud_ignores_does_not_save_the_app(self):
         # Nextcloud's fetcher reads the platform's lower bound alone, so a release bounded "<=33" still comes to 34
         code, out = self.gate(
             self.MANIFEST,
             [{"id": "intravox", "releases": [self.release("3.4.0", spec=">=32 <=33")]}],
-            {"APS-Conecta/IntraVox": "v3.2.3"},
+            self.PINS,
         )
         self.assertEqual(code, 1, out)
 
-    def test_a_prerelease_or_a_nightly_above_the_fork_never_counts(self):
+    def test_a_prerelease_or_a_nightly_above_the_pin_never_counts(self):
         releases = [
             self.release("3.4.0-rc.1"),
             self.release("3.3.0", nightly=True),
@@ -815,7 +995,7 @@ class StoreGate(unittest.TestCase):
         code, out = self.gate(
             self.MANIFEST,
             [{"id": "intravox", "releases": releases}],
-            {"APS-Conecta/IntraVox": "v3.2.3"},
+            self.PINS,
         )
         self.assertEqual(code, 0, out)
 
@@ -823,11 +1003,190 @@ class StoreGate(unittest.TestCase):
         code, out = self.gate(
             self.MANIFEST,
             [{"id": "intravox", "releases": [self.release("3.2.0")]}],
-            {"APS-Conecta/IntraVox": "v3.2.3"},
+            self.PINS,
             apps_url="http://127.0.0.1:9/apps.json",
         )
         self.assertEqual(code, 1, out)
         self.assertIn("the app store did not answer", out)
+
+    def test_a_store_that_refuses_or_drops_a_request_is_asked_again(self):
+        for status, why in ((429, "429"), (500, "500"), (None, "closed connection")):
+            with self.subTest(status):
+                code, out = self.gate(self.MANIFEST, [], self.PINS, first=[status])
+                self.assertEqual(code, 0, out)
+                self.assertRegex(out, f"try 2 of 3 .*did not answer: .*{why}")
+                self.assertEqual(self.waits.read_text(encoding="utf-8"), "120\n")
+
+    def test_a_store_that_answers_an_error_of_the_request_is_asked_once(self):
+        code, out = self.gate(self.MANIFEST, [], self.PINS, first=[404])
+        self.assertEqual(code, 1, out)
+        self.assertIn("the app store answered: HTTP Error 404", out)
+        self.assertEqual(self.waits.read_text(encoding="utf-8"), "", out)
+
+    def test_an_image_that_names_no_nextcloud_version_fails(self):
+        code, out = self.gate(self.MANIFEST, [], self.PINS, image="FROM scratch\n")
+        self.assertEqual(code, 1, out)
+        self.assertIn("aps/images/nextcloud/Dockerfile names no Nextcloud version", out)
+
+
+class ServerRelease(unittest.TestCase):
+    """The thin Nextcloud image's build takes Nextcloud's release only if the signature of the pinned key verifies it
+    and it is the version asked for; it then replaces the server's code and keeps what AIO's image added. A stand-in
+    for curl serves the release, signed by a key made for the test."""
+
+    IMAGE = REPO / "aps/images/nextcloud"
+    CURL = """#!/usr/bin/env bash
+while [ "$#" -gt 1 ]; do [ "$1" != -o ] || to=$2; shift; done
+cp "$SERVED/${1##*/}" "$to"
+"""
+    OLD: ClassVar[dict] = {
+        "version.php": "$OC_VersionString = '34.0.5';\n",
+        "occ": "old",
+        "lib/changed.php": "old",
+        "lib/dropped.php": "old",
+        "config/config.sample.php": "old",
+    }
+    AIO: ClassVar[dict] = {
+        "apps/nextcloud-aio/appinfo/info.xml": "AIO's",
+        "config/aio.config.php": "AIO's",
+        "custom_apps/kept": "AIO's",
+        "data/kept": "AIO's",
+    }
+    NEW: ClassVar[dict] = {
+        "version.php": "$OC_VersionString = '34.0.7';\n",
+        "occ": "new",
+        "lib/changed.php": "new",
+        "lib/added.php": "new",
+        "config/config.sample.php": "new",
+    }
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.tmp = Path(tmp.name)
+        self.served = self.tmp / "served"
+        self.server = self.tmp / "server"
+        write(self.server, self.OLD | self.AIO)
+        (self.server / "occ").chmod(0o755)
+        write(self.tmp / "bin", {"curl": self.CURL})
+        (self.tmp / "bin/curl").chmod(0o755)
+        self.key = self.signer("release")
+        self.serve(self.key, self.NEW)
+
+    def gpg(self, home, *args):
+        return subprocess.run(
+            ["gpg", "--homedir", str(home), "--batch", *args],
+            capture_output=True,
+            check=True,
+            text=True,
+        ).stdout
+
+    def signer(self, name):
+        """A new signing key: its gpg home, which holds its public key in `key.asc`."""
+        home = self.tmp / name
+        home.mkdir(mode=0o700)
+        self.addCleanup(
+            subprocess.run, ["gpgconf", "--homedir", str(home), "--kill", "all"]
+        )
+        self.gpg(home, "--passphrase", "", "--quick-gen-key", name, "ed25519", "sign")
+        (home / "key.asc").write_text(self.gpg(home, "--armor", "--export"))
+        return home
+
+    def fingerprint(self, home):
+        listed = self.gpg(home, "--with-colons", "--list-keys")
+        return re.search(r"(?m)^fpr:+(\w+):", listed)[1]
+
+    def serve(self, home, files):
+        """Serves `files` as the release 34.0.7, signed by the key in `home`."""
+        shutil.rmtree(self.served, ignore_errors=True)
+        write(self.served / "nextcloud", files)
+        archive = self.served / "nextcloud-34.0.7.tar.bz2"
+        with tarfile.open(archive, "w:bz2") as tar:
+            tar.add(self.served / "nextcloud", "nextcloud")
+        self.gpg(home, "--armor", "--detach-sign", str(archive))
+
+    def held(self):
+        return {
+            str(path.relative_to(self.server)): path.read_text()
+            for path in self.server.rglob("*")
+            if path.is_file()
+        }
+
+    def build(self, key=None):
+        """Runs the build's step with the pinned fingerprint of the release key and the key file of `key`."""
+        r = subprocess.run(
+            [
+                self.IMAGE / "server-release.sh",
+                "34.0.7",
+                (key or self.key) / "key.asc",
+                self.fingerprint(self.key),
+                self.server,
+            ],
+            env={
+                **os.environ,
+                "PATH": f"{self.tmp / 'bin'}:{os.environ['PATH']}",
+                "SERVED": str(self.served),
+                "LC_ALL": "C",
+            },
+            capture_output=True,
+            check=False,
+            text=True,
+        )
+        return r.returncode, r.stdout + r.stderr
+
+    def refused(self, said, key=None, left=OLD | AIO):
+        code, out = self.build(key)
+        self.assertNotEqual(code, 0, out)
+        self.assertIn(said, out)
+        self.assertEqual(self.held(), left)
+
+    def test_the_release_replaces_the_code_and_keeps_what_aio_added(self):
+        code, out = self.build()
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.held(), self.NEW | self.AIO)
+        self.assertTrue(os.access(self.server / "occ", os.X_OK))
+
+    def test_an_archive_that_is_not_the_signed_one_is_refused(self):
+        with (self.served / "nextcloud-34.0.7.tar.bz2").open("ab") as archive:
+            archive.write(b"x")
+        self.refused("BAD signature")
+
+    def test_a_signature_of_another_key_is_refused_even_with_that_key_in_the_file(self):
+        other = self.signer("other")
+        self.serve(other, self.NEW)
+        self.refused("No public key")
+        self.refused("not signed by the pinned key", key=other)
+
+    def test_another_release_signed_by_the_pinned_key_is_refused(self):
+        self.serve(self.key, self.OLD)
+        self.refused("the archive is not Nextcloud 34.0.7")
+
+    def test_a_release_that_does_not_download_is_refused(self):
+        (self.served / "nextcloud-34.0.7.tar.bz2.asc").unlink()
+        self.refused("nextcloud-34.0.7.tar.bz2.asc")
+
+    def test_a_server_newer_than_the_release_is_refused(self):
+        newer = (
+            self.OLD | self.AIO | {"version.php": "$OC_VersionString = '34.0.10';\n"}
+        )
+        write(self.server, newer)
+        self.refused("Nextcloud 34.0.10, newer than 34.0.7", left=newer)
+
+    def test_a_server_already_at_the_release_is_accepted(self):
+        write(self.server, {"version.php": self.NEW["version.php"]})
+        code, out = self.build()
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.held(), self.NEW | self.AIO)
+
+    def test_the_repo_holds_nextclouds_release_key_which_the_image_pins(self):
+        listed = subprocess.run(
+            ["gpg", "--homedir", self.key, "--with-colons", "--show-keys", self.IMAGE / "nextcloud.asc"],
+            capture_output=True, check=True, text=True,
+        ).stdout  # fmt: skip
+        held = re.findall(r"(?m)^pub:.*\nfpr:+(\w+):", listed)
+        upstream = (REPO / "Containers/nextcloud/Dockerfile").read_text()
+        self.assertEqual(held, re.findall(r"--recv-keys (\w{40});", upstream))
+        self.assertIn(f" {held[0]} ", (self.IMAGE / "Dockerfile").read_text())
 
 
 class AioStartAnswer(unittest.TestCase):
@@ -835,9 +1194,9 @@ class AioStartAnswer(unittest.TestCase):
     once AIO writes another text, the gates fail instead of the install's log going quiet."""
 
     def test_aio_writes_before_each_image_download_the_text_the_suite_port_reads(self):
-        text = runpy.run_path(str(REPO / "aps" / "provisionador" / "suite.py"))[
-            "DOWNLOADING"
-        ]
+        port = REPO / "aps" / "provisionador" / "suite.py"
+        with mock.patch("sys.path", [str(port.parent), *sys.path]):
+            text = runpy.run_path(str(port))["DOWNLOADING"]
         pull = (REPO / "php" / "src" / "Docker" / "DockerActionManager.php").read_text(
             encoding="utf-8"
         )
@@ -845,6 +1204,351 @@ class AioStartAnswer(unittest.TestCase):
             pull.count(f'$addToStreamingResponseBody("{text}", $container);'),
             1,
             f"DockerActionManager::PullImage no longer writes «{text}»",
+        )
+
+
+class LostCard(unittest.TestCase):
+    """The suite without the graphics card AIO gave it, once the card or its driver is gone: AIO's own code over a
+    stand-in for Docker, and the mastercontainer's service at boot over fake commands."""
+
+    # AIO's DockerActionManager with its settings and Docker's API stood in for. Docker refuses what `refused` names
+    # ("create", "start") to a container that asks for the card, or to any when `always`. It prints each call, with
+    # whether that container asks for the card, then the error AIO ends with, if any.
+    PHP = r"""
+namespace GuzzleHttp { class Client { public function __construct(array $options) {} } }
+namespace GuzzleHttp\Exception {
+    class RequestException extends \RuntimeException {
+        public function getResponse() { return $this; }
+        public function getBody() { return $this; }
+        public function getContents() { return $this->getMessage(); }
+    }
+}
+namespace Psr\Http\Message { interface ResponseInterface {} }
+namespace AIO\Data {
+    class ConfigurationManager {
+        public bool $nextcloudEnableDriDevice;
+        public string $driDeviceGid = '44';
+        public bool $enableNvidiaGpu;
+        public function __construct() {
+            $this->nextcloudEnableDriDevice = $this->enableNvidiaGpu = \Docker::$case['given'];
+        }
+        public function setAioVariables(array $variables): void {}
+        public function replaceEnvPlaceholders(string $text): string { return $text; }
+    }
+}
+namespace {
+    [, $root, $case] = $argv;
+    spl_autoload_register(fn($name) => require $root . '/php/src/' . strtr(substr($name, 4), '\\', '/') . '.php');
+    ini_set('error_log', '/dev/null');
+    final class Docker {
+        public static array $case;
+        public static bool $card = false;
+    }
+    Docker::$case = json_decode($case, true);
+    readonly class Aio extends AIO\Docker\DockerActionManager {
+        protected function sendHttpRequest(string $method, string $url, array $options = []): Psr\Http\Message\ResponseInterface {
+            $call = $method === 'DELETE' ? 'delete' : (str_ends_with($url, '/start') ? 'start' : 'create');
+            if ($call === 'create') {
+                $host = $options['json']['HostConfig'];
+                Docker::$card = isset($host['Runtime']) || isset($host['DeviceRequests']) || isset($host['GroupAdd'])
+                    || in_array('/dev/dri', array_column($host['Devices'] ?? [], 'PathOnHost'), true);
+            }
+            echo $call, $call !== 'delete' && Docker::$card ? ' with the card' : '', "\n";
+            if (in_array($call, Docker::$case['refused'], true) && (Docker::$card || Docker::$case['always'])) {
+                throw new GuzzleHttp\Exception\RequestException('refused', 500);
+            }
+            return new class implements Psr\Http\Message\ResponseInterface {};
+        }
+    }
+    $new = fn(string $class) => (new ReflectionClass($class))->newInstanceWithoutConstructor();
+    $aio = new Aio(new AIO\Data\ConfigurationManager(), $new(AIO\ContainerDefinitionFetcher::class),
+        $new(AIO\Docker\DockerHubManager::class), $new(AIO\Docker\GitHubContainerRegistryManager::class));
+    $container = new AIO\Container\Container('nextcloud-aio-ollama', 'IA', 'ollama', 'unless-stopped', 0,
+        new AIO\Container\ContainerPorts(), '', new AIO\Container\ContainerVolumes(),
+        new AIO\Container\ContainerEnvironmentVariables(), [], '', Docker::$case['devices'], Docker::$case['nvidia'], [], [],
+        0, false, [], [], false, [], true, 'latest', new AIO\Container\AioVariables(), '', false, $aio);
+    try {
+        $aio->CreateContainer($container);
+        $aio->StartContainer($container);
+    } catch (Exception $e) {
+        echo $e->getMessage(), "\n";
+    }
+}
+"""
+
+    def aio(
+        self, *refused, devices=("/dev/dri",), nvidia=False, always=False, given=True
+    ):
+        """What AIO asks of Docker, and says, for a container with these devices; `given`, whether AIO's own settings
+        have the server's card."""
+        case = {
+            "given": given,
+            "refused": refused,
+            "devices": devices,
+            "nvidia": nvidia,
+            "always": always,
+        }
+        r = subprocess.run(
+            ["php", "-r", self.PHP, "--", str(REPO), json.dumps(case)],
+            capture_output=True,
+            check=False,
+            text=True,
+        )
+        self.assertEqual((r.returncode, r.stderr), (0, ""), r.stdout)
+        return r.stdout.splitlines()
+
+    def test_a_container_docker_does_not_start_with_the_card_starts_without_it(self):
+        for card in ({}, {"devices": (), "nvidia": True}, {"nvidia": True}):
+            with self.subTest(card):
+                self.assertEqual(
+                    self.aio("start", **card),
+                    [
+                        "create with the card",
+                        "start with the card",
+                        "delete",
+                        "create",
+                        "start",
+                    ],
+                )
+
+    def test_a_container_docker_does_not_create_with_the_card_is_made_without_it(self):
+        # as Docker answers once the NVIDIA Container Toolkit is removed
+        self.assertEqual(
+            self.aio("create", devices=(), nvidia=True),
+            ["create with the card", "create", "start"],
+        )
+
+    def test_the_card_stays_while_docker_takes_it(self):
+        self.assertEqual(self.aio(), ["create with the card", "start with the card"])
+
+    def test_a_refusal_the_card_does_not_explain_is_still_an_error(self):
+        self.assertEqual(
+            self.aio("start", always=True),
+            [
+                "create with the card",
+                "start with the card",
+                "delete",
+                "create",
+                "start",
+                "Could not start container nextcloud-aio-ollama: refused",
+            ],
+        )
+        for no_card in ({"devices": ("/dev/fuse",)}, {"nvidia": True, "given": False}):
+            with self.subTest(no_card):
+                self.assertEqual(
+                    self.aio("start", always=True, **no_card),
+                    [
+                        "create",
+                        "start",
+                        "Could not start container nextcloud-aio-ollama: refused",
+                    ],
+                )
+
+    def boot(self, *containers, night=False, made=True):
+        """What the mastercontainer's service runs through AIO at boot, over the containers that do not run, each as its
+        start's error and what it asks for; `made`, whether the mastercontainer started before."""
+        with tempfile.TemporaryDirectory() as folder:
+            tmp = Path(folder)
+            text = (REPO / "Containers/mastercontainer/lost-card.sh").read_text(
+                encoding="utf-8"
+            )
+            shared = (REPO / "Containers/mastercontainer/suite-back.sh").read_text(
+                encoding="utf-8"
+            )
+            for path, there in (
+                ("/mnt/docker-aio-config/data/daily_backup_running", night),
+                ("/made", made),
+                ("/suite-back.sh", True),
+            ):
+                self.assertTrue(path in text or path in shared, path)
+                own = tmp / Path(path).name
+                text = text.replace(path, str(own))
+                shared = shared.replace(path, str(own))
+                if there:
+                    own.touch()
+            (tmp / "suite-back.sh").write_text(shared, encoding="utf-8")
+            (tmp / "lost-card.sh").write_text(text, encoding="utf-8")
+            template = (
+                "{{if .State.Error}}{{range .HostConfig.DeviceRequests}}{{.Driver}} {{end}}"
+                "{{range .HostConfig.Devices}}{{.PathOnHost}} {{end}}{{end}}"
+            )
+            stopped = "ps --all --quiet --filter name=nextcloud-aio- --filter status=created --filter status=exited"
+            shown = "\n".join(asked if error else "" for error, asked in containers)
+            (tmp / "bin").mkdir()
+            for name, body in (
+                (
+                    "docker",
+                    f"""case "$*" in
+{shlex.quote(stopped)}) echo {" ".join("c" * len(containers))} ;;
+{shlex.quote(f"inspect --format {template}")}" c"*) printf "%s\\n" {shlex.quote(shown)} ;;
+*) echo "fake: unexpected call: $*" >&2 ;;
+esac""",
+                ),
+                ("su-exec", f'printf "%s\\n" "$*" >> {tmp}/calls'),
+            ):
+                (tmp / "bin" / name).write_text(f"#!/bin/sh\n{body}\n")
+                (tmp / "bin" / name).chmod(0o755)
+            (tmp / "calls").touch()
+            r = subprocess.run(
+                ["bash", str(tmp / "lost-card.sh")],
+                env={"PATH": f"{tmp / 'bin'}:{os.environ['PATH']}"},
+                capture_output=True,
+                check=False,
+                text=True,
+            )
+            self.assertEqual((r.returncode, r.stderr), (0, ""), r.stdout)
+            self.assertTrue((tmp / "made").exists())
+            return [
+                call.removeprefix("www-data php /var/www/docker-aio/php/src/Cron/")
+                for call in (tmp / "calls").read_text().splitlines()
+            ]
+
+    def test_a_boot_without_the_card_starts_the_suite_again_once(self):
+        for asked in ("/dev/dri", "nvidia"):
+            with self.subTest(asked):
+                self.assertEqual(
+                    self.boot(("", ""), ("gone", asked)),
+                    ["StopContainers.php", "StartContainers.php"],
+                )
+
+    def test_a_night_the_boot_cut_short_goes_on_and_starts_the_suite_itself(self):
+        """It waits for Apache, and Apache for the Nextcloud that did not start: stopping them is enough."""
+        self.assertEqual(
+            self.boot(("gone", "/dev/dri"), night=True), ["StopContainers.php"]
+        )
+
+    def test_a_boot_with_nothing_to_mend_leaves_the_suite_alone(self):
+        lost = ("gone", "/dev/dri")
+        for name, stopped, made in (
+            ("every container runs", (), True),
+            ("a person stopped the suite", (("", "/dev/dri"),), True),
+            ("another failure", (("no network", "/dev/fuse"),), True),
+            ("no card, whatever Docker's own runtime", (("no network", ""),), True),
+            ("the wizard or the night just made it", (lost,), False),
+        ):
+            with self.subTest(name):
+                self.assertEqual(self.boot(*stopped, made=made), [])
+
+    def test_the_mastercontainer_runs_that_service(self):
+        folder = REPO / "Containers/mastercontainer"
+        start = (folder / "start.sh").read_text(encoding="utf-8").splitlines()[-1]
+        self.assertTrue(start.startswith("exec dinit "), start)
+        self.assertEqual(
+            set(start.split(" --container ")[1].split()),
+            {path.name for path in (folder / "dinit.d").iterdir()},
+        )
+        service = (folder / "dinit.d/lost-card").read_text(encoding="utf-8")
+        for line in (
+            "type = scripted",
+            "command = /lost-card.sh",
+            "start-timeout = 0",
+        ):  # dinit's own limit, a minute, would cut it between the stop and the start
+            self.assertIn(line, service.splitlines())
+
+
+class AddressBesideCaddy(unittest.TestCase):
+    """The address container comes with Caddy, whose definition holds it, so any list of AIO's with Caddy starts it, a
+    backup's from before it too, and the suite opens without it: AIO's own start and definitions over a stand-in for
+    Docker."""
+
+    ADDRESS, CADDY = "nextcloud-aio-address", "nextcloud-aio-caddy"
+    # It prints each container AIO starts, then the error AIO ends with, if any.
+    PHP = r"""
+namespace DI { class Container { public function get(string $class) { return \Docker::$aio; } } }
+namespace AIO\Data {
+    class ConfigurationManager {
+        public array $aioCommunityContainers = ['caddy', 'ollama'];
+        public OfficeSuite $officeSuite = OfficeSuite::Eurooffice;
+        public function __get(string $name): mixed { return str_starts_with($name, 'is') ? false : ''; }
+        public function registerSecret(string $secret): void {}
+    }
+}
+namespace {
+    [, $root, $case] = $argv;
+    spl_autoload_register(fn($name) => require $root . '/php/src/' . strtr(substr($name, 4), '\\', '/') . '.php');
+    ini_set('error_log', '/dev/null');
+    if (!function_exists('apcu_fetch')) {
+        function apcu_fetch(string $key): bool { return false; }
+        function apcu_add(string $key, string $value): bool { return true; }
+    }
+    final class Docker {
+        public static array $case;
+        public static object $aio;
+    }
+    Docker::$case = json_decode($case, true);
+    readonly class Aio extends AIO\Docker\DockerActionManager {
+        public function __construct() {}
+        public function GetContainerRunningState(AIO\Container\Container $c): AIO\Container\ContainerState {
+            return in_array($c->identifier, Docker::$case['running'], true)
+                ? AIO\Container\ContainerState::Running : AIO\Container\ContainerState::Stopped;
+        }
+        public function DeleteContainer(AIO\Container\Container $c): void {}
+        public function CreateVolumes(AIO\Container\Container $c): void {}
+        public function PullImage(AIO\Container\Container $c, bool $pull = true, ?\Closure $say = null): void {
+            if ($c->identifier === Docker::$case['refused']) {
+                throw new Exception('no image of ' . $c->identifier);
+            }
+        }
+        public function CreateContainer(AIO\Container\Container $c, bool $withCard = true): void {}
+        public function StartContainer(AIO\Container\Container $c, ?\Closure $say = null, bool $withCard = true): void {
+            echo $c->identifier, "\n";
+        }
+        public function ConnectContainerToNetwork(AIO\Container\Container $c): void {}
+    }
+    Docker::$aio = new Aio();
+    $config = new AIO\Data\ConfigurationManager();
+    $controller = new AIO\Controller\DockerController(Docker::$aio,
+        new AIO\ContainerDefinitionFetcher($config, new DI\Container()), $config,
+        (new ReflectionClass(AIO\Desec\DesecManager::class))->newInstanceWithoutConstructor());
+    try {
+        (new ReflectionMethod($controller, 'PerformRecursiveContainerStart'))->invoke($controller, 'nextcloud-aio-apache');
+    } catch (Exception $e) {
+        echo $e->getMessage(), "\n";
+    }
+}
+"""
+
+    def started(self, running=(), refused=None):
+        """What AIO's start of the suite starts, in order, beside the `running` containers, with no image of `refused`."""
+        case = json.dumps({"running": running, "refused": refused})
+        r = subprocess.run(
+            ["php", "-r", self.PHP, "--", str(REPO), case],
+            capture_output=True,
+            check=False,
+            text=True,
+        )
+        self.assertEqual((r.returncode, r.stderr), (0, ""), r.stdout)
+        return r.stdout.splitlines()
+
+    def test_a_list_with_caddy_alone_starts_the_address_container(self):
+        everything = self.started()
+        self.assertIn(self.ADDRESS, everything)
+        self.assertEqual(everything[-1], "nextcloud-aio-apache")
+
+    def test_the_address_container_starts_beside_the_caddy_the_night_left_running(self):
+        started = self.started(running=[self.CADDY])
+        self.assertIn(self.ADDRESS, started)
+        self.assertNotIn(self.CADDY, started)
+
+    def test_the_suite_opens_without_the_address_container_and_with_no_other_missing(
+        self,
+    ):
+        everything = self.started()
+        self.assertEqual(
+            self.started(refused=self.ADDRESS),
+            [c for c in everything if c != self.ADDRESS],
+        )
+        self.assertEqual(
+            self.started(refused=self.CADDY)[-1], f"no image of {self.CADDY}"
+        )
+
+    def test_the_address_container_holds_the_credential_caddy_holds(self):
+        text = (REPO / "community-containers/caddy/caddy.json").read_text()
+        caddy, address = json.loads(text)["aio_services_v1"]
+        self.assertEqual(address["container_name"], self.ADDRESS)
+        self.assertLessEqual(set(address["environment"]), set(caddy["environment"]))
+        self.assertEqual(
+            [f"{name}=%{name}%" for name in address["secrets"]], address["environment"]
         )
 
 
@@ -1040,6 +1744,7 @@ class ReleaseBundle(unittest.TestCase):
             ("gestion-caddy", "2"),
             ("gestion-speech", "3"),
             ("gestion-borgbackup", "4"),
+            ("gestion-address", "5"),
         )
     ]
     ROOTS = re.findall(
@@ -1074,14 +1779,21 @@ class ReleaseBundle(unittest.TestCase):
                 "images.lock",
                 "services.json",
                 "bootstrap",
+                "command",
                 "provisionador",
                 "deis",
                 "brand",
-                "theme",
+                "suite",
             },
         )
         self.assertLessEqual(
-            {"bootstrap/install.sh", "bootstrap/mastercontainer.sh"}, set(files)
+            {
+                "bootstrap/install.sh",
+                "bootstrap/mastercontainer.sh",
+                "command/launcher.sh",
+                "suite/lib/groups.json",
+            },
+            set(files),
         )
         self.assertFalse([r for r in self.ROOTS for t in files.values() if r in t])
         self.assertEqual(
@@ -1094,7 +1806,7 @@ class ReleaseBundle(unittest.TestCase):
             },
         )
 
-    def test_images_lock_pins_each_of_our_images_by_digest_the_speech_model_among_them(
+    def test_images_lock_pins_each_of_our_images_by_digest_the_address_container_among_them(
         self,
     ):
         lock = self.bundle("v1.0.0")["images.lock"].decode().splitlines()
@@ -1122,20 +1834,24 @@ class ReleaseWorkflowGate(unittest.TestCase):
     pre-release kept from «Latest»."""
 
     WORKFLOW = REPO / ".github" / "workflows" / "aps-release.yml"
+    BUILDER = REPO / "aps" / "release" / "build-image.sh"
     PUBLISH = (
         "needs: [images, release, bootstrap, host-checks, speech, acceptance, acceptance-upgrade]\n"
         "    if: inputs.version != ''\n"
     )
 
-    def gate(self, old="", new="", others=None):
+    def gate(self, old="", new="", others=None, builder=None):
         """The gate's exit code and output on a workflows folder holding the committed release workflow with `old`
-        replaced by `new`, and `others` ({file name: text}) beside it."""
+        replaced by `new`, and `others` ({file name: text}) beside it; `builder` replaces the committed aps/release/build-image.sh."""
         text = self.WORKFLOW.read_text(encoding="utf-8")
         if old:
             self.assertEqual(text.count(old), 1, f"the workflow holds {old!r} once")
             text = text.replace(old, new)
         with tempfile.TemporaryDirectory() as planted:
             (Path(planted) / self.WORKFLOW.name).write_text(text, encoding="utf-8")
+            (Path(planted) / "build-image.sh").write_text(
+                builder or self.BUILDER.read_text(encoding="utf-8"), encoding="utf-8"
+            )
             for name, other in (others or {}).items():
                 (Path(planted) / name).write_text(other, encoding="utf-8")
             r = subprocess.run(
@@ -1145,6 +1861,8 @@ class ReleaseWorkflowGate(unittest.TestCase):
                     str(GATES / "release.py"),
                     "--workflows",
                     planted,
+                    "--builder",
+                    str(Path(planted) / "build-image.sh"),
                 ],
                 capture_output=True,
                 check=False,
@@ -1156,6 +1874,48 @@ class ReleaseWorkflowGate(unittest.TestCase):
         code, out = self.gate()
         self.assertEqual(code, 0, out)
 
+    def test_a_builder_that_tags_an_image_before_signing_it_fails(self):
+        script = self.BUILDER.read_text(encoding="utf-8")
+        for planted in (
+            script.replace('cosign sign --yes "$image@$digest"', "true"),
+            script.replace('cosign sign --yes "$image@$digest" >&2\n', "").replace(
+                'echo "$image@$digest"',
+                'cosign sign --yes "$image@$digest" >&2\necho "$image@$digest"',
+            ),
+        ):
+            self.assertNotEqual(planted, script)
+            code, out = self.gate(builder=planted)
+            self.assertEqual(code, 1, out)
+            self.assertIn(
+                "build-image.sh does not sign an image before it tags it", out
+            )
+
+    def test_an_images_job_that_cannot_sign_fails(self):
+        for old, new, message in (
+            (
+                "      id-token: write # cosign signs each image keyless, as this workflow\n",
+                "",
+                "images builds our images without id-token: write",
+            ),
+            (
+                "sigstore/cosign-installer@",
+                "example/not-cosign@",
+                "images builds our images without installing cosign",
+            ),
+        ):
+            code, out = self.gate(old, new)
+            self.assertEqual(code, 1, out)
+            self.assertIn(message, out)
+
+    def test_a_step_that_pushes_an_image_without_the_builder_fails(self):
+        code, out = self.gate(
+            "      - name: Build the thin Borg image\n",
+            "      - run: docker push ghcr.io/aps-conecta/gestion-borgbackup:x\n"
+            "      - name: Build the thin Borg image\n",
+        )
+        self.assertEqual(code, 1, out)
+        self.assertIn("pushes an image without build-image.sh", out)
+
     def test_latest_before_the_acceptance_run_passed_fails_naming_it(self):
         code, out = self.gate(
             self.PUBLISH, self.PUBLISH.replace(", acceptance-upgrade]", "]")
@@ -1165,6 +1925,153 @@ class ReleaseWorkflowGate(unittest.TestCase):
             "publish makes a release «Latest» without waiting for acceptance-upgrade",
             out,
         )
+
+    BLOCK_NEEDS = (
+        "needs: # the checks of the candidate\n"
+        "      - images\n      - release\n      - bootstrap # on a fresh runner\n      - host-checks\n      - speech\n"
+        "      # the clean machine's own two\n"
+        "      - acceptance\n      - acceptance-upgrade\n"
+        "    if: inputs.version != ''\n"
+    )
+
+    def test_a_check_named_only_in_a_comment_of_needs_fails_naming_it(self):
+        one_line = self.PUBLISH.replace(", acceptance-upgrade]", "]")
+        block = self.BLOCK_NEEDS.replace("      - acceptance-upgrade\n", "")
+        for form, needs in (
+            (
+                "one line",
+                one_line.replace("]\n", "] # acceptance-upgrade\n"),
+            ),
+            (
+                "block, on the key's line",
+                block.replace(
+                    "needs: # the checks of the candidate",
+                    "needs: # images, release, bootstrap, host-checks, speech, acceptance, acceptance-upgrade",
+                ),
+            ),
+            (
+                "block, after a job",
+                block.replace("- acceptance\n", "- acceptance # acceptance-upgrade\n"),
+            ),
+            (
+                "block, on its own line",
+                block.replace(
+                    "- acceptance\n", "- acceptance\n      # - acceptance-upgrade\n"
+                ),
+            ),
+        ):
+            with self.subTest(form=form):
+                self.assertEqual(needs.count("acceptance-upgrade"), 1)
+                code, out = self.gate(self.PUBLISH, needs)
+                self.assertEqual(code, 1, out)
+                self.assertIn(
+                    "publish makes a release «Latest» without waiting for acceptance-upgrade\n",
+                    out,
+                )
+
+    def test_needs_with_a_comment_beside_every_check_passes(self):
+        for form, needs in (
+            ("one line", self.PUBLISH.replace("]\n", "] # every check\n")),
+            ("block", self.BLOCK_NEEDS),
+        ):
+            with self.subTest(form=form):
+                code, out = self.gate(self.PUBLISH, needs)
+                self.assertEqual(code, 0, out)
+
+    def test_what_only_a_comment_names_counts_for_nothing(self):
+        """A job whose id has a comment beside it is still a job."""
+        text = self.WORKFLOW.read_text(encoding="utf-8")
+        stable, ci = (
+            next(l for l in text.splitlines() if f'$MASTERCONTAINER:{channel}"' in l)
+            for channel in ("stable", "ci")
+        )
+        for old, new, message in (
+            (stable, "          #" + stable, "«Latest» without moving stable"),
+            (ci, "          #" + ci, "no job moves ci"),
+            (
+                '          gh release edit "$TAG"',
+                '          # gh release edit "$TAG"',
+                "no job makes a release «Latest»",
+            ),
+            (
+                "      id-token: write # cosign",
+                "      # id-token: write # cosign",
+                "images builds our images without id-token: write",
+            ),
+            (
+                "      - uses: sigstore/cosign-installer@",
+                "      # - uses: sigstore/cosign-installer@",
+                "images builds our images without installing cosign",
+            ),
+            (
+                " --prerelease --latest=false \\\n",
+                " # --prerelease --latest=false\n",
+                "is not created as a pre-release kept from «Latest»",
+            ),
+            (
+                "  move-ci:\n",
+                "  mover: # after the release\n    runs-on: ubuntu-24.04\n    steps:\n"
+                + self.CHANNEL_MOVE.format(channel="stable")
+                + "\n  move-ci:\n",
+                "mover moves the stable channel",
+            ),
+        ):
+            with self.subTest(message=message):
+                code, out = self.gate(old, new)
+                self.assertEqual(code, 1, out)
+                self.assertIn(message, out)
+        script = self.BUILDER.read_text(encoding="utf-8")
+        code, out = self.gate(
+            builder=script.replace("\ncosign sign", "\n# cosign sign")
+        )
+        self.assertEqual(code, 1, out)
+        self.assertIn("build-image.sh does not sign an image before it tags it", out)
+
+    def test_a_comment_that_names_a_defect_passes(self):
+        for old, new in (
+            (
+                "    timeout-minutes: 60\n",
+                "    timeout-minutes: 60 # continue-on-error: true would hide a red\n",
+            ),
+            (
+                "      - name: Build the thin Borg image\n",
+                "      # never docker push, nor gh release create, here\n      - name: Build the thin Borg image\n",
+            ),
+            (self.PUBLISH, self.PUBLISH[:-1] + " # never always()\n"),
+            (
+                "    if: github.event_name == 'schedule'\n",
+                "    if: github.event_name == 'schedule' # the nightly run\n",
+            ),
+            (
+                "  cancel-in-progress: ${{ inputs.version == '' }}\n",
+                "  cancel-in-progress: ${{ inputs.version == '' }} # the newer wins\n",
+            ),
+        ):
+            with self.subTest(new=new):
+                code, out = self.gate(old, new)
+                self.assertEqual(code, 0, out)
+
+    def test_a_hash_inside_quotes_or_a_word_is_no_comment(self):
+        for condition in (
+            "\"inputs.version != ' # ' || always()\"",
+            "'inputs.version != '' # '' || always()'",
+            "inputs.version != '#1' || always()",
+            "inputs.version != 'v#1' || always()",
+        ):
+            with self.subTest(condition=condition):
+                code, out = self.gate(
+                    self.PUBLISH,
+                    self.PUBLISH.replace("inputs.version != ''", condition),
+                )
+                self.assertEqual(code, 1, out)
+                self.assertIn(
+                    "publish makes a release «Latest» even when a check failed", out
+                )
+        code, out = self.gate(
+            " --prerelease --latest=false ",
+            ' --title "a \\" # ${TAG#v}" --discussion-category gestion#1 --prerelease --latest=false ',
+        )
+        self.assertEqual(code, 0, out)
 
     def test_latest_before_the_speech_model_image_s_checks_passed_fails_naming_them(
         self,
@@ -1224,6 +2131,21 @@ class ReleaseWorkflowGate(unittest.TestCase):
         self.assertEqual(code, 1, out)
         self.assertIn("bootstrap passes even when it fails", out)
 
+    def test_a_check_of_a_release_that_can_be_skipped_fails_naming_the_job(self):
+        """A job a check needs counts too: skipped, it skips the check with it."""
+        image = "    name: Build our images from the release commit\n"
+        group = "    if: github.event_name != 'pull_request' || startsWith(github.head_ref, 'group/')\n"
+        command = "    name: The one command on a fresh runner\n"
+        for job, old, new in (
+            ("images", image, image + "    if: github.event_name == 'pull_request'\n"),
+            ("release", group, "    if: startsWith(github.head_ref, 'group/')\n"),
+            ("bootstrap", command, command + "    if: inputs.version == ''\n"),
+        ):
+            with self.subTest(job=job):
+                code, out = self.gate(old, new)
+                self.assertEqual(code, 1, out)
+                self.assertIn(f"{job} can skip a check of a release", out)
+
     def test_a_release_created_that_could_become_latest_fails(self):
         code, out = self.gate(" --prerelease --latest=false ", " --prerelease ")
         self.assertEqual(code, 1, out)
@@ -1258,13 +2180,97 @@ class ReleaseWorkflowGate(unittest.TestCase):
 
     def test_the_publishing_job_moving_ci_fails(self):
         code, out = self.gate(
-            "    steps:\n      - name: Publish the release as «Latest»\n",
-            "    steps:\n"
-            + self.CHANNEL_MOVE.format(channel="ci")
+            "      - name: Publish the release as «Latest»\n",
+            self.CHANNEL_MOVE.format(channel="ci")
             + "      - name: Publish the release as «Latest»\n",
         )
         self.assertEqual(code, 1, out)
         self.assertIn("publish moves the ci channel", out)
+
+    MOVE_CI = "  move-ci:\n"
+    MOVE_CI_NEEDS = (
+        "    needs: [images, release, bootstrap, host-checks, speech, certificate, acceptance, acceptance-restore]\n"
+        "    if: github.event_name == 'schedule'\n"
+    )
+
+    def test_the_nightly_job_moves_ci_and_no_other_job_does(self):
+        text = self.WORKFLOW.read_text(encoding="utf-8")
+        job = text.split(self.MOVE_CI)[1].split("\n  withdraw:\n")[0]
+        self.assertIn(":ci", job)
+        self.assertEqual(text.count(':ci"'), job.count(':ci"'))
+
+    def test_the_nightly_job_moving_ci_before_a_check_passed_fails_naming_it(self):
+        code, out = self.gate(
+            self.MOVE_CI_NEEDS,
+            self.MOVE_CI_NEEDS.replace(", acceptance-restore]", "]"),
+        )
+        self.assertEqual(code, 1, out)
+        self.assertIn(
+            "move-ci moves the ci channel without waiting for acceptance-restore", out
+        )
+
+    def test_the_nightly_job_moving_ci_whatever_the_checks_did_fails(self):
+        code, out = self.gate(
+            self.MOVE_CI_NEEDS, self.MOVE_CI_NEEDS.replace("if: ", "if: always() && ")
+        )
+        self.assertEqual(code, 1, out)
+        self.assertIn("move-ci moves the ci channel even when a check failed", out)
+
+    def test_the_nightly_job_moving_ci_outside_the_nightly_run_fails(self):
+        for replacement in (
+            "if: inputs.version == ''\n",
+            "if: github.event_name != 'schedule'\n",
+            "if: github.event_name == 'schedule' || inputs.version == ''\n",
+            "if: github.event_name == 'schedule' || startsWith(github.head_ref, 'group/')\n",
+        ):
+            with self.subTest(replacement=replacement):
+                code, out = self.gate(
+                    "if: github.event_name == 'schedule'\n", replacement
+                )
+                self.assertEqual(code, 1, out)
+                self.assertIn(
+                    "move-ci moves the ci channel outside the nightly run", out
+                )
+
+    def test_a_check_of_the_nightly_build_that_passes_when_it_fails_fails(self):
+        for check, needs in (
+            (
+                "certificate",
+                "    needs: [images, release, certificate-turn]\n    if: inputs.version == '' #",
+            ),
+            (
+                "acceptance-restore",
+                "    needs: [images, release]\n    if: inputs.version == ''\n    permissions:",
+            ),
+        ):
+            with self.subTest(check=check):
+                code, out = self.gate(needs, "    continue-on-error: true\n" + needs)
+                self.assertEqual(code, 1, out)
+                self.assertIn(f"{check} passes even when it fails", out)
+
+    def test_a_newer_run_of_main_that_leaves_an_older_one_running_fails(self):
+        """The older run could end last and move ci back to its build."""
+        for old, new in (
+            ("|| github.head_ref || github.ref }}", "|| github.run_id }}"),
+            (
+                "cancel-in-progress: ${{ inputs.version == '' }}",
+                "cancel-in-progress: false",
+            ),
+        ):
+            with self.subTest(new=new):
+                code, out = self.gate(old, new)
+                self.assertEqual(code, 1, out)
+                self.assertIn("a newer run of main does not cancel an older one", out)
+
+    def test_a_workflow_that_never_moves_ci_fails(self):
+        move = next(
+            l
+            for l in self.WORKFLOW.read_text(encoding="utf-8").splitlines()
+            if ":ci" in l and "imagetools" in l
+        )
+        code, out = self.gate(move + "\n", "")
+        self.assertEqual(code, 1, out)
+        self.assertIn("no job moves ci", out)
 
     def test_latest_without_moving_stable_fails(self):
         text = self.WORKFLOW.read_text(encoding="utf-8")
@@ -1291,6 +2297,129 @@ class ReleaseWorkflowGate(unittest.TestCase):
             + "\n  publish:\n",
         )
         self.assertEqual(code, 0, out)
+
+
+class ImageBuild(unittest.TestCase):
+    """aps/release/build-image.sh and aps/release/revision.sh try a request the registry refused or dropped again,
+    and never a build that failed on its own (#487)."""
+
+    DIGEST_URL = "https://ghcr.io/v2/a/b/manifests/" + DIGEST
+    REFUSED = (
+        f"ERROR: failed to build: failed to solve: ghcr.io/a/b@{DIGEST}: failed to copy: httpReadSeeker: failed open: "
+        f"unexpected status from GET request to {DIGEST_URL}: 429 Too Many Requests\n"
+        "toomanyrequests: retry-after: 720.202µs, allowed: 44000/minute"
+    )
+    # docker: each call goes to the log, and the first TIMES that start with FAILS end with ERROR.
+    DOCKER = """#!/usr/bin/env bash
+echo "$*" >> "$CALLS"
+if [[ "$*" = "$FAILS"* ]] && [ "$(grep -c "^$FAILS" "$CALLS")" -le "$TIMES" ]; then echo "$ERROR" >&2; exit 1; fi
+while [ "$#" -gt 1 ]; do
+  [ "$1" != --metadata-file ] || echo '{"containerimage.digest":"sha256:built"}' > "$2"
+  [ "$1" != --format ] || echo "{\\"config\\":{\\"Labels\\":{\\"org.opencontainers.image.revision\\":\\"$REVISION\\"}}}"
+  shift
+done
+"""
+
+    def run_script(self, script, *args, fails, error, times=1):
+        """The script's run with the commit of a repo of its own as the last argument, how many docker calls started
+        with `fails`, the first `times` of which failed with `error`, and the seconds waited."""
+        repo = Repo(
+            {
+                str(path.relative_to(REPO)): path.read_text(encoding="utf-8")
+                for path in (REPO / "aps" / "release").glob("*.sh")
+            }
+        )
+        self.addCleanup(repo.close)
+        for path in (repo.path / "aps" / "release").iterdir():
+            path.chmod(0o755)
+        env, waits = without_sleep(self)
+        tools = waits.parent
+        for name, text in (("docker", self.DOCKER), ("cosign", "#!/bin/sh\n")):
+            (tools / name).write_text(text, encoding="utf-8")
+            (tools / name).chmod(0o755)
+        r = subprocess.run(
+            [f"aps/release/{script}", *args, repo.base],
+            cwd=repo.path,
+            env={
+                **env,
+                "CALLS": str(tools / "calls"),
+                "FAILS": fails,
+                "TIMES": str(times),
+                "ERROR": error,
+                "REVISION": repo.base,
+            },
+            capture_output=True,
+            check=False,
+            text=True,
+        )
+        calls = (tools / "calls").read_text(encoding="utf-8").splitlines()
+        return (
+            r,
+            sum(call.startswith(fails) for call in calls),
+            waits.read_text(encoding="utf-8").split(),
+        )
+
+    def build(self, error, times=1, fails="buildx build"):
+        return self.run_script(
+            "build-image.sh",
+            *("ghcr.io/a/b", "Dockerfile", ".", "v1"),
+            fails=fails,
+            error=error,
+            times=times,
+        )
+
+    def test_a_request_the_registry_refused_or_dropped_is_tried_again(self):
+        head = "ERROR: failed to build: failed to solve: "
+        for fails in ("buildx build", "buildx imagetools create"):
+            for error in (
+                self.REFUSED,
+                f"{head}failed to push: unexpected status from POST request to {self.DIGEST_URL}: 500 Internal Server Error",
+                f'{head}failed to do request: Head "{self.DIGEST_URL}": dial tcp 140.82.121.33:443: i/o timeout',
+                f"{head}failed to copy: read tcp 10.0.0.1:4->140.82.121.33:443: read: connection reset by peer",
+                f"{head}failed to copy: httpReadSeeker: failed open: unexpected EOF",
+                f"{head}failed to copy: stream error: stream ID 3; INTERNAL_ERROR; received from peer",
+                f"{head}failed to copy: http2: server sent GOAWAY and closed the connection",
+                f"{head}failed to copy: http2: client connection lost",
+            ):
+                with self.subTest(fails=fails, error=error):
+                    r, calls, waits = self.build(error, fails=fails)
+                    self.assertEqual(r.returncode, 0, r.stderr)
+                    self.assertEqual(r.stdout, "ghcr.io/a/b@sha256:built\n")
+                    self.assertEqual((calls, waits), (2, ["120"]))
+                    self.assertIn(
+                        f"try 2 of 3 in 120 s: {error.splitlines()[0]}", r.stderr
+                    )
+
+    def test_a_registry_that_keeps_refusing_fails_the_build_after_three_tries(self):
+        r, calls, waits = self.build(self.REFUSED, times=3)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertEqual((calls, waits), (3, ["120", "300"]))
+        self.assertIn("::error::refused or dropped 3 times", r.stderr)
+
+    def test_a_dockerfile_that_fails_is_built_once(self):
+        head = "ERROR: failed to build: failed to solve: "
+        for error in (
+            f'{head}process "/bin/sh -c echo i/o timeout; false" did not complete successfully: exit code: 1',
+            f'{head}failed to calculate checksum of ref a::b: "/nope": not found',
+            f"#9 2.1 {self.REFUSED.splitlines()[0]}\n{head}failed to parse stage name",
+            f"{head}unexpected status from HEAD request to {self.DIGEST_URL}: 403 Forbidden",
+        ):
+            with self.subTest(error):
+                r, calls, waits = self.build(error)
+                self.assertNotEqual(r.returncode, 0)
+                self.assertEqual((calls, waits), (1, []))
+                self.assertNotIn("try 2 of 3", r.stderr)
+
+    def test_the_commit_of_a_base_image_is_read_again_when_the_registry_refuses(self):
+        r, calls, waits = self.run_script(
+            "revision.sh",
+            f"ghcr.io/a/b@{DIGEST}",
+            fails="buildx imagetools inspect",
+            error=self.REFUSED.replace("failed to build: failed to solve: ", ""),
+        )
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual((calls, waits), (2, ["120"]))
+        self.assertIn("try 2 of 3", r.stderr)
 
 
 class CiQueueGate(unittest.TestCase):
@@ -1341,7 +2470,7 @@ class CiQueueGate(unittest.TestCase):
             {
                 ".github/workflows/aps-acceptance.yml": (
                     (
-                        "format('aps-acceptance-{0}', github.run_id)",
+                        "format('aps-acceptance-{0}-{1}', github.run_id, inputs.restore && 'restore' || 'acceptance')",
                         "'aps-name-service-ci'",
                     ),
                 )
@@ -1352,6 +2481,88 @@ class CiQueueGate(unittest.TestCase):
             "a job waits in the aps-name-service-ci concurrency group; GitHub keeps one pending job",
             out,
         )
+
+    def test_the_restore_and_the_acceptance_of_one_run_wait_and_hold_turns_under_names_of_their_own(
+        self,
+    ):
+        """They run at once (#475): in one concurrency group the second would wait for the first, and under one
+        holder the first to end would give back the turn the other still needs."""
+        workflow = (REPO / ".github" / "workflows" / "aps-acceptance.yml").read_text(
+            encoding="utf-8"
+        )
+        job = "inputs.restore && 'restore' || 'acceptance'"
+        self.assertIn(
+            f"format('aps-acceptance-{{0}}-{{1}}', github.run_id, {job})", workflow
+        )
+        self.assertIn(f"JOB: ${{{{ {job} }}}}", workflow)
+        self.assertEqual(
+            re.findall(r"queue\.sh (?:take|give) .*", workflow),
+            [
+                'queue.sh take "$JOB" 30 || [ $? -eq 124 ]',
+                'queue.sh take "$JOB" 200',
+                'queue.sh give "$JOB"',
+            ],
+        )
+
+    def test_a_job_waits_for_its_turn_in_rounds_outside_its_own_time_limit(self):
+        """GitHub cancels a job at its time limit, 360 minutes at most (#435): the wait is a job of its own, whose
+        round ends green when its turn has not come, so the next round keeps waiting, and fails on any other error.
+        """
+        jobs = runpy.run_path(str(GATES / "release.py"))["jobs"]
+        night = runpy.run_path(str(REPO / "aps" / "acceptance" / "backup_window.py"))
+        window = night["SPAN_MINUTES"] + night["END"] - night["START"]
+        for name, waits, job, also in (
+            ("aps-acceptance.yml", "turn", "clean-machine", window),
+            ("aps-release.yml", "certificate-turn", "certificate", 0),
+        ):
+            every = jobs(
+                (REPO / ".github" / "workflows" / name).read_text(encoding="utf-8")
+            )
+            self.assertIn(waits, list(every), f"{name} has a job that waits alone")
+            self.assertIn(waits, every[job]["needs"])
+            [take] = [
+                step
+                for step in every[job]["text"].split("\n      - ")
+                if "queue.sh take" in step
+            ]
+            self.assertIn(
+                "timeout-minutes:", take, f"{job}'s own wait fails before its limit"
+            )
+            limit, *steps = map(
+                int, re.findall(r"timeout-minutes: (\d+)", every[job]["text"])
+            )
+            self.assertLessEqual(
+                sum(steps) + also,
+                limit - 30,
+                f"{job}'s longest waits and its run leave half an hour for its other steps",
+            )
+            rounds = every[waits]["text"]
+            if waits == "turn":
+                self.assertIn(
+                    "if: env.TEST_BUILD == 'true'", rounds, "a release takes no turn"
+                )
+            self.assertIn("max-parallel: 1", rounds)
+            self.assertIn("round: [1, 2, 3, 4]", rounds)
+            run = re.search(
+                r"run: timeout (\d+)m (aps/name-service/queue\.sh .*)", rounds
+            )
+            self.assertLess(int(run[1]), 360)
+            for body, green in (
+                ("exit 0", True),
+                ("sleep 30", True),
+                ("exit 1", False),
+            ):
+                with tempfile.TemporaryDirectory() as tree:
+                    script = Path(tree) / "aps" / "name-service" / "queue.sh"
+                    script.parent.mkdir(parents=True)
+                    script.write_text(f"#!/bin/sh\n{body}\n", encoding="utf-8")
+                    script.chmod(0o755)
+                    r = subprocess.run(
+                        ["bash", "-eo", "pipefail", "-c", f"timeout 0.5 {run[2]}"],
+                        cwd=tree,
+                        check=False,
+                    )
+                self.assertEqual(r.returncode == 0, green, f"{name}: {body}")
 
     def test_a_deploy_without_the_turn_fails(self):
         code, out = self.gate(
@@ -1436,9 +2647,11 @@ class CiQueueGate(unittest.TestCase):
 
     def test_a_release_queuing_on_the_ci_deployment_fails(self):
         needle = (
-            "if: env.TEST_BUILD == 'true'\n        env:\n"
+            "if: env.TEST_BUILD == 'true'\n"
+            "        timeout-minutes: 60 # the turn job took it: this waits only when that turn expired or this job alone is re-run\n"
+            "        env:\n"
             "          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}\n"
-            "        run: aps/name-service/queue.sh take acceptance 200"
+            '        run: aps/name-service/queue.sh take "$JOB" 200'
         )
         code, out = self.gate(
             {
@@ -1471,6 +2684,86 @@ class CiQueueGate(unittest.TestCase):
         code, out = self.gate(script=False)
         self.assertEqual(code, 1, out)
         self.assertIn("aps/name-service/queue.sh is missing", out)
+
+
+class NameServiceDeploy(unittest.TestCase):
+    """aps/name-service/deploy.sh puts the name service up in one change, its secret in the same version (#478): with a
+    second change for the secret, another job's deploy in between makes Cloudflare refuse it."""
+
+    # Stand-ins for curl, npm and the wrangler npm installs: each call's arguments go to the log, and wrangler keeps what
+    # the file it is given holds.
+    CURL = """#!/usr/bin/env bash
+cat > /dev/null
+echo "curl $*" >> "$CALLS"
+echo '{"result":[{"id":"acc"}]}'
+"""
+    NPM = """#!/usr/bin/env bash
+mkdir -p aps/name-service/node_modules/.bin
+cp "$(dirname "$0")/wrangler" aps/name-service/node_modules/.bin/wrangler
+"""
+    WRANGLER = """#!/usr/bin/env bash
+echo "wrangler $*" >> "$CALLS"
+while [ "$#" -gt 1 ]; do [ "$1" = --secrets-file ] && cat "$2" > "$SECRETS"; shift; done
+exit "$WRANGLER_EXIT"
+"""
+
+    TOKEN = 'made-up "$token" of the test'
+
+    def deploy(self, target, wrangler_exit=0):
+        """deploy.sh's exit code, wrangler's calls and the secrets it read, once the token is seen to reach neither a
+        command line, nor the output, nor a file of the tree."""
+        repo = Repo(
+            {
+                "aps/name-service/deploy.sh": (
+                    REPO / "aps/name-service/deploy.sh"
+                ).read_text(encoding="utf-8"),
+                "aps/provisionador/deis.py": "print('{}')\n",
+            }
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            tools = Path(tmp)
+            for name in ("curl", "npm", "wrangler"):
+                (tools / name).write_text(getattr(self, name.upper()), encoding="utf-8")
+                (tools / name).chmod(0o755)
+            (tools / "secrets").touch()
+            r = subprocess.run(
+                ["bash", "aps/name-service/deploy.sh", target],
+                cwd=repo.path,
+                env={
+                    "PATH": f"{tools}:{os.environ['PATH']}",
+                    "CALLS": str(tools / "calls"),
+                    "SECRETS": str(tools / "secrets"),
+                    "WRANGLER_EXIT": str(wrangler_exit),
+                    "CLOUDFLARE_API_TOKEN": self.TOKEN,
+                },
+                capture_output=True,
+                check=False,
+                text=True,
+            )
+            calls = (tools / "calls").read_text(encoding="utf-8")
+            secrets = (tools / "secrets").read_text(encoding="utf-8")
+        self.addCleanup(repo.close)
+        self.assertNotIn("made-up", calls + r.stdout + r.stderr)
+        files = [p for p in repo.path.rglob("*") if p.is_file()]
+        self.assertEqual([p for p in files if b"made-up" in p.read_bytes()], [])
+        wrangler = [c for c in calls.splitlines() if c.startswith("wrangler")]
+        return r.returncode, wrangler, secrets
+
+    def test_each_deployment_changes_once_with_the_secret_in_the_same_version(self):
+        for target, env in (("ci", "ci"), ("production", "")):
+            with self.subTest(target):
+                code, calls, secrets = self.deploy(target)
+                self.assertEqual(code, 0)
+                self.assertEqual(len(calls), 1, calls)
+                self.assertIn(f"--env {env} deploy", calls[0])
+                self.assertEqual(
+                    json.loads(secrets), {"CLOUDFLARE_API_TOKEN": self.TOKEN}
+                )
+
+    def test_a_refused_deploy_fails_and_is_not_tried_again(self):
+        code, calls, _ = self.deploy("ci", wrangler_exit=1)
+        self.assertNotEqual(code, 0)
+        self.assertEqual(len(calls), 1, calls)
 
 
 class TestEstablishmentsGate(unittest.TestCase):
@@ -1706,6 +2999,46 @@ class TestEstablishmentsGate(unittest.TestCase):
         )
 
 
+class TunnelRecipeGate(unittest.TestCase):
+    """aps/gates/tunnel-recipe.py: the console that prints the One-time link prints the SSH tunnel recipe."""
+
+    PROVISIONADOR = "aps/provisionador/provisionador.py"
+    BOOTSTRAP = "aps/bootstrap/install.sh"
+
+    def gate(self, rel=None, old=None, new=None):
+        """The gate on the committed files, `old` in `rel` planted as `new`."""
+        texts = {
+            name: (REPO / name).read_text(encoding="utf-8")
+            for name in (self.PROVISIONADOR, self.BOOTSTRAP)
+        }
+        if rel is not None:
+            self.assertEqual(texts[rel].count(old), 1, f"{rel} holds {old!r} once")
+            texts[rel] = texts[rel].replace(old, new)
+        repo = Repo(texts)
+        try:
+            return run_gate("tunnel-recipe.py", repo)
+        finally:
+            repo.close()
+
+    def test_the_committed_tree_passes(self):
+        code, out = self.gate()
+        self.assertEqual(code, 0, out)
+
+    def test_a_link_printed_without_the_recipe_fails(self):
+        code, out = self.gate(
+            self.PROVISIONADOR,
+            'print(tunnel.recipe(server["port"], f"/#{code}"))',
+            "pass",
+        )
+        self.assertEqual(code, 1, out)
+        self.assertIn("without the SSH tunnel recipe", out)
+
+    def test_a_bootstrap_that_prints_its_own_link_fails(self):
+        code, out = self.gate(self.BOOTSTRAP, 'provisionador.py" link', 'x.py"')
+        self.assertEqual(code, 1, out)
+        self.assertIn("does not print the One-time link through", out)
+
+
 class DockerPackages(unittest.TestCase):
     """aps/bootstrap/install.sh: Docker's packages for a system, as its docker_repo names them. A derivative takes the
     Ubuntu or Debian release it is built on, as its own codename has no packages."""
@@ -1777,20 +3110,29 @@ class BootstrapRefusals(unittest.TestCase):
         "docker run --init --sig-proxy=false --name nextcloud-aio-mastercontainer --restart always --detach "
         "--publish 80:80 --publish 8080:8080 --publish 8443:8443 "
         "--volume nextcloud_aio_mastercontainer:/mnt/docker-aio-config "
+        "--volume nextcloud_aio_caddy:/mnt/suite-caddy:ro "
         "--volume /var/run/docker.sock:/var/run/docker.sock:ro "
         f"--env NEXTCLOUD_STARTUP_APPS=twofactor_totp calendar contacts {IMAGE}:{CHANNEL}"
     )
 
     def bootstrap(
-        self, answers, holds=(), dri=False, files=None, command=("install.sh",)
+        self,
+        answers,
+        holds=(),
+        dri=False,
+        files=None,
+        command=("install.sh",),
+        served=False,
     ):
         """The exit code, the output and the calls made of the release's install.sh, with `answers` as
         {call: (exit code, output)} (nothing answers a call that fails loudly); `holds` names files the server already
         holds, with their text, under the install folder, where the bundle's mastercontainer start always is; `dri`,
         whether the server has render devices; `files`, the staff's files folder the Provisionador stored; `command`,
-        what runs, relative to the test's own directory; and what that folder's parent holds afterwards besides the
-        test's own files."""
-        tmp = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        what runs, relative to the test's own directory; `served`, whether the release's bundle can be downloaded; and
+        what that folder's parent holds afterwards besides the test's own files. `self.server` is the test's own
+        directory, for `run_again`."""
+        tmp = self.server = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        (tmp / "units").mkdir()
         if dri:
             (tmp / "dri").mkdir()
         if files:
@@ -1824,12 +3166,29 @@ class BootstrapRefusals(unittest.TestCase):
             for old, new in replaced:
                 self.assertEqual(text.count(old), 1, old)
                 text = text.replace(old, new)
+            text = text.replace("/etc/systemd/system/", f"{tmp}/units/")
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_text(text, encoding="utf-8")
-        for name, content in holds:
-            path = tmp / "gestion" / name
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(content, encoding="utf-8")
+        if served:
+            bundled = {
+                "VERSION": f"{self.TAG}\n",
+                "images.lock": f"{self.DIGEST}\n",
+                "provisionador/provisionador.py": "",
+            }
+            write(tmp / "gestion", bundled)
+            (tmp / "release").mkdir()
+            bundle = tmp / "release" / f"gestion-aio-{self.TAG}.tar.gz"
+            with tarfile.open(bundle, "w:gz") as tar:
+                tar.add(tmp / "gestion", arcname=".")
+            script = (tmp / "install.sh").read_text(encoding="utf-8")
+            checksum = hashlib.sha256(bundle.read_bytes()).hexdigest()
+            write(tmp, {"install.sh": script.replace("0" * 64, checksum)})
+        write(tmp / "gestion", dict(holds))
+        return self.run_again(answers, command)
+
+    def run_again(self, answers, command=("install.sh",)):
+        """`command` on the server the last `bootstrap` left, with these `answers`; it returns what `bootstrap` does."""
+        tmp = self.server
         answers = {
             call.replace("@DIR@", str(tmp)): value for call, value in answers.items()
         }
@@ -1847,14 +3206,17 @@ class BootstrapRefusals(unittest.TestCase):
             "esac",
             "",
         ]
-        (tmp / "bin").mkdir()
-        faked = ("docker", "id", "curl", "python3", "systemctl", "qrencode") + (
-            ("df",) if any(call.startswith("df ") for call in answers) else ()
+        (tmp / "bin").mkdir(exist_ok=True)
+        served = (tmp / "release").exists()
+        faked = (
+            ("docker", "id", "python3", "systemctl", "qrencode")
+            + (() if served else ("curl",))  # the host's own, for a served bundle
+            + (("df",) if any(call.startswith("df ") for call in answers) else ())
         )  # the host's own df, unless the case answers it
         for name in faked:
             (tmp / "bin" / name).write_text("\n".join(fake), encoding="utf-8")
             (tmp / "bin" / name).chmod(0o755)
-        (tmp / "calls").touch()
+        (tmp / "calls").write_text("", encoding="utf-8")
         r = subprocess.run(
             [shutil.which("bash"), str(tmp / command[0]), *command[1:]],
             capture_output=True,
@@ -1863,11 +3225,13 @@ class BootstrapRefusals(unittest.TestCase):
             env={
                 "PATH": f"{tmp / 'bin'}:{os.environ['PATH']}",
                 "CALLS": str(tmp / "calls"),
+                **({"GESTION_DOWNLOAD_URL": f"file://{tmp}/release"} if served else {}),
             },
         )
         made = sorted(
             {p.name for p in tmp.iterdir()}
             - {"install.sh", "bin", "calls", "gestion", "dri", "files-folder"}
+            - {"units", "release"}
         )
         return (
             r.returncode,
@@ -1909,7 +3273,7 @@ class BootstrapRefusals(unittest.TestCase):
                 self.INSPECT: (0, f"{self.IMAGE}:{self.CHANNEL}"),
                 "systemctl daemon-reload": (0, ""),
                 "systemctl enable --now aps-provisionador.service": (0, ""),
-                "systemctl enable --now aps-address.timer": (0, ""),
+                "systemctl disable --now aps-address.timer": (0, ""),
                 "systemctl enable --now aps-apps.timer": (0, ""),
                 "python3 @DIR@/gestion/provisionador/provisionador.py link": (0, ""),
             },
@@ -1924,6 +3288,7 @@ class BootstrapRefusals(unittest.TestCase):
             any(c.startswith(("curl -fsSL --retry 3 -o", "docker run")) for c in calls),
             calls,
         )
+        self.assertNotIn("systemctl enable --now aps-address.timer", calls)
 
     def test_a_server_whose_release_is_unknown_retakes_the_installation(self):
         _code, out, calls, _made = self.bootstrap(
@@ -1956,22 +3321,29 @@ class BootstrapRefusals(unittest.TestCase):
             any(call.startswith("curl -fsSL --retry 3 -o ") for call in calls), calls
         )
 
-    def test_a_server_with_render_devices_hands_them_to_the_mastercontainer_for_aio_to_pass_on(
-        self,
-    ):
-        run = self.RUN.replace(
-            f" {self.IMAGE}:{self.CHANNEL}",
-            f" --device @DIR@/dri {self.IMAGE}:{self.CHANNEL}",
-        )
-        answers = {
-            self.INSPECT: (1, ""),
-            self.VOLUME: (0, "[]"),
+    def upgrade_answers(self, run, answer):
+        """What the mastercontainer's start through the `docker run` call `run` answers, and `answer` as the upgrade's."""
+        return {
             f"docker pull --quiet {self.DIGEST}": (0, ""),
             f"docker tag {self.DIGEST} {self.IMAGE}:{self.CHANNEL}": (0, ""),
             "docker rm -f nextcloud-aio-mastercontainer": (0, ""),
             run: (0, ""),
             "systemctl stop aps-provisionador.service": (0, ""),
-            "python3 @DIR@/gestion/provisionador/provisionador.py upgrade": (1, ""),
+            "python3 @DIR@/gestion/provisionador/provisionador.py upgrade": answer,
+        }
+
+    def test_a_server_with_render_devices_mounts_their_folder_in_the_mastercontainer(
+        self,
+    ):
+        """As a folder, which AIO reads to pass the card on: Docker would not start one whose device is gone."""
+        run = self.RUN.replace(
+            f" {self.IMAGE}:{self.CHANNEL}",
+            f" --volume @DIR@/dri:@DIR@/dri:ro {self.IMAGE}:{self.CHANNEL}",
+        )
+        answers = {
+            self.INSPECT: (1, ""),
+            self.VOLUME: (0, "[]"),
+            **self.upgrade_answers(run, (1, "")),
         }
         code, out, calls, _made = self.bootstrap(
             answers,
@@ -1984,8 +3356,8 @@ class BootstrapRefusals(unittest.TestCase):
         runs = [call for call in calls if call.startswith("docker run ")]
         self.assertEqual(len(runs), 1, calls)
         self.assertTrue(
-            runs[0].endswith(f"/dri {self.IMAGE}:{self.CHANNEL}")
-            and " --device " in runs[0],
+            runs[0].endswith(f"/dri:ro {self.IMAGE}:{self.CHANNEL}")
+            and " --device " not in runs[0],
             runs,
         )
 
@@ -1995,14 +3367,8 @@ class BootstrapRefusals(unittest.TestCase):
         answers = {
             self.INSPECT: (1, ""),
             self.VOLUME: (0, "[]"),
-            f"docker pull --quiet {self.DIGEST}": (0, ""),
-            f"docker tag {self.DIGEST} {self.IMAGE}:{self.CHANNEL}": (0, ""),
-            "docker rm -f nextcloud-aio-mastercontainer": (0, ""),
-            self.RUN: (0, ""),
-            "systemctl stop aps-provisionador.service": (0, ""),
-            "python3 @DIR@/gestion/provisionador/provisionador.py upgrade": (
-                1,
-                "La instalación de este servidor no terminó...",
+            **self.upgrade_answers(
+                self.RUN, (1, "La instalación de este servidor no terminó...")
             ),
         }
         code, out, calls, made = self.bootstrap(
@@ -2024,6 +3390,98 @@ class BootstrapRefusals(unittest.TestCase):
         self.assertIn("no se pudo preparar la actualización", out)
         self.assertEqual(made, [])
 
+    def test_the_same_release_finishes_an_upgrade_that_failed_and_then_changes_nothing(
+        self,
+    ):
+        stop = "systemctl stop aps-provisionador.service"
+        upgrade = "python3 @DIR@/gestion/provisionador/provisionador.py upgrade"
+        pull = f"docker pull --quiet {self.DIGEST}"
+        answers = {
+            self.INSPECT: (0, f"{self.IMAGE}:{self.CHANNEL}"),
+            **self.upgrade_answers(self.RUN, (0, "")),
+        }  # nothing answers past the upgrade, so each run ends at the Provisionador's start
+        retaken = {self.INSPECT: (1, ""), self.VOLUME: (0, "[]")}
+        for failure, version, first in (
+            ("the suite's stop", "v1.0.0", {upgrade: (1, "")}),
+            ("the mastercontainer's download", "v1.0.0", {pull: (1, "")}),
+            ("a retaken upgrade", self.TAG, {**retaken, upgrade: (1, "")}),
+        ):
+            with self.subTest(failure=failure):
+                code, out, _calls, _made = self.bootstrap(
+                    answers | first, holds=(("VERSION", f"{version}\n"),), served=True
+                )
+                self.assertEqual(code, 1, out)
+                self.assertIn("vuelve a ejecutar el instalador.", out)
+                _code, out, calls, _made = self.run_again(answers)
+                ran = upgrade.replace("@DIR@", str(self.server))
+                self.assertEqual(
+                    [c for c in calls if c in (self.RUN, stop, ran)],
+                    [self.RUN, stop, ran],
+                    out,
+                )
+                self.assertIn(f"La suite se actualiza a {self.TAG}.", out)
+                _code, out, calls, _made = self.run_again(answers)
+                self.assertEqual(
+                    calls, ["id -u", self.INSPECT, "systemctl daemon-reload"], out
+                )
+
+    def test_an_earlier_release_s_address_timer_goes_only_once_the_upgrade_ends(
+        self,
+    ):
+        """The host's timer is the address's only publisher until the upgrade has the suite start again."""
+        upgrade = "python3 @DIR@/gestion/provisionador/provisionador.py upgrade"
+        disable = "systemctl disable --now aps-address.timer"
+        answers = {
+            self.INSPECT: (0, f"{self.IMAGE}:{self.CHANNEL}"),
+            **self.upgrade_answers(self.RUN, (0, "")),
+            "systemctl daemon-reload": (0, ""),
+            "systemctl enable --now aps-provisionador.service": (0, ""),
+            disable: (0, ""),
+        }  # nothing answers past the timer's removal, so each run ends at the apps' timer
+        for failing in (f"docker pull --quiet {self.DIGEST}", upgrade):
+            with self.subTest(failing=failing):
+                _code, out, calls, _made = self.bootstrap(
+                    answers | {failing: (1, "")},
+                    holds=(("VERSION", "v1.0.0\n"), ("../units/aps-address.timer", "")),
+                    served=True,
+                )
+                timer = self.server / "units" / "aps-address.timer"
+                self.assertEqual(
+                    calls[-1], failing.replace("@DIR@", str(self.server)), out
+                )
+                self.assertTrue(timer.exists(), out)
+                _code, out, calls, _made = self.run_again(answers)
+                ran = upgrade.replace("@DIR@", str(self.server))
+                self.assertEqual(
+                    [c for c in calls if c in (ran, disable)], [ran, disable], out
+                )
+                self.assertFalse(timer.exists(), out)
+
+    def test_an_upgrade_cut_right_after_its_bundle_is_in_place_is_retaken(self):
+        self.bootstrap(
+            {self.INSPECT: (0, "nextcloud/all-in-one:latest")},
+            holds=(("VERSION", "v1.0.0\n"),),
+            served=True,
+        )  # refused: it only makes the server
+        answers = {
+            self.INSPECT: (0, f"{self.IMAGE}:{self.CHANNEL}"),
+            **self.upgrade_answers(self.RUN, (0, "")),
+        }
+        cut = self.server / "bin" / "mv"
+        cut.write_text(
+            f'#!/bin/sh\n{shutil.which("mv")} "$@"\nkill -9 $PPID\n', encoding="utf-8"
+        )
+        cut.chmod(0o755)
+        code, out, _calls, _made = self.run_again(answers)
+        self.assertEqual(code, -signal.SIGKILL, out)
+        cut.unlink()
+        _code, out, calls, _made = self.run_again(answers)
+        self.assertIn(
+            f"python3 {self.server}/gestion/provisionador/provisionador.py upgrade",
+            calls,
+            out,
+        )
+
     def started(self, files=None, command=("install.sh",)):
         """The `docker run` calls of a mastercontainer start, through an upgrade the bootstrap cut short or through
         `command`, on a server whose Provisionador stored the staff's files folder `files`, or none."""
@@ -2036,12 +3494,7 @@ class BootstrapRefusals(unittest.TestCase):
         answers = {
             self.INSPECT: (1, ""),
             self.VOLUME: (0, "[]"),
-            f"docker pull --quiet {self.DIGEST}": (0, ""),
-            f"docker tag {self.DIGEST} {self.IMAGE}:{self.CHANNEL}": (0, ""),
-            "docker rm -f nextcloud-aio-mastercontainer": (0, ""),
-            run: (0, ""),
-            "systemctl stop aps-provisionador.service": (0, ""),
-            "python3 @DIR@/gestion/provisionador/provisionador.py upgrade": (1, ""),
+            **self.upgrade_answers(run, (1, "")),
         }
         _code, out, calls, _ = self.bootstrap(
             answers,
@@ -2150,6 +3603,219 @@ class BootstrapRefusals(unittest.TestCase):
             " volver a ejecutar el instalador\n",
             out,
         )
+
+
+class FakeRegistry:
+    """A registry that serves each image's digest for the tag asked and answers 404 for any other, over HTTP like ghcr.io."""
+
+    def __init__(self, digests):
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):  # the anonymous token
+                self.send_response(200)
+                self.end_headers()
+                self.wfile.write(b'{"token": "t"}')
+
+            def do_HEAD(self):
+                image, _, tag = self.path.removeprefix("/v2/").rpartition("/manifests/")
+                found = digests.get((image, tag))
+                self.send_response(200 if found else 404)
+                if found:
+                    self.send_header("Docker-Content-Digest", found)
+                self.end_headers()
+
+            def log_message(self, *args):
+                pass
+
+        self.server = http.server.HTTPServer(("127.0.0.1", 0), Handler)
+        self.url = f"http://127.0.0.1:{self.server.server_port}"
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def close(self):
+        self.server.shutdown()
+        self.server.server_close()
+
+
+class UpstreamMerge(unittest.TestCase):
+    """The nightly merge of upstream AIO's patch tags (aps/release/upstream/merge.py)."""
+
+    DOCKERFILE = "FROM php\nENV NEXTCLOUD_VERSION={}\n"
+    OFFICIAL: ClassVar[dict] = {
+        "nextcloud-aio-apache": "nextcloud-releases/aio-apache",
+        "nextcloud-aio-redis": "nextcloud-releases/aio-redis",
+    }
+    OURS: ClassVar[str] = "ghcr.io/aps-conecta/gestion-nextcloud"
+
+    def containers(self, tags, ours="%AIO_CHANNEL%", name="Apache"):
+        """php/containers.json as AIO lays it out: each service's image_tag before its image."""
+        services = [
+            {
+                "container_name": container,
+                "image_tag": tags[container],
+                "display_name": name,
+                "image": f"ghcr.io/{image}",
+            }
+            for container, image in self.OFFICIAL.items()
+        ] + [
+            {
+                "container_name": "nextcloud-aio-nextcloud",
+                "image_tag": ours,
+                "display_name": "Nextcloud",
+                "image": self.OURS,
+            }
+        ]
+        return json.dumps({"aio_services_v1": services}, indent=2) + "\n"
+
+    def channel(self):
+        return dict.fromkeys(self.OFFICIAL, "%AIO_CHANNEL%")
+
+    def setUp(self):
+        self.upstream = Repo(
+            {
+                "Containers/nextcloud/Dockerfile": self.DOCKERFILE.format("34.0.5"),
+                "php/containers.json": self.containers(self.channel()),
+            }
+        )
+        self.addCleanup(self.upstream.close)
+        git(self.upstream.path, "tag", "-d", "v0.0.1")
+        git(self.upstream.path, "tag", "v14.4.3")
+        self.fork = tempfile.TemporaryDirectory()
+        self.addCleanup(self.fork.cleanup)
+        git(self.fork.name, "clone", "-q", str(self.upstream.path), ".")
+        git(self.fork.name, "config", "user.email", "t@example.org")
+        git(self.fork.name, "config", "user.name", "t")
+        self.pinned = {
+            container: f"sha256:{i:064x}" for i, container in enumerate(self.OFFICIAL)
+        }
+        self.write_fork(
+            {
+                "aps/keep-list.txt": f"# base: {self.upstream.base} upstream fixture v14.4.3\n"
+                "aps/ APS layer\n",
+                "php/containers.json": self.containers(self.pinned, ours="v1.0.0"),
+            }
+        )
+        self.served = {
+            (image, "latest"): f"sha256:{n:064x}"
+            for n, image in enumerate(self.OFFICIAL.values(), 10)
+        }
+        self.registry = FakeRegistry(self.served)
+        self.addCleanup(self.registry.close)
+
+    def write_fork(self, files):
+        write(Path(self.fork.name), files)
+        git(self.fork.name, "add", "-A")
+        git(self.fork.name, "commit", "-q", "-m", "fork")
+
+    def release(self, tag, files):
+        self.upstream.write(files)
+        sha = self.upstream.commit()
+        git(self.upstream.path, "tag", tag)
+        return sha
+
+    def merge(self):
+        r = subprocess.run(
+            [
+                sys.executable,
+                "-I",
+                str(REPO / "aps/release/upstream/merge.py"),
+                "--repo",
+                self.fork.name,
+                "--upstream",
+                str(self.upstream.path),
+                "--registry",
+                self.registry.url,
+            ],
+            capture_output=True,
+            check=False,
+            text=True,
+        )
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.log = r.stderr
+        return r.stdout
+
+    def fork_tags(self):
+        listed = json.loads((Path(self.fork.name) / "php/containers.json").read_text())
+        return {s["container_name"]: s["image_tag"] for s in listed["aio_services_v1"]}
+
+    def test_a_newer_patch_tag_moves_the_official_digests_and_the_base(self):
+        dockerfile = "# thin\nFROM {}\n\nFROM caddy:2@sha256:" + "c" * 64 + " AS b\n"
+        old = "ghcr.io/nextcloud-releases/aio-redis:2026@sha256:" + "a" * 64
+        self.write_fork(
+            {
+                "php/other.php": "ours\n",
+                "aps/images/redis/Dockerfile": dockerfile.format(old),
+            }
+        )
+        self.release("v14.4.4", {"README.md": "4\n"})
+        sha = self.release("v14.10.0", {"README.md": "10\n"})
+        self.assertEqual(self.merge(), "tag=v14.10.0\n")
+        fork = Path(self.fork.name)
+        self.assertEqual(
+            self.fork_tags(),
+            {
+                **{
+                    container: self.served[(image, "latest")]
+                    for container, image in self.OFFICIAL.items()
+                },
+                "nextcloud-aio-nextcloud": "v1.0.0",
+            },
+        )
+        self.assertEqual((fork / "php/other.php").read_text(), "ours\n")
+        served = self.served[("nextcloud-releases/aio-redis", "latest")]
+        self.assertEqual(
+            (fork / "aps/images/redis/Dockerfile").read_text(),
+            dockerfile.format(f"ghcr.io/nextcloud-releases/aio-redis@{served}"),
+        )
+        self.assertIn(
+            f"# base: {sha} upstream fixture v14.10.0\n",
+            (fork / "aps/keep-list.txt").read_text(),
+        )
+
+    def test_a_conflicting_tag_is_named_and_leaves_the_branch_as_it_was(self):
+        self.write_fork(
+            {"php/containers.json": self.containers(self.pinned, name="Ours")}
+        )
+        self.release(
+            "v14.4.4",
+            {"php/containers.json": self.containers(self.channel(), name="Theirs")},
+        )
+        head = git(self.fork.name, "rev-parse", "HEAD")
+        self.assertEqual(
+            self.merge(), "conflicting_tag=v14.4.4\nconflicts=php/containers.json\n"
+        )
+        self.assertEqual(git(self.fork.name, "rev-parse", "HEAD"), head)
+        self.assertEqual(git(self.fork.name, "status", "--porcelain"), "")
+
+    def test_a_merge_git_refuses_to_start_is_named_and_leaves_the_branch_as_it_was(
+        self,
+    ):
+        self.release("v14.4.4", {"README.md": "4\n"})
+        (Path(self.fork.name) / "README.md").write_text("untracked\n")
+        head = git(self.fork.name, "rev-parse", "HEAD")
+        self.assertEqual(
+            self.merge(),
+            "conflicting_tag=v14.4.4\nconflicts=(not a file conflict)\n",
+        )
+        self.assertEqual(git(self.fork.name, "rev-parse", "HEAD"), head)
+
+    def test_a_new_aio_major_is_ignored(self):
+        self.release("v14.4.4", {"README.md": "4\n"})
+        self.release("v15.0.0", {"README.md": "15\n"})
+        head = git(self.fork.name, "rev-parse", "HEAD")
+        self.assertEqual(self.merge(), "")
+        self.assertIn("v15.0.0", self.log)
+        self.assertEqual(git(self.fork.name, "rev-parse", "HEAD"), head)
+        self.assertEqual(
+            self.fork_tags(), {**self.pinned, "nextcloud-aio-nextcloud": "v1.0.0"}
+        )
+
+    def test_a_new_nextcloud_major_is_ignored(self):
+        self.release(
+            "v14.4.4",
+            {"Containers/nextcloud/Dockerfile": self.DOCKERFILE.format("35.0.0")},
+        )
+        head = git(self.fork.name, "rev-parse", "HEAD")
+        self.assertEqual(self.merge(), "")
+        self.assertEqual(git(self.fork.name, "rev-parse", "HEAD"), head)
 
 
 class IssueForms(unittest.TestCase):

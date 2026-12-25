@@ -1,0 +1,914 @@
+# SPDX-FileCopyrightText: 2026 APS Conecta
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""AIO's nightly job (Containers/mastercontainer/daily-backup.sh, with suite-back.sh and release-before.sh) with docker,
+curl, nc, su-exec and sleep stood in: each PHP step it would run is written to a journal, so the tests read what the
+night did, in order, and what the maintenance page said at each step. Docker's containers and images are a made-up
+server's (SERVER), which the steps of an update change as AIO's do."""
+
+import fcntl
+import json
+import os
+import subprocess
+import tempfile
+import time
+import unittest
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+MASTER = Path(__file__).resolve().parents[2] / "Containers/mastercontainer"
+SUITE = ("caddy", "apache", "nextcloud", "database", "redis", "whiteboard")
+FACTS = "domain=cesfam.example\n" + "".join(
+    f"container=nextcloud-aio-{name}\n" for name in SUITE
+)
+# RUNNING names the containers that run, if any; the backup container never does, and ends with BORG_EXIT. Nextcloud
+# updates itself for the first UPDATING waits. Of the suite, until its start number FIXED_AT (BACK_AT when unset), the
+# container STANDS stands still since FINISHED, with ERROR when Docker could not start it, and LOOPS restarts after every
+# wait, up to LOOPS_FOR times. The front's /data is the folder $FRONT_DATA, unless FRONT_GONE.
+DOCKER = """#!/bin/sh
+waits="$(wc -l < "$WAITED")"
+broken() { [ "$(grep -c ^Start "$JOURNAL")" -lt "${FIXED_AT:-$BACK_AT}" ]; }
+case "$*" in
+  "ps --all "* | "container inspect "* | "image "* | "tag "* | "create "* | "rm "*)
+    [ ! -e "$STATE" ] || exec python3 -IS "$SERVER" "$@" ;;
+  "exec nextcloud-aio-nextcloud pgrep -f /data/update.log|occ (upgrade|app:update)") [ "$waits" -lt "$UPDATING" ] ;;
+  exec*) [ -z "$FRONT_GONE" ] || exit 1
+    script="$(printf %s "$5" | sed "s|/data/|$FRONT_DATA/|g")"; exec sh -c "$script" sh "$7" ;;
+  *"{{.State.Error}} nextcloud-aio-$STANDS") broken && echo "exited 0 $FINISHED $ERROR" || echo "running 0 0001 " ;;
+  *"{{.State.Error}} nextcloud-aio-$LOOPS")
+    broken && echo "running $((waits < LOOPS_FOR ? waits : LOOPS_FOR)) 0001 " || echo "running 0 0001 " ;;
+  *"{{.State.Error}} "*) echo "running 7 0001 " ;;
+  *nextcloud-aio-borgbackup*ExitCode*) echo "$BORG_EXIT" ;;
+  "ps --format {{.Names}}") echo "$RUNNING" ;;
+  *nextcloud-aio-apache*Env*) echo "[APACHE_PORT=11000 PATH=/bin]" ;;
+esac
+"""
+# Apache and Nextcloud answer, each on its own port alone, after SILENT waits of 30 seconds each; every wait is a line in
+# $WAITED.
+NC = """#!/bin/sh
+case "$*" in
+  "-z nextcloud-aio-apache 11000" | "-z nextcloud-aio-nextcloud 9000") [ "$(wc -l < "$WAITED")" -ge "$SILENT" ] ;;
+  *) exit 1 ;;
+esac
+"""
+# The suite answers from its start number BACK_AT on, after SLOW waits.
+CURL = """#!/bin/sh
+[ "$(grep -c ^Start "$JOURNAL")" -ge "$BACK_AT" ] && [ "$(wc -l < "$WAITED")" -ge "$SLOW" ] || exit 7
+echo '{"installed":true,"maintenance":false}'
+"""
+# $ROOM GB are free on every disk.
+DF = """#!/bin/sh
+printf 'Filesystem\\n/dev/sda1 0 0 %s 0%% /\\n' "$((ROOM * 1048576))"
+"""
+SYNC = """#!/bin/sh
+exit "$UNWRITTEN"
+"""
+SLEEP = """#!/bin/sh
+echo "$1" >> "$WAITED"
+"""
+# Each PHP step by name, with what the notice is told and whether the night's lock file is there; in $PAGE, with what the
+# maintenance page reads then; in $FREE, each step at which another could take the lock of the suite's stops and starts.
+# WATCHTOWER=1 ends the script at the mastercontainer's update, as its recreation does, and
+# DIES at the step it names.
+SU_EXEC = """#!/bin/sh
+shift
+[ "$1" = php ] || exec "$@"
+step="$(basename "$2" .php)"
+[ "$step" != facts ] || { printf %s "$FACTS"; exit; }
+! flock -n "$LOCK" true || echo "$step" >> "$FREE"
+echo "$step $(sed 's/.*"state":"//; s/".*//' "$FRONT_DATA/aps-night.json" 2> /dev/null)" >> "$PAGE"
+lock=unlocked; [ ! -e "$CONFIG/data/daily_backup_running" ] || lock=locked
+echo "$step $lock failed=${BACKUP_FAILED:-} held=${UPDATE_HELD_BACK:-}" >> "$JOURNAL"
+[ ! -e "$STATE" ] || python3 -IS "$SERVER" step "$step"
+[ "$step" != "$DIES" ] || kill "$PPID"
+[ "$step" != CreateBackup ] || exit "${BACKUP_STEP:-0}"
+[ "$step" != StartContainers ] || exit "${START_STEP:-0}"
+[ "$step $WATCHTOWER" != "UpdateMastercontainer 1" ] || kill "$PPID"
+"""
+# A server's containers, its images with their references, and what each step of the night does to them, in $STATE:
+# containers {name: {"ref", "id", "running"}}, images {id: {"refs", "version", "labelled"}}, the releases' images and the
+# release the channel names. As Docker keeps images in containerd: an image goes only once nothing refers to it.
+SERVER = r"""
+import json, os, re, sys
+from pathlib import Path
+
+file = Path(os.environ["STATE"])
+state = json.loads(file.read_text())
+containers, images = state["containers"], state["images"]
+args = sys.argv[1:]
+option = lambda name: args[args.index(name) + 1] if name in args else ""
+
+
+def shown(template, fields):
+    for field, value in fields.items():
+        template = template.replace("{{" + field + "}}", str(value))
+    assert "{{" not in template, template
+    return template
+
+
+def container(name):
+    return {
+        ".Names": name,
+        "slice .Name 1": name,
+        ".Config.Image": containers[name]["ref"],
+        ".Image": containers[name]["id"],
+    }
+
+
+def pull(name):
+    ref, image = state["releases"][state["pins"]][name]
+    images.setdefault(image, {"refs": [], "version": state["pins"], "labelled": "speech" not in name})
+    images[image]["refs"] = sorted({*images[image]["refs"], ref})
+    return {"ref": ref, "id": image, "running": True}
+
+
+def suite():
+    return [each for each in state["releases"][state["pins"]] if each not in (MASTER, "nextcloud-aio-borgbackup")]
+
+
+def step(name):
+    if name == "CreateBackup":
+        list_ = Path(os.environ["CONFIG"], "data/backup_archives.list")
+        if os.environ["BORG_EXIT"] == "0":
+            state["night"] += 1
+            with list_.open("a") as out:
+                name = f"202601{state['night']:02}_020000-nextcloud-aio"
+                out.write("\n" if os.environ["UNLISTED"] else f"{name},Thu, 2026-01-{state['night']:02} 02:00:00\n")
+        for each in containers.values():
+            each["running"] = False
+        containers["nextcloud-aio-borgbackup"] = {**pull("nextcloud-aio-borgbackup"), "running": False}
+        containers[MASTER]["running"] = True
+    elif name == "UpdateMastercontainer":
+        state["pins"] = state["channel"]
+        old = containers[MASTER]["id"]
+        for image in images.values():
+            image["refs"] = [ref for ref in image["refs"] if ref != MASTER_REF]
+        containers[MASTER] = pull(MASTER)
+        # Watchtower's cleanup, by force: only a container that has the old image keeps it
+        if all(each["id"] != old for each in containers.values()):
+            del images[old]
+    elif name == "PullContainerImages":
+        for each in suite():
+            pull(each)
+    elif name == "StartAndUpdateContainers":
+        for each in suite()[: int(os.environ["STARTED"])]:
+            containers[each] = pull(each)
+
+
+MASTER = "nextcloud-aio-mastercontainer"
+MASTER_REF = "ghcr.io/ours/mastercontainer:stable"
+if args[0] == "step":
+    step(args[1])
+elif args[0] == "ps":
+    wanted = option("--filter").removeprefix("name=")
+    for name, each in containers.items():
+        if re.search(wanted, name):
+            print(each["id"][:7] + name if "--quiet" in args else shown(option("--format"), container(name)))
+elif args[:2] == ["container", "inspect"]:
+    for name in args[4:]:
+        print(shown(option("--format"), container(name[name.index("sha256:") + 7 :] if "sha256:" in name else name)))
+elif args[:2] == ["image", "inspect"]:
+    label = 'index .Config.Labels "org.opencontainers.image.version"'
+    print(shown(option("--format"), {label: images[args[-1]]["version"]}))
+elif args[:2] == ["image", "ls"]:
+    for image, each in images.items():
+        if option("--filter") and not each["labelled"]:
+            continue
+        for ref in each["refs"]:
+            tag = "<none>" if "@" in ref else ref.rpartition(":")[2]
+            print(image if "--quiet" in args else shown(option("--format"), {".ID": image, ".Tag": tag}))
+elif args[:2] == ["image", "rm"]:
+    for image in args[3:]:
+        if any(each["id"] == image and each["running"] for each in containers.values()):
+            sys.exit(f"conflict: unable to delete {image}")
+        del images[image]
+elif args[0] == "tag":
+    images[args[1]]["refs"].append(args[2])
+elif args[0] == "create":
+    containers[option("--name")] = {"ref": args[-1], "id": args[-1], "running": False}
+elif args[0] == "rm":
+    containers.pop(args[-1], None)
+file.write_text(json.dumps(state))
+"""
+
+
+class Job(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name)
+        self.config = self.root / "config"
+        (self.config / "data").mkdir(parents=True)
+        (self.config / "session").mkdir()
+        (self.config / "data/configuration.json").write_text(
+            '{"wasStartButtonClicked":1}'
+        )
+        self.lock = self.config / "data/daily_backup_running"
+        self.front = self.root / "front"
+        self.front.mkdir()
+        self.state = self.front / "aps-night.json"
+        for name, text in (
+            ("docker", DOCKER),
+            ("curl", CURL),
+            ("nc", NC),
+            ("su-exec", SU_EXEC),
+            ("sleep", SLEEP),
+            ("df", DF),
+            ("sync", SYNC),
+        ):
+            (self.root / name).write_text(text)
+            (self.root / name).chmod(0o755)
+        for script in MASTER.glob("*.sh"):
+            (self.root / script.name).write_text(
+                script.read_text()
+                .replace("/mnt/docker-aio-config", str(self.config))
+                .replace("/mnt/suite-caddy", str(self.front))
+                .replace("source /", f"source {self.root}/")
+            )
+        self.journal = self.root / "journal"
+        self.waited = self.root / "waited"
+        self.page = self.root / "page"
+        self.free = self.root / "free"
+        self.start_lock = self.root / "suite-back.sh"
+        self.output = self.root / "output"
+        (self.root / "server.py").write_text(SERVER)
+
+    def night(self, updates=True, script="daily-backup.sh", **env):
+        """The steps one run of the job takes, as cron.sh starts it."""
+        for record in (self.journal, self.waited, self.page, self.free):
+            record.write_text("")
+        with self.output.open("w") as output:
+            subprocess.run(
+                ["bash", self.root / script],
+                env={
+                    "PATH": f"{self.root}:{os.environ['PATH']}",
+                    "CONFIG": str(self.config),
+                    "JOURNAL": str(self.journal),
+                    "DAILY_BACKUP": "1",
+                    "LOCK_FILE_PRESENT": "1" if self.lock.exists() else "0",
+                    "BORG_EXIT": "0",
+                    "WATCHTOWER": "0",
+                    "RUNNING": "",
+                    "SILENT": "0",
+                    "UPDATING": "0",
+                    "WAITED": str(self.waited),
+                    "PAGE": str(self.page),
+                    "FRONT_DATA": str(self.front),
+                    "FACTS": FACTS,
+                    "BACK_AT": "1",
+                    "SLOW": "0",
+                    "LOOPS_FOR": "1000",
+                    "FINISHED": "2026-01-01T02:00:00.1Z",
+                    "ERROR": "",
+                    "SERVER": str(self.root / "server.py"),
+                    "STATE": str(self.root / "server.json"),
+                    "STARTED": "99",
+                    "ROOM": "50",
+                    "UNWRITTEN": "0",
+                    "UNLISTED": "",
+                    "LOCK": str(self.start_lock),
+                    "FREE": str(self.free),
+                    **(
+                        {"AUTOMATIC_UPDATES": "1"}
+                        if updates
+                        else {"AUTOMATIC_UPDATES": "0", "START_CONTAINERS": "1"}
+                    ),
+                    **env,
+                },
+                stdout=output,
+                stderr=subprocess.DEVNULL,
+                timeout=60,
+                check=False,
+            )
+        self.said = self.output.read_text()
+        return self.journal.read_text().splitlines()
+
+    def steps(self, journal):
+        return [line.split()[0] for line in journal]
+
+
+class Night(Job):
+    def test_a_good_backup_comes_before_every_update(self):
+        self.assertEqual(
+            self.steps(self.night()),
+            [
+                "CreateBackup",
+                "UpdateMastercontainer",
+                "PullContainerImages",
+                "StartAndUpdateContainers",
+                "BackupNotification",
+            ],
+        )
+
+    def test_a_failed_backup_updates_nothing_and_says_so(self):
+        for failure in ({"BORG_EXIT": "1"}, {"BACKUP_STEP": "255"}):
+            with self.subTest(failure):
+                self.assertEqual(
+                    self.night(**failure),
+                    [
+                        "CreateBackup locked failed= held=",
+                        "StartContainers unlocked failed=1 held=1",
+                        "BackupNotification unlocked failed=1 held=1",
+                    ],
+                )
+
+    def test_a_failed_backup_whose_images_are_missing_pulls_them_and_starts(self):
+        self.assertEqual(
+            self.night(BORG_EXIT="1", START_STEP="255")[1:],
+            [
+                "StartContainers unlocked failed=1 held=1",
+                "StartAndUpdateContainers unlocked failed=1 held=",
+                "BackupNotification unlocked failed=1 held=",
+            ],
+        )
+
+    def test_with_updates_paused_a_failed_backup_brings_the_suite_back_with_none_held(
+        self,
+    ):
+        self.assertEqual(
+            self.night(updates=False, BORG_EXIT="1")[1:],
+            [
+                "StartContainers locked failed=1 held=",
+                "BackupNotification unlocked failed=1 held=",
+            ],
+        )
+
+    def test_a_run_without_a_backup_stops_the_containers_after_the_pull(self):
+        self.assertEqual(
+            self.steps(self.night(DAILY_BACKUP="0")),
+            [
+                "UpdateMastercontainer",
+                "PullContainerImages",
+                "StopContainers",
+                "StartAndUpdateContainers",
+            ],
+        )
+        self.assertEqual(
+            self.steps(self.night(DAILY_BACKUP="0", WATCHTOWER="1")),
+            ["UpdateMastercontainer"],
+        )
+
+    def test_the_new_mastercontainer_goes_on_with_the_night_without_a_second_backup(
+        self,
+    ):
+        self.assertEqual(
+            self.steps(self.night(WATCHTOWER="1")),
+            ["CreateBackup", "UpdateMastercontainer"],
+        )
+        # Caddy, which the old mastercontainer left up through the backup, stops here when its image changed
+        self.assertEqual(
+            self.steps(self.night()),
+            [
+                "UpdateMastercontainer",
+                "PullContainerImages",
+                "StopContainers",
+                "StartAndUpdateContainers",
+                "BackupNotification",
+            ],
+        )
+
+    def test_a_mastercontainer_that_starts_again_never_stops_the_suite_the_night_started(
+        self,
+    ):
+        self.night(WATCHTOWER="1")
+        self.assertIn(
+            "StopContainers", self.steps(self.night(DIES="StartAndUpdateContainers"))
+        )
+        self.assertEqual(
+            self.steps(self.night()),
+            [
+                "UpdateMastercontainer",
+                "PullContainerImages",
+                "StartAndUpdateContainers",
+                "BackupNotification",
+            ],
+        )
+
+    def test_the_night_goes_on_without_a_suite_that_does_not_answer(self):
+        """Apache's before the backup, Nextcloud's after it, which would keep the next nights from coming. AIO names no
+        suite to ask here, so Nextcloud's container is waited for."""
+        apache, nextcloud = "nextcloud-aio-apache", "nextcloud-aio-nextcloud"
+        for running, silent, updating, borg_exit, waited in (
+            ([apache], "3", "0", "0", 3),
+            ([apache], "2000", "0", "0", 120),
+            ([apache], "2000", "130", "0", 130),
+            ([apache], "2000", "2000", "0", 720),
+            ([nextcloud], "120", "0", "0", 120),
+            ([nextcloud], "2000", "0", "0", 120),
+            ([apache, nextcloud], "2000", "0", "0", 240),
+            ([apache, nextcloud], "2000", "0", "1", 240),
+        ):
+            with self.subTest((running, silent, updating, borg_exit)):
+                answering = self.night(BORG_EXIT=borg_exit, FACTS="")
+                self.assertEqual(
+                    self.night(
+                        RUNNING="\n".join(running),
+                        SILENT=silent,
+                        UPDATING=updating,
+                        BORG_EXIT=borg_exit,
+                        FACTS="",
+                    ),
+                    answering,
+                )
+                self.assertEqual(
+                    self.waited.read_text().split(), ["30"] * waited, self.said
+                )
+                for container in running:
+                    self.assertEqual(
+                        f"{container} did not answer in time" in self.said,
+                        silent == "2000",
+                    )
+                self.assertFalse(self.lock.exists())
+                self.assertIn("Daily backup script has finished", self.said)
+
+    def test_a_good_backup_of_an_earlier_night_does_not_count(self):
+        self.night(WATCHTOWER="1")
+        hours_ago = time.time() - 2 * 3600
+        os.utime(self.lock, (hours_ago, hours_ago))
+        self.assertEqual(
+            self.steps(self.night(BORG_EXIT="1")),
+            ["CreateBackup", "StartContainers", "BackupNotification"],
+        )
+
+    def test_the_new_mastercontainer_backs_up_again_after_a_failed_backup(self):
+        self.lock.write_text("")
+        self.assertEqual(self.steps(self.night())[0], "CreateBackup")
+
+    # What the maintenance page says, and the one restart.
+
+    def shown(self):
+        return json.loads(self.state.read_text())["state"]
+
+    def waits(self):
+        return len(self.waited.read_text().split())
+
+    def test_the_page_says_the_night_is_at_work_until_the_suite_answers(self):
+        before = int(time.time())
+        self.assertEqual(
+            self.night(SLOW="3", DIES="CreateBackup"),
+            ["CreateBackup locked failed= held="],
+        )
+        told = json.loads(self.state.read_text())
+        self.assertEqual(told["state"], "night")
+        self.assertTrue(before <= told["since"] <= time.time())
+        self.lock.unlink()
+        self.night(SLOW="3")
+        self.assertEqual(
+            self.page.read_text().splitlines(),
+            [
+                "CreateBackup night",
+                "UpdateMastercontainer night",
+                "PullContainerImages night",
+                "StartAndUpdateContainers night",
+                "BackupNotification ",
+            ],
+        )
+        self.assertEqual(self.waits(), 3)
+        self.assertFalse(self.state.exists())
+
+    def test_the_new_mastercontainer_keeps_the_hour_the_night_began(self):
+        self.night(WATCHTOWER="1")
+        began = '{"state":"night","since":1}'
+        self.state.write_text(began)
+        self.night(DIES="UpdateMastercontainer")
+        self.assertEqual(self.state.read_text(), began)
+        self.state.unlink()  # a mastercontainer that told the page nothing
+        self.night(DIES="UpdateMastercontainer")
+        self.assertEqual(self.shown(), "night")
+
+    def test_a_run_that_starts_nothing_leaves_the_page_no_state(self):
+        self.night(AUTOMATIC_UPDATES="0")
+        self.assertEqual(self.page.read_text(), "CreateBackup night\n")
+        self.assertFalse(self.state.exists())
+        self.state.write_text('{"state":"failed","since":1}')
+        self.night(DAILY_BACKUP="0", AUTOMATIC_UPDATES="0", CHECK_BACKUP="1")
+        self.assertEqual(self.page.read_text(), "CheckBackup failed\n")
+        self.assertEqual(self.shown(), "failed")
+
+    RESTART = ("StartAndUpdateContainers", "StopContainers", "StartAndUpdateContainers")
+
+    def assert_one_restart(self, page):
+        self.assertEqual(self.said.count("Restarting the suite, once"), 1, self.said)
+        self.assertEqual(
+            self.page.read_text().splitlines()[3:],
+            [
+                f"{self.RESTART[0]} night",
+                f"{self.RESTART[1]} restarting",
+                f"{self.RESTART[2]} restarting",
+                f"BackupNotification {page}",
+            ],
+        )
+        self.assertFalse(self.lock.exists())
+
+    def test_a_container_that_stands_still_has_the_suite_restarted_once(self):
+        for name in ("caddy", "apache", "nextcloud"):
+            with self.subTest(name):
+                self.assertEqual(
+                    [line.split()[1] for line in self.night(STANDS=name, BACK_AT="2")],
+                    ["locked"] * 6 + ["unlocked"],
+                )
+                self.assert_one_restart("")
+                self.assertEqual(self.waits(), 1)
+                self.assertFalse(self.state.exists())
+
+    def test_a_suite_that_stays_down_is_restarted_once_and_the_page_says_so(self):
+        """Nextcloud's container is not waited for again before the notice."""
+        for failure, waits in (
+            ({"STANDS": "nextcloud"}, 2),
+            ({"LOOPS": "nextcloud"}, 18),
+            ({}, 240),  # nothing explains it: an hour each time
+        ):
+            with self.subTest(failure):
+                running = {"RUNNING": "nextcloud-aio-nextcloud", "SILENT": "1000"}
+                self.night(BACK_AT="9", **failure, **running)
+                self.assert_one_restart("failed")
+                self.assertEqual(self.waits(), waits)
+                self.assertEqual(self.shown(), "failed")
+
+    def test_a_suite_that_is_still_starting_is_left_to_finish(self):
+        for name, slow in (
+            ("a long upgrade", {"SLOW": "119", "SILENT": "118"}),
+            (
+                "another container failed meanwhile",
+                {
+                    "SLOW": "40",
+                    "SILENT": "41",
+                    "STANDS": "whiteboard",
+                    "FIXED_AT": "9",
+                },
+            ),
+            (
+                "restarts that ended",
+                {"SLOW": "40", "LOOPS": "nextcloud", "LOOPS_FOR": "4", "FIXED_AT": "9"},
+            ),
+        ):
+            with self.subTest(name):
+                self.night(**slow)
+                self.assertNotIn("Restarting the suite", self.said)
+                self.assertEqual(self.waits(), int(slow["SLOW"]))
+                self.assertFalse(self.state.exists())
+
+    def test_the_address_container_the_suite_opens_without_never_counts(self):
+        facts = FACTS + "container=nextcloud-aio-address\n"
+        for name, failure in (
+            ("no image", {"ERROR": "no such image"}),
+            ("somebody stopped it", {"FINISHED": "2999-01-01T02:00:00Z"}),
+        ):
+            with self.subTest(name):
+                self.night(
+                    FACTS=facts, STANDS="address", FIXED_AT="9", SLOW="4", **failure
+                )
+                self.assertNotIn("Restarting the suite", self.said)
+                self.assertEqual(self.waits(), 4, self.said)
+
+    def test_an_update_of_nextcloud_is_never_cut_by_the_restart(self):
+        """Whatever failed meanwhile, the restart waits for the update to end, and the hour without an answer counts from
+        the last look that found one; after six hours in all the night goes on without a restart."""
+        redis, loops = {"STANDS": "redis"}, {"LOOPS": "nextcloud"}
+        for failure, updating, waited, restarts in (
+            (redis, "50", 51, 1),
+            (loops, "50", 59, 1),
+            ({}, "130", 249, 1),
+            ({}, "700", 720, 0),
+            (redis, "2000", 720, 0),
+        ):
+            with self.subTest((failure, updating)):
+                self.night(BACK_AT="2", SILENT="2000", UPDATING=updating, **failure)
+                self.assertEqual(
+                    self.said.count("Restarting the suite, once"), restarts
+                )
+                self.assertEqual(self.waits(), waited, self.said)
+                self.assertEqual(self.state.exists(), not restarts)
+                self.assertFalse(self.lock.exists())
+        self.assertEqual(self.shown(), "night")
+        self.night(UPDATING="130", SLOW="135", SILENT="134")
+        self.assertNotIn("Restarting the suite", self.said)
+        self.assertEqual(self.waits(), 135)
+        self.assertFalse(self.state.exists())
+
+    def test_a_suite_somebody_stopped_stays_stopped(self):
+        """Stopped after the night's start: Docker itself starts a container that ends on its own again."""
+        for name in ("nextcloud", "apache"):
+            with self.subTest(name):
+                steps = self.steps(
+                    self.night(
+                        STANDS=name, FINISHED="2999-01-01T02:00:00Z", BACK_AT="9"
+                    )
+                )
+                self.assertNotIn("StopContainers", steps)
+                self.assertEqual(steps.count("StartAndUpdateContainers"), 1)
+                self.assertFalse(self.state.exists())
+        self.night(
+            STANDS="apache",
+            FINISHED="2999-01-01T02:00:00Z",
+            ERROR="could not select device driver",
+            BACK_AT="2",
+        )
+        self.assert_one_restart("")
+
+    def test_the_night_waits_for_whoever_stops_and_starts_the_suite(self):
+        """The boot service or the repair command, which hold the same lock while they do."""
+        steps = self.night()
+        self.output.write_text("")
+        with self.start_lock.open() as held, ThreadPoolExecutor() as pool:
+            fcntl.flock(held, fcntl.LOCK_EX)
+            night = pool.submit(self.night)
+            deadline = time.monotonic() + 30
+            while "Waiting for the suite's other start" not in self.output.read_text():
+                if night.done() or time.monotonic() > deadline:
+                    self.fail(f"the night did not wait: {self.journal.read_text()}")
+                time.sleep(0.01)
+            self.assertEqual(self.journal.read_text(), "")
+            fcntl.flock(held, fcntl.LOCK_UN)
+            self.assertEqual(night.result(), steps)
+
+    def test_nobody_else_stops_or_starts_the_suite_until_the_night_brought_it_back(
+        self,
+    ):
+        steps = self.steps(self.night(STANDS="apache", BACK_AT="2"))
+        self.assertEqual(steps[-4:-1], list(self.RESTART))
+        self.assertEqual(self.free.read_text().split(), ["BackupNotification"])
+
+    def test_what_nextcloud_needs_to_start_counts_while_it_starts(self):
+        for name in ("database", "redis"):
+            with self.subTest(name):
+                self.night(STANDS=name, BACK_AT="2", SILENT="1000")
+                self.assert_one_restart("")
+                self.assertEqual(self.waits(), 1)
+
+    def test_a_mastercontainer_that_starts_again_half_way_restarts_no_second_time(self):
+        for hours in (0, 2):
+            with self.subTest(hours):
+                self.night(STANDS="apache", BACK_AT="9", DIES="StopContainers")
+                ago = time.time() - hours * 3600
+                os.utime(self.lock, (ago, ago))
+                steps = self.steps(self.night(STANDS="apache", BACK_AT="9"))
+                self.assertNotIn("StopContainers", steps)
+                self.assertEqual("CreateBackup" in steps, hours == 2)
+                self.assertEqual(self.shown(), "failed")
+                self.assertFalse(self.lock.exists())
+        # The second mastercontainer's backup fails, which removes the lock file, and it ends while it waits.
+        self.night(STANDS="apache", BACK_AT="9", DIES="StopContainers")
+        ago = time.time() - 2 * 3600
+        os.utime(self.lock, (ago, ago))
+        (self.root / "sleep").write_text(SLEEP + 'kill "$PPID"\n')
+        self.night(STANDS="apache", BACK_AT="9", BORG_EXIT="1")
+        self.assertEqual(self.waits(), 1)
+        self.assertIn("restarted", self.lock.read_text().splitlines())
+        (self.root / "sleep").write_text(SLEEP)
+        steps = self.steps(self.night(STANDS="apache", BACK_AT="9"))
+        self.assertNotIn("StopContainers", steps)
+        self.assertEqual(self.shown(), "failed")
+        self.night(STANDS="apache", BACK_AT="2")  # the next night has its own
+        self.assert_one_restart("")
+
+    def test_the_restart_of_a_night_without_a_backup_updates_nothing(self):
+        self.assertEqual(
+            self.night(BORG_EXIT="1", STANDS="apache", BACK_AT="2")[1:],
+            [
+                "StartContainers unlocked failed=1 held=1",
+                "StopContainers locked failed=1 held=1",
+                "StartContainers unlocked failed=1 held=1",
+                "BackupNotification unlocked failed=1 held=1",
+            ],
+        )
+
+    def test_a_front_that_cannot_be_told_changes_nothing_of_the_night(self):
+        healthy = self.night()
+        self.assertEqual(self.night(FRONT_GONE="1"), healthy)
+        self.assertIn("could not be told", self.said)
+
+    def test_a_suite_without_the_front_is_left_as_it_started(self):
+        for facts in ("", FACTS.replace("container=nextcloud-aio-caddy\n", "")):
+            with self.subTest(facts):
+                self.night(FACTS=facts, BACK_AT="9")
+                self.assertNotIn("Restarting the suite", self.said)
+                self.assertFalse(self.state.exists())
+
+    def test_between_nights_the_page_loses_its_state_once_the_suite_answers(self):
+        (self.config / "data/daily_backup_time").write_text("never\n")
+        # cron.sh's first wait is when the state, and by hand a night's lock file, appear; its second one ends the test.
+        (self.root / "sleep").write_text(
+            """#!/bin/sh
+[ ! -s "$WAITED" ] || { kill "$PPID"; exit; }
+echo "$1" >> "$WAITED"
+echo '{"state":"failed","since":1}' > "$FRONT_DATA/aps-night.json"
+[ -z "$BY_HAND" ] || touch "$CONFIG/data/daily_backup_running"
+"""
+        )
+        for name, env, kept in (
+            ("the suite is still down", {"BACK_AT": "1"}, True),
+            ("a night run by hand", {"BACK_AT": "0", "BY_HAND": "1"}, True),
+            ("somebody repaired it", {"BACK_AT": "0"}, False),
+        ):
+            with self.subTest(name):
+                self.lock.unlink(missing_ok=True)
+                self.assertEqual(self.night(script="cron.sh", **env), [])
+                self.assertEqual(self.state.exists(), kept)
+
+
+def release(number, database=1):
+    """The image of each container in the made-up release v<number>, by its container."""
+    images = {
+        "mastercontainer": (f"master{number}", ":stable"),
+        "borgbackup": (f"borg{number}", None),
+        "database": (f"database{database}", None),
+        "nextcloud": (f"nextcloud{number}", None),
+        "speech": (f"speech{number}", None),
+    }
+    return {
+        f"nextcloud-aio-{name}": [
+            f"ghcr.io/ours/{name}{tag or f'@sha256:{image:0<64}'}",
+            f"sha256:{image:0<64}",
+        ]
+        for name, (image, tag) in images.items()
+    }
+
+
+class ReleaseBefore(Job):
+    """What a server on v1 remembers of it, and the images it has, through nights on a channel that moves on."""
+
+    V1, V2, V3 = release(1), release(2), release(3, database=3)
+
+    def setUp(self):
+        super().setUp()
+        self.record = self.config / "release-before/record"
+        self.server = self.root / "server.json"
+        self.archives = self.config / "data/backup_archives.list"
+        images = {}
+        for ref, image in self.V1.values():
+            images[image] = {"refs": [ref], "version": "v1"}
+            images[image]["labelled"] = "speech" not in ref
+        containers = {
+            name: {"ref": ref, "id": image, "running": True}
+            for name, (ref, image) in self.V1.items()
+        }
+        self.write_server(
+            releases={"v1": self.V1, "v2": self.V2, "v3": self.V3},
+            containers=containers,
+            images=images,
+            pins="v1",
+            channel="v2",
+            night=0,
+        )
+
+    def write_server(self, **changes):
+        state = json.loads(self.server.read_text()) if self.server.exists() else {}
+        self.server.write_text(json.dumps({**state, **changes}))
+
+    def update(self, channel, **env):
+        """A night on the channel, in the two mastercontainers it takes."""
+        self.write_server(channel=channel)
+        self.night(WATCHTOWER="1")
+        self.night(**env)
+
+    def hours_pass(self):
+        ago = time.time() - 2 * 3600
+        os.utime(self.lock, (ago, ago))
+
+    def remembered(self):
+        lines = [line.split("=", 1) for line in self.record.read_text().splitlines()]
+        images = [value.split() for key, value in lines if key == "image"]
+        rest = {key: value for key, value in lines if key != "image"}
+        return {**rest, "images": {name: [ref, image] for name, ref, image in images}}
+
+    def assert_remembers(self, version, images, night, **more):
+        self.assertEqual(
+            self.remembered(),
+            {
+                "release": version,
+                "backup": f"202601{night:02}_020000-nextcloud-aio",
+                "images": images,
+                **more,
+            },
+            self.said,
+        )
+
+    def assert_server_has(self, running, before=None):
+        """The images of the release that runs and of the one before it, and no other. The running one's Borg comes with
+        its first backup."""
+        images = set(json.loads(self.server.read_text())["images"])
+        wanted = {
+            image for each in (running, before or {}) for _, image in each.values()
+        }
+        borg = {running["nextcloud-aio-borgbackup"][1]} if before else set()
+        self.assertEqual(images - borg, wanted - borg, self.said)
+
+    def test_an_update_leaves_the_release_before_it_with_that_night_s_backup(self):
+        self.update("v2")
+        self.assert_remembers("v1", self.V1, 1)
+        self.assert_server_has(self.V2, before=self.V1)
+
+    def test_the_next_good_night_leaves_the_running_release_and_the_one_before(self):
+        self.update("v2")
+        self.night(DIES="UpdateMastercontainer")  # the older images go first
+        self.assert_server_has(self.V2)
+        self.night()
+        self.assert_remembers("v2", self.V2, 2)
+        self.assert_server_has(self.V2)
+
+    def test_two_updates_in_a_row_leave_the_last_two_releases(self):
+        self.update("v2")
+        self.update("v3")
+        self.assert_remembers("v2", self.V2, 2)
+        self.assert_server_has(self.V3, before=self.V2)
+
+    def test_a_night_that_fails_leaves_the_record_and_its_images(self):
+        self.update("v2")
+        self.write_server(channel="v3")
+        self.night(BORG_EXIT="1")
+        self.assert_remembers("v1", self.V1, 1)
+        self.assert_server_has(self.V2, before=self.V1)
+
+    def test_with_updates_paused_the_night_s_own_release_is_the_one_remembered(self):
+        self.night(updates=False, DIES="StartContainers")
+        self.assert_remembers("v1", self.V1, 1)
+
+    def test_a_night_cut_short_before_the_suite_s_update_keeps_the_release_it_ran(self):
+        """The mastercontainer is the new release's by then, and the data still the old one's."""
+        self.night(WATCHTOWER="1")
+        self.assert_remembers("v1", self.V1, 1, updating="yes")
+        self.night(DIES="PullContainerImages")
+        self.hours_pass()
+        self.night(DIES="UpdateMastercontainer")
+        self.assert_remembers("v1", self.V1, 2, updating="yes")
+        self.assert_server_has(self.V2, before=self.V1)  # what is pulled already stays
+        self.night()
+        self.assert_remembers("v1", self.V1, 2)
+
+    def test_a_failed_backup_after_a_night_cut_short_leaves_the_update_unfinished(self):
+        self.night(WATCHTOWER="1")
+        self.night(DIES="PullContainerImages")
+        self.hours_pass()
+        self.night(BORG_EXIT="1")
+        self.assert_remembers("v1", self.V1, 1, updating="yes")
+        self.night(DIES="UpdateMastercontainer")
+        self.assert_remembers("v1", self.V1, 2, updating="yes")
+        self.hours_pass()
+        self.night(DIES="UpdateMastercontainer", BACK_AT="0")  # answers, not updated
+        self.assert_remembers("v1", self.V1, 3, updating="yes")
+
+    def test_nights_with_updates_paused_after_one_cut_short_leave_it_unfinished(self):
+        self.night(WATCHTOWER="1")
+        self.night(DIES="PullContainerImages")
+        self.hours_pass()
+        for night in (2, 3):
+            self.night(updates=False)
+            self.assert_remembers("v1", self.V1, night, updating="yes")
+        self.night()
+        self.assert_remembers("v1", self.V1, 4)
+        self.assert_server_has(self.V2, before=self.V1)
+
+    def test_a_night_cut_short_in_the_suite_s_update_keeps_the_backup_before_it(self):
+        self.update("v2", STARTED="2", DIES="StartAndUpdateContainers")
+        self.hours_pass()
+        self.night()
+        self.assert_remembers("v1", self.V1, 1)
+        self.assert_server_has(self.V2, before=self.V1)
+        self.night()
+        self.assert_remembers("v2", self.V2, 3)
+        self.assert_server_has(self.V2)
+
+    def test_a_suite_the_update_left_down_keeps_the_backup_before_it(self):
+        self.update("v2", BACK_AT="9")
+        self.night(BACK_AT="9")
+        self.assert_remembers("v1", self.V1, 1, updating="yes")
+        self.archives.write_text("")  # another destination, without that backup
+        self.night()
+        self.assert_remembers("v2", self.V2, 3)
+
+    def test_a_suite_that_answers_by_the_next_night_has_ended_its_update(self):
+        self.update("v2", BACK_AT="9")
+        self.write_server(channel="v3")
+        self.night(WATCHTOWER="1", BACK_AT="0")
+        self.night()
+        self.assert_remembers("v2", self.V2, 2)
+        self.assert_server_has(self.V3, before=self.V2)
+
+    def test_a_record_that_cannot_be_written_leaves_the_one_there_is(self):
+        self.update("v2")
+        for failure in ({"UNWRITTEN": "1"}, {"UNLISTED": "1"}):
+            with self.subTest(failure):
+                self.night(**failure)
+                self.assert_remembers("v1", self.V1, 1)
+                self.assert_server_has(self.V2, before=self.V1)
+                self.assertIn("could not be noted", self.said)
+                self.assertIn("Daily backup script has finished", self.said)
+
+    def test_a_disk_with_little_room_loses_the_release_before_ahead_of_the_backup(self):
+        self.update("v2")
+        self.night(ROOM="5", DIES="CreateBackup")
+        self.assert_remembers("v1", self.V1, 1)
+        self.lock.unlink()
+        self.night(ROOM="4", DIES="CreateBackup")
+        self.assertFalse(self.record.exists())
+        self.assert_server_has(self.V2)
+
+    def test_a_disk_with_little_room_keeps_the_way_back_of_an_unfinished_update(self):
+        self.update("v2", BACK_AT="9")
+        self.night(ROOM="4", DIES="CreateBackup")
+        self.assert_remembers("v1", self.V1, 1, updating="yes")
+        self.assert_server_has(self.V2, before=self.V1)
+
+
+if __name__ == "__main__":
+    unittest.main()

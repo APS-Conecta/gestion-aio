@@ -1,0 +1,1 @@
+Administración: Cada noche, después de la copia de seguridad, el servidor anota la versión que usaba y conserva sus imágenes hasta la siguiente noche con copia correcta. Borra las más antiguas, que antes podían quedar ocupando espacio en el disco.

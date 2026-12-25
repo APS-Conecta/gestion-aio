@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // The Provisionador's page: it exchanges the link's secret (the URL fragment, never sent in a request
 // line) for a session, then drives «Centro», «Dirección», «Equipos», «Almacenamiento», «Revisar» and «Listo» through
-// the HTTP API.
+// the HTTP API. Before them, on a test build, it asks whether this is a new installation or a copy to restore.
 'use strict'
 
 // Leaflet's global: index.html loads leaflet.js before this script.
@@ -41,6 +41,7 @@ let marker = null
 let searching = null
 let polling = null
 let typing = null
+let edits = 0
 let installed = false
 let following = true // the install's log keeps its newest line in view, unless the operator scrolled up to read
 
@@ -79,6 +80,9 @@ function show(step) {
 	clearTimeout(polling)
 	if (step !== 'revisar' && step !== 'listo') {
 		$('log-panel').hidden = true
+	}
+	for (const before of ['inicio', 'copias']) { // the first question and its answer, outside the steps
+		$(before).hidden = before !== step
 	}
 	for (const link of document.querySelectorAll('.step-link')) {
 		const current = link.dataset.step === step
@@ -297,7 +301,8 @@ async function direccion() {
 // «Equipos»: the sectors, programs and unidades, one per line, and the team each becomes, as the Provisionador
 // names it. What is typed is kept as it changes, so «Revisar» shows it; once «Instalar» was pressed the teams stay,
 // while a corrected spreadsheet and «Retirar» wait for «Reintentar». The unidades start with the standard five and
-// Dirección and Subdirección show as fixed private ones.
+// Dirección and Subdirección show as fixed private ones. The planilla is made from the saved teams: its download waits
+// for them, also while a change is not saved yet.
 /**
  *
  */
@@ -309,6 +314,8 @@ async function equipos() {
 			$(`${kind}s`).value = state.teams.filter((team) => team.kind === kind).map((team) => team.name).join('\n')
 			$(`${kind}s`).disabled = installed
 		}
+		$('teams-save').disabled = installed
+		$('people-template').disabled = !state.teams_saved
 		showTeams(state)
 		showPeople(state)
 	} catch (e) {
@@ -340,6 +347,7 @@ async function keepTeams() {
 	if ($('sectors').disabled) {
 		return true
 	}
+	const saving = edits
 	try {
 		const plan = await api('POST', '/api/teams', {
 			sectors: $('sectors').value.split('\n'),
@@ -348,7 +356,10 @@ async function keepTeams() {
 		})
 		showTeams(plan)
 		showPeople(plan)
-		status('teams-status', '')
+		if (saving === edits) {
+			status('teams-status', 'Los equipos quedaron guardados.')
+			$('people-template').disabled = false
+		}
 		return true
 	} catch (e) {
 		status('teams-status', e.message, true)
@@ -687,6 +698,63 @@ function folderName(storage) {
 	return `Carpeta de copias de este servidor, ${storage.folder}`
 }
 
+// «Restaurar una copia»: where the recovery sheet says the copies are, a disk or a folder, and their key, sent in a
+// request's body alone. The copies found are listed newest first, with the establishment they are of; what the copies
+// say reaches the page as text.
+/**
+ *
+ */
+async function copias() {
+	show('copias')
+	if (!$('copies-look').disabled) { // unless copies are being opened
+		status('copies-status', '')
+	}
+	try {
+		const { disks, folder } = await api('GET', '/api/copies')
+		$('copies-disks').replaceChildren(...disks.map((disk) => placeRow('copies', disk.id, diskName(disk), disk, false)))
+		$('copies-folder').value ||= folder
+	} catch (e) {
+		status('copies-status', e.message, true)
+	}
+}
+
+/**
+ *
+ * @param event
+ */
+async function lookForCopies(event) {
+	event.preventDefault()
+	const chosen = $('copies').querySelector('input[name=copies]:checked')?.value
+	const place = chosen === 'folder' ? { folder: $('copies-folder').value.trim() } : { disk: chosen }
+	$('copies-look').disabled = true
+	$('copies-found').hidden = true
+	status('copies-status', 'Abriendo las copias… La primera vez puede tardar varios minutos.')
+	try {
+		showCopies(await api('POST', '/api/copies', { place, key: $('copies-key').value }))
+	} catch (e) {
+		status('copies-status', e.message, true)
+	}
+	$('copies-look').disabled = false
+}
+
+/**
+ *
+ * @param found
+ */
+function showCopies(found) {
+	const { copies, centre, address } = found
+	status('copies-status', copies.length === 1 ? 'Se encontró 1 copia.' : `Se encontraron ${copies.length} copias.`)
+	$('copies-of').textContent = centre
+		? `Son de ${centre.name} (${centre.comuna}, ${centre.region}), con la dirección https://${address}.`
+		: `Son de la instalación con la dirección https://${address}.`
+	$('copies-list').replaceChildren(...copies.map((copy) => item(
+		new Date(copy.time).toLocaleString('es-CL', { dateStyle: 'full', timeStyle: 'short' }),
+		'',
+		copy.size === null ? 'Tamaño desconocido' : copy.size < 1e9 ? `${Math.ceil(copy.size / 1e6)} MB` : gigabytes(copy.size),
+	)))
+	$('copies-found').hidden = false
+}
+
 // «Revisar»: one summary of what will be installed, then «Instalar»; the progress follows each step and, once AIO runs
 // our components, each container as AIO reports it, until «Listo».
 /**
@@ -710,13 +778,17 @@ async function revisar() {
 					: 'Sin planilla del personal')]))
 		$('summary-people').append(...state.dropped.map((person) => element('li', `${person.name} (${person.user}), ${DROPPED.toLowerCase()}`)))
 		$('summary-cargo').replaceChildren(...state.cargo_accounts.map((account) => element('li', `${account.name} (${account.user})`)))
+		$('summary-groups').replaceChildren(...Object.entries(state.groups).filter(([id]) => id.startsWith('team-')).map(([id, name]) => {
+			const members = 1 + state.people.filter((person) => person.team === id && !state.retired.includes(person.user)).length // the jefatura too
+			return element('li', `${name}: ${members} ${members === 1 ? 'integrante' : 'integrantes'}`)
+		}))
 		$('summary-components').replaceChildren(...state.components.map((name) => element('li', name)))
 		$('summary-apps').replaceChildren(...state.apps.map((name) => element('li', name)))
 		$('optional-apps').replaceChildren(...state.optional_apps.map(choice))
 		const ai = choice({ id: 'ai', name: 'IA', summary: `${AI} ${state.ai.gpu}`, chosen: state.ai.chosen })
 		if (state.ai.models?.length) {
 			ai.append(modelList(state.ai.models))
-		} // the Models the fit rule allows, each with its download size, the picked one — preselected or the operator's — marked
+		} // the Models the fit rule allows, each with its download size, and the one in use, marked
 		if (state.ai.reason) {
 			ai.append(element('p', state.ai.reason))
 		} // the server does not reach «IA»'s minimum, and the row cannot be turned on
@@ -751,8 +823,10 @@ function choice(app) {
 	return node
 }
 
-// «IA»'s Models: the ones the fit rule allows this server, each with its download size, the picked one's radio
-// checked — the preselected one, or the operator's pick, which choosing another fitting one changes.
+// «IA»'s Models: the ones the fit rule allows this server, each with its download size and, on a server with a graphics
+// card, the note that it is untested on one (E2B has none), the picked one's radio
+// checked — the Model in use, which also has a row when it is none of those, or before «Instalar» the operator's pick or
+// the preselected one — and choosing another one changes it.
 /**
  *
  * @param offered
@@ -764,7 +838,8 @@ function modelList(offered) {
 	for (const model of offered) {
 		const radio = Object.assign(document.createElement('input'), { type: 'radio', name: 'ai-model', value: model.model, checked: model.picked })
 		const label = element('label', '')
-		label.append(radio, element('strong', model.name), element('span', `${model.download_gb.toFixed(1).replace('.', ',')} GB`))
+		const size = model.download_gb ? `${model.download_gb.toFixed(1).replace('.', ',')} GB` : 'modelo actual'
+		label.append(radio, element('strong', model.name), element('span', model.note ? `${size} · ${model.note}` : size))
 		const row = element('li', '')
 		row.append(label)
 		node.append(row)
@@ -814,6 +889,9 @@ function showLog(lines) {
  */
 function follow(state, jump = true) {
 	const install = state.install
+	if (jump && install?.status === 'failed') {
+		return revisar()
+	} // the run may have changed the Model in use: draw the marks again
 	$('log-panel').hidden = !install
 	showLog(install?.log || [])
 	$('install').hidden = Boolean(install) && install.status !== 'failed'
@@ -836,7 +914,7 @@ function follow(state, jump = true) {
 	} else if (install.status === 'done') {
 		status('install-status', 'La instalación terminó.')
 		if (jump) {
-			listo(state.address.name)
+			listo(state.address.name, state.install.sheet_pending)
 		}
 	} else {
 		status(
@@ -887,13 +965,42 @@ async function install() {
 	}
 }
 
-// «Listo»: the suite's address and whether this computer opens it. The wizard hands over the passwords file, kept for
-// the download, and closes; the page stays.
+// The Recovery sheet, downloaded when the operator asks for it: its key travels only in this answer, never in an
+// address. Resolves once the server handed it over.
+/**
+ *
+ */
+function downloadSheet() {
+	return new Promise((resolve) => {
+		let url
+		$('sheet').onclick = async () => {
+			try {
+				if (!url) {
+					const { sheet, file } = await api('POST', '/api/sheet', {})
+					url = { href: URL.createObjectURL(new Blob([sheet], { type: 'text/html;charset=utf-8' })), download: file }
+				}
+				Object.assign(document.createElement('a'), url).click()
+				status('sheet-status', 'Hoja de recuperación descargada: imprímela o guárdala aparte del servidor.')
+				resolve()
+			} catch (e) {
+				status('sheet-status', e.message, true)
+			}
+		}
+	})
+}
+
+// «Listo»: the suite's address and whether this computer opens it. At a first install it is finished only once the
+// Recovery sheet was downloaded. The wizard then hands over the passwords file, kept for the download, and closes; the
+// page stays.
 /**
  *
  * @param name
+ * @param sheetPending whether the Recovery sheet is still to be downloaded
  */
-async function listo(name) {
+async function listo(name, sheetPending) {
+	if (sheetPending) {
+		$('listo-title').textContent = 'Falta la hoja de recuperación'
+	}
 	show('listo')
 	$('suite-address').textContent = `https://${name}`
 	$('suite-address').href = `https://${name}`
@@ -909,6 +1016,12 @@ async function listo(name) {
 	} catch {
 		$('files-place').textContent = $('backups-place').textContent = ''
 	}
+	if (sheetPending) {
+		$('sheet-lead').hidden = $('sheet').hidden = false
+		await downloadSheet()
+		$('sheet-lead').hidden = true
+	}
+	$('listo-title').textContent = 'Listo'
 	try {
 		const { passwords, file } = await api('POST', '/api/close', {})
 		$('passwords').href = URL.createObjectURL(new Blob([passwords], { type: 'text/plain;charset=utf-8' }))
@@ -973,7 +1086,7 @@ async function start() {
 		equipos,
 		almacenamiento,
 		revisar,
-		listo: () => api('GET', '/api/state').then((now) => listo(now.address.name), (e) => say(e.message, true)),
+		listo: () => api('GET', '/api/state').then((now) => listo(now.address.name, now.install.sheet_pending), (e) => say(e.message, true)),
 	}
 	for (const link of document.querySelectorAll('.step-link')) {
 		link.addEventListener('click', () => open[link.dataset.step]())
@@ -983,9 +1096,13 @@ async function start() {
 	for (const list of ['sectors', 'programs', 'unidades']) {
 		$(list).addEventListener('input', () => {
 			clearTimeout(typing)
+			edits++
+			$('people-template').disabled = true
+			status('teams-status', '')
 			typing = setTimeout(keepTeams, 400)
 		})
 	}
+	$('teams-save').addEventListener('click', keepTeams)
 	$('people-template').addEventListener('click', template)
 	$('people-file').addEventListener('change', upload)
 	$('people').addEventListener('change', () => {
@@ -1019,8 +1136,18 @@ async function start() {
 	} else if (state.centre) {
 		direccion()
 	} else {
-		show('centro')
+		show(state.copies ? 'inicio' : 'centro')
 	}
+	$('new-install').addEventListener('click', () => show('centro'))
+	$('restore').addEventListener('click', copias)
+	$('copies-back').addEventListener('click', () => show('inicio'))
+	$('copies-disks-again').addEventListener('click', copias)
+	$('copies').addEventListener('submit', lookForCopies)
+	$('copies').addEventListener('change', (event) => {
+		if (event.target.name === 'copies') {
+			$('copies-folder-field').hidden = event.target.value !== 'folder'
+		}
+	})
 	const form = $('search')
 	form.addEventListener('submit', (e) => e.preventDefault())
 	form.region.addEventListener('change', fillComunas)

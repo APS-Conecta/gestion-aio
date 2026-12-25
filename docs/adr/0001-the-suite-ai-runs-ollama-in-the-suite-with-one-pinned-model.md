@@ -21,7 +21,7 @@ never sends data off the server. Upstream AIO has no Ollama container; its only 
 - On, our «ollama» community container (`community-containers/ollama`) runs beside Nextcloud through AIO's
   community-container switch, as Caddy does. Off, it stops and leaves the list, and its volume, with the Model, stays.
 - The Suite port finds the GPU: NVIDIA through the NVIDIA Container Toolkit (AIO's NVIDIA switch), AMD or Intel through
-  the DRI devices (the bootstrap hands them to the mastercontainer, as upstream's readme says), otherwise the CPU.
+  the DRI devices (the bootstrap mounts their folder in the mastercontainer), otherwise the CPU.
 - Ollama answers one request at a time, with one model loaded and its cloud off, under a memory cap: the server's memory
   less the suite's own floor, the bootstrap's. AIO has no memory setting for a container, so ours adds `memory_limit`.
 - Nextcloud's OpenAI-compatible connector, a store app, points at Ollama with the Model and its chat endpoint on.

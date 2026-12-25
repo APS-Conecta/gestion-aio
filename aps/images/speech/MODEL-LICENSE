@@ -1,7 +1,10 @@
-The Speech model in this image is NVIDIA's Parakeet TDT 0.6B v3 (https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3),
-copyright NVIDIA Corporation, in the int8 ONNX export the sherpa-onnx project publishes
-(sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8). It is used under the Creative Commons Attribution 4.0 International
-licence (CC-BY-4.0), whose text follows. APS Conecta did not change the model.
+The Speech model in this image is Parakeet Ultra (https://huggingface.co/moondream/parakeet-ultra), in the Q8_0 GGUF
+file handy-computer publishes (https://huggingface.co/handy-computer/parakeet-ultra-gguf).
+Moondream trained NVIDIA's Parakeet TDT 0.6B v3 (https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3), copyright NVIDIA
+Corporation, further. handy-computer converted Moondream's commit 73175eb to GGUF for transcribe.cpp and quantised it,
+which stores the weights at reduced numeric precision; it did not retrain them. NVIDIA's model and Moondream's are each
+under the Creative Commons Attribution 4.0 International licence (CC-BY-4.0), whose text follows. APS Conecta did not
+change the file.
 
 Creative Commons Attribution 4.0 International
 

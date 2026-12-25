@@ -1,9 +1,9 @@
 # SPDX-FileCopyrightText: 2026 APS Conecta
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""Maintenance-window gate: the jobs install step and the thin Nextcloud image name the same hour.
+"""Maintenance-window gate: the jobs step of the Suite app and the thin Nextcloud image name the same hour.
 
 Upstream's entrypoint sets Nextcloud's maintenance window at every start from the image's NEXTCLOUD_MAINTENANCE_WINDOW,
-and the jobs step declares it as MAINTENANCE_WINDOW. Each file names one hour, the same one.
+and the jobs step sets it. Each file names one hour, the same one.
 """
 
 import argparse
@@ -12,7 +12,9 @@ import sys
 from pathlib import Path
 
 HOURS = {
-    "aps/provisionador/steps/jobs.py": re.compile(r"(?m)^MAINTENANCE_WINDOW = (\d+)\b"),
+    "aps/suite/lib/Steps/0002-jobs.php": re.compile(
+        r"(?m)^\t\$settings->system\('maintenance_window_start', (\d+)\);"
+    ),
     "aps/images/nextcloud/Dockerfile": re.compile(
         r"(?m)^ENV NEXTCLOUD_MAINTENANCE_WINDOW=(\d+)$"
     ),

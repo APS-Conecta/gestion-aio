@@ -2,12 +2,12 @@
 # SPDX-FileCopyrightText: 2026 APS Conecta
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """A temporary password, in the installed suite: a sector's jefatura, signed in with the first password the passwords
-file lists, sets one for a staff member of the recovery group through Nextcloud's provisioning API, which «Cuentas» also
+file lists, sets one for a staff member of its own Team group through Nextcloud's provisioning API, which «Cuentas» also
 uses. The person logs in with it at the suite's name, in a browser that trusts the suite's roots alone, and replaces it
 in «Ajustes → Seguridad»; their own client then signs in with the new one. Nextcloud's audit log holds the change with
-the jefatura as the acting account. The jefatura is refused when setting the password of an administrator or of the
-directorate, its people and its cargo accounts, and the audit log holds no such change. Every password stays in this
-process's memory and in request bodies: never printed, never on a command line."""
+the jefatura as the acting account. The jefatura is refused when setting the password of an administrator, of another
+Team's member or of the directorate, its people and its cargo accounts, and the audit log holds no such change. Every
+password stays in this process's memory and in request bodies: never printed, never on a command line."""
 
 import json
 import os
@@ -44,26 +44,38 @@ accounts = [
     account["user"]
     for account in teams.cargo_accounts(state.get("teams", []), state["centre"]["type"])
 ]
-positions = {user for user, _, _ in teams.POSITIONS}
-jefe = next((user for user in accounts if user not in positions), None) or sys.exit(
-    "«Equipos» declared no sector"
-)
+declared = state.get("teams", [])
+sector = next(
+    (team for team in declared if team["kind"] == "sector"), None
+) or sys.exit("«Equipos» declared no sector")
+jefe = teams.jefaturas(declared)[sector["id"]][0]
 listed = json.loads(occ("group:list --output=json"))
 administrators = listed.get("admin", [])
 directorate = sorted(
     {user for role in teams.DIRECTORATE for user in listed.get(role, ())}
     - set(administrators)
 )
-staff = sorted(
-    set(listed.get(teams.RECOVERY, [])) - set(administrators) - set(accounts)
+
+
+def team_staff(team):
+    """The staff in a Team's group, administrators and cargo accounts aside."""
+    held = listed.get(teams.team_group(team), [])
+    return sorted(set(held) - set(administrators) - set(accounts))
+
+
+person = next(iter(team_staff(sector)), None) or sys.exit(
+    f"{sector['name']} has no staff member but administrators and cargo accounts"
 )
-person = (
-    staff[0]
-    if staff
-    else sys.exit(
-        "the recovery group has no staff member but administrators and cargo accounts"
-    )
-)
+other = next(
+    (
+        user
+        for team in declared
+        if teams.team_group(team) and team != sector
+        for user in team_staff(team)
+        if user not in team_staff(sector)
+    ),
+    None,
+) or sys.exit("no other Team has a staff member")
 suite = f"https://{suite_name()}"
 password = first_password(provisionador_file(FILE), jefe) or sys.exit(
     f"the passwords file does not list {jefe}"
@@ -125,6 +137,7 @@ wrong = []
 out_of_reach = {
     **dict.fromkeys(administrators, "an administrator"),
     **dict.fromkeys(directorate, "of the directorate"),
+    other: "of another Team",
 }
 for user, who in out_of_reach.items():
     status, meta = reset(user, secrets.token_urlsafe(18))

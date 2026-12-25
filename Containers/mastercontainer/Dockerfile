@@ -24,6 +24,14 @@ COPY community-containers /var/www/docker-aio/community-containers
 COPY php /var/www/docker-aio/php
 COPY --chmod=775 Containers/mastercontainer/*.sh /
 COPY --chmod=664 Containers/mastercontainer/*.Caddyfile /
+# APS: what «sudo aps-conecta» runs (aps/command/launcher.sh starts it in a container of this image); disk.py, which it
+# hands to the server, takes the Provisionador's rules for disks and the bootstrap's floors. AIO's page, which it opens
+# for a while, comes with the Provisionador's SSH tunnel recipe.
+COPY --chmod=775 aps/command/aps-conecta.sh aps/command/facts.php aps/command/opening.php aps/command/page.Caddyfile /aps/
+COPY aps/command/disk.py /aps/command/
+COPY aps/provisionador/suite.py aps/provisionador/copies.py aps/provisionador/disks.py aps/provisionador/tunnel.txt /aps/provisionador/
+COPY aps/provisionador/steps/__init__.py aps/provisionador/steps/backups.py aps/provisionador/steps/storage.py /aps/provisionador/steps/
+COPY aps/bootstrap/install.sh /aps/bootstrap/
 COPY Containers/mastercontainer/dinit.d/ /etc/dinit.d/
 
 WORKDIR /var/www/docker-aio
@@ -95,6 +103,9 @@ RUN set -ex; \
     chown -R www-data:www-data /var/www; \
     rm -r php/data; \
     rm -r php/session;
+
+# APS: «sudo aps-conecta disco» lists the files of an NTFS disk before it erases it.
+RUN apk add --no-cache ntfs-3g-progs
 
 # hadolint ignore=DL3048
 LABEL org.opencontainers.image.title="Nextcloud All-in-One Mastercontainer" \

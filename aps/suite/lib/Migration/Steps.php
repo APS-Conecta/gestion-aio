@@ -10,15 +10,22 @@ namespace OCA\ApsSuite\Migration;
 use OCP\IAppConfig;
 use OCP\Migration\IOutput;
 use OCP\Migration\IRepairStep;
+use Psr\Log\LoggerInterface;
 
 /**
  * Runs the pending steps of lib/Steps in file-name order: each file returns a function of Settings. The ids of the
- * steps run are kept, so a first install runs every step and a server behind runs those it has not run.
+ * steps run are kept, so a first install runs every step and a server behind runs those it has not run. A step that
+ * answers false stays pending and the later steps go on: it is not ready (its app or its answer is not there yet), or
+ * it must run every time, as the groups and theme steps do. So does a step that throws, which is also logged and kept
+ * in FAILED, one sentence each, until the next run.
  */
 class Steps implements IRepairStep {
+	public const FAILED = 'failed';
+
 	public function __construct(
 		private IAppConfig $appConfig,
 		private Settings $settings,
+		private LoggerInterface $logger,
 	) {
 	}
 
@@ -27,10 +34,20 @@ class Steps implements IRepairStep {
 	}
 
 	public function run(IOutput $output): void {
-		$this->pending();
+		foreach ($this->pending() as $failure) {
+			$output->warning($failure);
+		}
 	}
 
-	public function pending(): void {
+	/**
+	 * Runs the pending steps and returns a sentence for each one that failed. Nothing a step throws gets out: Nextcloud's
+	 * upgrade survives an \Exception of a repair step, but an \Error leaves the server in maintenance mode.
+	 *
+	 * @return list<string>
+	 */
+	public function pending(): array {
+		$failed = [];
+		$this->appConfig->setValueArray('aps_suite', self::FAILED, $failed);
 		$done = json_decode($this->appConfig->getValueString('aps_suite', 'steps', '[]'), true);
 		$files = glob(__DIR__ . '/../Steps/*.php');
 		sort($files);
@@ -39,9 +56,19 @@ class Steps implements IRepairStep {
 			if (in_array($id, $done, true)) {
 				continue;
 			}
-			(require $file)($this->settings);
+			try {
+				if ((require $file)($this->settings) === false) {
+					continue;
+				}
+			} catch (\Throwable $error) {
+				$failed[] = "El paso «{$id}» falló: " . rtrim($error->getMessage() ?: $error::class, '.') . '.';
+				$this->appConfig->setValueArray('aps_suite', self::FAILED, $failed);
+				$this->logger->error(end($failed), ['app' => 'aps_suite', 'exception' => $error]);
+				continue;
+			}
 			$done[] = $id;
 			$this->appConfig->setValueString('aps_suite', 'steps', json_encode($done));
 		}
+		return $failed;
 	}
 }

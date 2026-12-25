@@ -4,13 +4,13 @@
 """The Provisionador: the single web wizard that runs the install, opened through the one-time link.
 
   provisionador.py serve   serve the wizard over HTTPS (the systemd unit the bootstrap installs)
-  provisionador.py link    print a fresh one-time link to the running wizard, its QR code and the
-                           certificate's fingerprint (the bootstrap's last step, on every run); once the
-                           wizard closed at «Listo», the suite's address instead
-  provisionador.py publish publish the server's inside address at its claimed name (the host's timer,
-                           every 10 minutes)
-  provisionador.py release free this machine's claimed name with the claim's own credential, stopping
-                           the address timer; an install in progress waits (#214)
+  provisionador.py link    print a fresh one-time link to the running wizard, its QR code, the SSH tunnel
+                           recipe and the certificate's fingerprint (the bootstrap's last step, on every
+                           run); once the wizard closed at «Listo», the suite's address instead
+  provisionador.py publish publish the server's inside address at its claimed name (the host's timer of a
+                           release up to v1.4.0, until its upgrade to this one ends)
+  provisionador.py release free this machine's claimed name with the claim's own credential; an
+                           install in progress waits (#214)
   provisionador.py upgrade stop the suite and set every install step but an owned one to run again
                            (the bootstrap's upgrade of an installed server to this release; the
                            restarted Provisionador then resumes the install by itself)
@@ -20,8 +20,8 @@
 Its one public surface is the HTTP API under /api, which the page in www/ uses and the wizard-API tests
 drive. The state lives in one JSON file on the server, so a reload, a restart or a rerun resumes it.
 The link's secret and the sessions are stored only as SHA-256 hashes, and only `link` prints a secret,
-to the operator's console. At «Listo» the wizard hands over the passwords file and closes: the link and
-every session stop working, and the Provisionador stops for good.
+to the operator's console. At «Listo», at a first install, the wizard hands over the Recovery sheet first, and only
+then the passwords file, and closes: the link and every session stop working, and the Provisionador stops for good.
 """
 
 import argparse
@@ -46,11 +46,14 @@ from types import SimpleNamespace
 from typing import ClassVar
 from urllib.parse import parse_qs
 
+import copies
 import disks
+import recovery
 import runner
 import spreadsheet
 import teams
-from steps import apps, components, local_ai, passwords, people
+import tunnel
+from steps import apps, components, local_ai, passwords, people, start
 from steps import backups as steps_backups
 from suite import Restored, Suite, Taken, Unreachable
 
@@ -96,6 +99,9 @@ LINK_REFUSED = (
     "comando de instalación en el servidor."
 )
 NO_CENTRE = "Elige primero el centro en «Centro»."
+NO_TEAMS = (
+    "Guarda primero los equipos en «Equipos»: la planilla trae sus cuentas de cargo."
+)
 IN_USE = (
     "La dirección {} ya está en uso por otra instalación. Si este establecimiento ya tenía una instalación, "
     "APS Conecta puede liberarla; después presiona «Reintentar»."
@@ -149,9 +155,8 @@ NOT_A_MODEL = "Elige solo entre los modelos que «Revisar» ofrece para este ser
 AI_BUSY = "Espera a que termine la instalación en curso para activar o desactivar «IA»."
 AI_LINE = {True: "«IA»: se activa.", False: "«IA»: se desactiva."}
 MODEL_LINE = "«IA»: cambia el modelo."
-NOT_LISTO = (
-    "El archivo de contraseñas se entrega en «Listo», cuando la instalación terminó."
-)
+NOT_LISTO = "La hoja de recuperación y el archivo de contraseñas se entregan en «Listo», cuando la instalación terminó."
+NO_SHEET = "Antes de cerrar el asistente, descarga la hoja de recuperación."
 CLOSED = (
     "El asistente de instalación se cerró en «Listo»: APS Conecta Gestión está instalada en https://{}.\n"
     "El archivo de contraseñas quedó en este servidor, legible solo por root: {}"
@@ -164,10 +169,16 @@ def declared_teams(state):
     return state["teams"] if "teams" in state else teams.declare([], [])
 
 
+def teams_saved(state):
+    """Whether the teams the planilla is made from are the operator's: saved on «Equipos», or kept by «Instalar»."""
+    return "teams" in state or "install" in state
+
+
 def plan(state):
     """The teams «Equipos» declared and, once the centre is chosen, what follows from them, named for its type: the
     cargo accounts, the groups by id, which name each person's cargo, the people the uploaded spreadsheet loads or its
-    errors, and the usernames retired with «Retirar»; as «Equipos» and «Revisar» show them."""
+    errors, and the usernames retired with «Retirar»; as «Equipos» and «Revisar» show them. A spreadsheet an earlier
+    release took lacks the mark `one_holder`: a person it gave a cargo account's cargo keeps it until the next upload."""
     declared, centre, retired = (
         declared_teams(state),
         state.get("centre"),
@@ -183,7 +194,11 @@ def plan(state):
             "retired": retired,
         }
     loaded, errors = spreadsheet.read(
-        state.get("spreadsheet"), declared, centre["type"], retired
+        state.get("spreadsheet"),
+        declared,
+        centre["type"],
+        retired,
+        state.get("one_holder", False),
     )
     return {
         "teams": declared,
@@ -191,7 +206,7 @@ def plan(state):
             {"user": account["user"], "name": account["name"]}
             for account in teams.cargo_accounts(declared, centre["type"])
         ],
-        "groups": teams.groups(centre["type"]),
+        "groups": teams.groups(centre["type"], declared),
         "people": loaded,
         "errors": errors,
         "retired": retired,
@@ -332,6 +347,21 @@ def upgrading(state):
     return bool(state.get("install", {}).get("upgrade"))
 
 
+def model_known(suite, state):
+    """The tag of the Model picked on «Revisar» while it is still to be written; otherwise of the one in use, which an
+    admin may have switched on «IA»'s page too, or the last one known while the suite does not answer. None before
+    any."""
+    if "install" in state and not state["install"].get("repick"):
+        with contextlib.suppress(Unreachable):
+            return local_ai.in_use(suite) or state.get("model")
+    return state.get("model")
+
+
+def sheet_pending(state):
+    """Whether «Listo» still waits for the Recovery sheet's download, as the run that reached it recorded."""
+    return state.get("sheet_pending", False)
+
+
 class Provisionador:
     def __init__(self, state_dir, register, suite):
         self.state = State(state_dir)
@@ -340,6 +370,7 @@ class Provisionador:
         self.suite = suite
         self.fingerprint = None
         self.install_lock = threading.Lock()
+        self.copies_lock = threading.Lock()  # held while the wizard looks at copies
         self.worker = None  # the install running in the background, if any
         self.closed = False  # set by the answer that closes the wizard
 
@@ -351,7 +382,12 @@ class Provisionador:
         httpd.tls, self.fingerprint = certificate(self.state.dir, host)
         with self.state.change() as s:
             s["server"] = {"host": host, "port": port, "fingerprint": self.fingerprint}
-            install = s.get("install")
+            if install := s.get("install"):
+                runner.match_steps(install)
+        if not s.get("address"):
+            # What a look at copies the Provisionador did not finish left; «Dirección» asks again.
+            with contextlib.suppress(Unreachable, OSError):
+                self.suite.close_copies_view()
         if install and runner.unfinished(install):
             runner.log(self.state, runner.RESUMED)
             self.run_install(
@@ -399,8 +435,9 @@ class Provisionador:
         return centre and {"name": self.name(centre["code"]), "claimed": False}
 
     def shown(self, state):
-        """The plan as «Equipos» and «Revisar» show it, with the people a corrected spreadsheet drops though the install
-        made their account, by username and name: «Reintentar» retires them."""
+        """The plan as «Equipos» and «Revisar» show it, with whether its teams are saved, which the planilla waits for,
+        and the people a corrected spreadsheet drops though the install made their account, by username and name:
+        «Reintentar» retires them."""
         found, centre = plan(state), state.get("centre")
         made = (
             people.made(self.state.dir, declared_teams(state), centre["type"])
@@ -410,6 +447,7 @@ class Provisionador:
         listed = {person["user"] for person in found["people"]}
         return {
             **found,
+            "teams_saved": teams_saved(state),
             "dropped": [
                 {"user": user, "name": name}
                 for user, name in made.items()
@@ -417,19 +455,28 @@ class Provisionador:
             ],
         }
 
-    def ai(self, state):
+    def marked(self, busy, state):
+        """The tag of the Model «Revisar» marks: the one in use once «Instalar» was pressed, also one it does not
+        offer, and the operator's pick or the preselected one before. While the install runs, the last one known."""
+        tag = state.get("model") if busy else model_known(self.suite, state)
+        if tag and "install" in state:
+            return tag
+        return local_ai.chosen(self.suite.hardware(), self.suite.gpu(), tag)["model"]
+
+    def ai(self, busy, state):
         """«IA» as «Revisar» shows it: whether it is on, the GPU the suite port found, whether this server reaches
         «IA»'s minimum and, when it does not, why — the row cannot be turned on — and, on a server that does reach
         it, whether the Speech model will run and why, all before «Instalar» — and the Models the fit rule allows,
-        each with its name and download size, the preselected one — or the operator's pick — marked, so the
-        Operator can pick another fitting one; while an upgrade runs on a server
-        between the suite's own floor and the minimum «IA» needs, why the upgrade keeps the engine as it is and
+        each with its name and download size and, with a GPU, every one but E2B with the note that it is untested on
+        one, and the Model in use when it is none of them, with no download size:
+        the one `marked` answers is marked, so the Operator can pick another fitting one; while an upgrade runs on a
+        server between the suite's own floor and the minimum «IA» needs, why the upgrade keeps the engine as it is and
         installs no app — the summary's line under the choice."""
         hardware = self.suite.hardware()
         gpu = self.suite.gpu()
         shown = {
             "chosen": bool(state.get("ai")),
-            "gpu": local_ai.FOUND[gpu],
+            "gpu": local_ai.FOUND[local_ai.vendor(gpu)],
             "fits": local_ai.fits(hardware),
         }
         if shown["fits"]:
@@ -444,16 +491,26 @@ class Provisionador:
                     )
                 ),
             }
-            picked = local_ai.chosen(hardware, gpu, state.get("model"))
+            marked = self.marked(busy, state)
             shown["models"] = [
                 {
                     "model": model["model"],
                     "name": model["name"],
                     "download_gb": model["download_gb"],
-                    "picked": model is picked,
+                    "picked": model["model"] == marked,
                 }
+                | ({"note": local_ai.UNTESTED} if gpu and model != local_ai.E2B else {})
                 for model in local_ai.fitting(hardware, gpu)
             ]
+            if not any(model["picked"] for model in shown["models"]):
+                shown["models"].append(
+                    {
+                        "model": marked,
+                        "name": marked,
+                        "download_gb": None,
+                        "picked": True,
+                    }
+                )
         else:
             shown["reason"] = local_ai.TOO_SMALL
         if (
@@ -475,6 +532,9 @@ class Provisionador:
             "motto": brand.MOTTO,
             "centre": state.get("centre"),
             "address": self.address(state),
+            # Whether the page asks first for a new install or a copy: on a test build alone, until the wizard restores
+            # the copy it opened (#428).
+            "copies": self.suite.test_build,
             "components": list(components.chosen(self.suite.hardware()).values()),
             "apps": [
                 app["name"] for app in apps.MANIFEST if app["id"] not in apps.OPTIONAL
@@ -489,7 +549,7 @@ class Provisionador:
                 for app in apps.MANIFEST
                 if app["id"] in apps.OPTIONAL
             ],
-            "ai": self.ai(state),
+            "ai": self.ai(busy, state),
             **self.shown(state),
             "install": self.progress(busy, state),
         }
@@ -538,6 +598,9 @@ class Provisionador:
             if centre is None:
                 return 409, {"error": NO_CENTRE}
             if not s.get("address"):
+                if self.copies_lock.locked():
+                    return 409, {"error": copies.BUSY}
+                self.suite.close_copies_view()
                 name = self.name(centre["code"])
                 try:
                     claimed = self.suite.claim(centre["code"], name)
@@ -548,6 +611,58 @@ class Provisionador:
                 self.suite.publish(lan_ip())
                 s["address"] = {"name": claimed}
         return 200, {"address": self.address(self.state.read())}
+
+    def get_copies(self, query, body):
+        """GET /api/copies, «Restaurar una copia»: where the copies may be, each disk of the server besides the system
+        disk, with why it cannot be read when it cannot, and the backup folder of a server like this one."""
+        return 200, {
+            "disks": [
+                {**disk, "reasons": {"copies": disks.reasons(disk)["backups"]}}
+                for disk in self.suite.disks()
+                if not disk["system"]
+            ],
+            "folder": steps_backups.BACKUP_FOLDER,
+        }
+
+    def post_copies(self, query, body):
+        """POST /api/copies {"place": {"disk": id} | {"folder": path}, "key": the copies' key}: the copies there, newest
+        first, each with its time and the bytes it takes restored, and the suite they are of: its address and, when
+        the register has its DEIS code, its establishment. The key is kept nowhere: it goes to Borg and to AIO's own
+        test, and AIO forgets it before the answer. Only before the server has an address of its own."""
+        place, key = body.get("place"), body.get("key")
+        if not isinstance(place, dict) or place.keys() not in ({"disk"}, {"folder"}):
+            return 400, {"error": copies.NO_PLACE}
+        [(kind, where)] = place.items()
+        if not isinstance(where, str) or kind == "folder" and not where.startswith("/"):
+            return 400, {"error": copies.NO_PLACE}
+        if not (isinstance(key, str) and key.strip()):
+            return 400, {"error": copies.NO_KEY}
+        if not self.copies_lock.acquire(blocking=False):
+            return 409, {"error": copies.BUSY}
+        try:
+            with self.state.change() as s:  # once an address being claimed is stored
+                if s.get("address") or "install" in s:
+                    return 409, {"error": copies.STARTED}
+            folders = ("",)
+            if kind == "disk":
+                where = next(
+                    (disk for disk in self.suite.disks() if disk["id"] == where), None
+                )
+                if where is None:
+                    return 400, {"error": copies.DISK_GONE}
+                if reason := disks.reasons(where)["backups"]:
+                    return 400, {"error": copies.UNFIT.format(reason)}
+                folders = (steps_backups.COPIES, steps_backups.BACKUP_FOLDER[1:])
+            opened = copies.opened(self.suite, where, folders, key.strip())
+        except copies.Unopened as why:
+            return 400, {"error": str(why)}
+        except (Unreachable, OSError) as error:
+            print(f"copies: {error}", file=sys.stderr)
+            return 503, {"error": copies.NOT_OPENED}
+        finally:
+            self.copies_lock.release()
+        row = self.register.by_code.get(opened.pop("code"))
+        return 200, {**opened, "centre": row and deis.establishment(row)}
 
     def get_storage(self, query, body):
         """GET /api/storage, «Almacenamiento»: the server's disks as the suite port reads them now, each with what it
@@ -708,14 +823,18 @@ class Provisionador:
             return 200, self.shown(s)
 
     def get_spreadsheet(self, query, body):
-        """GET /api/spreadsheet: the blank people workbook, built for the centre's type once it is chosen, for the
-        operator to fill in: its file name and its bytes, base64."""
-        centre = self.state.read().get("centre")
+        """GET /api/spreadsheet: the blank people workbook, built for the centre's type once it is chosen and for the
+        teams once «Equipos» is saved, for the operator to fill in: its file name and its bytes, base64."""
+        state = self.state.read()
+        centre = state.get("centre")
         if centre is None:
             return 409, {"error": NO_CENTRE}
+        if not teams_saved(state):
+            return 409, {"error": NO_TEAMS}
+        workbook = spreadsheet.template(centre["type"], declared_teams(state))
         return 200, {
             "file": spreadsheet.FILE,
-            "content": base64.b64encode(spreadsheet.template(centre["type"])).decode(),
+            "content": base64.b64encode(workbook).decode(),
         }
 
     def post_people(self, query, body):
@@ -735,6 +854,7 @@ class Provisionador:
                 return 409, {"error": PEOPLE_KEPT}
             before = declared(s)
             s["spreadsheet"] = uploaded
+            s["one_holder"] = True
             reopen(s, before)
             return 200, self.shown(s)
 
@@ -783,6 +903,7 @@ class Provisionador:
             else "failed",
             "steps": runner.progress(install),
             "log": install.get("log", []),
+            "sheet_pending": sheet_pending(state),
         }
         if install["steps"].get("components", {}).get("status") == "green":
             try:
@@ -809,6 +930,7 @@ class Provisionador:
             optional=frozenset(state.get("optional", ())),
             ai=bool(state.get("ai")),
             model=state.get("model"),
+            repick=state.get("install", {}).get("repick", False),
             teams=declared_teams(state),
             people=loaded,
             retired=retired,
@@ -872,8 +994,8 @@ class Provisionador:
         and the Model pick are kept. A server below «IA»'s minimum refuses to turn it on, with the reason; turning
         it off always works. A Model the fit rule does not offer this server is refused, with the reason. Once
         «Instalar» was pressed, a change runs the «IA» step, the account groups' step and every step that is not green
-        again, then the end-of-install check, and «Listo» follows once it is clean: the Model the step installs is the
-        operator's pick, the preselected one while none was picked.
+        again, then the end-of-install check, and «Listo» follows once it is clean: a pick that moves is the Model the
+        step installs; a change of the choice alone keeps the Model the connector holds, while the fit rule allows it.
         While the install runs, nothing changes."""
         on, model = body.get("on"), body.get("model")
         if "on" in body and not isinstance(on, bool):
@@ -896,12 +1018,8 @@ class Provisionador:
                 }
             ):
                 return 400, {"error": NOT_A_MODEL}
-            before = local_ai.chosen(hardware, self.suite.gpu(), state.get("model"))[
-                "model"
-            ]
-            after = local_ai.chosen(hardware, self.suite.gpu(), model)["model"]
             turned = "on" in body and bool(state.get("ai")) != on
-            moved = "model" in body and before != after
+            moved = "model" in body and model != self.marked(busy, state)
             changed = (turned or moved) and "install" in state
             with self.state.change() as s:
                 if "on" in body:
@@ -911,22 +1029,38 @@ class Provisionador:
                 if changed:
                     # «IA» makes its accounts, so their group follows it.
                     runner.reopen(s["install"], "local_ai", "account_groups")
+                    if moved:  # the step writes the new pick, not the Model the connector holds
+                        s["install"]["repick"] = True
                     s["install"]["listo"] = False
                     runner.add_line(s["install"], AI_LINE[on] if turned else MODEL_LINE)
             if changed:
                 self.run_install()
         busy, state = self.snapshot()
         return 200, {
-            "ai": self.ai(state),
+            "ai": self.ai(busy, state),
             "install": self.progress(busy, state),
         }
 
+    def post_sheet(self, query, body):
+        """POST /api/sheet, at «Listo»: the Recovery sheet, which the page hands to the operator as a download. Its key
+        travels only in this answer."""
+        state = self.state.read()
+        if not state.get("install", {}).get("listo"):
+            return 409, {"error": NOT_LISTO}
+        sheet = recovery.text(state["address"]["name"], stored(state)[1], self.suite)
+        with self.state.change() as s:
+            s["sheet_pending"] = False
+        return 200, {"sheet": sheet, "file": recovery.FILE}
+
     def post_close(self, query, body):
-        """POST /api/close, at «Listo»: the passwords file, whose copy stays on the server. The wizard then closes: the
-        link and every session stop working and the Provisionador stops."""
+        """POST /api/close, at «Listo» once the Recovery sheet was downloaded (an upgrade does not ask for it): the
+        passwords file, whose copy stays on the server. The wizard then closes: the link and every session stop working
+        and the Provisionador stops."""
         with self.state.change() as s:
             if not s.get("install", {}).get("listo"):
                 return 409, {"error": NOT_LISTO}
+            if sheet_pending(s):
+                return 409, {"error": NO_SHEET}
             kept = (self.state.dir / passwords.FILE).read_text(encoding="utf-8")
             s.update(link=None, sessions=[], closed=True)
         self.closed = True
@@ -938,6 +1072,8 @@ class Provisionador:
         ("GET", "/api/establishments"): get_establishments,
         ("POST", "/api/centre"): post_centre,
         ("POST", "/api/address"): post_address,
+        ("GET", "/api/copies"): get_copies,
+        ("POST", "/api/copies"): post_copies,
         ("GET", "/api/storage"): get_storage,
         ("POST", "/api/storage"): post_storage,
         ("POST", "/api/teams"): post_teams,
@@ -946,6 +1082,7 @@ class Provisionador:
         ("POST", "/api/retire"): post_retire,
         ("POST", "/api/install"): post_install,
         ("POST", "/api/ai"): post_ai,
+        ("POST", "/api/sheet"): post_sheet,
         ("POST", "/api/close"): post_close,
     }
 
@@ -953,7 +1090,7 @@ class Provisionador:
         """The route's answer; an outage of the suite's services is answered in Spanish, and the state stays as it
         was."""
         route = self.ROUTES.get((method, path))
-        if route is None:
+        if route is None or path == "/api/copies" and not self.suite.test_build:
             return 404, {"error": "Ruta desconocida."}
         try:
             return route(self, query, body)
@@ -1122,8 +1259,10 @@ def print_link(state_dir):
         subprocess.run(
             ["qrencode", "-t", "ANSIUTF8", "-m", "2"], input=url.encode(), check=False
         )
+    print()
+    print(tunnel.recipe(server["port"], f"/#{code}"))
     print(
-        "\nEl navegador advertirá que la conexión no es privada: el Provisionador usa un certificado propio"
+        "El navegador advertirá que la conexión no es privada: el Provisionador usa un certificado propio"
     )
     print("y temporal. Continúa solo si la huella SHA-256 del certificado es:\n")
     print(f"    {server['fingerprint']}\n")
@@ -1144,7 +1283,7 @@ def publish(suite):
 
 def release(state, suite):
     """Free this machine's claimed name with the claim's own credential (#214): the name service drops the name's
-    records and the claim, the stored claim goes and the timer that republishes the machine's address stops. The
+    records and the claim, and the stored claim goes. The
     wizard's install, if running, is left alone and the operator is told to wait; what stops working is said
     before anything is freed, and an outage of the name service keeps the claim."""
     install = state.read().get("install")
@@ -1158,22 +1297,14 @@ def release(state, suite):
         print("Esta máquina no tiene un nombre reclamado.")
         return 0
     print(
-        f"Se liberará el nombre de {claim['name']}: sus registros y la credencial se quitarán y el"
-        " temporizador"
+        f"Se liberará el nombre de {claim['name']}: sus registros y la credencial se quitarán."
     )
-    print(
-        "de la dirección se detendrá. La dirección dejará de responder y su certificado no se renovará."
-    )
+    print("La dirección dejará de responder y su certificado no se renovará.")
     try:
         suite.free()
     except Unreachable as outage:
         print(outage, file=sys.stderr)
         return 1
-    subprocess.run(
-        ["systemctl", "stop", "aps-address.timer"],
-        capture_output=True,
-        check=False,
-    )
     print(f"Se liberó el nombre de {claim['name']}.")
     return 0
 
@@ -1182,9 +1313,10 @@ def update_apps(suite, wait, retry=30):
     """The nightly update of the manifest's store apps (steps/apps.py), as the host's timer runs it after AIO's
     backup window: while the suite is down, as it is while AIO's nightly job backs it up and restarts its containers,
     it waits `wait` seconds, asking again every `retry` seconds. An own or fork app is never updated from the store:
-    it moves only with an APS's signed App release, on install and on an upgrade, whatever upstream publishes — so
-    only the store's apps come here, and the store gate (aps/gates/store.py) watches the day the store would overtake
-    a fork. Returns the exit code; what Nextcloud printed, naming each app it updated, goes to the journal."""
+    it comes from the image at its pin in aps/pins.json, on install and on an upgrade, whatever upstream publishes —
+    so only the store's apps come here, and the store gate (aps/gates/store.py) guards every id of ours (own, fork and
+    «IA») against its pin. Returns the exit code; what Nextcloud printed, naming each app it updated, goes to the
+    journal."""
     deadline = time.monotonic() + wait
     while True:
         try:
@@ -1202,10 +1334,12 @@ def upgrade(suite, state, version):
     """The one command's upgrade of an installed server (install.sh calls it once the new release's bundle and
     mastercontainer are in place): the suite's containers stop, for AIO's page lets its forms be posted again only
     while they do not run, and every install step but an owned one is set to run again, so the Provisionador the
-    bootstrap restarts resumes the install by itself and «Listo» follows as at the first install. An install still
-    under way — one the bootstrap cut short, or a wizard not yet closed — needs no reconcile: the resumed
-    Provisionador carries it on as it is. Either way, a people spreadsheet kept as its text, as earlier releases kept
-    it, is kept as its rows, an empty one as none; and a team list saved before «Equipos» made the unidades editable,
+    bootstrap restarts resumes the install by itself and «Listo» follows as at the first install. So does an upgrade
+    that finds an unfinished one, whichever steps that one left green, for the stop takes down what they started. A
+    first install still under way, or a wizard not yet closed at «Listo», needs no reconcile: the resumed
+    Provisionador carries it on as it is, with its start again when this release adds a container the running suite
+    lacks, as only a start of the stopped suite creates one. Either way, a people spreadsheet kept as its text, as
+    earlier releases kept it, is kept as its rows, an empty one as none; and a team list saved before «Equipos» made the unidades editable,
     which holds none, gains the standard unidades those releases gave every server, once: every save since, and this
     upgrade, mark the state `unidades_editable`, and a marked list is the operator's, even with no unidad. Returns
     None; a failure of the suite's services raises."""
@@ -1223,14 +1357,19 @@ def upgrade(suite, state, version):
             s["teams"] += teams.declare([], [])
         s["unidades_editable"] = True
     data = state.read()
-    install = data.get("install")
-    if install and install.get("upgrade") and not install.get("listo"):
-        suite.stop()  # a cut-short upgrade: stop the suite again, in case it came back up
+    install = data.get("install", {})
+    # Closed at «Listo», or an unfinished upgrade.
+    if not (data.get("closed") if install.get("listo") else install.get("upgrade")):
+        # An install still under way: the resumed Provisionador carries it on.
+        if install and start.lacking(start.states(suite)):
+            with state.change() as s:
+                runner.reopen(s["install"], "start")
+                s["install"]["listo"] = False
         return
-    if not install or not install.get("listo") or not data.get("closed"):
-        return  # an install still under way: the resumed Provisionador carries it on
+    model = model_known(suite, data)  # «Revisar» marks it while the suite is stopped
     suite.stop()
     with state.change() as s:
+        s["model"] = model
         runner.set_upgrade(s["install"], version)
         s.pop("closed", None)
         s.pop("link", None)

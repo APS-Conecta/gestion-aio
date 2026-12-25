@@ -37,7 +37,25 @@ screenshots as their evidence.
 **Suite app** («Administración de la suite», `aps_suite`):
 The Nextcloud app of this repo (aps/suite), built into our thin Nextcloud image and enabled at every start. Only an
 administrator reaches it; its OCS API reports the Suite release's version. Its admin section is «Administración de la
-suite», where an administrator manages the suite in one place.
+suite», where an administrator manages the suite in one place. A step of it that fails holds back no other: the wizard
+names it, Nextcloud's «Vista general» shows it to an administrator, and it runs again at the next update or with
+«Reintentar». «Vista general» also warns an administrator when ClamAV is on by AIO's switch and the antivirus app is off
+or ClamAV does not answer.
+
+**Suite answers**:
+What the install wizard hands to the Suite app as its app configuration before the Suite app's pending steps run, one
+key each: `timezone`; the «Centro» answers `centre_code` (the DEIS code), `centre_type` (the register's type),
+`centre_comuna_cut` (the comuna's CUT) and `centre_short_name`; `address`, the Dirección; `teams`, the teams declared on
+«Equipos», each with its Team group's id, and `components`, the Components turned on by AIO's switch, both as JSON;
+`menu_color`, the brand's dark violet; `theming`, the suite's name, address, motto and colours as Nextcloud's theming
+takes them, as JSON; and, at an upgrade, `search_index`, `built`: the server has its first search
+index. The establishment step (`0009-establishment`) turns the «Centro» answers into Estadística's `deis_code`,
+`establishment_type` and `comuna_cut` and Recursos Humanos' `establishment`, and keeps what an administrator changed
+afterwards. The groups step (`0011-groups`) runs every time: it makes each group that is missing, the fixed ones of
+`aps/suite/lib/groups.json` and the Team groups of `teams`, and keeps a group name an administrator changed. The theme
+step (`0012-theme`) runs every time too: it sets the brand again and writes the establishment's name into the theme from
+its own setting `establishment_name`, which is `centre_short_name` until an administrator changes it. A server whose
+install handed over no «Centro» or no `theming` keeps the settings, the groups and the look it holds.
 
 **Release candidate** (candidata):
 A Suite release before its clean-machine acceptance run: a pre-release under its version, never «Latest». It becomes the
@@ -45,9 +63,14 @@ release «Latest» once every check passes, and is withdrawn otherwise.
 
 **Upgrade** (actualización):
 A server moves to a newer Suite release through AIO's own nightly job on its channel: backup, update, start, inside the
-ventana nocturna and with no wizard. AIO's Nextcloud start still updates every app the store offers above the
-installed version, so the store gate (aps/gates/store.py) fails while the store offers a fork app's id above that
-fork's newest App release. Rerunning the one command with a newer release starts the same update at once. An
+ventana nocturna and with no wizard. A night whose backup fails updates nothing: the suite starts on the images it ran,
+or, when that start fails because the mastercontainer is already newer, on the ones the mastercontainer names. After
+each good backup, before anything is replaced, the server records the Suite release it ran and that backup, and keeps
+that release's images until the next good night, so that going back needs no internet
+(`Containers/mastercontainer/release-before.sh`). AIO's Nextcloud start still updates every app the store offers above the
+installed version, so the store gate (aps/gates/store.py) fails while the store offers the id of any app of ours
+(own, fork or «IA») above its pin in aps/pins.json. Rerunning the one command with a newer release starts the same
+update at once. An
 Upgrade never deletes files, accounts, the database, volumes or backups, and keeps the settings an administrator changed
 after the install, except the safety list the Suite app sets again after every update. A server that missed nights runs
 each release's steps in turn. ADR 0007 records why.
@@ -62,9 +85,10 @@ The night hour AIO's backup time sets, 02:00 Chile time by default, in which the
 restart happen. An administrator moves it in «Administración de la suite».
 
 **En mantenimiento**:
-The branded page our Caddy front shows, with the expected return time, while the suite is stopped in the ventana
-nocturna. If the suite does not answer after the window, it shows «La suite no pudo volver a iniciar» and points to AIO's
-emergency door.
+The branded page our Caddy front shows while the suite is stopped. It follows the state the server's night leaves it: in
+the ventana nocturna, the expected return time; while the night restarts a suite that did not come back, which it does
+once, that it is restarting; after that, «La suite no pudo volver a iniciar» with the Repair command for whoever
+administers it. With the suite down for another reason it promises no hour.
 
 **Mi equipo**:
 The Suite app's page where a jefatura manages only their own team, without being a Nextcloud administrator.
@@ -88,8 +112,16 @@ codes in order.
 **Operator** (operador):
 The person who runs the install.
 
+**Repair command** (comando de reparación, `sudo aps-conecta`):
+The one command the installer leaves on the server: it says whether the suite, its address, its disks and its last
+backup are well, and offers a restart, unless the night or the start without the server's graphics card has the suite
+already. With `disco` it prepares a new Backup disk. With `abrir` it opens AIO's page to the server's network for 30
+minutes, on a free port and only for whoever has the link it prints; `cerrar` closes it before. The server keeps only its
+launcher; what it runs ships in the mastercontainer's image.
+
 **Provisionador**:
-The single web wizard that runs the install, opened through the one-time link.
+The single web wizard that runs the install, opened through the one-time link. A test build's first asks «Instalación
+nueva» or «Restaurar una copia»; a published release's does not, until the wizard restores the copy it opens.
 
 **One-time link**:
 The link the bootstrap prints. Its secret opens a Provisionador session until the wizard closes.
@@ -119,7 +151,18 @@ for people also what «Equipos» declares now. «Listo» needs it clean.
 
 **Passwords file** (archivo de contraseñas):
 The root-only file on the server with each person's first password, the administrator's, AIO's passphrase and the
-encryption password of AIO's backup, which a restore asks for. «Listo» hands it over; then the wizard closes.
+encryption password of AIO's backup, which a restore asks for. «Listo» hands it over, at a first install once the
+Recovery sheet was downloaded; then the wizard closes.
+
+**Recovery sheet** (hoja de recuperación):
+One printable page with the suite's address, where the Backup destination is and the key that opens the copies, and no
+account or other secret. «Listo» is finished at a first install only once it was downloaded.
+
+**Copies view** (vista de las copias):
+What the wizard opens on «Restaurar una copia», before the server has its Dirección: another server's Backup destination,
+on a connected disk or in a folder, read-only under a layer that takes what Borg writes. The wizard reads the dates, the
+sizes and the establishment there and has AIO test the copies. It refuses copies in use and breaks no lock. When the look
+ends, or the Provisionador starts again after one cut short, nothing of it stays: no mount, no container, no key.
 
 **Component** (componente):
 An optional AIO container the suite runs, switched on with AIO's own switch: Talk, Euro-Office, Imaginary, ClamAV and
@@ -128,31 +171,56 @@ stays off.
 
 **IA**:
 The suite's AI, an optional install step, off by default, that the operator turns on or off on «Revisar» while the wizard is
-open: one choice carries every piece. Our «ollama» community container beside Nextcloud, on the server's GPU when it has
-one, serves the Model, and Nextcloud's OpenAI-compatible connector points at it, so Nextcloud's apps have a
-text-generation provider. The «IA» app, which reviews documents and writes Bulletins with the Model, installs with the
-same choice, which the Suite manifest no longer offers apart. No data leaves the server.
+open: one choice carries every piece. Our «ollama» community container beside Nextcloud, on the server's dedicated GPU,
+of any brand, when it has one that Ollama can use, serves the Model, and Nextcloud's OpenAI-compatible connector points at
+it, so Nextcloud's apps have a text-generation provider. The «IA» app, which reviews documents and writes Bulletins with
+the Model, installs with the same choice, which the Suite manifest no longer offers apart. Once the Model is loaded, the
+install log says where Ollama runs it: the graphics card, part of it there, or the processor. No data leaves the server.
 
 **Model list** (lista de modelos):
 the language models a Suite release may serve, each with its tag, digest, download size, memory need — from its
 published requirements — where it runs (CPU and GPU, or GPU only) and its connector settings: Gemma 4 E2B, Gemma 4 E4B,
 Qwen 3.5 9B and Gemma 4 12B. Each release pins every Model by its tag and digest, and the pins gate asks Ollama's
 registry that every tag still serves its pin. «Revisar» offers the Models the fit rule allows — speech budgeted first,
-E2B and E4B alone on a CPU-only server — each with its download size, and preselects E2B there, the biggest fitting one
-on a GPU; the Operator can pick another fitting one, and the disk check counts the chosen Model's download with the
-engine images.
+E2B and E4B alone on a CPU-only server, integrated graphics counting as one, and on a dedicated GPU also the larger ones
+its memory holds — each with its download size, and preselects E2B on every server: with a GPU, every other one says
+that APS Conecta has not tested it on a graphics card. It marks an AMD or Intel GPU «sin probar», and says what an
+NVIDIA one lacks when Docker does not reach it. The Operator can pick another fitting one, and the disk check counts the chosen Model's
+download with the engine images. Once «Instalar» was pressed, «Revisar» marks the Model in use instead, wherever it was
+chosen, and shows it also when it is none of those.
 
 **Model** (modelo):
 the language model the admin chose from the Model list — on «IA»'s admin page after «Listo», and before it the
 operator's pick on «Revisar», the preselected one while none was picked. The
 engine serves it under a tag the suite builds from the Model's pin on the server, with the CPUs the suite may run on as its
-thread count.
+thread count. A rerun or an upgrade keeps the Model the connector holds while the server can run it, also once the Model
+list no longer carries it. Only when the server cannot, or the engine no longer holds one that left the list, does the
+preselected one take its place, which the install log says: the old Model answers until the new one is downloaded and
+answers, and is deleted then. One fitted to the GPU alone also gives way when Ollama does not use the GPU, or it does
+not answer: to the Model in use when the processor can run it, also one off the Model list, and otherwise to E2B.
+
+**«IA» contract** (contrato de «IA»):
+what the «IA» step writes into «IA»'s app config at every run, for «IA»'s admin page and Off-hours runs:
+
+- `engine_url` (string): the engine's base address, `http://nextcloud-aio-ollama:11434/`; Ollama's API is under `api/`.
+- `models` (array): the Models that fit this server, in Model list order, each an object with `model` (the Ollama
+  tag), `name` (the label), `download_gb` (number, the download size in GB) and `settings` (the connector settings of
+  the Model's own, by `integration_openai` key: `llm_extra_params`, a JSON string; no key when the Model needs none, and
+  a switch to it then clears the connector's).
+- `preselected_model` (string): the tag of the preselected Model, one of `models`.
+- `off_list_model` (string): the tag of the Model in use when the Model list no longer carries it, which asks the admin
+  for another; empty while it does. A switch on «IA»'s page leaves it until the next run: the notice stands only while
+  the connector still holds that tag.
+- `backup_time` (string): the time of AIO's nightly backup, `HH:MM` UTC, written once the install is done.
+
+The connector's `default_completion_model_id` holds the Model in use: its tag, or its tag with `-aps`, the one the suite
+builds with this server's CPUs as its thread count.
 
 **Speech model** (modelo de voz):
-NVIDIA's Parakeet TDT 0.6B v3 (int8), the suite's one speech-to-text model, served on the CPU by our own image
-(`aps/images/speech`), which each Suite release builds for amd64 and arm64 and pins by digest. «IA» runs it as
-our «speech» community container beside Ollama, on a server with 14 GiB of memory or more; below that the step skips
-it and the install summary says why.
+Parakeet Ultra (8-bit), NVIDIA's Parakeet TDT 0.6B v3 as Moondream trained it further, the suite's one speech-to-text
+model, served on the CPU by our own image (`aps/images/speech`), which each Suite release builds for amd64 and arm64
+and pins by digest. «IA» runs it as our «speech» community container beside Ollama, on a server with 14 GiB of memory or
+more; below that the step skips it and the install summary says why.
 
 **Files disk** (disco de archivos):
 The disk the staff's files live on, chosen on «Almacenamiento» until «Instalar»: by default the one with the most free
@@ -164,7 +232,10 @@ keep the files in its aps-conecta/archivos folder.
 **Backup disk** (disco de copias):
 A disk other than the system disk that the operator chose on «Almacenamiento» as the backup destination: the backup goes
 in its aps-conecta/copias folder, and the install mounts it for good, as it mounts the files disk. A USB disk may be
-one.
+one. After «Listo» the Repair command prepares another one: it offers only disks nothing uses, never the system disk, the
+Files disk or the current Backup disk, uses a compatible format (ext4, xfs or btrfs) as it is, and erases any other disk
+only after it showed what the disk holds and the person typed its name. It mounts the disk the same way and moves the
+Backup destination there; the old copies stay where they are. Only the Repair command ever formats a disk.
 
 **Backup destination** (destino de las copias):
 The one place AIO's nightly backup goes, which the operator chooses on «Almacenamiento» until the install's «Listo»:
@@ -173,21 +244,35 @@ repository on another computer over SSH, the establishment's own or a Borg hosti
 a server where no other disk may hold it, one drive being one disk, the backup folder, chosen already when the system
 disk has room for it. The install tests it before handing it to AIO, a test file written in a folder or the other
 computer reached with Borg, and warns when it sits on the files disk's drive. After «Listo», an upgrade included, AIO's
-page owns it.
+page owns it, and the Repair command moves it to another disk.
 
 **Backup folder** (carpeta de copias de seguridad):
 `/var/backups/aps-conecta` on the server: the backup destination on the system disk.
 
 **Team** (equipo):
-A sector, program or unidad of the establishment: a shared folder with no member list, where every staff member works,
-and its jefatura's cargo account.
+A sector, program or unidad of the establishment: a shared folder where every staff member works, and its jefatura's
+cargo account. A sector or a unidad also has a Team group.
+
+**Sector** (sector):
+A territorial Team, drawn on the territory map.
+
+**Programa** (programa):
+A transversal Team: staff from any sector or unidad work in it (Programa Infantil coordinates children's care). It has
+only its jefatura account, no member list and no Team group.
 
 **Unidad** (unidad):
-One of the establishment's working units, declared on «Equipos»: the standard SOME, Farmacia, Dental, OIRS and
-Estadística-REM, or any other the operator adds (Vacunatorio, Laboratorio…). Like any team it has its shared folder
+A physical unit inside the CESFAM, such as an office, declared on «Equipos»: the standard SOME, Farmacia, Dental, OIRS
+and Estadística-REM, or any other the operator adds (Vacunatorio, Laboratorio…). Like any team it has its shared folder
 under «Unidades», and its jefatura is a cargo account: `jefe.<unidad>`, «Jefe/a de <Unidad>», but SOME's (`jefe.some`)
 and Farmacia's (`jefe.farmacia`), which keep their own cargos. Dirección and Subdirección are fixed private unidades
 the operator never declares, and Recursos Humanos keeps arriving with its optional app.
+
+**Team group** (grupo de equipo):
+The group of a sector or a unidad: id `team-<slug>`, never `role-`, named as the Team. Its members are the people
+«Sector o unidad» places in it and its jefe cargo account, which alone administers it.
+
+**Sector o unidad**:
+The planilla's column that places a person in one declared sector or unidad, or in none when blank.
 
 **REM folder** (carpeta «REM»):
 Estadística's team folder, made when the operator ticks Estadística on «Revisar»: every staff member reads it, the
@@ -200,7 +285,12 @@ A staff member loaded from the people spreadsheet.
 
 **People spreadsheet** (planilla):
 The workbook the operator downloads on «Equipos», fills in and uploads, saved as Excel or CSV: one person per row with
-usuario, nombre, apellidos, correo, cargo and primer administrador, the cargo chosen from the establishment's list.
+usuario, nombre, apellidos, correo, cargo, «Sector o unidad» and primer administrador, the cargo chosen from the
+establishment's list. It starts with the grey rows, and its download waits until «Equipos» is saved.
+
+**Grey row** (fila gris):
+The planilla's locked row for a cargo account: its username, its cargo and, for a sector's or a unidad's jefatura,
+«Sector o unidad». An upload skips it by its content, in Excel and in CSV; it need not be there.
 
 **Cargo**:
 A person's job, chosen from the establishment's list. It places the person in one category: Jefaturas, Clínicos,
@@ -208,9 +298,11 @@ Técnicos or Administrativos. Farmacia's are two: «Jefe/a de Farmacia (Director
 the cargo account `jefe.farmacia`, and «Químico/a Farmacéutico/a», in Clínicos, which any number of people may hold.
 
 **Cargo account** (cuenta de cargo):
-A standing account for a position: director, subdirector, the jefaturas. Each one can set a temporary password for a
-staff member and create, disable or delete staff accounts, never an administrator's: the director's and subdirector's for
-every staff member, the other jefaturas' for the recovery group's members alone.
+A standing account for a position: director, subdirector, the jefaturas. Cargo accounts alone hold these positions'
+cargos, one holder per post: the planilla offers them to no person and its upload refuses them. The director's and subdirector's administer
+«Todo el personal»: each can set a temporary password for a staff member and create, disable or delete staff accounts,
+never an administrator's. A sector's or unidad's jefatura does so through its Team group, for that group's members; a
+program's administers no group.
 The group «Cargos» holds exactly the cargo accounts.
 
 **Service account** (cuenta de servicio):
@@ -225,13 +317,8 @@ The cargo of every declared unidad's jefatura but SOME's and Farmacia's, held by
 **Jefe/a de Programa**:
 The cargo of every declared program's jefatura, held by its cargo account (`jefe.cardiovascular`, «Jefe/a de Programa
 Cardiovascular»), in Jefaturas. A program has no group and no member list: only its jefatura account. When a sector or
-unidad already holds the username, it is `jefe.programa-<program>` (`jefe.programa-dental`). A program whose `jefe.programa-<program>` a sector or unidad also holds is refused on «Equipos». Like a sector's, its
-jefatura administers the recovery group.
-
-**Recovery group** («Personal fuera del equipo directivo»):
-Every staff member outside the directorate: Director/a, Subdirector/a, Secretario/a de Dirección and their cargo
-accounts. The jefaturas set temporary passwords for its members; the directorate's come from the director, the
-subdirector or an administrator.
+unidad already holds the username, it is `jefe.programa-<program>` (`jefe.programa-dental`). A program
+whose `jefe.programa-<program>` a sector or unidad also holds is refused on «Equipos».
 
 **Retire** (retirar):
 Disable a person's account and remove it from every group the install manages, keeping their files and shares.

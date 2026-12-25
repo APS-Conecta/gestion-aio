@@ -5,10 +5,19 @@
 mastercontainer was recreated under a run-only channel that first named the previous release's own master digest, the
 channel moved to the candidate's, and AIO's nightly job ran (night.sh). The mastercontainer runs the candidate's image
 under that channel, and every other container runs an image the candidate pins: the bundle the one command unpacked is
-still the previous release's, so the channel alone moved the server. Each image of ours that runs carries the label AIO's
-image prune reads, and the prune left no unused image with it behind. The staff's files, the accounts and the settings
-are as seed.py left them, the staff member signs in with their password and reads the file they saved, and the suite's
-data stays where the previous release kept it (run.sh's KEPT)."""
+still the previous release's, so the channel alone moved the server. The server remembers the previous release and that
+night's backup, and has the images it ran then; it has no other image but the ones that run, each of ours with the label
+the night finds them by (#420). The staff's files, the accounts and the settings are as seed.py left them,
+allow_local_remote_servers has Nextcloud's default, the staff member signs in with their password and reads the file they
+saved, the server keeps the APS Conecta theme, whose help page answers, and the suite's data stays where the previous
+release kept it (run.sh's KEPT).
+
+With HELD_IMAGES, it instead follows a night whose backup failed (#409): every container runs the image it ran before,
+the mastercontainer's own included, and the administrator's notices report the failed backup — and, with updates on,
+that the update was held back and why.
+
+With NIGHT_AFTER, it follows the next good night: the server remembers the candidate, and nothing is left of the previous
+release's images that the candidate replaced."""
 
 import json
 import os
@@ -17,19 +26,43 @@ import time
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[3]
-sys.path[:0] = [str(REPO / "aps" / "acceptance")]
-from browser import as_person, layout, machine, occ, suite_name
+sys.path[:0] = [str(REPO / "aps" / "acceptance"), str(REPO / "aps" / "provisionador")]
+from browser import (
+    LABEL,
+    aio_config,
+    as_person,
+    images,
+    layout,
+    machine,
+    occ,
+    release_before,
+    server_setting,
+    suite_name,
+)
+
+from brand import HELP, THEME
 
 MASTER = "nextcloud-aio-mastercontainer"
 OURS = "ghcr.io/aps-conecta/gestion-"
-LABEL = "org.opencontainers.image.vendor"
 READY_WITHIN = 10  # minutes for Nextcloud to finish its own upgrade
-PRUNED_WITHIN = 10  # minutes after the night for AIO's image prune
+NOTICE_WITHIN = 10  # minutes for the night's job, which sends the notice last
+FAILED = "¡Falló la copia de seguridad diaria!"
+HELD = (
+    "La actualización de esta noche quedó retenida porque la copia de seguridad falló"
+)
 
 
 def docker(command):
     """What `docker <command>` printed on the machine."""
     return machine(f"sudo docker {command}").strip()
+
+
+def holds(image):
+    """The image's layers and configuration. Its id tells less: containerd's store takes it from the manifest, and the
+    channel has one of its own."""
+    return docker(
+        f"image inspect -f '{{{{json .RootFS}}}} {{{{json .Config}}}}' {image}"
+    )
 
 
 def community(name):
@@ -42,7 +75,61 @@ def community(name):
     return f"{service['image']}@{service['image_tag']}"
 
 
+def failure_notices():
+    """The messages of the administrator's notices that a backup failed; none while Nextcloud does not answer."""
+    try:
+        code, text = as_person(
+            "admin",
+            aio_config()["secrets"]["NEXTCLOUD_PASSWORD"],
+            "GET",
+            f"https://{suite_name()}/ocs/v2.php/apps/notifications/api/v2/notifications?format=json",
+            headers={"OCS-APIRequest": "true"},
+        )
+    except OSError:
+        return []
+    if code != 200:
+        return []
+    return [
+        notice["message"]
+        for notice in json.loads(text)["ocs"]["data"]
+        if FAILED in notice["subject"]
+    ]
+
+
+def night_without_backup(before):
+    if (now := images()) != before:
+        sys.exit(f"a night without a backup changed the images: {before} → {now}")
+    paused = bool(os.environ["UPDATES_PAUSED"])
+    deadline = time.monotonic() + NOTICE_WITHIN * 60
+    while True:
+        found = failure_notices()
+        if found and (paused or any(HELD in message for message in found)):
+            break
+        if time.monotonic() > deadline:
+            sys.exit(f"no notice of the failed backup as expected: {found}")
+        time.sleep(10)
+    if paused and any(HELD in message for message in found):
+        sys.exit("with updates paused, a notice says an update was held back")
+    print(
+        f"the suite is back on the images it ran, updates {'paused' if paused else 'held back'}, "
+        "and the administrator is told the backup failed"
+    )
+
+
+if held_images := os.environ.get("HELD_IMAGES"):
+    night_without_backup(json.loads(Path(held_images).read_text(encoding="utf-8")))
+    sys.exit(0)
+
 tag, channel = os.environ["TAG"], os.environ["UPGRADE_CHANNEL"]
+if os.environ.get("NIGHT_AFTER"):
+    release_before(tag)
+    print(f"after the next night the server remembers {tag}, and has no older image")
+    sys.exit(0)
+
+before = json.loads(Path(os.environ["IMAGES_BEFORE"]).read_text(encoding="utf-8"))
+remembered = release_before(os.environ["PREVIOUS"])
+if lost := set(before) - {f"/{name} {image}" for name, image in remembered.items()}:
+    sys.exit(f"the server does not remember these images it ran: {lost}")
 lock = Path(os.environ["CANDIDATE_LOCK"]).read_text(encoding="utf-8").splitlines()
 seeded = json.loads(Path(os.environ["SEEDED"]).read_text(encoding="utf-8"))
 kept = json.loads(Path(os.environ["KEPT"]).read_text(encoding="utf-8"))
@@ -57,12 +144,10 @@ docker(
 runs, running = docker(
     f"inspect -f '{{{{.Config.Image}}}} {{{{.Image}}}}' {MASTER}"
 ).split()
-if (runs, running) != (
-    f"{master.split('@')[0]}:{channel}",
-    docker(f"image inspect -f '{{{{.Id}}}}' {master}"),
-):
+if runs != f"{master.split('@')[0]}:{channel}" or holds(running) != holds(master):
     sys.exit(f"after AIO's night the mastercontainer runs {runs}, not {tag}'s {master}")
 pins = set(lock)
+labelled = docker(f"image ls -q --no-trunc --filter label={LABEL}").split()
 for name in docker("ps --format '{{.Names}}'").split():
     if name == MASTER:
         continue
@@ -71,14 +156,11 @@ for name in docker("ps --format '{{.Names}}'").split():
         pins.add(community(name.removeprefix("nextcloud-aio-")))
     if image not in pins:
         sys.exit(f"after AIO's night {name} runs {image}, which {tag} does not pin")
-    if image.startswith(OURS):
-        label = docker(
-            f"image inspect -f '{{{{index .Config.Labels \"{LABEL}\"}}}}' {image}"
-        )
-        if label != "Nextcloud":
-            sys.exit(
-                f"{image} carries no {LABEL}=Nextcloud label, which AIO's image prune reads: {label!r}"
-            )
+    if (
+        image.startswith(OURS)
+        and docker(f"inspect -f '{{{{.Image}}}}' {name}") not in labelled
+    ):
+        sys.exit(f"{image} carries no label {LABEL}")
     print(f"{name} runs {image}")
 
 deadline = time.monotonic() + READY_WITHIN * 60
@@ -96,6 +178,12 @@ if value != setting["value"]:
     sys.exit(
         f"the setting {setting['app']} {setting['key']} is {value!r}, not {setting['value']!r}"
     )
+if (theme := server_setting("theme")) != THEME:
+    sys.exit(f"after AIO's night the server's theme is {theme!r}, not {THEME!r}")
+page = f"https://{suite_name()}/themes/{THEME}/{HELP}"
+code, _ = as_person(seeded["user"], os.environ["TEST_PASSWORD"], "GET", page)
+if code != 200:
+    sys.exit(f"after AIO's night the theme's help page {page} answers HTTP {code}")
 code, text = as_person(
     seeded["user"],
     os.environ["TEST_PASSWORD"],
@@ -104,17 +192,25 @@ code, text = as_person(
 )
 if (code, text.decode()) != (200, seeded["text"]):
     sys.exit(f"{seeded['user']} does not read the file they saved: HTTP {code}")
+if (held := server_setting("allow_local_remote_servers")) is not None:
+    sys.exit(
+        f"after AIO's night allow_local_remote_servers is {held!r}, not the default"
+    )
 if (now := layout()) != kept:
     sys.exit(f"AIO's night moved the suite's data: {kept} → {now}")
 
-deadline = time.monotonic() + PRUNED_WITHIN * 60
-while left := docker(
-    f"image ls --filter dangling=true --filter label={LABEL}=Nextcloud --format '{{{{.Repository}}}} {{{{.ID}}}}'"
-):
-    if time.monotonic() > deadline:
-        sys.exit(f"AIO's image prune left these unused images behind:\n{left}")
-    time.sleep(10)
+# «sudo aps-conecta» runs what the night's mastercontainer ships, so it says the new release. The previous release may
+# have left no launcher: this tree's is put in its place, and it is the image that names the release.
+machine(
+    "test -x /usr/local/sbin/aps-conecta || sudo install -m 0755 /dev/stdin /usr/local/sbin/aps-conecta",
+    (REPO / "aps" / "command" / "launcher.sh").read_text(encoding="utf-8"),
+)
+said = machine("sudo aps-conecta < /dev/null || true")
+if f"APS Conecta Gestión {tag}\n" not in said:
+    sys.exit(f"after AIO's night the command does not say {tag}:\n{said}")
+
 print(
     f"AIO's night moved the server to {tag}'s images through the channel {channel} alone, with the staff's files, the "
-    "accounts and the settings in place, and its image prune left no unused image behind"
+    f"accounts, the settings and the theme in place, and the server keeps {os.environ['PREVIOUS']}'s images alone "
+    "beside them"
 )
