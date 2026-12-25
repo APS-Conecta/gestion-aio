@@ -1,13 +1,13 @@
 # SPDX-FileCopyrightText: 2026 APS Conecta
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""Moves each app of the pin file to its newest App release that the app key vouches for and that admits the image's
-Nextcloud major, which is the major the suite app (aps/suite) declares. A release is vouched for as aps/release/apps.py
-proves it at the build. An app with no such newer release keeps its pin; the file is rewritten only when a pin moves.
+"""Moves each app of the pin file to its newest App release that the app key vouches for and that admits the Nextcloud
+major of our image, which its Dockerfile names. A release is vouched for as aps/release/apps.py proves it at the build.
+An app with no such newer release keeps its pin; the file is rewritten only when a pin moves.
 
 GITHUB_API, when set, replaces https://api.github.com as the place releases are listed (GITHUB_TOKEN, when set, signs
 the requests); APPS_BASE replaces https://github.com as the place they are downloaded from, as for apps.py.
 
-Usage: move.py <pins file> <app key> <suite info.xml>
+Usage: move.py <pins file> <app key> <repo folder>
 Prints one line per moved pin.
 """
 
@@ -21,15 +21,12 @@ import urllib.request
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+APS = Path(__file__).resolve().parents[2]
+sys.path[:0] = [str(APS / "release"), str(APS / "gates")]
 import apps
+import store
 
-TAG = re.compile(r"v(\d+)\.(\d+)\.(\d+)")
-
-
-def number(tag):
-    """The tag's three numbers, to order releases."""
-    return tuple(map(int, TAG.fullmatch(tag).groups()))
+TAG = re.compile(r"v\d+\.\d+\.\d+")
 
 
 def releases(repo):
@@ -47,7 +44,7 @@ def releases(repo):
         if not (release["draft"] or release["prerelease"])
         and TAG.fullmatch(release["tag_name"])
     ]
-    return sorted(tags, key=number, reverse=True)
+    return sorted(tags, key=store.numbers, reverse=True)
 
 
 def admits(tarball, major):
@@ -67,7 +64,7 @@ def admits(tarball, major):
 def newer(key, repo, pinned, major):
     """The newest release above the pin that is proven and admits the major, else the pin."""
     for tag in releases(repo):
-        if number(tag) <= number(pinned):
+        if store.numbers(tag) <= store.numbers(pinned):
             break
         try:
             if admits(apps.proven(key, repo, tag), major):
@@ -77,17 +74,15 @@ def newer(key, repo, pinned, major):
     return pinned
 
 
-def main(pins, key, suite):
+def main(pins, key, repo):
     key = Path(key).read_text(encoding="ascii")
-    major = int(
-        ET.parse(suite).getroot().find("dependencies/nextcloud").get("max-version")
-    )
+    major = store.numbers(store.nextcloud_version(Path(repo)))[0]
     path = Path(pins)
     current = json.loads(path.read_text(encoding="utf-8"))
-    moved = {repo: newer(key, repo, tag, major) for repo, tag in current.items()}
-    for repo, tag in moved.items():
-        if tag != current[repo]:
-            print(f"{repo}: {current[repo]} -> {tag}")
+    moved = {app: newer(key, app, tag, major) for app, tag in current.items()}
+    for app, tag in moved.items():
+        if tag != current[app]:
+            print(f"{app}: {current[app]} -> {tag}")
     if moved != current:
         path.write_text(json.dumps(moved, indent=2) + "\n", encoding="utf-8")
     return 0

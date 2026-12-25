@@ -16,7 +16,6 @@ sys.path.insert(0, str(HERE.parents[1] / "provisionador"))
 from test_provisionador import KEY, app_release, forged
 
 MAJOR = 34
-SUITE = f'<info><dependencies><nextcloud min-version="{MAJOR}" max-version="{MAJOR}"/></dependencies></info>'
 OLD, FIXED = "APS-Conecta/vieja", "APS-Conecta/fija"
 
 
@@ -45,10 +44,12 @@ class Move(unittest.TestCase):
             (api / "releases").write_text(json.dumps(listed))
         (self.tmp / "pins.json").write_text(json.dumps(pins, indent=2) + "\n")
         (self.tmp / "app.pub").write_text(KEY.public)
-        (self.tmp / "info.xml").write_text(SUITE)
+        image = self.tmp / "aps/images/nextcloud/Dockerfile"
+        image.parent.mkdir(parents=True, exist_ok=True)
+        image.write_text(f"FROM aio\nENV NEXTCLOUD_VERSION={MAJOR}.0.7\n")
         run = subprocess.run(
             [sys.executable, "-I", HERE / "move.py"]
-            + [self.tmp / name for name in ("pins.json", "app.pub", "info.xml")],
+            + [self.tmp / "pins.json", self.tmp / "app.pub", self.tmp],
             capture_output=True,
             text=True,
             check=False,
