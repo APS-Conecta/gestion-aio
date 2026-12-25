@@ -2913,6 +2913,38 @@ class BootstrapRefusals(unittest.TestCase):
                     calls, ["id -u", self.INSPECT, "systemctl daemon-reload"], out
                 )
 
+    def test_an_earlier_release_s_address_timer_goes_only_once_the_upgrade_added_the_container(
+        self,
+    ):
+        """The host's timer is the address's only publisher until `provisionador.py upgrade` adds the container."""
+        upgrade = "python3 @DIR@/gestion/provisionador/provisionador.py upgrade"
+        disable = "systemctl disable --now aps-address.timer"
+        answers = {
+            self.INSPECT: (0, f"{self.IMAGE}:{self.CHANNEL}"),
+            **self.upgrade_answers(self.RUN, (0, "")),
+            "systemctl daemon-reload": (0, ""),
+            "systemctl enable --now aps-provisionador.service": (0, ""),
+            disable: (0, ""),
+        }  # nothing answers past the timer's removal, so each run ends at the apps' timer
+        for failing in (f"docker pull --quiet {self.DIGEST}", upgrade):
+            with self.subTest(failing=failing):
+                _code, out, calls, _made = self.bootstrap(
+                    answers | {failing: (1, "")},
+                    holds=(("VERSION", "v1.0.0\n"), ("../units/aps-address.timer", "")),
+                    served=True,
+                )
+                timer = self.server / "units" / "aps-address.timer"
+                self.assertEqual(
+                    calls[-1], failing.replace("@DIR@", str(self.server)), out
+                )
+                self.assertTrue(timer.exists(), out)
+                _code, out, calls, _made = self.run_again(answers)
+                ran = upgrade.replace("@DIR@", str(self.server))
+                self.assertEqual(
+                    [c for c in calls if c in (ran, disable)], [ran, disable], out
+                )
+                self.assertFalse(timer.exists(), out)
+
     def started(self, files=None, command=("install.sh",)):
         """The `docker run` calls of a mastercontainer start, through an upgrade the bootstrap cut short or through
         `command`, on a server whose Provisionador stored the staff's files folder `files`, or none."""

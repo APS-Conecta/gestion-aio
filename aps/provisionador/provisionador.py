@@ -7,6 +7,8 @@
   provisionador.py link    print a fresh one-time link to the running wizard, its QR code, the SSH tunnel
                            recipe and the certificate's fingerprint (the bootstrap's last step, on every
                            run); once the wizard closed at «Listo», the suite's address instead
+  provisionador.py publish publish the server's inside address at its claimed name (the host's timer of a
+                           release up to v1.4.0, until its upgrade to this one ends)
   provisionador.py release free this machine's claimed name with the claim's own credential; an
                            install in progress waits (#214)
   provisionador.py upgrade stop the suite and set every install step but an owned one to run again
@@ -1244,6 +1246,16 @@ def print_link(state_dir):
     )
 
 
+def publish(suite):
+    """Publish the inside address the server reports at the claimed name; nothing before the claim."""
+    try:
+        suite.publish(lan_ip())
+    except Unreachable as outage:
+        print(outage, file=sys.stderr)
+        return 1
+    return 0
+
+
 def release(state, suite):
     """Free this machine's claimed name with the claim's own credential (#214): the name service drops the name's
     records and the claim, and the stored claim and the address container's copy go. The
@@ -1340,7 +1352,7 @@ def main(argv=None):
     )
     parser.add_argument(
         "command",
-        choices=("serve", "link", "release", "upgrade", "update-apps"),
+        choices=("serve", "link", "publish", "release", "upgrade", "update-apps"),
     )
     parser.add_argument(
         "--state",
@@ -1352,6 +1364,8 @@ def main(argv=None):
     if args.command == "link":
         print_link(args.state)
         return 0
+    if args.command == "publish":
+        return publish(Suite(SERVICES))
     if args.command == "release":
         return release(State(args.state), Suite(SERVICES))
     if args.command == "update-apps":

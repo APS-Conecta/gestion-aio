@@ -556,6 +556,21 @@ class ListedTestEstablishment(WizardTest):
         self.assertEqual(self.browser.get("/api/establishments")[1]["total"], 5)
 
 
+class PublishCommand(unittest.TestCase):
+    """provisionador.py publish, which the address timer of a release up to v1.4.0 runs from this release's bundle
+    when its upgrade stopped half-way: the server's only publisher until the upgrade ends."""
+
+    def test_an_earlier_release_s_timer_still_publishes_the_inside_address(self):
+        suite = FakeSuite()
+        suite.credential = ReleaseCommand.CLAIM
+        with mock.patch("provisionador.Suite", return_value=suite):
+            self.assertEqual(provisionador.main(["publish"]), 0)
+            self.assertEqual(suite.published, [provisionador.lan_ip()])
+            suite.down = {"address"}
+            with mock.patch("sys.stderr", io.StringIO()):
+                self.assertEqual(provisionador.main(["publish"]), 1)
+
+
 class ReleaseCommand(unittest.TestCase):
     """provisionador.py release: the machine's own name, freed by its claim's credential (#214) — refused while
     an install runs, plain when no claim is held, and running nothing on the host once freed."""
