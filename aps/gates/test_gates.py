@@ -2369,7 +2369,7 @@ class CiQueueGate(unittest.TestCase):
     def test_a_release_queuing_on_the_ci_deployment_fails(self):
         needle = (
             "if: env.TEST_BUILD == 'true'\n"
-            "        timeout-minutes: 90 # the turn job took it: this waits only when that turn expired\n"
+            "        timeout-minutes: 60 # the turn job took it: this waits only when that turn expired\n"
             "        env:\n"
             "          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}\n"
             '        run: aps/name-service/queue.sh take "$JOB" 200'

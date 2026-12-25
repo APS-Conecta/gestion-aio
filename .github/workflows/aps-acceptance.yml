@@ -93,7 +93,7 @@ jobs:
     name: The one command on a fresh Debian 12 VM
     needs: turn
     runs-on: ubuntu-24.04
-    timeout-minutes: 360 # GitHub's most: the turn (90), the backup window (90) and the run (150) fit in it
+    timeout-minutes: 360 # GitHub's most: the turn, the backup window and the run fit in it
     # A test build waits for the CI queue's turn, not in this group — the step that takes the turn says
     # why (#181) — so its group is this job's alone: the run's acceptance and its restore, which claim names of
     # their own (aps/acceptance/centre.py), run at once (#475).
@@ -131,7 +131,7 @@ jobs:
       # (#181); a turn a dead run leaves behind expires. A release claims the production name instead, under its own group.
       - name: Take the CI queue's turn anew, for the run
         if: env.TEST_BUILD == 'true'
-        timeout-minutes: 90 # the turn job took it: this waits only when that turn expired
+        timeout-minutes: 60 # the turn job took it: this waits only when that turn expired
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: aps/name-service/queue.sh take "$JOB" 200
