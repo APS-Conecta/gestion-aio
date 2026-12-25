@@ -55,6 +55,12 @@ MOVED = {
             "http://otro/",
         ),
     },
+    "0009-establishment": {
+        "estadistica/deis_code": ("999001", "999009"),
+        "estadistica/establishment_type": ("CESFAM", "SAPU"),
+        "estadistica/comuna_cut": ("13101", "05201"),
+        "recursos_humanos/establishment": ("CESFAM Los Castaños", "Otro"),
+    },
 }
 MENU_APP = "side_menu"
 MENU_KEYS = ("background-color", "background-color-to")
@@ -250,10 +256,10 @@ class SuiteSeam(unittest.TestCase):
         self.assertEqual(
             [
                 "0001-timezone",
-                "0002-establishment",
                 "0002-jobs",
                 "0003-menu",
                 "0004-office",
+                "0009-establishment",
                 "0004-first",
                 "0005-second",
             ],
@@ -293,23 +299,19 @@ class SuiteSeam(unittest.TestCase):
         )
 
     def put(self, pick):
-        """Every setting of MOVED at its value `pick` (0 the install's, 1 a person's), by occ config:import, as the
-        install set them."""
+        """Every setting of MOVED set to its value `pick`: 0 the install's, 1 a person's."""
         settings = {
             name: values[pick]
             for step in MOVED.values()
             for name, values in step.items()
         }
-        imported = {"system": {}, "apps": {}}
         for name, value in settings.items():
             app, _, key = name.rpartition("/")
-            held = imported["apps"].setdefault(app, {}) if app else imported["system"]
-            held[key] = value
-        docker(
-            "exec", "--interactive", "--user", "www-data", self.name,
-            "php", "occ", "config:import",
-            stdin=json.dumps(imported),
-        )  # fmt: skip
+            if app:
+                self.occ("config:app:set", app, key, f"--value={value}")
+            else:
+                kind = "integer" if isinstance(value, int) else "string"
+                self.occ("config:system:set", key, f"--type={kind}", f"--value={value}")
         return settings
 
     def assert_held(self, settings):
@@ -322,7 +324,7 @@ class SuiteSeam(unittest.TestCase):
 
     def run_steps(self):
         """What the install and the one command do: hand the answers over, then run the pending steps."""
-        self.occ("config:app:set", APP, "menu_color", "--value=#5315a8")
+        self.hand_over(menu_color="#5315a8")
         self.occ("aps_suite:steps")
 
     def upgraded(self, pick):
@@ -460,8 +462,8 @@ class SuiteSeam(unittest.TestCase):
         self.hand_over(centre_code="99905")
         self.occ("aps_suite:steps", check=False)
         self.assertEqual(set(), set(self.held().values()) - {""})
-        self.assertEqual(
-            ["0001-timezone"], json.loads(self.occ("config:app:get", APP, "steps"))
+        self.assertNotIn(
+            "0009-establishment", json.loads(self.occ("config:app:get", APP, "steps"))
         )
 
     def test_the_app_is_enabled(self):

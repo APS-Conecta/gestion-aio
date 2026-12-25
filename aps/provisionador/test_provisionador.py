@@ -2002,17 +2002,19 @@ class Instalar(InstallTest):
             }.items(),
             self.suite.system.items(),
         )
+        state = self.browser.get("/api/state")[1]
+        handed = dict(self.suite.apps["aps_suite"])
+        self.assertEqual(json.loads(handed.pop("teams")), state["teams"])
+        self.assertEqual(set(json.loads(handed.pop("components"))), COMPONENTS)
         self.assertEqual(
-            self.suite.apps["aps_suite"]["timezone"], "America/Punta_Arenas"
-        )
-        self.assertEqual(
-            self.suite.apps["aps_suite"],
+            handed,
             {
                 "timezone": "America/Punta_Arenas",
                 "centre_code": "999002",
                 "centre_type": "CECOSF",
                 "centre_comuna_cut": "12101",
                 "centre_short_name": "CECOSF Estrecho",
+                "address": state["address"]["name"],
                 "menu_color": TOKENS["--aps-violet-dark"],
             },
         )

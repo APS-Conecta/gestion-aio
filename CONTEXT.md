@@ -41,11 +41,12 @@ suite», where an administrator manages the suite in one place.
 
 **Suite answers**:
 What the install wizard hands to the Suite app as its app configuration before the Suite app's pending steps run, one
-key each: `timezone`, and the «Centro» answers `centre_code` (the DEIS code), `centre_type` (the register's type),
-`centre_comuna_cut` (the comuna's CUT) and `centre_short_name`. The establishment step (`0002-establishment`) turns
-the «Centro» answers into Estadística's `deis_code`, `establishment_type` and `comuna_cut` and Recursos Humanos'
-`establishment`, and keeps what an administrator changed afterwards. A server whose install handed over no «Centro»
-keeps the settings it holds.
+key each: `timezone`; the «Centro» answers `centre_code` (the DEIS code), `centre_type` (the register's type),
+`centre_comuna_cut` (the comuna's CUT) and `centre_short_name`; `address`, the Dirección; `teams`, the teams declared on
+«Equipos», and `components`, the Components turned on by AIO's switch, both as JSON; and `menu_color`, the brand's dark
+violet. The establishment step (`0009-establishment`) turns the «Centro» answers into Estadística's `deis_code`,
+`establishment_type` and `comuna_cut` and Recursos Humanos' `establishment`, and keeps what an administrator changed
+afterwards. A server whose install handed over no «Centro» keeps the settings it holds.
 
 **Release candidate** (candidata):
 A Suite release before its clean-machine acceptance run: a pre-release under its version, never «Latest». It becomes the
