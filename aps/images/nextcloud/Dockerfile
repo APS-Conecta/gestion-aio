@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 APS Conecta
 # SPDX-License-Identifier: AGPL-3.0-or-later
-# The thin Nextcloud image: upstream v14.4.3's Nextcloud image with the Nextcloud release NEXTCLOUD_VERSION names below,
-# without AIO's one-click 100-user cap,
+# The thin Nextcloud image: upstream v14.4.3's Nextcloud image without AIO's one-click 100-user cap,
+# with the Nextcloud release NEXTCLOUD_VERSION names in place of the one it holds,
 # with AIO's notifications and admin section in Spanish, Nextcloud's maintenance window at night, an
 # antivirus that deletes infected files, a second TaskProcessing worker beside AIO's own, a cron that leaves the
 # tasks to the workers, our own and fork apps at the tags aps/pins.json pins, the theme's browser texts rebuilt once
@@ -11,11 +11,9 @@
 # turns the support app back on, which the theme install step (aps/provisionador/steps/theme.py) turns off.
 FROM ghcr.io/nextcloud-releases/aio-nextcloud:20261029_150718@sha256:4e955a9bd3e34d66dd2cd7a30ad0c21559848fa3b9d6304b065c5a1253dbd2ac
 
-# The Nextcloud version the suite ships, in place of the one AIO's image holds; the static gates read it here. Its
-# release is taken before every other step, so those edit the new code, and only if its signature verifies with
-# Nextcloud's release key, whose fingerprint upstream's Containers/nextcloud/Dockerfile pins too. The key is in the repo
-# (nextcloud.asc, from https://nextcloud.com/nextcloud.asc), so a build asks no key server. AIO's start upgrades a
-# server that holds an older version.
+# The Nextcloud version the suite ships, which the gates read here. It comes first, so every other step edits the new
+# code, and only if its signature verifies with Nextcloud's release key, whose fingerprint upstream's Dockerfile pins
+# too; the key, https://nextcloud.com/nextcloud.asc, is in the repo, so no build asks a key server.
 ENV NEXTCLOUD_VERSION=34.0.7
 COPY server-release.sh nextcloud.asc /tmp/
 RUN set -eux; \

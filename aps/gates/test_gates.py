@@ -932,6 +932,7 @@ cp "$SERVED/${1##*/}" "$to"
                 **os.environ,
                 "PATH": f"{self.tmp / 'bin'}:{os.environ['PATH']}",
                 "SERVED": str(self.served),
+                "LC_ALL": "C",
             },
             capture_output=True,
             check=False,
