@@ -33,6 +33,7 @@ from unittest import mock
 from urllib.parse import urlencode, urlsplit
 from xml.etree import ElementTree
 
+import copies
 import recovery
 import runner
 import steps
@@ -7616,6 +7617,272 @@ class RecoverySheet(InstallTest):
                 "Carpeta": "./repo",
             },
         )
+
+
+class RestoreACopy(WizardTest):
+    """«Restaurar una copia»: the copies on a disk or in a folder, opened with their key, listed with the establishment
+    they are of, or refused with the reason. A test build's alone, until the wizard restores the copy it opened."""
+
+    KEY = "clave-inventada-de-las-copias"
+    PLACE: ClassVar[dict] = {"folder": "/srv/copias"}
+    NIGHTS = ("20261103_050000-nextcloud-aio", "20261102_050000-nextcloud-aio")
+
+    def setUp(self):
+        super().setUp()
+        self.browser = self.operator()
+        self.suite.test_build = True
+        self.suite.copies_key = self.KEY
+        self.suite.copies = {
+            "archives": 2,
+            "copies": [[name, size] for name, size in zip(self.NIGHTS, (3000, 2000))],
+            "address": NAME,
+            "code": "999001",
+        }
+        self.folder = self.register.parent / "copias"
+        self.folder.mkdir()
+        self.suite.copies_folders["/srv/copias"] = self.folder
+
+    def repository(self):
+        """AIO's repository in the copies' folder."""
+        repository = self.folder / copies.BORG
+        repository.mkdir()
+        (repository / "config").write_text("[repository]\nversion = 1\n")
+        return repository
+
+    def look(self, place=None, key=KEY):
+        return self.browser.request(
+            "POST", "/api/copies", {"place": place or self.PLACE, "key": key}
+        )
+
+    def refused(self, message, **asked):
+        """The look is refused with the message, and AIO is never asked to open the copies."""
+        status, body = self.look(**asked)
+        self.assertEqual((status, body), (400, {"error": message}))
+        self.assertEqual(self.suite.aio_tested, [])
+
+    def test_the_copies_are_listed_newest_first_with_their_size_and_establishment(self):
+        self.repository()
+        status, body = self.look()
+        self.assertEqual(status, 200, body)
+        self.assertEqual(
+            body["copies"],
+            [
+                {
+                    "archive": self.NIGHTS[0],
+                    "time": "2026-11-03T05:00:00Z",
+                    "size": 3000,
+                },
+                {
+                    "archive": self.NIGHTS[1],
+                    "time": "2026-11-02T05:00:00Z",
+                    "size": 2000,
+                },
+            ],
+        )
+        self.assertEqual(
+            (body["address"], body["centre"]["name"], body["centre"]["comuna"]),
+            (NAME, "Centro de Salud Familiar Los Castaños", "Santiago"),
+        )
+        self.assertEqual(self.suite.aio_tested, [(str(self.folder), self.KEY)])
+
+    def test_the_key_is_taken_without_the_spaces_around_it(self):
+        self.repository()
+        self.assertEqual(self.look(key=f" {self.KEY}\n")[0], 200)
+
+    def test_an_establishment_outside_the_register_is_shown_by_its_address_alone(self):
+        self.repository()
+        self.suite.copies["code"] = "999888"
+        body = self.look()[1]
+        self.assertEqual((body["address"], body["centre"]), (NAME, None))
+
+    def test_a_wrong_key_an_empty_folder_and_another_programs_backup_are_told_apart(
+        self,
+    ):
+        self.refused(copies.EMPTY)
+        (self.folder / "lost+found").mkdir()
+        self.refused(copies.EMPTY)
+        (self.folder / copies.BORG).mkdir()
+        self.refused(copies.EMPTY)
+        (self.folder / copies.BORG).rmdir()
+        (self.folder / "respaldo.tib").write_text("otro programa")
+        self.refused(copies.OTHER)
+        (self.repository() / "config").write_text("[otro]\n")
+        self.refused(copies.OTHER)
+        (self.folder / copies.BORG / "config").write_text("[repository]\n")
+        self.refused(copies.WRONG_KEY, key="otra-clave-inventada")
+        self.assertEqual(self.look()[0], 200)
+        self.assertEqual(
+            len({copies.EMPTY, copies.OTHER, copies.WRONG_KEY}), 3, "three reasons"
+        )
+
+    def test_what_borg_finds_is_the_suites_only_when_it_looks_like_it(self):
+        self.repository()
+        found = dict(self.suite.copies)
+        for message, changed in (
+            (copies.EMPTY, {"archives": 0, "copies": []}),
+            (copies.OTHER, {"copies": []}),
+            (copies.OTHER, {"address": None}),
+            (copies.OTHER, {"address": "a" * 254}),
+            (copies.OTHER, {"address": "<img src=x>"}),
+            (copies.OTHER, {"address": ["a"]}),
+            (copies.OTHER, {"code": None}),
+            (copies.OTHER, {"code": {"a": 1}}),
+        ):
+            self.suite.copies = {**found, **changed}
+            with self.subTest(changed):
+                self.refused(message)
+        self.suite.copies = {**found, "address": "a" * 253}
+        self.assertEqual(self.look()[0], 200)
+        self.suite.copies = {**found, "copies": [[self.NIGHTS[0], None]]}
+        self.assertIsNone(self.look()[1]["copies"][0]["size"])
+
+    def test_borgs_failures_other_than_the_key_say_whose_they_are(self):
+        self.repository()
+        for code, message in (
+            (15, copies.OTHER),
+            (42, copies.OTHER),
+            (1, copies.UNREADABLE),
+            (83, copies.UNREADABLE),
+        ):
+            self.suite.borg_code = code
+            self.refused(message)
+
+    def test_copies_in_use_are_refused_and_their_lock_stays(self):
+        repository = self.repository()
+        for lock, make in (
+            ("lock.exclusive", Path.mkdir),
+            ("aio-lockfile", Path.touch),
+        ):
+            make(repository / lock)
+            self.refused(copies.LOCKED)
+            self.assertTrue((repository / lock).exists(), "the wizard breaks no lock")
+            shutil.rmtree(repository)
+            repository = self.repository()
+        self.assertEqual(self.look()[0], 200)
+
+    def test_the_place_and_the_key_are_asked_for(self):
+        for place in (
+            {"folder": "srv/copias"},
+            {"folder": 3},
+            {"disk": ["a"]},
+            {"disk": "a", "folder": "/a"},
+            {"ssh": {}},
+            "/srv/copias",
+        ):
+            self.refused(copies.NO_PLACE, place=place)
+        for key in ("", "  ", None, 7):
+            self.refused(copies.NO_KEY, key=key)
+        self.assertEqual(self.suite.viewed, [])
+
+    def test_the_disks_offered_are_every_one_but_the_systems_with_why_not(self):
+        self.suite.found_disks += [
+            disk("copias", usb=True),
+            disk("win", filesystem="ntfs"),
+        ]
+        status, body = self.browser.get("/api/copies")
+        self.assertEqual((status, body["folder"]), (200, "/var/backups/aps-conecta"))
+        self.assertEqual(
+            {found["id"]: found["reasons"]["copies"] for found in body["disks"]},
+            {"copias": None, "win": "formato de Windows"},
+        )
+        self.refused(copies.UNFIT.format("formato de Windows"), place={"disk": "win"})
+        self.refused(copies.DISK_GONE, place={"disk": "otro"})
+        self.assertEqual(self.suite.viewed, [])
+        self.repository()
+        self.suite.copies_folders["copias"] = self.folder
+        self.assertEqual(self.look({"disk": "copias"})[0], 200)
+
+    def test_a_server_that_cannot_look_says_so_and_a_later_look_goes_on(self):
+        self.repository()
+        for part in ("aio", "aio-test"):
+            self.suite.down = {part}
+            status, body = self.look()
+            self.assertEqual((status, body), (503, {"error": copies.NOT_OPENED}))
+        self.suite.down = set()
+        self.assertEqual(self.look()[0], 200)
+
+    def test_one_look_at_a_time_and_the_address_waits_for_it(self):
+        self.repository()
+        self.browser.request("POST", "/api/centre", {"code": "999001"})
+        looking, go_on = threading.Event(), threading.Event()
+        read = self.suite.read_copies
+
+        def held(*asked):
+            looking.set()
+            go_on.wait(20)
+            return read(*asked)
+
+        with mock.patch.object(self.suite, "read_copies", held):
+            first = threading.Thread(target=self.look)
+            first.start()
+            self.assertTrue(looking.wait(20))
+            other = self.operator()
+            busy = (409, {"error": copies.BUSY})
+            asked = {"place": self.PLACE, "key": self.KEY}
+            self.assertEqual(other.request("POST", "/api/copies", asked), busy)
+            self.assertEqual(other.request("POST", "/api/address", {}), busy)
+            go_on.set()
+            first.join()
+        self.assertEqual(self.suite.claims, [])
+        self.assertEqual(self.browser.request("POST", "/api/address", {})[0], 200)
+
+    def test_a_server_with_its_address_opens_no_copies(self):
+        self.browser.request("POST", "/api/centre", {"code": "999001"})
+        self.browser.request("POST", "/api/address", {})
+        self.assertEqual(self.look(), (409, {"error": copies.STARTED}))
+        self.assertEqual(self.suite.viewed, [])
+
+    def test_the_key_stays_out_of_the_state_the_journal_and_every_answer(self):
+        self.repository()
+        said = io.StringIO()
+        with mock.patch("sys.stderr", said), mock.patch("sys.stdout", said):
+            answers = [self.look()]
+            self.suite.borg_code = 1
+            answers.append(self.look())
+            self.suite.borg_code, self.suite.down = 0, {"aio-test"}
+            answers.append(self.look())
+        self.assertEqual([status for status, _ in answers], [200, 400, 503])
+        kept = [file for file in self.state.rglob("*") if file.is_file()]
+        self.assertIn(self.state / "state.json", kept)
+        for text in (
+            said.getvalue(),
+            json.dumps(answers),
+            *(file.read_text(encoding="utf-8") for file in kept),
+        ):
+            self.assertNotIn(self.KEY, text)
+
+    def test_a_published_release_offers_no_copies(self):
+        self.assertTrue(self.browser.get("/api/state")[1]["copies"])
+        self.suite.test_build = False
+        self.assertFalse(self.browser.get("/api/state")[1]["copies"])
+        self.assertEqual(self.browser.get("/api/copies")[0], 404)
+        self.assertEqual(self.look()[0], 404)
+        self.assertEqual(self.suite.viewed, [])
+
+    def test_what_a_look_left_behind_goes_at_the_next_start_until_the_address(self):
+        closed = []
+        with mock.patch.object(
+            self.suite, "close_copies_view", lambda: closed.append("closed")
+        ):
+            self.stop()
+            self.start()
+            self.assertEqual(closed, ["closed"])
+            self.browser = self.operator()
+            self.browser.request("POST", "/api/centre", {"code": "999001"})
+            self.browser.request("POST", "/api/address", {})
+            self.assertEqual(closed, ["closed"] * 2, "«Dirección» makes sure again")
+            self.stop()
+            self.start()
+            self.assertEqual(closed, ["closed"] * 2)
+
+    def test_a_look_that_cannot_be_undone_holds_the_address_and_not_the_wizard(self):
+        self.browser.request("POST", "/api/centre", {"code": "999001"})
+        self.suite.down = {"copies-view"}
+        self.stop()
+        self.start()
+        self.browser = self.operator()
+        self.assertEqual(self.browser.request("POST", "/api/address", {})[0], 503)
+        self.assertEqual(self.suite.claims, [])
 
 
 class Resume(WizardTest):

@@ -46,6 +46,7 @@ from types import SimpleNamespace
 from typing import ClassVar
 from urllib.parse import parse_qs
 
+import copies
 import disks
 import recovery
 import runner
@@ -346,6 +347,7 @@ class Provisionador:
         self.suite = suite
         self.fingerprint = None
         self.install_lock = threading.Lock()
+        self.copies_lock = threading.Lock()  # held while the wizard looks at copies
         self.worker = None  # the install running in the background, if any
         self.closed = False  # set by the answer that closes the wizard
 
@@ -359,6 +361,10 @@ class Provisionador:
             s["server"] = {"host": host, "port": port, "fingerprint": self.fingerprint}
             if install := s.get("install"):
                 runner.match_steps(install)
+        if not s.get("address"):
+            # What a look at copies the Provisionador did not finish left; «Dirección» asks again.
+            with contextlib.suppress(Unreachable, OSError):
+                self.suite.close_copies_view()
         if install and runner.unfinished(install):
             runner.log(self.state, runner.RESUMED)
             self.run_install(
@@ -482,6 +488,9 @@ class Provisionador:
             "motto": brand.MOTTO,
             "centre": state.get("centre"),
             "address": self.address(state),
+            # Whether the page asks first for a new install or a copy: on a test build alone, until the wizard restores
+            # the copy it opened (#428).
+            "copies": self.suite.test_build,
             "components": list(components.chosen(self.suite.hardware()).values()),
             "apps": [
                 app["name"] for app in apps.MANIFEST if app["id"] not in apps.OPTIONAL
@@ -545,6 +554,9 @@ class Provisionador:
             if centre is None:
                 return 409, {"error": NO_CENTRE}
             if not s.get("address"):
+                if self.copies_lock.locked():
+                    return 409, {"error": copies.BUSY}
+                self.suite.close_copies_view()
                 name = self.name(centre["code"])
                 try:
                     claimed = self.suite.claim(centre["code"], name)
@@ -555,6 +567,58 @@ class Provisionador:
                 self.suite.publish(lan_ip())
                 s["address"] = {"name": claimed}
         return 200, {"address": self.address(self.state.read())}
+
+    def get_copies(self, query, body):
+        """GET /api/copies, «Restaurar una copia»: where the copies may be, each disk of the server besides the system
+        disk, with why it cannot be read when it cannot, and the backup folder of a server like this one."""
+        return 200, {
+            "disks": [
+                {**disk, "reasons": {"copies": disks.reasons(disk)["backups"]}}
+                for disk in self.suite.disks()
+                if not disk["system"]
+            ],
+            "folder": steps_backups.BACKUP_FOLDER,
+        }
+
+    def post_copies(self, query, body):
+        """POST /api/copies {"place": {"disk": id} | {"folder": path}, "key": the copies' key}: the copies there, newest
+        first, each with its time and the bytes it takes restored, and the suite they are of: its address and, when
+        the register has its DEIS code, its establishment. The key is kept nowhere: it goes to Borg and to AIO's own
+        test, and AIO forgets it before the answer. Only before the server has an address of its own."""
+        place, key = body.get("place"), body.get("key")
+        if not isinstance(place, dict) or place.keys() not in ({"disk"}, {"folder"}):
+            return 400, {"error": copies.NO_PLACE}
+        [(kind, where)] = place.items()
+        if not isinstance(where, str) or kind == "folder" and not where.startswith("/"):
+            return 400, {"error": copies.NO_PLACE}
+        if not (isinstance(key, str) and key.strip()):
+            return 400, {"error": copies.NO_KEY}
+        if not self.copies_lock.acquire(blocking=False):
+            return 409, {"error": copies.BUSY}
+        try:
+            with self.state.change() as s:  # once an address being claimed is stored
+                if s.get("address") or "install" in s:
+                    return 409, {"error": copies.STARTED}
+            folders = ("",)
+            if kind == "disk":
+                where = next(
+                    (disk for disk in self.suite.disks() if disk["id"] == where), None
+                )
+                if where is None:
+                    return 400, {"error": copies.DISK_GONE}
+                if reason := disks.reasons(where)["backups"]:
+                    return 400, {"error": copies.UNFIT.format(reason)}
+                folders = (steps_backups.COPIES, steps_backups.BACKUP_FOLDER[1:])
+            opened = copies.opened(self.suite, where, folders, key.strip())
+        except copies.Unopened as why:
+            return 400, {"error": str(why)}
+        except (Unreachable, OSError) as error:
+            print(f"copies: {error}", file=sys.stderr)
+            return 503, {"error": copies.NOT_OPENED}
+        finally:
+            self.copies_lock.release()
+        row = self.register.by_code.get(opened.pop("code"))
+        return 200, {**opened, "centre": row and deis.establishment(row)}
 
     def get_storage(self, query, body):
         """GET /api/storage, «Almacenamiento»: the server's disks as the suite port reads them now, each with what it
@@ -965,6 +1029,8 @@ class Provisionador:
         ("GET", "/api/establishments"): get_establishments,
         ("POST", "/api/centre"): post_centre,
         ("POST", "/api/address"): post_address,
+        ("GET", "/api/copies"): get_copies,
+        ("POST", "/api/copies"): post_copies,
         ("GET", "/api/storage"): get_storage,
         ("POST", "/api/storage"): post_storage,
         ("POST", "/api/teams"): post_teams,
@@ -981,7 +1047,7 @@ class Provisionador:
         """The route's answer; an outage of the suite's services is answered in Spanish, and the state stays as it
         was."""
         route = self.ROUTES.get((method, path))
-        if route is None:
+        if route is None or path == "/api/copies" and not self.suite.test_build:
             return 404, {"error": "Ruta desconocida."}
         try:
             return route(self, query, body)

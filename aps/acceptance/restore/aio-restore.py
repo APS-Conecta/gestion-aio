@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-FileCopyrightText: 2026 APS Conecta
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""The restore run's second server (run.sh restore), right after the one command, as the manual's «Restaurar una copia
+"""The restore run's second server (run.sh restore), once open-copies looked at the copies in the wizard, as the manual's «Restaurar una copia
 de seguridad» has the operator restore before the wizard reaches «Dirección». AIO's page shows a new passphrase, which
 signs in. «Restaurar una instancia anterior de AIO desde una copia de seguridad» takes the first server's repository on
 the runner and its encryption password; their test fails until the runner authorizes the new AIO key the page shows,

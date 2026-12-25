@@ -39,6 +39,44 @@
       <p id="locked-message"></p>
     </section>
 
+    <section id="inicio" hidden>
+      <h1>¿Qué harás en este servidor?</h1>
+      <p class="lead">Elige «Restaurar una copia» si este servidor reemplaza a otro que ya tenía APS Conecta Gestión y
+        tienes su hoja de recuperación.</p>
+      <div class="actions">
+        <button type="button" class="primary" id="new-install">Instalación nueva</button>
+        <button type="button" id="restore">Restaurar una copia</button>
+      </div>
+    </section>
+
+    <section id="copias" hidden>
+      <h1>Restaurar una copia</h1>
+      <p class="lead">Ten a mano la hoja de recuperación: dice dónde están las copias y la clave que las abre. El asistente
+        solo las lee: no cambia nada en el disco ni en la carpeta.</p>
+      <form id="copies" method="post" autocomplete="off">
+        <fieldset class="remote">
+          <legend>Dónde están las copias</legend>
+          <ul class="progress" id="copies-disks" aria-label="Discos conectados a este servidor"></ul>
+          <ul class="progress">
+            <li><label><input type="radio" name="copies" value="folder"><strong>Una carpeta de este servidor</strong></label></li>
+          </ul>
+          <label id="copies-folder-field" hidden>Carpeta<input id="copies-folder" spellcheck="false"></label>
+        </fieldset>
+        <label class="copies-key">Clave de las copias<input id="copies-key" autocomplete="off" autocapitalize="none" spellcheck="false"></label>
+        <div class="actions">
+          <button type="submit" class="primary" id="copies-look">Buscar las copias</button>
+          <button type="button" id="copies-disks-again">Volver a buscar discos</button>
+          <button type="button" id="copies-back">Volver</button>
+        </div>
+      </form>
+      <p class="message" id="copies-status" role="status"></p>
+      <div id="copies-found" hidden>
+        <h2>Copias que se pueden restaurar</h2>
+        <p id="copies-of"></p>
+        <ul class="progress" id="copies-list" aria-label="Copias que se pueden restaurar"></ul>
+      </div>
+    </section>
+
     <section id="centro" hidden>
       <h1>Centro</h1>
       <p class="lead">Busca tu establecimiento en el registro DEIS<span id="register-date"></span>. Luego

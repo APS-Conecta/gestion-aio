@@ -1,0 +1,177 @@
+# SPDX-FileCopyrightText: 2026 APS Conecta
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""«Restaurar una copia»: what the wizard says of the copies AIO's Borg made, or why it cannot open them. The suite port
+brings them within reach without writing on their disk; this module looks at the folder, reads the repository with
+Borg's own code in the thin Borg image, and tells its failures apart.
+
+The dates, the sizes and the establishment come from the repository itself. Borg keeps each copy's size in the copy's
+own record, and the newest copy's configuration.json holds the suite's address and, in the credential of that address,
+the DEIS code. AIO's own list has only the dates, and `borg info`, the command that prints sizes, walks every file of
+every copy."""
+
+import json
+import re
+import sys
+
+BORG = "borg"  # AIO's repository, in the backup destination's folder
+# Who writes to a repository: Borg's exclusive lock, and the file AIO's backup container obeys (backupscript.sh).
+LOCKS = ("lock.exclusive", "aio-lockfile")
+NAME = re.compile(
+    r"([0-9]{4})([0-9]{2})([0-9]{2})_([0-9]{2})([0-9]{2})([0-9]{2})-nextcloud-aio"
+)  # in UTC
+ADDRESS = re.compile(r"[a-z0-9.-]{1,253}")
+MOST = 366  # copies listed, newest first: more than AIO's retention keeps
+
+NO_PLACE = "Elige dónde están las copias: un disco o una carpeta de este servidor, escrita desde «/»."
+DISK_GONE = "Ese disco ya no está en el servidor. Conéctalo y presiona «Volver a buscar discos»."
+UNFIT = "Ese disco no se puede leer aquí: {}."
+NO_KEY = "Escribe la clave de las copias, que está en la hoja de recuperación."
+BUSY = "El asistente está abriendo unas copias. Espera a que termine."
+STARTED = "Este servidor ya tiene su dirección: las copias se abren antes, en un servidor sin instalar."
+EMPTY = (
+    "Ahí no hay ninguna copia: la carpeta no existe, está vacía o nunca se completó una copia en ella. Revisa en la hoja "
+    "de recuperación el disco y la carpeta, y que el disco conectado sea el de las copias."
+)
+OTHER = (
+    "Ahí hay archivos, pero no son copias de APS Conecta Gestión: los guardó otro programa u otro sistema. Revisa en la "
+    "hoja de recuperación el disco y la carpeta."
+)
+WRONG_KEY = (
+    "La clave no abre estas copias. Escríbela tal como está en la hoja de recuperación, y revisa que la hoja y las copias "
+    "sean de la misma instalación."
+)
+LOCKED = (
+    "Las copias están en uso: otro servidor está guardando una copia en ellas, o la última se cortó antes de terminar. "
+    "Si el servidor anterior sigue encendido, espera a que termine y vuelve a intentarlo; si ya no funciona, contacta a "
+    "APS Conecta. El asistente no quita ese bloqueo."
+)
+BY_HAND = (
+    "La página de AIO de este servidor ya abrió o restauró unas copias. Continúa en ella como explica el manual, o usa "
+    "otro servidor."
+)
+NOT_OPENED = (
+    "Este servidor no pudo abrir las copias. Revisa que el disco siga conectado, que haya internet y que Docker esté en "
+    "marcha, y vuelve a intentarlo; si vuelve a ocurrir, contacta a APS Conecta."
+)
+UNREADABLE = (
+    "Son copias hechas con Borg, pero no se pudieron leer: el disco o las copias pueden estar dañados. Revisa la "
+    "conexión del disco y vuelve a intentarlo; si vuelve a ocurrir, contacta a APS Conecta."
+)
+# Borg's exit codes, as its errors name them (exit_mcode), and what each means for the operator: the wrong passphrase;
+# another program's repository (an Attic one, none at all, a format AIO's Borg does not read); and a key kept outside the
+# repository, where AIO never keeps it.
+WHY = {52: WRONG_KEY, 11: OTHER, 15: OTHER, 16: OTHER, 42: OTHER}
+
+# In the thin Borg image, with the passphrase in BORG_PASSPHRASE: the repository $argv[1]'s copies with their sizes and,
+# from the newest one, the suite's address and DEIS code, as JSON. The rest of configuration.json, secrets all of it,
+# stays in the container. It reads that copy's file list up to configuration.json, and one record of every other copy.
+READ = r"""
+import json, re, sys
+from borg.archive import Archive
+from borg.helpers import Error, Manifest
+from borg.logger import setup_logging
+from borg.repository import Repository
+
+path, name, config, most = sys.argv[1:]
+setup_logging()
+try:
+    with Repository(path) as repository:
+        manifest, key = Manifest.load(repository, Manifest.NO_OPERATION_CHECK)
+        copies = {
+            found: Archive(repository, key, manifest, found)
+            for found in sorted(
+                (found for found in manifest.archives if re.fullmatch(name, found)),
+                reverse=True,
+            )[: int(most)]
+        }
+        held = {}
+        for newest in list(copies.values())[:1]:
+            for item in newest.iter_items(lambda item: item.path == config):
+                chunks = [chunk.id for chunk in item.chunks]
+                held = json.loads(b"".join(newest.pipeline.fetch_many(chunks)))
+                break
+        print(json.dumps({
+            "archives": len(manifest.archives),
+            "copies": [[found, copy.metadata.get("size")] for found, copy in copies.items()],
+            "address": held.get("domain"),
+            "code": held.get("secrets", {}).get("ACMEDNS_USERNAME"),
+        }))
+except Error as error:
+    print(error.get_message(), file=sys.stderr)
+    sys.exit(error.exit_mcode)
+"""
+CONFIG = "nextcloud_aio_volumes/nextcloud_aio_mastercontainer/data/configuration.json"
+
+
+class Unopened(Exception):
+    """The copies cannot be opened; the Spanish message says why."""
+
+
+def opened(suite, place, folders, key):
+    """The copies the place holds, as `found` gives them, once Borg read them with the key and AIO's own test opened
+    them too; Unopened, or Unreachable when this server could not look."""
+    with suite.copies_view(place, folders) as folder:
+        try:
+            look(folder)
+        except OSError as error:
+            print(f"copies: {error}", file=sys.stderr)
+            raise Unopened(UNREADABLE) from error
+        read = found(*suite.read_copies(folder, key))
+        suite.test_copies(folder, key)
+    return read
+
+
+def look(folder):
+    """Unopened unless the folder, a Path, holds a Borg repository that nobody is writing to. Borg alone cannot say it:
+    every AIO signs its locks as the same host (BORG_HOST_ID), so AIO's Borg takes another server's lock for a dead one
+    of its own and removes it."""
+    held = {path.name for path in folder.iterdir()} - {"lost+found"}
+    repository = folder / BORG
+    unused = repository.is_dir() and not any(repository.iterdir())
+    if not held or held == {BORG} and unused:
+        raise Unopened(EMPTY)
+    config = repository / "config"
+    mark = b"[repository]"
+    if not config.is_file():
+        raise Unopened(OTHER)
+    with config.open("rb") as text:
+        if text.read(len(mark)) != mark:
+            raise Unopened(OTHER)
+    if any((repository / lock).exists() for lock in LOCKS):
+        raise Unopened(LOCKED)
+
+
+def reading(repository):
+    """The command that reads the repository in the thin Borg image."""
+    return ("python3", "-c", READ, repository, NAME.pattern, CONFIG, str(MOST))
+
+
+def found(code, printed):
+    """What `reading` found, by its exit code and what it printed: the copies, newest first, each with the archive's
+    name, its time and the bytes it takes restored, and the suite's address and DEIS code; Unopened otherwise. Nothing of
+    it is taken as ours before it looks like ours: any other text or type is another system's."""
+    if code:
+        raise Unopened(WHY.get(code, UNREADABLE))
+    read = json.loads(printed)
+    if not read["archives"]:
+        raise Unopened(EMPTY)
+    address, code = read["address"], read["code"]
+    if not (
+        read["copies"]
+        and isinstance(address, str)
+        and ADDRESS.fullmatch(address)
+        and isinstance(code, str)
+    ):
+        raise Unopened(OTHER)
+    return {
+        "copies": [
+            {
+                "archive": name,
+                "time": "{}-{}-{}T{}:{}:{}Z".format(*NAME.fullmatch(name).groups()),
+                "size": size if isinstance(size, int) else None,
+            }
+            for name, size in read["copies"]
+        ],
+        "address": address,
+        "code": code,
+    }

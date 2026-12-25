@@ -1,11 +1,13 @@
 # SPDX-FileCopyrightText: 2026 APS Conecta
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """The real suite port's answers to the name service's refusals and outages, with urlopen patched (and docker exec,
-where a restored AIO holds the claim's credential)."""
+where a restored AIO holds the claim's credential); and what it does on the server to look at copies, with every command
+answered by a stand-in for the server."""
 
 import contextlib
 import io
 import json
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -14,6 +16,7 @@ from pathlib import Path
 from typing import ClassVar
 from unittest import mock
 
+import copies
 import suite
 
 
@@ -39,11 +42,14 @@ def refusal(code):
     )
 
 
-class NameServiceAnswers(unittest.TestCase):
+class PortTest(unittest.TestCase):
+    """The real suite port, over a throwaway folder."""
+
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        services = Path(tmp.name) / "services.json"
+        self.folder = Path(tmp.name)
+        services = self.folder / "services.json"
         services.write_text(
             json.dumps(
                 {
@@ -54,8 +60,10 @@ class NameServiceAnswers(unittest.TestCase):
             ),
             encoding="utf-8",
         )
-        self.suite = suite.Suite(services, Path(tmp.name) / "name-service.json")
+        self.suite = suite.Suite(services, self.folder / "name-service.json")
 
+
+class NameServiceAnswers(PortTest):
     def call(self, path, outcome):
         with (
             mock.patch("suite.urllib.request.urlopen", side_effect=outcome),
@@ -227,6 +235,285 @@ class NameServiceAnswers(unittest.TestCase):
             self.assertEqual(
                 self.message("/claim", outcome), suite.UNREACHABLE, outcome
             )
+
+
+class Machine:
+    """A server without the suite, as the port's commands see it: what is mounted, the containers there and the files of
+    AIO's data folder. A mount shows its source's files; mounted again elsewhere, they are the layer's own copy."""
+
+    def __init__(self, config=None):
+        self.mounts = {}  # what is mounted at each folder: the words of its `mount`
+        self.containers = {}  # the environment of each container
+        self.aio = {} if config is None else {suite.AIO_CONFIG: json.dumps(config)}
+        self.ran = []  # each command, as the process list shows it
+        self.fails = ()  # the words of a command that fails
+        self.ended = 0  # how AIO's backup container ends
+
+    def run(self, command, **kwargs):
+        command = [str(word) for word in command]
+        self.ran.append(command)
+        code, out = 0, ""
+        if self.fails and all(word in command for word in self.fails):
+            code = 32
+        elif command[0] == "mount":
+            self.mount(command)
+        elif command[0] == "umount":
+            del self.mounts[command[1]]
+            for path in Path(command[1]).iterdir():
+                shutil.rmtree(path) if path.is_dir() else path.unlink()
+        elif command[0] == "mountpoint":
+            code = int(command[-1] not in self.mounts)
+        elif command[:2] == ["docker", "ps"]:
+            name = command[-1].removeprefix("name=^").removesuffix("$")
+            out = "id\n" if name in self.containers else ""
+        elif command[:2] == ["docker", "rm"]:
+            del self.containers[command[-1]]
+        elif command[:2] == ["docker", "run"]:
+            code, out = self.borg(command, kwargs["env"])
+        elif command[:2] == ["docker", "wait"]:
+            out = f"{self.ended}\n"
+        elif command[:2] == ["docker", "exec"]:
+            out = self.mastercontainer(
+                command[command.index(suite.MASTERCONTAINER) + 1 :]
+            )
+        return subprocess.CompletedProcess(command, code, out, "")
+
+    def mount(self, command):
+        source = command[-2]
+        if "overlay" in command:
+            source = command[4].split(",")[0].removeprefix("lowerdir=")
+        elif source.startswith("/dev/"):
+            source = self.disk
+        shutil.copytree(source, command[-1], dirs_exist_ok=True)
+        self.mounts[command[-1]] = command[1:-1]
+
+    def borg(self, command, env):
+        self.passphrase = env["BORG_PASSPHRASE"]
+        return 0, "{}"
+
+    def mastercontainer(self, words):
+        if words[0] == "sh":
+            return "kept\n" if suite.AIO_CONFIG in self.aio else ""
+        if words[0] == "cat":
+            return self.aio.get(words[1], "the authority")
+        if words[0] == "rm":
+            for path in words[2:]:
+                self.aio.pop(path, None)
+        elif words[-1] == suite.SET_UP:
+            self.aio.setdefault(suite.AIO_CONFIG, json.dumps({"password": "frase"}))
+        elif words[-1] == suite.FORGET_COPIES:
+            self.containers.pop(suite.BORGBACKUP, None)
+            config = json.loads(self.aio[suite.AIO_CONFIG])
+            config.pop("borg_restore_password", None)
+            self.aio[suite.AIO_CONFIG] = json.dumps(config)
+        return ""
+
+
+class CopiesView(PortTest):
+    """Where the wizard looks at copies: their disk or folder read-only, nothing left when the look ends, fails or is cut
+    short, and their key in no command line."""
+
+    KEY = "clave-inventada-de-las-copias"
+    DISK: ClassVar[dict] = {
+        "id": "copias",
+        "device": "/dev/copias",
+        "filesystem": "ext4",
+        "mounted": None,
+    }
+
+    def setUp(self):
+        super().setUp()
+        self.place = self.folder / "disco"
+        self.copies = self.place / "aps-conecta" / "copias"
+        (self.copies / copies.BORG).mkdir(parents=True)
+        self.view = self.folder / "view"
+        self.stderr = io.StringIO()
+        images = self.folder / "images.lock"
+        images.write_text("ghcr.io/aps-conecta/gestion-borgbackup@sha256:0\n")
+        self.new_server()
+        for patched in (
+            mock.patch("suite.VIEW", self.view),
+            mock.patch("suite.IMAGES", images),
+            mock.patch(
+                "suite.subprocess.run", lambda *a, **k: self.machine.run(*a, **k)
+            ),
+            mock.patch("suite.AioPage", lambda *_: self.page()),
+            mock.patch("sys.stderr", self.stderr),
+        ):
+            patched.start()
+            self.addCleanup(patched.stop)
+
+    def new_server(self, config=None):
+        self.machine = Machine(config)
+        self.machine.disk = self.place
+
+    def page(self):
+        """AIO's page, whose test makes AIO's backup container and writes what AIO then holds of the copies."""
+        page = mock.Mock()
+
+        def post(path, form, **_):
+            aio = self.machine.aio
+            if path == "/api/configuration":
+                config = json.loads(aio[suite.AIO_CONFIG])
+                aio[suite.AIO_CONFIG] = json.dumps({**config, **form})
+            else:
+                self.machine.containers[suite.BORGBACKUP] = {"key": self.KEY}
+                aio[f"{suite.AIO_DATA}/backup_archives.list"] = "the copies"
+                aio[f"{suite.AIO_DATA}/backupsecret"] = "AIO's own"
+
+        page.post.side_effect = post
+        return page
+
+    def assert_nothing_left(self):
+        self.assertEqual((self.machine.mounts, self.machine.containers), ({}, {}))
+        self.assertFalse(self.view.exists())
+
+    def mounted(self):
+        """How each folder of the view is mounted, by its name."""
+        return {Path(at).name: how for at, how in self.machine.mounts.items()}
+
+    def test_a_disk_nobody_mounted_is_mounted_read_only_under_a_layer_that_takes_the_writes(
+        self,
+    ):
+        for kind, options in (
+            ("ext4", "ro,noload"),
+            ("xfs", "ro,norecovery"),
+            ("btrfs", "ro,nologreplay"),
+        ):
+            with self.suite.copies_view({**self.DISK, "filesystem": kind}):
+                self.assertEqual(
+                    self.mounted()["from"], ["-t", kind, "-o", options, "/dev/copias"]
+                )
+            self.assert_nothing_left()
+        with self.suite.copies_view(self.DISK, ("aps-conecta/copias", "otra")) as seen:
+            layer = self.mounted()["copies"]
+            self.assertIn(
+                f"lowerdir={self.view}/from/aps-conecta/copias,upperdir={self.view}/upper,workdir={self.view}/work",
+                layer,
+            )
+            self.assertTrue((seen / copies.BORG).is_dir())
+        self.assert_nothing_left()
+
+    def test_a_mounted_disk_and_a_folder_are_seen_read_only_through_a_bind(self):
+        for place in ({**self.DISK, "mounted": str(self.copies)}, str(self.copies)):
+            with self.suite.copies_view(place):
+                self.assertEqual(
+                    self.mounted()["from"], ["--bind", "-o", "ro", str(self.copies)]
+                )
+            self.assert_nothing_left()
+
+    def test_a_folder_that_is_not_there_holds_no_copy(self):
+        for place, folders in (
+            (str(self.folder / "no-existe"), ("",)),
+            (self.DISK, ("otra",)),
+        ):
+            with (
+                self.assertRaisesRegex(copies.Unopened, "no hay ninguna copia"),
+                self.suite.copies_view(place, folders),
+            ):
+                self.fail("a view of nothing")
+            self.assert_nothing_left()
+
+    def test_nothing_stays_when_the_look_fails_or_a_mount_does(self):
+        with self.assertRaises(ZeroDivisionError), self.suite.copies_view(self.DISK):
+            self.suite.test_copies(self.view / "copies", self.KEY)
+            raise ZeroDivisionError
+        self.assert_nothing_left()
+        for fails in (("mount", "ext4"), ("mount", "overlay")):
+            self.machine.fails = fails
+            with (
+                self.assertRaises(suite.Unreachable),
+                self.suite.copies_view(self.DISK),
+            ):
+                self.fail("a view of nothing")
+            self.assert_nothing_left()
+
+    def cut_short(self, at):
+        """A look whose Provisionador was killed while the command or AIO's page's path `at` ran."""
+        view = self.suite.copies_view(self.DISK)
+        seen = view.__enter__()
+        self.addCleanup(setattr, view, "gen", None)
+        if at == "read":
+            self.machine.containers[suite.READER] = {}
+            return
+        page = self.page()
+        answer = page.post.side_effect
+
+        def killed(path, form, **options):
+            answer(path, form, **options)
+            if path == at:
+                raise KeyboardInterrupt
+
+        page.post.side_effect = killed
+        with (
+            mock.patch("suite.AioPage", lambda *_: page),
+            self.assertRaises(KeyboardInterrupt),
+        ):
+            self.suite.test_copies(seen, self.KEY)
+
+    def test_a_look_cut_short_leaves_nothing_once_the_provisionador_starts_again(self):
+        for at in ("read", "/api/configuration", "/api/docker/backup-test"):
+            with self.subTest(at):
+                self.new_server()
+                self.cut_short(at)
+                self.assertTrue(self.machine.mounts)
+                self.suite.close_copies_view()
+                self.assert_nothing_left()
+                self.assertEqual(self.machine.aio, {})
+
+    def test_aio_still_at_its_test_is_restarted_before_its_container_goes(self):
+        restart = ["docker", "restart", suite.MASTERCONTAINER]
+        self.cut_short("/api/docker/backup-test")
+        self.suite.close_copies_view()
+        remove = ["docker", "rm", "--force", suite.BORGBACKUP]
+        self.assertLess(self.machine.ran.index(restart), self.machine.ran.index(remove))
+        self.new_server()
+        with self.suite.copies_view(self.DISK) as seen:
+            self.suite.test_copies(seen, self.KEY)
+        self.assertNotIn(restart, self.machine.ran, "a test that ended")
+
+    def test_aio_forgets_the_copies_and_keeps_what_it_held_before(self):
+        with self.suite.copies_view(self.DISK) as seen:
+            self.suite.test_copies(seen, self.KEY)
+            self.assertIn(self.KEY, self.machine.aio[suite.AIO_CONFIG])
+        self.assertEqual(self.machine.aio, {}, "an AIO never set up is new again")
+        self.new_server({"password": "la-que-anotó"})
+        with self.suite.copies_view(self.DISK) as seen:
+            self.suite.test_copies(seen, self.KEY)
+        config = json.loads(self.machine.aio[suite.AIO_CONFIG])
+        self.assertEqual(config["password"], "la-que-anotó")
+        self.assertNotIn(self.KEY, json.dumps(self.machine.aio))
+        self.assertNotIn(f"{suite.AIO_DATA}/backup_archives.list", self.machine.aio)
+
+    def test_a_look_that_never_reached_aio_leaves_it_alone(self):
+        with self.suite.copies_view(self.DISK):
+            pass
+        self.assertFalse([command for command in self.machine.ran if "exec" in command])
+
+    def test_a_restore_begun_by_hand_on_aios_page_is_left_as_it_is(self):
+        self.machine.containers[suite.BORGBACKUP] = {}
+        with (
+            self.assertRaisesRegex(copies.Unopened, "La página de AIO"),
+            self.suite.copies_view(self.DISK),
+        ):
+            self.fail("a view beside the restore")
+        self.assertIn(suite.BORGBACKUP, self.machine.containers)
+        self.assertEqual(self.machine.mounts, {})
+
+    def test_aios_test_that_fails_is_not_taken_for_an_opened_copy(self):
+        with self.suite.copies_view(self.DISK) as seen:
+            self.machine.ended = 1
+            with self.assertRaises(suite.Unreachable):
+                self.suite.test_copies(seen, self.KEY)
+        self.assert_nothing_left()
+
+    def test_the_key_is_in_no_command_line_and_no_log(self):
+        with self.suite.copies_view(self.DISK) as seen:
+            self.assertEqual(self.suite.read_copies(seen, self.KEY), (0, "{}"))
+            self.suite.test_copies(seen, self.KEY)
+        self.assertEqual(self.machine.passphrase, self.KEY)
+        self.assertNotIn(self.KEY, json.dumps(self.machine.ran))
+        self.assertNotIn(self.KEY, self.stderr.getvalue())
 
 
 if __name__ == "__main__":
