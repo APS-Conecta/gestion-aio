@@ -4,9 +4,13 @@
 # Puts Nextcloud's own release <version> in the place of the server's code in <folder>, AIO's /usr/src/nextcloud, only
 # if the key in <key file> with that <fingerprint> signed the archive and it is that version. What AIO's image adds
 # stays: its app, its config files, custom_apps and data. Only files that differ are written, to keep the layer small.
+# A server newer than <version> is refused and left as it is: a base image that moves ahead of it fails the build.
 # Usage: server-release.sh <version> <key file> <fingerprint> <folder>
 set -euo pipefail
 version=$1 key=$2 fingerprint=$3 folder=$4
+held="$(grep -F "\$OC_VersionString = " "$folder/version.php" | cut -d "'" -f 2)"
+[ "$(printf '%s\n' "$held" "$version" | sort -V | tail -n 1)" = "$version" ] \
+  || { echo "the server is Nextcloud $held, newer than $version" >&2; exit 1; }
 work="$(mktemp -d)"
 export GNUPGHOME="$work"
 trap 'gpgconf --kill all; rm -rf "$work"' EXIT
