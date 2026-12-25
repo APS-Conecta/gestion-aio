@@ -35,6 +35,9 @@
 https://:8080 {
     import headers.Caddyfile
 
+	# The suite's token-checked routes are answered on the private listener below, never on this published port.
+	respond /api/aps/* 404
+
 	root * /var/www/docker-aio/php/public
 	php_fastcgi unix//run/php.sock
 	file_server
@@ -44,4 +47,16 @@ https://:8080 {
 		get_certificate http http://127.0.0.1:9876/certificate
 		issuer internal
 	}
+}
+
+# The suite's token-checked routes, in plain HTTP on a port the server does not publish: only containers on AIO's
+# Docker network reach it, and it serves nothing else.
+http://:8081 {
+	root * /var/www/docker-aio/php/public
+
+	handle /api/aps/* {
+		php_fastcgi unix//run/php.sock
+	}
+
+	respond 404
 }
