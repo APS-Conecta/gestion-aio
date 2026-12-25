@@ -25,6 +25,7 @@ VOLUMES = (
 AIO = "/nextcloud_aio_volumes/nextcloud_aio_"
 DATA = f"{AIO}nextcloud_data"
 RECORDING = f"{DATA}/ia-grabaciones/files/1/1.wav"
+FAILED = f"{AIO}mastercontainer/release-before/failed"
 AUTHORITY = f"{AIO}mastercontainer/caddy-internal/root.crt"
 RECORD = f"{AIO}mastercontainer/release-before/record"
 REPOSITORY = "/mnt/borgbackup/borg"
@@ -44,6 +45,7 @@ mkdir -p {os.path.dirname(RECORDING)} {os.path.dirname(AUTHORITY)} {os.path.dirn
 echo meeting > {RECORDING}
 echo authority > {AUTHORITY}
 echo release > {RECORD}
+echo digest > {FAILED}
 echo after > {DATA}/ana/acta.txt
 echo after > {DATA}/ana/later.txt
 """
@@ -101,6 +103,7 @@ class Restore(unittest.TestCase):
                 self.assertEqual(self.sh(f"ls {DATA}/ana"), "acta.txt\n")
                 self.assertEqual(self.sh(f"cat {AUTHORITY}"), "authority\n")
                 self.assertEqual(self.sh(f"cat {RECORD}"), "release\n")
+                self.assertEqual(self.sh(f"cat {FAILED}"), "digest\n")
                 self.assertEqual(
                     self.sh(f"cat {RECORDING} || echo deleted"), "meeting\n"
                 )

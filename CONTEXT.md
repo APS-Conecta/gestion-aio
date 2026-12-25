@@ -67,7 +67,9 @@ ventana nocturna and with no wizard. A night whose backup fails updates nothing:
 or, when that start fails because the mastercontainer is already newer, on the ones the mastercontainer names. After
 each good backup, before anything is replaced, the server records the Suite release it ran and that backup, and keeps
 that release's images until the next good night, so that going back needs no internet
-(`Containers/mastercontainer/release-before.sh`). AIO's Nextcloud start still updates every app the store offers above the
+(`Containers/mastercontainer/release-before.sh`). A release marked there as failed on this server is skipped: the nights
+make their backup and start the suite as it is, and the administrators' notice says why, until the channel names a newer
+release. AIO's Nextcloud start still updates every app the store offers above the
 installed version, so the store gate (aps/gates/store.py) fails while the store offers the id of any app of ours
 (own, fork or «IA») above its pin in aps/pins.json. Rerunning the one command with a newer release starts the same
 update at once. An

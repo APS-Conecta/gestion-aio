@@ -100,6 +100,16 @@ if [ "$CHECK_BACKUP" != 1 ] && { [ "$BACKED_UP" != 1 ] || [ ! -f "$NIGHT_STATE" 
     tell_page night
 fi
 
+# APS: no update to a release that failed on this server (release-before.sh): the suite comes back on the images it ran before, and Nextcloud
+# updates its apps as on any night
+export UPDATE_HELD_BACK=''
+if [ "$AUTOMATIC_UPDATES" = 1 ] && failed_release_next; then
+    echo "The channel names the release that failed on this server, or cannot be read: tonight's update is held back."
+    UPDATE_HELD_BACK="failed-release"
+    AUTOMATIC_UPDATES=0
+    START_CONTAINERS=1
+fi
+
 # Execute the backup itself and some related tasks (also stops the containers)
 export BACKUP_FAILED=''
 if [ "$DAILY_BACKUP" = 1 ] && [ "$BACKED_UP" != 1 ]; then
@@ -128,10 +138,9 @@ fi
 
 # APS: no update without tonight's good backup: the suite comes back on the images it ran before, the mastercontainer's
 # own included. Without the lock file Nextcloud starts with its apps' updates off.
-export UPDATE_HELD_BACK=''
-if [ -n "$BACKUP_FAILED" ] && [ "$AUTOMATIC_UPDATES" = 1 ]; then
+if [ -n "$BACKUP_FAILED" ] && { [ "$AUTOMATIC_UPDATES" = 1 ] || [ -n "$UPDATE_HELD_BACK" ]; }; then
     echo "The backup failed: tonight's update is held back."
-    UPDATE_HELD_BACK=1
+    UPDATE_HELD_BACK="${UPDATE_HELD_BACK:-1}"
     AUTOMATIC_UPDATES=0
     START_CONTAINERS=1
     rm -f "/mnt/docker-aio-config/data/daily_backup_running"

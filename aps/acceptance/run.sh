@@ -12,7 +12,8 @@
 # this tree's mastercontainer.sh, under the run-only channel UPGRADE_CHANNEL, which first names the previous release's own
 # master digest in the registry; the channel moves to the candidate's master digest; night.sh runs AIO's nightly job,
 # twice with a backup destination that cannot be written, after which check 18-upgrade finds the images unchanged and,
-# with updates on, the notice that the update was held back; the destination repaired, night.sh runs the job again
+# with updates on, the notice that the update was held back; the destination repaired, a night with the candidate marked
+# as failed on the server makes its backup and updates nothing (#421); the channel moves, night.sh runs the job again
 # and check 18-upgrade finds the server on the candidate's images with its data, and the previous release remembered with
 # its images (#420); 93-server-setting and 94-nextcloud then run on the upgraded server, and after one more night
 # 18-upgrade finds the candidate remembered and the previous release's images gone. Those are that run's last checks: the
@@ -55,9 +56,10 @@
 #                  the candidate's images.lock, seed.py's JSON of what the night must keep, and the previous release
 #   IMAGES_BEFORE  on the upgrade path only: the image each container ran before AIO's nights
 #   NIGHT_AFTER    set on the upgrade path's last check, after the good night that follows the upgrade
+#   FAILED_MARK    set on the upgrade path's night with the channel's release marked as failed: that release's digest
 #   HELD_IMAGES, UPDATES_PAUSED
-#                  on the upgrade path's nights without a backup only: IMAGES_BEFORE, and line 2 of AIO's backup time
-#                  file, empty while updates are on
+#                  on the upgrade path's nights that update nothing only: IMAGES_BEFORE, and, on those without a
+#                  backup, line 2 of AIO's backup time file, empty while updates are on
 # A check never prints a secret, not even to mask it: run.sh masks the ones it knows before the checks run.
 # python3 has Playwright with Chromium (aps-acceptance.yml installs it); browser.py is the one way to open it.
 # Exit 0 passes. A failing check is named in the log, its EVIDENCE gets every container's log and the
@@ -312,9 +314,8 @@ if [ -n "$previous" ]; then
   "$MACHINE" 'sudo tee /opt/aps-conecta/gestion/bootstrap/channel.sh > /dev/null' < aps/bootstrap/mastercontainer.sh
   "$MACHINE" "sudo bash /opt/aps-conecta/gestion/bootstrap/channel.sh keep $UPGRADE_CHANNEL \
     && sudo rm /opt/aps-conecta/gestion/bootstrap/channel.sh"
-  # The run-only channel moves to the candidate under a manifest of its own, so deleting it deletes no release's image.
-  docker buildx imagetools create --annotation "index:org.opencontainers.image.description=run-only channel $UPGRADE_CHANNEL" \
-    --tag "$master:$UPGRADE_CHANNEL" "$(grep -m 1 "^$master@sha256:" "$CANDIDATE_LOCK")"
+  candidate="$(grep -m 1 "^$master@sha256:" "$CANDIDATE_LOCK")"
+  docker buildx imagetools create --tag "$master:$UPGRADE_CHANNEL" "$candidate"
   # Two nights with a backup destination that cannot be written, the first with updates paused: the suite comes back on
   # the images it ran (#409). The previous release's mastercontainer runs this tree's nightly job and notice for them;
   # its update, on the night after the destination is repaired, replaces both. The backup folder is the server's own and
@@ -322,6 +323,7 @@ if [ -n "$previous" ]; then
   for file in Containers/mastercontainer/daily-backup.sh:/daily-backup.sh \
     Containers/mastercontainer/suite-back.sh:/suite-back.sh \
     Containers/mastercontainer/release-before.sh:/release-before.sh \
+    php/src/Cron/ChannelDigest.php:/var/www/docker-aio/php/src/Cron/ChannelDigest.php \
     php/src/Cron/BackupNotification.php:/var/www/docker-aio/php/src/Cron/BackupNotification.php; do
     "$MACHINE" "sudo docker exec -i nextcloud-aio-mastercontainer sh -c 'cat > ${file#*:}'" < "${file%:*}"
   done
@@ -338,6 +340,15 @@ if [ -n "$previous" ]; then
     [ "${#failed[@]}" -eq 0 ] || { echo "failed: ${failed[*]}"; exit 1; }
   done
   "$MACHINE" "sudo chattr -R -i '$destination'"
+  # A good night with the channel's release marked as failed on the server (#421). Then the channel moves to a manifest of
+  # its own, another release for the server though its images are the same: the next night takes it. Deleting the run-only
+  # channel deletes that manifest alone, no release's image.
+  PYTHONPATH=aps/acceptance python3 -c 'import sys, browser; browser.mark_failed(sys.argv[1])' "${candidate#*@}"
+  aps/acceptance/night.sh
+  HELD_IMAGES="$IMAGES_BEFORE" FAILED_MARK="${candidate#*@}" check aps/acceptance/checks/18-upgrade.py
+  [ "${#failed[@]}" -eq 0 ] || { echo "failed: ${failed[*]}"; exit 1; }
+  docker buildx imagetools create --annotation "index:org.opencontainers.image.description=run-only channel $UPGRADE_CHANNEL" \
+    --tag "$master:$UPGRADE_CHANNEL" "$candidate"
   aps/acceptance/night.sh
   check aps/acceptance/checks/18-upgrade.py
   check aps/acceptance/checks/93-server-setting.py
