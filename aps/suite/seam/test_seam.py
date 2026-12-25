@@ -19,8 +19,10 @@ import time
 import unittest
 import xml.etree.ElementTree as ET
 from contextlib import contextmanager, suppress
+from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 from playwright.sync_api import TimeoutError as NoAnswer
 from playwright.sync_api import expect, sync_playwright
@@ -1601,9 +1603,9 @@ OUR_APPS = {
 }
 
 
-class PlaceSeam(BrowserSeam):
-    """«Administración de la suite», the section of Nextcloud's administration settings, and what it asks and records.
-    Its page is the one the thin image carries, built by the same stage of its Dockerfile."""
+class PlacePage(BrowserSeam):
+    """A test class of «Administración de la suite», the section of Nextcloud's administration settings. Its page is the
+    one the thin image carries, built by the same stage of its Dockerfile."""
 
     @classmethod
     def setUpClass(cls):
@@ -1658,6 +1660,12 @@ class PlaceSeam(BrowserSeam):
             user, "automatic-updates", "--request", "PUT", "--data", f"enabled={on}"
         )
 
+    def move(self, start, user="admin"):
+        """The night window moved to `start`, the centre's hour, as the place's page asks for it."""
+        return self.place(
+            user, "night-window", "--request", "PUT", "--data-urlencode", f"start={start}"
+        )  # fmt: skip
+
     def history(self):
         """Each line of the history, newest first, as (who, what)."""
         status, lines = self.place("admin", "history")
@@ -1676,14 +1684,26 @@ class PlaceSeam(BrowserSeam):
             self.aio_address, self.aio_token, self.aio_seen, {**SETTINGS, **answer}
         )
 
-    def test_each_pause_and_resume_leaves_one_history_line_and_one_audit_line(self):
-        self.occ("aps_suite:steps")
-        # As AIO's Nextcloud start does: the audit log takes what admin_audit says below the log's own level.
+    def record_audit(self):
+        """The audit log, empty, as AIO's Nextcloud start sets it: it takes what admin_audit says below the log's own
+        level."""
         self.occ(
             "config:system:set", "log.condition", "apps", "0", "--value=admin_audit"
         )
         self.reload_apache()
         docker("exec", self.name, "rm", "-f", "data/audit.log")
+
+    def changes(self):
+        """Each change AIO was asked for, in order."""
+        return [asked[2] for asked in self.aio_seen if len(asked) == 3]
+
+
+class PlaceSeam(PlacePage):
+    """What «Administración de la suite» asks and records of the updates."""
+
+    def test_each_pause_and_resume_leaves_one_history_line_and_one_audit_line(self):
+        self.occ("aps_suite:steps")
+        self.record_audit()
         name = f"Administradora {secrets.token_hex(4)}"
         admin = self.staff("--group", "admin", "--display-name", name)
         with self.stand_in():
@@ -1792,9 +1812,10 @@ class PlaceSeam(BrowserSeam):
         )
         for user in (self.staff(), jefa):
             with self.subTest(user), self.stand_in():
-                for path in ("version", "aio-settings", "history"):
+                for path in ("version", "aio-settings", "history", "night-window"):
                     self.assertEqual(403, self.place(user, path)[0], path)
                 self.assertEqual(403, self.switch("false", user)[0])
+                self.assertEqual(403, self.move("02:00", user)[0])
                 self.assertEqual([], self.aio_seen)
                 self.assertEqual(403, self.section_status(user))
         self.assertEqual(200, self.section_status("admin"))
@@ -1904,6 +1925,179 @@ class PlaceSeam(BrowserSeam):
                 held[0].fulfill(json={"ocs": {"data": []}})
             page.evaluate("new Promise(requestAnimationFrame)")
             self.assertEqual(1, line.count())
+
+
+WINDOW = "Ventana nocturna (hora de tu centro)"
+CLOSED = "Durante esa hora la suite se cierra y nadie puede usarla"
+CLOCK = "Cuando cambie la hora"
+MONTHS = "enero febrero marzo abril mayo junio julio agosto septiembre octubre noviembre diciembre".split()
+
+
+def utc(local, zone):
+    """The UTC hour at which the clock of `zone` reads `local` today."""
+    offset = datetime.now(ZoneInfo(zone)).utcoffset()
+    return (datetime.strptime(local, "%H:%M") - offset).strftime("%H:%M")
+
+
+def clock_change(start, zone):
+    """The next clock change of `zone` within a year as the place tells it, its date there and the hour the window that
+    starts at `start` moves to, found by asking each hour's offset; None without one."""
+    now = datetime.now(timezone.utc).replace(minute=0, second=0, microsecond=0)
+    before = now.astimezone(ZoneInfo(zone)).utcoffset()
+    for hours in range(1, 366 * 24):
+        at = (now + timedelta(hours=hours)).astimezone(ZoneInfo(zone))
+        if at.utcoffset() != before:
+            moved = (
+                datetime.strptime(start, "%H:%M") + at.utcoffset() - before
+            ).strftime("%H:%M")
+            return {
+                "date": f"{at.day} de {MONTHS[at.month - 1]} de {at.year}",
+                "start": moved,
+            }
+    return None
+
+
+class NightWindowSeam(PlacePage):
+    """The night window an administrator moves, in the centre's own time; AIO and «IA» hold it in UTC."""
+
+    def in_zone(self, zone):
+        self.occ("config:system:set", "default_timezone", f"--value={zone}")
+
+    def held_by_ia(self):
+        return self.occ("config:app:get", "ia", "backup_time", check=False).strip()
+
+    def test_the_window_is_shown_and_moved_in_the_centres_own_time_and_recorded(self):
+        self.occ("aps_suite:steps")
+        self.record_audit()
+        for zone in ("America/Santiago", "America/Punta_Arenas", "Pacific/Easter"):
+            with self.subTest(zone), self.stand_in(daily_backup_time="06:00"):
+                self.in_zone(zone)
+                offset = datetime.now(ZoneInfo(zone)).utcoffset()
+                was = (datetime(2026, 1, 1, 6) + offset).strftime("%H:%M")
+                self.assertEqual(
+                    (200, {"start": was, "clock_change": clock_change(was, zone)}),
+                    self.place("admin", "night-window"),
+                )
+                lines = len(self.history())
+                window = {"start": "23:30", "clock_change": clock_change("23:30", zone)}
+                self.assertEqual((200, window), self.move("23:30"))
+                self.assertEqual((200, window), self.place("admin", "night-window"))
+                self.assertEqual((200, window), self.move("23:30"))
+                self.assertEqual(
+                    [{"daily_backup_time": utc("23:30", zone)}], self.changes()
+                )
+                said = f"Movió la ventana nocturna de las {was} a las 23:30."
+                self.assertEqual(("admin", said), self.history()[0])
+                self.assertEqual(lines + 1, len(self.history()))
+                self.assertIn(("admin", said), self.audited(said))
+        self.assertEqual(3, len(self.audited("Movió la ventana nocturna")))
+        self.assertIsNone(clock_change("23:30", "America/Punta_Arenas"))
+        self.assertIsNotNone(clock_change("23:30", "America/Santiago"))
+
+    def test_ia_holds_the_time_aio_holds_also_while_it_is_off(self):
+        self.in_zone("America/Santiago")
+        with self.stand_in():
+            self.assertEqual(200, self.move("01:00")[0])
+            self.assertEqual("", self.held_by_ia())  # no «IA» on this server
+            self.our_apps()
+            self.reload_apache()
+            self.move("01:00")
+            self.assertEqual(utc("01:00", "America/Santiago"), self.held_by_ia())
+            self.occ("app:disable", "ia")
+            self.move("04:00")
+            self.assertEqual(utc("04:00", "America/Santiago"), self.held_by_ia())
+        with aio_stand_in(self.aio_address, secrets.token_hex(24), []):
+            status, data = self.move("05:00")
+        self.assertEqual(
+            (502, "No se pudo cambiar la configuración de AIO."),
+            (status, data["message"]),
+        )
+        self.assertEqual(utc("04:00", "America/Santiago"), self.held_by_ia())
+        self.assertEqual(2, len(self.history()))
+
+    def test_an_hour_that_is_none_is_refused_and_asks_aio_nothing(self):
+        with self.stand_in():
+            for start in ("24:00", "23:60", "2:00", "02:00\n", "", "ahora"):
+                with self.subTest(start):
+                    self.assertEqual(400, self.move(start)[0])
+            self.assertEqual(
+                400, self.place("admin", "night-window", "--request", "PUT")[0]
+            )
+            self.assertEqual([], self.aio_seen)
+
+    def test_without_the_daily_backup_there_is_no_window(self):
+        off = {"daily_backup_time": "", "automatic_updates": False}
+        with self.stand_in(**off, daily_backup=False):
+            self.assertEqual(
+                (200, {"start": None, "clock_change": None}),
+                self.place("admin", "night-window"),
+            )
+            page = self.open_place()
+            page.get_by_text("Sin ella no hay ventana nocturna.").wait_for()
+            self.assertEqual(0, page.get_by_role("combobox", name=WINDOW).count())
+
+    def test_an_administrator_moves_the_window_on_the_page_with_the_keyboard_alone(
+        self,
+    ):
+        self.in_zone("America/Santiago")
+        was = (
+            datetime(2026, 1, 1, 6)
+            + datetime.now(ZoneInfo("America/Santiago")).utcoffset()
+        ).strftime("%H:%M")
+        with self.stand_in():
+            page = self.open_place()
+            window = page.get_by_role("combobox", name=WINDOW)
+            chosen = page.locator("#aps-suite .night-window")
+            expect(chosen).to_contain_text(f"{was}–{int(was[:2]) + 1:02}:00")
+            page.get_by_text(CLOSED).wait_for()
+            for size, start, shown in (
+                ({"width": 1280, "height": 900}, "13:00", "13:00–14:00"),
+                ({"width": 390, "height": 844}, "23:00", "23:00–00:00"),
+            ):
+                with self.subTest(size=size["width"]):
+                    page.set_viewport_size(size)
+                    window.focus()
+                    page.keyboard.type(shown[:5])
+                    expect(page.get_by_role("option", name=shown)).to_be_visible()
+                    self.assertLessEqual(
+                        page.evaluate("document.documentElement.scrollWidth"),
+                        size["width"],
+                    )
+                    page.keyboard.press("Enter")
+                    line = page.get_by_role("listitem").filter(
+                        has_text=f"a las {start}."
+                    )
+                    line.wait_for()
+                    expect(chosen).to_contain_text(shown)
+                    change = clock_change(start, "America/Santiago")
+                    page.get_by_text(CLOCK).wait_for()
+                    expect(chosen).to_contain_text(change["date"])
+                    expect(chosen).to_contain_text(f"a las {change['start']}")
+                    self.assertEqual(
+                        {"daily_backup_time": utc(start, "America/Santiago")},
+                        self.changes()[-1],
+                    )
+            self.in_zone("America/Punta_Arenas")  # its clock never changes
+            self.reload_apache()
+            page.reload()
+            page.get_by_text(CLOSED).wait_for()
+            self.assertEqual(0, page.get_by_text(CLOCK).count())
+
+    def test_the_page_says_that_the_window_was_not_read_or_not_moved(self):
+        page = self.open_place()
+        page.get_by_text("No se pudo leer la ventana nocturna.").wait_for()
+        window = page.get_by_role("combobox", name=WINDOW)
+        self.assertEqual(0, window.count())
+        with self.stand_in():
+            page.reload()
+            window.wait_for()
+        chosen = page.locator("#aps-suite .night-window")
+        before = chosen.inner_text()
+        window.focus()
+        page.keyboard.type("13:00")
+        page.keyboard.press("Enter")
+        page.get_by_text("No se pudo mover la ventana nocturna.").wait_for()
+        self.assertEqual(before, chosen.inner_text())
 
 
 if __name__ == "__main__":

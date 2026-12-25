@@ -2704,6 +2704,14 @@ class Upgrade(UpgradeTest):
         self.upgraded()
         self.assertIs(self.suite.automatic_updates, False)
 
+    def test_an_upgrade_leaves_the_night_window_where_an_administrator_moved_it(self):
+        self.installed()
+        destination, first = self.suite.backup
+        self.assertEqual(first, "06:00")
+        self.suite.backup = (destination, "02:00")
+        self.upgraded()
+        self.assertEqual(self.suite.backup, (destination, "02:00"))
+
     def test_a_newer_release_after_an_upgrade_that_failed_before_the_suite_started_runs_by_itself(
         self,
     ):
