@@ -8,13 +8,15 @@
 # pinned digest runs under the channel the release follows, `stable` for a release and `ci` for a test build, or under
 # the <channel> a caller names: upstream takes its channel from the image's tag, so AIO's own nightly job moves the
 # server to whatever that channel names. A test build's bundle
-# carries Let's Encrypt's staging roots, which AIO's own folder of trusted CAs gives Nextcloud and Talk. A host's render
-# devices go to the mastercontainer, as upstream's readme says, so AIO passes them to the containers that use a GPU:
-# «IA»'s Ollama among them. The staff's files folder the Provisionador stored is AIO's NEXTCLOUD_DATADIR; with
+# carries Let's Encrypt's staging roots, which AIO's own folder of trusted CAs gives Nextcloud and Talk. The folder of a
+# host's render devices is mounted in the mastercontainer, so AIO passes them to the containers that use a GPU, «IA»'s
+# Ollama among them: as a folder and not as the device upstream's readme gives, for Docker does not start a container
+# whose device is gone. The staff's files folder the Provisionador stored is AIO's NEXTCLOUD_DATADIR; with
 # none stored, AIO keeps the files in its own volume. The mastercontainer this start replaces is removed first; its
 # configuration volume stays, so an upgrade keeps everything AIO configured (a clean machine has none to keep, and with
 # `fresh` the volume a failed start made goes too, or the rerun would refuse it as another installation's). AIO's
 # startup apps leave out Deck, Notes and Tasks, which the suite never chose (gestion-aio#296).
+# The mastercontainer reads the Caddy front's volume, so AIO's page on 8080 presents the suite's own certificate.
 # Usage: mastercontainer.sh fresh|keep [<channel>]
 set -euo pipefail
 
@@ -26,7 +28,7 @@ STARTUP_APPS="twofactor_totp calendar contacts"  # AIO's default startup apps le
 
 die() { printf '\nError: %s\n' "$*" >&2; exit 1; }
 
-keep="$1" trusted=() devices=() files=()
+keep="$1" trusted=() card=() files=()
 pinned="$(grep -m 1 "^$MASTERCONTAINER@sha256:" "$INSTALL_DIR/images.lock")" \
   || die "el paquete no indica la imagen del contenedor maestro. Infórmalo a APS Conecta."
 case "$(cat "$INSTALL_DIR/VERSION")" in
@@ -35,7 +37,7 @@ case "$(cat "$INSTALL_DIR/VERSION")" in
 esac
 image="$MASTERCONTAINER:${2:-$channel}"
 [ ! -d "$INSTALL_DIR/trusted-cacerts" ] || trusted=(--env "NEXTCLOUD_TRUSTED_CACERTS_DIR=$INSTALL_DIR/trusted-cacerts")
-[ ! -d "$DRI" ] || devices=(--device "$DRI")
+[ ! -d "$DRI" ] || card=(--volume "$DRI:$DRI:ro")
 [ ! -s "$FILES" ] || files=(--env "NEXTCLOUD_DATADIR=$(cat "$FILES")")
 echo "Descargando el contenedor maestro..."
 docker pull --quiet "$pinned" >/dev/null \
@@ -45,8 +47,9 @@ docker rm -f nextcloud-aio-mastercontainer >/dev/null 2>&1 || true
 docker run --init --sig-proxy=false --name nextcloud-aio-mastercontainer --restart always --detach \
   --publish 80:80 --publish 8080:8080 --publish 8443:8443 \
   --volume nextcloud_aio_mastercontainer:/mnt/docker-aio-config \
+  --volume nextcloud_aio_caddy:/mnt/suite-caddy:ro \
   --volume /var/run/docker.sock:/var/run/docker.sock:ro --env "NEXTCLOUD_STARTUP_APPS=$STARTUP_APPS" \
-  "${trusted[@]}" "${devices[@]}" "${files[@]}" \
+  "${trusted[@]}" "${card[@]}" "${files[@]}" \
   "$image" >/dev/null \
   || { docker rm -f nextcloud-aio-mastercontainer >/dev/null 2>&1
        [ "$keep" = keep ] || docker volume rm nextcloud_aio_mastercontainer >/dev/null 2>&1 || true

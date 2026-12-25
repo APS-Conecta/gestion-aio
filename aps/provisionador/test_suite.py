@@ -1,19 +1,25 @@
 # SPDX-FileCopyrightText: 2026 APS Conecta
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """The real suite port's answers to the name service's refusals and outages, with urlopen patched (and docker exec,
-where a restored AIO holds the claim's credential)."""
+where a restored AIO holds the claim's credential); the GPU it finds on a server, from stand-ins of the kernel's folders;
+where Ollama says a Model runs; and what it does on the server to look at copies, with every command answered by a
+stand-in for the server."""
 
 import contextlib
 import io
 import json
+import os
+import shutil
 import subprocess
 import tempfile
 import unittest
 import urllib.error
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import ClassVar
 from unittest import mock
 
+import copies
 import suite
 
 import provisionador
@@ -41,11 +47,14 @@ def refusal(code):
     )
 
 
-class NameServiceAnswers(unittest.TestCase):
+class PortTest(unittest.TestCase):
+    """The real suite port, over a throwaway folder."""
+
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        services = Path(tmp.name) / "services.json"
+        self.folder = Path(tmp.name)
+        services = self.folder / "services.json"
         services.write_text(
             json.dumps(
                 {
@@ -57,9 +66,11 @@ class NameServiceAnswers(unittest.TestCase):
             encoding="utf-8",
         )
         self.suite = suite.Suite(
-            services, Path(tmp.name) / "name-service.json", Path(tmp.name) / "held.json"
+            services, self.folder / "name-service.json", self.folder / "held.json"
         )
 
+
+class NameServiceAnswers(PortTest):
     def call(self, path, outcome):
         with (
             mock.patch("suite.urllib.request.urlopen", side_effect=outcome),
@@ -262,6 +273,579 @@ class NameServiceAnswers(unittest.TestCase):
             self.assertEqual(
                 self.message("/claim", outcome), suite.UNREACHABLE, outcome
             )
+
+
+class Machine:
+    """A server without the suite, as the port's commands see it: what is mounted, the containers there and the files of
+    AIO's data folder. A mount shows its source's files; mounted again elsewhere, they are the layer's own copy."""
+
+    def __init__(self, config=None):
+        self.mounts = {}  # what is mounted at each folder: the words of its `mount`
+        self.containers = {}  # the environment of each container
+        self.aio = {} if config is None else {suite.AIO_CONFIG: json.dumps(config)}
+        self.ran = []  # each command, as the process list shows it
+        self.fails = ()  # the words of a command that fails
+        self.ended = 0  # how AIO's backup container ends
+
+    def run(self, command, **kwargs):
+        command = [str(word) for word in command]
+        self.ran.append(command)
+        code, out = 0, ""
+        if self.fails and all(word in command for word in self.fails):
+            code = 32
+        elif command[0] == "mount":
+            self.mount(command)
+        elif command[0] == "umount":
+            del self.mounts[command[1]]
+            for path in Path(command[1]).iterdir():
+                shutil.rmtree(path) if path.is_dir() else path.unlink()
+        elif command[0] == "mountpoint":
+            code = int(command[-1] not in self.mounts)
+        elif command[:2] == ["docker", "ps"]:
+            name = command[-1].removeprefix("name=^").removesuffix("$")
+            out = "id\n" if name in self.containers else ""
+        elif command[:2] == ["docker", "rm"]:
+            del self.containers[command[-1]]
+        elif command[:2] == ["docker", "run"]:
+            code, out = self.borg(command, kwargs["env"])
+        elif command[:2] == ["docker", "wait"]:
+            out = f"{self.ended}\n"
+        elif command[:2] == ["docker", "exec"]:
+            out = self.mastercontainer(
+                command[command.index(suite.MASTERCONTAINER) + 1 :]
+            )
+        return subprocess.CompletedProcess(command, code, out, "")
+
+    def mount(self, command):
+        source = command[-2]
+        if "overlay" in command:
+            source = command[4].split(",")[0].removeprefix("lowerdir=")
+        elif source.startswith("/dev/"):
+            source = self.disk
+        shutil.copytree(source, command[-1], dirs_exist_ok=True)
+        self.mounts[command[-1]] = command[1:-1]
+
+    def borg(self, command, env):
+        self.passphrase = env["BORG_PASSPHRASE"]
+        return 0, "{}"
+
+    def mastercontainer(self, words):
+        if words[0] == "sh":
+            return "kept\n" if suite.AIO_CONFIG in self.aio else ""
+        if words[0] == "cat":
+            return self.aio.get(words[1], "the authority")
+        if words[0] == "rm":
+            for path in words[2:]:
+                self.aio.pop(path, None)
+        elif words[-1] == suite.SET_UP:
+            self.aio.setdefault(suite.AIO_CONFIG, json.dumps({"password": "frase"}))
+        elif words[-1] == suite.FORGET_COPIES:
+            self.containers.pop(suite.BORGBACKUP, None)
+            config = json.loads(self.aio[suite.AIO_CONFIG])
+            config.pop("borg_restore_password", None)
+            self.aio[suite.AIO_CONFIG] = json.dumps(config)
+        return ""
+
+
+class CopiesView(PortTest):
+    """Where the wizard looks at copies: their disk or folder read-only, nothing left when the look ends, fails or is cut
+    short, and their key in no command line."""
+
+    KEY = "clave-inventada-de-las-copias"
+    DISK: ClassVar[dict] = {
+        "id": "copias",
+        "device": "/dev/copias",
+        "filesystem": "ext4",
+        "mounted": None,
+    }
+
+    def setUp(self):
+        super().setUp()
+        self.place = self.folder / "disco"
+        self.copies = self.place / "aps-conecta" / "copias"
+        (self.copies / copies.BORG).mkdir(parents=True)
+        self.view = self.folder / "view"
+        self.stderr = io.StringIO()
+        images = self.folder / "images.lock"
+        images.write_text("ghcr.io/aps-conecta/gestion-borgbackup@sha256:0\n")
+        self.new_server()
+        for patched in (
+            mock.patch("suite.VIEW", self.view),
+            mock.patch("suite.IMAGES", images),
+            mock.patch(
+                "suite.subprocess.run", lambda *a, **k: self.machine.run(*a, **k)
+            ),
+            mock.patch("suite.AioPage", lambda *_: self.page()),
+            mock.patch("sys.stderr", self.stderr),
+        ):
+            patched.start()
+            self.addCleanup(patched.stop)
+
+    def new_server(self, config=None):
+        self.machine = Machine(config)
+        self.machine.disk = self.place
+
+    def page(self):
+        """AIO's page, whose test makes AIO's backup container and writes what AIO then holds of the copies."""
+        page = mock.Mock()
+
+        def post(path, form, **_):
+            aio = self.machine.aio
+            if path == "/api/configuration":
+                config = json.loads(aio[suite.AIO_CONFIG])
+                aio[suite.AIO_CONFIG] = json.dumps({**config, **form})
+            else:
+                self.machine.containers[suite.BORGBACKUP] = {"key": self.KEY}
+                aio[f"{suite.AIO_DATA}/backup_archives.list"] = "the copies"
+                aio[f"{suite.AIO_DATA}/backupsecret"] = "AIO's own"
+
+        page.post.side_effect = post
+        return page
+
+    def assert_nothing_left(self):
+        self.assertEqual((self.machine.mounts, self.machine.containers), ({}, {}))
+        self.assertFalse(self.view.exists())
+
+    def mounted(self):
+        """How each folder of the view is mounted, by its name."""
+        return {Path(at).name: how for at, how in self.machine.mounts.items()}
+
+    def test_a_disk_nobody_mounted_is_mounted_read_only_under_a_layer_that_takes_the_writes(
+        self,
+    ):
+        for kind, options in (
+            ("ext4", "ro,noload"),
+            ("xfs", "ro,norecovery"),
+            ("btrfs", "ro,nologreplay"),
+        ):
+            with self.suite.copies_view({**self.DISK, "filesystem": kind}):
+                self.assertEqual(
+                    self.mounted()["from"], ["-t", kind, "-o", options, "/dev/copias"]
+                )
+            self.assert_nothing_left()
+        with self.suite.copies_view(self.DISK, ("aps-conecta/copias", "otra")) as seen:
+            layer = self.mounted()["copies"]
+            self.assertIn(
+                f"lowerdir={self.view}/from/aps-conecta/copias,upperdir={self.view}/upper,workdir={self.view}/work",
+                layer,
+            )
+            self.assertTrue((seen / copies.BORG).is_dir())
+        self.assert_nothing_left()
+
+    def test_a_mounted_disk_and_a_folder_are_seen_read_only_through_a_bind(self):
+        for place in ({**self.DISK, "mounted": str(self.copies)}, str(self.copies)):
+            with self.suite.copies_view(place):
+                self.assertEqual(
+                    self.mounted()["from"], ["--bind", "-o", "ro", str(self.copies)]
+                )
+            self.assert_nothing_left()
+
+    def test_a_folder_that_is_not_there_holds_no_copy(self):
+        with (
+            self.assertRaisesRegex(copies.Unopened, "no hay ninguna copia"),
+            self.suite.copies_view(str(self.folder / "no-existe")),
+        ):
+            self.fail("a view of nothing")
+        self.assert_nothing_left()
+
+    def test_a_disk_without_the_copies_folder_is_empty_or_holds_another_programs_files(
+        self,
+    ):
+        empty, other = "no hay ninguna copia", "los guardó otro programa"
+
+        def assert_unopened(why):
+            with (
+                self.assertRaisesRegex(copies.Unopened, why),
+                self.suite.copies_view(self.DISK, ("otra",)),
+            ):
+                self.fail("a view of nothing")
+            self.assert_nothing_left()
+
+        assert_unopened(other)  # the copies, in a folder nobody named
+        shutil.rmtree(self.place / "aps-conecta")
+        assert_unopened(empty)
+        (self.place / "lost+found").mkdir()
+        assert_unopened(empty)
+        (self.place / "respaldo.tib").touch()
+        assert_unopened(other)
+
+    def test_nothing_stays_when_the_look_fails_or_a_mount_does(self):
+        with self.assertRaises(ZeroDivisionError), self.suite.copies_view(self.DISK):
+            self.suite.test_copies(self.view / "copies", self.KEY)
+            raise ZeroDivisionError
+        self.assert_nothing_left()
+        for fails in (("mount", "ext4"), ("mount", "overlay")):
+            self.machine.fails = fails
+            with (
+                self.assertRaises(suite.Unreachable),
+                self.suite.copies_view(self.DISK),
+            ):
+                self.fail("a view of nothing")
+            self.assert_nothing_left()
+
+    def cut_short(self, at):
+        """A look whose Provisionador was killed while the command or AIO's page's path `at` ran."""
+        view = self.suite.copies_view(self.DISK)
+        seen = view.__enter__()
+        self.addCleanup(setattr, view, "gen", None)
+        if at == "read":
+            self.machine.containers[suite.READER] = {}
+            return
+        page = self.page()
+        answer = page.post.side_effect
+
+        def killed(path, form, **options):
+            answer(path, form, **options)
+            if path == at:
+                raise KeyboardInterrupt
+
+        page.post.side_effect = killed
+        with (
+            mock.patch("suite.AioPage", lambda *_: page),
+            self.assertRaises(KeyboardInterrupt),
+        ):
+            self.suite.test_copies(seen, self.KEY)
+
+    def test_a_look_cut_short_leaves_nothing_once_the_provisionador_starts_again(self):
+        for at in ("read", "/api/configuration", "/api/docker/backup-test"):
+            with self.subTest(at):
+                self.new_server()
+                self.cut_short(at)
+                self.assertTrue(self.machine.mounts)
+                self.suite.close_copies_view()
+                self.assert_nothing_left()
+                self.assertEqual(self.machine.aio, {})
+
+    def test_a_folder_that_cannot_be_removed_is_said_and_goes_the_next_time(self):
+        self.cut_short("read")
+        for cause, patched in (
+            (
+                "rmdir: busy",
+                mock.patch("suite.Path.rmdir", side_effect=OSError("rmdir: busy")),
+            ),
+            (  # the port's shutil alone: the stand-in server unmounts with its own
+                "rmtree: busy",
+                mock.patch(
+                    "suite.shutil", **{"rmtree.side_effect": OSError("rmtree: busy")}
+                ),
+            ),
+        ):
+            with self.subTest(cause):
+                with patched, self.assertRaises(suite.Unreachable) as raised:
+                    self.suite.close_copies_view()
+                self.assertEqual(str(raised.exception), copies.NOT_OPENED)
+                self.assertIn(cause, self.stderr.getvalue())
+        self.suite.close_copies_view()
+        self.assert_nothing_left()
+
+    def test_aio_still_at_its_test_is_restarted_before_its_container_goes(self):
+        restart = ["docker", "restart", suite.MASTERCONTAINER]
+        self.cut_short("/api/docker/backup-test")
+        self.suite.close_copies_view()
+        remove = ["docker", "rm", "--force", suite.BORGBACKUP]
+        self.assertLess(self.machine.ran.index(restart), self.machine.ran.index(remove))
+        self.new_server()
+        with self.suite.copies_view(self.DISK) as seen:
+            self.suite.test_copies(seen, self.KEY)
+        self.assertNotIn(restart, self.machine.ran, "a test that ended")
+
+    def test_aio_forgets_the_copies_and_keeps_what_it_held_before(self):
+        with self.suite.copies_view(self.DISK) as seen:
+            self.suite.test_copies(seen, self.KEY)
+            self.assertIn(self.KEY, self.machine.aio[suite.AIO_CONFIG])
+        self.assertEqual(self.machine.aio, {}, "an AIO never set up is new again")
+        self.new_server({"password": "la-que-anotó"})
+        with self.suite.copies_view(self.DISK) as seen:
+            self.suite.test_copies(seen, self.KEY)
+        config = json.loads(self.machine.aio[suite.AIO_CONFIG])
+        self.assertEqual(config["password"], "la-que-anotó")
+        self.assertNotIn(self.KEY, json.dumps(self.machine.aio))
+        self.assertNotIn(f"{suite.AIO_DATA}/backup_archives.list", self.machine.aio)
+
+    def test_a_look_that_never_reached_aio_leaves_it_alone(self):
+        with self.suite.copies_view(self.DISK):
+            pass
+        self.assertFalse([command for command in self.machine.ran if "exec" in command])
+
+    def test_a_restore_begun_by_hand_on_aios_page_is_left_as_it_is(self):
+        self.machine.containers[suite.BORGBACKUP] = {}
+        with (
+            self.assertRaisesRegex(copies.Unopened, "La página de AIO"),
+            self.suite.copies_view(self.DISK),
+        ):
+            self.fail("a view beside the restore")
+        self.assertIn(suite.BORGBACKUP, self.machine.containers)
+        self.assertEqual(self.machine.mounts, {})
+
+    def test_aios_test_that_fails_is_not_taken_for_an_opened_copy(self):
+        with self.suite.copies_view(self.DISK) as seen:
+            self.machine.ended = 1
+            with self.assertRaises(suite.Unreachable):
+                self.suite.test_copies(seen, self.KEY)
+        self.assert_nothing_left()
+
+    def test_the_key_is_in_no_command_line_and_no_log(self):
+        with self.suite.copies_view(self.DISK) as seen:
+            self.assertEqual(self.suite.read_copies(seen, self.KEY), (0, "{}"))
+            self.suite.test_copies(seen, self.KEY)
+        self.assertEqual(self.machine.passphrase, self.KEY)
+        self.assertNotIn(self.KEY, json.dumps(self.machine.ran))
+        self.assertNotIn(self.KEY, self.stderr.getvalue())
+
+
+class BorgsReading(unittest.TestCase):
+    """The command the reader container runs, with a stand-in for the parts of Borg it imports."""
+
+    BORG: ClassVar[dict] = {
+        "__init__": "",
+        "logger": "def setup_logging(): pass",
+        "repository": """
+import contextlib, json
+
+@contextlib.contextmanager
+def Repository(path):
+    with open(path) as held:
+        yield json.load(held)
+""",
+        "helpers": """
+from types import SimpleNamespace
+
+class Error(Exception): pass
+
+class Manifest:
+    NO_OPERATION_CHECK = ()
+
+    def load(repository, operations):
+        return SimpleNamespace(archives=repository), None
+""",
+        "archive": """
+import json
+from types import SimpleNamespace
+
+class Archive:
+    def __init__(self, repository, key, manifest, name):
+        self.files = repository[name]["files"]
+        self.metadata = {"size": repository[name]["size"]}
+        self.pipeline = SimpleNamespace(fetch_many=lambda ids: [json.dumps(self.files[path]).encode() for path in ids])
+
+    def iter_items(self, wanted):
+        items = [SimpleNamespace(path=path, chunks=[SimpleNamespace(id=path)]) for path in self.files]
+        return filter(wanted, items)
+""",
+    }
+
+    def test_borgs_reading_lists_the_newest_copies_first_and_no_more_than_the_most(
+        self,
+    ):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        folder = Path(tmp.name)
+        (folder / "borg").mkdir()
+        for module, text in self.BORG.items():
+            (folder / "borg" / f"{module}.py").write_text(text)
+        last = datetime(2026, 3, 1, 5, tzinfo=UTC)
+        for made, listed in ((365, 365), (366, 366), (367, 366)):
+            newest_first = [
+                f"{last - timedelta(days=age):%Y%m%d_%H%M%S}-nextcloud-aio"
+                for age in range(made)
+            ]
+            archives = {
+                name: {
+                    "size": 1000 + age,
+                    "files": {
+                        "nextcloud_aio_volumes/otro.json": {},
+                        copies.CONFIG: {
+                            "domain": f"hace-{age}.gestion.apsconecta.cl",
+                            "secrets": {"ACMEDNS_USERNAME": f"code-{age}"},
+                        },
+                    },
+                }
+                for age, name in enumerate(newest_first)
+            }
+            archives["zz-otro"] = {"size": 1, "files": {}}
+            unsorted = sorted(archives, key=lambda name: name[::-1])
+            self.assertNotIn(unsorted, (sorted(archives), sorted(archives)[::-1]))
+            repository = folder / "repository"
+            repository.write_text(
+                json.dumps({name: archives[name] for name in unsorted})
+            )
+            with self.subTest(made=made):
+                run = subprocess.run(
+                    copies.reading(str(repository)),
+                    env={**os.environ, "PYTHONPATH": str(folder)},
+                    capture_output=True,
+                    text=True,
+                    timeout=60,
+                    check=False,
+                )
+                self.assertEqual((run.returncode, run.stderr), (0, ""))
+                self.assertEqual(
+                    json.loads(run.stdout),
+                    {
+                        "archives": made + 1,
+                        "copies": [
+                            [name, 1000 + age]
+                            for age, name in enumerate(newest_first[:listed])
+                        ],
+                        "address": "hace-0.gestion.apsconecta.cl",
+                        "code": "code-0",
+                    },
+                )
+
+
+class Gpu(unittest.TestCase):
+    """The GPU the real port reports, from stand-ins of the kernel's folders, of NVIDIA's device, of docker and of
+    nvidia-smi: the dedicated one the engine is given, whatever its model, with the memory the Models are sized to."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        for folder in ("drm", "pci"):
+            (self.root / folder).mkdir()
+
+    def card(self, address, vendor, files=None, renders=True, kind="0x030000"):
+        """A card of the server as the kernel shows it: its folder by its PCI address, and its render device, a link to
+        that folder, once a driver took it."""
+        folder = self.root / "pci" / address
+        for name, text in {"vendor": vendor, "class": kind, **(files or {})}.items():
+            (folder / name).parent.mkdir(parents=True, exist_ok=True)
+            (folder / name).write_text(f"{text}\n", encoding="ascii")
+        if renders:
+            number = 128 + len(list((self.root / "drm").iterdir()))
+            render = self.root / "drm" / f"renderD{number}"
+            render.mkdir()
+            (render / "device").symlink_to(folder)
+
+    def gpu(self, driver=False, runtimes='{"runc": {}}', smi=None):
+        """What gpu() answers, NVIDIA's driver loaded or not, where docker prints `runtimes` and nvidia-smi `smi` (None:
+        it is not installed)."""
+
+        def run(command, **kwargs):
+            out = {"docker": runtimes, "nvidia-smi": smi}[command[0]]
+            if out is None:
+                raise FileNotFoundError(command[0])
+            return subprocess.CompletedProcess(command, 0, out, "")
+
+        if driver:
+            (self.root / "nvidia0").touch()
+        with (
+            mock.patch.object(suite, "NVIDIA_DEVICE", self.root / "nvidia0"),
+            mock.patch.object(suite, "DRM", self.root / "drm"),
+            mock.patch.object(suite, "PCI", self.root / "pci"),
+            mock.patch.object(subprocess, "run", run),
+        ):
+            return suite.Suite.gpu()
+
+    TOOLKIT = '{"nvidia": {}, "runc": {}}'
+    AMD, INTEL, NVIDIA = "0x1002", "0x8086", "0x10de"
+    INTEGRATED: ClassVar = {"hwmon/hwmon3/in1_label": "vddnb"}
+
+    def test_an_nvidia_gpu_s_memory_is_its_driver_s_of_the_first_one_rounded_up_to_gib(
+        self,
+    ):
+        for printed, gib in (
+            ("8188\n", 8),
+            ("24564\n", 24),
+            ("12282\n4096\n", 12),
+            ("[N/A]\n", 0),  # used all the same
+            ("", 0),
+            (None, 0),
+        ):
+            with self.subTest(printed):
+                self.assertEqual(
+                    self.gpu(driver=True, runtimes=self.TOOLKIT, smi=printed),
+                    {"vendor": "nvidia", "memory_gib": gib},
+                )
+
+    def test_an_nvidia_card_docker_does_not_reach_is_named_as_not_ready(self):
+        """Without its driver, or with it and no NVIDIA Container Toolkit; a card's sound device is no card."""
+        unready = {"vendor": "nvidia-unready", "memory_gib": 0}
+        self.card("0000:01:00.1", self.NVIDIA, renders=False, kind="0x040300")
+        self.assertIsNone(self.gpu())
+        self.card("0000:01:00.0", self.NVIDIA, renders=False, kind="0x030200")
+        self.assertEqual(self.gpu(), unready)
+        self.assertEqual(self.gpu(driver=True, smi="8188\n"), unready)
+        self.assertEqual(self.gpu(driver=True, runtimes="", smi="8188\n"), unready)
+
+    def test_a_dedicated_amd_gpu_s_memory_is_the_kernel_s_rounded_up_to_gib(self):
+        for number, (memory, gib) in enumerate(
+            ((4 * 2**30, 4), (8573157376, 8), (17163091968, 16))
+        ):
+            files = {
+                "mem_info_vram_total": memory,
+                "hwmon/hwmon3/in0_label": "vddgfx",
+            }
+            self.card(f"0000:0{number}:00.0", self.AMD, files)
+            with self.subTest(memory):  # beside the smaller ones: the biggest counts
+                self.assertEqual(self.gpu(), {"vendor": "amd", "memory_gib": gib})
+
+    def test_a_dedicated_gpu_whose_memory_cannot_be_read_is_used_all_the_same(self):
+        for vendor, name, files in (
+            (self.AMD, "amd", {}),
+            (self.AMD, "amd", {"mem_info_vram_total": "N/A"}),
+            (self.INTEL, "intel", {}),
+        ):
+            with self.subTest((name, files)):
+                self.setUp()
+                self.card("0000:03:00.0", vendor, files)
+                self.assertEqual(self.gpu(), {"vendor": name, "memory_gib": 0})
+
+    def test_integrated_graphics_and_other_devices_are_no_gpu(self):
+        self.assertIsNone(self.gpu())  # nothing at all
+        self.card(
+            "0000:05:00.0",
+            self.AMD,
+            {"mem_info_vram_total": 32 * 2**30, **self.INTEGRATED},
+        )
+        self.card("0000:00:02.0", self.INTEL)
+        self.card("0000:06:00.0", "0x1a03")  # a server board's own screen
+        self.assertIsNone(self.gpu())
+
+    def test_a_dedicated_gpu_counts_beside_integrated_graphics_and_before_an_unready_nvidia_one(
+        self,
+    ):
+        self.card("0000:00:02.0", self.INTEL)
+        self.card("0000:01:00.0", self.NVIDIA, renders=False)
+        self.card("0000:03:00.0", self.INTEL)
+        self.assertEqual(self.gpu(), {"vendor": "intel", "memory_gib": 0})
+        self.card("0000:04:00.0", self.AMD, {"mem_info_vram_total": 16 * 2**30})
+        self.assertEqual(self.gpu(), {"vendor": "amd", "memory_gib": 16})
+        self.assertEqual(
+            self.gpu(driver=True, runtimes=self.TOOLKIT, smi="8188\n"),
+            {"vendor": "nvidia", "memory_gib": 8},
+        )
+
+
+class WhereTheModelRuns(unittest.TestCase):
+    """How much of a Model Ollama has on the GPU, from its API's list of loaded ones."""
+
+    def on_gpu(self, model, *loaded):
+        """What on_gpu() answers where Ollama lists `loaded`, each its name, size and size on the GPU."""
+        listed = [
+            {"name": name, "size": size, "size_vram": vram}
+            for name, size, vram in loaded
+        ]
+        port = suite.Suite.__new__(suite.Suite)
+        with mock.patch.object(
+            suite.Suite, "execute", return_value=json.dumps({"models": listed})
+        ) as asked:
+            answer = port.on_gpu(model)
+        self.assertTrue(asked.call_args.args[1][-1].endswith("/api/ps"))
+        return answer
+
+    def test_it_is_all_part_or_none_by_the_sizes_ollama_gives(self):
+        size = 7 * 10**9
+        for vram, answer in ((size, "all"), (size - 1, "part"), (0, "none")):
+            with self.subTest(vram):
+                self.assertEqual(
+                    self.on_gpu("uno:1b", ("otro:1b", 5, 5), ("uno:1b", size, vram)),
+                    answer,
+                )
+
+    def test_a_model_ollama_has_not_loaded_is_unreachable(self):
+        with self.assertRaises(suite.Unreachable):
+            self.on_gpu("uno:1b", ("otro:1b", 5, 5))
 
 
 if __name__ == "__main__":

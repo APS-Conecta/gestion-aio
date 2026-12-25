@@ -71,6 +71,9 @@ textarea { resize: vertical; }
 .remote legend { font-weight: 700; padding: 0 .25rem; }
 .remote code { display: block; margin-top: .5rem; }
 
+/* «Restaurar una copia»: the key, as long as the sheet prints it. */
+.copies-key { max-width: 40rem; margin-top: 1rem; }
+
 /* «Revisar»: the summary, then each step's progress, the failed and waiting ones in red with their reason, and each
    container's. */
 .summary { display: grid; grid-template-columns: max-content 1fr; gap: .5rem 1.5rem; max-width: 60rem; margin: 0; }

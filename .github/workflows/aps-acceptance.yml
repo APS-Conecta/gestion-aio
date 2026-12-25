@@ -71,16 +71,17 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 360 # the wait for the CI queue's turn comes before the run, and can outlast it
     # A test build waits for the CI queue's turn, not in this group — the step that takes the turn says
-    # why (#181) — so its group is this run's alone: its clean-machine run and its restore, which choose the same
-    # test centre, run one after the other in it.
+    # why (#181) — so its group is this job's alone: the run's acceptance and its restore, which claim names of
+    # their own (aps/acceptance/centre.py), run at once (#475).
     concurrency:
-      group: ${{ startsWith(inputs.tag, 'v0.0.0-ci.') && format('aps-acceptance-{0}', github.run_id) || 'aps-acceptance-production-name' }}
+      group: ${{ startsWith(inputs.tag, 'v0.0.0-ci.') && format('aps-acceptance-{0}-{1}', github.run_id, inputs.restore && 'restore' || 'acceptance') || 'aps-acceptance-production-name' }}
       cancel-in-progress: false
     permissions:
       contents: read
       packages: write # the upgrade moves its run-only channel of the mastercontainer
     env:
       TEST_BUILD: ${{ startsWith(inputs.tag, 'v0.0.0-ci.') }}
+      JOB: ${{ inputs.restore && 'restore' || 'acceptance' }} # its turn and its centre are its own (centre.py's JOBS)
       UPGRADE_CHANNEL: upgrade-${{ github.run_id }}-${{ github.run_attempt }} # the upgrade's run-only channel
       ARTIFACTS: ${{ inputs.previous != '' && '-upgrade' || inputs.restore && '-restore' || '' }} # each job's own names
     steps:
@@ -102,15 +103,19 @@ jobs:
           "$RUNNER_TEMP/browser/bin/pip" install --quiet playwright==1.64.1
           "$RUNNER_TEMP/browser/bin/playwright" install --with-deps chromium > /dev/null
           echo "$RUNNER_TEMP/browser/bin" >> "$GITHUB_PATH"
-      # A test build shares the name service's one CI deployment with every other run: one deploy-and-claim at a
-      # time. The queue is the name service's own turn (aps/name-service/queue.sh), not a GitHub concurrency
-      # group, which keeps only one pending job and lets a newer waiter cancel the older one (#181); a turn a
-      # dead run leaves behind expires. A release claims the production name instead, under its own group.
+      # A test build shares the name service's one CI deployment with every other run: only runs that deploy the same
+      # service deploy and claim at once. The queue is the name service's own turns (aps/name-service/queue.sh), not a
+      # GitHub concurrency group, which keeps only one pending job and lets a newer waiter cancel the older one
+      # (#181); a turn a dead run leaves behind expires. A release claims the production name instead, under its own group.
       - name: Wait for the CI queue's turn
         if: env.TEST_BUILD == 'true'
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-        run: aps/name-service/queue.sh take acceptance 200
+        run: aps/name-service/queue.sh take "$JOB" 200
+      # AIO's nightly backup stops the suite from 06:00 UTC (#207): a run whose span would overlap that window,
+      # counted from here, waits until the window is over. A release has no turn to take; it decides here too.
+      - name: Wait out AIO's nightly backup window when this run would cross it
+        run: python3 -I aps/acceptance/backup_window.py wait
       - name: Deploy the name service's CI deployment, gestion-nombres-ci.apsconecta.workers.dev, from this commit
         if: env.TEST_BUILD == 'true'
         env:
@@ -191,7 +196,7 @@ jobs:
         if: always() && env.TEST_BUILD == 'true'
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-        run: aps/name-service/queue.sh give acceptance
+        run: aps/name-service/queue.sh give "$JOB"
       - name: Attach the evidence (the failing check's container logs and disk usage)
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
