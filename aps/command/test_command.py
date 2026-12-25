@@ -444,7 +444,9 @@ class Diagnosis(Case):
         self.assertEqual(
             changes, [f"{CRON}StopContainers.php", f"{CRON}StartContainers.php"]
         )
-        inside = [c for c in self.server["calls"] if c.startswith("docker exec")]
+        inside = [
+            c for c in self.server["calls"] if re.match(f"docker exec .*{MASTER}", c)
+        ]
         self.assertTrue(all("--user www-data" in c for c in inside), inside)
 
     def test_a_terminal_that_closes_during_the_restart_does_not_leave_the_suite_stopped(

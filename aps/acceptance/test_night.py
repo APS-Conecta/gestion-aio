@@ -649,7 +649,10 @@ class Night(Job):
     def test_nobody_else_stops_or_starts_the_suite_until_the_night_brought_it_back(
         self,
     ):
-        for failed in ("0", "1"):  # without its backup the night starts it with no lock file
+        for failed in (
+            "0",
+            "1",
+        ):  # without its backup the night starts it with no lock file
             with self.subTest(failed):
                 steps = self.steps(
                     self.night(BORG_EXIT=failed, STANDS="apache", BACK_AT="2")

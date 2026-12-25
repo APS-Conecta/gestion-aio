@@ -108,6 +108,17 @@ RUN set -eux; \
     sed -i 's|^# Skip any update if Nextcloud was just restored$|if [ -d /var/www/html/themes ]; then rsync -rlD --delete --exclude /contrasena.html --exclude /core/css/site.css /usr/src/nextcloud/themes/apsconecta/ /var/www/html/themes/apsconecta/; fi\n&|' /entrypoint.sh; \
     grep -qxF 'if [ -d /var/www/html/themes ]; then rsync -rlD --delete --exclude /contrasena.html --exclude /core/css/site.css /usr/src/nextcloud/themes/apsconecta/ /var/www/html/themes/apsconecta/; fi' /entrypoint.sh
 
+# An update that is stopped half way leaves no app off (apps-after-cut.sh): each app's state is noted before the update
+# turns it off, the next start turns them on, and the note goes once they are. The build fails if any edit is missing.
+COPY apps-after-cut.sh /
+RUN set -eux; \
+    sed -i \
+        -e 's|^# Skip any update if Nextcloud was just restored$|source /apps-after-cut.sh\nif ! version_greater "$image_version" "$installed_version"; then turn_on_apps_before; fi\n&|' \
+        -e 's|"$(php /var/www/html/occ config:app:get "$app" enabled)"|"$(enabled_before "$app")"|' \
+        -e 's|^ *# Apply optimization$|rm -f "$APPS_BEFORE"\n&|' /entrypoint.sh; \
+    [ "$(grep -c -x -e 'source /apps-after-cut.sh' -e 'if ! version_greater "$image_version" "$installed_version"; then turn_on_apps_before; fi' \
+        -e ' *if APPSTORAGE\[$app\]="$(enabled_before "$app")"; then' -e 'rm -f "$APPS_BEFORE"' /entrypoint.sh)" = 4 ]
+
 # The release's notes, staff's «Novedades» and administrators' (aps/release/novedades.sh builds the file), travel in the
 # suite app, so a server shows them with no download.
 COPY novedades.md /usr/src/nextcloud/apps/aps_suite/novedades.md

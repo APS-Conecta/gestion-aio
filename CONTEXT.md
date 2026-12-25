@@ -117,11 +117,13 @@ The person who runs the install.
 **Repair command** (comando de reparación, `sudo aps-conecta`):
 The one command the installer leaves on the server: it says whether the suite, its address, its disks and its last
 backup are well, and offers a restart, unless the night or the start without the server's graphics card has the suite
-already. After an Upgrade that left the suite down it first offers to go back: the whole data of the backup made just
-before it, together with the images of the release that made it, for whoever types the centre's name. It makes a Safety
-copy first, marks the release that failed, and a power cut on the way leaves what the same command ends. With `disco` it prepares a new Backup disk. With `abrir` it opens AIO's page to the server's network for 30
-minutes, on a free port and only for whoever has the link it prints; `cerrar` closes it before. The server keeps only its
-launcher; what it runs ships in the mastercontainer's image.
+already, or Nextcloud updates itself: AIO's page and this command leave that update to end for an hour. After an
+Upgrade that left the suite down it first offers to go back: the whole data of the backup made just before it, together
+with the images of the release that made it, for whoever types the centre's name. It makes a Safety copy first, marks
+the release that failed, and a power cut on the way leaves what the same command ends. With `disco` it prepares a new
+Backup disk. With `abrir` it opens AIO's page to the server's network for 30 minutes, on a free port and only for
+whoever has the link it prints; `cerrar` closes it before. The server keeps only its launcher; what it runs ships in
+the mastercontainer's image.
 
 **Safety copy** (copia hecha antes de volver):
 What the Repair command saves of the suite's data as a failed Upgrade left it, just before it goes back, beside the

@@ -1567,8 +1567,7 @@ class PageDuringAnUpdate(unittest.TestCase):
     (suite-back.sh) and a stand-in for Docker."""
 
     # What the page shows, and each wait, printed; the check is the repo's, in $SUITE_BACK.
-    PHP = (
-        r"""
+    PHP = r"""
 namespace Psr\Http\Message {
     interface ServerRequestInterface {}
     interface ResponseInterface {}
@@ -1584,10 +1583,9 @@ namespace AIO\Controller {
     }
     function sleep(int $seconds): void { echo "wait $seconds\n"; }
 }
-"""
-        + AIO_CONTROLLER.replace(
-            "// act",
-            r"""$request = new class implements Psr\Http\Message\ServerRequestInterface {
+""" + AIO_CONTROLLER.replace(
+        "// act",
+        r"""$request = new class implements Psr\Http\Message\ServerRequestInterface {
             public function getParsedBody(): array { return ['selected_restore_time' => '']; }
         };
         $response = new class implements Psr\Http\Message\ResponseInterface {
@@ -1597,7 +1595,6 @@ namespace AIO\Controller {
             public function getBody(): object { return $this->body; }
         };
         $controller->{Docker::$case['button']}($request, $response, []);""",
-        )
     )
     # An update that has run for $UPDATING seconds, none when empty, as pgrep in Nextcloud's container finds it.
     DOCKER = """#!/bin/sh
@@ -1623,7 +1620,9 @@ esac
                 text=True,
                 env={
                     "PATH": f"{folder}:{os.environ['PATH']}",
-                    "SUITE_BACK": str(REPO / "Containers/mastercontainer/suite-back.sh"),
+                    "SUITE_BACK": str(
+                        REPO / "Containers/mastercontainer/suite-back.sh"
+                    ),
                     "UPDATING": updating,
                 },
             )
@@ -1705,7 +1704,7 @@ sys.exit(code)
             ("nc", "#!/bin/sh\n"),
             (  # Nextcloud's code changes last with its version
                 "rsync",
-                f"#!/bin/sh\n[ \"$3\" != /version.php ] || cp {self.source}/version.php {self.html}/\n",
+                f'#!/bin/sh\n[ "$3" != /version.php ] || cp {self.source}/version.php {self.html}/\n',
             ),
         ):
             (tools / name).write_text(body)
@@ -1718,7 +1717,7 @@ sys.exit(code)
         shutil.copy(REPO / "Containers/nextcloud/entrypoint.sh", self.entrypoint)
         image = REPO / "aps/images/nextcloud"
         for run in re.findall(
-            r"^RUN ((?:.*\\\n)*.*\n)", (image / "Dockerfile").read_text(), re.M
+            r"^RUN ((?:.*\\\n)*.*\n)", (image / "Dockerfile").read_text(), re.MULTILINE
         ):
             if "apps-after-cut.sh" in run:
                 edit = run.replace("/entrypoint.sh", str(self.entrypoint))
@@ -1782,7 +1781,9 @@ sys.exit(code)
                 self.assertEqual(self.apps(), self.APPS)
                 self.assertEqual(list(self.data.iterdir()), [])
                 calls = json.loads(self.state.read_text())["calls"]
-                self.assertEqual("upgrade" in calls, cut in ("app:disable 2", "app:update 1"))
+                self.assertEqual(
+                    "upgrade" in calls, cut in ("app:disable 2", "app:update 1")
+                )
 
     def test_an_app_that_cannot_be_turned_on_leaves_the_others_on(self):
         self.start("app:update 2")
