@@ -38,7 +38,16 @@ import runner
 import steps
 import suite
 import teams
-from steps import apps, cargo_accounts, folders, local_ai, people, start, welcome
+from steps import (
+    account_groups,
+    apps,
+    cargo_accounts,
+    folders,
+    local_ai,
+    people,
+    start,
+    welcome,
+)
 from suite import FakeSuite, Suite, threaded
 
 import brand
@@ -956,6 +965,7 @@ def publish(suite):
         local_ai.IA,
     }
     suite.registry = {model["model"]: model["digest"] for model in MODELS}
+    suite.model_needs = {model["model"]: model["memory_gib"] for model in MODELS}
 
 
 RELEASE = "v0.0.0-ci.1"  # the release an upgrade brings, as its bundle's VERSION names it: a test build's tag
@@ -5582,7 +5592,7 @@ class Recording(InstallTest):
             )
 
 
-class LocalAI(InstallTest):
+class LocalAI(UpgradeTest):
     """«IA», the optional install step, off by default and changeable once «Instalar» was pressed, the one row
     «Revisar» offers: one choice installs every piece — our «ollama»
     community container with the GPU the suite port found, one request at a time under a memory cap derived from the
@@ -5863,6 +5873,237 @@ class LocalAI(InstallTest):
         self.assertTrue(storage["disks"][0]["files"])
         self.assertTrue(storage["disks"][0]["backups"])
 
+    def closed_and_upgraded(self):
+        """The wizard closed, then the one command's upgrade, through to «Listo»."""
+        self.assertEqual(self.close()[0], 200)
+        self.stop()
+        self.upgrading()
+        return self.until("done")
+
+    def admin_picks(self, model):
+        """A Nextcloud admin points the connector at another Model, as «IA»'s admin page does after «Listo»."""
+        self.suite.apps["integration_openai"]["default_completion_model_id"] = model
+
+    def without(self, model):
+        """A release whose Model list no longer carries the Model."""
+        kept = [listed for listed in MODELS if listed != model]
+        return mock.patch.object(local_ai, "MODELS", kept)
+
+    def given_way(self, install):
+        """The log's lines saying a Model gave way to another."""
+        return [line for line in self.texts(install) if "pasa a usar" in line]
+
+    def connector_model(self):
+        return self.suite.apps["integration_openai"]["default_completion_model_id"]
+
+    def test_the_install_writes_into_ia_the_contract_it_switches_the_model_with(self):
+        # AIO holds a time of its own, not one «IA» could have guessed: the step reads it from AIO.
+        with mock.patch("steps.backups.BACKUP_TIME", "04:30"):
+            install = self.on(memory_gib=16)
+        self.assertEqual(self.steps(install)["IA"], ("green", None))
+        held = self.suite.apps[IA_APP]
+        off = {"llm_extra_params": '{"reasoning_effort": "none"}'}
+        self.assertEqual(
+            {
+                key: held[key]
+                for key in ("engine_url", "models", "preselected_model", "backup_time")
+            },
+            {
+                "engine_url": "http://nextcloud-aio-ollama:11434/",
+                "models": [
+                    {
+                        "model": "gemma4:e2b",
+                        "name": "Gemma 4 E2B",
+                        "download_gb": 4.6,
+                        "settings": off,
+                    },
+                    {
+                        "model": "gemma4:e4b",
+                        "name": "Gemma 4 E4B",
+                        "download_gb": 6.6,
+                        "settings": off,
+                    },
+                ],
+                "preselected_model": "gemma4:e2b",
+                "backup_time": "04:30",
+            },
+        )
+
+    def test_an_upgrade_keeps_the_fitting_model_the_admin_chose(self):
+        self.on(memory_gib=16)
+        # A pick moved on «Revisar» is written once: the upgrade after it does not write it over the admin's.
+        self.assertEqual(
+            self.browser.request("POST", "/api/ai", {"model": E4B["model"]})[0], 200
+        )
+        self.until("done")
+        self.assertEqual(
+            self.browser.request("POST", "/api/ai", {"model": PIN["model"]})[0], 200
+        )
+        self.until("done")
+        # The admin's page points at the Model's own tag; the step serves it under the one it builds.
+        self.admin_picks(E4B["model"])
+        install = self.closed_and_upgraded()
+        self.assertEqual(self.steps(install)["IA"], ("green", None))
+        self.assertEqual(self.connector_model(), threaded(E4B["model"]))
+        self.assertIn(local_ai.READY.format(E4B["model"]), self.texts(install))
+        self.assertEqual(self.given_way(install), [])
+
+    def test_turning_it_off_and_on_again_keeps_the_model_the_admin_chose(self):
+        self.on(memory_gib=16)
+        self.admin_picks(E4B["model"])
+        for turned in (False, True):
+            self.assertEqual(
+                self.browser.request("POST", "/api/ai", {"on": turned})[0], 200
+            )
+            install = self.until("done")
+        self.assertEqual(self.connector_model(), threaded(E4B["model"]))
+        self.assertEqual(self.given_way(install), [])
+
+    def test_a_model_picked_while_it_is_off_is_the_one_it_serves_once_on_again(self):
+        self.on(memory_gib=16)
+        for change in ({"on": False}, {"model": E4B["model"]}, {"on": True}):
+            self.assertEqual(
+                self.browser.request("POST", "/api/ai", change)[0], 200, change
+            )
+            install = self.until("done")
+        self.assertEqual(self.steps(install)["IA"], ("green", None))
+        self.assertEqual(self.connector_model(), threaded(E4B["model"]))
+
+    def test_with_no_backup_time_held_the_contract_carries_none(self):
+        with mock.patch.object(self.suite, "nightly_backup"):
+            self.suite.machine.update(memory_gib=16)
+            self.claim()
+            self.assertEqual(
+                self.browser.request("POST", "/api/ai", {"on": True})[0], 200
+            )
+            self.install()
+            install = self.until("failed")
+        self.assertEqual(self.steps(install)["IA"], ("green", None))
+        self.assertNotIn("backup_time", self.suite.apps[IA_APP])
+
+    def test_a_model_that_no_longer_fits_gives_way_to_the_preselected_one_and_the_log_says_so(
+        self,
+    ):
+        self.on(memory_gib=16, model=E4B["model"])
+        # At the Speech model's floor E4B no longer fits beside the Speech model's cap.
+        self.suite.machine.update(memory_gib=local_ai.SPEECH_MEMORY_GIB)
+        install = self.closed_and_upgraded()
+        self.assertEqual(self.steps(install)["IA"], ("green", None))
+        self.assertEqual(self.connector_model(), threaded(PIN["model"]))
+        self.assertIn(
+            local_ai.GIVEN_WAY.format(E4B["model"], PIN["model"]), self.texts(install)
+        )
+
+    def test_an_upgrade_keeps_the_model_in_use_after_it_left_the_list_and_tells_ia(
+        self,
+    ):
+        self.on(memory_gib=16, model=E4B["model"])
+        self.assertEqual(self.suite.apps[IA_APP]["off_list_model"], "")
+        connector = dict(self.suite.apps["integration_openai"])
+        with self.without(E4B):
+            install = self.closed_and_upgraded()
+        self.assertEqual(self.steps(install)["IA"], ("green", None))
+        self.assertEqual(self.suite.apps["integration_openai"], connector)
+        self.assertEqual(self.suite.pulls, [E4B["model"]])
+        self.assertEqual(self.given_way(install), [])
+        contract = self.suite.apps[IA_APP]
+        self.assertEqual(contract["off_list_model"], E4B["model"])
+        self.assertEqual([m["model"] for m in contract["models"]], [PIN["model"]])
+
+    def test_a_model_off_the_list_gives_way_once_the_server_cannot_hold_it(self):
+        self.on(memory_gib=16, model=E4B["model"])
+        self.suite.machine.update(memory_gib=local_ai.SPEECH_MEMORY_GIB)
+        with self.without(E4B):
+            install = self.closed_and_upgraded()
+        self.assertEqual(self.connector_model(), threaded(PIN["model"]))
+        self.assertEqual(self.suite.apps[IA_APP]["off_list_model"], "")
+        self.assertEqual(len(self.given_way(install)), 1)
+
+    def test_the_model_in_use_stays_until_the_one_that_replaces_it_answers(self):
+        self.on(memory_gib=16, model=E4B["model"])
+        old = {E4B["model"], threaded(E4B["model"])}
+        self.suite.machine.update(memory_gib=local_ai.SPEECH_MEMORY_GIB)
+        self.suite.mute = {threaded(PIN["model"])}
+        self.assertEqual(self.close()[0], 200)
+        self.stop()
+        self.upgrading()
+        status, reason = self.steps(self.until("failed"))["IA"]
+        self.assertEqual(status, "failed")
+        self.assertIn(threaded(PIN["model"]), reason)
+        self.assertEqual(self.connector_model(), threaded(E4B["model"]))
+        self.assertLessEqual(old, set(self.suite.pulled))
+        self.suite.mute = set()
+        self.install()
+        install = self.until("done")
+        self.assertEqual(self.connector_model(), threaded(PIN["model"]))
+        self.assertEqual(old & set(self.suite.pulled), set())
+        self.assertIn(PIN["model"], self.suite.pulled)
+        self.assertEqual(len(self.given_way(install)), 1)
+
+    def test_an_old_model_that_could_not_be_removed_goes_with_reintentar(self):
+        self.on(memory_gib=16, model=E4B["model"])
+        self.suite.machine.update(memory_gib=local_ai.SPEECH_MEMORY_GIB)
+        self.assertEqual(self.close()[0], 200)
+        self.stop()
+        with mock.patch.object(
+            self.suite, "remove_model", side_effect=provisionador.Unreachable("no")
+        ):
+            self.upgrading()
+            self.assertEqual(self.steps(self.until("failed"))["IA"], ("failed", "no"))
+        self.install()
+        self.until("done")
+        self.assertEqual(set(self.suite.pulled), {PIN["model"], threaded(PIN["model"])})
+
+    def test_reintentar_after_another_steps_failure_keeps_the_model_the_admin_chose(
+        self,
+    ):
+        self.on(memory_gib=16)
+        with mock.patch.object(account_groups, "run", return_value=["no"]):
+            self.browser.request("POST", "/api/ai", {"model": E4B["model"]})
+            self.until("failed")
+        self.assertEqual(self.connector_model(), threaded(E4B["model"]))
+        self.admin_picks(threaded(PIN["model"]))
+        self.install()
+        self.until("done")
+        self.assertEqual(self.connector_model(), threaded(PIN["model"]))
+
+    def test_an_engine_that_does_not_answer_the_end_check_is_said_so(self):
+        self.on(memory_gib=16)
+        check = local_ai.check
+
+        def silent(context):
+            with mock.patch.object(
+                self.suite, "models", side_effect=provisionador.Unreachable("no")
+            ):
+                return check(context)
+
+        self.assertEqual(self.close()[0], 200)
+        self.stop()
+        with mock.patch.object(local_ai, "check", silent):
+            self.upgrading()
+            reason = self.steps(self.until("failed"))["IA"][1]
+        self.assertEqual(reason, local_ai.SILENT)
+
+    def test_a_connector_with_no_model_takes_the_operators_pick(self):
+        self.suite.apps["integration_openai"] = {
+            "enabled": "yes",
+            "default_completion_model_id": "",
+        }
+        install = self.on(memory_gib=16, model=E4B["model"])
+        self.assertEqual(self.connector_model(), threaded(E4B["model"]))
+        self.assertEqual(self.given_way(install), [])
+
+    def test_a_model_the_engine_does_not_hold_gives_way_to_the_preselected_one_not_the_operators_pick(
+        self,
+    ):
+        self.on(memory_gib=16, model=E4B["model"])
+        self.admin_picks("otro:1b")
+        install = self.closed_and_upgraded()
+        self.assertEqual(self.connector_model(), threaded(PIN["model"]))
+        self.assertIn(
+            local_ai.GIVEN_WAY.format("otro:1b", PIN["model"]), self.texts(install)
+        )
+
     def on(self, model=None, **machine):
         """«IA» turned on before «Instalar», on a server with this hardware and this Model picked, through to
         «Listo»."""
@@ -6077,13 +6318,8 @@ class LocalAI(InstallTest):
     ):
         self.suite.found_gpu = "dri"
         self.on(memory_gib=12)
-        self.assertEqual(self.close()[0], 200)
         before = len(self.suite.commands)
-        self.stop()
-        self.assertEqual(self.upgrade(), 0)
-        self.start()
-        self.browser = self.operator()
-        install = self.until("done")
+        install = self.closed_and_upgraded()
         self.assertEqual(self.steps(install)["IA"], ("green", None))
         self.assertNotIn(
             ("app:enable", "integration_openai"),
@@ -6127,12 +6363,7 @@ class LocalAI(InstallTest):
 
     def test_an_upgrade_runs_the_speech_model_again_under_the_same_rule(self):
         self.on(memory_gib=16)
-        self.assertEqual(self.close()[0], 200)
-        self.stop()
-        self.assertEqual(self.upgrade(), 0)
-        self.start()
-        self.browser = self.operator()
-        install = self.until("done")
+        install = self.closed_and_upgraded()
         self.assertEqual(self.steps(install)["IA"], ("green", None))
         self.assertTrue(self.suite.speech)
         self.assertIn(
