@@ -101,6 +101,12 @@ def reopen(install, *names):
             install["steps"][name] = {"status": "pending"}
 
 
+def forget_retired(install):
+    """A step an earlier release ran and this one no longer has leaves the install's record."""
+    for name in install["steps"].keys() - STEPS.keys():
+        del install["steps"][name]
+
+
 def set_upgrade(install, version):
     """The one command's upgrade of an installed server (provisionador.py upgrade): every step that is not owned runs
     again, as at the install; an owned one keeps its green, for its state is the suite's own pages' now."""

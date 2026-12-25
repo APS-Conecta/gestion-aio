@@ -2538,6 +2538,15 @@ class Upgrade(UpgradeTest):
             {"staff-recovery", "cat-administrativos"},
         )
 
+    def test_an_upgrade_leaves_out_the_steps_the_release_no_longer_has(self):
+        self.installed()
+        with provisionador.State(self.state).change() as s:
+            s["install"]["steps"]["jobs"] = {"status": "green"}
+            s["install"]["steps"]["locale"] = {"status": "failed", "reason": "…"}
+        self.upgraded()
+        held = provisionador.State(self.state).read()["install"]["steps"]
+        self.assertEqual(held.keys() & {"jobs", "locale"}, set())
+
     def test_an_upgrade_tells_the_suite_app_the_search_index_is_built(self):
         self.installed()
         self.assertNotIn("search_index", self.suite.apps["aps_suite"])

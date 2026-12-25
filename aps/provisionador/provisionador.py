@@ -352,7 +352,8 @@ class Provisionador:
         httpd.tls, self.fingerprint = certificate(self.state.dir, host)
         with self.state.change() as s:
             s["server"] = {"host": host, "port": port, "fingerprint": self.fingerprint}
-            install = s.get("install")
+            if install := s.get("install"):
+                runner.forget_retired(install)
         if install and runner.unfinished(install):
             runner.log(self.state, runner.RESUMED)
             self.run_install(
