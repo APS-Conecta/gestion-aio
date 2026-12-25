@@ -2037,7 +2037,7 @@ class FakeSuite:
         if args[0] == "config:app:get" and args[3:] == ("--output=json",):
             return json.dumps(self.apps[args[1]][args[2]])
         if args == ("config:app:get", "aps_suite", "failed", "--default-value=[]"):
-            return json.dumps(self.apps["aps_suite"].get("failed", []))
+            return json.dumps(self.failed_steps)
         if args == ("config:import",):
             settings = json.loads(stdin)
             self.imports.append(settings)
@@ -2051,7 +2051,6 @@ class FakeSuite:
             )
             return ""
         if args == ("aps_suite:steps",):
-            self.apps.setdefault("aps_suite", {})["failed"] = self.failed_steps
             if "steps" in self.down or self.failed_steps:
                 raise Unreachable(OCC_FAILED.format("aps_suite:steps"))
             # The suite app's search step builds the index, as the search apps are on.
