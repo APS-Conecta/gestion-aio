@@ -10,12 +10,16 @@ import os
 import re
 import secrets
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 import xml.etree.ElementTree as ET
+from contextlib import contextmanager
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
 SUITE = Path(__file__).resolve().parents[1]
@@ -138,8 +142,60 @@ class Index extends Command {{
 	}}
 }}
 """
+# The teams as the install hands them to the suite app: a program has no Team group.
+TEAMS = [
+    {"id": "sector-norte", "name": "Sector Norte", "group": "team-norte"},
+    {"id": "prog-cardiovascular", "name": "Programa Cardiovascular", "group": None},
+    {"id": "unidad-some", "name": "SOME", "group": "team-some"},
+]
+GROUPS = "lib/groups.json"  # in the suite app: its fixed groups
 # AIO's folder of trusted CAs, as it mounts it in Nextcloud, and the variable that says it holds some.
 CACERTS = "/usr/local/share/ca-certificates"
+
+
+HOST = "host.docker.internal"  # how the throwaway Nextcloud reaches this test's AIO stand-in
+SETTINGS = {
+    "daily_backup_time": "06:00",
+    "automatic_updates": True,
+    "daily_backup": True,
+}
+
+
+@contextmanager
+def aio_stand_in(address, token, seen, answer=SETTINGS, redirect=None):
+    """What AIO's settings route answers: `answer` (SETTINGS) to the token in the X-APS-Token header, 401 to any other; each
+    request's path and token header go in `seen`. Serves plain http on `address`, a (host, port), as AIO's private listener does.
+    With `redirect` it sends every request there instead."""
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            seen.append((self.path, self.headers.get("X-APS-Token")))
+            right = self.headers.get("X-APS-Token") == token
+            body = json.dumps(answer).encode() if right and not redirect else b""
+            self.send_response(302 if redirect else 200 if right else 401)
+            if redirect:
+                self.send_header("Location", redirect)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args):
+            pass
+
+    server = HTTPServer(address, Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        yield
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def bridge_gateway():
+    """The docker bridge's gateway, where `host-gateway` points a container: the one address the stand-in listens on."""
+    return docker(
+        "network", "inspect", "bridge", "--format", "{{(index .IPAM.Config 0).Gateway}}"
+    ).strip()
 
 
 def docker(*args, stdin=None, env=None, check=True):
@@ -172,14 +228,21 @@ class SuiteSeam(unittest.TestCase):
         (stand_in / "lib/Command/Index.php").write_text(STAND_IN_INDEX)
         cls.app.chmod(0o755)
         cls.passwords = {"admin": secrets.token_hex(16)}
+        cls.aio_token = secrets.token_hex(24)
+        with socket.socket() as free:
+            free.bind((bridge_gateway(), 0))
+            cls.aio_address = free.getsockname()
+        cls.aio_seen = []
         docker(
             "run", "--detach", "--name", cls.name, "--memory", "1g",
+            "--add-host", f"{HOST}:host-gateway",
+            "--env", f"APS_AIO_API=http://{HOST}:{cls.aio_address[1]}", "--env", "AIO_TOKEN",
             "--volume", f"{cls.app / APP}:/var/www/html/custom_apps/{APP}:ro",
             "--volume", f"{cls.app / SEARCH_APP}:/var/www/html/custom_apps/{SEARCH_APP}:ro",
             "--env", "TRUSTED_CACERTS_DIR=" + CACERTS,
             "--env", "SQLITE_DATABASE=nextcloud", "--env", "NEXTCLOUD_ADMIN_USER=admin", "--env", "NEXTCLOUD_ADMIN_PASSWORD",
             IMAGE,
-            env={"NEXTCLOUD_ADMIN_PASSWORD": cls.passwords["admin"]},
+            env={"NEXTCLOUD_ADMIN_PASSWORD": cls.passwords["admin"], "AIO_TOKEN": cls.aio_token},
         )  # fmt: skip
         cls.addClassCleanup(docker, "rm", "--force", "--volumes", cls.name)
         # The entrypoint installs before it starts Apache: wait for both.
@@ -231,13 +294,14 @@ class SuiteSeam(unittest.TestCase):
         )
 
     @classmethod
-    def ocs(cls, user, path):
-        """The status and parsed body the OCS API answers `user` at `path`; the login goes in on curl's stdin."""
+    def ocs(cls, user, path, *request):
+        """The status and parsed body the OCS API answers `user` at `path`, a GET unless `request`, curl's options, says
+        otherwise; the login goes in on curl's stdin."""
         login = f'user = "{user}:{cls.passwords[user]}"\n'
         out = docker(
             "exec", "--interactive", cls.name, "curl", "--silent", "--config", "-",
             "--header", "OCS-APIRequest: true", "--write-out", "\n%{http_code}",
-            f"{OCS}{path}?format=json",
+            *request, f"{OCS}{path}?format=json",
             stdin=login,
         )  # fmt: skip
         body, status = out.rsplit("\n", 1)
@@ -793,6 +857,129 @@ class SuiteSeam(unittest.TestCase):
         self.occ("aps_suite:steps", env={"TRUSTED_CACERTS_DIR": ""})
         self.assertNotIn(issuer, self.trusted())
 
+    def groups(self):
+        """Each group's display name, by its id, without Nextcloud's own."""
+        listed = json.loads(self.occ("group:list", "--info", "--output=json"))
+        return {
+            group: info["displayName"]
+            for group, info in listed.items()
+            if group != "admin"
+        }
+
+    def run_groups(self, teams=TEAMS):
+        """What a run of the wizard does with the teams «Equipos» declares."""
+        self.hand_over(teams=json.dumps(teams))
+        self.occ("aps_suite:steps")
+
+    def rename(self, group, name):
+        """An administrator gives the group another name in «Cuentas»."""
+        status, _ = self.ocs(
+            "admin", f"/cloud/groups/{group}", "--request", "PUT",
+            "--data-urlencode", "key=displayname", "--data-urlencode", f"value={name}",
+        )  # fmt: skip
+        self.assertEqual((200, name), (status, self.groups()[group]))
+
+    def release_groups(self, **names):
+        """A newer release whose fixed groups have these names, by id, an added group's among them."""
+        file = self.app / APP / GROUPS
+        self.addCleanup(shutil.copy, SUITE / GROUPS, file)
+        fixed = json.loads(file.read_text())
+        for group, name in names.items():
+            fixed[group.replace("_", "-")] = {"name": name}
+        file.write_text(json.dumps(fixed))
+        self.release()
+
+    def test_a_fresh_instance_gets_the_fixed_groups_and_a_group_per_sector_and_unidad(
+        self,
+    ):
+        self.run_groups()
+        groups = self.groups()
+        self.assertEqual(
+            {
+                "all-staff": "Todo el personal",
+                "service-accounts": "Cuentas de servicio",
+                "cargo-accounts": "Cargos",
+                "cat-jefaturas": "Jefaturas",
+                "cat-clinicos": "Clínicos",
+                "cat-tecnicos": "Técnicos",
+                "cat-administrativos": "Administrativos",
+                "team-norte": "Sector Norte",
+                "team-some": "SOME",
+            },
+            {g: name for g, name in groups.items() if not g.startswith("role-")},
+        )
+        self.assertEqual(
+            (43, "Director/a de CESFAM", "Médico General / de Familia"),
+            (
+                sum(group.startswith("role-") for group in groups),
+                groups["role-director-cesfam"],
+                groups["role-medico"],
+            ),
+        )
+
+    def test_a_server_with_no_centre_handed_over_gets_no_group(self):
+        self.occ("aps_suite:steps")
+        self.assertEqual({}, self.groups())
+
+    def test_a_group_name_an_administrator_changed_outlives_an_update_and_a_rerun(self):
+        self.run_groups()
+        self.rename("role-medico", "Médicos")
+        self.rename("team-norte", "Equipo Norte")
+        self.release_groups(role_medico="Médico/a")
+        self.run_groups()
+        groups = self.groups()
+        self.assertEqual(
+            ("Médicos", "Equipo Norte"), (groups["role-medico"], groups["team-norte"])
+        )
+
+    def test_a_missing_group_is_made_again_on_an_update(self):
+        self.run_groups()
+        made = self.groups()
+        self.rename("role-medico", "Médicos")
+        self.occ("group:delete", "role-medico")
+        self.occ("group:delete", "team-norte")
+        self.release()
+        self.assertEqual(made, self.groups())
+
+    def test_an_update_brings_a_releases_new_group_and_new_name_to_an_untouched_server(
+        self,
+    ):
+        self.run_groups()
+        made = self.groups()
+        self.release_groups(role_medico="Médico/a", role_nuevo="Cargo nuevo")
+        self.assertEqual(
+            {**made, "role-medico": "Médico/a", "role-nuevo": "Cargo nuevo"},
+            self.groups(),
+        )
+
+    def test_a_team_declared_in_a_later_run_of_the_wizard_gets_its_group(self):
+        self.run_groups()
+        made = self.groups()
+        dental = {"id": "unidad-dental", "name": "Dental", "group": "team-dental"}
+        self.run_groups([*TEAMS, dental])
+        self.assertEqual({**made, "team-dental": "Dental"}, self.groups())
+
+    def test_an_upgraded_server_keeps_the_group_name_a_person_changed_before_the_step_moved(
+        self,
+    ):
+        self.occ("group:add", "--display-name=Médicos", "role-medico")
+        self.occ("group:add", "--display-name=Enfermera/o", "role-enfermeria")
+        self.run_groups()
+        self.release_groups(role_enfermeria="Enfermería")
+        groups = self.groups()
+        self.assertEqual(
+            ("Médicos", "Enfermería"),
+            (groups["role-medico"], groups["role-enfermeria"]),
+        )
+
+    def test_a_group_nextcloud_does_not_name_stops_the_step(self):
+        self.hand_over(teams=json.dumps([{**TEAMS[0], "name": ""}]))
+        with self.assertRaises(subprocess.CalledProcessError) as refused:
+            self.occ("aps_suite:steps")
+        self.assertIn("team-norte", refused.exception.stdout + refused.exception.stderr)
+        self.run_groups()
+        self.assertEqual("Sector Norte", self.groups()["team-norte"])
+
     def test_the_app_is_enabled(self):
         self.assertIn(APP, json.loads(self.occ("app:list", "--output=json"))["enabled"])
 
@@ -810,6 +997,73 @@ class SuiteSeam(unittest.TestCase):
 
     def test_a_staff_member_is_refused(self):
         status, _ = self.ocs(self.staff(), f"/apps/{APP}/api/v1/version")
+        self.assertEqual(403, status)
+
+    def stand_in(self):
+        return aio_stand_in(self.aio_address, self.aio_token, self.aio_seen)
+
+    def test_an_administrator_reads_aios_settings_through_its_token(self):
+        self.aio_seen.clear()
+        with self.stand_in():
+            status, data = self.ocs("admin", f"/apps/{APP}/api/v1/aio-settings")
+        self.assertEqual(200, status)
+        self.assertEqual(SETTINGS, data)
+        # The token is in the header and nowhere in the path.
+        self.assertEqual([("/api/aps/settings", self.aio_token)], self.aio_seen)
+
+    def test_unreachable_aio_is_a_clear_error_that_holds_no_token(self):
+        status, data = self.ocs("admin", f"/apps/{APP}/api/v1/aio-settings")
+        self.assertEqual(502, status)
+        self.assertEqual("No se pudo leer la configuración de AIO.", data["message"])
+        self.assertNotIn(self.aio_token, json.dumps(data))
+
+    def test_aio_refusing_the_token_is_the_same_error(self):
+        # AIO answering a token it does not hold (401, no body) is not a reading.
+        wrong = secrets.token_hex(24)
+        with aio_stand_in(self.aio_address, wrong, []):
+            status, _ = self.ocs("admin", f"/apps/{APP}/api/v1/aio-settings")
+        self.assertEqual(502, status)
+
+    def test_an_answer_that_lacks_a_setting_is_the_same_error(self):
+        incomplete = {k: v for k, v in SETTINGS.items() if k != "daily_backup"}
+        with aio_stand_in(self.aio_address, self.aio_token, [], incomplete):
+            status, _ = self.ocs("admin", f"/apps/{APP}/api/v1/aio-settings")
+        self.assertEqual(502, status)
+
+    def elsewhere(self):
+        """The address of a second host, which must never see the token."""
+        with socket.socket() as free:
+            free.bind((bridge_gateway(), 0))
+            return free.getsockname()
+
+    def test_the_token_does_not_follow_a_redirect(self):
+        other, leaked = self.elsewhere(), []
+        there = f"http://{HOST}:{other[1]}/api/aps/settings"
+        with (
+            aio_stand_in(other, self.aio_token, leaked),
+            aio_stand_in(self.aio_address, self.aio_token, [], redirect=there),
+        ):
+            status, _ = self.ocs("admin", f"/apps/{APP}/api/v1/aio-settings")
+        self.assertEqual((502, []), (status, leaked))
+
+    def reload_apache(self):
+        # Apache's opcache holds config.php for 60 s after occ writes it.
+        docker("exec", self.name, "apache2ctl", "graceful")
+        self.wait(self.web_up)
+
+    def test_the_token_does_not_go_through_the_servers_proxy(self):
+        other, leaked = self.elsewhere(), []
+        self.addCleanup(self.reload_apache)
+        self.addCleanup(self.occ, "config:system:delete", "proxy")
+        self.occ("config:system:set", "proxy", f"--value={HOST}:{other[1]}")
+        self.reload_apache()
+        with aio_stand_in(other, self.aio_token, leaked), self.stand_in():
+            status, data = self.ocs("admin", f"/apps/{APP}/api/v1/aio-settings")
+        self.assertEqual((200, SETTINGS, []), (status, data, leaked))
+
+    def test_a_staff_member_is_refused_aios_settings(self):
+        with self.stand_in():
+            status, _ = self.ocs(self.staff(), f"/apps/{APP}/api/v1/aio-settings")
         self.assertEqual(403, status)
 
 

@@ -1,0 +1,1 @@
+Administración: Si cambias el nombre de un grupo que creó la suite, como el de un cargo o un equipo, las actualizaciones lo mantienen.
