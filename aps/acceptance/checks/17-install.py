@@ -20,7 +20,9 @@ once AIO runs our components, each container's progress live, and below them «R
 the suite's start as it runs. Meanwhile the operator goes back to «Equipos», ticks a person who left and presses
 «Retirar», then confirms: the install applies the people as they were at «Instalar», so that person can still store a
 file in their own files, and stops with the people step red until «Reintentar» applies «Retirar» (48-retire checks the
-person). Then «Listo» shows the suite's address. There the wizard hands over the passwords file, the same as the
+person). Then «Listo» shows the suite's address and is not finished, the wizard still open, until the operator downloads
+the Recovery sheet, which names the address, the backup folder and AIO's backup key and nothing else secret; 95-reboot
+opens its backup with it. Then the wizard hands over the passwords file, the same as the
 root-only copy on the machine, with the administrator's first password, AIO's passphrase and the backup's encryption
 password AIO made (its own copy of it unchanged), and closes; the page then still tells, behind a resolver that drops
 the name's answer, the router change, and otherwise that this computer opens the suite (no check goes back to
@@ -28,7 +30,8 @@ the name's answer, the router change, and otherwise that this computer opens the
 underneath, and AIO keeps the staff's files on it, as «Listo» says, with where the backup goes. AIO reports our
 components on, every other optional one off (Talk recording follows the hardware: 70-talk checks it) and nightly backups
 to the backup folder. AIO's passphrase reaches the browser only in the passwords file, and on the machine only root
-reads the file AIO keeps it in; no answer carries a private key."""
+reads the file AIO keeps it in; no answer carries a private key, and the backup's encryption password is in no URL the
+browser requested nor in the Provisionador's journal."""
 
 import json
 import os
@@ -37,14 +40,16 @@ import sys
 import tempfile
 import time
 from pathlib import Path
-from urllib.parse import quote, urlsplit
+from urllib.parse import quote, unquote, urlsplit
 
 REPO = Path(__file__).resolve().parents[3]
 sys.path[:0] = [str(REPO / "aps" / "acceptance"), str(REPO / "aps" / "provisionador")]
+import recovery
 import refusals
 import spreadsheet
 import teams
 from browser import (
+    SHEET,
     STORED,
     XLSX,
     aio_config,
@@ -81,6 +86,7 @@ from wizard import (
     declare_teams,
     fresh_link,
     other_computer,
+    recovery_sheet,
 )
 
 RETIRED = "luis.vera"  # retired with «Retirar» while the install runs
@@ -347,9 +353,24 @@ with (
     print(progress, end="")
     expect(page.locator("#suite-address")).to_have_text(suite)
     expect(page.locator("#suite-address")).to_have_attribute("href", suite)
-    expect(page.locator("#closed")).to_contain_text(
-        "se cerró y su enlace ya no funciona"
+    expect(page.locator("#listo-title")).to_have_text("Falta la hoja de recuperación")
+    expect(page.locator("#sheet")).to_be_visible()
+    expect(page.locator("#passwords")).to_be_hidden()
+    if page.evaluate("fetch('/api/state').then(r => r.status)") != 200:
+        sys.exit("the wizard closed before the Recovery sheet was downloaded")
+    page.screenshot(path=evidence / "falta-hoja.png")
+    refusal = (
+        "La hoja no se pudo preparar."  # a refused download leaves «Listo» unfinished
     )
+    page.route(
+        "**/api/sheet",
+        lambda route: route.fulfill(status=503, json={"error": refusal}),
+        times=1,
+    )
+    page.click("#sheet")
+    expect(page.locator("#sheet-status")).to_have_text(refusal)
+    expect(page.locator("#listo-title")).to_have_text("Falta la hoja de recuperación")
+    sheet = recovery_sheet(page)
     with page.expect_download() as download:
         page.click("#passwords")
     handed = Path(download.value.path()).read_text(encoding="utf-8")
@@ -399,7 +420,7 @@ if (
 carried = [
     url
     for url, text in answers
-    if not url.endswith("/api/close")
+    if not url.endswith(("/api/close", "/api/sheet"))
     and (
         any(secret in text for secret in (passphrase, administrator, backup_password))
         or "PRIVATE KEY" in text
@@ -410,6 +431,13 @@ if carried:
         f"these answers of the wizard carried AIO's passphrase, the administrator's password or the backup's "
         f"encryption password: {carried}"
     )
+journal = machine("sudo journalctl --unit aps-provisionador --no-pager --output cat")
+for place, texts in (
+    ("a URL the browser requested", [unquote(url) for url, _ in answers]),
+    ("the Provisionador's journal", [journal]),
+):  # the key, the URL and the journal line are never printed
+    if any(backup_password in text for text in texts):
+        sys.exit(f"AIO's backup encryption password is in {place}")
 kept = provisionador_file(FILE)
 if not (
     handed == kept
@@ -421,6 +449,20 @@ if not (
         "the passwords file «Listo» handed over is not the machine's copy with the administrator's first "
         "password, AIO's passphrase and AIO's backup encryption password"
     )
+named = recovery.fields(sheet)
+if named != {
+    "Dirección de la suite": suite,
+    "Carpeta": BACKUP_FOLDER,
+    "Clave de las copias": backup_password,
+}:  # never printed: it holds the key
+    sys.exit(
+        "the Recovery sheet does not name the suite's address, the backup folder and AIO's backup key"
+    )
+if passphrase in sheet or administrator in sheet:
+    sys.exit(
+        "the Recovery sheet holds AIO's passphrase or the administrator's password"
+    )
+machine(f"sudo install -m 600 /dev/stdin {SHEET}", sheet)  # for 95-reboot
 reported = {key: config.get(key) for key in SWITCHES}
 backup = aio_file("daily_backup_time").splitlines()
 print(f"AIO reports {reported}; daily backup {backup}")

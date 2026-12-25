@@ -3,12 +3,15 @@
 """The release workflow publishes only what passed. It creates every release as a pre-release kept from «Latest», and
 a job makes a release «Latest» only once every check of that candidate passed: the clean-machine acceptance run, its
 upgrade from the previous release, the one command on a fresh runner, the host checks and the Speech model image's
-checks on amd64 and arm64. The restore onto a new server runs on test builds alone, so it is none of them. So a red
+checks on amd64 and arm64. The restore onto a new server runs on test builds alone, so it is none of them. No check of
+a release can be skipped: each check, and each job it needs, has an `if` that holds on a release's dispatch. So a red
 run leaves nothing
 that the one command (releases/latest/download/install.sh) installs. That job also waits for each job that
 attaches files to the release (`gh release upload`), so «Latest» carries them all, and it moves the
 mastercontainer's `stable` channel, which AIO's nightly job moves each server to. No other job moves `stable`, and none
-moves `ci`: the rule covers every file of .github/workflows/.
+moves `ci`: the rule covers every file of .github/workflows/. Each image is signed (keyless, by the workflow's
+identity) before it is tagged: the builder signs the digest it pushed, the job that runs it can sign, and no step
+pushes an image around it.
 
 It reads the workflows' jobs as written: each job's `needs`, its `if` and its lines.
 """
@@ -19,6 +22,9 @@ import sys
 from pathlib import Path
 
 WORKFLOWS = ".github/workflows"
+BUILDER = (
+    Path(__file__).parents[1] / "release" / "build-image.sh"
+)  # pushes, signs and tags each image
 RELEASE = "aps-release.yml"  # the workflow that publishes; every other file may move no channel
 CHECKS = (
     "acceptance",
@@ -27,6 +33,11 @@ CHECKS = (
     "host-checks",
     "speech",
 )  # the jobs that check the candidate
+HOLDS = {
+    "",
+    "inputs.version != ''",
+    "github.event_name != 'pull_request' || startsWith(github.head_ref, 'group/')",
+}  # the `if`s that hold on a release's dispatch
 STATUS = re.compile(
     r"\b(always|failure|cancelled)\s*\("
 )  # each lets a job run after a needed job failed
@@ -38,6 +49,11 @@ PUBLISHES = {
 MOVES = re.compile(
     r"(?:imagetools create|docker (?:tag|push))\b[^\n]*:(stable|ci)(?![\w.-])"
 )  # a command that points an image tag at an image: the channel it names
+SIGNS = "cosign sign --yes"
+TAGS = "imagetools create --tag"
+PUSHES = re.compile(
+    r"docker push\b|docker buildx build\b|push=true"
+)  # a push the builder does not own
 MOVERS = {
     "stable": {(RELEASE, "publish")},
     "ci": set(),
@@ -62,12 +78,43 @@ def jobs(text):
     return found
 
 
+def needed(every, names):
+    """The jobs of `names`, and each job they need, however far."""
+    found, rest = set(), list(names)
+    while rest:
+        name = rest.pop()
+        if name in every and name not in found:
+            found.add(name)
+            rest += every[name]["needs"]
+    return found
+
+
 def commands(text, verb):
     """Each `gh release <verb>` command line, with its continuation lines, as its words."""
     return [
         c.split()
         for c in re.findall(rf"gh release {verb}\b(?:[^\n]*\\\n)*[^\n]*", text)
     ]
+
+
+def signing(builder, text):
+    """What keeps one of our images from being signed before it is tagged, one line each."""
+    found = []
+    if not (
+        SIGNS in builder
+        and TAGS in builder
+        and builder.index(SIGNS) < builder.index(TAGS)
+    ):
+        found.append("build-image.sh does not sign an image before it tags it")
+    for name, job in jobs(text).items():
+        if "build-image.sh" in job["text"]:
+            if "id-token: write" not in job["text"]:
+                found.append(f"{name} builds our images without id-token: write")
+            if "sigstore/cosign-installer@" not in job["text"]:
+                found.append(f"{name} builds our images without installing cosign")
+    if PUSHES.search(text):
+        found.append("a step pushes an image without build-image.sh")
+    return found
 
 
 def problems(text):
@@ -103,6 +150,11 @@ def problems(text):
             for job in attaching
             if job not in every[name]["needs"]
         ]
+    found += [
+        f"{name} can skip a check of a release: if: {every[name]['if']}"
+        for name in sorted(needed(every, CHECKS))
+        if every[name]["if"] not in HOLDS
+    ]
     for check in CHECKS:
         if check not in every:
             found.append(f"no job {check} checks the candidate")
@@ -125,10 +177,13 @@ def channel_moves(file, text):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--workflows", default=WORKFLOWS)
-    directory = Path(parser.parse_args().workflows)
+    parser.add_argument("--builder", default=BUILDER, type=Path)
+    args = parser.parse_args()
+    directory = Path(args.workflows)
     path = directory / RELEASE
     try:
-        found = problems(path.read_text(encoding="utf-8"))
+        text = path.read_text(encoding="utf-8")
+        found = problems(text) + signing(args.builder.read_text(encoding="utf-8"), text)
         for file in sorted(directory.glob("*.yml")):
             found += channel_moves(file.name, file.read_text(encoding="utf-8"))
     except OSError as error:
