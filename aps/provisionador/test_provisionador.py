@@ -6527,6 +6527,7 @@ class LocalAI(InstallTest):
         self.install()
         self.until("done")
         self.assertEqual(self.delegations(), once)
+        self.browser.request("POST", "/api/sheet", {})  # «Listo» closes once its sheet was downloaded (#411)
         self.assertEqual(self.browser.request("POST", "/api/close", {})[0], 200)
         self.stop()
         checked = len(self.suite.commands)
