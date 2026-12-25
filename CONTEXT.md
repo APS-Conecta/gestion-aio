@@ -48,8 +48,8 @@ key each: `timezone`; the «Centro» answers `centre_code` (the DEIS code), `cen
 `centre_comuna_cut` (the comuna's CUT) and `centre_short_name`; `address`, the Dirección; `teams`, the teams declared on
 «Equipos», each with its Team group's id, and `components`, the Components turned on by AIO's switch, both as JSON;
 `menu_color`, the brand's dark violet; `theming`, the suite's name, address, motto and colours as Nextcloud's theming
-takes them, as JSON; and, at an upgrade, `search_index`, `built`: the server has its first search
-index. The establishment step (`0009-establishment`) turns the «Centro» answers into Estadística's `deis_code`,
+takes them, as JSON; and, at an upgrade or on a Restored server, `search_index`, `built`: the server has its first
+search index. The establishment step (`0009-establishment`) turns the «Centro» answers into Estadística's `deis_code`,
 `establishment_type` and `comuna_cut` and Recursos Humanos' `establishment`, and keeps what an administrator changed
 afterwards. The groups step (`0011-groups`) runs every time: it makes each group that is missing, the fixed ones of
 `aps/suite/lib/groups.json` and the Team groups of `teams`, and keeps a group name an administrator changed. The theme
@@ -122,8 +122,8 @@ minutes, on a free port and only for whoever has the link it prints; `cerrar` cl
 launcher; what it runs ships in the mastercontainer's image.
 
 **Provisionador**:
-The single web wizard that runs the install, opened through the one-time link. A test build's first asks «Instalación
-nueva» or «Restaurar una copia»; a published release's does not, until the wizard restores the copy it opens.
+The single web wizard that runs the install, opened through the one-time link. It first asks «Instalación nueva» or
+«Restaurar una copia».
 
 **One-time link**:
 The link the bootstrap prints. Its secret opens a Provisionador session until the wizard closes.
@@ -161,10 +161,21 @@ One printable page with the suite's address, where the Backup destination is and
 account or other secret. «Listo» is finished at a first install only once it was downloaded.
 
 **Copies view** (vista de las copias):
-What the wizard opens on «Restaurar una copia», before the server has its Dirección: another server's Backup destination,
-on a connected disk or in a folder, read-only under a layer that takes what Borg writes. The wizard reads the dates, the
-sizes and the establishment there and has AIO test the copies. It refuses copies in use and breaks no lock. When the look
-ends, or the Provisionador starts again after one cut short, nothing of it stays: no mount, no container, no key.
+What the wizard opens on «Restaurar una copia», before the server has its Dirección: another server's Backup
+destination, on a connected disk or in a folder, read-only under a layer that takes what Borg writes, or on another
+computer over SSH, which takes AIO's key and is refused once it identifies itself differently. The wizard reads the
+dates, the sizes and the establishment there and has AIO test the copies and restore the one the operator picks. It
+refuses copies in use. On a disk or in a folder it breaks no lock; on another computer, Borg there removes a lock only
+when the process of that computer that held it has ended. When the look or the restore ends, or the Provisionador starts
+again after one cut short, nothing of it stays: no mount, no container, no key.
+
+**Restored server** (servidor restaurado):
+A server whose wizard restored a copy before the install. AIO's own restore, repeated where AIO needs it twice, brings
+back the files, the accounts and the settings, onto the disk the operator picked for the staff's files; the centre comes
+from the copy, and its Dirección moves to this server. The install then reconciles what came back, as an upgrade does,
+and gives no account a new password. «Instalar» waits for the operator's word that the old server is off, for two
+servers must not write to the same copies. A restore that is cut leaves the copy as it was, and the wizard repeats it
+onto the same disk.
 
 **Component** (componente):
 An optional AIO container the suite runs, switched on with AIO's own switch: Talk, Euro-Office, Imaginary, ClamAV and
@@ -229,7 +240,7 @@ The disk the staff's files live on, chosen on «Almacenamiento» until «Instala
 space that may hold them. The system disk may hold them with room for the suite's and the install's own files', and for
 a first backup's too when the backup has nowhere else to go; it keeps them in AIO's own volume. Another disk needs ext4,
 xfs or btrfs and room for the install's own files, a USB disk never may, and the install mounts it for good and has AIO
-keep the files in its aps-conecta/archivos folder.
+keep the files in its aps-conecta/archivos folder. On a Restored server it is the disk the copy was restored onto.
 
 **Backup disk** (disco de copias):
 A disk other than the system disk that the operator chose on «Almacenamiento» as the backup destination: the backup goes
@@ -240,13 +251,14 @@ only after it showed what the disk holds and the person typed its name. It mount
 Backup destination there; the old copies stay where they are. Only the Repair command ever formats a disk.
 
 **Backup destination** (destino de las copias):
-The one place AIO's nightly backup goes, which the operator chooses on «Almacenamiento» until the install's «Listo»:
-the backup folder, the aps-conecta/copias folder of another disk, USB included, which the install mounts for good, or a
+The one place AIO's nightly backup goes, which the operator chooses on «Almacenamiento» until the install's «Listo»: the
+backup folder, the aps-conecta/copias folder of another disk, USB included, which the install mounts for good, or a
 repository on another computer over SSH, the establishment's own or a Borg hosting service's, which takes AIO's key. On
 a server where no other disk may hold it, one drive being one disk, the backup folder, chosen already when the system
 disk has room for it. The install tests it before handing it to AIO, a test file written in a folder or the other
-computer reached with Borg, and warns when it sits on the files disk's drive. After «Listo», an upgrade included, AIO's
-page owns it, and the Repair command moves it to another disk.
+computer reached with Borg, and warns when it sits on the files disk's drive. A Restored server's may be the one its
+copy came from, and its copies go on there. After «Listo», an upgrade included, AIO's page owns it, and the Repair
+command moves it to another disk.
 
 **Backup folder** (carpeta de copias de seguridad):
 `/var/backups/aps-conecta` on the server: the backup destination on the system disk.

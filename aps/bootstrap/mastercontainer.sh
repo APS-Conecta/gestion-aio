@@ -3,7 +3,8 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 #
 # The mastercontainer's start, the only code that runs it: the bootstrap's install and upgrade, and the Provisionador's
-# «Almacenamiento» step, which moves the staff's files to another disk before AIO first creates Nextcloud's container.
+# «Almacenamiento» step, which moves the staff's files to another disk before AIO first creates Nextcloud's container,
+# and its restore, which moves them there before AIO restores the copy.
 # It runs from the unpacked bundle, whose release it starts: its tag (VERSION) and its pinned digest in images.lock. The
 # pinned digest runs under the channel the release follows, `stable` for a release and `ci` for a test build, or under
 # the <channel> a caller names: upstream takes its channel from the image's tag, so AIO's own nightly job moves the

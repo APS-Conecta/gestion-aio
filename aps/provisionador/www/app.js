@@ -21,6 +21,8 @@ const NO_BACKUP_DISK = 'Ningún disco del servidor tiene espacio suficiente para
 	+ 'conecta otro disco y vuelve a abrir «Almacenamiento».'
 const NO_FILES_DISK = 'Ningún disco del servidor tiene espacio suficiente para los archivos del personal. Libera '
 	+ 'espacio o conecta otro disco y vuelve a abrir «Almacenamiento».'
+const KEPT_DISK_GONE = 'El disco en que empezó la restauración ya no está en el servidor. Vuelve a conectarlo y presiona '
+	+ '«Volver a buscar discos».'
 const SAME_DISK = 'La copia de seguridad queda en el mismo disco que los archivos del personal: si ese disco falla, '
 	+ 'se pierden ambos. Para protegerlos, conecta otro disco al servidor.'
 /**
@@ -43,6 +45,8 @@ let polling = null
 let typing = null
 let edits = 0
 let installed = false
+let looked = null // where the copies listed are and their key, as they were looked for
+let restored = false // the wizard restored a copy, which brought the centre and what «Equipos» asks
 let following = true // the install's log keeps its newest line in view, unless the operator scrolled up to read
 
 /**
@@ -93,7 +97,7 @@ function show(step) {
 			link.parentElement.removeAttribute('aria-current')
 		}
 		if (STEPS.indexOf(link.dataset.step) <= STEPS.indexOf(step)) {
-			link.disabled = false
+			link.disabled = restored && ['centro', 'equipos'].includes(link.dataset.step)
 		}
 	}
 	if (step === 'centro') {
@@ -514,6 +518,8 @@ async function reach(name) {
  */
 async function almacenamiento() {
 	show('almacenamiento')
+	$('storage-warning').before($('storage-ssh'))
+	$('ssh-check').hidden = false
 	try {
 		showStorage(await api('GET', '/api/storage'))
 	} catch (e) {
@@ -623,12 +629,20 @@ async function choosePlace(event) {
 	}
 }
 
+// The other computer, as «Almacenamiento» and «Restaurar una copia» ask for it with the same fields.
+/**
+ *
+ */
+function remote() {
+	return { host: $('ssh-host').value.trim(), port: Number($('ssh-port').value), user: $('ssh-user').value.trim(), folder: $('ssh-folder').value.trim() }
+}
+
 // The other computer: AIO's key made and shown, the computer tested at once; a refusal says why, with the key to add.
 /**
  *
  */
 async function testRemote() {
-	const ssh = { host: $('ssh-host').value.trim(), port: Number($('ssh-port').value), user: $('ssh-user').value.trim(), folder: $('ssh-folder').value.trim() }
+	const ssh = remote()
 	status('ssh-status', 'Probando el otro computador…')
 	try {
 		showStorage(await api('POST', '/api/storage', { backups: { ssh } }))
@@ -698,24 +712,47 @@ function folderName(storage) {
 	return `Carpeta de copias de este servidor, ${storage.folder}`
 }
 
-// «Restaurar una copia»: where the recovery sheet says the copies are, a disk or a folder, and their key, sent in a
-// request's body alone. The copies found are listed newest first, with the establishment they are of; what the copies
-// say reaches the page as text.
+// «Restaurar una copia»: where the recovery sheet says the copies are, a disk, a folder or another computer, and their
+// key, sent in a request's body alone. Another computer is asked for with the fields of «Almacenamiento», and the search
+// for copies is its test: a refusal says why, with the key to add. The copies found are listed newest first, with the
+// establishment they are of; what the copies say reaches the page as text. The one picked is restored on the disk picked
+// for the files, once the operator accepts what is lost; a restore that was cut says why and is asked again, on the disk it began to write.
 /**
  *
  */
 async function copias() {
 	show('copias')
+	$('copies-key-field').before($('storage-ssh'))
+	$('ssh-check').hidden = true
+	copiesPlace()
 	if (!$('copies-look').disabled) { // unless copies are being opened
 		status('copies-status', '')
 	}
 	try {
-		const { disks, folder } = await api('GET', '/api/copies')
+		const { disks, folder, files } = await api('GET', '/api/copies')
 		$('copies-disks').replaceChildren(...disks.map((disk) => placeRow('copies', disk.id, diskName(disk), disk, false)))
 		$('copies-folder').value ||= folder
+		const { restore } = await api('GET', '/api/state')
+		const kept = restore?.files
+		$('copies-back').hidden = Boolean(kept)
+		$('restore-files').replaceChildren(...files.map((disk) => placeRow('files', disk.id, diskName(disk), disk, disk.id === kept, Boolean(kept))))
+		if (restore) {
+			followRestore(restore, true)
+		}
 	} catch (e) {
 		status('copies-status', e.message, true)
 	}
+}
+
+// The place picked for the copies, with the fields it asks for shown.
+/**
+ *
+ */
+function copiesPlace() {
+	const chosen = $('copies').querySelector('input[name=copies]:checked')?.value
+	$('copies-folder-field').hidden = chosen !== 'folder'
+	$('storage-ssh').hidden = chosen !== 'ssh'
+	return chosen
 }
 
 /**
@@ -724,14 +761,19 @@ async function copias() {
  */
 async function lookForCopies(event) {
 	event.preventDefault()
-	const chosen = $('copies').querySelector('input[name=copies]:checked')?.value
-	const place = chosen === 'folder' ? { folder: $('copies-folder').value.trim() } : { disk: chosen }
+	const chosen = copiesPlace()
+	const place = chosen === 'folder'
+		? { folder: $('copies-folder').value.trim() }
+		: chosen === 'ssh' ? { ssh: remote() } : { disk: chosen }
+	looked = { place, key: $('copies-key').value }
 	$('copies-look').disabled = true
 	$('copies-found').hidden = true
 	status('copies-status', 'Abriendo las copias… La primera vez puede tardar varios minutos.')
 	try {
-		showCopies(await api('POST', '/api/copies', { place, key: $('copies-key').value }))
+		showCopies(await api('POST', '/api/copies', looked))
+		showKey(null)
 	} catch (e) {
+		showKey(e.answer?.key)
 		status('copies-status', e.message, true)
 	}
 	$('copies-look').disabled = false
@@ -747,12 +789,99 @@ function showCopies(found) {
 	$('copies-of').textContent = centre
 		? `Son de ${centre.name} (${centre.comuna}, ${centre.region}), con la dirección https://${address}.`
 		: `Son de la instalación con la dirección https://${address}.`
-	$('copies-list').replaceChildren(...copies.map((copy) => item(
-		new Date(copy.time).toLocaleString('es-CL', { dateStyle: 'full', timeStyle: 'short' }),
-		'',
-		copy.size === null ? 'Tamaño desconocido' : copy.size < 1e9 ? `${Math.ceil(copy.size / 1e6)} MB` : gigabytes(copy.size),
-	)))
+	$('copies-list').replaceChildren(...copies.map((copy) => {
+		const node = item(moment(copy.time), '', copy.size === null ? 'Tamaño desconocido' : copySize(copy.size))
+		const radio = Object.assign(document.createElement('input'), { type: 'radio', name: 'copy', value: copy.archive })
+		radio.addEventListener('change', () => pick(copy))
+		const label = element('label', '')
+		label.append(radio, node.querySelector('strong'))
+		node.prepend(label)
+		return node
+	}))
+	$('restore-copy').hidden = true
 	$('copies-found').hidden = false
+}
+
+/**
+ *
+ * @param time
+ */
+function moment(time) {
+	return new Date(time).toLocaleString('es-CL', { dateStyle: 'full', timeStyle: 'short' })
+}
+
+/**
+ *
+ * @param bytes
+ */
+function copySize(bytes) {
+	return bytes < 1e9 ? `${Math.ceil(bytes / 1e6)} MB` : gigabytes(bytes)
+}
+
+// The date picked: what is lost with it and, on another computer, how much AIO's two readings of the copy may download.
+/**
+ *
+ * @param copy
+ */
+function pick(copy) {
+	const [size, twice] = copy.size === null ? ['', ''] : [` y ocupa ${copySize(copy.size)}`, ` hasta ${copySize(2 * copy.size)},`]
+	$('restore-download').hidden = !looked.place.ssh
+	$('restore-download').textContent = `Esta copia está en otro computador${size}. Al restaurarla se puede descargar completa dos veces,${twice} `
+		+ 'y eso puede tardar horas. Deja encendidos este servidor y el otro computador.'
+	$('restore-loses').textContent = `Entiendo que se pierde todo lo guardado después del ${moment(copy.time)}: archivos, cuentas y datos de las aplicaciones.`
+	$('restore-lost').checked = false
+	status('restore-status', '')
+	$('restore-copy').hidden = false
+}
+
+/**
+ *
+ * @param event
+ */
+async function restoreCopy(event) {
+	event.preventDefault()
+	$('restore-start').disabled = true
+	status('restore-status', 'Revisando la copia y el disco…')
+	try {
+		const { restore } = await api('POST', '/api/restore', {
+			...looked,
+			archive: $('copies-list').querySelector('input:checked')?.value,
+			files: $('restore-files').querySelector('input:checked')?.value,
+			lost: $('restore-lost').checked,
+		})
+		status('restore-status', '')
+		followRestore(restore)
+	} catch (e) {
+		showKey(e.answer?.key)
+		status('restore-status', e.message, true)
+	}
+	$('restore-start').disabled = false
+}
+
+/**
+ *
+ * @param restore the restore, as GET /api/state answers it
+ * @param listed whether the disks were listed for this answer
+ */
+function followRestore(restore, listed = false) {
+	const running = restore.status === 'running'
+	$('copies').hidden = running
+	if (running) {
+		$('copies-found').hidden = true
+		status('copies-status', `Restaurando la copia del ${moment(restore.time)}: puede tardar horas, según su tamaño. Deja el `
+		+ 'servidor encendido y el disco o el computador de las copias conectado; esta página avanza por sí sola.')
+		clearTimeout(polling)
+		polling = setTimeout(() => api('GET', '/api/state').then((state) => followRestore(state.restore), () => followRestore(restore)), 3000)
+	} else if (restore.status === 'done') {
+		restored = true
+		direccion()
+	} else {
+		if (restore.files && !listed) {
+			return copias()
+		} // the disk it began to write is the one it is repeated on
+		const gone = restore.files && !$('restore-files').querySelector('input:checked')
+		status('copies-status', gone ? `${restore.reason} ${KEPT_DISK_GONE}` : restore.reason, true)
+	}
 }
 
 // «Revisar»: one summary of what will be installed, then «Instalar»; the progress follows each step and, once AIO runs
@@ -767,6 +896,9 @@ async function revisar() {
 		const { centre, address } = state
 		$('summary-centre').textContent = `${centre.name} (${centre.comuna}, ${centre.region})`
 		$('summary-address').textContent = `https://${address.name}`
+		$('summary-copy').textContent = restored
+			? `La del ${moment(state.restore.time)}, con sus archivos, equipos, personas, cuentas y aplicaciones.`
+			: ''
 		$('summary-teams').replaceChildren(...(state.teams.length
 			? state.teams.map((team) => element('li', team.name))
 			: [element('li', 'Sin sectores, programas ni unidades')]))
@@ -896,6 +1028,12 @@ function follow(state, jump = true) {
 	showLog(install?.log || [])
 	$('install').hidden = Boolean(install) && install.status !== 'failed'
 	$('install').textContent = install?.status === 'failed' ? 'Reintentar' : 'Instalar'
+	$('old-server').hidden = !restored || Boolean(install)
+	for (const [part, hidden] of [['new', restored], ['restored', !restored]]) {
+		for (const node of document.querySelectorAll(`[data-${part}]`)) {
+			node.hidden = hidden
+		}
+	}
 	for (const box of $('optional-apps').querySelectorAll('input')) {
 		box.disabled = Boolean(install)
 	}
@@ -957,7 +1095,7 @@ async function install() {
 	status('install-status', '')
 	try {
 		const optional = [...$('optional-apps').querySelectorAll('input:checked')].map((box) => box.value)
-		await api('POST', '/api/install', { optional })
+		await api('POST', '/api/install', { optional, old_server_off: $('old-server-off').checked })
 		follow(await api('GET', '/api/state'))
 	} catch (e) {
 		$('install').hidden = false
@@ -1092,7 +1230,7 @@ async function start() {
 		link.addEventListener('click', () => open[link.dataset.step]())
 	}
 	$('retry').addEventListener('click', direccion)
-	$('continue').addEventListener('click', equipos)
+	$('continue').addEventListener('click', () => restored ? almacenamiento() : equipos())
 	for (const list of ['sectors', 'programs', 'unidades']) {
 		$(list).addEventListener('input', () => {
 			clearTimeout(typing)
@@ -1125,27 +1263,31 @@ async function start() {
 		const log = $('log')
 		following = log.scrollTop + log.clientHeight >= log.scrollHeight - 1
 	})
+	restored = state.restore?.status === 'done'
 	if (state.centre) {
 		select({ ...state.centre, point: state.centre.official_point }, state.centre.point)
 		confirmed(state.centre)
 	}
-	if (state.install?.status === 'done') {
+	if (state.restore && !restored && (state.restore.status === 'running' || state.restore.files)) {
+		copias()
+	} else if (state.install?.status === 'done') {
 		follow(state)
 	} else if (state.install) {
 		revisar()
 	} else if (state.centre) {
 		direccion()
 	} else {
-		show(state.copies ? 'inicio' : 'centro')
+		show('inicio')
 	}
 	$('new-install').addEventListener('click', () => show('centro'))
 	$('restore').addEventListener('click', copias)
 	$('copies-back').addEventListener('click', () => show('inicio'))
 	$('copies-disks-again').addEventListener('click', copias)
 	$('copies').addEventListener('submit', lookForCopies)
+	$('restore-copy').addEventListener('submit', restoreCopy)
 	$('copies').addEventListener('change', (event) => {
 		if (event.target.name === 'copies') {
-			$('copies-folder-field').hidden = event.target.value !== 'folder'
+			copiesPlace()
 		}
 	})
 	const form = $('search')

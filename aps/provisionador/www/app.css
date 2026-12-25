@@ -82,6 +82,7 @@ textarea { resize: vertical; }
 .summary ul { margin: 0; padding-left: 1.1rem; }
 .summary .choices { list-style: none; padding: 0; }
 .choices label { flex-direction: row; align-items: baseline; gap: .5rem; font-weight: 400; }
+.confirm { list-style: none; max-width: 60rem; margin: 1rem 0 0; padding: 0; }
 .choices span { color: var(--aps-muted); }
 .choices p { margin: .25rem 0 0; color: var(--aps-muted); }
 .choices .choices { margin: .25rem 0 0; padding-left: 1.25rem; } /* «IA»'s Models under its row */
