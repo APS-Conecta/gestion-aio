@@ -649,15 +649,16 @@ class Night(Job):
     def test_nobody_else_stops_or_starts_the_suite_until_the_night_brought_it_back(
         self,
     ):
-        for failed in (
-            "0",
-            "1",
-        ):  # without its backup the night starts it with no lock file
+        for failed, restart in (
+            ("0", list(self.RESTART)),
+            # without its backup the night starts it with no lock file
+            ("1", ["StartContainers", "StopContainers", "StartContainers"]),
+        ):
             with self.subTest(failed):
                 steps = self.steps(
                     self.night(BORG_EXIT=failed, STANDS="apache", BACK_AT="2")
                 )
-                self.assertEqual(steps[-3], "StopContainers")
+                self.assertEqual(steps[-4:-1], restart)
                 self.assertEqual(self.free.read_text().split(), ["BackupNotification"])
 
     def test_a_night_without_a_backup_cut_in_its_start_holds_nobody(self):
