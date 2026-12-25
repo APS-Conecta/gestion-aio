@@ -2606,6 +2606,28 @@ class CiQueueGate(unittest.TestCase):
                     )
                 self.assertEqual(r.returncode == 0, green, f"{name}: {body}")
 
+    def test_only_the_jobs_that_wait_may_ask_github_about_a_turns_holder(self):
+        """A waiter asks GitHub whether the job that holds the turn has ended (#554): its job reads the runs with
+        its own token, and so does each job that calls the workflow it is in, or GitHub refuses the whole run.
+        """
+        jobs = runpy.run_path(str(GATES / "release.py"))["jobs"]
+        for name in ("aps-acceptance.yml", "aps-release.yml"):
+            text = (REPO / ".github" / "workflows" / name).read_text(encoding="utf-8")
+            for job, parts in jobs(text).items():
+                takes = [
+                    step
+                    for step in parts["text"].split("\n      - ")
+                    if "queue.sh take" in step
+                ]
+                calls = "uses: ./.github/workflows/aps-acceptance.yml" in parts["text"]
+                self.assertEqual(
+                    re.findall(r"(?m)^      actions: (\w+)", parts["text"]),
+                    ["read"] if takes or calls else [],
+                    f"{name}: {job}",
+                )
+                for step in takes:
+                    self.assertIn("GH_TOKEN: ${{ github.token }}", step, job)
+
     def test_a_deploy_without_the_turn_fails(self):
         code, out = self.gate(
             {
@@ -2693,6 +2715,7 @@ class CiQueueGate(unittest.TestCase):
             "        timeout-minutes: 60 # the turn job took it: this waits only when that turn expired or this job alone is re-run\n"
             "        env:\n"
             "          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}\n"
+            "          GH_TOKEN: ${{ github.token }}\n"
             '        run: aps/name-service/queue.sh take "$JOB" 200'
         )
         code, out = self.gate(

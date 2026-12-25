@@ -313,7 +313,8 @@ The group of a sector or a unidad: id `team-<slug>`, never `role-`, named as the
 «Sector o unidad» places in it and its jefe cargo account, which alone administers it.
 
 **Sector o unidad**:
-The planilla's column that places a person in one declared sector or unidad, or in none when blank.
+The planilla's column that places a person in one declared sector or unidad, or in none when blank, as it must be for
+the directorate's cargos: a Team group's jefatura can set its members' passwords.
 
 **REM folder** (carpeta «REM»):
 Estadística's team folder, made when the operator ticks Estadística on «Revisar»: every staff member reads it, the

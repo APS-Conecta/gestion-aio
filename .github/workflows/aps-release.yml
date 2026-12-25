@@ -404,6 +404,7 @@ jobs:
         round: [1, 2, 3, 4]
     permissions:
       contents: read
+      actions: read # whether the job that holds the CI queue's turn has ended
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -411,6 +412,7 @@ jobs:
       - name: Wait for the turn, and leave the wait to the next round when it has not come (124)
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
         run: timeout 340m aps/name-service/queue.sh take certificate 30 || [ $? -eq 124 ]
 
   reader:
@@ -456,6 +458,7 @@ jobs:
     timeout-minutes: 240
     permissions:
       contents: read
+      actions: read # whether the job that holds the CI queue's turn has ended
       packages: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -463,11 +466,13 @@ jobs:
           persist-credentials: false
       # Every run shares the one CI deployment: only runs that deploy the same service deploy and prove at once. The
       # queue is the name service's own turns (aps/name-service/queue.sh), not a GitHub concurrency group, which keeps
-      # only one pending job and lets a newer waiter cancel the older one (#181); a turn a dead run leaves behind expires.
+      # only one pending job and lets a newer waiter cancel the older one (#181); a turn a dead run leaves behind is
+      # given back by a waiter, or expires.
       - name: Take the CI queue's turn anew, for the proof
         timeout-minutes: 180 # certificate-turn took it: this waits only when that turn expired or this job alone is re-run
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
         run: aps/name-service/queue.sh take certificate 60
       # Right before the proof, so another PR's deployment has the least time to replace it.
       - name: Deploy the name service's CI deployment, gestion-nombres-ci.apsconecta.workers.dev, from this commit
@@ -511,6 +516,7 @@ jobs:
     needs: [images, release]
     permissions:
       contents: read
+      actions: read # whether the job that holds the CI queue's turn has ended
       packages: write
     uses: ./.github/workflows/aps-acceptance.yml
     with:
@@ -524,6 +530,7 @@ jobs:
     if: inputs.version != ''
     permissions:
       contents: read
+      actions: read # whether the job that holds the CI queue's turn has ended
       packages: write
     uses: ./.github/workflows/aps-acceptance.yml
     with:
@@ -538,6 +545,7 @@ jobs:
     if: inputs.version == ''
     permissions:
       contents: read
+      actions: read # whether the job that holds the CI queue's turn has ended
       packages: write
     uses: ./.github/workflows/aps-acceptance.yml
     with:

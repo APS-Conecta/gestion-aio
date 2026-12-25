@@ -4847,6 +4847,9 @@ class Planilla(InstallTest):
                 for column in columns.values()
             )
         )
+        self.assertIn(
+            "vacío si es del equipo directivo", columns["Sector o unidad"]["Qué acepta"]
+        )
         text = " ".join(" ".join(row) for row in rows)
         for told in (
             "«Personal»",
@@ -4951,6 +4954,40 @@ class People(PeopleTest):
         status, body = self.install()
         self.assertEqual(status, 409)
         self.assertIn("«Equipos»", body["error"])
+
+    def test_a_person_of_the_directorate_in_a_sector_or_unidad_is_refused_by_line_saying_why(
+        self,
+    ):
+        ana = ["ana.rojas", "Ana", "Rojas", "", "Enfermera/o", "Sector Norte", "sí"]
+        for cargo, unit in (
+            ("Secretario/a de Dirección", "Sector Norte"),
+            ("secretario/a de direccion", "farmacia"),
+            ("Secretario/a de Dirección", "Dirección"),  # no declared unidad
+        ):
+            people, errors = self.same_rows(
+                [ana, ["rosa.diaz", "Rosa", "Díaz", "", cargo, unit, ""]]
+            )
+            self.assertEqual((people, len(errors)), ([], 1), errors)
+            for told in (
+                f"Línea 3: «{cargo}»",
+                "equipo directivo",
+                "contraseña",
+                "Deja vacía la columna «Sector o unidad»",
+            ):
+                self.assertIn(told, errors[0])
+        people, errors = self.same_rows(
+            [ana, ["rosa.diaz", "Rosa", "Díaz", "", cargo, "", ""]]
+        )
+        self.assertEqual(
+            ([(person["cargo"], person["team"]) for person in people], errors),
+            (
+                [
+                    ("role-enfermeria", "team-norte"),
+                    ("role-secretario-direccion", None),
+                ],
+                [],
+            ),
+        )
 
     def test_a_workbook_and_a_csv_with_the_same_rows_load_the_same_people_and_the_same_errors(
         self,
@@ -5375,6 +5412,7 @@ class GreyRows(PeopleTest):
     def test_a_person_with_a_cargo_accounts_cargo_is_refused_naming_its_grey_row(self):
         for typed, unit, named in (
             ("Director/a de CESFAM", "", ["director"]),
+            ("Director/a de CESFAM", "Sector Norte", ["director"]),
             ("subdirector/a medico o jefe tecnico", "", ["subdirector"]),
             (self.SECTOR, "Sector Sur", ["jefe.sur"]),
             (self.SECTOR, "", ["jefe.norte", "jefe.sur"]),
@@ -5448,6 +5486,57 @@ class CargoHeldBefore(UpgradeTest):
         )[1]
         self.assertEqual((body["people"], len(body["errors"])), ([], 1))
         self.assertIn("«director»", body["errors"][0])
+
+
+class DirectorateInATeam(UpgradeTest):
+    """A server where an administrator put a person of the directorate in a sector's or unidad's Team group in «Cuentas»:
+    an upgrade leaves them there and tells the administrators once."""
+
+    PLACED: ClassVar = {
+        "all-staff",
+        "cat-administrativos",
+        "role-secretario-direccion",
+        "team-farmacia",
+    }
+
+    def test_an_upgrade_leaves_them_in_it_and_tells_the_administrators_once(self):
+        self.installed()
+        for group in self.PLACED:
+            self.suite.groups[group]["members"].add("rosa.diaz")
+        self.assertEqual(self.suite.notified, [])
+        self.upgraded()
+        self.assertEqual(self.member_of("rosa.diaz"), self.PLACED)
+        ((subject, message),) = self.suite.notified
+        self.assertIn("equipo directivo", subject)
+        self.assertIn("rosa.diaz (Farmacia)", message)
+        self.assertIn("«Cuentas»", message)
+        self.upgraded()
+        self.assertEqual(len(self.suite.notified), 1)
+        self.suite.groups["team-some"]["members"].add("rosa.diaz")
+        self.upgraded()  # an administrator placed them in another one since
+        self.assertIn("rosa.diaz (SOME, Farmacia)", self.suite.notified[1][1])
+        self.assertEqual(len(self.suite.notified), 2)
+
+    def test_a_notice_nextcloud_refuses_waits_for_the_next_upgrade_and_stops_nothing(
+        self,
+    ):
+        self.installed()
+        for group in self.PLACED:
+            self.suite.groups[group]["members"].add("rosa.diaz")
+        with mock.patch.object(
+            self.suite, "notify", side_effect=provisionador.Unreachable("no")
+        ):
+            self.upgraded()
+        self.assertEqual(self.suite.notified, [])
+        self.upgraded()
+        self.assertEqual(len(self.suite.notified), 1)
+
+    def test_an_upgrade_tells_nothing_of_a_directorate_in_no_sector_or_unidad(self):
+        self.installed()
+        for group in self.PLACED - {"team-farmacia"}:
+            self.suite.groups[group]["members"].add("rosa.diaz")
+        self.upgraded()
+        self.assertEqual(self.suite.notified, [])
 
 
 class PeopleChanges(PeopleTest):
