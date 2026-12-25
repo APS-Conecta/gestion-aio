@@ -198,16 +198,18 @@ jobs:
           else
             aps/acceptance/run.sh "$TAG" "$PREVIOUS"
           fi
-      - name: Delete the run-only channel, the package version that holds it alone (an upgrade only)
+      - name: Delete the run-only channel, the package versions that hold it alone (an upgrade only)
         if: always() && inputs.previous != ''
         env:
           GH_TOKEN: ${{ github.token }}
           VERSIONS: /orgs/${{ github.repository_owner }}/packages/container/gestion-mastercontainer/versions
         run: |
-          id="$(gh api --paginate "$VERSIONS" --jq ".[] | select(.metadata.container.tags == [\"$UPGRADE_CHANNEL\"]) | .id")" \
+          ids="$(gh api --paginate "$VERSIONS" --jq ".[] | select(.metadata.container.tags | length > 0 and all(startswith(\"$UPGRADE_CHANNEL\"))) | .id")" \
             || { echo "::warning::The package versions could not be listed to delete the run-only channel $UPGRADE_CHANNEL."; exit 0; }
-          [ -n "$id" ] || { echo "No package version holds $UPGRADE_CHANNEL alone."; exit 0; }
-          gh api -X DELETE "$VERSIONS/$id" || echo "::warning::The run-only channel $UPGRADE_CHANNEL could not be deleted."
+          [ -n "$ids" ] || { echo "No package version holds $UPGRADE_CHANNEL alone."; exit 0; }
+          for id in $ids; do
+            gh api -X DELETE "$VERSIONS/$id" || echo "::warning::The run-only channel $UPGRADE_CHANNEL could not be deleted."
+          done
       - name: Release the name the run claimed
         if: always() && (steps.claim.outputs.code != '' || steps.run.outputs.code != '')
         env:

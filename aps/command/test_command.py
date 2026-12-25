@@ -1090,7 +1090,9 @@ class ReturningMaster(unittest.TestCase):
                     [e.replace("RELEASE=failed", "RELEASE=before") for e in env],
                 ),
             )
-        self.assertNotIn("returning", self.docker("ps", "--all", "--filter", f"name={name}"))
+        self.assertNotIn(
+            "returning", self.docker("ps", "--all", "--filter", f"name={name}")
+        )
 
 
 class Disk(Case):

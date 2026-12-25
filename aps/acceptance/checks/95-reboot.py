@@ -50,12 +50,10 @@ from browser import (
 )
 from steps.local_ai import MINIMUM_SERVER_GIB
 
-from command import answers_at, open_page
+from command import answers_at, boot_id, open_page, rebooted, until
 
 USER, FILE = "prueba.reinicio", "reinicio.txt"
 BODY = b"Guardado antes de reiniciar el servidor.\n"
-BACK = 15 * 60  # seconds the machine, then the suite, may take to answer again
-BOOT_ID = "/proc/sys/kernel/random/boot_id"  # new at every boot
 RECORDINGS = "ia-grabaciones"  # «IA»'s Recordings account, whose home the backup skips
 PIECE = (
     "files/1/1.wav",
@@ -102,27 +100,6 @@ def stored():
         return as_person(USER, password, "GET", url) == (200, BODY)
     except OSError:
         return False
-
-
-def rebooted():
-    """Whether the machine runs a new boot, not the one before the reboot, and its Docker answers."""
-    answer = subprocess.run(
-        [os.environ["MACHINE"], f"cat {BOOT_ID} && sudo docker info > /dev/null"],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    return answer.returncode == 0 and answer.stdout.strip() != boot
-
-
-def until(answers, what):
-    deadline = time.monotonic() + BACK
-    while not answers():
-        if time.monotonic() > deadline:
-            sys.exit(
-                f"{what} did not come back within {BACK // 60} minutes of the reboot"
-            )
-        time.sleep(10)
 
 
 def card():
@@ -295,7 +272,7 @@ if not answers_at(opened):
     sys.exit("«sudo aps-conecta abrir» left nothing that answers before the reboot")
 if not (mark := failed_mark()):
     sys.exit("92-maintenance left no mark of a release that failed on the server")
-boot = machine(f"cat {BOOT_ID}").strip()
+boot = boot_id()
 machine(f"sudo test -f {folder}/{USER}/files/{FILE}")
 print(
     f"{FILE} lies in AIO's data folder {folder}, on {held[0]} mounted at {held[1]}; rebooting"
@@ -304,7 +281,7 @@ print(
 subprocess.run(
     [os.environ["MACHINE"], "sudo systemctl reboot"], capture_output=True, check=False
 )
-until(rebooted, "The machine, rebooted, with Docker,")
+until(lambda: rebooted(boot), "The machine, rebooted, with Docker,")
 now = data_folder()
 if now != (folder, held):
     sys.exit(

@@ -1,12 +1,16 @@
 # SPDX-FileCopyrightText: 2026 APS Conecta
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""«sudo aps-conecta» as a person runs it on the machine: the checks type its answers and read what it says."""
+"""«sudo aps-conecta» as a person runs it on the machine: the checks type its answers and read what it says. And what a check
+does to the machine around it: its internet cut, its power cut, a disk connected."""
 
+import contextlib
+import json
 import os
 import re
 import socket
 import subprocess
 import sys
+import time
 from urllib.parse import urlsplit, urlunsplit
 
 COMMAND = "sudo aps-conecta"
@@ -14,6 +18,65 @@ MASTER = "nextcloud-aio-mastercontainer"
 PAGE = (
     "aps-conecta-page"  # the container «sudo aps-conecta abrir» opens AIO's page from
 )
+
+# The runner is the VM's router and DNS (run.sh): dropping what it forwards and its DNS cuts the server's internet and
+# leaves the shared network the checks use.
+CUT = (
+    ["FORWARD", "-i", "aps0", "-j", "DROP"],
+    ["INPUT", "-i", "aps0", "-p", "udp", "--dport", "53", "-j", "DROP"],
+)
+BOOT_ID = "/proc/sys/kernel/random/boot_id"  # new at every boot
+BACK = 15 * 60  # seconds the machine, then the suite, may take to answer again
+
+
+@contextlib.contextmanager
+def internet_cut():
+    for rule in CUT:
+        subprocess.run(["sudo", "iptables", "-I", *rule], check=True)
+    try:
+        if run("curl --max-time 10 -sS https://ghcr.io/v2/")[0] == 0:
+            sys.exit("the server still reaches the internet")
+        yield
+    finally:
+        for rule in CUT:
+            subprocess.run(["sudo", "iptables", "-D", *rule], check=True)
+
+
+def tell_qemu(*commands):
+    """Each (command, arguments) in order, over the VM's control socket."""
+    host, port = os.environ["QMP"].split(":")
+    with (
+        socket.create_connection((host, int(port)), timeout=30) as control,
+        control.makefile("rw") as qmp,
+    ):
+        for command, arguments in (("qmp_capabilities", {}), *commands):
+            qmp.write(json.dumps({"execute": command, "arguments": arguments}) + "\n")
+            qmp.flush()
+            answer = {}
+            while not {"return", "error"} & answer.keys():  # greeting, events
+                answer = json.loads(qmp.readline())
+            if "error" in answer:
+                sys.exit(f"QEMU refused {command}: {answer['error']}")
+
+
+def boot_id():
+    return run(f"cat {BOOT_ID}")[1].strip()
+
+
+def rebooted(before):
+    """Whether the machine runs a new boot, not the one `before`, and its Docker answers."""
+    code, out = run(f"cat {BOOT_ID} && sudo docker info > /dev/null")
+    return code == 0 and out.strip() != before
+
+
+def until(answers, what):
+    deadline = time.monotonic() + BACK
+    while not answers():
+        if time.monotonic() > deadline:
+            sys.exit(
+                f"{what} did not come back within {BACK // 60} minutes of the reboot"
+            )
+        time.sleep(10)
 
 
 def run(command, answer=""):

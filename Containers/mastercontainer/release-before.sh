@@ -9,19 +9,28 @@
 #                 on other images than these
 #   image=<container> <the image as the container names it> <image id>   one per container of the suite
 # Beside it, the release that failed on this server, which the night does not install again: its mastercontainer image's
-# digest in the registry (sha256:…), one per line when the image has several. Whoever goes back to the release before
-# writes it; the night only reads it, and removes it once the channel names a newer release.
-# A backup does not carry the two and a restore leaves them (aps/images/borgbackup/Dockerfile).
+# digest in the registry (sha256:…), one per line when the image has several. The repair command writes it when it goes
+# back to the release before (aps/command/go-back.sh); the night only reads it, and removes it once the channel names a
+# newer release. And the history, a line for each time the server went back, which outlives the suite's data:
+#   <seconds since 1970> <the failed release> <the release before> <its backup's name> <the safety copy's name, if made>
+# A backup does not carry this folder and a restore leaves it (aps/images/borgbackup/Dockerfile).
 RECORD=/mnt/docker-aio-config/release-before/record
 FAILED=/mnt/docker-aio-config/release-before/failed
+HISTORY=/mnt/docker-aio-config/release-before/history
+CONFIGURATION=/mnt/docker-aio-config/data/configuration.json
+KEPT_CONFIGURATION=/mnt/docker-aio-config/release-before/configuration.json # AIO's, while the command goes back
 ARCHIVES=/mnt/docker-aio-config/data/backup_archives.list # Borg's own list, oldest first (Containers/borgbackup/start.sh)
 KEPT="release-before" # the tag that keeps an image, in its own repository, where its digest finds it too
 HOLDER="aps-conecta-$KEPT" # never started: Watchtower removes the mastercontainer's old image unless a container has it
 VENDOR=org.opencontainers.image.vendor
 ROOM_GB=5 # AIO's own low-space threshold (php/src/Cron/CheckFreeDiskSpace.php)
 
-write_record() { # the lines on stdin: whole, or not at all
-  mkdir -p "${RECORD%/*}" && cat > "$RECORD.new" && sync "$RECORD.new" && mv "$RECORD.new" "$RECORD" && sync "${RECORD%/*}"
+write_whole() { # <file>: the lines on stdin, or nothing at all
+  mkdir -p "${1%/*}" && cat > "$1.new" && sync "$1.new" && mv "$1.new" "$1" && sync "${1%/*}"
+}
+write_record() { write_whole "$RECORD"; }
+note_history() { # <line>, once
+  grep -qsxF "$1" "$HISTORY" || { cat "$HISTORY" 2> /dev/null; echo "$1"; } | write_whole "$HISTORY"
 }
 recorded() { sed -n "s/^$1=//p" "$RECORD" 2> /dev/null; }
 

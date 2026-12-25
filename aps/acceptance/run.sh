@@ -16,7 +16,9 @@
 # as failed on the server makes its backup and updates nothing (#421); the channel moves, night.sh runs the job again
 # and check 18-upgrade finds the server on the candidate's images with its data, and the previous release remembered with
 # its images (#420); 93-server-setting and 94-nextcloud then run on the upgraded server, and after one more night
-# 18-upgrade finds the candidate remembered and the previous release's images gone. Those are that run's last checks: the
+# 18-upgrade finds the candidate remembered and the previous release's images gone. Last, the channel moves to a release
+# made here from the candidate, whose Nextcloud never starts: 18-go-back has the repair command go back from it to the
+# candidate, with its power cut on the way (#422), and the night after it leaves that release out. The
 # one command ran once, so the bundle on the machine stays the previous release's. Either way the machine starts clean.
 #
 # With `restore` instead, the run is a restore from a backup onto a new server (#246), a test build's alone: a
@@ -54,9 +56,11 @@
 #   UPGRADE_CHANNEL, CANDIDATE_LOCK, SEEDED, PREVIOUS
 #                  on the upgrade path only: the run-only channel (the workflow names it, and deletes it at the end),
 #                  the candidate's images.lock, seed.py's JSON of what the night must keep, and the previous release
-#   IMAGES_BEFORE  on the upgrade path only: the image each container ran before AIO's nights
+#   IMAGES_BEFORE  on the upgrade path only: the image each container ran before AIO's nights; for 18-go-back, before the
+#                  night of the release that fails, with APPS_BEFORE, the suite's apps and their versions then
 #   NIGHT_AFTER    set on the upgrade path's last check, after the good night that follows the upgrade
-#   FAILED_MARK    set on the upgrade path's night with the channel's release marked as failed: that release's digest
+#   FAILED_MARK    set on the upgrade path's nights with the channel's release marked as failed, and for 18-go-back, which
+#                  finds it marked: that release's digest
 #   HELD_IMAGES, UPDATES_PAUSED
 #                  on the upgrade path's nights that update nothing only: IMAGES_BEFORE, and, on those without a
 #                  backup, line 2 of AIO's backup time file, empty while updates are on
@@ -348,7 +352,7 @@ if [ -n "$previous" ]; then
   HELD_IMAGES="$IMAGES_BEFORE" FAILED_MARK="${candidate#*@}" check aps/acceptance/checks/18-upgrade.py
   [ "${#failed[@]}" -eq 0 ] || { echo "failed: ${failed[*]}"; exit 1; }
   docker buildx imagetools create --annotation "index:org.opencontainers.image.description=run-only channel $UPGRADE_CHANNEL" \
-    --tag "$master:$UPGRADE_CHANNEL" "$candidate"
+    --tag "$master:$UPGRADE_CHANNEL" --tag "$master:$UPGRADE_CHANNEL-annotated" "$candidate"
   aps/acceptance/night.sh
   check aps/acceptance/checks/18-upgrade.py
   check aps/acceptance/checks/93-server-setting.py
@@ -356,6 +360,27 @@ if [ -n "$previous" ]; then
   [ "${#failed[@]}" -eq 0 ] || { echo "failed: ${failed[*]}"; exit 1; }
   aps/acceptance/night.sh
   NIGHT_AFTER=yes check aps/acceptance/checks/18-upgrade.py
+  [ "${#failed[@]}" -eq 0 ] || { echo "failed: ${failed[*]}"; exit 1; }
+  # The candidate made to fail its update: its Nextcloud is Watchtower's image, which the server has and which ends at
+  # once without Docker's socket.
+  stage="go back from a release that fails"
+  docker build --quiet --provenance=false --tag "$master:$UPGRADE_CHANNEL" - << DOCKERFILE
+FROM $candidate
+LABEL org.opencontainers.image.version=18-go-back-falla
+RUN php -r '\$f = "/var/www/docker-aio/php/containers.json"; \$all = json_decode(file_get_contents(\$f)); \
+  \$by = array_column(\$all->aio_services_v1, null, "container_name"); \
+  foreach (["image", "image_tag"] as \$k) \$by["nextcloud-aio-nextcloud"]->\$k = \$by["nextcloud-aio-watchtower"]->\$k; \
+  file_put_contents(\$f, json_encode(\$all, JSON_UNESCAPED_SLASHES));'
+DOCKERFILE
+  FAILED_MARK="$(docker push "$master:$UPGRADE_CHANNEL" | grep -oE 'sha256:[0-9a-f]{64}' | tail -n 1)"
+  export FAILED_MARK APPS_BEFORE="$work/apps-before.json"
+  PYTHONPATH=aps/acceptance python3 -c 'import json, browser; print(json.dumps(browser.images()))' > "$IMAGES_BEFORE"
+  PYTHONPATH=aps/acceptance python3 -c 'import browser; print(browser.occ("app:list --output=json"))' > "$APPS_BEFORE"
+  aps/acceptance/night.sh down
+  within=60 check aps/acceptance/checks/18-go-back.py
+  [ "${#failed[@]}" -eq 0 ] || { echo "failed: ${failed[*]}"; exit 1; }
+  aps/acceptance/night.sh
+  PREVIOUS="$TAG" HELD_IMAGES="$IMAGES_BEFORE" check aps/acceptance/checks/18-upgrade.py
   [ "${#failed[@]}" -eq 0 ] || { echo "failed: ${failed[*]}"; exit 1; }
   stage=""
   echo "acceptance: the upgrade through AIO's night passed"
@@ -376,7 +401,7 @@ checks=(aps/acceptance/checks/*)
     aps/acceptance/checks/15-wizard.py aps/acceptance/restore/restored.py)
 for check in "${checks[@]}"; do
   name="$(basename "${check%.*}")"
-  [ "$name" != 18-upgrade ] || continue  # the upgrade path runs it; a clean machine has no upgrade
+  [[ "$name" != 18-* ]] || continue  # the upgrade path runs them; a clean machine has no upgrade
   limit="$within"
   [ "$name" != 92-maintenance ] || limit=40
   within="$limit" check "$check"
