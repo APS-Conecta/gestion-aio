@@ -34,12 +34,13 @@ SH
 done
 [ -n "$next" ] || { echo "the mastercontainer does not answer: no night was set" >&2; exit 1; }
 echo "AIO's nightly job is set for $next"
-for _ in $(seq 60); do [ "$(state)" != running ] || break; sleep 10; done
-[ "$(state)" = running ] || { echo "AIO's nightly job did not start at $next" >&2; exit 1; }
-for _ in $(seq 360); do [ "$(state)" != idle ] || break; sleep 10; done
-[ "$(state)" = idle ] || { echo "AIO's nightly job did not end within 60 minutes" >&2; exit 1; }
+# The answer that ends a wait decides it: a second question may get none, while the containers start.
+for _ in $(seq 60); do now="$(state)"; [ "$now" != running ] || break; sleep 10; done
+[ "$now" = running ] || { echo "AIO's nightly job did not start at $next" >&2; exit 1; }
+for _ in $(seq 360); do now="$(state)"; [ "$now" != idle ] || break; sleep 10; done
+[ "$now" = idle ] || { echo "AIO's nightly job did not end within 60 minutes" >&2; exit 1; }
 for _ in $(seq 90); do
-  up="$("$MACHINE" "sudo docker ps --format '{{.Names}} {{.Status}}'")"
+  up="$("$MACHINE" "sudo docker ps --format '{{.Names}} {{.Status}}'")" || true
   if grep -q '^nextcloud-aio-nextcloud .*(healthy)' <<< "$up" && ! grep -qE 'health: starting|unhealthy' <<< "$up"; then
     echo "AIO's night is over, and the suite runs"
     exit 0
