@@ -104,7 +104,19 @@ with chromium() as browser:
     page.on("request", lambda request: searches.asked_request(asked, request))
     page.on("response", lambda response: searches.answered(asked, response))
     try:
-        page.click(".unified-search-input__button")  # the top bar's search
+        # Nextcloud 34 answers a word typed before its search window holds the providers and the contacts with no request
+        # and an endless «Buscando …» (#404; fixed in 35, nextcloud/server@469a12a4c): the word waits for both.
+        with (
+            page.expect_response(
+                lambda response: response.url.split("?")[0].endswith(
+                    "/search/providers"
+                )
+            ),
+            page.expect_response(
+                lambda response: response.url.endswith("/contactsmenu/contacts")
+            ),
+        ):
+            page.click(".unified-search-input__button")  # the top bar's search
         page.get_by_role("dialog").get_by_role("textbox").first.fill(word)
         # The search's state, not a clock (#151, #216, #223): the results section appears, or the failure says
         # whether a request got no answer (the search stalled) or every one answered (the section never rendered).
