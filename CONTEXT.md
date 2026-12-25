@@ -45,11 +45,13 @@ names it, Nextcloud's «Vista general» shows it to an administrator, and it run
 What the install wizard hands to the Suite app as its app configuration before the Suite app's pending steps run, one
 key each: `timezone`; the «Centro» answers `centre_code` (the DEIS code), `centre_type` (the register's type),
 `centre_comuna_cut` (the comuna's CUT) and `centre_short_name`; `address`, the Dirección; `teams`, the teams declared on
-«Equipos», and `components`, the Components turned on by AIO's switch, both as JSON; `menu_color`, the brand's dark
-violet; and, at an upgrade, `search_index`, `built`: the server has its first search index. The establishment step
-(`0009-establishment`) turns the «Centro» answers into Estadística's `deis_code`, `establishment_type` and `comuna_cut`
-and Recursos Humanos' `establishment`, and keeps what an administrator changed afterwards. A server whose install handed
-over no «Centro» keeps the settings it holds.
+«Equipos», each with its Team group's id, and `components`, the Components turned on by AIO's switch, both as JSON;
+`menu_color`, the brand's dark violet; and, at an upgrade, `search_index`, `built`: the server has its first search
+index. The establishment step (`0009-establishment`) turns the «Centro» answers into Estadística's `deis_code`,
+`establishment_type` and `comuna_cut` and Recursos Humanos' `establishment`, and keeps what an administrator changed
+afterwards. The groups step (`0011-groups`) runs every time: it makes each group that is missing, the fixed ones of
+`aps/suite/lib/groups.json` and the Team groups of `teams`, and keeps a group name an administrator changed. A server
+whose install handed over no «Centro» keeps the settings and the groups it holds.
 
 **Release candidate** (candidata):
 A Suite release before its clean-machine acceptance run: a pre-release under its version, never «Latest». It becomes the
