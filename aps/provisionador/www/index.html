@@ -133,14 +133,15 @@
         <label>Unidades<textarea id="unidades" rows="6" placeholder="Por ejemplo: Vacunatorio"></textarea></label>
       </div>
       <ul class="progress" id="teams" aria-label="Equipos del establecimiento" aria-live="polite"></ul>
+      <div class="actions"><button type="button" id="teams-save">Guardar los equipos</button></div>
       <p class="message" id="teams-status" role="status"></p>
       <h2>Personal</h2>
-      <p class="lead">Descarga la planilla del personal: su hoja «Instrucciones» explica cómo completarla y subirla,
-        como Excel o CSV. La instalación creará la cuenta de cada persona de la lista; para corregirla, sube la planilla
+      <p class="lead">Con los equipos guardados, descarga la planilla del personal: parte con una fila gris por cada
+        cuenta de cargo, y su hoja «Instrucciones» explica cómo completarla y subirla, como Excel o CSV. La instalación creará la cuenta de cada persona de la lista; para corregirla, sube la planilla
         corregida. Si alguien dejó el establecimiento, márcalo y presiona «Retirar»: su cuenta se desactiva y sale de
         todos los grupos que asigna la instalación, y sus archivos y lo que compartió se conservan.</p>
       <div class="actions">
-        <button type="button" id="people-template">Descargar la planilla</button>
+        <button type="button" id="people-template" disabled>Descargar la planilla</button>
         <label>Subir la planilla completa<input type="file" id="people-file" accept=".xlsx,.csv"></label>
       </div>
       <ul class="message error" id="people-errors" aria-label="Errores de la planilla"></ul>

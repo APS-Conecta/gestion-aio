@@ -1,8 +1,9 @@
 # SPDX-FileCopyrightText: 2026 APS Conecta
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """The real suite port's answers to the name service's refusals and outages, with urlopen patched (and docker exec,
-where a restored AIO holds the claim's credential); and what it does on the server to look at copies, with every command
-answered by a stand-in for the server."""
+where a restored AIO holds the claim's credential); the GPU it finds on a server, from stand-ins of the kernel's folders;
+where Ollama says a Model runs; and what it does on the server to look at copies, with every command answered by a
+stand-in for the server."""
 
 import contextlib
 import io
@@ -655,6 +656,161 @@ class Archive:
                         "code": "code-0",
                     },
                 )
+
+
+class Gpu(unittest.TestCase):
+    """The GPU the real port reports, from stand-ins of the kernel's folders, of NVIDIA's device, of docker and of
+    nvidia-smi: the dedicated one the engine is given, whatever its model, with the memory the Models are sized to."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        for folder in ("drm", "pci"):
+            (self.root / folder).mkdir()
+
+    def card(self, address, vendor, files=None, renders=True, kind="0x030000"):
+        """A card of the server as the kernel shows it: its folder by its PCI address, and its render device, a link to
+        that folder, once a driver took it."""
+        folder = self.root / "pci" / address
+        for name, text in {"vendor": vendor, "class": kind, **(files or {})}.items():
+            (folder / name).parent.mkdir(parents=True, exist_ok=True)
+            (folder / name).write_text(f"{text}\n", encoding="ascii")
+        if renders:
+            number = 128 + len(list((self.root / "drm").iterdir()))
+            render = self.root / "drm" / f"renderD{number}"
+            render.mkdir()
+            (render / "device").symlink_to(folder)
+
+    def gpu(self, driver=False, runtimes='{"runc": {}}', smi=None):
+        """What gpu() answers, NVIDIA's driver loaded or not, where docker prints `runtimes` and nvidia-smi `smi` (None:
+        it is not installed)."""
+
+        def run(command, **kwargs):
+            out = {"docker": runtimes, "nvidia-smi": smi}[command[0]]
+            if out is None:
+                raise FileNotFoundError(command[0])
+            return subprocess.CompletedProcess(command, 0, out, "")
+
+        if driver:
+            (self.root / "nvidia0").touch()
+        with (
+            mock.patch.object(suite, "NVIDIA_DEVICE", self.root / "nvidia0"),
+            mock.patch.object(suite, "DRM", self.root / "drm"),
+            mock.patch.object(suite, "PCI", self.root / "pci"),
+            mock.patch.object(subprocess, "run", run),
+        ):
+            return suite.Suite.gpu()
+
+    TOOLKIT = '{"nvidia": {}, "runc": {}}'
+    AMD, INTEL, NVIDIA = "0x1002", "0x8086", "0x10de"
+    INTEGRATED: ClassVar = {"hwmon/hwmon3/in1_label": "vddnb"}
+
+    def test_an_nvidia_gpu_s_memory_is_its_driver_s_of_the_first_one_rounded_up_to_gib(
+        self,
+    ):
+        for printed, gib in (
+            ("8188\n", 8),
+            ("24564\n", 24),
+            ("12282\n4096\n", 12),
+            ("[N/A]\n", 0),  # used all the same
+            ("", 0),
+            (None, 0),
+        ):
+            with self.subTest(printed):
+                self.assertEqual(
+                    self.gpu(driver=True, runtimes=self.TOOLKIT, smi=printed),
+                    {"vendor": "nvidia", "memory_gib": gib},
+                )
+
+    def test_an_nvidia_card_docker_does_not_reach_is_named_as_not_ready(self):
+        """Without its driver, or with it and no NVIDIA Container Toolkit; a card's sound device is no card."""
+        unready = {"vendor": "nvidia-unready", "memory_gib": 0}
+        self.card("0000:01:00.1", self.NVIDIA, renders=False, kind="0x040300")
+        self.assertIsNone(self.gpu())
+        self.card("0000:01:00.0", self.NVIDIA, renders=False, kind="0x030200")
+        self.assertEqual(self.gpu(), unready)
+        self.assertEqual(self.gpu(driver=True, smi="8188\n"), unready)
+        self.assertEqual(self.gpu(driver=True, runtimes="", smi="8188\n"), unready)
+
+    def test_a_dedicated_amd_gpu_s_memory_is_the_kernel_s_rounded_up_to_gib(self):
+        for number, (memory, gib) in enumerate(
+            ((4 * 2**30, 4), (8573157376, 8), (17163091968, 16))
+        ):
+            files = {
+                "mem_info_vram_total": memory,
+                "hwmon/hwmon3/in0_label": "vddgfx",
+            }
+            self.card(f"0000:0{number}:00.0", self.AMD, files)
+            with self.subTest(memory):  # beside the smaller ones: the biggest counts
+                self.assertEqual(self.gpu(), {"vendor": "amd", "memory_gib": gib})
+
+    def test_a_dedicated_gpu_whose_memory_cannot_be_read_is_used_all_the_same(self):
+        for vendor, name, files in (
+            (self.AMD, "amd", {}),
+            (self.AMD, "amd", {"mem_info_vram_total": "N/A"}),
+            (self.INTEL, "intel", {}),
+        ):
+            with self.subTest((name, files)):
+                self.setUp()
+                self.card("0000:03:00.0", vendor, files)
+                self.assertEqual(self.gpu(), {"vendor": name, "memory_gib": 0})
+
+    def test_integrated_graphics_and_other_devices_are_no_gpu(self):
+        self.assertIsNone(self.gpu())  # nothing at all
+        self.card(
+            "0000:05:00.0",
+            self.AMD,
+            {"mem_info_vram_total": 32 * 2**30, **self.INTEGRATED},
+        )
+        self.card("0000:00:02.0", self.INTEL)
+        self.card("0000:06:00.0", "0x1a03")  # a server board's own screen
+        self.assertIsNone(self.gpu())
+
+    def test_a_dedicated_gpu_counts_beside_integrated_graphics_and_before_an_unready_nvidia_one(
+        self,
+    ):
+        self.card("0000:00:02.0", self.INTEL)
+        self.card("0000:01:00.0", self.NVIDIA, renders=False)
+        self.card("0000:03:00.0", self.INTEL)
+        self.assertEqual(self.gpu(), {"vendor": "intel", "memory_gib": 0})
+        self.card("0000:04:00.0", self.AMD, {"mem_info_vram_total": 16 * 2**30})
+        self.assertEqual(self.gpu(), {"vendor": "amd", "memory_gib": 16})
+        self.assertEqual(
+            self.gpu(driver=True, runtimes=self.TOOLKIT, smi="8188\n"),
+            {"vendor": "nvidia", "memory_gib": 8},
+        )
+
+
+class WhereTheModelRuns(unittest.TestCase):
+    """How much of a Model Ollama has on the GPU, from its API's list of loaded ones."""
+
+    def on_gpu(self, model, *loaded):
+        """What on_gpu() answers where Ollama lists `loaded`, each its name, size and size on the GPU."""
+        listed = [
+            {"name": name, "size": size, "size_vram": vram}
+            for name, size, vram in loaded
+        ]
+        port = suite.Suite.__new__(suite.Suite)
+        with mock.patch.object(
+            suite.Suite, "execute", return_value=json.dumps({"models": listed})
+        ) as asked:
+            answer = port.on_gpu(model)
+        self.assertTrue(asked.call_args.args[1][-1].endswith("/api/ps"))
+        return answer
+
+    def test_it_is_all_part_or_none_by_the_sizes_ollama_gives(self):
+        size = 7 * 10**9
+        for vram, answer in ((size, "all"), (size - 1, "part"), (0, "none")):
+            with self.subTest(vram):
+                self.assertEqual(
+                    self.on_gpu("uno:1b", ("otro:1b", 5, 5), ("uno:1b", size, vram)),
+                    answer,
+                )
+
+    def test_a_model_ollama_has_not_loaded_is_unreachable(self):
+        with self.assertRaises(suite.Unreachable):
+            self.on_gpu("uno:1b", ("otro:1b", 5, 5))
 
 
 if __name__ == "__main__":

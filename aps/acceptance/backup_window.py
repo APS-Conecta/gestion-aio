@@ -13,9 +13,9 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "provisionador"))
 from steps.backups import BACKUP_TIME, BACKUP_WINDOW_END
 
-# A green run's span from the queue's turn to the job's end: 41 min (run 48214288258) and 43 min in all
-# (run 48153352143), the longest of the green runs of December 2026; the next whole five minutes.
-SPAN_MINUTES = 45
+# A green run's span from the queue's turn to the job's end: 46 min (run 51726643291) and 51 min (run 51708947027) in
+# December 2026, before 94-disk, whose one more night takes 3 to 5; the next whole five minutes.
+SPAN_MINUTES = 60
 DAY = 24 * 60
 
 

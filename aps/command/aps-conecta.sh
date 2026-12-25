@@ -4,11 +4,15 @@
 # What «sudo aps-conecta» runs, inside a container of the mastercontainer's image (launcher.sh): the server's disk is
 # read-only at /host, AIO's configuration volume read-only at /mnt/docker-aio-config, and Docker is the server's. It
 # says whether the suite, its address, its disks and its last backup are well, and offers a restart when something is
-# down. A change to the server goes through the mastercontainer, as AIO's own night makes it.
+# down. A change to the server goes through the mastercontainer, as AIO's own night makes it; only «disco», which
+# prepares a disk for the backups, reaches the server itself (on_server).
 set -euo pipefail
 HOST=/host
 DATA=/mnt/docker-aio-config/data
 MASTER=nextcloud-aio-mastercontainer
+COMMAND=aps-conecta-command # this container, as launcher.sh names it
+DISK=aps-conecta-disk
+DISKS_UNREAD="No se pudieron leer los discos de este servidor."
 CRON=/var/www/docker-aio/php/src/Cron
 MIN_FREE_GB=5  # AIO's own low-space threshold (php/src/Cron/CheckFreeDiskSpace.php)
 STALE_HOURS=48 # a night's backup was missed
@@ -88,6 +92,7 @@ report_disks() {
     case "$backup" in /*) disk "de la copia de seguridad" "$backup" ;; esac
   )"
   if [ -z "$lines" ]; then say "Discos: con espacio."; else say "Discos:" && say "$lines"; fi
+  [[ "$lines" != *"copia de seguridad"* ]] || say "Para guardar las copias en otro disco: sudo aps-conecta disco"
 }
 report_backup() {
   local when age code
@@ -107,15 +112,19 @@ report_backup() {
   [ "$code" -le 0 ] || say "- La última operación de copia terminó con un error."
 }
 
-restart() {
-  local reply name
-  printf '\n¿Reiniciar ahora? La suite puede quedar sin servicio unos minutos. [s/N] '
-  read -r reply || reply=""
+answer() { # <question>: what the person typed, on REPLY; nothing when the terminal closed
+  printf '\n%s ' "$1"
+  read -r REPLY || REPLY=""
   say ""
-  case "$reply" in
-    s | S | si | Si | sí | Sí) ;;
-    *) refuse "No se reinició." ;;
-  esac
+}
+yes_to() { # <question>
+  answer "$1 [s/N]"
+  case "$REPLY" in s | S | si | Si | sí | Sí) ;; *) return 1 ;; esac
+}
+
+restart() {
+  local name
+  yes_to "¿Reiniciar ahora? La suite puede quedar sin servicio unos minutos." || refuse "No se reinició."
   refuse_if_under_way # a night may have started while the question waited
   trap '' HUP         # a terminal that closes from here on must not leave the suite stopped
   if ! up "$MASTER"; then
@@ -180,12 +189,68 @@ diagnose() {
   fi
 }
 
+# disk.py on the server itself, in its first process's mount namespace and with its own Python: a container of this image
+# that lives for one command has the rights over the server that mounting and formatting take, and this one never does.
+# The files go through a pipe to a folder in the server's memory, gone when the command ends.
+on_server() { # <disk.py's command> [<its arguments>]
+  local image
+  image="$(docker inspect -f '{{.Image}}' "$COMMAND")" || return
+  # shellcheck disable=SC2016 # expands in that container and on the server
+  docker run --rm --pull never --no-healthcheck --network none --name "$DISK" --privileged --pid host \
+    --entrypoint sh "$image" -c 'tar -C /aps -c command provisionador bootstrap | APS_IMAGE="/proc/$$/root" nsenter -t 1 -m -- sh -c '\''
+      folder="$(mktemp -d /run/aps-conecta.XXXXXX)" || exit 10
+      trap "rm -rf $folder" EXIT
+      tar -C "$folder" -x && python3 -I -B "$folder/command/disk.py" "$@"'\'' sh "$@"' sh "$@" < /dev/null
+}
+
+prepare_disk() {
+  local name shown how mark code=0
+  refuse_unless_free
+  up "$MASTER" || refuse "El contenedor maestro $(fault "$MASTER"). Ejecuta primero: sudo aps-conecta"
+  ! up "$DISK" || refuse "Este comando ya está preparando un disco. Espera a que termine."
+  shown="$(on_server list)" || refuse "${shown:-$DISKS_UNREAD}"
+  [ -n "$shown" ] \
+    || refuse "No hay un disco libre para las copias. Conecta uno y vuelve a ejecutar: sudo aps-conecta disco"
+  say "Discos libres para guardar las copias de seguridad:"
+  say "$shown"
+  answer "Escribe el nombre del disco que quieres usar:"
+  name="${REPLY#/dev/}"
+  [ -n "$name" ] || refuse "No se eligió un disco."
+  shown="$(on_server show "$name")" || refuse "${shown:-$DISKS_UNREAD}"
+  read -r how mark <<< "$shown"
+  say "${shown#*$'\n'}"
+  if [ "$how" = erase ]; then
+    answer "Se borrará TODO lo que hay en este disco, sin vuelta atrás. Para borrarlo, escribe su nombre ($name):"
+    [ "$REPLY" = "$name" ] || refuse "El nombre no coincide. El disco no se borró."
+    refuse_unless_free
+    say "Preparando el disco. Puede tardar varios minutos: no lo desconectes ni apagues el servidor."
+    trap '' HUP INT TERM # a closed terminal does not leave the disk without a format
+    mark="$(on_server erase "$name" "$mark")" || code=$?
+    case "$code" in
+      0) say "El disco quedó vacío y listo." ;;
+      10) refuse "$mark" ;;
+      *) say "${mark:-El disco puede haber quedado a medio borrar. Vuelve a ejecutar: sudo aps-conecta disco}" && exit 1 ;;
+    esac
+    trap - HUP INT TERM
+  fi
+  yes_to "¿Guardar las copias de seguridad en este disco desde la próxima noche?" \
+    || { say "Las copias siguen donde estaban. Para usar este disco: sudo aps-conecta disco" && exit 1; }
+  ! under_way || { say "$UNDER_WAY" "Las copias siguen donde estaban. Espera y ejecuta: sudo aps-conecta disco" && exit 1; }
+  trap '' HUP INT TERM
+  shown="$(on_server use "$name" "$mark")" || code=$?
+  say "${shown:-No se pudo usar el disco. Revisa el estado con: sudo aps-conecta}"
+  return "$((code > 0))"
+}
+
 say "APS Conecta Gestión ${APS_VERSION:-(versión desconocida)}"
 # The command's actions: a new one is one more line here.
 case "${1:-}" in
   "") diagnose ;;
+  disco) prepare_disk ;;
   *)
-    say "Uso: sudo aps-conecta"
+    say "Uso:"
+    say "  sudo aps-conecta          revisa la suite y ofrece reiniciarla"
+    say "  sudo aps-conecta disco    prepara un disco para las copias de seguridad"
     exit 2
     ;;
 esac
