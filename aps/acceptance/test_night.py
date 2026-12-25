@@ -177,11 +177,13 @@ class Night(unittest.TestCase):
             self.steps(self.night(WATCHTOWER="1")),
             ["CreateBackup", "UpdateMastercontainer"],
         )
+        # Caddy, which the old mastercontainer left up through the backup, stops here when its image changed
         self.assertEqual(
             self.steps(self.night()),
             [
                 "UpdateMastercontainer",
                 "PullContainerImages",
+                "StopContainers",
                 "StartAndUpdateContainers",
                 "BackupNotification",
             ],
