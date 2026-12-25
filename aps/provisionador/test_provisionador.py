@@ -2717,6 +2717,20 @@ class Upgrade(UpgradeTest):
                 self.assertEqual(self.suite.states[added][1], "running")
                 self.assertEqual((self.suite.stops, self.suite.starts), (1, 2))
 
+    def test_reintentar_starts_the_container_aio_opened_the_suite_without(self):
+        self.suite.states = {"nextcloud-aio-apache": ("Apache", "stopped")}
+        self.suite.down = {"steps"}
+        self.claim()
+        self.install()
+        self.until("failed")
+        self.suite.down = set()
+        self.suite.states["nextcloud-aio-address"] = ("Dirección", "stopped")
+        with provisionador.State(self.state).change() as s:
+            s["install"]["steps"]["start"] = {"status": "failed"}
+        self.assertEqual(self.install()[0], 202)
+        self.until("done")
+        self.assertEqual((self.suite.stops, self.suite.starts), (1, 2))
+
     def test_reintentar_finishes_an_upgrade_that_failed_once_the_suite_started(self):
         self.installed()
         self.suite.down = {"steps"}

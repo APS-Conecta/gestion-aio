@@ -26,7 +26,6 @@ from wizard import at_almacenamiento, install
 
 ANSWERED_WITHIN = 10  # minutes for the suite to answer at its name once «Listo» shows
 ADDRESS_WITHIN = 2  # minutes for the name's record to answer this server's address
-CLAIM = "/var/lib/docker/volumes/nextcloud_aio_address/_data/claim.json"  # the address container's claim
 STORAGE = "() => fetch('/api/storage').then(r => r.json())"  # what «Almacenamiento» offers, from the page's session
 
 kept = notes.read()
@@ -90,7 +89,7 @@ print(
     f"AIO keeps the staff's files in {folder}, on {disk} at {point}"
 )
 
-# The restore brought the address container and its claim back, and the name follows this server.
+# The address container came with Caddy, with this server's own claim, and the name follows this server.
 if (
     machine(
         "sudo docker inspect --format '{{.State.Running}}' nextcloud-aio-address"
@@ -98,8 +97,6 @@ if (
     != "true"
 ):
     sys.exit("the restored server's address container is not running")
-if machine(f"sudo stat -c '%U %a' {CLAIM}").strip() != "root 600":
-    sys.exit("the claim in the restored address volume is not root-only")
 nameserver = subprocess.run(
     ["dig", "+short", "NS", "apsconecta.cl"], capture_output=True, text=True, check=True
 ).stdout.split()[0]
@@ -118,6 +115,4 @@ while (
             f"{name} does not answer this server's address {os.environ['ADDRESS']}"
         )
     time.sleep(5)
-print(
-    f"the address container runs, its claim is root-only, and {name} holds {os.environ['ADDRESS']}"
-)
+print(f"the address container runs, and {name} holds {os.environ['ADDRESS']}")

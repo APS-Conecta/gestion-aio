@@ -2,8 +2,8 @@
 # SPDX-FileCopyrightText: 2026 APS Conecta
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # The name's address record holds the server's inside address and follows a change: the address container is
-# running, the host has no address timer, the claim in the container's volume is root-only and its credential is in
-# no log of the container. Restarted here, the container publishes the new address through the name service at
+# running, the host has no address timer, and the claim's credential is in no log of the containers that hold it.
+# Restarted here, the container publishes the new address through the name service at
 # once, and apsconecta.cl's own nameserver answers it. From inside the suite's containers, HTTPS to the name reaches
 # the suite even while the host drops what its containers send it.
 set -euo pipefail
@@ -31,13 +31,15 @@ if systemctl list-unit-files --no-legend 'aps-address.*' | grep -q .; then
   echo "the host still has an address timer" >&2
   exit 1
 fi
-claim=/var/lib/docker/volumes/nextcloud_aio_address/_data/claim.json
-[ "$(stat -c '%U %a' "$claim")" = "root 600" ] || { echo "the claim in the address volume is not root-only" >&2; exit 1; }
-if docker logs nextcloud-aio-address 2>&1 | grep -qFf <(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["password"])' "$claim"); then
-  echo "the address container logged the claim's credential" >&2
-  exit 1
-fi
-echo "the address container runs, the host has no address timer, and the claim is root-only and in no log"
+password="$(python3 -c 'import json; print(json.load(open("/var/lib/aps-conecta/name-service.json"))["password"])')"
+for container in address caddy mastercontainer; do
+  # the whole log read, for a grep that stops at a match fails the pipe
+  if docker logs "nextcloud-aio-$container" 2>&1 | grep -Ff <(printf '%s\n' "$password") > /dev/null; then
+    echo "the $container container logged the claim's credential" >&2
+    exit 1
+  fi
+done
+echo "the address container runs, the host has no address timer, and the claim's credential is in no log"
 CONTAINER
 record "$ADDRESS"
 # shellcheck disable=SC2016 # expands on the machine

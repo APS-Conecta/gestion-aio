@@ -1378,6 +1378,112 @@ esac""",
             self.assertIn(line, service.splitlines())
 
 
+class AddressBesideCaddy(unittest.TestCase):
+    """The address container comes with Caddy, whose definition holds it, so any list of AIO's with Caddy starts it, a
+    backup's from before it too, and the suite opens without it: AIO's own start and definitions over a stand-in for
+    Docker."""
+
+    ADDRESS, CADDY = "nextcloud-aio-address", "nextcloud-aio-caddy"
+    # It prints each container AIO starts, then the error AIO ends with, if any.
+    PHP = r"""
+namespace DI { class Container { public function get(string $class) { return \Docker::$aio; } } }
+namespace AIO\Data {
+    class ConfigurationManager {
+        public array $aioCommunityContainers = ['caddy', 'ollama'];
+        public OfficeSuite $officeSuite = OfficeSuite::Eurooffice;
+        public function __get(string $name): mixed { return str_starts_with($name, 'is') ? false : ''; }
+        public function registerSecret(string $secret): void {}
+    }
+}
+namespace {
+    [, $root, $case] = $argv;
+    spl_autoload_register(fn($name) => require $root . '/php/src/' . strtr(substr($name, 4), '\\', '/') . '.php');
+    ini_set('error_log', '/dev/null');
+    if (!function_exists('apcu_fetch')) {
+        function apcu_fetch(string $key): bool { return false; }
+        function apcu_add(string $key, string $value): bool { return true; }
+    }
+    final class Docker {
+        public static array $case;
+        public static object $aio;
+    }
+    Docker::$case = json_decode($case, true);
+    readonly class Aio extends AIO\Docker\DockerActionManager {
+        public function __construct() {}
+        public function GetContainerRunningState(AIO\Container\Container $c): AIO\Container\ContainerState {
+            return in_array($c->identifier, Docker::$case['running'], true)
+                ? AIO\Container\ContainerState::Running : AIO\Container\ContainerState::Stopped;
+        }
+        public function DeleteContainer(AIO\Container\Container $c): void {}
+        public function CreateVolumes(AIO\Container\Container $c): void {}
+        public function PullImage(AIO\Container\Container $c, bool $pull = true, ?\Closure $say = null): void {
+            if ($c->identifier === Docker::$case['refused']) {
+                throw new Exception('no image of ' . $c->identifier);
+            }
+        }
+        public function CreateContainer(AIO\Container\Container $c, bool $withCard = true): void {}
+        public function StartContainer(AIO\Container\Container $c, ?\Closure $say = null, bool $withCard = true): void {
+            echo $c->identifier, "\n";
+        }
+        public function ConnectContainerToNetwork(AIO\Container\Container $c): void {}
+    }
+    Docker::$aio = new Aio();
+    $config = new AIO\Data\ConfigurationManager();
+    $controller = new AIO\Controller\DockerController(Docker::$aio,
+        new AIO\ContainerDefinitionFetcher($config, new DI\Container()), $config,
+        (new ReflectionClass(AIO\Desec\DesecManager::class))->newInstanceWithoutConstructor());
+    try {
+        (new ReflectionMethod($controller, 'PerformRecursiveContainerStart'))->invoke($controller, 'nextcloud-aio-apache');
+    } catch (Exception $e) {
+        echo $e->getMessage(), "\n";
+    }
+}
+"""
+
+    def started(self, running=(), refused=None):
+        """What AIO's start of the suite starts, in order, beside the `running` containers, with no image of `refused`."""
+        case = json.dumps({"running": running, "refused": refused})
+        r = subprocess.run(
+            ["php", "-r", self.PHP, "--", str(REPO), case],
+            capture_output=True,
+            check=False,
+            text=True,
+        )
+        self.assertEqual((r.returncode, r.stderr), (0, ""), r.stdout)
+        return r.stdout.splitlines()
+
+    def test_a_list_with_caddy_alone_starts_the_address_container(self):
+        everything = self.started()
+        self.assertIn(self.ADDRESS, everything)
+        self.assertEqual(everything[-1], "nextcloud-aio-apache")
+
+    def test_the_address_container_starts_beside_the_caddy_the_night_left_running(self):
+        started = self.started(running=[self.CADDY])
+        self.assertIn(self.ADDRESS, started)
+        self.assertNotIn(self.CADDY, started)
+
+    def test_the_suite_opens_without_the_address_container_and_with_no_other_missing(
+        self,
+    ):
+        everything = self.started()
+        self.assertEqual(
+            self.started(refused=self.ADDRESS),
+            [c for c in everything if c != self.ADDRESS],
+        )
+        self.assertEqual(
+            self.started(refused=self.CADDY)[-1], f"no image of {self.CADDY}"
+        )
+
+    def test_the_address_container_holds_the_credential_caddy_holds(self):
+        text = (REPO / "community-containers/caddy/caddy.json").read_text()
+        caddy, address = json.loads(text)["aio_services_v1"]
+        self.assertEqual(address["container_name"], self.ADDRESS)
+        self.assertLessEqual(set(address["environment"]), set(caddy["environment"]))
+        self.assertEqual(
+            [f"{name}=%{name}%" for name in address["secrets"]], address["environment"]
+        )
+
+
 DEIS = GATES.parent / "provisionador" / "deis.py"
 HEADER = "codigo,tipo,nombre,direccion,comuna_codigo,comuna,region_codigo,region,servicio_salud,dependencia,latitud,longitud\n"
 
@@ -2914,10 +3020,10 @@ class BootstrapRefusals(unittest.TestCase):
                     calls, ["id -u", self.INSPECT, "systemctl daemon-reload"], out
                 )
 
-    def test_an_earlier_release_s_address_timer_goes_only_once_the_upgrade_added_the_container(
+    def test_an_earlier_release_s_address_timer_goes_only_once_the_upgrade_ends(
         self,
     ):
-        """The host's timer is the address's only publisher until `provisionador.py upgrade` adds the container."""
+        """The host's timer is the address's only publisher until the upgrade has the suite start again."""
         upgrade = "python3 @DIR@/gestion/provisionador/provisionador.py upgrade"
         disable = "systemctl disable --now aps-address.timer"
         answers = {

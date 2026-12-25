@@ -243,7 +243,7 @@ EOF
     || die "no se pudo iniciar el Provisionador. Revisa su registro con: journalctl -u aps-provisionador"
 }
 
-# The address container publishes the inside address of the name «Dirección» claimed; an earlier release's host
+# The address container, which comes with Caddy, publishes the inside address of the claimed name; an earlier release's host
 # timer for it goes (the daemon reloads when the apps timer is installed).
 remove_address_timer() {
   systemctl disable --now aps-address.timer >/dev/null 2>&1 || true

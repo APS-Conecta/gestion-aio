@@ -1258,7 +1258,7 @@ def publish(suite):
 
 def release(state, suite):
     """Free this machine's claimed name with the claim's own credential (#214): the name service drops the name's
-    records and the claim, and the stored claim and the address container's copy go. The
+    records and the claim, and the stored claim goes. The
     wizard's install, if running, is left alone and the operator is told to wait; what stops working is said
     before anything is freed, and an outage of the name service keeps the claim."""
     install = state.read().get("install")
@@ -1316,8 +1316,7 @@ def upgrade(suite, state, version):
     lacks, as only a start of the stopped suite creates one. Either way, a people spreadsheet kept as its text, as
     earlier releases kept it, is kept as its rows, an empty one as none; and a team list saved before «Equipos» made the unidades editable,
     which holds none, gains the standard unidades those releases gave every server, once: every save since, and this
-    upgrade, mark the state `unidades_editable`, and a marked list is the operator's, even with no unidad. A stored claim
-    goes into the address container's volume and the container joins AIO's community containers. Returns
+    upgrade, mark the state `unidades_editable`, and a marked list is the operator's, even with no unidad. Returns
     None; a failure of the suite's services raises."""
     with state.change() as s:
         if isinstance(text := s.get("spreadsheet"), str):
@@ -1332,19 +1331,15 @@ def upgrade(suite, state, version):
         ):
             s["teams"] += teams.declare([], [])
         s["unidades_editable"] = True
-    if suite.claimed() is not None:
-        suite.keep_address()  # install.sh removed the host's address timer; the container takes over
     data = state.read()
     install = data.get("install", {})
     # Closed at «Listo», or an unfinished upgrade.
     if not (data.get("closed") if install.get("listo") else install.get("upgrade")):
         # An install still under way: the resumed Provisionador carries it on.
-        if install and start.lacking(suite):
-            # Before the stop: one that fails half-way still leaves the start to run.
+        if install and start.lacking(start.states(suite)):
             with state.change() as s:
                 runner.reopen(s["install"], "start")
                 s["install"]["listo"] = False
-            suite.stop()
         return
     suite.stop()
     with state.change() as s:

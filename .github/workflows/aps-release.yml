@@ -40,7 +40,6 @@ on:
       - aps/theme/**
       - community-containers/caddy/**
       - community-containers/speech/**
-      - community-containers/address/**
       - Containers/mastercontainer/**
       - php/**
   schedule:
@@ -205,7 +204,7 @@ jobs:
           pin php/containers.json "$PINNED_BORGBACKUP"
           pin community-containers/caddy/caddy.json "$PINNED_CADDY"
           pin community-containers/speech/speech.json "$PINNED_SPEECH"
-          pin community-containers/address/address.json "$PINNED_ADDRESS"
+          pin community-containers/caddy/caddy.json "$PINNED_ADDRESS"
           aps/release/brand.sh
           pinned="$(aps/release/build-image.sh "$MASTERCONTAINER" Containers/mastercontainer/Dockerfile . "$TAG" "$COMMIT")"
           echo "pinned=$pinned" >> "$GITHUB_OUTPUT"

@@ -1,9 +1,9 @@
 # SPDX-FileCopyrightText: 2026 APS Conecta
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""The address container: every 10 minutes it publishes the server's inside address at the name the claim in its
-volume holds, through the name service. It runs on the host's network, so the default route's source is the
-server's own address. Until the Provisionador hands over a claim there is nothing to publish; a refusal or an
-outage is logged without the claim and tried again at the next tick."""
+"""The address container: every 10 minutes it publishes the server's inside address at the claimed name, through the
+name service, with the claim's credential, which AIO passes it as it does to Caddy. It runs on the host's network, so
+the default route's source is the server's own address. Without a claim there is nothing to publish; what goes wrong is
+logged without the claim and tried again at the next tick."""
 
 import json
 import os
@@ -11,9 +11,7 @@ import socket
 import sys
 import time
 import urllib.request
-from pathlib import Path
 
-CLAIM = Path(os.environ.get("ADDRESS_CLAIM", "/data/claim.json"))
 EVERY = 10 * 60  # seconds
 
 
@@ -28,30 +26,30 @@ def inside_address():
 
 
 def once(claim, address):
-    """Point the claimed name at `address`; nothing before the claim."""
+    """Point the claimed name at `address`; nothing without a claim, for AIO passes a secret nobody set as random text."""
+    url = claim.get("ACMEDNS_SERVER_URL", "")
+    if "://" not in url:
+        return
     try:
-        held = json.loads(claim.read_text(encoding="utf-8"))
         request = urllib.request.Request(
-            held["url"] + "/address",
+            url + "/address",
             data=json.dumps({"address": address}).encode(),
             method="POST",
             headers={
                 "Content-Type": "application/json",
                 "User-Agent": "aps-conecta-gestion",
-                "X-Api-User": held["username"],
-                "X-Api-Key": held["password"],
+                "X-Api-User": claim["ACMEDNS_USERNAME"],
+                "X-Api-Key": claim["ACMEDNS_PASSWORD"],
             },
         )
         urllib.request.urlopen(request, timeout=30).close()
-    except FileNotFoundError:
-        pass
-    except (
-        OSError
-    ) as error:  # HTTPError and URLError name the status or the reason, never the claim
-        print(f"address not published: {error}", file=sys.stderr, flush=True)
+    except Exception as error:  # noqa: BLE001 any failure waits for the next tick
+        # HTTPError and URLError name the status or the reason; another error's text may name the credential.
+        reason = error if isinstance(error, OSError) else type(error).__name__
+        print(f"address not published: {reason}", file=sys.stderr, flush=True)
 
 
 if __name__ == "__main__":
     while True:
-        once(CLAIM, inside_address())
+        once(os.environ, inside_address())
         time.sleep(EVERY)

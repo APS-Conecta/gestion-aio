@@ -22,8 +22,6 @@ from unittest import mock
 import copies
 import suite
 
-import provisionador
-
 
 class Answer:
     """The name service's answer to a request that succeeded, carrying `body` as its JSON."""
@@ -65,9 +63,7 @@ class PortTest(unittest.TestCase):
             ),
             encoding="utf-8",
         )
-        self.suite = suite.Suite(
-            services, self.folder / "name-service.json", self.folder / "held.json"
-        )
+        self.suite = suite.Suite(services, self.folder / "name-service.json")
 
 
 class NameServiceAnswers(PortTest):
@@ -108,7 +104,6 @@ class NameServiceAnswers(PortTest):
             ),
             encoding="utf-8",
         )
-        self.suite.held.write_text("{}", encoding="utf-8")
         seen = {}
 
         def urlopen(request, **_):
@@ -124,7 +119,6 @@ class NameServiceAnswers(PortTest):
         self.assertEqual(seen["headers"]["x-api-user"], "999009")
         self.assertEqual(seen["headers"]["x-api-key"], "the-credentials-password")
         self.assertFalse(self.suite.credential.exists())
-        self.assertFalse(self.suite.held.exists())
 
     RESTORED: ClassVar[dict] = {
         "domain": "cesfam-prueba.gestion.apsconecta.cl",
@@ -148,7 +142,7 @@ class NameServiceAnswers(PortTest):
         """The name service answering each path with `answers[path]` (a dict, or an HTTPError to raise) and AIO's
         mastercontainer holding `config` as its configuration.json (None: no file yet), through urlopen and docker
         exec. Yields what was asked of each: the name service's requests and the stdin of each php run."""
-        asked = {"requests": [], "php": [], "volumes": []}
+        asked = {"requests": [], "php": []}
 
         def urlopen(request, **_):
             path = request.full_url.removeprefix("https://names.test")
@@ -160,10 +154,7 @@ class NameServiceAnswers(PortTest):
             return Answer(answer)
 
         def run(command, **kwargs):
-            if command[:3] == ["docker", "volume", "create"]:
-                asked["volumes"].append(command[3])
-                out = ""
-            elif "php" in command:
+            if "php" in command:
                 asked["php"].append(json.loads(kwargs["input"]))
                 out = ""
             elif config is None:
@@ -197,32 +188,6 @@ class NameServiceAnswers(PortTest):
         self.assertEqual(
             asked["php"][-1]["secrets"]["ACMEDNS_PASSWORD"], "the-new-password"
         )
-
-    def test_the_claim_is_handed_to_the_address_container_s_volume_root_only_with_the_name_service(
-        self,
-    ):
-        with self.restored_aio(None, {"/claim": self.NEW}) as asked:
-            self.suite.claim("999009", "cesfam-prueba.gestion.apsconecta.cl")
-        self.assertEqual(asked["volumes"], ["nextcloud_aio_address"])
-        self.assertEqual(
-            json.loads(self.suite.held.read_text()),
-            {**self.NEW, "url": "https://names.test"},
-        )
-        self.assertEqual(self.suite.held.stat().st_mode & 0o777, 0o600)
-
-    def test_an_upgrade_with_a_stored_claim_hands_it_over_root_only_and_adds_the_address_container(
-        self,
-    ):
-        self.suite.credential.write_text(json.dumps(self.NEW), encoding="utf-8")
-        state = provisionador.State(self.suite.credential.parent / "state")
-        with self.restored_aio(None, {}) as asked:
-            provisionador.upgrade(self.suite, state, "v0.0.0-ci.1")
-        self.assertEqual(
-            json.loads(self.suite.held.read_text()),
-            {**self.NEW, "url": "https://names.test"},
-        )
-        self.assertEqual(self.suite.held.stat().st_mode & 0o777, 0o600)
-        self.assertEqual(asked["php"], [{"container": "address"}])
 
     def test_a_restored_credential_the_name_service_no_longer_knows_goes_on_to_the_claim(
         self,
