@@ -1,0 +1,1 @@
+Administración: Una actualización mantiene el modelo de «IA» que está en uso. Solo lo reemplaza si el servidor ya no puede usarlo.
