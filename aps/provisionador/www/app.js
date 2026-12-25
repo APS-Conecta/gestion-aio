@@ -710,6 +710,10 @@ async function revisar() {
 					: 'Sin planilla del personal')]))
 		$('summary-people').append(...state.dropped.map((person) => element('li', `${person.name} (${person.user}), ${DROPPED.toLowerCase()}`)))
 		$('summary-cargo').replaceChildren(...state.cargo_accounts.map((account) => element('li', `${account.name} (${account.user})`)))
+		$('summary-groups').replaceChildren(...Object.entries(state.groups).filter(([id]) => id.startsWith('team-')).map(([id, name]) => {
+			const members = 1 + state.people.filter((person) => person.team === id && !state.retired.includes(person.user)).length // the jefatura too
+			return element('li', `${name}: ${members} ${members === 1 ? 'integrante' : 'integrantes'}`)
+		}))
 		$('summary-components').replaceChildren(...state.components.map((name) => element('li', name)))
 		$('summary-apps').replaceChildren(...state.apps.map((name) => element('li', name)))
 		$('optional-apps').replaceChildren(...state.optional_apps.map(choice))

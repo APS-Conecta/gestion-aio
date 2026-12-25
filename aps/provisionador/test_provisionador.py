@@ -999,7 +999,7 @@ class InstallTest(WizardTest):
         self.browser.request("POST", "/api/centre", {"code": code})
         self.assertEqual(self.browser.request("POST", "/api/address", {})[0], 200)
         self.browser.request(
-            "POST", "/api/people", csv_file(spreadsheet("ana;Ana;Rojas;;;sí"))
+            "POST", "/api/people", csv_file(spreadsheet("ana;Ana;Rojas;;;;sí"))
         )
 
     def install(self, **body):
@@ -2423,7 +2423,7 @@ class Upgrade(UpgradeTest):
             {
                 **POSITION_ADMINS,
                 "ana": {"cat-clinicos"},
-                "jefe.some": {"staff-recovery", "cat-administrativos"},
+                "jefe.some": {"team-some", "cat-administrativos"},
             },
         )
 
@@ -2461,7 +2461,7 @@ class Upgrade(UpgradeTest):
                 "role-jefe-farmacia",
                 "cat-jefaturas",
                 "all-staff",
-                "staff-recovery",
+                "team-farmacia",
                 "cargo-accounts",
                 "comite-calidad",
             },
@@ -2576,7 +2576,7 @@ class Upgrade(UpgradeTest):
         )
         self.assertEqual(
             self.suite.sub_admins["jefe.some"],
-            {"staff-recovery", "cat-administrativos"},
+            {"team-some", "cat-administrativos"},
         )
 
     def test_an_upgrade_gives_recursos_humanos_the_establishments_name_on_a_server_installed_without_it(
@@ -2676,7 +2676,7 @@ class Upgrade(UpgradeTest):
         before = self.installed()
         with provisionador.State(self.state).change() as s:
             s["spreadsheet"] = spreadsheet(
-                "ana;Ana;Rojas;;;sí"
+                "ana;Ana;Rojas;;;;sí"
             )  # the one claim() uploads, kept as its text
         self.assertEqual(self.upgrade(), 0)
         self.start()
@@ -2722,8 +2722,7 @@ class Upgrade(UpgradeTest):
             self.suite.sub_admins,
             {
                 **POSITION_ADMINS,
-                "jefe.norte": {"staff-recovery"},
-                "jefe.cardiovascular": {"staff-recovery"},
+                "jefe.norte": {"team-norte"},
             },
         )
 
@@ -2740,16 +2739,13 @@ class Upgrade(UpgradeTest):
         self.until("done")
         self.assertEqual(set(self.suite.users) - set(before), {"jefe.cardiovascular"})
         self.assertEqual({user: self.suite.users[user] for user in before}, before)
-        self.assertEqual(
-            self.suite.sub_admins["jefe.cardiovascular"], {"staff-recovery"}
-        )
+        self.assertNotIn("jefe.cardiovascular", self.suite.sub_admins)
         self.assertEqual(
             self.member_of("jefe.cardiovascular"),
             {
                 "role-jefe-programa",
                 "cat-jefaturas",
                 "all-staff",
-                "staff-recovery",
                 "cargo-accounts",
             },
         )
@@ -3503,6 +3499,16 @@ CARGO = {
     "jefe.atencion-domiciliaria",
     "jefe.salud-mental-adulto",
 }
+# The Team groups of TEAMS: one per sector and unidad.
+TEAM_GROUPS = (
+    "team-norte",
+    "team-sur",
+    "team-some",
+    "team-farmacia",
+    "team-dental",
+    "team-oirs",
+    "team-estadistica-rem",
+)
 # The 43 cargos by category, in order, as a SAPU names them: each cargo's group id and name.
 CARGOS = {
     "cat-jefaturas": {
@@ -3584,11 +3590,17 @@ FOLDERS = {
 POSITION_ADMINS = {
     "director": {"all-staff"},
     "subdirector": {"all-staff"},
-    "jefe.farmacia": {"staff-recovery"},
-    "jefe.some": {"staff-recovery"},
-    "jefe.dental": {"staff-recovery"},
-    "jefe.oirs": {"staff-recovery"},
-    "jefe.estadistica-rem": {"staff-recovery"},
+    "jefe.farmacia": {"team-farmacia"},
+    "jefe.some": {"team-some"},
+    "jefe.dental": {"team-dental"},
+    "jefe.oirs": {"team-oirs"},
+    "jefe.estadistica-rem": {"team-estadistica-rem"},
+}
+# The group admins an install with TEAMS makes: a program's jefatura administers none.
+TEAM_ADMINS = {
+    **POSITION_ADMINS,
+    "jefe.norte": {"team-norte"},
+    "jefe.sur": {"team-sur"},
 }
 # The group folders an install without teams makes: FOLDERS but the teams' own.
 UNITS_AND_INTRANET = {
@@ -3725,6 +3737,7 @@ class Equipos(InstallTest):
             "Dirección",
             "subdirección",
             "Recursos Humanos",
+            "Sector Norte",
             "x" * 41,
         ):
             status, answer = self.teams(
@@ -3780,11 +3793,13 @@ class Equipos(InstallTest):
                 "role-jefe-unidad",
                 "cat-jefaturas",
                 "all-staff",
-                "staff-recovery",
+                "team-vacunatorio",
                 "cargo-accounts",
             },
         )
-        self.assertEqual(self.suite.sub_admins["jefe.vacunatorio"], {"staff-recovery"})
+        self.assertEqual(
+            self.suite.sub_admins["jefe.vacunatorio"], {"team-vacunatorio"}
+        )
         passwords = self.close()[1]["passwords"]
         self.assertIn(
             "Usuario: jefe.vacunatorio\n  Contraseña: "
@@ -3856,7 +3871,7 @@ class Equipos(InstallTest):
         )
         self.assertIn("Sectores/Sector Oriente", self.folders())
 
-    def test_instalar_creates_no_team_group_and_each_folder_grants_exactly_its_groups(
+    def test_instalar_creates_the_team_groups_and_each_folder_grants_exactly_its_groups(
         self,
     ):
         """Every staff member manages the protocols folder, each team's, unit's and the Intranet's; only the directorate's
@@ -3875,7 +3890,7 @@ class Equipos(InstallTest):
             made,
             {
                 "all-staff",
-                "staff-recovery",
+                *TEAM_GROUPS,
                 "service-accounts",
                 "cargo-accounts",
                 *CARGOS,
@@ -3907,7 +3922,7 @@ class Equipos(InstallTest):
             csv_file(
                 spreadsheet(
                     *(
-                        f"p{n};Persona;{n};;{name};{'sí' if n == 0 else ''}"
+                        f"p{n};Persona;{n};;{name};;{'sí' if n == 0 else ''}"
                         for n, name in enumerate(cargos.values())
                     )
                 )
@@ -3927,12 +3942,9 @@ class Equipos(InstallTest):
         for n, (role, category) in enumerate(
             (role, category) for category, roles in CARGOS.items() for role in roles
         ):
-            outside = (
-                [] if role in DIRECTORATE else ["staff-recovery"]
-            )  # the directorate's cargos are not in it
             self.assertEqual(
                 self.member_of(f"p{n}") - {"admin"},
-                {"all-staff", *outside, category, role},
+                {"all-staff", category, role},
                 role,
             )
 
@@ -3949,15 +3961,15 @@ class Equipos(InstallTest):
             ("director", ("role-director-cesfam", "cat-jefaturas", "all-staff")),
             (
                 "jefe.farmacia",
-                ("role-jefe-farmacia", "cat-jefaturas", "all-staff", "staff-recovery"),
+                ("role-jefe-farmacia", "cat-jefaturas", "all-staff", "team-farmacia"),
             ),
             (
                 "jefe.some",
-                ("role-jefe-some", "cat-jefaturas", "all-staff", "staff-recovery"),
+                ("role-jefe-some", "cat-jefaturas", "all-staff", "team-some"),
             ),
             (
                 "jefe.dental",
-                ("role-jefe-unidad", "cat-jefaturas", "all-staff", "staff-recovery"),
+                ("role-jefe-unidad", "cat-jefaturas", "all-staff", "team-dental"),
             ),
             (
                 "jefe.norte",
@@ -3965,7 +3977,7 @@ class Equipos(InstallTest):
                     "role-jefe-sector-mais",
                     "cat-jefaturas",
                     "all-staff",
-                    "staff-recovery",
+                    "team-norte",
                 ),
             ),
         ):
@@ -3997,11 +4009,7 @@ class Equipos(InstallTest):
         self.until("done")
         self.assertEqual(
             self.suite.sub_admins,
-            {
-                **{name: {"staff-recovery"} for name in CARGO | {"jefe.oriente"}},
-                "director": {"all-staff"},
-                "subdirector": {"all-staff"},
-            },
+            {**TEAM_ADMINS, "jefe.oriente": {"team-oriente"}},
         )
 
     def test_the_end_of_install_check_finds_a_missing_and_an_extra_group_admin_and_reintentar_restores_the_set(
@@ -4021,14 +4029,7 @@ class Equipos(InstallTest):
         self.assertIn("ana, director, jefe.norte", reason)
         self.install()
         self.until("done")
-        self.assertEqual(
-            self.suite.sub_admins,
-            {
-                **{name: {"staff-recovery"} for name in CARGO},
-                "director": {"all-staff"},
-                "subdirector": {"all-staff"},
-            },
-        )
+        self.assertEqual(self.suite.sub_admins, TEAM_ADMINS)
 
     def test_the_end_of_install_check_finds_a_group_with_another_name_and_reintentar_renames_it(
         self,
@@ -4266,10 +4267,10 @@ class Equipos(InstallTest):
 # As Excel saves it: a byte order mark, CRLF, the empty columns and rows a sheet may carry, an email in capitals.
 # The header as a spreadsheet program may write it, and a cargo typed without accents or capitals.
 SPREADSHEET = (
-    "\ufeff Usuario ;NOMBRE;apellidos;Correo;Cargo;primer Administrador;;\r\n"
-    "ana.rojas;Ana María;Rojas Núñez;Ana.Rojas@Example.org;Enfermera/o;sí;;\r\n"
-    ";;;;;;;\r\n"
-    "pedro.munoz;Pedro;Muñoz  Tapia;pedro.munoz@example.org;medico general / de familia;;;\r\n"
+    "\ufeff Usuario ;NOMBRE;apellidos;Correo;Cargo;SECTOR o Unidad;primer Administrador;;\r\n"
+    "ana.rojas;Ana María;Rojas Núñez;Ana.Rojas@Example.org;Enfermera/o; sector NORTE ;sí;;\r\n"
+    ";;;;;;;;\r\n"
+    "pedro.munoz;Pedro;Muñoz  Tapia;pedro.munoz@example.org;medico general / de familia;;;;\r\n"
 )
 PEOPLE = [
     {
@@ -4277,6 +4278,7 @@ PEOPLE = [
         "name": "Ana María Rojas Núñez",
         "email": "ana.rojas@example.org",
         "cargo": "role-enfermeria",
+        "team": "team-norte",
         "admin": True,
     },
     {
@@ -4284,6 +4286,7 @@ PEOPLE = [
         "name": "Pedro Muñoz Tapia",
         "email": "pedro.munoz@example.org",
         "cargo": "role-medico",
+        "team": None,
         "admin": False,
     },
 ]
@@ -4292,8 +4295,9 @@ CHANGED = people.CHANGED
 
 
 def spreadsheet(*lines):
-    return "Usuario;Nombre;Apellidos;Correo;Cargo;Primer administrador\n" + "".join(
-        f"{line}\n" for line in lines
+    return (
+        "Usuario;Nombre;Apellidos;Correo;Cargo;Sector o unidad;Primer administrador\n"
+        + "".join(f"{line}\n" for line in lines)
     )
 
 
@@ -4313,7 +4317,15 @@ def workbook_file(data):
     }
 
 
-HEADERS = ["Usuario", "Nombre", "Apellidos", "Correo", "Cargo", "Primer administrador"]
+HEADERS = [
+    "Usuario",
+    "Nombre",
+    "Apellidos",
+    "Correo",
+    "Cargo",
+    "Sector o unidad",
+    "Primer administrador",
+]
 RELATIONSHIP_ID = (
     "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}id"
 )
@@ -4529,7 +4541,7 @@ def filled(data, rows):
     namespace = table.tag.removesuffix("sheetData")
     for number, values in enumerate(rows, 2):
         row = ElementTree.SubElement(table, f"{namespace}row", r=str(number))
-        for column, value in zip("ABCDEF", values):
+        for column, value in zip("ABCDEFG", values):
             if value:
                 cell = ElementTree.SubElement(
                     row, f"{namespace}c", r=f"{column}{number}", t="inlineStr"
@@ -4584,7 +4596,7 @@ EXCEL_PARTS = {
         + LINK.format("rId5", "worksheet", "worksheets/sheet2.xml")
         + LINK.format("rId6", "worksheet", "worksheets/sheet3.xml")
     ),
-    "xl/sharedStrings.xml": f'<sst {MAIN} count="13" uniqueCount="13">'
+    "xl/sharedStrings.xml": f'<sst {MAIN} count="14" uniqueCount="14">'
     + "".join(
         f"<si><t>{text}</t></si>"
         for text in (
@@ -4600,18 +4612,18 @@ EXCEL_PARTS = {
     '<rPh sb="0" eb="5"><t>ペドロ</t></rPh></si><si><t>Muñoz</t></si></sst>',
     "xl/worksheets/sheet1.xml": f"<worksheet {MAIN}><sheetData/></worksheet>",
     "xl/worksheets/sheet3.xml": f"<worksheet {MAIN}><sheetData/></worksheet>",
-    "xl/worksheets/sheet2.xml": f'<worksheet {MAIN}><sheetData><row r="1" spans="1:6">'
+    "xl/worksheets/sheet2.xml": f'<worksheet {MAIN}><sheetData><row r="1" spans="1:7">'
     + "".join(
         f'<c r="{column}1" s="1" t="s"><v>{n}</v></c>'
-        for n, column in enumerate("ABCDEF")
+        for n, column in enumerate("ABCDEFG")
     )
     + "</row>"
-    '<row r="2" spans="1:8"><c r="A2" t="s"><v>6</v></c><c r="B2" t="s"><v>7</v></c>'
-    '<c r="C2" t="s"><v>8</v></c><c r="E2" t="s"><v>9</v></c><c r="F2" t="s"><v>10</v></c>'
-    '<c r="G2" s="1"/><c r="H2" s="1"/></row>'
+    '<row r="2" spans="1:8"><c r="A2" t="s"><v>7</v></c><c r="B2" t="s"><v>8</v></c>'
+    '<c r="C2" t="s"><v>9</v></c><c r="E2" t="s"><v>10</v></c><c r="G2" t="s"><v>11</v></c>'
+    '<c r="H2" s="1"/><c r="I2" s="1"/></row>'
     '<row r="3" spans="1:6" ht="20" customHeight="1"/>'
-    '<row r="4"><c r="A4"><v>2026</v></c><c r="B4" t="s"><v>11</v></c>'
-    '<c r="C4" t="s"><v>12</v></c></row></sheetData></worksheet>',
+    '<row r="4"><c r="A4"><v>2026</v></c><c r="B4" t="s"><v>12</v></c>'
+    '<c r="C4" t="s"><v>13</v></c></row></sheetData></worksheet>',
 }
 # As LibreOffice Calc saves it, here with inline strings: the package's own relationships first, «Personal» last, behind
 # the hidden «Listas», and the sheet's target from the package's root.
@@ -4636,16 +4648,16 @@ LIBREOFFICE_PARTS = {
         f'<row r="{number}">'
         + "".join(
             f'<c r="{column}{number}" s="0" t="inlineStr"><is><t>{value}</t></is></c>'
-            for column, value in zip("ABCDEF", values)
+            for column, value in zip("ABCDEFG", values)
             if value
         )
         + "</row>"
         for number, values in enumerate(
             (
                 HEADERS,
-                ("ana.rojas", "Ana María", "Rojas Núñez", "", "Enfermera/o", "sí"),
+                ("ana.rojas", "Ana María", "Rojas Núñez", "", "Enfermera/o", "", "sí"),
                 (),
-                ("2026", "Pedro Pablo", "Muñoz", "", "", ""),
+                ("2026", "Pedro Pablo", "Muñoz", "", "", "", ""),
             ),
             1,
         )
@@ -4659,6 +4671,7 @@ SAVED = [
         "name": "Ana María Rojas Núñez",
         "email": "",
         "cargo": "role-enfermeria",
+        "team": None,
         "admin": True,
     },
     {
@@ -4666,6 +4679,7 @@ SAVED = [
         "name": "Pedro Pablo Muñoz",
         "email": "",
         "cargo": None,
+        "team": None,
         "admin": False,
     },
 ]
@@ -4673,8 +4687,8 @@ SAVED = [
 
 # Ana's surname and email corrected; Pedro's cargo moved from Médico General, a Clínico, to Jefe/a de Programa.
 CORRECTED = spreadsheet(
-    "ana.rojas;Ana María;Rojas Muñoz;ana.rojas@salud.example.org;Enfermera/o;sí",
-    "pedro.munoz;Pedro;Muñoz Tapia;pedro.munoz@example.org;Jefe/a de Programa;",
+    "ana.rojas;Ana María;Rojas Muñoz;ana.rojas@salud.example.org;Enfermera/o;;sí",
+    "pedro.munoz;Pedro;Muñoz Tapia;pedro.munoz@example.org;Jefe/a de Programa;;",
 )
 
 
@@ -4721,6 +4735,7 @@ class Planilla(InstallTest):
         self,
     ):
         self.browser.request("POST", "/api/centre", {"code": "999003"})
+        self.browser.request("POST", "/api/teams", TEAMS)
         book = OpenedWorkbook(self.download())
         self.assertEqual(
             [(name, hidden) for name, (_, hidden) in book.sheets.items()],
@@ -4734,8 +4749,8 @@ class Planilla(InstallTest):
             column, last = re.fullmatch(r"([A-Z])2:\1(\d+)", cells).groups()
             self.assertGreater(int(last), 8000, cells)  # a sheet of about 8,000 people
             rules[column] = rule
-        self.assertEqual(sorted(rules), list("ABCDEF"))
-        self.assertEqual([rules[column]["message"][0] for column in "ABCDEF"], HEADERS)
+        self.assertEqual(sorted(rules), list("ABCDEFG"))
+        self.assertEqual([rules[column]["message"][0] for column in "ABCDEFG"], HEADERS)
         self.assertTrue(all(rule["message"][1] for rule in rules.values()))
         cargos = [name for roles in CARGOS.values() for name in roles.values()]
         self.assertEqual(
@@ -4746,9 +4761,32 @@ class Planilla(InstallTest):
             },
             {
                 "E": ("list", "stop", ("Listas", cargos)),
-                "F": ("list", "stop", ("Listas", ["sí", "no"])),
+                "F": (
+                    "list",
+                    "stop",
+                    (
+                        "Listas",
+                        [
+                            "Sector Norte",
+                            "Sector Sur",
+                            "SOME",
+                            "Farmacia",
+                            "Dental",
+                            "OIRS",
+                            "Estadística-REM",
+                        ],
+                    ),
+                ),
+                "G": ("list", "stop", ("Listas", ["sí", "no"])),
             },
         )
+
+    def test_with_no_sector_or_unidad_the_sector_o_unidad_list_is_empty(self):
+        self.browser.request("POST", "/api/centre", {"code": "999001"})
+        self.browser.request("POST", "/api/teams", {"unidades": []})
+        rules = OpenedWorkbook(self.download()).validations("Personal")
+        (rule,) = [r for cells, r in rules.items() if cells.startswith("F")]
+        self.assertEqual((rule["type"], rule["list"][1]), ("list", [""]))
 
     def test_instrucciones_explains_each_column_with_an_example_row_that_loads_and_how_to_save_and_upload_it(
         self,
@@ -4759,8 +4797,8 @@ class Planilla(InstallTest):
         columns = {row[0]: dict(zip(heading, row)) for row in rows if row[0] in HEADERS}
         self.assertEqual(list(columns), HEADERS)
         self.assertEqual(
-            [columns[header]["Obligatoria"] for header in HEADERS[:5]],
-            ["Sí", "Sí", "Sí", "No", "No"],
+            [columns[header]["Obligatoria"] for header in HEADERS[:6]],
+            ["Sí", "Sí", "Sí", "No", "No", "No"],
         )
         self.assertTrue(
             all(
@@ -4808,7 +4846,7 @@ class People(PeopleTest):
     ):
         text = (
             SPREADSHEET.removeprefix("\ufeff")
-            + "luis.vera;Luis;Vera;;Kinesiólogo/a;no\r\n"
+            + "luis.vera;Luis;Vera;;Kinesiólogo/a;;no\r\n"
         )
         loaded = self.upload(text, "cp1252")[1]
         self.assertEqual(loaded, self.upload(text)[1])
@@ -4823,16 +4861,16 @@ class People(PeopleTest):
     ):
         errors = self.errors(
             spreadsheet(
-                "Ana Rojas;Ana;Rojas;;;sí",  # 2
-                "luis;Luis;;;;",  # 3
-                "marta;Marta;Díaz;marta@ejemplo;;",  # 4
-                "marta;Marta;Díaz;;;",  # 5
-                "jose;José;Pérez;;Cardiólogo/a;",  # 6
-                "rosa;Rosa;Soto;;;quizás",  # 7
-                "carla;Carla;Vera;;;;extra",  # 8
-                "juan;Juan Pablo de la Santísima Trinidad;González Hernández de los Ríos y Valdivieso;;;",  # 9
-                '"ema";"Ema\nLuz";Mora;;;',  # 10 and 11
-                "tomas;Tomás;Ruiz;;;si",
+                "Ana Rojas;Ana;Rojas;;;;sí",  # 2
+                "luis;Luis;;;;;",  # 3
+                "marta;Marta;Díaz;marta@ejemplo;;;",  # 4
+                "marta;Marta;Díaz;;;;",  # 5
+                "jose;José;Pérez;;Cardiólogo/a;;",  # 6
+                "rosa;Rosa;Soto;;;;quizás",  # 7
+                "carla;Carla;Vera;;;;;extra",  # 8
+                "juan;Juan Pablo de la Santísima Trinidad;González Hernández de los Ríos y Valdivieso;;;;",  # 9
+                '"ema";"Ema\nLuz";Mora;;;;',  # 10 and 11
+                "tomas;Tomás;Ruiz;;;;si",
             )
         )  # 12
         self.assertEqual(
@@ -4895,6 +4933,7 @@ class People(PeopleTest):
                 "Rojas Núñez",
                 "Ana.Rojas@Example.org",
                 "Enfermera/o",
+                "Sector Norte",
                 "sí",
             ],
             [
@@ -4903,9 +4942,10 @@ class People(PeopleTest):
                 "Muñoz Tapia",
                 "pedro.munoz@example.org",
                 "medico general / de familia",
+                "",
                 "no",
             ],
-            ["luis.vera", "Luis", "Vera", "", "", ""],
+            ["luis.vera", "Luis", "Vera", "", "", "", ""],
         ]
         self.assertEqual(
             self.same_rows(rows),
@@ -4917,6 +4957,7 @@ class People(PeopleTest):
                         "name": "Luis Vera",
                         "email": "",
                         "cargo": None,
+                        "team": None,
                         "admin": False,
                     },
                 ],
@@ -4926,8 +4967,8 @@ class People(PeopleTest):
         people, errors = self.same_rows(
             [
                 *rows,
-                ["jose", "José", "Pérez", "", "Cardiólogo/a", ""],
-                ["Rosa Soto", "Rosa", "Soto", "", "TENS – Farmacia / PNAC", ""],
+                ["jose", "José", "Pérez", "", "Cardiólogo/a", "", ""],
+                ["Rosa Soto", "Rosa", "Soto", "", "TENS – Farmacia / PNAC", "", ""],
             ]
         )
         self.assertEqual(
@@ -4950,7 +4991,7 @@ class People(PeopleTest):
             spreadsheet(
                 *(
                     f"persona.{n:04d};Nombre Segundo Nombre;Apellido Paterno Apellido Materno;persona.{n:04d}@example.org;"
-                    f"Técnico/a en Rehabilitación;{'sí' if n == 0 else 'no'}"
+                    f"Técnico/a en Rehabilitación;;{'sí' if n == 0 else 'no'}"
                     for n in range(8000)
                 )
             )
@@ -4959,16 +5000,16 @@ class People(PeopleTest):
 
     def test_the_first_line_must_name_the_columns(self):
         errors = self.errors(
-            "Usuario,Nombre,Apellidos,Correo,Cargo,Primer administrador\nana,Ana,Rojas,,,sí\n"
+            "Usuario,Nombre,Apellidos,Correo,Cargo,Sector o unidad,Primer administrador\nana,Ana,Rojas,,,,sí\n"
         )
         self.assertEqual(len(errors), 1)
         self.assertTrue(errors[0].startswith("Línea 1:"), errors)
 
     def test_exactly_one_first_administrator_is_required(self):
-        none = self.errors(spreadsheet("ana;Ana;Rojas;;;no", "pedro;Pedro;Muñoz;;;"))
+        none = self.errors(spreadsheet("ana;Ana;Rojas;;;;no", "pedro;Pedro;Muñoz;;;;"))
         self.assertEqual(len(none), 1)
         self.assertIn("«Primer administrador»", none[0])
-        two = self.errors(spreadsheet("ana;Ana;Rojas;;;sí", "pedro;Pedro;Muñoz;;;Sí"))
+        two = self.errors(spreadsheet("ana;Ana;Rojas;;;;sí", "pedro;Pedro;Muñoz;;;;Sí"))
         self.assertEqual([error.split(":")[0] for error in two], ["Línea 3"])
 
     def test_the_usernames_of_the_suites_administrator_and_of_every_cargo_account_are_reserved(
@@ -4982,7 +5023,7 @@ class People(PeopleTest):
         reserved = ["admin", "Director", *cargo]
         errors = self.errors(
             spreadsheet(
-                "ana;Ana;Rojas;;;sí", *(f"{user};Ana;Rojas;;;" for user in reserved)
+                "ana;Ana;Rojas;;;;sí", *(f"{user};Ana;Rojas;;;;" for user in reserved)
             )
         )
         self.assertEqual(
@@ -4996,7 +5037,7 @@ class People(PeopleTest):
     def test_a_teams_change_reads_the_spreadsheet_again_and_instalar_waits_for_one_without_errors(
         self,
     ):
-        self.upload(SPREADSHEET + "jefe.oriente;Olga;Pinto;;;\r\n")
+        self.upload(SPREADSHEET + "jefe.oriente;Olga;Pinto;;;;\r\n")
         status, body = self.browser.request(
             "POST",
             "/api/teams",
@@ -5076,11 +5117,11 @@ class People(PeopleTest):
         )
         self.assertEqual(
             self.member_of("ana.rojas"),
-            {"admin", "all-staff", "staff-recovery", "cat-clinicos", "role-enfermeria"},
+            {"admin", "all-staff", "team-norte", "cat-clinicos", "role-enfermeria"},
         )
         self.assertEqual(
             self.member_of("pedro.munoz"),
-            {"all-staff", "staff-recovery", "cat-clinicos", "role-medico"},
+            {"all-staff", "cat-clinicos", "role-medico"},
         )
 
     def test_several_people_may_hold_the_pharmacists_cargo_and_each_joins_clinicos(
@@ -5088,9 +5129,9 @@ class People(PeopleTest):
     ):
         self.upload(
             spreadsheet(
-                "quimica.uno;Química;Uno;;Químico/a Farmacéutico/a;sí",
-                "quimico.dos;Químico;Dos;;quimico/a farmaceutico/a;",  # typed without accents or capitals
-                "quimica.tres;Química;Tres;;Químico/a Farmacéutico/a;",
+                "quimica.uno;Química;Uno;;Químico/a Farmacéutico/a;;sí",
+                "quimico.dos;Químico;Dos;;quimico/a farmaceutico/a;;",  # typed without accents or capitals
+                "quimica.tres;Química;Tres;;Químico/a Farmacéutico/a;;",
             )
         )
         self.install()
@@ -5100,7 +5141,6 @@ class People(PeopleTest):
                 self.member_of(user) - {"admin"},
                 {
                     "all-staff",
-                    "staff-recovery",
                     "cat-clinicos",
                     "role-quimico-farmaceutico",
                 },
@@ -5111,57 +5151,61 @@ class People(PeopleTest):
         self,
     ):
         self.upload(
-            spreadsheet("ana.rojas;Ana;Rojas;;;sí", "luis.vera;Luis;Vera;;  ;no")
+            spreadsheet("ana.rojas;Ana;Rojas;;;;sí", "luis.vera;Luis;Vera;;  ;;no")
         )
         self.install()
         self.until("done")
         self.assertEqual(
             (self.member_of("ana.rojas"), self.member_of("luis.vera")),
-            ({"admin", "all-staff", "staff-recovery"}, {"all-staff", "staff-recovery"}),
+            ({"admin", "all-staff"}, {"all-staff"}),
         )
 
-    def test_the_jefaturas_administer_the_staff_outside_the_directorate_and_the_director_and_subdirector_everyone(
-        self,
-    ):
-        """The recovery group holds every staff member but the directorate's people and cargo accounts: the jefaturas
-        set temporary passwords for its members alone, the director and subdirector cargo accounts for every staff
-        member."""
+    def test_each_sector_and_unidad_gets_a_team_group_its_jefatura_administers(self):
+        """Each Team group holds the people «Sector o unidad» places in it and its jefatura, which alone administers it;
+        a program has none, its jefatura administers no group and no recovery group is made."""
         self.upload(
             spreadsheet(
-                "ana.rojas;Ana;Rojas;;Enfermera/o;sí",
-                "luis.vera;Luis;Vera;;;",
-                "olga.pinto;Olga;Pinto;;Subdirector/a Médico o Jefe Técnico;",
-                "rosa.diaz;Rosa;Díaz;;Secretario/a de Dirección;",
+                "ana.rojas;Ana;Rojas;;Enfermera/o;Sector Norte;sí",
+                "luis.vera;Luis;Vera;;;farmacia;",
+                "olga.pinto;Olga;Pinto;;;;",
             )
         )
         self.install()
         self.until("done")
-        jefaturas = {
-            "jefe.farmacia",
-            "jefe.some",
-            "jefe.dental",
-            "jefe.oirs",
-            "jefe.estadistica-rem",
-            "jefe.norte",
-            "jefe.sur",
-            "jefe.atencion-domiciliaria",
-            "jefe.salud-mental-adulto",
-        }
+        groups = self.suite.groups
         self.assertEqual(
-            self.suite.groups["staff-recovery"],
-            {
-                "name": "Personal fuera del equipo directivo",
-                "members": {"ana.rojas", "luis.vera", *jefaturas},
-            },
+            {gid for gid in groups if gid.startswith("team-")}, set(TEAM_GROUPS)
         )
         self.assertEqual(
-            self.suite.sub_admins,
+            {gid: groups[gid] for gid in ("team-norte", "team-farmacia", "team-sur")},
             {
-                "director": {"all-staff"},
-                "subdirector": {"all-staff"},
-                **{name: {"staff-recovery"} for name in jefaturas},
+                "team-norte": {
+                    "name": "Sector Norte",
+                    "members": {"ana.rojas", "jefe.norte"},
+                },
+                "team-farmacia": {
+                    "name": "Farmacia",
+                    "members": {"luis.vera", "jefe.farmacia"},
+                },
+                "team-sur": {"name": "Sector Sur", "members": {"jefe.sur"}},
             },
         )
+        self.assertNotIn("staff-recovery", groups)
+        self.assertEqual(self.member_of("olga.pinto"), {"all-staff"})
+        self.assertEqual(self.suite.sub_admins, TEAM_ADMINS)
+
+    def test_a_team_that_equipos_does_not_declare_is_refused_naming_the_row(self):
+        errors = self.errors(
+            spreadsheet(
+                "ana;Ana;Rojas;;;;sí",
+                "luis;Luis;Vera;;;Sector Oriente;",
+                "olga;Olga;Pinto;;;Programa Atención Domiciliaria;",
+            )
+        )
+        self.assertEqual(
+            [error.split(":")[0] for error in errors], ["Línea 3", "Línea 4"]
+        )
+        self.assertIn("«Sector Oriente» no es un sector ni una unidad", errors[0])
 
     def test_the_passwords_file_lists_each_persons_first_password(self):
         self.upload(SPREADSHEET)
@@ -5238,7 +5282,6 @@ class PeopleChanges(PeopleTest):
             self.member_of("pedro.munoz"),
             {
                 "all-staff",
-                "staff-recovery",
                 "cat-jefaturas",
                 "role-jefe-programa",
                 "comite-calidad",
@@ -5374,8 +5417,8 @@ class PeopleChanges(PeopleTest):
         self.until("failed")
         self.upload(
             spreadsheet(
-                "ana.rojas;Ana María;Rojas Núñez;ana.rojas@example.org;Enfermera/o;",
-                "pedro.munoz;Pedro;Muñoz Tapia;pedro.munoz@example.org;Médico General / de Familia;sí",
+                "ana.rojas;Ana María;Rojas Núñez;ana.rojas@example.org;Enfermera/o;;",
+                "pedro.munoz;Pedro;Muñoz Tapia;pedro.munoz@example.org;Médico General / de Familia;;sí",
             )
         )
         self.install()
@@ -5399,7 +5442,7 @@ class PeopleChanges(PeopleTest):
             "name": "Comité de Calidad",
             "members": {"pedro.munoz"},
         }  # an admin's
-        status, body = self.upload(spreadsheet("ana.rojas;Ana;Rojas;;Enfermera/o;sí"))
+        status, body = self.upload(spreadsheet("ana.rojas;Ana;Rojas;;Enfermera/o;;sí"))
         self.assertEqual(
             (status, body["dropped"]),
             (200, [{"user": "pedro.munoz", "name": "Pedro Muñoz Tapia"}]),
@@ -5413,12 +5456,12 @@ class PeopleChanges(PeopleTest):
     def test_a_dropped_person_listed_again_is_enabled_in_their_teams_unless_retirar_retired_them(
         self,
     ):
-        listed = SPREADSHEET + "luis.vera;Luis;Vera Soto;;Kinesiólogo/a;\r\n"
+        listed = SPREADSHEET + "luis.vera;Luis;Vera Soto;;Kinesiólogo/a;;\r\n"
         self.upload(listed)
         self.retire("luis.vera")
         self.until_people()
         teams = self.member_of("pedro.munoz")
-        self.upload(spreadsheet("ana.rojas;Ana;Rojas;;Enfermera/o;sí"))
+        self.upload(spreadsheet("ana.rojas;Ana;Rojas;;Enfermera/o;;sí"))
         self.suite.answering = True
         self.until("failed")
         self.suite.answering = False
@@ -5443,7 +5486,7 @@ class PeopleChanges(PeopleTest):
         )
 
     def test_a_dropped_person_who_never_got_an_account_is_forgotten(self):
-        self.upload(SPREADSHEET + "luis.vera;Luis;Vera;;Kinesiólogo/a;\r\n")
+        self.upload(SPREADSHEET + "luis.vera;Luis;Vera;;Kinesiólogo/a;;\r\n")
         self.upload(SPREADSHEET)
         self.install()
         self.until("done")
@@ -5494,7 +5537,7 @@ class PeopleChanges(PeopleTest):
         self.assertEqual(self.browser.get("/api/state")[1]["retired"], [])
         self.retire("pedro.munoz")
         errors = self.errors(
-            spreadsheet("ana.rojas;Ana;Rojas;;;", "pedro.munoz;Pedro;Muñoz;;;sí")
+            spreadsheet("ana.rojas;Ana;Rojas;;;;", "pedro.munoz;Pedro;Muñoz;;;;sí")
         )
         self.assertEqual([error.split(":")[0] for error in errors], ["Línea 3"])
         self.assertIn("«pedro.munoz»", errors[0])
@@ -5503,7 +5546,7 @@ class PeopleChanges(PeopleTest):
         self.suite.down = {"cacerts"}
         self.install()
         self.assertEqual(self.steps(self.until("failed"))[PEOPLE_STEP], ("green", None))
-        self.upload(spreadsheet("ana.rojas;Ana;Rojas;;Cardiólogo/a;sí"))
+        self.upload(spreadsheet("ana.rojas;Ana;Rojas;;Cardiólogo/a;;sí"))
         self.assertEqual(self.steps(self.progress())[PEOPLE_STEP], ("failed", CHANGED))
         status, body = self.install()
         self.assertEqual(status, 409)
@@ -5531,14 +5574,14 @@ class PeopleChanges(PeopleTest):
         self.assertEqual((ana["name"], ana["email"]), ("Ana Rojas", "ana@example.org"))
         self.assertEqual(
             self.member_of("pedro.munoz"),
-            {"all-staff", "staff-recovery", "cat-clinicos", "role-medico-oftalmologo"},
+            {"all-staff", "cat-clinicos", "role-medico-oftalmologo"},
         )
 
     def test_the_end_of_install_check_flags_a_listed_persons_disabled_account_and_reintentar_enables_it(
         self,
     ):
         self.retire("pedro.munoz")
-        self.upload(SPREADSHEET + "luis.vera;Luis;Vera Soto;;Kinesiólogo/a;\r\n")
+        self.upload(SPREADSHEET + "luis.vera;Luis;Vera Soto;;Kinesiólogo/a;;\r\n")
         self.until_people()
         self.suite.users["luis.vera"]["enabled"] = False
         self.suite.answering = True
@@ -5573,7 +5616,7 @@ class PeopleChanges(PeopleTest):
         self.install()
         self.until("done")
         for status, body in (
-            self.upload(spreadsheet("luis;Luis;Vera;;;sí")),
+            self.upload(spreadsheet("luis;Luis;Vera;;;;sí")),
             self.retire("pedro.munoz"),
         ):
             self.assertEqual(status, 409)

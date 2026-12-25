@@ -83,18 +83,12 @@ from wizard import (
     CSV,
     DECLARED,
     LISTO_WITHIN,
-    PROGRAMS,
-    SECTORS,
-    UNIDADES,
+    declare_teams,
     fresh_link,
     other_computer,
     recovery_sheet,
 )
 
-FIXED = (
-    "Dirección",
-    "Subdirección",
-)  # the fixed private unidades «Equipos» always shows
 RETIRED = "luis.vera"  # retired with «Retirar» while the install runs
 CHOSEN = list(
     chosen(hardware()).values()
@@ -221,12 +215,7 @@ with (
     page.goto(link)
     page.click("#continue")
     expect(page.get_by_role("heading", name="Equipos")).to_be_visible()
-    page.fill("#sectors", "\n".join(SECTORS))
-    page.fill("#programs", "\n".join(PROGRAMS))
-    page.fill("#unidades", "\n".join(UNIDADES))
-    expect(page.locator("#teams li strong")).to_have_text(
-        [team["name"] for team in DECLARED] + list(FIXED)
-    )
+    declare_teams(page)
     workbook = people_workbook(page)
     for file, kind, data in (
         ("planilla-personal.csv", "text/csv", CSV),
@@ -278,6 +267,14 @@ with (
         [
             f"{account['name']} ({account['user']})"
             for account in teams.cargo_accounts(DECLARED, centre["type"])
+        ]
+    )
+    expect(page.locator("#summary-groups li")).to_have_text(
+        [
+            f"{team['name']}: {count} integrante{'s' if count > 1 else ''}"
+            for team in DECLARED
+            if (group := teams.team_group(team))
+            for count in [1 + sum(person["team"] == group for person in people)]
         ]
     )
     expect(page.locator("#summary-components li")).to_have_text(CHOSEN)
