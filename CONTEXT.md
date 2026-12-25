@@ -210,10 +210,10 @@ The connector's `default_completion_model_id` holds the Model in use: its tag, o
 builds with this server's CPUs as its thread count.
 
 **Speech model** (modelo de voz):
-NVIDIA's Parakeet TDT 0.6B v3 (8-bit), the suite's one speech-to-text model, served on the CPU by our own image
-(`aps/images/speech`), which each Suite release builds for amd64 and arm64 and pins by digest. «IA» runs it as
-our «speech» community container beside Ollama, on a server with 14 GiB of memory or more; below that the step skips
-it and the install summary says why.
+Parakeet Ultra (8-bit), NVIDIA's Parakeet TDT 0.6B v3 as Moondream trained it further, the suite's one speech-to-text
+model, served on the CPU by our own image (`aps/images/speech`), which each Suite release builds for amd64 and arm64
+and pins by digest. «IA» runs it as our «speech» community container beside Ollama, on a server with 14 GiB of memory or
+more; below that the step skips it and the install summary says why.
 
 **Files disk** (disco de archivos):
 The disk the staff's files live on, chosen on «Almacenamiento» until «Instalar»: by default the one with the most free
