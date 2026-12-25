@@ -88,7 +88,7 @@ MOVED = {
         "recursos_humanos/establishment": ("CESFAM Los Castaños", "Otro"),
     },
 }
-# The same for the steps of the safety list, which set their settings whatever a person put there.
+# The same for the steps of the Safety list, which set their settings at every update, whatever a person put there.
 SAFETY = {
     "0005-antivirus": {"files_antivirus/av_infected_action": ("delete", "only_log")},
     "0008-security": {
@@ -336,9 +336,21 @@ class Seam(unittest.TestCase):
         (self.app / APP / "lib/Steps" / SEARCH_STEP).unlink(missing_ok=True)
         docker(
             "exec", self.name, "sh", "-c",
-            f"rm -rf {INDEX_RUNS} config/config.php data/nextcloud.db* data/files_external"
+            f"rm -rf {INDEX_RUNS} config/config.php data/nextcloud.db* data/files_external data/nextcloud.log"
             f" && cp -a {FRESH}/config.php config/ && cp -a {FRESH}/nextcloud.db* data/",
         )  # fmt: skip
+
+    def put_back(self):
+        """The settings Nextcloud's log says the suite put back, each entry with its time, in name order."""
+        log = docker(
+            "exec", self.name, "sh", "-c", "cat data/nextcloud.log 2>/dev/null; true"
+        )
+        said = []
+        for entry in map(json.loads, log.splitlines()):
+            if found := re.match("La suite volvió a poner «(.*?)»", entry["message"]):
+                self.assertTrue(entry["time"])
+                said.append(found[1])
+        return sorted(said)
 
     def search_step(self):
         """The suite's own search step joins the app's copy, as the image carries it."""
@@ -483,10 +495,8 @@ class SuiteSeam(Seam):
                 "0002-jobs",
                 "0003-menu",
                 "0004-office",
-                "0005-antivirus",
                 "0006-locale",
                 "0007-certificates",
-                "0008-security",
                 "0009-establishment",
                 "0010-search",
                 SESSIONS_STEP,
@@ -567,13 +577,40 @@ class SuiteSeam(Seam):
         self.release("0098-newer", sets=f"[{', '.join(moves)}]")
         self.assert_held(picked(MOVED, 1))
 
-    def test_a_change_a_person_makes_once_the_steps_ran_outlives_an_update(self):
+    def test_an_update_sets_the_safety_list_again_says_so_and_keeps_every_other_change(
+        self,
+    ):
         self.run_steps()
-        changed = {**picked(MOVED, 1), **picked(SAFETY, 1)}
-        self.put(changed)
+        self.assertEqual([], self.put_back(), "an install puts nothing back")
+        self.put({**picked(MOVED, 1), **picked(SAFETY, 1)})
+        held = {**picked(MOVED, 1), **picked(SAFETY, 0)}
+        self.release()
+        self.assert_held(held)
+        self.assertEqual(sorted(picked(SAFETY, 0)), self.put_back())
         self.release()
         self.run_steps()
-        self.assert_held(changed)
+        self.assert_held(held)
+        self.assertEqual(sorted(picked(SAFETY, 0)), self.put_back(), "all was in place")
+
+    def test_a_safety_value_a_newer_release_changes_is_not_said_to_be_put_back(self):
+        self.run_steps()
+        self.release(
+            "0098-newer", sets="$s->enforceSystem('remember_login_cookie_lifetime', 60)"
+        )
+        self.assert_held({"remember_login_cookie_lifetime": 60})
+        self.assertEqual([], self.put_back())
+
+    def test_a_server_whose_safety_steps_ran_once_gets_its_safety_list_back(self):
+        """A build before this list ran its steps once: their ids are kept, and no record of the values they set."""
+        self.run_steps()
+        ran = json.loads(self.occ("config:app:get", APP, "steps"))
+        ran = json.dumps(sorted({*ran, *SAFETY}))
+        self.occ("config:app:set", APP, "steps", f"--value={ran}")
+        self.occ("config:app:delete", APP, "set")
+        self.put(picked(SAFETY, 1))
+        self.release()
+        self.assert_held(picked(SAFETY, 0))
+        self.assertEqual(sorted(picked(SAFETY, 0)), self.put_back())
 
     def test_a_fresh_instance_paints_the_menu_in_the_colour_handed_to_the_suite_app(
         self,
@@ -705,7 +742,7 @@ class SuiteSeam(Seam):
             )
             self.assertEqual(
                 [
-                    *sorted({**MOVED, **SAFETY, "0007-certificates": {}}),
+                    *sorted({**MOVED, "0007-certificates": {}}),
                     SESSIONS_STEP,
                     "0099-counted",
                 ],
@@ -1246,6 +1283,7 @@ class ThemeSeam(Seam):
     def test_a_fresh_instance_gets_the_theming_keys_and_the_establishments_name(self):
         self.brand_step()
         self.assert_brand()
+        self.assertEqual([], self.put_back(), "an install puts nothing back")
         self.assertEqual("", self.occ("config:system:get", "skeletondirectory").strip())
         self.assertEqual(
             (
@@ -1289,9 +1327,17 @@ class ThemeSeam(Seam):
         self.put({"skeletondirectory": "/srv/plantilla"})
         self.occ("theming:config", "slogan", "Otro lema")
         self.occ("theming:config", "logo", f"{THEMES}/apsconecta/brand/favicon.svg")
+        self.occ("theming:config", "favicon", "--reset")
         self.release()
         self.assert_brand()
         self.assert_held({"skeletondirectory": "/srv/plantilla"})
+        # The settings under the names the step gives them: theming's own command takes «background».
+        said = {f"theming/{key}" for key in ("slogan", "logo", "favicon", "background")}
+        said = sorted(said | set(BRAND) - {"theming/backgroundMime"})
+        self.assertEqual(said, self.put_back())
+        self.release()
+        self.assert_brand()
+        self.assertEqual(said, self.put_back(), "all was in place")
 
     def test_an_establishment_name_an_administrator_changed_outlives_an_update_and_a_rerun(
         self,
@@ -1342,6 +1388,7 @@ class ThemeSeam(Seam):
         self.brand_step(centre_short_name="CESFAM Los Castaños")
         self.assert_brand()
         self.assertEqual(named, self.named())
+        self.assertEqual([], self.put_back(), "all was in place")
 
     def test_a_theme_folder_without_its_files_fails_the_step_alone(self):
         for missing, reason in (

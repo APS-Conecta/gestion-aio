@@ -42,6 +42,12 @@ names it, Nextcloud's «Vista general» shows it to an administrator, and it run
 «Reintentar». «Vista general» also warns an administrator when ClamAV is on by AIO's switch and the antivirus app is off
 or ClamAV does not answer.
 
+**Safety list**:
+The settings every run of the Suite app's steps sets again, each named in its own step: the antivirus deletes infected
+files (`0005-antivirus`), the audit log is on and no «Recordarme» (`0008-security`), and the APS brand (`0012-theme`). It
+holds no time limit on a session. When a run undoes an administrator's change to one of them, Nextcloud's log says which
+setting, for «Registros» in the administration settings to show. Every other setting an administrator changed stays.
+
 **Suite answers**:
 What the install wizard hands to the Suite app as its app configuration before the Suite app's pending steps run, one
 key each: `timezone`; the «Centro» answers `centre_code` (the DEIS code), `centre_type` (the register's type),
@@ -74,8 +80,8 @@ installed version, so the store gate (aps/gates/store.py) fails while the store 
 (own, fork or «IA») above its pin in aps/pins.json. Rerunning the one command with a newer release starts the same
 update at once. An
 Upgrade never deletes files, accounts, the database, volumes or backups, and keeps the settings an administrator changed
-after the install, except the safety list the Suite app sets again after every update. A server that missed nights runs
-each release's steps in turn. ADR 0007 records why.
+after the install, except the Safety list, which the Suite app sets again after every update. A server that missed
+nights runs each release's steps in turn. ADR 0007 records why.
 
 **Channel** (canal):
 The tag of the master container a server follows: `stable` for establishments, `ci` for the test server. `ci` moves
