@@ -556,9 +556,24 @@ class ListedTestEstablishment(WizardTest):
         self.assertEqual(self.browser.get("/api/establishments")[1]["total"], 5)
 
 
+class PublishCommand(unittest.TestCase):
+    """provisionador.py publish, which the address timer of a release up to v1.4.0 runs from this release's bundle
+    when its upgrade stopped half-way: the server's only publisher until the upgrade ends."""
+
+    def test_an_earlier_release_s_timer_still_publishes_the_inside_address(self):
+        suite = FakeSuite()
+        suite.credential = ReleaseCommand.CLAIM
+        with mock.patch("provisionador.Suite", return_value=suite):
+            self.assertEqual(provisionador.main(["publish"]), 0)
+            self.assertEqual(suite.published, [provisionador.lan_ip()])
+            suite.down = {"address"}
+            with mock.patch("sys.stderr", io.StringIO()):
+                self.assertEqual(provisionador.main(["publish"]), 1)
+
+
 class ReleaseCommand(unittest.TestCase):
     """provisionador.py release: the machine's own name, freed by its claim's credential (#214) — refused while
-    an install runs, plain when no claim is held, and stopping the address timer once freed."""
+    an install runs, plain when no claim is held, and running nothing on the host once freed."""
 
     CLAIM: ClassVar[dict] = {
         "name": "cesfam-prueba.gestion.apsconecta.cl",
@@ -595,15 +610,11 @@ class ReleaseCommand(unittest.TestCase):
             any("no tiene un nombre reclamado" in str(c) for c in said.call_args_list)
         )
 
-    def test_frees_the_name_and_stops_the_address_timer(self):
+    def test_frees_the_name_and_runs_nothing_on_the_host(self):
         self.suite.credential = self.CLAIM
         with self.stop() as run, mock.patch("provisionador.print") as said:
             self.assertEqual(provisionador.release(self.state, self.suite), 0)
-        run.assert_called_once_with(
-            ["systemctl", "stop", "aps-address.timer"],
-            capture_output=True,
-            check=False,
-        )
+        run.assert_not_called()
         self.assertIsNone(self.suite.credential)
         self.assertEqual(self.suite.freed, ["999009"])
         self.assertTrue(any("Se liberó" in str(c) for c in said.call_args_list))
@@ -2583,6 +2594,41 @@ class Upgrade(UpgradeTest):
         self.assertEqual(self.install()[0], 202)
         self.until("done")
         self.assertEqual((self.suite.stops, self.suite.starts), (0, 1))
+
+    def test_a_wizard_not_closed_gets_the_container_the_release_adds_to_its_running_suite(
+        self,
+    ):
+        """AIO creates it only at a start, and a start needs the suite stopped: the address container is the first."""
+        added = "nextcloud-aio-address"
+        for down, ended in ((set(), "done"), ({"steps"}, "failed")):
+            with self.subTest(ended=ended):
+                self.setUp()
+                self.suite.states = {"nextcloud-aio-apache": ("Apache", "stopped")}
+                self.suite.down = set(down)
+                self.claim()
+                self.install()
+                self.until(ended)
+                self.stop()
+                self.suite.down = set()
+                self.suite.states[added] = ("Dirección de la suite", "stopped")
+                self.upgrading()
+                self.until("done")
+                self.assertEqual(self.suite.states[added][1], "running")
+                self.assertEqual((self.suite.stops, self.suite.starts), (1, 2))
+
+    def test_reintentar_starts_the_container_aio_opened_the_suite_without(self):
+        self.suite.states = {"nextcloud-aio-apache": ("Apache", "stopped")}
+        self.suite.down = {"steps"}
+        self.claim()
+        self.install()
+        self.until("failed")
+        self.suite.down = set()
+        self.suite.states["nextcloud-aio-address"] = ("Dirección", "stopped")
+        with provisionador.State(self.state).change() as s:
+            s["install"]["steps"]["start"] = {"status": "failed"}
+        self.assertEqual(self.install()[0], 202)
+        self.until("done")
+        self.assertEqual((self.suite.stops, self.suite.starts), (1, 2))
 
     def test_reintentar_finishes_an_upgrade_that_failed_once_the_suite_started(self):
         self.installed()
