@@ -13,7 +13,7 @@ use OCA\ApsSuite\Migration\Settings;
 // `occ upgrade` runs it at every start, in maintenance mode, where an app an administrator turned off stays off. An app
 // that fails holds back no other.
 return static function (Settings $settings): bool {
-	if (\OCP\Server::get(\OCP\IConfig::class)->getSystemValueBool('maintenance')) {
+	if ($settings->inMaintenance()) {
 		return false;
 	}
 	$failed = [];

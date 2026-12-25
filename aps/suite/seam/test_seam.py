@@ -1589,10 +1589,8 @@ class SecuritySeam(Seam):
         )
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
+FAILED_STEP_AGAIN = "La suite vuelve a intentarlo en su próxima actualización."
+FAILED_NIGHT_AGAIN = "La suite vuelve a intentarlo la próxima noche."
 STORE_APP = (
     "agenda"  # an app of the store, on the server and behind the store's version
 )
@@ -1816,6 +1814,8 @@ class StoreAppsSeam(Seam):
         self.assertEqual(
             1, text.count("«Agenda» no se pudo actualizar y sigue en la versión 1.0.0.")
         )
+        self.assertIn(FAILED_NIGHT_AGAIN, text)
+        self.assertNotIn("en su próxima actualización", text)
         self.offer(STORE_APP, "1.1.1")
         self.night()
         self.assertEqual("1.1.1", self.versions()[0])
@@ -1831,10 +1831,23 @@ class StoreAppsSeam(Seam):
         severity, text = self.warning()
         self.assertEqual("error", severity)
         self.assertIn("No se pudo leer la configuración de AIO", text)
+        self.assertIn(FAILED_NIGHT_AGAIN, text)
+        self.assertNotIn("en su próxima actualización", text)
         self.assertNotIn(self.aio_token, self.sh("cat data/nextcloud.log"))
         self.night()
         self.assertEqual(("1.1.0", "1.0.0"), self.versions())
         self.assertEqual(("success", ""), self.warning())
+
+    def test_a_failed_step_and_a_failed_night_each_say_when_the_suite_tries_again(self):
+        self.step("0000-broken", "throw new \\Error('Sin arreglo.')")
+        self.occ("aps_suite:steps", check=False)
+        step = f"El paso «0000-broken» falló: Sin arreglo. {FAILED_STEP_AGAIN}"
+        night = f"No se pudo leer la configuración de AIO, así que las aplicaciones de la tienda no se actualizaron. {FAILED_NIGHT_AGAIN}"
+        contact = "Si el aviso sigue, contacta a APS Conecta."
+        self.assertEqual(("error", f"{step} {contact}"), self.warning())
+        self.sh("rm -f /tmp/aps-store-apps-updated")
+        self.cron()  # AIO does not answer
+        self.assertEqual(("error", f"{step} {night} {contact}"), self.warning())
 
     def test_the_install_enables_every_app_handed_over(self):
         self.offer(STORE_APP, "1.1.0")
@@ -1876,12 +1889,22 @@ class StoreAppsSeam(Seam):
             self.place(app, "custom_apps")
         self.occ("app:enable", "deck", "notes")
         self.release("0003-newer")
+        self.hand_over(startup_apps="remove")
         self.occ("aps_suite:steps")
         self.assertEqual("", self.startup_apps())
         self.place("deck", "custom_apps")
         self.occ("app:enable", "deck")
         self.occ("aps_suite:steps")
         self.assertEqual("1.0.0", self.version("deck"), "an administrator's own stays")
+
+    def test_a_server_not_told_to_remove_deck_notes_and_tasks_keeps_them(self):
+        self.place("deck", "custom_apps")
+        self.occ("app:enable", "deck")
+        self.occ("aps_suite:steps")
+        self.assertEqual("1.0.0", self.version("deck"))
+        self.hand_over(startup_apps="remove")
+        self.occ("aps_suite:steps")
+        self.assertEqual("1.0.0", self.version("deck"), "the step ran before")
 
     def startup_apps(self):
         """The folders of AIO's startup apps the server holds."""
@@ -1895,3 +1918,7 @@ class StoreAppsSeam(Seam):
         self.hand_over(apps=json.dumps({STORE_APP: "Agenda", OUR_APP: "Propia"}))
         self.occ("aps_suite:steps")
         self.assertEqual(("1.0.0", "1.0.0"), self.versions())
+
+
+if __name__ == "__main__":
+    unittest.main()

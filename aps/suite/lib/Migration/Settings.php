@@ -100,6 +100,11 @@ class Settings {
 		}
 	}
 
+	/** `occ upgrade` runs the steps in maintenance mode, where a child occ loads no app commands. */
+	public function inMaintenance(): bool {
+		return $this->config->getSystemValueBool('maintenance');
+	}
+
 	public function appEnabled(string $app): bool {
 		return $this->apps->isEnabledForAnyone($app);
 	}

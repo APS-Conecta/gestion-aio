@@ -2560,11 +2560,15 @@ class Upgrade(UpgradeTest):
         self.until("done")
         self.assertEqual(self.close()[0], 200)
 
-    def test_an_upgrade_tells_the_suite_app_the_search_index_is_built(self):
+    def test_an_upgrade_alone_tells_the_suite_app_of_the_built_index_and_the_startup_apps_to_remove(
+        self,
+    ):
         self.installed()
         self.assertNotIn("search_index", self.suite.apps["aps_suite"])
+        self.assertNotIn("startup_apps", self.suite.apps["aps_suite"])
         self.upgraded()
         self.assertEqual(self.suite.apps["aps_suite"]["search_index"], "built")
+        self.assertEqual(self.suite.apps["aps_suite"]["startup_apps"], "remove")
 
     def test_an_upgrade_leaves_the_welcome_page_as_staff_left_it(self):
         self.installed()

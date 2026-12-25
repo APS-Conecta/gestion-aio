@@ -68,7 +68,7 @@
             {% if is_daily_backup_running == true %}
                 <p><span class="status running"></span> Copia de seguridad diaria en ejecución. (<a href="log?id=nextcloud-aio-mastercontainer" target="_blank">Registros del mastercontainer</a>) (<a href="log?id=nextcloud-aio-borgbackup" target="_blank">Registros del contenedor de copias de seguridad</a>)</p>
                 {% if automatic_updates == true %}
-                    <p>Si la copia de seguridad es exitosa, se actualizarán tus contenedores, el mastercontainer y, los sábados, las aplicaciones de APS Conecta Gestión.</p>
+                    <p>Si la copia de seguridad es exitosa, se actualizarán tus contenedores, el mastercontainer y las aplicaciones de la tienda.</p>
                     {% if is_mastercontainer_update_available == true %}
                         <p>Cuando el mastercontainer se actualice, se reiniciará y no estará disponible por un momento. (<a href="log?id=nextcloud-aio-watchtower" target="_blank">Registros</a>)</p>
                     {% endif %}
@@ -576,13 +576,13 @@
                                                     <input type="hidden" name="{{csrf.keys.name}}" value="{{csrf.name}}">
                                                     <input type="hidden" name="{{csrf.keys.value}}" value="{{csrf.value}}">
                                                     <input type="submit" value="Enviar la hora y la configuración de la copia de seguridad diaria" /><br>
-                                                    <input type="checkbox" id="automatic_updates" name="automatic_updates" checked="checked"><label for="automatic_updates">Actualizar automáticamente todos los contenedores, el mastercontainer y, los sábados, las aplicaciones de APS Conecta Gestión</label><br>
+                                                    <input type="checkbox" id="automatic_updates" name="automatic_updates" checked="checked"><label for="automatic_updates">Actualizar automáticamente todos los contenedores, el mastercontainer y las aplicaciones de la tienda</label><br>
                                                     <input type="checkbox" id="success_notification" name="success_notification" checked="checked"><label for="success_notification">Enviar notificaciones de las copias de seguridad exitosas (las de las copias fallidas se envían siempre)</label>
                                                 </form>
                                             {% else %}
                                                 <p>Las copias de seguridad diarias se crearán a las <strong>{{ daily_backup_time }} UTC</strong>. Se enviará una notificación con el resultado de cada copia.</p>
                                                 {% if automatic_updates == true %}
-                                                    También se actualizarán automáticamente sus contenedores, el mastercontainer y, los sábados, las aplicaciones de APS Conecta Gestión.
+                                                    También se actualizarán automáticamente sus contenedores, el mastercontainer y las aplicaciones de la tienda.
                                                 {% endif %}
                                                 <p>Para cambiar la hora de la copia de seguridad, desactiva primero las copias diarias, ingresa la nueva hora y vuelve a activarlas.</p>
                                                 <form method="POST" action="api/configuration" class="xhr">

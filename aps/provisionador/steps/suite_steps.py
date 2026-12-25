@@ -60,6 +60,8 @@ def answers(context):
         ),
         # A server reaches «Listo», which an upgrade starts from, only with its first index built.
         **({"search_index": "built"} if context.upgrade else {}),
+        # Only an upgraded server holds the apps AIO's own start added; a restored one keeps those its copy brought.
+        **({"startup_apps": "remove"} if context.upgrade else {}),
     }
 
 

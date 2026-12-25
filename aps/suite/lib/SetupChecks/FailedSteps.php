@@ -29,13 +29,13 @@ class FailedSteps implements ISetupCheck {
 	}
 
 	public function run(): SetupResult {
-		$failed = [
-			...$this->appConfig->getValueArray('aps_suite', Steps::FAILED),
-			...$this->appConfig->getValueArray('aps_suite', UpdateStoreApps::FAILED),
-		];
-		if ($failed === []) {
-			return SetupResult::success();
+		$text = '';
+		foreach ([Steps::FAILED => 'en su próxima actualización', UpdateStoreApps::FAILED => 'la próxima noche'] as $key => $again) {
+			$failed = $this->appConfig->getValueArray('aps_suite', $key);
+			if ($failed !== []) {
+				$text .= implode(' ', $failed) . " La suite vuelve a intentarlo $again. ";
+			}
 		}
-		return SetupResult::error(implode(' ', $failed) . ' La suite vuelve a intentarlo en su próxima actualización. Si el aviso sigue, contacta a APS Conecta.');
+		return $text === '' ? SetupResult::success() : SetupResult::error($text . 'Si el aviso sigue, contacta a APS Conecta.');
 	}
 }

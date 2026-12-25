@@ -50,7 +50,8 @@ JSON; `timezone`; the «Centro» answers `centre_code` (the DEIS code), `centre_
 «Equipos», each with its Team group's id, and `components`, the Components turned on by AIO's switch, both as JSON;
 `menu_color`, the brand's dark violet; `theming`, the suite's name, address, motto and colours as Nextcloud's theming
 takes them, as JSON; and, at an upgrade, `search_index`, `built`: the server has its first search
-index. The apps step (`0000-apps`) runs first, each time the wizard runs the steps, and enables each app of `apps`
+index, and `startup_apps`, `remove`: Deck, Notes and Tasks, which AIO's own start added, go once (`0014-startup-apps`).
+The apps step (`0000-apps`) runs first, each time the wizard runs the steps, and enables each app of `apps`
 that is off; a start of the suite leaves off what an administrator turned off. The establishment step (`0009-establishment`) turns the «Centro» answers into Estadística's `deis_code`,
 `establishment_type` and `comuna_cut` and Recursos Humanos' `establishment`, and keeps what an administrator changed
 afterwards. The groups step (`0011-groups`) runs every time: it makes each group that is missing, the fixed ones of
