@@ -177,10 +177,11 @@ published requirements — where it runs (CPU and GPU, or GPU only) and its conn
 Qwen 3.5 9B and Gemma 4 12B. Each release pins every Model by its tag and digest, and the pins gate asks Ollama's
 registry that every tag still serves its pin. «Revisar» offers the Models the fit rule allows — speech budgeted first,
 E2B and E4B alone on a CPU-only server, integrated graphics counting as one, and on a dedicated GPU also the larger ones
-its memory holds — each with its download size, and preselects the biggest one the GPU's memory holds, and E2B when it
-holds none, cannot be read or is not there. It marks an AMD or Intel GPU «sin probar», and says what an NVIDIA one lacks
-when Docker does not reach it. The Operator can pick another fitting one, and the disk check counts the chosen Model's
-download with the engine images.
+its memory holds — each with its download size, and preselects E2B on every server: with a GPU, every other one says
+that APS Conecta has not tested it on a graphics card. It marks an AMD or Intel GPU «sin probar», and says what an
+NVIDIA one lacks when Docker does not reach it. The Operator can pick another fitting one, and the disk check counts the chosen Model's
+download with the engine images. Once «Instalar» was pressed, «Revisar» marks the Model in use instead, wherever it was
+chosen, and shows it also when it is none of those.
 
 **Model** (modelo):
 the language model the admin chose from the Model list — on «IA»'s admin page after «Listo», and before it the
@@ -190,7 +191,7 @@ thread count. A rerun or an upgrade keeps the Model the connector holds while th
 list no longer carries it. Only when the server cannot, or the engine no longer holds one that left the list, does the
 preselected one take its place, which the install log says: the old Model answers until the new one is downloaded and
 answers, and is deleted then. One fitted to the GPU alone also gives way when Ollama does not use the GPU, or it does
-not answer: to the Model in use when the processor can run it, and otherwise to E2B.
+not answer: to the Model in use when the processor can run it, also one off the Model list, and otherwise to E2B.
 
 **«IA» contract** (contrato de «IA»):
 what the «IA» step writes into «IA»'s app config at every run, for «IA»'s admin page and Off-hours runs:

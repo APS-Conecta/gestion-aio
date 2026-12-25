@@ -24,9 +24,11 @@ ruling of 2026-11-10, ADR 0002): the list is built from each Model's published r
   thinking off. All four are Apache-2.0. The single-Model pin is gone.
 - The pins gate (`aps/gates/pins.py`) checks every Model on the list against Ollama's registry: a tag that moved off its
   pinned digest, or that the registry no longer serves, fails the gate naming the Model, before a release ships.
-- «Revisar» lists the Models the fit rule allows, each with its download size, and preselects one: the biggest a
-  dedicated GPU's memory holds, and E2B where there is no such GPU or it holds none. The Operator can pick another
-  fitting one; the step pulls the chosen Model, checks its digest and writes its connector settings.
+- «Revisar» lists the Models the fit rule allows, each with its download size, and preselects E2B on every
+  server: no Model has run on a real graphics card, so with a GPU every other one says that APS Conecta has not tested
+  it on one (the owner's ruling of 2026-12-25, #538). The Operator can pick another fitting one; the step pulls the chosen Model, checks its digest and writes its connector settings. Once «Instalar»
+  was pressed it marks the Model in use instead, also one the list no longer carries, so a pick is always a change
+  (#515).
 - An upgrade never changes the Model in use, also once the list no longer carries it: it keeps answering and «IA» asks
   the admins for another (the owner's ruling of 2026-12-24, #239). Off the list, its need is the size the engine holds,
   rounded up to GiB, which for the listed ones gives the need the list states. Only when the server cannot run it, or
@@ -48,10 +50,10 @@ ruling of 2026-11-10, ADR 0002): the list is built from each Model's published r
   voltage it shares with the processor, and an integrated Intel one has a PCI address of its own.
 - What a server really does is read, not assumed: the step loads the Model, asks Ollama how much of it is in the GPU's
   memory and says so in the log at «Listo». A GPU that Ollama cannot use never stops «IA»: a Model fitted to the GPU
-  alone that Ollama leaves on the processor, or that does not answer, gives way to the Model in use when the list has it
-  for a server without a GPU, and otherwise to the one preselected there, and the log says why. «Revisar» marks AMD and
+  alone that Ollama leaves on the processor, or that does not answer, gives way to the Model in use when the processor
+  can run it, also off the list (#515), and otherwise to the one preselected there, and the log says why. «Revisar» marks AMD and
   Intel «sin probar» until a real card has run it, and names an NVIDIA card that lacks its driver or its toolkit.
-- Qwen 3.5 9B and Gemma 4 12B are listed for GPU servers with no automated check and no label (the owner's ruling).
+- Qwen 3.5 9B and Gemma 4 12B are listed for GPU servers with no automated check (the owner's ruling).
 
 ## Considered Options
 
@@ -72,4 +74,4 @@ ruling of 2026-11-10, ADR 0002): the list is built from each Model's published r
 - Adding a Model costs no benchmark run: its published requirements land in the list, the pins gate watches its tag,
   and the fit rule offers it wherever the server holds it.
 - The wizard's disk check, its speech rule and the engine's memory cap now answer the Model list's needs, so a server
-  that reaches «IA»'s minimum always leaves the preselected Model its room, in its own memory or in the GPU's (#237).
+  that reaches «IA»'s minimum always leaves the preselected Model its room in its own memory.
