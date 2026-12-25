@@ -13,9 +13,10 @@
 # master digest in the registry; the channel moves to the candidate's master digest; night.sh runs AIO's nightly job,
 # twice with a backup destination that cannot be written, after which check 18-upgrade finds the images unchanged and,
 # with updates on, the notice that the update was held back; the destination repaired, night.sh runs the job again
-# and check 18-upgrade finds the server on the candidate's images with its data; 93-server-setting and 94-nextcloud then
-# run on the upgraded server. Those are that run's last checks: the one command ran once, so the bundle on the machine
-# stays the previous release's. Either way the machine starts clean.
+# and check 18-upgrade finds the server on the candidate's images with its data, and the previous release remembered with
+# its images (#420); 93-server-setting and 94-nextcloud then run on the upgraded server, and after one more night
+# 18-upgrade finds the candidate remembered and the previous release's images gone. Those are that run's last checks: the
+# one command ran once, so the bundle on the machine stays the previous release's. Either way the machine starts clean.
 #
 # With `restore` instead, the run is a restore from a backup onto a new server (#246), a test build's alone: a
 # release's would take another production certificate. The first server is installed to «Listo» on a test centre with
@@ -51,9 +52,11 @@
 #   UPGRADE_CHANNEL, CANDIDATE_LOCK, SEEDED, PREVIOUS
 #                  on the upgrade path only: the run-only channel (the workflow names it, and deletes it at the end),
 #                  the candidate's images.lock, seed.py's JSON of what the night must keep, and the previous release
+#   IMAGES_BEFORE  on the upgrade path only: the image each container ran before AIO's nights
+#   NIGHT_AFTER    set on the upgrade path's last check, after the good night that follows the upgrade
 #   HELD_IMAGES, UPDATES_PAUSED
-#                  on the upgrade path's nights without a backup only: the image each container ran before them, and
-#                  line 2 of AIO's backup time file, empty while updates are on
+#                  on the upgrade path's nights without a backup only: IMAGES_BEFORE, and line 2 of AIO's backup time
+#                  file, empty while updates are on
 # A check never prints a secret, not even to mask it: run.sh masks the ones it knows before the checks run.
 # python3 has Playwright with Chromium (aps-acceptance.yml installs it); browser.py is the one way to open it.
 # Exit 0 passes. A failing check is named in the log, its EVIDENCE gets every container's log and the
@@ -317,11 +320,12 @@ if [ -n "$previous" ]; then
   # Borg runs as root there, so its files are made immutable: taking write permission away would not stop it.
   for file in Containers/mastercontainer/daily-backup.sh:/daily-backup.sh \
     Containers/mastercontainer/suite-back.sh:/suite-back.sh \
+    Containers/mastercontainer/release-before.sh:/release-before.sh \
     php/src/Cron/BackupNotification.php:/var/www/docker-aio/php/src/Cron/BackupNotification.php; do
     "$MACHINE" "sudo docker exec -i nextcloud-aio-mastercontainer sh -c 'cat > ${file#*:}'" < "${file%:*}"
   done
-  export HELD_IMAGES="$work/images-before.json"
-  PYTHONPATH=aps/acceptance python3 -c 'import json, browser; print(json.dumps(browser.images()))' > "$HELD_IMAGES"
+  export IMAGES_BEFORE="$work/images-before.json"
+  PYTHONPATH=aps/acceptance python3 -c 'import json, browser; print(json.dumps(browser.images()))' > "$IMAGES_BEFORE"
   destination=$(PYTHONPATH=aps/acceptance python3 -c 'import browser; print(browser.aio_config()["borg_backup_host_location"])')
   "$MACHINE" "sudo chattr -R +i '$destination'"
   failed=()
@@ -329,15 +333,17 @@ if [ -n "$previous" ]; then
     "$MACHINE" "sudo docker exec nextcloud-aio-mastercontainer sh -c 'f=/mnt/docker-aio-config/data/daily_backup_time \
       && sed \"2s/.*/$updates/\" \$f > /tmp/time && cat /tmp/time > \$f'"
     aps/acceptance/night.sh
-    UPDATES_PAUSED="$updates" check aps/acceptance/checks/18-upgrade.py
+    HELD_IMAGES="$IMAGES_BEFORE" UPDATES_PAUSED="$updates" check aps/acceptance/checks/18-upgrade.py
     [ "${#failed[@]}" -eq 0 ] || { echo "failed: ${failed[*]}"; exit 1; }
   done
-  unset HELD_IMAGES
   "$MACHINE" "sudo chattr -R -i '$destination'"
   aps/acceptance/night.sh
   check aps/acceptance/checks/18-upgrade.py
   check aps/acceptance/checks/93-server-setting.py
   check aps/acceptance/checks/94-nextcloud.py
+  [ "${#failed[@]}" -eq 0 ] || { echo "failed: ${failed[*]}"; exit 1; }
+  aps/acceptance/night.sh
+  NIGHT_AFTER=yes check aps/acceptance/checks/18-upgrade.py
   [ "${#failed[@]}" -eq 0 ] || { echo "failed: ${failed[*]}"; exit 1; }
   stage=""
   echo "acceptance: the upgrade through AIO's night passed"

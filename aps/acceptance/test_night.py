@@ -1,8 +1,9 @@
 # SPDX-FileCopyrightText: 2026 APS Conecta
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""AIO's nightly job (Containers/mastercontainer/daily-backup.sh, with suite-back.sh) with docker, curl, nc, su-exec and
-sleep stood in: each PHP step it would run is written to a journal, so the tests read what the night did, in order, and
-what the maintenance page said at each step."""
+"""AIO's nightly job (Containers/mastercontainer/daily-backup.sh, with suite-back.sh and release-before.sh) with docker,
+curl, nc, su-exec and sleep stood in: each PHP step it would run is written to a journal, so the tests read what the
+night did, in order, and what the maintenance page said at each step. Docker's containers and images are a made-up
+server's (SERVER), which the steps of an update change as AIO's do."""
 
 import json
 import os
@@ -25,6 +26,8 @@ DOCKER = """#!/bin/sh
 waits="$(wc -l < "$WAITED")"
 broken() { [ "$(grep -c ^Start "$JOURNAL")" -lt "${FIXED_AT:-$BACK_AT}" ]; }
 case "$*" in
+  "ps --all "* | "container inspect "* | "image "* | "tag "* | "create "* | "rm "*)
+    [ ! -e "$STATE" ] || exec python3 -IS "$SERVER" "$@" ;;
   "exec nextcloud-aio-nextcloud pgrep -f /data/update.log|occ (upgrade|app:update)") [ "$waits" -lt "$UPDATING" ] ;;
   exec*) [ -z "$FRONT_GONE" ] || exit 1
     script="$(printf %s "$5" | sed "s|/data/|$FRONT_DATA/|g")"; exec sh -c "$script" sh "$7" ;;
@@ -54,6 +57,13 @@ CURL = """#!/bin/sh
 [ "$(grep -c ^Start "$JOURNAL")" -ge "$BACK_AT" ] && [ "$(wc -l < "$WAITED")" -ge "$SLOW" ] || exit 7
 echo '{"installed":true,"maintenance":false}'
 """
+# $FREE GB are free on every disk.
+DF = """#!/bin/sh
+printf 'Filesystem\\n/dev/sda1 0 0 %s 0%% /\\n' "$((FREE * 1048576))"
+"""
+SYNC = """#!/bin/sh
+exit "$UNWRITTEN"
+"""
 SLEEP = """#!/bin/sh
 echo "$1" >> "$WAITED"
 """
@@ -68,14 +78,120 @@ step="$(basename "$2" .php)"
 echo "$step $(sed 's/.*"state":"//; s/".*//' "$FRONT_DATA/aps-night.json" 2> /dev/null)" >> "$PAGE"
 lock=unlocked; [ ! -e "$CONFIG/data/daily_backup_running" ] || lock=locked
 echo "$step $lock failed=${BACKUP_FAILED:-} held=${UPDATE_HELD_BACK:-}" >> "$JOURNAL"
+[ ! -e "$STATE" ] || python3 -IS "$SERVER" step "$step"
 [ "$step" != "$DIES" ] || kill "$PPID"
 [ "$step" != CreateBackup ] || exit "${BACKUP_STEP:-0}"
 [ "$step" != StartContainers ] || exit "${START_STEP:-0}"
 [ "$step $WATCHTOWER" != "UpdateMastercontainer 1" ] || kill "$PPID"
 """
+# A server's containers, its images with their references, and what each step of the night does to them, in $STATE:
+# containers {name: {"ref", "id", "running"}}, images {id: {"refs", "version", "labelled"}}, the releases' images and the
+# release the channel names. As Docker keeps images in containerd: an image goes only once nothing refers to it.
+SERVER = r"""
+import json, os, re, sys
+from pathlib import Path
+
+file = Path(os.environ["STATE"])
+state = json.loads(file.read_text())
+containers, images = state["containers"], state["images"]
+args = sys.argv[1:]
+option = lambda name: args[args.index(name) + 1] if name in args else ""
 
 
-class Night(unittest.TestCase):
+def shown(template, fields):
+    for field, value in fields.items():
+        template = template.replace("{{" + field + "}}", str(value))
+    assert "{{" not in template, template
+    return template
+
+
+def container(name):
+    return {
+        ".Names": name,
+        "slice .Name 1": name,
+        ".Config.Image": containers[name]["ref"],
+        ".Image": containers[name]["id"],
+    }
+
+
+def pull(name):
+    ref, image = state["releases"][state["pins"]][name]
+    images.setdefault(image, {"refs": [], "version": state["pins"], "labelled": "speech" not in name})
+    images[image]["refs"] = sorted({*images[image]["refs"], ref})
+    return {"ref": ref, "id": image, "running": True}
+
+
+def suite():
+    return [each for each in state["releases"][state["pins"]] if each not in (MASTER, "nextcloud-aio-borgbackup")]
+
+
+def step(name):
+    if name == "CreateBackup":
+        list_ = Path(os.environ["CONFIG"], "data/backup_archives.list")
+        if os.environ["BORG_EXIT"] == "0":
+            state["night"] += 1
+            with list_.open("a") as out:
+                name = f"202601{state['night']:02}_020000-nextcloud-aio"
+                out.write("\n" if os.environ["UNLISTED"] else f"{name},Thu, 2026-01-{state['night']:02} 02:00:00\n")
+        for each in containers.values():
+            each["running"] = False
+        containers["nextcloud-aio-borgbackup"] = {**pull("nextcloud-aio-borgbackup"), "running": False}
+        containers[MASTER]["running"] = True
+    elif name == "UpdateMastercontainer":
+        state["pins"] = state["channel"]
+        old = containers[MASTER]["id"]
+        for image in images.values():
+            image["refs"] = [ref for ref in image["refs"] if ref != MASTER_REF]
+        containers[MASTER] = pull(MASTER)
+        # Watchtower's cleanup, by force: only a container that has the old image keeps it
+        if all(each["id"] != old for each in containers.values()):
+            del images[old]
+    elif name == "PullContainerImages":
+        for each in suite():
+            pull(each)
+    elif name == "StartAndUpdateContainers":
+        for each in suite()[: int(os.environ["STARTED"])]:
+            containers[each] = pull(each)
+
+
+MASTER = "nextcloud-aio-mastercontainer"
+MASTER_REF = "ghcr.io/ours/mastercontainer:stable"
+if args[0] == "step":
+    step(args[1])
+elif args[0] == "ps":
+    wanted = option("--filter").removeprefix("name=")
+    for name, each in containers.items():
+        if re.search(wanted, name):
+            print(each["id"][:7] + name if "--quiet" in args else shown(option("--format"), container(name)))
+elif args[:2] == ["container", "inspect"]:
+    for name in args[4:]:
+        print(shown(option("--format"), container(name[name.index("sha256:") + 7 :] if "sha256:" in name else name)))
+elif args[:2] == ["image", "inspect"]:
+    label = 'index .Config.Labels "org.opencontainers.image.version"'
+    print(shown(option("--format"), {label: images[args[-1]]["version"]}))
+elif args[:2] == ["image", "ls"]:
+    for image, each in images.items():
+        if option("--filter") and not each["labelled"]:
+            continue
+        for ref in each["refs"]:
+            tag = "<none>" if "@" in ref else ref.rpartition(":")[2]
+            print(image if "--quiet" in args else shown(option("--format"), {".ID": image, ".Tag": tag}))
+elif args[:2] == ["image", "rm"]:
+    for image in args[3:]:
+        if any(each["id"] == image and each["running"] for each in containers.values()):
+            sys.exit(f"conflict: unable to delete {image}")
+        del images[image]
+elif args[0] == "tag":
+    images[args[1]]["refs"].append(args[2])
+elif args[0] == "create":
+    containers[option("--name")] = {"ref": args[-1], "id": args[-1], "running": False}
+elif args[0] == "rm":
+    containers.pop(args[-1], None)
+file.write_text(json.dumps(state))
+"""
+
+
+class Job(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
@@ -97,6 +213,8 @@ class Night(unittest.TestCase):
             ("pgrep", PGREP),
             ("su-exec", SU_EXEC),
             ("sleep", SLEEP),
+            ("df", DF),
+            ("sync", SYNC),
         ):
             (self.root / name).write_text(text)
             (self.root / name).chmod(0o755)
@@ -110,6 +228,7 @@ class Night(unittest.TestCase):
         self.journal = self.root / "journal"
         self.waited = self.root / "waited"
         self.page = self.root / "page"
+        (self.root / "server.py").write_text(SERVER)
 
     def night(self, updates=True, script="daily-backup.sh", **env):
         """The steps one run of the job takes, as cron.sh starts it."""
@@ -138,6 +257,12 @@ class Night(unittest.TestCase):
                 "FINISHED": "2026-01-01T02:00:00.1Z",
                 "ERROR": "",
                 "LOST_CARD": "0",
+                "SERVER": str(self.root / "server.py"),
+                "STATE": str(self.root / "server.json"),
+                "STARTED": "99",
+                "FREE": "50",
+                "UNWRITTEN": "0",
+                "UNLISTED": "",
                 **(
                     {"AUTOMATIC_UPDATES": "1"}
                     if updates
@@ -155,6 +280,8 @@ class Night(unittest.TestCase):
     def steps(self, journal):
         return [line.split()[0] for line in journal]
 
+
+class Night(Job):
     def test_a_good_backup_comes_before_every_update(self):
         self.assertEqual(
             self.steps(self.night()),
@@ -541,6 +668,177 @@ echo '{"state":"failed","since":1}' > "$FRONT_DATA/aps-night.json"
                 self.lock.unlink(missing_ok=True)
                 self.assertEqual(self.night(script="cron.sh", **env), [])
                 self.assertEqual(self.state.exists(), kept)
+
+
+def release(number, database=1):
+    """The image of each container in the made-up release v<number>, by its container."""
+    images = {
+        "mastercontainer": (f"master{number}", ":stable"),
+        "borgbackup": (f"borg{number}", None),
+        "database": (f"database{database}", None),
+        "nextcloud": (f"nextcloud{number}", None),
+        "speech": (f"speech{number}", None),
+    }
+    return {
+        f"nextcloud-aio-{name}": [
+            f"ghcr.io/ours/{name}{tag or f'@sha256:{image:0<64}'}",
+            f"sha256:{image:0<64}",
+        ]
+        for name, (image, tag) in images.items()
+    }
+
+
+class ReleaseBefore(Job):
+    """What a server on v1 remembers of it, and the images it has, through nights on a channel that moves on."""
+
+    V1, V2, V3 = release(1), release(2), release(3, database=3)
+
+    def setUp(self):
+        super().setUp()
+        self.record = self.config / "release-before/record"
+        self.server = self.root / "server.json"
+        self.archives = self.config / "data/backup_archives.list"
+        images = {}
+        for ref, image in self.V1.values():
+            images[image] = {"refs": [ref], "version": "v1"}
+            images[image]["labelled"] = "speech" not in ref
+        containers = {
+            name: {"ref": ref, "id": image, "running": True}
+            for name, (ref, image) in self.V1.items()
+        }
+        self.write_server(
+            releases={"v1": self.V1, "v2": self.V2, "v3": self.V3},
+            containers=containers,
+            images=images,
+            pins="v1",
+            channel="v2",
+            night=0,
+        )
+
+    def write_server(self, **changes):
+        state = json.loads(self.server.read_text()) if self.server.exists() else {}
+        self.server.write_text(json.dumps({**state, **changes}))
+
+    def update(self, channel, **env):
+        """A night on the channel, in the two mastercontainers it takes."""
+        self.write_server(channel=channel)
+        self.night(WATCHTOWER="1")
+        self.night(**env)
+
+    def hours_pass(self):
+        ago = time.time() - 2 * 3600
+        os.utime(self.lock, (ago, ago))
+
+    def remembered(self):
+        lines = [line.split("=", 1) for line in self.record.read_text().splitlines()]
+        images = [value.split() for key, value in lines if key == "image"]
+        rest = {key: value for key, value in lines if key != "image"}
+        return {**rest, "images": {name: [ref, image] for name, ref, image in images}}
+
+    def assert_remembers(self, version, images, night, **more):
+        self.assertEqual(
+            self.remembered(),
+            {
+                "release": version,
+                "backup": f"202601{night:02}_020000-nextcloud-aio",
+                "images": images,
+                **more,
+            },
+            self.said,
+        )
+
+    def assert_server_has(self, running, before=None):
+        """The images of the release that runs and of the one before it, and no other. The running one's Borg comes with
+        its first backup."""
+        images = set(json.loads(self.server.read_text())["images"])
+        wanted = {
+            image for each in (running, before or {}) for _, image in each.values()
+        }
+        borg = {running["nextcloud-aio-borgbackup"][1]} if before else set()
+        self.assertEqual(images - borg, wanted - borg, self.said)
+
+    def test_an_update_leaves_the_release_before_it_with_that_night_s_backup(self):
+        self.update("v2")
+        self.assert_remembers("v1", self.V1, 1)
+        self.assert_server_has(self.V2, before=self.V1)
+
+    def test_the_next_good_night_leaves_the_running_release_and_the_one_before(self):
+        self.update("v2")
+        self.night()
+        self.assert_remembers("v2", self.V2, 2)
+        self.assert_server_has(self.V2)
+
+    def test_two_updates_in_a_row_leave_the_last_two_releases(self):
+        self.update("v2")
+        self.update("v3")
+        self.assert_remembers("v2", self.V2, 2)
+        self.assert_server_has(self.V3, before=self.V2)
+
+    def test_a_night_that_fails_leaves_the_record_and_its_images(self):
+        self.update("v2")
+        self.write_server(channel="v3")
+        self.night(BORG_EXIT="1")
+        self.assert_remembers("v1", self.V1, 1)
+        self.assert_server_has(self.V2, before=self.V1)
+
+    def test_with_updates_paused_the_night_s_own_release_is_the_one_remembered(self):
+        self.night(updates=False, DIES="StartContainers")
+        self.assert_remembers("v1", self.V1, 1)
+
+    def test_a_night_cut_short_before_the_suite_s_update_keeps_the_release_it_ran(self):
+        """The mastercontainer is the new release's by then, and the data still the old one's."""
+        self.night(WATCHTOWER="1")
+        self.assert_remembers("v1", self.V1, 1, updating="yes")
+        self.night(DIES="PullContainerImages")
+        self.hours_pass()
+        self.night(DIES="UpdateMastercontainer")
+        self.assert_remembers("v1", self.V1, 2, updating="yes")
+        self.assert_server_has(self.V2, before=self.V1)  # what is pulled already stays
+        self.night()
+        self.assert_remembers("v1", self.V1, 2)
+
+    def test_a_night_cut_short_in_the_suite_s_update_keeps_the_backup_before_it(self):
+        self.update("v2", STARTED="2", DIES="StartAndUpdateContainers")
+        self.hours_pass()
+        self.night()
+        self.assert_remembers("v1", self.V1, 1)
+        self.assert_server_has(self.V2, before=self.V1)
+        self.night()
+        self.assert_remembers("v2", self.V2, 3)
+        self.assert_server_has(self.V2)
+
+    def test_a_suite_the_update_left_down_keeps_the_backup_before_it(self):
+        self.update("v2", BACK_AT="9")
+        self.night(BACK_AT="9")
+        self.assert_remembers("v1", self.V1, 1, updating="yes")
+        self.archives.write_text("")  # another destination, without that backup
+        self.night()
+        self.assert_remembers("v2", self.V2, 3)
+
+    def test_a_record_that_cannot_be_written_leaves_the_one_there_is(self):
+        self.update("v2")
+        for failure in ({"UNWRITTEN": "1"}, {"UNLISTED": "1"}):
+            with self.subTest(failure):
+                self.night(**failure)
+                self.assert_remembers("v1", self.V1, 1)
+                self.assert_server_has(self.V2, before=self.V1)
+                self.assertIn("could not be noted", self.said)
+                self.assertIn("Daily backup script has finished", self.said)
+
+    def test_a_disk_with_little_room_loses_the_release_before_ahead_of_the_backup(self):
+        self.update("v2")
+        self.night(FREE="5", DIES="CreateBackup")
+        self.assert_remembers("v1", self.V1, 1)
+        self.lock.unlink()
+        self.night(FREE="4", DIES="CreateBackup")
+        self.assertFalse(self.record.exists())
+        self.assert_server_has(self.V2)
+
+    def test_a_disk_with_little_room_keeps_the_way_back_of_an_unfinished_update(self):
+        self.update("v2", BACK_AT="9")
+        self.night(FREE="4", DIES="CreateBackup")
+        self.assert_remembers("v1", self.V1, 1, updating="yes")
+        self.assert_server_has(self.V2, before=self.V1)
 
 
 if __name__ == "__main__":

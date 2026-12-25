@@ -7,7 +7,8 @@ job, which stops and starts the suite) it shows «En mantenimiento» with the ho
 whose Nextcloud does not start until the restart brings the suite back with that one and nobody's help; one whose
 Nextcloud never starts restarts it once too, restores no copy and leaves «La suite no pudo volver a iniciar» with the
 repair command, for whoever opens the address hours later and also after the front itself starts again. The suite comes
-back once repaired, and the page's state goes. The front is the same container since before both nights. No page says
+back once repaired, and the page's state goes. The server remembers the release and the last night's backup, and has no
+image of the suite but the ones it runs (#420). The front is the same container since before both nights. No page says
 «Nextcloud»."""
 
 import os
@@ -21,7 +22,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from browser import NIGHT, chromium, fonts, machine, suite_name, tls
+from browser import NIGHT, chromium, fonts, machine, release_before, suite_name, tls
 from playwright.sync_api import Error
 
 evidence = Path(os.environ["EVIDENCE"])
@@ -176,7 +177,9 @@ with chromium() as browser:
         problems.append("the suite was repaired and the page's state stays")
 if problems:
     sys.exit("\n".join(problems))
+release_before(os.environ["TAG"])
 print(
     f"{suite} showed «{MAINTENANCE}» through a night that needed one restart, and «{FAILED}» with the command after one "
-    "that stayed down; the suite came back with the command, and no copy was restored"
+    "that stayed down; the suite came back with the command, no copy was restored, "
+    "and the server remembers its release with the last backup"
 )

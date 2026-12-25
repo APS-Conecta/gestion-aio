@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """The thin Borg image from outside, as AIO runs it: a backup of made-up volumes, then a restore over the same server.
 What the backup skips on purpose stays where it is: the Recordings account's home and the mastercontainer's
-caddy-internal. Everything else is as on the night of the copy.
+caddy-internal and release-before. Everything else is as on the night of the copy.
 
 Usage: BORG_IMAGE=<image reference> python3 -I aps/images/borgbackup/test_restore.py
 """
@@ -26,6 +26,7 @@ AIO = "/nextcloud_aio_volumes/nextcloud_aio_"
 DATA = f"{AIO}nextcloud_data"
 RECORDING = f"{DATA}/ia-grabaciones/files/1/1.wav"
 AUTHORITY = f"{AIO}mastercontainer/caddy-internal/root.crt"
+RECORD = f"{AIO}mastercontainer/release-before/record"
 REPOSITORY = "/mnt/borgbackup/borg"
 # A server as AIO's backup requires it, with one staff file.
 SERVER = f"""
@@ -39,9 +40,10 @@ echo before > {DATA}/ana/acta.txt
 """
 # What happened after the backup.
 LATER = f"""
-mkdir -p {os.path.dirname(RECORDING)} {os.path.dirname(AUTHORITY)}
+mkdir -p {os.path.dirname(RECORDING)} {os.path.dirname(AUTHORITY)} {os.path.dirname(RECORD)}
 echo meeting > {RECORDING}
 echo authority > {AUTHORITY}
+echo release > {RECORD}
 echo after > {DATA}/ana/acta.txt
 echo after > {DATA}/ana/later.txt
 """
@@ -98,6 +100,7 @@ class Restore(unittest.TestCase):
                 self.assertEqual(self.sh(f"cat {DATA}/ana/acta.txt"), "before\n")
                 self.assertEqual(self.sh(f"ls {DATA}/ana"), "acta.txt\n")
                 self.assertEqual(self.sh(f"cat {AUTHORITY}"), "authority\n")
+                self.assertEqual(self.sh(f"cat {RECORD}"), "release\n")
                 self.assertEqual(
                     self.sh(f"cat {RECORDING} || echo deleted"), "meeting\n"
                 )
