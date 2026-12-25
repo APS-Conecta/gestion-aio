@@ -160,7 +160,7 @@ engine serves it under a tag the suite builds from the Model's pin on the server
 thread count.
 
 **Speech model** (modelo de voz):
-NVIDIA's Parakeet TDT 0.6B v3 (int8), the suite's one speech-to-text model, served on the CPU by our own image
+NVIDIA's Parakeet TDT 0.6B v3 (8-bit), the suite's one speech-to-text model, served on the CPU by our own image
 (`aps/images/speech`), which each Suite release builds for amd64 and arm64 and pins by digest. «IA» runs it as
 our «speech» community container beside Ollama, on a server with 14 GiB of memory or more; below that the step skips
 it and the install summary says why.
