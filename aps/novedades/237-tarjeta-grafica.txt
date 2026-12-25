@@ -1,0 +1,1 @@
+Administración: Si el servidor tiene una tarjeta gráfica dedicada NVIDIA o AMD, el asistente propone el modelo de IA más grande que cabe en su memoria. Al terminar, el registro dice si el modelo corre en la tarjeta o en el procesador; si la tarjeta no se puede usar, queda un modelo que el procesador sí puede correr.
