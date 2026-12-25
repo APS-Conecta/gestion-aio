@@ -27,7 +27,7 @@ CONTRIBUTING.md removed: upstream's contributing guide gives way to the org's Co
 community-containers/ollama/ «IA»: Ollama, pinned by digest, one request at a time under the memory cap the Provisionador derives, serving the Model's 8192-token context, with the GPU AIO's switches pass
 community-containers/speech/ «IA»: the Speech model, our own image each release pins beside Ollama's, CPU only with its threads capped and under the memory cap the Provisionador derives, on servers with 14 GiB or more; no volume of its own to back up
 community-containers/caddy/caddy.json the reverse proxy is our thin Caddy image, pinned per release, with the name service's acme-dns credential and the ACME directory; Spanish display name
-Containers/mastercontainer/Dockerfile the image ships what «sudo aps-conecta» runs (aps/command/)
+Containers/mastercontainer/Dockerfile the image ships what «sudo aps-conecta» runs (aps/command/), with the Provisionador's rules for disks and the tool that lists an NTFS disk's files
 Containers/mastercontainer/start.sh a server already set up starts without internet, so the repair command works then; the service lost-card starts with the others
 Containers/mastercontainer/lost-card.sh at boot, a suite whose graphics card is gone starts again without it
 Containers/mastercontainer/dinit.d/lost-card at boot, a suite whose graphics card is gone starts again without it
@@ -38,6 +38,7 @@ php/containers.json official images pinned by digest to upstream v14.4.3's set; 
 php/containers-schema.json an image_tag may be a sha256 digest pin; a memory_limit caps a container's memory
 php/src/Container/Container.php a container carries its memory_limit
 php/src/ContainerDefinitionFetcher.php a container definition's memory_limit is read
+Containers/mastercontainer/daily-backup.sh the night updates only after its own good backup: the mastercontainer update and the image pulls follow it, and a failed one starts the images the suite ran, or pulls the ones the mastercontainer names when that start fails
 php/public/click-handlers.js Spanish «APS Conecta Gestión» text on AIO's page
 php/public/containers-form-submit.js Spanish «APS Conecta Gestión» text on AIO's page
 php/public/forms.js Spanish «APS Conecta Gestión» text on AIO's page
@@ -48,7 +49,7 @@ php/public/style.css the palette and Nunito Sans from the brand token file, and 
 php/src/Auth/AuthManager.php Spanish «APS Conecta Gestión» text on AIO's page
 php/src/Controller/DockerController.php Spanish «APS Conecta Gestión» text on AIO's page
 php/src/Controller/LoginController.php Spanish «APS Conecta Gestión» text on AIO's page
-php/src/Cron/BackupNotification.php AIO's notifications in Spanish, naming «APS Conecta Gestión»
+php/src/Cron/BackupNotification.php AIO's notifications in Spanish, naming «APS Conecta Gestión»; the failed backup's says when it held the night's update back
 php/src/Cron/CheckFreeDiskSpace.php AIO's notifications in Spanish, naming «APS Conecta Gestión»
 php/src/Cron/OutdatedNotification.php AIO's notifications in Spanish, naming «APS Conecta Gestión»
 php/src/Cron/UpdateNotification.php AIO's notifications in Spanish, naming «APS Conecta Gestión»

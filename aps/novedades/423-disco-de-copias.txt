@@ -1,0 +1,1 @@
+Administración: Con «sudo aps-conecta disco» preparas un disco nuevo para las copias de seguridad: ves lo que contiene, y si hay que borrarlo, solo se borra cuando escribes su nombre. Las copias anteriores quedan donde estaban.
