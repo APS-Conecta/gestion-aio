@@ -5462,10 +5462,11 @@ class CargoHeldBefore(UpgradeTest):
     def test_the_install_reintentar_and_an_upgrade_keep_their_account_and_cargo(self):
         self.claim()
         self.loaded_before()
-        self.suite.down = {"steps"}
+        self.suite.store.remove("calendar")  # another step stops the install
         self.install()
         self.until("failed")
-        self.suite.down = set()
+        self.assertEqual(self.member_of("ana"), self.GROUPS)
+        self.suite.store.add("calendar")
         self.assertEqual(self.install()[0], 202)
         self.until("done")
         self.assertEqual(self.member_of("ana"), self.GROUPS)
