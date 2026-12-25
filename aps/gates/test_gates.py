@@ -522,6 +522,29 @@ class NovedadesNotes(unittest.TestCase):
         self.assertIn("- Segunda para administradores.", out)
         self.assertNotIn("de antes", out)
 
+    def test_a_file_like_a_deleted_one_is_in_the_notes_and_a_renamed_one_is_not(self):
+        line = "Novedades: Ahora puede ver en la agenda de su equipo las horas de cada persona"
+        self.repo.write(
+            {
+                "aps/novedades/deleted.txt": f"{line} libres.\n",
+                "aps/novedades/renamed.txt": "Administración: La copia avisa.\n",
+            }
+        )
+        self.repo.commit()
+        self.repo.delete("aps/novedades/deleted.txt")
+        self.repo.delete("aps/novedades/renamed.txt")
+        self.repo.write(
+            {
+                "aps/novedades/similar.txt": f"{line} ocupadas.\n",
+                "aps/novedades/moved.txt": "Administración: La copia avisa.\n",
+            }
+        )
+        self.repo.commit()
+        out = self.notes("HEAD~1")
+        self.assertIn("ocupadas.", out)
+        self.assertNotIn("libres.", out)
+        self.assertNotIn("La copia avisa.", out)
+
     def test_with_no_previous_release_every_line_is_in_the_notes(self):
         self.assertIn("- Una línea de antes.", self.notes(""))
 
@@ -1716,6 +1739,7 @@ class ReleaseBundle(unittest.TestCase):
                 "deis",
                 "brand",
                 "theme",
+                "suite",
             },
         )
         self.assertLessEqual(
@@ -1723,6 +1747,7 @@ class ReleaseBundle(unittest.TestCase):
                 "bootstrap/install.sh",
                 "bootstrap/mastercontainer.sh",
                 "command/launcher.sh",
+                "suite/lib/groups.json",
             },
             set(files),
         )
@@ -1856,6 +1881,153 @@ class ReleaseWorkflowGate(unittest.TestCase):
             "publish makes a release «Latest» without waiting for acceptance-upgrade",
             out,
         )
+
+    BLOCK_NEEDS = (
+        "needs: # the checks of the candidate\n"
+        "      - images\n      - release\n      - bootstrap # on a fresh runner\n      - host-checks\n      - speech\n"
+        "      # the clean machine's own two\n"
+        "      - acceptance\n      - acceptance-upgrade\n"
+        "    if: inputs.version != ''\n"
+    )
+
+    def test_a_check_named_only_in_a_comment_of_needs_fails_naming_it(self):
+        one_line = self.PUBLISH.replace(", acceptance-upgrade]", "]")
+        block = self.BLOCK_NEEDS.replace("      - acceptance-upgrade\n", "")
+        for form, needs in (
+            (
+                "one line",
+                one_line.replace("]\n", "] # acceptance-upgrade\n"),
+            ),
+            (
+                "block, on the key's line",
+                block.replace(
+                    "needs: # the checks of the candidate",
+                    "needs: # images, release, bootstrap, host-checks, speech, acceptance, acceptance-upgrade",
+                ),
+            ),
+            (
+                "block, after a job",
+                block.replace("- acceptance\n", "- acceptance # acceptance-upgrade\n"),
+            ),
+            (
+                "block, on its own line",
+                block.replace(
+                    "- acceptance\n", "- acceptance\n      # - acceptance-upgrade\n"
+                ),
+            ),
+        ):
+            with self.subTest(form=form):
+                self.assertEqual(needs.count("acceptance-upgrade"), 1)
+                code, out = self.gate(self.PUBLISH, needs)
+                self.assertEqual(code, 1, out)
+                self.assertIn(
+                    "publish makes a release «Latest» without waiting for acceptance-upgrade\n",
+                    out,
+                )
+
+    def test_needs_with_a_comment_beside_every_check_passes(self):
+        for form, needs in (
+            ("one line", self.PUBLISH.replace("]\n", "] # every check\n")),
+            ("block", self.BLOCK_NEEDS),
+        ):
+            with self.subTest(form=form):
+                code, out = self.gate(self.PUBLISH, needs)
+                self.assertEqual(code, 0, out)
+
+    def test_what_only_a_comment_names_counts_for_nothing(self):
+        """A job whose id has a comment beside it is still a job."""
+        text = self.WORKFLOW.read_text(encoding="utf-8")
+        stable, ci = (
+            next(l for l in text.splitlines() if f'$MASTERCONTAINER:{channel}"' in l)
+            for channel in ("stable", "ci")
+        )
+        for old, new, message in (
+            (stable, "          #" + stable, "«Latest» without moving stable"),
+            (ci, "          #" + ci, "no job moves ci"),
+            (
+                '          gh release edit "$TAG"',
+                '          # gh release edit "$TAG"',
+                "no job makes a release «Latest»",
+            ),
+            (
+                "      id-token: write # cosign",
+                "      # id-token: write # cosign",
+                "images builds our images without id-token: write",
+            ),
+            (
+                "      - uses: sigstore/cosign-installer@",
+                "      # - uses: sigstore/cosign-installer@",
+                "images builds our images without installing cosign",
+            ),
+            (
+                " --prerelease --latest=false \\\n",
+                " # --prerelease --latest=false\n",
+                "is not created as a pre-release kept from «Latest»",
+            ),
+            (
+                "  move-ci:\n",
+                "  mover: # after the release\n    runs-on: ubuntu-24.04\n    steps:\n"
+                + self.CHANNEL_MOVE.format(channel="stable")
+                + "\n  move-ci:\n",
+                "mover moves the stable channel",
+            ),
+        ):
+            with self.subTest(message=message):
+                code, out = self.gate(old, new)
+                self.assertEqual(code, 1, out)
+                self.assertIn(message, out)
+        script = self.BUILDER.read_text(encoding="utf-8")
+        code, out = self.gate(
+            builder=script.replace("\ncosign sign", "\n# cosign sign")
+        )
+        self.assertEqual(code, 1, out)
+        self.assertIn("build-image.sh does not sign an image before it tags it", out)
+
+    def test_a_comment_that_names_a_defect_passes(self):
+        for old, new in (
+            (
+                "    timeout-minutes: 60\n",
+                "    timeout-minutes: 60 # continue-on-error: true would hide a red\n",
+            ),
+            (
+                "      - name: Build the thin Borg image\n",
+                "      # never docker push, nor gh release create, here\n      - name: Build the thin Borg image\n",
+            ),
+            (self.PUBLISH, self.PUBLISH[:-1] + " # never always()\n"),
+            (
+                "    if: github.event_name == 'schedule'\n",
+                "    if: github.event_name == 'schedule' # the nightly run\n",
+            ),
+            (
+                "  cancel-in-progress: ${{ inputs.version == '' }}\n",
+                "  cancel-in-progress: ${{ inputs.version == '' }} # the newer wins\n",
+            ),
+        ):
+            with self.subTest(new=new):
+                code, out = self.gate(old, new)
+                self.assertEqual(code, 0, out)
+
+    def test_a_hash_inside_quotes_or_a_word_is_no_comment(self):
+        for condition in (
+            "\"inputs.version != ' # ' || always()\"",
+            "'inputs.version != '' # '' || always()'",
+            "inputs.version != '#1' || always()",
+            "inputs.version != 'v#1' || always()",
+        ):
+            with self.subTest(condition=condition):
+                code, out = self.gate(
+                    self.PUBLISH,
+                    self.PUBLISH.replace("inputs.version != ''", condition),
+                )
+                self.assertEqual(code, 1, out)
+                self.assertIn(
+                    "publish makes a release «Latest» even when a check failed", out
+                )
+        code, out = self.gate(
+            " --prerelease --latest=false ",
+            ' --title "a \\" # ${TAG#v}" --discussion-category gestion#1 --prerelease --latest=false ',
+        )
+        self.assertEqual(code, 0, out)
 
     def test_latest_before_the_speech_model_image_s_checks_passed_fails_naming_them(
         self,

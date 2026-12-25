@@ -15,7 +15,7 @@ image is signed (keyless, by the workflow's
 identity) before it is tagged: the builder signs the digest it pushed, the job that runs it can sign, and no step
 pushes an image around it.
 
-It reads the workflows' jobs as written: each job's `needs`, its `if` and its lines.
+It reads the workflows' jobs as written: each job's `needs`, its `if` and its lines, without the comments.
 """
 
 import argparse
@@ -73,6 +73,21 @@ MOVERS = {
     "stable": {(RELEASE, "publish")},
     "ci": {(RELEASE, "move-ci")},
 }  # each channel: the (workflow file, job) pairs that may move it
+COMMENT = re.compile(
+    r"""('[^'\n]*'|"(?:\\.|[^"\\\n])*")|[ \t]*(?<!\S)#.*"""
+)  # a quoted string, kept, or a comment, in YAML and in shell alike
+# shortcut: a quote closes on its own line; match across lines once a string over several lines has a comment after it
+
+
+def read(path):
+    """The file's text without its comments: what only a comment names is not there."""
+    return COMMENT.sub(lambda m: m[1] or "", path.read_text(encoding="utf-8"))
+
+
+def value(block, key):
+    """The value of a job's `key` on one line, with the lines it goes on to; "" when the job has none."""
+    found = re.search(rf"(?m)^    {key}:(.*(?:\s*\n {{6,}}\S.*)*)", block)
+    return " ".join(found[1].split()) if found else ""
 
 
 def jobs(text):
@@ -81,13 +96,9 @@ def jobs(text):
     for block in re.split(r"(?m)^(?=  [\w-]+:$)", text.split("\njobs:\n", 1)[-1]):
         head = re.match(r"  ([\w-]+):\n", block)
         if head:
-            needs = re.search(r"(?m)^    needs: *(.+)$", block)
-            condition = re.search(
-                r"(?m)^    if:(.*(?:\n {6,}\S.*)*)", block
-            )  # a block scalar's lines too
             found[head[1]] = {
-                "needs": re.findall(r"[\w-]+", needs[1]) if needs else [],
-                "if": " ".join(condition[1].split()) if condition else "",
+                "needs": re.findall(r"\w[\w-]*", value(block, "needs")),
+                "if": value(block, "if"),
                 "text": block,
             }
     return found
@@ -215,10 +226,10 @@ def main():
     directory = Path(args.workflows)
     path = directory / RELEASE
     try:
-        text = path.read_text(encoding="utf-8")
-        found = problems(text) + signing(args.builder.read_text(encoding="utf-8"), text)
+        text = read(path)
+        found = problems(text) + signing(read(args.builder), text)
         for file in sorted(directory.glob("*.yml")):
-            found += channel_moves(file.name, file.read_text(encoding="utf-8"))
+            found += channel_moves(file.name, read(file))
     except OSError as error:
         found = [f"it cannot be read: {error}"]
     if found:

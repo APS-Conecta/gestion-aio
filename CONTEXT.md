@@ -45,11 +45,13 @@ names it, Nextcloud's «Vista general» shows it to an administrator, and it run
 What the install wizard hands to the Suite app as its app configuration before the Suite app's pending steps run, one
 key each: `timezone`; the «Centro» answers `centre_code` (the DEIS code), `centre_type` (the register's type),
 `centre_comuna_cut` (the comuna's CUT) and `centre_short_name`; `address`, the Dirección; `teams`, the teams declared on
-«Equipos», and `components`, the Components turned on by AIO's switch, both as JSON; `menu_color`, the brand's dark
-violet; and, at an upgrade, `search_index`, `built`: the server has its first search index. The establishment step
-(`0009-establishment`) turns the «Centro» answers into Estadística's `deis_code`, `establishment_type` and `comuna_cut`
-and Recursos Humanos' `establishment`, and keeps what an administrator changed afterwards. A server whose install handed
-over no «Centro» keeps the settings it holds.
+«Equipos», each with its Team group's id, and `components`, the Components turned on by AIO's switch, both as JSON;
+`menu_color`, the brand's dark violet; and, at an upgrade, `search_index`, `built`: the server has its first search
+index. The establishment step (`0009-establishment`) turns the «Centro» answers into Estadística's `deis_code`,
+`establishment_type` and `comuna_cut` and Recursos Humanos' `establishment`, and keeps what an administrator changed
+afterwards. The groups step (`0011-groups`) runs every time: it makes each group that is missing, the fixed ones of
+`aps/suite/lib/groups.json` and the Team groups of `teams`, and keeps a group name an administrator changed. A server
+whose install handed over no «Centro» keeps the settings and the groups it holds.
 
 **Release candidate** (candidata):
 A Suite release before its clean-machine acceptance run: a pre-release under its version, never «Latest». It becomes the
@@ -77,9 +79,10 @@ The night hour AIO's backup time sets, 02:00 Chile time by default, in which the
 restart happen. An administrator moves it in «Administración de la suite».
 
 **En mantenimiento**:
-The branded page our Caddy front shows, with the expected return time, while the suite is stopped in the ventana
-nocturna. If the suite does not answer after the window, it shows «La suite no pudo volver a iniciar» and points to AIO's
-emergency door.
+The branded page our Caddy front shows while the suite is stopped. It follows the state the server's night leaves it: in
+the ventana nocturna, the expected return time; while the night restarts a suite that did not come back, which it does
+once, that it is restarting; after that, «La suite no pudo volver a iniciar» with the Repair command for whoever
+administers it. With the suite down for another reason it promises no hour.
 
 **Mi equipo**:
 The Suite app's page where a jefatura manages only their own team, without being a Nextcloud administrator.

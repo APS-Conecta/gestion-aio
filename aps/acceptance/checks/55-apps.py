@@ -38,6 +38,7 @@ from browser import (
 )
 from playwright.sync_api import Error
 from steps.apps import MANIFEST, OPTIONAL, UNCHOSEN
+from steps.backups import BACKUP_TIME
 from steps.local_ai import IA_APP
 from steps.passwords import FILE
 from steps.people import ADMINS
@@ -127,6 +128,21 @@ if answered != release:
     wrong.append(
         f"{suite_app} answered {ADMIN}, an administrator, {status} with version {answered}, not 200 with {release}"
     )
+# It reads AIO's own settings through AIO's token: the nightly backup the install set, with its automatic updates.
+status, body = as_person(
+    ADMIN,
+    admin_password,
+    "GET",
+    f"https://{suite_name()}/ocs/v2.php/apps/{suite_app}/api/v1/aio-settings?format=json",
+)
+read = json.loads(body)["ocs"]["data"] if status == 200 else status
+nightly = {
+    "daily_backup_time": BACKUP_TIME,
+    "automatic_updates": True,
+    "daily_backup": True,
+}
+if read != nightly:
+    wrong.append(f"{suite_app} read AIO's settings as {read}, not {nightly}")
 wrong += [
     f"{app['id']} is installed, though the suite leaves it out of AIO's startup apps"
     for app in UNCHOSEN

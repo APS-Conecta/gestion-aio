@@ -2041,7 +2041,14 @@ class Instalar(InstallTest):
         self.assertEqual(self.suite.starts, 1)
         state = self.browser.get("/api/state")[1]
         handed = dict(self.suite.apps["aps_suite"])
-        self.assertEqual(json.loads(handed.pop("teams")), state["teams"])
+        groups = ("some", "farmacia", "dental", "oirs", "estadistica-rem")
+        self.assertEqual(
+            json.loads(handed.pop("teams")),
+            [
+                {**team, "group": f"team-{group}"}
+                for team, group in zip(state["teams"], groups, strict=True)
+            ],
+        )
         self.assertEqual(set(json.loads(handed.pop("components"))), COMPONENTS)
         self.assertEqual(
             handed,
@@ -2223,7 +2230,19 @@ class StepRunner(InstallTest):
         self.claim()
         self.suite.down = {"steps"}
         self.install()
-        self.until("failed")
+        self.assertEqual(
+            self.named(self.until("failed"), "waiting"),
+            {
+                "Cuentas de cargo",
+                "Cuentas de servicio y de cargo",
+                "Cuentas del personal",
+                "Estadística para SOME",
+                "IA",
+                FOLDERS_STEP,
+                WELCOME_STEP,
+            },
+            "the steps that need the groups wait for the suite app's steps",
+        )
         imports, starts = len(self.suite.imports), self.suite.starts
         self.suite.down = set()
         self.install()
@@ -2460,17 +2479,6 @@ class Upgrade(UpgradeTest):
                 "ana": {"cat-clinicos"},
                 "jefe.some": {"team-some", "cat-administrativos"},
             },
-        )
-
-    def test_an_upgrade_renames_a_cargo_group_whose_name_the_release_changed(self):
-        self.installed()
-        groups = self.suite.groups
-        groups["role-quimico-farmaceutico"]["name"] = (
-            "Químico Farmacéutico (Dir. Técnico Farmacia)"  # v1.2.0's name
-        )
-        self.upgraded()
-        self.assertEqual(
-            groups["role-quimico-farmaceutico"]["name"], "Químico/a Farmacéutico/a"
         )
 
     def test_an_upgrade_takes_a_cargo_account_out_of_the_cargo_it_lost_and_keeps_its_other_groups(
@@ -3986,6 +3994,12 @@ class Equipos(InstallTest):
             },
         )
         self.assertEqual(self.suite.groups["all-staff"]["name"], "Todo el personal")
+        handed = json.loads(self.suite.apps["aps_suite"]["teams"])
+        self.assertEqual(
+            {team["kind"] for team in handed if team["group"] is None},
+            {"program"},
+            "a program alone has no Team group",
+        )
         self.assertEqual(
             {mount: folder["groups"] for mount, folder in self.folders().items()},
             FOLDERS,
@@ -4122,24 +4136,6 @@ class Equipos(InstallTest):
         self.install()
         self.until("done")
         self.assertEqual(self.suite.sub_admins, TEAM_ADMINS)
-
-    def test_the_end_of_install_check_finds_a_group_with_another_name_and_reintentar_renames_it(
-        self,
-    ):
-        self.claim()
-        self.teams(**TEAMS)
-        self.suite.answering = False
-        self.install()
-        self.until_checked("Dirección de la suite")
-        group = self.suite.groups["role-quimico-farmaceutico"]
-        group["name"] = "Químico Farmacéutico (Dir. Técnico Farmacia)"
-        self.suite.answering = True
-        status, reason = self.steps(self.until("failed"))["Grupos y equipos"]
-        self.assertEqual(status, "failed")
-        self.assertIn("Químico/a Farmacéutico/a", reason)
-        self.install()
-        self.until("done")
-        self.assertEqual(group["name"], "Químico/a Farmacéutico/a")
 
     def test_every_staff_member_lands_on_the_welcome_page_which_names_the_establishment(
         self,
@@ -4304,7 +4300,7 @@ class Equipos(InstallTest):
         for name in (
             FOLDERS_STEP,
             WELCOME_STEP,
-            "Grupos y equipos",
+            STEPS,
             "Cuentas de cargo",
         ):
             self.assertEqual(steps[name], ("green", None), name)
@@ -4319,7 +4315,7 @@ class Equipos(InstallTest):
             self.assertEqual(steps[name][0], "failed", name)
             self.assertIn("«Carpetas de equipo»", steps[name][1], name)
         self.assertEqual(
-            (steps["Grupos y equipos"][0], steps["Cuentas de cargo"][0]),
+            (steps[STEPS][0], steps["Cuentas de cargo"][0]),
             ("green", "green"),
         )
         self.assertEqual(self.suite.group_folders, {})
@@ -5524,10 +5520,11 @@ class CargoHeldBefore(UpgradeTest):
     def test_the_install_reintentar_and_an_upgrade_keep_their_account_and_cargo(self):
         self.claim()
         self.loaded_before()
-        self.suite.down = {"steps"}
+        self.suite.store.remove("calendar")  # another step stops the install
         self.install()
         self.until("failed")
-        self.suite.down = set()
+        self.assertEqual(self.member_of("ana"), self.GROUPS)
+        self.suite.store.add("calendar")
         self.assertEqual(self.install()[0], 202)
         self.until("done")
         self.assertEqual(self.member_of("ana"), self.GROUPS)
@@ -5738,7 +5735,7 @@ class PeopleChanges(PeopleTest):
     def test_moving_the_first_administrator_takes_the_old_one_out_of_admin_and_retiring_them_out_of_every_group(
         self,
     ):
-        self.suite.down = {"steps"}
+        self.suite.store.remove("calendar")  # another step stops the install
         self.install()
         self.until("failed")
         self.upload(
@@ -5752,7 +5749,7 @@ class PeopleChanges(PeopleTest):
         self.assertNotIn("admin", self.member_of("ana.rojas"))
         self.assertIn("admin", self.member_of("pedro.munoz"))
         self.assertEqual(self.retire("ana.rojas")[0], 200)
-        self.suite.down = set()
+        self.suite.store.add("calendar")
         self.install()
         self.until("done")
         self.assertEqual(
@@ -5869,7 +5866,7 @@ class PeopleChanges(PeopleTest):
         self.assertIn("«pedro.munoz»", errors[0])
 
     def test_reintentar_answers_409_while_the_spreadsheet_has_errors(self):
-        self.suite.down = {"steps"}
+        self.suite.store.remove("calendar")  # another step stops the install
         self.install()
         self.assertEqual(self.steps(self.until("failed"))[PEOPLE_STEP], ("green", None))
         self.upload(spreadsheet("ana.rojas;Ana;Rojas;;Cardiólogo/a;;sí"))
@@ -5877,7 +5874,7 @@ class PeopleChanges(PeopleTest):
         status, body = self.install()
         self.assertEqual(status, 409)
         self.assertIn("«Equipos»", body["error"])
-        self.suite.down = set()
+        self.suite.store.add("calendar")
         self.upload(CORRECTED)
         self.assertEqual(self.install()[0], 202)
         self.until("done")
@@ -7056,16 +7053,14 @@ class LocalAI(UpgradeTest):
     ):
         """The Speech model's container, stopped once its step went green, keeps «Listo» away until «Reintentar»."""
         self.suite.machine.update(memory_gib=16)
-        self.suite.down = {
-            "steps"
-        }  # the Suite app's pending steps fail, so the install never reaches «Listo»
+        self.suite.store.remove("calendar")  # another step stops the install
         self.claim()
         self.browser.request("POST", "/api/ai", {"on": True})
         self.install()
         self.assertEqual(self.steps(self.until("failed"))["IA"], ("green", None))
         self.assertTrue(self.suite.speech)
         self.suite.states.pop(SPEECH)
-        self.suite.down = set()
+        self.suite.store.add("calendar")
         self.install()
         status, reason = self.steps(self.until("failed"))["IA"]
         self.assertEqual(status, "failed")
@@ -7079,16 +7074,14 @@ class LocalAI(UpgradeTest):
     ):
         """The Speech model's container, on below its floor, keeps «Listo» away: it belongs up only there."""
         self.suite.machine.update(memory_gib=local_ai.SPEECH_MEMORY_GIB - 1)
-        self.suite.down = {
-            "steps"
-        }  # the Suite app's pending steps fail, so the install never reaches «Listo»
+        self.suite.store.remove("calendar")  # another step stops the install
         self.claim()
         self.browser.request("POST", "/api/ai", {"on": True})
         self.install()
         self.assertEqual(self.steps(self.until("failed"))["IA"], ("green", None))
         self.assertFalse(self.suite.speech)
         self.suite.states[SPEECH] = ("IA (modelo de voz)", "running")
-        self.suite.down = set()
+        self.suite.store.add("calendar")
         self.install()
         status, reason = self.steps(self.until("failed"))["IA"]
         self.assertEqual(status, "failed")
@@ -7354,7 +7347,7 @@ class LocalAI(UpgradeTest):
     def test_the_jefaturas_administer_ia_once_after_an_install_a_rerun_and_an_upgrade(
         self,
     ):
-        self.suite.down = {"steps"}
+        self.suite.store.remove("calendar")  # another step stops the install
         self.suite.machine.update(memory_gib=16)
         self.claim()
         self.browser.request("POST", "/api/ai", {"on": True})
@@ -7365,7 +7358,7 @@ class LocalAI(UpgradeTest):
         self.assertEqual(
             self.suite.delegated, {"OCA\\Ia\\Settings\\Admin": ["cat-jefaturas"]}
         )
-        self.suite.down = set()
+        self.suite.store.add("calendar")
         self.install()
         self.until("done")
         self.assertEqual(self.delegations(), once)
@@ -7386,7 +7379,7 @@ class LocalAI(UpgradeTest):
     def test_a_missing_delegation_turns_the_check_red_and_reintentar_gives_it_again(
         self,
     ):
-        self.suite.down = {"steps"}
+        self.suite.store.remove("calendar")  # another step stops the install
         self.suite.machine.update(memory_gib=16)
         self.claim()
         self.browser.request("POST", "/api/ai", {"on": True})
@@ -7394,7 +7387,7 @@ class LocalAI(UpgradeTest):
         self.assertEqual(self.steps(self.until("failed"))["IA"], ("green", None))
         # Another group's delegation, an administrator's own, stays and does not stand in for the jefaturas'.
         self.suite.delegated = {local_ai.ADMINISTRATION: ["informatica"]}
-        self.suite.down = set()
+        self.suite.store.add("calendar")
         self.install()
         self.assertEqual(
             self.steps(self.until("failed"))["IA"], ("failed", local_ai.UNDELEGATED)
@@ -7410,7 +7403,7 @@ class LocalAI(UpgradeTest):
         self,
     ):
         """The end-of-install check holds each key of «IA»'s app config in step, like the Cargo list."""
-        self.suite.down = {"steps"}
+        self.suite.store.remove("calendar")  # another step stops the install
         self.suite.machine.update(memory_gib=16)
         self.claim()
         self.browser.request(
@@ -7423,7 +7416,7 @@ class LocalAI(UpgradeTest):
         right = {key: self.suite.apps[IA_APP][key] for key in keys}
         for key in keys:
             self.suite.apps[IA_APP][key] = []
-        self.suite.down = set()
+        self.suite.store.add("calendar")
         self.install()
         status, reason = self.steps(self.until("failed"))["IA"]
         self.assertEqual(status, "failed")
@@ -7438,16 +7431,14 @@ class LocalAI(UpgradeTest):
     ):
         """The end-of-install check holds the Cargo list in step with the suite's Cargo groups, and a rerun writes it
         again."""
-        self.suite.down = {
-            "steps"
-        }  # the Suite app's pending steps fail: «IA» is green, «Listo» never comes
+        self.suite.store.remove("calendar")  # another step stops the install
         self.suite.machine.update(memory_gib=16)
         self.claim()
         self.browser.request("POST", "/api/ai", {"on": True})
         self.install()
         self.assertEqual(self.steps(self.until("failed"))["IA"], ("green", None))
         self.suite.apps[IA_APP]["cargos"] = ["role-ajena"]
-        self.suite.down = set()
+        self.suite.store.add("calendar")
         self.install()
         status, reason = self.steps(self.until("failed"))["IA"]
         self.assertEqual(status, "failed")
@@ -8039,6 +8030,7 @@ class Search(InstallTest):
             steps[STEPS][1],
         )
         self.assertEqual(self.named(install, "failed"), {STEPS})
+        self.assertEqual(self.named(install, "green"), set(steps) - {STEPS})
         self.assertFalse(self.suite.indexed)
 
     def test_with_the_search_apps_off_the_handover_and_the_suite_steps_still_run(self):
