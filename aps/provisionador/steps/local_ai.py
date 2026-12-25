@@ -63,7 +63,7 @@ from suite import OLLAMA, OLLAMA_URL, SPEECH, SPEECH_URL, Unreachable, threaded
 from steps import DIFFERS, apps, configure, differences, until
 
 NAME = "IA"
-NEEDS = ("start", "groups")  # the jefaturas' group administers «IA»
+NEEDS = ("start", "suite_steps")  # the jefaturas' group administers «IA»
 MODELS = json.loads(
     (Path(__file__).resolve().parents[1] / "model.json").read_text(encoding="utf-8")
 )  # the release's Model list, each entry: its name, tag, digest, download size, memory need — from its published

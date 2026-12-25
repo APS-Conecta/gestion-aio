@@ -1373,6 +1373,7 @@ class ReleaseBundle(unittest.TestCase):
                 "deis",
                 "brand",
                 "theme",
+                "suite",
             },
         )
         self.assertLessEqual(
@@ -1380,6 +1381,7 @@ class ReleaseBundle(unittest.TestCase):
                 "bootstrap/install.sh",
                 "bootstrap/mastercontainer.sh",
                 "command/launcher.sh",
+                "suite/lib/groups.json",
             },
             set(files),
         )

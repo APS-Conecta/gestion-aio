@@ -14,7 +14,7 @@ import steps
 from steps import apps
 
 NAME = "Carpetas de equipo y permisos"
-NEEDS = ("groups",)
+NEEDS = ("suite_steps",)
 MISSING = "Faltan estas carpetas de equipo: {}. Presiona «Reintentar»; si vuelve a ocurrir, contacta a APS Conecta."
 WRONG = (
     "Estas carpetas de equipo no tienen los permisos declarados: {}. Presiona «Reintentar»; si vuelve a ocurrir, "

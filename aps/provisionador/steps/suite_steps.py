@@ -1,9 +1,11 @@
 # SPDX-FileCopyrightText: 2026 APS Conecta
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """The answers the wizard hands to the Suite app (`aps_suite`) as its app configuration, and the Suite app's pending
-steps, which set the suite's Nextcloud settings and keep what an administrator changed later."""
+steps, which set the suite's Nextcloud settings, make its groups and keep what an administrator changed later."""
 
 import json
+
+import teams
 
 import brand
 from steps import apps, components
@@ -28,7 +30,10 @@ def answers(context):
         "centre_comuna_cut": centre["comuna_code"],
         "centre_short_name": centre["short_name"],
         "address": context.name,
-        "teams": json.dumps(context.teams, ensure_ascii=False),
+        "teams": json.dumps(
+            [{**team, "group": teams.team_group(team)} for team in context.teams],
+            ensure_ascii=False,
+        ),
         "components": json.dumps(list(components.chosen(context.suite.hardware()))),
         "menu_color": brand.tokens()["--aps-violet-dark"],
         # A server reaches «Listo», which an upgrade starts from, only with its first index built.
@@ -44,8 +49,8 @@ def run(context):
         return failed
     for key, value in answers(context).items():
         suite.occ("config:app:set", "aps_suite", key, f"--value={value}")
+    # The end-of-install check alone names a search AIO switched off: the steps that need the groups do not wait for it.
     suite.occ("aps_suite:steps")
-    return check(context)
 
 
 def check(context):

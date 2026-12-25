@@ -15,77 +15,33 @@ centre's DEIS type (Director/a de SAPU). Groups do not nest: an account is in th
 its role and its Team group, and each folder grants groups.
 """
 
+import json
 import re
 import unicodedata
+from pathlib import Path
 
 from deis import fold, hyphenated
 
 STAFF = "all-staff"
 JEFATURAS = "cat-jefaturas"
-CATEGORIES = {
-    JEFATURAS: "Jefaturas",
-    "cat-clinicos": "Clínicos",
-    "cat-tecnicos": "Técnicos",
-    "cat-administrativos": "Administrativos",
-}
 # Two groups that grant no folder, app or role: the intranet's Directorio reads them, to hide the one and to offer the
 # other as «Cargos».
 SERVICE_ACCOUNTS = "service-accounts"
 CARGO_ACCOUNTS = "cargo-accounts"
 # The accounts no person holds, where the server has them: «IA»'s own and its Recordings account, both made by «IA».
 SERVICE_USERS = ("ia-lectura", "ia-grabaciones")
-# The cargos every establishment shares, in category order, each with the category its holders also join; {type} is the
-# centre's DEIS type.
+# The groups every establishment has, by id: each one's name, {type} the centre's DEIS type, and a cargo's category,
+# whose group its holders also join. The Suite app, whose groups step makes them (0011-groups), carries the file.
+FIXED = json.loads(
+    (Path(__file__).resolve().parents[1] / "suite/lib/groups.json").read_text(
+        encoding="utf-8"
+    )
+)  # aps/suite, or suite/ in the bundle
+# The cargos, in category order: each one's name and category.
 ROLES = {
-    "role-director-cesfam": ("Director/a de {type}", JEFATURAS),
-    "role-subdirector-jefe-tecnico": ("Subdirector/a Médico o Jefe Técnico", JEFATURAS),
-    "role-jefe-sector-mais": ("Jefe/a de Sector (Gestión MAIS)", JEFATURAS),
-    "role-jefe-some": ("Jefe/a de SOME", JEFATURAS),
-    "role-jefe-farmacia": ("Jefe/a de Farmacia (Director/a Técnico/a)", JEFATURAS),
-    "role-jefe-unidad": ("Jefe/a de Unidad", JEFATURAS),
-    "role-jefe-programa": ("Jefe/a de Programa", JEFATURAS),
-    "role-medico-gestor": ("Médico/a Gestor/a", JEFATURAS),
-    "role-jefe-apoyo-clinico": ("Jefe/a de Apoyo Clínico", JEFATURAS),
-    "role-jefe-servicios-generales": ("Jefe/a de Servicios Generales", JEFATURAS),
-    "role-medico": ("Médico General / de Familia", "cat-clinicos"),
-    "role-dentista": ("Cirujano Dentista", "cat-clinicos"),
-    "role-quimico-farmaceutico": ("Químico/a Farmacéutico/a", "cat-clinicos"),
-    "role-enfermeria": ("Enfermera/o", "cat-clinicos"),
-    "role-matroneria": ("Matrona/Matrón", "cat-clinicos"),
-    "role-kinesiologo": ("Kinesiólogo/a", "cat-clinicos"),
-    "role-psicologo": ("Psicólogo/a", "cat-clinicos"),
-    "role-trabajador-social": ("Trabajador/a Social", "cat-clinicos"),
-    "role-nutricionista": ("Nutricionista", "cat-clinicos"),
-    "role-terapeuta-ocupacional": ("Terapeuta Ocupacional", "cat-clinicos"),
-    "role-fonoaudiologo": ("Fonoaudiólogo/a", "cat-clinicos"),
-    "role-tecnologo-medico": ("Tecnólogo/a Médico/a", "cat-clinicos"),
-    "role-educador-parvulos": ("Educador/a de Párvulos", "cat-clinicos"),
-    "role-profesor-educacion-fisica": (
-        "Profesor/a de Educación Física",
-        "cat-clinicos",
-    ),
-    "role-gestor-comunitario": ("Gestor/a Comunitario/a", "cat-clinicos"),
-    "role-medico-oftalmologo": ("Médico/a Oftalmólogo/a", "cat-clinicos"),
-    "role-tens-procedimientos": ("TENS – Procedimientos / Vacunatorio", "cat-tecnicos"),
-    "role-tens-farmacia": ("TENS – Farmacia / PNAC", "cat-tecnicos"),
-    "role-tons": ("TONS (Técnico en Odontología)", "cat-tecnicos"),
-    "role-podologo": ("Podólogo/a", "cat-tecnicos"),
-    "role-tecnico-rehabilitacion": ("Técnico/a en Rehabilitación", "cat-tecnicos"),
-    "role-facilitador-intercultural": ("Facilitador/a Intercultural", "cat-tecnicos"),
-    "role-tecnico-salud": ("Técnico/a de Salud", "cat-tecnicos"),
-    "role-administrativo-some": ("Administrativo SOME", "cat-administrativos"),
-    "role-oirs": ("Encargado/a OIRS", "cat-administrativos"),
-    "role-estadistica-rem": ("Encargado/a de Estadística (REM)", "cat-administrativos"),
-    "role-conductor": ("Conductor (Ambulancia / Traslado)", "cat-administrativos"),
-    "role-auxiliar-servicio": ("Auxiliar de Servicio", "cat-administrativos"),
-    "role-informatico": ("Informático/a (Soporte TI)", "cat-administrativos"),
-    "role-recursos-humanos": ("Recursos Humanos", "cat-administrativos"),
-    "role-abastecimiento-finanzas": (
-        "Abastecimiento y Finanzas",
-        "cat-administrativos",
-    ),
-    "role-secretario-direccion": ("Secretario/a de Dirección", "cat-administrativos"),
-    "role-guardia-seguridad": ("Guardia de Seguridad", "cat-administrativos"),
+    group: (fixed["name"], fixed["category"])
+    for group, fixed in FIXED.items()
+    if "category" in fixed
 }
 # By kind: the team id's prefix, the word the team's name starts with, the folder its folders sit in and the longest
 # name it takes — a unidad's is 40 characters, so «Jefe/a de <Unidad>» stays within Nextcloud's 64-character display
@@ -242,14 +198,13 @@ def team_group(team):
 
 def groups(centre_type, declared=()):
     """Every group the install creates, by id, with its name: the staff-wide group, the service accounts' and the cargo
-    accounts' groups, the declared sectors' and unidades' Team groups, the categories and the roles."""
+    accounts' groups, the categories, the roles and the declared sectors' and unidades' Team groups."""
     return {
-        STAFF: "Todo el personal",
-        SERVICE_ACCOUNTS: "Cuentas de servicio",
-        CARGO_ACCOUNTS: "Cargos",
+        **{
+            group: fixed["name"].format(type=centre_type)
+            for group, fixed in FIXED.items()
+        },
         **{team_group(team): team["name"] for team in declared if team_group(team)},
-        **CATEGORIES,
-        **{role: name.format(type=centre_type) for role, (name, _) in ROLES.items()},
     }
 
 
