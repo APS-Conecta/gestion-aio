@@ -7,12 +7,14 @@ declare(strict_types=1);
 
 use OCA\ApsSuite\Migration\Settings;
 
-// The custom menu (side_menu) wears the colour the install handed over, the brand's dark violet.
-return static function (Settings $settings): void {
+// The custom menu (side_menu) wears the colour the install handed over, the brand's dark violet; until it does, the step
+// stays pending.
+return static function (Settings $settings): bool {
 	$violet = $settings->answer('menu_color', '');
 	if ($violet === '') {
-		return;
+		return false;
 	}
 	$settings->app('side_menu', 'background-color', $violet);
 	$settings->app('side_menu', 'background-color-to', $violet);
+	return true;
 };

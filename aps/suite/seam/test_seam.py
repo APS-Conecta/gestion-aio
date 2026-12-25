@@ -36,6 +36,10 @@ MOVED = {
         "core/backgroundjobs_mode": ("cron", "webcron"),
         "maintenance_window_start": (1, 5),
     },
+    "0003-menu": {
+        "side_menu/background-color": ("#5315a8", "#123456"),
+        "side_menu/background-color-to": ("#5315a8", "#123456"),
+    },
 }
 MENU_APP = "side_menu"
 MENU_KEYS = ("background-color", "background-color-to")
@@ -200,11 +204,11 @@ class SuiteSeam(unittest.TestCase):
         self.assertEqual("Europe/Madrid", self.zone())
 
     def test_an_instance_two_steps_behind_runs_both_pending_steps_in_order(self):
-        self.occ("aps_suite:steps")
+        self.run_steps()
         self.release("0004-first", "0005-second")
         self.assertEqual("0005-second", self.zone())
         self.assertEqual(
-            ["0001-timezone", "0002-jobs", "0002-menu", "0004-first", "0005-second"],
+            ["0001-timezone", "0002-jobs", "0003-menu", "0004-first", "0005-second"],
             json.loads(self.occ("config:app:get", APP, "steps")),
         )
 
@@ -268,12 +272,17 @@ class SuiteSeam(unittest.TestCase):
             with self.subTest(name):
                 self.assertEqual(value, held.get(key))
 
+    def run_steps(self):
+        """What the install and the one command do: hand the answers over, then run the pending steps."""
+        self.occ("config:app:set", APP, "menu_color", "--value=#5315a8")
+        self.occ("aps_suite:steps")
+
     def upgraded(self, pick):
         """A server the install's own steps set up, before any step ran here, its settings as `put` leaves them: AIO's
         night brings the steps, with no answers, and then the one command hands the answers over and runs them."""
         settings = self.put(pick)
         self.release()
-        self.occ("aps_suite:steps")
+        self.run_steps()
         return settings
 
     def test_an_upgraded_server_keeps_every_setting_a_person_changed(self):
@@ -295,10 +304,10 @@ class SuiteSeam(unittest.TestCase):
         )
 
     def test_a_change_a_person_makes_once_the_steps_ran_outlives_an_update(self):
-        self.occ("aps_suite:steps")
+        self.run_steps()
         settings = self.put(1)
         self.release()
-        self.occ("aps_suite:steps")
+        self.run_steps()
         self.assert_held(settings)
 
     def test_a_fresh_instance_paints_the_menu_in_the_colour_handed_to_the_suite_app(
