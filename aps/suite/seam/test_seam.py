@@ -99,6 +99,7 @@ SAFETY = {
 # What the suite set until the sessions step, which deletes it.
 TIMED = {"session_lifetime": 900, "session_keepalive": False}
 SESSIONS_STEP = "0013-sessions"
+FOLDERS_STEP = "0015-team-folder-search"
 LIFETIME = 90  # seconds, a test's session_lifetime: an open page asks the server every 60 s at the most often
 MENU_APP = "side_menu"
 MENU_KEYS = ("background-color", "background-color-to")
@@ -502,6 +503,7 @@ class SuiteSeam(Seam):
                 "0009-establishment",
                 "0010-search",
                 SESSIONS_STEP,
+                FOLDERS_STEP,
                 "0004-first",
                 "0005-second",
             ],
@@ -746,6 +748,7 @@ class SuiteSeam(Seam):
                 [
                     *sorted({**MOVED, "0007-certificates": {}}),
                     SESSIONS_STEP,
+                    FOLDERS_STEP,
                     "0099-counted",
                 ],
                 self.ran(),
