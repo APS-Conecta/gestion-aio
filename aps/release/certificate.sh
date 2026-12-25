@@ -12,8 +12,7 @@ cd "$(git rev-parse --show-toplevel)"
 caddy=$1
 staging=https://acme-staging-v02.api.letsencrypt.org/directory
 
-mapfile -t codes < <(python3 -I aps/provisionador/deis.py slugs | jq -r 'keys[]')
-code="${codes[(GITHUB_RUN_ID + GITHUB_RUN_ATTEMPT) % ${#codes[@]}]}"
+code="$(python3 -I aps/acceptance/centre.py certificate)"
 claim="$(aps/name-service/names.sh ci claim "$code")" || { echo "::error::the CI name service refused the claim: $claim"; exit 1; }
 ACMEDNS_PASSWORD="$(printf '%s' "$claim" | jq -r .password)"
 echo "::add-mask::$ACMEDNS_PASSWORD"
