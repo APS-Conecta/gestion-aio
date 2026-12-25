@@ -1,0 +1,1 @@
+Administración: Si la copia de seguridad de la noche falla, esa noche no hay actualización: APS Conecta Gestión sigue en la versión de antes y un aviso te dice que la actualización quedó retenida y por qué. Se actualiza la próxima noche en que la copia resulte bien.
