@@ -32,6 +32,7 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[3]
 sys.path[:0] = [str(REPO / "aps" / "acceptance"), str(REPO / "aps" / "provisionador")]
 import ia
+import teams
 from browser import (
     NEXTCLOUD,
     as_person,
@@ -188,6 +189,25 @@ hours = ia.off_hours(
     ADMIN, admin, [EDITORS], -1, 3
 )  # a test window that covers this check, as the seam's does
 print(f"Off hours {hours} cover the test run")
+
+# The jefaturas administer «IA» without being Nextcloud admins (ia#208): the installer delegated its administration to
+# their group, so theirs is the only account of these three its settings answer.
+for user, role, expected in (
+    ("prueba.jefatura", "role-jefe-unidad", 200),
+    ("prueba.medico", "role-medico", 403),
+    ("prueba.secretaria", "role-secretario-direccion", 403),
+):
+    status, _ = as_person(
+        user,
+        person(user, "Prueba Administración", role, teams.ROLES[role][1]),
+        "GET",
+        f"{ia.suite()}/ocs/v2.php{ia.API}/admin/settings?format=json",
+    )
+    if status != expected:
+        sys.exit(
+            f"«IA»'s admin settings answered {status} to a person of {role}, not {expected}"
+        )
+print("a jefatura administers «IA»; a médico and the Secretario/a de Dirección do not")
 
 text = FIXTURE.read_bytes()
 status, created = ia.ocs(

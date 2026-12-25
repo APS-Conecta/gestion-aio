@@ -96,6 +96,10 @@ RUN set -eux; \
     upgrade="$(grep -n -x 'php /var/www/html/occ upgrade' /entrypoint.sh | tail -n 1 | cut -d: -f1)"; \
     [ "$copy" -lt "$upgrade" ]
 
+# The release's notes, staff's «Novedades» and administrators' (aps/release/novedades.sh builds the file), travel in the
+# suite app, so a server shows them with no download.
+COPY novedades.md /usr/src/nextcloud/apps/aps_suite/novedades.md
+
 # browser-texts.php (its header says what it builds) runs once upstream's start installed and updated the apps; the
 # build fails unless it follows the start's last app install or update.
 COPY browser-texts.php /
