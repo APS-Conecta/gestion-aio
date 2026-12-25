@@ -1836,7 +1836,7 @@ class ReleaseWorkflowGate(unittest.TestCase):
     WORKFLOW = REPO / ".github" / "workflows" / "aps-release.yml"
     BUILDER = REPO / "aps" / "release" / "build-image.sh"
     PUBLISH = (
-        "needs: [images, release, bootstrap, host-checks, speech, acceptance, acceptance-upgrade]\n"
+        "needs: [images, release, bootstrap, host-checks, speech, reader, acceptance, acceptance-upgrade]\n"
         "    if: inputs.version != ''\n"
     )
 
@@ -1928,7 +1928,7 @@ class ReleaseWorkflowGate(unittest.TestCase):
 
     BLOCK_NEEDS = (
         "needs: # the checks of the candidate\n"
-        "      - images\n      - release\n      - bootstrap # on a fresh runner\n      - host-checks\n      - speech\n"
+        "      - images\n      - release\n      - bootstrap # on a fresh runner\n      - host-checks\n      - speech\n      - reader\n"
         "      # the clean machine's own two\n"
         "      - acceptance\n      - acceptance-upgrade\n"
         "    if: inputs.version != ''\n"
@@ -1946,7 +1946,7 @@ class ReleaseWorkflowGate(unittest.TestCase):
                 "block, on the key's line",
                 block.replace(
                     "needs: # the checks of the candidate",
-                    "needs: # images, release, bootstrap, host-checks, speech, acceptance, acceptance-upgrade",
+                    "needs: # images, release, bootstrap, host-checks, speech, reader, acceptance, acceptance-upgrade",
                 ),
             ),
             (
@@ -2073,14 +2073,16 @@ class ReleaseWorkflowGate(unittest.TestCase):
         )
         self.assertEqual(code, 0, out)
 
-    def test_latest_before_the_speech_model_image_s_checks_passed_fails_naming_them(
-        self,
-    ):
-        code, out = self.gate(self.PUBLISH, self.PUBLISH.replace(" speech,", ""))
-        self.assertEqual(code, 1, out)
-        self.assertIn(
-            "publish makes a release «Latest» without waiting for speech", out
-        )
+    def test_latest_before_an_image_s_own_checks_passed_fails_naming_them(self):
+        for job in ("speech", "reader"):
+            with self.subTest(job):
+                code, out = self.gate(
+                    self.PUBLISH, self.PUBLISH.replace(f" {job},", "")
+                )
+                self.assertEqual(code, 1, out)
+                self.assertIn(
+                    f"publish makes a release «Latest» without waiting for {job}", out
+                )
 
     def test_latest_before_a_later_attaching_job_fails_naming_it(self):
         """Whatever attaches files to the release — none does today, the acceptance run's screenshots were the
@@ -2189,7 +2191,7 @@ class ReleaseWorkflowGate(unittest.TestCase):
 
     MOVE_CI = "  move-ci:\n"
     MOVE_CI_NEEDS = (
-        "    needs: [images, release, bootstrap, host-checks, speech, certificate, acceptance, acceptance-restore]\n"
+        "    needs: [images, release, bootstrap, host-checks, speech, reader, certificate, acceptance, acceptance-restore]\n"
         "    if: github.event_name == 'schedule'\n"
     )
 
