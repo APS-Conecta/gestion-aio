@@ -519,6 +519,29 @@ class NovedadesNotes(unittest.TestCase):
         self.assertIn("- Segunda para administradores.", out)
         self.assertNotIn("de antes", out)
 
+    def test_a_file_like_a_deleted_one_is_in_the_notes_and_a_renamed_one_is_not(self):
+        line = "Novedades: Ahora puede ver en la agenda de su equipo las horas de cada persona"
+        self.repo.write(
+            {
+                "aps/novedades/deleted.txt": f"{line} libres.\n",
+                "aps/novedades/renamed.txt": "Administración: La copia avisa.\n",
+            }
+        )
+        self.repo.commit()
+        self.repo.delete("aps/novedades/deleted.txt")
+        self.repo.delete("aps/novedades/renamed.txt")
+        self.repo.write(
+            {
+                "aps/novedades/similar.txt": f"{line} ocupadas.\n",
+                "aps/novedades/moved.txt": "Administración: La copia avisa.\n",
+            }
+        )
+        self.repo.commit()
+        out = self.notes("HEAD~1")
+        self.assertIn("ocupadas.", out)
+        self.assertNotIn("libres.", out)
+        self.assertNotIn("La copia avisa.", out)
+
     def test_with_no_previous_release_every_line_is_in_the_notes(self):
         self.assertIn("- Una línea de antes.", self.notes(""))
 
