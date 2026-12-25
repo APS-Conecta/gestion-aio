@@ -475,6 +475,16 @@ class NovedadesGate(unittest.TestCase):
         self.assertIn("aps/novedades/two.txt:3", out)
         self.assertNotIn("one.txt", out)
 
+    def test_a_file_the_release_would_miss_or_cannot_read_fails_naming_it(self):
+        files = ("two.md", "sub/three.txt", "año.txt", "with space.txt")
+        self.repo.write({f"aps/novedades/{f}": "Novedades: Una.\n" for f in files})
+        self.repo.commit()
+        code, out = run_gate("novedades.py", self.repo)
+        self.assertEqual(code, 1, out)
+        for file in files:
+            self.assertIn(f"aps/novedades/{file}: ", out)
+        self.assertNotIn("one.txt", out)
+
 
 class NovedadesNotes(unittest.TestCase):
     """The release's notes: the lines of the files added since the previous release, grouped by audience."""

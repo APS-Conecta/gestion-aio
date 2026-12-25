@@ -503,8 +503,9 @@ jobs:
       - name: Publish the release as «Latest»
         env:
           GH_TOKEN: ${{ github.token }}
+          PREVIOUS: ${{ needs.release.outputs.previous }} # on a re-run of this job, «Latest» is already this release
         run: |
-          notes="Instala APS Conecta Gestión en una máquina limpia con este comando: $COMMAND"$'\n\n'"$(aps/release/novedades.sh)"
+          notes="Instala APS Conecta Gestión en una máquina limpia con este comando: $COMMAND"$'\n\n'"$(aps/release/novedades.sh "$PREVIOUS")"
           gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --prerelease=false --latest \
             --title "APS Conecta Gestión $TAG" --notes "$notes"
       - name: Within about 10 minutes, «Latest» is the release and the one command fetches the install.sh it checked
