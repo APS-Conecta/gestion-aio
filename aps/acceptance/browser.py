@@ -250,6 +250,13 @@ def layout():
     }
 
 
+def images():
+    """Each running container's name and image, sorted, which a night without a backup keeps."""
+    return machine(
+        "sudo docker ps -q | xargs sudo docker inspect -f '{{.Name}} {{.Image}}' | sort"
+    ).splitlines()
+
+
 def suite_name():
     """The suite's name, which «Dirección» claimed: AIO's domain."""
     name = aio_config().get("domain")

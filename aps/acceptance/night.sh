@@ -3,7 +3,8 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # One night of AIO's own nightly job on the machine (backup, update, start), run.sh's upgrade: the job's backup time
 # is set two minutes ahead, which restarts its loop (Containers/mastercontainer/backup-time-file-watcher.sh), and this
-# waits for the job to start, which makes its lock file, and to end, which removes it. The mastercontainer update
+# waits for the job to start, which makes its lock file, and to end, which removes it (a night that holds the update
+# back removes it before it starts the containers, which the last wait below covers). The mastercontainer update
 # recreates the mastercontainer with the lock file in place and the job goes on in the new one, so the mastercontainer
 # answers nothing for a while. It then waits for the suite to run again.
 # Usage: night.sh
