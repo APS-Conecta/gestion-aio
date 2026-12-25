@@ -764,6 +764,8 @@ class ReleaseBefore(Job):
 
     def test_the_next_good_night_leaves_the_running_release_and_the_one_before(self):
         self.update("v2")
+        self.night(DIES="UpdateMastercontainer")  # the older images go first
+        self.assert_server_has(self.V2)
         self.night()
         self.assert_remembers("v2", self.V2, 2)
         self.assert_server_has(self.V2)
