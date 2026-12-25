@@ -2806,6 +2806,17 @@ class BootstrapRefusals(unittest.TestCase):
             any(call.startswith("curl -fsSL --retry 3 -o ") for call in calls), calls
         )
 
+    def upgrade_answers(self, run, answer):
+        """What the mastercontainer's start through the `docker run` call `run` answers, and `answer` as the upgrade's."""
+        return {
+            f"docker pull --quiet {self.DIGEST}": (0, ""),
+            f"docker tag {self.DIGEST} {self.IMAGE}:{self.CHANNEL}": (0, ""),
+            "docker rm -f nextcloud-aio-mastercontainer": (0, ""),
+            run: (0, ""),
+            "systemctl stop aps-provisionador.service": (0, ""),
+            "python3 @DIR@/gestion/provisionador/provisionador.py upgrade": answer,
+        }
+
     def test_a_server_with_render_devices_mounts_their_folder_in_the_mastercontainer(
         self,
     ):
@@ -2817,12 +2828,7 @@ class BootstrapRefusals(unittest.TestCase):
         answers = {
             self.INSPECT: (1, ""),
             self.VOLUME: (0, "[]"),
-            f"docker pull --quiet {self.DIGEST}": (0, ""),
-            f"docker tag {self.DIGEST} {self.IMAGE}:{self.CHANNEL}": (0, ""),
-            "docker rm -f nextcloud-aio-mastercontainer": (0, ""),
-            run: (0, ""),
-            "systemctl stop aps-provisionador.service": (0, ""),
-            "python3 @DIR@/gestion/provisionador/provisionador.py upgrade": (1, ""),
+            **self.upgrade_answers(run, (1, "")),
         }
         code, out, calls, _made = self.bootstrap(
             answers,
@@ -2846,14 +2852,8 @@ class BootstrapRefusals(unittest.TestCase):
         answers = {
             self.INSPECT: (1, ""),
             self.VOLUME: (0, "[]"),
-            f"docker pull --quiet {self.DIGEST}": (0, ""),
-            f"docker tag {self.DIGEST} {self.IMAGE}:{self.CHANNEL}": (0, ""),
-            "docker rm -f nextcloud-aio-mastercontainer": (0, ""),
-            self.RUN: (0, ""),
-            "systemctl stop aps-provisionador.service": (0, ""),
-            "python3 @DIR@/gestion/provisionador/provisionador.py upgrade": (
-                1,
-                "La instalación de este servidor no terminó...",
+            **self.upgrade_answers(
+                self.RUN, (1, "La instalación de este servidor no terminó...")
             ),
         }
         code, out, calls, made = self.bootstrap(
@@ -2883,12 +2883,7 @@ class BootstrapRefusals(unittest.TestCase):
         pull = f"docker pull --quiet {self.DIGEST}"
         answers = {
             self.INSPECT: (0, f"{self.IMAGE}:{self.CHANNEL}"),
-            pull: (0, ""),
-            f"docker tag {self.DIGEST} {self.IMAGE}:{self.CHANNEL}": (0, ""),
-            "docker rm -f nextcloud-aio-mastercontainer": (0, ""),
-            self.RUN: (0, ""),
-            stop: (0, ""),
-            upgrade: (0, ""),
+            **self.upgrade_answers(self.RUN, (0, "")),
         }  # nothing answers past the upgrade, so each run ends at the Provisionador's start
         retaken = {self.INSPECT: (1, ""), self.VOLUME: (0, "[]")}
         for failure, version, first in (
@@ -2927,12 +2922,7 @@ class BootstrapRefusals(unittest.TestCase):
         answers = {
             self.INSPECT: (1, ""),
             self.VOLUME: (0, "[]"),
-            f"docker pull --quiet {self.DIGEST}": (0, ""),
-            f"docker tag {self.DIGEST} {self.IMAGE}:{self.CHANNEL}": (0, ""),
-            "docker rm -f nextcloud-aio-mastercontainer": (0, ""),
-            run: (0, ""),
-            "systemctl stop aps-provisionador.service": (0, ""),
-            "python3 @DIR@/gestion/provisionador/provisionador.py upgrade": (1, ""),
+            **self.upgrade_answers(run, (1, "")),
         }
         _code, out, calls, _ = self.bootstrap(
             answers,
