@@ -35,10 +35,12 @@ SH
 done
 [ -n "$next" ] || { echo "the mastercontainer does not answer: no night was set" >&2; exit 1; }
 echo "AIO's nightly job is set for $next"
-for _ in $(seq 60); do [ "$(state)" != running ] || break; sleep 10; done
-[ "$(state)" = running ] || { echo "AIO's nightly job did not start at $next" >&2; exit 1; }
-for _ in $(seq 360); do [ "$(state)" != idle ] || break; sleep 10; done
-[ "$(state)" = idle ] || { echo "AIO's nightly job did not end within 60 minutes" >&2; exit 1; }
+# The answer that ends a wait decides it: a held-back night makes its lock file again once the containers started
+# (suite-back.sh, hold_lock), and a second question may also get no answer.
+for _ in $(seq 60); do now="$(state)"; [ "$now" != running ] || break; sleep 10; done
+[ "$now" = running ] || { echo "AIO's nightly job did not start at $next" >&2; exit 1; }
+for _ in $(seq 360); do now="$(state)"; [ "$now" != idle ] || break; sleep 10; done
+[ "$now" = idle ] || { echo "AIO's nightly job did not end within 60 minutes" >&2; exit 1; }
 if [ "${1:-}" = down ]; then
   up="$("$MACHINE" "sudo docker ps --format '{{.Names}} {{.Status}}'")"
   ! grep -q '^nextcloud-aio-nextcloud .*(healthy)' <<< "$up" || { echo "the suite runs after an update that breaks it" >&2; exit 1; }
@@ -46,7 +48,7 @@ if [ "${1:-}" = down ]; then
   exit 0
 fi
 for _ in $(seq 90); do
-  up="$("$MACHINE" "sudo docker ps --format '{{.Names}} {{.Status}}'")"
+  up="$("$MACHINE" "sudo docker ps --format '{{.Names}} {{.Status}}'")" || true
   if grep -q '^nextcloud-aio-nextcloud .*(healthy)' <<< "$up" && ! grep -qE 'health: starting|unhealthy' <<< "$up"; then
     echo "AIO's night is over, and the suite runs"
     exit 0
