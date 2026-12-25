@@ -1525,6 +1525,7 @@ class ReleaseWorkflowGate(unittest.TestCase):
             "if: inputs.version == ''\n",
             "if: github.event_name != 'schedule'\n",
             "if: github.event_name == 'schedule' || inputs.version == ''\n",
+            "if: github.event_name == 'schedule' || startsWith(github.head_ref, 'group/')\n",
         ):
             with self.subTest(replacement=replacement):
                 code, out = self.gate(
@@ -1534,6 +1535,33 @@ class ReleaseWorkflowGate(unittest.TestCase):
                 self.assertIn(
                     "move-ci moves the ci channel outside the nightly run", out
                 )
+
+    def test_a_check_of_the_nightly_build_that_passes_when_it_fails_fails(self):
+        for check, needs in (
+            ("certificate", "    needs: [images, release]\n    if: inputs.version == '' #"),
+            (
+                "acceptance-restore",
+                "    needs: [images, release]\n    if: inputs.version == ''\n",
+            ),
+        ):
+            with self.subTest(check=check):
+                code, out = self.gate(needs, "    continue-on-error: true\n" + needs)
+                self.assertEqual(code, 1, out)
+                self.assertIn(f"{check} passes even when it fails", out)
+
+    def test_a_newer_run_of_main_that_leaves_an_older_one_running_fails(self):
+        """The older run could end last and move ci back to its build."""
+        for old, new in (
+            ("|| github.head_ref || github.ref }}", "|| github.run_id }}"),
+            (
+                "cancel-in-progress: ${{ inputs.version == '' }}",
+                "cancel-in-progress: false",
+            ),
+        ):
+            with self.subTest(new=new):
+                code, out = self.gate(old, new)
+                self.assertEqual(code, 1, out)
+                self.assertIn("a newer run of main does not cancel an older one", out)
 
     def test_a_workflow_that_never_moves_ci_fails(self):
         move = next(
