@@ -2567,6 +2567,24 @@ class Upgrade(UpgradeTest):
         self.upgraded()
         self.assertIn(("aps_suite:steps",), self.suite.commands)
 
+    def test_a_wizard_left_open_is_not_at_listo_until_the_steps_this_release_adds_are_green(
+        self,
+    ):
+        self.installed()
+        with provisionador.State(self.state).change() as s:
+            del s["closed"]
+            del s["install"]["steps"]["suite_steps"]
+        self.suite.down = {"steps"}
+        self.assertEqual(self.upgrade(), 0)
+        self.start()
+        self.browser = self.operator()
+        self.until("failed")
+        self.assertEqual(self.close()[0], 409)
+        self.suite.down = set()
+        self.assertEqual(self.install()[0], 202)
+        self.until("done")
+        self.assertEqual(self.close()[0], 200)
+
     def test_an_upgrade_tells_the_suite_app_the_search_index_is_built(self):
         self.installed()
         self.assertNotIn("search_index", self.suite.apps["aps_suite"])

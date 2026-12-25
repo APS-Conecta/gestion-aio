@@ -103,11 +103,13 @@ def reopen(install, *names):
 
 def match_steps(install):
     """The install's record holds this release's steps: one an earlier release ran and this one no longer has leaves it,
-    and one this release adds is to run, also in an install the earlier release began."""
+    and one this release adds is to run, also in an install the earlier release began, which is at «Listo» no more."""
     for name in install["steps"].keys() - STEPS.keys():
         del install["steps"][name]
     for name in STEPS:
-        install["steps"].setdefault(name, {"status": "pending"})
+        if name not in install["steps"]:
+            install["steps"][name] = {"status": "pending"}
+            install["listo"] = False
 
 
 def set_upgrade(install, version):
