@@ -22,7 +22,8 @@ address (`inside`), the folder the Provisionador keeps its files in (`folder`), 
 (`upgrade`), whether the wizard restored a copy on this server (`restored`),
 the ids of the steps a Provisionador restart cut short (`interrupted`) and of the optional apps the
 operator ticked on «Revisar» (`optional`), whether «IA» is on (`ai`) and the Model its operator picked, by its
-tag, None while none was picked (`model`), whether that pick moved on «Revisar» and is still to be written (`repick`),
+tag, or the one in use as an upgrade began, None before any (`model`), whether that pick moved on «Revisar» and is still
+to be written (`repick`),
 the files disk chosen on «Almacenamiento», by its id, None when none was (`files`), the backup destination chosen
 there, {"folder": True}, {"disk": id} or {"ssh": {host, port, user, folder}}, None when none was (`backups`), and the
 teams declared on «Equipos» (`teams`, as teams.py names them), the people its spreadsheet loads (`people`, as
@@ -42,7 +43,7 @@ page owns after «Listo» reads it from the suite at an upgrade instead.
 import json
 import time
 
-from suite import HIDDEN, write_root_only
+from suite import write_root_only
 
 POLL = 1  # seconds between two readings of the suite while a step waits for it
 RECORD = "record.json"  # in the Provisionador's folder: what the steps set that administrators may change after «Listo»
@@ -62,18 +63,8 @@ def until(read, done, wait):
 
 def differences(suite, settings):
     """Of Nextcloud's settings, {"system": {key: value}, "apps": {app: {key: value}}}, those it does not hold, as one
-    Spanish reason in a list, or none. An app setting occ config:list hides as sensitive, such as theming's url, is read
-    with config:app:get."""
+    Spanish reason in a list, or none."""
     held = json.loads(suite.occ("config:list"))
-
-    def app_value(app, key):
-        value = held["apps"].get(app, {}).get(key)
-        return (
-            json.loads(suite.occ("config:app:get", app, key, "--output=json"))
-            if value == HIDDEN
-            else value
-        )
-
     wrong = [
         key
         for key, value in settings.get("system", {}).items()
@@ -83,7 +74,7 @@ def differences(suite, settings):
         f"{app}.{key}"
         for app, values in settings.get("apps", {}).items()
         for key, value in values.items()
-        if app_value(app, key) != value
+        if held["apps"].get(app, {}).get(key) != value
     ]
     return [DIFFERS.format(", ".join(wrong))] if wrong else []
 

@@ -362,6 +362,16 @@ def upgrading(state):
     return bool(state.get("install", {}).get("upgrade"))
 
 
+def model_known(suite, state):
+    """The tag of the Model picked on «Revisar» while it is still to be written; otherwise of the one in use, which an
+    admin may have switched on «IA»'s page too, or the last one known while the suite does not answer. None before
+    any."""
+    if "install" in state and not state["install"].get("repick"):
+        with contextlib.suppress(Unreachable):
+            return local_ai.in_use(suite) or state.get("model")
+    return state.get("model")
+
+
 def sheet_pending(state):
     """Whether «Listo» still waits for the Recovery sheet's download, as the run that reached it recorded."""
     return state.get("sheet_pending", False)
@@ -463,13 +473,22 @@ class Provisionador:
             ],
         }
 
-    def ai(self, state):
+    def marked(self, busy, state):
+        """The tag of the Model «Revisar» marks: the one in use once «Instalar» was pressed, also one it does not
+        offer, and the operator's pick or the preselected one before. While the install runs, the last one known."""
+        tag = state.get("model") if busy else model_known(self.suite, state)
+        if tag and "install" in state:
+            return tag
+        return local_ai.chosen(self.suite.hardware(), self.suite.gpu(), tag)["model"]
+
+    def ai(self, busy, state):
         """«IA» as «Revisar» shows it: whether it is on, the GPU the suite port found, whether this server reaches
         «IA»'s minimum and, when it does not, why — the row cannot be turned on — and, on a server that does reach
         it, whether the Speech model will run and why, all before «Instalar» — and the Models the fit rule allows,
-        each with its name and download size, the preselected one — or the operator's pick — marked, so the
-        Operator can pick another fitting one; while an upgrade runs on a server
-        between the suite's own floor and the minimum «IA» needs, why the upgrade keeps the engine as it is and
+        each with its name and download size and, with a GPU, every one but E2B with the note that it is untested on
+        one, and the Model in use when it is none of them, with no download size:
+        the one `marked` answers is marked, so the Operator can pick another fitting one; while an upgrade runs on a
+        server between the suite's own floor and the minimum «IA» needs, why the upgrade keeps the engine as it is and
         installs no app — the summary's line under the choice."""
         hardware = self.suite.hardware()
         gpu = self.suite.gpu()
@@ -490,16 +509,26 @@ class Provisionador:
                     )
                 ),
             }
-            picked = local_ai.chosen(hardware, gpu, state.get("model"))
+            marked = self.marked(busy, state)
             shown["models"] = [
                 {
                     "model": model["model"],
                     "name": model["name"],
                     "download_gb": model["download_gb"],
-                    "picked": model is picked,
+                    "picked": model["model"] == marked,
                 }
+                | ({"note": local_ai.UNTESTED} if gpu and model != local_ai.E2B else {})
                 for model in local_ai.fitting(hardware, gpu)
             ]
+            if not any(model["picked"] for model in shown["models"]):
+                shown["models"].append(
+                    {
+                        "model": marked,
+                        "name": marked,
+                        "download_gb": None,
+                        "picked": True,
+                    }
+                )
         else:
             shown["reason"] = local_ai.TOO_SMALL
         if (
@@ -536,7 +565,7 @@ class Provisionador:
                 for app in apps.MANIFEST
                 if app["id"] in apps.OPTIONAL
             ],
-            "ai": self.ai(state),
+            "ai": self.ai(busy, state),
             **self.shown(state),
             "install": self.progress(busy, state),
         }
@@ -1186,12 +1215,8 @@ class Provisionador:
                 }
             ):
                 return 400, {"error": NOT_A_MODEL}
-            before = local_ai.chosen(hardware, self.suite.gpu(), state.get("model"))[
-                "model"
-            ]
-            after = local_ai.chosen(hardware, self.suite.gpu(), model)["model"]
             turned = "on" in body and bool(state.get("ai")) != on
-            moved = "model" in body and before != after
+            moved = "model" in body and model != self.marked(busy, state)
             changed = (turned or moved) and "install" in state
             with self.state.change() as s:
                 if "on" in body:
@@ -1209,7 +1234,7 @@ class Provisionador:
                 self.run_install()
         busy, state = self.snapshot()
         return 200, {
-            "ai": self.ai(state),
+            "ai": self.ai(busy, state),
             "install": self.progress(busy, state),
         }
 
@@ -1545,8 +1570,10 @@ def upgrade(suite, state, version):
                 runner.reopen(s["install"], "start")
                 s["install"]["listo"] = False
         return
+    model = model_known(suite, data)  # «Revisar» marks it while the suite is stopped
     suite.stop()
     with state.change() as s:
+        s["model"] = model
         runner.set_upgrade(s["install"], version)
         s.pop("closed", None)
         s.pop("link", None)
