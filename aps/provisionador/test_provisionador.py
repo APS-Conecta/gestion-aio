@@ -1068,11 +1068,14 @@ class InstallTest(WizardTest):
         return self.browser.get("/api/state")[1]["install"]
 
     def until(self, status):
-        """The install's progress once it reaches `status`."""
+        """The install's progress once it reaches `status`. At «done» its worker, which still runs for a moment, has ended:
+        until then the next change is refused."""
         deadline = time.monotonic() + 10
         while (install := self.progress())["status"] != status:
             self.assertLess(time.monotonic(), deadline, install)
             time.sleep(0.02)
+        if status == "done" and self.server.app.worker:
+            self.server.app.worker.join(10)
         return install
 
     def until_step(self, name, status):
