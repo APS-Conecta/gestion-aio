@@ -18,7 +18,7 @@ La suite APS Conecta Gestión en un repositorio: el fork de Nextcloud All-in-One
 - Instala la suite en un servidor con un solo comando: el arranque (`aps/bootstrap/install.sh`) revisa el servidor sin modificarlo, verifica la suma sha256 del paquete, instala Docker Engine si falta, inicia el contenedor maestro de AIO y el Provisionador, e imprime el enlace de un solo uso.
 - El Provisionador, el asistente web que abre ese enlace, ejecuta los pasos de instalación de `aps/provisionador/steps/` hasta «Listo»: entre ellos, la dirección del establecimiento (`<slug>.gestion.apsconecta.cl`), las cuentas del personal según la planilla y las aplicaciones del manifiesto de la suite (`aps/provisionador/apps.json`).
 - Respecto del original, la página de AIO muestra sus textos en español con el nombre «APS Conecta Gestión», y la paleta, la fuente Nunito Sans y el logotipo de la marca. `aps/keep-list.txt` declara las rutas que difieren del original, con su razón, y la compuerta de conformidad falla ante una ruta no declarada.
-- Respecto del original, fija por digest las 17 imágenes oficiales de `php/containers.json`, usa imágenes propias para Nextcloud, Borg y el proxy Caddy, y agrega los contenedores comunitarios «ollama», «ollama-rocm» y «speech» de «IA».
+- Respecto del original, fija por digest las 17 imágenes oficiales de `php/containers.json`, usa imágenes propias para Nextcloud, Borg y el proxy Caddy, y agrega los contenedores comunitarios «ollama» y «speech» de «IA».
 - Publica las versiones de la suite desde `main` con `.github/workflows/aps-release.yml`: construye las imágenes propias y el paquete, publica la candidata como versión previa y la deja como «Latest» después de que pasa la prueba de aceptación en una máquina Debian 12 limpia; una candidata que no pasa se retira junto con su etiqueta.
 
 ## Estructura
@@ -30,7 +30,7 @@ gestion-aio/
 ├── Containers/                imágenes de los contenedores de AIO
 ├── app/                       aplicación de Nextcloud del original con el enlace de acceso a AIO
 ├── aps/                       la capa APS: arranque, Provisionador, compuertas, servicio de nombres, marca, tema y publicación
-├── community-containers/      contenedores comunitarios de AIO; APS agrega ollama, ollama-rocm y speech
+├── community-containers/      contenedores comunitarios de AIO; APS agrega ollama y speech
 ├── docs/                      ADR y guías para agentes, en inglés
 ├── manual-install/            instalación manual con Docker Compose, del original
 ├── nextcloud-aio-helm-chart/  chart de Helm, del original
@@ -81,7 +81,7 @@ Una versión se publica desde `main` con `.github/workflows/aps-release.yml`, si
 
 3. Sigue la ejecución en GitHub Actions: el flujo publica la candidata como versión previa, la deja como «Latest» después de que pasa sus comprobaciones y, si no pasa, la retira junto con su etiqueta para volver a publicar la misma versión.
 
-Un pull request que cambia el arranque, el Provisionador, las imágenes o la página de AIO publica además una versión de prueba, `v0.0.0-ci.<ejecución>`.
+Un pull request que cambia el arranque, el Provisionador, las imágenes o la página de AIO construye las imágenes y comprueba el modelo de voz. Solo si su rama empieza por `group/` publica además una versión de prueba, `v0.0.0-ci.<ejecución>`, y la prueba en máquinas limpias.
 
 ## Documentación
 

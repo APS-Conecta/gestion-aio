@@ -298,6 +298,12 @@ EOF
     || die "no se pudo activar la actualización nocturna de las aplicaciones. Revisa: systemctl status aps-apps.timer"
 }
 
+# «sudo aps-conecta», the repair command: the launcher alone stays on the server; what it runs ships in the
+# mastercontainer's image.
+install_command() {
+  install -m 0755 "$INSTALL_DIR/command/launcher.sh" /usr/local/sbin/aps-conecta
+}
+
 # The link carries the wizard's secret: it goes to this console only.
 print_link() {
   say ""
@@ -337,6 +343,7 @@ main() {
   start_provisionador
   start_address_timer
   start_apps_timer
+  install_command
   print_link
 }
 

@@ -27,6 +27,9 @@
                 "OLLAMA_MEMORY_LIMIT"
             ],
             "memory_limit": "%OLLAMA_MEMORY_LIMIT%",
+            "devices": [
+                "/dev/dri"
+            ],
             "enable_nvidia_gpu": true
         }
     ]

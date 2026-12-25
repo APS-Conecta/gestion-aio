@@ -20,14 +20,18 @@ CONTRIBUTING.md removed: upstream's contributing guide gives way to the org's Co
 .github/workflows/aps-release.yml APS release pipeline: our five images, the Speech model image checked on amd64 and arm64, the bundle, test pre-releases, the bootstrap and staging-certificate proofs, and releases made «Latest» once their candidate passed
 .github/workflows/aps-name-service.yml APS name service: the production deployment, from main only
 .github/workflows/aps-name-release.yml APS name release: frees a DEIS code's name and its records
+.github/workflows/aps-upstream.yml APS upstream merge: the nightly pull request that brings in AIO's newest patch tag
 .github/workflows/aps-agent-rules.yml the org's shared agent rules check, rendered from APS-Conecta/.github with the block in AGENTS.md
 .github/workflows/aps-voice-check.yml the org's shared voice check, pinned by commit, over the paths that hold text a person reads
 .github/workflows/watchtower-update.yml adds explicit least-privilege workflow permissions to satisfy code-scanning policy
-community-containers/ollama/ «IA»: Ollama, pinned by digest, one request at a time under the memory cap the Provisionador derives, serving the Model's 8192-token context, with AIO's NVIDIA switch and no render device, so a GPU «Revisar» does not count stays out of the engine
-community-containers/ollama-rocm/ «IA»: the same engine on a dedicated AMD GPU, Ollama's ROCm image pinned by digest at the standard image's version, with /dev/kfd and /dev/dri
+community-containers/ollama/ «IA»: Ollama, pinned by digest, one request at a time under the memory cap the Provisionador derives, serving the Model's 8192-token context, with the GPU AIO's switches pass
 community-containers/speech/ «IA»: the Speech model, our own image each release pins beside Ollama's, CPU only with its threads capped and under the memory cap the Provisionador derives, on servers with 14 GiB or more; no volume of its own to back up
 community-containers/caddy/caddy.json the reverse proxy is our thin Caddy image, pinned per release, with the name service's acme-dns credential and the ACME directory; Spanish display name
+Containers/mastercontainer/Dockerfile the image ships what «sudo aps-conecta» runs (aps/command/)
+Containers/mastercontainer/start.sh a server already set up starts without internet, so the repair command works then
 Containers/mastercontainer/headers.Caddyfile AIO's page serves its own fonts: its CSP allows fonts from itself
+Containers/mastercontainer/internal.Caddyfile AIO's page on port 8080 presents the suite's own certificate under the suite's name, where HSTS refuses a self-signed one
+php/domain-validator.php hands that Caddy the suite's certificate, which the Caddy front keeps renewed
 php/containers.json official images pinned by digest to upstream v14.4.3's set; Nextcloud and Borg are our thin images; Spanish display names
 php/containers-schema.json an image_tag may be a sha256 digest pin; a memory_limit caps a container's memory
 php/src/Container/Container.php a container carries its memory_limit

@@ -101,6 +101,17 @@ def reopen(install, *names):
             install["steps"][name] = {"status": "pending"}
 
 
+def match_steps(install):
+    """The install's record holds this release's steps: one an earlier release ran and this one no longer has leaves it,
+    and one this release adds is to run, also in an install the earlier release began, which is at «Listo» no more."""
+    for name in install["steps"].keys() - STEPS.keys():
+        del install["steps"][name]
+    for name in STEPS:
+        if name not in install["steps"]:
+            install["steps"][name] = {"status": "pending"}
+            install["listo"] = False
+
+
 def set_upgrade(install, version):
     """The one command's upgrade of an installed server (provisionador.py upgrade): every step that is not owned runs
     again, as at the install; an owned one keeps its green, for its state is the suite's own pages' now."""
@@ -191,6 +202,10 @@ def run(state, context):
         record(state, name, "running")
         found = problems(step.run, context)
         record(state, name, "failed" if found else "green", found)
+        if name == "local_ai" and context.ai and not found:
+            # The new pick is written: a later rerun keeps the admin's Model. With «IA» off nothing wrote it.
+            with state.change() as s:
+                s["install"].pop("repick", None)
     if not green(state.read()["install"]):
         return
     log(state, CHECK)
@@ -201,6 +216,11 @@ def run(state, context):
         install = s["install"]
         install["listo"] = green(install)
         if install["listo"]:
+            # A first install's first «Listo» alone: an earlier release logged it and left no record.
+            if not context.upgrade and all(
+                line["text"] != LISTO for line in install.get("log", [])
+            ):
+                s.setdefault("sheet_pending", True)
             add_line(install, LISTO)
 
 
