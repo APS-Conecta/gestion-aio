@@ -1,0 +1,1 @@
+Administración: «IA» ejecuta un lector de documentos que usa hasta 1 GiB de memoria. En un servidor de 13 o 15 GiB sin tarjeta gráfica, «Revisar» ya no ofrece Gemma 4 E4B; si lo tienes en uso, sigue.

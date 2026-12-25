@@ -1773,6 +1773,7 @@ class ReleaseBundle(unittest.TestCase):
             ("gestion-nextcloud", "1"),
             ("gestion-caddy", "2"),
             ("gestion-speech", "3"),
+            ("gestion-reader", "6"),
             ("gestion-borgbackup", "4"),
             ("gestion-address", "5"),
         )
@@ -1920,7 +1921,7 @@ class ReleaseWorkflowGate(unittest.TestCase):
     WORKFLOW = REPO / ".github" / "workflows" / "aps-release.yml"
     BUILDER = REPO / "aps" / "release" / "build-image.sh"
     PUBLISH = (
-        "needs: [images, release, bootstrap, host-checks, speech, acceptance, acceptance-upgrade]\n"
+        "needs: [images, release, bootstrap, host-checks, speech, reader, acceptance, acceptance-upgrade]\n"
         "    if: inputs.version != ''\n"
     )
 
@@ -2012,7 +2013,7 @@ class ReleaseWorkflowGate(unittest.TestCase):
 
     BLOCK_NEEDS = (
         "needs: # the checks of the candidate\n"
-        "      - images\n      - release\n      - bootstrap # on a fresh runner\n      - host-checks\n      - speech\n"
+        "      - images\n      - release\n      - bootstrap # on a fresh runner\n      - host-checks\n      - speech\n      - reader\n"
         "      # the clean machine's own two\n"
         "      - acceptance\n      - acceptance-upgrade\n"
         "    if: inputs.version != ''\n"
@@ -2030,7 +2031,7 @@ class ReleaseWorkflowGate(unittest.TestCase):
                 "block, on the key's line",
                 block.replace(
                     "needs: # the checks of the candidate",
-                    "needs: # images, release, bootstrap, host-checks, speech, acceptance, acceptance-upgrade",
+                    "needs: # images, release, bootstrap, host-checks, speech, reader, acceptance, acceptance-upgrade",
                 ),
             ),
             (
@@ -2157,14 +2158,16 @@ class ReleaseWorkflowGate(unittest.TestCase):
         )
         self.assertEqual(code, 0, out)
 
-    def test_latest_before_the_speech_model_image_s_checks_passed_fails_naming_them(
-        self,
-    ):
-        code, out = self.gate(self.PUBLISH, self.PUBLISH.replace(" speech,", ""))
-        self.assertEqual(code, 1, out)
-        self.assertIn(
-            "publish makes a release «Latest» without waiting for speech", out
-        )
+    def test_latest_before_an_image_s_own_checks_passed_fails_naming_them(self):
+        for job in ("speech", "reader"):
+            with self.subTest(job):
+                code, out = self.gate(
+                    self.PUBLISH, self.PUBLISH.replace(f" {job},", "")
+                )
+                self.assertEqual(code, 1, out)
+                self.assertIn(
+                    f"publish makes a release «Latest» without waiting for {job}", out
+                )
 
     def test_latest_before_a_later_attaching_job_fails_naming_it(self):
         """Whatever attaches files to the release — none does today, the acceptance run's screenshots were the
@@ -2273,7 +2276,7 @@ class ReleaseWorkflowGate(unittest.TestCase):
 
     MOVE_CI = "  move-ci:\n"
     MOVE_CI_NEEDS = (
-        "    needs: [images, release, bootstrap, host-checks, speech, certificate, acceptance, acceptance-restore]\n"
+        "    needs: [images, release, bootstrap, host-checks, speech, reader, certificate, acceptance, acceptance-restore]\n"
         "    if: github.event_name == 'schedule'\n"
     )
 
@@ -2825,6 +2828,28 @@ class CiQueueGate(unittest.TestCase):
                     )
                 self.assertEqual(r.returncode == 0, green, f"{name}: {body}")
 
+    def test_only_the_jobs_that_wait_may_ask_github_about_a_turns_holder(self):
+        """A waiter asks GitHub whether the job that holds the turn has ended (#554): its job reads the runs with
+        its own token, and so does each job that calls the workflow it is in, or GitHub refuses the whole run.
+        """
+        jobs = runpy.run_path(str(GATES / "release.py"))["jobs"]
+        for name in ("aps-acceptance.yml", "aps-release.yml"):
+            text = (REPO / ".github" / "workflows" / name).read_text(encoding="utf-8")
+            for job, parts in jobs(text).items():
+                takes = [
+                    step
+                    for step in parts["text"].split("\n      - ")
+                    if "queue.sh take" in step
+                ]
+                calls = "uses: ./.github/workflows/aps-acceptance.yml" in parts["text"]
+                self.assertEqual(
+                    re.findall(r"(?m)^      actions: (\w+)", parts["text"]),
+                    ["read"] if takes or calls else [],
+                    f"{name}: {job}",
+                )
+                for step in takes:
+                    self.assertIn("GH_TOKEN: ${{ github.token }}", step, job)
+
     def test_a_deploy_without_the_turn_fails(self):
         code, out = self.gate(
             {
@@ -2912,6 +2937,7 @@ class CiQueueGate(unittest.TestCase):
             "        timeout-minutes: 60 # the turn job took it: this waits only when that turn expired or this job alone is re-run\n"
             "        env:\n"
             "          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}\n"
+            "          GH_TOKEN: ${{ github.token }}\n"
             '        run: aps/name-service/queue.sh take "$JOB" 200'
         )
         code, out = self.gate(
@@ -3536,6 +3562,7 @@ class BootstrapRefusals(unittest.TestCase):
                 "systemctl enable --now aps-provisionador.service": (0, ""),
                 "systemctl disable --now aps-address.timer": (0, ""),
                 "systemctl enable --now aps-apps.timer": (0, ""),
+                "systemctl enable aps-model.service": (0, ""),
                 "python3 @DIR@/gestion/provisionador/provisionador.py link": (0, ""),
             },
             holds=(
@@ -3550,6 +3577,13 @@ class BootstrapRefusals(unittest.TestCase):
             calls,
         )
         self.assertNotIn("systemctl enable --now aps-address.timer", calls)
+        self.assertEqual(calls.count("systemctl enable aps-model.service"), 1, out)
+        unit = (self.server / "units/aps-model.service").read_text(encoding="utf-8")
+        for line in (
+            f"ExecStart=/usr/bin/python3 {self.server}/gestion/provisionador/provisionador.py fit-model",
+            "WantedBy=multi-user.target",
+        ):
+            self.assertIn(line, unit.splitlines())
 
     def test_a_server_whose_release_is_unknown_retakes_the_installation(self):
         _code, out, calls, _made = self.bootstrap(

@@ -7,7 +7,9 @@ declare(strict_types=1);
 
 use OCA\ApsSuite\Migration\Settings;
 
-// The antivirus deletes what its background scan finds infected: AIO's start sets its infected-file action to only_log.
-return static function (Settings $settings): void {
+// The antivirus deletes what its background scan finds infected: upstream's start sets its infected-file action to
+// only_log. On the Safety list: every run sets it again, so the step always answers false.
+return static function (Settings $settings): bool {
 	$settings->enforceApp('files_antivirus', 'av_infected_action', 'delete');
+	return false;
 };

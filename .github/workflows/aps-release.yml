@@ -1,12 +1,12 @@
 # SPDX-FileCopyrightText: 2026 APS Conecta
 # SPDX-License-Identifier: AGPL-3.0-or-later
-# A test build, on a pull request from a group/ branch, a nightly run of main or a dispatch without a version: our five images built from the release commit, the
+# A test build, on a pull request from a group/ branch, a nightly run of main or a dispatch without a version: our seven images built from the release commit, the
 # official images checked against upstream's v14.4.3 set, the bundle and the pre-release v0.0.0-ci.<run>; then the
 # bootstrap is run from that pre-release on fresh runners and in the clean-machine acceptance run, which then restores
 # a backup onto a new server in a run of its own (a test build's alone, for a release's would take another production
 # certificate), the thin Caddy
-# image gets a staging certificate through the name service's CI deployment, and the Speech model image is checked
-# through its HTTP API on amd64 and on arm64. A release, dispatched from main with a new version (gh workflow run aps-release.yml --ref main -f version=v1.0.0),
+# image gets a staging certificate through the name service's CI deployment, and the Speech model and reader images
+# are checked through their HTTP APIs on amd64 and on arm64. A release, dispatched from main with a new version (gh workflow run aps-release.yml --ref main -f version=v1.0.0),
 # needs no other step. Its candidate, built the same way for production's name service and Let's Encrypt with no
 # staging root, is published as a pre-release kept from «Latest»; the same checks run on it, the acceptance run with
 # a real certificate for the production name of one of the register's hidden cut establishments (aps/deis/). Only once every
@@ -15,7 +15,7 @@
 # The same job then moves the mastercontainer's stable channel to the release, and AIO's nightly job moves every server
 # that follows it; no other job moves stable. Only the nightly test build's move-ci job moves ci, once every check of that
 # build passed. A candidate that did not pass is withdrawn with its tag.
-# Any other pull request runs the quick checks alone, the images' build and the Speech model image's: it publishes no
+# Any other pull request runs the quick checks alone, the images' build and the Speech model and reader images': it publishes no
 # pre-release and takes no turn on the name service's CI deployment. Reviewed pull requests are tested as a group: a
 # branch group/<n> with the reviewed heads merged in order, one pull request for it and, once it is green, each member
 # merged in the same order and the group's pull request closed without merging.
@@ -42,6 +42,7 @@ on:
       - aps/theme/**
       - community-containers/**
       - community-containers/caddy/**
+      - community-containers/reader/**
       - community-containers/speech/**
       - Containers/mastercontainer/**
       - php/**
@@ -71,6 +72,7 @@ env:
   CADDY: ghcr.io/aps-conecta/gestion-caddy
   SPEECH: ghcr.io/aps-conecta/gestion-speech
   ADDRESS: ghcr.io/aps-conecta/gestion-address
+  READER: ghcr.io/aps-conecta/gestion-reader
 
 jobs:
   images:
@@ -89,6 +91,7 @@ jobs:
       caddy: ${{ steps.caddy.outputs.pinned }}
       speech: ${{ steps.speech.outputs.pinned }}
       address: ${{ steps.address.outputs.pinned }}
+      reader: ${{ steps.reader.outputs.pinned }}
     steps:
       - name: Name the build (on a pull request, its commit is the merge preview); a release is a new version of main
         id: release
@@ -189,7 +192,19 @@ jobs:
         run: |
           pinned="$(aps/release/build-image.sh "$ADDRESS" aps/images/address/Dockerfile aps/images/address "$TAG" "$COMMIT")"
           echo "pinned=$pinned" >> "$GITHUB_OUTPUT"
-      - name: Build the mastercontainer with our Nextcloud, Borg, Caddy, Speech model and address images pinned, and the brand on AIO's page
+      - name: Build the reader image for amd64 and arm64, whose Tesseract installs under QEMU
+        id: reader
+        env:
+          TAG: ${{ steps.release.outputs.tag }}
+          COMMIT: ${{ steps.release.outputs.commit }}
+        run: |
+          aps/release/ubuntu-mirrors.sh
+          sudo apt-get -qq update
+          sudo apt-get -qq install -y qemu-user-static
+          pinned="$(aps/release/build-image.sh "$READER" aps/images/reader/Dockerfile aps/images/reader "$TAG" "$COMMIT" \
+            linux/amd64,linux/arm64)"
+          echo "pinned=$pinned" >> "$GITHUB_OUTPUT"
+      - name: Build the mastercontainer with our Nextcloud, Borg, Caddy, Speech model, reader and address images pinned, and the brand on AIO's page
         id: mastercontainer
         env:
           TAG: ${{ steps.release.outputs.tag }}
@@ -199,18 +214,20 @@ jobs:
           PINNED_CADDY: ${{ steps.caddy.outputs.pinned }}
           PINNED_SPEECH: ${{ steps.speech.outputs.pinned }}
           PINNED_ADDRESS: ${{ steps.address.outputs.pinned }}
+          PINNED_READER: ${{ steps.reader.outputs.pinned }}
         run: |
           pin() { # <containers file> <image@digest>: the image's image_tag becomes its digest
             jq --arg image "${2%@*}" --arg digest "${2#*@}" \
               '(.aio_services_v1[] | select(.image == $image) | .image_tag) = $digest' "$1" > "$RUNNER_TEMP/pinned.json"
             mv "$RUNNER_TEMP/pinned.json" "$1"
-            [ "$(jq -r --arg image "${2%@*}" '[.aio_services_v1[] | select(.image == $image) | .image_tag] | join(" ")' "$1")" = "${2#*@}" ]
+            [ "$(jq -r --arg image "${2%@*}" '[.aio_services_v1[] | select(.image == $image) | .image_tag] | unique | join(" ")' "$1")" = "${2#*@}" ]
           }
           pin php/containers.json "$PINNED_NEXTCLOUD"
           pin php/containers.json "$PINNED_BORGBACKUP"
           pin community-containers/caddy/caddy.json "$PINNED_CADDY"
           pin community-containers/speech/speech.json "$PINNED_SPEECH"
           pin community-containers/caddy/caddy.json "$PINNED_ADDRESS"
+          pin community-containers/reader/reader.json "$PINNED_READER"
           aps/release/brand.sh
           pinned="$(aps/release/build-image.sh "$MASTERCONTAINER" Containers/mastercontainer/Dockerfile . "$TAG" "$COMMIT")"
           echo "pinned=$pinned" >> "$GITHUB_OUTPUT"
@@ -256,11 +273,12 @@ jobs:
           PINNED_NEXTCLOUD: ${{ needs.images.outputs.nextcloud }}
           PINNED_CADDY: ${{ needs.images.outputs.caddy }}
           PINNED_SPEECH: ${{ needs.images.outputs.speech }}
+          PINNED_READER: ${{ needs.images.outputs.reader }}
           PINNED_BORGBACKUP: ${{ needs.images.outputs.borgbackup }}
           PINNED_ADDRESS: ${{ needs.images.outputs.address }}
         run: |
           aps/release/package.sh "$TAG" "$PINNED_MASTERCONTAINER" "$PINNED_NEXTCLOUD" "$PINNED_CADDY" "$PINNED_SPEECH" \
-            "$PINNED_BORGBACKUP" "$PINNED_ADDRESS" dist
+            "$PINNED_READER" "$PINNED_BORGBACKUP" "$PINNED_ADDRESS" dist
       - name: Publish the pre-release, kept from «Latest»
         env:
           GH_TOKEN: ${{ github.token }}
@@ -393,6 +411,7 @@ jobs:
         round: [1, 2, 3, 4]
     permissions:
       contents: read
+      actions: read # whether the job that holds the CI queue's turn has ended
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -400,7 +419,42 @@ jobs:
       - name: Wait for the turn, and leave the wait to the next round when it has not come (124)
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
         run: timeout 340m aps/name-service/queue.sh take certificate 30 || [ $? -eq 124 ]
+
+  reader:
+    name: The reader image on ${{ matrix.arch }}, through its HTTP API
+    needs: images
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: read
+    env:
+      READER_IMAGE: ${{ needs.images.outputs.reader }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: aps/images/reader
+          persist-credentials: false
+      - name: Pull the image the release built, for this runner's architecture
+        env:
+          ARCH: ${{ matrix.arch }}
+          TOKEN: ${{ github.token }}
+        run: |
+          printf '%s' "$TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          docker pull --quiet "$READER_IMAGE"
+          [ "$(docker image inspect --format '{{.Architecture}}' "$READER_IMAGE")" = "$ARCH" ]
+      - name: Each format, a law, scans, what cannot be read, nothing left behind, no network, and what a page costs
+        run: python3 -I aps/images/reader/test_reader.py
 
   certificate:
     name: A staging certificate through the name service, with no open port
@@ -411,6 +465,7 @@ jobs:
     timeout-minutes: 240
     permissions:
       contents: read
+      actions: read # whether the job that holds the CI queue's turn has ended
       packages: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -418,11 +473,13 @@ jobs:
           persist-credentials: false
       # Every run shares the one CI deployment: only runs that deploy the same service deploy and prove at once. The
       # queue is the name service's own turns (aps/name-service/queue.sh), not a GitHub concurrency group, which keeps
-      # only one pending job and lets a newer waiter cancel the older one (#181); a turn a dead run leaves behind expires.
+      # only one pending job and lets a newer waiter cancel the older one (#181); a turn a dead run leaves behind is
+      # given back by a waiter, or expires.
       - name: Take the CI queue's turn anew, for the proof
         timeout-minutes: 180 # certificate-turn took it: this waits only when that turn expired or this job alone is re-run
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
         run: aps/name-service/queue.sh take certificate 60
       # Right before the proof, so another PR's deployment has the least time to replace it.
       - name: Deploy the name service's CI deployment, gestion-nombres-ci.apsconecta.workers.dev, from this commit
@@ -466,6 +523,7 @@ jobs:
     needs: [images, release]
     permissions:
       contents: read
+      actions: read # whether the job that holds the CI queue's turn has ended
       packages: write
     uses: ./.github/workflows/aps-acceptance.yml
     with:
@@ -479,6 +537,7 @@ jobs:
     if: inputs.version != ''
     permissions:
       contents: read
+      actions: read # whether the job that holds the CI queue's turn has ended
       packages: write
     uses: ./.github/workflows/aps-acceptance.yml
     with:
@@ -493,6 +552,7 @@ jobs:
     if: inputs.version == ''
     permissions:
       contents: read
+      actions: read # whether the job that holds the CI queue's turn has ended
       packages: write
     uses: ./.github/workflows/aps-acceptance.yml
     with:
@@ -560,7 +620,7 @@ jobs:
 
   publish:
     name: The candidate becomes the release «Latest» once every check passed, and the one command installs it
-    needs: [images, release, bootstrap, host-checks, speech, acceptance, acceptance-upgrade]
+    needs: [images, release, bootstrap, host-checks, speech, reader, acceptance, acceptance-upgrade]
     if: inputs.version != ''
     runs-on: ubuntu-24.04
     permissions:
@@ -612,7 +672,7 @@ jobs:
 
   move-ci:
     name: A green nightly build of main becomes the ci channel, which the test server takes in its own night
-    needs: [images, release, bootstrap, host-checks, speech, certificate, acceptance, acceptance-restore]
+    needs: [images, release, bootstrap, host-checks, speech, reader, certificate, acceptance, acceptance-restore]
     if: github.event_name == 'schedule'
     runs-on: ubuntu-24.04
     permissions:

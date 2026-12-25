@@ -8,8 +8,10 @@ whose Nextcloud does not start until the restart brings the suite back with that
 Nextcloud never starts restarts it once too, restores no copy and leaves «La suite no pudo volver a iniciar» with the
 repair command, for whoever opens the address hours later and also after the front itself starts again. The suite comes
 back once repaired, and the page's state goes. The server remembers the release and the last night's backup, and has no
-image of the suite but the ones it runs (#420). The front is the same container since before both nights. No page says
-«Nextcloud»."""
+image of the suite but the ones it runs (#420). The first of the two nights has updates on and the channel's release
+marked as failed on the server: it makes its backup and updates nothing (#421), and the mark stays for 95-reboot. While
+the registry has no such channel, the night cannot read it and updates nothing either. The front is the same container
+since before both nights. No page says «Nextcloud»."""
 
 import os
 import re
@@ -22,7 +24,18 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from browser import NIGHT, chromium, fonts, machine, release_before, suite_name, tls
+from browser import (
+    NIGHT,
+    chromium,
+    failed_mark,
+    fonts,
+    images,
+    machine,
+    mark_failed,
+    release_before,
+    suite_name,
+    tls,
+)
 from playwright.sync_api import Error
 
 evidence = Path(os.environ["EVIDENCE"])
@@ -33,6 +46,8 @@ FAILED = "La suite no pudo volver a iniciar"
 DOWN = "La suite no está disponible"
 COMMAND = "sudo aps-conecta"
 RESTART = "Restarting the suite, once"  # daily-backup.sh's line in its log
+HELD = "The channel names the release that failed on this server"  # and its line of a night that skips it
+UPDATING = NIGHT.replace("START_CONTAINERS", "AUTOMATIC_UPDATES")
 STARTED = "sudo docker inspect --format '{{.State.StartedAt}}' nextcloud-aio-caddy"
 STATE = "sudo docker exec nextcloud-aio-caddy sh -c 'cat /data/aps-night.json 2> /dev/null || true'"
 USUAL = timedelta(minutes=45)  # the page's WINDOW
@@ -43,6 +58,14 @@ DATA = (
     "'{{range .Mounts}}{{if eq .Destination \"/mnt/ncdata\"}}{{.Source}}{{end}}{{end}}' "
     + NEXTCLOUD
 )
+
+
+def digest_of(tag):
+    """The digest the night reads for that tag of the mastercontainer's image, "" when the registry has no such tag."""
+    return machine(
+        "sudo docker exec --user www-data nextcloud-aio-mastercontainer php "
+        f"/var/www/docker-aio/php/src/Cron/ChannelDigest.php {image} {tag} || true"
+    ).strip()
 
 
 def wait_for_the_suite(minutes):
@@ -89,7 +112,7 @@ def page_says(browser, hours=0, shot=None):
         context.close()
 
 
-def night(browser, name, repaired):
+def night(browser, name, repaired, command=NIGHT):
     """AIO's night, whose Nextcloud does not start, or not until the night's restart when `repaired`: what the page said
     meanwhile, in a browser whose clock is hours behind."""
     machine(f"sudo touch '{fault}'")
@@ -97,7 +120,7 @@ def night(browser, name, repaired):
     log = evidence / f"night-{name}.txt"
     with log.open("w", encoding="utf-8") as out:
         job = subprocess.Popen(
-            [os.environ["MACHINE"], NIGHT], stdout=out, stderr=subprocess.STDOUT
+            [os.environ["MACHINE"], command], stdout=out, stderr=subprocess.STDOUT
         )
         while job.poll() is None:
             if repaired and RESTART in log.read_text(encoding="utf-8"):
@@ -118,10 +141,19 @@ def night(browser, name, repaired):
         problems.append("the backup container last did something else than a backup")
     if machine(STARTED) != before:
         problems.append("AIO's night restarted the Caddy front")
+    if (HELD in printed) != (command == UPDATING):
+        problems.append(f"the night «{name}» did not say as expected: {HELD}")
     return said
 
 
 problems = []
+image, channel = (
+    machine(
+        "sudo docker inspect --format '{{.Config.Image}}' nextcloud-aio-mastercontainer"
+    )
+    .strip()
+    .rsplit(":", 1)
+)
 before = machine(STARTED)
 fault = f"{machine(DATA).strip()}/install.failed"
 with chromium() as browser:
@@ -135,8 +167,18 @@ with chromium() as browser:
     wait_for_the_suite(10)
 
     began = datetime.now().astimezone() - timedelta(minutes=1)  # two clocks differ
-    said = night(browser, "repaired", True)
+    pinned = machine(f"grep -m 1 '^{image}@' /opt/aps-conecta/gestion/images.lock")
+    release = pinned.strip().partition("@")[2]
+    if (read := digest_of(os.environ["TAG"])) != release:
+        problems.append(f"the server reads {read!r} for its own release, not {release}")
+    ran, mark = images(), digest_of(channel) or release
+    mark_failed(mark)
+    said = night(browser, "repaired", True, UPDATING)
     wait_for_the_suite(2)
+    if (now := images()) != ran:
+        problems.append(f"the failed release's night changed the images: {ran} → {now}")
+    if failed_mark() != mark:
+        problems.append("the night lost the mark of the release that failed")
     hours = {
         hour for text in said for hour in re.findall(r"hacia las (\d\d:\d\d)", text)
     }
@@ -181,5 +223,6 @@ release_before(os.environ["TAG"])
 print(
     f"{suite} showed «{MAINTENANCE}» through a night that needed one restart, and «{FAILED}» with the command after one "
     "that stayed down; the suite came back with the command, no copy was restored, "
-    "and the server remembers its release with the last backup"
+    "the server remembers its release with the last backup, and the night with the channel's release marked as failed "
+    "updated nothing"
 )

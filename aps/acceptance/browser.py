@@ -284,6 +284,26 @@ def release_before(version):
     return images
 
 
+# In AIO's mastercontainer: the release that failed on this server (Containers/mastercontainer/release-before.sh).
+FAILED_RELEASE = "/mnt/docker-aio-config/release-before/failed"
+
+
+def mark_failed(digest):
+    """Marks the release with that mastercontainer digest as failed on the server, as going back from it does."""
+    machine(
+        "sudo docker exec --interactive nextcloud-aio-mastercontainer "
+        f"sh -c 'mkdir -p {posixpath.dirname(FAILED_RELEASE)} && cat > {FAILED_RELEASE}'",
+        f"{digest}\n",
+    )
+
+
+def failed_mark():
+    """The digest of the release marked as failed on the server, "" with none."""
+    return machine(
+        f"sudo docker exec nextcloud-aio-mastercontainer sh -c 'cat {FAILED_RELEASE} 2> /dev/null || true'"
+    ).strip()
+
+
 def suite_name():
     """The suite's name, which «Dirección» claimed: AIO's domain."""
     name = aio_config().get("domain")

@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # The suite «Instalar» started runs at the name «Dirección» claimed: AIO started exactly the core, our Caddy image as
 # the reverse proxy, the address container and the chosen components (Talk's recording server among them when AIO's switch for it is on;
-# 70-talk checks the switch follows the hardware) and «IA»'s community container when the wizard has it on
+# 70-talk checks the switch follows the hardware) and «IA»'s community containers when the wizard has it on
 # (17-install ticks it; an upgrade from a release that installed it keeps it, which 18-upgrade checks), each from an
 # image the release pins by digest — ours in images.lock, a community container's in its own definition, which the
 # release's mastercontainer holds — and every one runs, healthy where it has a health check. The machine's memory
@@ -18,6 +18,10 @@ aio='sudo docker exec nextcloud-aio-mastercontainer cat /mnt/docker-aio-config/d
 # release that installed it left it on at an upgrade (18-upgrade): Ollama's.
 [ "$("$MACHINE" sudo cat /var/lib/aps-conecta/provisionador/state.json | jq -r '.ai // false')" != true ] \
   || chosen+=(nextcloud-aio-ollama)
+# Beside it, the Speech model and the reader where AIO lists them: 83-speech and 86-reader check that it should.
+listed=" $("$MACHINE" "$aio" | jq -r '.aio_community_containers // ""') "
+[[ "$listed" != *" speech "* ]] || chosen+=(nextcloud-aio-speech)
+[[ "$listed" != *" reader "* ]] || chosen+=(nextcloud-aio-reader nextcloud-aio-reader-parser)
 lock="$("$MACHINE" cat /opt/aps-conecta/gestion/images.lock)"
 # A community container's image is pinned by digest in its own definition, which the release's mastercontainer holds.
 community() { # <container>: the image@digest its community container definition pins
