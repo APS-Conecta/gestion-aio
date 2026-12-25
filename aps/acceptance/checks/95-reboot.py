@@ -16,8 +16,8 @@ Readings finish, then ends the window so the Run stops between two steps with no
 reboot would wait out its stuck time), and the reboot interrupts it there; once the suite answers again the Model
 answers a fresh Review and the interrupted Edition finishes and is published once, whole. An upgrade below the minimum
 server «IA» needs kept «IA local» as the previous release ran it — the connector, with no «IA» installed — and «IA»'s
-part of this check rests, nothing asking for «IA»'s admin settings. It runs last: the reboot ends hardware.sh's
-sampler, whose peaks cover every stage before it."""
+part of this check rests, nothing asking for «IA»'s admin settings. Only 96-lost-card, which reads AIO's page as the
+reboot leaves it, runs after it: the reboot ends hardware.sh's sampler, whose peaks cover every stage before it."""
 
 import json
 import os
