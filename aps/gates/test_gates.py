@@ -1243,21 +1243,36 @@ namespace {
     final class Docker {
         public static array $case;
         public static bool $card = false;
+        public static array $running = []; // the labels of the container that runs
+        public static array $made = [];
     }
     Docker::$case = json_decode($case, true);
+    readonly class Answer implements Psr\Http\Message\ResponseInterface {
+        public function __construct(private string $body = '') {}
+        public function getBody() { return $this->body; }
+    }
     readonly class Aio extends AIO\Docker\DockerActionManager {
         protected function sendHttpRequest(string $method, string $url, array $options = []): Psr\Http\Message\ResponseInterface {
+            if ($method === 'GET') { // the containers that run and have every label asked for
+                parse_str(parse_url($url, PHP_URL_QUERY), $query);
+                $asked = json_decode($query['filters'], true)['label'];
+                return new Answer(json_encode(array_diff($asked, array_keys(Docker::$running)) === [] ? [['Id' => 'c']] : []));
+            }
             $call = $method === 'DELETE' ? 'delete' : (str_ends_with($url, '/start') ? 'start' : 'create');
             if ($call === 'create') {
                 $host = $options['json']['HostConfig'];
                 Docker::$card = isset($host['Runtime']) || isset($host['DeviceRequests']) || isset($host['GroupAdd'])
                     || in_array('/dev/dri', array_column($host['Devices'] ?? [], 'PathOnHost'), true);
+                Docker::$made = $options['json']['Labels'];
             }
             echo $call, $call !== 'delete' && Docker::$card ? ' with the card' : '', "\n";
             if (in_array($call, Docker::$case['refused'], true) && (Docker::$card || Docker::$case['always'])) {
                 throw new GuzzleHttp\Exception\RequestException('refused', 500);
             }
-            return new class implements Psr\Http\Message\ResponseInterface {};
+            if ($call === 'start') {
+                Docker::$running = Docker::$made;
+            }
+            return new Answer();
         }
     }
     $new = fn(string $class) => (new ReflectionClass($class))->newInstanceWithoutConstructor();
@@ -1273,20 +1288,30 @@ namespace {
     } catch (Exception $e) {
         echo $e->getMessage(), "\n";
     }
+    if (Docker::$case['page']) {
+        echo $aio->RunsWithoutCard() ? 'the page: without the card' : 'the page: the settings', "\n";
+    }
 }
 """
 
     def aio(
-        self, *refused, devices=("/dev/dri",), nvidia=False, always=False, given=True
+        self,
+        *refused,
+        devices=("/dev/dri",),
+        nvidia=False,
+        always=False,
+        given=True,
+        page=False,
     ):
         """What AIO asks of Docker, and says, for a container with these devices; `given`, whether AIO's own settings
-        have the server's card."""
+        have the server's card; `page`, whether to end with what AIO's page then says of the card."""
         case = {
             "given": given,
             "refused": refused,
             "devices": devices,
             "nvidia": nvidia,
             "always": always,
+            "page": page,
         }
         r = subprocess.run(
             ["php", "-r", self.PHP, "--", str(REPO), json.dumps(case)],
@@ -1320,6 +1345,19 @@ namespace {
 
     def test_the_card_stays_while_docker_takes_it(self):
         self.assertEqual(self.aio(), ["create with the card", "start with the card"])
+
+    def test_aio_s_page_reads_from_docker_whether_the_suite_runs_without_the_card(self):
+        for name, says, refused, case in (
+            ("not started with it", "without the card", ["start"], {}),
+            ("not created with it", "without the card", ["create"], {"nvidia": True}),
+            ("the card is there", "the settings", [], {}),
+            ("AIO gives no card", "the settings", [], {"given": False}),
+            ("nothing runs", "the settings", ["start"], {"always": True}),
+        ):
+            with self.subTest(name):
+                self.assertEqual(
+                    self.aio(*refused, page=True, **case)[-1], f"the page: {says}"
+                )
 
     def test_a_refusal_the_card_does_not_explain_is_still_an_error(self):
         self.assertEqual(
@@ -1446,10 +1484,10 @@ esac""",
             self.assertIn(line, service.splitlines())
 
 
-class AddressBesideCaddy(unittest.TestCase):
+class AioStart(unittest.TestCase):
     """The address container comes with Caddy, whose definition holds it, so any list of AIO's with Caddy starts it, a
-    backup's from before it too, and the suite opens without it: AIO's own start and definitions over a stand-in for
-    Docker."""
+    backup's from before it too, and the suite opens without it. A second start leaves Nextcloud its sign-in to AIO.
+    AIO's own start and definitions over a stand-in for Docker."""
 
     ADDRESS, CADDY = "nextcloud-aio-address", "nextcloud-aio-caddy"
     # It prints each container AIO starts, then the error AIO ends with, if any.
@@ -1460,24 +1498,31 @@ namespace AIO\Data {
         public array $aioCommunityContainers = ['caddy', 'ollama'];
         public OfficeSuite $officeSuite = OfficeSuite::Eurooffice;
         public function __get(string $name): mixed { return str_starts_with($name, 'is') ? false : ''; }
+        public string $aioToken = '';
+        public string $aioUnblockLoginPrivateKey = '';
+        public string $aioUnblockLoginPublicKey = '';
         public function registerSecret(string $secret): void {}
+        public function isDesecDomain(): bool { return false; }
     }
 }
+namespace GuzzleHttp { class Client { public function __construct(array $options) {} } }
 namespace {
     [, $root, $case] = $argv;
     spl_autoload_register(fn($name) => require $root . '/php/src/' . strtr(substr($name, 4), '\\', '/') . '.php');
     ini_set('error_log', '/dev/null');
     if (!function_exists('apcu_fetch')) {
         function apcu_fetch(string $key): bool { return false; }
-        function apcu_add(string $key, string $value): bool { return true; }
+        function apcu_add(string $key, mixed $value): bool { return true; }
     }
     final class Docker {
         public static array $case;
         public static object $aio;
+        public static array $held = []; // the token and the private key Nextcloud's container was made with
     }
     Docker::$case = json_decode($case, true);
     readonly class Aio extends AIO\Docker\DockerActionManager {
         public function __construct() {}
+        public function StopContainer(AIO\Container\Container $c, bool $force = false): void {}
         public function GetContainerRunningState(AIO\Container\Container $c): AIO\Container\ContainerState {
             return in_array($c->identifier, Docker::$case['running'], true)
                 ? AIO\Container\ContainerState::Running : AIO\Container\ContainerState::Stopped;
@@ -1489,7 +1534,12 @@ namespace {
                 throw new Exception('no image of ' . $c->identifier);
             }
         }
-        public function CreateContainer(AIO\Container\Container $c, bool $withCard = true): void {}
+        public function CreateContainer(AIO\Container\Container $c, bool $withCard = true): void {
+            if ($c->identifier === 'nextcloud-aio-nextcloud') {
+                global $config;
+                Docker::$held = [$config->aioToken, $config->aioUnblockLoginPrivateKey];
+            }
+        }
         public function StartContainer(AIO\Container\Container $c, ?\Closure $say = null, bool $withCard = true): void {
             echo $c->identifier, "\n";
         }
@@ -1499,20 +1549,38 @@ namespace {
     $config = new AIO\Data\ConfigurationManager();
     $controller = new AIO\Controller\DockerController(Docker::$aio,
         new AIO\ContainerDefinitionFetcher($config, new DI\Container()), $config,
-        (new ReflectionClass(AIO\Desec\DesecManager::class))->newInstanceWithoutConstructor());
+        new AIO\Desec\DesecManager($config));
     try {
-        (new ReflectionMethod($controller, 'PerformRecursiveContainerStart'))->invoke($controller, 'nextcloud-aio-apache');
+        $controller->startTopContainer(true);
     } catch (Exception $e) {
         echo $e->getMessage(), "\n";
+    }
+    // a second start, beside the containers that run by then
+    if (Docker::$case['then'] !== null) {
+        $first = Docker::$held;
+        Docker::$case['running'] = Docker::$case['then'];
+        $controller->startTopContainer(true);
+        // as the button in «Vista general» signs, and the suite's own app asks
+        [$token, $key] = Docker::$held;
+        $url = SODIUM_BASE64_VARIANT_URLSAFE_NO_PADDING;
+        $signature = sodium_bin2base64(sodium_crypto_sign((string)time(), sodium_base642bin($key, $url)), $url);
+        $auth = new AIO\Auth\AuthManager($config);
+        echo json_encode([
+            'the button' => $auth->checkSignature($signature),
+            'the token' => $auth->CheckToken($token),
+            'kept' => [$first[0] === $token, $first[1] === $key],
+        ]), "\n";
     }
 }
 """
 
-    def started(self, running=(), refused=None):
-        """What AIO's start of the suite starts, in order, beside the `running` containers, with no image of `refused`."""
-        case = json.dumps({"running": running, "refused": refused})
+    def started(self, running=(), refused=None, then=None):
+        """What AIO's start of the suite starts, in order, beside the `running` containers, with no image of `refused`;
+        with `then`, a second start follows beside those containers, and last comes whether what Nextcloud holds signs
+        in to AIO."""
+        case = json.dumps({"running": running, "refused": refused, "then": then})
         r = subprocess.run(
-            ["php", "-r", self.PHP, "--", str(REPO), case],
+            ["php", "-d", "apc.enable_cli=1", "-r", self.PHP, "--", str(REPO), case],
             capture_output=True,
             check=False,
             text=True,
@@ -1541,6 +1609,23 @@ namespace {
         self.assertEqual(
             self.started(refused=self.CADDY)[-1], f"no image of {self.CADDY}"
         )
+
+    def test_a_nextcloud_that_keeps_running_still_signs_in_to_aio_after_a_second_start(
+        self,
+    ):
+        """The button in «Vista general» (APS-Conecta/gestion-aio#524); a Nextcloud made again gets a new key."""
+        nextcloud = "nextcloud-aio-nextcloud"
+        for name, then, kept in (
+            ("the whole suite runs", [*self.started()], True),
+            ("only Nextcloud runs", [nextcloud], True),
+            ("only Nextcloud is stopped", [*{*self.started()} - {nextcloud}], False),
+            ("a full stop came between", [], False),
+        ):
+            with self.subTest(name):
+                self.assertEqual(
+                    json.loads(self.started(then=then)[-1]),
+                    {"the button": True, "the token": True, "kept": [kept, kept]},
+                )
 
     def test_the_address_container_holds_the_credential_caddy_holds(self):
         text = (REPO / "community-containers/caddy/caddy.json").read_text()
