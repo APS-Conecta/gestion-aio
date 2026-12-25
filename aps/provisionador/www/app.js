@@ -41,6 +41,7 @@ let marker = null
 let searching = null
 let polling = null
 let typing = null
+let edits = 0
 let installed = false
 let following = true // the install's log keeps its newest line in view, unless the operator scrolled up to read
 
@@ -297,7 +298,8 @@ async function direccion() {
 // «Equipos»: the sectors, programs and unidades, one per line, and the team each becomes, as the Provisionador
 // names it. What is typed is kept as it changes, so «Revisar» shows it; once «Instalar» was pressed the teams stay,
 // while a corrected spreadsheet and «Retirar» wait for «Reintentar». The unidades start with the standard five and
-// Dirección and Subdirección show as fixed private ones.
+// Dirección and Subdirección show as fixed private ones. The planilla is made from the saved teams: its download waits
+// for them, also while a change is not saved yet.
 /**
  *
  */
@@ -309,6 +311,8 @@ async function equipos() {
 			$(`${kind}s`).value = state.teams.filter((team) => team.kind === kind).map((team) => team.name).join('\n')
 			$(`${kind}s`).disabled = installed
 		}
+		$('teams-save').disabled = installed
+		$('people-template').disabled = !state.teams_saved
 		showTeams(state)
 		showPeople(state)
 	} catch (e) {
@@ -340,6 +344,7 @@ async function keepTeams() {
 	if ($('sectors').disabled) {
 		return true
 	}
+	const saving = edits
 	try {
 		const plan = await api('POST', '/api/teams', {
 			sectors: $('sectors').value.split('\n'),
@@ -348,7 +353,10 @@ async function keepTeams() {
 		})
 		showTeams(plan)
 		showPeople(plan)
-		status('teams-status', '')
+		if (saving === edits) {
+			status('teams-status', 'Los equipos quedaron guardados.')
+			$('people-template').disabled = false
+		}
 		return true
 	} catch (e) {
 		status('teams-status', e.message, true)
@@ -1022,9 +1030,13 @@ async function start() {
 	for (const list of ['sectors', 'programs', 'unidades']) {
 		$(list).addEventListener('input', () => {
 			clearTimeout(typing)
+			edits++
+			$('people-template').disabled = true
+			status('teams-status', '')
 			typing = setTimeout(keepTeams, 400)
 		})
 	}
+	$('teams-save').addEventListener('click', keepTeams)
 	$('people-template').addEventListener('click', template)
 	$('people-file').addEventListener('change', upload)
 	$('people').addEventListener('change', () => {
