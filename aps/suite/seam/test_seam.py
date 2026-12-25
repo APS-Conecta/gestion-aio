@@ -1198,7 +1198,7 @@ class ThemeSeam(SuiteSeam):
             self.named(),
         )
 
-    def test_the_login_page_loads_the_theme_says_the_motto_and_links_the_help_page(
+    def test_the_login_page_loads_the_theme_and_says_the_suites_name_and_the_motto(
         self,
     ):
         self.brand_step()
