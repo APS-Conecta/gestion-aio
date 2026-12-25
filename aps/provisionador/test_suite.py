@@ -309,7 +309,11 @@ class Gpu(unittest.TestCase):
         for number, (memory, gib) in enumerate(
             ((4 * 2**30, 4), (8573157376, 8), (17163091968, 16))
         ):
-            self.card(f"0000:0{number}:00.0", self.AMD, {"mem_info_vram_total": memory})
+            files = {
+                "mem_info_vram_total": memory,
+                "hwmon/hwmon3/in0_label": "vddgfx",
+            }
+            self.card(f"0000:0{number}:00.0", self.AMD, files)
             with self.subTest(memory):  # beside the smaller ones: the biggest counts
                 self.assertEqual(self.gpu(), {"vendor": "amd", "memory_gib": gib})
 

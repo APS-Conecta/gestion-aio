@@ -6166,6 +6166,7 @@ class LocalAI(UpgradeTest):
         counted for one, and the log says what the card lacks."""
         for placed, mute in (("none", ()), ("all", {threaded(GPU_ONLY["model"])})):
             with self.subTest(placed):
+                self.stop()
                 self.setUp()
                 self.suite.found_gpu = nvidia(8)
                 self.suite.placed, self.suite.mute = placed, set(mute)
@@ -6208,6 +6209,30 @@ class LocalAI(UpgradeTest):
         self.assertIn(self.unused_gpu(PIN), self.texts(install))
         self.assertEqual(len(self.given_way(install)), 1)
 
+    def test_a_model_off_the_list_that_only_the_gpu_holds_gives_way_once_ollama_leaves_it(
+        self,
+    ):
+        """The log does not send anyone to pick it in «IA», which no longer offers it."""
+        self.suite.found_gpu = nvidia(8)
+        self.on(memory_gib=12)
+        self.assertEqual(self.connector_model(), threaded(GPU_ONLY["model"]))
+        self.suite.placed = "none"
+        self.suite.mute = {threaded(GPU_ONLY["model"])}
+        with self.without(GPU_ONLY):
+            install = self.closed_and_upgraded()
+        self.assertEqual(self.steps(install)["IA"], ("green", None))
+        self.assertEqual(self.connector_model(), threaded(PIN["model"]))
+        self.assertEqual(self.suite.apps[IA_APP]["off_list_model"], "")
+        self.assertEqual(len(self.given_way(install)), 1)
+        self.assertEqual(set(self.suite.pulled), {PIN["model"], threaded(PIN["model"])})
+        log = "\n".join(self.texts(install))
+        self.assertIn(
+            "«IA»: el modelo gemma4:12b necesita la tarjeta gráfica y el motor no logra usarla: queda el modelo "
+            "Gemma 4 E2B.",
+            log,
+        )
+        self.assertNotIn("elígelo en la administración", log)
+
     def test_one_lost_answer_at_an_upgrade_does_not_cost_the_model_in_use(self):
         self.suite.found_gpu = nvidia(8)
         self.on(memory_gib=16)
@@ -6227,6 +6252,7 @@ class LocalAI(UpgradeTest):
     def test_a_model_the_gpu_holds_in_part_or_the_processor_can_run_stays(self):
         for placed, model in (("part", GPU_ONLY), ("none", E4B)):
             with self.subTest(placed):
+                self.stop()
                 self.setUp()
                 self.suite.found_gpu, self.suite.placed = nvidia(8), placed
                 install = self.on(memory_gib=16, model=model["model"])
@@ -6248,7 +6274,10 @@ class LocalAI(UpgradeTest):
     @staticmethod
     def unused_gpu(left):
         """The log's line once the Model that only the GPU holds gives way to `left`."""
-        return local_ai.UNUSED_GPU.format(GPU_ONLY["name"], left["name"])
+        return (
+            local_ai.UNUSED_GPU.format(GPU_ONLY["name"], left["name"])
+            + local_ai.USE_THE_GPU
+        )
 
     def test_a_model_off_the_list_gives_way_once_the_server_cannot_hold_it(self):
         self.on(memory_gib=16, model=E4B["model"])

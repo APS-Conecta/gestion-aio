@@ -207,10 +207,9 @@ PLACES = {
     "none": "«IA»: el modelo corre en el procesador.",
     None: "«IA»: no se pudo comprobar si el modelo corre en la tarjeta gráfica o en el procesador.",
 }
-UNUSED_GPU = (
-    "«IA»: el modelo {} necesita la tarjeta gráfica y el motor no logra usarla: queda el modelo {}. Para usar el "
-    "primero, actualiza el controlador de la tarjeta y elígelo en la administración de «IA»."
-)
+UNUSED_GPU = "«IA»: el modelo {} necesita la tarjeta gráfica y el motor no logra usarla: queda el modelo {}."
+# What follows it for a Model of the list alone: «IA» offers no other.
+USE_THE_GPU = " Para usar el primero, actualiza el controlador de la tarjeta y elígelo en la administración de «IA»."
 
 
 def model_settings(model):
@@ -570,14 +569,21 @@ def run(context):
     where = ready(context, model, models, hardware["cpus"])
     if where is None:  # one lost answer is no proof that the GPU is not used
         where = place(suite, model)
-    if (
-        where not in ("all", "part")
-        and model in MODELS
-        and model not in fitting(hardware, None)
+    if where not in ("all", "part") and not room_for(
+        hardware,
+        None,
+        model.get("memory_gib") or suite.model_memory(model["model"]),
+        model.get("gpu_only", False),
     ):
         # Fitted to a GPU that Ollama does not use, so a server without one serves its own: the Model it had, or E2B.
         fallback = chosen(hardware, None, before)
-        context.log(UNUSED_GPU.format(model["name"], fallback["name"]))
+        listed = "name" in model
+        context.log(
+            UNUSED_GPU.format(
+                model["name"] if listed else model["model"], fallback["name"]
+            )
+            + (USE_THE_GPU if listed else "")
+        )
         if model["model"] != before:  # its room on the disk is the other's
             for tag in (threaded(model["model"]), model["model"]):
                 suite.remove_model(tag)
