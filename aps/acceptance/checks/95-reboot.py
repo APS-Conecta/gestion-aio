@@ -8,7 +8,8 @@ key, the machine reboots, and once it answers again that folder is mounted from
 the same disk as before, the suite answers at its name and the file comes back, the same bytes. The archive holds that
 file and AIO's database dump but nothing of the home of «IA»'s Recordings account, where a Piece's Recording and
 Transcript were placed before the backup (APS-Conecta/ia ADR 0005), while it holds the same Piece placed in a home whose
-name only begins like it. With «IA» on (17-install ticks it), an Edition is written when the machine reboots:
+name only begins like it. The graphics card run.sh stands in for goes with the reboot: Nextcloud's container had it, and
+the suite and AIO's page come back without it. With «IA» on (17-install ticks it), an Edition is written when the machine reboots:
 the check opens a daily Bulletin's Edition in a test Off hours window, lets its first Readings finish, then ends the
 window so the Run stops between two steps with no task in flight (a task running at the reboot would wait out its
 stuck time), and the reboot interrupts it there; once the suite answers again the Model answers a fresh Review and the
@@ -116,6 +117,13 @@ def until(answers, what):
                 f"{what} did not come back within {BACK // 60} minutes of the reboot"
             )
         time.sleep(10)
+
+
+def card():
+    """Whether Nextcloud's container asks Docker for the server's graphics card."""
+    return "/dev/dri" in machine(
+        "sudo docker inspect --format '{{json .HostConfig.Devices}}' nextcloud-aio-nextcloud"
+    )
 
 
 suite = f"https://{suite_name()}"
@@ -278,6 +286,8 @@ elif ai_on:
         "the Edition's Run stopped between two steps, its Readings and Resumen unfinished: the reboot interrupts it"
     )
 
+if not card():
+    sys.exit("AIO did not give Nextcloud's container the graphics card of run.sh")
 boot = machine(f"cat {BOOT_ID}").strip()
 machine(f"sudo test -f {folder}/{USER}/files/{FILE}")
 print(
@@ -294,6 +304,12 @@ if now != (folder, held):
         f"after the reboot AIO's data folder is {now[0]} on {now[1]}, not {folder} on {held}"
     )
 until(stored, f"{FILE}, from the suite at {suite},")
+if card():
+    sys.exit("Nextcloud's container still asks for a graphics card the server lost")
+machine(
+    "curl --silent --insecure --max-time 30 --output /dev/null https://127.0.0.1:8080/"
+)
+print("without its graphics card the server starts the suite and AIO's page")
 print(
     f"after the reboot {held[0]} is mounted at {held[1]} again, the suite answers at {suite} and {FILE} is there"
 )

@@ -314,6 +314,10 @@ if [ -n "$previous" ]; then
   echo "acceptance: the upgrade through AIO's night passed"
   exit 0
 else
+  # A stand-in for an AMD or Intel graphics card, which the suite gives its containers; the VM's kernel has no driver to
+  # make one, so 95-reboot's reboot takes it away.
+  [ -n "$restore" ] || "$MACHINE" 'sudo mkdir /dev/dri && sudo mknod --mode=660 /dev/dri/renderD128 c 1 3 \
+    && sudo chgrp render /dev/dri/renderD128'
   one_command "$TAG"
 fi
 
