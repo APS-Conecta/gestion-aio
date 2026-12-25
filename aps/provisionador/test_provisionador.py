@@ -5750,7 +5750,8 @@ class LocalAI(InstallTest):
                 )
 
     def test_the_model_download_shows_its_progress_in_the_log(self):
-        self.suite.pull_percents = (5, 40, 45, 100)
+        size = PIN["download_gb"] * 10**9
+        self.suite.pull_bytes = [size * part for part in (0.05, 0.42, 0.47, 1.01)]
         install = self.on(memory_gib=16)
         pulled = [
             t for t in self.texts(install) if t.startswith("«IA»: descarga del modelo")
@@ -5801,9 +5802,12 @@ class LocalAI(InstallTest):
         self.assertEqual(self.steps(self.until("done"))["IA"], ("green", None))
         self.assertEqual(self.suite.pulls, [PIN["model"]])
 
-    def test_the_real_pull_streams_with_no_time_limit(self):
+    def test_the_real_pull_streams_every_layers_bytes_with_no_time_limit(self):
         stream = io.StringIO(
-            '{"status":"pulling","total":200,"completed":50}\n{"status":"success"}\n'
+            '{"status":"pulling a","digest":"a","total":200,"completed":50}\n'
+            '{"status":"pulling a","digest":"a","total":200,"completed":200}\n'
+            '{"status":"pulling b","digest":"b","total":900,"completed":100}\n'
+            '{"status":"success"}\n'
         )
         run = mock.MagicMock()
         run.__enter__.return_value = run
@@ -5811,7 +5815,7 @@ class LocalAI(InstallTest):
         heard = []
         with mock.patch("suite.subprocess.Popen", return_value=run) as popen:
             Suite.__new__(Suite).pull("gemma4:e2b", heard.append)
-        self.assertEqual(heard, [25])
+        self.assertEqual(heard, [50, 200, 300])
         self.assertNotIn("--max-time", popen.call_args.args[0])
         self.assertEqual(popen.call_args.kwargs.get("timeout"), None)
 
@@ -5824,7 +5828,7 @@ class LocalAI(InstallTest):
             mock.patch("suite.subprocess.Popen", return_value=run),
             self.assertRaises(provisionador.Unreachable) as caught,
         ):
-            Suite.__new__(Suite).pull("gemma4:e2b", lambda percent: None)
+            Suite.__new__(Suite).pull("gemma4:e2b", lambda held: None)
         return str(caught.exception)
 
     def test_a_pull_that_ends_without_success_is_unreachable(self):

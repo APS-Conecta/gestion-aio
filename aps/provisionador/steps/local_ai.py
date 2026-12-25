@@ -241,20 +241,22 @@ def retried(context, attempt, again):
 
 def download(context, model):
     """Ollama pulls the model, a line in the log at each PULL_STEP percent; a cut download is tried again."""
-    context.log(PULLING.format(model))
+    tag, size = model["model"], model["download_gb"] * 10**9
+    context.log(PULLING.format(tag))
 
     def pull():
         shown = 0
 
-        def progress(percent):
+        def progress(held):
             nonlocal shown
+            percent = min(100, int(held * 100 / size))
             if (bucket := percent // PULL_STEP * PULL_STEP) not in (0, shown):
                 shown = bucket
-                context.log(PULLED.format(model, shown))
+                context.log(PULLED.format(tag, shown))
 
-        return context.suite.pull(model, progress)
+        return context.suite.pull(tag, progress)
 
-    return retried(context, pull, PULL_RETRY.format(model))
+    return retried(context, pull, PULL_RETRY.format(tag))
 
 
 def start(context, settings):
@@ -422,7 +424,7 @@ def run(context):
         if not pinned(models, E2B):
             # Ollama pulls by tag alone (it refuses a digest): once it re-tags the model, a fresh install pulls
             # another digest and stops here, MOVED, until a release moves the pin.
-            download(context, E2B["model"])
+            download(context, E2B)
             if not pinned(suite.models(), E2B):
                 return [MOVED.format(E2B["model"])]
         if failed := apps.ensure(context, CONNECTOR):
@@ -452,7 +454,7 @@ def run(context):
     if not pinned(models, model):
         # Ollama pulls by tag alone (it refuses a digest): once it re-tags the model, a fresh install pulls another
         # digest and stops here, MOVED, until a release moves the pin.
-        download(context, model["model"])
+        download(context, model)
         if not pinned(suite.models(), model):
             return [MOVED.format(model["model"])]
     suite.derive(model["model"], hardware["cpus"])

@@ -1400,11 +1400,11 @@ class Suite:
         }
 
     def pull(self, model, progress):
-        """Ollama pulls the model's tag, with no time limit; `progress` hears each percent as it streams, and a
-        pull that ends short of success is Unreachable. It resumes a pull cut short."""
+        """Ollama pulls the model's tag, with no time limit; `progress` hears the bytes held so far, every
+        layer's, and a pull that ends short of success is Unreachable. It resumes a pull cut short."""
         command = exec_prefix(NEXTCLOUD, True)
         command += ["curl", "-fsSN", "--data-binary", "@-", OLLAMA_API + "pull"]
-        done = False
+        done, layers = False, {}
         try:
             with subprocess.Popen(
                 command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True
@@ -1415,7 +1415,8 @@ class Suite:
                     reading = json.loads(line)
                     done = done or reading.get("status") == "success"
                     if reading.get("total"):
-                        progress(reading.get("completed", 0) * 100 // reading["total"])
+                        layers[reading.get("digest")] = reading.get("completed", 0)
+                        progress(sum(layers.values()))
         except (OSError, ValueError) as error:
             print(f"{NEXTCLOUD} curl: {error}", file=sys.stderr)
             raise Unreachable(DOWN[NEXTCLOUD]) from error
@@ -1798,7 +1799,7 @@ class FakeSuite:
         self.pulls = []  # each model Ollama pulled to the end, in turn
         self.pull_failures = 0  # the pulls that fail before one succeeds
         self.switch_failures = 0  # the starts of «IA» that fail before one succeeds
-        self.pull_percents = (5, 40, 100)  # what a pull reports as it goes
+        self.pull_bytes = (10**8, 2 * 10**9, 9 * 10**9)  # held as a pull goes
         self.derives = []  # each model Ollama was asked to build from the pin, in turn: (its tag, its threads)
         self.switched = (
             None  # the optional containers AIO was set to run; every other one is off
@@ -2009,8 +2010,8 @@ class FakeSuite:
         if self.pull_failures:
             self.pull_failures -= 1
             raise Unreachable(OLLAMA_FAILED.format(f"descargar el modelo {model}"))
-        for percent in self.pull_percents:
-            progress(percent)
+        for held in self.pull_bytes:
+            progress(held)
         self.pulls.append(model)
         self.pulled[model] = self.registry[model]
 
