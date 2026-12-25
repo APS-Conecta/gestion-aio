@@ -528,3 +528,55 @@ test('a turn given back on an old server, which knows `queue` alone, blocks nobo
 	assert.equal((await names.unqueue('old-2.1')).status, 200)
 	assert.equal((await names.queue('a-1.1', 30, TOKEN, 'main')).status, 200)
 })
+
+test('waiters get the CI queue\'s turn in the order they asked, whoever asks first once it is given back', async () => {
+	const names = deployment()
+	await names.queue('a-1.1', 30, TOKEN, 'main')
+	assert.equal((await names.queue('b-2.1', 30, TOKEN, 'changed')).body.holder, 'a-1.1')
+	assert.equal((await names.queue('c-3.1', 30)).status, 409, 'one that names no service waits in its place too')
+	const { status, body } = await names.queue('d-4.1', 30, TOKEN, 'main')
+	assert.equal(status, 409, 'one that could share the turn held does not pass the two before it')
+	assert.equal(body.holder, 'a-1.1')
+	assert.equal((await names.queue('a-1.1', 30, TOKEN, 'main')).status, 200, 'the holder renews its turn past the waiters')
+
+	names.restart()
+	await names.unqueue('a-1.1')
+	assert.deepEqual(await names.queue('d-4.1', 30, TOKEN, 'main'), { status: 409, body: { holder: 'b-2.1', until: 10 * 60_000 } }, 'the first waiter is named')
+	assert.equal((await names.queue('c-3.1', 30)).status, 409)
+	assert.equal((await names.queue('b-2.1', 30, TOKEN, 'changed')).status, 200)
+	await names.unqueue('b-2.1')
+	assert.equal((await names.queue('d-4.1', 30, TOKEN, 'main')).body.holder, 'c-3.1')
+	assert.equal((await names.queue('c-3.1', 30)).status, 200)
+	await names.unqueue('c-3.1')
+	assert.equal((await names.queue('d-4.1', 30, TOKEN, 'main')).status, 200)
+	assert.equal((await names.queue('e-5.1', 30, TOKEN, 'main')).status, 200, 'none waits: the turn is shared')
+})
+
+test('a waiter keeps its place while it asks and loses it ten minutes after it last did', async () => {
+	const names = deployment()
+	const minute = 60_000
+	await names.queue('a-1.1', 60, TOKEN, 'main')
+	await names.queue('b-2.1', 30, TOKEN, 'changed')
+	await names.queue('c-3.1', 30, TOKEN, 'main')
+	names.clock.ms += 9 * minute
+	await names.queue('b-2.1', 30, TOKEN, 'changed')
+	await names.queue('c-3.1', 30, TOKEN, 'main')
+	await names.unqueue('a-1.1')
+	names.clock.ms += 10 * minute - 1
+	assert.equal((await names.queue('c-3.1', 30, TOKEN, 'main')).body.holder, 'b-2.1', 'it asked less than ten minutes ago')
+	names.clock.ms += 1
+	assert.equal((await names.queue('c-3.1', 30, TOKEN, 'main')).status, 200, 'a run that ended while it waited blocks nobody')
+	assert.equal((await names.queue('b-2.1', 30, TOKEN, 'changed')).status, 409, 'and asks anew behind the turn')
+})
+
+test('a turn nobody gives back expires with its minutes, and the first waiter gets it', async () => {
+	const names = deployment()
+	await names.queue('dead-1.1', 5, TOKEN, 'main')
+	await names.queue('b-2.1', 30, TOKEN, 'changed')
+	await names.queue('c-3.1', 30, TOKEN, 'other')
+	names.clock.ms += 5 * 60_000 - 1
+	assert.equal((await names.queue('b-2.1', 30, TOKEN, 'changed')).body.holder, 'dead-1.1')
+	names.clock.ms += 1
+	assert.equal((await names.queue('c-3.1', 30, TOKEN, 'other')).body.holder, 'b-2.1')
+	assert.equal((await names.queue('b-2.1', 30, TOKEN, 'changed')).status, 200)
+})

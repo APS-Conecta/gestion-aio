@@ -2048,8 +2048,58 @@ class CiQueueGate(unittest.TestCase):
         self.assertIn(f"JOB: ${{{{ {job} }}}}", workflow)
         self.assertEqual(
             re.findall(r"queue\.sh (?:take|give) .*", workflow),
-            ['queue.sh take "$JOB" 200', 'queue.sh give "$JOB"'],
+            [
+                'queue.sh take "$JOB" 30 || [ $? -eq 124 ]',
+                'queue.sh take "$JOB" 200',
+                'queue.sh give "$JOB"',
+            ],
         )
+
+    def test_a_job_waits_for_its_turn_in_rounds_outside_its_own_time_limit(self):
+        """GitHub cancels a job at its time limit, 360 minutes at most (#435): the wait is a job of its own, whose
+        round ends green when its turn has not come, so the next round keeps waiting, and fails on any other error.
+        """
+        jobs = runpy.run_path(str(GATES / "release.py"))["jobs"]
+        for name, waits, job in (
+            ("aps-acceptance.yml", "turn", "clean-machine"),
+            ("aps-release.yml", "certificate-turn", "certificate"),
+        ):
+            every = jobs(
+                (REPO / ".github" / "workflows" / name).read_text(encoding="utf-8")
+            )
+            self.assertIn(waits, list(every), f"{name} has a job that waits alone")
+            self.assertIn(waits, every[job]["needs"])
+            [take] = [
+                step
+                for step in every[job]["text"].split("\n      - ")
+                if "queue.sh take" in step
+            ]
+            self.assertIn(
+                "timeout-minutes:", take, f"{job}'s own wait fails before its limit"
+            )
+            rounds = every[waits]["text"]
+            self.assertIn("max-parallel: 1", rounds)
+            self.assertIn("round: [1, 2, 3, 4]", rounds)
+            run = re.search(
+                r"run: timeout (\d+)m (aps/name-service/queue\.sh .*)", rounds
+            )
+            self.assertLess(int(run[1]), 360)
+            for body, green in (
+                ("exit 0", True),
+                ("sleep 30", True),
+                ("exit 1", False),
+            ):
+                with tempfile.TemporaryDirectory() as tree:
+                    script = Path(tree) / "aps" / "name-service" / "queue.sh"
+                    script.parent.mkdir(parents=True)
+                    script.write_text(f"#!/bin/sh\n{body}\n", encoding="utf-8")
+                    script.chmod(0o755)
+                    r = subprocess.run(
+                        ["bash", "-eo", "pipefail", "-c", f"timeout 0.5 {run[2]}"],
+                        cwd=tree,
+                        check=False,
+                    )
+                self.assertEqual(r.returncode == 0, green, f"{name}: {body}")
 
     def test_a_deploy_without_the_turn_fails(self):
         code, out = self.gate(
