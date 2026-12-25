@@ -2692,6 +2692,17 @@ class Upgrade(UpgradeTest):
         failed = self.after_a_failed_upgrade("steps", RELEASE)
         self.assertEqual(failed[start.NAME], ("green", None))
 
+    def test_the_same_release_after_an_upgrade_that_failed_at_the_suites_stop_reaches_listo(
+        self,
+    ):
+        self.installed()
+        self.suite.down = {"aio"}
+        with self.assertRaises(provisionador.Unreachable):
+            self.upgrade()
+        self.suite.down = set()
+        self.upgraded()
+        self.assertEqual((self.suite.stops, self.suite.starts), (1, 2))
+
     def test_a_newer_release_after_an_upgrade_that_failed_before_the_suite_started_runs_by_itself(
         self,
     ):
