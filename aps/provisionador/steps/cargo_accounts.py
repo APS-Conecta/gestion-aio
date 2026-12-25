@@ -5,11 +5,15 @@ group admin of the groups teams.py has it administer: the director's and subdire
 set a temporary password for any staff member, a sector's or unidad's jefatura of its own Team group alone, so the
 directorate's passwords are out of their reach; no other account is a group admin, but what an upgrade keeps of the group admins
 administrators made after «Listo» (`steps.kept`). An account that exists keeps its password, and an account is in the
-cargo groups (teams.ROLES) of its own cargo alone."""
+cargo groups (teams.ROLES) of its own cargo alone. A person of the directorate whom an earlier release's planilla or an
+administrator put in a sector or unidad stays in it; the administrators are told once."""
 
+import contextlib
 import json
 
+import spreadsheet
 import teams
+from suite import Unreachable
 
 import steps
 from steps import passwords
@@ -25,6 +29,12 @@ GROUP_ADMINS = (
     "cuentas de cargo: las de director y subdirector, de «Todo el personal»; las de jefatura de sector y de "
     "unidad, solo de su equipo): {}. Presiona «Reintentar»; si vuelve a ocurrir, contacta a APS Conecta."
 )
+PLACED = "Hay personas del equipo directivo en un sector o unidad"
+PLACED_WHY = (
+    "La jefatura de un sector o unidad puede dar una contraseña temporal a las personas de su equipo, y en uno hay "
+    "personas del equipo directivo: {}. Para que no pueda cambiar las suyas, quítalas de ese grupo en «Cuentas»."
+)
+TOLD = "directorate_told"  # in the record: the Team groups of each person the administrators were told of
 KIND = "group_admins"  # in the record: the groups each cargo account was made a group admin of, by its username
 
 
@@ -59,6 +69,28 @@ def group_admin_changes(context):
     }
 
 
+def tell_placed(context, held):
+    """The administrators' notification of the directorate's people in a sector's or unidad's Team group, unless the
+    record says they were told; one Nextcloud does not take waits for the next run."""
+    names = {group: name for name, group in spreadsheet.places(context.teams).items()}
+    placed = {
+        user: groups
+        for role in teams.DIRECTORATE
+        for user in held.get(role, ())
+        if (groups := [group for group in names if user in held.get(group, ())])
+    }
+    told = steps.records(context).get(TOLD, {})
+    if all(told.get(user) == sorted(groups) for user, groups in placed.items()):
+        return
+    people = [
+        f"{user} ({', '.join(names[group] for group in groups)})"
+        for user, groups in placed.items()
+    ]
+    with contextlib.suppress(Unreachable):
+        context.suite.notify(PLACED, PLACED_WHY.format(", ".join(people)))
+        steps.record(context, TOLD, placed, [])
+
+
 def run(context):
     suite, accounts = (
         context.suite,
@@ -78,6 +110,7 @@ def run(context):
                 suite.occ("group:removeuser", group, account["user"])
     for user, groups in group_admin_changes(context).items():
         suite.group_admin(user, groups)
+    tell_placed(context, held)
     return steps.record(context, KIND, declared_admins(context), check(context))
 
 

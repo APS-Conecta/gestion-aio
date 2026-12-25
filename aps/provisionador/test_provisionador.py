@@ -4967,7 +4967,10 @@ class People(PeopleTest):
         self.assertEqual(
             ([(person["cargo"], person["team"]) for person in people], errors),
             (
-                [("role-enfermeria", "team-norte"), ("role-secretario-direccion", None)],
+                [
+                    ("role-enfermeria", "team-norte"),
+                    ("role-secretario-direccion", None),
+                ],
                 [],
             ),
         )
