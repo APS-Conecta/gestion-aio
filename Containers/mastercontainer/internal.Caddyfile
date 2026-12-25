@@ -16,6 +16,12 @@
 		# Below ERROR, caddy reports that the http -> https redirects are disabled, which is
 		# expected since we set `auto_https disable_redirects` above (acme.Caddyfile handles them).
 		exclude http.auto_https
+		# APS: the sign-in link's token stays out of the log when PHP does not answer.
+		format filter {
+			request>uri query {
+				replace token REDACTED
+			}
+		}
 	}
 
 	servers {
