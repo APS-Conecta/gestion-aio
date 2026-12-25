@@ -1,0 +1,1 @@
+Administración: En una instalación nueva, la planilla del personal lleva la columna «Sector o unidad», y la jefatura de cada sector o unidad puede dar una contraseña temporal solo a las personas de su equipo.

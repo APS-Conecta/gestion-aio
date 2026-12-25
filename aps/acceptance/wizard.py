@@ -44,6 +44,10 @@ SECTORS, PROGRAMS, UNIDADES = (
     ["SOME", "Farmacia", "Vacunatorio", "OIRS", "Estadística-REM"],
 )  # as an operator types them, the unidades with Dental removed and Vacunatorio added; 45-equipos checks them
 DECLARED = teams.declare(SECTORS, PROGRAMS, UNIDADES)
+FIXED = (
+    "Dirección",
+    "Subdirección",
+)  # the fixed private unidades «Equipos» always shows
 # As Excel saves a Spanish sheet as plain CSV: «;» and Windows-1252.
 CSV = "".join(";".join(row) + "\r\n" for row in (spreadsheet.COLUMNS, *PEOPLE)).encode(
     "cp1252"
@@ -109,6 +113,17 @@ def other_computer(page, evidence):
     )
 
 
+def declare_teams(page):
+    """The sectors, programs and unidades typed on «Equipos», and its list showing them: the page sends them a moment
+    after the last key, and a people spreadsheet uploaded before that names teams nobody declared yet."""
+    page.fill("#sectors", "\n".join(SECTORS))
+    page.fill("#programs", "\n".join(PROGRAMS))
+    page.fill("#unidades", "\n".join(UNIDADES))
+    expect(page.locator("#teams li strong")).to_have_text(
+        [team["name"] for team in DECLARED] + list(FIXED)
+    )
+
+
 @contextlib.contextmanager
 def at_almacenamiento():
     """A page on «Almacenamiento», as the operator reaches it from a fresh link: «Dirección» goes on to «Equipos», where
@@ -125,9 +140,7 @@ def at_almacenamiento():
         page.goto(link)
         page.click("#continue")
         expect(page.get_by_role("heading", name="Equipos")).to_be_visible()
-        page.fill("#sectors", "\n".join(SECTORS))
-        page.fill("#programs", "\n".join(PROGRAMS))
-        page.fill("#unidades", "\n".join(UNIDADES))
+        declare_teams(page)
         upload_people(page, "planilla-personal.csv", "text/csv", CSV, people)
         page.click("#teams-continue")
         expect(page.get_by_role("heading", name="Almacenamiento")).to_be_visible()
