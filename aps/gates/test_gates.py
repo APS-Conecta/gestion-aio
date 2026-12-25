@@ -1287,15 +1287,20 @@ namespace {
             text = (REPO / "Containers/mastercontainer/lost-card.sh").read_text(
                 encoding="utf-8"
             )
-            for path, count, there in (
-                ("/mnt/docker-aio-config/data/daily_backup_running", 1, night),
-                ("/made", 2, made),
+            shared = (REPO / "Containers/mastercontainer/suite-back.sh").read_text(
+                encoding="utf-8"
+            )
+            for path, there in (
+                ("/mnt/docker-aio-config/data/daily_backup_running", night),
+                ("/made", made),
+                ("/suite-back.sh", True),
             ):
-                self.assertEqual(text.count(path), count, path)
                 own = tmp / Path(path).name
                 text = text.replace(path, str(own))
+                shared = shared.replace(path, str(own))
                 if there:
                     own.touch()
+            (tmp / "suite-back.sh").write_text(shared, encoding="utf-8")
             (tmp / "lost-card.sh").write_text(text, encoding="utf-8")
             template = (
                 "{{if .State.Error}}{{range .HostConfig.DeviceRequests}}{{.Driver}} {{end}}"

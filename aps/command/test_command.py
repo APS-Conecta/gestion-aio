@@ -2,25 +2,31 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """«sudo aps-conecta», driven through its command line: the launcher on the server and what it runs in the
 mastercontainer's image, with `docker`, `php`, `curl`, `df`, `id` and `sleep` faked first on PATH, and for «disco» the
-server's own disk tools too. The fake server is one JSON file the fakes read and change; its disks are plain files."""
+server's own disk tools too. The fake server is one JSON file the fakes read and change; its disks are plain files. The
+mastercontainer runs AIO's stop and start of the suite, and its own boot service beside them."""
 
+import fcntl
 import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
 COMMAND = Path(__file__).resolve().parent
 PROVISIONADOR = COMMAND.parent / "provisionador"
+MASTERCONTAINER = COMMAND.parents[1] / "Containers/mastercontainer"
 MASTER = "nextcloud-aio-mastercontainer"
 SUITE = ["nextcloud-aio-apache", "nextcloud-aio-nextcloud"]
+CRON = "php /var/www/docker-aio/php/src/Cron/"
 
 FAKE = """#!{python} -IS
-import json, os, signal, subprocess, sys
+import fcntl, json, os, signal, subprocess, sys, time
 path = os.environ["SERVER"]
 server = json.load(open(path))
 name, args = os.path.basename(sys.argv[0]), sys.argv[1:]
@@ -29,6 +35,19 @@ out, code = "", 0
 containers = server["containers"]
 if name == "id":
     out = server["uid"]
+elif name == "php" and args[0].endswith("StopContainers.php"):
+    for c in server["suite"]:
+        containers[c] = "exited "
+    if server.get("boots"):  # the mastercontainer's boot service begins now, and says what it does
+        with open(os.environ["BOOT_LOG"], "w") as log:
+            subprocess.Popen(server["boots"], stdout=log, stderr=log)
+        deadline = time.monotonic() + 30
+        while not os.path.getsize(os.environ["BOOT_LOG"]) and time.monotonic() < deadline:
+            time.sleep(0.01)
+elif name == "php" and args[0].endswith("StartContainers.php"):
+    for c in server["suite"]:
+        containers[c] = "running healthy"
+    containers.update(server.get("stays", {{}}))
 elif name == "php":
     code = 1 if server.get("php_fails") else 0
     out = "".join(f"{{k}}={{v}}\\n" for k, v in server["facts"]) + "".join(f"container={{c}}\\n" for c in server["suite"])
@@ -77,15 +96,16 @@ elif name == "docker":
         server["aio_silent"] = server.get("aio_dies")
     elif args[0] == "container" and "Env" in args[3]:
         out = f"NEXTCLOUD_DATADIR={{dict(server['facts'])['files']}}"
-    elif args[0] == "exec" and args[-1].endswith("StopContainers.php"):
-        for c in server["suite"]:
-            containers[c] = "exited "
-        if server.get("hangs_up"):
+    elif args[0] == "exec":  # in the mastercontainer, whose files are the test's
+        if "StopContainers.php" in args[-1] and server.get("hangs_up"):
             os.kill(os.getppid(), signal.SIGHUP)
-    elif args[0] == "exec" and args[-1].endswith("StartContainers.php"):
-        for c in server["suite"]:
-            containers[c] = "running healthy"
-        containers.update(server.get("stays", {{}}))
+        if "StopContainers.php" in args[-1] and server.get("others_start"):
+            others = open(os.environ["SUITE_BACK"])
+            fcntl.flock(others, fcntl.LOCK_EX)
+        json.dump(server, open(path, "w"))
+        inside = [a.replace("/suite-back.sh", os.environ["SUITE_BACK"]) for a in args[args.index("nextcloud-aio-mastercontainer") + 1 :]]
+        code = subprocess.run(inside).returncode
+        server = json.load(open(path))
     elif args[0] == "container":
         out, code = ("sha256:running", 0) if MASTER in containers else ("", 1)
     elif args[:2] == ["image", "ls"]:
@@ -228,6 +248,7 @@ class Case(unittest.TestCase):
         self.state = state / "state.json"
         self.state.write_text(json.dumps({"closed": True}, indent=1))
         (self.dir / "data").mkdir()
+        shutil.copy(MASTERCONTAINER / "suite-back.sh", self.dir)
 
     def script(self, name, replaced=()):
         text = (COMMAND / name).read_text(encoding="utf-8")
@@ -252,6 +273,8 @@ class Case(unittest.TestCase):
                 "SERVER": str(self.dir / "server.json"),
                 "APS_VERSION": "v1.2.3",
                 "DISK_PY": str(self.dir / "driver.py"),
+                "SUITE_BACK": str(self.dir / "suite-back.sh"),
+                "BOOT_LOG": str(self.dir / "boot.log"),
                 "PYTHONIOENCODING": "utf-8",
             },
         )
@@ -260,8 +283,9 @@ class Case(unittest.TestCase):
             c
             for c in self.server["calls"]
             if c.startswith(
-                ("docker start", "docker restart", "docker exec", "docker run")
+                ("docker start", "docker restart", "docker exec", "docker run", CRON)
             )
+            and not re.match(rf"docker exec .*{MASTER} (php|bash) ", c)
         ]
         return r.returncode, r.stdout + r.stderr, changes
 
@@ -296,10 +320,10 @@ class Diagnosis(Case):
         self.assertIn("- nextcloud está detenido.", out)
         self.assertIn("La suite volvió a responder.", out)
         self.assertEqual(
-            [c.split()[-1].rsplit("/", 1)[-1] for c in changes],
-            ["StopContainers.php", "StartContainers.php"],
+            changes, [f"{CRON}StopContainers.php", f"{CRON}StartContainers.php"]
         )
-        self.assertTrue(all("--user www-data" in c for c in changes), changes)
+        inside = [c for c in self.server["calls"] if c.startswith("docker exec")]
+        self.assertTrue(all("--user www-data" in c for c in inside), inside)
 
     def test_a_terminal_that_closes_during_the_restart_does_not_leave_the_suite_stopped(
         self,
@@ -489,6 +513,114 @@ class Refusals(Case):
         code, out, changes = self.command(args=("borrar",))
         self.assertEqual((code, changes), (2, []), out)
         self.assertIn("aps-conecta", out)
+
+
+class OneAtATime(Case):
+    """The boot service and the command, over a suite whose Nextcloud lost the server's graphics card."""
+
+    AGAIN = ["StopContainers.php", "StartContainers.php"]
+
+    def setUp(self):
+        super().setUp()
+        self.server["containers"]["nextcloud-aio-nextcloud"] = "exited "
+        # Nextcloud keeps Docker's error until a start makes it again; the service's stop waits for $GO
+        for name, body in (
+            (
+                "docker",
+                f"""case "$1" in
+ps) echo c ;;
+inspect) grep -q '{CRON}StartContainers' {self.dir}/server.json {self.dir}/boot.steps || echo /dev/dri ;;
+esac""",
+            ),
+            (
+                "su-exec",
+                f"""echo "${{3##*/}}" >> {self.dir}/boot.steps
+until [ -e {self.dir}/go ]; do /bin/sleep 0.01; done""",
+            ),
+        ):
+            path = self.dir / "boot" / name
+            path.parent.mkdir(exist_ok=True)
+            path.write_text(f"#!/bin/sh\n{body}\n")
+            path.chmod(0o755)
+        (self.dir / "made").touch()
+        text = (MASTERCONTAINER / "lost-card.sh").read_text(encoding="utf-8")
+        for own in ("made", "suite-back.sh"):
+            text = text.replace(f"/{own}", f"{self.dir}/{own}")
+        (self.dir / "lost-card.sh").write_text(text, encoding="utf-8")
+        self.service = [
+            "env",
+            f"PATH={self.dir / 'boot'}:{os.environ['PATH']}",
+            "bash",
+            str(self.dir / "lost-card.sh"),
+        ]
+        (self.dir / "boot.steps").touch()
+
+    def steps(self):
+        return (self.dir / "boot.steps").read_text().split()
+
+    def until(self, there):
+        deadline = time.monotonic() + 30
+        while not there():
+            self.assertLess(time.monotonic(), deadline, "it did not happen")
+            time.sleep(0.01)
+
+    def boot(self):
+        """The service, stopped half way: it is stopping the suite."""
+        service = subprocess.Popen(
+            self.service, stdout=subprocess.DEVNULL, start_new_session=True
+        )
+        self.addCleanup(service.wait)
+        self.addCleanup((self.dir / "go").touch)
+        self.until(self.steps)
+        return service
+
+    def test_the_command_leaves_the_suite_to_the_boot_service(self):
+        service = self.boot()
+        code, out, changes = self.command("s\n")
+        self.assertEqual((code, changes), (1, []), out)
+        self.assertIn("un reinicio de la suite", out)
+        self.assertIn("vuelve a ejecutar: sudo aps-conecta", out)
+        (self.dir / "go").touch()
+        self.assertEqual(service.wait(30), 0)
+        self.assertEqual(self.steps(), self.AGAIN)
+        code, out, changes = self.command("s\n")
+        self.assertEqual(
+            (code, changes), (0, [f"{CRON}{name}" for name in self.AGAIN]), out
+        )
+
+    def test_a_start_that_begins_after_the_answer_keeps_the_suite(self):
+        self.server["others_start"] = True
+        code, out, changes = self.command("s\n")
+        self.assertEqual((code, changes), (1, []), out)
+        self.assertIn("La suite queda a cargo de esa tarea", out)
+        self.assertNotIn("No se cambió nada", out)
+
+    def test_the_boot_service_waits_for_the_command_and_leaves_a_suite_that_came_back(
+        self,
+    ):
+        (self.dir / "go").touch()
+        self.server["boots"] = self.service
+        code, out, changes = self.command("s\n")
+        self.assertEqual(
+            (code, changes), (0, [f"{CRON}{name}" for name in self.AGAIN]), out
+        )
+        log = self.dir / "boot.log"
+        self.assertIn("Waiting for the suite's other start", log.read_text())
+        with (self.dir / "suite-back.sh").open() as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)  # once the service is done
+        self.assertEqual(self.steps(), [])
+
+    def test_a_start_that_was_killed_half_way_holds_nobody(self):
+        os.killpg(self.boot().pid, signal.SIGKILL)
+        code, out, changes = self.command("s\n")
+        self.assertEqual(
+            (code, changes), (0, [f"{CRON}{name}" for name in self.AGAIN]), out
+        )
+        (self.dir / "server.json").unlink()
+        (self.dir / "boot.steps").write_text("")
+        (self.dir / "go").touch()
+        subprocess.run(self.service, check=True, capture_output=True, timeout=30)
+        self.assertEqual(self.steps(), self.AGAIN)
 
 
 class Disk(Case):
