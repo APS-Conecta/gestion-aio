@@ -106,8 +106,9 @@ The person who runs the install.
 
 **Repair command** (comando de reparación, `sudo aps-conecta`):
 The one command the installer leaves on the server: it says whether the suite, its address, its disks and its last
-backup are well, and offers a restart. With `disco` it prepares a new Backup disk. The server keeps only its launcher;
-what it runs ships in the mastercontainer's image.
+backup are well, and offers a restart, unless the night or the start without the server's graphics card has the suite
+already. With `disco` it prepares a new Backup disk. The server keeps only its launcher; what it runs ships in the
+mastercontainer's image.
 
 **Provisionador**:
 The single web wizard that runs the install, opened through the one-time link.

@@ -518,7 +518,7 @@ class Refusals(Case):
 class OneAtATime(Case):
     """The boot service and the command, over a suite whose Nextcloud lost the server's graphics card."""
 
-    AGAIN = ["StopContainers.php", "StartContainers.php"]
+    AGAIN = ("StopContainers.php", "StartContainers.php")
 
     def setUp(self):
         super().setUp()
@@ -529,7 +529,7 @@ class OneAtATime(Case):
                 "docker",
                 f"""case "$1" in
 ps) echo c ;;
-inspect) grep -q '{CRON}StartContainers' {self.dir}/server.json {self.dir}/boot.steps || echo /dev/dri ;;
+inspect) grep -qs '{CRON}StartContainers' {self.dir}/server.json {self.dir}/boot.steps || echo /dev/dri ;;
 esac""",
             ),
             (
@@ -582,7 +582,7 @@ until [ -e {self.dir}/go ]; do /bin/sleep 0.01; done""",
         self.assertIn("vuelve a ejecutar: sudo aps-conecta", out)
         (self.dir / "go").touch()
         self.assertEqual(service.wait(30), 0)
-        self.assertEqual(self.steps(), self.AGAIN)
+        self.assertEqual(self.steps(), [*self.AGAIN])
         code, out, changes = self.command("s\n")
         self.assertEqual(
             (code, changes), (0, [f"{CRON}{name}" for name in self.AGAIN]), out
@@ -620,7 +620,7 @@ until [ -e {self.dir}/go ]; do /bin/sleep 0.01; done""",
         (self.dir / "boot.steps").write_text("")
         (self.dir / "go").touch()
         subprocess.run(self.service, check=True, capture_output=True, timeout=30)
-        self.assertEqual(self.steps(), self.AGAIN)
+        self.assertEqual(self.steps(), [*self.AGAIN])
 
 
 class Disk(Case):

@@ -89,11 +89,9 @@ while docker ps --format "{{.Names}}" | grep -q "^nextcloud-aio-borgbackup$"; do
     echo "Waiting for borgbackup to stop"
     sleep 30
 done
-# APS: after a boot, lost-card.sh may stop and start the suite too: the night goes on when it is done
-while pgrep -f /lost-card.sh &>/dev/null; do
-    echo "Waiting for the suite's start without the graphics card"
-    sleep 30
-done
+# APS: lost-card.sh, after a boot, and the repair command stop and start the suite too: the night goes on when they are
+# done, and they leave the suite to it
+take_suite
 
 # APS: the night that goes on in a new mastercontainer began when the first one said
 if [ "$CHECK_BACKUP" != 1 ] && { [ "$BACKED_UP" != 1 ] || [ ! -f "$NIGHT_STATE" ]; }; then
@@ -194,6 +192,7 @@ fi
 
 # Delete the lock file
 rm -f "/mnt/docker-aio-config/data/daily_backup_running"
+flock -u 8 # APS: the night starts nothing more, so the repair command may (take_suite)
 
 # Send backup notification
 # shellcheck disable=SC2235

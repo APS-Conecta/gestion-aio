@@ -1295,6 +1295,7 @@ namespace {
                 ("/made", made),
                 ("/suite-back.sh", True),
             ):
+                self.assertTrue(path in text or path in shared, path)
                 own = tmp / Path(path).name
                 text = text.replace(path, str(own))
                 shared = shared.replace(path, str(own))
