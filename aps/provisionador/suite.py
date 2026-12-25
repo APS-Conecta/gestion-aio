@@ -1434,7 +1434,8 @@ class Suite:
         )
 
     def answer(self, model):
-        """One word asked of a model, which loads it; Unreachable when it gives none."""
+        """One word asked of a model, which loads it; Unreachable when Ollama refuses or takes longer than
+        ANSWER_WAIT."""
         self._ask_ollama(
             "POST",
             "generate",

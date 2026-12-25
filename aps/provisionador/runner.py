@@ -191,6 +191,10 @@ def run(state, context):
         record(state, name, "running")
         found = problems(step.run, context)
         record(state, name, "failed" if found else "green", found)
+        if name == "local_ai" and context.ai and not found:
+            # The new pick is written: a later rerun keeps the admin's Model. With «IA» off nothing wrote it.
+            with state.change() as s:
+                s["install"].pop("repick", None)
     if not green(state.read()["install"]):
         return
     log(state, CHECK)
@@ -201,9 +205,6 @@ def run(state, context):
         install = s["install"]
         install["listo"] = green(install)
         if install["listo"]:
-            if context.ai:
-                # A new pick is written by now: a later rerun keeps the admin's Model. With «IA» off nothing wrote it.
-                install.pop("repick", None)
             add_line(install, LISTO)
 
 

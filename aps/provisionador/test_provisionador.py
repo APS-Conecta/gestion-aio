@@ -36,7 +36,16 @@ from xml.etree import ElementTree
 import runner
 import steps
 import teams
-from steps import apps, cargo_accounts, folders, local_ai, people, start, welcome
+from steps import (
+    account_groups,
+    apps,
+    cargo_accounts,
+    folders,
+    local_ai,
+    people,
+    start,
+    welcome,
+)
 from suite import FakeSuite, threaded
 
 import brand
@@ -6000,6 +6009,59 @@ class LocalAI(UpgradeTest):
         self.assertEqual(old & set(self.suite.pulled), set())
         self.assertIn(PIN["model"], self.suite.pulled)
         self.assertEqual(len(self.given_way(install)), 1)
+
+    def test_an_old_model_that_could_not_be_removed_goes_with_reintentar(self):
+        self.on(memory_gib=16, model=E4B["model"])
+        self.suite.machine.update(memory_gib=local_ai.SPEECH_MEMORY_GIB)
+        self.assertEqual(self.browser.request("POST", "/api/close", {})[0], 200)
+        self.stop()
+        with mock.patch.object(
+            self.suite, "remove_model", side_effect=provisionador.Unreachable("no")
+        ):
+            self.upgrading()
+            self.assertEqual(self.steps(self.until("failed"))["IA"], ("failed", "no"))
+        self.install()
+        self.until("done")
+        self.assertEqual(set(self.suite.pulled), {PIN["model"], threaded(PIN["model"])})
+
+    def test_reintentar_after_another_steps_failure_keeps_the_model_the_admin_chose(
+        self,
+    ):
+        self.on(memory_gib=16)
+        with mock.patch.object(account_groups, "run", return_value=["no"]):
+            self.browser.request("POST", "/api/ai", {"model": E4B["model"]})
+            self.until("failed")
+        self.assertEqual(self.connector_model(), threaded(E4B["model"]))
+        self.admin_picks(threaded(PIN["model"]))
+        self.install()
+        self.until("done")
+        self.assertEqual(self.connector_model(), threaded(PIN["model"]))
+
+    def test_an_engine_that_does_not_answer_the_end_check_is_said_so(self):
+        self.on(memory_gib=16)
+        check = local_ai.check
+
+        def silent(context):
+            with mock.patch.object(
+                self.suite, "models", side_effect=provisionador.Unreachable("no")
+            ):
+                return check(context)
+
+        self.assertEqual(self.browser.request("POST", "/api/close", {})[0], 200)
+        self.stop()
+        with mock.patch.object(local_ai, "check", silent):
+            self.upgrading()
+            reason = self.steps(self.until("failed"))["IA"][1]
+        self.assertEqual(reason, local_ai.SILENT)
+
+    def test_a_connector_with_no_model_takes_the_operators_pick(self):
+        self.suite.apps["integration_openai"] = {
+            "enabled": "yes",
+            "default_completion_model_id": "",
+        }
+        install = self.on(memory_gib=16, model=E4B["model"])
+        self.assertEqual(self.connector_model(), threaded(E4B["model"]))
+        self.assertEqual(self.given_way(install), [])
 
     def test_a_model_the_engine_does_not_hold_gives_way_to_the_preselected_one_not_the_operators_pick(
         self,

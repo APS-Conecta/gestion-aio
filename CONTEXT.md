@@ -147,8 +147,9 @@ the language model the admin chose from the Model list — on «IA»'s admin pag
 operator's pick on «Revisar», the preselected one while none was picked. The
 engine serves it under a tag the suite builds from the Model's pin on the server, with the CPUs the suite may run on as its
 thread count. A rerun or an upgrade keeps the Model the connector holds while the server can run it, also once the Model
-list no longer carries it. Only when the server cannot does the preselected one take its place, which the install log
-says: the old Model answers until the new one is downloaded and answers, and is deleted then.
+list no longer carries it. Only when the server cannot, or the engine no longer holds one that left the list, does the
+preselected one take its place, which the install log says: the old Model answers until the new one is downloaded and
+answers, and is deleted then.
 
 **«IA» contract** (contrato de «IA»):
 what the «IA» step writes into «IA»'s app config at every run, for «IA»'s admin page and Off-hours runs:

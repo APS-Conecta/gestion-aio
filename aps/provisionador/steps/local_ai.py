@@ -321,7 +321,7 @@ def served(context, hardware, models):
     suite = context.suite
     apps_held = json.loads(suite.occ("config:list"))["apps"]
     tag = apps_held.get(APP, {}).get("default_completion_model_id")
-    tag = tag and tag.removesuffix(threaded(""))  # the tag, without our suffix
+    tag = (tag or "").removesuffix(threaded("")) or None  # without our suffix
     if context.repick or tag is None:
         return chosen(hardware, suite.gpu(), context.model), tag
     if (
@@ -474,9 +474,12 @@ def run(context):
     left = configure(suite, settings(model, wanted)) + app_config_differs(
         context, model
     )
-    if gives_way and not left:
-        for tag in {before, threaded(before)} & set(models):
-            suite.remove_model(tag)
+    if not left and not context.repick:
+        # The old Model, or one an earlier run could not remove, known by the tag the suite built from it.
+        for tag in sorted(models):
+            old = tag.removesuffix(threaded(""))
+            if old != model["model"] and (old == before or threaded(old) in models):
+                suite.remove_model(tag)
     return left
 
 
@@ -486,7 +489,8 @@ def check(context):
         return [STILL_ON] if on(suite) else []
     if (ollama(suite) or {}).get("state") != "running":
         return [STOPPED]
-    models = held(suite)
+    if (models := held(suite)) is None:
+        return [SILENT]
     hardware = suite.hardware()
     model, _ = served(context, hardware, models)
     if not pinned(models, model):
