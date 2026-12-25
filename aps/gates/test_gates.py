@@ -1538,7 +1538,10 @@ class ReleaseWorkflowGate(unittest.TestCase):
 
     def test_a_check_of_the_nightly_build_that_passes_when_it_fails_fails(self):
         for check, needs in (
-            ("certificate", "    needs: [images, release]\n    if: inputs.version == '' #"),
+            (
+                "certificate",
+                "    needs: [images, release]\n    if: inputs.version == '' #",
+            ),
             (
                 "acceptance-restore",
                 "    needs: [images, release]\n    if: inputs.version == ''\n",
