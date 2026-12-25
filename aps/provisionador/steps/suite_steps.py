@@ -1,18 +1,65 @@
 # SPDX-FileCopyrightText: 2026 APS Conecta
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """The answers the wizard hands to the Suite app (`aps_suite`) as its app configuration, and the Suite app's pending
-steps, which set the suite's Nextcloud settings and keep what an administrator changed later."""
+steps, which set the suite's Nextcloud settings, make its groups and keep what an administrator changed later."""
+
+import json
+
+import teams
+from suite import Unreachable
+
+import brand
+from steps import apps, components
 
 NAME = "Pasos de la suite"
 NEEDS = ("start",)
+SEARCH_APPS = ("fulltextsearch", "fulltextsearch_elasticsearch", "files_fulltextsearch")
+OFF = (
+    "AIO desactivó la búsqueda de texto completo porque su contenedor no respondió a tiempo cuando se inició "
+    "Nextcloud. Contacta a APS Conecta."
+)
+
+
+def answers(context):
+    """The wizard's answers and the brand's menu colour, by the Suite app's configuration key (CONTEXT.md, «Suite
+    answers»)."""
+    centre = context.centre
+    return {
+        "timezone": centre["timezone"],
+        "centre_code": centre["code"],
+        "centre_type": centre["type"],
+        "centre_comuna_cut": centre["comuna_code"],
+        "centre_short_name": centre["short_name"],
+        "address": context.name,
+        "teams": json.dumps(
+            [{**team, "group": teams.team_group(team)} for team in context.teams],
+            ensure_ascii=False,
+        ),
+        "components": json.dumps(list(components.chosen(context.suite.hardware()))),
+        "menu_color": brand.tokens()["--aps-violet-dark"],
+        # A server reaches «Listo», which an upgrade starts from, only with its first index built.
+        **({"search_index": "built"} if context.upgrade else {}),
+    }
 
 
 def run(context):
     suite = context.suite
-    suite.occ(
-        "config:app:set",
-        "aps_suite",
-        "timezone",
-        f"--value={context.centre['timezone']}",
-    )
-    suite.occ("aps_suite:steps")
+    # The search step of the suite app waits for these apps; the files provider is the manifest's fork, which comes in
+    # here.
+    if failed := apps.ensure(context, "files_fulltextsearch"):
+        return failed
+    for key, value in answers(context).items():
+        suite.occ("config:app:set", "aps_suite", key, f"--value={value}")
+    # The end-of-install check alone names a search AIO switched off: the steps that need the groups do not wait for it.
+    try:
+        suite.occ("aps_suite:steps")
+    except Unreachable as failure:
+        # The suite app keeps a sentence for each step that failed: its name and the reason.
+        failed = suite.occ(
+            "config:app:get", "aps_suite", "failed", "--default-value=[]"
+        )
+        return [*json.loads(failed), str(failure)]
+
+
+def check(context):
+    return [OFF] if set(SEARCH_APPS) - apps.enabled(context.suite) else []

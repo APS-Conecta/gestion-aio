@@ -1,14 +1,25 @@
 # SPDX-FileCopyrightText: 2026 APS Conecta
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # The thin Nextcloud image: upstream v14.4.3's Nextcloud image without AIO's one-click 100-user cap,
+# with the Nextcloud release NEXTCLOUD_VERSION names in place of the one it holds,
 # with AIO's notifications and admin section in Spanish, Nextcloud's maintenance window at night, an
 # antivirus that deletes infected files, a second TaskProcessing worker beside AIO's own, a cron that leaves the
-# tasks to the workers, our own and fork apps at the tags aps/pins.json pins, and the theme's browser texts rebuilt once
-# the apps are installed and updated.
+# tasks to the workers, our own and fork apps at the tags aps/pins.json pins, the theme's browser texts rebuilt once
+# the apps are installed and updated, and Nextcloud's default for allow_local_remote_servers.
 # The cap is the block between upstream's "AIO one-click settings" markers in /entrypoint.sh and the
 # one-click keys of the image's aio.config.php; the build fails if any of it is left. Its start no longer
 # turns the support app back on, which the theme install step (aps/provisionador/steps/theme.py) turns off.
 FROM ghcr.io/nextcloud-releases/aio-nextcloud:20261029_150718@sha256:4e955a9bd3e34d66dd2cd7a30ad0c21559848fa3b9d6304b065c5a1253dbd2ac
+
+# The Nextcloud version the suite ships, which the gates read here. It comes first, so every other step edits the new
+# code, and only if its signature verifies with Nextcloud's release key, whose fingerprint upstream's Dockerfile pins
+# too; the key, https://nextcloud.com/nextcloud.asc, is in the repo, so no build asks a key server.
+ENV NEXTCLOUD_VERSION=34.0.7
+COPY server-release.sh nextcloud.asc /tmp/
+RUN set -eux; \
+    /tmp/server-release.sh "$NEXTCLOUD_VERSION" /tmp/nextcloud.asc 28806A878AE423A28372792ED75899B9A724937A /usr/src/nextcloud; \
+    chown -hR --from=root www-data:root /usr/src/nextcloud; \
+    rm /tmp/server-release.sh /tmp/nextcloud.asc
 
 RUN set -eux; \
     sed -i '/^# AIO one-click settings start/,/^# AIO one-click settings end/d' /entrypoint.sh; \
@@ -28,17 +39,25 @@ RUN set -eux; \
     if grep -xFf /tmp/upstream-lines /entrypoint.sh "$admin"; then exit 1; fi; \
     rm /tmp/aio-texts.sed /tmp/upstream-lines
 
-# The hour (UTC) Nextcloud's heavy daily jobs start, which upstream's entrypoint sets at every start; the jobs install
-# step (aps/provisionador/steps/jobs.py) declares the same one, and aps/gates/maintenance_window.py holds them equal.
+# The hour (UTC) Nextcloud's heavy daily jobs start, which upstream's entrypoint sets at every start; the jobs
+# step (aps/suite/lib/Steps/0002-jobs.php) sets the same one, and aps/gates/maintenance_window.py holds them equal.
 ENV NEXTCLOUD_MAINTENANCE_WINDOW=1
 
 # The antivirus deletes what its background scan finds infected: upstream's start sets its infected-file action to
-# only_log, and here to delete, as the antivirus install step (aps/provisionador/steps/antivirus.py) declares it; the
+# only_log, and here to delete, as the Suite app's antivirus step (aps/suite/lib/Steps/0005-antivirus.php) sets it; the
 # build fails if upstream's line is left.
 RUN set -eux; \
     sed -i 's/\( files_antivirus av_infected_action --value=\)"only_log"$/\1"delete"/' /entrypoint.sh; \
     grep -q ' files_antivirus av_infected_action --value="delete"$' /entrypoint.sh; \
     if grep -n only_log /entrypoint.sh; then exit 1; fi
+
+# Upstream's start writes allow_local_remote_servers at every start. Ours returns it to Nextcloud's default once per
+# server, since a start's value cannot be told from an administrator's, and writes it no more: what an administrator
+# sets afterwards is kept. The build fails if upstream's line is left.
+RUN set -eux; \
+    sed -i '/^php \/var\/www\/html\/occ config:system:set allow_local_remote_servers /c [ "$(php /var/www/html/occ config:app:get aps_suite default_remote_servers)" = yes ] || { php /var/www/html/occ config:system:delete allow_local_remote_servers \&\& php /var/www/html/occ config:app:set aps_suite default_remote_servers --value=yes; }' /entrypoint.sh; \
+    grep -q 'config:system:delete allow_local_remote_servers' /entrypoint.sh; \
+    if grep -n 'config:system:set allow_local_remote_servers' /entrypoint.sh; then exit 1; fi
 
 # PHP as the suite must run it: no call arguments in an exception's trace, so a Model task that fails (Ollama
 # stopped) logs no prompt, which keeps "no document text in any log" true (APS-Conecta/gestion-aio#167, the ticket's
@@ -76,6 +95,10 @@ RUN set -eux; \
     copy="$(grep -n -F 'for app in /usr/src/nextcloud/aps_apps/*; do rsync' /entrypoint.sh | head -n 1 | cut -d: -f1)"; \
     upgrade="$(grep -n -x 'php /var/www/html/occ upgrade' /entrypoint.sh | tail -n 1 | cut -d: -f1)"; \
     [ "$copy" -lt "$upgrade" ]
+
+# The release's notes, staff's «Novedades» and administrators' (aps/release/novedades.sh builds the file), travel in the
+# suite app, so a server shows them with no download.
+COPY novedades.md /usr/src/nextcloud/apps/aps_suite/novedades.md
 
 # browser-texts.php (its header says what it builds) runs once upstream's start installed and updated the apps; the
 # build fails unless it follows the start's last app install or update.

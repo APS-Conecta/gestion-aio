@@ -44,6 +44,7 @@ https://:8080 {
 
 	tls {
 		on_demand
+		get_certificate http http://127.0.0.1:9876/certificate
 		issuer internal
 	}
 }

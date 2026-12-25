@@ -19,6 +19,7 @@ NAME = "Copias de seguridad"
 NEEDS = ("storage",)
 BACKUP_FOLDER = "/var/backups/aps-conecta"  # the backup folder: the backup destination on the system disk
 BACKUP_TIME = "06:00"  # UTC, as AIO's clock runs: 02:00 or 03:00 in continental Chile
+BACKUP_WINDOW_END = "06:30"  # UTC: the first backup has ended and the suite is back (aps/acceptance/backup_window.py waits for it)
 COPIES = "aps-conecta/copias"  # the backup's folder on a backup disk, beside the staff's files folder
 WRITTEN = "Copia de seguridad: se pudo escribir en {}."
 REACHED = "Copia de seguridad: {} responde por SSH con Borg."

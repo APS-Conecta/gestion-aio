@@ -41,6 +41,7 @@ let marker = null
 let searching = null
 let polling = null
 let typing = null
+let edits = 0
 let installed = false
 let following = true // the install's log keeps its newest line in view, unless the operator scrolled up to read
 
@@ -297,7 +298,8 @@ async function direccion() {
 // «Equipos»: the sectors, programs and unidades, one per line, and the team each becomes, as the Provisionador
 // names it. What is typed is kept as it changes, so «Revisar» shows it; once «Instalar» was pressed the teams stay,
 // while a corrected spreadsheet and «Retirar» wait for «Reintentar». The unidades start with the standard five and
-// Dirección and Subdirección show as fixed private ones.
+// Dirección and Subdirección show as fixed private ones. The planilla is made from the saved teams: its download waits
+// for them, also while a change is not saved yet.
 /**
  *
  */
@@ -309,6 +311,8 @@ async function equipos() {
 			$(`${kind}s`).value = state.teams.filter((team) => team.kind === kind).map((team) => team.name).join('\n')
 			$(`${kind}s`).disabled = installed
 		}
+		$('teams-save').disabled = installed
+		$('people-template').disabled = !state.teams_saved
 		showTeams(state)
 		showPeople(state)
 	} catch (e) {
@@ -340,6 +344,7 @@ async function keepTeams() {
 	if ($('sectors').disabled) {
 		return true
 	}
+	const saving = edits
 	try {
 		const plan = await api('POST', '/api/teams', {
 			sectors: $('sectors').value.split('\n'),
@@ -348,7 +353,10 @@ async function keepTeams() {
 		})
 		showTeams(plan)
 		showPeople(plan)
-		status('teams-status', '')
+		if (saving === edits) {
+			status('teams-status', 'Los equipos quedaron guardados.')
+			$('people-template').disabled = false
+		}
 		return true
 	} catch (e) {
 		status('teams-status', e.message, true)
@@ -710,6 +718,10 @@ async function revisar() {
 					: 'Sin planilla del personal')]))
 		$('summary-people').append(...state.dropped.map((person) => element('li', `${person.name} (${person.user}), ${DROPPED.toLowerCase()}`)))
 		$('summary-cargo').replaceChildren(...state.cargo_accounts.map((account) => element('li', `${account.name} (${account.user})`)))
+		$('summary-groups').replaceChildren(...Object.entries(state.groups).filter(([id]) => id.startsWith('team-')).map(([id, name]) => {
+			const members = 1 + state.people.filter((person) => person.team === id && !state.retired.includes(person.user)).length // the jefatura too
+			return element('li', `${name}: ${members} ${members === 1 ? 'integrante' : 'integrantes'}`)
+		}))
 		$('summary-components').replaceChildren(...state.components.map((name) => element('li', name)))
 		$('summary-apps').replaceChildren(...state.apps.map((name) => element('li', name)))
 		$('optional-apps').replaceChildren(...state.optional_apps.map(choice))
@@ -836,7 +848,7 @@ function follow(state, jump = true) {
 	} else if (install.status === 'done') {
 		status('install-status', 'La instalación terminó.')
 		if (jump) {
-			listo(state.address.name)
+			listo(state.address.name, state.install.sheet_pending)
 		}
 	} else {
 		status(
@@ -887,13 +899,42 @@ async function install() {
 	}
 }
 
-// «Listo»: the suite's address and whether this computer opens it. The wizard hands over the passwords file, kept for
-// the download, and closes; the page stays.
+// The Recovery sheet, downloaded when the operator asks for it: its key travels only in this answer, never in an
+// address. Resolves once the server handed it over.
+/**
+ *
+ */
+function downloadSheet() {
+	return new Promise((resolve) => {
+		let url
+		$('sheet').onclick = async () => {
+			try {
+				if (!url) {
+					const { sheet, file } = await api('POST', '/api/sheet', {})
+					url = { href: URL.createObjectURL(new Blob([sheet], { type: 'text/html;charset=utf-8' })), download: file }
+				}
+				Object.assign(document.createElement('a'), url).click()
+				status('sheet-status', 'Hoja de recuperación descargada: imprímela o guárdala aparte del servidor.')
+				resolve()
+			} catch (e) {
+				status('sheet-status', e.message, true)
+			}
+		}
+	})
+}
+
+// «Listo»: the suite's address and whether this computer opens it. At a first install it is finished only once the
+// Recovery sheet was downloaded. The wizard then hands over the passwords file, kept for the download, and closes; the
+// page stays.
 /**
  *
  * @param name
+ * @param sheetPending whether the Recovery sheet is still to be downloaded
  */
-async function listo(name) {
+async function listo(name, sheetPending) {
+	if (sheetPending) {
+		$('listo-title').textContent = 'Falta la hoja de recuperación'
+	}
 	show('listo')
 	$('suite-address').textContent = `https://${name}`
 	$('suite-address').href = `https://${name}`
@@ -909,6 +950,12 @@ async function listo(name) {
 	} catch {
 		$('files-place').textContent = $('backups-place').textContent = ''
 	}
+	if (sheetPending) {
+		$('sheet-lead').hidden = $('sheet').hidden = false
+		await downloadSheet()
+		$('sheet-lead').hidden = true
+	}
+	$('listo-title').textContent = 'Listo'
 	try {
 		const { passwords, file } = await api('POST', '/api/close', {})
 		$('passwords').href = URL.createObjectURL(new Blob([passwords], { type: 'text/plain;charset=utf-8' }))
@@ -973,7 +1020,7 @@ async function start() {
 		equipos,
 		almacenamiento,
 		revisar,
-		listo: () => api('GET', '/api/state').then((now) => listo(now.address.name), (e) => say(e.message, true)),
+		listo: () => api('GET', '/api/state').then((now) => listo(now.address.name, now.install.sheet_pending), (e) => say(e.message, true)),
 	}
 	for (const link of document.querySelectorAll('.step-link')) {
 		link.addEventListener('click', () => open[link.dataset.step]())
@@ -983,9 +1030,13 @@ async function start() {
 	for (const list of ['sectors', 'programs', 'unidades']) {
 		$(list).addEventListener('input', () => {
 			clearTimeout(typing)
+			edits++
+			$('people-template').disabled = true
+			status('teams-status', '')
 			typing = setTimeout(keepTeams, 400)
 		})
 	}
+	$('teams-save').addEventListener('click', keepTeams)
 	$('people-template').addEventListener('click', template)
 	$('people-file').addEventListener('change', upload)
 	$('people').addEventListener('change', () => {

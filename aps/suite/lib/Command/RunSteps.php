@@ -21,7 +21,8 @@ class RunSteps extends Command {
 	}
 
 	protected function execute(InputInterface $input, OutputInterface $output): int {
-		$this->steps->pending();
-		return 0;
+		$failed = $this->steps->pending();
+		$output->writeln($failed, OutputInterface::OUTPUT_RAW);
+		return $failed === [] ? 0 : 1;
 	}
 }
