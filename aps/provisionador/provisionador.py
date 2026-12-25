@@ -518,7 +518,7 @@ class Provisionador:
                     "picked": model["model"] == marked,
                 }
                 | ({"note": local_ai.UNTESTED} if gpu and model != local_ai.E2B else {})
-                for model in local_ai.fitting(hardware, gpu)
+                for model in local_ai.fitting(hardware, gpu, used=marked)
             ]
             if not any(model["picked"] for model in shown["models"]):
                 shown["models"].append(
@@ -1203,7 +1203,7 @@ class Provisionador:
             busy, state = self.snapshot()
             if busy:
                 return 409, {"error": AI_BUSY}
-            hardware = self.suite.hardware()
+            hardware, marked = self.suite.hardware(), self.marked(busy, state)
             if on and not state.get("ai") and not local_ai.fits(hardware):
                 return 409, {"error": local_ai.TOO_SMALL}
             if "model" in body and (
@@ -1211,12 +1211,14 @@ class Provisionador:
                 or model
                 not in {
                     found["model"]
-                    for found in local_ai.fitting(hardware, self.suite.gpu())
+                    for found in local_ai.fitting(
+                        hardware, self.suite.gpu(), used=marked
+                    )
                 }
             ):
                 return 400, {"error": NOT_A_MODEL}
             turned = "on" in body and bool(state.get("ai")) != on
-            moved = "model" in body and model != self.marked(busy, state)
+            moved = "model" in body and model != marked
             changed = (turned or moved) and "install" in state
             with self.state.change() as s:
                 if "on" in body:

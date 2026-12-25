@@ -35,7 +35,9 @@ ruling of 2026-11-10, ADR 0002): the list is built from each Model's published r
   the engine no longer holds one that left the list, does the preselected Model take its place, and the old one is
   deleted once the new one answers.
 - The fit rule budgets speech first: speech runs on servers with 14 GiB or more, under its own cap, and a Model fits
-  when the suite's floor, that cap and the Model's need fit in the server's memory. Speech is kept whenever memory
+  when the suite's floor, that cap, the reader's (ADR 0008) and the Model's need fit in the server's memory. The
+  reader's does not count for the Model in use, so its arrival replaces none: on a server of 13 or 15 GiB, E4B stays
+  where it is in use and is not offered elsewhere (#374). Speech is kept whenever memory
   allows it, even if that rules out a bigger Model. CPU-only servers are offered E2B and E4B only.
 - The disk check (`aps/provisionador/disks.py`) adds the chosen Model's download and the engine images to the program
   floor, so the install does not fail halfway for lack of space.
