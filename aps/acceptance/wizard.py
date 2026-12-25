@@ -2,8 +2,9 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """The wizard past «Dirección», as the checks that walk it to «Listo» share it. 17-install, which checks each step on
 its way, takes from here the teams and the people «Equipos» declares, a fresh one-time link and the runner as the
-backup's other computer; the restore run (run.sh restore), which walks it on each of its two servers, also the way from
-a fresh link to «Almacenamiento» and the wait for «Listo».
+backup's other computer; the restore run (run.sh restore), which walks it on each of its servers, also the second
+disk's id, a page on a fresh link, the way from there to «Almacenamiento», the search for copies, a Provisionador killed
+meanwhile, what a finished restore leaves on the server and the wait for «Listo».
 
 Checks import it after `sys.path[:0] = [<aps/acceptance>, <aps/provisionador>]`.
 """
@@ -22,18 +23,25 @@ import teams
 from browser import (
     PEOPLE,
     SHOT_VIEWPORT,
+    aio_config,
     chromium,
+    files_folder,
+    machine,
     provisionador_state,
     upload_people,
     verified,
     wizard_link,
 )
 from playwright.sync_api import expect
+from steps.storage import FOLDER
+from suite import AIO_BACKUP_TIME, BORGBACKUP, MASTERCONTAINER, MOUNTS, VIEW
 
 REPO = Path(__file__).resolve().parents[2]
 LISTO_WITHIN = (
     20  # minutes: the install's GitHub downloads alone can take several on a slow day
 )
+OPENED_WITHIN = 20  # minutes: the first look at copies also pulls AIO's borg image
+OPENING = "Abriendo las copias"
 SSH = {
     field: os.environ[f"BACKUP_SSH_{field.upper()}"]
     for field in ("host", "user", "folder")
@@ -93,15 +101,20 @@ def authorize(key):
     )
 
 
+def fill_other_computer(page, computer=SSH):
+    """The other computer's data typed: «Almacenamiento» and «Restaurar una copia» ask for it with the same fields."""
+    for field, value in computer.items():
+        page.fill(f"#ssh-{field}", value)
+
+
 def other_computer(page, evidence):
     """«Almacenamiento»'s other computer, the runner over SSH: refused until AIO's key, which the page shows, is
     authorized there, then chosen."""
     page.check('#storage-backups input[value="ssh"]')
-    for field, value in SSH.items():
-        page.fill(f"#ssh-{field}", value)
+    fill_other_computer(page)
     page.click("#ssh-test")  # the first test also pulls AIO's borg image
     expect(page.locator("#ssh-status")).to_contain_text(
-        "no acepta la clave de AIO", timeout=600_000
+        "no acepta la clave de este servidor", timeout=600_000
     )
     page.screenshot(path=evidence / "almacenamiento-ssh-clave.png")
     authorize(page.inner_text("#ssh-key").strip())
@@ -130,6 +143,24 @@ def declare_teams(page):
     )
 
 
+def data_disk():
+    """The id of the machine's second disk, the one run.sh labels DATA_LABEL."""
+    return machine(
+        f"sudo blkid --match-tag UUID --output value $(sudo blkid --label {os.environ['DATA_LABEL']})"
+    ).strip()
+
+
+@contextlib.contextmanager
+def at_fresh_link():
+    """A page on the wizard, opened from a fresh link in a browser that trusts the certificate printed with it."""
+    link, printed = fresh_link()
+    url = urlsplit(link)
+    with chromium(pinned=[verified(url.hostname, url.port, printed)]) as browser:
+        page = browser.new_page(viewport=SHOT_VIEWPORT)
+        page.goto(link)
+        yield page
+
+
 @contextlib.contextmanager
 def at_almacenamiento():
     """A page on «Almacenamiento», as the operator reaches it from a fresh link: «Dirección» goes on to «Equipos», where
@@ -139,11 +170,7 @@ def at_almacenamiento():
     people = spreadsheet.read(spreadsheet.rows(CSV), DECLARED, centre["type"])[
         0
     ] or sys.exit("CSV loads nobody")
-    link, printed = fresh_link()
-    url = urlsplit(link)
-    with chromium(pinned=[verified(url.hostname, url.port, printed)]) as browser:
-        page = browser.new_page(viewport=SHOT_VIEWPORT)
-        page.goto(link)
+    with at_fresh_link() as page:
         page.click("#continue")
         expect(page.get_by_role("heading", name="Equipos")).to_be_visible()
         declare_teams(page)
@@ -151,6 +178,72 @@ def at_almacenamiento():
         page.click("#teams-continue")
         expect(page.get_by_role("heading", name="Almacenamiento")).to_be_visible()
         yield page
+
+
+def look_for_copies(page, place, key):
+    """The place, the disk's id, a folder or another computer's data, and the key typed, and the copies looked for."""
+    if isinstance(place, dict):
+        page.check('#copies input[value="ssh"]')
+        fill_other_computer(page, place)
+    elif place.startswith("/"):
+        page.check('#copies input[value="folder"]')
+        page.fill("#copies-folder", place)
+    else:
+        page.check(f'#copies input[value="{place}"]')
+    page.fill("#copies-key", key)
+    page.click("#copies-look")
+
+
+def copies_look(page, place, key):
+    """What the page says once it looked; the key is in no process's command line meanwhile."""
+    look_for_copies(page, place, key)
+    deadline = time.monotonic() + OPENED_WITHIN * 60
+    while OPENING in (said := page.inner_text("#copies-status")):
+        if key in machine("sudo ps -ww -eo args"):
+            sys.exit("the copies' key is in a process's command line")
+        if time.monotonic() > deadline:
+            sys.exit(f"the copies were not opened within {OPENED_WITHIN} minutes")
+        page.wait_for_timeout(500)
+    return said
+
+
+def kill_during(mode):
+    """The Provisionador killed while AIO's borg container runs in that mode, `test` or `restore`. systemd starts it
+    again and it leaves nothing of the look or the restore; AIO's page is waited for, as the wizard may have restarted
+    it."""
+    machine(
+        f'timeout 600 sh -c \'until sudo docker container inspect --format "{{{{.Config.Env}}}}" {BORGBACKUP} '
+        f"2> /dev/null | grep -q BORG_MODE={mode}; do sleep 0.1; done' "
+        "&& sudo systemctl kill --signal=KILL aps-provisionador"
+    )
+    machine(f"timeout 180 sh -c 'while sudo test -e {VIEW}; do sleep 1; done'")
+    machine(
+        'timeout 180 sh -c \'until curl -fsko /dev/null --header "Sec-Fetch-Site: none" https://127.0.0.1:8080/login; '
+        "do sleep 2; done'"
+    )
+
+
+def restored_files(disk, user, key):
+    """What a restore that ended leaves before «Dirección»: AIO keeps the staff's files on that disk, by its id, the
+    person's among them, and holds neither a backup destination nor a nightly time; the copies' key is in no journal nor
+    file of the wizard's."""
+    folder = f"{MOUNTS}/{disk}/{FOLDER}"
+    if files_folder() != folder:
+        sys.exit(f"AIO keeps the staff's files in {files_folder()}, not in {folder}")
+    machine(f"sudo test -d '{folder}/{user}/files'")
+    config = aio_config()
+    if config.get("borg_backup_host_location") or config.get("borg_remote_repo"):
+        sys.exit("AIO holds a backup destination before «Instalar»")
+    machine(f"sudo docker exec {MASTERCONTAINER} test ! -e {AIO_BACKUP_TIME}")
+    if key in machine("sudo journalctl --no-pager --output cat"):
+        sys.exit("the copies' key is in the journal")
+    if holding := machine(
+        "sudo grep -rslF -f - /var/lib/aps-conecta || true", stdin=key
+    ).strip():
+        sys.exit(f"the copies' key is in {holding}")
+    print(
+        f"the files are in {folder}, and AIO has nowhere to back up to and no time for it"
+    )
 
 
 def recovery_sheet(page):

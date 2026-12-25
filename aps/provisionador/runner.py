@@ -85,12 +85,22 @@ def log(state, text):
         add_line(s["install"], text)
 
 
+def restored(state):
+    """Whether the wizard restored a copy on this server."""
+    return state.get("restore", {}).get("status") == "done"
+
+
 def begin(state):
-    """«Instalar» or «Reintentar»: every step that is not green is to run."""
+    """«Instalar» or «Reintentar»: every step that is not green is to run, but an owned one on a restored server, which
+    has what it made from the copy."""
     with state.change() as s:
         again = "install" in s
         install = s.setdefault("install", {"steps": {}})
         reopen(install)
+        if restored(s):
+            for name, step in STEPS.items():
+                if getattr(step, "OWNED", False):
+                    install["steps"][name] = {"status": "green"}
         add_line(install, REINTENTAR if again else INSTALAR)
 
 
@@ -172,11 +182,11 @@ def green(install):
 
 
 def settle(state, context, part):
-    """Each step's `part`, "check" or "finish", where it has one, but an owned step's at an upgrade: the step turns red
-    with what it found, green otherwise."""
+    """Each step's `part`, "check" or "finish", where it has one, but an owned step's at an upgrade or on a restored
+    server: the step turns red with what it found, green otherwise."""
     for name, step in STEPS.items():
         if hasattr(step, part) and not (
-            context.upgrade and getattr(step, "OWNED", False)
+            (context.upgrade or context.restored) and getattr(step, "OWNED", False)
         ):
             record(state, name, "running", logged=False)
             found = problems(getattr(step, part), context)

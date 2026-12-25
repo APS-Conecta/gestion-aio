@@ -1,0 +1,48 @@
+{
+    "aio_services_v1": [
+        {
+            "container_name": "nextcloud-aio-reader",
+            "display_name": "IA (lector)",
+            "documentation": "https://github.com/APS-Conecta/gestion-aio/tree/main/community-containers/reader",
+            "image": "ghcr.io/aps-conecta/gestion-reader",
+            "image_tag": "%AIO_CHANNEL%",
+            "depends_on": [
+                "nextcloud-aio-reader-parser"
+            ],
+            "environment": [
+                "READER_PART=supervisor"
+            ],
+            "volumes": [
+                {
+                    "source": "nextcloud_aio_reader",
+                    "destination": "/work",
+                    "writeable": true
+                }
+            ],
+            "restart": "unless-stopped",
+            "read_only": true,
+            "memory_limit": "134217728"
+        },
+        {
+            "container_name": "nextcloud-aio-reader-parser",
+            "display_name": "IA (lector aislado)",
+            "documentation": "https://github.com/APS-Conecta/gestion-aio/tree/main/community-containers/reader",
+            "image": "ghcr.io/aps-conecta/gestion-reader",
+            "image_tag": "%AIO_CHANNEL%",
+            "internal_port": "none",
+            "environment": [
+                "READER_PART=parser"
+            ],
+            "volumes": [
+                {
+                    "source": "nextcloud_aio_reader",
+                    "destination": "/work",
+                    "writeable": true
+                }
+            ],
+            "restart": "unless-stopped",
+            "read_only": true,
+            "memory_limit": "939524096"
+        }
+    ]
+}

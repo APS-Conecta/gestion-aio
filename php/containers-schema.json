@@ -73,7 +73,7 @@
 					},
 					"internal_port": {
 						"type": "string",
-						"pattern": "^(([0-9]{1,5})|host|(%[A-Z_]+%))$"
+						"pattern": "^(([0-9]{1,5})|host|none|(%[A-Z_]+%))$"
 					},
 					"stop_grace_period": {
 						"type": "integer"
