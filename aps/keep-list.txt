@@ -17,7 +17,7 @@ CONTRIBUTING.md removed: upstream's contributing guide gives way to the org's Co
 .git-blame-ignore-revs the reformats of our own files under aps/ by the style tools, which git blame and GitHub skip
 .github/workflows/aps-gates.yml APS static gates and PR-title check
 .github/workflows/aps-acceptance.yml APS clean-machine acceptance run on a fresh Debian 12 VM
-.github/workflows/aps-release.yml APS release pipeline: our five images, the Speech model image checked on amd64 and arm64, the bundle, test pre-releases, the bootstrap and staging-certificate proofs, and releases made «Latest» once their candidate passed
+.github/workflows/aps-release.yml APS release pipeline: our six images, the Speech model image checked on amd64 and arm64, the bundle, test pre-releases, the bootstrap and staging-certificate proofs, and releases made «Latest» once their candidate passed
 .github/workflows/aps-name-service.yml APS name service: the production deployment, from main only
 .github/workflows/aps-name-release.yml APS name release: frees a DEIS code's name and its records
 .github/workflows/aps-upstream.yml APS upstream merge: the nightly pull request that brings in AIO's newest patch tag
@@ -26,7 +26,7 @@ CONTRIBUTING.md removed: upstream's contributing guide gives way to the org's Co
 .github/workflows/watchtower-update.yml adds explicit least-privilege workflow permissions to satisfy code-scanning policy
 community-containers/ollama/ «IA»: Ollama, pinned by digest, one request at a time under the memory cap the Provisionador derives, serving the Model's 8192-token context, with the GPU AIO's switches pass
 community-containers/speech/ «IA»: the Speech model, our own image each release pins beside Ollama's, CPU only with its threads capped and under the memory cap the Provisionador derives, on servers with 14 GiB or more; no volume of its own to back up
-community-containers/caddy/caddy.json the reverse proxy is our thin Caddy image, pinned per release, with the name service's acme-dns credential and the ACME directory; Spanish display name
+community-containers/caddy/caddy.json the reverse proxy is our thin Caddy image, pinned per release, with the name service's acme-dns credential and the ACME directory; Spanish display name; with it comes the address container, our own image each release pins, which publishes the server's inside address every 10 minutes with that credential, so any list of AIO's with Caddy, an older backup's too, starts it
 Containers/mastercontainer/acme.Caddyfile the suite's token-checked routes are answered 404 on published port 8443 too
 Containers/mastercontainer/Dockerfile the image ships what «sudo aps-conecta» runs (aps/command/), with the Provisionador's rules for disks and its SSH tunnel recipe, and the tool that lists an NTFS disk's files
 Containers/mastercontainer/start.sh a server already set up starts without internet, so the repair command works then; the service lost-card starts with the others
@@ -39,8 +39,8 @@ php/containers.json official images pinned by digest to upstream v14.4.3's set; 
 php/containers-schema.json an image_tag may be a sha256 digest pin; a memory_limit caps a container's memory
 php/src/Container/Container.php a container carries its memory_limit
 php/src/ContainerDefinitionFetcher.php a container definition's memory_limit is read
-Containers/mastercontainer/daily-backup.sh the night updates only after its own good backup: the mastercontainer update and the image pulls follow it, and a failed one starts the images the suite ran, or pulls the ones the mastercontainer names when that start fails; each wait for a suite that does not answer ends after an hour, or after six while Nextcloud updates itself; a suite that does not come back is restarted once (suite-back.sh), and lost-card.sh ends first
-Containers/mastercontainer/suite-back.sh after the night the suite is asked until it answers and restarted once when it does not, and the maintenance page is told
+Containers/mastercontainer/daily-backup.sh the night updates only after its own good backup: the mastercontainer update and the image pulls follow it, and a failed one starts the images the suite ran, or pulls the ones the mastercontainer names when that start fails; each wait for a suite that does not answer ends after an hour, or after six while Nextcloud updates itself; a suite that does not come back is restarted once (suite-back.sh), and lost-card.sh and the repair command never stop or start it at the same time
+Containers/mastercontainer/suite-back.sh after the night the suite is asked until it answers and restarted once when it does not, and the maintenance page is told; the lock that lets only one of the night, lost-card.sh and the repair command stop and start the suite
 Containers/mastercontainer/cron.sh between nights, the maintenance page loses its state once the suite answers again
 php/public/click-handlers.js Spanish «APS Conecta Gestión» text on AIO's page
 php/public/containers-form-submit.js Spanish «APS Conecta Gestión» text on AIO's page
@@ -52,7 +52,7 @@ php/public/second-tab-warning.js Spanish «APS Conecta Gestión» text on AIO's 
 php/public/style.css the palette and Nunito Sans from the brand token file, and the source-code link, on AIO's page
 php/src/Auth/AuthManager.php Spanish «APS Conecta Gestión» text on AIO's page
 php/src/Controller/ApsSuiteController.php the suite's read-only route to AIO's settings, checked against AIO's token (APS-Conecta/gestion-aio#302)
-php/src/Controller/DockerController.php Spanish «APS Conecta Gestión» text on AIO's page
+php/src/Controller/DockerController.php Spanish «APS Conecta Gestión» text on AIO's page; the suite opens without the address container
 php/src/Controller/LoginController.php Spanish «APS Conecta Gestión» text on AIO's page
 php/src/Cron/BackupNotification.php AIO's notifications in Spanish, naming «APS Conecta Gestión»; the failed backup's says when it held the night's update back
 php/src/Cron/CheckFreeDiskSpace.php AIO's notifications in Spanish, naming «APS Conecta Gestión»

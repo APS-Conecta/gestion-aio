@@ -19,7 +19,8 @@ DISKS_UNREAD="No se pudieron leer los discos de este servidor."
 CRON=/var/www/docker-aio/php/src/Cron
 MIN_FREE_GB=5  # AIO's own low-space threshold (php/src/Cron/CheckFreeDiskSpace.php)
 STALE_HOURS=48 # a night's backup was missed
-UNDER_WAY="Hay una copia de seguridad, una restauración o la actualización nocturna en curso."
+UNDER_WAY="Hay una copia de seguridad, una restauración, un reinicio de la suite o la actualización nocturna en curso."
+TAKEN=75 # alone's exit code while another stops and starts the suite
 INSTALLER="curl -fsSL https://github.com/APS-Conecta/gestion-aio/releases/latest/download/install.sh | sudo bash"
 
 say() { printf '%s\n' "$*"; }
@@ -58,13 +59,22 @@ down_containers() { # each of the suite's containers that is not up, without AIO
 }
 suite_well() { [ -z "$(down_containers)" ] && answers; }
 
-# A night, a backup, a restore or an update. The lock file is the one daily-backup.sh reads; one left behind with the
-# mastercontainer stopped holds no night.
+# Runs in the mastercontainer as the only one that stops and starts the suite (suite-back.sh), or not at all.
+alone() { # <command> [<its arguments>]
+  docker exec --user www-data "$MASTER" \
+    bash -c "source /suite-back.sh && { take_suite now || exit $TAKEN; } && \"\$@\"" bash "$@" > /dev/null 2>&1
+}
+
+# A night, a backup, a restore, an update or another start of the suite. The lock file is the one daily-backup.sh reads;
+# one left behind with the mastercontainer stopped holds no night.
 under_way() {
-  local names
+  local names code=0
   names="$(docker ps --format '{{.Names}}')" || exit 1
-  grep -qxE 'nextcloud-aio-(borgbackup|watchtower)' <<< "$names" \
-    || { [ -f "$DATA/daily_backup_running" ] && grep -qx "$MASTER" <<< "$names"; }
+  ! grep -qxE 'nextcloud-aio-(borgbackup|watchtower)' <<< "$names" || return 0
+  grep -qx "$MASTER" <<< "$names" || return 1
+  [ ! -f "$DATA/daily_backup_running" ] || return 0
+  alone true || code=$?
+  [ "$code" = "$TAKEN" ]
 }
 refuse_if_under_way() {
   ! under_way || refuse "$UNDER_WAY" "Espera a que termine y vuelve a ejecutar: sudo aps-conecta"
@@ -130,7 +140,7 @@ yes_to() { # <question>
 }
 
 restart() {
-  local name
+  local name code="$TAKEN"
   yes_to "¿Reiniciar ahora? La suite puede quedar sin servicio unos minutos." || refuse "No se reinició."
   refuse_if_under_way # a night may have started while the question waited
   trap '' HUP         # a terminal that closes from here on must not leave the suite stopped
@@ -146,14 +156,15 @@ restart() {
   fi
   if ! suite_well; then
     # A mastercontainer started over a leftover lock file runs that night's backup at once (cron.sh).
-    if under_way; then
+    if ! under_way; then
+      say "Reiniciando la suite. Puede tardar varios minutos..."
+      code=0
+      alone sh -c "php $CRON/StopContainers.php && php $CRON/StartContainers.php" || code=$?
+    fi
+    if [ "$code" = "$TAKEN" ]; then
       say "$UNDER_WAY" "La suite queda a cargo de esa tarea: espera a que termine y vuelve a ejecutar: sudo aps-conecta"
       return 1
     fi
-    say "Reiniciando la suite. Puede tardar varios minutos..."
-    for name in StopContainers StartContainers; do
-      docker exec --user www-data "$MASTER" php "$CRON/$name.php" > /dev/null 2>&1 || break
-    done
   fi
   for _ in $(seq 90); do
     if suite_well && up "$MASTER"; then

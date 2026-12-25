@@ -9,8 +9,8 @@ assert the suite state.
 «Dirección» claims the centre's name from the name service, which answers a credential that changes only that
 name's address records and, through acme-dns, its certificate's challenge record. The credential is stored
 root-only the moment it arrives and reused, so a name is claimed once. AIO is then set to the name, with our Caddy
-image as its reverse proxy, and the server's inside address is published; the host's timer publishes it again
-every 10 minutes (`provisionador.py publish`).
+image as its reverse proxy, and the server's inside address is published; the address container, which comes with
+Caddy and gets the same credential, publishes it again every 10 minutes.
 
 «Instalar» drives AIO's own page as its interface does from a same-origin browser, signed in with the passphrase AIO
 keeps on this server: its optional-containers form, its backup settings and its start button. AIO closes that login once
@@ -400,7 +400,6 @@ $config->setDomain($in['domain'], true);
     $this->set('secrets', array_merge($this->get('secrets', []), $values));
 })->call($config, $in['secrets']);
 """
-
 
 # AIO's backup destination, a folder or an ssh:// repository, set as its page sets it (ConfigurationController), from
 # stdin's JSON. A new destination once one was set goes through AIO's own reset first,

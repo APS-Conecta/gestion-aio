@@ -8,7 +8,7 @@
 # The release pipeline fills RELEASE_TAG and BUNDLE_SHA256 (aps/release/package.sh); the committed copy
 # refuses to run. Order: check the host without changing it; verify the bundle's checksum; install
 # Docker Engine when missing; unpack the bundle; start the mastercontainer as upstream's readme does,
-# from the digest the bundle names; start the Provisionador and the inside-address timer and print the
+# from the digest the bundle names; start the Provisionador and print the
 # one-time link. A rerun once this release's mastercontainer exists changes nothing else: it restores the
 # bundle when its folder is gone, makes sure the Provisionador and the timers run and prints a fresh link to
 # the same wizard state; once the wizard closed at «Listo», the Provisionador stays stopped and the rerun
@@ -170,10 +170,11 @@ install_docker() {
   apt_install docker-ce docker-ce-cli containerd.io
 }
 
-unpack() {
+unpack() { # [<a file the bundle's folder carries from the moment it is in place>]
   rm -rf "$INSTALL_DIR.new"
   mkdir -p "$INSTALL_DIR.new"
   tar -xzf "$WORK_DIR/gestion-aio-$RELEASE_TAG.tar.gz" -C "$INSTALL_DIR.new"
+  [ -z "${1:-}" ] || touch "$INSTALL_DIR.new/$1"
   rm -rf "$INSTALL_DIR"
   mv "$INSTALL_DIR.new" "$INSTALL_DIR"
 }
@@ -198,7 +199,7 @@ upgrade_server() {
   fi
   if [ "$(cat "$INSTALL_DIR/VERSION" 2>/dev/null || true)" != "$RELEASE_TAG" ]; then
     fetch_and_verify
-    unpack
+    unpack "${UPGRADING##*/}"
   fi
   touch "$UPGRADING"
   start_mastercontainer keep
@@ -242,34 +243,11 @@ EOF
     || die "no se pudo iniciar el Provisionador. Revisa su registro con: journalctl -u aps-provisionador"
 }
 
-# The name «Dirección» claimed follows the server's inside address: every 10 minutes the host publishes it with
-# the claim's root-only credential (until the claim, there is nothing to publish).
-start_address_timer() {
-  cat > /etc/systemd/system/aps-address.service <<EOF
-[Unit]
-Description=APS Conecta Gestión: publica la dirección interna del servidor
-After=network-online.target
-Wants=network-online.target
-
-[Service]
-Type=oneshot
-ExecStart=/usr/bin/python3 $INSTALL_DIR/provisionador/provisionador.py publish
-EOF
-  cat > /etc/systemd/system/aps-address.timer <<EOF
-[Unit]
-Description=APS Conecta Gestión: publica la dirección interna del servidor cada 10 minutos
-
-[Timer]
-OnActiveSec=1min
-OnUnitActiveSec=10min
-AccuracySec=1s
-
-[Install]
-WantedBy=timers.target
-EOF
-  systemctl daemon-reload
-  systemctl enable --now aps-address.timer >/dev/null 2>&1 \
-    || die "no se pudo activar la publicación de la dirección interna. Revisa: systemctl status aps-address.timer"
+# The address container, which comes with Caddy, publishes the inside address of the claimed name; an earlier release's host
+# timer for it goes (the daemon reloads when the apps timer is installed).
+remove_address_timer() {
+  systemctl disable --now aps-address.timer >/dev/null 2>&1 || true
+  rm -f /etc/systemd/system/aps-address.service /etc/systemd/system/aps-address.timer
 }
 
 # The store's apps update nightly after AIO's backup window: Nextcloud's own update command runs once the suite
@@ -344,7 +322,7 @@ main() {
     start_mastercontainer fresh
   fi
   start_provisionador
-  start_address_timer
+  remove_address_timer
   start_apps_timer
   install_command
   print_link
