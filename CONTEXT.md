@@ -29,10 +29,10 @@ conformance gate enforces it.
 
 **Suite release**:
 One tested set, published as a version of this repo: our master container, our thin Nextcloud image (which carries our
-apps at pinned versions, the theme and the Suite app), Caddy, Borg and Speech images, and a small address container, all
-pinned by digest and signed at build, with the pins of Ollama's image and of every Model of its list. A server takes it
-only through its channel. No release carries a per-app screenshot (#220): the acceptance run's checks attach their own
-screenshots as their evidence.
+apps at pinned versions, the theme and the Suite app), Caddy, Borg, Speech and reader images, and a small address
+container, all pinned by digest and signed at build, with the pins of Ollama's image and of every Model of its list. A
+server takes it only through its channel. No release carries a per-app screenshot (#220): the acceptance run's checks
+attach their own screenshots as their evidence.
 
 **Suite app** («Administración de la suite», `aps_suite`):
 The Nextcloud app of this repo (aps/suite), built into our thin Nextcloud image and enabled at every start. Only an
@@ -42,14 +42,20 @@ names it, Nextcloud's «Vista general» shows it to an administrator, and it run
 «Reintentar». «Vista general» also warns an administrator when ClamAV is on by AIO's switch and the antivirus app is off
 or ClamAV does not answer.
 
+**Safety list**:
+The settings every run of the Suite app's steps sets again, each named in its own step: the antivirus deletes infected
+files (`0005-antivirus`), the audit log is on and no «Recordarme» (`0008-security`), and the APS brand (`0012-theme`). It
+holds no time limit on a session. When a run undoes an administrator's change to one of them, Nextcloud's log says which
+setting, for «Registros» in the administration settings to show. Every other setting an administrator changed stays.
+
 **Suite answers**:
 What the install wizard hands to the Suite app as its app configuration before the Suite app's pending steps run, one
 key each: `timezone`; the «Centro» answers `centre_code` (the DEIS code), `centre_type` (the register's type),
 `centre_comuna_cut` (the comuna's CUT) and `centre_short_name`; `address`, the Dirección; `teams`, the teams declared on
 «Equipos», each with its Team group's id, and `components`, the Components turned on by AIO's switch, both as JSON;
 `menu_color`, the brand's dark violet; `theming`, the suite's name, address, motto and colours as Nextcloud's theming
-takes them, as JSON; and, at an upgrade, `search_index`, `built`: the server has its first search
-index. The establishment step (`0009-establishment`) turns the «Centro» answers into Estadística's `deis_code`,
+takes them, as JSON; and, at an upgrade or on a Restored server, `search_index`, `built`: the server has its first
+search index. The establishment step (`0009-establishment`) turns the «Centro» answers into Estadística's `deis_code`,
 `establishment_type` and `comuna_cut` and Recursos Humanos' `establishment`, and keeps what an administrator changed
 afterwards. The groups step (`0011-groups`) runs every time: it makes each group that is missing, the fixed ones of
 `aps/suite/lib/groups.json` and the Team groups of `teams`, and keeps a group name an administrator changed. The theme
@@ -67,13 +73,15 @@ ventana nocturna and with no wizard. A night whose backup fails updates nothing:
 or, when that start fails because the mastercontainer is already newer, on the ones the mastercontainer names. After
 each good backup, before anything is replaced, the server records the Suite release it ran and that backup, and keeps
 that release's images until the next good night, so that going back needs no internet
-(`Containers/mastercontainer/release-before.sh`). AIO's Nextcloud start still updates every app the store offers above the
+(`Containers/mastercontainer/release-before.sh`). A release marked there as failed on this server is skipped: the nights
+make their backup and start the suite as it is, and the administrators' notice says why, until the channel names a newer
+release. AIO's Nextcloud start still updates every app the store offers above the
 installed version, so the store gate (aps/gates/store.py) fails while the store offers the id of any app of ours
 (own, fork or «IA») above its pin in aps/pins.json. Rerunning the one command with a newer release starts the same
 update at once. An
 Upgrade never deletes files, accounts, the database, volumes or backups, and keeps the settings an administrator changed
-after the install, except the safety list the Suite app sets again after every update. A server that missed nights runs
-each release's steps in turn. ADR 0007 records why.
+after the install, except the Safety list, which the Suite app sets again after every update. A server that missed
+nights runs each release's steps in turn. ADR 0007 records why.
 
 **Channel** (canal):
 The tag of the master container a server follows: `stable` for establishments, `ci` for the test server. `ci` moves
@@ -120,8 +128,8 @@ minutes, on a free port and only for whoever has the link it prints; `cerrar` cl
 launcher; what it runs ships in the mastercontainer's image.
 
 **Provisionador**:
-The single web wizard that runs the install, opened through the one-time link. A test build's first asks «Instalación
-nueva» or «Restaurar una copia»; a published release's does not, until the wizard restores the copy it opens.
+The single web wizard that runs the install, opened through the one-time link. It first asks «Instalación nueva» or
+«Restaurar una copia».
 
 **One-time link**:
 The link the bootstrap prints. Its secret opens a Provisionador session until the wizard closes.
@@ -159,10 +167,21 @@ One printable page with the suite's address, where the Backup destination is and
 account or other secret. «Listo» is finished at a first install only once it was downloaded.
 
 **Copies view** (vista de las copias):
-What the wizard opens on «Restaurar una copia», before the server has its Dirección: another server's Backup destination,
-on a connected disk or in a folder, read-only under a layer that takes what Borg writes. The wizard reads the dates, the
-sizes and the establishment there and has AIO test the copies. It refuses copies in use and breaks no lock. When the look
-ends, or the Provisionador starts again after one cut short, nothing of it stays: no mount, no container, no key.
+What the wizard opens on «Restaurar una copia», before the server has its Dirección: another server's Backup
+destination, on a connected disk or in a folder, read-only under a layer that takes what Borg writes, or on another
+computer over SSH, which takes AIO's key and is refused once it identifies itself differently. The wizard reads the
+dates, the sizes and the establishment there and has AIO test the copies and restore the one the operator picks. It
+refuses copies in use. On a disk or in a folder it breaks no lock; on another computer, Borg there removes a lock only
+when the process of that computer that held it has ended. When the look or the restore ends, or the Provisionador starts
+again after one cut short, nothing of it stays: no mount, no container, no key.
+
+**Restored server** (servidor restaurado):
+A server whose wizard restored a copy before the install. AIO's own restore, repeated where AIO needs it twice, brings
+back the files, the accounts and the settings, onto the disk the operator picked for the staff's files; the centre comes
+from the copy, and its Dirección moves to this server. The install then reconciles what came back, as an upgrade does,
+and gives no account a new password. «Instalar» waits for the operator's word that the old server is off, for two
+servers must not write to the same copies. A restore that is cut leaves the copy as it was, and the wizard repeats it
+onto the same disk.
 
 **Component** (componente):
 An optional AIO container the suite runs, switched on with AIO's own switch: Talk, Euro-Office, Imaginary, ClamAV and
@@ -181,7 +200,7 @@ install log says where Ollama runs it: the graphics card, part of it there, or t
 the language models a Suite release may serve, each with its tag, digest, download size, memory need — from its
 published requirements — where it runs (CPU and GPU, or GPU only) and its connector settings: Gemma 4 E2B, Gemma 4 E4B,
 Qwen 3.5 9B and Gemma 4 12B. Each release pins every Model by its tag and digest, and the pins gate asks Ollama's
-registry that every tag still serves its pin. «Revisar» offers the Models the fit rule allows — speech budgeted first,
+registry that every tag still serves its pin. «Revisar» offers the Models the fit rule allows — speech and the reader budgeted first,
 E2B and E4B alone on a CPU-only server, integrated graphics counting as one, and on a dedicated GPU also the larger ones
 its memory holds — each with its download size, and preselects E2B on every server: with a GPU, every other one says
 that APS Conecta has not tested it on a graphics card. It marks an AMD or Intel GPU «sin probar», and says what an
@@ -197,12 +216,16 @@ thread count. A rerun or an upgrade keeps the Model the connector holds while th
 list no longer carries it. Only when the server cannot, or the engine no longer holds one that left the list, does the
 preselected one take its place, which the install log says: the old Model answers until the new one is downloaded and
 answers, and is deleted then. One fitted to the GPU alone also gives way when Ollama does not use the GPU, or it does
-not answer: to the Model in use when the processor can run it, also one off the Model list, and otherwise to E2B.
+not answer: to the Model in use when the processor can run it, also one off the Model list, and otherwise to E2B. At each
+boot the server applies the same rule to the Model in use: when only a graphics card it lost could hold it, E2B takes its
+place, once downloaded and answering, and the administrators get one notification. A card that comes back changes
+nothing: an admin picks the Model again on «IA»'s page.
 
 **«IA» contract** (contrato de «IA»):
 what the «IA» step writes into «IA»'s app config at every run, for «IA»'s admin page and Off-hours runs:
 
 - `engine_url` (string): the engine's base address, `http://nextcloud-aio-ollama:11434/`; Ollama's API is under `api/`.
+- `reader_url` (string): the reader's base address, `http://nextcloud-aio-reader:8000/`.
 - `models` (array): the Models that fit this server, in Model list order, each an object with `model` (the Ollama
   tag), `name` (the label), `download_gb` (number, the download size in GB) and `settings` (the connector settings of
   the Model's own, by `integration_openai` key: `llm_extra_params`, a JSON string; no key when the Model needs none, and
@@ -222,12 +245,19 @@ model, served on the CPU by our own image (`aps/images/speech`), which each Suit
 and pins by digest. «IA» runs it as our «speech» community container beside Ollama, on a server with 14 GiB of memory or
 more; below that the step skips it and the install summary says why.
 
+**Reader** (lector):
+our own image (`aps/images/reader`) that turns one file into passages, each with its text and its place in the file, for
+«Buscar en documentos» in «IA», with OCR in Spanish for scans. It runs as two containers of the same image: the
+supervisor, on the suite's network, and the parser, which alone opens the file and has no network. It keeps no file.
+«IA» runs them as our «reader» community container, with 1 GiB of memory between both, which the fit rule counts for
+every Model but the one in use.
+
 **Files disk** (disco de archivos):
 The disk the staff's files live on, chosen on «Almacenamiento» until «Instalar»: by default the one with the most free
 space that may hold them. The system disk may hold them with room for the suite's and the install's own files', and for
 a first backup's too when the backup has nowhere else to go; it keeps them in AIO's own volume. Another disk needs ext4,
 xfs or btrfs and room for the install's own files, a USB disk never may, and the install mounts it for good and has AIO
-keep the files in its aps-conecta/archivos folder.
+keep the files in its aps-conecta/archivos folder. On a Restored server it is the disk the copy was restored onto.
 
 **Backup disk** (disco de copias):
 A disk other than the system disk that the operator chose on «Almacenamiento» as the backup destination: the backup goes
@@ -238,13 +268,14 @@ only after it showed what the disk holds and the person typed its name. It mount
 Backup destination there; the old copies stay where they are. Only the Repair command ever formats a disk.
 
 **Backup destination** (destino de las copias):
-The one place AIO's nightly backup goes, which the operator chooses on «Almacenamiento» until the install's «Listo»:
-the backup folder, the aps-conecta/copias folder of another disk, USB included, which the install mounts for good, or a
+The one place AIO's nightly backup goes, which the operator chooses on «Almacenamiento» until the install's «Listo»: the
+backup folder, the aps-conecta/copias folder of another disk, USB included, which the install mounts for good, or a
 repository on another computer over SSH, the establishment's own or a Borg hosting service's, which takes AIO's key. On
 a server where no other disk may hold it, one drive being one disk, the backup folder, chosen already when the system
 disk has room for it. The install tests it before handing it to AIO, a test file written in a folder or the other
-computer reached with Borg, and warns when it sits on the files disk's drive. After «Listo», an upgrade included, AIO's
-page owns it, and the Repair command moves it to another disk.
+computer reached with Borg, and warns when it sits on the files disk's drive. A Restored server's may be the one its
+copy came from, and its copies go on there. After «Listo», an upgrade included, AIO's page owns it, and the Repair
+command moves it to another disk.
 
 **Backup folder** (carpeta de copias de seguridad):
 `/var/backups/aps-conecta` on the server: the backup destination on the system disk.
@@ -272,7 +303,8 @@ The group of a sector or a unidad: id `team-<slug>`, never `role-`, named as the
 «Sector o unidad» places in it and its jefe cargo account, which alone administers it.
 
 **Sector o unidad**:
-The planilla's column that places a person in one declared sector or unidad, or in none when blank.
+The planilla's column that places a person in one declared sector or unidad, or in none when blank, as it must be for
+the directorate's cargos: a Team group's jefatura can set its members' passwords.
 
 **REM folder** (carpeta «REM»):
 Estadística's team folder, made when the operator ticks Estadística on «Revisar»: every staff member reads it, the

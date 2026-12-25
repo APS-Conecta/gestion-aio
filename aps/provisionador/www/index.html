@@ -52,17 +52,18 @@
     <section id="copias" hidden>
       <h1>Restaurar una copia</h1>
       <p class="lead">Ten a mano la hoja de recuperación: dice dónde están las copias y la clave que las abre. El asistente
-        solo las lee: no cambia nada en el disco ni en la carpeta.</p>
+        solo las lee: no cambia nada en el disco ni en la carpeta donde están.</p>
       <form id="copies" method="post" autocomplete="off">
         <fieldset class="remote">
           <legend>Dónde están las copias</legend>
           <ul class="progress" id="copies-disks" aria-label="Discos conectados a este servidor"></ul>
           <ul class="progress">
             <li><label><input type="radio" name="copies" value="folder"><strong>Una carpeta de este servidor</strong></label></li>
+            <li><label><input type="radio" name="copies" value="ssh"><strong>Otro computador (SSH)</strong></label></li>
           </ul>
           <label id="copies-folder-field" hidden>Carpeta<input id="copies-folder" spellcheck="false"></label>
         </fieldset>
-        <label class="copies-key">Clave de las copias<input id="copies-key" autocomplete="off" autocapitalize="none" spellcheck="false"></label>
+        <label class="copies-key" id="copies-key-field">Clave de las copias<input id="copies-key" autocomplete="off" autocapitalize="none" spellcheck="false"></label>
         <div class="actions">
           <button type="submit" class="primary" id="copies-look">Buscar las copias</button>
           <button type="button" id="copies-disks-again">Volver a buscar discos</button>
@@ -74,6 +75,14 @@
         <h2>Copias que se pueden restaurar</h2>
         <p id="copies-of"></p>
         <ul class="progress" id="copies-list" aria-label="Copias que se pueden restaurar"></ul>
+        <form id="restore-copy" method="post" hidden>
+          <h2>Disco para los archivos del personal</h2>
+          <ul class="progress" id="restore-files" aria-label="Discos para los archivos del personal"></ul>
+          <p id="restore-download" hidden></p>
+          <ul class="choices confirm"><li><label><input type="checkbox" id="restore-lost"><strong id="restore-loses"></strong></label></li></ul>
+          <div class="actions"><button type="submit" class="primary" id="restore-start">Restaurar esta copia</button></div>
+          <p class="message" id="restore-status" role="status"></p>
+        </form>
       </div>
     </section>
 
@@ -176,11 +185,14 @@
           <label>Usuario<input id="ssh-user" autocomplete="off"></label>
           <label>Carpeta<input id="ssh-folder" autocomplete="off" placeholder="Por ejemplo: /srv/copias/aps-conecta"></label>
         </div>
-        <p class="muted" id="ssh-key-note" hidden>Agrega esta clave pública de AIO a ~/.ssh/authorized_keys del usuario
-          en el otro computador; un servicio de copias con Borg la pide al crear el repositorio:</p>
+        <p class="muted" id="ssh-key-note" hidden>Agrega esta línea, la clave pública de este servidor, a
+          ~/.ssh/authorized_keys del usuario en el otro computador si aún no está; en un servicio de copias con Borg,
+          agrégala a las claves de su cuenta:</p>
         <code id="ssh-key"></code>
-        <div class="actions"><button type="button" id="ssh-test">Probar la conexión</button></div>
-        <p class="message" id="ssh-status" role="status"></p>
+        <div id="ssh-check">
+          <div class="actions"><button type="button" id="ssh-test">Probar la conexión</button></div>
+          <p class="message" id="ssh-status" role="status"></p>
+        </div>
       </fieldset>
       <p class="message error" id="storage-warning" hidden></p>
       <p class="message" id="storage-status" role="status"></p>
@@ -189,23 +201,29 @@
 
     <section id="revisar" hidden>
       <h1>Revisar</h1>
-      <p class="lead">Revisa lo que se instalará, marca las aplicaciones opcionales que usará el establecimiento y
+      <p class="lead" data-restored hidden>Revisa lo que se instalará y presiona «Instalar». La suite inicia con lo que trae
+        la copia; esta página muestra el avance de cada paso.</p>
+      <p class="lead" data-new>Revisa lo que se instalará, marca las aplicaciones opcionales que usará el establecimiento y
         presiona «Instalar». La instalación sigue por sí sola y esta página muestra el avance de cada paso.</p>
       <dl class="summary">
         <dt>Centro</dt><dd id="summary-centre"></dd>
         <dt>Dirección</dt><dd id="summary-address"></dd>
-        <dt>Equipos</dt><dd><ul id="summary-teams"></ul></dd>
-        <dt>Personas</dt><dd><ul id="summary-people"></ul></dd>
-        <dt>Cuentas de cargo</dt><dd><ul id="summary-cargo"></ul></dd>
-        <dt>Grupos de equipo</dt><dd><ul id="summary-groups"></ul></dd>
+        <dt data-restored hidden>Copia restaurada</dt><dd data-restored hidden id="summary-copy"></dd>
+        <dt data-new>Equipos</dt><dd data-new><ul id="summary-teams"></ul></dd>
+        <dt data-new>Personas</dt><dd data-new><ul id="summary-people"></ul></dd>
+        <dt data-new>Cuentas de cargo</dt><dd data-new><ul id="summary-cargo"></ul></dd>
+        <dt data-new>Grupos de equipo</dt><dd data-new><ul id="summary-groups"></ul></dd>
         <dt>Componentes</dt><dd><ul id="summary-components"></ul></dd>
         <dt>Aplicaciones</dt><dd><ul id="summary-apps"></ul></dd>
-        <dt>Aplicaciones opcionales</dt><dd><ul class="choices" id="optional-apps"
+        <dt data-new>Aplicaciones opcionales</dt><dd data-new><ul class="choices" id="optional-apps"
           aria-label="Marca las que usará el establecimiento"></ul></dd>
         <dt>IA</dt><dd><ul class="choices" id="ai" aria-label="Marca si el establecimiento la usará"></ul></dd>
         <dt>Archivos del personal</dt><dd id="summary-files"></dd>
         <dt>Copias de seguridad</dt><dd id="summary-backups"></dd>
       </dl>
+      <ul class="choices confirm" id="old-server" hidden><li><label><input type="checkbox" id="old-server-off"><strong>El
+        servidor anterior está apagado y no se volverá a encender: dos servidores no pueden guardar en las mismas
+        copias.</strong></label></li></ul>
       <div class="actions"><button type="button" class="primary" id="install" hidden>Instalar</button></div>
       <p class="message" id="install-status" role="status"></p>
       <ul class="progress" id="steps" aria-label="Avance de la instalación"></ul>

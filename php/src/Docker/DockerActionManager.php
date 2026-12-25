@@ -129,7 +129,8 @@ readonly class DockerActionManager {
             $internalPort = $this->configurationManager->talkPort;
         }
 
-        if ($internalPort !== "" && $internalPort !== 'host') {
+        // APS: a container whose internal_port is 'none' has no network, so none of its ports ever answers
+        if ($internalPort !== "" && $internalPort !== 'host' && $internalPort !== 'none') {
             $connection = @fsockopen($containerName, (int)$internalPort, $errno, $errstr, 0.2);
             if ($connection) {
                 fclose($connection);
@@ -326,7 +327,9 @@ readonly class DockerActionManager {
         $requestBody['HostConfig']['ReadonlyRootfs'] = $container->readOnlyRootFs;
 
         $exposedPorts = [];
-        if ($container->internalPorts !== 'host') {
+        if ($container->internalPorts === 'none') { // APS: a container without a network
+            $requestBody['HostConfig']['NetworkMode'] = 'none';
+        } else if ($container->internalPorts !== 'host') {
             foreach ($container->ports->GetPorts() as $value) {
                 $port = $value->port;
                 $protocol = $value->protocol;
@@ -983,7 +986,7 @@ readonly class DockerActionManager {
     }
 
     private function ConnectContainerIdToNetwork(string $id, string $internalPort, string $network = 'nextcloud-aio', bool $createNetwork = true, string $alias = ''): void {
-        if ($internalPort === 'host') {
+        if ($internalPort === 'host' || $internalPort === 'none') {
             return;
         }
 

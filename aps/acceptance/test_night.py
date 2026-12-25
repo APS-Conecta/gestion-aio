@@ -67,6 +67,7 @@ echo "$1" >> "$WAITED"
 """
 # Each PHP step by name, with what the notice is told and whether the night's lock file is there; in $PAGE, with what the
 # maintenance page reads then; in $FREE, each step at which another could take the lock of the suite's stops and starts.
+# The channel's digest is the server's to say, unless OFFLINE.
 # WATCHTOWER=1 ends the script at the mastercontainer's update, as its recreation does, and
 # DIES at the step it names.
 SU_EXEC = """#!/bin/sh
@@ -74,6 +75,7 @@ shift
 [ "$1" = php ] || exec "$@"
 step="$(basename "$2" .php)"
 [ "$step" != facts ] || { printf %s "$FACTS"; exit; }
+[ "$step" != ChannelDigest ] || { [ -z "$OFFLINE" ] || exit 1; exec python3 -IS "$SERVER" channel "$3:$4"; }
 ! flock -n "$LOCK" true || echo "$step" >> "$FREE"
 echo "$step $(sed 's/.*"state":"//; s/".*//' "$FRONT_DATA/aps-night.json" 2> /dev/null)" >> "$PAGE"
 lock=unlocked; [ ! -e "$CONFIG/data/daily_backup_running" ] || lock=locked
@@ -95,6 +97,7 @@ file = Path(os.environ["STATE"])
 state = json.loads(file.read_text())
 containers, images = state["containers"], state["images"]
 args = sys.argv[1:]
+digest = lambda image: image.replace("master", "served")  # the registry's, not the image's id
 option = lambda name: args[args.index(name) + 1] if name in args else ""
 
 
@@ -158,6 +161,9 @@ MASTER = "nextcloud-aio-mastercontainer"
 MASTER_REF = "ghcr.io/ours/mastercontainer:stable"
 if args[0] == "step":
     step(args[1])
+elif args[0] == "channel":
+    ref, image = state["releases"][state["channel"]][MASTER]
+    print(digest(image) if args[1] == ref else sys.exit(f"no such tag: {args[1]}"))
 elif args[0] == "ps":
     wanted = option("--filter").removeprefix("name=")
     for name, each in containers.items():
@@ -168,7 +174,8 @@ elif args[:2] == ["container", "inspect"]:
         print(shown(option("--format"), container(name[name.index("sha256:") + 7 :] if "sha256:" in name else name)))
 elif args[:2] == ["image", "inspect"]:
     label = 'index .Config.Labels "org.opencontainers.image.version"'
-    print(shown(option("--format"), {label: images[args[-1]]["version"]}))
+    digests = f"[{MASTER_REF.rpartition(':')[0]}@{digest(args[-1])}]"
+    print(shown(option("--format"), {label: images[args[-1]]["version"], ".RepoDigests": digests}))
 elif args[:2] == ["image", "ls"]:
     for image, each in images.items():
         if option("--filter") and not each["labelled"]:
@@ -265,6 +272,7 @@ class Job(unittest.TestCase):
                     "ROOM": "50",
                     "UNWRITTEN": "0",
                     "UNLISTED": "",
+                    "OFFLINE": "",
                     "LOCK": str(self.start_lock),
                     "FREE": str(self.free),
                     **(
@@ -893,6 +901,78 @@ class ReleaseBefore(Job):
                 self.assert_server_has(self.V2, before=self.V1)
                 self.assertIn("could not be noted", self.said)
                 self.assertIn("Daily backup script has finished", self.said)
+
+    # The release marked as failed on this server, by its digest in the registry, as the repair command writes it.
+
+    FAILED = f"sha256:{'served2':0<64}"
+    HELD = (
+        "CreateBackup locked failed= held=failed-release",
+        "StartContainers locked failed= held=failed-release",
+        "BackupNotification unlocked failed= held=failed-release",
+    )
+
+    def mark_failed(self):
+        self.mark = self.config / "release-before/failed"
+        self.mark.parent.mkdir()
+        self.mark.write_text(f"{self.FAILED}\n")
+
+    def assert_marked(self):
+        self.assertEqual(self.mark.read_text(), f"{self.FAILED}\n")
+
+    def test_a_release_that_failed_here_is_skipped_until_the_channel_names_another(
+        self,
+    ):
+        self.mark_failed()
+        for night in (1, 2):
+            self.assertEqual(self.night(), list(self.HELD))
+            self.assertIn("failed on this server", self.said)
+            self.assert_marked()
+            self.assert_remembers("v1", self.V1, night)
+            self.assert_server_has(self.V1)
+        self.update("v3")
+        self.assertFalse(self.mark.exists())
+        self.assert_remembers("v1", self.V1, 3)
+        self.assert_server_has(self.V3, before=self.V1)
+
+    def test_a_server_that_starts_again_half_way_still_skips_the_failed_release(self):
+        self.mark_failed()
+        self.night(DIES="StartContainers")
+        self.assertEqual(self.night(), list(self.HELD[1:]))
+        self.assert_marked()
+
+    def test_a_channel_that_cannot_be_read_may_still_name_the_failed_release(self):
+        self.mark_failed()
+        self.write_server(channel="v3")
+        self.assertEqual(self.night(OFFLINE="1"), list(self.HELD))
+        self.assert_marked()
+
+    def test_a_channel_back_on_the_release_the_server_runs_leaves_the_mark(self):
+        self.mark_failed()
+        self.write_server(channel="v1")
+        self.assertEqual(self.night()[-1], "BackupNotification unlocked failed= held=")
+        self.assert_server_has(self.V1)
+        self.assert_marked()
+        self.write_server(channel="v2")
+        self.assertEqual(self.night(), list(self.HELD))
+
+    def test_with_updates_paused_nothing_is_held_and_the_mark_stays(self):
+        self.mark_failed()
+        self.assertEqual(
+            self.night(updates=False)[-1],
+            "BackupNotification unlocked failed= held=",
+        )
+        self.assert_marked()
+
+    def test_a_failed_backup_with_the_failed_release_keeps_the_apps_updates_off(self):
+        self.mark_failed()
+        self.assertEqual(
+            self.night(BORG_EXIT="1"),
+            [
+                "CreateBackup locked failed= held=failed-release",
+                "StartContainers unlocked failed=1 held=failed-release",
+                "BackupNotification unlocked failed=1 held=failed-release",
+            ],
+        )
 
     def test_a_disk_with_little_room_loses_the_release_before_ahead_of_the_backup(self):
         self.update("v2")

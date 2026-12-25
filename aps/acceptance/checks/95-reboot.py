@@ -10,11 +10,14 @@ archive holds that file and AIO's database dump but nothing of the home of «IA�
 Recording and Transcript were placed before the backup (APS-Conecta/ia ADR 0005), while it holds the same Piece placed
 in a home whose name only begins like it. The graphics card run.sh stands in for goes with the reboot: Nextcloud's
 container had it, and the suite and AIO's page come back without it; the page «sudo aps-conecta abrir» opened before the
-reboot stays closed after it. With «IA» on (17-install ticks it), an Edition is
+reboot stays closed after it. The mark 92-maintenance left of a release that failed on the server is still there. With
+«IA» on (17-install ticks it), an Edition is
 written when the machine reboots: the check opens a daily Bulletin's Edition in a test Off hours window, lets its first
 Readings finish, then ends the window so the Run stops between two steps with no task in flight (a task running at the
 reboot would wait out its stuck time), and the reboot interrupts it there; once the suite answers again the Model
-answers a fresh Review and the interrupted Edition finishes and is published once, whole. An upgrade below the minimum
+answers a fresh Review and the interrupted Edition finishes and is published once, whole. The connector names a Model
+that only a graphics card runs when the machine reboots: by itself the server puts E2B in its place and tells the
+administrators once. An upgrade below the minimum
 server «IA» needs kept «IA local» as the previous release ran it — the connector, with no «IA» installed — and «IA»'s
 part of this check rests, nothing asking for «IA»'s admin settings. Only 96-lost-card, which reads AIO's page as the
 reboot leaves it, runs after it: the reboot ends hardware.sh's sampler, whose peaks cover every stage before it."""
@@ -39,6 +42,7 @@ from browser import (
     aio_file,
     as_person,
     data_folder,
+    failed_mark,
     hardware,
     machine,
     occ,
@@ -46,7 +50,8 @@ from browser import (
     provisionador_state,
     suite_name,
 )
-from steps.local_ai import MINIMUM_SERVER_GIB
+from steps.local_ai import APP, E2B, MINIMUM_SERVER_GIB, MODELS, REFITTED
+from suite import OLLAMA_API, threaded
 
 from command import answers_at, open_page
 
@@ -121,6 +126,11 @@ def until(answers, what):
                 f"{what} did not come back within {BACK // 60} minutes of the reboot"
             )
         time.sleep(10)
+
+
+def model_in_use():
+    """The Model the connector names."""
+    return occ(f"config:app:get {APP} default_completion_model_id").strip()
 
 
 def card():
@@ -286,11 +296,26 @@ elif ai_on:
 
 if not card():
     sys.exit("AIO did not give Nextcloud's container the graphics card of run.sh")
+if bulletin is not None:
+    lost = next(threaded(model["model"]) for model in MODELS if model["gpu_only"])
+    # Ollama holds it, as it still does on such a server: Nextcloud's worker may ask it minutes after the change. Its
+    # weights are E2B's, for this machine downloads no other.
+    stand_in = {"model": lost, "from": E2B["model"], "stream": False}
+    machine(
+        f"{NEXTCLOUD} curl -fsS --data-binary @- {OLLAMA_API}create",
+        json.dumps(stand_in),
+    )
+    named = {"apps": {APP: {"default_completion_model_id": lost}}}
+    occ("config:import", json.dumps(named))
+    if model_in_use() != lost:
+        sys.exit(f"the connector names {model_in_use()}, not {lost}")
 mounted = f"sudo findmnt --noheadings --output UUID,TARGET --target {destination}"
 backup_disk = machine(mounted)
 opened = open_page()["localhost"].port
 if not answers_at(opened):
     sys.exit("«sudo aps-conecta abrir» left nothing that answers before the reboot")
+if not (mark := failed_mark()):
+    sys.exit("92-maintenance left no mark of a release that failed on the server")
 boot = machine(f"cat {BOOT_ID}").strip()
 machine(f"sudo test -f {folder}/{USER}/files/{FILE}")
 print(
@@ -314,6 +339,8 @@ if card():
 machine(
     "curl --silent --insecure --max-time 30 --output /dev/null https://127.0.0.1:8080/"
 )
+if (now := failed_mark()) != mark:
+    sys.exit(f"after the reboot the failed release's mark is {now!r}, not {mark!r}")
 print("without its graphics card the server starts the suite and AIO's page")
 if answers_at(opened):
     sys.exit("the page «sudo aps-conecta abrir» opened still answers after the reboot")
@@ -321,6 +348,23 @@ print(
     f"after the reboot {held[0]} is mounted at {held[1]} again, the backups' disk at {backup_disk.split()[1]}, the "
     f"suite answers at {suite} and {FILE} is there"
 )
+
+if bulletin is not None:
+    until(
+        lambda: model_in_use() == threaded(E2B["model"]),
+        f"«IA» on {E2B['model']}, in place of {lost},",
+    )
+    status, notices = ia.ocs(
+        MANAGER, manager, "GET", "/apps/notifications/api/v2/notifications"
+    )
+    told = [notice for notice in notices if REFITTED in notice["subject"]]
+    if status != 200 or len(told) != 1:
+        sys.exit(
+            f"{MANAGER} was told {len(told)} times of the Model's change: HTTP {status}"
+        )
+    print(
+        f"«IA» went from {lost} to {E2B['model']} by itself, and the administrators know"
+    )
 
 # With «IA» on: the Model answers a fresh Review — a contradiction the check planted, so the findings come —
 # and the Edition the reboot interrupted finishes from its last finished step and is published once, whole, its

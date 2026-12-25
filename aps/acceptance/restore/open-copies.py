@@ -1,21 +1,20 @@
 #!/usr/bin/env python3
 # SPDX-FileCopyrightText: 2026 APS Conecta
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""The restore run's second server (run.sh restore), right after the one command: the wizard's first question, answered
+"""The restore run's last server (run.sh restore), right after the one command: the wizard's first question, answered
 «Restaurar una copia» with what the first server's Recovery sheet says. The first server's copies are on a connected
 disk nobody mounted, and beside them a folder each with copies in use, with none and with another program's files. With
 the right disk and key the page lists the first server's one copy, with its size and establishment; with a wrong key and
 in each of those folders it says which of them it is.
 
 The disk and the folders stay as they were, a look that ends, that is refused or whose Provisionador is killed leaves
-nothing mounted or running, AIO is new again, and the key is in no address, process list, log, journal or file. A fresh
-link then waits for 15-wizard, which goes on with «Instalación nueva»."""
+nothing mounted or running, AIO is new again, and the key is in no address, process list, log, journal or file. The
+copies then wait in the backup folder, as an operator who brought them would leave them, for restore-copy."""
 
 import os
 import re
 import subprocess
 import sys
-import time
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -25,14 +24,12 @@ import copies
 import notes
 from browser import SHOT_VIEWPORT, chromium, faults, machine, verified
 from playwright.sync_api import expect
-from steps.backups import COPIES
+from steps.backups import BACKUP_FOLDER, COPIES
 from suite import AIO_DATA, BORGBACKUP, READER, VIEW
-from wizard import SSH, fresh_link, print_link
+from wizard import SSH, copies_look, fresh_link, kill_during, look_for_copies
 
 FOLDERS = "/srv/copias-de-prueba"
 IN_USE, EMPTY, OTHER = (f"{FOLDERS}/{name}" for name in ("en-uso", "vacia", "otras"))
-OPENED_WITHIN = 20  # minutes: the first look also pulls AIO's borg image
-OPENING = "Abriendo las copias"
 KEY = os.environ["RESTORE_ENCRYPTION"]
 kept = notes.read()
 evidence = Path(os.environ["EVIDENCE"])
@@ -80,43 +77,12 @@ def nothing_left(after):
         sys.exit(f"after {after}, the server still has {left}")
 
 
-def submit(page, place, key):
-    """The place, the disk's id or a folder, and the key typed, and the copies looked for."""
-    folder = place.startswith("/")
-    page.check(f'#copies input[value="{"folder" if folder else place}"]')
-    if folder:
-        page.fill("#copies-folder", place)
-    page.fill("#copies-key", key)
-    page.click("#copies-look")
-
-
-def look(page, place, key=KEY):
-    """What the page says once it looked; the key is in no process's command line meanwhile."""
-    submit(page, place, key)
-    deadline = time.monotonic() + OPENED_WITHIN * 60
-    while OPENING in (said := page.inner_text("#copies-status")):
-        if key in machine("sudo ps -ww -eo args"):
-            sys.exit("the copies' key is in a process's command line")
-        if time.monotonic() > deadline:
-            sys.exit(f"the copies were not opened within {OPENED_WITHIN} minutes")
-        page.wait_for_timeout(500)
-    return said
-
-
 def refused(page, place, reason, key=KEY):
-    said = look(page, place, key)
+    said = copies_look(page, place, key)
     if said != reason or page.locator("#copies-found").is_visible():
         sys.exit(f"{place}: the page says «{said}», not «{reason}»")
     nothing_left(f"the refusal of {place}")
     print(f"{place}: {said}")
-
-
-def aio_answers():
-    """AIO's page is waited for: the wizard may have restarted it."""
-    machine(
-        'timeout 180 sh -c \'until curl -fsko /dev/null --header "Sec-Fetch-Site: none" https://127.0.0.1:8080/login; '
-        "do sleep 2; done'"
-    )
 
 
 # The first server's repository, the backup's folder on the runner itself, brought to a folder and to the disk as its
@@ -153,7 +119,7 @@ with chromium(pinned=[verified(url.hostname, url.port, printed)]) as browser:
     page.click("#restore")
     expect(page.locator(f'#copies-disks input[value="{data_id}"]')).to_be_enabled()
 
-    said = look(page, data_id)
+    said = copies_look(page, data_id, KEY)
     page.screenshot(
         path=evidence / "copias.png", full_page=True, mask=[page.locator("#copies-key")]
     )
@@ -177,21 +143,12 @@ with chromium(pinned=[verified(url.hostname, url.port, printed)]) as browser:
     refused(page, EMPTY, copies.EMPTY)
     refused(page, OTHER, copies.OTHER)
 
-    submit(page, data_id, KEY)
-    machine(
-        f"timeout 300 sh -c 'until sudo docker container inspect {BORGBACKUP} > /dev/null 2>&1; do sleep 0.1; done' "
-        "&& sudo systemctl kill --signal=KILL aps-provisionador"
-    )
-    expect(page.locator("#copies-status")).to_contain_text(
-        "No se pudo comunicar", timeout=60_000
-    )
-    machine(
-        f"timeout 180 sh -c 'while sudo test -e {VIEW}; do sleep 1; done'"
-    )  # systemd starts the Provisionador again, which undoes the look before it answers
-    aio_answers()
+    look_for_copies(page, data_id, KEY)
+    kill_during("test")
+    expect(page.locator("#copies-status")).to_contain_text("No se pudo comunicar")
     nothing_left("a look whose Provisionador was killed")
     print("the Provisionador, killed during a look, left nothing once it started again")
-    if look(page, data_id) != "Se encontró 1 copia.":
+    if copies_look(page, data_id, KEY) != "Se encontró 1 copia.":
         sys.exit("the look after the killed one does not list the copy")
     nothing_left("the last look")
 
@@ -212,5 +169,7 @@ if holding:
 print("the key is in no address, command line, journal, container's log or file")
 
 on_the_disk(f"rm -r /mnt/{COPIES.split('/')[0]}")
-machine(f"sudo rm -r {FOLDERS}")
-print_link(os.environ["CONSOLE"])
+machine(
+    f"sudo sh -c 'rmdir {IN_USE}/{copies.BORG}/lock.exclusive && mkdir -p {BACKUP_FOLDER} && "
+    f"mv {IN_USE}/{copies.BORG} {BACKUP_FOLDER}/ && rm -r {FOLDERS}'"
+)
