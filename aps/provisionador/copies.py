@@ -149,7 +149,7 @@ try:
             )[: int(most)]
         }
         held = json.loads(text(next(iter(copies.values())), config)) if copies else {}
-        version = chosen in copies and re.search(rb"OC_VersionString = '([0-9.]+)'", text(copies[chosen], code))
+        version = chosen in copies and re.search(rb"OC_VersionString = '([0-9]+[.][0-9.]+)'", text(copies[chosen], code))
         print(json.dumps({
             "archives": len(manifest.archives),
             "copies": [[found, copy.metadata.get("size")] for found, copy in copies.items()],
@@ -175,9 +175,9 @@ def elsewhere(place):
 
 
 def opened(suite, place, folders, key, chosen=""):
-    """The copies the place holds, as `found` gives them, with the version of the `chosen` archive, once Borg read them with the key and AIO's own test opened
-    them too; Unopened, or Unreachable when this server could not look. For copies on another computer AIO's test, which
-    downloads every copy's list of files, waits for the restore."""
+    """The copies the place holds, as `found` gives them, with the version of the `chosen` archive, once Borg read them
+    with the key and AIO's own test opened them too; Unopened, or Unreachable when this server could not look. For copies
+    on another computer AIO's test, which downloads every copy's list of files, waits for the restore."""
     with suite.copies_view(place, folders) as folder:
         if elsewhere(place):
             return found(*suite.read_copies(folder, key, chosen))
@@ -259,8 +259,8 @@ def reading(repository, chosen=""):
 def found(code, printed):
     """What `reading` found, by its exit code and what it printed: the copies, newest first, each with the archive's
     name, its time and the bytes it takes restored, the suite's address and DEIS code, and the chosen copy's Nextcloud
-    version, None without one; Unopened otherwise. Nothing of
-    it is taken as ours before it looks like ours: any other text or type is another system's."""
+    version, None without one; Unopened otherwise. Nothing of it is taken as ours before it looks like ours: any other
+    text or type is another system's."""
     if code:
         raise Unopened(WHY.get(code, UNREADABLE))
     read = json.loads(printed)

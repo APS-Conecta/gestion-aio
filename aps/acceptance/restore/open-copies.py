@@ -4,8 +4,8 @@
 """The restore run's last server (run.sh restore), right after the one command: the wizard's first question, answered
 «Restaurar una copia» with what the first server's Recovery sheet says. The first server's copies are on a connected
 disk nobody mounted, and beside them a folder each with copies in use, with none and with another program's files. With
-the right disk and key the page lists the first server's copies, the newest first, with its size and establishment; with a wrong key and
-in each of those folders it says which of them it is.
+the right disk and key the page lists the first server's copies, the newest first, with its size and establishment; with
+a wrong key and in each of those folders it says which of them it is.
 
 The disk and the folders stay as they were, a look that ends, that is refused or whose Provisionador is killed leaves
 nothing mounted or running, AIO is new again, and the key is in no address, process list, log, journal or file. The

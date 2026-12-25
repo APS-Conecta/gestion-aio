@@ -1877,9 +1877,9 @@ class Suite:
         self.mastercontainer("rm", "-f", *made)
 
     def read_copies(self, folder, key, chosen=""):
-        """Borg's own reading of the copies in the folder with their key (copies.READ), and of the `chosen` one's version: its exit code and what it
-        printed. On another computer Borg reads them over SSH with AIO's key; RemoteRefusal says why it does not reach
-        them."""
+        """Borg's own reading of the copies in the folder with their key (copies.READ), and of the `chosen` one's
+        version: its exit code and what it printed. On another computer Borg reads them over SSH with AIO's key;
+        RemoteRefusal says why it does not reach them."""
         remote = copies.elsewhere(folder)
         env = {"BORG_PASSPHRASE": key}
         if remote:

@@ -8748,6 +8748,14 @@ class RestoreOntoThisServer(UpgradeTest):
         self.suite.copies["copies"] = [[self.ARCHIVE, self.SIZE]]
         self.restored()
 
+    def test_what_is_no_copy_s_name_never_reaches_borg(self):
+        with mock.patch.object(
+            self.suite, "read_copies", wraps=self.suite.read_copies
+        ) as read:
+            for archive in (None, 3, "otra", f"{self.ARCHIVE}\0"):
+                self.refused(copies.NOT_LISTED, archive=archive)
+        self.assertEqual({asked.args[2] for asked in read.call_args_list}, {""})
+
     def test_only_a_listed_copy_whose_address_this_wizard_gives_back_is_restored(self):
         self.refused(copies.NOT_LISTED, archive="20200101_050000-nextcloud-aio")
         self.refused(copies.WRONG_KEY, key="otra")
