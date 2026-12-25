@@ -5,8 +5,7 @@ group admin of the groups teams.py has it administer: the director's and subdire
 set a temporary password for any staff member, a sector's or unidad's jefatura of its own Team group alone, so the
 directorate's passwords are out of their reach; no other account is a group admin, but what an upgrade keeps of the group admins
 administrators made after «Listo» (`steps.kept`). An account that exists keeps its password, and an account is in the
-cargo groups (teams.ROLES) of its own cargo alone. A person of the directorate whom an administrator put in a
-sector or unidad in «Cuentas» stays in it; the administrators are told once."""
+cargo groups (teams.ROLES) of its own cargo alone."""
 
 import contextlib
 import json
@@ -70,8 +69,9 @@ def group_admin_changes(context):
 
 
 def tell_placed(context, held):
-    """The administrators' notification of the directorate's people in a sector's or unidad's Team group, unless the
-    record says they were told; one Nextcloud does not take waits for the next run."""
+    """The administrators' notification of the directorate's people whom somebody put in a sector's or unidad's Team
+    group in «Cuentas», where they stay, unless the record says they were told; one Nextcloud does not take waits for
+    the next run."""
     names = {group: name for name, group in spreadsheet.places(context.teams).items()}
     placed = {
         user: groups

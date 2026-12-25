@@ -1,0 +1,4 @@
+Novedades: Estadística muestra las planillas REM del año, mes por mes: cuáles están leídas, cuáles faltan y cuáles fueron rechazadas, con el motivo. Si falta la de un mes, quien llena las planillas puede crearla en blanco desde ahí.
+Novedades: Las metas sanitarias 2027 se calculan con las fórmulas de la resolución y dicen cuántas personas faltan para cumplir cada una.
+Novedades: En Recursos Humanos, la planilla de «Carga inicial» propone la jefatura de quienes aún no la tienen, según su sector o unidad.
+Administración: Estadística deja de guardar los datos de otros establecimientos: conserva solo los del tuyo y borra los demás después de actualizar.
