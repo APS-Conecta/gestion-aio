@@ -6,7 +6,7 @@ those (teams.py). It runs after «IA», whose app makes its accounts."""
 import teams
 
 from steps import people
-from steps.groups import members
+from steps.cargo_accounts import members
 
 NAME = "Cuentas de servicio y de cargo"
 NEEDS = ("cargo_accounts", "local_ai")

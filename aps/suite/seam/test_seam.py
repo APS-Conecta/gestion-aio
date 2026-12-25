@@ -138,6 +138,13 @@ class Index extends Command {{
 	}}
 }}
 """
+# The teams as the install hands them to the suite app: a program has no Team group.
+TEAMS = [
+    {"id": "sector-norte", "name": "Sector Norte", "group": "team-norte"},
+    {"id": "prog-cardiovascular", "name": "Programa Cardiovascular", "group": None},
+    {"id": "unidad-some", "name": "SOME", "group": "team-some"},
+]
+GROUPS = "lib/groups.json"  # in the suite app: its fixed groups
 # AIO's folder of trusted CAs, as it mounts it in Nextcloud, and the variable that says it holds some.
 CACERTS = "/usr/local/share/ca-certificates"
 
@@ -231,13 +238,14 @@ class SuiteSeam(unittest.TestCase):
         )
 
     @classmethod
-    def ocs(cls, user, path):
-        """The status and parsed body the OCS API answers `user` at `path`; the login goes in on curl's stdin."""
+    def ocs(cls, user, path, *request):
+        """The status and parsed body the OCS API answers `user` at `path`, a GET unless `request`, curl's options, says
+        otherwise; the login goes in on curl's stdin."""
         login = f'user = "{user}:{cls.passwords[user]}"\n'
         out = docker(
             "exec", "--interactive", cls.name, "curl", "--silent", "--config", "-",
             "--header", "OCS-APIRequest: true", "--write-out", "\n%{http_code}",
-            f"{OCS}{path}?format=json",
+            *request, f"{OCS}{path}?format=json",
             stdin=login,
         )  # fmt: skip
         body, status = out.rsplit("\n", 1)
@@ -792,6 +800,129 @@ class SuiteSeam(unittest.TestCase):
         issuer = self.ca(CACERTS)
         self.occ("aps_suite:steps", env={"TRUSTED_CACERTS_DIR": ""})
         self.assertNotIn(issuer, self.trusted())
+
+    def groups(self):
+        """Each group's display name, by its id, without Nextcloud's own."""
+        listed = json.loads(self.occ("group:list", "--info", "--output=json"))
+        return {
+            group: info["displayName"]
+            for group, info in listed.items()
+            if group != "admin"
+        }
+
+    def run_groups(self, teams=TEAMS):
+        """What a run of the wizard does with the teams «Equipos» declares."""
+        self.hand_over(teams=json.dumps(teams))
+        self.occ("aps_suite:steps")
+
+    def rename(self, group, name):
+        """An administrator gives the group another name in «Cuentas»."""
+        status, _ = self.ocs(
+            "admin", f"/cloud/groups/{group}", "--request", "PUT",
+            "--data-urlencode", "key=displayname", "--data-urlencode", f"value={name}",
+        )  # fmt: skip
+        self.assertEqual((200, name), (status, self.groups()[group]))
+
+    def release_groups(self, **names):
+        """A newer release whose fixed groups have these names, by id, an added group's among them."""
+        file = self.app / APP / GROUPS
+        self.addCleanup(shutil.copy, SUITE / GROUPS, file)
+        fixed = json.loads(file.read_text())
+        for group, name in names.items():
+            fixed[group.replace("_", "-")] = {"name": name}
+        file.write_text(json.dumps(fixed))
+        self.release()
+
+    def test_a_fresh_instance_gets_the_fixed_groups_and_a_group_per_sector_and_unidad(
+        self,
+    ):
+        self.run_groups()
+        groups = self.groups()
+        self.assertEqual(
+            {
+                "all-staff": "Todo el personal",
+                "service-accounts": "Cuentas de servicio",
+                "cargo-accounts": "Cargos",
+                "cat-jefaturas": "Jefaturas",
+                "cat-clinicos": "Clínicos",
+                "cat-tecnicos": "Técnicos",
+                "cat-administrativos": "Administrativos",
+                "team-norte": "Sector Norte",
+                "team-some": "SOME",
+            },
+            {g: name for g, name in groups.items() if not g.startswith("role-")},
+        )
+        self.assertEqual(
+            (43, "Director/a de CESFAM", "Médico General / de Familia"),
+            (
+                sum(group.startswith("role-") for group in groups),
+                groups["role-director-cesfam"],
+                groups["role-medico"],
+            ),
+        )
+
+    def test_a_server_with_no_centre_handed_over_gets_no_group(self):
+        self.occ("aps_suite:steps")
+        self.assertEqual({}, self.groups())
+
+    def test_a_group_name_an_administrator_changed_outlives_an_update_and_a_rerun(self):
+        self.run_groups()
+        self.rename("role-medico", "Médicos")
+        self.rename("team-norte", "Equipo Norte")
+        self.release_groups(role_medico="Médico/a")
+        self.run_groups()
+        groups = self.groups()
+        self.assertEqual(
+            ("Médicos", "Equipo Norte"), (groups["role-medico"], groups["team-norte"])
+        )
+
+    def test_a_missing_group_is_made_again_on_an_update(self):
+        self.run_groups()
+        made = self.groups()
+        self.rename("role-medico", "Médicos")
+        self.occ("group:delete", "role-medico")
+        self.occ("group:delete", "team-norte")
+        self.release()
+        self.assertEqual(made, self.groups())
+
+    def test_an_update_brings_a_releases_new_group_and_new_name_to_an_untouched_server(
+        self,
+    ):
+        self.run_groups()
+        made = self.groups()
+        self.release_groups(role_medico="Médico/a", role_nuevo="Cargo nuevo")
+        self.assertEqual(
+            {**made, "role-medico": "Médico/a", "role-nuevo": "Cargo nuevo"},
+            self.groups(),
+        )
+
+    def test_a_team_declared_in_a_later_run_of_the_wizard_gets_its_group(self):
+        self.run_groups()
+        made = self.groups()
+        dental = {"id": "unidad-dental", "name": "Dental", "group": "team-dental"}
+        self.run_groups([*TEAMS, dental])
+        self.assertEqual({**made, "team-dental": "Dental"}, self.groups())
+
+    def test_an_upgraded_server_keeps_the_group_name_a_person_changed_before_the_step_moved(
+        self,
+    ):
+        self.occ("group:add", "--display-name=Médicos", "role-medico")
+        self.occ("group:add", "--display-name=Enfermera/o", "role-enfermeria")
+        self.run_groups()
+        self.release_groups(role_enfermeria="Enfermería")
+        groups = self.groups()
+        self.assertEqual(
+            ("Médicos", "Enfermería"),
+            (groups["role-medico"], groups["role-enfermeria"]),
+        )
+
+    def test_a_group_nextcloud_does_not_name_stops_the_step(self):
+        self.hand_over(teams=json.dumps([{**TEAMS[0], "name": ""}]))
+        with self.assertRaises(subprocess.CalledProcessError) as refused:
+            self.occ("aps_suite:steps")
+        self.assertIn("team-norte", refused.exception.stdout + refused.exception.stderr)
+        self.run_groups()
+        self.assertEqual("Sector Norte", self.groups()["team-norte"])
 
     def test_the_app_is_enabled(self):
         self.assertIn(APP, json.loads(self.occ("app:list", "--output=json"))["enabled"])

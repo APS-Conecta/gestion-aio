@@ -173,7 +173,6 @@ GROUP_ADMIN_FAILED = (
     "Nextcloud no pudo revisar ni asignar los administradores de grupo de las cuentas de cargo. "
     "Presiona «Reintentar»; si vuelve a ocurrir, contacta a APS Conecta."
 )
-GROUP_NAME_FAILED = "Nextcloud no pudo cambiar el nombre de un grupo. Presiona «Reintentar»; si vuelve a ocurrir, contacta a APS Conecta."
 UNPACK_FAILED = (
     "Nextcloud no pudo recibir los archivos de la aplicación. Presiona «Reintentar»; si vuelve a ocurrir, "
     "contacta a APS Conecta."
@@ -599,15 +598,6 @@ foreach ($wanted as $gid) {
         $subAdmin->createSubAdmin($user, $group);
     }
 }
-"""
-
-
-# In the Nextcloud container, through Nextcloud's group API, as occ has no command to rename a group: the group $argv[1]
-# is named $argv[2], as the provisioning API's PUT /cloud/groups/{id} names it.
-GROUP_NAME = r"""
-require '/var/www/html/lib/base.php';
-$group = \OCP\Server::get(\OCP\IGroupManager::class)->get($argv[1]);
-exit($group !== null && $group->setDisplayName($argv[2]) ? 0 : 1);
 """
 
 
@@ -1063,11 +1053,6 @@ class Suite:
             password,
             OCC_FAILED.format(f"user:add {user}"),
         )
-
-    def group_name(self, group, name):
-        """The group's display name is `name`."""
-        args = ("php", "-r", GROUP_NAME, "--", group, name)
-        self.execute(NEXTCLOUD, args, failed=GROUP_NAME_FAILED)
 
     def group_admin(self, user, groups):
         """The account is a group admin of exactly these groups, none for an empty list."""
@@ -2444,6 +2429,20 @@ class FakeSuite:
                 raise Unreachable(OCC_FAILED.format("aps_suite:steps"))
             # The suite app's search step builds the index, as the search apps are on.
             self.indexed = self.apps.get("fulltextsearch", {}).get("enabled") == "yes"
+            # Its groups step makes the groups that are missing.
+            answers = self.apps["aps_suite"]
+            fixed = Path(__file__).resolve().parents[1] / "suite/lib/groups.json"
+            names = {
+                group: held["name"].replace("{type}", answers["centre_type"])
+                for group, held in json.loads(fixed.read_text(encoding="utf-8")).items()
+            }
+            names |= {
+                team["group"]: team["name"]
+                for team in json.loads(answers["teams"])
+                if team["group"]
+            }
+            for group, name in names.items():
+                self.groups.setdefault(group, {"name": name, "members": set()})
             return ""
         if args[0] == "config:app:set" and args[3].startswith("--type="):
             value = args[4].removeprefix("--value=")
@@ -2581,18 +2580,7 @@ class FakeSuite:
                     for gid, g in self.groups.items()
                 }
             )
-        if (
-            command == "group:add"
-            and len(args) == 2
-            and args[0].startswith("--display-name=")
-        ):
-            if args[1] in self.groups:
-                raise failed
-            self.groups[args[1]] = {
-                "name": args[0].removeprefix("--display-name="),
-                "members": set(),
-            }
-        elif command in ("group:adduser", "group:removeuser") and len(args) == 2:
+        if command in ("group:adduser", "group:removeuser") and len(args) == 2:
             if args[0] not in self.groups or args[1] not in self.users:
                 raise failed
             if command == "group:adduser":
@@ -2715,10 +2703,6 @@ class FakeSuite:
         self.users.setdefault(
             user, {"name": name, "password": password, "enabled": True}
         )
-
-    def group_name(self, group, name):
-        self._outage_guard("nextcloud")
-        self.groups[group]["name"] = name
 
     def group_admin(self, user, groups):
         self._outage_guard("nextcloud")
