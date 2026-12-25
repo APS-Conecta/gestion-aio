@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: 2026 APS Conecta
 # SPDX-License-Identifier: AGPL-3.0-or-later
-# A test build, on a pull request or a dispatch without a version: our five images built from the release commit, the
+# A test build, on a pull request from a group/ branch or a dispatch without a version: our five images built from the release commit, the
 # official images checked against upstream's v14.4.3 set, the bundle and the pre-release v0.0.0-ci.<run>; then the
 # bootstrap is run from that pre-release on fresh runners and in the clean-machine acceptance run, which then restores
 # a backup onto a new server in a run of its own (a test build's alone, for a release's would take another production
@@ -14,6 +14,10 @@
 #   curl -fsSL https://github.com/APS-Conecta/gestion-aio/releases/latest/download/install.sh | sudo bash
 # The same job then moves the mastercontainer's stable channel to the release, and AIO's nightly job moves every server
 # that follows it; no other job moves stable or ci. A candidate that did not pass is withdrawn with its tag.
+# Any other pull request runs the quick checks alone, the images' build and the Speech model image's: it publishes no
+# pre-release and takes no turn on the name service's CI deployment. Reviewed pull requests are tested as a group: a
+# branch group/<n> with the reviewed heads merged in order, one pull request for it and, once it is green, each member
+# merged in the same order and the group's pull request closed without merging.
 # aps/gates/release.py holds this workflow to these rules.
 name: APS release
 
@@ -183,6 +187,8 @@ jobs:
   release:
     name: Publish the pre-release
     needs: images
+    # each job that needs the pre-release is skipped with it
+    if: github.event_name != 'pull_request' || startsWith(github.head_ref, 'group/')
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -334,7 +340,8 @@ jobs:
 
   certificate:
     name: A staging certificate through the name service, with no open port
-    needs: images
+    # skipped with the pre-release
+    needs: [images, release]
     if: inputs.version == '' # a release gets a real certificate in its acceptance run
     runs-on: ubuntu-24.04
     timeout-minutes: 240 # the wait for the CI queue's turn can outlast the proof by hours
@@ -345,9 +352,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # Every run shares the one CI deployment: one deploy-and-prove at a time. The queue is the name service's
-      # own turn (aps/name-service/queue.sh), not a GitHub concurrency group, which keeps only one pending job
-      # and lets a newer waiter cancel the older one (#181); a turn a dead run leaves behind expires.
+      # Every run shares the one CI deployment: only runs that deploy the same service deploy and prove at once. The
+      # queue is the name service's own turns (aps/name-service/queue.sh), not a GitHub concurrency group, which keeps
+      # only one pending job and lets a newer waiter cancel the older one (#181); a turn a dead run leaves behind expires.
       - name: Wait for the CI queue's turn
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}

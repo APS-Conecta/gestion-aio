@@ -3,7 +3,8 @@
 """The release workflow publishes only what passed. It creates every release as a pre-release kept from «Latest», and
 a job makes a release «Latest» only once every check of that candidate passed: the clean-machine acceptance run, its
 upgrade from the previous release, the one command on a fresh runner, the host checks and the Speech model image's
-checks on amd64 and arm64. The restore onto a new server runs on test builds alone, so it is none of them. So a red
+checks on amd64 and arm64. The restore onto a new server runs on test builds alone, so it is none of them. No check of
+a release can be skipped: each check, and each job it needs, has an `if` that holds on a release's dispatch. So a red
 run leaves nothing
 that the one command (releases/latest/download/install.sh) installs. That job also waits for each job that
 attaches files to the release (`gh release upload`), so «Latest» carries them all, and it moves the
@@ -27,6 +28,11 @@ CHECKS = (
     "host-checks",
     "speech",
 )  # the jobs that check the candidate
+HOLDS = {
+    "",
+    "inputs.version != ''",
+    "github.event_name != 'pull_request' || startsWith(github.head_ref, 'group/')",
+}  # the `if`s that hold on a release's dispatch
 STATUS = re.compile(
     r"\b(always|failure|cancelled)\s*\("
 )  # each lets a job run after a needed job failed
@@ -59,6 +65,17 @@ def jobs(text):
                 "if": " ".join(condition[1].split()) if condition else "",
                 "text": block,
             }
+    return found
+
+
+def needed(every, names):
+    """The jobs of `names`, and each job they need, however far."""
+    found, rest = set(), list(names)
+    while rest:
+        name = rest.pop()
+        if name in every and name not in found:
+            found.add(name)
+            rest += every[name]["needs"]
     return found
 
 
@@ -103,6 +120,11 @@ def problems(text):
             for job in attaching
             if job not in every[name]["needs"]
         ]
+    found += [
+        f"{name} can skip a check of a release: if: {every[name]['if']}"
+        for name in sorted(needed(every, CHECKS))
+        if every[name]["if"] not in HOLDS
+    ]
     for check in CHECKS:
         if check not in every:
             found.append(f"no job {check} checks the candidate")

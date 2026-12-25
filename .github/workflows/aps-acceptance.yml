@@ -102,10 +102,10 @@ jobs:
           "$RUNNER_TEMP/browser/bin/pip" install --quiet playwright==1.64.1
           "$RUNNER_TEMP/browser/bin/playwright" install --with-deps chromium > /dev/null
           echo "$RUNNER_TEMP/browser/bin" >> "$GITHUB_PATH"
-      # A test build shares the name service's one CI deployment with every other run: one deploy-and-claim at a
-      # time. The queue is the name service's own turn (aps/name-service/queue.sh), not a GitHub concurrency
-      # group, which keeps only one pending job and lets a newer waiter cancel the older one (#181); a turn a
-      # dead run leaves behind expires. A release claims the production name instead, under its own group.
+      # A test build shares the name service's one CI deployment with every other run: only runs that deploy the same
+      # service deploy and claim at once. The queue is the name service's own turns (aps/name-service/queue.sh), not a
+      # GitHub concurrency group, which keeps only one pending job and lets a newer waiter cancel the older one
+      # (#181); a turn a dead run leaves behind expires. A release claims the production name instead, under its own group.
       - name: Wait for the CI queue's turn
         if: env.TEST_BUILD == 'true'
         env:
