@@ -1,0 +1,1 @@
+Administración: Si la suite no responde a la hora de la copia nocturna, el servidor la espera una hora, o hasta seis si se está actualizando, y hace la copia igual. Antes esperaba sin límite y no se hacían más copias.
