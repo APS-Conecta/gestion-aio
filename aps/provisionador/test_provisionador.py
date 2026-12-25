@@ -1023,6 +1023,13 @@ class InstallTest(WizardTest):
             "POST", "/api/people", csv_file(spreadsheet("ana;Ana;Rojas;;;;sí"))
         )
 
+    def download(self):
+        status, body = self.browser.get("/api/spreadsheet")
+        self.assertEqual(
+            (status, body.get("file")), (200, "planilla-personal.xlsx"), body
+        )
+        return base64.b64decode(body["content"])
+
     def install(self, **body):
         return self.browser.request("POST", "/api/install", body)
 
@@ -3576,6 +3583,16 @@ CARGOS = {
         "role-guardia-seguridad": "Guardia de Seguridad",
     },
 }
+# The cargos cargo accounts hold, one holder per post, which no person may take.
+RESERVED_CARGOS = (
+    "role-director-cesfam",
+    "role-subdirector-jefe-tecnico",
+    "role-jefe-sector-mais",
+    "role-jefe-programa",
+    "role-jefe-some",
+    "role-jefe-farmacia",
+    "role-jefe-unidad",
+)
 MANAGE = 31  # Groupfolders' permission bits to read, write, delete and share
 STAFF = {"all-staff": MANAGE}
 DIRECTORATE = {
@@ -3929,19 +3946,25 @@ class Equipos(InstallTest):
             [(gid, name) for gid, name in listed.items() if gid.startswith("role-")],
             list(cargos.items()),
         )
+        open_to_people = {  # those a person may hold, with their category
+            role: category
+            for category, roles in CARGOS.items()
+            for role in roles
+            if role not in RESERVED_CARGOS
+        }
         status, body = self.browser.request(
             "POST",
             "/api/people",
             csv_file(
                 spreadsheet(
                     *(
-                        f"p{n};Persona;{n};;{name};;{'sí' if n == 0 else ''}"
-                        for n, name in enumerate(cargos.values())
+                        f"p{n};Persona;{n};;{cargos[role]};;{'sí' if n == 0 else ''}"
+                        for n, role in enumerate(open_to_people)
                     )
                 )
             ),
         )
-        self.assertEqual((status, body["errors"], len(body["people"])), (200, [], 43))
+        self.assertEqual((status, body["errors"], len(body["people"])), (200, [], 36))
         self.install()
         self.until("done")
         self.assertEqual(
@@ -3952,9 +3975,7 @@ class Equipos(InstallTest):
             },
             cargos,
         )
-        for n, (role, category) in enumerate(
-            (role, category) for category, roles in CARGOS.items() for role in roles
-        ):
+        for n, (role, category) in enumerate(open_to_people.items()):
             self.assertEqual(
                 self.member_of(f"p{n}") - {"admin"},
                 {"all-staff", category, role},
@@ -4519,6 +4540,35 @@ class OpenedWorkbook:
         columns, rows = (int(pane.get(split, "0")) for split in ("xSplit", "ySplit"))
         return f"{chr(ord('A') + columns)}{rows + 1}" if columns or rows else None
 
+    def styles(self, name, row):
+        """Whether the sheet is protected and, for each cell of a row from A to G, its fill's colour, None without one,
+        and whether it is locked: by its own style or, for a cell the sheet leaves out, its column's."""
+        sheet, styles = self.xml(self.sheets[name][0]), self.xml("xl/styles.xml")
+        formats, fills = (styles.find(f"{{*}}{kind}") for kind in ("cellXfs", "fills"))
+        protection = sheet.find("{*}sheetProtection")
+        found = {
+            chr(ord("A") + index): column.get("style", "0")
+            for column in sheet.iterfind("{*}cols/{*}col")
+            for index in range(
+                int(column.get("min")) - 1, min(int(column.get("max")), 7)
+            )
+        }
+        found |= {
+            cell.get("r")[0]: cell.get("s", "0")
+            for cell in sheet.iterfind(".//{*}c")
+            if cell.get("r")[1:] == str(row)
+        }
+        cells = {}
+        for column in "ABCDEFG":
+            style = formats[int(found[column])]
+            colour = fills[int(style.get("fillId"))].find("{*}patternFill/{*}fgColor")
+            lock = style.find("{*}protection")
+            cells[column] = (
+                None if colour is None else colour.get("rgb"),
+                lock is None or lock.get("locked") != "0",
+            )
+        return protection is not None and protection.get("sheet") == "1", cells
+
     def validations(self, name):
         """Each data validation of the sheet by the cells it covers: its type, its error style when it shows its error,
         its input message's title and text when it shows one, and for a list read from a range, that range's sheet and
@@ -4545,12 +4595,13 @@ class OpenedWorkbook:
 
 
 def filled(data, rows):
-    """The workbook with these rows typed into «Personal» below its headers, as a spreadsheet program saves them: inline
-    strings, a blank cell left out."""
+    """The workbook with these rows and no other in «Personal» below its headers, as a spreadsheet program saves them:
+    inline strings, a blank cell left out."""
     book = OpenedWorkbook(data)
     part = book.sheets["Personal"][0]
     sheet = book.xml(part)
     table = sheet.find("{*}sheetData")
+    del table[1:]
     namespace = table.tag.removesuffix("sheetData")
     for number, values in enumerate(rows, 2):
         row = ElementTree.SubElement(table, f"{namespace}row", r=str(number))
@@ -4698,10 +4749,10 @@ SAVED = [
 ]
 
 
-# Ana's surname and email corrected; Pedro's cargo moved from Médico General, a Clínico, to Jefe/a de Programa.
+# Ana's surname and email corrected; Pedro's cargo moved from Médico General, a Clínico, to Médico/a Gestor/a, a Jefatura.
 CORRECTED = spreadsheet(
     "ana.rojas;Ana María;Rojas Muñoz;ana.rojas@salud.example.org;Enfermera/o;;sí",
-    "pedro.munoz;Pedro;Muñoz Tapia;pedro.munoz@example.org;Jefe/a de Programa;;",
+    "pedro.munoz;Pedro;Muñoz Tapia;pedro.munoz@example.org;Médico/a Gestor/a;;",
 )
 
 
@@ -4722,18 +4773,30 @@ class PeopleTest(InstallTest):
         self.assertEqual((status, body["people"]), (200, []))
         return body["errors"]
 
+    def same_rows(self, rows):
+        """What a workbook made from the downloaded one and a CSV, in UTF-8 and in Windows-1252, with these rows load,
+        once the three agree: the people and the errors."""
+        blank = self.download()
+        text = spreadsheet(*(";".join(row) for row in rows))
+        loaded = [
+            self.browser.request("POST", "/api/people", upload)[1]
+            for upload in (
+                workbook_file(filled(blank, rows)),
+                csv_file(text),
+                csv_file(text, "cp1252"),
+            )
+        ]
+        self.assertEqual(
+            [(body["people"], body["errors"]) for body in loaded],
+            [(loaded[0]["people"], loaded[0]["errors"])] * 3,
+        )
+        return loaded[0]["people"], loaded[0]["errors"]
+
 
 class Planilla(InstallTest):
-    """«Descargar la planilla»: once the centre is chosen, before any team is typed, an Excel workbook built for the
-    centre's type, read here as a spreadsheet program opens it: «Instrucciones» first, «Personal» with its headers and a
-    dropdown of the cargos, named for the centre's type, and of «sí» and «no», from the hidden «Listas»."""
-
-    def download(self):
-        status, body = self.browser.get("/api/spreadsheet")
-        self.assertEqual(
-            (status, body.get("file")), (200, "planilla-personal.xlsx"), body
-        )
-        return base64.b64decode(body["content"])
+    """«Descargar la planilla»: once the centre is chosen and «Equipos» saved, an Excel workbook built for the centre's
+    type, read here as a spreadsheet program opens it: «Instrucciones» first, «Personal» with its headers, its grey rows
+    and a dropdown of the cargos, named for the centre's type, and of «sí» and «no», from the hidden «Listas»."""
 
     def test_before_a_centre_is_chosen_the_workbook_answers_the_centro_first_error(
         self,
@@ -4754,18 +4817,25 @@ class Planilla(InstallTest):
             [(name, hidden) for name, (_, hidden) in book.sheets.items()],
             [("Instrucciones", False), ("Personal", False), ("Listas", True)],
         )
-        self.assertEqual(
-            (book.rows("Personal"), book.frozen("Personal")), ([HEADERS], "A2")
-        )
+        rows = book.rows("Personal")
+        self.assertEqual((rows[0], book.frozen("Personal")), (HEADERS, "A2"))
         rules = {}
         for cells, rule in book.validations("Personal").items():
-            column, last = re.fullmatch(r"([A-Z])2:\1(\d+)", cells).groups()
+            column, first, last = re.fullmatch(r"([A-Z])(\d+):\1(\d+)", cells).groups()
+            self.assertEqual(int(first), len(rows) + 1, "the first row below the grey")
             self.assertGreater(int(last), 8000, cells)  # a sheet of about 8,000 people
             rules[column] = rule
         self.assertEqual(sorted(rules), list("ABCDEFG"))
         self.assertEqual([rules[column]["message"][0] for column in "ABCDEFG"], HEADERS)
-        self.assertTrue(all(rule["message"][1] for rule in rules.values()))
-        cargos = [name for roles in CARGOS.values() for name in roles.values()]
+        for rule in rules.values():  # Excel takes no longer an input message
+            self.assertIn(len(rule["message"][1]), range(1, 256), rule["message"][0])
+        cargos = [
+            name
+            for roles in CARGOS.values()
+            for role, name in roles.items()
+            if role not in RESERVED_CARGOS
+        ]
+        self.assertEqual(len(cargos), 36)
         self.assertEqual(
             {
                 column: (rule["type"], rule["style"], rule["list"])
@@ -4805,6 +4875,7 @@ class Planilla(InstallTest):
         self,
     ):
         self.browser.request("POST", "/api/centre", {"code": "999001"})
+        self.browser.request("POST", "/api/teams", {})
         data = self.download()
         heading, *rows = OpenedWorkbook(data).rows("Instrucciones")
         columns = {row[0]: dict(zip(heading, row)) for row in rows if row[0] in HEADERS}
@@ -4820,7 +4891,13 @@ class Planilla(InstallTest):
             )
         )
         text = " ".join(" ".join(row) for row in rows)
-        for told in ("«Personal»", ".xlsx", "CSV", "«Subir la planilla completa»"):
+        for told in (
+            "«Personal»",
+            ".xlsx",
+            "CSV",
+            "«Subir la planilla completa»",
+            "filas grises",
+        ):
             self.assertIn(told, text)
         status, body = self.browser.request(
             "POST",
@@ -4833,6 +4910,7 @@ class Planilla(InstallTest):
 
     def test_the_blank_workbook_loads_nobody(self):
         self.browser.request("POST", "/api/centre", {"code": "999001"})
+        self.browser.request("POST", "/api/teams", {})
         status, body = self.browser.request(
             "POST", "/api/people", workbook_file(self.download())
         )
@@ -4916,25 +4994,6 @@ class People(PeopleTest):
         status, body = self.install()
         self.assertEqual(status, 409)
         self.assertIn("«Equipos»", body["error"])
-
-    def same_rows(self, rows):
-        """What a workbook made from the downloaded one and a CSV, in UTF-8 and in Windows-1252, with these rows load,
-        once the three agree: the people and the errors."""
-        blank = base64.b64decode(self.browser.get("/api/spreadsheet")[1]["content"])
-        text = spreadsheet(*(";".join(row) for row in rows))
-        loaded = [
-            self.browser.request("POST", "/api/people", upload)[1]
-            for upload in (
-                workbook_file(filled(blank, rows)),
-                csv_file(text),
-                csv_file(text, "cp1252"),
-            )
-        ]
-        self.assertEqual(
-            [(body["people"], body["errors"]) for body in loaded],
-            [(loaded[0]["people"], loaded[0]["errors"])] * 3,
-        )
-        return loaded[0]["people"], loaded[0]["errors"]
 
     def test_a_workbook_and_a_csv_with_the_same_rows_load_the_same_people_and_the_same_errors(
         self,
@@ -5237,6 +5296,202 @@ class People(PeopleTest):
         )
 
 
+class GreyRows(PeopleTest):
+    """The planilla's grey rows, one per cargo account of TEAMS, and one holder per post: an upload skips each grey row
+    as it came, by its content, and takes no person with a cargo a cargo account holds."""
+
+    SECTOR = "Jefe/a de Sector (Gestión MAIS)"
+    UNIT = "Jefe/a de Unidad"
+    ROWS: ClassVar = [
+        [user, "", "", "", cargo, place, ""]
+        for user, cargo, place in (
+            ("director", "Director/a de CESFAM", ""),
+            ("subdirector", "Subdirector/a Médico o Jefe Técnico", ""),
+            ("jefe.norte", SECTOR, "Sector Norte"),
+            ("jefe.sur", SECTOR, "Sector Sur"),
+            ("jefe.some", "Jefe/a de SOME", "SOME"),
+            ("jefe.farmacia", "Jefe/a de Farmacia (Director/a Técnico/a)", "Farmacia"),
+            ("jefe.dental", UNIT, "Dental"),
+            ("jefe.oirs", UNIT, "OIRS"),
+            ("jefe.estadistica-rem", UNIT, "Estadística-REM"),
+            ("jefe.atencion-domiciliaria", "Jefe/a de Programa", ""),
+            ("jefe.salud-mental-adulto", "Jefe/a de Programa", ""),
+        )
+    ]
+    ANA: ClassVar = ["ana.rojas", "Ana", "Rojas", "", "Enfermera/o", "", "sí"]
+
+    def test_personal_starts_with_one_grey_locked_row_per_cargo_account_and_takes_people_below(
+        self,
+    ):
+        book = OpenedWorkbook(self.download())
+        self.assertEqual(book.rows("Personal"), [HEADERS, *self.ROWS])
+        last = 1 + len(self.ROWS)
+        for row in range(2, last + 1):
+            self.assertEqual(
+                book.styles("Personal", row),
+                (True, dict.fromkeys("ABCDEFG", ("FFD9D9D9", True))),
+                row,
+            )
+        for row in (last + 1, 8000):
+            self.assertEqual(
+                book.styles("Personal", row),
+                (True, dict.fromkeys("ABCDEFG", (None, False))),
+                row,
+            )
+
+    def test_the_planilla_waits_for_equipos_and_is_made_from_the_teams_it_saved(self):
+        with provisionador.State(self.state).change() as s:
+            del s["teams"]  # as «Equipos» opens the first time
+        status, body = self.browser.get("/api/spreadsheet")
+        self.assertEqual((status, "«Equipos»" in body["error"]), (409, True))
+        self.assertIs(self.browser.get("/api/state")[1]["teams_saved"], False)
+        saved = self.browser.request(
+            "POST", "/api/teams", {"unidades": ["Vacunatorio"]}
+        )
+        self.assertIs(saved[1]["teams_saved"], True)
+        book = OpenedWorkbook(self.download())
+        self.assertEqual(
+            [row[0] for row in book.rows("Personal")[1:]],
+            ["director", "subdirector", "jefe.vacunatorio"],
+        )
+
+    def test_the_grey_rows_are_skipped_wherever_they_are_and_none_is_required(self):
+        for case, rows in (
+            ("untouched", [*self.ROWS, self.ANA]),
+            ("below the people", [self.ANA, *self.ROWS]),
+            ("some deleted", [*self.ROWS[3:], self.ANA]),
+            ("an older download, without them", [self.ANA]),
+        ):
+            people, errors = self.same_rows(rows)
+            self.assertEqual(
+                ([person["user"] for person in people], errors),
+                (["ana.rojas"], []),
+                case,
+            )
+        self.assertEqual(self.install()[0], 202)
+        self.until("done")
+        self.assertEqual(self.member_of("jefe.norte") & {"team-norte"}, {"team-norte"})
+
+    def test_the_grey_rows_alone_are_no_people(self):
+        people, errors = self.same_rows(self.ROWS)
+        self.assertEqual((people, len(errors)), ([], 1))
+        self.assertIn("no tiene personas", errors[0])
+        self.assertIn("debajo de las filas grises", errors[0])
+
+    def test_an_edited_grey_row_is_refused_naming_it(self):
+        norte = self.ROWS[2]
+        for column, value in (
+            (1, "Luna"),
+            (3, "norte@example.org"),
+            (4, "Enfermera/o"),
+            (4, ""),
+            (5, "Sector Sur"),
+            (6, "no"),
+        ):
+            edited = [*norte[:column], value, *norte[column + 1 :]]
+            people, errors = self.same_rows([edited, self.ANA])
+            self.assertEqual(people, [], edited)
+            self.assertIn("Línea 2: el usuario «jefe.norte» está reservado", errors[0])
+            self.assertIn("fila gris", errors[0])
+
+    def test_a_grey_row_of_no_cargo_account_is_refused_once_naming_it(self):
+        """A team «Equipos» dropped after the download, or another username typed over the row's."""
+        for user, cargo, place in (
+            ("jefe.oriente", self.SECTOR, "Sector Oriente"),
+            ("jefa.norte", self.SECTOR, "Sector Norte"),
+        ):
+            people, errors = self.same_rows(
+                [[user, "", "", "", cargo, place, ""], self.ANA]
+            )
+            self.assertEqual((people, len(errors)), ([], 1), errors)
+            self.assertIn(f"Línea 2: la fila gris «{user}»", errors[0])
+
+    def test_a_grey_row_without_its_username_is_refused_naming_its_account(self):
+        people, errors = self.same_rows(
+            [["", "", "", "", self.SECTOR, "Sector Norte", ""], self.ANA]
+        )
+        self.assertEqual(people, [])
+        named = [error for error in errors if "«jefe.norte»" in error]
+        self.assertEqual([error[:8] for error in named], ["Línea 2:"], errors)
+        self.assertNotIn("fila gris «»", " ".join(errors))
+
+    def test_a_person_with_a_cargo_accounts_cargo_is_refused_naming_its_grey_row(self):
+        for typed, unit, named in (
+            ("Director/a de CESFAM", "", ["director"]),
+            ("subdirector/a medico o jefe tecnico", "", ["subdirector"]),
+            (self.SECTOR, "Sector Sur", ["jefe.sur"]),
+            (self.SECTOR, "", ["jefe.norte", "jefe.sur"]),
+            ("Jefe/a de SOME", "Dental", ["jefe.some"]),
+            ("Jefe/a de Farmacia (Director/a Técnico/a)", "", ["jefe.farmacia"]),
+            (self.UNIT, "OIRS", ["jefe.oirs"]),
+            (
+                "Jefe/a de Programa",
+                "",
+                ["jefe.atencion-domiciliaria", "jefe.salud-mental-adulto"],
+            ),
+        ):
+            people, errors = self.same_rows(
+                [*self.ROWS, self.ANA, ["luz", "Luz", "Vera", "", typed, unit, ""]]
+            )
+            self.assertEqual((people, len(errors)), ([], 1), errors)
+            self.assertIn(f"Línea 14: el cargo «{typed}»", errors[0])
+            self.assertEqual(
+                [row[0] for row in self.ROWS if f"«{row[0]}»" in errors[0]], named
+            )
+
+    def test_a_cargo_accounts_cargo_that_no_declared_team_brings_is_refused_too(self):
+        self.browser.request("POST", "/api/teams", {"unidades": []})
+        (error,) = self.errors(
+            spreadsheet("ana;Ana;Rojas;;;;sí", "luz;Luz;Vera;;Jefe/a de Programa;;")
+        )
+        self.assertIn("Línea 3: el cargo «Jefe/a de Programa»", error)
+        self.assertIn("«Equipos»", error)
+
+
+class CargoHeldBefore(UpgradeTest):
+    """A person an earlier release loaded with a cargo a cargo account holds, as its uploads took it."""
+
+    DIRECTOR = "ana;Ana;Rojas;;Director/a de CESFAM;;sí"
+    GROUPS: ClassVar = {"admin", "all-staff", "cat-jefaturas", "role-director-cesfam"}
+
+    def loaded_before(self):
+        """The rows of an upload an earlier release took."""
+        with provisionador.State(self.state).change() as s:
+            s["spreadsheet"] = [
+                [n, line.split(";")]
+                for n, line in enumerate(spreadsheet(self.DIRECTOR).splitlines(), 1)
+            ]
+            s.pop("one_holder", None)
+
+    def test_the_install_reintentar_and_an_upgrade_keep_their_account_and_cargo(self):
+        self.claim()
+        self.loaded_before()
+        self.suite.down = {"steps"}
+        self.install()
+        self.until("failed")
+        self.suite.down = set()
+        self.assertEqual(self.install()[0], 202)
+        self.until("done")
+        self.assertEqual(self.member_of("ana"), self.GROUPS)
+        self.close()
+        self.stop()
+        self.upgrading()
+        self.until("done")
+        self.assertEqual(self.member_of("ana"), self.GROUPS)
+        state = self.browser.get("/api/state")[1]
+        self.assertEqual((state["errors"], state["teams_saved"]), ([], True))
+
+    def test_the_next_upload_is_held_to_one_holder_per_post(self):
+        self.claim()
+        self.loaded_before()
+        self.assertEqual(self.browser.get("/api/state")[1]["errors"], [])
+        body = self.browser.request(
+            "POST", "/api/people", csv_file(spreadsheet(self.DIRECTOR))
+        )[1]
+        self.assertEqual((body["people"], len(body["errors"])), ([], 1))
+        self.assertIn("«director»", body["errors"][0])
+
+
 class PeopleChanges(PeopleTest):
     """From «Instalar» until «Listo», «Equipos» takes a corrected spreadsheet and «Retirar», and «Reintentar» applies
     them: names, emails and cargos follow the spreadsheet, a moved person leaves the old cargo's and category's groups,
@@ -5296,7 +5551,7 @@ class PeopleChanges(PeopleTest):
             {
                 "all-staff",
                 "cat-jefaturas",
-                "role-jefe-programa",
+                "role-medico-gestor",
                 "comite-calidad",
             },
         )
