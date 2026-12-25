@@ -183,7 +183,7 @@ jobs:
           echo "pinned=$pinned" >> "$GITHUB_OUTPUT"
       - name: Each of our images carries a signature of this workflow
         env:
-          PINNED: ${{ steps.nextcloud.outputs.pinned }} ${{ steps.borgbackup.outputs.pinned }} ${{ steps.caddy.outputs.pinned }} ${{ steps.speech.outputs.pinned }} ${{ steps.mastercontainer.outputs.pinned }}
+          PINNED: ${{ join(steps.*.outputs.pinned, ' ') }} # every image a step above built
         run: |
           for image in $PINNED; do
             cosign verify --certificate-oidc-issuer https://token.actions.githubusercontent.com \
