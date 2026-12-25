@@ -26,6 +26,9 @@ SUITE = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SUITE.parent / "gates"))
 import store
 
+sys.path.insert(0, str(SUITE.parent / "provisionador"))
+import brand
+
 # An app's version element in appinfo/info.xml.
 VERSION = r"<version>(\d+)\.(\d+)\.(\d+)<"
 
@@ -364,6 +367,35 @@ class SuiteSeam(unittest.TestCase):
         )
         return self.occ("upgrade")
 
+    def hand_over(self, **answers):
+        for key, value in {**CENTRE, **answers}.items():
+            self.occ("config:app:set", APP, key, f"--value={value}")
+
+    def put(self, settings):
+        for name, value in settings.items():
+            app, _, key = name.rpartition("/")
+            if app:
+                self.occ("config:app:set", app, key, f"--value={value}")
+            else:
+                kind = {bool: "boolean", int: "integer", str: "string"}[type(value)]
+                value = str(value).lower() if kind == "boolean" else value
+                self.occ("config:system:set", key, f"--type={kind}", f"--value={value}")
+
+    def assert_held(self, settings):
+        listed = json.loads(self.occ("config:list"))
+        for name, value in settings.items():
+            app, _, key = name.rpartition("/")
+            held = listed["apps"].get(app, {}) if app else listed["system"]
+            with self.subTest(name):
+                self.assertEqual(value, held.get(key))
+
+    def reload_apache(self):
+        # Apache's opcache holds config.php for 60 s after occ writes it.
+        docker("exec", self.name, "apache2ctl", "graceful")
+        self.wait(self.web_up)
+
+
+class StepsSeam(SuiteSeam):
     def menu(self):
         return tuple(
             self.occ("config:app:get", MENU_APP, key, check=False).strip()
@@ -504,24 +536,6 @@ class SuiteSeam(unittest.TestCase):
             "3", self.occ("config:system:get", "maintenance_window_start").strip()
         )
 
-    def put(self, settings):
-        for name, value in settings.items():
-            app, _, key = name.rpartition("/")
-            if app:
-                self.occ("config:app:set", app, key, f"--value={value}")
-            else:
-                kind = {bool: "boolean", int: "integer", str: "string"}[type(value)]
-                value = str(value).lower() if kind == "boolean" else value
-                self.occ("config:system:set", key, f"--type={kind}", f"--value={value}")
-
-    def assert_held(self, settings):
-        listed = json.loads(self.occ("config:list"))
-        for name, value in settings.items():
-            app, _, key = name.rpartition("/")
-            held = listed["apps"].get(app, {}) if app else listed["system"]
-            with self.subTest(name):
-                self.assertEqual(value, held.get(key))
-
     def run_steps(self):
         """What the install and the one command do: hand the answers over, then run the pending steps."""
         self.hand_over(menu_color="#654321")
@@ -619,10 +633,6 @@ class SuiteSeam(unittest.TestCase):
         self.occ("aps_suite:steps")
         self.release("0007-office", sets="$s->app('eurooffice', 'sameTab', 'moved')")
         self.assertEqual("moved", self.eurooffice("sameTab"))
-
-    def hand_over(self, **answers):
-        for key, value in {**CENTRE, **answers}.items():
-            self.occ("config:app:set", APP, key, f"--value={value}")
 
     def held(self):
         return {
@@ -1046,11 +1056,6 @@ class SuiteSeam(unittest.TestCase):
             status, _ = self.ocs("admin", f"/apps/{APP}/api/v1/aio-settings")
         self.assertEqual((502, []), (status, leaked))
 
-    def reload_apache(self):
-        # Apache's opcache holds config.php for 60 s after occ writes it.
-        docker("exec", self.name, "apache2ctl", "graceful")
-        self.wait(self.web_up)
-
     def test_the_token_does_not_go_through_the_servers_proxy(self):
         other, leaked = self.elsewhere(), []
         self.addCleanup(self.reload_apache)
@@ -1065,6 +1070,309 @@ class SuiteSeam(unittest.TestCase):
         with self.stand_in():
             status, _ = self.ocs(self.staff(), f"/apps/{APP}/api/v1/aio-settings")
         self.assertEqual(403, status)
+
+
+THEMES = "/var/www/html/themes"
+RELEASED = "/tmp/theme"  # in the container: the theme as the image ships it
+RELEASE = "1.2.3"  # the Suite release the theme is built for
+# The theming keys as the install hands them to the suite app, with colours of the test's own.
+THEMING = {
+    "name": "APS Conecta Gestión",
+    "productName": "APS Conecta Gestión",
+    "url": "https://apsconecta.cl",
+    "slogan": "La salud que compartimos es la que mejora",
+    "primary_color": "#2468ac",
+    "background_color": "#13579b",
+}
+SHORT_NAME = 'CESFAM "Los Castaños" & Cía. \\'
+ADDRESS = "cesfam-los-castanos.gestion.apsconecta.cl"
+# What the brand is on a server, as MOVED names a setting: its value, and one a person puts in its place.
+BRAND = {
+    "theme": ("apsconecta", ""),
+    "enforce_theme": ("light", "dark"),
+    "knowledgebaseenabled": (False, True),
+    "simpleSignUpLink.shown": (False, True),
+    "updatechecker": (False, True),
+    "customclient_ios_appid": ("", "1125420102"),
+    "lost_password_link": (
+        f"https://{ADDRESS}/themes/apsconecta/contrasena.html",
+        "https://nextcloud.com",
+    ),
+    "theming/name": (THEMING["name"], "Otra suite"),
+    "theming/productName": (THEMING["productName"], "Otra suite"),
+    "theming/primary_color": (THEMING["primary_color"], "#111111"),
+    "theming/background_color": (THEMING["background_color"], "#222222"),
+    "nextcloud_announcements/enabled": ("no", "yes"),
+    "firstrunwizard/enabled": ("no", "yes"),
+    "survey_client/enabled": ("no", "yes"),
+    "support/enabled": ("no", "yes"),
+}
+# Settings `occ config:list` hides or that only theming's own command sets.
+HIDDEN = {"url": THEMING["url"], "slogan": THEMING["slogan"]}
+IMAGES = {
+    "logo": "core/img/logo.svg",
+    "logoheader": "core/img/logoheader.svg",
+    "favicon": "brand/favicon.svg",
+}
+
+
+class ThemeSeam(SuiteSeam):
+    """The theme step, over the theme folder as the thin image's start places it."""
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls.theme = cls.app / "theme"
+        subprocess.run(
+            [sys.executable, "-I", "-B", SUITE.parent / "release/theme.py", RELEASE, cls.theme],
+            check=True,
+        )  # fmt: skip
+        docker("cp", str(cls.theme), f"{cls.name}:{RELEASED}")
+        docker(
+            "exec", cls.name, "sh", "-c",
+            f"chown -R www-data {RELEASED} && cp -a data/appdata_* {FRESH}/",
+        )  # fmt: skip
+
+    def setUp(self):
+        super().setUp()
+        self.shell(
+            f"rm -rf {THEMES}/apsconecta data/appdata_*"
+            f" && cp -a {RELEASED} {THEMES}/apsconecta && cp -a {FRESH}/appdata_* data/"
+        )
+
+    def shell(self, script):
+        return docker("exec", self.name, "sh", "-c", script)
+
+    def brand_step(self, **answers):
+        """What the install does: hand the theme's answers over and run the steps."""
+        self.hand_over(
+            **{
+                "theming": json.dumps(THEMING, ensure_ascii=False),
+                "address": ADDRESS,
+                "centre_short_name": SHORT_NAME,
+                **answers,
+            }
+        )
+        self.occ("aps_suite:steps")
+
+    def get(self, path):
+        """What the web server answers a browser without a session at `path`."""
+        return docker(
+            "exec", self.name, "curl", "--silent", "--location", f"http://localhost{path}"
+        )  # fmt: skip
+
+    def file(self, path):
+        return self.get(f"/themes/apsconecta/{path}")
+
+    def named(self):
+        """The establishment's name in the top bar's stylesheet and in the help page, as each writes it."""
+        return (
+            self.file("core/css/site.css"),
+            re.search(
+                r'class="establishment">(.*)</p>', self.file("contrasena.html")
+            ).group(1),
+        )
+
+    def assert_brand(self):
+        self.assert_held(picked({"brand": BRAND}, 0))
+        for key, value in HIDDEN.items():
+            self.assertEqual(value, self.occ("config:app:get", "theming", key).strip())
+        self.assertEqual(
+            "true", self.occ("config:app:get", "theming", "disable-user-theming").strip()
+        )  # fmt: skip
+        self.assertEqual(
+            "backgroundColor",
+            self.occ("config:app:get", "theming", "backgroundMime").strip(),
+        )
+        for image, path in IMAGES.items():
+            with self.subTest(image):
+                self.assertEqual(
+                    self.file(path).strip(),
+                    self.get(f"/index.php/apps/theming/image/{image}").strip(),
+                )
+
+    def test_a_fresh_instance_gets_the_theming_keys_and_the_establishments_name(self):
+        self.brand_step()
+        self.assert_brand()
+        self.assertEqual("", self.occ("config:system:get", "skeletondirectory").strip())
+        self.assertEqual(
+            (
+                ':root { --aps-establishment: "CESFAM \\"Los Castaños\\" & Cía. \\\\"; }\n',
+                "CESFAM &quot;Los Castaños&quot; &amp; Cía. \\",
+            ),
+            self.named(),
+        )
+
+    def test_the_login_page_loads_the_theme_says_the_motto_and_links_the_help_page(
+        self,
+    ):
+        self.brand_step()
+        self.reload_apache()
+        self.addCleanup(self.reload_apache)
+        page = self.get("/index.php/login")
+        self.assertIn("/themes/apsconecta/core/css/server.css?v=", page)
+        for said in (THEMING["name"], THEMING["slogan"]):
+            self.assertIn(said, page)
+
+    def test_the_maintenance_page_names_the_suite_its_address_and_the_motto(self):
+        self.brand_step()
+        self.occ("maintenance:mode", "--on")
+        self.reload_apache()
+        self.addCleanup(self.reload_apache)
+        page = self.get("/index.php/login")
+        for said in (*(THEMING[key] for key in ("name", "slogan", "url")), "guest.css"):
+            self.assertIn(said, page)
+        self.assertNotIn("nextcloud.com", page)
+
+    def test_a_server_with_no_theming_handed_over_keeps_its_look(self):
+        self.hand_over()
+        self.occ("aps_suite:steps")
+        self.assertEqual("", self.occ("config:system:get", "theme", check=False))
+        self.assertNotIn("CESFAM", "".join(self.file("core/css/site.css")))
+
+    def test_an_update_sets_the_brand_again_and_keeps_what_is_not_the_brand(self):
+        self.brand_step()
+        self.put(picked({"brand": BRAND}, 1))
+        self.put({"skeletondirectory": "/srv/plantilla"})
+        self.occ("theming:config", "slogan", "Otro lema")
+        self.occ("theming:config", "disable-user-theming", "no")
+        self.occ("theming:config", "logo", f"{THEMES}/apsconecta/brand/favicon.svg")
+        self.release()
+        self.assert_brand()
+        self.assert_held({"skeletondirectory": "/srv/plantilla"})
+
+    def test_an_establishment_name_an_administrator_changed_outlives_an_update_and_a_rerun(
+        self,
+    ):
+        self.brand_step()
+        self.occ("config:app:set", APP, "establishment_name", "--value=CESFAM Nuevo")
+        shown = (':root { --aps-establishment: "CESFAM Nuevo"; }\n', "CESFAM Nuevo")
+        self.release()
+        self.assertEqual(shown, self.named())
+        self.brand_step()
+        self.assertEqual(shown, self.named(), "the rerun hands the install's name")
+
+    def test_an_update_brings_a_releases_help_page_with_the_establishments_name(self):
+        self.brand_step(centre_short_name="CESFAM Los Castaños")
+        page = self.app / APP / "lib/contrasena.html"
+        self.addCleanup(shutil.copy, SUITE / "lib/contrasena.html", page)
+        page.write_text('<p class="establishment">{establishment}</p><p>Nueva</p>')
+        self.release()
+        self.assertEqual(
+            '<p class="establishment">CESFAM Los Castaños</p><p>Nueva</p>',
+            self.file("contrasena.html"),
+        )
+
+    def test_a_server_the_installer_themed_keeps_its_look_through_the_update_and_the_rerun(
+        self,
+    ):
+        """v1.4.0's installer set the theme itself: AIO's night brings the step with no answers, then the one command
+        hands them over."""
+        self.put(picked({"brand": BRAND}, 0))
+        for key, value in {
+            **HIDDEN,
+            "disable-user-theming": "yes",
+            **{key: f"{THEMES}/apsconecta/{path}" for key, path in IMAGES.items()},
+            "background": "backgroundColor",
+        }.items():
+            self.occ("theming:config", key, value)
+        self.shell(
+            "echo ':root { --aps-establishment: \"CESFAM Los Castaños\"; }'"
+            f" > {THEMES}/apsconecta/core/css/site.css; chown www-data {THEMES}/apsconecta/core/css/site.css;"
+            f" echo '<p class=\"establishment\">CESFAM Los Castaños</p>' > {THEMES}/apsconecta/contrasena.html;"
+            f" chown www-data {THEMES}/apsconecta/contrasena.html"
+        )
+        self.assert_brand()
+        named = self.named()
+        self.release()
+        self.assert_brand()
+        self.assertEqual(named, self.named())
+        self.brand_step(centre_short_name="CESFAM Los Castaños")
+        self.assert_brand()
+        self.assertEqual(named, self.named())
+
+    def test_a_theme_folder_that_takes_no_file_fails_the_step_alone(self):
+        self.shell(f"rm -r {THEMES}/apsconecta/core/css")
+        with self.assertRaises(subprocess.CalledProcessError) as red:
+            self.brand_step()
+        self.assertIn(
+            "El paso «0012-theme» falló: Nextcloud no pudo escribir «core/css/site.css» en el tema.",
+            red.exception.stdout,
+        )
+        self.assertEqual("America/Santiago", self.zone(), "the other steps ran")
+
+    def test_the_theme_serves_the_brand_token_file_and_its_art_in_its_colours(self):
+        self.assertEqual(
+            (brand.FOLDER / "tokens.css").read_text(encoding="utf-8"),
+            self.file("brand/tokens.css"),
+        )
+        for art in IMAGES.values():
+            with self.subTest(art):
+                drawn = self.file(art)
+                self.assertNotIn("var(--aps-", drawn)
+                self.assertRegex(drawn, "<svg[^$]*#[0-9a-fA-F]{6}")
+
+    def test_a_new_release_has_the_browser_load_every_stylesheet_of_the_theme_again(
+        self,
+    ):
+        imported = re.findall(
+            r'@import url\("(.*)"\)',
+            self.file("core/css/server.css") + self.file("core/css/guest.css"),
+        )
+        self.assertEqual(
+            [
+                "../../brand/tokens.css?v=1.2.3",
+                "variable-map.css?v=1.2.3",
+                "site.css?v=1.2.3",
+                "server.css?v=1.2.3",
+            ],
+            imported,
+        )
+
+    def test_the_text_overrides_say_aps_conecta_gestion_where_nextclouds_spanish_names_nextcloud(
+        self,
+    ):
+        texts = {
+            path.relative_to(self.theme).as_posix(): json.loads(path.read_text())[
+                "translations"
+            ]
+            for path in self.theme.rglob("l10n/es.json")
+        }
+        self.assertLessEqual(
+            {
+                "core/l10n/es.json",
+                "apps/settings/l10n/es.json",
+                "custom_apps/spreed/l10n/es.json",
+                "custom_apps/files_antivirus/l10n/es.json",
+                "custom_apps/fulltextsearch/l10n/es.json",
+                "custom_apps/eurooffice/l10n/es.json",
+            },
+            set(texts),
+        )
+        said = [
+            value for translations in texts.values() for value in translations.values()
+        ]
+        self.assertFalse([value for value in said if "Nextcloud" in str(value)])
+        calendar = texts["custom_apps/calendar/l10n/es.json"].values()
+        unshipped = re.compile(r"\b(tareas|deck)\b", re.IGNORECASE)  # gestion-aio#157
+        self.assertFalse([value for value in calendar if unshipped.search(value)])
+        welcome = [
+            v
+            for k, v in texts["custom_apps/spreed/l10n/es.json"].items()
+            if k.startswith("# Welcome to")
+        ]
+        self.assertTrue(
+            welcome and welcome[0].startswith("# Bienvenido/a a Talk"), welcome
+        )
+
+    def test_everyones_personal_settings_link_the_source_code_and_its_licence(self):
+        notice = (
+            self.theme
+            / "apps/settings/templates/settings/personal/development.notice.php"
+        ).read_text()
+        self.assertIn('href="https://github.com/APS-Conecta/gestion-aio"', notice)
+        self.assertIn('href="https://www.gnu.org/licenses/agpl-3.0.html"', notice)
+        self.assertNotIn("nextcloud.com", notice)
 
 
 if __name__ == "__main__":
