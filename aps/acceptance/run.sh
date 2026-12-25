@@ -11,8 +11,9 @@
 # under test —; seed.py leaves the data the night must keep; the previous release's mastercontainer is recreated, by
 # this tree's mastercontainer.sh, under the run-only channel UPGRADE_CHANNEL, which first names the previous release's own
 # master digest in the registry; the channel moves to the candidate's master digest; night.sh runs AIO's nightly job;
-# and check 18-upgrade finds the server on the candidate's images with its data. It is the last check of that run: the
-# one command ran once, so the bundle on the machine stays the previous release's. Either way the machine starts clean.
+# and check 18-upgrade finds the server on the candidate's images with its data; 93-server-setting then runs on the
+# upgraded server. Those are that run's last checks: the one command ran once, so the bundle on the machine stays the
+# previous release's. Either way the machine starts clean.
 #
 # With `restore` instead, the run is a restore from a backup onto a new server (#246), a test build's alone: a
 # release's would take another production certificate. The first server is installed to «Listo» on a test centre with
@@ -40,6 +41,7 @@
 #                  whose folder does not exist yet; the check that chooses it adds AIO's key to its authorized_keys
 #   KEPT           on the upgrade path only, a JSON file of where the previous release keeps the suite's data
 #                  (browser.py's layout), as it stood before the upgrade: 18-upgrade finds it unchanged after the night
+#   JOB       the workflow's job, acceptance or restore, which names a test build's centre (centre.py)
 #   RESTORE_ENCRYPTION, RESTORE_PASSWORD
 #                  on the restore path only, for the second server's checks: the first server's backup encryption
 #                  password and the first password of the staff member whose file comes back, held in run.sh alone
@@ -303,6 +305,7 @@ if [ -n "$previous" ]; then
   aps/acceptance/night.sh
   failed=()
   check aps/acceptance/checks/18-upgrade.py
+  check aps/acceptance/checks/93-server-setting.py
   [ "${#failed[@]}" -eq 0 ] || { echo "failed: ${failed[*]}"; exit 1; }
   stage=""
   echo "acceptance: the upgrade through AIO's night passed"

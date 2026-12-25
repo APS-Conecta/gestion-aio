@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: 2026 APS Conecta
 # SPDX-License-Identifier: AGPL-3.0-or-later
-# A test build, on a pull request, a nightly run of main or a dispatch without a version: our five images built from the release commit, the
+# A test build, on a pull request from a group/ branch, a nightly run of main or a dispatch without a version: our five images built from the release commit, the
 # official images checked against upstream's v14.4.3 set, the bundle and the pre-release v0.0.0-ci.<run>; then the
 # bootstrap is run from that pre-release on fresh runners and in the clean-machine acceptance run, which then restores
 # a backup onto a new server in a run of its own (a test build's alone, for a release's would take another production
@@ -13,7 +13,12 @@
 # check passed does the candidate become the release «Latest», which the one command installs:
 #   curl -fsSL https://github.com/APS-Conecta/gestion-aio/releases/latest/download/install.sh | sudo bash
 # The same job then moves the mastercontainer's stable channel to the release, and AIO's nightly job moves every server
-# that follows it; only the nightly test build's move-ci job moves ci, once every check of that build passed. A candidate that did not pass is withdrawn with its tag.
+# that follows it; no other job moves stable. Only the nightly test build's move-ci job moves ci, once every check of that
+# build passed. A candidate that did not pass is withdrawn with its tag.
+# Any other pull request runs the quick checks alone, the images' build and the Speech model image's: it publishes no
+# pre-release and takes no turn on the name service's CI deployment. Reviewed pull requests are tested as a group: a
+# branch group/<n> with the reviewed heads merged in order, one pull request for it and, once it is green, each member
+# merged in the same order and the group's pull request closed without merging.
 # aps/gates/release.py holds this workflow to these rules.
 name: APS release
 
@@ -25,6 +30,7 @@ on:
       - aps/acceptance/**
       - aps/bootstrap/**
       - aps/brand/**
+      - aps/command/**
       - aps/deis/**
       - aps/images/**
       - aps/name-service/**
@@ -69,6 +75,7 @@ jobs:
     permissions:
       contents: read
       packages: write
+      id-token: write # cosign signs each image keyless, as this workflow
     outputs:
       tag: ${{ steps.release.outputs.tag }}
       commit: ${{ steps.release.outputs.commit }}
@@ -99,6 +106,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0
       - name: Every official image is pinned by digest to upstream's set
         run: |
           base="$(sed -n 's/^# base: \([0-9a-f]\{40\}\) .*/\1/p' aps/keep-list.txt)"
@@ -116,6 +124,7 @@ jobs:
                             if (toupper($(i + 1)) == "AS") stages[$(i + 2)] }
                  END { if (bad) { print "::error::" FILENAME " has bases not pinned by digest:" bad; exit 1 } }' "$dockerfile"
           done
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
       - name: Log in to ghcr.io and set up buildx
         env:
           TOKEN: ${{ github.token }}
@@ -127,7 +136,9 @@ jobs:
         env:
           TAG: ${{ steps.release.outputs.tag }}
           COMMIT: ${{ steps.release.outputs.commit }}
+          GH_TOKEN: ${{ github.token }}
         run: |
+          aps/release/novedades.sh > aps/images/nextcloud/novedades.md
           python3 -I aps/release/apps.py aps/pins.json aps/provisionador/apps.pub "$RUNNER_TEMP/apps"
           pinned="$(BUILD_FLAGS="--build-context suite=aps/suite --build-context apps=$RUNNER_TEMP/apps --build-arg SUITE_VERSION=${TAG#v}" \
             aps/release/build-image.sh "$NEXTCLOUD" aps/images/nextcloud/Dockerfile aps/images/nextcloud "$TAG" "$COMMIT")"
@@ -140,6 +151,10 @@ jobs:
         run: |
           pinned="$(aps/release/build-image.sh "$BORGBACKUP" aps/images/borgbackup/Dockerfile aps/images/borgbackup "$TAG" "$COMMIT")"
           echo "pinned=$pinned" >> "$GITHUB_OUTPUT"
+      - name: A restore with the thin Borg image keeps what the backup skips
+        env:
+          BORG_IMAGE: ${{ steps.borgbackup.outputs.pinned }}
+        run: python3 -I aps/images/borgbackup/test_restore.py
       - name: Build the thin Caddy image
         id: caddy
         env:
@@ -181,10 +196,20 @@ jobs:
           aps/release/brand.sh
           pinned="$(aps/release/build-image.sh "$MASTERCONTAINER" Containers/mastercontainer/Dockerfile . "$TAG" "$COMMIT")"
           echo "pinned=$pinned" >> "$GITHUB_OUTPUT"
+      - name: Each of our images carries a signature of this workflow
+        env:
+          PINNED: ${{ join(steps.*.outputs.pinned, ' ') }} # every image a step above built
+        run: |
+          for image in $PINNED; do
+            cosign verify --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+              --certificate-identity-regexp "^https://github.com/$GITHUB_REPOSITORY/\.github/workflows/aps-release\.yml@" "$image" > /dev/null
+          done
 
   release:
     name: Publish the pre-release
     needs: images
+    # each job that needs the pre-release is skipped with it
+    if: github.event_name != 'pull_request' || startsWith(github.head_ref, 'group/')
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -197,6 +222,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0
       - name: The release before this one, which the upgrade acceptance installs first
         id: previous
         if: inputs.version != ''
@@ -228,6 +254,7 @@ jobs:
             title="APS Conecta Gestión $TAG (prueba)"
             notes="Versión de prueba, no apta para establecimientos. Instalación: curl -fsSL https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/install.sh | sudo bash"
           fi
+          notes="$notes"$'\n\n'"$(aps/release/novedades.sh)"
           gh release create "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --target "$COMMIT" --prerelease --latest=false \
             --title "$title" --notes "$notes"
           [ "$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isPrerelease --jq .isPrerelease)" = true ]
@@ -336,7 +363,8 @@ jobs:
 
   certificate:
     name: A staging certificate through the name service, with no open port
-    needs: images
+    # skipped with the pre-release
+    needs: [images, release]
     if: inputs.version == '' # a release gets a real certificate in its acceptance run
     runs-on: ubuntu-24.04
     timeout-minutes: 240 # the wait for the CI queue's turn can outlast the proof by hours
@@ -347,9 +375,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # Every run shares the one CI deployment: one deploy-and-prove at a time. The queue is the name service's
-      # own turn (aps/name-service/queue.sh), not a GitHub concurrency group, which keeps only one pending job
-      # and lets a newer waiter cancel the older one (#181); a turn a dead run leaves behind expires.
+      # Every run shares the one CI deployment: only runs that deploy the same service deploy and prove at once. The
+      # queue is the name service's own turns (aps/name-service/queue.sh), not a GitHub concurrency group, which keeps
+      # only one pending job and lets a newer waiter cancel the older one (#181); a turn a dead run leaves behind expires.
       - name: Wait for the CI queue's turn
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -492,13 +520,19 @@ jobs:
       TAG: ${{ needs.images.outputs.tag }}
       COMMAND: curl -fsSL https://github.com/${{ github.repository }}/releases/latest/download/install.sh | sudo bash
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          ref: ${{ needs.images.outputs.commit }}
       - name: Publish the release as «Latest»
         env:
           GH_TOKEN: ${{ github.token }}
+          PREVIOUS: ${{ needs.release.outputs.previous }} # on a re-run of this job, «Latest» is already this release
         run: |
+          notes="Instala APS Conecta Gestión en una máquina limpia con este comando: $COMMAND"$'\n\n'"$(aps/release/novedades.sh "$PREVIOUS")"
           gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --prerelease=false --latest \
-            --title "APS Conecta Gestión $TAG" \
-            --notes "Instala APS Conecta Gestión en una máquina limpia con este comando: $COMMAND"
+            --title "APS Conecta Gestión $TAG" --notes "$notes"
       - name: Within about 10 minutes, «Latest» is the release and the one command fetches the install.sh it checked
         env:
           GH_TOKEN: ${{ github.token }}

@@ -158,6 +158,7 @@
         <dt>Equipos</dt><dd><ul id="summary-teams"></ul></dd>
         <dt>Personas</dt><dd><ul id="summary-people"></ul></dd>
         <dt>Cuentas de cargo</dt><dd><ul id="summary-cargo"></ul></dd>
+        <dt>Grupos de equipo</dt><dd><ul id="summary-groups"></ul></dd>
         <dt>Componentes</dt><dd><ul id="summary-components"></ul></dd>
         <dt>Aplicaciones</dt><dd><ul id="summary-apps"></ul></dd>
         <dt>Aplicaciones opcionales</dt><dd><ul class="choices" id="optional-apps"
@@ -173,8 +174,12 @@
     </section>
 
     <section id="listo" hidden>
-      <h1>Listo</h1>
-      <p class="lead">APS Conecta Gestión quedó instalada. El personal del establecimiento la abre en esta dirección:</p>
+      <h1 id="listo-title">Listo</h1>
+      <p class="lead" id="sheet-lead" hidden>Antes de terminar, descarga la hoja de recuperación: dice dónde quedan las
+        copias de seguridad y la clave que las abre, sin la cual no se pueden recuperar si se pierde el servidor.</p>
+      <div class="actions"><button type="button" class="primary" id="sheet" hidden>Descargar la hoja de recuperación</button></div>
+      <p class="message" id="sheet-status" role="status"></p>
+      <p class="lead">El personal del establecimiento abre la suite en esta dirección:</p>
       <p class="address"><a id="suite-address"></a></p>
       <p class="message" id="reach" aria-live="polite"></p>
       <p class="message" id="files-place"></p>
