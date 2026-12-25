@@ -47,4 +47,9 @@ class Settings {
 		$set[$id] = $value;
 		$this->appConfig->setValueString('aps_suite', self::SET, json_encode($set));
 	}
+
+	/** An app's setting, always set to $value: the safety list keeps it, so no administrator's value outlives a step. */
+	public function enforceApp(string $app, string $key, string $value): void {
+		$this->appConfig->setValueString($app, $key, $value);
+	}
 }
