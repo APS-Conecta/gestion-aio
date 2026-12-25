@@ -2188,6 +2188,32 @@ class StepRunner(InstallTest):
         )
         self.assertEqual(self.suite.starts, starts)
 
+    def test_a_nextcloud_that_does_not_answer_fails_every_step_that_needs_it(self):
+        self.claim()
+        self.suite.down = {"nextcloud"}
+        self.install()
+        install = self.until("failed")
+        self.assertLessEqual(NEEDS_NEXTCLOUD, self.named(install, "failed"))
+        for name in NEEDS_NEXTCLOUD:
+            self.assertIn(
+                "contenedor de Nextcloud no responde", self.steps(install)[name][1]
+            )
+        self.assertLessEqual(AIO_SIDE, self.named(install, "green"))
+        self.assertEqual(self.suite.system, {})
+
+    def test_listo_waits_until_the_suite_answers_at_its_name_once_its_inside_address_is_published_again(
+        self,
+    ):
+        self.claim()
+        self.suite.answering = False
+        self.install()
+        self.assertEqual(
+            self.until_checked("Dirección de la suite")["status"], "installing"
+        )
+        self.suite.answering = True
+        self.until("done")
+        self.assertEqual(self.suite.published, [provisionador.lan_ip()] * 2)
+
     def test_the_end_of_install_check_finds_what_changed_after_its_step_and_reintentar_sets_it_again(
         self,
     ):

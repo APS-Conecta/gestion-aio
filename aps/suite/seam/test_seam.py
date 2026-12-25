@@ -77,6 +77,12 @@ MOVED = {
 # The same for the steps of the safety list, which set their settings whatever a person put there.
 SAFETY = {
     "0005-antivirus": {"files_antivirus/av_infected_action": ("delete", "only_log")},
+    "0008-security": {
+        "admin_audit/enabled": ("yes", "no"),
+        "remember_login_cookie_lifetime": (0, 1296000),
+        "session_lifetime": (900, 86400),
+        "session_keepalive": (False, True),
+    },
 }
 MENU_APP = "side_menu"
 MENU_KEYS = ("background-color", "background-color-to")
@@ -370,12 +376,12 @@ class SuiteSeam(unittest.TestCase):
             [
                 "0001-timezone",
                 "0002-jobs",
-                "0002-security",
                 "0003-menu",
                 "0004-office",
                 "0005-antivirus",
                 "0006-locale",
                 "0007-certificates",
+                "0008-security",
                 "0009-establishment",
                 "0010-search",
                 "0004-first",
@@ -422,7 +428,8 @@ class SuiteSeam(unittest.TestCase):
             if app:
                 self.occ("config:app:set", app, key, f"--value={value}")
             else:
-                kind = "integer" if isinstance(value, int) else "string"
+                kind = {bool: "boolean", int: "integer", str: "string"}[type(value)]
+                value = str(value).lower() if kind == "boolean" else value
                 self.occ("config:system:set", key, f"--type={kind}", f"--value={value}")
 
     def assert_held(self, settings):

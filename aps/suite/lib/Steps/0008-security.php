@@ -12,7 +12,7 @@ use OCA\ApsSuite\Migration\Settings;
 // administrative actions.
 return static function (Settings $settings): void {
 	$settings->enableApp('admin_audit');
-	$settings->system('remember_login_cookie_lifetime', 0);
-	$settings->system('session_lifetime', 900);
-	$settings->system('session_keepalive', false);
+	$settings->enforceSystem('remember_login_cookie_lifetime', 0);
+	$settings->enforceSystem('session_lifetime', 900);
+	$settings->enforceSystem('session_keepalive', false);
 };
