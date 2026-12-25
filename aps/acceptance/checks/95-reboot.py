@@ -122,7 +122,7 @@ def until(answers, what):
 def card():
     """Whether Nextcloud's container asks Docker for the server's graphics card."""
     return "/dev/dri" in machine(
-        f"sudo docker inspect --format '{{{{json .HostConfig.Devices}}}}' {NEXTCLOUD}"
+        "sudo docker inspect --format '{{json .HostConfig.Devices}}' nextcloud-aio-nextcloud"
     )
 
 
