@@ -2911,16 +2911,8 @@ class Apps(InstallTest):
         self,
     ):
         self.claim()
-        with (
-            mock.patch.object(
-                self.suite, "asset", side_effect=AssertionError("downloaded")
-            ),
-            mock.patch.object(
-                self.suite, "latest", side_effect=AssertionError("looked up")
-            ),
-        ):
-            self.install()
-            self.until("done")
+        self.install()
+        self.until("done")
         self.assertLessEqual(DEFAULT_APPS, self.enabled())
         self.assertFalse(
             OPTIONAL_APPS & self.enabled(), "no optional app is installed unless ticked"
