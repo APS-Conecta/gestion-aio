@@ -1783,7 +1783,6 @@ class ReleaseBundle(unittest.TestCase):
                 "provisionador",
                 "deis",
                 "brand",
-                "theme",
                 "suite",
             },
         )

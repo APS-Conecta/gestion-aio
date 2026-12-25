@@ -8,11 +8,14 @@ declare(strict_types=1);
 namespace OCA\ApsSuite\Migration;
 
 use OC\Installer;
+use OCA\Theming\Command\UpdateConfig;
 use OCP\App\IAppManager;
 use OCP\IAppConfig;
 use OCP\ICertificateManager;
 use OCP\IConfig;
 use OCP\IGroupManager;
+use Symfony\Component\Console\Input\ArrayInput;
+use Symfony\Component\Console\Output\NullOutput;
 
 /**
  * What a step may read and set. A setting changes only while it still holds the value the suite set before:
@@ -79,6 +82,17 @@ class Settings {
 		$this->appConfig->setValueString($app, $key, $value);
 	}
 
+	/**
+	 * A theming setting or image of the safety list, by the key and value `occ theming:config` takes. The command runs in
+	 * this process: `occ upgrade` runs the steps in maintenance mode, where a child occ loads no app commands.
+	 */
+	public function enforceTheming(string $key, string $value): void {
+		$input = new ArrayInput(['key' => $key, 'value' => $value]);
+		if (\OCP\Server::get(UpdateConfig::class)->run($input, new NullOutput()) !== 0) {
+			throw new \RuntimeException("Nextcloud no pudo completar «occ theming:config {$key}».");
+		}
+	}
+
 	public function appEnabled(string $app): bool {
 		return $this->apps->isEnabledForAnyone($app);
 	}
@@ -106,5 +120,11 @@ class Settings {
 		// What `occ app:enable` does: a shipped app that was never enabled has no installed version until installApp.
 		$this->installer->installApp($app);
 		$this->apps->enableApp($app);
+	}
+
+	public function disableApp(string $app): void {
+		if ($this->appEnabled($app)) {
+			$this->apps->disableApp($app);
+		}
 	}
 }
