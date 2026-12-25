@@ -836,10 +836,6 @@ COMPONENTS = {
 # This ticket's steps, by what they need of the suite: Nextcloud's command line, or AIO and the name service alone.
 # Later tickets add steps of their own; these tests go by these.
 NEEDS_NEXTCLOUD = {
-    "Certificados de confianza",
-    "Idioma y formato regional",
-    "Sesiones y registro de auditoría",
-    "Tareas en segundo plano",
     "Pasos de la suite",
     "Tema y marca",
 }
@@ -850,8 +846,6 @@ AIO_SIDE = {
     "Dirección de la suite",
     "Archivo de contraseñas",
 }
-SECURITY = "Sesiones y registro de auditoría"
-MENU = "Menú personalizado"
 THEME = "Tema y marca"
 
 
@@ -1642,8 +1636,8 @@ class BackupDestination(InstallTest):
         self.assertIn("AIO", body["error"])
 
     def stopped_before_listo(self):
-        """An install the trusted CAs' import stopped red after «Copias de seguridad» went green: before «Listo»."""
-        self.suite.down.add("cacerts")
+        """An install the Suite app's pending steps stopped red after «Copias de seguridad» went green: before «Listo»."""
+        self.suite.down.add("steps")
         self.claim()
         self.choose(backups=self.FOLDER)
         self.install()
@@ -1999,21 +1993,21 @@ class Instalar(InstallTest):
             self.suite.automatic_updates, True
         )  # AIO's nightly job updates the store's apps
         self.assertEqual(self.suite.starts, 1)
-        self.assertLessEqual(
-            {
-                "default_language": "es",
-                "force_language": "es",
-                "default_locale": "es_CL",
-                "default_phone_region": "CL",
-                "remember_login_cookie_lifetime": 0,
-                "session_lifetime": 900,
-                "session_keepalive": False,
-                "maintenance_window_start": 1,
-            }.items(),
-            self.suite.system.items(),
-        )
+        state = self.browser.get("/api/state")[1]
+        handed = dict(self.suite.apps["aps_suite"])
+        self.assertEqual(json.loads(handed.pop("teams")), state["teams"])
+        self.assertEqual(set(json.loads(handed.pop("components"))), COMPONENTS)
         self.assertEqual(
-            self.suite.apps["aps_suite"]["timezone"], "America/Punta_Arenas"
+            handed,
+            {
+                "timezone": "America/Punta_Arenas",
+                "centre_code": "999002",
+                "centre_type": "CECOSF",
+                "centre_comuna_cut": "12101",
+                "centre_short_name": "CECOSF Estrecho",
+                "address": state["address"]["name"],
+                "menu_color": TOKENS["--aps-violet-dark"],
+            },
         )
         commands = self.suite.commands
         self.assertLess(
@@ -2026,13 +2020,6 @@ class Instalar(InstallTest):
                 )
             ),
             commands.index(("aps_suite:steps",)),
-        )
-        self.assertEqual(
-            (
-                self.suite.apps["admin_audit"]["enabled"],
-                self.suite.apps["core"]["backgroundjobs_mode"],
-            ),
-            ("yes", "cron"),
         )
 
     def test_progress_shows_each_container_as_aio_reports_it(self):
@@ -2186,47 +2173,27 @@ class StepRunner(InstallTest):
         self.until("done")
         self.assertEqual((self.suite.switched, self.suite.starts), (COMPONENTS, 1))
 
-    def test_a_missing_app_fails_its_step_loudly_and_every_step_that_does_not_need_it_goes_on(
-        self,
-    ):
-        self.claim()
-        del self.suite.apps["admin_audit"]
-        self.install()
-        install = self.until("failed")
-        status, reason = self.steps(install)[SECURITY]
-        self.assertEqual(status, "failed")
-        self.assertIn("occ app:enable admin_audit", reason)
-        self.assertLessEqual(
-            (NEEDS_NEXTCLOUD - {SECURITY}) | AIO_SIDE, self.named(install, "green")
-        )
-        self.assertNotIn(
-            "session_lifetime",
-            self.suite.system,
-            "no setting of a failed step is reported as made",
-        )
-
     def test_reintentar_reruns_only_the_failed_and_waiting_steps(self):
         self.claim()
-        del self.suite.apps["admin_audit"]
+        self.suite.down = {"steps"}
         self.install()
         self.until("failed")
         imports, starts = len(self.suite.imports), self.suite.starts
-        self.suite.apps["admin_audit"] = {}
+        self.suite.down = set()
         self.install()
-        self.assertEqual(self.steps(self.until("done"))[SECURITY], ("green", None))
+        self.assertEqual(
+            self.steps(self.until("done"))["Pasos de la suite"], ("green", None)
+        )
         imported = {
             key
             for settings in self.suite.imports[imports:]
             for key in settings.get("system", {})
         }
-        self.assertIn("session_lifetime", imported)
         self.assertFalse(
-            imported & {"default_language", "maintenance_window_start"},
+            imported & {"theme"},
             "a green step does not run again",
         )
-        self.assertEqual(
-            (self.suite.starts, self.suite.system["session_lifetime"]), (starts, 900)
-        )
+        self.assertEqual(self.suite.starts, starts)
 
     def test_a_nextcloud_that_does_not_answer_fails_every_step_that_needs_it(self):
         self.claim()
@@ -2259,32 +2226,32 @@ class StepRunner(InstallTest):
     ):
         """A setting that changed once its step went green keeps «Listo» away until «Reintentar» reruns that step."""
         self.claim()
-        self.suite.down = {"cacerts"}
+        self.suite.down = {"steps"}
         self.install()
         steps = self.steps(self.until("failed"))
-        status, reason = steps["Certificados de confianza"]
+        status, reason = steps["Pasos de la suite"]
         self.assertEqual(status, "failed")
-        self.assertIn("security:certificates:import", reason)
+        self.assertIn("aps_suite:steps", reason)
         self.assertNotIn("internet", reason)
-        self.assertEqual(steps[SECURITY][0], "green")
-        self.suite.system["session_lifetime"] = 86400
+        self.assertEqual(steps[THEME][0], "green")
+        self.suite.system["enforce_theme"] = "dark"
         self.suite.down = set()
         self.install()
         install = self.until("failed")
-        status, reason = self.steps(install)[SECURITY]
+        status, reason = self.steps(install)[THEME]
         self.assertEqual(status, "failed")
-        self.assertIn("session_lifetime", reason)
+        self.assertIn("enforce_theme", reason)
         self.assertLessEqual(
-            (NEEDS_NEXTCLOUD - {SECURITY}) | AIO_SIDE, self.named(install, "green")
+            (NEEDS_NEXTCLOUD - {THEME}) | AIO_SIDE, self.named(install, "green")
         )
         self.install()
         self.until("done")
-        self.assertEqual(self.suite.system["session_lifetime"], 900)
+        self.assertEqual(self.suite.system["enforce_theme"], "light")
 
     def test_the_end_of_install_check_reads_the_settings_config_list_hides(self):
         """occ config:list hides theming's link as sensitive: the check reads it, so a changed one is found too."""
         self.claim()
-        self.suite.down = {"cacerts"}
+        self.suite.down = {"steps"}
         self.install()
         self.assertEqual(self.steps(self.until("failed"))[THEME], ("green", None))
         self.suite.apps["theming"]["url"] = "https://nextcloud.com"
@@ -2301,7 +2268,7 @@ class StepRunner(InstallTest):
         self,
     ):
         self.claim()
-        self.suite.down = {"cacerts"}
+        self.suite.down = {"steps"}
         self.install()
         self.assertEqual(self.steps(self.until("failed"))[THEME], ("green", None))
         self.suite.apps["theming"]["slogan"] = "un hogar seguro para todos tus datos"
@@ -2318,7 +2285,7 @@ class StepRunner(InstallTest):
         self,
     ):
         self.claim()
-        self.suite.down = {"cacerts"}
+        self.suite.down = {"steps"}
         self.install()
         self.assertEqual(self.steps(self.until("failed"))[THEME], ("green", None))
         placed = self.suite.themes["apsconecta"]["defaults.php"]
@@ -2336,7 +2303,7 @@ class StepRunner(InstallTest):
         """The theme step green while the install failed elsewhere, `change` to Nextcloud's system settings: the
         end-of-install check flags the help link, and «Reintentar» sets it again."""
         self.claim("999004")
-        self.suite.down = {"cacerts"}
+        self.suite.down = {"steps"}
         self.install()
         self.assertEqual(self.steps(self.until("failed"))[THEME], ("green", None))
         change(self.suite.system)
@@ -2579,17 +2546,50 @@ class Upgrade(UpgradeTest):
             {"team-some", "cat-administrativos"},
         )
 
-    def test_an_upgrade_gives_recursos_humanos_the_establishments_name_on_a_server_installed_without_it(
+    def test_an_upgrade_leaves_out_the_steps_the_release_no_longer_has(self):
+        self.installed()
+        with provisionador.State(self.state).change() as s:
+            s["install"]["steps"]["jobs"] = {"status": "green"}
+            s["install"]["steps"]["locale"] = {"status": "failed", "reason": "…"}
+        self.upgraded()
+        held = provisionador.State(self.state).read()["install"]["steps"]
+        self.assertEqual(held.keys() & {"jobs", "locale"}, set())
+
+    def test_an_upgrade_an_earlier_release_began_runs_the_steps_this_release_adds(self):
+        self.installed()
+        with provisionador.State(self.state).change() as s:
+            del s["closed"]
+            s["install"].update(listo=False, upgrade="v0.0.1")
+            del s["install"]["steps"]["suite_steps"]
+            s["install"]["steps"]["jobs"] = {"status": "pending"}
+            s["install"]["steps"]["theme"] = {"status": "pending"}
+        self.suite.commands.clear()
+        self.upgraded()
+        self.assertIn(("aps_suite:steps",), self.suite.commands)
+
+    def test_a_wizard_left_open_is_not_at_listo_until_the_steps_this_release_adds_are_green(
         self,
     ):
         self.installed()
-        self.suite.apps.pop(
-            "recursos_humanos", None
-        )  # as a release that set nothing for Recursos Humanos left it
+        with provisionador.State(self.state).change() as s:
+            del s["closed"]
+            del s["install"]["steps"]["suite_steps"]
+        self.suite.down = {"steps"}
+        self.assertEqual(self.upgrade(), 0)
+        self.start()
+        self.browser = self.operator()
+        self.until("failed")
+        self.assertEqual(self.close()[0], 409)
+        self.suite.down = set()
+        self.assertEqual(self.install()[0], 202)
+        self.until("done")
+        self.assertEqual(self.close()[0], 200)
+
+    def test_an_upgrade_tells_the_suite_app_the_search_index_is_built(self):
+        self.installed()
+        self.assertNotIn("search_index", self.suite.apps["aps_suite"])
         self.upgraded()
-        self.assertEqual(
-            recursos_humanos_establishment(self.suite), "CESFAM Los Castaños"
-        )
+        self.assertEqual(self.suite.apps["aps_suite"]["search_index"], "built")
 
     def test_an_upgrade_leaves_the_welcome_page_as_staff_left_it(self):
         self.installed()
@@ -3190,117 +3190,6 @@ class AppsUpgrade(UpgradeTest):
         self.suite.apps["deck"] = {"enabled": "yes"}
         self.upgraded()
         self.assertIn("deck", self.enabled())
-
-
-ESTABLISHMENT_STEP = "Establecimiento en las aplicaciones"
-
-
-def recursos_humanos_establishment(suite):
-    """The establishment's name Recursos Humanos prints on each Receipt, from its app settings; None unset."""
-    return (
-        json.loads(suite.occ("config:list"))["apps"]
-        .get("recursos_humanos", {})
-        .get("establishment")
-    )
-
-
-class AppsEstablishment(InstallTest):
-    """Estadística reads the centre from its app settings: the DEIS code, the register's type and the comuna's CUT;
-    Recursos Humanos reads the establishment's name."""
-
-    REGISTER = (
-        REGISTER
-        + "99905,CESFAM,Centro de Salud Familiar Código Corto,Calle Cinco 500,13101,Santiago,13,"
-        "Metropolitana de Santiago,Servicio de Salud Metropolitano Central,Municipal,-33.46,-70.65\n"
-    )
-
-    def held(self):
-        return {
-            key: json.loads(
-                self.suite.occ("config:app:get", "estadistica", key, "--output=json")
-            )
-            for key in ("deis_code", "establishment_type", "comuna_cut")
-        }
-
-    def test_instalar_with_estadistica_gives_it_the_centres_establishment(self):
-        self.claim("999002")
-        self.install(optional=["estadistica"])
-        self.until("done")
-        self.assertEqual(self.suite.apps["estadistica"]["enabled"], "yes")
-        self.assertEqual(
-            self.held(),
-            {
-                "deis_code": "999002",
-                "establishment_type": "CECOSF",
-                "comuna_cut": "12101",
-            },
-        )
-
-    def test_without_estadistica_the_keys_are_set_so_an_estadistica_enabled_later_finds_them(
-        self,
-    ):
-        self.claim("999003")
-        self.install()
-        self.until("done")
-        self.assertNotEqual(self.suite.apps["estadistica"].get("enabled"), "yes")
-        self.assertEqual(
-            self.held(),
-            {
-                "deis_code": "999003",
-                "establishment_type": "SAPU",
-                "comuna_cut": "05201",
-            },
-        )
-
-    def test_a_code_that_is_not_six_digits_stops_the_step_naming_it(self):
-        self.claim("99905")
-        self.install(optional=["estadistica"])
-        status, reason = self.steps(self.until("failed"))[ESTABLISHMENT_STEP]
-        self.assertEqual(status, "failed")
-        self.assertIn("«99905», no tiene seis dígitos", reason)
-        self.assertNotIn("deis_code", self.suite.apps["estadistica"])
-        self.assertIsNone(recursos_humanos_establishment(self.suite))
-
-    def test_a_rerun_sets_the_keys_again_only_when_nextcloud_no_longer_holds_them(self):
-        def writes():
-            return sum(
-                "estadistica" in settings.get("apps", {})
-                for settings in self.suite.imports
-            )
-
-        self.claim()
-        self.suite.down = {"cacerts"}
-        self.install()
-        self.assertEqual(
-            self.steps(self.until("failed"))[ESTABLISHMENT_STEP], ("green", None)
-        )
-        self.install()
-        self.until("failed")
-        self.assertEqual(writes(), 1, "Reintentar does not rerun a green step")
-        self.suite.apps["estadistica"]["deis_code"] = "999004"
-        self.suite.apps["recursos_humanos"]["establishment"] = "CESFAM Otro Nombre"
-        self.suite.down = set()
-        self.install()
-        status, reason = self.steps(self.until("failed"))[ESTABLISHMENT_STEP]
-        self.assertEqual(status, "failed")
-        self.assertIn("estadistica.deis_code", reason)
-        self.assertIn("recursos_humanos.establishment", reason)
-        self.install()
-        self.until("done")
-        self.assertEqual((self.held()["deis_code"], writes()), ("999001", 2))
-        self.assertEqual(
-            recursos_humanos_establishment(self.suite), "CESFAM Los Castaños"
-        )
-
-    def test_instalar_gives_recursos_humanos_the_establishments_name_for_its_receipts(
-        self,
-    ):
-        self.claim("999004")
-        self.install()
-        self.until("done")
-        self.assertEqual(
-            recursos_humanos_establishment(self.suite), "CESFAM Doctor Juan Pérez"
-        )
 
 
 REM_APP = "estadistica"
@@ -5412,7 +5301,7 @@ class PeopleChanges(PeopleTest):
     def test_moving_the_first_administrator_takes_the_old_one_out_of_admin_and_retiring_them_out_of_every_group(
         self,
     ):
-        self.suite.down = {"cacerts"}
+        self.suite.down = {"steps"}
         self.install()
         self.until("failed")
         self.upload(
@@ -5543,7 +5432,7 @@ class PeopleChanges(PeopleTest):
         self.assertIn("«pedro.munoz»", errors[0])
 
     def test_reintentar_answers_409_while_the_spreadsheet_has_errors(self):
-        self.suite.down = {"cacerts"}
+        self.suite.down = {"steps"}
         self.install()
         self.assertEqual(self.steps(self.until("failed"))[PEOPLE_STEP], ("green", None))
         self.upload(spreadsheet("ana.rojas;Ana;Rojas;;Cardiólogo/a;;sí"))
@@ -6260,8 +6149,8 @@ class LocalAI(InstallTest):
         """The Speech model's container, stopped once its step went green, keeps «Listo» away until «Reintentar»."""
         self.suite.machine.update(memory_gib=16)
         self.suite.down = {
-            "cacerts"
-        }  # the trusted CAs' import step fails, so the install never reaches «Listo»
+            "steps"
+        }  # the Suite app's pending steps fail, so the install never reaches «Listo»
         self.claim()
         self.browser.request("POST", "/api/ai", {"on": True})
         self.install()
@@ -6283,8 +6172,8 @@ class LocalAI(InstallTest):
         """The Speech model's container, on below its floor, keeps «Listo» away: it belongs up only there."""
         self.suite.machine.update(memory_gib=local_ai.SPEECH_MEMORY_GIB - 1)
         self.suite.down = {
-            "cacerts"
-        }  # the trusted CAs' import step fails, so the install never reaches «Listo»
+            "steps"
+        }  # the Suite app's pending steps fail, so the install never reaches «Listo»
         self.claim()
         self.browser.request("POST", "/api/ai", {"on": True})
         self.install()
@@ -6555,7 +6444,7 @@ class LocalAI(InstallTest):
     def test_the_jefaturas_administer_ia_once_after_an_install_a_rerun_and_an_upgrade(
         self,
     ):
-        self.suite.down = {"cacerts"}
+        self.suite.down = {"steps"}
         self.suite.machine.update(memory_gib=16)
         self.claim()
         self.browser.request("POST", "/api/ai", {"on": True})
@@ -6587,7 +6476,7 @@ class LocalAI(InstallTest):
     def test_a_missing_delegation_turns_the_check_red_and_reintentar_gives_it_again(
         self,
     ):
-        self.suite.down = {"cacerts"}
+        self.suite.down = {"steps"}
         self.suite.machine.update(memory_gib=16)
         self.claim()
         self.browser.request("POST", "/api/ai", {"on": True})
@@ -6611,7 +6500,7 @@ class LocalAI(InstallTest):
         self,
     ):
         """The end-of-install check holds each key of «IA»'s app config in step, like the Cargo list."""
-        self.suite.down = {"cacerts"}
+        self.suite.down = {"steps"}
         self.suite.machine.update(memory_gib=16)
         self.claim()
         self.browser.request(
@@ -6640,8 +6529,8 @@ class LocalAI(InstallTest):
         """The end-of-install check holds the Cargo list in step with the suite's Cargo groups, and a rerun writes it
         again."""
         self.suite.down = {
-            "cacerts"
-        }  # the trusted CAs' import step fails: «IA» is green, «Listo» never comes
+            "steps"
+        }  # the Suite app's pending steps fail: «IA» is green, «Listo» never comes
         self.suite.machine.update(memory_gib=16)
         self.claim()
         self.browser.request("POST", "/api/ai", {"on": True})
@@ -6674,22 +6563,6 @@ class LocalAI(InstallTest):
         self.until("done")
         self.assertFalse(self.browser.get("/api/state")[1]["ai"]["chosen"])
         self.assertIsNone(self.suite.ollama)
-
-
-class TrustedCertificates(InstallTest):
-    """Nextcloud trusts what AIO's own folder of trusted CAs holds, which AIO also gives Talk: a test build's Let's
-    Encrypt staging roots, so server-side calls through the suite's name verify its staging certificate; a release holds
-    none and Nextcloud imports nothing of it."""
-
-    def test_in_a_test_build_nextcloud_imports_each_ca_aio_trusts(self):
-        self.suite.cacerts = ["letsencrypt-staging-1.crt", "letsencrypt-staging-2.crt"]
-        self.claim()
-        self.install()
-        self.until("done")
-        self.assertEqual(
-            self.suite.trusted,
-            ["letsencrypt-staging-1.crt", "letsencrypt-staging-2.crt"],
-        )
 
 
 class InterruptedInstall(InstallTest):
@@ -7187,20 +7060,27 @@ class Branding(InstallTest):
 
 
 class CustomMenu(InstallTest):
-    """The custom menu wears the brand's dark violet once its step ensured its app; without the app, its step and the
-    apps step fail naming it, and nothing else waits for it."""
+    """The install hands the brand's dark violet to the Suite app, whose step paints the custom menu; without the menu's
+    app, the apps step fails naming it, and nothing else waits for it."""
 
-    def test_the_custom_menu_takes_the_brand_token_files_dark_violet(self):
+    def test_the_brand_token_files_dark_violet_is_handed_to_the_suite_app_before_its_steps_run(
+        self,
+    ):
         self.claim()
         self.install()
         self.until("done")
-        menu = self.suite.apps["side_menu"]
-        self.assertEqual(
-            (menu["background-color"], menu["background-color-to"]),
-            (TOKENS["--aps-violet-dark"],) * 2,
+        violet = (
+            "config:app:set",
+            "aps_suite",
+            "menu_color",
+            f"--value={TOKENS['--aps-violet-dark']}",
+        )
+        self.assertLess(
+            self.suite.commands.index(violet),
+            self.suite.commands.index(("aps_suite:steps",)),
         )
 
-    def test_without_its_app_the_menu_and_the_apps_step_fail_naming_it_and_every_other_step_goes_on(
+    def test_without_its_app_the_apps_step_fails_naming_it_and_every_other_step_goes_on(
         self,
     ):
         fork = apps.BY_ID["side_menu"]
@@ -7208,24 +7088,21 @@ class CustomMenu(InstallTest):
         self.claim()
         self.install()
         steps = self.steps(install := self.until("failed"))
-        for step in (APPS_STEP, MENU):
-            self.assertEqual(steps[step][0], "failed", step)
-            self.assertIn(
-                f"«{apps.BY_ID['side_menu']['name']}»: ", steps[step][1], step
-            )
-        self.assertEqual(self.named(install, "green"), set(steps) - {APPS_STEP, MENU})
+        self.assertEqual(steps[APPS_STEP][0], "failed")
+        self.assertIn(f"«{fork['name']}»: ", steps[APPS_STEP][1])
+        self.assertEqual(self.named(install, "green"), set(steps) - {APPS_STEP})
         self.assertNotIn(
             "side_menu", self.suite.apps, "nothing configures an app that is not there"
         )
 
 
-SEARCH, ANTIVIRUS = "Índice de búsqueda de texto completo", "Antivirus"
+STEPS = "Pasos de la suite"
 
 
-class SearchAndAntivirus(InstallTest):
-    """Full-text search and the antivirus as AIO sets them up with their switches: the install builds the search index,
-    whose files provider is the Suite manifest's fork in place of AIO's store copy, and the antivirus deletes the
-    infected files it finds. When AIO turned their apps off, each step fails saying so and every other step goes on."""
+class Search(InstallTest):
+    """Full-text search as AIO sets it up with its switch: the suite app builds the search index in its steps, which the
+    install runs, and the files provider is the Suite manifest's fork in place of AIO's store copy. When AIO turned its
+    app off, the step fails saying so and every other step goes on."""
 
     def test_instalar_builds_the_index_and_upgrades_aios_files_provider_to_the_fork(
         self,
@@ -7240,122 +7117,42 @@ class SearchAndAntivirus(InstallTest):
             "no upgrade is pending for the connector",
         )
 
-    def test_the_antivirus_deletes_the_infected_files_it_finds(self):
-        self.claim()
-        self.install()
-        self.until("done")
-        self.assertEqual(
-            self.suite.apps["files_antivirus"]["av_infected_action"], "delete"
-        )
-
     def test_an_app_aio_turned_off_fails_its_step_saying_so_and_every_other_step_goes_on(
         self,
     ):
-        for app in ("files_antivirus", "fulltextsearch"):
-            self.suite.apps[app]["enabled"] = "no"
+        self.suite.apps["fulltextsearch"]["enabled"] = "no"
         self.claim()
         self.install()
         steps = self.steps(install := self.until("failed"))
-        self.assertIn("ClamAV no respondió a tiempo", steps[ANTIVIRUS][1])
         self.assertIn(
             "búsqueda de texto completo porque su contenedor no respondió a tiempo",
-            steps[SEARCH][1],
+            steps[STEPS][1],
         )
-        self.assertEqual(self.named(install, "failed"), {SEARCH, ANTIVIRUS})
+        self.assertEqual(self.named(install, "failed"), {STEPS})
         self.assertFalse(self.suite.indexed)
 
-
-OFFICE = "Office con Euro-Office"
-
-
-class Office(InstallTest):
-    """Nextcloud's own Office entry, on for every staff member, and Euro-Office opening its documents by default, its
-    connector the Suite manifest's fork in place of the copy AIO's Nextcloud container installs; Nextcloud and
-    Euro-Office reach each other inside the suite."""
-
-    def test_instalar_leaves_the_euro_office_connector_enabled_with_no_upgrade_pending(
-        self,
-    ):
-        """The owner prefers APS's fork (APS-Conecta/eurooffice) to the store's copy AIO's start puts there (#284): our
-        image's start puts the fork over it, and the office step's settings hold on it."""
+    def test_with_the_search_apps_off_the_handover_and_the_suite_steps_still_run(self):
+        self.suite.apps["fulltextsearch"]["enabled"] = "no"
         self.claim()
         self.install()
-        self.assertEqual(self.steps(self.until("done"))[OFFICE], ("green", None))
-        self.assertEqual(
-            (self.suite.apps["eurooffice"]["enabled"], self.suite.outdated),
-            ("yes", set()),
-            "no upgrade is pending for the connector",
-        )
+        steps = self.steps(self.until("failed"))
+        self.assertIn("búsqueda de texto completo", steps[STEPS][1])
+        self.assertIn(("aps_suite:steps",), self.suite.commands)
+        self.assertEqual(self.suite.apps["aps_suite"]["timezone"], "America/Santiago")
 
-    def test_instalar_opens_the_office_entry_to_everyone_with_euro_office_as_its_editor(
-        self,
-    ):
-        self.suite.apps["office"]["enabled"] = (
-            '["admin"]'  # only an admin group would see the entry
-        )
-        self.claim()
-        self.install()
-        self.assertEqual(self.steps(self.until("done"))[OFFICE], ("green", None))
-        eurooffice = self.suite.apps["eurooffice"]
-        self.assertEqual(
-            (self.suite.apps["office"]["enabled"], eurooffice["enabled"]),
-            ("yes", "yes"),
-        )
-        odf = {"odt": True, "ods": True, "odp": True}
-        self.assertEqual(
-            (
-                json.loads(eurooffice["defFormats"]),
-                json.loads(eurooffice["editFormats"]),
-            ),
-            (odf, odf),
-        )
-        self.assertEqual(
-            (eurooffice["DocumentServerInternalUrl"], eurooffice["StorageUrl"]),
-            (
-                "http://nextcloud-aio-eurooffice/",
-                "http://nextcloud-aio-apache.nextcloud-aio:23973/",
-            ),
-        )
-
-    def test_instalar_keeps_euro_office_in_the_same_tab_under_the_suites_top_bar(
-        self,
-    ):
-        eurooffice = self.suite.apps["eurooffice"]
-        # an admin turned either one, which opens a new tab
-        eurooffice.update(sameTab="false", enableSharing="true")
-        self.claim()
-        self.install()
-        self.assertEqual(self.steps(self.until("done"))[OFFICE], ("green", None))
-        self.assertEqual(
-            (eurooffice["sameTab"], eurooffice["enableSharing"]), ("true", "false")
-        )
-
-    def test_the_end_of_install_check_flags_a_new_tab_for_euro_office_and_reintentar_sets_the_same_tab_again(
+    def test_the_end_of_install_check_finds_the_search_apps_turned_off_after_their_step(
         self,
     ):
         self.claim()
-        self.suite.down = {"cacerts"}
+        self.suite.store.remove("calendar")  # another step stops the install
         self.install()
-        self.assertEqual(self.steps(self.until("failed"))[OFFICE], ("green", None))
-        self.suite.apps["eurooffice"]["sameTab"] = "false"
-        self.suite.down = set()
+        self.assertEqual(self.steps(self.until("failed"))[STEPS], ("green", None))
+        self.suite.apps["fulltextsearch"]["enabled"] = "no"
+        self.suite.store.add("calendar")
         self.install()
-        status, reason = self.steps(self.until("failed"))[OFFICE]
+        status, reason = self.steps(self.until("failed"))[STEPS]
         self.assertEqual(status, "failed")
-        self.assertIn("eurooffice.sameTab", reason)
-        self.install()
-        self.until("done")
-        self.assertEqual(self.suite.apps["eurooffice"]["sameTab"], "true")
-
-    def test_office_waits_for_euro_office_to_answer_nextcloud(self):
-        self.claim()
-        self.suite.down = {"eurooffice"}
-        self.install()
-        self.until_step(OFFICE, "running")
-        time.sleep(1.5)
-        self.assertEqual(self.steps(self.progress())[OFFICE][0], "running")
-        self.suite.down = set()
-        self.assertEqual(self.steps(self.until("done"))[OFFICE], ("green", None))
+        self.assertIn("búsqueda de texto completo", reason)
 
 
 class Listo(InstallTest):
