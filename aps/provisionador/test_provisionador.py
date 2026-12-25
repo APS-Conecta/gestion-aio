@@ -8604,6 +8604,7 @@ class RestoreOntoThisServer(UpgradeTest):
             "copies": [[self.ARCHIVE, self.SIZE]],
             "address": NAME,
             "code": "999001",
+            "version": "34.0.5",
         }
         self.start()
         self.browser = self.operator()
@@ -8956,6 +8957,55 @@ class RestoreOntoThisServer(UpgradeTest):
         status, reason = self.steps(self.until("failed"))["Pasos de la suite"]
         self.assertEqual((status, reason), ("failed", suite_steps.NO_TEAMS))
         self.assertEqual(self.suite.group_folders, {})
+
+    def test_a_copy_from_before_the_suite_app_gives_its_teams_by_their_folders(self):
+        self.suite.found_disks.pop()  # the first server's
+        self.suite.found_disks.pop()
+        self.installed(
+            optional=["recursos_humanos"],
+            teams={
+                "sectors": ["Norte"],
+                "programs": ["Cardiovascular"],
+                "unidades": ["SOME", "Vacunatorio"],
+            },
+        )
+        old = self.suite
+        teams_held = json.loads(old.apps.pop("aps_suite")["teams"])
+        old.apps["groupfolders"]["enabled"] = "yes"
+        accounts = set(old.users)
+        self.new_server(old)
+        self.restored()
+        self.finish()
+        now = json.loads(self.suite.apps["aps_suite"]["teams"])
+        self.assertCountEqual(now, teams_held)
+        self.assertEqual(set(self.suite.users), accounts)
+
+    def test_a_copy_this_release_cannot_carry_on_is_refused_before_anything_changes(
+        self,
+    ):
+        """The Suite app of this release runs on the majors its info.xml declares, and the copy's Nextcloud is the one
+        that runs it first."""
+        with mock.patch.object(copies, "RUNS_ON", (34, 35)):
+            for version, why in (
+                ("33.0.9", copies.TOO_OLD.format(33, 34)),
+                ("9.1.0", copies.TOO_OLD.format(9, 34)),
+                ("36.0.0", copies.TOO_NEW.format(36, 35)),
+                (None, copies.UNREADABLE),
+            ):
+                self.suite.copies["version"] = version
+                with self.subTest(version):
+                    self.refused(why)
+            for version in ("34.0.0", "35.1.2"):
+                self.suite.copies["version"] = version
+                with self.subTest(version):
+                    self.restored()
+                    self.new_server()
+
+    def test_the_majors_this_release_runs_on_are_the_suite_apps_own(self):
+        image = Path(__file__).resolve().parents[1] / "images/nextcloud/Dockerfile"
+        major = int(re.search(r"NEXTCLOUD_VERSION=(\d+)", image.read_text())[1])
+        low, high = copies.RUNS_ON
+        self.assertTrue(low <= major <= high, copies.RUNS_ON)
 
 
 class Resume(WizardTest):
