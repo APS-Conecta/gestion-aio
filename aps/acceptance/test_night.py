@@ -4,12 +4,14 @@
 sleep stood in: each PHP step it would run is written to a journal, so the tests read what the night did, in order, and
 what the maintenance page said at each step."""
 
+import fcntl
 import json
 import os
 import subprocess
 import tempfile
 import time
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 MASTER = Path(__file__).resolve().parents[2] / "Containers/mastercontainer"
@@ -37,10 +39,6 @@ case "$*" in
   *nextcloud-aio-apache*Env*) echo "[APACHE_PORT=11000 PATH=/bin]" ;;
 esac
 """
-# lost-card.sh, a service of the mastercontainer, runs for the first LOST_CARD waits.
-PGREP = """#!/bin/sh
-[ "$*" = "-f /lost-card.sh" ] && [ "$(wc -l < "$WAITED")" -lt "$LOST_CARD" ]
-"""
 # Apache and Nextcloud answer, each on its own port alone, after SILENT waits of 30 seconds each; every wait is a line in
 # $WAITED.
 NC = """#!/bin/sh
@@ -58,13 +56,15 @@ SLEEP = """#!/bin/sh
 echo "$1" >> "$WAITED"
 """
 # Each PHP step by name, with what the notice is told and whether the night's lock file is there; in $PAGE, with what the
-# maintenance page reads then. WATCHTOWER=1 ends the script at the mastercontainer's update, as its recreation does, and
+# maintenance page reads then; in $FREE, each step at which another could take the lock of the suite's stops and starts.
+# WATCHTOWER=1 ends the script at the mastercontainer's update, as its recreation does, and
 # DIES at the step it names.
 SU_EXEC = """#!/bin/sh
 shift
 [ "$1" = php ] || exec "$@"
 step="$(basename "$2" .php)"
 [ "$step" != facts ] || { printf %s "$FACTS"; exit; }
+! flock -n "$LOCK" true || echo "$step" >> "$FREE"
 echo "$step $(sed 's/.*"state":"//; s/".*//' "$FRONT_DATA/aps-night.json" 2> /dev/null)" >> "$PAGE"
 lock=unlocked; [ ! -e "$CONFIG/data/daily_backup_running" ] || lock=locked
 echo "$step $lock failed=${BACKUP_FAILED:-} held=${UPDATE_HELD_BACK:-}" >> "$JOURNAL"
@@ -94,7 +94,6 @@ class Night(unittest.TestCase):
             ("docker", DOCKER),
             ("curl", CURL),
             ("nc", NC),
-            ("pgrep", PGREP),
             ("su-exec", SU_EXEC),
             ("sleep", SLEEP),
         ):
@@ -110,46 +109,52 @@ class Night(unittest.TestCase):
         self.journal = self.root / "journal"
         self.waited = self.root / "waited"
         self.page = self.root / "page"
+        self.free = self.root / "free"
+        self.start_lock = self.root / "suite-back.sh"
+        self.output = self.root / "output"
 
     def night(self, updates=True, script="daily-backup.sh", **env):
         """The steps one run of the job takes, as cron.sh starts it."""
-        for record in (self.journal, self.waited, self.page):
+        for record in (self.journal, self.waited, self.page, self.free):
             record.write_text("")
-        self.said = subprocess.run(
-            ["bash", self.root / script],
-            env={
-                "PATH": f"{self.root}:{os.environ['PATH']}",
-                "CONFIG": str(self.config),
-                "JOURNAL": str(self.journal),
-                "DAILY_BACKUP": "1",
-                "LOCK_FILE_PRESENT": "1" if self.lock.exists() else "0",
-                "BORG_EXIT": "0",
-                "WATCHTOWER": "0",
-                "RUNNING": "",
-                "SILENT": "0",
-                "UPDATING": "0",
-                "WAITED": str(self.waited),
-                "PAGE": str(self.page),
-                "FRONT_DATA": str(self.front),
-                "FACTS": FACTS,
-                "BACK_AT": "1",
-                "SLOW": "0",
-                "LOOPS_FOR": "1000",
-                "FINISHED": "2026-01-01T02:00:00.1Z",
-                "ERROR": "",
-                "LOST_CARD": "0",
-                **(
-                    {"AUTOMATIC_UPDATES": "1"}
-                    if updates
-                    else {"AUTOMATIC_UPDATES": "0", "START_CONTAINERS": "1"}
-                ),
-                **env,
-            },
-            capture_output=True,
-            text=True,
-            timeout=60,
-            check=False,
-        ).stdout
+        with self.output.open("w") as output:
+            subprocess.run(
+                ["bash", self.root / script],
+                env={
+                    "PATH": f"{self.root}:{os.environ['PATH']}",
+                    "CONFIG": str(self.config),
+                    "JOURNAL": str(self.journal),
+                    "DAILY_BACKUP": "1",
+                    "LOCK_FILE_PRESENT": "1" if self.lock.exists() else "0",
+                    "BORG_EXIT": "0",
+                    "WATCHTOWER": "0",
+                    "RUNNING": "",
+                    "SILENT": "0",
+                    "UPDATING": "0",
+                    "WAITED": str(self.waited),
+                    "PAGE": str(self.page),
+                    "FRONT_DATA": str(self.front),
+                    "FACTS": FACTS,
+                    "BACK_AT": "1",
+                    "SLOW": "0",
+                    "LOOPS_FOR": "1000",
+                    "FINISHED": "2026-01-01T02:00:00.1Z",
+                    "ERROR": "",
+                    "LOCK": str(self.start_lock),
+                    "FREE": str(self.free),
+                    **(
+                        {"AUTOMATIC_UPDATES": "1"}
+                        if updates
+                        else {"AUTOMATIC_UPDATES": "0", "START_CONTAINERS": "1"}
+                    ),
+                    **env,
+                },
+                stdout=output,
+                stderr=subprocess.DEVNULL,
+                timeout=60,
+                check=False,
+            )
+        self.said = self.output.read_text()
         return self.journal.read_text().splitlines()
 
     def steps(self, journal):
@@ -415,6 +420,19 @@ class Night(unittest.TestCase):
                 self.assertEqual(self.waits(), int(slow["SLOW"]))
                 self.assertFalse(self.state.exists())
 
+    def test_the_address_container_the_suite_opens_without_never_counts(self):
+        facts = FACTS + "container=nextcloud-aio-address\n"
+        for name, failure in (
+            ("no image", {"ERROR": "no such image"}),
+            ("somebody stopped it", {"FINISHED": "2999-01-01T02:00:00Z"}),
+        ):
+            with self.subTest(name):
+                self.night(
+                    FACTS=facts, STANDS="address", FIXED_AT="9", SLOW="4", **failure
+                )
+                self.assertNotIn("Restarting the suite", self.said)
+                self.assertEqual(self.waits(), 4, self.said)
+
     def test_an_update_of_nextcloud_is_never_cut_by_the_restart(self):
         """Whatever failed meanwhile, the restart waits for the update to end, and the hour without an answer counts from
         the last look that found one; after six hours in all the night goes on without a restart."""
@@ -460,10 +478,28 @@ class Night(unittest.TestCase):
         )
         self.assert_one_restart("")
 
-    def test_the_night_waits_for_the_start_without_the_graphics_card(self):
+    def test_the_night_waits_for_whoever_stops_and_starts_the_suite(self):
+        """The boot service or the repair command, which hold the same lock while they do."""
         steps = self.night()
-        self.assertEqual(self.night(LOST_CARD="3"), steps)
-        self.assertEqual(self.waits(), 3)
+        self.output.write_text("")
+        with self.start_lock.open() as held, ThreadPoolExecutor() as pool:
+            fcntl.flock(held, fcntl.LOCK_EX)
+            night = pool.submit(self.night)
+            deadline = time.monotonic() + 30
+            while "Waiting for the suite's other start" not in self.output.read_text():
+                if night.done() or time.monotonic() > deadline:
+                    self.fail(f"the night did not wait: {self.journal.read_text()}")
+                time.sleep(0.01)
+            self.assertEqual(self.journal.read_text(), "")
+            fcntl.flock(held, fcntl.LOCK_UN)
+            self.assertEqual(night.result(), steps)
+
+    def test_nobody_else_stops_or_starts_the_suite_until_the_night_brought_it_back(
+        self,
+    ):
+        steps = self.steps(self.night(STANDS="apache", BACK_AT="2"))
+        self.assertEqual(steps[-4:-1], list(self.RESTART))
+        self.assertEqual(self.free.read_text().split(), ["BackupNotification"])
 
     def test_what_nextcloud_needs_to_start_counts_while_it_starts(self):
         for name in ("database", "redis"):

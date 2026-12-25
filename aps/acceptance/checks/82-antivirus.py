@@ -4,8 +4,9 @@
 """The antivirus as staff meet it: the EICAR test file a person uploads is refused and deleted, and one that reached
 their files without the upload's scan is deleted by the antivirus's background scan, whose infected-file action is
 delete, still after 60-theme restarted Nextcloud's container. AIO's cron runs that scan; the check runs it at once
-instead of waiting."""
+instead of waiting. While it works, «Vista general» gives an administrator no warning about it."""
 
+import json
 import sys
 from pathlib import Path
 
@@ -53,6 +54,11 @@ if not held(UNSCANNED):
 print(occ("files_antivirus:background-scan").strip())
 if held(UNSCANNED):
     sys.exit("the antivirus's background scan did not delete the EICAR test file")
+# The command fails when any of Nextcloud's own checks warns.
+checks = json.loads(occ("setupchecks --output=json || true"))["system"]
+told = checks["OCA\\ApsSuite\\SetupChecks\\Antivirus"]
+if told["severity"] != "success":
+    sys.exit(f"«Vista general» warns about a working antivirus: {told['description']}")
 print(
     "the uploaded EICAR test file was refused and deleted, and the background scan deleted the one it found"
 )

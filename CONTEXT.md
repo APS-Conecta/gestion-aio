@@ -39,7 +39,8 @@ The Nextcloud app of this repo (aps/suite), built into our thin Nextcloud image 
 administrator reaches it; its OCS API reports the Suite release's version. Its admin section is «Administración de la
 suite», where an administrator manages the suite in one place. A step of it that fails holds back no other: the wizard
 names it, Nextcloud's «Vista general» shows it to an administrator, and it runs again at the next update or with
-«Reintentar».
+«Reintentar». «Vista general» also warns an administrator when ClamAV is on by AIO's switch and the antivirus app is off
+or ClamAV does not answer.
 
 **Suite answers**:
 What the install wizard hands to the Suite app as its app configuration before the Suite app's pending steps run, one
@@ -108,8 +109,9 @@ The person who runs the install.
 
 **Repair command** (comando de reparación, `sudo aps-conecta`):
 The one command the installer leaves on the server: it says whether the suite, its address, its disks and its last
-backup are well, and offers a restart. With `disco` it prepares a new Backup disk. The server keeps only its launcher;
-what it runs ships in the mastercontainer's image.
+backup are well, and offers a restart, unless the night or the start without the server's graphics card has the suite
+already. With `disco` it prepares a new Backup disk. The server keeps only its launcher; what it runs ships in the
+mastercontainer's image.
 
 **Provisionador**:
 The single web wizard that runs the install, opened through the one-time link. A test build's first asks «Instalación
@@ -209,10 +211,10 @@ The connector's `default_completion_model_id` holds the Model in use: its tag, o
 builds with this server's CPUs as its thread count.
 
 **Speech model** (modelo de voz):
-NVIDIA's Parakeet TDT 0.6B v3 (8-bit), the suite's one speech-to-text model, served on the CPU by our own image
-(`aps/images/speech`), which each Suite release builds for amd64 and arm64 and pins by digest. «IA» runs it as
-our «speech» community container beside Ollama, on a server with 14 GiB of memory or more; below that the step skips
-it and the install summary says why.
+Parakeet Ultra (8-bit), NVIDIA's Parakeet TDT 0.6B v3 as Moondream trained it further, the suite's one speech-to-text
+model, served on the CPU by our own image (`aps/images/speech`), which each Suite release builds for amd64 and arm64
+and pins by digest. «IA» runs it as our «speech» community container beside Ollama, on a server with 14 GiB of memory or
+more; below that the step skips it and the install summary says why.
 
 **Files disk** (disco de archivos):
 The disk the staff's files live on, chosen on «Almacenamiento» until «Instalar»: by default the one with the most free
