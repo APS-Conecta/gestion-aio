@@ -7,6 +7,7 @@ declare(strict_types=1);
 
 namespace OCA\ApsSuite\AppInfo;
 
+use OCA\ApsSuite\SetupChecks\Antivirus;
 use OCA\ApsSuite\SetupChecks\FailedSteps;
 use OCP\AppFramework\App;
 use OCP\AppFramework\Bootstrap\IBootContext;
@@ -20,6 +21,7 @@ class Application extends App implements IBootstrap {
 
 	public function register(IRegistrationContext $context): void {
 		$context->registerSetupCheck(FailedSteps::class);
+		$context->registerSetupCheck(Antivirus::class);
 	}
 
 	public function boot(IBootContext $context): void {
