@@ -178,8 +178,7 @@ def plan(state):
     """The teams «Equipos» declared and, once the centre is chosen, what follows from them, named for its type: the
     cargo accounts, the groups by id, which name each person's cargo, the people the uploaded spreadsheet loads or its
     errors, and the usernames retired with «Retirar»; as «Equipos» and «Revisar» show them. A spreadsheet an earlier
-    release took lacks the mark `one_holder`: a person it gave a cargo account's cargo keeps it until the next upload;
-    without `directorate_apart`, so does one of the directorate their sector or unidad."""
+    release took lacks the mark `one_holder`: a person it gave a cargo account's cargo keeps it until the next upload."""
     declared, centre, retired = (
         declared_teams(state),
         state.get("centre"),
@@ -200,7 +199,6 @@ def plan(state):
         centre["type"],
         retired,
         state.get("one_holder", False),
-        state.get("directorate_apart", False),
     )
     return {
         "teams": declared,
@@ -856,7 +854,7 @@ class Provisionador:
                 return 409, {"error": PEOPLE_KEPT}
             before = declared(s)
             s["spreadsheet"] = uploaded
-            s["one_holder"] = s["directorate_apart"] = True
+            s["one_holder"] = True
             reopen(s, before)
             return 200, self.shown(s)
 

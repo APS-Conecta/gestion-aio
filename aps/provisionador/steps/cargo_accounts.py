@@ -5,8 +5,8 @@ group admin of the groups teams.py has it administer: the director's and subdire
 set a temporary password for any staff member, a sector's or unidad's jefatura of its own Team group alone, so the
 directorate's passwords are out of their reach; no other account is a group admin, but what an upgrade keeps of the group admins
 administrators made after «Listo» (`steps.kept`). An account that exists keeps its password, and an account is in the
-cargo groups (teams.ROLES) of its own cargo alone. A person of the directorate whom an earlier release's planilla or an
-administrator put in a sector or unidad stays in it; the administrators are told once."""
+cargo groups (teams.ROLES) of its own cargo alone. A person of the directorate whom an administrator put in a
+sector or unidad in «Cuentas» stays in it; the administrators are told once."""
 
 import contextlib
 import json

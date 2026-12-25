@@ -3,10 +3,9 @@
 """The people spreadsheet the operator downloads on «Equipos» as an Excel workbook built for the centre, fills in and
 uploads, as Excel or as CSV with «;»: a first row naming the columns, one grey row per cargo account, which the upload
 skips, then one person per row. A person's cargo is blank or one of the cargo names teams.py gives but those cargo
-accounts hold, their sector or unidad blank, as it must be for the directorate's cargos, or one «Equipos» declares;
-exactly one person is the first administrator, «sí» in «Primer administrador», and not one retired with «Retirar».
-Headers, cargos and «sí» are read without accents or capitals. The suite's administrator and the cargo accounts keep
-their usernames.
+accounts hold, their sector or unidad blank, as the directorate's must be, or one «Equipos» declares; exactly one person
+is the first administrator, «sí» in «Primer administrador», and not one retired with «Retirar». Headers, cargos and
+«sí» are read without accents or capitals. The suite's administrator and the cargo accounts keep their usernames.
 Both formats become the same rows, each numbered by its line; each error names its line, and a spreadsheet with any
 error loads nobody.
 """
@@ -274,15 +273,12 @@ def rows(data):
     return found
 
 
-def read(
-    rows, declared, centre_type, retired=(), one_holder=True, directorate_apart=True
-):
+def read(rows, declared, centre_type, retired=(), one_holder=True):
     """The people the spreadsheet's rows load, each with its username, display name, email, the group id of its cargo
     (None when blank), its Team group id (None when blank) and whether it is the first administrator, and its errors in
     Spanish: nobody while it has one. A grey row as the download gives it is skipped, wherever it is. No spreadsheet
     (None) loads nobody. `retired` holds the usernames retired with «Retirar»; `one_holder` is False for a spreadsheet
-    of a release whose uploads let a person take a cargo account's cargo, who keeps it, and `directorate_apart` for one
-    of a release whose uploads let the directorate's cargos be in a sector or unidad, who stay in it."""
+    of a release whose uploads let a person take a cargo account's cargo, who keeps it."""
     if rows is None:
         return [], []
     if (
@@ -310,7 +306,7 @@ def read(
         for role in (teams.HELD if one_holder else ())
     }
     # a cargo only a cargo account holds has its own error
-    apart = teams.DIRECTORATE.keys() - held.keys() if directorate_apart else ()
+    apart = teams.DIRECTORATE.keys() - held.keys()
     units = {fold(name): group for name, group in places(declared).items()}
     people, errors, seen, admins, lines = [], [], {}, [], 0
     for line, row in rows[1:]:

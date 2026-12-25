@@ -5475,13 +5475,9 @@ class CargoHeldBefore(UpgradeTest):
 
 
 class DirectorateInATeam(UpgradeTest):
-    """A server where a person of the directorate is in a sector's or unidad's Team group, as an earlier release's
-    planilla placed them: an upgrade leaves them there and tells the administrators once."""
+    """A server where an administrator put a person of the directorate in a sector's or unidad's Team group in «Cuentas»:
+    an upgrade leaves them there and tells the administrators once."""
 
-    ROWS = (
-        "ana;Ana;Rojas;;;;sí",
-        "rosa.diaz;Rosa;Díaz;;Secretario/a de Dirección;Farmacia;",
-    )
     PLACED: ClassVar = {
         "all-staff",
         "cat-administrativos",
@@ -5489,22 +5485,10 @@ class DirectorateInATeam(UpgradeTest):
         "team-farmacia",
     }
 
-    def loaded_before(self):
-        """A claimed centre with the rows of an upload an earlier release took."""
-        self.claim()
-        with provisionador.State(self.state).change() as s:
-            s["spreadsheet"] = [
-                [n, line.split(";")]
-                for n, line in enumerate(spreadsheet(*self.ROWS).splitlines(), 1)
-            ]
-            s.pop("directorate_apart", None)
-
     def test_an_upgrade_leaves_them_in_it_and_tells_the_administrators_once(self):
-        self.loaded_before()
-        self.assertEqual(self.install()[0], 202)
-        self.until("done")
-        self.close()
-        self.stop()
+        self.installed()
+        for group in self.PLACED:
+            self.suite.groups[group]["members"].add("rosa.diaz")
         self.assertEqual(self.suite.notified, [])
         self.upgraded()
         self.assertEqual(self.member_of("rosa.diaz"), self.PLACED)
@@ -5539,15 +5523,6 @@ class DirectorateInATeam(UpgradeTest):
             self.suite.groups[group]["members"].add("rosa.diaz")
         self.upgraded()
         self.assertEqual(self.suite.notified, [])
-
-    def test_the_next_upload_is_refused(self):
-        self.loaded_before()
-        self.assertEqual(self.browser.get("/api/state")[1]["errors"], [])
-        body = self.browser.request(
-            "POST", "/api/people", csv_file(spreadsheet(*self.ROWS))
-        )[1]
-        self.assertEqual((body["people"], len(body["errors"])), ([], 1))
-        self.assertIn("Línea 3: «Secretario/a de Dirección»", body["errors"][0])
 
 
 class PeopleChanges(PeopleTest):
