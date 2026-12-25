@@ -707,14 +707,19 @@ echo '{"state":"failed","since":1}' > "$FRONT_DATA/aps-night.json"
                 self.assertEqual(self.state.exists(), kept)
 
     def test_the_night_follows_the_pause_as_it_stands_when_it_begins(self):
-        """cron.sh waits up to a day for the night: a pause or its end chosen meanwhile counts that same night."""
+        """cron.sh waits up to a day for the night: a pause or its end chosen meanwhile counts that same night. With the
+        daily backup turned off meanwhile, which removes AIO's switch, the night still copies and updates nothing."""
         switch = self.config / "data/daily_backup_time"
         # cron.sh's first wait is when the administrator changes AIO's switch and the night's hour comes; its last ends
         # the test.
         (self.root / "sleep").write_text(
             """#!/bin/sh
 [ "$1" != 60 ] || { kill "$PPID"; exit; }
-[ -s "$WAITED" ] || { printf 'never\\n%s\\n' "$CHOSEN" > "$CONFIG/data/daily_backup_time"; touch "$CONFIG/now"; }
+if [ ! -s "$WAITED" ]; then
+  touch "$CONFIG/now"
+  printf 'never\\n%s\\n' "$CHOSEN" > "$CONFIG/data/daily_backup_time"
+  [ "$CHOSEN" != off ] || rm "$CONFIG/data/daily_backup_time"
+fi
 echo "$1" >> "$WAITED"
 """
         )
@@ -729,6 +734,7 @@ PATH=/usr/bin:/bin exec date "$@"
         for name, before, chosen, updates in (
             ("paused in the day", on, paused, False),
             ("resumed in the day", paused, on, True),
+            ("paused, daily backup turned off in the day", paused, "off", False),
         ):
             with self.subTest(name):
                 (self.config / "now").unlink(missing_ok=True)
@@ -737,6 +743,7 @@ PATH=/usr/bin:/bin exec date "$@"
                 self.assertIn("CreateBackup", steps)
                 self.assertEqual("UpdateMastercontainer" in steps, updates)
                 self.assertEqual("StartAndUpdateContainers" in steps, updates)
+                self.assertEqual("StartContainers" in steps, not updates)
 
 
 def release(number, database=1):

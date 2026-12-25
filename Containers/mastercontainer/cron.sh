@@ -41,8 +41,9 @@ while true; do
     fi
 
     if [ "$DAILY_BACKUP" = 1 ]; then
-        # APS: read now, not a day ahead: updates paused or resumed in the day are so tonight
-        if [ "$(sed -n '2p' "/mnt/docker-aio-config/data/daily_backup_time")" != 'automaticUpdatesAreNotEnabled' ]; then
+        # APS: read now, not a day ahead: updates paused or resumed in the day are so tonight. Without the file, which
+        # goes when the daily backup is turned off, AIO's automatic updates are off
+        if [ -s "/mnt/docker-aio-config/data/daily_backup_time" ] && [ "$(sed -n '2p' "/mnt/docker-aio-config/data/daily_backup_time")" != 'automaticUpdatesAreNotEnabled' ]; then
             export AUTOMATIC_UPDATES=1
         else
             export AUTOMATIC_UPDATES=0

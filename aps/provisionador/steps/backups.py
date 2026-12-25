@@ -7,9 +7,9 @@ file written in the folder and removed at once, or the other computer reached wi
 «Listo» AIO's page owns the destination: an upgrade keeps the one AIO holds, untested, and sets only the time.
 AIO gets the time only once the install is done, as «Listo» comes: its nightly backup stops the suite, so at 06:00 UTC
 during an install it would cut Nextcloud's first install short for good, or stop Nextcloud under the steps then running.
-AIO's automatic updates are on too: AIO's nightly job (Containers/mastercontainer/daily-backup.sh) then keeps the
-containers on the release's pins and updates the store's apps, which our host timer (install.sh) also does every
-night."""
+AIO's automatic updates are on too, unless an administrator paused them: AIO's nightly job
+(Containers/mastercontainer/daily-backup.sh) then keeps the containers on the release's pins and updates the store's
+apps, which our host timer (install.sh) also does every night."""
 
 import re
 

@@ -2929,6 +2929,7 @@ class StoreApps(unittest.TestCase):
 
     def test_update_apps_updates_each_store_app_of_the_manifest_by_its_id_alone(self):
         suite = FakeSuite()
+        suite.automatic_updates = True
         publish(suite)
         for app in apps.MANIFEST:  # every app of the manifest is installed
             suite.apps.setdefault(app["id"], {"enabled": "yes"})
@@ -2952,13 +2953,16 @@ class StoreApps(unittest.TestCase):
         publish(suite)
         for app in apps.MANIFEST:
             suite.apps.setdefault(app["id"], {"enabled": "yes"})
-        suite.automatic_updates = False
-        self.assertEqual(command(suite, "update-apps"), 0)
-        self.assertEqual(suite.commands, [])
+        for name, switch in (("paused", False), ("no daily backup", None)):
+            with self.subTest(name):
+                suite.automatic_updates = switch
+                self.assertEqual(command(suite, "update-apps"), 0)
+                self.assertEqual(suite.commands, [])
 
     def test_a_store_app_never_installed_fails_the_update_naming_it(self):
         # an unfinished server: its install never enabled contacts, a store app of the manifest
         suite = FakeSuite()
+        suite.automatic_updates = True
         publish(suite)
         for app in apps.MANIFEST:  # every app of the manifest is installed but contacts
             if app["id"] != "contacts":
@@ -2977,6 +2981,7 @@ class StoreApps(unittest.TestCase):
         self,
     ):
         suite = FakeSuite()
+        suite.automatic_updates = True
         suite.down = {"nextcloud"}
         slept = []  # the window passes as the command sleeps
         with (

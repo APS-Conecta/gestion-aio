@@ -446,7 +446,7 @@ $config->commitTransaction();
 
 
 # AIO's nightly backup's time, from stdin's JSON, set as its page sets it, with the success notification and the
-# automatic updates on.
+# automatic updates on, unless an administrator paused them.
 NIGHTLY_BACKUP = r"""
 ini_set('display_errors', 'stderr');
 require '/var/www/docker-aio/php/vendor/autoload.php';
@@ -1838,13 +1838,13 @@ class Suite:
             raise Unreachable(NOT_STARTED)
 
     def updates_paused(self):
-        """Whether an administrator paused the updates: line 2 of AIO's backup time file, its automatic-updates switch
-        (Containers/mastercontainer/cron.sh)."""
-        switch = f"sed -n 2p {AIO_BACKUP_TIME} 2> /dev/null || true"
-        return (
-            self.mastercontainer("sh", "-c", switch).strip()
-            == "automaticUpdatesAreNotEnabled"
+        """Whether AIO's automatic updates are off, as its areAutomaticUpdatesEnabled() reads its backup time file: an
+        administrator paused them on line 2, or there is no file, for no daily backup is set."""
+        off = "automaticUpdatesAreNotEnabled"
+        switch = (
+            f"[ -s {AIO_BACKUP_TIME} ] && sed -n 2p {AIO_BACKUP_TIME} || echo {off}"
         )
+        return self.mastercontainer("sh", "-c", switch).strip() == off
 
     def update_apps(self, ids):
         """Nextcloud's own update of these apps, one `occ app:update <id>` each: what it printed, naming each app it
@@ -2024,9 +2024,7 @@ class FakeSuite:
         self.ssh_key_made = False  # whether AIO's key for remote backups was made
         self.remote_answer = None  # why the other computer refuses AIO's backup, a key of REMOTE, or None: it takes it
         self.remote_kept = False  # whether it keeps the test's repository whole, as an append-only hosting account does
-        self.automatic_updates = (
-            None  # whether AIO's nightly update job is on, as the backups step sets it
-        )
+        self.automatic_updates = None  # whether AIO's automatic updates are on, None while no backup time is set
         self.backup_password = (
             self.BACKUP_PASSWORD
         )  # its encryption password, which AIO made, or None
@@ -2325,7 +2323,7 @@ class FakeSuite:
 
     def updates_paused(self):
         self._outage_guard()
-        return self.automatic_updates is False
+        return not self.automatic_updates
 
     def update_apps(self, ids):
         """Nextcloud's update of these apps, as occ runs it, one `occ app:update <id>` each."""
