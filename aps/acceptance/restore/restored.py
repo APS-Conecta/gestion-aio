@@ -127,6 +127,9 @@ print(f"the address container runs, and {name} holds {os.environ['ADDRESS']}")
 # The night's backup finds the first server's copies there and adds its own beside them.
 machine(NIGHT)
 listed = aio_file("backup_archives.list")
-if kept["archive"] not in listed or listed.count("-nextcloud-aio,") != 2:
+if (
+    kept["archive"] not in listed
+    or listed.count("-nextcloud-aio,") != notes.copies(kept) + 1
+):
     sys.exit(f"after a backup AIO lists these copies:\n{listed}")
 print(f"AIO's backup went on beside {kept['archive']}")

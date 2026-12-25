@@ -157,14 +157,16 @@ What the wizard opens on «Restaurar una copia», before the server has its Dire
 destination, on a connected disk or in a folder, read-only under a layer that takes what Borg writes, or on another
 computer over SSH, which takes AIO's key and is refused once it identifies itself differently. The wizard reads the
 dates, the sizes and the establishment there and has AIO test the copies and restore the one the operator picks. It
-refuses copies in use. On a disk or in a folder it breaks no lock; on another computer, Borg there removes a lock only
+refuses copies in use and, before anything on the server changes, a copy whose Nextcloud the release's Suite app does not
+run on. On a disk or in a folder it breaks no lock; on another computer, Borg there removes a lock only
 when the process of that computer that held it has ended. When the look or the restore ends, or the Provisionador starts
 again after one cut short, nothing of it stays: no mount, no container, no key.
 
 **Restored server** (servidor restaurado):
 A server whose wizard restored a copy before the install. AIO's own restore, repeated where AIO needs it twice, brings
 back the files, the accounts and the settings, onto the disk the operator picked for the staff's files; the centre comes
-from the copy, and its Dirección moves to this server. The install then reconciles what came back, as an upgrade does,
+from the copy, and its Dirección moves to this server. The teams come from the copy too: from the Suite answers or, in a
+copy made before the Suite app, from the group folders. The install then reconciles what came back, as an upgrade does,
 and gives no account a new password. «Instalar» waits for the operator's word that the old server is off, for two
 servers must not write to the same copies. A restore that is cut leaves the copy as it was, and the wizard repeats it
 onto the same disk.

@@ -4,7 +4,7 @@
 """The restore run's last server (run.sh restore), right after the one command: the wizard's first question, answered
 «Restaurar una copia» with what the first server's Recovery sheet says. The first server's copies are on a connected
 disk nobody mounted, and beside them a folder each with copies in use, with none and with another program's files. With
-the right disk and key the page lists the first server's one copy, with its size and establishment; with a wrong key and
+the right disk and key the page lists the first server's copies, the newest first, with its size and establishment; with a wrong key and
 in each of those folders it says which of them it is.
 
 The disk and the folders stay as they were, a look that ends, that is refused or whose Provisionador is killed leaves
@@ -123,13 +123,13 @@ with chromium(pinned=[verified(url.hostname, url.port, printed)]) as browser:
     page.screenshot(
         path=evidence / "copias.png", full_page=True, mask=[page.locator("#copies-key")]
     )
-    if said != "Se encontró 1 copia.":
+    if said != notes.found(kept):
         sys.exit(f"with the sheet's disk and key the page says «{said}»")
     listed = page.locator("#copies-list li")
-    expect(listed).to_have_count(1)
+    expect(listed).to_have_count(notes.copies(kept))
     year = copies.NAME.fullmatch(kept["archive"])[1]
-    expect(listed.locator("strong")).to_contain_text(year)
-    expect(listed.locator("span")).to_have_text(re.compile(r"^[0-9.]+ [MG]B$"))
+    expect(listed.first.locator("strong")).to_contain_text(year)
+    expect(listed.first.locator("span")).to_have_text(re.compile(r"^[0-9.]+ [MG]B$"))
     expect(page.locator("#copies-of")).to_contain_text(f"https://{kept['name']}")
     nothing_left("the look that listed the copy")
     print(
@@ -148,8 +148,8 @@ with chromium(pinned=[verified(url.hostname, url.port, printed)]) as browser:
     expect(page.locator("#copies-status")).to_contain_text("No se pudo comunicar")
     nothing_left("a look whose Provisionador was killed")
     print("the Provisionador, killed during a look, left nothing once it started again")
-    if copies_look(page, data_id, KEY) != "Se encontró 1 copia.":
-        sys.exit("the look after the killed one does not list the copy")
+    if copies_look(page, data_id, KEY) != notes.found(kept):
+        sys.exit("the look after the killed one does not list the copies")
     nothing_left("the last look")
 
 if as_they_are() != before:

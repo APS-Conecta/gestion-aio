@@ -3,7 +3,7 @@
 """The release workflow publishes only what passed. It creates every release as a pre-release kept from «Latest», and
 a job makes a release «Latest» only once every check of that candidate passed: the clean-machine acceptance run, its
 upgrade from the previous release, the one command on a fresh runner, the host checks and the Speech model image's
-checks on amd64 and arm64. The restore onto a new server runs on test builds alone, so it is none of them. No check of
+checks on amd64 and arm64. The restores onto a new server run on test builds alone, so they are none of them. No check of
 a release can be skipped: each check, and each job it needs, has an `if` that holds on a release's dispatch. So a red
 run leaves nothing
 that the one command (releases/latest/download/install.sh) installs. That job also waits for each job that
@@ -46,6 +46,7 @@ STATUS = re.compile(
 TEST_CHECKS = (
     "acceptance",
     "acceptance-restore",
+    "acceptance-restore-older",
     "bootstrap",
     "certificate",
     "host-checks",

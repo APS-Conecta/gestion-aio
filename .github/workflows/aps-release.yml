@@ -3,8 +3,8 @@
 # A test build, on a pull request from a group/ branch, a nightly run of main or a dispatch without a version: our five images built from the release commit, the
 # official images checked against upstream's v14.4.3 set, the bundle and the pre-release v0.0.0-ci.<run>; then the
 # bootstrap is run from that pre-release on fresh runners and in the clean-machine acceptance run, which then restores
-# a backup onto a new server in a run of its own (a test build's alone, for a release's would take another production
-# certificate), the thin Caddy
+# a backup onto a new server in a run of its own, and in another a backup that the release before «Latest» made (a test
+# build's alone, for a release's would take another production certificate), the thin Caddy
 # image gets a staging certificate through the name service's CI deployment, and the Speech model image is checked
 # through its HTTP API on amd64 and on arm64. A release, dispatched from main with a new version (gh workflow run aps-release.yml --ref main -f version=v1.0.0),
 # needs no other step. Its candidate, built the same way for production's name service and Let's Encrypt with no
@@ -227,6 +227,7 @@ jobs:
       contents: write
     outputs:
       previous: ${{ steps.previous.outputs.previous }}
+      older: ${{ steps.older.outputs.older }}
     env:
       TAG: ${{ needs.images.outputs.tag }}
       COMMIT: ${{ needs.images.outputs.commit }}
@@ -244,6 +245,16 @@ jobs:
           previous="$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name 2> /dev/null || true)"
           [ -n "$previous" ] || { echo "::error::No published release to upgrade from, and a release always upgrades the previous one."; exit 1; }
           echo "previous=$previous" >> "$GITHUB_OUTPUT"
+      - name: The release before «Latest», whose backup the restore acceptance of an older release brings back
+        id: older
+        if: inputs.version == ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          older="$(gh release list --repo "$GITHUB_REPOSITORY" --exclude-pre-releases --exclude-drafts --json tagName,isLatest \
+            --jq '.[(map(.isLatest) | index(true)) + 1].tagName // empty')"
+          [ -n "$older" ] || { echo "::error::No release is published before «Latest», so no older one can make the backup to restore."; exit 1; }
+          echo "older=$older" >> "$GITHUB_OUTPUT"
       - name: Assemble the bundle, install.sh and SHA256SUMS
         env:
           PINNED_MASTERCONTAINER: ${{ needs.images.outputs.mastercontainer }}
@@ -472,6 +483,21 @@ jobs:
     secrets:
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
 
+  acceptance-restore-older:
+    name: Clean-machine restore of an older release's backup onto a new server
+    needs: [images, release]
+    if: inputs.version == ''
+    permissions:
+      contents: read
+      packages: write
+    uses: ./.github/workflows/aps-acceptance.yml
+    with:
+      tag: ${{ needs.images.outputs.tag }}
+      restore: true
+      previous: ${{ needs.release.outputs.older }}
+    secrets:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+
   host-checks:
     name: A machine below the minimum is refused before it is changed
     needs: [images, release]
@@ -575,7 +601,7 @@ jobs:
 
   move-ci:
     name: A green nightly build of main becomes the ci channel, which the test server takes in its own night
-    needs: [images, release, bootstrap, host-checks, speech, certificate, acceptance, acceptance-restore]
+    needs: [images, release, bootstrap, host-checks, speech, certificate, acceptance, acceptance-restore, acceptance-restore-older]
     if: github.event_name == 'schedule'
     runs-on: ubuntu-24.04
     permissions:
