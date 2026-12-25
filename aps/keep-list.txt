@@ -29,6 +29,8 @@ community-containers/caddy/caddy.json the reverse proxy is our thin Caddy image,
 Containers/mastercontainer/Dockerfile the image ships what «sudo aps-conecta» runs (aps/command/)
 Containers/mastercontainer/start.sh a server already set up starts without internet, so the repair command works then
 Containers/mastercontainer/headers.Caddyfile AIO's page serves its own fonts: its CSP allows fonts from itself
+Containers/mastercontainer/internal.Caddyfile AIO's page on port 8080 presents the suite's own certificate under the suite's name, where HSTS refuses a self-signed one
+php/domain-validator.php hands that Caddy the suite's certificate, which the Caddy front keeps renewed
 php/containers.json official images pinned by digest to upstream v14.4.3's set; Nextcloud and Borg are our thin images; Spanish display names
 php/containers-schema.json an image_tag may be a sha256 digest pin; a memory_limit caps a container's memory
 php/src/Container/Container.php a container carries its memory_limit
