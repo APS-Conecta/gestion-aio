@@ -37,6 +37,7 @@ import urllib.request
 import wave
 import zipfile
 from pathlib import Path
+from urllib.parse import urlsplit
 from xml.etree import ElementTree
 
 from playwright.sync_api import expect, sync_playwright
@@ -50,8 +51,9 @@ AIO_DATA = "/mnt/docker-aio-config/data"  # in AIO's mastercontainer: its config
 NEXTCLOUD = "sudo docker exec --interactive --user www-data nextcloud-aio-nextcloud"  # runs in Nextcloud's container
 PROVISIONADOR_DATA = "/var/lib/aps-conecta/provisionador"  # on the machine: the Provisionador's state and its files
 STORED = "Antes de retirarse.txt"  # 17-install has the retired person store it first, the username as its text
-# The people 17-install uploads on «Equipos», each with a cargo, and 18-upgrade uploads again where the upgraded wizard
-# rejects the spreadsheet the previous release kept; 47-people checks them but the one retired.
+# The people 17-install uploads on «Equipos», each with a cargo and some in a sector or
+# unidad, and 18-upgrade uploads again where the upgraded wizard rejects the spreadsheet the previous release kept;
+# 47-people checks them but the one retired.
 PEOPLE = (
     (
         "ana.rojas",
@@ -59,6 +61,7 @@ PEOPLE = (
         "Rojas Núñez",
         "ana.rojas@example.org",
         "Enfermera/o",
+        "",
         "sí",
     ),
     (
@@ -67,6 +70,7 @@ PEOPLE = (
         "Muñoz Tapia",
         "pedro.munoz@example.org",
         "medico general / de familia",
+        "sector norte",
         "no",
     ),
     (
@@ -75,6 +79,7 @@ PEOPLE = (
         "Vera Soto",
         "luis.vera@example.org",
         "TENS – Procedimientos / Vacunatorio",
+        "Sector Norte",
         "no",
     ),
     (
@@ -83,6 +88,16 @@ PEOPLE = (
         "Díaz Fuentes",
         "rosa.diaz@example.org",
         "Secretario/a de Dirección",
+        "",
+        "no",
+    ),
+    (
+        "marta.soto",
+        "Marta",
+        "Soto Lagos",
+        "marta.soto@example.org",
+        "TENS – Farmacia / PNAC",
+        "Farmacia",
         "no",
     ),
 )
@@ -146,12 +161,21 @@ def verified(host, port, printed):
 
 def wizard_link(output):
     """The one-time link and the fingerprint in what the one command (or the wizard's `link`) printed through
-    one-command.sh, which masked the link's secret in the CI log."""
+    one-command.sh, which masked the link's secret in the CI log. The same console carries the SSH tunnel recipe
+    with the link's localhost form (#211)."""
     links = re.findall(r"https://\S+#[\w-]+", output)
+    lan = [link for link in links if urlsplit(link).hostname != "localhost"]
     printed = re.findall(r"(?:[0-9A-F]{2}:){31}[0-9A-F]{2}", output)
-    if not (links and printed):
+    if not (lan and printed):
         sys.exit("no one-time link and certificate fingerprint were printed")
-    return links[-1], printed[-1]
+    url = urlsplit(lan[-1])
+    recipe = f"ssh -L {url.port}:localhost:{url.port} <usuario>@<servidor>"
+    if (
+        recipe not in output
+        or f"https://localhost:{url.port}/#{url.fragment}" not in links
+    ):
+        sys.exit("the SSH tunnel recipe was not printed beside the one-time link")
+    return lan[-1], printed[-1]
 
 
 def aio_file(name):
@@ -176,6 +200,11 @@ def aio_config():
 def occ(command, stdin=""):
     """What Nextcloud's command line printed for `command`, its arguments as one shell command line."""
     return machine(f"{NEXTCLOUD} php occ --no-ansi {command}", stdin)
+
+
+def server_setting(key):
+    """The system setting `key` as Nextcloud holds it, or None when nothing holds it: Nextcloud's default."""
+    return json.loads(occ("config:list system"))["system"].get(key)
 
 
 def files_folder():
@@ -235,6 +264,9 @@ def provisionador_file(name):
 def provisionador_state():
     """The Provisionador's state on the machine: what the operator chose in the wizard."""
     return json.loads(provisionador_file("state.json"))
+
+
+SHEET = "/root/hoja-de-recuperacion.html"  # on the machine: the Recovery sheet 17-install keeps for 95-reboot
 
 
 def first_password(passwords, user):
@@ -482,7 +514,7 @@ def people_workbook(page):
     namespace = table.tag.removesuffix("sheetData")
     for number, values in enumerate(PEOPLE, 2):
         row = ElementTree.SubElement(table, f"{namespace}row", r=str(number))
-        for column, value in zip("ABCDEF", values):
+        for column, value in zip("ABCDEFG", values):
             if value:
                 cell = ElementTree.SubElement(
                     row, f"{namespace}c", r=f"{column}{number}", t="inlineStr"

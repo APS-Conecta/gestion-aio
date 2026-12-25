@@ -3,11 +3,13 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """The staff's files come back after a reboot: a staff member stores a file in their own files, which lands in AIO's
 data folder (on the second disk when «Almacenamiento» moved it there), AIO's backup runs as its nightly job would and
-leaves an archive in the backup destination, the machine reboots, and once it answers again that folder is mounted from
+leaves an archive in the backup destination, which the Recovery sheet 17-install downloaded opens with its location and
+key, the machine reboots, and once it answers again that folder is mounted from
 the same disk as before, the suite answers at its name and the file comes back, the same bytes. The archive holds that
 file and AIO's database dump but nothing of the home of «IA»'s Recordings account, where a Piece's Recording and
 Transcript were placed before the backup (APS-Conecta/ia ADR 0005), while it holds the same Piece placed in a home whose
-name only begins like it. With «IA» on (17-install ticks it), an Edition is written when the machine reboots:
+name only begins like it. The graphics card run.sh stands in for goes with the reboot: Nextcloud's container had it, and
+the suite and AIO's page come back without it. With «IA» on (17-install ticks it), an Edition is written when the machine reboots:
 the check opens a daily Bulletin's Edition in a test Off hours window, lets its first Readings finish, then ends the
 window so the Run stops between two steps with no task in flight (a task running at the reboot would wait out its
 stuck time), and the reboot interrupts it there; once the suite answers again the Model answers a fresh Review and the
@@ -27,8 +29,10 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[3]
 sys.path[:0] = [str(REPO / "aps" / "acceptance"), str(REPO / "aps" / "provisionador")]
 import ia
+import recovery
 from browser import (
     NEXTCLOUD,
+    SHEET,
     aio_config,
     aio_file,
     as_person,
@@ -115,6 +119,13 @@ def until(answers, what):
         time.sleep(10)
 
 
+def card():
+    """Whether Nextcloud's container asks Docker for the server's graphics card."""
+    return "/dev/dri" in machine(
+        "sudo docker inspect --format '{{json .HostConfig.Devices}}' nextcloud-aio-nextcloud"
+    )
+
+
 suite = f"https://{suite_name()}"
 url = f"{suite}/remote.php/dav/files/{USER}/{FILE}"
 password = person(USER, "Prueba Reinicio")
@@ -158,11 +169,16 @@ print(
 image = machine(
     "sudo docker inspect --format '{{.Config.Image}}' nextcloud-aio-borgbackup"
 ).strip()
+sheet = recovery.fields(machine(f"sudo cat {SHEET}"))  # holds the key: never printed
+if sheet["Carpeta"] != destination:
+    sys.exit(
+        f"the Recovery sheet names {sheet['Carpeta']}, not the backup's {destination}"
+    )
 listed = machine(
     f"sudo sh -c 'IFS= read -r BORG_PASSPHRASE && export BORG_PASSPHRASE && exec docker run --rm "
-    f"--env BORG_PASSPHRASE --volume {destination}:/mnt/borgbackup --entrypoint borg {image} "
+    f"--env BORG_PASSPHRASE --volume {sheet['Carpeta']}:/mnt/borgbackup --entrypoint borg {image} "
     f"list --short /mnt/borgbackup/borg::{archive} {ARCHIVED} {DUMP}'",
-    config["secrets"]["BORGBACKUP_PASSWORD"] + "\n",
+    sheet["Clave de las copias"] + "\n",
 )
 held_back = {line.removeprefix(f"{ARCHIVED}/") for line in listed.splitlines()}
 recorded = sorted(path for path in held_back if path.startswith(f"{RECORDINGS}/"))
@@ -270,6 +286,8 @@ elif ai_on:
         "the Edition's Run stopped between two steps, its Readings and Resumen unfinished: the reboot interrupts it"
     )
 
+if not card():
+    sys.exit("AIO did not give Nextcloud's container the graphics card of run.sh")
 boot = machine(f"cat {BOOT_ID}").strip()
 machine(f"sudo test -f {folder}/{USER}/files/{FILE}")
 print(
@@ -286,6 +304,12 @@ if now != (folder, held):
         f"after the reboot AIO's data folder is {now[0]} on {now[1]}, not {folder} on {held}"
     )
 until(stored, f"{FILE}, from the suite at {suite},")
+if card():
+    sys.exit("Nextcloud's container still asks for a graphics card the server lost")
+machine(
+    "curl --silent --insecure --max-time 30 --output /dev/null https://127.0.0.1:8080/"
+)
+print("without its graphics card the server starts the suite and AIO's page")
 print(
     f"after the reboot {held[0]} is mounted at {held[1]} again, the suite answers at {suite} and {FILE} is there"
 )

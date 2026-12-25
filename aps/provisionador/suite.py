@@ -15,8 +15,8 @@ every 10 minutes (`provisionador.py publish`).
 «Instalar» drives AIO's own page as its interface does from a same-origin browser, signed in with the passphrase AIO
 keeps on this server: its optional-containers form, its backup settings and its start button. AIO closes that login once
 Apache runs. The first time its page opens, AIO makes the backup's encryption password, which the Provisionador only
-reads. The passphrase and that password leave this process only in the passwords file. The containers' progress is AIO's
-own reading of their state, as its page lists them. The server's cores and memory, which decide Talk recording, are read
+reads. The passphrase leaves this process only in the passwords file, and the backup's encryption password only in that
+file and in the Recovery sheet. The containers' progress is AIO's own reading of their state, as its page lists them. The server's cores and memory, which decide Talk recording, are read
 here too, as are the GPU «IA» can use and the disks «Almacenamiento» lists. Before AIO's start, the
 «Almacenamiento» step has the port mount the files disk for good (an /etc/fstab entry, an immutable empty mount point,
 the mount) and start the mastercontainer again through the bundle's start, which hands AIO the staff's files folder.
@@ -34,6 +34,7 @@ import html
 import http.client
 import io
 import json
+import math
 import os
 import re
 import socket
@@ -61,9 +62,6 @@ AIO_BACK = (
     5 * 60
 )  # seconds AIO's page may take to answer again once the mastercontainer started again
 WWW_DATA = 33  # the user Nextcloud's container runs as, who owns its data folder (Containers/nextcloud/entrypoint.sh)
-APP_KEY = (
-    Path(__file__).resolve().parent / "apps.pub"
-)  # the app key's public half, in signify's format
 UNREACHABLE = (
     "No se pudo conectar con el servicio de nombres de APS Conecta. Revisa la conexión a internet del "
     "servidor y presiona «Reintentar»."
@@ -216,7 +214,7 @@ OLLAMA_API = OLLAMA_URL + "api/"  # Ollama's own API
 SPEECH = "nextcloud-aio-speech"  # the Speech model's container, as community-containers/speech names it
 SPEECH_URL = f"http://{SPEECH}:8000/"  # the Speech model, as Nextcloud reaches it inside the suite
 OLLAMA_FAILED = "«IA» no pudo {}. Presiona «Reintentar»; si vuelve a ocurrir, contacta a APS Conecta."
-PULL_WAIT = 2 * 60 * 60  # seconds a model's pull may take
+ANSWER_WAIT = 10 * 60  # seconds a model may take to load and give its first word
 
 
 def threaded(model):
@@ -547,16 +545,6 @@ rm -rf ".$1.old"
 """
 
 
-# In the Nextcloud container: each CA of AIO's own folder of trusted CAs, which AIO mounts there only when it has one
-# (a test build's Let's Encrypt staging roots), imported into Nextcloud's trusted certificates, as AIO's own start
-# leaves them out.
-CACERTS = r"""
-set -eu
-[ -n "${TRUSTED_CACERTS_DIR:-}" ] || exit 0
-for ca in /usr/local/share/ca-certificates/*.crt; do php /var/www/html/occ security:certificates:import "$ca"; done
-"""
-
-
 def downloads(listed, downloading):
     """A reader of AIO's start answer, given its text so far each time more arrives: it hands `downloading` each
     container of `listed`, as `containers` lists them, whose image AIO begins to download, once and in turn."""
@@ -571,6 +559,13 @@ def downloads(listed, downloading):
         told = len(found)
 
     return read
+
+
+def exec_prefix(container, interactive):
+    """The `docker exec` words that run a command in the container as its web user, keeping stdin open when
+    `interactive`."""
+    flag = ["--interactive"] if interactive else []
+    return ["docker", "exec", *flag, "--user", "www-data", container]
 
 
 def host(*command, failed, timeout=120):
@@ -708,7 +703,6 @@ class Suite:
         self.services = json.loads(Path(services).read_text(encoding="utf-8"))
         self.suffix = self.services["suffix"]
         self.credential = Path(credential)
-        self.app_key = APP_KEY.read_text(encoding="ascii")
 
     @property
     def test_build(self):
@@ -846,18 +840,9 @@ class Suite:
         be a secret and is never logged; a failure logs its errors only and is Unreachable: the container's own message
         when it does not answer, `failed` when the command fails. A command without input gets no stdin: Docker's attach
         now and then loses an empty stdin's close, and a command reading it waits forever (#149)."""
-        interactive = ("--interactive",) if stdin else ()
         try:
             run = subprocess.run(
-                [
-                    "docker",
-                    "exec",
-                    *interactive,
-                    "--user",
-                    "www-data",
-                    container,
-                    *command,
-                ],
+                [*exec_prefix(container, bool(stdin)), *command],
                 input=stdin or None,
                 capture_output=True,
                 text=True,
@@ -945,49 +930,6 @@ class Suite:
                     ) from error
                 time.sleep(wait)
 
-    def latest(self, repo):
-        """The tag of the repo's latest release, from where GitHub redirects /releases/latest, with no API call; None
-        when the repo has none."""
-        final = self.download(
-            f"https://github.com/{repo}/releases/latest",
-            f"la última versión de {repo}",
-            "HEAD",
-        )
-        found = re.search(r"/releases/tag/([^/?#]+)$", final)
-        return found and urllib.parse.unquote(found.group(1))
-
-    def releases(self, repo):
-        """The tags of the repo's published releases, newest first, from one call to GitHub's API."""
-        listed = self.download(
-            f"https://api.github.com/repos/{repo}/releases?per_page=100",
-            f"las versiones de {repo}",
-        )
-        try:
-            return [
-                r["tag_name"]
-                for r in json.loads(listed)
-                if not (r["draft"] or r["prerelease"])
-            ]
-        except (ValueError, TypeError, KeyError) as error:
-            raise Unreachable(
-                GITHUB_FAILED.format(f"las versiones de {repo}")
-            ) from error
-
-    def asset(self, repo, tag, name):
-        """One file of the repo's release."""
-        return self.download(
-            f"https://github.com/{repo}/releases/download/{tag}/{name}", name
-        )
-
-    def unpack(self, app, tarball):
-        """Unpack the app's tarball into Nextcloud's custom_apps, in place of any copy there."""
-        self.execute(
-            NEXTCLOUD,
-            ("sh", "-c", UNPACK, "sh", app),
-            base64.b64encode(tarball).decode(),
-            UNPACK_FAILED.format(app),
-        )
-
     def add_user(self, user, name, password):
         """The account, with its name and first password, unless it exists: an existing account keeps its own."""
         self.execute(
@@ -1026,15 +968,6 @@ class Suite:
             ("sh", "-c", SEED, "sh", str(folder)),
             json.dumps(files),
             SEED_FAILED,
-        )
-
-    def trust_cacerts(self):
-        """Nextcloud's own requests trust the CAs that AIO's folder of trusted CAs holds, as Talk does; a release has
-        none."""
-        self.execute(
-            NEXTCLOUD,
-            ("sh", "-c", CACERTS, "sh"),
-            failed=OCC_FAILED.format("security:certificates:import"),
         )
 
     def secrets(self):
@@ -1388,63 +1321,109 @@ class Suite:
             timeout=30 * 60,
         )
 
+    def _held_models(self):
+        """The models Ollama holds, as its API lists them; Unreachable while it does not answer."""
+        listed = self.execute(
+            NEXTCLOUD,
+            ("curl", "-fsS", "--max-time", "20", OLLAMA_API + "tags"),
+            failed=OLLAMA_FAILED.format("responder"),
+        )
+        return json.loads(listed)["models"]
+
     def models(self):
         """The models Ollama holds, each tag's digest as its registry names it; Unreachable while it does not
         answer."""
-        listed = json.loads(
-            self.execute(
-                NEXTCLOUD,
-                ("curl", "-fsS", "--max-time", "20", OLLAMA_API + "tags"),
-                failed=OLLAMA_FAILED.format("responder"),
-            )
-        )
         return {
-            model["name"]: f"sha256:{model['digest']}" for model in listed["models"]
+            model["name"]: f"sha256:{model['digest']}" for model in self._held_models()
         }
 
-    def pull(self, model):
-        """Ollama pulls the model's tag from its registry; it resumes a pull cut short."""
-        command = (
-            "curl",
-            "-fsS",
-            "--max-time",
-            str(PULL_WAIT),
-            "--data-binary",
-            "@-",
-            OLLAMA_API + "pull",
-        )
-        self.execute(
-            NEXTCLOUD,
-            command,
-            json.dumps({"model": model, "stream": False}),
-            OLLAMA_FAILED.format(f"descargar el modelo {model}"),
-            timeout=PULL_WAIT + 60,
-        )
+    def model_memory(self, model):
+        """The memory a model Ollama holds needs, in GiB: its size rounded up, which for the Model list's gives the
+        need the list states."""
+        sizes = {held["name"]: held["size"] for held in self._held_models()}
+        return math.ceil(sizes[model] / 2**30)
 
-    def derive(self, model, threads):
-        """Ollama builds the model the connector answers with, from the release's pin with this many threads: its
-        weights, already held at the pin's digest, under a tag of this server alone, so the engine's runner — which
-        counts every CPU it can see unless the model says how many — runs with as many threads as the CPUs the
-        suite may run on."""
+    def _ask_ollama(self, method, path, body, doing, wait=60):
+        """Ollama's API at `path`, with the JSON body; Unreachable, naming what «IA» was `doing`, when it refuses or
+        takes longer than `wait` seconds."""
         self.execute(
             NEXTCLOUD,
             (
                 "curl",
                 "-fsS",
                 "--max-time",
-                "60",
+                str(wait),
+                "--request",
+                method,
                 "--data-binary",
                 "@-",
-                OLLAMA_API + "create",
+                OLLAMA_API + path,
             ),
-            json.dumps(
-                {
-                    "model": threaded(model),
-                    "from": model,
-                    "parameters": {"num_thread": threads},
-                }
-            ),
-            OLLAMA_FAILED.format(f"crear el modelo {threaded(model)}"),
+            json.dumps(body),
+            OLLAMA_FAILED.format(doing),
+            timeout=wait + 60,
+        )
+
+    def answer(self, model):
+        """One word asked of a model, which loads it; Unreachable when Ollama refuses or takes longer than
+        ANSWER_WAIT."""
+        self._ask_ollama(
+            "POST",
+            "generate",
+            {
+                "model": model,
+                "prompt": "Hola",
+                "stream": False,
+                "options": {"num_predict": 1},
+            },
+            f"responder con el modelo {model}",
+            ANSWER_WAIT,
+        )
+
+    def remove_model(self, model):
+        """A model Ollama holds, deleted from its volume."""
+        self._ask_ollama(
+            "DELETE", "delete", {"model": model}, f"quitar el modelo {model}"
+        )
+
+    def pull(self, model, progress):
+        """Ollama pulls the model's tag, with no time limit; `progress` hears the bytes held so far, every
+        layer's, and a pull that ends short of success is Unreachable. It resumes a pull cut short."""
+        command = exec_prefix(NEXTCLOUD, True)
+        command += ["curl", "-fsSN", "--data-binary", "@-", OLLAMA_API + "pull"]
+        done, layers = False, {}
+        try:
+            with subprocess.Popen(
+                command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True
+            ) as run:
+                run.stdin.write(json.dumps({"model": model}))
+                run.stdin.close()
+                for line in run.stdout:
+                    reading = json.loads(line)
+                    done = done or reading.get("status") == "success"
+                    if reading.get("total"):
+                        layers[reading.get("digest")] = reading.get("completed", 0)
+                        progress(sum(layers.values()))
+        except (OSError, ValueError) as error:
+            print(f"{NEXTCLOUD} curl: {error}", file=sys.stderr)
+            raise Unreachable(DOWN[NEXTCLOUD]) from error
+        if run.returncode or not done:
+            raise Unreachable(OLLAMA_FAILED.format(f"descargar el modelo {model}"))
+
+    def derive(self, model, threads):
+        """Ollama builds the model the connector answers with, from the release's pin with this many threads: its
+        weights, already held at the pin's digest, under a tag of this server alone, so the engine's runner — which
+        counts every CPU it can see unless the model says how many — runs with as many threads as the CPUs the
+        suite may run on."""
+        self._ask_ollama(
+            "POST",
+            "create",
+            {
+                "model": threaded(model),
+                "from": model,
+                "parameters": {"num_thread": threads},
+            },
+            f"crear el modelo {threaded(model)}",
         )
 
     def switch(self, components):
@@ -1683,15 +1662,6 @@ class Suite:
         except OSError:
             return False
 
-    def eurooffice_answers(self):
-        """Whether Euro-Office answers Nextcloud, by its connector's own check: Euro-Office converts a file it fetches
-        from Nextcloud."""
-        try:
-            self.occ("eurooffice:documentserver", "--check")
-            return True
-        except Unreachable:
-            return False
-
 
 class FakeSuite:
     """The in-memory suite of the wizard-API tests, with the name service it claims from."""
@@ -1738,8 +1708,7 @@ class FakeSuite:
     def __init__(self):
         self.in_use = set()  # DEIS codes whose name another installation holds
         # Calls in an outage: the name service's "claim", "release" and "address", "aio" (the mastercontainer), "nextcloud"
-        # (Nextcloud's container), "cacerts" (Nextcloud importing the CAs AIO trusts) and "eurooffice" (Euro-Office, which
-        # does not answer Nextcloud).
+        # (Nextcloud's container) and "steps" (Nextcloud's pending steps of the Suite app).
         self.down = set()
         self.limited = False  # the name service refuses claims over its limits
         self.claims = []  # the DEIS codes the name service gave a name
@@ -1794,7 +1763,12 @@ class FakeSuite:
         )  # the Docker volumes «IA» made, which outlive its container
         self.registry = {}  # what Ollama's registry serves, each model's tag with its digest
         self.pulled = {}  # the models Ollama holds in its volume, each tag with its digest
-        self.pulls = []  # each model Ollama was asked to pull, in turn
+        self.pulls = []  # each model Ollama pulled to the end, in turn
+        self.pull_failures = 0  # the pulls that fail before one succeeds
+        self.switch_failures = 0  # the starts of «IA» that fail before one succeeds
+        self.pull_bytes = (10**8, 2 * 10**9, 9 * 10**9)  # held as a pull goes
+        self.model_needs = {}  # the memory each model needs, in GiB, by its tag
+        self.mute = set()  # the models Ollama holds that give no answer
         self.derives = []  # each model Ollama was asked to build from the pin, in turn: (its tag, its threads)
         self.switched = (
             None  # the optional containers AIO was set to run; every other one is off
@@ -1814,6 +1788,7 @@ class FakeSuite:
         )  # its encryption password, which AIO made, or None
         self.starts = 0  # how often AIO's start button was pressed
         self.stops = 0  # how often the suite's containers were stopped, as the upgrade stops them
+        self.stopped = False  # whether they are down since a stop: until AIO's start, Nextcloud and the proxy with them
         self.states = {}  # what AIO reports per container id: (AIO's name, state: stopped, starting or running)
         self.release = (
             threading.Event()
@@ -1824,9 +1799,7 @@ class FakeSuite:
         # Each installed app's settings, as Nextcloud ships them: Nextcloud's own voice and its Dashboard on.
         self.apps = {
             "core": {},
-            "admin_audit": {},
             "theming": {},
-            "office": {},
             "eurooffice": {},
             **{
                 app: {"enabled": "yes"}
@@ -1859,14 +1832,10 @@ class FakeSuite:
         self.delegated = {}  # the groups each administration class is delegated to
         self.commands = []  # every occ command, by its arguments
         self.imports = []  # the settings each config:import brought
-        self.app_key = ""  # the app key the suite ships; the tests sign their App releases with their own
-        self.app_releases = {}  # GitHub's App releases, by repo, newest first: {tag: {file name: bytes}}
         self.store = set()  # the ids of the apps the open app store offers
         self.unpacked = []  # each app id and tarball unpacked into custom_apps, in turn
         self.api_calls = 0  # the calls to GitHub's API
         self.themes = {}  # each theme folder in Nextcloud's themes folder: its files by their path in it
-        self.cacerts = []  # AIO's folder of trusted CAs: a test build's staging roots; a release has none
-        self.trusted = []  # the CAs of that folder Nextcloud imported
         self.texts_built = []  # each build of the browser's texts: the theme folders and the enabled apps it found
 
     def claim(self, code, name):
@@ -1913,16 +1882,10 @@ class FakeSuite:
         self.published.append(address)
 
     def answers(self, name, address):
-        return self.answering and name == self.domain
-
-    def eurooffice_answers(self):
-        return (
-            not self.down & {"nextcloud", "eurooffice"}
-            and self.apps.get("eurooffice", {}).get("enabled") == "yes"
-        )
+        return self.answering and not self.stopped and name == self.domain
 
     def _outage_guard(self, part="aio"):
-        if part in self.down:
+        if part in self.down or (part == "nextcloud" and self.stopped):
             raise Unreachable(NEXTCLOUD_DOWN if part == "nextcloud" else SUITE_DOWN)
 
     def _signed_in(self):
@@ -1971,6 +1934,9 @@ class FakeSuite:
         """«IA»'s container, as AIO creates and starts it with the settings, or stops and removes it, its volume
         kept."""
         self._outage_guard()
+        if settings is not None and self.switch_failures:
+            self.switch_failures -= 1
+            raise Unreachable(SUITE_DOWN)
         self.ollama = settings
         if settings is None:
             self.states.pop(OLLAMA, None)
@@ -1997,8 +1963,26 @@ class FakeSuite:
         self._ollama_answers()
         return dict(self.pulled)
 
-    def pull(self, model):
+    def model_memory(self, model):
         self._ollama_answers()
+        return self.model_needs[model]
+
+    def answer(self, model):
+        self._ollama_answers()
+        if model in self.mute or model not in self.pulled:
+            raise Unreachable(OLLAMA_FAILED.format(f"responder con el modelo {model}"))
+
+    def remove_model(self, model):
+        self._ollama_answers()
+        del self.pulled[model]
+
+    def pull(self, model, progress):
+        self._ollama_answers()
+        if self.pull_failures:
+            self.pull_failures -= 1
+            raise Unreachable(OLLAMA_FAILED.format(f"descargar el modelo {model}"))
+        for held in self.pull_bytes:
+            progress(held)
         self.pulls.append(model)
         self.pulled[model] = self.registry[model]
 
@@ -2069,6 +2053,7 @@ class FakeSuite:
         self.release.wait()
         if self.dies:
             raise SystemExit  # the thread ends without a word, as the process would
+        self.stopped = False
         self.states = {id_: (name, "running") for id_, (name, _) in self.states.items()}
 
     def stop(self):
@@ -2076,6 +2061,7 @@ class FakeSuite:
         again once they do not run."""
         self._outage_guard()
         self.stops += 1
+        self.stopped = True
         self.states = {id_: (name, "stopped") for id_, (name, _) in self.states.items()}
 
     def update_apps(self, ids):
@@ -2123,11 +2109,15 @@ class FakeSuite:
             )
             return ""
         if args == ("aps_suite:steps",):
+            if "steps" in self.down:
+                raise Unreachable(OCC_FAILED.format("aps_suite:steps"))
+            # The suite app's search step builds the index, as the search apps are on.
+            self.indexed = self.apps.get("fulltextsearch", {}).get("enabled") == "yes"
             return ""
-        if args[0] == "config:app:set" and "--type=array" in args[3:]:
-            value = next(arg for arg in args[3:] if arg.startswith("--value="))
-            self.apps.setdefault(args[1], {})[args[2]] = json.loads(
-                value[len("--value=") :]
+        if args[0] == "config:app:set" and args[3].startswith("--type="):
+            value = args[4].removeprefix("--value=")
+            self.apps.setdefault(args[1], {})[args[2]] = (
+                json.loads(value) if args[3] == "--type=array" else value
             )
             return ""
         if args == ("status", "--output=json"):
@@ -2194,33 +2184,7 @@ class FakeSuite:
                 raise Unreachable(OCC_FAILED.format(" ".join(args)))
             groups.append(args[2])
             return ""
-        if args == ("fulltextsearch:index", "--no-readline"):
-            if (
-                self.apps["fulltextsearch"].get("enabled") != "yes"
-            ):  # a disabled app's commands are not there
-                raise Unreachable(OCC_FAILED.format(" ".join(args)))
-            self.indexed = True
-            return ""
         raise AssertionError(f"the fake suite runs no occ {args}")
-
-    def latest(self, repo):
-        return next(iter(self.app_releases.get(repo, {})), None)
-
-    def releases(self, repo):
-        self.api_calls += 1
-        return list(self.app_releases.get(repo, {}))
-
-    def asset(self, repo, tag, name):
-        """A file the release does not hold fails to download."""
-        if name not in self.app_releases.get(repo, {}).get(tag, {}):
-            raise Unreachable(GITHUB_FAILED.format(name))
-        return self.app_releases[repo][tag][name]
-
-    def unpack(self, app, tarball):
-        self._outage_guard("nextcloud")
-        self.unpacked.append((app, tarball))
-        if self.apps.setdefault(app, {}).get("enabled") == "yes":
-            self.outdated.add(app)
 
     def _theming(self, key, value):
         """Theming's settings as occ theming:config stores them; an image is a file of a placed theme folder."""
@@ -2260,12 +2224,6 @@ class FakeSuite:
                 },
             }
         )
-
-    def trust_cacerts(self):
-        self._outage_guard("nextcloud")
-        if "cacerts" in self.down:
-            raise Unreachable(OCC_FAILED.format("security:certificates:import"))
-        self.trusted = list(self.cacerts)
 
     def secrets(self):
         self._outage_guard()

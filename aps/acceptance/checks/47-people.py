@@ -3,7 +3,8 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """The people the spreadsheet uploaded on «Equipos» (17-install) loaded, in the installed suite: each one not retired
 (48-retire checks those) has an enabled account with their display name and email, and of the groups the install manages
-is in the staff-wide groups, their cargo's and its category's alone, the first administrator in the admin group too.
+is in the staff-wide group, their cargo's, its category's and their Team group alone, the first administrator in the admin
+group too.
 Each logs in at the suite's name, in a browser that trusts the suite's roots alone, with the first password the
 passwords file lists for them; the passwords are masked in the log, never printed."""
 
@@ -44,7 +45,7 @@ people, errors = spreadsheet.read(
 if errors or not people:
     sys.exit(f"«Equipos» loaded no people: {errors}")
 people = [person for person in people if person["user"] not in state.get("retired", [])]
-managed = {*teams.groups(state["centre"]["type"]), ADMINS}
+managed = {*teams.groups(state["centre"]["type"], state.get("teams", [])), ADMINS}
 suite = f"https://{suite_name()}"
 passwords = provisionador_file(FILE)  # never printed
 wrong, first = [], {}
@@ -52,9 +53,10 @@ for person in people:
     info = json.loads(occ(f"user:info {person['user']} --output=json"))
     cargo = person["cargo"]  # 17-install gives everyone a cargo
     wanted = {
-        *teams.staff(cargo),
+        teams.STAFF,
         cargo,
         teams.ROLES[cargo][1],
+        *([person["team"]] if person["team"] else []),
         *([ADMINS] if person["admin"] else []),
     }
     print(
@@ -97,6 +99,7 @@ with chromium() as browser:
             sys.exit(f"logging in as {user} opened a session for {signed_in}")
         context.close()
 print(
-    f"the {len(people)} people the spreadsheet loaded have their accounts in their cargo's and category's groups and "
+    f"the {len(people)} people the spreadsheet loaded have their accounts in their cargo's, category's and Team groups "
+    "and "
     "log in with the first password the passwords file lists"
 )

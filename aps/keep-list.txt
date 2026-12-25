@@ -21,13 +21,20 @@ CONTRIBUTING.md removed: upstream's contributing guide gives way to the org's Co
 .github/workflows/aps-name-service.yml APS name service: the production deployment, from main only
 .github/workflows/aps-name-release.yml APS name release: frees a DEIS code's name and its records
 .github/workflows/aps-pins.yml APS pins: the nightly pull request that moves the app pins of aps/pins.json to the newest signed App releases
+.github/workflows/aps-upstream.yml APS upstream merge: the nightly pull request that brings in AIO's newest patch tag
 .github/workflows/aps-agent-rules.yml the org's shared agent rules check, rendered from APS-Conecta/.github with the block in AGENTS.md
 .github/workflows/aps-voice-check.yml the org's shared voice check, pinned by commit, over the paths that hold text a person reads
 .github/workflows/watchtower-update.yml adds explicit least-privilege workflow permissions to satisfy code-scanning policy
 community-containers/ollama/ «IA»: Ollama, pinned by digest, one request at a time under the memory cap the Provisionador derives, serving the Model's 8192-token context, with the GPU AIO's switches pass
 community-containers/speech/ «IA»: the Speech model, our own image each release pins beside Ollama's, CPU only with its threads capped and under the memory cap the Provisionador derives, on servers with 14 GiB or more; no volume of its own to back up
 community-containers/caddy/caddy.json the reverse proxy is our thin Caddy image, pinned per release, with the name service's acme-dns credential and the ACME directory; Spanish display name
+Containers/mastercontainer/Dockerfile the image ships what «sudo aps-conecta» runs (aps/command/)
+Containers/mastercontainer/start.sh a server already set up starts without internet, so the repair command works then; the service lost-card starts with the others
+Containers/mastercontainer/lost-card.sh at boot, a suite whose graphics card is gone starts again without it
+Containers/mastercontainer/dinit.d/lost-card at boot, a suite whose graphics card is gone starts again without it
 Containers/mastercontainer/headers.Caddyfile AIO's page serves its own fonts: its CSP allows fonts from itself
+Containers/mastercontainer/internal.Caddyfile AIO's page on port 8080 presents the suite's own certificate under the suite's name, where HSTS refuses a self-signed one
+php/domain-validator.php hands that Caddy the suite's certificate, which the Caddy front keeps renewed
 php/containers.json official images pinned by digest to upstream v14.4.3's set; Nextcloud and Borg are our thin images; Spanish display names
 php/containers-schema.json an image_tag may be a sha256 digest pin; a memory_limit caps a container's memory
 php/src/Container/Container.php a container carries its memory_limit
@@ -47,7 +54,7 @@ php/src/Cron/CheckFreeDiskSpace.php AIO's notifications in Spanish, naming «APS
 php/src/Cron/OutdatedNotification.php AIO's notifications in Spanish, naming «APS Conecta Gestión»
 php/src/Cron/UpdateNotification.php AIO's notifications in Spanish, naming «APS Conecta Gestión»
 php/src/Data/ConfigurationManager.php Spanish «APS Conecta Gestión» text on AIO's page
-php/src/Docker/DockerActionManager.php an image_tag that is a sha256 digest is requested as image@digest; a memory_limit, once its placeholder is resolved, caps the container's memory; Spanish «APS Conecta Gestión» text on AIO's page; inside the suite the domain resolves to its reverse proxy; the Caddy front stays up through AIO's night and stops only for its own image update
+php/src/Docker/DockerActionManager.php an image_tag that is a sha256 digest is requested as image@digest; a memory_limit, once its placeholder is resolved, caps the container's memory; Spanish «APS Conecta Gestión» text on AIO's page; inside the suite the domain resolves to its reverse proxy; the Caddy front stays up through AIO's night and stops only for its own image update; a container Docker refuses with the server's graphics card runs without it
 php/templates/already-installed.twig Spanish «APS Conecta Gestión» text on AIO's page
 php/templates/components/container-state.twig Spanish «APS Conecta Gestión» text on AIO's page
 php/templates/containers.twig Spanish «APS Conecta Gestión» text on AIO's page; upstream's switch for the unused Nextcloud major upgrade turned off

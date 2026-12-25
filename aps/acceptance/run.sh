@@ -11,8 +11,9 @@
 # under test —; seed.py leaves the data the night must keep; the previous release's mastercontainer is recreated, by
 # this tree's mastercontainer.sh, under the run-only channel UPGRADE_CHANNEL, which first names the previous release's own
 # master digest in the registry; the channel moves to the candidate's master digest; night.sh runs AIO's nightly job;
-# and check 18-upgrade finds the server on the candidate's images with its data. It is the last check of that run: the
-# one command ran once, so the bundle on the machine stays the previous release's. Either way the machine starts clean.
+# and check 18-upgrade finds the server on the candidate's images with its data; 93-server-setting and 94-nextcloud then
+# run on the upgraded server. Those are that run's last checks: the one command ran once, so the bundle on the machine
+# stays the previous release's. Either way the machine starts clean.
 #
 # With `restore` instead, the run is a restore from a backup onto a new server (#246), a test build's alone: a
 # release's would take another production certificate. The first server is installed to «Listo» on a test centre with
@@ -40,6 +41,7 @@
 #                  whose folder does not exist yet; the check that chooses it adds AIO's key to its authorized_keys
 #   KEPT           on the upgrade path only, a JSON file of where the previous release keeps the suite's data
 #                  (browser.py's layout), as it stood before the upgrade: 18-upgrade finds it unchanged after the night
+#   JOB       the workflow's job, acceptance or restore, which names a test build's centre (centre.py)
 #   RESTORE_ENCRYPTION, RESTORE_PASSWORD
 #                  on the restore path only, for the second server's checks: the first server's backup encryption
 #                  password and the first password of the staff member whose file comes back, held in run.sh alone
@@ -51,7 +53,8 @@
 # Exit 0 passes. A failing check is named in the log, its EVIDENCE gets every container's log and the
 # Provisionador's journal (the name's credential, AIO's passphrase, its secrets and the first passwords blanked out) and
 # the disk usage, and the workflow attaches it to the run. In a test build, the check that has the wizard claim a CI
-# name writes its DEIS code as code= to $GITHUB_OUTPUT first, and the workflow releases it; a release's workflow claims
+# name writes its DEIS code as code= to $GITHUB_OUTPUT first, takes it back when the claim is refused, and the workflow
+# releases what is left; a release's workflow claims
 # a cut establishment's production name before run.sh, the wizard takes that claim, and the workflow releases it.
 # A test build gets a staging certificate and the checks trust the staging roots alone (browser.py); a release's
 # candidate gets a real one, which the system's real roots alone verify.
@@ -303,11 +306,17 @@ if [ -n "$previous" ]; then
   aps/acceptance/night.sh
   failed=()
   check aps/acceptance/checks/18-upgrade.py
+  check aps/acceptance/checks/93-server-setting.py
+  check aps/acceptance/checks/94-nextcloud.py
   [ "${#failed[@]}" -eq 0 ] || { echo "failed: ${failed[*]}"; exit 1; }
   stage=""
   echo "acceptance: the upgrade through AIO's night passed"
   exit 0
 else
+  # A stand-in for an AMD or Intel graphics card, which the suite gives its containers; the VM's kernel has no driver to
+  # make one, so 95-reboot's reboot takes it away.
+  [ -n "$restore" ] || "$MACHINE" 'sudo mkdir /dev/dri && sudo mknod --mode=660 /dev/dri/renderD128 c 1 3 \
+    && sudo chgrp render /dev/dri/renderD128'
   one_command "$TAG"
 fi
 

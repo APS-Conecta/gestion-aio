@@ -19,37 +19,24 @@ import http.client
 import json
 import re
 import sys
-import urllib.parse
 import urllib.request
 from pathlib import Path
 
 MANIFEST = "aps/provisionador/apps.json"
 IMAGE = "aps/images/nextcloud/Dockerfile"
 APPS = "https://apps.nextcloud.com/api/v1/apps.json"
-REGISTRY = "https://ghcr.io"
 PINS = "aps/pins.json"
 IA = {"APS-Conecta/ia": "ia"}  # «IA»'s app is not in the manifest: its id is named here
-FROM = re.compile(r"(?m)^FROM\s+(\S+)")
-MANIFESTS = (
-    "application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json, "
-    "application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json"
-)
+SHIPS = re.compile(r"(?m)^ENV NEXTCLOUD_VERSION=(\S+)$")
 
 
 class Unanswered(Exception):
     """A service the gate asks did not answer; the message names it."""
 
 
-class Unpinned(Exception):
-    """An image a repo file names is not pinned by digest; the message names that file."""
-
-
-def ask(url, service, headers=None):
+def ask(url, service):
     """What `service` serves at the URL; a failure to answer names the service."""
-    request = urllib.request.Request(
-        url,
-        headers={"User-Agent": "aps-conecta-gestion", **(headers or {})},
-    )
+    request = urllib.request.Request(url, headers={"User-Agent": "aps-conecta-gestion"})
     try:
         with urllib.request.urlopen(request, timeout=60) as response:
             return response.read()
@@ -62,56 +49,12 @@ def numbers(version):
     return tuple(int(number) for number in re.findall(r"\d+", version))
 
 
-def nextcloud_version(repo, registry):
-    """The Nextcloud version the release's thin image runs: its base image's own NEXTCLOUD_VERSION, read from the
-    image's config in the registry without pulling the image."""
-    text = (repo / IMAGE).read_text(encoding="utf-8")
-    found = FROM.search(text)
-    if not found or "@" not in found[1]:
-        raise Unpinned(f"{IMAGE}: its base image is not pinned by digest")
-    name, digest = found[1].split("@", 1)
-    # the image's name: past the registry's host, past the tag
-    name = name.split("/", 1)[1].rsplit(":", 1)[0]
-    # the registry's own name, as its token endpoint asks for it
-    service = urllib.parse.urlparse(registry).hostname
-    token = json.loads(
-        ask(
-            f"{registry}/token?scope=repository:{name}:pull&service={service}",
-            "the image registry",
-        )
-    )["token"]
-    auth = {"Authorization": f"Bearer {token}"}
-    manifest = json.loads(
-        ask(
-            f"{registry}/v2/{name}/manifests/{digest}",
-            "the image registry",
-            {**auth, "Accept": MANIFESTS},
-        )
-    )
-    if "manifests" in manifest:  # a list of images: the amd64 one
-        digest = next(
-            entry["digest"]
-            for entry in manifest["manifests"]
-            if entry.get("platform", {}).get("architecture") == "amd64"
-        )
-        manifest = json.loads(
-            ask(
-                f"{registry}/v2/{name}/manifests/{digest}",
-                "the image registry",
-                {**auth, "Accept": MANIFESTS},
-            )
-        )
-    env = json.loads(
-        ask(
-            f"{registry}/v2/{name}/blobs/{manifest['config']['digest']}",
-            "the image registry",
-            auth,
-        )
-    )["config"]["Env"]
-    line = next((line for line in env if line.startswith("NEXTCLOUD_VERSION=")), None)
-    if line is None:
-        raise Unanswered(f"{IMAGE}: its base image names no Nextcloud version")
-    return line.split("=", 1)[1]
+def nextcloud_version(repo):
+    """The Nextcloud version the release's thin image ships, as its Dockerfile names it."""
+    found = SHIPS.search((repo / IMAGE).read_text(encoding="utf-8"))
+    if not found:
+        raise ValueError(f"{IMAGE} names no Nextcloud version")
+    return found[1]
 
 
 def admits(release, version):
@@ -135,12 +78,12 @@ def offered(store, app_id, version):
     )
 
 
-def problems(repo, apps_url, registry):
+def problems(repo, apps_url):
     """One line per pinned app whose id the store offers, for the release's Nextcloud version, above its pin."""
     manifest = json.loads((repo / MANIFEST).read_text(encoding="utf-8"))
     ids = {app["repo"]: app["id"] for app in manifest if "repo" in app} | IA
     pins = json.loads((repo / PINS).read_text(encoding="utf-8"))
-    version = nextcloud_version(repo, registry)
+    version = nextcloud_version(repo)
     store = json.loads(ask(apps_url, "the app store"))
     found = []
     for pinned, tag in pins.items():
@@ -159,21 +102,13 @@ def main():
     parser.add_argument(
         "--apps-url", default=APPS, help="where the app store's list is asked"
     )
-    parser.add_argument(
-        "--registry",
-        default=REGISTRY,
-        help="the image registry the base image lives in",
-    )
     args = parser.parse_args()
     try:
-        found = problems(Path(args.repo), args.apps_url, args.registry)
-    except Unpinned as unpinned:
-        print(f"store: {unpinned}")
-        return 2
+        found = problems(Path(args.repo), args.apps_url)
     except Unanswered as outage:
         found = [str(outage)]
     except (OSError, ValueError, KeyError, TypeError) as error:
-        found = [f"the store's answer does not read: {error!r}"]
+        found = [f"an input of the gate does not read: {error!r}"]
     if found:
         print("store:\n" + "\n".join(found))
         return 1
