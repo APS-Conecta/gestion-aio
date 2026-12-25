@@ -1,0 +1,1 @@
+Administración: Con «sudo aps-conecta abrir» abres la página de AIO por 30 minutos desde cualquier computador, con la suite funcionando o detenida. El comando te da un enlace que solo sirve para esa vez, y la página te pide la frase de contraseña de AIO como siempre. Se cierra sola; para cerrarla antes, usa «sudo aps-conecta cerrar».

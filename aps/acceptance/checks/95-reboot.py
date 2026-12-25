@@ -9,7 +9,8 @@ mounted from the same disks as before, the suite answers at its name and the fil
 archive holds that file and AIO's database dump but nothing of the home of «IA»'s Recordings account, where a Piece's
 Recording and Transcript were placed before the backup (APS-Conecta/ia ADR 0005), while it holds the same Piece placed
 in a home whose name only begins like it. The graphics card run.sh stands in for goes with the reboot: Nextcloud's
-container had it, and the suite and AIO's page come back without it. With «IA» on (17-install ticks it), an Edition is
+container had it, and the suite and AIO's page come back without it; the page «sudo aps-conecta abrir» opened before the
+reboot stays closed after it. With «IA» on (17-install ticks it), an Edition is
 written when the machine reboots: the check opens a daily Bulletin's Edition in a test Off hours window, lets its first
 Readings finish, then ends the window so the Run stops between two steps with no task in flight (a task running at the
 reboot would wait out its stuck time), and the reboot interrupts it there; once the suite answers again the Model
@@ -46,6 +47,8 @@ from browser import (
     suite_name,
 )
 from steps.local_ai import MINIMUM_SERVER_GIB
+
+from command import answers_at, open_page
 
 USER, FILE = "prueba.reinicio", "reinicio.txt"
 BODY = b"Guardado antes de reiniciar el servidor.\n"
@@ -285,6 +288,9 @@ if not card():
     sys.exit("AIO did not give Nextcloud's container the graphics card of run.sh")
 mounted = f"sudo findmnt --noheadings --output UUID,TARGET --target {destination}"
 backup_disk = machine(mounted)
+opened = open_page()["localhost"].port
+if not answers_at(opened):
+    sys.exit("«sudo aps-conecta abrir» left nothing that answers before the reboot")
 boot = machine(f"cat {BOOT_ID}").strip()
 machine(f"sudo test -f {folder}/{USER}/files/{FILE}")
 print(
@@ -309,6 +315,8 @@ machine(
     "curl --silent --insecure --max-time 30 --output /dev/null https://127.0.0.1:8080/"
 )
 print("without its graphics card the server starts the suite and AIO's page")
+if answers_at(opened):
+    sys.exit("the page «sudo aps-conecta abrir» opened still answers after the reboot")
 print(
     f"after the reboot {held[0]} is mounted at {held[1]} again, the backups' disk at {backup_disk.split()[1]}, the "
     f"suite answers at {suite} and {FILE} is there"
