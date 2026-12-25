@@ -110,8 +110,9 @@ The person who runs the install.
 **Repair command** (comando de reparación, `sudo aps-conecta`):
 The one command the installer leaves on the server: it says whether the suite, its address, its disks and its last
 backup are well, and offers a restart, unless the night or the start without the server's graphics card has the suite
-already. With `disco` it prepares a new Backup disk. The server keeps only its launcher; what it runs ships in the
-mastercontainer's image.
+already. With `disco` it prepares a new Backup disk. With `abrir` it opens AIO's page to the server's network for 30
+minutes, on a free port and only for whoever has the link it prints; `cerrar` closes it before. The server keeps only its
+launcher; what it runs ships in the mastercontainer's image.
 
 **Provisionador**:
 The single web wizard that runs the install, opened through the one-time link. A test build's first asks «Instalación

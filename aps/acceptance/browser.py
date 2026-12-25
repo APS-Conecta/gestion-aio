@@ -187,10 +187,11 @@ def aio_file(name):
     )
 
 
-def aio_certificate():
-    """AIO's own :8080 certificate, as the machine serves it to itself, for a check to pin."""
+def aio_certificate(address="127.0.0.1:8080"):
+    """AIO's own :8080 certificate, or another of the machine's own ones, as it serves it to itself at `address`, for a
+    check to pin."""
     return machine(
-        "openssl s_client -connect 127.0.0.1:8080 -noservername < /dev/null 2> /dev/null | openssl x509"
+        f"openssl s_client -connect {address} -noservername < /dev/null 2> /dev/null | openssl x509"
     )
 
 
