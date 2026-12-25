@@ -21,7 +21,8 @@
 # release's would take another production certificate. The first server is installed to «Listo» on a test centre with
 # the staff's files on the second disk and the backup on the runner (15-wizard, then restore/back-up.py, which stores a
 # staff member's file and has AIO back up); a fresh VM then takes its place, the one command runs, and only the restore's
-# checks run, from aps/acceptance/restore/ but 15-wizard: restore/aio-restore.py restores on AIO's first-run page,
+# checks run, from aps/acceptance/restore/ but 15-wizard: restore/open-copies.py opens the first server's copies from a
+# disk in the wizard and leaves the server as it was; restore/aio-restore.py restores on AIO's first-run page,
 # 15-wizard chooses the same centre, whose name «Dirección» takes back, and restore/restored.py walks the wizard to
 # «Listo», whose «Instalar» starts the restored suite, and finds the file back. Both VMs have one MAC address, and the
 # DHCP server ignores the client identifier each VM's new machine-id makes, so the second takes the first's lease.
@@ -354,7 +355,8 @@ stage=""
 failed=()
 checks=(aps/acceptance/checks/*)
 [ -z "$restore" ] \
-  || checks=(aps/acceptance/restore/aio-restore.py aps/acceptance/checks/15-wizard.py aps/acceptance/restore/restored.py)
+  || checks=(aps/acceptance/restore/open-copies.py aps/acceptance/restore/aio-restore.py
+    aps/acceptance/checks/15-wizard.py aps/acceptance/restore/restored.py)
 for check in "${checks[@]}"; do
   name="$(basename "${check%.*}")"
   [ "$name" != 18-upgrade ] || continue  # the upgrade path runs it; a clean machine has no upgrade

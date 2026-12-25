@@ -17,6 +17,7 @@ import threading
 import unittest
 from pathlib import Path
 from typing import ClassVar
+from unittest import mock
 
 GATES = Path(__file__).resolve().parent
 REPO = GATES.parents[1]
@@ -1129,9 +1130,9 @@ class AioStartAnswer(unittest.TestCase):
     once AIO writes another text, the gates fail instead of the install's log going quiet."""
 
     def test_aio_writes_before_each_image_download_the_text_the_suite_port_reads(self):
-        text = runpy.run_path(str(REPO / "aps" / "provisionador" / "suite.py"))[
-            "DOWNLOADING"
-        ]
+        port = REPO / "aps" / "provisionador" / "suite.py"
+        with mock.patch("sys.path", [str(port.parent), *sys.path]):
+            text = runpy.run_path(str(port))["DOWNLOADING"]
         pull = (REPO / "php" / "src" / "Docker" / "DockerActionManager.php").read_text(
             encoding="utf-8"
         )
