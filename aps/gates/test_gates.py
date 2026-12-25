@@ -1142,6 +1142,239 @@ class AioStartAnswer(unittest.TestCase):
         )
 
 
+class LostCard(unittest.TestCase):
+    """The suite without the graphics card AIO gave it, once the card or its driver is gone: AIO's own code over a
+    stand-in for Docker, and the mastercontainer's service at boot over fake commands."""
+
+    # AIO's DockerActionManager with its settings and Docker's API stood in for. Docker refuses what `refused` names
+    # ("create", "start") to a container that asks for the card, or to any when `always`. It prints each call, with
+    # whether that container asks for the card, then the error AIO ends with, if any.
+    PHP = r"""
+namespace GuzzleHttp { class Client { public function __construct(array $options) {} } }
+namespace GuzzleHttp\Exception {
+    class RequestException extends \RuntimeException {
+        public function getResponse() { return $this; }
+        public function getBody() { return $this; }
+        public function getContents() { return $this->getMessage(); }
+    }
+}
+namespace Psr\Http\Message { interface ResponseInterface {} }
+namespace AIO\Data {
+    class ConfigurationManager {
+        public bool $nextcloudEnableDriDevice;
+        public string $driDeviceGid = '44';
+        public bool $enableNvidiaGpu;
+        public function __construct() {
+            $this->nextcloudEnableDriDevice = $this->enableNvidiaGpu = \Docker::$case['given'];
+        }
+        public function setAioVariables(array $variables): void {}
+        public function replaceEnvPlaceholders(string $text): string { return $text; }
+    }
+}
+namespace {
+    [, $root, $case] = $argv;
+    spl_autoload_register(fn($name) => require $root . '/php/src/' . strtr(substr($name, 4), '\\', '/') . '.php');
+    ini_set('error_log', '/dev/null');
+    final class Docker {
+        public static array $case;
+        public static bool $card = false;
+    }
+    Docker::$case = json_decode($case, true);
+    readonly class Aio extends AIO\Docker\DockerActionManager {
+        protected function sendHttpRequest(string $method, string $url, array $options = []): Psr\Http\Message\ResponseInterface {
+            $call = $method === 'DELETE' ? 'delete' : (str_ends_with($url, '/start') ? 'start' : 'create');
+            if ($call === 'create') {
+                $host = $options['json']['HostConfig'];
+                Docker::$card = isset($host['Runtime']) || isset($host['DeviceRequests']) || isset($host['GroupAdd'])
+                    || in_array('/dev/dri', array_column($host['Devices'] ?? [], 'PathOnHost'), true);
+            }
+            echo $call, $call !== 'delete' && Docker::$card ? ' with the card' : '', "\n";
+            if (in_array($call, Docker::$case['refused'], true) && (Docker::$card || Docker::$case['always'])) {
+                throw new GuzzleHttp\Exception\RequestException('refused', 500);
+            }
+            return new class implements Psr\Http\Message\ResponseInterface {};
+        }
+    }
+    $new = fn(string $class) => (new ReflectionClass($class))->newInstanceWithoutConstructor();
+    $aio = new Aio(new AIO\Data\ConfigurationManager(), $new(AIO\ContainerDefinitionFetcher::class),
+        $new(AIO\Docker\DockerHubManager::class), $new(AIO\Docker\GitHubContainerRegistryManager::class));
+    $container = new AIO\Container\Container('nextcloud-aio-ollama', 'IA', 'ollama', 'unless-stopped', 0,
+        new AIO\Container\ContainerPorts(), '', new AIO\Container\ContainerVolumes(),
+        new AIO\Container\ContainerEnvironmentVariables(), [], '', Docker::$case['devices'], Docker::$case['nvidia'], [], [],
+        0, false, [], [], false, [], true, 'latest', new AIO\Container\AioVariables(), '', false, $aio);
+    try {
+        $aio->CreateContainer($container);
+        $aio->StartContainer($container);
+    } catch (Exception $e) {
+        echo $e->getMessage(), "\n";
+    }
+}
+"""
+
+    def aio(
+        self, *refused, devices=("/dev/dri",), nvidia=False, always=False, given=True
+    ):
+        """What AIO asks of Docker, and says, for a container with these devices; `given`, whether AIO's own settings
+        have the server's card."""
+        case = {
+            "given": given,
+            "refused": refused,
+            "devices": devices,
+            "nvidia": nvidia,
+            "always": always,
+        }
+        r = subprocess.run(
+            ["php", "-r", self.PHP, "--", str(REPO), json.dumps(case)],
+            capture_output=True,
+            check=False,
+            text=True,
+        )
+        self.assertEqual((r.returncode, r.stderr), (0, ""), r.stdout)
+        return r.stdout.splitlines()
+
+    def test_a_container_docker_does_not_start_with_the_card_starts_without_it(self):
+        for card in ({}, {"devices": (), "nvidia": True}, {"nvidia": True}):
+            with self.subTest(card):
+                self.assertEqual(
+                    self.aio("start", **card),
+                    [
+                        "create with the card",
+                        "start with the card",
+                        "delete",
+                        "create",
+                        "start",
+                    ],
+                )
+
+    def test_a_container_docker_does_not_create_with_the_card_is_made_without_it(self):
+        # as Docker answers once the NVIDIA Container Toolkit is removed
+        self.assertEqual(
+            self.aio("create", devices=(), nvidia=True),
+            ["create with the card", "create", "start"],
+        )
+
+    def test_the_card_stays_while_docker_takes_it(self):
+        self.assertEqual(self.aio(), ["create with the card", "start with the card"])
+
+    def test_a_refusal_the_card_does_not_explain_is_still_an_error(self):
+        self.assertEqual(
+            self.aio("start", always=True),
+            [
+                "create with the card",
+                "start with the card",
+                "delete",
+                "create",
+                "start",
+                "Could not start container nextcloud-aio-ollama: refused",
+            ],
+        )
+        for no_card in ({"devices": ("/dev/fuse",)}, {"nvidia": True, "given": False}):
+            with self.subTest(no_card):
+                self.assertEqual(
+                    self.aio("start", always=True, **no_card),
+                    [
+                        "create",
+                        "start",
+                        "Could not start container nextcloud-aio-ollama: refused",
+                    ],
+                )
+
+    def boot(self, *containers, night=False, made=True):
+        """What the mastercontainer's service runs through AIO at boot, over the containers that do not run, each as its
+        start's error and what it asks for; `made`, whether the mastercontainer started before."""
+        with tempfile.TemporaryDirectory() as folder:
+            tmp = Path(folder)
+            text = (REPO / "Containers/mastercontainer/lost-card.sh").read_text(
+                encoding="utf-8"
+            )
+            for path, count, there in (
+                ("/mnt/docker-aio-config/data/daily_backup_running", 1, night),
+                ("/made", 2, made),
+            ):
+                self.assertEqual(text.count(path), count, path)
+                own = tmp / Path(path).name
+                text = text.replace(path, str(own))
+                if there:
+                    own.touch()
+            (tmp / "lost-card.sh").write_text(text, encoding="utf-8")
+            template = (
+                "{{if .State.Error}}{{range .HostConfig.DeviceRequests}}{{.Driver}} {{end}}"
+                "{{range .HostConfig.Devices}}{{.PathOnHost}} {{end}}{{end}}"
+            )
+            stopped = "ps --all --quiet --filter name=nextcloud-aio- --filter status=created --filter status=exited"
+            shown = "\n".join(asked if error else "" for error, asked in containers)
+            (tmp / "bin").mkdir()
+            for name, body in (
+                (
+                    "docker",
+                    f"""case "$*" in
+{shlex.quote(stopped)}) echo {" ".join("c" * len(containers))} ;;
+{shlex.quote(f"inspect --format {template}")}" c"*) printf "%s\\n" {shlex.quote(shown)} ;;
+*) echo "fake: unexpected call: $*" >&2 ;;
+esac""",
+                ),
+                ("su-exec", f'printf "%s\\n" "$*" >> {tmp}/calls'),
+            ):
+                (tmp / "bin" / name).write_text(f"#!/bin/sh\n{body}\n")
+                (tmp / "bin" / name).chmod(0o755)
+            (tmp / "calls").touch()
+            r = subprocess.run(
+                ["bash", str(tmp / "lost-card.sh")],
+                env={"PATH": f"{tmp / 'bin'}:{os.environ['PATH']}"},
+                capture_output=True,
+                check=False,
+                text=True,
+            )
+            self.assertEqual((r.returncode, r.stderr), (0, ""), r.stdout)
+            self.assertTrue((tmp / "made").exists())
+            return [
+                call.removeprefix("www-data php /var/www/docker-aio/php/src/Cron/")
+                for call in (tmp / "calls").read_text().splitlines()
+            ]
+
+    def test_a_boot_without_the_card_starts_the_suite_again_once(self):
+        for asked in ("/dev/dri", "nvidia"):
+            with self.subTest(asked):
+                self.assertEqual(
+                    self.boot(("", ""), ("gone", asked)),
+                    ["StopContainers.php", "StartContainers.php"],
+                )
+
+    def test_a_night_the_boot_cut_short_goes_on_and_starts_the_suite_itself(self):
+        """It waits for Apache, and Apache for the Nextcloud that did not start: stopping them is enough."""
+        self.assertEqual(
+            self.boot(("gone", "/dev/dri"), night=True), ["StopContainers.php"]
+        )
+
+    def test_a_boot_with_nothing_to_mend_leaves_the_suite_alone(self):
+        lost = ("gone", "/dev/dri")
+        for name, stopped, made in (
+            ("every container runs", (), True),
+            ("a person stopped the suite", (("", "/dev/dri"),), True),
+            ("another failure", (("no network", "/dev/fuse"),), True),
+            ("no card, whatever Docker's own runtime", (("no network", ""),), True),
+            ("the wizard or the night just made it", (lost,), False),
+        ):
+            with self.subTest(name):
+                self.assertEqual(self.boot(*stopped, made=made), [])
+
+    def test_the_mastercontainer_runs_that_service(self):
+        folder = REPO / "Containers/mastercontainer"
+        start = (folder / "start.sh").read_text(encoding="utf-8").splitlines()[-1]
+        self.assertTrue(start.startswith("exec dinit "), start)
+        self.assertEqual(
+            set(start.split(" --container ")[1].split()),
+            {path.name for path in (folder / "dinit.d").iterdir()},
+        )
+        service = (folder / "dinit.d/lost-card").read_text(encoding="utf-8")
+        for line in (
+            "type = scripted",
+            "command = /lost-card.sh",
+            "start-timeout = 0",
+        ):  # dinit's own limit, a minute, would cut it between the stop and the start
+            self.assertIn(line, service.splitlines())
+
+
 DEIS = GATES.parent / "provisionador" / "deis.py"
 HEADER = "codigo,tipo,nombre,direccion,comuna_codigo,comuna,region_codigo,region,servicio_salud,dependencia,latitud,longitud\n"
 
@@ -2457,12 +2690,13 @@ class BootstrapRefusals(unittest.TestCase):
             any(call.startswith("curl -fsSL --retry 3 -o ") for call in calls), calls
         )
 
-    def test_a_server_with_render_devices_hands_them_to_the_mastercontainer_for_aio_to_pass_on(
+    def test_a_server_with_render_devices_mounts_their_folder_in_the_mastercontainer(
         self,
     ):
+        """As a folder, which AIO reads to pass the card on: Docker would not start one whose device is gone."""
         run = self.RUN.replace(
             f" {self.IMAGE}:{self.CHANNEL}",
-            f" --device @DIR@/dri {self.IMAGE}:{self.CHANNEL}",
+            f" --volume @DIR@/dri:@DIR@/dri:ro {self.IMAGE}:{self.CHANNEL}",
         )
         answers = {
             self.INSPECT: (1, ""),
@@ -2485,8 +2719,8 @@ class BootstrapRefusals(unittest.TestCase):
         runs = [call for call in calls if call.startswith("docker run ")]
         self.assertEqual(len(runs), 1, calls)
         self.assertTrue(
-            runs[0].endswith(f"/dri {self.IMAGE}:{self.CHANNEL}")
-            and " --device " in runs[0],
+            runs[0].endswith(f"/dri:ro {self.IMAGE}:{self.CHANNEL}")
+            and " --device " not in runs[0],
             runs,
         )
 
