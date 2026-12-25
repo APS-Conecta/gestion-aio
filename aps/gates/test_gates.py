@@ -1747,6 +1747,46 @@ class TestEstablishmentsGate(unittest.TestCase):
         )
 
 
+class TunnelRecipeGate(unittest.TestCase):
+    """aps/gates/tunnel-recipe.py: the console that prints the One-time link prints the SSH tunnel recipe."""
+
+    PROVISIONADOR = "aps/provisionador/provisionador.py"
+    BOOTSTRAP = "aps/bootstrap/install.sh"
+
+    def gate(self, rel=None, old=None, new=None):
+        """The gate on the committed files, `old` in `rel` planted as `new`."""
+        texts = {
+            name: (REPO / name).read_text(encoding="utf-8")
+            for name in (self.PROVISIONADOR, self.BOOTSTRAP)
+        }
+        if rel is not None:
+            self.assertEqual(texts[rel].count(old), 1, f"{rel} holds {old!r} once")
+            texts[rel] = texts[rel].replace(old, new)
+        repo = Repo(texts)
+        try:
+            return run_gate("tunnel-recipe.py", repo)
+        finally:
+            repo.close()
+
+    def test_the_committed_tree_passes(self):
+        code, out = self.gate()
+        self.assertEqual(code, 0, out)
+
+    def test_a_link_printed_without_the_recipe_fails(self):
+        code, out = self.gate(
+            self.PROVISIONADOR,
+            'print(tunnel.recipe(server["port"], f"/#{code}"))',
+            "pass",
+        )
+        self.assertEqual(code, 1, out)
+        self.assertIn("without the SSH tunnel recipe", out)
+
+    def test_a_bootstrap_that_prints_its_own_link_fails(self):
+        code, out = self.gate(self.BOOTSTRAP, 'provisionador.py" link', 'x.py"')
+        self.assertEqual(code, 1, out)
+        self.assertIn("does not print the One-time link through", out)
+
+
 class DockerPackages(unittest.TestCase):
     """aps/bootstrap/install.sh: Docker's packages for a system, as its docker_repo names them. A derivative takes the
     Ubuntu or Debian release it is built on, as its own codename has no packages."""

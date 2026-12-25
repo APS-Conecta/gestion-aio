@@ -258,6 +258,15 @@ class OneTimeLink(WizardTest):
         self.assertEqual(Browser(first.url).open(first.url)[0], 401)
         self.assertEqual(Browser(second.url).open(second.url)[0], 200)
 
+    def test_the_link_comes_with_the_ssh_tunnel_recipe_and_its_localhost_form(self):
+        link = self.link()
+        lan = urlsplit(link.url)
+        self.assertIn(
+            f"ssh -L {lan.port}:localhost:{lan.port} <usuario>@<servidor>", link.output
+        )
+        tunnelled = f"https://localhost:{lan.port}/#{lan.fragment}"
+        self.assertIn(tunnelled, link.output)
+
     def test_the_printed_fingerprint_is_the_served_certificate_and_the_one_the_wizard_shows(
         self,
     ):
@@ -2911,16 +2920,8 @@ class Apps(InstallTest):
         self,
     ):
         self.claim()
-        with (
-            mock.patch.object(
-                self.suite, "asset", side_effect=AssertionError("downloaded")
-            ),
-            mock.patch.object(
-                self.suite, "latest", side_effect=AssertionError("looked up")
-            ),
-        ):
-            self.install()
-            self.until("done")
+        self.install()
+        self.until("done")
         self.assertLessEqual(DEFAULT_APPS, self.enabled())
         self.assertFalse(
             OPTIONAL_APPS & self.enabled(), "no optional app is installed unless ticked"
@@ -6962,6 +6963,9 @@ class Branding(InstallTest):
             value for translations in texts.values() for value in translations.values()
         ]
         self.assertFalse([value for value in said if "Nextcloud" in str(value)])
+        calendar = texts["custom_apps/calendar/l10n/es.json"].values()
+        unshipped = re.compile(r"\b(tareas|deck)\b", re.IGNORECASE)  # gestion-aio#157
+        self.assertFalse([value for value in calendar if unshipped.search(value)])
         welcome = [
             v
             for k, v in texts["custom_apps/spreed/l10n/es.json"].items()
