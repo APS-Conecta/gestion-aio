@@ -1,0 +1,1 @@
+Administración: El modelo de voz de «IA» cambia de motor y se equivoca en menos palabras. Usa cerca de un 40 % más de procesador, y aun así transcribe unas 6 veces más rápido de lo que dura el audio.

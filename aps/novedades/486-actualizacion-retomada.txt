@@ -1,0 +1,1 @@
+Administración: Si una actualización falla y ejecutas el instalador de una versión más nueva, la suite se inicia de nuevo por sí sola y no queda detenida.

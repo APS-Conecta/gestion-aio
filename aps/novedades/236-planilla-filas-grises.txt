@@ -1,0 +1,1 @@
+Administración: En una instalación nueva, la planilla del personal parte con una fila gris por cada cuenta de cargo, y ninguna otra persona puede llevar el cargo de esas filas.

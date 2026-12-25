@@ -98,6 +98,9 @@ LINK_REFUSED = (
     "comando de instalación en el servidor."
 )
 NO_CENTRE = "Elige primero el centro en «Centro»."
+NO_TEAMS = (
+    "Guarda primero los equipos en «Equipos»: la planilla trae sus cuentas de cargo."
+)
 IN_USE = (
     "La dirección {} ya está en uso por otra instalación. Si este establecimiento ya tenía una instalación, "
     "APS Conecta puede liberarla; después presiona «Reintentar»."
@@ -165,10 +168,16 @@ def declared_teams(state):
     return state["teams"] if "teams" in state else teams.declare([], [])
 
 
+def teams_saved(state):
+    """Whether the teams the planilla is made from are the operator's: saved on «Equipos», or kept by «Instalar»."""
+    return "teams" in state or "install" in state
+
+
 def plan(state):
     """The teams «Equipos» declared and, once the centre is chosen, what follows from them, named for its type: the
     cargo accounts, the groups by id, which name each person's cargo, the people the uploaded spreadsheet loads or its
-    errors, and the usernames retired with «Retirar»; as «Equipos» and «Revisar» show them."""
+    errors, and the usernames retired with «Retirar»; as «Equipos» and «Revisar» show them. A spreadsheet an earlier
+    release took lacks the mark `one_holder`: a person it gave a cargo account's cargo keeps it until the next upload."""
     declared, centre, retired = (
         declared_teams(state),
         state.get("centre"),
@@ -184,7 +193,11 @@ def plan(state):
             "retired": retired,
         }
     loaded, errors = spreadsheet.read(
-        state.get("spreadsheet"), declared, centre["type"], retired
+        state.get("spreadsheet"),
+        declared,
+        centre["type"],
+        retired,
+        state.get("one_holder", False),
     )
     return {
         "teams": declared,
@@ -406,8 +419,9 @@ class Provisionador:
         return centre and {"name": self.name(centre["code"]), "claimed": False}
 
     def shown(self, state):
-        """The plan as «Equipos» and «Revisar» show it, with the people a corrected spreadsheet drops though the install
-        made their account, by username and name: «Reintentar» retires them."""
+        """The plan as «Equipos» and «Revisar» show it, with whether its teams are saved, which the planilla waits for,
+        and the people a corrected spreadsheet drops though the install made their account, by username and name:
+        «Reintentar» retires them."""
         found, centre = plan(state), state.get("centre")
         made = (
             people.made(self.state.dir, declared_teams(state), centre["type"])
@@ -417,6 +431,7 @@ class Provisionador:
         listed = {person["user"] for person in found["people"]}
         return {
             **found,
+            "teams_saved": teams_saved(state),
             "dropped": [
                 {"user": user, "name": name}
                 for user, name in made.items()
@@ -436,7 +451,7 @@ class Provisionador:
         gpu = self.suite.gpu()
         shown = {
             "chosen": bool(state.get("ai")),
-            "gpu": local_ai.FOUND[gpu],
+            "gpu": local_ai.FOUND[local_ai.vendor(gpu)],
             "fits": local_ai.fits(hardware),
         }
         if shown["fits"]:
@@ -715,12 +730,14 @@ class Provisionador:
             return 200, self.shown(s)
 
     def get_spreadsheet(self, query, body):
-        """GET /api/spreadsheet: the blank people workbook, built for the centre's type once it is chosen, for the
-        operator to fill in: its file name and its bytes, base64."""
+        """GET /api/spreadsheet: the blank people workbook, built for the centre's type once it is chosen and for the
+        teams once «Equipos» is saved, for the operator to fill in: its file name and its bytes, base64."""
         state = self.state.read()
         centre = state.get("centre")
         if centre is None:
             return 409, {"error": NO_CENTRE}
+        if not teams_saved(state):
+            return 409, {"error": NO_TEAMS}
         workbook = spreadsheet.template(centre["type"], declared_teams(state))
         return 200, {
             "file": spreadsheet.FILE,
@@ -744,6 +761,7 @@ class Provisionador:
                 return 409, {"error": PEOPLE_KEPT}
             before = declared(s)
             s["spreadsheet"] = uploaded
+            s["one_holder"] = True
             reopen(s, before)
             return 200, self.shown(s)
 
@@ -1233,8 +1251,9 @@ def upgrade(suite, state, version):
     """The one command's upgrade of an installed server (install.sh calls it once the new release's bundle and
     mastercontainer are in place): the suite's containers stop, for AIO's page lets its forms be posted again only
     while they do not run, and every install step but an owned one is set to run again, so the Provisionador the
-    bootstrap restarts resumes the install by itself and «Listo» follows as at the first install. An install still
-    under way — one the bootstrap cut short, or a wizard not yet closed — needs no reconcile: the resumed
+    bootstrap restarts resumes the install by itself and «Listo» follows as at the first install. So does an upgrade
+    that finds an unfinished one, whichever steps that one left green, for the stop takes down what they started. A
+    first install still under way, or a wizard not yet closed at «Listo», needs no reconcile: the resumed
     Provisionador carries it on as it is. Either way, a people spreadsheet kept as its text, as earlier releases kept
     it, is kept as its rows, an empty one as none; and a team list saved before «Equipos» made the unidades editable,
     which holds none, gains the standard unidades those releases gave every server, once: every save since, and this
@@ -1254,11 +1273,9 @@ def upgrade(suite, state, version):
             s["teams"] += teams.declare([], [])
         s["unidades_editable"] = True
     data = state.read()
-    install = data.get("install")
-    if install and install.get("upgrade") and not install.get("listo"):
-        suite.stop()  # a cut-short upgrade: stop the suite again, in case it came back up
-        return
-    if not install or not install.get("listo") or not data.get("closed"):
+    install = data.get("install", {})
+    # Closed at «Listo», or an unfinished upgrade.
+    if not (data.get("closed") if install.get("listo") else install.get("upgrade")):
         return  # an install still under way: the resumed Provisionador carries it on
     suite.stop()
     with state.change() as s:

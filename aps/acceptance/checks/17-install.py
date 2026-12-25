@@ -5,7 +5,7 @@
 «Dirección» goes on to «Equipos», where the operator types the sectors, the programs and the unidades — the list
 starts with the standard five, and the operator removes one the centre lacks (Dental) and adds one it has
 (Vacunatorio) — and sees the team each becomes, with the fixed private Dirección and Subdirección among them,
-downloads the people workbook, uploads the people as Excel saves a CSV, then in a workbook made from the downloaded one,
+downloads the people workbook, which waits for them, uploads the people as Excel saves a CSV, then in the downloaded workbook, its grey rows kept,
 and each time sees the people the install will create with their cargos, on a page in the brand fonts with no console
 error and no content-security-policy violation, then to «Almacenamiento», which lists the system disk and the machine's
 second disk, ext4 and not mounted: the staff's files go to the second disk, which has the most free space, and the
@@ -83,6 +83,7 @@ from wizard import (
     CSV,
     DECLARED,
     LISTO_WITHIN,
+    SECTORS,
     declare_teams,
     fresh_link,
     other_computer,
@@ -121,6 +122,31 @@ def whole(page, path):
     page.set_viewport_size({**window, "height": max(window["height"], grown)})
     page.screenshot(path=path)
     page.set_viewport_size(window)
+
+
+def planilla_waits(page):
+    """«Descargar la planilla» waits until «Equipos» is saved: «Guardar los equipos» with nothing typed enables it, and
+    while a newer change is not saved the answer to an older save neither enables it nor says the teams are saved."""
+    download, status = page.locator("#people-template"), page.locator("#teams-status")
+    expect(download).to_be_disabled()
+    page.click("#teams-save")
+    expect(download).to_be_enabled()
+    expect(status).to_have_text("Los equipos quedaron guardados.")
+    held = []
+    page.route("**/api/teams", lambda route: held.append(route))
+    for typed in (SECTORS[0], "\n".join(SECTORS)):
+        with page.expect_request("**/api/teams"):
+            page.fill("#sectors", typed)
+    held[0].continue_()
+    expect(
+        page.locator("#teams strong", has_text=DECLARED[0]["name"])
+    ).to_be_visible()  # the page took the older answer
+    expect(download).to_be_disabled()
+    expect(status).not_to_contain_text("guardados")
+    held[1].continue_()
+    expect(download).to_be_enabled()
+    expect(status).to_contain_text("guardados")
+    page.unroute("**/api/teams")
 
 
 def red(page):
@@ -215,6 +241,7 @@ with (
     page.goto(link)
     page.click("#continue")
     expect(page.get_by_role("heading", name="Equipos")).to_be_visible()
+    planilla_waits(page)
     declare_teams(page)
     workbook = people_workbook(page)
     for file, kind, data in (
