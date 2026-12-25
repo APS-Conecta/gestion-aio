@@ -19,7 +19,7 @@ from pathlib import Path
 
 import extract
 import legacy
-from extract import OFFICE, OLE2, NeedsOcr, Unreadable, plain
+from extract import OLE2, NeedsOcr, Unreadable, plain
 from reader import MAX_BYTES
 
 BLOCKS = {
@@ -94,7 +94,7 @@ def single(path, name, ocr_pages, progress):
         return mail(path)[0], False
     with open(path, "rb") as file:
         old = file.read(len(OLE2)) == OLE2
-    if old and kind not in OFFICE:
+    if old:
         return legacy.read(path), False
     return extract.read(path, name, ocr_pages, progress)
 

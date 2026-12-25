@@ -1,15 +1,21 @@
 # SPDX-FileCopyrightText: 2026 APS Conecta
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""Word and Excel files from 97 to 2003, for the reader's parser. Ported from Findling's readers (`legacy_doc.py` and
-`legacy_xls.py` in street1983nk/nextcloud-search@fdb6c1b, AGPL-3.0). Its checks on the container's chains are left
-out: a file that never ends, or fills the memory, is ended by reader.py."""
+"""Word and Excel files from 97 to 2003, for the reader's parser. The Word reader is ported from Findling's
+(`legacy_doc.py` in street1983nk/nextcloud-search@fdb6c1b, AGPL-3.0). olefile alone reads the container: it follows no
+chain past the file's own size."""
 
+import json
 import re
+import signal
 import struct
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
 
 import olefile
-import xlrd
-from extract import MAX_CELLS, Unreadable, plain
+from extract import MAX_CELLS, OLE2, PAGE_SECONDS, Unreadable, plain
+from reader import MAX_ANSWER
 
 # A Word piece of one byte a character is Latin-1 but for these ([MS-DOC] 2.9.73), which are Windows-1252's.
 SPECIAL = {
@@ -25,17 +31,25 @@ CONTROLS = dict.fromkeys(set(range(0x20)) - {0x09, 0x0A}) | str.maketrans(
 def read(path):
     """The pages of an old Office file, told by what it holds and not by its name."""
     try:
-        with olefile.OleFileIO(path) as ole:
+        with open(path, "rb") as file:
+            shift, tables = struct.unpack("<30xH12xI", file.read(48))
+            # olefile copies every table it has read for each more that the header counts. A table tells where a
+            # hundred and more sectors go on, so a file of its size has few; 109 to spare is what the header can list.
+            if (tables - 109) << (2 * shift - 2) > file.seek(0, 2):
+                raise Unreadable("damaged")
+        with olefile.OleFileIO(path, raise_defects=olefile.DEFECT_INCORRECT) as ole:
+            if ole.exists("EncryptedPackage"):  # a newer file, under a password
+                raise Unreadable("password")
             if ole.exists("WordDocument"):
                 return doc(ole)
-            if not (ole.exists("Workbook") or ole.exists("Book")):
-                raise Unreadable("unsupported")
-        return xls(path)
+            for name in ("Workbook", "Book"):
+                if ole.exists(name):
+                    return xls(ole.openstream(name).read())
+        raise Unreadable("unsupported")
     except (Unreadable, MemoryError):
         raise
-    except Exception as error:  # both libraries raise whatever a damaged file leads to
-        encrypted = str(error) == "Workbook is encrypted"
-        raise Unreadable("password" if encrypted else "damaged") from error
+    except Exception as error:  # olefile raises whatever a damaged file leads to
+        raise Unreadable("damaged") from error
 
 
 def doc(ole):
@@ -162,34 +176,32 @@ def visible(text):
     return "".join(kept)
 
 
-def xls(path):
-    pages, cells = [], 0
-    # Without ragged rows, one far cell would fill the memory with empty ones.
-    with xlrd.open_workbook(path, on_demand=True, ragged_rows=True) as book:
-        for index in range(book.nsheets):
-            sheet, lines = book.sheet_by_index(index), []
-            for row in range(sheet.nrows):
-                cells += sheet.row_len(row)
-                if cells > MAX_CELLS:
-                    raise Unreadable("too_large")
-                line = "\t".join(cell(c, book.datemode) for c in sheet.row(row))
-                if line.strip():
-                    lines.append(line.rstrip("\t"))
-            pages.append((f"Hoja «{sheet.name}»", plain(lines)))
-            book.unload_sheet(index)
-    return pages
-
-
-def cell(found, datemode):
-    """The cell as an XLSX says it."""
-    if found.ctype == xlrd.XL_CELL_DATE:
+def xls(stream):
+    """The workbook's pages. xlrd reads it in xls.py, a program of its own: see THIRD-PARTY-NOTICES.md."""
+    if stream.startswith(OLE2):  # xlrd would read a container by itself
+        raise Unreadable("damaged")
+    program = Path(__file__).with_name("xls.py")
+    with tempfile.TemporaryFile() as out:
         try:
-            date = xlrd.xldate_as_datetime(found.value, datemode)
-            return str(date if found.value >= 1 else date.time())
-        except (ValueError, OverflowError):  # a number no calendar has
-            pass
-    if found.ctype == xlrd.XL_CELL_BOOLEAN:
-        return str(bool(found.value))
-    if found.ctype == xlrd.XL_CELL_ERROR:
-        return xlrd.error_text_from_code.get(found.value, "")
-    return str(found.value).removesuffix(".0") if found.ctype != 1 else found.value
+            run = subprocess.run(
+                [sys.executable, "-I", "-B", program, str(MAX_CELLS)],
+                input=stream,
+                stdout=out,
+                stderr=subprocess.DEVNULL,  # what it says can quote the document
+                check=False,
+                timeout=PAGE_SECONDS,
+            )
+        except subprocess.TimeoutExpired as error:
+            raise Unreadable("timeout") from error
+        # Killed from outside: the memory ran out.
+        if run.returncode == -signal.SIGKILL or out.seek(0, 2) > MAX_ANSWER:
+            raise Unreadable("too_large")
+        out.seek(0)
+        answer = json.load(out)  # nothing, when the workbook ended the program
+    if "refused" in answer:
+        raise Unreadable(answer["refused"])
+    pages = []
+    for sheet in answer["sheets"]:
+        lines = ["\t".join(row).rstrip("\t") for row in sheet["rows"]]
+        pages.append((f"Hoja «{sheet['name']}»", plain(filter(str.strip, lines))))
+    return pages

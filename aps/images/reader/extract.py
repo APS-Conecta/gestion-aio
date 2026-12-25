@@ -26,6 +26,7 @@ from PIL import Image, ImageOps, ImageSequence
 MAX_PAGES = 1000
 MAX_PIXELS = 50_000_000
 MAX_CELLS = 1_000_000
+MAX_ROWS = 1_048_576  # Excel's last: the empty rows before a far one are no cells
 MAX_ZIP_BYTES = 1024**3
 MAX_ZIP_ENTRIES = 10_000
 MAX_ZIP_RATIO = 100
@@ -85,8 +86,6 @@ def read(path, name, ocr_pages=None, progress=lambda: None):
         return pdf(path, ocr_pages, progress)
     if head.startswith(IMAGE_HEADS):
         return image(path, ocr_pages, progress)
-    if head.startswith(OLE2) and kind in OFFICE:
-        raise Unreadable("password")  # Office wraps a protected file in this container
     if head.startswith(b"PK\x03\x04"):
         return zipped(path), False
     if kind in TEXT:
@@ -244,6 +243,7 @@ def on_paper(frame):
         frame = Image.alpha_composite(Image.new("RGBA", frame.size, "white"), frame)
     page = frame.convert("L")
     page.info = frame.info
+    page.info.pop("transparency", None)  # or the PNG that Tesseract reads keeps it
     shrink(page)
     return page
 
@@ -464,9 +464,9 @@ def xlsx(path):
             for sheet in book.worksheets:
                 lines = []
                 sheet.reset_dimensions()  # some programs write them wrong, and rows would be lost
-                for row in sheet.iter_rows(values_only=True):
+                for number, row in enumerate(sheet.iter_rows(values_only=True), 1):
                     cells += len(row)
-                    if cells > MAX_CELLS:
+                    if cells > MAX_CELLS or number > MAX_ROWS:
                         raise Unreadable("too_large")
                     line = "\t".join("" if v is None else str(v) for v in row)
                     if line.strip():

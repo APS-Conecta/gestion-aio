@@ -33,7 +33,7 @@ sys.stdout.write(f"{status}\\n{body.decode()}")
 """
 # Writes a tar of every test file to its output, inside the image, with the libraries it already has.
 MAKE = r'''
-import base64, io, struct, sys, tarfile, zipfile, zlib
+import base64, io, random, struct, sys, tarfile, zipfile, zlib
 from email.message import EmailMessage
 import openpyxl
 import pypdfium2
@@ -132,6 +132,8 @@ book.active.append(["Lunes", "Rosa"]); book.active.append(["Martes", "Inés"])
 out = io.BytesIO(); book.save(out)
 with zipfile.ZipFile(out) as whole:  # a program that wrote the sheet's size wrong
     files["medidas.xlsx"] = zipped({n: whole.read(n).replace(b'ref="A1:B2"', b'ref="A1"') for n in whole.namelist()})
+    files["lejos.xlsx"] = zipped({n: whole.read(n).replace(b'<row r="2"', b'<row r="999999999999"') for n in whole.namelist()})
+    files["fondo.xlsx"] = zipped({n: whole.read(n).replace(b'<row r="2"', b'<row r="1048576"') for n in whole.namelist()})
 slide = '<p:sld xmlns:p="p" xmlns:a="a"><a:p><a:r><a:t>{}</a:t></a:r></a:p></p:sld>'
 R = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
 files["charla.pptx"] = zipped({  # shown in the opposite order of the files' names
@@ -143,11 +145,12 @@ files["girado.pdf"] = saved(scan(SCAN * 4, 90), "PDF", resolution=200.0)
 files["inclinado.png"] = saved(scan(SCAN, 3), "PNG")
 files["foto.jpg"] = saved(scan(SCAN), "JPEG", quality=70)
 files["gris16.png"] = saved(scan(SCAN).convert("I").point(lambda v: v * 257).convert("I;16"), "PNG")
+files["transparente16.png"] = saved(Image.open(io.BytesIO(files["gris16.png"])), "PNG", transparency=65535)
 files["telefono.jpg"] = saved(scan(SCAN, dpi=700), "JPEG", quality=60)
 files["fax.tiff"] = saved(scan(SCAN[:2]), "TIFF", save_all=True, append_images=[scan(SCAN[2:])])
 files["largo.pdf"] = saved(scan(SCAN), "PDF", resolution=200.0, save_all=True, append_images=[scan(SCAN)] * 4)
 files["clave.pdf"] = pdf([["Reservado"]], encrypt=True)
-files["clave.docx"] = files["roto.doc"] = bytes.fromhex("d0cf11e0a1b11ae1") + bytes(512)
+files["roto.doc"] = bytes.fromhex("d0cf11e0a1b11ae1") + bytes(512)
 files["clave.odt"] = opendocument("text", "<o:text/>", protected=True)
 files["clave24.odt"] = zipped({"mimetype": "application/vnd.oasis.opendocument.text", "encrypted-package": "x",
     "META-INF/manifest.xml": '<m:manifest xmlns:m="m"><m:encryption-data/></m:manifest>'})
@@ -210,9 +213,9 @@ def doc(pieces, flags=0x0200, rows=(), inside=()):
     struct.pack_into("<II", word, 0x0102, len(table), len(pages))
     return ole({"1Table": table + pages, "WordDocument": bytes(word), "Data": bytes(8) + struct.pack("<HHBHB", 6, 0x2416, 1, 0x2417, 1)})
 
+record = lambda kind, data: struct.pack("<HH", kind, len(data)) + data
+start = lambda kind: record(0x0809, struct.pack("<HHHHII", 0x0600, kind, 0, 0, 0, 0))
 def xls(name, rows, times=()):
-    record = lambda kind, data: struct.pack("<HH", kind, len(data)) + data
-    start = lambda kind: record(0x0809, struct.pack("<HHHHII", 0x0600, kind, 0, 0, 0, 0))
     sheet = start(0x10)
     for r, row in enumerate(rows):
         for c, value in enumerate(row):
@@ -237,6 +240,26 @@ files["cortado.doc"] = files["oficio.doc"][:-7000]
 files["antiguo.ppt"] = ole({"PowerPoint Document": b"x"})
 files["turnos.xls"] = xls("Turnos", [["Lunes", "Rosa", 8], [], [None, "Inés", 2.5]], times=[8.5 / 24, 46086.5])
 files["roto.xls"] = files["turnos.xls"][:1600]
+files["clave.docx"] = files["clave.xls"] = ole({"EncryptedPackage": b"x"})
+files["viejo.docx"], files["viejo.xlsx"], files["viejo.pptx"] = files["oficio.doc"], files["turnos.xls"], files["antiguo.ppt"]
+
+def patched(data, *changes):
+    data = bytearray(data)
+    for at, *values in changes:
+        struct.pack_into(f"<{len(values)}I", data, at, *values)
+    return bytes(data)
+
+# Its stream among the small ones, whose table is the last sector, of zeros: the first of them follows itself.
+last = len(files["turnos.xls"]) // 512 - 2
+files["ciclo.xls"] = patched(files["turnos.xls"], (60, last, 1), (512 + 4 * (last - 1), 2**32 - 2),
+    (1024 + 116, 2, 512 * (last - 2)), (1152 + 116, 0, 1000))
+# Its stream longer than the file, and its last sector follows itself.
+files["largo.xls"] = patched(files["turnos.xls"], (512 + 4 * last, last), (1152 + 120, 2**30))
+# It counts more tables than the file could hold, and the sector that lists them, the last one, follows itself.
+files["tablas.xls"] = patched(files["turnos.xls"], (44, 80_000), (68, last, 630), (512 * (last + 1) + 508, last))
+# 70 MB that hold each table they count, and still far more tables than such a file has sectors for.
+tables = patched(files["turnos.xls"], (44, 140_000), (68, last, 1102), (512 * (last + 1) + 508, last)) + b"".join(random.Random(n).randbytes(64) + bytes(1984) for n in range(35_000))
+files["doble.xls"] = ole({"Workbook": files["ciclo.xls"]})
 
 def mail(body, attached=(), **options):
     message = EmailMessage()
@@ -268,7 +291,14 @@ files["carpeta.zip"] = zipped({"Convenios/": "", "Convenios/Vacunas.pdf": pdf([[
 files["windows.zip"] = zipped({"Resoluci?n.txt": "hola"}).replace(b"Resoluci?n", "Resolución".encode("cp850"))
 files["escaneos.zip"] = zipped({"uno.pdf": files["escaneo.pdf"], "nota.txt": "hola", "dos.jpg": files["foto.jpg"]})
 files["bomba.zip"] = zipped({"a.txt": b"a" * (200 * 1024 ** 2)})
-files["mezcla.zip"] = zipped({"registro.txt": b"a" * (2 * 1024 ** 2), "filas.txt": "\n".join(f"Artículo {n}.- La fila {n}." for n in range(1, 5000)), "roto.png": files["roto.png"], "ancho.png": saved(Image.new("1", (50_000_000, 1)), "PNG"), "carta.txt": "hola"})
+files["mezcla.zip"] = zipped({"registro.txt": b"a" * (2 * 1024 ** 2), "filas.txt": "\n".join(f"Artículo {n}.- La fila {n}." for n in range(1, 5000)), "roto.png": files["roto.png"], **{n: files[n] for n in ("ciclo.xls", "largo.xls", "tablas.xls", "doble.xls")}, "mil-tablas.xls": tables, "ancho.png": saved(Image.new("1", (50_000_000, 1)), "PNG"), "carta.txt": "hola"})
+# 60 KB that say 1.8 GB: sixty times the same sheet, whose cells are all the same text. A file of blank lines before it
+# takes more than half of a parser of 256 MB, so that by size alone the parser would be the one to end.
+head = start(5) + record(0xE0, bytes(20)) + record(0xFC, struct.pack("<IIHB", 1, 1, 8000, 0) + b"a" * 8000)
+sheet = record(0x85, struct.pack("<IHBB", len(head) + 60 * 13 + 4, 0, 1, 0) + b"A")
+cells = b"".join(record(0xFD, struct.pack("<HHHI", n // 200, n % 200, 0, 0)) for n in range(3700))
+blank = random.Random(1).randbytes(4_000_000).translate(b" \n" * 128)
+files["expande.zip"] = zipped({"blanco.txt": blank, "expande.xls": ole({"Workbook": head + sheet * 60 + record(0x0A, b"") + start(0x10) + cells + record(0x0A, b"")}), "carta.txt": "hola"})
 out = io.BytesIO()
 with zipfile.ZipFile(out, "w") as archive:  # its second name, in Unicode, as some programs for Windows write it
     name = "Área – final.txt".encode()
@@ -335,7 +365,8 @@ def made():
 class Reader:
     """The two containers and the volume they share."""
 
-    def __init__(self):
+    def __init__(self, **memory):
+        self.memory = MEMORY | memory
         self.volume = docker("volume", "create").decode().strip()
         self.parser = self.run("parser")
         self.supervisor = self.run("supervisor")
@@ -344,7 +375,7 @@ class Reader:
         container = docker(
             *("run", "--detach", "--init", "--network", "none", "--read-only"),
             *("--cap-drop", "NET_RAW", "--security-opt", "label:disable"),
-            *("--memory", MEMORY[part], "--memory-swap", MEMORY[part]),
+            *("--memory", self.memory[part], "--memory-swap", self.memory[part]),
             *("--pids-limit", "64", "--env", f"READER_PART={part}"),
             *("--volume", f"{self.volume}:/work", IMAGE),
         )
@@ -437,6 +468,8 @@ class Files(unittest.TestCase):
                     "“bis”\n\U0001f489Lunes\t\tNoche\nMartes\tInés\nUno Dos\tx\ty\nFin",
                 ],
             ),
+            ("viejo.docx", ["Párrafo 1"], ["Oficio Nº 5"]),
+            ("viejo.xlsx", ["Hoja «Turnos»"], ["Lunes\tRosa\t8"]),
         ):
             with self.subTest(name):
                 answer = self.assertReads(name, places, *words)
@@ -497,6 +530,14 @@ class Files(unittest.TestCase):
     def test_a_file_that_cannot_be_read_leaves_those_beside_it(self):
         self.assertReads("mezcla.zip", ["carta.txt, párrafo 1"])
 
+    def test_a_workbook_that_fills_the_memory_leaves_those_beside_it(self):
+        reader = Reader(parser="256m")
+        self.addCleanup(reader.close)
+        answer = reader.post("expande.zip", self.files["expande.zip"])[1]
+        self.assertEqual(
+            answer.get("passages"), [{"text": "hola", "place": "carta.txt, párrafo 1"}]
+        )
+
     def test_scans_inside_a_zip_count_as_the_zip_s(self):
         self.assertEqual(
             self.read("escaneos.zip", ocr_pages=1), {"needs_ocr": 2, "pages": 3}
@@ -523,6 +564,7 @@ class Files(unittest.TestCase):
             ),
             ("semana.ods", "Hoja «Semana»", "\t\t\tNOCHE\tNOCHE"),
             ("medidas.xlsx", "Hoja «Turnos»", "Lunes\tRosa\nMartes\tInés"),
+            ("fondo.xlsx", "Hoja «Turnos»", "Lunes\tRosa\nMartes\tInés"),
         ):
             with self.subTest(name):
                 self.assertEqual(
@@ -602,6 +644,7 @@ class Files(unittest.TestCase):
             ("inclinado.png", ["Página 1"]),
             ("foto.jpg", ["Página 1"]),
             ("gris16.png", ["Página 1"]),
+            ("transparente16.png", ["Página 1"]),
             ("captura.png", ["Página 1"]),
             ("fax.tiff", ["Página 1", "Página 2"]),
         ):
@@ -623,16 +666,18 @@ class Files(unittest.TestCase):
         for reason, names in {
             "password": [
                 *("clave.pdf", "clave.docx", "clave.odt", "clave24.odt"),
-                *("clave.doc", "clave.zip"),
+                *("clave.doc", "clave.xls", "clave.zip"),
             ],
             "damaged": [
                 *("roto.pdf", "roto.docx", "roto.png", "falso.pdf", "vacio.pdf"),
                 *("entidades.docx", "roto.doc", "cortado.doc", "roto.xls"),
+                *("ciclo.xls", "largo.xls", "tablas.xls", "doble.xls"),
                 *("roto.eml", "roto.zip"),
             ],
-            "too_large": ["bomba.docx", "bomba.png", "bomba.zip"],
+            "too_large": ["bomba.docx", "bomba.png", "bomba.zip", "lejos.xlsx"],
             "unsupported": [
                 "antiguo.ppt",
+                "viejo.pptx",
                 "video.mp4",
                 "zip.zip",
                 "libro.epub.odt",
@@ -655,6 +700,14 @@ class Files(unittest.TestCase):
         self.assertEqual(self.reader.left(), ["/work/alive"])
         for container in (self.reader.parser, self.reader.supervisor):
             self.assertNotIn(SECRET[:6], self.reader.log(container))
+
+    def test_xlrd_is_used_by_its_own_program_alone(self):
+        """xls.py alone imports xlrd, and runs as a program of its own."""
+        imports = r"^\s*(import|from)\s.*\bxlrd\b"
+        found = docker(
+            "exec", self.reader.parser, "grep", "-rlP", imports, "/opt/reader"
+        )
+        self.assertEqual(found.decode().split(), ["/opt/reader/xls.py"])
 
     def test_the_parser_reaches_no_network(self):
         out = docker("exec", self.reader.parser, "python3", "-c", BREAKOUT)

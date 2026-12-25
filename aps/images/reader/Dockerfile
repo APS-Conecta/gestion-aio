@@ -22,8 +22,8 @@ RUN set -eux; \
     find / -xdev -type f -perm /6000 -exec chmod a-s {} +; \
     install -d -o 65534 -g 65534 -m 700 /work
 COPY --from=fetch /opt/packages /usr/local/lib/python3.13/site-packages
-COPY THIRD-PARTY-NOTICES.md /usr/share/doc/reader/
-COPY extract.py inside.py legacy.py parse.py reader.py split.py /opt/reader/
+COPY THIRD-PARTY-NOTICES.md XLS-LICENSE /usr/share/doc/reader/
+COPY extract.py inside.py legacy.py parse.py reader.py split.py xls.py /opt/reader/
 USER 65534:65534
 ENV READER_PART=supervisor
 VOLUME /work
