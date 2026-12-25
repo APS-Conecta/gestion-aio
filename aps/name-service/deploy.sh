@@ -31,6 +31,8 @@ if ! cloudflare "/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/subdomain" > /dev/null
   cloudflare "/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/subdomain" -X PUT --data '{"subdomain":"apsconecta"}'
 fi
 npm ci --prefix aps/name-service --no-audit --no-fund --silent
-wrangler=(aps/name-service/node_modules/.bin/wrangler --config aps/name-service/wrangler.jsonc --env "$env")
-"${wrangler[@]}" deploy
-printf '%s' "$CLOUDFLARE_API_TOKEN" | "${wrangler[@]}" secret put CLOUDFLARE_API_TOKEN
+# One change, the secret in the same version: Cloudflare refuses a secret put on its own while another job's version is
+# uploaded and not deployed yet (#478).
+jq -n '{CLOUDFLARE_API_TOKEN: env.CLOUDFLARE_API_TOKEN}' \
+  | aps/name-service/node_modules/.bin/wrangler --config aps/name-service/wrangler.jsonc --env "$env" \
+      deploy --secrets-file /dev/stdin
