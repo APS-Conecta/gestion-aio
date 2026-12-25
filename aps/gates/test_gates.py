@@ -573,15 +573,15 @@ class NovedadesNotes(unittest.TestCase):
         self.assertIn("Para administradores\n- Segunda para administradores.\n", out)
 
 
-JOBS, IMAGE = "aps/provisionador/steps/jobs.py", "aps/images/nextcloud/Dockerfile"
+JOBS, IMAGE = "aps/suite/lib/Steps/0002-jobs.php", "aps/images/nextcloud/Dockerfile"
 WINDOW = {
-    JOBS: 'NAME = "Tareas"\nMAINTENANCE_WINDOW = 1\nSETTINGS = {}\n',
+    JOBS: "\t$settings->system('maintenance_window_start', 1);\n",
     IMAGE: "FROM nextcloud\nENV NEXTCLOUD_MAINTENANCE_WINDOW=1\n",
 }
 
 
 class MaintenanceWindowGate(unittest.TestCase):
-    """The jobs install step and the thin Nextcloud image name one maintenance-window hour, the same one."""
+    """The jobs step of the Suite app and the thin Nextcloud image name one maintenance-window hour, the same one."""
 
     def setUp(self):
         self.repo = Repo(WINDOW)
@@ -599,7 +599,7 @@ class MaintenanceWindowGate(unittest.TestCase):
         self.assertIn(f"{IMAGE}: 5", out)
 
     def test_a_file_that_names_no_hour_fails_naming_it(self):
-        for path, text in ((JOBS, 'NAME = "Tareas"\n'), (IMAGE, "FROM nextcloud\n")):
+        for path, text in ((JOBS, "<?php\n"), (IMAGE, "FROM nextcloud\n")):
             with self.subTest(path):
                 repo = Repo({**WINDOW, path: text})
                 self.addCleanup(repo.close)
