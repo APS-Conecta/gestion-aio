@@ -652,6 +652,7 @@ class SuiteSeam(unittest.TestCase):
     ):
         self.step("0000-error", "throw new \\Error('Sin arreglo.')")
         self.step("0000-exception", "throw new \\RuntimeException()")
+        self.step("0000-occ", "$s->occ('aps_suite:missing')")
         upgrade = self.release()
         status = json.loads(self.occ("status", "--output=json"))
         self.assertEqual(
@@ -664,6 +665,7 @@ class SuiteSeam(unittest.TestCase):
         for failure in (
             "El paso «0000-error» falló: Sin arreglo.",
             "El paso «0000-exception» falló: RuntimeException.",
+            "El paso «0000-occ» falló: Nextcloud no pudo completar «occ aps_suite:missing».",
         ):
             self.assertIn(failure, text)
             self.assertIn(f"Repair warning: {failure}", upgrade)
