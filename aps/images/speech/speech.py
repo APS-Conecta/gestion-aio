@@ -1,10 +1,10 @@
 # SPDX-FileCopyrightText: 2026 APS Conecta
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""The Speech model: NVIDIA's Parakeet TDT 0.6B v3 (8-bit) through transcribe.cpp, on the CPU, behind a minimal
-OpenAI-style speech-to-text endpoint, POST /v1/audio/transcriptions, which integration_openai's audio-to-text provider
-reaches through its speech address, and the model list, GET /v1/models, which the connector's model-list call asks
-when its list refreshes: the one model under the name the suite's connector asks for (gestion-aio#232 — it answered
-501, and the refresh failed every time it ran).
+"""The Speech model: Parakeet Ultra (8-bit), NVIDIA's Parakeet TDT 0.6B v3 as Moondream trained it further, through
+transcribe.cpp, on the CPU, behind a minimal OpenAI-style speech-to-text endpoint, POST /v1/audio/transcriptions, which
+integration_openai's audio-to-text provider reaches through its speech address, and the model list, GET /v1/models,
+which the connector's model-list call asks when its list refreshes: the one model under the name the suite's connector
+asks for (gestion-aio#232 — it answered 501, and the refresh failed every time it ran).
 
 The request is multipart: `file` (required), `model` and `language` (optional: there is one model, and it finds the
 language itself), `response_format` (`json`, the default, or `verbose_json`). The audio is decoded by its content
@@ -29,7 +29,7 @@ import av
 import numpy
 import transcribe_cpp
 
-MODEL = "/opt/parakeet/parakeet-tdt-0.6b-v3-Q8_0.gguf"  # the image's build checked it against its checksum
+MODEL = "/opt/parakeet/parakeet-ultra-Q8_0.gguf"  # the image's build checked it against its checksum
 MODEL_NAME = "parakeet"  # the one model's name, as the suite's connector asks for it (local_ai.SPEECH_MODEL)
 PORT = 8000
 PATH = "/v1/audio/transcriptions"
