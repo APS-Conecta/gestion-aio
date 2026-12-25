@@ -201,19 +201,26 @@ def declare(sectors, programs, unidades=None):
 
 
 def of_folders(mounts):
-    """The teams whose folders are among the group folders' mount points, as `declare` gives them; ValueError when they
-    cannot be teams together."""
-    fixed = {unidad_folder(name) for name in RESERVED}
-    return declare(
-        *(
-            [
-                name
-                for parent, _, name in (mount.partition("/") for mount in mounts)
-                if parent == held and name and f"{parent}/{name}" not in fixed
-            ]
-            for _, _, held, _ in KINDS.values()
-        )
-    )
+    """The teams among the group folders' mount points, in the order the folders were made, as `declare` gives them. A
+    folder that is no team's is left out: `team` refuses its name or would give the team another folder, or `declare`
+    refuses it beside the ones before it."""
+    kinds = {parent: kind for kind, (_, _, parent, _) in KINDS.items()}
+    typed, found = {kind: [] for kind in KINDS}, []
+    for mount in mounts:
+        parent, _, name = mount.partition("/")
+        if not (kind := kinds.get(parent)):
+            continue
+        if kind == "sector":
+            # `team` adds the word its folder has, and takes one away from a name that repeats it
+            name = re.sub(r"^Sector (?!(?i:sector)\b)", "", name)
+        try:
+            its = team(kind, name)
+            if its and its["folder"] == mount:
+                beside = {**typed, kind: [*typed[kind], name]}
+                found, typed = declare(*beside.values()), beside
+        except ValueError:
+            continue
+    return found
 
 
 def team_group(team):

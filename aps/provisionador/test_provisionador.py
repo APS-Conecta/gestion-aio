@@ -8844,13 +8844,13 @@ class RestoreOntoThisServer(UpgradeTest):
 
     def test_a_copy_from_before_the_suite_app_gives_its_teams_by_their_folders(self):
         """Beside the folders an administrator made after «Listo», which are no team's, and with a sector whose name is
-        the longest one «Equipos» takes."""
+        the longest one «Equipos» takes and one whose name repeats the word."""
         self.suite.found_disks.pop()  # the first server's
         self.suite.found_disks.pop()
         self.installed(
             optional=["recursos_humanos"],
             teams={
-                "sectors": ["Norte", "A" * 60],
+                "sectors": ["Norte", "A" * 60, "Sector Sector Sur"],
                 "programs": ["Cardiovascular"],
                 "unidades": ["SOME", "Vacunatorio"],
             },

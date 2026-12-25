@@ -22,8 +22,8 @@ import notes
 from browser import (
     NIGHT,
     aio_config,
-    aio_file,
     as_person_when_up,
+    backup_archives,
     data_folder,
     machine,
     suite_name,
@@ -126,10 +126,7 @@ print(f"the address container runs, and {name} holds {os.environ['ADDRESS']}")
 
 # The night's backup finds the first server's copies there and adds its own beside them.
 machine(NIGHT)
-listed = aio_file("backup_archives.list")
-if (
-    kept["archive"] not in listed
-    or listed.count("-nextcloud-aio,") != notes.copies(kept) + 1
-):
-    sys.exit(f"after a backup AIO lists these copies:\n{listed}")
+archives = backup_archives()
+if kept["archive"] not in archives or len(archives) != notes.copies(kept) + 1:
+    sys.exit(f"after a backup AIO lists these copies: {archives}")
 print(f"AIO's backup went on beside {kept['archive']}")

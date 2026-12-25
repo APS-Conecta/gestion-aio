@@ -5,7 +5,6 @@ steps, which set the suite's Nextcloud settings and its brand, make its groups a
 later."""
 
 import json
-import sys
 
 import teams
 from suite import Unreachable
@@ -69,12 +68,9 @@ def run(context):
             suite.occ("config:app:get", "aps_suite", "teams", "--default-value=null")
         )
         if held is None:
-            try:
-                held = teams.of_folders(folders.listed(suite)) or None
-            except ValueError as refused:
-                print(f"teams of the copy: {refused}", file=sys.stderr)
-        if held is None:
-            return [NO_TEAMS]
+            held = teams.of_folders(folders.listed(suite))
+            if not held:
+                return [NO_TEAMS]
         context.adopt(
             [
                 {key: value for key, value in team.items() if key != "group"}

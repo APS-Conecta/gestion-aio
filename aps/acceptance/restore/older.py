@@ -14,7 +14,14 @@ from urllib.parse import quote
 REPO = Path(__file__).resolve().parents[3]
 sys.path[:0] = [str(REPO / "aps" / "acceptance"), str(REPO / "aps" / "provisionador")]
 import notes
-from browser import NIGHT, aio_file, first_password, machine, occ, provisionador_file
+from browser import (
+    NIGHT,
+    backup_archives,
+    first_password,
+    machine,
+    occ,
+    provisionador_file,
+)
 from steps.passwords import FILE
 
 NOTE = "Acta del sector guardada antes de la restauración."
@@ -50,11 +57,7 @@ for path, text, mark in (
 users = sorted(json.loads(occ("user:list --output=json")))
 
 machine(NIGHT)
-archives = [
-    line.split(",")[0]
-    for line in aio_file("backup_archives.list").splitlines()
-    if "-nextcloud-aio," in line
-]
+archives = backup_archives()
 if len(archives) != 2 or archives[-1] == kept["archive"]:
     sys.exit(f"after the second backup AIO lists these copies: {archives}")
 notes.keep(

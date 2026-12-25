@@ -12,7 +12,7 @@ import os
 import time
 from pathlib import Path
 
-from browser import as_person
+from browser import as_person_when_up
 
 PATH = Path(os.environ["RUNNER_TEMP"], "acceptance", "restore.json")
 ANSWERS_WITHIN = 10  # minutes for the suite to answer once its containers started
@@ -45,10 +45,9 @@ def dav(kept, password, method, path, body=None):
     url = f"https://{kept['name']}/remote.php/dav/{path}"
     deadline = time.monotonic() + ANSWERS_WITHIN * 60
     while True:
-        try:
-            status, answer = as_person(kept["user"], password, method, url, body)
-        except OSError as error:
-            status, answer = 599, str(error).encode()
+        status, answer = as_person_when_up(
+            kept["user"], password, method, url, body, deadline
+        )
         if status < 500 or time.monotonic() > deadline:
             return status, answer
         time.sleep(10)

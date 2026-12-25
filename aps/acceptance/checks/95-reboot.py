@@ -36,8 +36,8 @@ from browser import (
     NIGHT,
     SHEET,
     aio_config,
-    aio_file,
     as_person,
+    backup_archives,
     data_folder,
     hardware,
     machine,
@@ -153,16 +153,11 @@ print(
     f"running AIO's backup to {destination}, as its nightly job does, then starting the suite again"
 )
 machine(NIGHT)
-# AIO's archive list, written after each borg run: "<date>_<time>-nextcloud-aio,<when>" per suite archive
-archives = [
-    line
-    for line in aio_file("backup_archives.list").splitlines()
-    if "-nextcloud-aio," in line
-]
+archives = backup_archives()
 machine(f"sudo test -f {destination}/borg/config")
 if not archives:
     sys.exit(f"AIO's backup to {destination} left no archive")
-archive = archives[-1].split(",")[0]
+archive = archives[-1]
 print(
     f"AIO's backup left the archive {archive} in the Borg repository at {destination}/borg"
 )
