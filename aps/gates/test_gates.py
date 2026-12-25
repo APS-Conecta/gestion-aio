@@ -1154,20 +1154,24 @@ class ReleaseWorkflowGate(unittest.TestCase):
     pre-release kept from «Latest»."""
 
     WORKFLOW = REPO / ".github" / "workflows" / "aps-release.yml"
+    BUILDER = REPO / "aps" / "release" / "build-image.sh"
     PUBLISH = (
         "needs: [images, release, bootstrap, host-checks, speech, acceptance, acceptance-upgrade]\n"
         "    if: inputs.version != ''\n"
     )
 
-    def gate(self, old="", new="", others=None):
+    def gate(self, old="", new="", others=None, builder=None):
         """The gate's exit code and output on a workflows folder holding the committed release workflow with `old`
-        replaced by `new`, and `others` ({file name: text}) beside it."""
+        replaced by `new`, and `others` ({file name: text}) beside it; `builder` replaces the committed aps/release/build-image.sh."""
         text = self.WORKFLOW.read_text(encoding="utf-8")
         if old:
             self.assertEqual(text.count(old), 1, f"the workflow holds {old!r} once")
             text = text.replace(old, new)
         with tempfile.TemporaryDirectory() as planted:
             (Path(planted) / self.WORKFLOW.name).write_text(text, encoding="utf-8")
+            (Path(planted) / "build-image.sh").write_text(
+                builder or self.BUILDER.read_text(encoding="utf-8"), encoding="utf-8"
+            )
             for name, other in (others or {}).items():
                 (Path(planted) / name).write_text(other, encoding="utf-8")
             r = subprocess.run(
@@ -1177,6 +1181,8 @@ class ReleaseWorkflowGate(unittest.TestCase):
                     str(GATES / "release.py"),
                     "--workflows",
                     planted,
+                    "--builder",
+                    str(Path(planted) / "build-image.sh"),
                 ],
                 capture_output=True,
                 check=False,
@@ -1187,6 +1193,48 @@ class ReleaseWorkflowGate(unittest.TestCase):
     def test_the_committed_workflow_passes(self):
         code, out = self.gate()
         self.assertEqual(code, 0, out)
+
+    def test_a_builder_that_tags_an_image_before_signing_it_fails(self):
+        script = self.BUILDER.read_text(encoding="utf-8")
+        for planted in (
+            script.replace('cosign sign --yes "$image@$digest"', "true"),
+            script.replace('cosign sign --yes "$image@$digest" >&2\n', "").replace(
+                'echo "$image@$digest"',
+                'cosign sign --yes "$image@$digest" >&2\necho "$image@$digest"',
+            ),
+        ):
+            self.assertNotEqual(planted, script)
+            code, out = self.gate(builder=planted)
+            self.assertEqual(code, 1, out)
+            self.assertIn(
+                "build-image.sh does not sign an image before it tags it", out
+            )
+
+    def test_an_images_job_that_cannot_sign_fails(self):
+        for old, new, message in (
+            (
+                "      id-token: write # cosign signs each image keyless, as this workflow\n",
+                "",
+                "images builds our images without id-token: write",
+            ),
+            (
+                "sigstore/cosign-installer@",
+                "example/not-cosign@",
+                "images builds our images without installing cosign",
+            ),
+        ):
+            code, out = self.gate(old, new)
+            self.assertEqual(code, 1, out)
+            self.assertIn(message, out)
+
+    def test_a_step_that_pushes_an_image_without_the_builder_fails(self):
+        code, out = self.gate(
+            "      - name: Build the thin Borg image\n",
+            "      - run: docker push ghcr.io/aps-conecta/gestion-borgbackup:x\n"
+            "      - name: Build the thin Borg image\n",
+        )
+        self.assertEqual(code, 1, out)
+        self.assertIn("pushes an image without build-image.sh", out)
 
     def test_latest_before_the_acceptance_run_passed_fails_naming_it(self):
         code, out = self.gate(
