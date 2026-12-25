@@ -835,7 +835,6 @@ COMPONENTS = {
 # Later tickets add steps of their own; these tests go by these.
 NEEDS_NEXTCLOUD = {
     "Certificados de confianza",
-    "Idioma y formato regional",
     "Sesiones y registro de auditoría",
     "Pasos de la suite",
     "Tema y marca",
@@ -1992,10 +1991,6 @@ class Instalar(InstallTest):
         self.assertEqual(self.suite.starts, 1)
         self.assertLessEqual(
             {
-                "default_language": "es",
-                "force_language": "es",
-                "default_locale": "es_CL",
-                "default_phone_region": "CL",
                 "remember_login_cookie_lifetime": 0,
                 "session_lifetime": 900,
                 "session_keepalive": False,
@@ -2218,7 +2213,7 @@ class StepRunner(InstallTest):
         }
         self.assertIn("session_lifetime", imported)
         self.assertFalse(
-            imported & {"default_language"},
+            imported & {"theme"},
             "a green step does not run again",
         )
         self.assertEqual(

@@ -24,6 +24,12 @@ VERSION = r"<version>(\d+)\.(\d+)\.(\d+)<"
 # Nextcloud 34.0.5, the version of the upstream image our thin image builds on (Containers/nextcloud/Dockerfile).
 IMAGE = "nextcloud:34.0.5-apache@sha256:d8ad0b77c863611b9fab6e72a82a5d35fbcb218b660f9f20fec9941a50806281"
 APP = "aps_suite"
+LOCALE = {
+    "default_language": "es",
+    "force_language": "es",
+    "default_locale": "es_CL",
+    "default_phone_region": "CL",
+}
 OCS = "http://localhost/ocs/v2.php"
 # Each step the install ran itself before the step moved here, with the settings it left on a server: a system setting by
 # its key and an app's by "app/key", each with the value the install set and one a person puts in its place.
@@ -204,7 +210,12 @@ class SuiteSeam(unittest.TestCase):
             *CENTRE_SETTINGS.values(),
         ):
             self.occ("config:app:delete", app, key, check=False)
-        for key in ("default_timezone", "logtimezone", "maintenance_window_start"):
+        for key in (
+            "default_timezone",
+            "logtimezone",
+            "maintenance_window_start",
+            *LOCALE,
+        ):
             self.occ("config:system:delete", key, check=False)
         for key in OFFICE_KEYS:
             self.occ("config:app:delete", "eurooffice", key, check=False)
@@ -263,6 +274,22 @@ class SuiteSeam(unittest.TestCase):
             self.occ("config:app:get", "files_antivirus", "av_infected_action").strip(),
         )
 
+    def test_a_fresh_instance_gets_spanish_with_chiles_formats(self):
+        self.occ("aps_suite:steps")
+        self.assertEqual(
+            LOCALE,
+            {key: self.occ("config:system:get", key).strip() for key in LOCALE},
+        )
+
+    def test_an_administrators_locale_is_kept_through_an_update(self):
+        self.occ("aps_suite:steps")
+        self.occ("config:system:set", "default_locale", "--value=es_ES")
+        self.occ("config:app:delete", APP, "steps")
+        self.release()
+        self.assertEqual(
+            "es_ES", self.occ("config:system:get", "default_locale").strip()
+        )
+
     def test_an_untouched_instance_moves_to_a_newer_default(self):
         self.occ("aps_suite:steps")
         self.release("0002-newer")
@@ -284,6 +311,7 @@ class SuiteSeam(unittest.TestCase):
             [
                 "0001-timezone",
                 "0002-jobs",
+                "0002-locale",
                 "0003-menu",
                 "0004-office",
                 "0005-antivirus",
