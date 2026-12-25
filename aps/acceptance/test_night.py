@@ -649,9 +649,20 @@ class Night(Job):
     def test_nobody_else_stops_or_starts_the_suite_until_the_night_brought_it_back(
         self,
     ):
-        steps = self.steps(self.night(STANDS="apache", BACK_AT="2"))
-        self.assertEqual(steps[-4:-1], list(self.RESTART))
-        self.assertEqual(self.free.read_text().split(), ["BackupNotification"])
+        for failed in ("0", "1"):  # without its backup the night starts it with no lock file
+            with self.subTest(failed):
+                steps = self.steps(
+                    self.night(BORG_EXIT=failed, STANDS="apache", BACK_AT="2")
+                )
+                self.assertEqual(steps[-3], "StopContainers")
+                self.assertEqual(self.free.read_text().split(), ["BackupNotification"])
+
+    def test_a_night_without_a_backup_cut_in_its_start_holds_nobody(self):
+        steps = self.steps(self.night(BORG_EXIT="1", DIES="StartContainers"))
+        self.assertEqual(steps, ["CreateBackup", "StartContainers"])
+        self.assertFalse(self.lock.exists())
+        with self.start_lock.open() as suite:
+            fcntl.flock(suite, fcntl.LOCK_EX | fcntl.LOCK_NB)
 
     def test_what_nextcloud_needs_to_start_counts_while_it_starts(self):
         for name in ("database", "redis"):
