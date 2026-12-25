@@ -7,8 +7,9 @@ channel moved to the candidate's, and AIO's nightly job ran (night.sh). The mast
 under that channel, and every other container runs an image the candidate pins: the bundle the one command unpacked is
 still the previous release's, so the channel alone moved the server. Each image of ours that runs carries the label AIO's
 image prune reads, and the prune left no unused image with it behind. The staff's files, the accounts and the settings
-are as seed.py left them, the staff member signs in with their password and reads the file they saved, and the suite's
-data stays where the previous release kept it (run.sh's KEPT)."""
+are as seed.py left them, allow_local_remote_servers has Nextcloud's default, the staff member signs in with their
+password and reads the file they saved, and the suite's data stays where the previous release kept it (run.sh's
+KEPT)."""
 
 import json
 import os
@@ -18,7 +19,14 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[3]
 sys.path[:0] = [str(REPO / "aps" / "acceptance")]
-from browser import as_person, layout, machine, occ, suite_name
+from browser import (
+    as_person,
+    layout,
+    machine,
+    occ,
+    server_setting,
+    suite_name,
+)
 
 MASTER = "nextcloud-aio-mastercontainer"
 OURS = "ghcr.io/aps-conecta/gestion-"
@@ -104,6 +112,10 @@ code, text = as_person(
 )
 if (code, text.decode()) != (200, seeded["text"]):
     sys.exit(f"{seeded['user']} does not read the file they saved: HTTP {code}")
+if (held := server_setting("allow_local_remote_servers")) is not None:
+    sys.exit(
+        f"after AIO's night allow_local_remote_servers is {held!r}, not the default"
+    )
 if (now := layout()) != kept:
     sys.exit(f"AIO's night moved the suite's data: {kept} → {now}")
 
