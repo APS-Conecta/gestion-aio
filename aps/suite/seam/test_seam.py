@@ -196,6 +196,10 @@ class SuiteSeam(unittest.TestCase):
         # What the thin image's start does at every start: enable the app, then start Apache. The restart drops
         # the running Apache's cached list of enabled apps, which `occ` cannot reach.
         cls.occ("app:enable", APP)
+        # Apache would answer from the last test's app settings for 3 s after setUp puts the fresh database back.
+        cls.occ(
+            "config:system:set", "cache_app_config", "--type=boolean", "--value=false"
+        )
         docker("restart", cls.name)
         cls.wait(cls.web_up)
         docker(
@@ -283,22 +287,26 @@ class SuiteSeam(unittest.TestCase):
     def zone(self):
         return self.occ("config:system:get", "default_timezone", check=False).strip()
 
+    def step(self, name, runs):
+        """A step of the app's copy, which runs the PHP expression `runs`."""
+        file = self.app / APP / "lib/Steps" / f"{name}.php"
+        file.write_text(
+            "<?php use OCA\\ApsSuite\\Migration\\Settings;"
+            f"return static fn (Settings $s) => {runs};"
+        )
+        self.addCleanup(file.unlink)
+
     def release(self, *steps, sets="$s->system('default_timezone', '{step}')"):
         """What a newer release brings: each step's file in lib/Steps and a higher version, run by Nextcloud's upgrade;
         a step runs the PHP expression `sets`, by default the timezone set to its own name."""
         for step in steps:
-            file = self.app / APP / "lib/Steps" / f"{step}.php"
-            file.write_text(
-                "<?php use OCA\\ApsSuite\\Migration\\Settings;"
-                f"return static fn (Settings $s) => {sets.replace('{step}', step)};"
-            )
-            self.addCleanup(file.unlink)
+            self.step(step, sets.replace("{step}", step))
         info = self.app / APP / "appinfo/info.xml"
         text = info.read_text()
         info.write_text(
             re.sub(VERSION, lambda m: f"<version>{m[1]}.{m[2]}.{int(m[3]) + 1}<", text)
         )
-        self.occ("upgrade")
+        return self.occ("upgrade")
 
     def menu(self):
         return tuple(
@@ -608,6 +616,77 @@ class SuiteSeam(unittest.TestCase):
     def ran(self):
         """The ids of the steps that ran."""
         return json.loads(self.occ("config:app:get", APP, "steps"))
+
+    def warning(self):
+        """What «Vista general» tells an administrator about the suite's steps: its severity and its text."""
+        checks = json.loads(self.occ("setupchecks", "--output=json", check=False))
+        check = checks["system"]["OCA\\ApsSuite\\SetupChecks\\FailedSteps"]
+        return check["severity"], check["description"] or ""
+
+    def test_a_step_that_fails_holds_back_no_later_step_and_alone_runs_again(self):
+        self.step(
+            "0000-broken",
+            "$s->answer('mended', '') === '' ? throw new \\Error('Sin arreglo.') : true",
+        )
+        self.step(
+            "0099-counted",
+            "$s->enforceApp('aps_suite', 'counted', $s->answer('counted', '') . 'x')",
+        )
+        for _ in range(2):
+            with self.assertRaises(subprocess.CalledProcessError) as red:
+                self.run_steps()
+            self.assertIn(
+                "El paso «0000-broken» falló: Sin arreglo.\n", red.exception.stdout
+            )
+            self.assertEqual(
+                ["El paso «0000-broken» falló: Sin arreglo."],
+                json.loads(
+                    self.occ("config:app:get", APP, "failed", "--default-value=[]")
+                ),
+                "what the wizard reads",
+            )
+            self.assertEqual(
+                [*sorted({**MOVED, **SAFETY, "0007-certificates": {}}), "0099-counted"],
+                self.ran(),
+            )
+        logged = [
+            json.loads(line)
+            for line in docker(
+                "exec", self.name, "cat", "data/nextcloud.log"
+            ).splitlines()
+        ]
+        self.assertIn(
+            (APP, "El paso «0000-broken» falló: Sin arreglo."),
+            [(entry["app"], entry["message"]) for entry in logged],
+        )
+        self.occ("config:app:set", APP, "mended", "--value=yes")
+        self.run_steps()
+        self.assertIn("0000-broken", self.ran())
+        self.assertEqual("x", self.occ("config:app:get", APP, "counted").strip())
+        self.assertEqual(("success", ""), self.warning())
+
+    def test_nextcloud_starts_when_steps_fail_during_an_update_and_an_administrator_sees_them(
+        self,
+    ):
+        self.step("0000-error", "throw new \\Error('Sin arreglo.')")
+        self.step("0000-exception", "throw new \\RuntimeException()")
+        self.step("0000-occ", "$s->occ('aps_suite:missing')")
+        upgrade = self.release()
+        status = json.loads(self.occ("status", "--output=json"))
+        self.assertEqual(
+            (False, False), (status["maintenance"], status["needsDbUpgrade"])
+        )
+        self.assertEqual(200, self.ocs("admin", f"/apps/{APP}/api/v1/version")[0])
+        self.assertEqual("America/Santiago", self.zone(), "the later steps ran")
+        severity, text = self.warning()
+        self.assertEqual("error", severity)
+        for failure in (
+            "El paso «0000-error» falló: Sin arreglo.",
+            "El paso «0000-exception» falló: RuntimeException.",
+            "El paso «0000-occ» falló: Nextcloud no pudo completar «occ aps_suite:missing».",
+        ):
+            self.assertIn(failure, text)
+            self.assertIn(f"Repair warning: {failure}", upgrade)
 
     def test_a_fresh_instance_builds_the_search_index_once_the_search_apps_are_on(self):
         self.search_step()

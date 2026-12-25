@@ -88,7 +88,7 @@ class Settings {
 		$command = array_map('escapeshellarg', [PHP_BINARY, \OC::$SERVERROOT . '/occ', ...$args]);
 		exec(implode(' ', $command) . ' >/dev/null 2>&1', $output, $code);
 		if ($code !== 0) {
-			throw new \RuntimeException('occ ' . $args[0] . ' failed');
+			throw new \RuntimeException("Nextcloud no pudo completar «occ {$args[0]}».");
 		}
 	}
 

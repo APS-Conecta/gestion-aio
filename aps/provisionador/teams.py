@@ -120,6 +120,17 @@ UNIT_POSITIONS = {
         "role-jefe-farmacia",
     ),
 }
+# The cargo of each kind of team's jefatura; a unidad of UNIT_POSITIONS has its own.
+JEFATURA_ROLES = {
+    "sector": "role-jefe-sector-mais",
+    "program": "role-jefe-programa",
+    "unidad": "role-jefe-unidad",
+}
+# The cargos only cargo accounts hold, one holder per post, whether «Equipos» declares their team or not.
+HELD = {
+    *(role for *_, role in (*POSITIONS, *UNIT_POSITIONS.values())),
+    *JEFATURA_ROLES.values(),
+}
 NOT_NAMES = "Escribe los sectores, los programas y las unidades como listas de nombres."
 NOT_TEXT = "«{}» tiene caracteres que no son texto."
 TOO_LONG = "«{}» es demasiado largo: usa a lo más {} caracteres."
@@ -241,7 +252,7 @@ def unit_position(team):
     return fixed or (
         "jefe." + team["id"].removeprefix(KINDS["unidad"][0]),
         f"Jefe/a de {team['name']}",
-        "role-jefe-unidad",
+        JEFATURA_ROLES["unidad"],
     )
 
 
@@ -259,7 +270,7 @@ def jefaturas(teams):
             found[team["id"]] = (
                 user,
                 f"Jefe/a de {team['name']}",
-                "role-jefe-sector-mais",
+                JEFATURA_ROLES["sector"],
             )
         else:
             continue
@@ -277,16 +288,16 @@ def jefaturas(teams):
             found[team["id"]] = (
                 user,
                 f"Jefe/a de {team['name']}",
-                "role-jefe-programa",
+                JEFATURA_ROLES["program"],
             )
     return found
 
 
 def cargo_accounts(teams, centre_type):
-    """The cargo accounts, each with its username, name, groups and the groups it administers: one per position every
-    establishment has and the jefatura of each declared team (see jefaturas). The directorate's administer «Todo el
-    personal», so they set a temporary password for every staff member; a sector's or unidad's is a member and admin of
-    its Team group; a program's administers none."""
+    """The cargo accounts, each with its username, name, cargo, Team group (None without one), groups and the groups it
+    administers: one per position every establishment has and the jefatura of each declared team (see jefaturas). The
+    directorate's administer «Todo el personal», so they set a temporary password for every staff member; a sector's or
+    unidad's is a member and admin of its Team group; a program's administers none."""
     accounts = {
         user: account(user, name.format(type=centre_type), role)
         for user, name, role in POSITIONS
@@ -331,6 +342,8 @@ def account(user, name, role, group=None):
     return {
         "user": user,
         "name": name,
+        "cargo": role,
+        "team": group,
         "groups": [role, JEFATURAS, STAFF, *own],
         "administers": [STAFF] if role in DIRECTORATE else own,
     }

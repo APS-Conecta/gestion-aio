@@ -1,0 +1,27 @@
+<?php
+
+// SPDX-FileCopyrightText: 2026 APS Conecta
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+declare(strict_types=1);
+
+namespace OCA\ApsSuite\AppInfo;
+
+use OCA\ApsSuite\SetupChecks\FailedSteps;
+use OCP\AppFramework\App;
+use OCP\AppFramework\Bootstrap\IBootContext;
+use OCP\AppFramework\Bootstrap\IBootstrap;
+use OCP\AppFramework\Bootstrap\IRegistrationContext;
+
+class Application extends App implements IBootstrap {
+	public function __construct() {
+		parent::__construct('aps_suite');
+	}
+
+	public function register(IRegistrationContext $context): void {
+		$context->registerSetupCheck(FailedSteps::class);
+	}
+
+	public function boot(IBootContext $context): void {
+	}
+}

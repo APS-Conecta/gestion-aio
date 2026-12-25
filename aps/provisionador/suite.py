@@ -30,6 +30,7 @@ browser's texts.
 """
 
 import base64
+import contextlib
 import html
 import http.client
 import io
@@ -37,6 +38,7 @@ import json
 import math
 import os
 import re
+import shutil
 import socket
 import ssl
 import subprocess
@@ -76,6 +78,7 @@ MOUNT_FAILED = (
     "No se pudo montar el disco {} en {}. Revisa que siga conectado y presiona «Reintentar»; si vuelve a "
     "ocurrir, contacta a APS Conecta."
 )
+UNMOUNT_FAILED = "El disco {} sigue montado en {}. Pide ayuda a APS Conecta."
 REMOTE = {  # why another computer can't take AIO's backup, as Borg and SSH answer it
     "unreachable": (
         "El otro computador no responde por SSH en {host}, puerto {port}. Revisa su nombre o dirección, su "
@@ -241,6 +244,63 @@ def cgroup_limit():
     return None
 
 
+def kernel_text(path):
+    """What the kernel says in a file of its own, or "" when it has none."""
+    try:
+        return path.read_text(encoding="ascii").strip()
+    except (OSError, ValueError):
+        return ""
+
+
+def nvidia_ready():
+    """Whether Docker reaches the server's NVIDIA GPU: its driver is loaded and the NVIDIA Container Toolkit's runtime is
+    there."""
+    if not NVIDIA_DEVICE.exists():
+        return False
+    try:
+        info = subprocess.run(
+            ["docker", "info", "--format", "{{json .Runtimes}}"],
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=False,
+        )
+        return "nvidia" in json.loads(info.stdout or "{}")
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        return False
+
+
+def nvidia_memory_gib():
+    """The memory of the server's first NVIDIA GPU, the one AIO gives, as its driver reports it, or 0 when it reports
+    none."""
+    with contextlib.suppress(
+        OSError, ValueError, IndexError, subprocess.SubprocessError
+    ):
+        query = subprocess.run(
+            ["nvidia-smi", "--query-gpu=memory.total", "--format=csv,noheader,nounits"],
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=True,
+        )
+        return math.ceil(int(query.stdout.split()[0]) / 1024)
+    return 0
+
+
+def dedicated_gpus():
+    """The server's dedicated AMD and Intel GPUs, as gpu() answers one. An integrated AMD GPU is the one whose sensors
+    read the voltage it shares with the processor (in1), and an integrated Intel one sits at an address of its own.
+    AMD's memory is the kernel's figure, 0 when it gives none; the kernel gives none of Intel's."""
+    for card in DRM.glob("renderD*/device"):
+        maker = kernel_text(card / "vendor")
+        if maker == AMD_PCI and not any(card.glob("hwmon/hwmon*/in1_label")):
+            held = kernel_text(card / "mem_info_vram_total")
+            memory = math.ceil(int(held) / 2**30) if held.isdigit() else 0
+            yield {"vendor": "amd", "memory_gib": memory}
+        elif maker == INTEL_PCI and card.resolve().name != INTEL_INTEGRATED:
+            yield {"vendor": "intel", "memory_gib": 0}
+
+
 def total_memory():
     """The memory /proc/meminfo reports, in bytes, or None when it names no total."""
     for line in Path("/proc/meminfo").read_text(encoding="ascii").splitlines():
@@ -249,10 +309,12 @@ def total_memory():
     return None
 
 
-VENDORS = {
-    "0x1002": "AMD",
-    "0x8086": "Intel",
-}  # the PCI vendors whose GPUs Ollama reaches through the DRI devices
+NVIDIA_DEVICE = Path("/dev/nvidia0")  # an NVIDIA GPU, once its driver is loaded
+DRM = Path("/sys/class/drm")  # the kernel's folder of GPUs
+PCI = Path("/sys/bus/pci/devices")  # the kernel's folder of the server's cards
+NVIDIA_PCI, AMD_PCI, INTEL_PCI = "0x10de", "0x1002", "0x8086"  # the PCI vendors
+DISPLAY_CLASS = "0x03"  # a graphics card's PCI class starts so
+INTEL_INTEGRATED = "0000:00:02.0"  # the PCI address of every Intel integrated GPU
 # The folder whose filesystem is the system disk: Docker's storage, or /var/lib before Docker exists, as the bootstrap's
 # disk check reads it.
 DOCKER_STORAGE = ("/var/lib/docker", "/var/lib")
@@ -272,6 +334,7 @@ NOT_FILESYSTEMS = {
 # is written to the disk.
 READ_ONLY = {"ext4": "ro,noload", "xfs": "ro,norecovery", "btrfs": "ro,nologreplay"}
 MOUNTS = "/mnt/aps-conecta"  # where a disk the port mounts for good is mounted, under its filesystem's UUID
+FSTAB = Path("/etc/fstab")  # what the server mounts at boot
 HIDDEN = "***REMOVED SENSITIVE VALUE***"  # what occ config:list shows of a value Nextcloud counts as sensitive
 # How AIO's start answer ends once every container started (DockerController::getStreamingResponseHtmlEnd); when one
 # fails, it stops short or Slim's error page follows.
@@ -583,31 +646,49 @@ def space(folder):
     }
 
 
-def unmounted_free(device, filesystem):
-    """The free space of a Linux filesystem nobody has mounted, through a read-only mount that replays no journal, in a
-    temporary folder, unmounted at once; None for any other filesystem, or when the mount fails. The folder goes only
-    once it is empty again: rmdir never reaches into a disk still mounted there."""
-    if filesystem not in READ_ONLY:
-        return None
+@contextlib.contextmanager
+def read_only(device, filesystem, options):
+    """A temporary folder where the filesystem nobody has mounted is mounted read-only, unmounted at once afterwards; None
+    when the mount fails. The folder goes only once it is empty again: rmdir never reaches into a disk still mounted
+    there."""
     folder = tempfile.mkdtemp(prefix="aps-disk-")
     try:
         mount = subprocess.run(
-            ["mount", "-t", filesystem, "-o", READ_ONLY[filesystem], device, folder],
+            ["mount", "-t", filesystem, "-o", options, device, folder],
             capture_output=True,
             text=True,
             timeout=60,
             check=False,
         )
         if mount.returncode != 0:
-            return None
+            yield None
+            return
         try:
-            return space(folder)["free"]
+            yield folder
         finally:
             subprocess.run(
                 ["umount", folder], capture_output=True, timeout=60, check=True
             )
     finally:
         os.rmdir(folder)
+
+
+def unmounted_free(device, filesystem):
+    """The free space of a Linux filesystem nobody has mounted, through a read-only mount that replays no journal; None
+    for any other filesystem, or when the mount fails."""
+    if filesystem not in READ_ONLY:
+        return None
+    with read_only(device, filesystem, READ_ONLY[filesystem]) as folder:
+        return folder and space(folder)["free"]
+
+
+def boot_entry(disk, point):
+    """The /etc/fstab line that mounts the disk at the point, by its filesystem's UUID, at every boot: a missing disk
+    neither stops nor holds up the boot, and Docker starts after it."""
+    return (
+        f"UUID={disk['id']} {point} {disk['filesystem']} "
+        "defaults,nofail,x-systemd.device-timeout=10s,x-systemd.before=docker.service 0 2\n"
+    )
 
 
 def write_root_only(path, text):
@@ -1006,29 +1087,21 @@ class Suite:
 
     @staticmethod
     def gpu():
-        """The GPU of this server that Ollama can use: "nvidia" for an NVIDIA one that Docker reaches through the
-        NVIDIA Container Toolkit's runtime, "dri" for an AMD or Intel one's render device, which the bootstrap hands
-        to AIO, and None for none, so the CPU."""
-        if Path("/dev/nvidia0").exists():
-            try:
-                info = subprocess.run(
-                    ["docker", "info", "--format", "{{json .Runtimes}}"],
-                    capture_output=True,
-                    text=True,
-                    timeout=30,
-                    check=False,
-                )
-                if "nvidia" in json.loads(info.stdout or "{}"):
-                    return "nvidia"
-            except (OSError, ValueError, subprocess.TimeoutExpired):
-                pass
-        devices = Path("/sys/class/drm").glob("renderD*/device/vendor")
-        return (
-            "dri"
-            if {path.read_text(encoding="ascii").strip() for path in devices}
-            & VENDORS.keys()
-            else None
-        )
+        """The dedicated GPU of this server that the engine is given, as its vendor and its own memory in GiB, which
+        the Models are sized to, 0 when it cannot be read: "nvidia" for one that Docker reaches, "amd" or "intel" for
+        one with a render device, which the bootstrap hands to AIO, and "nvidia-unready" for an NVIDIA card that
+        Docker does not reach, for which AIO's NVIDIA switch stays off. None for no such card: the CPU, integrated
+        graphics included. Whether Ollama uses the one it is given is its own to decide."""
+        if nvidia_ready():
+            return {"vendor": "nvidia", "memory_gib": nvidia_memory_gib()}
+        if found := list(dedicated_gpus()):
+            return max(found, key=lambda gpu: gpu["memory_gib"])
+        for card in PCI.glob("*"):
+            if kernel_text(card / "vendor") == NVIDIA_PCI and kernel_text(
+                card / "class"
+            ).startswith(DISPLAY_CLASS):
+                return {"vendor": "nvidia-unready", "memory_gib": 0}
+        return None
 
     @staticmethod
     def disks():
@@ -1183,11 +1256,10 @@ class Suite:
         try:
             os.makedirs(point, exist_ok=True)
             if not disk["at_boot"]:
-                with Path("/etc/fstab").open("a", encoding="utf-8") as entries:
-                    entries.write(
-                        f"UUID={disk['id']} {point} {disk['filesystem']} "
-                        "defaults,nofail,x-systemd.device-timeout=10s,x-systemd.before=docker.service 0 2\n"
-                    )
+                with FSTAB.open("a+", encoding="utf-8") as entries:
+                    entries.seek(0)
+                    whole = entries.read()[-1:] in ("", "\n")
+                    entries.write(("" if whole else "\n") + boot_entry(disk, point))
                 host("systemctl", "daemon-reload", failed=failed)
         except OSError as error:
             print(f"mount {point}: {error}", file=sys.stderr)
@@ -1196,6 +1268,28 @@ class Suite:
             host("chattr", "+i", point, failed=failed)
             host("mount", point, failed=failed)
         return point
+
+    @staticmethod
+    def unmount(disk, point):
+        """Undo `mount` of a disk that had no boot entry: unmounted, its entry gone, and its empty mount point too."""
+        failed = UNMOUNT_FAILED.format(disk["device"], point)
+        if os.path.ismount(point):
+            host("umount", point, failed=failed)
+        entries = FSTAB.with_name("fstab.aps-conecta")
+        try:
+            shutil.copy2(FSTAB, entries)
+            entries.write_text(
+                FSTAB.read_text(encoding="utf-8").replace(boot_entry(disk, point), ""),
+                encoding="utf-8",
+            )
+            os.replace(entries, FSTAB)
+        except OSError as error:
+            print(f"unmount {point}: {error}", file=sys.stderr)
+            raise Unreachable(failed) from error
+        host("systemctl", "daemon-reload", failed=failed)
+        host("chattr", "-i", point, failed=failed)
+        with contextlib.suppress(OSError):
+            os.rmdir(point)
 
     @staticmethod
     def files_folder():
@@ -1267,9 +1361,9 @@ class Suite:
                 time.sleep(5)
 
     def switch_ollama(self, settings):
-        """«IA»'s container on, with these settings, the GPU found ("gpu") and the memory cap ("memory_gib"),
-        or, with None, off: it stops and AIO no longer runs it, and its volume, with the models, stays. AIO's own code
-        pulls its pinned image, which can take minutes."""
+        """«IA»'s container on, with these settings, the vendor of the GPU found ("gpu") and the memory cap
+        ("memory_gib"), or, with None, off: it stops and AIO no longer runs it, and its volume, with the models, stays.
+        AIO's own code pulls its pinned image, which can take minutes."""
         on = settings is not None
         self.mastercontainer(
             "php",
@@ -1306,11 +1400,12 @@ class Suite:
             timeout=30 * 60,
         )
 
-    def _held_models(self):
-        """The models Ollama holds, as its API lists them; Unreachable while it does not answer."""
+    def _held_models(self, path="tags"):
+        """The models Ollama holds, or with "ps" those it has loaded, as its API lists them; Unreachable while it does
+        not answer."""
         listed = self.execute(
             NEXTCLOUD,
-            ("curl", "-fsS", "--max-time", "20", OLLAMA_API + "tags"),
+            ("curl", "-fsS", "--max-time", "20", OLLAMA_API + path),
             failed=OLLAMA_FAILED.format("responder"),
         )
         return json.loads(listed)["models"]
@@ -1327,6 +1422,16 @@ class Suite:
         need the list states."""
         sizes = {held["name"]: held["size"] for held in self._held_models()}
         return math.ceil(sizes[model] / 2**30)
+
+    def on_gpu(self, model):
+        """How much of a loaded model Ollama has on the GPU: "all", "part" or "none", as `ollama ps` reads the same
+        figures; Unreachable while it does not answer or has not loaded it."""
+        for loaded in self._held_models("ps"):
+            if loaded["name"] == model:
+                if not loaded["size_vram"]:
+                    return "none"
+                return "all" if loaded["size_vram"] == loaded["size"] else "part"
+        raise Unreachable(OLLAMA_FAILED.format(f"cargar el modelo {model}"))
 
     def _ask_ollama(self, method, path, body, doing, wait=60):
         """Ollama's API at `path`, with the JSON body; Unreachable, naming what «IA» was `doing`, when it refuses or
@@ -1695,6 +1800,7 @@ class FakeSuite:
         # Calls in an outage: the name service's "claim", "release" and "address", "aio" (the mastercontainer), "nextcloud"
         # (Nextcloud's container) and "steps" (Nextcloud's pending steps of the Suite app).
         self.down = set()
+        self.failed_steps = []  # the suite app's sentence for each of its steps that fails
         self.limited = False  # the name service refuses claims over its limits
         self.claims = []  # the DEIS codes the name service gave a name
         self.freed = []  # the DEIS codes whose names the machine freed (#214)
@@ -1726,7 +1832,8 @@ class FakeSuite:
         # install.sh's floors (Recording tests) and a CPU the Model needs («IA» tests); "limit_gib", which a
         # test may set, is the container's cgroup limit, which the port reads beside /proc/meminfo and the physical
         # pages and takes the least of
-        self.found_gpu = None  # the GPU the server offers Ollama: "nvidia", "dri" (AMD or Intel) or None, the CPU
+        self.found_gpu = None  # the dedicated GPU the server offers Ollama, as gpu() answers it, or None, the CPU
+        self.placed = "all"  # how much of the Model Ollama has on a GPU it is given, as on_gpu() answers it, None unknown
         self.found_disks = [
             dict(self.SYSTEM_DISK)
         ]  # the server's disks, as the suite port reads them
@@ -1957,6 +2064,12 @@ class FakeSuite:
         if model in self.mute or model not in self.pulled:
             raise Unreachable(OLLAMA_FAILED.format(f"responder con el modelo {model}"))
 
+    def on_gpu(self, model):
+        self._ollama_answers()
+        if self.placed is None:
+            raise Unreachable(OLLAMA_FAILED.format(f"cargar el modelo {model}"))
+        return "none" if self.ollama["gpu"] in (None, "nvidia-unready") else self.placed
+
     def remove_model(self, model):
         self._ollama_answers()
         del self.pulled[model]
@@ -2081,6 +2194,8 @@ class FakeSuite:
             return json.dumps({"system": self.system, "apps": apps})
         if args[0] == "config:app:get" and args[3:] == ("--output=json",):
             return json.dumps(self.apps[args[1]][args[2]])
+        if args == ("config:app:get", "aps_suite", "failed", "--default-value=[]"):
+            return json.dumps(self.failed_steps)
         if args == ("config:import",):
             settings = json.loads(stdin)
             self.imports.append(settings)
@@ -2094,7 +2209,7 @@ class FakeSuite:
             )
             return ""
         if args == ("aps_suite:steps",):
-            if "steps" in self.down:
+            if "steps" in self.down or self.failed_steps:
                 raise Unreachable(OCC_FAILED.format("aps_suite:steps"))
             # The suite app's search step builds the index, as the search apps are on.
             self.indexed = self.apps.get("fulltextsearch", {}).get("enabled") == "yes"

@@ -6,6 +6,7 @@ steps, which set the suite's Nextcloud settings, make its groups and keep what a
 import json
 
 import teams
+from suite import Unreachable
 
 import brand
 from steps import apps, components
@@ -50,7 +51,14 @@ def run(context):
     for key, value in answers(context).items():
         suite.occ("config:app:set", "aps_suite", key, f"--value={value}")
     # The end-of-install check alone names a search AIO switched off: the steps that need the groups do not wait for it.
-    suite.occ("aps_suite:steps")
+    try:
+        suite.occ("aps_suite:steps")
+    except Unreachable as failure:
+        # The suite app keeps a sentence for each step that failed: its name and the reason.
+        failed = suite.occ(
+            "config:app:get", "aps_suite", "failed", "--default-value=[]"
+        )
+        return [*json.loads(failed), str(failure)]
 
 
 def check(context):
