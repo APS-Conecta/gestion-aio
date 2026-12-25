@@ -9,18 +9,20 @@ NAME = "Pasos de la suite"
 NEEDS = ("start",)
 
 
+def answers(centre):
+    """The Centro answers and the brand's menu colour, by the Suite app's configuration key (CONTEXT.md, «Suite answers»)."""
+    return {
+        "timezone": centre["timezone"],
+        "centre_code": centre["code"],
+        "centre_type": centre["type"],
+        "centre_comuna_cut": centre["comuna_code"],
+        "centre_short_name": centre["short_name"],
+        "menu_color": brand.tokens()["--aps-violet-dark"],
+    }
+
+
 def run(context):
     suite = context.suite
-    suite.occ(
-        "config:app:set",
-        "aps_suite",
-        "timezone",
-        f"--value={context.centre['timezone']}",
-    )
-    suite.occ(
-        "config:app:set",
-        "aps_suite",
-        "menu_color",
-        f"--value={brand.tokens()['--aps-violet-dark']}",
-    )
+    for key, value in answers(context.centre).items():
+        suite.occ("config:app:set", "aps_suite", key, f"--value={value}")
     suite.occ("aps_suite:steps")
