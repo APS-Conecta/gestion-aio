@@ -131,7 +131,8 @@ jobs:
       # A test build shares the name service's one CI deployment with every other run: only runs that deploy the same
       # service deploy and claim at once. The queue is the name service's own turns (aps/name-service/queue.sh), not a
       # GitHub concurrency group, which keeps only one pending job and lets a newer waiter cancel the older one
-      # (#181); a turn a dead run leaves behind expires. A release claims the production name instead, under its own group.
+      # (#181); a turn a dead run leaves behind is given back by a waiter, or expires. A release claims the production
+      # name instead, under its own group.
       - name: Take the CI queue's turn anew, for the run
         if: env.TEST_BUILD == 'true'
         timeout-minutes: 60 # the turn job took it: this waits only when that turn expired or this job alone is re-run

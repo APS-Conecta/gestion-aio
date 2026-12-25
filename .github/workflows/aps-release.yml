@@ -414,7 +414,8 @@ jobs:
           persist-credentials: false
       # Every run shares the one CI deployment: only runs that deploy the same service deploy and prove at once. The
       # queue is the name service's own turns (aps/name-service/queue.sh), not a GitHub concurrency group, which keeps
-      # only one pending job and lets a newer waiter cancel the older one (#181); a turn a dead run leaves behind expires.
+      # only one pending job and lets a newer waiter cancel the older one (#181); a turn a dead run leaves behind is
+      # given back by a waiter, or expires.
       - name: Take the CI queue's turn anew, for the proof
         timeout-minutes: 180 # certificate-turn took it: this waits only when that turn expired or this job alone is re-run
         env:
