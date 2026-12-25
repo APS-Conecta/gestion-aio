@@ -1009,10 +1009,10 @@ class InstallTest(WizardTest):
     def install(self, **body):
         return self.browser.request("POST", "/api/install", body)
 
-    def upgrade(self):
-        """`provisionador.py upgrade`, as install.sh runs it once the bundle of RELEASE is in place: its exit code."""
+    def upgrade(self, release=RELEASE):
+        """`provisionador.py upgrade`, as install.sh runs it once the bundle of `release` is in place: its exit code."""
         bundled = self.state.parent / "VERSION"
-        bundled.write_text(f"{RELEASE}\n", encoding="utf-8")
+        bundled.write_text(f"{release}\n", encoding="utf-8")
         with mock.patch.object(provisionador, "VERSION", bundled):
             return command(self.suite, "upgrade", "--state", str(self.state))
 
@@ -2380,10 +2380,10 @@ class UpgradeTest(InstallTest):
         self.stop()
         return shown
 
-    def upgrading(self):
+    def upgrading(self, release=RELEASE):
         """The upgrade under way: the bootstrap restarts the Provisionador, which resumes the install by itself, and the
         operator opens it."""
-        self.assertEqual(self.upgrade(), 0)
+        self.assertEqual(self.upgrade(release), 0)
         self.start()
         self.browser = self.operator()
 
@@ -2633,6 +2633,78 @@ class Upgrade(UpgradeTest):
         )  # nothing stops: the Provisionador carries the install on
         install = provisionador.State(self.state).read()["install"]
         self.assertNotIn("upgrade", install)  # and no reconcile was marked
+
+    def test_a_first_install_that_failed_keeps_the_suite_up_for_reintentar(self):
+        self.suite.down = {"steps"}
+        self.claim()
+        self.install()
+        self.until("failed")
+        self.stop()
+        self.suite.down = set()
+        self.upgrading()
+        self.assertEqual(self.install()[0], 202)
+        self.until("done")
+        self.assertEqual((self.suite.stops, self.suite.starts), (0, 1))
+
+    def test_reintentar_finishes_an_upgrade_that_failed_once_the_suite_started(self):
+        self.installed()
+        self.suite.down = {"steps"}
+        self.upgrading()
+        self.until("failed")
+        self.suite.down = set()
+        self.assertEqual(self.install()[0], 202)
+        self.until("done")
+        self.assertEqual((self.suite.stops, self.suite.starts), (1, 2))
+
+    def after_a_failed_upgrade(self, down, release):
+        """The one command brings `release` once an upgrade to RELEASE ended red, `down` being out meanwhile: every step
+        but the people's runs again by itself, the suite's start among them, to «Listo»."""
+        self.suite.states = {"nextcloud-aio-apache": ("Apache", "stopped")}
+        self.installed()
+        before = len(self.suite.commands)
+        self.assertEqual(self.upgrade(), 0)
+        self.suite.down = {down}
+        self.start()
+        self.browser = self.operator()
+        failed = self.until("failed")
+        self.stop()
+        self.suite.down = set()
+        starts = self.suite.starts
+        self.upgrading(release)
+        install = self.until("done")
+        self.assertEqual((self.suite.stops, self.suite.starts), (2, starts + 1))
+        self.assertEqual(
+            install["containers"], [{"name": "Apache", "state": "running"}]
+        )
+        self.assertIn(f"Comienza la actualización a {release}.", self.texts(install))
+        self.assertEqual(
+            self.texts(install).count(f"Paso «{people.NAME}»: en curso."), 1
+        )
+        self.assertEqual(
+            {c[0] for c in self.suite.commands[before:] if c[0].startswith("user:")}
+            - {"user:list"},  # a read
+            set(),
+        )
+        self.assertEqual(self.close()[0], 200)
+        return self.steps(failed)
+
+    def test_a_newer_release_after_an_upgrade_that_failed_once_the_suite_started_starts_it_again(
+        self,
+    ):
+        failed = self.after_a_failed_upgrade("steps", "v0.0.0-ci.2")
+        self.assertEqual(failed[start.NAME], ("green", None))
+
+    def test_the_same_release_after_an_upgrade_that_failed_once_the_suite_started_starts_it_again(
+        self,
+    ):
+        failed = self.after_a_failed_upgrade("steps", RELEASE)
+        self.assertEqual(failed[start.NAME], ("green", None))
+
+    def test_a_newer_release_after_an_upgrade_that_failed_before_the_suite_started_runs_by_itself(
+        self,
+    ):
+        failed = self.after_a_failed_upgrade("aio", "v0.0.0-ci.2")
+        self.assertEqual(failed[start.NAME][0], "waiting")
 
     def test_the_upgrade_stops_the_suite_and_sets_every_step_but_the_people_to_run_again(
         self,

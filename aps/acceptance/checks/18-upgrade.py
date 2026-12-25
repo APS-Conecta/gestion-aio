@@ -41,6 +41,14 @@ def docker(command):
     return machine(f"sudo docker {command}").strip()
 
 
+def holds(image):
+    """The image's layers and configuration. Its id tells less: containerd's store takes it from the manifest, and the
+    channel has one of its own."""
+    return docker(
+        f"image inspect -f '{{{{json .RootFS}}}} {{{{json .Config}}}}' {image}"
+    )
+
+
 def community(name):
     """The image@digest a community container's own definition, which the candidate's mastercontainer holds, pins."""
     service = json.loads(
@@ -66,10 +74,7 @@ docker(
 runs, running = docker(
     f"inspect -f '{{{{.Config.Image}}}} {{{{.Image}}}}' {MASTER}"
 ).split()
-if (runs, running) != (
-    f"{master.split('@')[0]}:{channel}",
-    docker(f"image inspect -f '{{{{.Id}}}}' {master}"),
-):
+if runs != f"{master.split('@')[0]}:{channel}" or holds(running) != holds(master):
     sys.exit(f"after AIO's night the mastercontainer runs {runs}, not {tag}'s {master}")
 pins = set(lock)
 for name in docker("ps --format '{{.Names}}'").split():
