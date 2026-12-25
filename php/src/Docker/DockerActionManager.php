@@ -195,7 +195,20 @@ readonly class DockerActionManager {
         return $response;
     }
 
-    public function StartContainer(Container $container, ?\Closure $addToStreamingResponseBody = null): void {
+    // APS: whether a container that Docker refused gets a second try without the server's graphics card: Docker does not
+    // create or start one with a card that is gone, or whose driver or toolkit is. Every night AIO makes the containers
+    // again and tries with the card first.
+    private function TryWithoutCard(Container $container, bool $withCard, string $error): bool {
+        $nvidia = $container->enableNvidiaGpu && $this->configurationManager->enableNvidiaGpu;
+        $dri = in_array('/dev/dri', $container->devices, true) && $this->configurationManager->nextcloudEnableDriDevice;
+        if (!$withCard || !($nvidia || $dri)) {
+            return false;
+        }
+        error_log($error . ' Trying without the graphics card.');
+        return true;
+    }
+
+    public function StartContainer(Container $container, ?\Closure $addToStreamingResponseBody = null, bool $withCard = true): void {
         $url = $this->BuildApiUrl(sprintf('containers/%s/start', urlencode($container->identifier)));
         try {
             if ($addToStreamingResponseBody !== null) {
@@ -203,7 +216,14 @@ readonly class DockerActionManager {
             }
             $this->sendHttpRequest('POST', $url);
         } catch (RequestException $e) {
-            throw new \Exception("Could not start container " . $container->identifier . ": " . $e->getResponse()?->getBody()->getContents());
+            $error = "Could not start container " . $container->identifier . ": " . $e->getResponse()?->getBody()->getContents();
+            if ($this->TryWithoutCard($container, $withCard, $error)) {
+                $this->DeleteContainer($container);
+                $this->CreateContainer($container, false);
+                $this->StartContainer($container, $addToStreamingResponseBody, false);
+                return;
+            }
+            throw new \Exception($error);
         }
     }
 
@@ -251,7 +271,7 @@ readonly class DockerActionManager {
         return ($responseBody['EnableIPv6'] ?? false) === true;
     }
 
-    public function CreateContainer(Container $container): void {
+    public function CreateContainer(Container $container, bool $withCard = true): void {
         $volumes = [];
         foreach ($container->volumes->GetVolumes() as $volume) {
             // // NEXTCLOUD_MOUNT gets added via bind-mount later on
@@ -359,7 +379,7 @@ readonly class DockerActionManager {
         $devices = [];
         $groupAdd = [];
         foreach ($container->devices as $device) {
-            if ($device === '/dev/dri' && !$this->configurationManager->nextcloudEnableDriDevice) {
+            if ($device === '/dev/dri' && (!$withCard || !$this->configurationManager->nextcloudEnableDriDevice)) {
                 continue;
             }
             $devices[] = ["PathOnHost" => $device, "PathInContainer" => $device, "CgroupPermissions" => "rwm"];
@@ -382,7 +402,7 @@ readonly class DockerActionManager {
             $requestBody['HostConfig']['GroupAdd'] = $groupAdd;
         }
 
-        if ($container->enableNvidiaGpu && $this->configurationManager->enableNvidiaGpu) {
+        if ($withCard && $container->enableNvidiaGpu && $this->configurationManager->enableNvidiaGpu) {
             $requestBody['HostConfig']['Runtime'] = 'nvidia';
             $requestBody['HostConfig']['DeviceRequests'] = [
                 [
@@ -567,7 +587,12 @@ readonly class DockerActionManager {
                 ]
             );
         } catch (RequestException $e) {
-            throw new \Exception("Could not create container " . $container->identifier . ": " . $e->getResponse()?->getBody()->getContents());
+            $error = "Could not create container " . $container->identifier . ": " . $e->getResponse()?->getBody()->getContents();
+            if ($this->TryWithoutCard($container, $withCard, $error)) {
+                $this->CreateContainer($container, false);
+                return;
+            }
+            throw new \Exception($error);
         }
 
     }

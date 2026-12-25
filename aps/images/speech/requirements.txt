@@ -7,9 +7,8 @@ av==19.0.2 \
 numpy==2.5.5 \
     --hash=sha256:824025655df929268bfe6b47ed91a00d14209a6f760847cf150be446829e1ce4 \
     --hash=sha256:ae2b8285d0b4eed24739c3ca9ec0fa424a0247489c01e1d5fe2815a599e11d33
-sherpa-onnx==2.0.3 \
-    --hash=sha256:fd9ae354b544781399efb3302d5a822627b8be3971ea7671198af490dbb38408 \
-    --hash=sha256:e41466de65b2bded07f40963cdb53f96010fe04c307b27a4f9c4e538c4666326
-sherpa-onnx-core==2.0.3 \
-    --hash=sha256:3c4e54ed9ac03ef8cc9b7340dc18a1203017bdd0e4ecc9923562560006d881e0 \
-    --hash=sha256:6db4c9e70d49ba38f4cd54c121a05bb63b6085b42867216086144e445ac603c1
+transcribe-cpp==0.6.0 \
+    --hash=sha256:332a5bd73a62b6d63d6b2f06e4b52d9b3c2322de3674ba34609e75947cfae6b1
+transcribe-cpp-native==0.6.0 \
+    --hash=sha256:3e3bad2ba39de3ba6ebd3e9bee2a7a8bc50cf90e016394ba5be4d9703af90fbb \
+    --hash=sha256:31e6657b3d9f10c2feb9a2b5988f08dda54ffd6c055c583bce774ab9ebc5f789

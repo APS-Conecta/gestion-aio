@@ -1831,6 +1831,7 @@ class FakeSuite:
         )  # its encryption password, which AIO made, or None
         self.starts = 0  # how often AIO's start button was pressed
         self.stops = 0  # how often the suite's containers were stopped, as the upgrade stops them
+        self.stopped = False  # whether they are down since a stop: until AIO's start, Nextcloud and the proxy with them
         self.states = {}  # what AIO reports per container id: (AIO's name, state: stopped, starting or running)
         self.release = (
             threading.Event()
@@ -1924,10 +1925,10 @@ class FakeSuite:
         self.published.append(address)
 
     def answers(self, name, address):
-        return self.answering and name == self.domain
+        return self.answering and not self.stopped and name == self.domain
 
     def _outage_guard(self, part="aio"):
-        if part in self.down:
+        if part in self.down or (part == "nextcloud" and self.stopped):
             raise Unreachable(NEXTCLOUD_DOWN if part == "nextcloud" else SUITE_DOWN)
 
     def _signed_in(self):
@@ -2095,6 +2096,7 @@ class FakeSuite:
         self.release.wait()
         if self.dies:
             raise SystemExit  # the thread ends without a word, as the process would
+        self.stopped = False
         self.states = {id_: (name, "running") for id_, (name, _) in self.states.items()}
 
     def stop(self):
@@ -2102,6 +2104,7 @@ class FakeSuite:
         again once they do not run."""
         self._outage_guard()
         self.stops += 1
+        self.stopped = True
         self.states = {id_: (name, "stopped") for id_, (name, _) in self.states.items()}
 
     def update_apps(self, ids):

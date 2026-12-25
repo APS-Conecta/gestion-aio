@@ -1,0 +1,7 @@
+# SPDX-FileCopyrightText: 2026 APS Conecta
+# SPDX-License-Identifier: AGPL-3.0-or-later
+type = scripted
+command = /lost-card.sh
+# no limit: dinit's own would cut it between the stop and the start
+start-timeout = 0
+options = shares-console
