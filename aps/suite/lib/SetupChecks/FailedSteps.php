@@ -7,12 +7,13 @@ declare(strict_types=1);
 
 namespace OCA\ApsSuite\SetupChecks;
 
+use OCA\ApsSuite\BackgroundJob\UpdateStoreApps;
 use OCA\ApsSuite\Migration\Steps;
 use OCP\IAppConfig;
 use OCP\SetupCheck\ISetupCheck;
 use OCP\SetupCheck\SetupResult;
 
-/** The steps that failed on their last run, on Nextcloud's «Vista general» of the administration settings. */
+/** The steps that failed on their last run and the store apps that failed to update last night, on Nextcloud's «Vista general» of the administration settings. */
 class FailedSteps implements ISetupCheck {
 	public function __construct(
 		private IAppConfig $appConfig,
@@ -28,7 +29,10 @@ class FailedSteps implements ISetupCheck {
 	}
 
 	public function run(): SetupResult {
-		$failed = $this->appConfig->getValueArray('aps_suite', Steps::FAILED);
+		$failed = [
+			...$this->appConfig->getValueArray('aps_suite', Steps::FAILED),
+			...$this->appConfig->getValueArray('aps_suite', UpdateStoreApps::FAILED),
+		];
 		if ($failed === []) {
 			return SetupResult::success();
 		}

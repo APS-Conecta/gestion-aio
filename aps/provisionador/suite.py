@@ -23,9 +23,7 @@ the mount) and start the mastercontainer again through the bundle's start, which
 Every later install step runs occ in the Nextcloud container; «IA» switches its community containers on or
 off through AIO's own code in its mastercontainer, as AIO's start would — Ollama's and, on a server with memory enough
 for it, the Speech model's — and asks Ollama, through Nextcloud's container, which models it holds and to pull one.
-The apps step downloads App releases from GitHub, without a token, and unpacks
-the ones it verified into Nextcloud's custom_apps, and has aps/images/nextcloud/browser-texts.php build the browser's
-texts.
+Once the suite app's steps installed the apps, aps/images/nextcloud/browser-texts.php builds the browser's texts.
 """
 
 import contextlib
@@ -1835,13 +1833,6 @@ class Suite:
             print(f"AIO did not start the suite: {text[-2000:]}", file=sys.stderr)
             raise Unreachable(NOT_STARTED)
 
-    def update_apps(self, ids):
-        """Nextcloud's own update of these apps, one `occ app:update <id>` each: what it printed, naming each app it
-        updated. The Provisionador passes the manifest's store apps alone, for an own or fork app moves only with an
-        APS's signed App release, never with the store's copy of its id — Nextcloud replaces an app whose id the store
-        offers above the version installed, wherever that copy came from."""
-        return "".join(self.occ("app:update", app) for app in ids).strip()
-
     def stop(self):
         """AIO's stop button, pressed through its own cron script, for its page's login closes while the suite runs:
         every container stops, so the release's start can update them."""
@@ -1936,6 +1927,7 @@ class FakeSuite:
         # (Nextcloud's container) and "steps" (Nextcloud's pending steps of the Suite app).
         self.down = set()
         self.failed_steps = []  # the suite app's sentence for each of its steps that fails
+        self.failed_apps = []  # its sentence for the apps its apps step could not install
         self.limited = False  # the name service refuses claims over its limits
         self.claims = []  # the DEIS codes the name service gave a name
         self.freed = []  # the DEIS codes whose names the machine freed (#214)
@@ -2048,9 +2040,6 @@ class FakeSuite:
                 )
             },
         }
-        self.outdated = (
-            set()
-        )  # apps whose code changed while enabled: Nextcloud waits for their upgrade
         self.indexed = False  # whether full-text search's index was built
         self.delegated = {}  # the groups each administration class is delegated to
         self.commands = []  # every occ command, by its arguments
@@ -2312,11 +2301,6 @@ class FakeSuite:
         self.stopped = True
         self.states = {id_: (name, "stopped") for id_, (name, _) in self.states.items()}
 
-    def update_apps(self, ids):
-        """Nextcloud's update of these apps, as occ runs it, one `occ app:update <id>` each."""
-        self._outage_guard("nextcloud")
-        return "".join(self.occ("app:update", app) for app in ids).strip()
-
     def containers(self):
         self._outage_guard()
         return [
@@ -2325,7 +2309,7 @@ class FakeSuite:
         ]
 
     def occ(self, *args, stdin=""):
-        """Nextcloud's command line for the commands the install steps run: settings in, settings out, an app on, the
+        """Nextcloud's command line for the commands the install steps run: settings in, settings out, apps on, the
         teams' groups, folders and welcome page, and the people's accounts."""
         self._outage_guard("nextcloud")
         self.commands.append(args)
@@ -2336,7 +2320,7 @@ class FakeSuite:
         if args == ("config:list",):
             return json.dumps({"system": self.system, "apps": self.apps})
         if args == ("config:app:get", "aps_suite", "failed", "--default-value=[]"):
-            return json.dumps(self.failed_steps)
+            return json.dumps(self.failed_apps + self.failed_steps)
         if args == ("config:import",):
             settings = json.loads(stdin)
             self.system.update(settings.get("system", {}))
@@ -2349,12 +2333,28 @@ class FakeSuite:
             )
             return ""
         if args == ("aps_suite:steps",):
-            if "steps" in self.down or self.failed_steps:
+            if "steps" in self.down:
                 raise Unreachable(OCC_FAILED.format("aps_suite:steps"))
-            # The suite app's search step builds the index, as the search apps are on.
+            answers = self.apps["aps_suite"]
+            # The suite app's apps step enables what is off and names what it could not install.
+            missing = []
+            for app, name in json.loads(answers["apps"]).items():
+                if app in self.apps or app in self.store:
+                    self.apps.setdefault(app, {})["enabled"] = "yes"
+                else:
+                    missing.append(f"«{name}»")
+            self.failed_apps = (
+                [
+                    f"El paso «0000-apps» falló: Nextcloud no pudo instalar {', '.join(missing)}."
+                ]
+                if missing
+                else []
+            )
+            if self.failed_steps or self.failed_apps:
+                raise Unreachable(OCC_FAILED.format("aps_suite:steps"))
+            # Its search step builds the index, as the search apps are on.
             self.indexed = self.apps.get("fulltextsearch", {}).get("enabled") == "yes"
             # Its groups step makes the groups that are missing.
-            answers = self.apps["aps_suite"]
             fixed = Path(__file__).resolve().parents[1] / "suite/lib/groups.json"
             names = {
                 group: held["name"].replace("{type}", answers["centre_type"])
@@ -2379,41 +2379,11 @@ class FakeSuite:
         if args[0] == "app:enable" and len(args) == 2:
             if args[1] not in self.apps and args[1] not in self.store:
                 raise Unreachable(OCC_FAILED.format(" ".join(args)))
-            if self.apps.setdefault(args[1], {}).get("enabled") != "yes":
-                self.outdated.discard(
-                    args[1]
-                )  # enabling an app runs its upgrade; an enabled one is left as it is
-            self.apps[args[1]]["enabled"] = "yes"
+            self.apps.setdefault(args[1], {})["enabled"] = "yes"
             return ""
         if args[0] == "app:disable" and len(args) == 2:
             if args[1] in self.apps:
                 self.apps[args[1]]["enabled"] = "no"
-            return ""
-        if args == ("app:list", "--output=json"):
-            return json.dumps(
-                {
-                    state: {
-                        app: "1.0.0"
-                        for app, values in self.apps.items()
-                        if (values.get("enabled") == "yes") == (state == "enabled")
-                    }
-                    for state in ("enabled", "disabled")
-                }
-            )
-        if args[0] == "app:remove" and len(args) == 2:
-            if args[1] not in self.apps:
-                raise Unreachable(OCC_FAILED.format(" ".join(args)))
-            del self.apps[args[1]]  # its code, and without --keep-data its data
-            return ""
-        if args[0] == "app:update" and len(args) == 2:
-            if args[1] not in self.apps:
-                raise Unreachable(
-                    OCC_FAILED.format(" ".join(args))
-                )  # occ refuses an app it does not hold, and fails
-            if args[1] in self.store:
-                self.outdated.add(
-                    args[1]
-                )  # the store's copy replaces the app's code as it stays enabled
             return ""
         if args == ("admin-delegation:show", "--output=json"):
             return json.dumps(

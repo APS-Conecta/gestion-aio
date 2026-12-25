@@ -14,8 +14,6 @@
   provisionador.py upgrade stop the suite and set every install step but an owned one to run again
                            (the bootstrap's upgrade of an installed server to this release; the
                            restarted Provisionador then resumes the install by itself)
-  provisionador.py update-apps update the store's apps through Nextcloud's own command, waiting out
-                           AIO's backup window (the host's timer, nightly after it)
 
 Its one public surface is the HTTP API under /api, which the page in www/ uses and the wizard-API tests
 drive. The state lives in one JSON file on the server, so a reload, a restart or a rerun resumes it.
@@ -46,6 +44,7 @@ from types import SimpleNamespace
 from typing import ClassVar
 from urllib.parse import parse_qs
 
+import apps
 import copies
 import disks
 import recovery
@@ -53,8 +52,8 @@ import runner
 import spreadsheet
 import teams
 import tunnel
-from steps import apps, components, local_ai, passwords, people, start
 from steps import backups as steps_backups
+from steps import components, local_ai, passwords, people, start
 from suite import Restored, Suite, Taken, Unreachable
 
 import brand
@@ -1309,27 +1308,6 @@ def release(state, suite):
     return 0
 
 
-def update_apps(suite, wait, retry=30):
-    """The nightly update of the manifest's store apps (steps/apps.py), as the host's timer runs it after AIO's
-    backup window: while the suite is down, as it is while AIO's nightly job backs it up and restarts its containers,
-    it waits `wait` seconds, asking again every `retry` seconds. An own or fork app is never updated from the store:
-    it comes from the image at its pin in aps/pins.json, on install and on an upgrade, whatever upstream publishes —
-    so only the store's apps come here, and the store gate (aps/gates/store.py) guards every id of ours (own, fork and
-    «IA») against its pin. Returns the exit code; what Nextcloud printed, naming each app it updated, goes to the
-    journal."""
-    deadline = time.monotonic() + wait
-    while True:
-        try:
-            if printed := suite.update_apps(apps.STORE):
-                print(printed)
-            return 0
-        except Unreachable as outage:
-            if time.monotonic() > deadline:
-                print(outage, file=sys.stderr)
-                return 1
-            time.sleep(retry)
-
-
 def upgrade(suite, state, version):
     """The one command's upgrade of an installed server (install.sh calls it once the new release's bundle and
     mastercontainer are in place): the suite's containers stop, for AIO's page lets its forms be posted again only
@@ -1382,7 +1360,7 @@ def main(argv=None):
     )
     parser.add_argument(
         "command",
-        choices=("serve", "link", "publish", "release", "upgrade", "update-apps"),
+        choices=("serve", "link", "publish", "release", "upgrade"),
     )
     parser.add_argument(
         "--state",
@@ -1398,8 +1376,6 @@ def main(argv=None):
         return publish(Suite(SERVICES))
     if args.command == "release":
         return release(State(args.state), Suite(SERVICES))
-    if args.command == "update-apps":
-        return update_apps(Suite(SERVICES), 60 * 60)
     if args.command == "upgrade":
         version = VERSION.read_text(encoding="utf-8").strip()
         upgrade(Suite(SERVICES), State(args.state), version)

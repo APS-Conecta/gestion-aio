@@ -125,6 +125,9 @@ class Settings {
 
 	public function enableApp(string $app): void {
 		// What `occ app:enable` does: a shipped app that was never enabled has no installed version until installApp.
+		if (!$this->installer->isDownloaded($app)) {
+			$this->installer->downloadApp($app);
+		}
 		$this->installer->installApp($app);
 		$this->apps->enableApp($app);
 	}

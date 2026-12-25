@@ -10,7 +10,7 @@
 # Docker Engine when missing; unpack the bundle; start the mastercontainer as upstream's readme does,
 # from the digest the bundle names; start the Provisionador and print the
 # one-time link. A rerun once this release's mastercontainer exists changes nothing else: it restores the
-# bundle when its folder is gone, makes sure the Provisionador and the timers run and prints a fresh link to
+# bundle when its folder is gone, makes sure the Provisionador runs and prints a fresh link to
 # the same wizard state; once the wizard closed at «Listo», the Provisionador stays stopped and the rerun
 # prints the suite's address instead. A server that holds an older release of ours is upgraded to this
 # release: the bundle and the mastercontainer move to it, the suite stops and every install step but the
@@ -243,40 +243,16 @@ EOF
     || die "no se pudo iniciar el Provisionador. Revisa su registro con: journalctl -u aps-provisionador"
 }
 
-# The address container, which comes with Caddy, publishes the inside address of the claimed name; an earlier release's host
-# timer for it goes (the daemon reloads when the apps timer is installed).
-remove_address_timer() {
-  systemctl disable --now aps-address.timer >/dev/null 2>&1 || true
-  rm -f /etc/systemd/system/aps-address.service /etc/systemd/system/aps-address.timer
-}
-
-# The store's apps update nightly after AIO's backup window: Nextcloud's own update command runs once the suite
-# answers again, for AIO's nightly job (which the install left on) stops its containers while it backs them up.
-start_apps_timer() {
-  cat > /etc/systemd/system/aps-apps.service <<EOF
-[Unit]
-Description=APS Conecta Gestión: actualiza de noche las aplicaciones de la tienda
-After=network-online.target
-Wants=network-online.target
-
-[Service]
-Type=oneshot
-ExecStart=/usr/bin/python3 $INSTALL_DIR/provisionador/provisionador.py update-apps
-EOF
-  cat > /etc/systemd/system/aps-apps.timer <<EOF
-[Unit]
-Description=APS Conecta Gestión: actualiza de noche las aplicaciones de la tienda
-
-[Timer]
-OnCalendar=*-*-* 06:15:00 UTC
-Persistent=true
-
-[Install]
-WantedBy=timers.target
-EOF
+# An earlier release's host timers go, as the suite does their work: the address container, which comes with Caddy,
+# publishes the inside address of the claimed name, and the suite app updates the store's apps. The apps' timer goes with
+# the night's update too (Containers/mastercontainer/daily-backup.sh), whichever comes first.
+remove_timers() {
+  local name
+  for name in aps-address aps-apps; do
+    systemctl disable --now "$name.timer" >/dev/null 2>&1 || true
+    rm -f "/etc/systemd/system/$name.service" "/etc/systemd/system/$name.timer"
+  done
   systemctl daemon-reload
-  systemctl enable --now aps-apps.timer >/dev/null 2>&1 \
-    || die "no se pudo activar la actualización nocturna de las aplicaciones. Revisa: systemctl status aps-apps.timer"
 }
 
 # «sudo aps-conecta», the repair command: the launcher alone stays on the server; what it runs ships in the
@@ -322,8 +298,7 @@ main() {
     start_mastercontainer fresh
   fi
   start_provisionador
-  remove_address_timer
-  start_apps_timer
+  remove_timers
   install_command
   print_link
 }

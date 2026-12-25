@@ -11,7 +11,6 @@ import json
 import teams
 
 import steps
-from steps import apps
 
 NAME = "Carpetas de equipo y permisos"
 NEEDS = ("suite_steps",)
@@ -90,8 +89,6 @@ def reasons(context, kind, declared, *, app_groups=()):
 
 
 def run(context):
-    if failed := apps.ensure(context, "groupfolders"):
-        return failed
     suite, held, declared = (
         context.suite,
         listed(context.suite),

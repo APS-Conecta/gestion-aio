@@ -15,6 +15,9 @@
     <namespace>ApsSuite</namespace>
     <category>organization</category>
     <bugs>https://github.com/APS-Conecta/gestion-aio/issues</bugs>
+    <background-jobs>
+        <job>OCA\ApsSuite\BackgroundJob\UpdateStoreApps</job>
+    </background-jobs>
     <repair-steps>
         <post-migration>
             <step>OCA\ApsSuite\Migration\Steps</step>

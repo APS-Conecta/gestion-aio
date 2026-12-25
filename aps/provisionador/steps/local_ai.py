@@ -23,7 +23,8 @@ does not use the GPU. It is pulled by its tag and kept only at its pinned digest
 tag of the server alone, the model the engine answers with: as many threads as the CPUs the suite may run on, which the
 engine's runner uses only when the model says so — it counts every CPU it can see otherwise, and no limit on its
 container changes what it counts. Nextcloud's OpenAI-compatible connector
-(integration_openai, a store app outside the Suite manifest, which the step gets through `apps.ensure`) points at
+(integration_openai, a store app outside the Suite manifest, which the suite app installs when «IA» is on as «Instalar» is
+pressed, and this step when it is turned on later) points at
 Ollama with that model and its chat endpoint on, a 900 s request timeout and max_tokens of 1000, so «IA»'s chunk size is
 predictable, and the Model's own connector settings, such as its thinking off, which would spend its tokens before it
 answers: the suite then has a
@@ -60,10 +61,11 @@ import json
 import time
 from pathlib import Path
 
+import apps
 import teams
 from suite import OLLAMA, OLLAMA_URL, SPEECH, SPEECH_URL, Unreachable, threaded
 
-from steps import DIFFERS, apps, configure, differences, until
+from steps import DIFFERS, configure, differences, until
 
 NAME = "IA"
 NEEDS = ("start", "suite_steps")  # the jefaturas' group administers «IA»
