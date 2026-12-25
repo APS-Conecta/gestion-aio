@@ -836,7 +836,7 @@ function follow(state, jump = true) {
 	} else if (install.status === 'done') {
 		status('install-status', 'La instalación terminó.')
 		if (jump) {
-			listo(state.address.name)
+			listo(state.address.name, state.install.sheet_pending)
 		}
 	} else {
 		status(
@@ -887,13 +887,42 @@ async function install() {
 	}
 }
 
-// «Listo»: the suite's address and whether this computer opens it. The wizard hands over the passwords file, kept for
-// the download, and closes; the page stays.
+// The Recovery sheet, downloaded when the operator asks for it: its key travels only in this answer, never in an
+// address. Resolves once the server handed it over.
+/**
+ *
+ */
+function downloadSheet() {
+	return new Promise((resolve) => {
+		let url
+		$('sheet').onclick = async () => {
+			try {
+				if (!url) {
+					const { sheet, file } = await api('POST', '/api/sheet', {})
+					url = { href: URL.createObjectURL(new Blob([sheet], { type: 'text/html;charset=utf-8' })), download: file }
+				}
+				Object.assign(document.createElement('a'), url).click()
+				status('sheet-status', 'Hoja de recuperación descargada: imprímela o guárdala aparte del servidor.')
+				resolve()
+			} catch (e) {
+				status('sheet-status', e.message, true)
+			}
+		}
+	})
+}
+
+// «Listo»: the suite's address and whether this computer opens it. At a first install it is finished only once the
+// Recovery sheet was downloaded. The wizard then hands over the passwords file, kept for the download, and closes; the
+// page stays.
 /**
  *
  * @param name
+ * @param sheetPending whether the Recovery sheet is still to be downloaded
  */
-async function listo(name) {
+async function listo(name, sheetPending) {
+	if (sheetPending) {
+		$('listo-title').textContent = 'Falta la hoja de recuperación'
+	}
 	show('listo')
 	$('suite-address').textContent = `https://${name}`
 	$('suite-address').href = `https://${name}`
@@ -909,6 +938,12 @@ async function listo(name) {
 	} catch {
 		$('files-place').textContent = $('backups-place').textContent = ''
 	}
+	if (sheetPending) {
+		$('sheet-lead').hidden = $('sheet').hidden = false
+		await downloadSheet()
+		$('sheet-lead').hidden = true
+	}
+	$('listo-title').textContent = 'Listo'
 	try {
 		const { passwords, file } = await api('POST', '/api/close', {})
 		$('passwords').href = URL.createObjectURL(new Blob([passwords], { type: 'text/plain;charset=utf-8' }))
@@ -973,7 +1008,7 @@ async function start() {
 		equipos,
 		almacenamiento,
 		revisar,
-		listo: () => api('GET', '/api/state').then((now) => listo(now.address.name), (e) => say(e.message, true)),
+		listo: () => api('GET', '/api/state').then((now) => listo(now.address.name, now.install.sheet_pending), (e) => say(e.message, true)),
 	}
 	for (const link of document.querySelectorAll('.step-link')) {
 		link.addEventListener('click', () => open[link.dataset.step]())
