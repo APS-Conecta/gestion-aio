@@ -24,6 +24,16 @@ def of_this_run(register, job):
     return centre(sorted(r["codigo"] for r in register.listed), job, run, attempt)
 
 
+def release_at_the_end(code):
+    """Name the code to the workflow, whose last step releases it. Called before the claim, so a check that fails or dies
+    after it still releases the name. Returns what takes that back once the name service refused the claim: the name is
+    another run's. What the step's output held before stays, the claim of a restore's first server among it."""
+    output = Path(os.environ["GITHUB_OUTPUT"])
+    before = output.read_text(encoding="utf-8")
+    output.write_text(f"{before}code={code}\n", encoding="utf-8")
+    return lambda: output.write_text(before, encoding="utf-8")
+
+
 if __name__ == "__main__":
     APS = Path(__file__).resolve().parents[1]
     sys.path.insert(0, str(APS / "provisionador"))

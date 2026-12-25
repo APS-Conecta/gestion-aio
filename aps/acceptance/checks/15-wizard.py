@@ -5,8 +5,8 @@
 its fingerprint is the printed one. The operator reaches «Centro», under a header that shows the suite's motto, on a
 page in the brand fonts with no console error and no content-security-policy violation. A test build's run chooses the
 centre of its job there (centre.py), so jobs and runs at once claim different names under the name service's CI
-deployment, and writes its DEIS code to $GITHUB_OUTPUT before the claim, so the run releases it. A
-release's run never holds a real establishment's production name: before the one command it claimed the name of one
+deployment, and names its DEIS code to the workflow before the claim, so the run releases it, unless another run holds
+the name. A release's run never holds a real establishment's production name: before the one command it claimed the name of one
 of the register's cut establishments with APS's token (aps-acceptance.yml). The check hands that claim to the machine
 root-only, where the suite port takes it instead of claiming, sends the cut establishment, which «Centro» never lists,
 to the wizard's API, and the page resumes at «Dirección». «Dirección» shows the centre's name from the slug table, with
@@ -15,6 +15,7 @@ masks it)."""
 
 import json
 import os
+import re
 import sys
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -36,6 +37,7 @@ from playwright.sync_api import expect
 
 import brand
 import deis
+from provisionador import IN_USE
 
 NAME_SERVICE = (
     "https://gestion-nombres-ci.apsconecta.workers.dev"
@@ -83,9 +85,14 @@ with chromium(pinned=[verified(url.hostname, url.port, printed)]) as browser:
         page.select_option("#search [name=comuna]", row["comuna_codigo"])
         page.fill("#search [name=name]", row["nombre"])
         page.click(f'#results button[data-code="{code}"]')
-        with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
-            output.write(f"code={code}\n")
+        take_back = centre.release_at_the_end(code)
         page.click("#confirm")
+        expect(page.locator("#address-status")).to_have_text(
+            re.compile("^Dirección asignada|ya está en uso"), timeout=180_000
+        )
+        if page.locator("#address-status").text_content() == IN_USE.format(name):
+            take_back()
+            sys.exit(f"another run holds {name}: the name service refused the claim")
     else:
         machine(
             "sudo sh -c 'umask 077 && cat > /var/lib/aps-conecta/name-service.json'",
