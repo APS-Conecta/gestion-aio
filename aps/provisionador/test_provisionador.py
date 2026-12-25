@@ -6505,6 +6505,63 @@ class LocalAI(InstallTest):
             ["role-director-cesfam", "role-subdirector-jefe-tecnico"],
         )
 
+    def delegations(self):
+        """The commands that delegated «IA»'s administration, in the order the suite ran them."""
+        return [c for c in self.suite.commands if c[0] == "admin-delegation:add"]
+
+    def test_the_jefaturas_administer_ia_once_after_an_install_a_rerun_and_an_upgrade(
+        self,
+    ):
+        self.suite.down = {"cacerts"}
+        self.suite.machine.update(memory_gib=16)
+        self.claim()
+        self.browser.request("POST", "/api/ai", {"on": True})
+        self.install()
+        self.until("failed")
+        once = [("admin-delegation:add", "OCA\\Ia\\Settings\\Admin", "cat-jefaturas")]
+        self.assertEqual(self.delegations(), once)
+        self.assertEqual(
+            self.suite.delegated, {"OCA\\Ia\\Settings\\Admin": ["cat-jefaturas"]}
+        )
+        self.suite.down = set()
+        self.install()
+        self.until("done")
+        self.assertEqual(self.delegations(), once)
+        self.assertEqual(self.browser.request("POST", "/api/close", {})[0], 200)
+        self.stop()
+        checked = len(self.suite.commands)
+        self.assertEqual(self.upgrade(), 0)
+        self.start()  # the Provisionador resumes the install by itself
+        self.browser = self.operator()
+        self.until("done")
+        self.assertIn(
+            ("admin-delegation:show", "--output=json"), self.suite.commands[checked:]
+        )
+        self.assertEqual(self.delegations(), once)
+
+    def test_a_missing_delegation_turns_the_check_red_and_reintentar_gives_it_again(
+        self,
+    ):
+        self.suite.down = {"cacerts"}
+        self.suite.machine.update(memory_gib=16)
+        self.claim()
+        self.browser.request("POST", "/api/ai", {"on": True})
+        self.install()
+        self.assertEqual(self.steps(self.until("failed"))["IA"], ("green", None))
+        # Another group's delegation, an administrator's own, stays and does not stand in for the jefaturas'.
+        self.suite.delegated = {local_ai.ADMINISTRATION: ["informatica"]}
+        self.suite.down = set()
+        self.install()
+        self.assertEqual(
+            self.steps(self.until("failed"))["IA"], ("failed", local_ai.UNDELEGATED)
+        )
+        self.install()
+        self.until("done")
+        self.assertEqual(
+            self.suite.delegated,
+            {local_ai.ADMINISTRATION: ["informatica", "cat-jefaturas"]},
+        )
+
     def test_a_teams_list_out_of_step_turns_the_check_red_and_reintentar_writes_it_again(
         self,
     ):
