@@ -11,6 +11,7 @@ import re
 import secrets
 import shutil
 import subprocess
+import sys
 import tempfile
 import time
 import unittest
@@ -18,10 +19,12 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 SUITE = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(SUITE.parent / "gates"))
+import store
 # An app's version element in appinfo/info.xml.
 VERSION = r"<version>(\d+)\.(\d+)\.(\d+)<"
 
-# Nextcloud 34.0.5, the version of the upstream image our thin image builds on (Containers/nextcloud/Dockerfile).
+# The Nextcloud version our thin image ships, which test_the_seam_runs_the_version_the_thin_image_ships holds it to.
 IMAGE = "nextcloud:34.0.5-apache@sha256:d8ad0b77c863611b9fab6e72a82a5d35fbcb218b660f9f20fec9941a50806281"
 APP = "aps_suite"
 OCS = "http://localhost/ocs/v2.php"
@@ -182,6 +185,10 @@ class SuiteSeam(unittest.TestCase):
             ["0001-timezone", "0004-first", "0005-second"],
             json.loads(self.occ("config:app:get", APP, "steps")),
         )
+
+    def test_the_seam_runs_the_version_the_thin_image_ships(self):
+        status = json.loads(self.occ("status", "--output=json"))
+        self.assertEqual(store.nextcloud_version(SUITE.parents[1]), status["versionstring"])
 
     def test_the_app_is_enabled(self):
         self.assertIn(APP, json.loads(self.occ("app:list", "--output=json"))["enabled"])
