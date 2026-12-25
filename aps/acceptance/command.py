@@ -7,7 +7,7 @@ import re
 import socket
 import subprocess
 import sys
-from urllib.parse import urlsplit
+from urllib.parse import urlsplit, urlunsplit
 
 COMMAND = "sudo aps-conecta"
 MASTER = "nextcloud-aio-mastercontainer"
@@ -34,15 +34,29 @@ def expect(code, out, wanted, *said):
         sys.exit(f"exit {code}, not {wanted}, or missing from the output: {said}")
 
 
+def without_secret(text):
+    """`text` with a placeholder in place of what each link in it holds after its host: the secret of «abrir»."""
+    return re.sub(r"(https://[^/\s]+/)\S+", r"\1<secret>", text)
+
+
 def open_page():
-    """The links «sudo aps-conecta abrir» prints, by their host; their secret is masked in the log before anything is
-    printed."""
+    """The links «sudo aps-conecta abrir» prints, by their host, whole; what it said is printed without their secret."""
     code, out = run(f"{COMMAND} abrir")
     links = [urlsplit(link) for link in re.findall(r"https://\S+", out)]
-    for link in links:
-        print(f"::add-mask::{link.path[1:]}")
-    expect(code, out, 0, "La página de AIO está abierta por 30 minutos.")
+    said = "La página de AIO está abierta por 30 minutos."
+    expect(code, without_secret(out), 0, said)
     return {link.hostname: link for link in links}
+
+
+def visit(page, link):
+    """Opens one of those links in a browser's page. The browser's error names the address, so a failure is told
+    without the secret."""
+    try:
+        page.goto(urlunsplit(link))
+    except Exception as error:  # noqa: BLE001 its message carries the link
+        raise SystemExit(
+            f"the link did not open: {without_secret(str(error))}"
+        ) from None
 
 
 def answers_at(port):

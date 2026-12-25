@@ -2,9 +2,9 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # The way in to AIO's page that «sudo aps-conecta abrir» opens for 30 minutes (aps-conecta.sh), in a container of its own
 # on the server's network. The link's path is a Basic login of this opening alone, which Caddy compares with its bcrypt
-# hash in constant time; the cookie the link leaves carries it from then on. Any other request is hung up on. The link
-# itself becomes AIO's token sign-in, which opens AIO's passphrase form even while the suite runs; the browser never sees
-# the token.
+# hash in constant time; the cookie the link leaves carries it from then on. Any other well-formed HTTPS request
+# is hung up on; what is not one gets only the HTTP server's generic refusal. The link itself becomes AIO's token
+# sign-in, which opens AIO's passphrase form even while the suite runs; the browser never sees the token.
 {
 	admin off
 	persist_config off
@@ -25,9 +25,9 @@ https://{$APS_NAME}:{$APS_PORT}, https://{$APS_ADDRESS}:{$APS_PORT}, https://loc
 	}
 	route {
 		@link path_regexp key ^/([0-9A-Za-z]{64})$
-		@page not path_regexp ^/[0-9A-Za-z]{64}$
+		# the cookie's login, which the link's own replaces
+		request_header Authorization "Basic {cookie.__Host-aps-pagina}"
 		request_header @link Authorization "Basic {re.key.1}"
-		request_header @page Authorization "Basic {cookie.__Host-aps-pagina}"
 		basic_auth {
 			aps {file./run/aps-page/hash}
 		}

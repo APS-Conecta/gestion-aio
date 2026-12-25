@@ -50,7 +50,7 @@ out, code = "", 0
 containers = server["containers"]
 if name == "id":
     out = server["uid"]
-elif name == "docker" and "page" in server and "aps-conecta-page" in " ".join(args):
+elif "page" in server and (name == "curl" or name == "docker" and "aps-conecta-page" in " ".join(args)):
     json.dump(server, open(path, "w"))
     os.environ["PATH"] = real
     args = [a.replace("aps-conecta-page", server["page"]["name"]) for a in args]
@@ -58,7 +58,7 @@ elif name == "docker" and "page" in server and "aps-conecta-page" in " ".join(ar
         args[args.index("sha256:running")] = server["page"]["image"]
         args[args.index("www-data")] = "33:33"
         args[1:1] = ["--memory", "256m", "--volume", server["page"]["caddyfile"] + ":/aps/page.Caddyfile:ro"]
-    os.execvp("docker", ["docker", *args])
+    os.execvp(name, [name, *args])
 elif name == "php":
     code = 1 if server.get("php_fails") else 0
     out = "".join(f"{{k}}={{v}}\\n" for k, v in server["facts"]) + "".join(f"container={{c}}\\n" for c in server["suite"])
@@ -1046,8 +1046,7 @@ class Page(Case):
 
     def setUp(self):
         super().setUp()
-        for name in ("curl", "sleep"):
-            (self.dir / "bin" / name).unlink()
+        (self.dir / "bin" / "sleep").unlink()
         self.name = f"aps-conecta-page-test-{os.getpid()}"
         self.addCleanup(self.docker, "rm", "-f", self.name)
         certificate(self.dir, "aio.internal")
@@ -1170,6 +1169,13 @@ class Page(Case):
         self.assertIsNone(self.ask(link, "/", Host="other.example"))
         with self.assertRaises(ssl.SSLError):  # nor does it say its name to a stranger
             self.ask(link._replace(netloc=f"127.0.0.1:{link.port}"), "/")
+        # what is not HTTPS gets the HTTP server's own refusal, which names nothing of what is behind it
+        with socket.create_connection(("127.0.0.1", link.port), timeout=20) as plain:
+            plain.sendall(b"GET / HTTP/1.1\r\nHost: localhost\r\n\r\n")
+            answer = plain.makefile("rb").read().decode()
+        self.assertTrue(answer.startswith("HTTP/1.0 400 Bad Request"), answer)
+        for hidden in ("AIO", "cesfam.example", link.path[1:]):
+            self.assertNotIn(hidden, answer)
 
     def test_the_secret_is_in_no_argument_log_or_process(self):
         links, _out = self.open()

@@ -15,12 +15,11 @@ import subprocess
 import sys
 import time
 from pathlib import Path
-from urllib.parse import urlunsplit
 
 sys.path[:0] = [str(Path(__file__).resolve().parents[1])]
 from browser import aio_certificate, aio_config, chromium, machine, suite_name
 
-from command import COMMAND, MASTER, PAGE, answers_at, expect, open_page, run
+from command import COMMAND, MASTER, PAGE, answers_at, expect, open_page, run, visit
 
 ADDRESS = os.environ["ADDRESS"]
 USUAL = (81, 3000, 5000, 8000, 8081, 8082, 8088, 8181, 8443, 8888, 9000, 9090, 9443)
@@ -46,7 +45,7 @@ def enters(link):
     """The link opens AIO's login in a browser that trusts the suite's roots alone, and the passphrase enters."""
     with chromium() as browser:
         page = browser.new_page(locale="es-CL")
-        page.goto(urlunsplit(link))
+        visit(page, link)
         page.fill("#master-password", passphrase)
         page.click("input[type=submit]")
         page.wait_for_url("**/containers", timeout=60_000)
@@ -87,7 +86,7 @@ try:
     enters(link)
     with chromium(pinned=[aio_certificate(f"{ADDRESS}:{link.port}")]) as browser:
         page = browser.new_page(locale="es-CL")
-        page.goto(urlunsplit(links[ADDRESS]))
+        visit(page, links[ADDRESS])
         page.wait_for_selector("#master-password")
     # What the server keeps or shows of it while the page is open.
     kept = machine(
@@ -138,8 +137,10 @@ port = int(
         " | sed -n 's/^APS_PORT=//p'"
     )
 )
-if not answers_at(port):
-    sys.exit("the page did not outlive its command")
+while not answers_at(port):  # Caddy may still be starting
+    if time.monotonic() > started + 40:
+        sys.exit("the page did not outlive its command")
+    time.sleep(0.2)
 while answers_at(port) or machine(RUNNING):
     if time.monotonic() > started + 120:
         sys.exit("the page is still open two minutes after it opened for one")
