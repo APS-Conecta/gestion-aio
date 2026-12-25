@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """The brand token file, aps/brand/tokens.css: the palette and the font pairing as CSS custom properties. A page loads
 it as a stylesheet; SVG art, which a browser draws without the page's stylesheets (a favicon, Nextcloud's logo), names
-a token as var(--aps-…) and is rendered with the token's value. The suite's motto is here too: the theme sets it as
-Nextcloud's slogan, and the Provisionador's page shows it.
+a token as var(--aps-…) and is rendered with the token's value. The suite's name, its address and its motto are here
+too, which Nextcloud's theming says and the Provisionador's page shows the motto of, and the theme folder's name.
 
 Run as `brand.py <file>...`, it renders each file in place, as the release does for AIO's page.
 """
@@ -17,7 +17,11 @@ FOLDER = (
 )  # aps/brand, or brand/ in the bundle
 DECLARATION = re.compile(r"(--aps-[a-z0-9-]+)\s*:\s*([^;]+?)\s*;")
 TOKEN = re.compile(r"var\((--aps-[a-z0-9-]+)\)")
+SUITE = "APS Conecta Gestión"
+SITE = "https://apsconecta.cl"  # where the suite's name links on the login page
 MOTTO = "La salud que compartimos es la que mejora"
+THEME = "apsconecta"  # the theme folder, in Nextcloud's themes folder
+HELP = "contrasena.html"  # the lost-password help page, in the theme folder
 
 
 def tokens():

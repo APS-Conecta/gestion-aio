@@ -6,7 +6,7 @@
  */
 
 // What Nextcloud's legacy screens (maintenance, update and error), which skip the theming app, call the suite: its
-// name, its address and the motto, which the theme step writes in (aps/provisionador/steps/theme.py). The footer says
+// name, its address and the motto, which the release build writes in (aps/release/theme.py). The footer says
 // them as the login page's does, with no link to Nextcloud's own site.
 class OC_Theme {
 	public function getName(): string {
