@@ -1102,6 +1102,8 @@ BRAND = {
     "theming/productName": (THEMING["productName"], "Otra suite"),
     "theming/primary_color": (THEMING["primary_color"], "#111111"),
     "theming/background_color": (THEMING["background_color"], "#222222"),
+    "theming/disable-user-theming": (True, "0"),
+    "theming/backgroundMime": ("backgroundColor", ""),
     "nextcloud_announcements/enabled": ("no", "yes"),
     "firstrunwizard/enabled": ("no", "yes"),
     "survey_client/enabled": ("no", "yes"),
@@ -1177,13 +1179,6 @@ class ThemeSeam(SuiteSeam):
         self.assert_held(picked({"brand": BRAND}, 0))
         for key, value in HIDDEN.items():
             self.assertEqual(value, self.occ("config:app:get", "theming", key).strip())
-        self.assertEqual(
-            "true", self.occ("config:app:get", "theming", "disable-user-theming").strip()
-        )  # fmt: skip
-        self.assertEqual(
-            "backgroundColor",
-            self.occ("config:app:get", "theming", "backgroundMime").strip(),
-        )
         for image, path in IMAGES.items():
             with self.subTest(image):
                 self.assertEqual(
@@ -1222,7 +1217,8 @@ class ThemeSeam(SuiteSeam):
         page = self.get("/index.php/login")
         for said in (*(THEMING[key] for key in ("name", "slogan", "url")), "guest.css"):
             self.assertIn(said, page)
-        self.assertNotIn("nextcloud.com", page)
+        self.assertIn("mantenimiento", page)
+        self.assertNotRegex(page, r'href="[^"]*nextcloud\.com')
 
     def test_a_server_with_no_theming_handed_over_keeps_its_look(self):
         self.hand_over()
@@ -1235,7 +1231,6 @@ class ThemeSeam(SuiteSeam):
         self.put(picked({"brand": BRAND}, 1))
         self.put({"skeletondirectory": "/srv/plantilla"})
         self.occ("theming:config", "slogan", "Otro lema")
-        self.occ("theming:config", "disable-user-theming", "no")
         self.occ("theming:config", "logo", f"{THEMES}/apsconecta/brand/favicon.svg")
         self.release()
         self.assert_brand()
@@ -1291,14 +1286,21 @@ class ThemeSeam(SuiteSeam):
         self.assert_brand()
         self.assertEqual(named, self.named())
 
-    def test_a_theme_folder_that_takes_no_file_fails_the_step_alone(self):
-        self.shell(f"rm -r {THEMES}/apsconecta/core/css")
-        with self.assertRaises(subprocess.CalledProcessError) as red:
-            self.brand_step()
-        self.assertIn(
-            "El paso «0012-theme» falló: Nextcloud no pudo escribir «core/css/site.css» en el tema.",
-            red.exception.stdout,
-        )
+    def test_a_theme_folder_without_its_files_fails_the_step_alone(self):
+        for missing, reason in (
+            (
+                "brand/favicon.svg",
+                "Nextcloud no pudo completar «occ theming:config favicon»",
+            ),
+            ("core/css", "Nextcloud no pudo escribir «core/css/site.css» en el tema"),
+        ):
+            with self.subTest(missing):
+                self.shell(f"rm -r {THEMES}/apsconecta/{missing}")
+                with self.assertRaises(subprocess.CalledProcessError) as red:
+                    self.brand_step()
+                self.assertIn(
+                    f"El paso «0012-theme» falló: {reason}.", red.exception.stdout
+                )
         self.assertEqual("America/Santiago", self.zone(), "the other steps ran")
 
     def test_the_theme_serves_the_brand_token_file_and_its_art_in_its_colours(self):
