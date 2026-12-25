@@ -210,7 +210,9 @@ def docker(*args, stdin=None, env=None, check=True):
     ).stdout
 
 
-class SuiteSeam(unittest.TestCase):
+class Seam(unittest.TestCase):
+    """The throwaway Nextcloud of a test class, and what its tests do with it."""
+
     @classmethod
     def setUpClass(cls):
         cls.name = f"aps-suite-seam-{secrets.token_hex(4)}"
@@ -370,6 +372,16 @@ class SuiteSeam(unittest.TestCase):
             for key in MENU_KEYS
         )
 
+    def warning(self, check="FailedSteps", env=None):
+        """What «Vista general» tells an administrator from a check of the suite app's: its severity and its text."""
+        checks = json.loads(
+            self.occ("setupchecks", "--output=json", env=env, check=False)
+        )
+        check = checks["system"][f"OCA\\ApsSuite\\SetupChecks\\{check}"]
+        return check["severity"], check["description"] or ""
+
+
+class SuiteSeam(Seam):
     def test_a_fresh_instance_gets_the_default_timezone(self):
         self.occ("aps_suite:steps")
         self.assertEqual("America/Santiago", self.zone())
@@ -672,12 +684,6 @@ class SuiteSeam(unittest.TestCase):
     def ran(self):
         """The ids of the steps that ran."""
         return json.loads(self.occ("config:app:get", APP, "steps"))
-
-    def warning(self):
-        """What «Vista general» tells an administrator about the suite's steps: its severity and its text."""
-        checks = json.loads(self.occ("setupchecks", "--output=json", check=False))
-        check = checks["system"]["OCA\\ApsSuite\\SetupChecks\\FailedSteps"]
-        return check["severity"], check["description"] or ""
 
     def test_a_step_that_fails_holds_back_no_later_step_and_alone_runs_again(self):
         self.step(
@@ -1065,6 +1071,67 @@ class SuiteSeam(unittest.TestCase):
         with self.stand_in():
             status, _ = self.ocs(self.staff(), f"/apps/{APP}/api/v1/aio-settings")
         self.assertEqual(403, status)
+
+
+class AntivirusSeam(Seam):
+    """The antivirus's warning. Each stand-in for ClamAV has its own address in the container, at ClamAV's port."""
+
+    ANSWERS, SILENT, STOPPED = "127.0.0.2", "127.0.0.3", "127.0.0.4"
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        for address, answer in ((cls.ANSWERS, "PONG\\n"), (cls.SILENT, "")):
+            docker(
+                "exec", "--detach", cls.name, "php", "-r",
+                f"$clamd = stream_socket_server('tcp://{address}:3310');"
+                "while ($client = stream_socket_accept($clamd, -1)) {"
+                f' fgets($client) === "PING\\n" && fwrite($client, "{answer}"); $clients[] = $client; }}',
+            )  # fmt: skip
+            cls.wait(
+                lambda address=address: docker(
+                    "exec", cls.name, "php", "-r",
+                    f"echo @fsockopen('{address}', 3310) ? 'up' : '';", check=False,
+                )
+            )  # fmt: skip
+
+    def antivirus(self, clamav, enabled="yes"):
+        """The warning on a server whose AIO switch for ClamAV is `enabled`, with ClamAV at the address `clamav`."""
+        return self.warning(
+            "Antivirus", {"CLAMAV_ENABLED": enabled, "CLAMAV_HOST": clamav}
+        )
+
+    def antivirus_app(self, enabled):
+        """The antivirus app on (`yes`) or off (`no`), as AIO's start leaves it."""
+        self.occ("config:app:set", "files_antivirus", "enabled", f"--value={enabled}")
+
+    def assert_told(self, says, warning):
+        severity, text = warning
+        self.assertEqual("warning", severity)
+        for part in (says, "En la página de AIO, detén los contenedores"):
+            self.assertIn(part, text)
+
+    def test_an_administrator_is_told_that_the_antivirus_app_is_off(self):
+        says = "los archivos que el personal sube no se revisan en busca de virus"
+        self.assert_told(says, self.antivirus(self.ANSWERS))
+        self.antivirus_app("no")
+        self.assert_told(says, self.antivirus(self.ANSWERS))
+
+    def test_an_administrator_is_told_that_clamav_does_not_answer(self):
+        self.antivirus_app("yes")
+        self.assert_told("El antivirus no responde", self.antivirus(self.STOPPED))
+        started = time.monotonic()
+        self.assert_told("El antivirus no responde", self.antivirus(self.SILENT))
+        self.assertLess(
+            time.monotonic() - started, 30, "«Vista general» waits for ClamAV"
+        )
+
+    def test_there_is_no_warning_while_the_antivirus_works(self):
+        self.antivirus_app("yes")
+        self.assertEqual(("success", ""), self.antivirus(self.ANSWERS))
+
+    def test_there_is_no_warning_on_a_server_set_up_without_the_antivirus(self):
+        self.assertEqual(("success", ""), self.antivirus(self.STOPPED, enabled=""))
 
 
 if __name__ == "__main__":

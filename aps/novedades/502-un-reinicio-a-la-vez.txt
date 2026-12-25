@@ -1,0 +1,1 @@
+Administración: Si el servidor ya está reiniciando la suite, el comando «sudo aps-conecta» te avisa y no la reinicia al mismo tiempo. Espera a que termine y vuelve a ejecutarlo.

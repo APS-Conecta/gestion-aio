@@ -19,10 +19,11 @@ python3 -I aps/gates/test-establishments.py
 python3 -I aps/gates/tunnel-recipe.py
 python3 -I aps/gates/maintenance_window.py
 python3 -I aps/gates/pins.py
-python3 -I aps/gates/store.py
+aps/release/retry-refused.sh python3 -I aps/gates/store.py
 aps/gates/style.sh
 python3 -I aps/provisionador/deis.py slugs > /dev/null
 python3 -I -B -m unittest discover -s aps/provisionador
+python3 -I -B -m unittest discover -s aps/images/address
 python3 -I -B -m unittest discover -s aps/acceptance
 python3 -I -B -m unittest discover -s aps/command
 node --test aps/name-service/names.test.mjs aps/images/caddy/maintenance.test.mjs

@@ -1,13 +1,25 @@
 #!/bin/bash
 # SPDX-FileCopyrightText: 2026 APS Conecta
 # SPDX-License-Identifier: AGPL-3.0-or-later
-# How the night brings the suite back and what the maintenance page (aps/images/caddy/maintenance.html) says meanwhile.
-# daily-backup.sh and cron.sh source it. The page reads the state from the Caddy front's volume, which only the front
+# Who may stop and start the suite, how the night brings it back and what the maintenance page
+# (aps/images/caddy/maintenance.html) says meanwhile. daily-backup.sh, cron.sh, lost-card.sh and the repair command
+# (aps/command/aps-conecta.sh) source it. The page reads the state from the Caddy front's volume, which only the front
 # writes; a front that is old, missing or restarting loses the page its state, never the night its way.
 CRON=/var/www/docker-aio/php/src/Cron
 NIGHT_LOCK=/mnt/docker-aio-config/data/daily_backup_running
 NIGHT_STATE=/mnt/suite-caddy/aps-night.json
 FRONT=nextcloud-aio-caddy
+
+# Only one of the night, lost-card.sh and the repair command stops and starts the suite at a time: the one that holds
+# this file's lock, on descriptor 8. The kernel drops the lock when its holder ends, a crash or a reboot included. The
+# night's lock file cannot serve: one left behind makes the next boot run a night (cron.sh).
+take_suite() { # [now]: waits for another holder to end; with «now», fails
+  exec 8< "${BASH_SOURCE[0]}"
+  flock -n 8 && return
+  [ "${1:-}" != now ] || return 1
+  echo "Waiting for the suite's other start to end"
+  flock 8
+}
 
 in_front() { # <script> [<argument>]
   timeout 10 docker exec "$FRONT" sh -c "$1" sh "${2:-}" || echo "The maintenance page could not be told the night's state."
@@ -19,11 +31,13 @@ tell_page() { # night | restarting | failed
 }
 clear_page() { in_front 'rm -f /data/aps-night.json'; }
 
-read_suite() { # the suite's name and containers, as AIO would run them; 1 when it has no front to be asked through
+# the suite's name and containers, as AIO would run them, without the address container, which the suite opens without; 1
+# when it has no front to be asked through
+read_suite() {
   local facts
   facts="$(su-exec www-data php /aps/facts.php)" || return 1
   domain="$(sed -n 's/^domain=//p' <<< "$facts")"
-  mapfile -t containers < <(sed -n 's/^container=//p' <<< "$facts")
+  mapfile -t containers < <(sed -n '/=nextcloud-aio-address$/d; s/^container=//p' <<< "$facts")
   [ -n "$domain" ] && [[ " ${containers[*]} " == *" $FRONT "* ]]
 }
 suite_answers() { # under its own name, through its front, so no DNS is needed
