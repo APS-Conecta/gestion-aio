@@ -200,6 +200,29 @@ def declare(sectors, programs, unidades=None):
     return list(found.values())
 
 
+def of_folders(mounts):
+    """The teams among the group folders' mount points, in the order the folders were made, as `declare` gives them. A
+    folder that is no team's is left out: `team` refuses its name or would give the team another folder, or `declare`
+    refuses it beside the ones before it."""
+    kinds = {parent: kind for kind, (_, _, parent, _) in KINDS.items()}
+    typed, found = {kind: [] for kind in KINDS}, []
+    for mount in mounts:
+        parent, _, name = mount.partition("/")
+        if not (kind := kinds.get(parent)):
+            continue
+        if kind == "sector":
+            # `team` adds the word its folder has, and takes one away from a name that repeats it
+            name = re.sub(r"^Sector (?!(?i:sector)\b)", "", name)
+        try:
+            its = team(kind, name)
+            if its and its["folder"] == mount:
+                beside = {**typed, kind: [*typed[kind], name]}
+                found, typed = declare(*beside.values()), beside
+        except ValueError:
+            continue
+    return found
+
+
 def team_group(team):
     """The id of a sector's or a unidad's Team group, never a cargo's «role-»; None for a program, which has none."""
     if team["kind"] == "program":

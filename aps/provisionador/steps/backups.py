@@ -3,7 +3,8 @@
 """AIO's own nightly backup, to the backup destination the operator chose on «Almacenamiento»: the backup folder on this
 server, the aps-conecta/copias folder of the backup disk, which «Almacenamiento» mounted for good, or a repository on
 another computer over SSH. The destination is tested first, so «Listo» never comes with a backup that cannot be made: a
-file written in the folder and removed at once, or the other computer reached with AIO's key and Borg alone. After
+file written in the folder and removed at once, or the other computer reached with AIO's key and Borg alone. A
+repository of AIO's already there goes on, as the one a restored server's copy came from. After
 «Listo» AIO's page owns the destination: an upgrade keeps the one AIO holds, untested, and sets only the time.
 AIO gets the time only once the install is done, as «Listo» comes: its nightly backup stops the suite, so at 06:00 UTC
 during an install it would cut Nextcloud's first install short for good, or stop Nextcloud under the steps then running.
@@ -94,7 +95,7 @@ def run(context):
         kept = context.suite.reachable(target)
         context.log(REACHED.format(context.backups["ssh"]["host"]))
     else:
-        context.suite.writable(target)
+        kept = context.suite.writable(target)
         context.log(WRITTEN.format(target))
     context.suite.back_up(target, kept)
     return None

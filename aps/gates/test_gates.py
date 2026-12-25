@@ -1282,21 +1282,36 @@ namespace {
     final class Docker {
         public static array $case;
         public static bool $card = false;
+        public static array $running = []; // the labels of the container that runs
+        public static array $made = [];
     }
     Docker::$case = json_decode($case, true);
+    readonly class Answer implements Psr\Http\Message\ResponseInterface {
+        public function __construct(private string $body = '') {}
+        public function getBody() { return $this->body; }
+    }
     readonly class Aio extends AIO\Docker\DockerActionManager {
         protected function sendHttpRequest(string $method, string $url, array $options = []): Psr\Http\Message\ResponseInterface {
+            if ($method === 'GET') { // the containers that run and have every label asked for
+                parse_str(parse_url($url, PHP_URL_QUERY), $query);
+                $asked = json_decode($query['filters'], true)['label'];
+                return new Answer(json_encode(array_diff($asked, array_keys(Docker::$running)) === [] ? [['Id' => 'c']] : []));
+            }
             $call = $method === 'DELETE' ? 'delete' : (str_ends_with($url, '/start') ? 'start' : 'create');
             if ($call === 'create') {
                 $host = $options['json']['HostConfig'];
                 Docker::$card = isset($host['Runtime']) || isset($host['DeviceRequests']) || isset($host['GroupAdd'])
                     || in_array('/dev/dri', array_column($host['Devices'] ?? [], 'PathOnHost'), true);
+                Docker::$made = $options['json']['Labels'];
             }
             echo $call, $call !== 'delete' && Docker::$card ? ' with the card' : '', "\n";
             if (in_array($call, Docker::$case['refused'], true) && (Docker::$card || Docker::$case['always'])) {
                 throw new GuzzleHttp\Exception\RequestException('refused', 500);
             }
-            return new class implements Psr\Http\Message\ResponseInterface {};
+            if ($call === 'start') {
+                Docker::$running = Docker::$made;
+            }
+            return new Answer();
         }
     }
     $new = fn(string $class) => (new ReflectionClass($class))->newInstanceWithoutConstructor();
@@ -1312,20 +1327,30 @@ namespace {
     } catch (Exception $e) {
         echo $e->getMessage(), "\n";
     }
+    if (Docker::$case['page']) {
+        echo $aio->RunsWithoutCard() ? 'the page: without the card' : 'the page: the settings', "\n";
+    }
 }
 """
 
     def aio(
-        self, *refused, devices=("/dev/dri",), nvidia=False, always=False, given=True
+        self,
+        *refused,
+        devices=("/dev/dri",),
+        nvidia=False,
+        always=False,
+        given=True,
+        page=False,
     ):
         """What AIO asks of Docker, and says, for a container with these devices; `given`, whether AIO's own settings
-        have the server's card."""
+        have the server's card; `page`, whether to end with what AIO's page then says of the card."""
         case = {
             "given": given,
             "refused": refused,
             "devices": devices,
             "nvidia": nvidia,
             "always": always,
+            "page": page,
         }
         r = subprocess.run(
             ["php", "-r", self.PHP, "--", str(REPO), json.dumps(case)],
@@ -1359,6 +1384,19 @@ namespace {
 
     def test_the_card_stays_while_docker_takes_it(self):
         self.assertEqual(self.aio(), ["create with the card", "start with the card"])
+
+    def test_aio_s_page_reads_from_docker_whether_the_suite_runs_without_the_card(self):
+        for name, says, refused, case in (
+            ("not started with it", "without the card", ["start"], {}),
+            ("not created with it", "without the card", ["create"], {"nvidia": True}),
+            ("the card is there", "the settings", [], {}),
+            ("AIO gives no card", "the settings", [], {"given": False}),
+            ("nothing runs", "the settings", ["start"], {"always": True}),
+        ):
+            with self.subTest(name):
+                self.assertEqual(
+                    self.aio(*refused, page=True, **case)[-1], f"the page: {says}"
+                )
 
     def test_a_refusal_the_card_does_not_explain_is_still_an_error(self):
         self.assertEqual(
@@ -1485,10 +1523,10 @@ esac""",
             self.assertIn(line, service.splitlines())
 
 
-class AddressBesideCaddy(unittest.TestCase):
+class AioStart(unittest.TestCase):
     """The address container comes with Caddy, whose definition holds it, so any list of AIO's with Caddy starts it, a
-    backup's from before it too, and the suite opens without it: AIO's own start and definitions over a stand-in for
-    Docker."""
+    backup's from before it too, and the suite opens without it. A second start leaves Nextcloud its sign-in to AIO.
+    AIO's own start and definitions over a stand-in for Docker."""
 
     ADDRESS, CADDY = "nextcloud-aio-address", "nextcloud-aio-caddy"
     # It prints each container AIO starts, then the error AIO ends with, if any.
@@ -1499,24 +1537,31 @@ namespace AIO\Data {
         public array $aioCommunityContainers = ['caddy', 'ollama'];
         public OfficeSuite $officeSuite = OfficeSuite::Eurooffice;
         public function __get(string $name): mixed { return str_starts_with($name, 'is') ? false : ''; }
+        public string $aioToken = '';
+        public string $aioUnblockLoginPrivateKey = '';
+        public string $aioUnblockLoginPublicKey = '';
         public function registerSecret(string $secret): void {}
+        public function isDesecDomain(): bool { return false; }
     }
 }
+namespace GuzzleHttp { class Client { public function __construct(array $options) {} } }
 namespace {
     [, $root, $case] = $argv;
     spl_autoload_register(fn($name) => require $root . '/php/src/' . strtr(substr($name, 4), '\\', '/') . '.php');
     ini_set('error_log', '/dev/null');
     if (!function_exists('apcu_fetch')) {
         function apcu_fetch(string $key): bool { return false; }
-        function apcu_add(string $key, string $value): bool { return true; }
+        function apcu_add(string $key, mixed $value): bool { return true; }
     }
     final class Docker {
         public static array $case;
         public static object $aio;
+        public static array $held = []; // the token and the private key Nextcloud's container was made with
     }
     Docker::$case = json_decode($case, true);
     readonly class Aio extends AIO\Docker\DockerActionManager {
         public function __construct() {}
+        public function StopContainer(AIO\Container\Container $c, bool $force = false): void {}
         public function GetContainerRunningState(AIO\Container\Container $c): AIO\Container\ContainerState {
             return in_array($c->identifier, Docker::$case['running'], true)
                 ? AIO\Container\ContainerState::Running : AIO\Container\ContainerState::Stopped;
@@ -1528,9 +1573,17 @@ namespace {
                 throw new Exception('no image of ' . $c->identifier);
             }
         }
-        public function CreateContainer(AIO\Container\Container $c, bool $withCard = true): void {}
+        public function CreateContainer(AIO\Container\Container $c, bool $withCard = true): void {
+            if ($c->identifier === 'nextcloud-aio-nextcloud') {
+                global $config;
+                Docker::$held = [$config->aioToken, $config->aioUnblockLoginPrivateKey];
+            }
+        }
         public function StartContainer(AIO\Container\Container $c, ?\Closure $say = null, bool $withCard = true): void {
             echo $c->identifier, "\n";
+            if ($c->identifier === 'nextcloud-aio-database') {
+                Docker::$case['running'] = array_diff(Docker::$case['running'], [Docker::$case['stops']]);
+            }
         }
         public function ConnectContainerToNetwork(AIO\Container\Container $c): void {}
     }
@@ -1538,20 +1591,41 @@ namespace {
     $config = new AIO\Data\ConfigurationManager();
     $controller = new AIO\Controller\DockerController(Docker::$aio,
         new AIO\ContainerDefinitionFetcher($config, new DI\Container()), $config,
-        (new ReflectionClass(AIO\Desec\DesecManager::class))->newInstanceWithoutConstructor());
+        new AIO\Desec\DesecManager($config));
     try {
-        (new ReflectionMethod($controller, 'PerformRecursiveContainerStart'))->invoke($controller, 'nextcloud-aio-apache');
+        $controller->startTopContainer(true);
     } catch (Exception $e) {
         echo $e->getMessage(), "\n";
+    }
+    // a second start, beside the containers that run by then, in a PHP of its own, which has no private key
+    if (Docker::$case['then'] !== null) {
+        $first = Docker::$held;
+        Docker::$case['running'] = Docker::$case['then'];
+        $config->aioUnblockLoginPrivateKey = '';
+        $controller->startTopContainer(true);
+        // as the button in «Vista general» signs, and the suite's own app asks
+        [$token, $key] = Docker::$held;
+        $url = SODIUM_BASE64_VARIANT_URLSAFE_NO_PADDING;
+        $signature = sodium_bin2base64(sodium_crypto_sign((string)time(), sodium_base642bin($key, $url)), $url);
+        $auth = new AIO\Auth\AuthManager($config);
+        echo json_encode([
+            'the button' => $auth->checkSignature($signature),
+            'the token' => $auth->CheckToken($token),
+            'kept' => [$first[0] === $token, $first[1] === $key],
+        ]), "\n";
     }
 }
 """
 
-    def started(self, running=(), refused=None):
-        """What AIO's start of the suite starts, in order, beside the `running` containers, with no image of `refused`."""
-        case = json.dumps({"running": running, "refused": refused})
+    def started(self, running=(), refused=None, then=None, stops=None):
+        """What AIO's start of the suite starts, in order, beside the `running` containers, with no image of `refused`;
+        with `then`, a second start follows beside those containers, and last comes whether what Nextcloud holds signs
+        in to AIO; `stops` runs no more once the database starts."""
+        case = json.dumps(
+            {"running": running, "refused": refused, "then": then, "stops": stops}
+        )
         r = subprocess.run(
-            ["php", "-r", self.PHP, "--", str(REPO), case],
+            ["php", "-d", "apc.enable_cli=1", "-r", self.PHP, "--", str(REPO), case],
             capture_output=True,
             check=False,
             text=True,
@@ -1580,6 +1654,25 @@ namespace {
         self.assertEqual(
             self.started(refused=self.CADDY)[-1], f"no image of {self.CADDY}"
         )
+
+    def test_a_nextcloud_that_keeps_running_still_signs_in_to_aio_after_a_second_start(
+        self,
+    ):
+        """The button in «Vista general» (APS-Conecta/gestion-aio#524); a Nextcloud made again gets a new key."""
+        nextcloud = "nextcloud-aio-nextcloud"
+        everything = self.started()
+        for name, then, stops, kept in (
+            ("the whole suite runs", everything, None, True),
+            ("only Nextcloud runs", [nextcloud], None, True),
+            ("it stops before its turn", [nextcloud], nextcloud, False),
+            ("only Nextcloud is stopped", [*{*everything} - {nextcloud}], None, False),
+            ("a full stop came between", [], None, False),
+        ):
+            with self.subTest(name):
+                self.assertEqual(
+                    json.loads(self.started(then=then, stops=stops)[-1]),
+                    {"the button": True, "the token": True, "kept": [kept, kept]},
+                )
 
     def test_the_address_container_holds_the_credential_caddy_holds(self):
         text = (REPO / "community-containers/caddy/caddy.json").read_text()
@@ -1782,6 +1875,7 @@ class ReleaseBundle(unittest.TestCase):
             ("gestion-nextcloud", "1"),
             ("gestion-caddy", "2"),
             ("gestion-speech", "3"),
+            ("gestion-reader", "6"),
             ("gestion-borgbackup", "4"),
             ("gestion-address", "5"),
         )
@@ -1830,6 +1924,7 @@ class ReleaseBundle(unittest.TestCase):
                 "bootstrap/install.sh",
                 "bootstrap/mastercontainer.sh",
                 "command/launcher.sh",
+                "suite/appinfo/info.xml",
                 "suite/lib/groups.json",
             },
             set(files),
@@ -1875,7 +1970,7 @@ class ReleaseWorkflowGate(unittest.TestCase):
     WORKFLOW = REPO / ".github" / "workflows" / "aps-release.yml"
     BUILDER = REPO / "aps" / "release" / "build-image.sh"
     PUBLISH = (
-        "needs: [images, release, bootstrap, host-checks, speech, acceptance, acceptance-upgrade]\n"
+        "needs: [images, release, bootstrap, host-checks, speech, reader, acceptance, acceptance-upgrade]\n"
         "    if: inputs.version != ''\n"
     )
 
@@ -1967,7 +2062,7 @@ class ReleaseWorkflowGate(unittest.TestCase):
 
     BLOCK_NEEDS = (
         "needs: # the checks of the candidate\n"
-        "      - images\n      - release\n      - bootstrap # on a fresh runner\n      - host-checks\n      - speech\n"
+        "      - images\n      - release\n      - bootstrap # on a fresh runner\n      - host-checks\n      - speech\n      - reader\n"
         "      # the clean machine's own two\n"
         "      - acceptance\n      - acceptance-upgrade\n"
         "    if: inputs.version != ''\n"
@@ -1985,7 +2080,7 @@ class ReleaseWorkflowGate(unittest.TestCase):
                 "block, on the key's line",
                 block.replace(
                     "needs: # the checks of the candidate",
-                    "needs: # images, release, bootstrap, host-checks, speech, acceptance, acceptance-upgrade",
+                    "needs: # images, release, bootstrap, host-checks, speech, reader, acceptance, acceptance-upgrade",
                 ),
             ),
             (
@@ -2112,14 +2207,16 @@ class ReleaseWorkflowGate(unittest.TestCase):
         )
         self.assertEqual(code, 0, out)
 
-    def test_latest_before_the_speech_model_image_s_checks_passed_fails_naming_them(
-        self,
-    ):
-        code, out = self.gate(self.PUBLISH, self.PUBLISH.replace(" speech,", ""))
-        self.assertEqual(code, 1, out)
-        self.assertIn(
-            "publish makes a release «Latest» without waiting for speech", out
-        )
+    def test_latest_before_an_image_s_own_checks_passed_fails_naming_them(self):
+        for job in ("speech", "reader"):
+            with self.subTest(job):
+                code, out = self.gate(
+                    self.PUBLISH, self.PUBLISH.replace(f" {job},", "")
+                )
+                self.assertEqual(code, 1, out)
+                self.assertIn(
+                    f"publish makes a release «Latest» without waiting for {job}", out
+                )
 
     def test_latest_before_a_later_attaching_job_fails_naming_it(self):
         """Whatever attaches files to the release — none does today, the acceptance run's screenshots were the
@@ -2228,7 +2325,7 @@ class ReleaseWorkflowGate(unittest.TestCase):
 
     MOVE_CI = "  move-ci:\n"
     MOVE_CI_NEEDS = (
-        "    needs: [images, release, bootstrap, host-checks, speech, certificate, acceptance, acceptance-restore]\n"
+        "    needs: [images, release, bootstrap, host-checks, speech, reader, certificate, acceptance, acceptance-restore, acceptance-restore-older]\n"
         "    if: github.event_name == 'schedule'\n"
     )
 
@@ -2239,14 +2336,16 @@ class ReleaseWorkflowGate(unittest.TestCase):
         self.assertEqual(text.count(':ci"'), job.count(':ci"'))
 
     def test_the_nightly_job_moving_ci_before_a_check_passed_fails_naming_it(self):
-        code, out = self.gate(
-            self.MOVE_CI_NEEDS,
-            self.MOVE_CI_NEEDS.replace(", acceptance-restore]", "]"),
-        )
-        self.assertEqual(code, 1, out)
-        self.assertIn(
-            "move-ci moves the ci channel without waiting for acceptance-restore", out
-        )
+        for check in ("acceptance-restore", "acceptance-restore-older"):
+            with self.subTest(check=check):
+                code, out = self.gate(
+                    self.MOVE_CI_NEEDS,
+                    re.sub(rf", {check}(?=[],])", "", self.MOVE_CI_NEEDS),
+                )
+                self.assertEqual(code, 1, out)
+                self.assertIn(
+                    f"move-ci moves the ci channel without waiting for {check}\n", out
+                )
 
     def test_the_nightly_job_moving_ci_whatever_the_checks_did_fails(self):
         code, out = self.gate(
@@ -2272,18 +2371,14 @@ class ReleaseWorkflowGate(unittest.TestCase):
                 )
 
     def test_a_check_of_the_nightly_build_that_passes_when_it_fails_fails(self):
-        for check, needs in (
-            (
-                "certificate",
-                "    needs: [images, release, certificate-turn]\n    if: inputs.version == '' #",
-            ),
-            (
-                "acceptance-restore",
-                "    needs: [images, release]\n    if: inputs.version == ''\n    permissions:",
-            ),
+        for check in (
+            "certificate",
+            "acceptance-restore",
+            "acceptance-restore-older",
         ):
             with self.subTest(check=check):
-                code, out = self.gate(needs, "    continue-on-error: true\n" + needs)
+                job = f"\n  {check}:\n"
+                code, out = self.gate(job, job + "    continue-on-error: true\n")
                 self.assertEqual(code, 1, out)
                 self.assertIn(f"{check} passes even when it fails", out)
 
@@ -2509,7 +2604,7 @@ class CiQueueGate(unittest.TestCase):
             {
                 ".github/workflows/aps-acceptance.yml": (
                     (
-                        "format('aps-acceptance-{0}-{1}', github.run_id, inputs.restore && 'restore' || 'acceptance')",
+                        "format('aps-acceptance-{0}-{1}', github.run_id, inputs.restore && (inputs.previous != '' && 'restore-older' || 'restore') || 'acceptance')",
                         "'aps-name-service-ci'",
                     ),
                 )
@@ -2521,24 +2616,29 @@ class CiQueueGate(unittest.TestCase):
             out,
         )
 
-    def test_the_restore_and_the_acceptance_of_one_run_wait_and_hold_turns_under_names_of_their_own(
+    def test_the_restores_and_the_acceptance_of_one_run_wait_and_hold_turns_under_names_of_their_own(
         self,
     ):
         """They run at once (#475): in one concurrency group the second would wait for the first, and under one
-        holder the first to end would give back the turn the other still needs."""
+        holder the first to end would give back the turn the other still needs. In one run-only channel the restored
+        server would install the release that the acceptance makes to fail."""
         workflow = (REPO / ".github" / "workflows" / "aps-acceptance.yml").read_text(
             encoding="utf-8"
         )
-        job = "inputs.restore && 'restore' || 'acceptance'"
+        job = "inputs.restore && (inputs.previous != '' && 'restore-older' || 'restore') || 'acceptance'"
         self.assertIn(
             f"format('aps-acceptance-{{0}}-{{1}}', github.run_id, {job})", workflow
         )
         self.assertIn(f"JOB: ${{{{ {job} }}}}", workflow)
+        self.assertIn(
+            "UPGRADE_CHANNEL: upgrade-${{ github.run_id }}-${{ github.run_attempt }}${{ inputs.restore && '-restore' || '' }}\n",
+            workflow,
+        )
         self.assertEqual(
             re.findall(r"queue\.sh (?:take|give) .*", workflow),
             [
                 'queue.sh take "$JOB" 30 || [ $? -eq 124 ]',
-                'queue.sh take "$JOB" 200',
+                'queue.sh take "$JOB" 270',
                 'queue.sh give "$JOB"',
             ],
         )
@@ -2602,6 +2702,28 @@ class CiQueueGate(unittest.TestCase):
                         check=False,
                     )
                 self.assertEqual(r.returncode == 0, green, f"{name}: {body}")
+
+    def test_only_the_jobs_that_wait_may_ask_github_about_a_turns_holder(self):
+        """A waiter asks GitHub whether the job that holds the turn has ended (#554): its job reads the runs with
+        its own token, and so does each job that calls the workflow it is in, or GitHub refuses the whole run.
+        """
+        jobs = runpy.run_path(str(GATES / "release.py"))["jobs"]
+        for name in ("aps-acceptance.yml", "aps-release.yml"):
+            text = (REPO / ".github" / "workflows" / name).read_text(encoding="utf-8")
+            for job, parts in jobs(text).items():
+                takes = [
+                    step
+                    for step in parts["text"].split("\n      - ")
+                    if "queue.sh take" in step
+                ]
+                calls = "uses: ./.github/workflows/aps-acceptance.yml" in parts["text"]
+                self.assertEqual(
+                    re.findall(r"(?m)^      actions: (\w+)", parts["text"]),
+                    ["read"] if takes or calls else [],
+                    f"{name}: {job}",
+                )
+                for step in takes:
+                    self.assertIn("GH_TOKEN: ${{ github.token }}", step, job)
 
     def test_a_deploy_without_the_turn_fails(self):
         code, out = self.gate(
@@ -2687,10 +2809,11 @@ class CiQueueGate(unittest.TestCase):
     def test_a_release_queuing_on_the_ci_deployment_fails(self):
         needle = (
             "if: env.TEST_BUILD == 'true'\n"
-            "        timeout-minutes: 60 # the turn job took it: this waits only when that turn expired or this job alone is re-run\n"
+            "        timeout-minutes: 25 # the turn job took it: this waits only when that turn expired or this job alone is re-run\n"
             "        env:\n"
             "          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}\n"
-            '        run: aps/name-service/queue.sh take "$JOB" 200'
+            "          GH_TOKEN: ${{ github.token }}\n"
+            '        run: aps/name-service/queue.sh take "$JOB" 270'
         )
         code, out = self.gate(
             {
@@ -3314,6 +3437,7 @@ class BootstrapRefusals(unittest.TestCase):
                 "systemctl enable --now aps-provisionador.service": (0, ""),
                 "systemctl disable --now aps-address.timer": (0, ""),
                 "systemctl enable --now aps-apps.timer": (0, ""),
+                "systemctl enable aps-model.service": (0, ""),
                 "python3 @DIR@/gestion/provisionador/provisionador.py link": (0, ""),
             },
             holds=(
@@ -3328,6 +3452,13 @@ class BootstrapRefusals(unittest.TestCase):
             calls,
         )
         self.assertNotIn("systemctl enable --now aps-address.timer", calls)
+        self.assertEqual(calls.count("systemctl enable aps-model.service"), 1, out)
+        unit = (self.server / "units/aps-model.service").read_text(encoding="utf-8")
+        for line in (
+            f"ExecStart=/usr/bin/python3 {self.server}/gestion/provisionador/provisionador.py fit-model",
+            "WantedBy=multi-user.target",
+        ):
+            self.assertIn(line, unit.splitlines())
 
     def test_a_server_whose_release_is_unknown_retakes_the_installation(self):
         _code, out, calls, _made = self.bootstrap(

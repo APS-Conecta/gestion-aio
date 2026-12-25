@@ -6,6 +6,8 @@ fi
 
 # shellcheck source=Containers/mastercontainer/suite-back.sh
 source /suite-back.sh # APS: the maintenance page's state
+# shellcheck source=Containers/mastercontainer/release-before.sh
+source /release-before.sh # APS: the update that has not ended
 
 while true; do
     if [ -f "/mnt/docker-aio-config/data/daily_backup_time" ]; then
@@ -36,6 +38,7 @@ while true; do
     if [ "$LOCK_FILE_PRESENT" = 0 ]; then
         while [ "$(date +%H:%M)" != "$BACKUP_TIME" ]; do 
             clear_page_when_back # APS: somebody repaired the suite since the night
+            [ -f "$NIGHT_LOCK" ] || end_update_when_back # APS
             sleep 30
         done
     fi

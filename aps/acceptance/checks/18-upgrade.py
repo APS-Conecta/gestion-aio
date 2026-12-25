@@ -16,6 +16,10 @@ With HELD_IMAGES, it instead follows a night whose backup failed (#409): every c
 the mastercontainer's own included, and the administrator's notices report the failed backup — and, with updates on,
 that the update was held back and why.
 
+With FAILED_MARK too, the night's backup was good and the channel's release was marked as failed on the server (#421): the
+images stay, the server remembers the previous release with that night's backup, the notice of the good backup says why
+the update was held back, and the mark is there. The upgrade itself takes the mark away.
+
 With NIGHT_AFTER, it follows the next good night: the server remembers the candidate, and nothing is left of the previous
 release's images that the candidate replaced."""
 
@@ -31,6 +35,7 @@ from browser import (
     LABEL,
     aio_config,
     as_person,
+    failed_mark,
     images,
     layout,
     machine,
@@ -47,6 +52,8 @@ OURS = "ghcr.io/aps-conecta/gestion-"
 READY_WITHIN = 10  # minutes for Nextcloud to finish its own upgrade
 NOTICE_WITHIN = 10  # minutes for the night's job, which sends the notice last
 FAILED = "¡Falló la copia de seguridad diaria!"
+GOOD = "¡Copia de seguridad diaria exitosa!"
+HELD_FOR_RELEASE = "La actualización de esta noche quedó retenida porque la versión nueva falló en este servidor"
 HELD = (
     "La actualización de esta noche quedó retenida porque la copia de seguridad falló"
 )
@@ -75,8 +82,8 @@ def community(name):
     return f"{service['image']}@{service['image_tag']}"
 
 
-def failure_notices():
-    """The messages of the administrator's notices that a backup failed; none while Nextcloud does not answer."""
+def notices(subject):
+    """The messages of the administrator's notices with that subject; none while Nextcloud does not answer."""
     try:
         code, text = as_person(
             "admin",
@@ -92,7 +99,7 @@ def failure_notices():
     return [
         notice["message"]
         for notice in json.loads(text)["ocs"]["data"]
-        if FAILED in notice["subject"]
+        if subject in notice["subject"]
     ]
 
 
@@ -102,7 +109,7 @@ def night_without_backup(before):
     paused = bool(os.environ["UPDATES_PAUSED"])
     deadline = time.monotonic() + NOTICE_WITHIN * 60
     while True:
-        found = failure_notices()
+        found = notices(FAILED)
         if found and (paused or any(HELD in message for message in found)):
             break
         if time.monotonic() > deadline:
@@ -116,8 +123,28 @@ def night_without_backup(before):
     )
 
 
+def night_with_the_release_marked(before, mark):
+    if (now := images()) != before:
+        sys.exit(f"the failed release's night changed the images: {before} → {now}")
+    release_before(os.environ["PREVIOUS"])
+    if (now := failed_mark()) != mark:
+        sys.exit(f"the failed release's mark is {now!r}, not {mark!r}")
+    deadline = time.monotonic() + NOTICE_WITHIN * 60
+    while not any(HELD_FOR_RELEASE in message for message in notices(GOOD)):
+        if time.monotonic() > deadline:
+            sys.exit(f"no notice says the update was held back: {notices(GOOD)}")
+        time.sleep(10)
+    print(
+        "the night made its backup, left out the release that failed and told the administrator"
+    )
+
+
 if held_images := os.environ.get("HELD_IMAGES"):
-    night_without_backup(json.loads(Path(held_images).read_text(encoding="utf-8")))
+    ran = json.loads(Path(held_images).read_text(encoding="utf-8"))
+    if mark := os.environ.get("FAILED_MARK"):
+        night_with_the_release_marked(ran, mark)
+    else:
+        night_without_backup(ran)
     sys.exit(0)
 
 tag, channel = os.environ["TAG"], os.environ["UPGRADE_CHANNEL"]
@@ -126,6 +153,10 @@ if os.environ.get("NIGHT_AFTER"):
     print(f"after the next night the server remembers {tag}, and has no older image")
     sys.exit(0)
 
+if mark := failed_mark():
+    sys.exit(
+        f"the channel names another release, and the failed one's mark stays: {mark}"
+    )
 before = json.loads(Path(os.environ["IMAGES_BEFORE"]).read_text(encoding="utf-8"))
 remembered = release_before(os.environ["PREVIOUS"])
 if lost := set(before) - {f"/{name} {image}" for name, image in remembered.items()}:

@@ -8,7 +8,8 @@
 #   trusts (aps/provisionador/suite.py, AIO_AUTHORITY), so a restore keeps the new server's own, which its running page
 #   serves, as upstream does for its caddy and certs;
 # - the mastercontainer's release-before, which names the images this server keeps and the backup made with them
-#   (Containers/mastercontainer/release-before.sh): the record of the night of the copy names images that are gone.
+#   (Containers/mastercontainer/release-before.sh): the record of the night of the copy names images that are gone;
+#   and which release failed on this server, so that a restore does not install it again.
 # Each sits in the three places upstream keeps in sync: /borg_excludes, which the backup and a remote repository's
 # restore read, and backupscript.sh's rsync and find lists.
 # The build fails unless the backup and the restore still read /borg_excludes (create, extract and list), the file ends

@@ -92,21 +92,32 @@ while docker ps --format "{{.Names}}" | grep -q "^nextcloud-aio-borgbackup$"; do
     sleep 30
 done
 # APS: lost-card.sh, after a boot, and the repair command stop and start the suite too: the night goes on when they are
-# done, and they leave the suite to it
-take_suite
+# done, and they leave the suite to it; no night while the command goes back to the release before
+if ! take_suite; then
+    echo "The server is going back to the release before its last update. Exiting..."
+    rm -f "/mnt/docker-aio-config/data/daily_backup_running"
+    exit 0
+fi
 
 # APS: the night that goes on in a new mastercontainer began when the first one said
 if [ "$CHECK_BACKUP" != 1 ] && { [ "$BACKED_UP" != 1 ] || [ ! -f "$NIGHT_STATE" ]; }; then
     tell_page night
 fi
 
+# APS: no update to a release that failed on this server (release-before.sh): the suite comes back on the images it ran before, and Nextcloud
+# updates its apps as on any night
+export UPDATE_HELD_BACK=''
+if [ "$AUTOMATIC_UPDATES" = 1 ] && failed_release_next; then
+    echo "The channel names the release that failed on this server, or cannot be read: tonight's update is held back."
+    UPDATE_HELD_BACK="failed-release"
+    AUTOMATIC_UPDATES=0
+    START_CONTAINERS=1
+fi
+
 # Execute the backup itself and some related tasks (also stops the containers)
 export BACKUP_FAILED=''
 if [ "$DAILY_BACKUP" = 1 ] && [ "$BACKED_UP" != 1 ]; then
-    # APS: a suite the last update left down, and which answers by now on that update's images, has ended it
-    if [ -n "$(recorded updating)" ] && ! on_recorded_images && read_suite && suite_answers; then
-        update_ended
-    fi
+    end_update_when_back # APS
     make_room # APS
     echo "Creating daily backup..."
     su-exec www-data php /var/www/docker-aio/php/src/Cron/CreateBackup.php || BACKUP_FAILED=1
@@ -128,10 +139,9 @@ fi
 
 # APS: no update without tonight's good backup: the suite comes back on the images it ran before, the mastercontainer's
 # own included. Without the lock file Nextcloud starts with its apps' updates off.
-export UPDATE_HELD_BACK=''
-if [ -n "$BACKUP_FAILED" ] && [ "$AUTOMATIC_UPDATES" = 1 ]; then
+if [ -n "$BACKUP_FAILED" ] && { [ "$AUTOMATIC_UPDATES" = 1 ] || [ -n "$UPDATE_HELD_BACK" ]; }; then
     echo "The backup failed: tonight's update is held back."
-    UPDATE_HELD_BACK=1
+    UPDATE_HELD_BACK="${UPDATE_HELD_BACK:-1}"
     AUTOMATIC_UPDATES=0
     START_CONTAINERS=1
     rm -f "/mnt/docker-aio-config/data/daily_backup_running"

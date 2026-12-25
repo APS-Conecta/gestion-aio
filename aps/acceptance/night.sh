@@ -6,8 +6,9 @@
 # waits for the job to start, which makes its lock file, and to end, which removes it (a night that holds the update
 # back removes it before it starts the containers, which the last wait below covers). The mastercontainer update
 # recreates the mastercontainer with the lock file in place and the job goes on in the new one, so the mastercontainer
-# answers nothing for a while. It then waits for the suite to run again.
-# Usage: night.sh
+# answers nothing for a while. It then waits for the suite to run again; with «down», the night installs a release that
+# breaks it, and the suite must not.
+# Usage: night.sh [down]
 set -euo pipefail
 master=nextcloud-aio-mastercontainer
 in_master() { # the script on stdin, run in the mastercontainer; prints nothing while it is down
@@ -34,12 +35,20 @@ SH
 done
 [ -n "$next" ] || { echo "the mastercontainer does not answer: no night was set" >&2; exit 1; }
 echo "AIO's nightly job is set for $next"
-for _ in $(seq 60); do [ "$(state)" != running ] || break; sleep 10; done
-[ "$(state)" = running ] || { echo "AIO's nightly job did not start at $next" >&2; exit 1; }
-for _ in $(seq 360); do [ "$(state)" != idle ] || break; sleep 10; done
-[ "$(state)" = idle ] || { echo "AIO's nightly job did not end within 60 minutes" >&2; exit 1; }
-for _ in $(seq 90); do
+# The answer that ends a wait decides it: a held-back night makes its lock file again once the containers started
+# (suite-back.sh, hold_lock), and a second question may also get no answer.
+for _ in $(seq 60); do now="$(state)"; [ "$now" != running ] || break; sleep 10; done
+[ "$now" = running ] || { echo "AIO's nightly job did not start at $next" >&2; exit 1; }
+for _ in $(seq 360); do now="$(state)"; [ "$now" != idle ] || break; sleep 10; done
+[ "$now" = idle ] || { echo "AIO's nightly job did not end within 60 minutes" >&2; exit 1; }
+if [ "${1:-}" = down ]; then
   up="$("$MACHINE" "sudo docker ps --format '{{.Names}} {{.Status}}'")"
+  ! grep -q '^nextcloud-aio-nextcloud .*(healthy)' <<< "$up" || { echo "the suite runs after an update that breaks it" >&2; exit 1; }
+  echo "AIO's night is over, and the suite is down"
+  exit 0
+fi
+for _ in $(seq 90); do
+  up="$("$MACHINE" "sudo docker ps --format '{{.Names}} {{.Status}}'")" || true
   if grep -q '^nextcloud-aio-nextcloud .*(healthy)' <<< "$up" && ! grep -qE 'health: starting|unhealthy' <<< "$up"; then
     echo "AIO's night is over, and the suite runs"
     exit 0

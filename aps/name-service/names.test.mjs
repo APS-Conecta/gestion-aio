@@ -4,6 +4,11 @@
 // Fixture codes only: the DEIS-code gate proves no real register code is named here.
 
 import assert from 'node:assert/strict'
+import { spawn } from 'node:child_process'
+import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { createServer } from 'node:http'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { test } from 'node:test'
 import { fakeCloudflare, fakeStorage } from './fakes.mjs'
 import { nameService } from './names.mjs'
@@ -608,4 +613,191 @@ test('a CI job gets its turn while the service on the deployment changes between
 	assert.equal((await names.queue('next-6.1', 30, TOKEN, 'main')).body.holder, 'gone-5.1')
 	names.clock.ms += minute
 	assert.equal((await names.queue('next-6.1', 30, TOKEN, 'main')).status, 200)
+})
+
+// aps/name-service/queue.sh against this service and a stand-in GitHub.
+const REPO = new URL('../../', import.meta.url)
+/**
+ * A job's name as its workflow gives it, which is how GitHub lists it.
+ *
+ * @param workflow
+ * @param job
+ */
+function jobName(workflow, job) {
+	return readFileSync(new URL(`.github/workflows/${workflow}.yml`, REPO), 'utf8')
+		.match(new RegExp(`^  ${job}:\\n    name: (.*)$`, 'm'))[1]
+}
+
+const VM = jobName('aps-acceptance', 'clean-machine')
+const CERTIFICATE = jobName('aps-release', 'certificate')
+const ACCEPTANCE = `${jobName('aps-release', 'acceptance')} / ${VM}`
+const RESTORE = `${jobName('aps-release', 'acceptance-restore')} / ${VM}`
+const OLDER = `${jobName('aps-release', 'acceptance-restore-older')} / ${VM}`
+/**
+ * @param run
+ * @param attempt
+ */
+function jobsPath(run, attempt) {
+	return `/repos/APS-Conecta/gestion-aio/actions/runs/${run}/attempts/${attempt}/jobs?per_page=100`
+}
+const says = (...jobs) => ({ status: 200, body: JSON.stringify({ jobs: jobs.map(([name, status]) => ({ name, status })) }) })
+const LOST = says([ACCEPTANCE, 'in_progress'], [RESTORE, 'completed'])
+const TOOLS = {
+	curl: 'PATH="$REAL_PATH"; exec curl "${@/https:\\/\\/gestion-nombres-ci.apsconecta.workers.dev/$LOCAL}"',
+	gh: '[ "$1" = api ] && exec curl -sS --fail-with-body "$LOCAL/github/$2"',
+	sleep: 'kill "$PPID"', // the waiter would wait a minute: its request ends here
+}
+
+/**
+ * The queue of `names` as queue.sh reaches it, with GitHub's answer per path from `github`, asynchronous or not.
+ *
+ * @param t
+ * @param names
+ * @param github
+ */
+async function runner(t, names, github) {
+	const asked = []
+	const given = []
+	const server = createServer(async (request, response) => {
+		if (request.url.startsWith('/github/')) {
+			const path = request.url.slice('/github'.length)
+			asked.push(path)
+			const { status, body } = await github(path) ?? { status: 404, body: '{"message":"Not Found"}' }
+			response.writeHead(status).end(body)
+			return
+		}
+		const body = Buffer.concat(await request.toArray()).toString()
+		const answer = await names.post(request.url, body, { Authorization: request.headers.authorization })
+		if (request.url === '/unqueue') {
+			given.push([JSON.parse(body).holder, answer.status])
+		}
+		response.writeHead(answer.status).end(JSON.stringify(answer.body))
+	})
+	await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+	const tools = mkdtempSync(join(tmpdir(), 'queue-'))
+	t.after(() => {
+		server.close()
+		rmSync(tools, { recursive: true })
+	})
+	for (const [tool, body] of Object.entries(TOOLS)) {
+		writeFileSync(join(tools, tool), `#!/usr/bin/env bash\n${body}\n`)
+		chmodSync(join(tools, tool), 0o755)
+	}
+	/**
+	 * What one request for a turn ends in: 'turn', or 'waits' when the job would ask again a minute later.
+	 *
+	 * @param name
+	 * @param run
+	 */
+	const take = (name, run) => new Promise((resolve, reject) => {
+		const { PATH } = process.env
+		const LOCAL = `http://127.0.0.1:${server.address().port}`
+		const child = spawn('aps/name-service/queue.sh', ['take', name, '30'], {
+			cwd: REPO,
+			timeout: 20_000,
+			killSignal: 'SIGKILL', // one that never waits asks forever
+			env: { PATH: `${tools}:${PATH}`, REAL_PATH: PATH, LOCAL, CLOUDFLARE_API_TOKEN: TOKEN, GITHUB_REPOSITORY: 'APS-Conecta/gestion-aio', GITHUB_RUN_ID: String(run), GITHUB_RUN_ATTEMPT: '1' },
+		})
+		let output = ''
+		for (const stream of [child.stdout, child.stderr]) {
+			stream.on('data', (data) => {
+				output += data
+			})
+		}
+		child.on('error', reject)
+		child.on('close', (code, signal) => code === 0 || signal === 'SIGTERM' ? resolve(code === 0 ? 'turn' : 'waits') : reject(new Error(output)))
+	})
+	return { take, asked, given }
+}
+
+test('a waiter gives back the turn of a job that GitHub says has ended, and gets its own at once', async (t) => {
+	for (const [name, answer] of [
+		['certificate', says([ACCEPTANCE, 'in_progress'], [CERTIFICATE, 'completed'])],
+		['acceptance', says([RESTORE, 'in_progress'], [ACCEPTANCE, 'completed'])],
+		['restore', LOST],
+		['restore-older', says([RESTORE, 'in_progress'], [OLDER, 'completed'])],
+		['restore', says([VM, 'completed'])], // a run dispatched on its own
+		['restore', says([ACCEPTANCE, 'completed'], [RESTORE, 'completed'])], // the whole attempt ended
+	]) {
+		const names = deployment()
+		await names.queue(`${name}-51-2`, 200, TOKEN, 'before')
+		const { take, asked, given } = await runner(t, names, (path) => path === jobsPath(51, 2) ? answer : undefined)
+		assert.equal(await take('certificate', 60), 'turn', `${name}: ${answer.body}`)
+		assert.deepEqual(asked, [jobsPath(51, 2)])
+		assert.deepEqual(given, [[`${name}-51-2`, 200]])
+	}
+})
+
+test('a waiter leaves the turn alone while its job runs or GitHub does not say that it ended', async (t) => {
+	const ended = says([CERTIFICATE, 'completed'], [ACCEPTANCE, 'completed'], [RESTORE, 'completed'], [VM, 'completed'])
+	for (const [holder, answer] of [
+		['restore-51-2', says([ACCEPTANCE, 'completed'], [CERTIFICATE, 'completed'], [RESTORE, 'in_progress'])],
+		['restore-51-2', says([ACCEPTANCE, 'completed'], [RESTORE, 'queued'])],
+		['restore-51-2', says([OLDER, 'completed'], [RESTORE, 'in_progress'])],
+		['restore-51-2', says([ACCEPTANCE, 'completed'], [CERTIFICATE, 'completed'])], // nothing about the job
+		['restore-51-2', { status: 200, body: '{"jobs":[]}' }],
+		['restore-51-2', { status: 200, body: '' }],
+		['restore-51-2', { status: 200, body: '<html>' }],
+		['restore-51-2', { ...ended, status: 403 }],
+		['restore-51-2', { ...ended, status: 502 }],
+		['restore-51-2', undefined], // attempt 1 of the run ended, and of this one GitHub knows nothing
+		['certificate-51.2', ended],
+		['restore-51', ended],
+		['other-51-2', ended],
+		['a restore-51-2', ended],
+	]) {
+		const names = deployment()
+		await names.queue(holder, 200, TOKEN, 'before')
+		const { take, asked, given } = await runner(t, names, (path) => path === jobsPath(51, 1) ? ended : answer)
+		assert.equal(await take('certificate', 60), 'waits', `${holder}: ${answer?.body}`)
+		assert.deepEqual(asked, holder === 'restore-51-2' ? [jobsPath(51, 2)] : [], 'GitHub is asked about a name that can be read')
+		assert.deepEqual(given, [], 'no turn is given back')
+		assert.equal((await names.queue('later-70-1', 30)).body.holder, holder, 'and it is still held')
+	}
+})
+
+test('the turn a waiter gives back goes to the one that has waited longest', async (t) => {
+	const names = deployment()
+	await names.queue('restore-51-2', 200, TOKEN, 'before')
+	await names.queue('acceptance-60-1', 30, TOKEN, 'main')
+	const { take, given } = await runner(t, names, (path) => ({ [jobsPath(51, 2)]: LOST, [jobsPath(60, 1)]: says([VM, 'queued']) })[path])
+	assert.equal(await take('certificate', 61), 'waits', 'the one that gave it back asked later')
+	assert.deepEqual(given, [['restore-51-2', 200]])
+	assert.equal(await take('acceptance', 60), 'turn')
+})
+
+test('a waiter behind the place of a job that has ended waits for the place to lapse', async (t) => {
+	const names = deployment()
+	await names.queue('a-1.1', 30, TOKEN, 'main')
+	await names.queue('restore-51-2', 200, TOKEN, 'before')
+	await names.unqueue('a-1.1')
+	const { take, given } = await runner(t, names, () => LOST)
+	assert.equal(await take('certificate', 60), 'waits')
+	assert.deepEqual(given, [['restore-51-2', 404]], 'it holds no turn to give back')
+})
+
+test('of two waiters that see the same ended job at once, one gives its turn back and the first in line gets it', async (t) => {
+	const names = deployment()
+	await names.queue('restore-51-2', 200, TOKEN, 'before')
+	await names.queue('acceptance-60-1', 30, TOKEN, 'main')
+	let both
+	const seen = new Promise((resolve) => {
+		both = resolve
+	})
+	let waiters = 0
+	const { take, given } = await runner(t, names, async (path) => {
+		if (path !== jobsPath(51, 2)) {
+			return says([VM, 'queued'])
+		}
+		if (++waiters === 2) {
+			both()
+		}
+		await seen
+		return LOST
+	})
+	const [first, second] = await Promise.all([take('acceptance', 60), take('certificate', 61)])
+	assert.deepEqual(given.sort(), [['restore-51-2', 200], ['restore-51-2', 404]], 'the other one changes nothing')
+	assert.equal(second, 'waits', 'the later waiter does not pass the first')
+	assert.equal(first === 'turn' ? first : await take('acceptance', 60), 'turn', 'at its next request at the latest')
+	assert.equal((await names.queue('later-70-1', 30)).body.holder, 'acceptance-60-1')
 })

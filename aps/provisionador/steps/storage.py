@@ -58,6 +58,11 @@ def point(disk):
     return disk["mounted"] or f"{MOUNTS}/{disk['id']}"
 
 
+def kept_mounted(suite, disk):
+    """The disk mounted for good, unless it is already; its mount point."""
+    return disk["mounted"] if disk["mounted"] and disk["at_boot"] else suite.mount(disk)
+
+
 def disk_name(disk):
     return f"{disk['model'] or 'Disco'} ({disk['device']})"
 
@@ -83,11 +88,7 @@ def run(context):
     points = {}
     for disk in (files, backup):
         if disk and disk["id"] not in points:
-            points[disk["id"]] = (
-                disk["mounted"]
-                if disk["mounted"] and disk["at_boot"]
-                else context.suite.mount(disk)
-            )
+            points[disk["id"]] = kept_mounted(context.suite, disk)
             if points[disk["id"]] != disk["mounted"]:
                 context.log(MOUNTED.format(disk_name(disk), points[disk["id"]]))
     if files:

@@ -188,6 +188,16 @@ def aio_file(name):
     )
 
 
+def backup_archives():
+    """The names of the suite's archives in the backup, in the order of AIO's archive list, which it writes after each
+    borg run with a line "<date>_<time>-nextcloud-aio,<when>" per suite archive."""
+    return [
+        line.split(",")[0]
+        for line in aio_file("backup_archives.list").splitlines()
+        if "-nextcloud-aio," in line
+    ]
+
+
 def aio_certificate(address="127.0.0.1:8080"):
     """AIO's own :8080 certificate, or another of the machine's own ones, as it serves it to itself at `address`, for a
     check to pin."""
@@ -282,6 +292,26 @@ def release_before(version):
     if left := set(held.split()) - set(in_use) - set(images.values()):
         sys.exit(f"the server has images of neither {version} nor its suite: {left}")
     return images
+
+
+# In AIO's mastercontainer: the release that failed on this server (Containers/mastercontainer/release-before.sh).
+FAILED_RELEASE = "/mnt/docker-aio-config/release-before/failed"
+
+
+def mark_failed(digest):
+    """Marks the release with that mastercontainer digest as failed on the server, as going back from it does."""
+    machine(
+        "sudo docker exec --interactive nextcloud-aio-mastercontainer "
+        f"sh -c 'mkdir -p {posixpath.dirname(FAILED_RELEASE)} && cat > {FAILED_RELEASE}'",
+        f"{digest}\n",
+    )
+
+
+def failed_mark():
+    """The digest of the release marked as failed on the server, "" with none."""
+    return machine(
+        f"sudo docker exec nextcloud-aio-mastercontainer sh -c 'cat {FAILED_RELEASE} 2> /dev/null || true'"
+    ).strip()
 
 
 def suite_name():

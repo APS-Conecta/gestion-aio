@@ -273,11 +273,12 @@ class Machine:
         self.ran = []  # each command, as the process list shows it
         self.fails = ()  # the words of a command that fails
         self.ended = 0  # how AIO's backup container ends
+        self.answer = 0, ""  # how the thin Borg image's command ends, and its stderr
 
     def run(self, command, **kwargs):
         command = [str(word) for word in command]
         self.ran.append(command)
-        code, out = 0, ""
+        code, out, said = 0, "", ""
         if self.fails and all(word in command for word in self.fails):
             code = 32
         elif command[0] == "mount":
@@ -294,14 +295,14 @@ class Machine:
         elif command[:2] == ["docker", "rm"]:
             del self.containers[command[-1]]
         elif command[:2] == ["docker", "run"]:
-            code, out = self.borg(command, kwargs["env"])
+            code, out, said = self.borg(command, kwargs["env"])
         elif command[:2] == ["docker", "wait"]:
             out = f"{self.ended}\n"
         elif command[:2] == ["docker", "exec"]:
             out = self.mastercontainer(
                 command[command.index(suite.MASTERCONTAINER) + 1 :]
             )
-        return subprocess.CompletedProcess(command, code, out, "")
+        return subprocess.CompletedProcess(command, code, out, said)
 
     def mount(self, command):
         source = command[-2]
@@ -313,8 +314,10 @@ class Machine:
         self.mounts[command[-1]] = command[1:-1]
 
     def borg(self, command, env):
-        self.passphrase = env["BORG_PASSPHRASE"]
-        return 0, "{}"
+        self.passphrase = env.get("BORG_PASSPHRASE")
+        self.rsh = env.get("BORG_RSH", "")
+        code, said = self.answer
+        return code, "" if code else "{}", said
 
     def mastercontainer(self, words):
         if words[0] == "sh":
@@ -325,20 +328,29 @@ class Machine:
             for path in words[2:]:
                 self.aio.pop(path, None)
         elif words[-1] == suite.SET_UP:
-            self.aio.setdefault(suite.AIO_CONFIG, json.dumps({"password": "frase"}))
+            self.aio.setdefault(suite.AIO_CONFIG, json.dumps(CopiesView.NEW))
         elif words[-1] == suite.FORGET_COPIES:
             self.containers.pop(suite.BORGBACKUP, None)
             config = json.loads(self.aio[suite.AIO_CONFIG])
-            config.pop("borg_restore_password", None)
+            for held in (
+                "borg_restore_password",
+                "borg_backup_host_location",
+                "borg_restore_remote_repo",
+            ):
+                config.pop(held, None)
             self.aio[suite.AIO_CONFIG] = json.dumps(config)
+            if "deleteDailyBackupTime()" in words[-1]:
+                self.aio.pop(suite.AIO_BACKUP_TIME, None)
         return ""
 
 
 class CopiesView(PortTest):
-    """Where the wizard looks at copies: their disk or folder read-only, nothing left when the look ends, fails or is cut
-    short, and their key in no command line."""
+    """Where the wizard looks at copies and restores one: their disk or folder read-only, nothing left when the look or
+    the restore ends, fails or is cut short, and their key in no command line."""
 
     KEY = "clave-inventada-de-las-copias"
+    ARCHIVE = "20261103_050000-nextcloud-aio"
+    NEW: ClassVar[dict] = {"password": "frase"}  # what AIO's first-run setup makes
     DISK: ClassVar[dict] = {
         "id": "copias",
         "device": "/dev/copias",
@@ -346,8 +358,60 @@ class CopiesView(PortTest):
         "mounted": None,
     }
 
+    # A repository on another computer, and what the computer answers when it does not give its copies, as OpenSSH 10.3 and
+    # Borg 1.4.5 told it of a server with Borg 1.4.0; the connections that end before login, of a listener on 127.0.0.1
+    # that closes or resets them.
+    THERE = "ssh://copias@otro.example:22/srv/copias"
+    HINT = "Connection closed by remote host. Is borg working on the server?\n"
+    ANSWERS: ClassVar[dict] = {
+        "no responde por SSH": (
+            (81, "ssh: connect to host otro.example port 22: Connection refused\n"),
+            (81, "ssh: connect to host otro.example port 22: Operation timed out\n"),
+            (
+                81,
+                "ssh: Could not resolve hostname otro.example: Name does not resolve\n",
+            ),
+            (81, "Connection closed by 127.0.0.1 port 40000\n"),
+            (81, "Connection reset by 127.0.0.1 port 40000\n"),
+            (
+                81,
+                "kex_exchange_identification: read: Connection reset by peer\nConnection reset by 127.0.0.1 port 40000\n",
+            ),
+        ),
+        "no acepta la clave": (
+            (81, "copias@otro.example: Permission denied (publickey,password).\n"),
+        ),
+        "no se identifica como antes": (
+            (
+                81,
+                "Host key for otro.example has changed and you have requested strict checking.\nHost key verification failed.\n",
+            ),
+        ),
+        "no tiene Borg": (
+            (81, "Remote: bash: line 1: borg: command not found\n"),
+            (81, ""),
+        ),
+        "no hay copias que el usuario copias pueda abrir": (
+            (13, f"Repository {THERE} does not exist.\n"),
+            (15, f"{THERE} is not a valid repository. Check repo config.\n"),
+            (83, "Repository path not allowed: /srv/copias\n"),
+            (
+                72,
+                "Failed to create/acquire the lock ([Errno 13] Permission denied: '/srv/copias/lock.exclusive.tmp').\n",
+            ),
+        ),
+    }
+
+    # What AIO holds of the server the copy is of.
+    COPIED: ClassVar[dict] = {
+        "password": "la-del-servidor-anterior",
+        "domain": "los-castanos.gestion.apsconecta.cl",
+        "aio_community_containers": "caddy ollama speech",
+    }
+
     def setUp(self):
         super().setUp()
+        self.asked = []  # each restore AIO's page was asked for
         self.place = self.folder / "disco"
         self.copies = self.place / "aps-conecta" / "copias"
         (self.copies / copies.BORG).mkdir(parents=True)
@@ -373,7 +437,9 @@ class CopiesView(PortTest):
         self.machine.disk = self.place
 
     def page(self):
-        """AIO's page, whose test makes AIO's backup container and writes what AIO then holds of the copies."""
+        """AIO's page, whose test makes AIO's backup container and writes what AIO then holds of the copies; its restore
+        brings the settings of the server the copy is of, but for AIO's passphrase and the place of the copies, as
+        backupscript.sh does."""
         page = mock.Mock()
 
         def post(path, form, **_):
@@ -381,6 +447,19 @@ class CopiesView(PortTest):
             if path == "/api/configuration":
                 config = json.loads(aio[suite.AIO_CONFIG])
                 aio[suite.AIO_CONFIG] = json.dumps({**config, **form})
+            elif path == "/api/docker/restore":
+                self.asked.append(form)
+                config = json.loads(aio[suite.AIO_CONFIG])
+                self.machine.containers[suite.BORGBACKUP] = {}
+                aio[suite.AIO_CONFIG] = json.dumps(
+                    {
+                        **self.COPIED,
+                        "password": config["password"],
+                        **{k: v for k, v in config.items() if k.startswith("borg_")},
+                        "borg_backup_host_location": str(self.view / "copies"),
+                    }
+                )
+                aio[suite.AIO_BACKUP_TIME] = "06:00\n"
             else:
                 self.machine.containers[suite.BORGBACKUP] = {"key": self.KEY}
                 aio[f"{suite.AIO_DATA}/backup_archives.list"] = "the copies"
@@ -571,13 +650,202 @@ class CopiesView(PortTest):
                 self.suite.test_copies(seen, self.KEY)
         self.assert_nothing_left()
 
-    def test_the_key_is_in_no_command_line_and_no_log(self):
-        with self.suite.copies_view(self.DISK) as seen:
-            self.assertEqual(self.suite.read_copies(seen, self.KEY), (0, "{}"))
+    def restore(self, place=None):
+        with self.suite.copies_view(place or self.DISK) as seen:
             self.suite.test_copies(seen, self.KEY)
-        self.assertEqual(self.machine.passphrase, self.KEY)
-        self.assertNotIn(self.KEY, json.dumps(self.machine.ran))
+            return self.suite.restore(self.ARCHIVE)
+
+    def test_aio_restores_the_copy_twice_and_keeps_its_settings_but_no_backup_of_its_own(
+        self,
+    ):
+        for held, place in (
+            (None, self.DISK),
+            ({"password": "la-que-anotó"}, self.DISK),
+            (None, self.THERE),
+        ):
+            self.new_server(held)
+            self.asked.clear()
+            with self.subTest(held, place=place):
+                self.assertEqual(self.restore(place), ["caddy", "ollama", "speech"])
+                self.assertEqual(
+                    self.asked, [{"selected_restore_time": self.ARCHIVE}] * 2
+                )
+                self.assert_nothing_left()
+                config = json.loads(self.machine.aio[suite.AIO_CONFIG])
+                self.assertEqual(config["domain"], self.COPIED["domain"])
+                self.assertEqual(config["password"], (held or self.NEW)["password"])
+                self.assertNotIn("borg_backup_host_location", config)
+                self.assertNotIn(self.THERE, json.dumps(config))
+                self.assertNotIn(suite.AIO_BACKUP_TIME, self.machine.aio)
+
+    def test_a_restore_that_fails_or_is_cut_leaves_aio_without_a_backup_of_its_own(
+        self,
+    ):
+        page = self.page()
+        answer = page.post.side_effect
+
+        def failing(path, form, **options):
+            answer(path, form, **options)
+            self.machine.ended = int(path == "/api/docker/restore")
+
+        def killed(path, form, **options):
+            answer(path, form, **options)
+            if path == "/api/docker/restore":
+                raise KeyboardInterrupt
+
+        for stops, raised in (
+            (failing, suite.Unreachable),
+            (killed, KeyboardInterrupt),
+        ):
+            self.new_server()
+            page.post.side_effect = stops
+            with (
+                self.subTest(raised),
+                mock.patch("suite.AioPage", lambda *_: page),
+            ):
+                with self.assertRaises(raised):
+                    self.restore()
+                self.assert_nothing_left()
+                self.assertIn(suite.AIO_CONFIG, self.machine.aio)
+                self.assertNotIn(suite.AIO_BACKUP_TIME, self.machine.aio)
+                self.machine.ended = 0
+                page.post.side_effect = answer
+                self.assertEqual(self.restore()[0], "caddy", "it can be repeated")
+
+    def test_the_key_is_in_no_command_line_and_no_log(self):
+        for place in (self.DISK, self.THERE):
+            self.new_server()
+            with self.subTest(place), self.suite.copies_view(place) as seen:
+                self.assertEqual(self.suite.read_copies(seen, self.KEY), (0, "{}"))
+                self.assertEqual(self.machine.passphrase, self.KEY)
+                self.suite.test_copies(seen, self.KEY)
+                self.suite.restore(self.ARCHIVE)
+            self.assertNotIn(self.KEY, json.dumps(self.machine.ran))
         self.assertNotIn(self.KEY, self.stderr.getvalue())
+
+    def assert_said(self, reason, answer, act):
+        code, said = answer
+        self.machine.answer = (code, said + self.HINT * (code == 81))
+        with (
+            self.subTest(said),
+            self.assertRaisesRegex(suite.RemoteRefusal, reason),
+        ):
+            act()
+
+    def test_each_answer_has_its_own_reason_and_leaves_nothing(self):
+        for reason, answers in self.ANSWERS.items():
+            for answer in answers:
+
+                def look():
+                    with self.suite.copies_view(self.THERE) as seen:
+                        self.suite.read_copies(seen, self.KEY)
+
+                self.assert_said(reason, answer, look)
+                self.assert_nothing_left()
+
+    def test_the_backup_destinations_test_gives_the_same_reasons(self):
+        for reason, [answer, *_] in list(self.ANSWERS.items())[:4]:
+            self.assert_said(reason, answer, lambda: self.suite.reachable(self.THERE))
+
+    def test_a_wrong_key_and_copies_in_use_are_the_copies_own_reasons(self):
+        for code, said, reason in (
+            (52, "Passphrase supplied in BORG_PASSPHRASE", copies.WRONG_KEY),
+            (
+                73,
+                "Failed to create/acquire the lock /srv/copias/lock.exclusive (timeout).",
+                copies.LOCKED,
+            ),
+        ):
+            self.machine.answer = (code, said)
+            with self.assertRaises(copies.Unopened) as refused:
+                copies.found(*self.suite.read_copies(self.THERE, self.KEY))
+            self.assertEqual(str(refused.exception), reason)
+
+    def test_the_copies_are_read_and_restored_from_there_and_nothing_is_mounted(self):
+        with self.suite.copies_view(self.THERE) as seen:
+            self.suite.read_copies(seen, self.KEY)
+            [read] = self.machine.ran[-1:]
+            self.assertIn(self.THERE, read)
+            self.assertNotIn("none", read, "the reader reaches the network")
+            self.suite.test_copies(seen, self.KEY)
+            held = json.loads(self.machine.aio[suite.AIO_CONFIG])
+            self.assertEqual(
+                (held["borg_restore_remote_repo"], held["borg_restore_host_location"]),
+                (self.THERE, ""),
+            )
+            self.assertEqual(self.machine.mounts, {})
+        self.assert_nothing_left()
+
+    def test_a_computer_seen_once_is_held_to_its_identification_by_aio_too(self):
+        with self.suite.copies_view(self.THERE) as seen:
+            self.suite.read_copies(seen, self.KEY)
+            self.assertIn("StrictHostKeyChecking=accept-new", self.machine.rsh)
+            [hosts] = [
+                word.split("=")[1]
+                for word in self.machine.rsh.split()
+                if word.startswith("UserKnownHostsFile=")
+            ]
+            self.assertTrue(
+                hosts.startswith(f"{suite.BORG_KEY}."), "which a restore leaves alone"
+            )
+            self.suite.test_copies(seen, self.KEY)
+        kept = next(
+            command
+            for command in self.machine.ran
+            if "nextcloud_aio_backup_cache:/root" in command
+        )
+        self.assertIn(hosts, kept[-1])
+        self.assertIn("known_hosts", kept[-1])
+
+
+class FilesFolder(PortTest):
+    """Where AIO keeps the staff's files, and a backup destination that is AIO's already."""
+
+    def setUp(self):
+        super().setUp()
+        self.aio = {suite.AIO_CONFIG: json.dumps({"password": "frase"})}
+        self.ran, self.opened = [], []
+        self.stored = self.folder / "files-folder"
+        for patched in (
+            mock.patch("suite.FILES_FOLDER", self.stored),
+            mock.patch("suite.os.chown"),
+            mock.patch("suite.subprocess.run", self.run_command),
+            mock.patch("suite.AioPage", self.page),
+        ):
+            patched.start()
+            self.addCleanup(patched.stop)
+
+    def run_command(self, command, **_):
+        command = [str(word) for word in command]
+        self.ran.append(command)
+        out = self.aio.get(command[-1], "") if "exec" in command else ""
+        return subprocess.CompletedProcess(command, 0, out, "")
+
+    def page(self, _, host):
+        self.opened.append(host)
+        return mock.Mock()
+
+    def test_a_restore_places_the_files_before_the_server_has_its_name(self):
+        folder = self.folder / "aps-conecta" / "archivos"
+        self.suite.place_files(str(folder))
+        self.assertEqual(self.stored.read_text(), f"{folder}\n")
+        self.assertIn(["bash", str(suite.START), "keep"], self.ran)
+        self.assertEqual(self.opened, ["127.0.0.1:8080"])
+        (self.folder / "name-service.json").write_text('{"name": "castanos.test"}')
+        self.suite.place_files(str(folder))
+        self.assertEqual(self.opened[1:], ["castanos.test:8080"])
+
+    def test_a_nextclouds_data_folder_is_known_by_its_mark(self):
+        self.assertFalse(self.suite.carries_files(str(self.folder)))
+        (self.folder / ".ncdata").touch()
+        self.assertTrue(self.suite.carries_files(str(self.folder)))
+
+    def test_a_destination_says_whether_aios_repository_is_there_already(self):
+        self.assertFalse(self.suite.writable(str(self.folder)))
+        (self.folder / copies.BORG).mkdir()
+        self.assertFalse(self.suite.writable(str(self.folder)))
+        (self.folder / copies.BORG / "config").touch()
+        self.assertTrue(self.suite.writable(str(self.folder)))
 
 
 class BorgsReading(unittest.TestCase):
@@ -594,10 +862,21 @@ def Repository(path):
     with open(path) as held:
         yield json.load(held)
 """,
+        "remote": """
+from borg.repository import Repository
+
+def RemoteRepository(location, lock_wait, args):
+    assert lock_wait == 1 and args.rsh is None
+    return Repository(location.path)
+""",
         "helpers": """
 from types import SimpleNamespace
 
 class Error(Exception): pass
+
+def Location(text):
+    proto, _, rest = text.rpartition("://")
+    return SimpleNamespace(proto=proto or "file", path="/" + rest.partition("/")[2])
 
 class Manifest:
     NO_OPERATION_CHECK = ()
@@ -641,6 +920,7 @@ class Archive:
                     "size": 1000 + age,
                     "files": {
                         "nextcloud_aio_volumes/otro.json": {},
+                        copies.CODE: f"<?php\n$OC_VersionString = '34.0.{age}';\n",
                         copies.CONFIG: {
                             "domain": f"hace-{age}.gestion.apsconecta.cl",
                             "secrets": {"ACMEDNS_USERNAME": f"code-{age}"},
@@ -656,28 +936,37 @@ class Archive:
             repository.write_text(
                 json.dumps({name: archives[name] for name in unsorted})
             )
-            with self.subTest(made=made):
-                run = subprocess.run(
-                    copies.reading(str(repository)),
-                    env={**os.environ, "PYTHONPATH": str(folder)},
-                    capture_output=True,
-                    text=True,
-                    timeout=60,
-                    check=False,
-                )
-                self.assertEqual((run.returncode, run.stderr), (0, ""))
-                self.assertEqual(
-                    json.loads(run.stdout),
-                    {
-                        "archives": made + 1,
-                        "copies": [
-                            [name, 1000 + age]
-                            for age, name in enumerate(newest_first[:listed])
-                        ],
-                        "address": "hace-0.gestion.apsconecta.cl",
-                        "code": "code-0",
-                    },
-                )
+            for where in (str(repository), f"ssh://copias@otro.example:22{repository}"):
+                for chosen, version in (("", None), (newest_first[7], "34.0.7")):
+                    with self.subTest(made=made, where=where, chosen=chosen):
+                        self.assert_listed(
+                            folder,
+                            copies.reading(where, chosen),
+                            made,
+                            newest_first[:listed],
+                            version,
+                        )
+
+    def assert_listed(self, folder, reading, made, newest_first, version):
+        run = subprocess.run(
+            reading,
+            env={**os.environ, "PYTHONPATH": str(folder)},
+            capture_output=True,
+            text=True,
+            timeout=60,
+            check=False,
+        )
+        self.assertEqual((run.returncode, run.stderr), (0, ""))
+        self.assertEqual(
+            json.loads(run.stdout),
+            {
+                "archives": made + 1,
+                "copies": [[name, 1000 + age] for age, name in enumerate(newest_first)],
+                "address": "hace-0.gestion.apsconecta.cl",
+                "code": "code-0",
+                "version": version,
+            },
+        )
 
 
 class Gpu(unittest.TestCase):
@@ -801,6 +1090,23 @@ class Gpu(unittest.TestCase):
         self.assertEqual(
             self.gpu(driver=True, runtimes=self.TOOLKIT, smi="8188\n"),
             {"vendor": "nvidia", "memory_gib": 8},
+        )
+
+
+class Notice(unittest.TestCase):
+    """What the port tells the suite's administrators."""
+
+    def test_it_goes_through_aio_s_script_for_administrators_in_nextcloud_s_container(
+        self,
+    ):
+        port = suite.Suite.__new__(suite.Suite)
+        done = subprocess.CompletedProcess([], 0, "", "")
+        with mock.patch.object(suite.subprocess, "run", return_value=done) as ran:
+            port.notify("Asunto", "Un mensaje.")
+        command = ran.call_args.args[0]
+        self.assertEqual(
+            command[command.index(suite.NEXTCLOUD) + 1 :],
+            ["bash", "/notify.sh", "Asunto", "Un mensaje."],
         )
 
 
