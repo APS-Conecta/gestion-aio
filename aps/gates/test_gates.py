@@ -314,6 +314,59 @@ class SuiteManifestGate(unittest.TestCase):
                 self.assertNotIn("Traceback", out)
 
 
+class AppPinsGate(unittest.TestCase):
+    PINS: ClassVar = {
+        "APS-Conecta/inicio": "v1.2.3",
+        "APS-Conecta/propia": "v0.1.0",
+        "APS-Conecta/opcional": "v2.0.0",
+        "APS-Conecta/ia": "v0.2.0",
+    }
+
+    def check(self, pins):
+        repo = Repo(
+            {
+                "aps/provisionador/apps.json": json.dumps(MANIFEST),
+                "aps/pins.json": pins if isinstance(pins, str) else json.dumps(pins),
+            }
+        )
+        self.addCleanup(repo.close)
+        return run_gate("app_pins.py", repo)
+
+    def test_every_own_and_fork_app_and_ia_pinned_once_with_a_tag_passes(self):
+        code, out = self.check(self.PINS)
+        self.assertEqual(code, 0, out)
+
+    def test_each_planted_defect_fails_naming_its_repo(self):
+        without = {k: v for k, v in self.PINS.items() if k != "APS-Conecta/propia"}
+        defects = {
+            "an app without a pin": (without, "APS-Conecta/propia: it has no pin"),
+            "a pin for no app": (
+                {**self.PINS, "APS-Conecta/tienda": "v1.0.0"},
+                "APS-Conecta/tienda: it is not an own or fork app",
+            ),
+            "a branch for a tag": (
+                {**self.PINS, "APS-Conecta/propia": "main"},
+                "APS-Conecta/propia: 'main' is not a release tag",
+            ),
+            "a digest for a tag": (
+                {**self.PINS, "APS-Conecta/propia": {"tag": "v1.0.0"}},
+                "APS-Conecta/propia: ",
+            ),
+        }
+        for defect, (pins, message) in defects.items():
+            with self.subTest(defect):
+                code, out = self.check(pins)
+                self.assertEqual(code, 1, out)
+                self.assertIn(message, out)
+
+    def test_a_pin_file_that_is_not_an_object_fails(self):
+        for pins in ("{[", [], ["v1.0.0"]):
+            with self.subTest(pins):
+                code, out = self.check(pins)
+                self.assertEqual(code, 1, out)
+                self.assertNotIn("Traceback", out)
+
+
 # Fixture colours only: the gate itself proves no brand colour is written here.
 TOKENS = """:root {
   --aps-violet: #123abc;
@@ -579,8 +632,8 @@ class PinsGate(unittest.TestCase):
 
 
 class StandIn(http.server.BaseHTTPRequestHandler):
-    """The three services the store gate asks, each serving what its test set up: the app store's list of apps, the
-    image registry's token, manifests and config, and GitHub's latest-release redirects. The answers live on the
+    """The two services the store gate asks, each serving what its test set up: the app store's list of apps, the
+    image registry's token, manifests and config. The answers live on the
     server each test starts, in its `answers`: (method, path): (status, headers, body)."""
 
     def log_message(self, *args):
@@ -601,11 +654,11 @@ class StandIn(http.server.BaseHTTPRequestHandler):
 
 
 class StoreGate(unittest.TestCase):
-    """The store gate: the store never offers a fork app's id above that fork's newest App release, for the
-    Nextcloud version the release's thin image runs. update-apps updates the manifest's store apps alone, but AIO's
-    Nextcloud entrypoint still runs `occ app:update --all` on Saturdays, and Nextcloud replaces any app whose id the
-    store offers above the version installed, wherever that copy came from: the gate — on every PR and nightly — is
-    the alarm that a fork needs a release above the store's."""
+    """The store gate: the store never offers the id of an own or fork app above the release the pin file pins, for
+    the Nextcloud version the release's thin image runs. update-apps updates the manifest's store apps alone, but
+    AIO's Nextcloud entrypoint still runs `occ app:update --all` on Saturdays, and Nextcloud replaces any app whose
+    id the store offers above the version installed, wherever that copy came from: the gate — on every PR and
+    nightly — is the alarm that an app needs a release above the store's."""
 
     NAME = "nextcloud-releases/aio-nextcloud"  # the thin image's base, as its FROM line names it
     LIST = "sha256:" + "1" * 64  # the amd64 image list the registry serves
@@ -618,19 +671,31 @@ class StoreGate(unittest.TestCase):
             "source": "fork",
             "repo": "APS-Conecta/IntraVox",
         },
+        {
+            "id": "epidemiologia",
+            "name": "Epidemiología",
+            "source": "own",
+            "repo": "APS-Conecta/epidemiologia",
+        },
         {"id": "groupfolders", "name": "Carpetas de equipo", "source": "store"},
     ]
 
+    PINS: ClassVar[dict] = {
+        "APS-Conecta/IntraVox": "v3.2.3",
+        "APS-Conecta/epidemiologia": "v0.13.1",
+    }
+
     def gate(
-        self, manifest, store, tags, env=("NEXTCLOUD_VERSION=34.0.5",), apps_url=None
+        self, manifest, store, pins, env=("NEXTCLOUD_VERSION=34.0.5",), apps_url=None
     ):
         """Runs the store gate on a repo whose manifest and thin image `manifest` and the FROM line name, against a
-        local stand-in for the store (the list `store`), the registry (the image config's `env`) and GitHub (each
-        repo's latest release tag in `tags`); `apps_url` overrides where the store's list is asked. Returns the exit
+        local stand-in for the store (the list `store`) and the registry (the image config's `env`), and the pin file
+        `pins`; `apps_url` overrides where the store's list is asked. Returns the exit
         code and what the gate printed."""
         repo = Repo(
             {
                 "aps/provisionador/apps.json": json.dumps(manifest),
+                "aps/pins.json": json.dumps(pins),
                 "aps/images/nextcloud/Dockerfile": f"FROM ghcr.io/{self.NAME}:20261029_150718@{self.LIST}\n",
             }
         )
@@ -663,19 +728,6 @@ class StoreGate(unittest.TestCase):
                 json.dumps({"config": {"Env": list(env)}}).encode(),
             ),
         }
-        for slug, tag in tags.items():
-            # urllib follows the latest-release redirect with a GET, as redirects turn HEAD into GET
-            answers[("HEAD", f"/{slug}/releases/latest")] = (
-                302,
-                {"Location": f"/{slug}/releases/tag/{tag}"},
-                b"",
-            )
-            for method in ("GET", "HEAD"):
-                answers[(method, f"/{slug}/releases/tag/{tag}")] = (
-                    200,
-                    {},
-                    b"",
-                )
         server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), StandIn)
         server.answers = answers
         self.addCleanup(server.server_close)
@@ -692,8 +744,6 @@ class StoreGate(unittest.TestCase):
                 apps_url or f"{origin}/apps.json",
                 "--registry",
                 origin,
-                "--github",
-                origin,
             ],
             capture_output=True,
             check=False,
@@ -708,53 +758,82 @@ class StoreGate(unittest.TestCase):
             "isNightly": nightly,
         }
 
-    def test_the_store_below_the_forks_newest_release_passes(self):
+    def test_the_store_below_the_pin_passes(self):
         code, out = self.gate(
             self.MANIFEST,
             [{"id": "intravox", "releases": [self.release("3.2.0")]}],
-            {"APS-Conecta/IntraVox": "v3.2.3"},
+            self.PINS,
         )
         self.assertEqual(code, 0, out)
 
-    def test_a_fork_the_store_does_not_list_passes(self):
+    def test_an_app_the_store_does_not_list_passes(self):
         code, out = self.gate(
             self.MANIFEST,
             [{"id": "groupfolders", "releases": [self.release("9.0.4")]}],
-            {"APS-Conecta/IntraVox": "v3.2.3"},
+            self.PINS,
         )
         self.assertEqual(code, 0, out)
 
-    def test_the_store_above_the_forks_newest_release_fails_naming_it_and_both_versions(
+    def test_the_store_above_the_pin_fails_naming_it_and_both_versions(
         self,
     ):
         code, out = self.gate(
             self.MANIFEST,
             [{"id": "intravox", "releases": [self.release("3.3.0")]}],
-            {"APS-Conecta/IntraVox": "v3.2.3"},
+            self.PINS,
         )
         self.assertEqual(code, 1, out)
         for expected in ("intravox", "3.3.0", "v3.2.3", "34.0.5"):
             self.assertIn(expected, out)
+
+    def test_the_store_above_an_own_apps_pin_fails_naming_it(self):
+        code, out = self.gate(
+            self.MANIFEST,
+            [{"id": "epidemiologia", "releases": [self.release("0.14.0")]}],
+            self.PINS,
+        )
+        self.assertEqual(code, 1, out)
+        for expected in ("epidemiologia", "0.14.0", "v0.13.1"):
+            self.assertIn(expected, out)
+
+    def test_the_pin_file_decides_not_the_suite_manifest(self):
+        # the manifest lists IntraVox, but the pin file pins no app of it: nothing to guard
+        code, out = self.gate(
+            self.MANIFEST,
+            [{"id": "intravox", "releases": [self.release("3.3.0")]}],
+            {"APS-Conecta/epidemiologia": "v0.13.1"},
+        )
+        self.assertEqual(code, 0, out)
+
+    def test_the_store_above_the_ia_apps_pin_fails(self):
+        # «IA»'s app is not in the manifest: the gate names its id itself
+        code, out = self.gate(
+            self.MANIFEST,
+            [{"id": "ia", "releases": [self.release("0.4.0")]}],
+            {"APS-Conecta/ia": "v0.3.0"},
+        )
+        self.assertEqual(code, 1, out)
+        self.assertIn("0.4.0", out)
 
     def test_a_release_the_nextcloud_version_does_not_admit_never_counts(self):
         # the store's 4.0.0 starts at Nextcloud 35: the release's 34.0.5 does not see it
         code, out = self.gate(
             self.MANIFEST,
             [{"id": "intravox", "releases": [self.release("4.0.0", spec=">=35 <=35")]}],
-            {"APS-Conecta/IntraVox": "v3.2.3"},
+            self.PINS,
         )
         self.assertEqual(code, 0, out)
 
-    def test_the_upper_bound_nextcloud_ignores_does_not_save_the_fork(self):
+    def test_the_upper_bound_nextcloud_ignores_does_not_save_the_app(self):
         # Nextcloud's fetcher reads the platform's lower bound alone, so a release bounded "<=33" still comes to 34
         code, out = self.gate(
             self.MANIFEST,
             [{"id": "intravox", "releases": [self.release("3.4.0", spec=">=32 <=33")]}],
-            {"APS-Conecta/IntraVox": "v3.2.3"},
+            self.PINS,
         )
         self.assertEqual(code, 1, out)
 
-    def test_a_prerelease_or_a_nightly_above_the_fork_never_counts(self):
+    def test_a_prerelease_or_a_nightly_above_the_pin_never_counts(self):
         releases = [
             self.release("3.4.0-rc.1"),
             self.release("3.3.0", nightly=True),
@@ -762,7 +841,7 @@ class StoreGate(unittest.TestCase):
         code, out = self.gate(
             self.MANIFEST,
             [{"id": "intravox", "releases": releases}],
-            {"APS-Conecta/IntraVox": "v3.2.3"},
+            self.PINS,
         )
         self.assertEqual(code, 0, out)
 
@@ -770,7 +849,7 @@ class StoreGate(unittest.TestCase):
         code, out = self.gate(
             self.MANIFEST,
             [{"id": "intravox", "releases": [self.release("3.2.0")]}],
-            {"APS-Conecta/IntraVox": "v3.2.3"},
+            self.PINS,
             apps_url="http://127.0.0.1:9/apps.json",
         )
         self.assertEqual(code, 1, out)
@@ -1170,6 +1249,21 @@ class ReleaseWorkflowGate(unittest.TestCase):
         )
         self.assertEqual(code, 1, out)
         self.assertIn("bootstrap passes even when it fails", out)
+
+    def test_a_check_of_a_release_that_can_be_skipped_fails_naming_the_job(self):
+        """A job a check needs counts too: skipped, it skips the check with it."""
+        image = "    name: Build our images from the release commit\n"
+        group = "    if: github.event_name != 'pull_request' || startsWith(github.head_ref, 'group/')\n"
+        command = "    name: The one command on a fresh runner\n"
+        for job, old, new in (
+            ("images", image, image + "    if: github.event_name == 'pull_request'\n"),
+            ("release", group, "    if: startsWith(github.head_ref, 'group/')\n"),
+            ("bootstrap", command, command + "    if: inputs.version == ''\n"),
+        ):
+            with self.subTest(job=job):
+                code, out = self.gate(old, new)
+                self.assertEqual(code, 1, out)
+                self.assertIn(f"{job} can skip a check of a release", out)
 
     def test_a_release_created_that_could_become_latest_fails(self):
         code, out = self.gate(" --prerelease --latest=false ", " --prerelease ")

@@ -430,19 +430,6 @@ def run(context):
     suite.derive(model["model"], hardware["cpus"])
     if failed := apps.ensure(context, CONNECTOR, IA_APP):
         return failed
-    # The app left the Suite manifest for this step, which owns it: the step moves it as the Aplicaciones step
-    # moves the manifest's own apps, at an upgrade alone, and only while the choice is on.
-    if (
-        context.upgrade
-        and (lock := apps.read_lock(context)).get(IA)
-        and (
-            moved := apps.failures(
-                [IA_APP],
-                lambda app: apps.move(context, app, lock, apps.running_major(suite)),
-            )
-        )
-    ):
-        return moved
     write_app_config(context)
     if not delegated(suite):  # adding it twice fails
         suite.occ("admin-delegation:add", ADMINISTRATION, teams.JEFATURAS)
@@ -473,7 +460,7 @@ def check(context):
         return differences(suite, KEPT)
     if threaded(model["model"]) not in (models or {}):
         return [UNBUILT.format(threaded(model["model"]))]
-    if not apps.installed(IA_APP, apps.enabled(suite), apps.read_lock(context)):
+    if IA not in apps.enabled(suite):
         return [IA_DISABLED]
     if not delegated(suite):
         return [UNDELEGATED]
