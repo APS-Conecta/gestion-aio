@@ -91,6 +91,11 @@ lists the register's test rows, claims them without the token, and a re-claim re
 so a wiped machine's hold never blocks the next install (#214); `provisionador.py release` frees the machine's
 own name. The register may hold further entries — the dev sandbox's among them — which no release's job claims.
 
+**Rehearsal** (ensayo):
+An agent going through the suite as a person would, on the throwaway LXD servers `aps/acceptance/rehearsal/rehearsal.sh`
+creates on the development VPS, named `ensayo-*`, with a test build and a test establishment of its own, which no CI run
+claims (#408).
+
 **Cut establishment** (establecimiento de corte):
 APS Conecta's entries of the corte register (establecimientos-corte.csv), a release's jobs' alone (#218): never listed
 in «Centro», claimed with APS's token on every deployment, never freed and replaced. A release's two
