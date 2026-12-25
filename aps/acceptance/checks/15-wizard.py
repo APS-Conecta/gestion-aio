@@ -2,17 +2,16 @@
 # SPDX-FileCopyrightText: 2026 APS Conecta
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """The one-time link the one command printed opens the wizard in a browser that trusts the wizard's certificate because
-its fingerprint is the printed one. The operator, who answers a test build's first question with «Instalación nueva»,
-reaches «Centro», under a header that shows the suite's motto, on a page in the brand fonts with no console error and no
-content-security-policy violation. A test build's run chooses the
-centre of its job there (centre.py), so jobs and runs at once claim different names under the name service's CI
-deployment, and names its DEIS code to the workflow before the claim, so the run releases it, unless another run holds
-the name. A release's run never holds a real establishment's production name: before the one command it claimed the name of one
-of the register's cut establishments with APS's token (aps-acceptance.yml). The check hands that claim to the machine
-root-only, where the suite port takes it instead of claiming, sends the cut establishment, which «Centro» never lists,
-to the wizard's API, and the page resumes at «Dirección». «Dirección» shows the centre's name from the slug table, with
-nothing to edit, claims it by itself and says so. The claim's credential is stored root-only on the machine (run.sh
-masks it)."""
+its fingerprint is the printed one. The operator, who answers the first question with «Instalación nueva», reaches
+«Centro», under a header that shows the suite's motto, on a page in the brand fonts with no console error and no
+content-security-policy violation. A test build's run chooses the centre of its job there (centre.py), so jobs and runs
+at once claim different names under the name service's CI deployment, and names its DEIS code to the workflow before the
+claim, so the run releases it, unless another run holds the name. A release's run never holds a real establishment's
+production name: before the one command it claimed the name of one of the register's cut establishments with APS's token
+(aps-acceptance.yml). The check hands that claim to the machine root-only, where the suite port takes it instead of
+claiming, sends the cut establishment, which «Centro» never lists, to the wizard's API, and the page resumes at
+«Dirección». «Dirección» shows the centre's name from the slug table, with nothing to edit, claims it by itself and says
+so. The claim's credential is stored root-only on the machine (run.sh masks it)."""
 
 import json
 import os
@@ -77,8 +76,7 @@ with chromium(pinned=[verified(url.hostname, url.port, printed)]) as browser:
     page = browser.new_page(viewport=SHOT_VIEWPORT)
     found = faults(page)
     page.goto(link)
-    if TEST_BUILD:
-        page.click("#new-install")  # a test build's first question
+    page.click("#new-install")
     expect(page.get_by_role("heading", name="Centro")).to_be_visible()
     expect(page.get_by_role("banner").get_by_text(brand.MOTTO)).to_be_visible()
     page.wait_for_timeout(3000)  # the map draws its tiles
@@ -96,8 +94,8 @@ with chromium(pinned=[verified(url.hostname, url.port, printed)]) as browser:
         if page.locator("#address-status").text_content() == IN_USE.format(name):
             take_back()
             sys.exit(
-                f"the name service refused the claim of {name}, which is held already: by another run, by a run that "
-                "ended without releasing it or, on a restore's second server, by its first"
+                f"the name service refused the claim of {name}, which is held already: by another run or by a run that "
+                "ended without releasing it"
             )
     else:
         machine(

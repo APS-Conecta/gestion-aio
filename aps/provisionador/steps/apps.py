@@ -13,7 +13,7 @@ An app that fails to install or move is named with its reason while every other 
 does again what failed.
 Deck, Notes and Tasks, which AIO's startup apps added before the bootstrap left them out (gestion-aio#296), go once per
 server, by Nextcloud's own removal, data and all; the record keeps that they went, so one an administrator installs
-later stays.
+later stays, as those a restored copy brings do.
 A step that configures an app gets it through `ensure`, not by needing this step, so another app's failure never holds
 it back.
 """
@@ -105,7 +105,10 @@ def remove_unchosen(context):
         return []
     listed = json.loads(context.suite.occ("app:list", "--output=json"))
     held = [
-        a for a in UNCHOSEN if a["id"] in {**listed["enabled"], **listed["disabled"]}
+        a
+        for a in UNCHOSEN
+        if a["id"] in {**listed["enabled"], **listed["disabled"]}
+        and not context.restored
     ]
     reasons = failures(held, lambda app: context.suite.occ("app:remove", app["id"]))
     return steps.record(context, KIND, {"apps": [a["id"] for a in UNCHOSEN]}, reasons)
