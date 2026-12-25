@@ -728,7 +728,7 @@ async function revisar() {
 		const ai = choice({ id: 'ai', name: 'IA', summary: `${AI} ${state.ai.gpu}`, chosen: state.ai.chosen })
 		if (state.ai.models?.length) {
 			ai.append(modelList(state.ai.models))
-		} // the Models the fit rule allows, each with its download size, the picked one — preselected or the operator's — marked
+		} // the Models the fit rule allows, each with its download size, and the one in use, marked
 		if (state.ai.reason) {
 			ai.append(element('p', state.ai.reason))
 		} // the server does not reach «IA»'s minimum, and the row cannot be turned on
@@ -764,7 +764,8 @@ function choice(app) {
 }
 
 // «IA»'s Models: the ones the fit rule allows this server, each with its download size, the picked one's radio
-// checked — the preselected one, or the operator's pick, which choosing another fitting one changes.
+// checked — the Model in use, which also has a row when it is none of those, or before «Instalar» the operator's pick or
+// the preselected one — and choosing another one changes it.
 /**
  *
  * @param offered
@@ -776,7 +777,7 @@ function modelList(offered) {
 	for (const model of offered) {
 		const radio = Object.assign(document.createElement('input'), { type: 'radio', name: 'ai-model', value: model.model, checked: model.picked })
 		const label = element('label', '')
-		label.append(radio, element('strong', model.name), element('span', `${model.download_gb.toFixed(1).replace('.', ',')} GB`))
+		label.append(radio, element('strong', model.name), element('span', model.download_gb ? `${model.download_gb.toFixed(1).replace('.', ',')} GB` : 'modelo actual'))
 		const row = element('li', '')
 		row.append(label)
 		node.append(row)
@@ -826,6 +827,9 @@ function showLog(lines) {
  */
 function follow(state, jump = true) {
 	const install = state.install
+	if (jump && install?.status === 'failed') {
+		return revisar()
+	} // the run may have changed the Model in use: draw the marks again
 	$('log-panel').hidden = !install
 	showLog(install?.log || [])
 	$('install').hidden = Boolean(install) && install.status !== 'failed'
