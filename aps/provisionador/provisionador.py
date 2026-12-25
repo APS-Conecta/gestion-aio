@@ -7,10 +7,10 @@
   provisionador.py link    print a fresh one-time link to the running wizard, its QR code, the SSH tunnel
                            recipe and the certificate's fingerprint (the bootstrap's last step, on every
                            run); once the wizard closed at «Listo», the suite's address instead
-  provisionador.py publish publish the server's inside address at its claimed name (the host's timer,
-                           every 10 minutes)
-  provisionador.py release free this machine's claimed name with the claim's own credential, stopping
-                           the address timer; an install in progress waits (#214)
+  provisionador.py publish publish the server's inside address at its claimed name (the host's timer of a
+                           release up to v1.4.0, until its upgrade to this one ends)
+  provisionador.py release free this machine's claimed name with the claim's own credential; an
+                           install in progress waits (#214)
   provisionador.py upgrade stop the suite and set every install step but an owned one to run again
                            (the bootstrap's upgrade of an installed server to this release; the
                            restarted Provisionador then resumes the install by itself)
@@ -53,7 +53,7 @@ import runner
 import spreadsheet
 import teams
 import tunnel
-from steps import apps, components, local_ai, passwords, people
+from steps import apps, components, local_ai, passwords, people, start
 from steps import backups as steps_backups
 from suite import Restored, Suite, Taken, Unreachable
 
@@ -1258,7 +1258,7 @@ def publish(suite):
 
 def release(state, suite):
     """Free this machine's claimed name with the claim's own credential (#214): the name service drops the name's
-    records and the claim, the stored claim goes and the timer that republishes the machine's address stops. The
+    records and the claim, and the stored claim goes. The
     wizard's install, if running, is left alone and the operator is told to wait; what stops working is said
     before anything is freed, and an outage of the name service keeps the claim."""
     install = state.read().get("install")
@@ -1272,22 +1272,14 @@ def release(state, suite):
         print("Esta máquina no tiene un nombre reclamado.")
         return 0
     print(
-        f"Se liberará el nombre de {claim['name']}: sus registros y la credencial se quitarán y el"
-        " temporizador"
+        f"Se liberará el nombre de {claim['name']}: sus registros y la credencial se quitarán."
     )
-    print(
-        "de la dirección se detendrá. La dirección dejará de responder y su certificado no se renovará."
-    )
+    print("La dirección dejará de responder y su certificado no se renovará.")
     try:
         suite.free()
     except Unreachable as outage:
         print(outage, file=sys.stderr)
         return 1
-    subprocess.run(
-        ["systemctl", "stop", "aps-address.timer"],
-        capture_output=True,
-        check=False,
-    )
     print(f"Se liberó el nombre de {claim['name']}.")
     return 0
 
@@ -1320,8 +1312,9 @@ def upgrade(suite, state, version):
     bootstrap restarts resumes the install by itself and «Listo» follows as at the first install. So does an upgrade
     that finds an unfinished one, whichever steps that one left green, for the stop takes down what they started. A
     first install still under way, or a wizard not yet closed at «Listo», needs no reconcile: the resumed
-    Provisionador carries it on as it is. Either way, a people spreadsheet kept as its text, as earlier releases kept
-    it, is kept as its rows, an empty one as none; and a team list saved before «Equipos» made the unidades editable,
+    Provisionador carries it on as it is, with its start again when this release adds a container the running suite
+    lacks, as only a start of the stopped suite creates one. Either way, a people spreadsheet kept as its text, as
+    earlier releases kept it, is kept as its rows, an empty one as none; and a team list saved before «Equipos» made the unidades editable,
     which holds none, gains the standard unidades those releases gave every server, once: every save since, and this
     upgrade, mark the state `unidades_editable`, and a marked list is the operator's, even with no unidad. Returns
     None; a failure of the suite's services raises."""
@@ -1342,7 +1335,12 @@ def upgrade(suite, state, version):
     install = data.get("install", {})
     # Closed at «Listo», or an unfinished upgrade.
     if not (data.get("closed") if install.get("listo") else install.get("upgrade")):
-        return  # an install still under way: the resumed Provisionador carries it on
+        # An install still under way: the resumed Provisionador carries it on.
+        if install and start.lacking(start.states(suite)):
+            with state.change() as s:
+                runner.reopen(s["install"], "start")
+                s["install"]["listo"] = False
+        return
     suite.stop()
     with state.change() as s:
         runner.set_upgrade(s["install"], version)

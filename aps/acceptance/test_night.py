@@ -415,6 +415,19 @@ class Night(unittest.TestCase):
                 self.assertEqual(self.waits(), int(slow["SLOW"]))
                 self.assertFalse(self.state.exists())
 
+    def test_the_address_container_the_suite_opens_without_never_counts(self):
+        facts = FACTS + "container=nextcloud-aio-address\n"
+        for name, failure in (
+            ("no image", {"ERROR": "no such image"}),
+            ("somebody stopped it", {"FINISHED": "2999-01-01T02:00:00Z"}),
+        ):
+            with self.subTest(name):
+                self.night(
+                    FACTS=facts, STANDS="address", FIXED_AT="9", SLOW="4", **failure
+                )
+                self.assertNotIn("Restarting the suite", self.said)
+                self.assertEqual(self.waits(), 4, self.said)
+
     def test_an_update_of_nextcloud_is_never_cut_by_the_restart(self):
         """Whatever failed meanwhile, the restart waits for the update to end, and the hour without an answer counts from
         the last look that found one; after six hours in all the night goes on without a restart."""
