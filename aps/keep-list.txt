@@ -20,6 +20,7 @@ CONTRIBUTING.md removed: upstream's contributing guide gives way to the org's Co
 .github/workflows/aps-release.yml APS release pipeline: our five images, the Speech model image checked on amd64 and arm64, the bundle, test pre-releases, the bootstrap and staging-certificate proofs, and releases made «Latest» once their candidate passed
 .github/workflows/aps-name-service.yml APS name service: the production deployment, from main only
 .github/workflows/aps-name-release.yml APS name release: frees a DEIS code's name and its records
+.github/workflows/aps-pins.yml APS pins: the nightly pull request that moves the app pins of aps/pins.json to the newest signed App releases
 .github/workflows/aps-upstream.yml APS upstream merge: the nightly pull request that brings in AIO's newest patch tag
 .github/workflows/aps-agent-rules.yml the org's shared agent rules check, rendered from APS-Conecta/.github with the block in AGENTS.md
 .github/workflows/aps-voice-check.yml the org's shared voice check, pinned by commit, over the paths that hold text a person reads

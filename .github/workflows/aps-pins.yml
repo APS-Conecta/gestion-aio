@@ -1,0 +1,120 @@
+# SPDX-FileCopyrightText: 2026 APS Conecta
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Every night, each app of aps/pins.json moves to its newest App release that the app key vouches for and that admits
+# our image's Nextcloud major (aps/release/pins/move.py), in one pull request that merges itself once every check is
+# green, the clean-machine ones included (aps/release/pins/green.py). With no newer release there is no pull request.
+# When it does not merge, the pull request stays open, the run is red and an issue names both; the next night moves the
+# pins again, from main as it then is, in the same pull request.
+# The org's bot pushes, opens the pull request and merges it: a pull request opened with the workflow's own token starts
+# no check. The branch is a group/ one, so the clean-machine jobs run on it.
+name: APS pins
+
+on:
+  schedule:
+    # Its checks take one to one and a half hours, so they end before the nightly build of main (aps-release.yml, 02:17),
+    # which then builds the new pins, and before upstream's patch tag (aps-upstream.yml, 03:17).
+    - cron: "17 23 * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+defaults:
+  run:
+    shell: bash # -eo pipefail
+
+concurrency:
+  group: aps-pins
+
+jobs:
+  move:
+    name: Move the app pins
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    permissions:
+      actions: read # the workflow each check belongs to
+      checks: read # the pull request's checks
+      contents: read
+      issues: write # the bot only reads issues
+      pull-requests: read
+      statuses: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main # a dispatch from another branch would carry its commits into the pull request
+          persist-credentials: false
+      - name: Move the pins
+        id: pins
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          python3 -I aps/release/pins/move.py aps/pins.json aps/provisionador/apps.pub . | tee "$RUNNER_TEMP/moved"
+          if [ -s "$RUNNER_TEMP/moved" ]; then echo "moved=true" >> "$GITHUB_OUTPUT"; fi
+      - uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+        id: open
+        if: steps.pins.outputs.moved == 'true'
+        with:
+          app-id: ${{ vars.APS_BOT_APP_ID }}
+          private-key: ${{ secrets.APS_BOT_APP_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
+      - name: Open the pull request, or move the one an earlier night left open
+        id: pr
+        if: steps.pins.outputs.moved == 'true'
+        env:
+          GH_TOKEN: ${{ steps.open.outputs.token }}
+        run: |
+          branch=group/pins
+          title="chore(release): move app pins"
+          git config user.name "APS Conecta"
+          git config user.email "noreply@apsconecta.cl"
+          gh auth setup-git
+          git commit -m "$title" -- aps/pins.json
+          git push --force origin "HEAD:refs/heads/$branch"
+          url="$(gh pr list --head "$branch" --state open --json url --jq '.[].url')"
+          if [ -n "$url" ]; then
+            gh pr edit "$url" --body-file "$RUNNER_TEMP/moved"
+          else
+            url="$(gh pr create --head "$branch" --base main --title "$title" --body-file "$RUNNER_TEMP/moved")"
+          fi
+          printf 'url=%s\nhead=%s\n' "$url" "$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      - name: Wait until every check is green
+        if: steps.pins.outputs.moved == 'true'
+        timeout-minutes: 330 # ends before the job does, so the issue is still opened
+        env:
+          PR: ${{ steps.pr.outputs.url }}
+          HEAD: ${{ steps.pr.outputs.head }}
+        run: |
+          # an answer GitHub did not give leaves the verdict empty: it is asked again
+          until verdict="$(gh pr view "$PR" --json headRefOid,statusCheckRollup | python3 -I aps/release/pins/green.py "$HEAD")" \
+              && [ "$verdict" != wait ]; do
+            sleep 60
+          done
+          echo "$verdict"
+          [ "$verdict" = green ]
+      # a token lives one hour, and the checks take longer
+      - uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+        id: merger
+        if: steps.pins.outputs.moved == 'true'
+        with:
+          app-id: ${{ vars.APS_BOT_APP_ID }}
+          private-key: ${{ secrets.APS_BOT_APP_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
+      - name: Merge the pull request at the head its checks ran on
+        if: steps.pins.outputs.moved == 'true'
+        env:
+          GH_TOKEN: ${{ steps.merger.outputs.token }}
+          PR: ${{ steps.pr.outputs.url }}
+          HEAD: ${{ steps.pr.outputs.head }}
+        run: gh pr merge "$PR" --squash --match-head-commit "$HEAD"
+      - name: Open an issue when the pins did not move
+        if: failure()
+        env:
+          PR: ${{ steps.pr.outputs.url }}
+          RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          title="chore(release): the nightly move of the app pins failed"
+          [ -z "$(gh issue list --state open --search "\"$title\" in:title" --json number --jq '.[].number')" ] || exit 0
+          gh issue create --title "$title" --body "Run: $RUN. Pull request: ${PR:-none was opened}"
