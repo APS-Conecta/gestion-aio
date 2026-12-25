@@ -34,6 +34,7 @@ from urllib.parse import urlencode, urlsplit
 from xml.etree import ElementTree
 
 import copies
+import disks
 import recovery
 import runner
 import steps
@@ -47,6 +48,7 @@ from steps import (
     local_ai,
     people,
     start,
+    suite_steps,
     welcome,
 )
 from suite import FakeSuite, Suite, threaded
@@ -1446,16 +1448,6 @@ class Almacenamiento(InstallTest):
             self.assertIn(reason, body["error"])
         self.assertEqual(self.storage()["files"], FakeSuite.SYSTEM_DISK["id"])
 
-    def test_a_restored_server_keeps_the_files_on_the_system_disk(self):
-        self.add("data")
-        self.suite.restored_files = True  # AIO's first-run restore, before «Instalar»
-        storage = self.storage()
-        self.assertEqual(storage["files"], FakeSuite.SYSTEM_DISK["id"])
-        self.assertIn("volumen propio de AIO", storage["disks"][1]["reasons"]["files"])
-        status, body = self.choose("data")
-        self.assertEqual(status, 400)
-        self.assertIn("volumen propio de AIO", body["error"])
-
     def test_once_instalar_was_pressed_the_files_disk_stays(self):
         self.add("data")
         self.claim()
@@ -1928,13 +1920,6 @@ class FilesDisk(InstallTest):
         self.assertEqual(
             (self.suite.mounts, self.suite.files_in, self.suite.restarts), ([], None, 0)
         )
-
-    def test_a_restore_after_another_disk_was_chosen_installs_in_place(self):
-        self.chosen("data", disk("data"))
-        self.suite.restored_files = True
-        self.install()
-        self.until("done")
-        self.assertEqual((self.suite.mounts, self.suite.files_in), ([], None))
 
     def test_a_chosen_disk_gone_turns_the_step_red_until_it_is_back(self):
         self.chosen("data", disk("data"))
@@ -8291,7 +8276,7 @@ class RecoverySheet(InstallTest):
 
 class RestoreACopy(WizardTest):
     """«Restaurar una copia»: the copies on a disk or in a folder, opened with their key, listed with the establishment
-    they are of, or refused with the reason. A test build's alone, until the wizard restores the copy it opened."""
+    they are of, or refused with the reason."""
 
     KEY = "clave-inventada-de-las-copias"
     PLACE: ClassVar[dict] = {"folder": "/srv/copias"}
@@ -8300,7 +8285,6 @@ class RestoreACopy(WizardTest):
     def setUp(self):
         super().setUp()
         self.browser = self.operator()
-        self.suite.test_build = True
         self.suite.copies_key = self.KEY
         self.suite.copies = {
             "archives": 2,
@@ -8521,14 +8505,6 @@ class RestoreACopy(WizardTest):
         ):
             self.assertNotIn(self.KEY, text)
 
-    def test_a_published_release_offers_no_copies(self):
-        self.assertTrue(self.browser.get("/api/state")[1]["copies"])
-        self.suite.test_build = False
-        self.assertFalse(self.browser.get("/api/state")[1]["copies"])
-        self.assertEqual(self.browser.get("/api/copies")[0], 404)
-        self.assertEqual(self.look()[0], 404)
-        self.assertEqual(self.suite.viewed, [])
-
     def test_what_a_look_left_behind_goes_at_the_next_start_until_the_address(self):
         closed = []
         with mock.patch.object(
@@ -8553,6 +8529,378 @@ class RestoreACopy(WizardTest):
         self.browser = self.operator()
         self.assertEqual(self.browser.request("POST", "/api/address", {})[0], 503)
         self.assertEqual(self.suite.claims, [])
+
+
+class RestoreOntoThisServer(UpgradeTest):
+    """«Restaurar esta copia»: a server that ran to «Listo» is lost, and the wizard of a new one, with a system disk, a
+    data disk and the disk with the copies, restores the last copy and goes on to «Listo» without «Equipos»."""
+
+    KEY = "clave-inventada-de-las-copias"
+    ARCHIVE = "20261103_050000-nextcloud-aio"
+    SIZE = 300 * 10**9
+    FOLDER = "/mnt/aps-conecta/data/aps-conecta/archivos"
+    NEXTCLOUD = (
+        "users",
+        "groups",
+        "sub_admins",
+        "group_folders",
+        "intravox_provisioned",
+        "system",
+        "apps",
+        "delegated",
+    )
+
+    def setUp(self):
+        super().setUp()
+        self.new_server()
+
+    def new_server(self, old=None):
+        """A new server, whose disk with the copies holds the last one of the `old` server's suite."""
+        self.stop()
+        self.state = Path(tempfile.mkdtemp(dir=self.register.parent)) / "state"
+        self.suite = FakeSuite()
+        publish(self.suite)
+        for held in self.NEXTCLOUD if old else ():
+            setattr(self.suite, held, getattr(old, held))
+        self.suite.found_disks += [
+            disk("data"),
+            disk("copias", usb=True, model="Disco de copias"),
+        ]
+        folder = Path(tempfile.mkdtemp(dir=self.register.parent))
+        (folder / copies.BORG).mkdir()
+        (folder / copies.BORG / "config").write_text("[repository]\nversion = 1\n")
+        self.suite.copies_folders["copias"] = folder
+        self.suite.copies_key = self.KEY
+        self.suite.copies = {
+            "archives": 1,
+            "copies": [[self.ARCHIVE, self.SIZE]],
+            "address": NAME,
+            "code": "999001",
+        }
+        self.start()
+        self.browser = self.operator()
+
+    def settle(self):
+        self.suite.restore_goes_on.set()
+        super().settle()
+
+    def ask(self, **changed):
+        return self.browser.request(
+            "POST",
+            "/api/restore",
+            {
+                "place": {"disk": "copias"},
+                "key": self.KEY,
+                "archive": self.ARCHIVE,
+                "files": "data",
+                "lost": True,
+                **changed,
+            },
+        )
+
+    def restore_now(self):
+        return self.browser.get("/api/state")[1]["restore"]
+
+    def restored(self, status="done", **changed):
+        """The restore, once it ended."""
+        code, body = self.ask(**changed)
+        self.assertEqual((code, body["restore"]["status"]), (202, "running"), body)
+        deadline = time.monotonic() + 10
+        while (now := self.restore_now())["status"] == "running":
+            self.assertLess(time.monotonic(), deadline)
+            time.sleep(0.02)
+        self.assertEqual(now["status"], status, now)
+        return now
+
+    def refused(self, message, **changed):
+        """The restore is refused with the message, and this server stays as it was."""
+        self.assertEqual(self.ask(**changed), (400, {"error": message}))
+        self.assertEqual(
+            (self.suite.restores, self.suite.mounts, self.suite.files_in),
+            ([], [], None),
+        )
+
+    def address(self):
+        return self.browser.request("POST", "/api/address", {})
+
+    def finish(self, **body):
+        """From the restored copy to «Listo»."""
+        self.assertEqual(self.address()[0], 200)
+        self.assertEqual(self.choose(backups={"disk": "copias"})[0], 200)
+        self.assertEqual(self.install(old_server_off=True, **body)[0], 202)
+        self.until("done")
+
+    def test_the_copy_goes_onto_the_chosen_disk_and_the_wizard_goes_on_to_listo(self):
+        done = self.restored()
+        self.assertEqual((done["time"], done["reason"]), ("2026-11-03T05:00:00Z", None))
+        self.assertEqual(
+            self.suite.restores,
+            [(str(self.suite.copies_folders["copias"]), self.KEY, self.ARCHIVE)],
+        )
+        self.assertEqual(self.suite.files_in, self.FOLDER)
+        centre = self.browser.get("/api/state")[1]["centre"]
+        self.assertEqual(centre["code"], "999001", "the centre comes from the copy")
+        storage = self.browser.get("/api/storage")[1]
+        self.assertEqual((storage["files"], storage["files_locked"]), ("data", True))
+        self.suite.apps["aps_suite"] = {"teams": "[]"}
+        self.finish()
+        self.assertEqual((self.suite.freed, self.suite.claims), (["999001"],) * 2)
+        self.assertEqual(self.suite.published[-1], provisionador.lan_ip())
+        self.assertEqual(self.suite.files_at_start, self.FOLDER)
+        self.assertTrue(self.progress()["sheet_pending"], "a new sheet for this server")
+
+    def test_a_restore_onto_the_system_disk_leaves_the_files_in_aios_own_volume(self):
+        self.suite.copies["copies"] = [[self.ARCHIVE, 10**9]]
+        self.restored(files=FakeSuite.SYSTEM_DISK["id"])
+        self.assertEqual((self.suite.mounts, self.suite.files_in), ([], None))
+        self.assertEqual(len(self.suite.restores), 1)
+
+    def test_nothing_starts_until_the_operator_confirms_what_is_lost(self):
+        for lost in (False, None, "true"):
+            self.refused(copies.CONFIRM_LOST, lost=lost)
+
+    def test_the_files_disk_is_one_that_may_hold_them_and_not_the_copies_own(self):
+        self.suite.found_disks += [
+            disk("win", filesystem="ntfs"),
+            disk("mitad", drive="/dev/copias"),
+        ]
+        self.refused(copies.FILES_DISK, files=None)
+        self.refused(copies.FILES_DISK_GONE, files="otro")
+        self.refused(
+            provisionador.NOT_FOR_FILES.format("formato de Windows"), files="win"
+        )
+        self.refused(copies.SAME_DRIVE, files="mitad")
+        self.suite.copies_folders["/srv/copias"] = self.suite.copies_folders["copias"]
+        self.refused(
+            copies.SAME_DRIVE,
+            place={"folder": "/srv/copias"},
+            files=FakeSuite.SYSTEM_DISK["id"],
+        )
+        self.restored(place={"folder": "/srv/copias"})
+
+    def test_a_disk_without_room_for_the_copy_is_refused_before_it_starts(self):
+        data, system = self.suite.found_disks[1], self.suite.found_disks[0]
+        files, program = disks.FLOORS["files"], disks.FLOORS["program"]
+        no_room = copies.NO_ROOM.format(300, 21)
+        data["free"] = self.SIZE + files - 1
+        self.refused(no_room)
+        data["free"], system["free"] = self.SIZE + files, program - 1
+        self.refused(no_room)
+        system["free"] = program
+        self.refused(no_room, files=system["id"])
+        self.suite.copies["copies"] = [[self.ARCHIVE, None]]
+        self.refused(copies.NO_SIZE)
+        self.suite.copies["copies"] = [[self.ARCHIVE, self.SIZE]]
+        self.restored()
+
+    def test_only_a_listed_copy_whose_address_this_wizard_gives_back_is_restored(self):
+        self.refused(copies.NOT_LISTED, archive="20200101_050000-nextcloud-aio")
+        self.refused(copies.WRONG_KEY, key="otra")
+        self.refused(copies.NO_PLACE, place=None)
+        for changed in (
+            {"address": "otro.gestion.apsconecta.cl"},
+            {"code": "999888"},
+        ):
+            held = dict(self.suite.copies)
+            self.suite.copies.update(changed)
+            self.refused(copies.NOT_OURS.format(self.suite.copies["address"]))
+            self.suite.copies = held
+
+    def test_files_of_another_installation_are_never_written_over(self):
+        self.suite.carrying = {self.FOLDER}
+        failed = self.restored("failed")
+        self.assertEqual(
+            (failed["reason"], failed["files"]), (copies.FILES_THERE, None)
+        )
+        self.suite.carrying = set()
+        self.suite.restored_files = True  # in AIO's own volume
+        self.assertEqual(self.restored("failed")["reason"], copies.FILES_THERE)
+        self.assertEqual((self.suite.restores, self.suite.files_in), ([], None))
+        self.browser.request("POST", "/api/centre", {"code": "999002"})
+        self.assertEqual(self.address()[0], 200, "a new install is still open")
+
+    def test_while_a_copy_is_restored_nothing_else_changes(self):
+        self.suite.restore_goes_on.clear()
+        self.assertEqual(self.ask()[0], 202)
+        for path in ("/api/centre", "/api/address", "/api/copies", "/api/restore"):
+            self.assertEqual(
+                self.browser.request("POST", path, {"code": "999002"}),
+                (409, {"error": copies.RESTORING}),
+            )
+        self.suite.restore_goes_on.set()
+
+    def cut(self):
+        """A restore whose Provisionador died, started again."""
+        self.suite.restore_goes_on.clear()
+        self.suite.restore_dies = True
+        self.assertEqual(self.ask()[0], 202)
+        deadline = time.monotonic() + 10
+        while not self.suite.restored_files:
+            self.assertLess(time.monotonic(), deadline)
+            time.sleep(0.02)
+        lock = self.server.app.copies_lock
+        self.stop()
+        self.suite.restore_goes_on.set()
+        self.assertTrue(lock.acquire(timeout=10))  # its thread ended
+        self.suite.restore_dies = False
+        self.start()
+        self.browser = self.operator()
+
+    def test_a_restore_cut_by_a_restart_is_repeated_before_anything_else(self):
+        self.suite.found_disks.append(disk("otro"))
+        self.cut()
+        self.assertEqual(
+            self.restore_now(),
+            {
+                "status": "failed",
+                "reason": copies.CUT,
+                "time": "2026-11-03T05:00:00Z",
+                "files": "data",
+            },
+        )
+        for path in ("/api/centre", "/api/address", "/api/install"):
+            self.assertEqual(
+                self.browser.request("POST", path, {"code": "999001"}),
+                (409, {"error": copies.UNFINISHED}),
+            )
+        look = {"place": {"disk": "copias"}, "key": self.KEY}
+        self.assertEqual(self.browser.request("POST", "/api/copies", look)[0], 200)
+        self.assertEqual(
+            self.ask(files="otro"),
+            (
+                400,
+                {"error": copies.KEEP_DISK.format("Disco de datos (/dev/data)")},
+            ),
+        )
+        # What the cut restore wrote took the room, which the repeat writes over.
+        self.suite.found_disks[1]["free"] = 10**9
+        self.restored()
+        self.assertEqual(len(self.suite.restores), 1)
+        self.assertEqual(self.address()[0], 200)
+
+    def test_a_restore_aio_does_not_finish_says_so_and_is_repeated(self):
+        self.suite.down = {"aio-restore"}
+        failed = self.restored("failed")
+        self.assertEqual((failed["reason"], failed["files"]), (copies.CUT, "data"))
+        self.suite.found_disks[1]["id"] = "sacado"
+        self.assertEqual(self.ask()[1], {"error": copies.FILES_DISK_GONE})
+        self.assertEqual(self.ask(files="sacado")[1], {"error": copies.FILES_DISK_GONE})
+        self.suite.found_disks[1]["id"] = "data"
+        self.suite.down = set()
+        self.restored()
+
+    def test_a_restore_that_cannot_open_the_copies_leaves_the_new_install_open(self):
+        test, looks = self.suite.test_copies, []
+
+        def second_fails(*asked):
+            looks.append(asked)
+            if len(looks) == 2:
+                raise suite.Unreachable()
+            test(*asked)
+
+        with mock.patch.object(self.suite, "test_copies", second_fails):
+            failed = self.restored("failed")
+        self.assertEqual((failed["reason"], failed["files"]), (copies.NOT_OPENED, None))
+        self.assertIsNone(self.suite.files_in)
+        self.browser.request("POST", "/api/centre", {"code": "999001"})
+        self.assertEqual(self.address()[0], 200)
+
+    def test_the_restored_centre_stays(self):
+        self.restored()
+        centre = {"code": "999002"}
+        status, body = self.browser.request("POST", "/api/centre", centre)
+        self.assertEqual((status, "Los Castaños" in body["error"]), (409, True), body)
+        centre = {"code": "999001"}
+        self.assertEqual(self.browser.request("POST", "/api/centre", centre)[0], 200)
+
+    def test_the_first_backup_waits_until_the_old_server_is_said_to_be_off(self):
+        self.restored()
+        self.address()
+        self.choose(backups={"disk": "copias"})
+        for body in ({}, {"old_server_off": False}, {"old_server_off": "sí"}):
+            self.assertEqual(
+                self.install(**body), (409, {"error": provisionador.OLD_SERVER})
+            )
+        self.assertEqual((self.suite.backup, self.progress()), (None, None))
+        self.suite.repositories = {"/mnt/aps-conecta/copias/aps-conecta/copias"}
+        self.suite.apps["aps_suite"] = {"teams": "[]"}
+        self.assertEqual(self.install(old_server_off=True)[0], 202)
+        self.until("done")
+        [folder] = self.suite.repositories
+        self.assertEqual(self.suite.backup, (folder, "06:00"))
+        self.assertEqual(self.suite.repository, folder, "the next backup goes on there")
+
+    def test_the_key_stays_out_of_the_state_the_journal_and_every_answer(self):
+        said = io.StringIO()
+        with mock.patch("sys.stderr", said), mock.patch("sys.stdout", said):
+            self.suite.down = {"aio-restore"}
+            answers = [self.ask(archive="otro"), self.restored("failed")]
+            self.suite.down = set()
+            answers.append(self.restored())
+        for text in (
+            said.getvalue(),
+            json.dumps(answers),
+            *(f.read_text() for f in self.state.rglob("*") if f.is_file()),
+        ):
+            self.assertNotIn(self.KEY, text)
+
+    def test_what_the_copy_brings_stays_and_no_planilla_is_asked_for(self):
+        """The suite of a server with teams, an optional app, «IA» and what administrators changed after «Listo»."""
+        self.suite.found_disks.pop()  # the first server's
+        self.suite.found_disks.pop()
+        self.suite.machine = {**self.suite.machine, "cpus": 8, "memory_gib": 32}
+        self.assertEqual(self.browser.request("POST", "/api/ai", {"on": True})[0], 200)
+        self.installed(optional=["estadistica"], teams={"sectors": ["Norte"]})
+        old = self.suite
+        old.sub_admins["ana"] = {"cat-clinicos"}
+        folders = {f["mount"]: f["groups"] for f in old.group_folders.values()}
+        folders["Intranet"]["cat-clinicos"] = MANAGE
+        folders["Unidades/Dirección"]["role-jefe-some"] = 1
+        old.apps["deck"] = {"enabled": "yes"}
+        teams_held = old.apps["aps_suite"]["teams"]
+        before = json.dumps(
+            [old.users, old.sub_admins, folders], default=sorted, sort_keys=True
+        )
+        first = json.loads((self.state / "first-passwords.json").read_text())
+
+        self.new_server(old)
+        self.suite.machine = old.machine
+        self.suite.copied_containers = ["caddy", "ollama", "speech"]
+        self.restored()
+        self.assertTrue(self.browser.get("/api/state")[1]["ai"]["chosen"])
+        self.finish()
+        now = [self.suite.users, self.suite.sub_admins, folders]
+        self.assertEqual(json.dumps(now, default=sorted, sort_keys=True), before)
+        self.assertEqual(self.suite.apps["aps_suite"]["teams"], teams_held)
+        self.assertEqual(self.suite.apps["aps_suite"]["search_index"], "built")
+        self.assertIn("deck", self.enabled())
+        self.assertIsNotNone(self.suite.ollama)
+        shown = self.browser.get("/api/state")[1]
+        self.assertIn("Sector Norte", [team["name"] for team in shown["teams"]])
+        self.assertTrue(
+            next(a for a in shown["optional_apps"] if a["id"] == "estadistica")[
+                "chosen"
+            ]
+        )
+        listed = self.close()[1]["passwords"]
+        for user, account in first.items():
+            self.assertNotIn(account["password"], listed)
+            self.assertNotIn(f"Usuario: {user}\n", listed)
+
+        self.stop()
+        self.upgraded()
+        now = [self.suite.users, self.suite.sub_admins, folders]
+        self.assertEqual(json.dumps(now, default=sorted, sort_keys=True), before)
+        self.assertIn("deck", self.enabled())
+
+    def test_a_copy_that_names_no_teams_stops_before_any_is_changed(self):
+        self.restored()
+        self.address()
+        self.choose(backups={"folder": True})
+        self.install(old_server_off=True)
+        status, reason = self.steps(self.until("failed"))["Pasos de la suite"]
+        self.assertEqual((status, reason), ("failed", suite_steps.NO_TEAMS))
+        self.assertEqual(self.suite.group_folders, {})
 
 
 class Resume(WizardTest):

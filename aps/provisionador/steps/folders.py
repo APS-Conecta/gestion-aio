@@ -3,8 +3,9 @@
 """The group folders, in Groupfolders (a default store app, which the step ensures): the protocols folder, one per
 team the operator declared on «Equipos» — sector, program or unidad — and one per fixed private unidad, each with the
 permissions teams.py declares for its groups and none for any other group; an upgrade keeps the
-grants administrators added after «Listo» (`steps.kept`). A ticked optional app's folder (`teams.app_folders`) gets its
-grants only as the step creates it: the app keeps its groups from then on, so the step only checks that it exists."""
+grants administrators added after «Listo» (`steps.kept`), and so does a restored copy. A ticked optional app's folder
+(`teams.app_folders`) gets its grants only as the step creates it: the app keeps its groups from then on, so the step
+only checks that it exists."""
 
 import json
 
@@ -44,6 +45,7 @@ def wanted(context, kind, held, declared, *, app_groups=()):
             for mount in declared
             if mount in held
         },
+        declared,
     )
     return {
         mount: {

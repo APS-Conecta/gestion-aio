@@ -29,7 +29,6 @@ OTHER_FORMAT = "formato {}, no compatible"
 FREE_UNREAD = "no se pudo leer su espacio libre"
 USB_BACKUPS_ONLY = "disco USB: solo para copias"
 NO_ROOM = "sin espacio suficiente"
-RESTORED = "los archivos restaurados están en el volumen propio de AIO"
 
 
 def floors():
@@ -85,6 +84,20 @@ def holder(disks, folder):
     return max(above, key=lambda disk: len(disk["mounted"]), default={}).get("drive")
 
 
+def room_for(disks, files, size):
+    """Whether a copy that takes `size` bytes restored fits: all of them on the files disk, by its id, with a new
+    install's room for files left, and the program's room beside them on the system disk."""
+    # shortcut: the database and the apps' data, inside those bytes, go to the system disk; count them apart once a
+    # copy's list of files is read whole
+    return all(
+        disk["free"]
+        >= (FLOORS["program"] if disk["system"] else 0)
+        + (size + FLOORS["files"] if disk["id"] == files else 0)
+        for disk in disks
+        if disk["system"] or disk["id"] == files
+    )
+
+
 def most_free(disks):
     """The disk with the most free space; on a tie the first, the system disk coming first."""
     return max(disks, key=lambda disk: disk["free"], default=None)
@@ -107,9 +120,7 @@ def shown(disks, files=None, backups=None, installed=False, ai=0, restored=False
 
     `ai` is the room «IA» asks beside the program's, in bytes — the chosen Model's download and the engine's images
     — which the system disk needs while the choice is on and the floors apply, so the install does not fail halfway
-    for lack of space. `restored`: AIO's first-run restore put the staff's files in its own volume before «Instalar»;
-    they stay there, on the system disk, whatever was chosen, and every other disk is refused for them."""
-    files = None if restored else files
+    for lack of space. `restored`: the wizard restored a copy on the files disk, which stays from then on."""
     listed = [{**disk, "reasons": reasons(disk)} for disk in disks]
     system = next(disk for disk in listed if disk["system"])
     floors = dict.fromkeys(FLOORS, 0) if installed else FLOORS
@@ -119,8 +130,6 @@ def shown(disks, files=None, backups=None, installed=False, ai=0, restored=False
     backup_disk = (backups or {}).get("disk")
     for disk in listed:
         if disk is not system:
-            if restored:
-                disk["reasons"]["files"] = RESTORED
             limit(
                 disk,
                 "files",
@@ -181,7 +190,7 @@ def shown(disks, files=None, backups=None, installed=False, ai=0, restored=False
             for disk in listed
         ],
         "files": files,
-        "files_locked": installed,
+        "files_locked": installed or restored,
         "backups": backups,
         "folder": BACKUP_FOLDER,
         "same_disk": bool(backups) and held is not None and held == drives.get(files),

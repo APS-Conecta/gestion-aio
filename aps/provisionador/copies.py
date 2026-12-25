@@ -1,8 +1,8 @@
 # SPDX-FileCopyrightText: 2026 APS Conecta
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""«Restaurar una copia»: what the wizard says of the copies AIO's Borg made, or why it cannot open them. The suite port
-brings them within reach without writing on their disk; this module looks at the folder, reads the repository with
-Borg's own code in the thin Borg image, and tells its failures apart.
+"""«Restaurar una copia»: what the wizard says of the copies AIO's Borg made, or why it cannot open them or restore one.
+The suite port brings them within reach without writing on their disk; this module looks at the folder, reads the
+repository with Borg's own code in the thin Borg image, tells its failures apart, and has AIO restore the copy chosen.
 
 The dates, the sizes and the establishment come from the repository itself. Borg keeps each copy's size in the copy's
 own record, and the newest copy's configuration.json holds the suite's address and, in the credential of that address,
@@ -27,7 +27,7 @@ DISK_GONE = "Ese disco ya no está en el servidor. Conéctalo y presiona «Volve
 UNFIT = "Ese disco no se puede leer aquí: {}."
 NO_KEY = "Escribe la clave de las copias, que está en la hoja de recuperación."
 BUSY = "El asistente está abriendo unas copias. Espera a que termine."
-STARTED = "Este servidor ya tiene su dirección: las copias se abren antes, en un servidor sin instalar."
+STARTED = "Este servidor ya tiene su dirección: las copias se abren y se restauran antes, en un servidor sin instalar."
 EMPTY = (
     "Ahí no hay ninguna copia: la carpeta no existe, está vacía o nunca se completó una copia en ella. Revisa en la hoja "
     "de recuperación el disco y la carpeta, y que el disco conectado sea el de las copias."
@@ -45,13 +45,37 @@ LOCKED = (
     "Si el servidor anterior sigue encendido, espera a que termine y vuelve a intentarlo; si ya no funciona, contacta a "
     "APS Conecta. El asistente no quita ese bloqueo."
 )
-BY_HAND = (
-    "La página de AIO de este servidor ya abrió o restauró unas copias. Continúa en ella como explica el manual, o usa "
-    "otro servidor."
-)
+BY_HAND = "La página de AIO de este servidor ya abrió o restauró unas copias. Usa otro servidor, o contacta a APS Conecta."
 NOT_OPENED = (
     "Este servidor no pudo abrir las copias. Revisa que el disco siga conectado, que haya internet y que Docker esté en "
     "marcha, y vuelve a intentarlo; si vuelve a ocurrir, contacta a APS Conecta."
+)
+RESTORING = "El asistente está restaurando una copia. Espera a que termine."
+UNFINISHED = "La restauración de la copia no terminó. Repítela antes de seguir."
+CONFIRM_LOST = "Marca que entiendes lo que se pierde al restaurar esa copia."
+NOT_LISTED = "Esa copia ya no está entre las que hay ahí. Presiona «Buscar las copias» y elige una de la lista."
+FILES_DISK = "Elige el disco para los archivos del personal."
+FILES_DISK_GONE = "El disco elegido para los archivos del personal ya no está en el servidor. Conéctalo o elige otro."
+SAME_DRIVE = (
+    "Ese disco guarda las copias, y restaurar en él las pondría en riesgo. Elige otro disco para los archivos del "
+    "personal."
+)
+NO_ROOM = (
+    "No hay espacio para restaurar esa copia, que ocupa {} GB: el disco de los archivos del personal debe tener ese "
+    "espacio libre, y el disco del sistema, otros {} GB para la suite. Libera espacio o elige otro disco."
+)
+NO_SIZE = "No se pudo leer cuánto espacio ocupa esa copia, y sin eso no se restaura. Elige otra fecha."
+KEEP_DISK = (
+    "La restauración que se cortó ya escribió en otro disco: elige el mismo, {}."
+)
+NOT_OURS = "Las copias son de {}, una dirección que este asistente no puede entregar. Contacta a APS Conecta."
+FILES_THERE = (
+    "Ahí ya hay archivos de otra instalación de APS Conecta Gestión, y restaurar los borraría. Elige otro disco para "
+    "los archivos del personal, o usa un servidor sin instalar."
+)
+CUT = (
+    "La restauración se cortó antes de terminar. La copia sigue intacta: revisa que el disco de las copias esté "
+    "conectado y repítela. Si vuelve a cortarse, contacta a APS Conecta."
 )
 UNREADABLE = (
     "Son copias hechas con Borg, pero no se pudieron leer: el disco o las copias pueden estar dañados. Revisa la "
@@ -119,6 +143,16 @@ def opened(suite, place, folders, key):
         read = found(*suite.read_copies(folder, key))
         suite.test_copies(folder, key)
     return read
+
+
+def restore(suite, place, folders, key, archive, begin):
+    """AIO's own restore of that archive, once nobody writes to the copies and AIO's test opened them; `begin` is called
+    right before anything on this server is overwritten. AIO's community containers, as the copy lists them."""
+    with suite.copies_view(place, folders) as folder:
+        look(folder)
+        suite.test_copies(folder, key)
+        begin()
+        return suite.restore(archive)
 
 
 def contents(folder):

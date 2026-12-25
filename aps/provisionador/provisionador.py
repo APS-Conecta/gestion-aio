@@ -32,6 +32,7 @@ import hashlib
 import hmac
 import http.cookies
 import json
+import math
 import os
 import shutil
 import socket
@@ -40,6 +41,7 @@ import subprocess
 import sys
 import threading
 import time
+import traceback
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from types import SimpleNamespace
@@ -53,7 +55,7 @@ import runner
 import spreadsheet
 import teams
 import tunnel
-from steps import apps, components, local_ai, passwords, people, start
+from steps import apps, components, local_ai, passwords, people, start, storage
 from steps import backups as steps_backups
 from suite import Restored, Suite, Taken, Unreachable
 
@@ -106,6 +108,10 @@ IN_USE = (
     "La dirección {} ya está en uso por otra instalación. Si este establecimiento ya tenía una instalación, "
     "APS Conecta puede liberarla; después presiona «Reintentar»."
 )
+CENTRE_OF_COPY = (
+    "El centro es el de la copia que se restauró, {}, y no puede cambiarse."
+)
+OLD_SERVER = "Antes de instalar, confirma que el servidor anterior está apagado."
 CENTRE_KEPT = "El centro ya no puede cambiarse: su dirección, {}, ya se obtuvo."
 RESTORED_ELSEWHERE = (
     "En este servidor se restauró la instalación de {} desde una copia de seguridad. Vuelve a «Centro» y "
@@ -115,7 +121,10 @@ NO_ADDRESS = "Obtén primero la dirección del centro en «Dirección»."
 TEAMS_KEPT = "Los equipos ya no pueden cambiarse: se presionó «Instalar»."
 DISK_GONE = "Ese disco ya no está en el servidor. Vuelve a abrir «Almacenamiento» para ver sus discos de ahora."
 NOT_FOR_FILES = "Ese disco no puede guardar los archivos del personal: {}."
-FILES_KEPT = "El disco de los archivos del personal ya no puede cambiarse: se presionó «Instalar»."
+FILES_KEPT = (
+    "El disco de los archivos del personal ya no puede cambiarse: se presionó «Instalar» o se restauró una copia "
+    "en él."
+)
 NOT_A_DESTINATION = (
     "Indica dónde se guarda la copia de seguridad: la carpeta de copias de este servidor, un disco u otro "
     "computador."
@@ -342,6 +351,12 @@ def stored(state):
     return stored_files(state), state.get("storage", {}).get("backups")
 
 
+def restore_begun(state):
+    """Whether a restore began to overwrite this server and has not ended well."""
+    restore = state.get("restore", {})
+    return bool(restore.get("begun")) and restore["status"] != "done"
+
+
 def upgrading(state):
     """Whether the install under way is the one command's upgrade of an installed server."""
     return bool(state.get("install", {}).get("upgrade"))
@@ -360,7 +375,8 @@ class Provisionador:
         self.suite = suite
         self.fingerprint = None
         self.install_lock = threading.Lock()
-        self.copies_lock = threading.Lock()  # held while the wizard looks at copies
+        # held while the wizard looks at copies or restores one
+        self.copies_lock = threading.Lock()
         self.worker = None  # the install running in the background, if any
         self.closed = False  # set by the answer that closes the wizard
 
@@ -374,8 +390,10 @@ class Provisionador:
             s["server"] = {"host": host, "port": port, "fingerprint": self.fingerprint}
             if install := s.get("install"):
                 runner.match_steps(install)
+            if s.get("restore", {}).get("status") == "running":
+                s["restore"].update(status="failed", reason=copies.CUT)
         if not s.get("address"):
-            # What a look at copies the Provisionador did not finish left; «Dirección» asks again.
+            # What a look at copies or a restore the Provisionador did not finish left; «Dirección» asks again.
             with contextlib.suppress(Unreachable, OSError):
                 self.suite.close_copies_view()
         if install and runner.unfinished(install):
@@ -503,9 +521,7 @@ class Provisionador:
             "motto": brand.MOTTO,
             "centre": state.get("centre"),
             "address": self.address(state),
-            # Whether the page asks first for a new install or a copy: on a test build alone, until the wizard restores
-            # the copy it opened (#428).
-            "copies": self.suite.test_build,
+            "restore": self.restore_shown(state),
             "components": list(components.chosen(self.suite.hardware()).values()),
             "apps": [
                 app["name"] for app in apps.MANIFEST if app["id"] not in apps.OPTIONAL
@@ -558,6 +574,8 @@ class Provisionador:
         if claimed and claimed["code"] != code:
             return 409, {"error": CENTRE_KEPT.format(claimed["name"])}
         with self.state.change() as s:
+            if runner.restored(s) and s["centre"]["code"] != code:
+                return 409, {"error": CENTRE_OF_COPY.format(s["centre"]["name"])}
             s["centre"] = centre
         return 200, {"centre": centre}
 
@@ -585,12 +603,18 @@ class Provisionador:
 
     def get_copies(self, query, body):
         """GET /api/copies, «Restaurar una copia»: where the copies may be, each disk of the server besides the system
-        disk, with why it cannot be read when it cannot, and the backup folder of a server like this one."""
+        disk, with why it cannot be read when it cannot, and the backup folder of a server like this one; and `files`,
+        each disk with why it may not hold the staff's files."""
+        listed = self.suite.disks()
         return 200, {
             "disks": [
                 {**disk, "reasons": {"copies": disks.reasons(disk)["backups"]}}
-                for disk in self.suite.disks()
+                for disk in listed
                 if not disk["system"]
+            ],
+            "files": [
+                {**disk, "reasons": {"files": disks.reasons(disk)["files"]}}
+                for disk in listed
             ],
             "folder": steps_backups.BACKUP_FOLDER,
         }
@@ -599,7 +623,19 @@ class Provisionador:
         """POST /api/copies {"place": {"disk": id} | {"folder": path}, "key": the copies' key}: the copies there, newest
         first, each with its time and the bytes it takes restored, and the suite they are of: its address and, when
         the register has its DEIS code, its establishment. The key is kept nowhere: it goes to Borg and to AIO's own
-        test, and AIO forgets it before the answer. Only before the server has an address of its own."""
+        test, and AIO forgets it before the answer."""
+
+        def look(place, key):
+            opened = copies.opened(self.suite, *place, key)
+            row = self.register.by_code.get(opened.pop("code"))
+            return 200, {**opened, "centre": row and deis.establishment(row)}
+
+        return self.at_copies(body, look)
+
+    def at_copies(self, body, act):
+        """What `act` answers with the request's place, as the suite port takes it, and key: one look or restore at a
+        time, and only before the server has an address of its own. A 202 goes on in the background, and that work gives
+        the copies back."""
         place, key = body.get("place"), body.get("key")
         if not isinstance(place, dict) or place.keys() not in ({"disk"}, {"folder"}):
             return 400, {"error": copies.NO_PLACE}
@@ -610,6 +646,7 @@ class Provisionador:
             return 400, {"error": copies.NO_KEY}
         if not self.copies_lock.acquire(blocking=False):
             return 409, {"error": copies.BUSY}
+        status = None
         try:
             with self.state.change() as s:  # once an address being claimed is stored
                 if s.get("address") or "install" in s:
@@ -624,16 +661,148 @@ class Provisionador:
                 if reason := disks.reasons(where)["backups"]:
                     return 400, {"error": copies.UNFIT.format(reason)}
                 folders = (steps_backups.COPIES, steps_backups.BACKUP_FOLDER[1:])
-            opened = copies.opened(self.suite, where, folders, key.strip())
+            status, answer = act((where, folders), key.strip())
+            return status, answer
         except copies.Unopened as why:
             return 400, {"error": str(why)}
         except (Unreachable, OSError) as error:
             print(f"copies: {error}", file=sys.stderr)
             return 503, {"error": copies.NOT_OPENED}
         finally:
+            if status != 202:
+                self.copies_lock.release()
+
+    def restore_shown(self, state):
+        """The restore as the page shows it, None before any: its status, running, failed or done, why it failed, the
+        copy's time and, once it began to overwrite this server, the files disk a repeat keeps."""
+        restore = state.get("restore")
+        return restore and {
+            "status": restore["status"],
+            "reason": restore.get("reason"),
+            "time": restore["time"],
+            "files": restore["files"] if restore["begun"] else None,
+        }
+
+    def post_restore(self, query, body):
+        """POST /api/restore {"place", "key": as POST /api/copies takes them, "archive": the copy's, "files": the files
+        disk's id, "lost": true, the operator's word that everything after the copy goes}: AIO restores the copy in the
+        background, and GET /api/state follows it. Nothing begins unless the files disk is the server's, may hold the
+        files, has room for the copy and is not on the drive that holds the copies; nor for copies whose address this
+        wizard's name service would not give back. A restore that was cut is asked again the same way, on the disk it
+        began to write."""
+        if body.get("lost") is not True:
+            return 400, {"error": copies.CONFIRM_LOST}
+        archive, chosen = body.get("archive"), body.get("files")
+        if not isinstance(chosen, str):
+            return 400, {"error": copies.FILES_DISK}
+
+        def begin(place, key):
+            listed = self.suite.disks()
+            by_id = {disk["id"]: disk for disk in listed}
+            files = by_id.get(chosen)
+            if files is None:
+                raise copies.Unopened(copies.FILES_DISK_GONE)
+            if reason := disks.reasons(files)["files"]:
+                raise copies.Unopened(NOT_FOR_FILES.format(reason))
+            where, _ = place
+            held = (
+                where["drive"]
+                if isinstance(where, dict)
+                else disks.holder(listed, os.path.realpath(where))
+            )
+            if held == files["drive"]:
+                raise copies.Unopened(copies.SAME_DRIVE)
+            before = self.state.read().get("restore", {})
+            begun = before.get("begun", False)
+            if begun and before["files"] != chosen:
+                kept = by_id.get(before["files"])
+                raise copies.Unopened(
+                    copies.KEEP_DISK.format(storage.disk_name(kept))
+                    if kept
+                    else copies.FILES_DISK_GONE
+                )
+            opened = copies.opened(self.suite, *place, key)
+            copy = next((c for c in opened["copies"] if c["archive"] == archive), None)
+            if copy is None:
+                raise copies.Unopened(copies.NOT_LISTED)
+            row = self.register.by_code.get(opened["code"])
+            if row is None or self.name(opened["code"]) != opened["address"]:
+                raise copies.Unopened(copies.NOT_OURS.format(opened["address"]))
+            if copy["size"] is None:
+                raise copies.Unopened(copies.NO_SIZE)
+            # What a cut restore wrote is written over: a repeat has the room the first had.
+            free = (
+                before["free"]
+                if begun
+                else {disk["id"]: disk["free"] for disk in listed}
+            )
+            if not disks.room_for(
+                [{**disk, "free": free.get(disk["id"], 0)} for disk in listed],
+                chosen,
+                copy["size"],
+            ):
+                raise copies.Unopened(
+                    copies.NO_ROOM.format(
+                        math.ceil(copy["size"] / 10**9),
+                        disks.FLOORS["program"] // 10**9,
+                    )
+                )
+            with self.state.change() as s:
+                s["restore"] = {
+                    "status": "running",
+                    "time": copy["time"],
+                    "files": chosen,
+                    "free": free,
+                    "begun": begun,
+                }
+                started = self.restore_shown(s)
+            threading.Thread(
+                target=self.run_restore,
+                args=(place, key, archive, files, deis.centre(row, None)),
+                daemon=True,
+            ).start()
+            return 202, {"restore": started}
+
+        return self.at_copies(body, begin)
+
+    def run_restore(self, place, key, archive, files, centre):
+        """The restore `post_restore` checked, in the background: the files disk mounted for good, then AIO's own
+        restore. The wizard then has the copy's centre, the files disk and whether its suite ran «IA»."""
+
+        def begin():
+            with self.state.change() as s:
+                s["restore"]["begun"] = True
+            if folder:
+                self.suite.place_files(folder)
+
+        try:
+            folder = (
+                None
+                if files["system"]
+                else f"{storage.kept_mounted(self.suite, files)}/{storage.FOLDER}"
+            )
+            if not self.state.read()["restore"]["begun"] and (
+                self.suite.files_held() or folder and self.suite.carries_files(folder)
+            ):
+                raise copies.Unopened(copies.FILES_THERE)
+            containers = copies.restore(self.suite, *place, key, archive, begin)
+            with self.state.change() as s:
+                s["restore"]["status"] = "done"
+                s["centre"] = centre
+                s["storage"] = {"files": files["id"]}
+                s["ai"] = "ollama" in containers and local_ai.fits(
+                    self.suite.hardware()
+                )
+        except copies.Unopened as why:
+            with self.state.change() as s:
+                s["restore"].update(status="failed", reason=str(why))
+        except Exception:  # noqa: BLE001 whatever stops it, the operator gets a reason and may repeat it
+            traceback.print_exc()
+            with self.state.change() as s:
+                reason = copies.CUT if s["restore"]["begun"] else copies.NOT_OPENED
+                s["restore"].update(status="failed", reason=reason)
+        finally:
             self.copies_lock.release()
-        row = self.register.by_code.get(opened.pop("code"))
-        return 200, {**opened, "centre": row and deis.establishment(row)}
 
     def get_storage(self, query, body):
         """GET /api/storage, «Almacenamiento»: the server's disks as the suite port reads them now, each with what it
@@ -653,10 +822,6 @@ class Provisionador:
             local_ai.chosen(self.suite.hardware(), self.suite.gpu(), state.get("model"))
         )
 
-    def restored(self, state):
-        """Whether AIO's first-run restore put the staff's files in its own volume before «Instalar» (#255)."""
-        return "install" not in state and self.suite.files_held()
-
     def storage(self, listed, files, backups, state):
         """GET /api/storage's answer, with AIO's public key for remote backups when the backup goes to another
         computer. During an upgrade the backup destination is the one AIO holds, {"kept": destination}, for after
@@ -668,7 +833,7 @@ class Provisionador:
             {"kept": held} if held else backups,
             "install" in state,
             self.ai_room(state),
-            self.restored(state),
+            runner.restored(state),
         )
         return {
             **found,
@@ -681,12 +846,12 @@ class Provisionador:
     def post_storage(self, query, body):
         """POST /api/storage {"files": id, "backups": {"disk": id} | {"folder": true} | {"ssh": {host, port, user,
         folder}}}, either or both: the files disk and the backup destination, each where «Almacenamiento» offers it
-        beside the other. The files disk stays once «Instalar» was pressed: the one stored, or the system disk on a
-        server installed before «Almacenamiento». Another computer is tested at once, with AIO's key, which is made
-        first when AIO has none; a refusal carries its public half. The backup destination may change until «Listo»,
-        though not while the steps run nor during an upgrade, when AIO's page owns it; a change after «Instalar» runs
-        «Almacenamiento» and «Copias de seguridad» again, then the end-of-install check. The answer is GET's, from the
-        same reading of the disks."""
+        beside the other. The files disk stays once «Instalar» was pressed or a copy was restored on it: the one stored,
+        or the system disk on a server installed before «Almacenamiento». Another computer is tested at once, with AIO's
+        key, which is made first when AIO has none; a refusal carries its public half. The backup destination may change
+        until «Listo», though not while the steps run nor during an upgrade, when AIO's page owns it; a change after
+        «Instalar» runs «Almacenamiento» and «Copias de seguridad» again, then the end-of-install check. The answer is
+        GET's, from the same reading of the disks."""
         backups = body.get("backups")
         if (
             "backups" in body
@@ -723,7 +888,7 @@ class Provisionador:
                 backups,
                 installed,
                 self.ai_room(state),
-                self.restored(state),
+                runner.restored(state),
             )
             by_id = {disk["id"]: disk for disk in found["disks"]}
             chosen = [("files", files, NOT_FOR_FILES)] if "files" in body else []
@@ -750,7 +915,7 @@ class Provisionador:
                     "error": NOT_FOR_BACKUP.format(disks.NO_ROOM)
                 }  # but a new disk needs a backup's room
             if (
-                installed
+                found["files_locked"]
                 and "files" in body
                 and files
                 != disks.shown(listed, stored_files(state), held, True)["files"]
@@ -907,20 +1072,33 @@ class Provisionador:
             retired=retired,
             declared=lambda: declared(self.state.read()),
             upgrade=upgrading(state),
+            restored=runner.restored(state),
             files=files,
             backups=backups,
             log=lambda text: runner.log(self.state, text),
         )
+
+        def adopt(declared, optional):
+            """The teams and the optional apps of the restored copy, from here on this server's own."""
+            with self.state.change() as s:
+                s["teams"], s["unidades_editable"] = declared, True
+                s["optional"] = sorted({*s.get("optional", ()), *optional})
+                context.teams, context.optional = declared, frozenset(s["optional"])
+
+        context.adopt = adopt
         self.worker = threading.Thread(
             target=runner.run, args=(self.state, context), daemon=True
         )
         self.worker.start()
 
     def post_install(self, query, body):
-        """POST /api/install {"optional": [ids]}, «Instalar» and «Reintentar»: the steps not green yet run in the
-        background and GET /api/state shows their progress. The optional apps ticked on «Revisar» are those of the first
-        «Instalar», which keeps the files disk «Revisar» showed and waits for one with room. Both wait for a spreadsheet
-        that loads people. While the steps run, or at «Listo», pressing it again starts nothing more."""
+        """POST /api/install {"optional": [ids], "old_server_off": true}, «Instalar» and «Reintentar»: the steps not
+        green yet run in the background and GET /api/state shows their progress. The optional apps ticked on «Revisar»
+        are those of the first «Instalar», which keeps the files disk «Revisar» showed and waits for one with room. Both
+        wait for a spreadsheet that loads people, but on a restored server, whose people are the copy's: there the first
+        «Instalar» waits for the operator's word that the old server is off, for only its steps give AIO a backup
+        destination and a nightly time, and two servers must not write to the same copies. While the steps run, or at
+        «Listo», pressing it again starts nothing more."""
         optional = body.get("optional", [])
         if not (
             isinstance(optional, list)
@@ -931,17 +1109,20 @@ class Provisionador:
             busy, state = self.snapshot()
             if not state.get("address"):
                 return 409, {"error": NO_ADDRESS}
-            if not plan(state)["people"]:
+            restored = runner.restored(state)
+            if not restored and not plan(state)["people"]:
                 return 409, {
                     "error": PEOPLE_WRONG if plan(state)["errors"] else NO_PEOPLE
                 }
             first = not state.get("install")
+            if first and restored and body.get("old_server_off") is not True:
+                return 409, {"error": OLD_SERVER}
             if first:
                 found = disks.shown(
                     self.suite.disks(),
                     *stored(state),
                     ai=self.ai_room(state),
-                    restored=self.restored(state),
+                    restored=runner.restored(state),
                 )
                 if not found["files"]:
                     return 409, {"error": NO_FILES_DISK}
@@ -1049,6 +1230,7 @@ class Provisionador:
         ("POST", "/api/address"): post_address,
         ("GET", "/api/copies"): get_copies,
         ("POST", "/api/copies"): post_copies,
+        ("POST", "/api/restore"): post_restore,
         ("GET", "/api/storage"): get_storage,
         ("POST", "/api/storage"): post_storage,
         ("POST", "/api/teams"): post_teams,
@@ -1063,10 +1245,16 @@ class Provisionador:
 
     def call(self, method, path, query, body):
         """The route's answer; an outage of the suite's services is answered in Spanish, and the state stays as it
-        was."""
+        was. While a restore runs nothing else changes, and one that was cut is repeated before anything else."""
         route = self.ROUTES.get((method, path))
-        if route is None or path == "/api/copies" and not self.suite.test_build:
+        if route is None:
             return 404, {"error": "Ruta desconocida."}
+        if method == "POST":
+            state = self.state.read()
+            if state.get("restore", {}).get("status") == "running":
+                return 409, {"error": copies.RESTORING}
+            if restore_begun(state) and path not in ("/api/copies", "/api/restore"):
+                return 409, {"error": copies.UNFINISHED}
         try:
             return route(self, query, body)
         except Unreachable as outage:

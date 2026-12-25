@@ -91,10 +91,3 @@ class Release(unittest.TestCase):
     def test_a_name_another_run_holds_is_not_released(self):
         centre.release_at_the_end("999001")()
         self.assertIsNone(self.released())
-
-    def test_a_restore_refused_on_its_second_server_still_releases_the_first_one_s_claim(
-        self,
-    ):
-        centre.release_at_the_end("999001")
-        centre.release_at_the_end("999001")()
-        self.assertEqual(self.released(), "999001")

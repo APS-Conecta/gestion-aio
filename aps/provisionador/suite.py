@@ -339,8 +339,8 @@ READ_ONLY = {"ext4": "ro,noload", "xfs": "ro,norecovery", "btrfs": "ro,nologrepl
 # Where the wizard looks at copies: their folder as it is (`from`), seen read-only through an overlay (`copies`) that
 # keeps in `upper` what Borg writes to open a repository, its lock above all. It exists while the wizard looks.
 VIEW = Path("/var/lib/aps-conecta/copies-view")
-# In VIEW, what AIO's test needs undone: `touched`, with NEW in it when AIO had no settings before; and `testing`, while
-# AIO works on the test, which it finishes even when nobody waits for it any more.
+# In VIEW, what AIO's test and its restore need undone: `touched`, with NEW in it when AIO had no settings before; and
+# `testing`, while AIO starts either, which it finishes even when nobody waits for it any more.
 TOUCHED, TESTING, NEW = "touched", "testing", "new"
 READER = "aps-conecta-copies"  # the container that reads them
 MOUNTS = "/mnt/aps-conecta"  # where a disk the port mounts for good is mounted, under its filesystem's UUID
@@ -416,7 +416,7 @@ if ($held !== '' && $held !== $in['destination']) {
 }
 $remote = str_starts_with($in['destination'], 'ssh://');
 $config->setBorgLocationVars($remote ? '' : $in['destination'], $remote ? $in['destination'] : '');
-if ($in['kept']) {  // a remote repository already in place: marked as backupscript.sh marks one it made
+if ($in['kept']) {  // a repository already in place: marked as backupscript.sh marks one it made
     touch(\AIO\Data\DataConst::GetBackupKeyFile());
 }
 """
@@ -435,7 +435,8 @@ $container->get(\AIO\Docker\DockerActionManager::class)->ConnectMasterContainerT
 
 
 # AIO's own reset, which deletes the borg container, whose settings hold the key, its cache and the location, then the
-# key and the mode of the test.
+# key and the mode of the test. After a restore AIO also holds what the copy brought of the server it is of: the time of
+# its nightly backup, which would run before «Instalar», and, when a cut left it, its files folder.
 FORGET_COPIES = r"""
 ini_set('display_errors', 'stderr');
 require '/var/www/docker-aio/php/vendor/autoload.php';
@@ -446,7 +447,11 @@ $config->startTransaction();
 $config->borgRestorePassword = '';
 $config->instanceRestoreAttempt = false;
 $config->backupMode = '';
+(function (): void {
+    $this->set('nextcloud_datadir', (string)getenv('NEXTCLOUD_DATADIR'));
+})->call($config);
 $config->commitTransaction();
+$config->deleteDailyBackupTime();
 """
 
 
@@ -1363,18 +1368,24 @@ class Suite:
 
     def files_held(self):
         """Whether AIO already holds the staff's files: once Nextcloud's container exists, and before it when its data
-        folder carries a Nextcloud data folder's mark, as AIO's first-run restore leaves its own volume (#255)."""
+        folder carries a Nextcloud data folder's mark, as AIO's restore leaves it (#255)."""
         if self._there(NEXTCLOUD):
             return True
         own = host("docker", "volume", "ls", "--format", OWN_FOLDER, failed=SUITE_DOWN)
         folder = self.files_folder() or own.strip()
-        return any(os.path.isfile(f"{folder}/{mark}") for mark in DATA_MARKS if folder)
+        return bool(folder) and self.carries_files(folder)
+
+    @staticmethod
+    def carries_files(folder):
+        """Whether the folder is a Nextcloud's data folder already, by its mark."""
+        return any(os.path.isfile(f"{folder}/{mark}") for mark in DATA_MARKS)
 
     def place_files(self, folder):
         """AIO keeps the staff's files in the folder from its next start of Nextcloud's container on, unless it already
         does: the folder made as Nextcloud's container needs it (owned by its web user and group root, mode 750),
         written where the bundle's mastercontainer start reads it, and the mastercontainer started again through that
-        start, which passes it to AIO as NEXTCLOUD_DATADIR; then AIO's page answers again. Once Nextcloud's container
+        start, which passes it to AIO as NEXTCLOUD_DATADIR; then AIO's page answers again, at the suite's name once this
+        server has one. Once Nextcloud's container
         exists, or AIO holds the files anyhow (files_held), another folder is Unreachable, FILES_STAY; nothing moves."""
         held = self.files_folder()
         if held == folder:
@@ -1393,7 +1404,10 @@ class Suite:
         deadline = time.monotonic() + AIO_BACK
         while True:
             try:
-                self._signed_in()
+                if self.stored():
+                    self._signed_in()
+                else:
+                    self._page("127.0.0.1")
                 return
             except Unreachable:
                 if time.monotonic() > deadline:
@@ -1571,8 +1585,8 @@ class Suite:
     def back_up(self, destination, kept=False):
         """AIO's own backup to the destination, a folder on this server or a remote repository. Set through AIO's own
         code in its mastercontainer, the same calls its page makes, so a destination changed once the suite runs, when
-        the page's login is closed, reaches AIO too. `kept`: the remote repository is already in place, AIO's own, which
-        BACK_UP marks as AIO marks one its backup made."""
+        the page's login is closed, reaches AIO too. `kept`: the repository is already in place, AIO's own, which
+        BACK_UP marks as AIO marks one its backup made; without the mark AIO's backup refuses it."""
         self.mastercontainer(
             "php",
             "-r",
@@ -1782,8 +1796,8 @@ class Suite:
     def close_copies_view(self):
         """What `copies_view` leaves behind, also when the Provisionador stopped halfway: nothing. The containers go
         first, for they hold the mounts, and the folders only once nothing is mounted there: rmdir never reaches into a
-        disk; Unreachable when one stays. AIO is restarted first when it may still be at the test, or it would make its
-        container afterwards."""
+        disk; Unreachable when one stays. AIO is restarted first when it may still start the test or a restore, or it
+        would make its container afterwards."""
         if not VIEW.exists():
             return
         if (VIEW / TESTING).exists():
@@ -1805,7 +1819,8 @@ class Suite:
 
     def _forget_copies(self):
         """AIO as it was before its test of the copies, when it was asked for one: without their place, key and list, and
-        without settings at all when it had none, so its first page and «Dirección» find it new."""
+        without settings at all when it had none, so its first page and «Dirección» find it new. After a restore, begun
+        or done, it keeps the settings it has, but no backup destination and no nightly time."""
         touched = VIEW / TOUCHED
         if not touched.exists():
             return
@@ -1832,8 +1847,7 @@ class Suite:
 
     def test_copies(self, folder, key):
         """AIO's own test of a backup's place and key, as its first-run page runs it before a restore: it opens the
-        copies in the folder, or Unreachable. Its page answers once its borg container runs; how that container ends is
-        the answer."""
+        copies in the folder, or Unreachable."""
         kept = self.mastercontainer("sh", "-c", f"[ ! -e {AIO_CONFIG} ] || echo kept")
         (VIEW / TOUCHED).write_text("" if kept.strip() else NEW, encoding="utf-8")
         self.mastercontainer("php", "-r", SET_UP)
@@ -1846,20 +1860,43 @@ class Suite:
                 "borg_restore_password": key,
             },
         )
+        self._run_borg(page, "/api/docker/backup-test", {}, copies.NOT_OPENED, 600)
+
+    def restore(self, archive):
+        """AIO's own restore of that archive over what this server holds, from the folder `test_copies` just opened, or
+        Unreachable. Twice, as AIO's page asks: the first brings the list of the copy's community containers, and only
+        with it does AIO reach their volumes. AIO keeps its passphrase and what the copy brought. The answer is that
+        list."""
+        (VIEW / TOUCHED).write_text("", encoding="utf-8")
+        for _ in range(2):
+            self._run_borg(
+                self._page("127.0.0.1"),
+                "/api/docker/restore",
+                {"selected_restore_time": archive},
+                copies.CUT,
+                None,
+            )
+        config = json.loads(self.mastercontainer("cat", AIO_CONFIG))
+        return config.get("aio_community_containers", "").split()
+
+    def _run_borg(self, page, path, form, failed, timeout):
+        """AIO's borg container, run by its page's form and waited for: the page answers once the container runs, and
+        how it ends is the answer, Unreachable with `failed` unless it ends well."""
         (VIEW / TESTING).touch()
-        page.post("/api/docker/backup-test", {}, expected=200, timeout=900)
+        page.post(path, form, expected=200, timeout=900)
         (VIEW / TESTING).unlink()
         ended = host(
-            "docker", "wait", BORGBACKUP, failed=copies.NOT_OPENED, timeout=600
+            "docker", "wait", BORGBACKUP, failed=failed, timeout=timeout
         ).strip()
         if ended != "0":
-            print(f"AIO's test of the copies ended with {ended}", file=sys.stderr)
-            raise Unreachable(copies.NOT_OPENED)
+            print(f"AIO {path}: its borg container ended with {ended}", file=sys.stderr)
+            raise Unreachable(failed)
 
     @staticmethod
     def writable(folder):
         """The backup destination takes a file: the folder made if missing, a test file written there and removed at
-        once. A missing disk's empty mount point is immutable, so nothing is made in its place."""
+        once. A missing disk's empty mount point is immutable, so nothing is made in its place. Whether AIO's repository
+        is already there, as a restored server finds the one its copy came from."""
         test = Path(folder) / ".aps-conecta-prueba"
         try:
             os.makedirs(folder, exist_ok=True)
@@ -1868,6 +1905,7 @@ class Suite:
         except OSError as error:
             print(f"backup destination {folder}: {error}", file=sys.stderr)
             raise Unreachable(UNWRITABLE.format(folder)) from error
+        return (Path(folder) / copies.BORG / "config").is_file()
 
     def start(self, downloading):
         """AIO's start button: it pulls, creates and starts every container in order, and answers once it is done. As
@@ -2027,7 +2065,17 @@ class FakeSuite:
         ]  # the server's disks, as the suite port reads them
         self.mounts = []  # each disk the port mounted for good, in turn: (its id, its mount point)
         self.files_in = None  # AIO's NEXTCLOUD_DATADIR: the folder it keeps the staff's files in; None, its own volume
-        self.restored_files = False  # whether AIO's first-run restore put the staff's files in its own volume (#255)
+        self.restored_files = (
+            False  # whether AIO's restore put the staff's files where it keeps them
+        )
+        self.carrying = set()  # the folders that are a Nextcloud's data folder already
+        self.restores = []  # each restore AIO ended: (the copies' folder, their key, the archive)
+        self.restore_goes_on = threading.Event()  # AIO's restore ends once it is set
+        self.restore_goes_on.set()
+        self.restore_dies = False  # the Provisionador dies while AIO's restore runs
+        self.copied_containers = [
+            "caddy"
+        ]  # AIO's community containers, as the copy brings them
         self.files_at_start = (
             None  # where AIO kept the staff's files when its start was last pressed
         )
@@ -2061,6 +2109,9 @@ class FakeSuite:
         self.borg_code = 0  # how Borg's reading ends with the right key
         self.aio_tested = []  # each folder and key AIO's own test opened
         self.unwritable = set()  # backup destinations a file cannot be written to
+        self.repositories = (
+            set()
+        )  # backup destinations that hold AIO's repository already
         self.tested = []  # each backup destination tested, in turn: a folder written to or a repository reached
         self.repository = None  # where AIO's borg.config holds the repository its backups went to, None before any
         self.ssh_key_made = False  # whether AIO's key for remote backups was made
@@ -2207,6 +2258,9 @@ class FakeSuite:
     def files_held(self):
         return bool(self.starts) or self.restored_files
 
+    def carries_files(self, folder):
+        return folder in self.carrying
+
     def place_files(self, folder):
         if self.files_in != folder:
             if self.files_held():
@@ -2331,10 +2385,23 @@ class FakeSuite:
         self._outage_guard("aio-test")
         self.aio_tested.append((str(folder), key))
 
+    def restore(self, archive):
+        self.restored_files = True  # from its first file on
+        self.restore_goes_on.wait()
+        if self.restore_dies:
+            raise SystemExit  # the thread ends without a word, as the process would
+        self._outage_guard("aio-restore")
+        self.restores.append((*self.aio_tested[-1], archive))
+        name = self.copies["address"]
+        self.domain = name
+        self.restored_claim = {"name": name, "username": self.copies["code"]}
+        return self.copied_containers
+
     def writable(self, folder):
         if folder in self.unwritable:
             raise Unreachable(UNWRITABLE.format(folder))
         self.tested.append(folder)
+        return folder in self.repositories
 
     def ssh_key(self):
         self._outage_guard()
@@ -2411,6 +2478,8 @@ class FakeSuite:
             return json.dumps(self.apps[args[1]][args[2]])
         if args == ("config:app:get", "aps_suite", "failed", "--default-value=[]"):
             return json.dumps(self.failed_steps)
+        if args == ("config:app:get", "aps_suite", "teams", "--default-value=null"):
+            return self.apps.get("aps_suite", {}).get("teams", "null")
         if args == ("config:import",):
             settings = json.loads(stdin)
             self.imports.append(settings)

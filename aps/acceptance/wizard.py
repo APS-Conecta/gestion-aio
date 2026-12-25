@@ -3,7 +3,7 @@
 """The wizard past «Dirección», as the checks that walk it to «Listo» share it. 17-install, which checks each step on
 its way, takes from here the teams and the people «Equipos» declares, a fresh one-time link and the runner as the
 backup's other computer; the restore run (run.sh restore), which walks it on each of its two servers, also the way from
-a fresh link to «Almacenamiento» and the wait for «Listo».
+a fresh link to «Almacenamiento», the search for copies, a Provisionador killed meanwhile and the wait for «Listo».
 
 Checks import it after `sys.path[:0] = [<aps/acceptance>, <aps/provisionador>]`.
 """
@@ -23,12 +23,14 @@ from browser import (
     PEOPLE,
     SHOT_VIEWPORT,
     chromium,
+    machine,
     provisionador_state,
     upload_people,
     verified,
     wizard_link,
 )
 from playwright.sync_api import expect
+from suite import BORGBACKUP, VIEW
 
 REPO = Path(__file__).resolve().parents[2]
 LISTO_WITHIN = (
@@ -151,6 +153,32 @@ def at_almacenamiento():
         page.click("#teams-continue")
         expect(page.get_by_role("heading", name="Almacenamiento")).to_be_visible()
         yield page
+
+
+def look_for_copies(page, place, key):
+    """The place, the disk's id or a folder, and the key typed, and the copies looked for."""
+    folder = place.startswith("/")
+    page.check(f'#copies input[value="{"folder" if folder else place}"]')
+    if folder:
+        page.fill("#copies-folder", place)
+    page.fill("#copies-key", key)
+    page.click("#copies-look")
+
+
+def kill_during(mode):
+    """The Provisionador killed while AIO's borg container runs in that mode, `test` or `restore`. systemd starts it
+    again and it leaves nothing of the look or the restore; AIO's page is waited for, as the wizard may have restarted
+    it."""
+    machine(
+        f'timeout 600 sh -c \'until sudo docker container inspect --format "{{{{.Config.Env}}}}" {BORGBACKUP} '
+        f"2> /dev/null | grep -q BORG_MODE={mode}; do sleep 0.1; done' "
+        "&& sudo systemctl kill --signal=KILL aps-provisionador"
+    )
+    machine(f"timeout 180 sh -c 'while sudo test -e {VIEW}; do sleep 1; done'")
+    machine(
+        'timeout 180 sh -c \'until curl -fsko /dev/null --header "Sec-Fetch-Site: none" https://127.0.0.1:8080/login; '
+        "do sleep 2; done'"
+    )
 
 
 def recovery_sheet(page):
