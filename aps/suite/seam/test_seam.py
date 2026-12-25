@@ -62,6 +62,10 @@ MOVED = {
         "recursos_humanos/establishment": ("CESFAM Los Castaños", "Otro"),
     },
 }
+# The same for the steps of the safety list, which set their settings whatever a person put there.
+SAFETY = {
+    "0005-antivirus": {"files_antivirus/av_infected_action": ("delete", "only_log")},
+}
 MENU_APP = "side_menu"
 MENU_KEYS = ("background-color", "background-color-to")
 # The keys of Euro-Office's connector the office step sets.
@@ -86,6 +90,13 @@ CENTRE_SETTINGS = {
     "centre_comuna_cut": ("estadistica", "comuna_cut"),
     "centre_short_name": ("recursos_humanos", "establishment"),
 }
+
+
+def picked(table, pick):
+    """Every setting of MOVED or SAFETY with its value `pick`: 0 the install's, 1 a person's."""
+    return {
+        name: values[pick] for step in table.values() for name, values in step.items()
+    }
 
 
 def docker(*args, stdin=None, env=None, check=True):
@@ -272,10 +283,10 @@ class SuiteSeam(unittest.TestCase):
         self.assertEqual(
             [
                 "0001-timezone",
-                "0002-antivirus",
                 "0002-jobs",
                 "0003-menu",
                 "0004-office",
+                "0005-antivirus",
                 "0009-establishment",
                 "0004-first",
                 "0005-second",
@@ -315,13 +326,7 @@ class SuiteSeam(unittest.TestCase):
             "3", self.occ("config:system:get", "maintenance_window_start").strip()
         )
 
-    def put(self, pick):
-        """Every setting of MOVED set to its value `pick`: 0 the install's, 1 a person's."""
-        settings = {
-            name: values[pick]
-            for step in MOVED.values()
-            for name, values in step.items()
-        }
+    def put(self, settings):
         for name, value in settings.items():
             app, _, key = name.rpartition("/")
             if app:
@@ -329,7 +334,6 @@ class SuiteSeam(unittest.TestCase):
             else:
                 kind = "integer" if isinstance(value, int) else "string"
                 self.occ("config:system:set", key, f"--type={kind}", f"--value={value}")
-        return settings
 
     def assert_held(self, settings):
         listed = json.loads(self.occ("config:list"))
@@ -344,38 +348,41 @@ class SuiteSeam(unittest.TestCase):
         self.hand_over(menu_color="#5315a8")
         self.occ("aps_suite:steps")
 
-    def upgraded(self, pick):
-        """A server the install's own steps set up, before any step ran here, its settings as `put` leaves them: AIO's
-        night brings the steps, with no answers, and then the one command hands the answers over and runs them."""
-        settings = self.put(pick)
+    def upgraded(self, settings):
+        """A server the install's own steps set up, before any step ran here, holding `settings`: AIO's night brings the
+        steps, with no answers, and then the one command hands the answers over and runs them."""
+        self.put(settings)
         self.release()
         self.run_steps()
-        return settings
 
     def test_an_upgraded_server_keeps_every_setting_a_person_changed(self):
-        self.assert_held(self.upgraded(1))
+        self.upgraded(picked(MOVED, 1))
+        self.assert_held(picked(MOVED, 1))
+
+    def test_an_upgraded_server_gets_every_safety_setting_back(self):
+        self.upgraded(picked(SAFETY, 1))
+        self.assert_held(picked(SAFETY, 0))
 
     def test_an_upgraded_servers_untouched_settings_stay_and_move_with_a_newer_step(
         self,
     ):
-        self.assert_held(self.upgraded(0))
+        self.upgraded(picked(MOVED, 0))
+        self.assert_held(picked(MOVED, 0))
         moves = []
-        for step in MOVED.values():
-            for name, (_, newer) in step.items():
-                app, _, key = name.rpartition("/")
-                call = f"app('{app}', '{key}'" if app else f"system('{key}'"
-                moves.append(f"$s->{call}, {json.dumps(newer, ensure_ascii=False)})")
+        for name, newer in picked(MOVED, 1).items():
+            app, _, key = name.rpartition("/")
+            call = f"app('{app}', '{key}'" if app else f"system('{key}'"
+            moves.append(f"$s->{call}, {json.dumps(newer, ensure_ascii=False)})")
         self.release("0098-newer", sets=f"[{', '.join(moves)}]")
-        self.assert_held(
-            {name: v[1] for step in MOVED.values() for name, v in step.items()}
-        )
+        self.assert_held(picked(MOVED, 1))
 
     def test_a_change_a_person_makes_once_the_steps_ran_outlives_an_update(self):
         self.run_steps()
-        settings = self.put(1)
+        changed = {**picked(MOVED, 1), **picked(SAFETY, 1)}
+        self.put(changed)
         self.release()
         self.run_steps()
-        self.assert_held(settings)
+        self.assert_held(changed)
 
     def test_a_fresh_instance_paints_the_menu_in_the_colour_handed_to_the_suite_app(
         self,
