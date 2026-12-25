@@ -1743,6 +1743,7 @@ class ReleaseBundle(unittest.TestCase):
             ("gestion-nextcloud", "1"),
             ("gestion-caddy", "2"),
             ("gestion-speech", "3"),
+            ("gestion-reader", "6"),
             ("gestion-borgbackup", "4"),
             ("gestion-address", "5"),
         )

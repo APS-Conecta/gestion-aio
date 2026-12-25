@@ -1,8 +1,8 @@
 # SPDX-FileCopyrightText: 2026 APS Conecta
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""The reader image from outside, as the suite runs it: a supervisor and a parser that share one volume, each with a
-read-only root, no capabilities and a memory cap, neither with a network: the files are posted from inside the
-supervisor. The image itself makes them (MAKE), so no hostile file is committed.
+"""The reader image from outside, as AIO runs it: a supervisor and a parser that share one volume, each with a
+read-only root and a memory cap, neither with a network: the files are posted from inside the supervisor. The image
+itself makes them (MAKE), so no hostile file is committed.
 
 Usage: READER_IMAGE=<image reference> python3 -I aps/images/reader/test_reader.py
 """
@@ -18,7 +18,8 @@ from urllib.parse import urlencode
 
 IMAGE = os.environ.get("READER_IMAGE", "")
 URL = "http://127.0.0.1:8000/v1/passages?"
-MEMORY = "1g"  # the parser's ceiling: the reader's cap in the suite's memory rule
+# As community-containers/reader caps them: 1 GiB between both, the reader's in the suite's memory rule.
+MEMORY = {"supervisor": "128m", "parser": "896m"}
 SECRET = "Zarzaparrilla"  # in a document's text and in its name, and nowhere else
 CLIENT = """
 import sys, urllib.error, urllib.request
@@ -342,9 +343,10 @@ class Reader:
     def run(self, part):
         container = docker(
             *("run", "--detach", "--init", "--network", "none", "--read-only"),
-            *("--cap-drop", "ALL", "--security-opt", "no-new-privileges"),
-            *("--memory", MEMORY, "--memory-swap", MEMORY, "--pids-limit", "64"),
-            *("--volume", f"{self.volume}:/work", IMAGE, part),
+            *("--cap-drop", "NET_RAW", "--security-opt", "label:disable"),
+            *("--memory", MEMORY[part], "--memory-swap", MEMORY[part]),
+            *("--pids-limit", "64", "--env", f"READER_PART={part}"),
+            *("--volume", f"{self.volume}:/work", IMAGE),
         )
         container = container.decode().strip()
         for _ in range(60):
@@ -658,6 +660,15 @@ class Files(unittest.TestCase):
         out = docker("exec", self.reader.parser, "python3", "-c", BREAKOUT)
         self.assertEqual(out.decode().split(), ["refused", "refused", "1"])  # lo alone
 
+    def test_the_parser_has_no_privilege_and_no_way_to_one(self):
+        parser = self.reader.parser
+        status = docker("exec", parser, "cat", "/proc/self/status").decode()
+        for held in ("CapEff", "CapPrm", "CapAmb"):
+            self.assertIn(f"{held}:\t{0:016x}\n", status)
+        setuid = ("find", "/", "-xdev", "-type", "f", "-perm", "/6000")
+        found = docker("exec", "--user", "0", parser, *setuid)
+        self.assertEqual(found, b"")
+
 
 class Requests(unittest.TestCase):
     """What the supervisor does without a file to read, and without its parser."""
@@ -672,7 +683,18 @@ class Requests(unittest.TestCase):
         self.assertEqual(self.reader.ask(URL.replace("passages", "other"))[0], 404)
 
     def test_a_client_that_leaves_does_not_hold_up_the_next(self):
-        docker("exec", self.reader.supervisor, "python3", "-c", LEAVE)
+        docker(  # beside the supervisor and not inside it: the scans take more than its memory
+            *("run", "--rm", "--network", f"container:{self.reader.supervisor}"),
+            *(
+                "--memory",
+                MEMORY["parser"],
+                "--entrypoint",
+                "python3",
+                IMAGE,
+                "-c",
+                LEAVE,
+            ),
+        )
         started = time.monotonic()
         self.assertEqual(self.reader.post("a.txt", b"hola")[0], 200)
         self.assertLess(time.monotonic() - started, 10)

@@ -7,6 +7,7 @@ mints links with the real `link` command, as the bootstrap does. No browser, no 
 """
 
 import base64
+import contextlib
 import hashlib
 import http.client
 import io
@@ -937,6 +938,8 @@ PIN = next(
 E4B = next(
     model for model in MODELS if model["model"] == "gemma4:e4b"
 )  # the bigger Model a CPU server may hold
+READER = "nextcloud-aio-reader"  # «IA»'s reader, and its parser, as community-containers/reader names them
+READER_PARSER = "nextcloud-aio-reader-parser"
 SPEECH = "nextcloud-aio-speech"  # «IA»'s Speech model container, as community-containers/speech names it
 
 
@@ -6004,6 +6007,9 @@ class LocalAI(UpgradeTest):
                 ],
             ),
             (local_ai.SPEECH_MEMORY_GIB, [("gemma4:e2b", "Gemma 4 E2B", 4.6)]),
+            # Beside the reader, one GiB over each floor is still short of E4B.
+            (local_ai.MINIMUM_SERVER_GIB + 1, [("gemma4:e2b", "Gemma 4 E2B", 4.6)]),
+            (local_ai.SPEECH_MEMORY_GIB + 1, [("gemma4:e2b", "Gemma 4 E2B", 4.6)]),
         ):
             with self.subTest(memory_gib):
                 self.suite.machine.update(memory_gib=memory_gib)
@@ -6550,6 +6556,48 @@ class LocalAI(UpgradeTest):
             local_ai.GIVEN_WAY.format(E4B["model"], PIN["model"]), self.texts(install)
         )
 
+    def test_a_model_in_use_that_the_reader_leaves_without_room_stays(self):
+        """E4B in use where the reader's memory leaves it none, 13 and 15 GiB: the upgrade keeps it, listed or not and
+        beside a card Ollama does not use, with its room under the engine's cap. «Revisar» and «IA» offer it still,
+        until another one is in use."""
+        for memory_gib, gpu, listed in (
+            (13, None, True),
+            (13, nvidia(8), True),
+            (15, None, False),
+            (15, None, True),
+        ):
+            with self.subTest((memory_gib, gpu, listed)):
+                self.stop()
+                self.setUp()
+                self.suite.found_gpu, self.suite.placed = gpu, "none"
+                with mock.patch.object(local_ai, "READER_CAP_GIB", 0):  # before it
+                    self.on(memory_gib=memory_gib, model=E4B["model"])
+                with contextlib.nullcontext() if listed else self.without(E4B):
+                    install = self.closed_and_upgraded()
+                    self.assertEqual(self.marked(), [E4B["model"]])
+                self.assertEqual(self.steps(install)["IA"], ("green", None))
+                self.assertEqual(self.connector_model(), threaded(E4B["model"]))
+                self.assertEqual(self.suite.pulls, [E4B["model"]])
+                self.assertEqual(self.given_way(install), [])
+                self.assertNotIn("necesita la tarjeta", "\n".join(self.texts(install)))
+                self.assertGreaterEqual(
+                    self.suite.ollama["memory_gib"], E4B["memory_gib"]
+                )
+                self.assertReads()
+                contract = self.suite.apps[IA_APP]
+                offered = [m["model"] for m in contract["models"]]
+                self.assertEqual(
+                    (contract["off_list_model"], E4B["model"] in offered),
+                    ("", True) if listed else (E4B["model"], False),
+                )
+        self.pick(E4B["model"])  # the marked one: nothing to change
+        self.assertEqual(self.connector_model(), threaded(E4B["model"]))
+        self.pick(PIN["model"])
+        self.assertEqual(self.connector_model(), threaded(PIN["model"]))
+        self.assertEqual(
+            self.browser.request("POST", "/api/ai", {"model": E4B["model"]})[0], 400
+        )
+
     def test_a_model_the_card_no_longer_holds_gives_way_to_e2b_not_to_the_next_biggest(
         self,
     ):
@@ -6969,6 +7017,85 @@ class LocalAI(UpgradeTest):
             self.texts(install),
         )
 
+    def reader(self):
+        """The reader's containers AIO lists, each with its state."""
+        return {
+            c["id"]: c["state"]
+            for c in self.suite.containers()
+            if c["id"].startswith(READER)
+        }
+
+    def assertReads(self):
+        """Both of the reader's containers run and «IA» holds the address of the one that answers."""
+        self.assertEqual(self.reader(), {READER: "running", READER_PARSER: "running"})
+        self.assertEqual(
+            self.suite.apps[IA_APP]["reader_url"], f"http://{READER}:8000/"
+        )
+
+    def test_the_reader_runs_wherever_ia_does_and_leaves_with_it(self):
+        self.on(memory_gib=local_ai.MINIMUM_SERVER_GIB)
+        self.assertReads()
+        for on in (False, True):
+            self.browser.request("POST", "/api/ai", {"on": on})
+            self.until("done")
+            if on:
+                self.assertReads()
+            else:
+                self.assertEqual(self.reader(), {})
+
+    def test_the_end_of_install_check_finds_either_part_of_the_reader_stopped(self):
+        for part in (READER, READER_PARSER):
+            with self.subTest(part):
+                self.stop()
+                self.setUp()
+                self.suite.machine.update(memory_gib=local_ai.MINIMUM_SERVER_GIB)
+                self.suite.store.remove("calendar")  # another step stops the install
+                self.claim()
+                self.browser.request("POST", "/api/ai", {"on": True})
+                self.install()
+                self.assertEqual(
+                    self.steps(self.until("failed"))["IA"], ("green", None)
+                )
+                self.suite.states[part] = (part, "stopped")
+                self.suite.store.add("calendar")
+                self.install()
+                status, reason = self.steps(self.until("failed"))["IA"]
+                self.assertEqual(status, "failed")
+                self.assertIn(
+                    "El lector de documentos de «IA» no está en ejecución", reason
+                )
+                self.install()
+                self.until("done")
+                self.assertReads()
+
+    def test_the_reader_s_definition_keeps_its_cap_its_scratch_volume_and_its_parser_without_network(
+        self,
+    ):
+        """What the memory rule counts is what AIO caps, and no backup takes the documents' scratch volume."""
+        definition = (
+            Path(__file__).resolve().parents[2]
+            / "community-containers/reader/reader.json"
+        )
+        parts = {
+            c["container_name"]: c
+            for c in json.loads(definition.read_text(encoding="utf-8"))[
+                "aio_services_v1"
+            ]
+        }
+        self.assertEqual(set(parts), {READER, READER_PARSER})
+        self.assertEqual(
+            sum(int(c["memory_limit"]) for c in parts.values()),
+            local_ai.READER_CAP_GIB * 2**30,
+        )
+        self.assertEqual(parts[READER_PARSER]["internal_port"], "none")
+        # AIO would ask a port whether it runs, and the reader answers one at a time: busy, it would look stopped.
+        self.assertNotIn("internal_port", parts[READER])
+        self.assertEqual(parts[READER]["depends_on"], [READER_PARSER])
+        self.assertEqual(parts[READER]["volumes"], parts[READER_PARSER]["volumes"])
+        for part in parts.values():
+            self.assertTrue(part["read_only"])
+            self.assertNotIn("backup_volumes", part)
+
     def test_left_off_the_install_runs_no_ollama_and_the_suite_has_no_provider(self):
         self.claim()
         self.install()
@@ -6987,6 +7114,7 @@ class LocalAI(UpgradeTest):
             self.suite.apps.get("integration_openai", {}).get("enabled"), "yes"
         )
         self.assertNotIn(IA_APP, self.suite.apps)
+        self.assertEqual(self.reader(), {})
 
     def test_turned_off_after_the_install_the_provider_is_gone_and_the_models_volume_stays(
         self,
@@ -7038,6 +7166,7 @@ class LocalAI(UpgradeTest):
             self.suite.ollama,
             {"gpu": "amd", "memory_gib": 12 - bootstrap_floors()["memory_gib"]},
         )
+        self.assertReads()
         self.assertEqual(
             (self.suite.pulled[PIN["model"]], self.suite.pulls),
             (PIN["digest"], [PIN["model"]]),
