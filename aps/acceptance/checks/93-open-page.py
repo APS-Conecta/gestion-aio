@@ -4,9 +4,10 @@
 """«sudo aps-conecta abrir» on the installed server, with the usual web ports taken by another program: from another
 computer's browser, the link under the suite's name opens AIO's login with no certificate warning and the passphrase
 enters, with the suite running and with it stopped, its Caddy front too; the link with the server's address opens the
-login. Its stop button leaves a Nextcloud that updates itself alone. Without the secret the port hangs up, and the secret is in no log, argument or process on the server. A second
-opening and «cerrar» leave nothing that answers, and neither does an opening whose command was killed once its time is
-up: the one minute this check gives it in place of the 30, for a check cannot wait that long."""
+login. Its stop button leaves a Nextcloud that updates itself alone. Without the secret the port hangs up, and the
+secret is in no log, argument or process on the server. A second opening and «cerrar» leave nothing that answers, and
+neither does an opening whose command was killed once its time is up: the one minute this check gives it in place of the
+30, for a check cannot wait that long."""
 
 import http.client
 import os
