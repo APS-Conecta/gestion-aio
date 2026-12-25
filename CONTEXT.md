@@ -39,15 +39,28 @@ The Nextcloud app of this repo (aps/suite), built into our thin Nextcloud image 
 administrator reaches it; its OCS API reports the Suite release's version. Its admin section is «Administración de la
 suite», where an administrator manages the suite in one place.
 
+**Suite answers**:
+What the install wizard hands to the Suite app as its app configuration before the Suite app's pending steps run, one
+key each: `timezone`; the «Centro» answers `centre_code` (the DEIS code), `centre_type` (the register's type),
+`centre_comuna_cut` (the comuna's CUT) and `centre_short_name`; `address`, the Dirección; `teams`, the teams declared on
+«Equipos», and `components`, the Components turned on by AIO's switch, both as JSON; `menu_color`, the brand's dark
+violet; and, at an upgrade, `search_index`, `built`: the server has its first search index. The establishment step
+(`0009-establishment`) turns the «Centro» answers into Estadística's `deis_code`, `establishment_type` and `comuna_cut`
+and Recursos Humanos' `establishment`, and keeps what an administrator changed afterwards. A server whose install handed
+over no «Centro» keeps the settings it holds.
+
 **Release candidate** (candidata):
 A Suite release before its clean-machine acceptance run: a pre-release under its version, never «Latest». It becomes the
 release «Latest» once every check passes, and is withdrawn otherwise.
 
 **Upgrade** (actualización):
 A server moves to a newer Suite release through AIO's own nightly job on its channel: backup, update, start, inside the
-ventana nocturna and with no wizard. A night whose backup fails updates nothing: the suite starts on the images it ran, or, when that start fails because the mastercontainer is already newer, on the ones the mastercontainer names. AIO's Nextcloud start still updates every app the store offers above the
-installed version, so the store gate (aps/gates/store.py) fails while the store offers a fork app's id above that
-fork's newest App release. Rerunning the one command with a newer release starts the same update at once. An
+ventana nocturna and with no wizard. A night whose backup fails updates nothing: the suite starts on the images it ran,
+or, when that start fails because the mastercontainer is already newer, on the ones the mastercontainer names. AIO's
+Nextcloud start still updates every app the store offers above the
+installed version, so the store gate (aps/gates/store.py) fails while the store offers the id of any app of ours
+(own, fork or «IA») above its pin in aps/pins.json. Rerunning the one command with a newer release starts the same
+update at once. An
 Upgrade never deletes files, accounts, the database, volumes or backups, and keeps the settings an administrator changed
 after the install, except the safety list the Suite app sets again after every update. A server that missed nights runs
 each release's steps in turn. ADR 0007 records why.
@@ -88,6 +101,11 @@ codes in order.
 **Operator** (operador):
 The person who runs the install.
 
+**Repair command** (comando de reparación, `sudo aps-conecta`):
+The one command the installer leaves on the server: it says whether the suite, its address, its disks and its last
+backup are well, and offers a restart. The server keeps only its launcher; what it runs ships in the
+mastercontainer's image.
+
 **Provisionador**:
 The single web wizard that runs the install, opened through the one-time link.
 
@@ -119,7 +137,12 @@ for people also what «Equipos» declares now. «Listo» needs it clean.
 
 **Passwords file** (archivo de contraseñas):
 The root-only file on the server with each person's first password, the administrator's, AIO's passphrase and the
-encryption password of AIO's backup, which a restore asks for. «Listo» hands it over; then the wizard closes.
+encryption password of AIO's backup, which a restore asks for. «Listo» hands it over, at a first install once the
+Recovery sheet was downloaded; then the wizard closes.
+
+**Recovery sheet** (hoja de recuperación):
+One printable page with the suite's address, where the Backup destination is and the key that opens the copies, and no
+account or other secret. «Listo» is finished at a first install only once it was downloaded.
 
 **Component** (componente):
 An optional AIO container the suite runs, switched on with AIO's own switch: Talk, Euro-Office, Imaginary, ClamAV and
@@ -146,7 +169,27 @@ engine images.
 the language model the admin chose from the Model list — on «IA»'s admin page after «Listo», and before it the
 operator's pick on «Revisar», the preselected one while none was picked. The
 engine serves it under a tag the suite builds from the Model's pin on the server, with the CPUs the suite may run on as its
-thread count.
+thread count. A rerun or an upgrade keeps the Model the connector holds while the server can run it, also once the Model
+list no longer carries it. Only when the server cannot, or the engine no longer holds one that left the list, does the
+preselected one take its place, which the install log says: the old Model answers until the new one is downloaded and
+answers, and is deleted then.
+
+**«IA» contract** (contrato de «IA»):
+what the «IA» step writes into «IA»'s app config at every run, for «IA»'s admin page and Off-hours runs:
+
+- `engine_url` (string): the engine's base address, `http://nextcloud-aio-ollama:11434/`; Ollama's API is under `api/`.
+- `models` (array): the Models that fit this server, in Model list order, each an object with `model` (the Ollama
+  tag), `name` (the label), `download_gb` (number, the download size in GB) and `settings` (the connector settings of
+  the Model's own, by `integration_openai` key: `llm_extra_params`, a JSON string; no key when the Model needs none, and
+  a switch to it then clears the connector's).
+- `preselected_model` (string): the tag of the preselected Model, one of `models`.
+- `off_list_model` (string): the tag of the Model in use when the Model list no longer carries it, which asks the admin
+  for another; empty while it does. A switch on «IA»'s page leaves it until the next run: the notice stands only while
+  the connector still holds that tag.
+- `backup_time` (string): the time of AIO's nightly backup, `HH:MM` UTC, written once the install is done.
+
+The connector's `default_completion_model_id` holds the Model in use: its tag, or its tag with `-aps`, the one the suite
+builds with this server's CPUs as its thread count.
 
 **Speech model** (modelo de voz):
 NVIDIA's Parakeet TDT 0.6B v3 (int8), the suite's one speech-to-text model, served on the CPU by our own image
@@ -179,15 +222,29 @@ page owns it.
 `/var/backups/aps-conecta` on the server: the backup destination on the system disk.
 
 **Team** (equipo):
-A sector, program or unidad of the establishment: a shared folder with no member list, where every staff member works,
-and its jefatura's cargo account.
+A sector, program or unidad of the establishment: a shared folder where every staff member works, and its jefatura's
+cargo account. A sector or a unidad also has a Team group.
+
+**Sector** (sector):
+A territorial Team, drawn on the territory map.
+
+**Programa** (programa):
+A transversal Team: staff from any sector or unidad work in it (Programa Infantil coordinates children's care). It has
+only its jefatura account, no member list and no Team group.
 
 **Unidad** (unidad):
-One of the establishment's working units, declared on «Equipos»: the standard SOME, Farmacia, Dental, OIRS and
-Estadística-REM, or any other the operator adds (Vacunatorio, Laboratorio…). Like any team it has its shared folder
+A physical unit inside the CESFAM, such as an office, declared on «Equipos»: the standard SOME, Farmacia, Dental, OIRS
+and Estadística-REM, or any other the operator adds (Vacunatorio, Laboratorio…). Like any team it has its shared folder
 under «Unidades», and its jefatura is a cargo account: `jefe.<unidad>`, «Jefe/a de <Unidad>», but SOME's (`jefe.some`)
 and Farmacia's (`jefe.farmacia`), which keep their own cargos. Dirección and Subdirección are fixed private unidades
 the operator never declares, and Recursos Humanos keeps arriving with its optional app.
+
+**Team group** (grupo de equipo):
+The group of a sector or a unidad: id `team-<slug>`, never `role-`, named as the Team. Its members are the people
+«Sector o unidad» places in it and its jefe cargo account, which alone administers it.
+
+**Sector o unidad**:
+The planilla's column that places a person in one declared sector or unidad, or in none when blank.
 
 **REM folder** (carpeta «REM»):
 Estadística's team folder, made when the operator ticks Estadística on «Revisar»: every staff member reads it, the
@@ -200,7 +257,8 @@ A staff member loaded from the people spreadsheet.
 
 **People spreadsheet** (planilla):
 The workbook the operator downloads on «Equipos», fills in and uploads, saved as Excel or CSV: one person per row with
-usuario, nombre, apellidos, correo, cargo and primer administrador, the cargo chosen from the establishment's list.
+usuario, nombre, apellidos, correo, cargo, «Sector o unidad» and primer administrador, the cargo chosen from the
+establishment's list.
 
 **Cargo**:
 A person's job, chosen from the establishment's list. It places the person in one category: Jefaturas, Clínicos,
@@ -208,9 +266,10 @@ Técnicos or Administrativos. Farmacia's are two: «Jefe/a de Farmacia (Director
 the cargo account `jefe.farmacia`, and «Químico/a Farmacéutico/a», in Clínicos, which any number of people may hold.
 
 **Cargo account** (cuenta de cargo):
-A standing account for a position: director, subdirector, the jefaturas. Each one can set a temporary password for a
-staff member and create, disable or delete staff accounts, never an administrator's: the director's and subdirector's for
-every staff member, the other jefaturas' for the recovery group's members alone.
+A standing account for a position: director, subdirector, the jefaturas. The director's and subdirector's administer
+«Todo el personal»: each can set a temporary password for a staff member and create, disable or delete staff accounts,
+never an administrator's. A sector's or unidad's jefatura does so through its Team group, for that group's members; a
+program's administers no group.
 The group «Cargos» holds exactly the cargo accounts.
 
 **Service account** (cuenta de servicio):
@@ -225,13 +284,8 @@ The cargo of every declared unidad's jefatura but SOME's and Farmacia's, held by
 **Jefe/a de Programa**:
 The cargo of every declared program's jefatura, held by its cargo account (`jefe.cardiovascular`, «Jefe/a de Programa
 Cardiovascular»), in Jefaturas. A program has no group and no member list: only its jefatura account. When a sector or
-unidad already holds the username, it is `jefe.programa-<program>` (`jefe.programa-dental`). A program whose `jefe.programa-<program>` a sector or unidad also holds is refused on «Equipos». Like a sector's, its
-jefatura administers the recovery group.
-
-**Recovery group** («Personal fuera del equipo directivo»):
-Every staff member outside the directorate: Director/a, Subdirector/a, Secretario/a de Dirección and their cargo
-accounts. The jefaturas set temporary passwords for its members; the directorate's come from the director, the
-subdirector or an administrator.
+unidad already holds the username, it is `jefe.programa-<program>` (`jefe.programa-dental`). A program
+whose `jefe.programa-<program>` a sector or unidad also holds is refused on «Equipos».
 
 **Retire** (retirar):
 Disable a person's account and remove it from every group the install manages, keeping their files and shares.

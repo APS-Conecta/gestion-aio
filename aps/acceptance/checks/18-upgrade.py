@@ -7,8 +7,9 @@ channel moved to the candidate's, and AIO's nightly job ran (night.sh). The mast
 under that channel, and every other container runs an image the candidate pins: the bundle the one command unpacked is
 still the previous release's, so the channel alone moved the server. Each image of ours that runs carries the label AIO's
 image prune reads, and the prune left no unused image with it behind. The staff's files, the accounts and the settings
-are as seed.py left them, the staff member signs in with their password and reads the file they saved, and the suite's
-data stays where the previous release kept it (run.sh's KEPT).
+are as seed.py left them, allow_local_remote_servers has Nextcloud's default, the staff member signs in with their
+password and reads the file they saved, the server keeps the APS Conecta theme, whose help page answers, and the
+suite's data stays where the previous release kept it (run.sh's KEPT).
 
 With HELD_IMAGES, it instead follows a night whose backup failed (#409): every container runs the image it ran before,
 the mastercontainer's own included, and the administrator's notices report the failed backup — and, with updates on,
@@ -21,8 +22,18 @@ import time
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[3]
-sys.path[:0] = [str(REPO / "aps" / "acceptance")]
-from browser import aio_config, as_person, images, layout, machine, occ, suite_name
+sys.path[:0] = [str(REPO / "aps" / "acceptance"), str(REPO / "aps" / "provisionador")]
+from browser import (
+    aio_config,
+    as_person,
+    images,
+    layout,
+    machine,
+    occ,
+    server_setting,
+    suite_name,
+)
+from steps.theme import HELP, THEME
 
 MASTER = "nextcloud-aio-mastercontainer"
 OURS = "ghcr.io/aps-conecta/gestion-"
@@ -150,6 +161,12 @@ if value != setting["value"]:
     sys.exit(
         f"the setting {setting['app']} {setting['key']} is {value!r}, not {setting['value']!r}"
     )
+if (theme := server_setting("theme")) != THEME:
+    sys.exit(f"after AIO's night the server's theme is {theme!r}, not {THEME!r}")
+page = f"https://{suite_name()}/themes/{THEME}/{HELP}"
+code, _ = as_person(seeded["user"], os.environ["TEST_PASSWORD"], "GET", page)
+if code != 200:
+    sys.exit(f"after AIO's night the theme's help page {page} answers HTTP {code}")
 code, text = as_person(
     seeded["user"],
     os.environ["TEST_PASSWORD"],
@@ -158,8 +175,22 @@ code, text = as_person(
 )
 if (code, text.decode()) != (200, seeded["text"]):
     sys.exit(f"{seeded['user']} does not read the file they saved: HTTP {code}")
+if (held := server_setting("allow_local_remote_servers")) is not None:
+    sys.exit(
+        f"after AIO's night allow_local_remote_servers is {held!r}, not the default"
+    )
 if (now := layout()) != kept:
     sys.exit(f"AIO's night moved the suite's data: {kept} → {now}")
+
+# «sudo aps-conecta» runs what the night's mastercontainer ships, so it says the new release. The previous release may
+# have left no launcher: this tree's is put in its place, and it is the image that names the release.
+machine(
+    "test -x /usr/local/sbin/aps-conecta || sudo install -m 0755 /dev/stdin /usr/local/sbin/aps-conecta",
+    (REPO / "aps" / "command" / "launcher.sh").read_text(encoding="utf-8"),
+)
+said = machine("sudo aps-conecta < /dev/null || true")
+if f"APS Conecta Gestión {tag}\n" not in said:
+    sys.exit(f"after AIO's night the command does not say {tag}:\n{said}")
 
 deadline = time.monotonic() + PRUNED_WITHIN * 60
 while left := docker(
@@ -170,5 +201,5 @@ while left := docker(
     time.sleep(10)
 print(
     f"AIO's night moved the server to {tag}'s images through the channel {channel} alone, with the staff's files, the "
-    "accounts and the settings in place, and its image prune left no unused image behind"
+    "accounts, the settings and the theme in place, and its image prune left no unused image behind"
 )
