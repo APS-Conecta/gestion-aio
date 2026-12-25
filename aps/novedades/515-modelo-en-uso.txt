@@ -1,0 +1,1 @@
+Administración: Al actualizar, «Revisar» marca el modelo de «IA» que está en uso, también si lo cambiaste en la administración de «IA». Solo cambia si eliges otro.

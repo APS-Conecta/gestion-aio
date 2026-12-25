@@ -12,6 +12,8 @@
 # with different services at once would test each other's. `take` names the service by what deploy.sh builds it from,
 # aps/name-service/, the register in aps/deis/ and aps/provisionador/deis.py: runs with the same one hold up to the
 # name service's TURNS at once, each claiming a name of its own, and a run with another waits until no turn is held.
+# Turns go in the order they were asked for, so the wait can take hours (#435): a job of its own waits, in rounds that end
+# before GitHub's limit cancels them, and takes a short turn that the job that uses it, the same holder, takes anew.
 # Usage: queue.sh take <name> <minutes> | queue.sh give <name>
 # The holder is <name>-<run id>-<run attempt>; CLOUDFLARE_API_TOKEN (from the environment) authenticates both.
 set -euo pipefail
@@ -48,7 +50,7 @@ case "$1" in
         409)
           held="$(jq -r '.holder // "an unknown run"' "$answer" 2> /dev/null || echo 'an unknown run')"
           expires="$(jq -r '.until // 0' "$answer" 2> /dev/null || echo 0)"
-          echo "no CI queue turn is free for this run ($held's ends first); waiting (it expires at $(date -u --date="@$((expires / 1000))" '+%H:%M' 2> /dev/null || echo '?') UTC)"
+          echo "this run waits for its CI queue turn behind $held (whose turn or place ends at $(date -u --date="@$((expires / 1000))" '+%H:%M' 2> /dev/null || echo '?') UTC)"
           ;;
         *)
           echo "::error::the CI name service answered $code: $(cat "$answer")"
