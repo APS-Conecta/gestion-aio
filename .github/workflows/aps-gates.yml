@@ -50,6 +50,7 @@ jobs:
           persist-credentials: false
       - name: Install the browser its pages open in
         run: |
+          aps/release/ubuntu-mirrors.sh
           python3 -m venv "$RUNNER_TEMP/browser"
           "$RUNNER_TEMP/browser/bin/pip" install --quiet playwright==1.64.1
           "$RUNNER_TEMP/browser/bin/playwright" install --with-deps chromium > /dev/null
