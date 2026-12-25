@@ -16,6 +16,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 MASTER = Path(__file__).resolve().parents[2] / "Containers/mastercontainer"
+MASTER_NAME = "nextcloud-aio-mastercontainer"
 SUITE = ("caddy", "apache", "nextcloud", "database", "redis", "whiteboard")
 FACTS = "domain=cesfam.example\n" + "".join(
     f"container=nextcloud-aio-{name}\n" for name in SUITE
@@ -974,6 +975,17 @@ class ReleaseBefore(Job):
                 "BackupNotification unlocked failed=1 held=failed-release",
             ],
         )
+
+    def test_no_night_runs_while_the_command_goes_back_from_the_running_release(self):
+        going = self.config / "release-before/going-back"
+        going.parent.mkdir()
+        going.write_text(f"step=restoring\nfrom={self.V1[MASTER_NAME][1]}\n")
+        self.lock.touch()
+        self.assertEqual(self.night(), [])
+        self.assertIn("The server is going back", self.said)
+        self.assertFalse(self.lock.exists())
+        going.write_text("step=returning\nfrom=sha256:other\n")
+        self.assertIn("CreateBackup", self.steps(self.night()))
 
     def test_a_disk_with_little_room_loses_the_release_before_ahead_of_the_backup(self):
         self.update("v2")
