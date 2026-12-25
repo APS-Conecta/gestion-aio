@@ -54,6 +54,7 @@ restarts the container on the same image, and nothing pulls the model again once
 """
 
 import json
+import time
 from pathlib import Path
 
 import teams
@@ -62,7 +63,7 @@ from suite import OLLAMA, OLLAMA_URL, SPEECH, SPEECH_URL, Unreachable, threaded
 from steps import DIFFERS, apps, configure, differences, until
 
 NAME = "IA"
-NEEDS = ("start",)
+NEEDS = ("start", "groups")  # the jefaturas' group administers «IA»
 MODELS = json.loads(
     (Path(__file__).resolve().parents[1] / "model.json").read_text(encoding="utf-8")
 )  # the release's Model list, each entry: its name, tag, digest, download size, memory need — from its published
@@ -96,6 +97,7 @@ CARGOS = (
 )
 ESCRIBA_TEAMS = "escriba_teams"  # «IA»'s app config keys: the shared destinations, ia#160's contract
 ESCRIBA_MANAGERS = "escriba_managers"
+ADMINISTRATION = "OCA\\Ia\\Settings\\Admin"  # «IA»'s administration class, which the jefaturas' group is delegated
 SPEECH_MODEL = "parakeet"  # the Speech model's name, as the connector sends it; the image takes any name (one model)
 # The least a server needs for the Model, #162's limits table ("Minimum server"), Nextcloud's local-model figures. The
 # bootstrap's own floor (aps/bootstrap/install.sh, MIN_MEMORY_GIB; the «IA» tests hold this to it) stays the least
@@ -146,6 +148,12 @@ SPEECH_NO = "El modelo de voz no se instalará: el servidor tiene {} GiB de memo
 SILENT = "«IA» no responde. Presiona «Reintentar» en unos minutos; si vuelve a ocurrir, contacta a APS Conecta."
 PULLING = "«IA»: se descarga el modelo {}; puede tardar varios minutos."
 GIVEN_WAY = "«IA»: este servidor ya no puede usar el modelo {}: pasa a usar {}."
+PULLED = "«IA»: descarga del modelo {}: {} %."
+PULL_RETRY = "«IA»: la descarga del modelo {} se cortó; se reintenta."
+SWITCH_RETRY = "«IA»: la descarga de su contenedor se cortó; se reintenta."
+PULL_TRIES = 5  # attempts at a model's download before the step fails
+PULL_PAUSE = 30  # seconds between two attempts
+PULL_STEP = 10  # percent between two lines of the download's progress
 MOVED = (
     "El modelo {} que publica Ollama ya no es el que fija esta versión de APS Conecta Gestión, y «IA» no "
     "lo usa. Contacta a APS Conecta."
@@ -182,6 +190,7 @@ IA_DISABLED = (
     "La aplicación «IA» no está activada en Nextcloud. Presiona «Reintentar»; si vuelve a ocurrir, "
     "contacta a APS Conecta."
 )
+UNDELEGATED = "Las jefaturas no pueden administrar «IA». Presiona «Reintentar»; si vuelve a ocurrir, contacta a APS Conecta."
 READY = "«IA»: el modelo {} y el modelo de voz quedaron listos."
 READY_WITHOUT_SPEECH = "«IA»: el modelo {} quedó listo; el modelo de voz no corre."
 
@@ -228,6 +237,44 @@ KEPT = {
         }
     }
 }
+
+
+def retried(context, attempt, again):
+    """What `attempt` returns; an Unreachable one is tried again after PULL_PAUSE seconds, PULL_TRIES attempts in all,
+    with `again` in the log, and the last failure ends the step."""
+    for number in range(PULL_TRIES):
+        try:
+            return attempt()
+        except Unreachable:
+            if number == PULL_TRIES - 1:
+                raise
+            context.log(again)
+            time.sleep(PULL_PAUSE)
+
+
+def download(context, model):
+    """Ollama pulls the model, a line in the log at each PULL_STEP percent; a cut download is tried again."""
+    tag, size = model["model"], model["download_gb"] * 10**9
+    context.log(PULLING.format(tag))
+
+    def pull():
+        shown = 0
+
+        def progress(held):
+            nonlocal shown
+            percent = min(100, int(held * 100 / size))
+            if (bucket := percent // PULL_STEP * PULL_STEP) not in (0, shown):
+                shown = bucket
+                context.log(PULLED.format(tag, shown))
+
+        return context.suite.pull(tag, progress)
+
+    return retried(context, pull, PULL_RETRY.format(tag))
+
+
+def start(context, settings):
+    """«IA»'s container on: AIO pulls its image, and a pull cut short is tried again."""
+    retried(context, lambda: context.suite.switch_ollama(settings), SWITCH_RETRY)
 
 
 def held(suite):
@@ -389,6 +436,19 @@ def app_config_differs(context, model):
     ]
 
 
+def delegated(suite):
+    """Whether the jefaturas' group holds «IA»'s administration, as occ shows it."""
+    for section in json.loads(suite.occ("admin-delegation:show", "--output=json")):
+        for setting in section["settings"]:
+            if setting["className"] == ADMINISTRATION:
+                groups = setting["delegatedGroups"]
+                # occ sorts the groups and keeps their keys: PHP writes an object once their order changed.
+                return teams.JEFATURAS in (
+                    groups.values() if isinstance(groups, dict) else groups
+                )
+    return False
+
+
 def run(context):
     suite = context.suite
     if not context.ai:
@@ -414,20 +474,20 @@ def run(context):
         context.log(BELOW.format(hardware["memory_gib"], MINIMUM_SERVER_GIB))
         # The previous release's engine alone: the cap, the pin and the connector at the settings that release left,
         # no Speech model — the server is below the Model's minimum — and no app.
-        suite.switch_ollama(
+        start(
+            context,
             {
                 "gpu": suite.gpu(),
                 "memory_gib": hardware["memory_gib"] - SUITE_MEMORY_GIB,
-            }
+            },
         )
         models = until(lambda: held(suite), lambda found: found is not None, WAIT)
         if models is None:
             return [SILENT]
         if not pinned(models, E2B):
-            context.log(PULLING.format(E2B["model"]))
             # Ollama pulls by tag alone (it refuses a digest): once it re-tags the model, a fresh install pulls
             # another digest and stops here, MOVED, until a release moves the pin.
-            suite.pull(E2B["model"])
+            download(context, E2B)
             if not pinned(suite.models(), E2B):
                 return [MOVED.format(E2B["model"])]
         if failed := apps.ensure(context, CONNECTOR):
@@ -440,13 +500,14 @@ def run(context):
         not wanted
     ):  # the AI still works: the skip is no failure, and the install summary says why
         context.log(NO_SPEECH.format(hardware["memory_gib"], SPEECH_MEMORY_GIB))
-    suite.switch_ollama(
+    start(
+        context,
         {
             "gpu": suite.gpu(),
             "memory_gib": hardware["memory_gib"]
             - SUITE_MEMORY_GIB
             - (SPEECH_CAP_GIB if wanted else 0),
-        }
+        },
     )
     suite.switch_speech({"memory_gib": SPEECH_CAP_GIB} if wanted else None)
     models = until(lambda: held(suite), lambda found: found is not None, WAIT)
@@ -455,10 +516,9 @@ def run(context):
     model, before = served(context, hardware, models)
     gives_way = before not in (None, model["model"]) and not context.repick
     if not pinned(models, model):
-        context.log(PULLING.format(model["model"]))
         # Ollama pulls by tag alone (it refuses a digest): once it re-tags the model, a fresh install pulls another
         # digest and stops here, MOVED, until a release moves the pin.
-        suite.pull(model["model"])
+        download(context, model)
         if not pinned(suite.models(), model):
             return [MOVED.format(model["model"])]
     suite.derive(model["model"], hardware["cpus"])
@@ -468,6 +528,8 @@ def run(context):
     if failed := apps.ensure(context, CONNECTOR, IA_APP):
         return failed
     write_app_config(context, model)
+    if not delegated(suite):  # adding it twice fails
+        suite.occ("admin-delegation:add", ADMINISTRATION, teams.JEFATURAS)
     context.log(
         (READY if wanted else READY_WITHOUT_SPEECH).format(model["model"])
     )  # the log at «Listo» names the Model and whether speech runs
@@ -507,6 +569,8 @@ def check(context):
         return [UNBUILT.format(threaded(model["model"]))]
     if IA not in apps.enabled(suite):
         return [IA_DISABLED]
+    if not delegated(suite):
+        return [UNDELEGATED]
     if speech_on(memory):
         if (speech(suite) or {}).get("state") != "running":
             return [SPEECH_STOPPED]
