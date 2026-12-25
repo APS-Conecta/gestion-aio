@@ -1910,11 +1910,11 @@ class ReleaseWorkflowGate(unittest.TestCase):
         for check, needs in (
             (
                 "certificate",
-                "    needs: [images, release]\n    if: inputs.version == '' #",
+                "    needs: [images, release, certificate-turn]\n    if: inputs.version == '' #",
             ),
             (
                 "acceptance-restore",
-                "    needs: [images, release]\n    if: inputs.version == ''\n",
+                "    needs: [images, release]\n    if: inputs.version == ''\n    permissions:",
             ),
         ):
             with self.subTest(check=check):
@@ -2184,7 +2184,9 @@ class CiQueueGate(unittest.TestCase):
 
     def test_a_release_queuing_on_the_ci_deployment_fails(self):
         needle = (
-            "if: env.TEST_BUILD == 'true'\n        env:\n"
+            "if: env.TEST_BUILD == 'true'\n"
+            "        timeout-minutes: 90 # the turn job took it: this waits only when that turn expired\n"
+            "        env:\n"
             "          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}\n"
             '        run: aps/name-service/queue.sh take "$JOB" 200'
         )
