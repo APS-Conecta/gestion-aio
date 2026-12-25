@@ -8,6 +8,8 @@ echo "Daily backup script has started"
 
 # shellcheck source=Containers/mastercontainer/suite-back.sh
 source /suite-back.sh # APS: how the suite comes back after the night, and what the maintenance page says meanwhile
+# shellcheck source=Containers/mastercontainer/release-before.sh
+source /release-before.sh # APS: the release and the backup from before the update
 
 # Check if initial configuration has been done, otherwise this script should do nothing.
 CONFIG_FILE=/mnt/docker-aio-config/data/configuration.json
@@ -103,6 +105,7 @@ fi
 # Execute the backup itself and some related tasks (also stops the containers)
 export BACKUP_FAILED=''
 if [ "$DAILY_BACKUP" = 1 ] && [ "$BACKED_UP" != 1 ]; then
+    make_room # APS
     echo "Creating daily backup..."
     su-exec www-data php /var/www/docker-aio/php/src/Cron/CreateBackup.php || BACKUP_FAILED=1
     if ! docker ps --format "{{.Names}}" | grep -q "^nextcloud-aio-borgbackup$"; then
@@ -116,6 +119,7 @@ if [ "$DAILY_BACKUP" = 1 ] && [ "$BACKED_UP" != 1 ]; then
         BACKUP_FAILED=1
     fi
     if [ -z "$BACKUP_FAILED" ]; then
+        note_release || echo "The release before tonight's update could not be noted."
         echo backed-up >> "/mnt/docker-aio-config/data/daily_backup_running"
     fi
 fi
@@ -187,7 +191,7 @@ SUITE_DOWN=''
 if [ "$AUTOMATIC_UPDATES" = 1 ] || [ "$START_CONTAINERS" = 1 ]; then
     [ ! -f "$NIGHT_LOCK" ] || echo started >> "$NIGHT_LOCK"
     start_containers
-    bring_back || SUITE_DOWN=1
+    if bring_back; then update_ended; else SUITE_DOWN=1; fi
 elif [ "$CHECK_BACKUP" != 1 ]; then
     clear_page
 fi
