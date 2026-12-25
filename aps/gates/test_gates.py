@@ -28,6 +28,13 @@ def git(repo, *args):
     ).stdout.strip()
 
 
+def write(folder, files):
+    for name, text in files.items():
+        path = folder / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+
+
 class Repo:
     """A throwaway git repo: an 'upstream' base commit, then fork changes on top."""
 
@@ -42,10 +49,7 @@ class Repo:
         git(self.path, "tag", "v0.0.1")
 
     def write(self, files):
-        for name, text in files.items():
-            p = self.path / name
-            p.parent.mkdir(parents=True, exist_ok=True)
-            p.write_text(text)
+        write(self.path, files)
 
     def delete(self, name):
         git(self.path, "rm", "-q", name)
@@ -763,9 +767,9 @@ class PinsGate(unittest.TestCase):
 
 
 class StandIn(http.server.BaseHTTPRequestHandler):
-    """The two services the store gate asks, each serving what its test set up: the app store's list of apps, the
-    image registry's token, manifests and config. The answers live on the
-    server each test starts, in its `answers`: (method, path): (status, headers, body)."""
+    """The services two gates ask, each serving what its test set up: the app store's list of apps for the store gate,
+    and Ollama's registry for the pins gate's Models. The answers live on the server each test starts, in its
+    `answers`: (method, path): (status, headers, body)."""
 
     def log_message(self, *args):
         pass  # the stand-in answers, not chats
@@ -791,10 +795,12 @@ class StoreGate(unittest.TestCase):
     id the store offers above the version installed, wherever that copy came from: the gate — on every PR and
     nightly — is the alarm that an app needs a release above the store's."""
 
-    NAME = "nextcloud-releases/aio-nextcloud"  # the thin image's base, as its FROM line names it
-    LIST = "sha256:" + "1" * 64  # the amd64 image list the registry serves
-    IMAGE = "sha256:" + "2" * 64  # the amd64 image's manifest
-    CONFIG = "sha256:" + "3" * 64  # the image's config, which names the version
+    # The thin image's Dockerfile: its base image, which holds Nextcloud 34.0.5, and the version it ships.
+    IMAGE = (
+        "FROM ghcr.io/nextcloud-releases/aio-nextcloud:20261029_150718"
+        "@sha256:4e955a9bd3e34d66dd2cd7a30ad0c21559848fa3b9d6304b065c5a1253dbd2ac\n"
+        "ENV NEXTCLOUD_VERSION=34.0.7\n"
+    )
     MANIFEST: ClassVar[list] = [
         {
             "id": "intravox",
@@ -816,54 +822,22 @@ class StoreGate(unittest.TestCase):
         "APS-Conecta/epidemiologia": "v0.13.1",
     }
 
-    def gate(
-        self, manifest, store, pins, env=("NEXTCLOUD_VERSION=34.0.5",), apps_url=None
-    ):
-        """Runs the store gate on a repo whose manifest and thin image `manifest` and the FROM line name, against a
-        local stand-in for the store (the list `store`) and the registry (the image config's `env`), and the pin file
-        `pins`; `apps_url` overrides where the store's list is asked. Returns the exit
-        code and what the gate printed."""
+    def gate(self, manifest, store, pins, image=IMAGE, apps_url=None):
+        """Runs the store gate on a repo whose manifest and thin image are `manifest` and `image`, against a local
+        stand-in for the store (the list `store`), and the pin file `pins`; `apps_url` overrides where the store's
+        list is asked. Returns the exit code and what the gate printed."""
         repo = Repo(
             {
                 "aps/provisionador/apps.json": json.dumps(manifest),
                 "aps/pins.json": json.dumps(pins),
-                "aps/images/nextcloud/Dockerfile": f"FROM ghcr.io/{self.NAME}:20261029_150718@{self.LIST}\n",
+                "aps/images/nextcloud/Dockerfile": image,
             }
         )
         self.addCleanup(repo.close)
-        answers = {
-            ("GET", "/apps.json"): (200, {}, json.dumps(store).encode()),
-            ("GET", "/token"): (200, {}, b'{"token": "ci"}'),
-            ("GET", f"/v2/{self.NAME}/manifests/{self.LIST}"): (
-                200,
-                {},
-                json.dumps(
-                    {
-                        "manifests": [
-                            {
-                                "digest": self.IMAGE,
-                                "platform": {"architecture": "amd64"},
-                            }
-                        ]
-                    }
-                ).encode(),
-            ),
-            ("GET", f"/v2/{self.NAME}/manifests/{self.IMAGE}"): (
-                200,
-                {},
-                json.dumps({"config": {"digest": self.CONFIG}}).encode(),
-            ),
-            ("GET", f"/v2/{self.NAME}/blobs/{self.CONFIG}"): (
-                200,
-                {},
-                json.dumps({"config": {"Env": list(env)}}).encode(),
-            ),
-        }
         server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), StandIn)
-        server.answers = answers
+        server.answers = {("GET", "/apps.json"): (200, {}, json.dumps(store).encode())}
         self.addCleanup(server.server_close)
         threading.Thread(target=server.serve_forever, daemon=True).start()
-        origin = f"http://127.0.0.1:{server.server_address[1]}"
         r = subprocess.run(
             [
                 sys.executable,
@@ -872,9 +846,7 @@ class StoreGate(unittest.TestCase):
                 "--repo",
                 str(repo.path),
                 "--apps-url",
-                apps_url or f"{origin}/apps.json",
-                "--registry",
-                origin,
+                apps_url or f"http://127.0.0.1:{server.server_address[1]}/apps.json",
             ],
             capture_output=True,
             check=False,
@@ -914,7 +886,7 @@ class StoreGate(unittest.TestCase):
             self.PINS,
         )
         self.assertEqual(code, 1, out)
-        for expected in ("intravox", "3.3.0", "v3.2.3", "34.0.5"):
+        for expected in ("intravox", "3.3.0", "v3.2.3", "34.0.7"):
             self.assertIn(expected, out)
 
     def test_the_store_above_an_own_apps_pin_fails_naming_it(self):
@@ -947,7 +919,7 @@ class StoreGate(unittest.TestCase):
         self.assertIn("0.4.0", out)
 
     def test_a_release_the_nextcloud_version_does_not_admit_never_counts(self):
-        # the store's 4.0.0 starts at Nextcloud 35: the release's 34.0.5 does not see it
+        # the store's 4.0.0 starts at Nextcloud 35: the release's 34.0.7 does not see it
         code, out = self.gate(
             self.MANIFEST,
             [{"id": "intravox", "releases": [self.release("4.0.0", spec=">=35 <=35")]}],
@@ -985,6 +957,171 @@ class StoreGate(unittest.TestCase):
         )
         self.assertEqual(code, 1, out)
         self.assertIn("the app store did not answer", out)
+
+    def test_an_image_that_names_no_nextcloud_version_fails(self):
+        code, out = self.gate(self.MANIFEST, [], self.PINS, image="FROM scratch\n")
+        self.assertEqual(code, 1, out)
+        self.assertIn("aps/images/nextcloud/Dockerfile names no Nextcloud version", out)
+
+
+class ServerRelease(unittest.TestCase):
+    """The thin Nextcloud image's build takes Nextcloud's release only if the signature of the pinned key verifies it
+    and it is the version asked for; it then replaces the server's code and keeps what AIO's image added. A stand-in
+    for curl serves the release, signed by a key made for the test."""
+
+    IMAGE = REPO / "aps/images/nextcloud"
+    CURL = """#!/usr/bin/env bash
+while [ "$#" -gt 1 ]; do [ "$1" != -o ] || to=$2; shift; done
+cp "$SERVED/${1##*/}" "$to"
+"""
+    OLD: ClassVar[dict] = {
+        "version.php": "$OC_VersionString = '34.0.5';\n",
+        "occ": "old",
+        "lib/changed.php": "old",
+        "lib/dropped.php": "old",
+        "config/config.sample.php": "old",
+    }
+    AIO: ClassVar[dict] = {
+        "apps/nextcloud-aio/appinfo/info.xml": "AIO's",
+        "config/aio.config.php": "AIO's",
+        "custom_apps/kept": "AIO's",
+        "data/kept": "AIO's",
+    }
+    NEW: ClassVar[dict] = {
+        "version.php": "$OC_VersionString = '34.0.7';\n",
+        "occ": "new",
+        "lib/changed.php": "new",
+        "lib/added.php": "new",
+        "config/config.sample.php": "new",
+    }
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.tmp = Path(tmp.name)
+        self.served = self.tmp / "served"
+        self.server = self.tmp / "server"
+        write(self.server, self.OLD | self.AIO)
+        (self.server / "occ").chmod(0o755)
+        write(self.tmp / "bin", {"curl": self.CURL})
+        (self.tmp / "bin/curl").chmod(0o755)
+        self.key = self.signer("release")
+        self.serve(self.key, self.NEW)
+
+    def gpg(self, home, *args):
+        return subprocess.run(
+            ["gpg", "--homedir", str(home), "--batch", *args],
+            capture_output=True,
+            check=True,
+            text=True,
+        ).stdout
+
+    def signer(self, name):
+        """A new signing key: its gpg home, which holds its public key in `key.asc`."""
+        home = self.tmp / name
+        home.mkdir(mode=0o700)
+        self.addCleanup(
+            subprocess.run, ["gpgconf", "--homedir", str(home), "--kill", "all"]
+        )
+        self.gpg(home, "--passphrase", "", "--quick-gen-key", name, "ed25519", "sign")
+        (home / "key.asc").write_text(self.gpg(home, "--armor", "--export"))
+        return home
+
+    def fingerprint(self, home):
+        listed = self.gpg(home, "--with-colons", "--list-keys")
+        return re.search(r"(?m)^fpr:+(\w+):", listed)[1]
+
+    def serve(self, home, files):
+        """Serves `files` as the release 34.0.7, signed by the key in `home`."""
+        shutil.rmtree(self.served, ignore_errors=True)
+        write(self.served / "nextcloud", files)
+        archive = self.served / "nextcloud-34.0.7.tar.bz2"
+        with tarfile.open(archive, "w:bz2") as tar:
+            tar.add(self.served / "nextcloud", "nextcloud")
+        self.gpg(home, "--armor", "--detach-sign", str(archive))
+
+    def held(self):
+        return {
+            str(path.relative_to(self.server)): path.read_text()
+            for path in self.server.rglob("*")
+            if path.is_file()
+        }
+
+    def build(self, key=None):
+        """Runs the build's step with the pinned fingerprint of the release key and the key file of `key`."""
+        r = subprocess.run(
+            [
+                self.IMAGE / "server-release.sh",
+                "34.0.7",
+                (key or self.key) / "key.asc",
+                self.fingerprint(self.key),
+                self.server,
+            ],
+            env={
+                **os.environ,
+                "PATH": f"{self.tmp / 'bin'}:{os.environ['PATH']}",
+                "SERVED": str(self.served),
+                "LC_ALL": "C",
+            },
+            capture_output=True,
+            check=False,
+            text=True,
+        )
+        return r.returncode, r.stdout + r.stderr
+
+    def refused(self, said, key=None, left=OLD | AIO):
+        code, out = self.build(key)
+        self.assertNotEqual(code, 0, out)
+        self.assertIn(said, out)
+        self.assertEqual(self.held(), left)
+
+    def test_the_release_replaces_the_code_and_keeps_what_aio_added(self):
+        code, out = self.build()
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.held(), self.NEW | self.AIO)
+        self.assertTrue(os.access(self.server / "occ", os.X_OK))
+
+    def test_an_archive_that_is_not_the_signed_one_is_refused(self):
+        with (self.served / "nextcloud-34.0.7.tar.bz2").open("ab") as archive:
+            archive.write(b"x")
+        self.refused("BAD signature")
+
+    def test_a_signature_of_another_key_is_refused_even_with_that_key_in_the_file(self):
+        other = self.signer("other")
+        self.serve(other, self.NEW)
+        self.refused("No public key")
+        self.refused("not signed by the pinned key", key=other)
+
+    def test_another_release_signed_by_the_pinned_key_is_refused(self):
+        self.serve(self.key, self.OLD)
+        self.refused("the archive is not Nextcloud 34.0.7")
+
+    def test_a_release_that_does_not_download_is_refused(self):
+        (self.served / "nextcloud-34.0.7.tar.bz2.asc").unlink()
+        self.refused("nextcloud-34.0.7.tar.bz2.asc")
+
+    def test_a_server_newer_than_the_release_is_refused(self):
+        newer = (
+            self.OLD | self.AIO | {"version.php": "$OC_VersionString = '34.0.10';\n"}
+        )
+        write(self.server, newer)
+        self.refused("Nextcloud 34.0.10, newer than 34.0.7", left=newer)
+
+    def test_a_server_already_at_the_release_is_accepted(self):
+        write(self.server, {"version.php": self.NEW["version.php"]})
+        code, out = self.build()
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.held(), self.NEW | self.AIO)
+
+    def test_the_repo_holds_nextclouds_release_key_which_the_image_pins(self):
+        listed = subprocess.run(
+            ["gpg", "--homedir", self.key, "--with-colons", "--show-keys", self.IMAGE / "nextcloud.asc"],
+            capture_output=True, check=True, text=True,
+        ).stdout  # fmt: skip
+        held = re.findall(r"(?m)^pub:.*\nfpr:+(\w+):", listed)
+        upstream = (REPO / "Containers/nextcloud/Dockerfile").read_text()
+        self.assertEqual(held, re.findall(r"--recv-keys (\w{40});", upstream))
+        self.assertIn(f" {held[0]} ", (self.IMAGE / "Dockerfile").read_text())
 
 
 class AioStartAnswer(unittest.TestCase):
@@ -1714,6 +1851,86 @@ class CiQueueGate(unittest.TestCase):
         code, out = self.gate(script=False)
         self.assertEqual(code, 1, out)
         self.assertIn("aps/name-service/queue.sh is missing", out)
+
+
+class NameServiceDeploy(unittest.TestCase):
+    """aps/name-service/deploy.sh puts the name service up in one change, its secret in the same version (#478): with a
+    second change for the secret, another job's deploy in between makes Cloudflare refuse it."""
+
+    # Stand-ins for curl, npm and the wrangler npm installs: each call's arguments go to the log, and wrangler keeps what
+    # the file it is given holds.
+    CURL = """#!/usr/bin/env bash
+cat > /dev/null
+echo "curl $*" >> "$CALLS"
+echo '{"result":[{"id":"acc"}]}'
+"""
+    NPM = """#!/usr/bin/env bash
+mkdir -p aps/name-service/node_modules/.bin
+cp "$(dirname "$0")/wrangler" aps/name-service/node_modules/.bin/wrangler
+"""
+    WRANGLER = """#!/usr/bin/env bash
+echo "wrangler $*" >> "$CALLS"
+while [ "$#" -gt 1 ]; do [ "$1" = --secrets-file ] && cat "$2" > "$SECRETS"; shift; done
+exit "$WRANGLER_EXIT"
+"""
+
+    TOKEN = 'made-up "$token" of the test'
+
+    def deploy(self, target, wrangler_exit=0):
+        """deploy.sh's exit code, wrangler's calls and the secrets it read, once the token is seen to reach neither a
+        command line, nor the output, nor a file of the tree."""
+        repo = Repo(
+            {
+                "aps/name-service/deploy.sh": (
+                    REPO / "aps/name-service/deploy.sh"
+                ).read_text(encoding="utf-8"),
+                "aps/provisionador/deis.py": "print('{}')\n",
+            }
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            tools = Path(tmp)
+            for name in ("curl", "npm", "wrangler"):
+                (tools / name).write_text(getattr(self, name.upper()), encoding="utf-8")
+                (tools / name).chmod(0o755)
+            (tools / "secrets").touch()
+            r = subprocess.run(
+                ["bash", "aps/name-service/deploy.sh", target],
+                cwd=repo.path,
+                env={
+                    "PATH": f"{tools}:{os.environ['PATH']}",
+                    "CALLS": str(tools / "calls"),
+                    "SECRETS": str(tools / "secrets"),
+                    "WRANGLER_EXIT": str(wrangler_exit),
+                    "CLOUDFLARE_API_TOKEN": self.TOKEN,
+                },
+                capture_output=True,
+                check=False,
+                text=True,
+            )
+            calls = (tools / "calls").read_text(encoding="utf-8")
+            secrets = (tools / "secrets").read_text(encoding="utf-8")
+        self.addCleanup(repo.close)
+        self.assertNotIn("made-up", calls + r.stdout + r.stderr)
+        files = [p for p in repo.path.rglob("*") if p.is_file()]
+        self.assertEqual([p for p in files if b"made-up" in p.read_bytes()], [])
+        wrangler = [c for c in calls.splitlines() if c.startswith("wrangler")]
+        return r.returncode, wrangler, secrets
+
+    def test_each_deployment_changes_once_with_the_secret_in_the_same_version(self):
+        for target, env in (("ci", "ci"), ("production", "")):
+            with self.subTest(target):
+                code, calls, secrets = self.deploy(target)
+                self.assertEqual(code, 0)
+                self.assertEqual(len(calls), 1, calls)
+                self.assertIn(f"--env {env} deploy", calls[0])
+                self.assertEqual(
+                    json.loads(secrets), {"CLOUDFLARE_API_TOKEN": self.TOKEN}
+                )
+
+    def test_a_refused_deploy_fails_and_is_not_tried_again(self):
+        code, calls, _ = self.deploy("ci", wrangler_exit=1)
+        self.assertNotEqual(code, 0)
+        self.assertEqual(len(calls), 1, calls)
 
 
 class TestEstablishmentsGate(unittest.TestCase):
@@ -2532,9 +2749,7 @@ class UpstreamMerge(unittest.TestCase):
         self.addCleanup(self.registry.close)
 
     def write_fork(self, files):
-        for name, text in files.items():
-            (Path(self.fork.name) / name).parent.mkdir(parents=True, exist_ok=True)
-            (Path(self.fork.name) / name).write_text(text)
+        write(Path(self.fork.name), files)
         git(self.fork.name, "add", "-A")
         git(self.fork.name, "commit", "-q", "-m", "fork")
 

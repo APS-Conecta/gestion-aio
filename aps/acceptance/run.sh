@@ -11,9 +11,9 @@
 # under test —; seed.py leaves the data the night must keep; the previous release's mastercontainer is recreated, by
 # this tree's mastercontainer.sh, under the run-only channel UPGRADE_CHANNEL, which first names the previous release's own
 # master digest in the registry; the channel moves to the candidate's master digest; night.sh runs AIO's nightly job;
-# and check 18-upgrade finds the server on the candidate's images with its data; 93-server-setting then runs on the
-# upgraded server. Those are that run's last checks: the one command ran once, so the bundle on the machine stays the
-# previous release's. Either way the machine starts clean.
+# and check 18-upgrade finds the server on the candidate's images with its data; 93-server-setting and 94-nextcloud then
+# run on the upgraded server. Those are that run's last checks: the one command ran once, so the bundle on the machine
+# stays the previous release's. Either way the machine starts clean.
 #
 # With `restore` instead, the run is a restore from a backup onto a new server (#246), a test build's alone: a
 # release's would take another production certificate. The first server is installed to «Listo» on a test centre with
@@ -53,7 +53,8 @@
 # Exit 0 passes. A failing check is named in the log, its EVIDENCE gets every container's log and the
 # Provisionador's journal (the name's credential, AIO's passphrase, its secrets and the first passwords blanked out) and
 # the disk usage, and the workflow attaches it to the run. In a test build, the check that has the wizard claim a CI
-# name writes its DEIS code as code= to $GITHUB_OUTPUT first, and the workflow releases it; a release's workflow claims
+# name writes its DEIS code as code= to $GITHUB_OUTPUT first, takes it back when the claim is refused, and the workflow
+# releases what is left; a release's workflow claims
 # a cut establishment's production name before run.sh, the wizard takes that claim, and the workflow releases it.
 # A test build gets a staging certificate and the checks trust the staging roots alone (browser.py); a release's
 # candidate gets a real one, which the system's real roots alone verify.
@@ -306,6 +307,7 @@ if [ -n "$previous" ]; then
   failed=()
   check aps/acceptance/checks/18-upgrade.py
   check aps/acceptance/checks/93-server-setting.py
+  check aps/acceptance/checks/94-nextcloud.py
   [ "${#failed[@]}" -eq 0 ] || { echo "failed: ${failed[*]}"; exit 1; }
   stage=""
   echo "acceptance: the upgrade through AIO's night passed"

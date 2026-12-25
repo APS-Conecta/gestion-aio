@@ -6,8 +6,10 @@ ones whatever the run, and hardly ever the ones of another run."""
 import os
 import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / "aps" / "provisionador"))
@@ -64,3 +66,35 @@ class Centre(unittest.TestCase):
         self.assertEqual(
             run.stdout, centre.centre(CODES, "certificate", 51698654589, 1) + "\n"
         )
+
+
+class Release(unittest.TestCase):
+    """The code the workflow's last step releases: the last `code=` of the step's output, or none (#479)."""
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.output = Path(folder.name, "output")
+        self.output.touch()
+        environ = mock.patch.dict(os.environ, {"GITHUB_OUTPUT": str(self.output)})
+        environ.start()
+        self.addCleanup(environ.stop)
+
+    def released(self):
+        lines = self.output.read_text(encoding="utf-8").splitlines()
+        return dict(line.split("=", 1) for line in lines).get("code")
+
+    def test_a_name_is_released_however_the_check_ends_once_its_claim_began(self):
+        centre.release_at_the_end("999001")
+        self.assertEqual(self.released(), "999001")
+
+    def test_a_name_another_run_holds_is_not_released(self):
+        centre.release_at_the_end("999001")()
+        self.assertIsNone(self.released())
+
+    def test_a_restore_refused_on_its_second_server_still_releases_the_first_one_s_claim(
+        self,
+    ):
+        centre.release_at_the_end("999001")
+        centre.release_at_the_end("999001")()
+        self.assertEqual(self.released(), "999001")

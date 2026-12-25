@@ -1,6 +1,7 @@
 # SPDX-FileCopyrightText: 2026 APS Conecta
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # The thin Nextcloud image: upstream v14.4.3's Nextcloud image without AIO's one-click 100-user cap,
+# with the Nextcloud release NEXTCLOUD_VERSION names in place of the one it holds,
 # with AIO's notifications and admin section in Spanish, Nextcloud's maintenance window at night, an
 # antivirus that deletes infected files, a second TaskProcessing worker beside AIO's own, a cron that leaves the
 # tasks to the workers, our own and fork apps at the tags aps/pins.json pins, the theme's browser texts rebuilt once
@@ -9,6 +10,16 @@
 # one-click keys of the image's aio.config.php; the build fails if any of it is left. Its start no longer
 # turns the support app back on, which the theme install step (aps/provisionador/steps/theme.py) turns off.
 FROM ghcr.io/nextcloud-releases/aio-nextcloud:20261029_150718@sha256:4e955a9bd3e34d66dd2cd7a30ad0c21559848fa3b9d6304b065c5a1253dbd2ac
+
+# The Nextcloud version the suite ships, which the gates read here. It comes first, so every other step edits the new
+# code, and only if its signature verifies with Nextcloud's release key, whose fingerprint upstream's Dockerfile pins
+# too; the key, https://nextcloud.com/nextcloud.asc, is in the repo, so no build asks a key server.
+ENV NEXTCLOUD_VERSION=34.0.7
+COPY server-release.sh nextcloud.asc /tmp/
+RUN set -eux; \
+    /tmp/server-release.sh "$NEXTCLOUD_VERSION" /tmp/nextcloud.asc 28806A878AE423A28372792ED75899B9A724937A /usr/src/nextcloud; \
+    chown -hR --from=root www-data:root /usr/src/nextcloud; \
+    rm /tmp/server-release.sh /tmp/nextcloud.asc
 
 RUN set -eux; \
     sed -i '/^# AIO one-click settings start/,/^# AIO one-click settings end/d' /entrypoint.sh; \
