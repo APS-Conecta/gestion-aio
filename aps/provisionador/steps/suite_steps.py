@@ -5,6 +5,8 @@ steps, which set the suite's Nextcloud settings and keep what an administrator c
 
 import json
 
+from suite import Unreachable
+
 import brand
 from steps import apps, components
 
@@ -44,7 +46,14 @@ def run(context):
         return failed
     for key, value in answers(context).items():
         suite.occ("config:app:set", "aps_suite", key, f"--value={value}")
-    suite.occ("aps_suite:steps")
+    try:
+        suite.occ("aps_suite:steps")
+    except Unreachable as failure:
+        # The suite app keeps a sentence for each step that failed: its name and the reason.
+        failed = suite.occ(
+            "config:app:get", "aps_suite", "failed", "--default-value=[]"
+        )
+        return [*json.loads(failed), str(failure), *check(context)]
     return check(context)
 
 
