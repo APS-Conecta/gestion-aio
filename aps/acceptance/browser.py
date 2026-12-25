@@ -48,6 +48,8 @@ STAGING_ROOTS = Path(__file__).with_name("letsencrypt-staging-roots.pem")
 TEST_BUILD = os.environ["TAG"].startswith("v0.0.0-ci.")
 ROOTS = STAGING_ROOTS if TEST_BUILD else None  # None: the system's roots
 AIO_DATA = "/mnt/docker-aio-config/data"  # in AIO's mastercontainer: its configuration and its other files
+# AIO's backup as its nightly job makes it, then the suite started again.
+NIGHT = "sudo docker exec --env DAILY_BACKUP=1 --env START_CONTAINERS=1 nextcloud-aio-mastercontainer /daily-backup.sh"
 NEXTCLOUD = "sudo docker exec --interactive --user www-data nextcloud-aio-nextcloud"  # runs in Nextcloud's container
 PROVISIONADOR_DATA = "/var/lib/aps-conecta/provisionador"  # on the machine: the Provisionador's state and its files
 STORED = "Antes de retirarse.txt"  # 17-install has the retired person store it first, the username as its text

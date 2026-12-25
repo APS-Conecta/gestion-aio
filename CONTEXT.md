@@ -101,8 +101,8 @@ The person who runs the install.
 
 **Repair command** (comando de reparación, `sudo aps-conecta`):
 The one command the installer leaves on the server: it says whether the suite, its address, its disks and its last
-backup are well, and offers a restart. The server keeps only its launcher; what it runs ships in the
-mastercontainer's image.
+backup are well, and offers a restart. With `disco` it prepares a new Backup disk. The server keeps only its launcher;
+what it runs ships in the mastercontainer's image.
 
 **Provisionador**:
 The single web wizard that runs the install, opened through the one-time link.
@@ -185,7 +185,10 @@ keep the files in its aps-conecta/archivos folder.
 **Backup disk** (disco de copias):
 A disk other than the system disk that the operator chose on «Almacenamiento» as the backup destination: the backup goes
 in its aps-conecta/copias folder, and the install mounts it for good, as it mounts the files disk. A USB disk may be
-one.
+one. After «Listo» the Repair command prepares another one: it offers only disks nothing uses, never the system disk, the
+Files disk or the current Backup disk, uses a compatible format (ext4, xfs or btrfs) as it is, and erases any other disk
+only after it showed what the disk holds and the person typed its name. It mounts the disk the same way and moves the
+Backup destination there; the old copies stay where they are. Only the Repair command ever formats a disk.
 
 **Backup destination** (destino de las copias):
 The one place AIO's nightly backup goes, which the operator chooses on «Almacenamiento» until the install's «Listo»:
@@ -194,7 +197,7 @@ repository on another computer over SSH, the establishment's own or a Borg hosti
 a server where no other disk may hold it, one drive being one disk, the backup folder, chosen already when the system
 disk has room for it. The install tests it before handing it to AIO, a test file written in a folder or the other
 computer reached with Borg, and warns when it sits on the files disk's drive. After «Listo», an upgrade included, AIO's
-page owns it.
+page owns it, and the Repair command moves it to another disk.
 
 **Backup folder** (carpeta de copias de seguridad):
 `/var/backups/aps-conecta` on the server: the backup destination on the system disk.

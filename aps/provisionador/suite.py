@@ -30,12 +30,14 @@ browser's texts.
 """
 
 import base64
+import contextlib
 import html
 import http.client
 import io
 import json
 import os
 import re
+import shutil
 import socket
 import ssl
 import subprocess
@@ -75,6 +77,7 @@ MOUNT_FAILED = (
     "No se pudo montar el disco {} en {}. Revisa que siga conectado y presiona «Reintentar»; si vuelve a "
     "ocurrir, contacta a APS Conecta."
 )
+UNMOUNT_FAILED = "El disco {} sigue montado en {}. Pide ayuda a APS Conecta."
 REMOTE = {  # why another computer can't take AIO's backup, as Borg and SSH answer it
     "unreachable": (
         "El otro computador no responde por SSH en {host}, puerto {port}. Revisa su nombre o dirección, su "
@@ -271,6 +274,7 @@ NOT_FILESYSTEMS = {
 # is written to the disk.
 READ_ONLY = {"ext4": "ro,noload", "xfs": "ro,norecovery", "btrfs": "ro,nologreplay"}
 MOUNTS = "/mnt/aps-conecta"  # where a disk the port mounts for good is mounted, under its filesystem's UUID
+FSTAB = Path("/etc/fstab")  # what the server mounts at boot
 HIDDEN = "***REMOVED SENSITIVE VALUE***"  # what occ config:list shows of a value Nextcloud counts as sensitive
 # How AIO's start answer ends once every container started (DockerController::getStreamingResponseHtmlEnd); when one
 # fails, it stops short or Slim's error page follows.
@@ -591,31 +595,49 @@ def space(folder):
     }
 
 
-def unmounted_free(device, filesystem):
-    """The free space of a Linux filesystem nobody has mounted, through a read-only mount that replays no journal, in a
-    temporary folder, unmounted at once; None for any other filesystem, or when the mount fails. The folder goes only
-    once it is empty again: rmdir never reaches into a disk still mounted there."""
-    if filesystem not in READ_ONLY:
-        return None
+@contextlib.contextmanager
+def read_only(device, filesystem, options):
+    """A temporary folder where the filesystem nobody has mounted is mounted read-only, unmounted at once afterwards; None
+    when the mount fails. The folder goes only once it is empty again: rmdir never reaches into a disk still mounted
+    there."""
     folder = tempfile.mkdtemp(prefix="aps-disk-")
     try:
         mount = subprocess.run(
-            ["mount", "-t", filesystem, "-o", READ_ONLY[filesystem], device, folder],
+            ["mount", "-t", filesystem, "-o", options, device, folder],
             capture_output=True,
             text=True,
             timeout=60,
             check=False,
         )
         if mount.returncode != 0:
-            return None
+            yield None
+            return
         try:
-            return space(folder)["free"]
+            yield folder
         finally:
             subprocess.run(
                 ["umount", folder], capture_output=True, timeout=60, check=True
             )
     finally:
         os.rmdir(folder)
+
+
+def unmounted_free(device, filesystem):
+    """The free space of a Linux filesystem nobody has mounted, through a read-only mount that replays no journal; None
+    for any other filesystem, or when the mount fails."""
+    if filesystem not in READ_ONLY:
+        return None
+    with read_only(device, filesystem, READ_ONLY[filesystem]) as folder:
+        return folder and space(folder)["free"]
+
+
+def boot_entry(disk, point):
+    """The /etc/fstab line that mounts the disk at the point, by its filesystem's UUID, at every boot: a missing disk
+    neither stops nor holds up the boot, and Docker starts after it."""
+    return (
+        f"UUID={disk['id']} {point} {disk['filesystem']} "
+        "defaults,nofail,x-systemd.device-timeout=10s,x-systemd.before=docker.service 0 2\n"
+    )
 
 
 def write_root_only(path, text):
@@ -1196,11 +1218,10 @@ class Suite:
         try:
             os.makedirs(point, exist_ok=True)
             if not disk["at_boot"]:
-                with Path("/etc/fstab").open("a", encoding="utf-8") as entries:
-                    entries.write(
-                        f"UUID={disk['id']} {point} {disk['filesystem']} "
-                        "defaults,nofail,x-systemd.device-timeout=10s,x-systemd.before=docker.service 0 2\n"
-                    )
+                with FSTAB.open("a+", encoding="utf-8") as entries:
+                    entries.seek(0)
+                    whole = entries.read()[-1:] in ("", "\n")
+                    entries.write(("" if whole else "\n") + boot_entry(disk, point))
                 host("systemctl", "daemon-reload", failed=failed)
         except OSError as error:
             print(f"mount {point}: {error}", file=sys.stderr)
@@ -1209,6 +1230,28 @@ class Suite:
             host("chattr", "+i", point, failed=failed)
             host("mount", point, failed=failed)
         return point
+
+    @staticmethod
+    def unmount(disk, point):
+        """Undo `mount` of a disk that had no boot entry: unmounted, its entry gone, and its empty mount point too."""
+        failed = UNMOUNT_FAILED.format(disk["device"], point)
+        if os.path.ismount(point):
+            host("umount", point, failed=failed)
+        entries = FSTAB.with_name("fstab.aps-conecta")
+        try:
+            shutil.copy2(FSTAB, entries)
+            entries.write_text(
+                FSTAB.read_text(encoding="utf-8").replace(boot_entry(disk, point), ""),
+                encoding="utf-8",
+            )
+            os.replace(entries, FSTAB)
+        except OSError as error:
+            print(f"unmount {point}: {error}", file=sys.stderr)
+            raise Unreachable(failed) from error
+        host("systemctl", "daemon-reload", failed=failed)
+        host("chattr", "-i", point, failed=failed)
+        with contextlib.suppress(OSError):
+            os.rmdir(point)
 
     @staticmethod
     def files_folder():

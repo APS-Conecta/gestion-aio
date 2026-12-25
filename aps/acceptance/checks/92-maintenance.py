@@ -16,12 +16,11 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from browser import chromium, machine, suite_name, tls
+from browser import NIGHT, chromium, machine, suite_name, tls
 
 evidence = Path(os.environ["EVIDENCE"])
 name = suite_name()
 suite = f"https://{name}"
-NIGHT = "sudo docker exec --env DAILY_BACKUP=1 --env START_CONTAINERS=1 nextcloud-aio-mastercontainer /daily-backup.sh"
 MAINTENANCE = "En mantenimiento"
 FAILED = "La suite no pudo volver a iniciar"
 STARTED = "sudo docker inspect --format '{{.State.StartedAt}}' nextcloud-aio-caddy"

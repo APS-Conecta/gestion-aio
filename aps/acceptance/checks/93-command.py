@@ -5,7 +5,6 @@
 under way, it explains and changes nothing; with Nextcloud stopped, and then the mastercontainer, it names what is
 down, restarts it after a yes and the suite answers again; the same with the server's internet cut."""
 
-import os
 import subprocess
 import sys
 import time
@@ -15,8 +14,8 @@ from pathlib import Path
 sys.path[:0] = [str(Path(__file__).resolve().parents[1])]
 from browser import machine, suite_name, tls
 
-COMMAND = "sudo aps-conecta"
-MASTER = "nextcloud-aio-mastercontainer"
+from command import COMMAND, MASTER, expect, run
+
 LOCK = "/mnt/docker-aio-config/data/daily_backup_running"
 ANSWERS_WITHIN = (
     300  # seconds for the suite to answer the runner once the command says it does
@@ -29,28 +28,10 @@ CUT = (
 )
 
 
-def run(command, answer=""):
-    """The exit code and the output of one command line on the machine."""
-    r = subprocess.run(
-        [os.environ["MACHINE"], command],
-        input=answer,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    return r.returncode, r.stdout + r.stderr
-
-
 def started():
     return machine(
         "sudo docker ps --all --quiet | xargs sudo docker inspect --format '{{.Name}} {{.State.StartedAt}}' | sort"
     )
-
-
-def expect(code, out, wanted, *said):
-    print(out)
-    if code != wanted or any(s not in out for s in said):
-        sys.exit(f"exit {code}, not {wanted}, or missing from the output: {said}")
 
 
 def answers():

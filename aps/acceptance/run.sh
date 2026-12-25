@@ -39,6 +39,7 @@
 #   BACKUP_SSH_HOST, BACKUP_SSH_USER, BACKUP_SSH_FOLDER
 #                  another computer for the backup: the runner, at the shared network's address, with Borg and that user,
 #                  whose folder does not exist yet; the check that chooses it adds AIO's key to its authorized_keys
+#   QMP            the VM's QEMU control socket, host:port on the runner, through which 94-disk connects more disks
 #   KEPT           on the upgrade path only, a JSON file of where the previous release keeps the suite's data
 #                  (browser.py's layout), as it stood before the upgrade: 18-upgrade finds it unchanged after the night
 #   JOB       the workflow's job, acceptance or restore, which names a test build's centre (centre.py)
@@ -78,7 +79,8 @@ if [ "${2:-}" = restore ]; then restore=yes; else previous="${2:-}"; fi
 cd "$(git rev-parse --show-toplevel)"
 work="$RUNNER_TEMP/acceptance"
 mkdir -p "$work/evidence" "$work/hardware"
-export TAG="$1" ADDRESS=192.168.77.10 MACHINE="$work/machine" CONSOLE="$work/console.txt" DATA_LABEL=datos
+export TAG="$1" ADDRESS=192.168.77.10 MACHINE="$work/machine" CONSOLE="$work/console.txt" DATA_LABEL=datos \
+  QMP=127.0.0.1:4444
 export COMMAND="curl -fsSL https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/install.sh | sudo bash"
 one_command() { # <tag>: the one command of that release, as the manual prints it
   export COMMAND="curl -fsSL https://github.com/$GITHUB_REPOSITORY/releases/download/$1/install.sh | sudo bash"
@@ -227,7 +229,7 @@ boot() { # <serial log>: a fresh Debian 12 VM at $ADDRESS, from a new system dis
     -drive "file=$work/disk.qcow2,if=virtio,format=qcow2" -drive "file=$work/seed.img,if=virtio,format=raw" \
     -drive "file=$work/data.img,if=virtio,format=raw" \
     -netdev tap,id=lan,ifname=aps0,script=no,downscript=no -device virtio-net-pci,netdev=lan,mac=52:54:00:12:34:56 \
-    -display none -serial "file:$work/evidence/$1" -pidfile "$work/vm.pid" -daemonize
+    -qmp "tcp:$QMP,server=on,wait=off" -display none -serial "file:$work/evidence/$1" -pidfile "$work/vm.pid" -daemonize
   for _ in $(seq 60); do "$MACHINE" true 2> /dev/null && break; sleep 5; done
   "$MACHINE" 'sudo cloud-init status --wait' > /dev/null
   # shellcheck disable=SC2016 # expands on the VM
