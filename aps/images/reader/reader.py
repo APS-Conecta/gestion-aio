@@ -11,8 +11,8 @@ answers 200 and one of
 or 4xx for a request it does not take, and 503 while its parser is not there; both carry {"error": why}.
 
 The same image runs as two containers that share the folder WORK and nothing else (docs/adr/0008):
-  reader.py supervisor   answers on the network and never opens what it receives
-  reader.py parser       opens it, in a child process it can end, and needs no network
+  READER_PART=supervisor   answers on the network and never opens what it receives
+  READER_PART=parser       opens it, in a child process it can end, and needs no network
 A job is three names in WORK: <id>.file, <id>.request (last, so it is only seen whole) and <id>.answer. One job at a
 time; WORK is empty between jobs. Neither prints a document's text or name."""
 
@@ -278,4 +278,4 @@ def parser():
 
 
 if __name__ == "__main__":
-    {"supervisor": supervisor, "parser": parser}[sys.argv[1]]()
+    {"supervisor": supervisor, "parser": parser}[os.environ["READER_PART"]]()

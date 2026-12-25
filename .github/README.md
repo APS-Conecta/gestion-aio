@@ -30,7 +30,7 @@ gestion-aio/
 ├── Containers/                imágenes de los contenedores de AIO
 ├── app/                       aplicación de Nextcloud del original con el enlace de acceso a AIO
 ├── aps/                       la capa APS: arranque, Provisionador, compuertas, servicio de nombres, marca, tema y publicación
-├── community-containers/      contenedores comunitarios de AIO; APS agrega ollama y speech
+├── community-containers/      contenedores comunitarios de AIO; APS agrega ollama, speech y reader
 ├── docs/                      ADR y guías para agentes, en inglés
 ├── manual-install/            instalación manual con Docker Compose, del original
 ├── nextcloud-aio-helm-chart/  chart de Helm, del original

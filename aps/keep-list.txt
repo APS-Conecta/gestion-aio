@@ -26,6 +26,7 @@ CONTRIBUTING.md removed: upstream's contributing guide gives way to the org's Co
 .github/workflows/watchtower-update.yml adds explicit least-privilege workflow permissions to satisfy code-scanning policy
 community-containers/ollama/ «IA»: Ollama, pinned by digest, one request at a time under the memory cap the Provisionador derives, serving the Model's 8192-token context, with the GPU AIO's switches pass
 community-containers/speech/ «IA»: the Speech model, our own image each release pins beside Ollama's, CPU only with its threads capped and under the memory cap the Provisionador derives, on servers with 14 GiB or more; no volume of its own to back up
+community-containers/reader/ «IA»: the reader, our own image each release pins, as two containers that share a scratch volume nothing backs up: the supervisor on the suite's network and the parser, which opens the files, with none; 1 GiB between both
 community-containers/caddy/caddy.json the reverse proxy is our thin Caddy image, pinned per release, with the name service's acme-dns credential and the ACME directory; Spanish display name; with it comes the address container, our own image each release pins, which publishes the server's inside address every 10 minutes with that credential, so any list of AIO's with Caddy, an older backup's too, starts it
 Containers/mastercontainer/acme.Caddyfile the suite's token-checked routes are answered 404 on published port 8443 too
 Containers/mastercontainer/Dockerfile the image ships what «sudo aps-conecta» runs (aps/command/), with the Provisionador's rules for disks and its SSH tunnel recipe, and the tool that lists an NTFS disk's files
@@ -36,7 +37,7 @@ Containers/mastercontainer/headers.Caddyfile AIO's page serves its own fonts: it
 Containers/mastercontainer/internal.Caddyfile AIO's page on port 8080 presents the suite's own certificate under the suite's name, where HSTS refuses a self-signed one; the suite's token-checked routes on a private plain-HTTP listener, and not on port 8080; its log leaves out the sign-in link's token
 php/domain-validator.php hands that Caddy the suite's certificate, which the Caddy front keeps renewed
 php/containers.json official images pinned by digest to upstream v14.4.3's set; Nextcloud and Borg are our thin images; Spanish display names
-php/containers-schema.json an image_tag may be a sha256 digest pin; a memory_limit caps a container's memory
+php/containers-schema.json an image_tag may be a sha256 digest pin; a memory_limit caps a container's memory; an internal_port of none asks for no network
 php/src/Container/Container.php a container carries its memory_limit
 php/src/ContainerDefinitionFetcher.php a container definition's memory_limit is read
 Containers/mastercontainer/daily-backup.sh the night updates only after its own good backup: the mastercontainer update and the image pulls follow it, and a failed one starts the images the suite ran, or pulls the ones the mastercontainer names when that start fails; each wait for a suite that does not answer ends after an hour, or after six while Nextcloud updates itself; a suite that does not come back is restarted once (suite-back.sh), lost-card.sh and the repair command never stop or start it at the same time, and the release before the update is recorded (release-before.sh)
@@ -60,7 +61,7 @@ php/src/Cron/CheckFreeDiskSpace.php AIO's notifications in Spanish, naming «APS
 php/src/Cron/OutdatedNotification.php AIO's notifications in Spanish, naming «APS Conecta Gestión»
 php/src/Cron/UpdateNotification.php AIO's notifications in Spanish, naming «APS Conecta Gestión»
 php/src/Data/ConfigurationManager.php Spanish «APS Conecta Gestión» text on AIO's page
-php/src/Docker/DockerActionManager.php an image_tag that is a sha256 digest is requested as image@digest; a memory_limit, once its placeholder is resolved, caps the container's memory; Spanish «APS Conecta Gestión» text on AIO's page; inside the suite the domain resolves to its reverse proxy; the Caddy front stays up through AIO's night and stops only for its own image update; a container Docker refuses with the server's graphics card runs without it
+php/src/Docker/DockerActionManager.php an image_tag that is a sha256 digest is requested as image@digest; a memory_limit, once its placeholder is resolved, caps the container's memory; a container whose internal_port is none gets no network; Spanish «APS Conecta Gestión» text on AIO's page; inside the suite the domain resolves to its reverse proxy; the Caddy front stays up through AIO's night and stops only for its own image update; a container Docker refuses with the server's graphics card runs without it
 php/templates/already-installed.twig Spanish «APS Conecta Gestión» text on AIO's page
 php/templates/components/container-state.twig Spanish «APS Conecta Gestión» text on AIO's page
 php/templates/containers.twig Spanish «APS Conecta Gestión» text on AIO's page; upstream's switch for the unused Nextcloud major upgrade turned off
