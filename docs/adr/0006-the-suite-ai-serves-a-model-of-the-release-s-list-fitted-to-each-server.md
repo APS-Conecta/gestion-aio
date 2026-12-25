@@ -55,6 +55,11 @@ ruling of 2026-11-10, ADR 0002): the list is built from each Model's published r
   alone that Ollama leaves on the processor, or that does not answer, gives way to the Model in use when the processor
   can run it, also off the list (#515), and otherwise to the one preselected there, and the log says why. «Revisar» marks AMD and
   Intel «sin probar» until a real card has run it, and names an NVIDIA card that lacks its driver or its toolkit.
+- A server that loses its card does not wait for an upgrade: at each boot the unit `aps-model.service` runs the installed
+  Provisionador's `fit-model`, which applies the step's rule to the Model in use (#516). E2B takes the place of one that
+  only the card could hold once it is there and answers, trying again until there is internet to download it, and the
+  administrators get one notification. The old Model stays in Ollama until the step's next run, so a run that already
+  asked it gets its answer. A card that comes back changes nothing.
 - Qwen 3.5 9B and Gemma 4 12B are listed for GPU servers with no automated check (the owner's ruling).
 
 ## Considered Options

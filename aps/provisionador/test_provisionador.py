@@ -6805,6 +6805,174 @@ class LocalAI(UpgradeTest):
         self.until("done")
         self.assertEqual(self.connector_model(), threaded(PIN["model"]))
 
+    def boot(self, gpu=None, waits=lambda: None):
+        """The server boots with this GPU, or none, and its unit runs to the end; `waits` runs at each of its waits."""
+        self.suite.found_gpu = gpu
+        with (
+            mock.patch("provisionador.time.sleep", side_effect=lambda _: waits()),
+            mock.patch("sys.stderr", io.StringIO()),
+        ):
+            self.assertEqual(command(self.suite, "fit-model"), 0)
+
+    def on_the_card(self, **holds):
+        """«IA» on, with a Model that only the server's card runs; `holds`, what else Ollama has."""
+        self.suite.found_gpu = nvidia(8)
+        self.on(memory_gib=16, model=GPU_ONLY["model"])
+        self.suite.pulled |= holds
+        self.suite.pulls.clear()
+
+    def test_a_boot_without_the_card_leaves_ia_a_model_the_processor_runs_and_tells_the_administrators_once(
+        self,
+    ):
+        for name, gpu, holds in (
+            ("no card, nothing to download", None, {PIN["model"]: PIN["digest"]}),
+            ("no driver", {"vendor": "nvidia-unready", "memory_gib": 0}, {}),
+        ):
+            with self.subTest(name):
+                self.stop()
+                self.setUp()
+                self.on_the_card(**holds)
+                connector = self.suite.apps["integration_openai"]
+                connector["request_timeout"] = "1200"  # an administrator's own
+                before = dict(connector)
+                self.boot(gpu)
+                self.assertEqual(
+                    connector,
+                    before | {"default_completion_model_id": threaded(PIN["model"])},
+                )
+                self.assertEqual(self.suite.pulls, [] if holds else [PIN["model"]])
+                # what a run asked before the change is still answered
+                self.assertIn(threaded(GPU_ONLY["model"]), self.suite.pulled)
+                ((_, message),) = self.suite.notified
+                self.assertIn(f"pasa a usar {PIN['name']}", message)
+                self.assertIn(GPU_ONLY["name"], message)
+                self.assertEqual("descargar" in message, not holds, message)
+                self.boot(gpu)
+                self.boot(nvidia(8))  # the card came back
+                self.assertEqual(self.connector_model(), threaded(PIN["model"]))
+                self.assertEqual(len(self.suite.notified), 1)
+                self.closed_and_upgraded()  # the step's next run
+                self.assertEqual(self.connector_model(), threaded(PIN["model"]))
+                self.assertEqual(
+                    set(self.suite.pulled), {PIN["model"], threaded(PIN["model"])}
+                )
+
+    def test_without_internet_the_old_model_stays_until_the_other_one_is_there_and_answers(
+        self,
+    ):
+        self.on_the_card()
+        self.suite.down = {"nextcloud"}  # the suite is still starting
+        self.suite.pull_failures = 2 * local_ai.PULL_TRIES
+        self.suite.mute = {threaded(PIN["model"])}
+        seen = []
+
+        def waits():
+            seen.append((self.connector_model(), len(self.suite.notified)))
+            if len(seen) == 3:
+                self.suite.down = set()
+            if self.suite.pulls and not self.suite.pull_failures:
+                self.suite.mute = set()
+
+        self.boot(waits=waits)
+        self.assertEqual({model for model, _ in seen}, {threaded(GPU_ONLY["model"])})
+        self.assertEqual([told for _, told in seen[:4]], [0, 0, 0, 1])
+        self.assertGreater(len(seen), 2 * local_ai.PULL_TRIES)
+        self.assertEqual(
+            self.suite.mute, set(), "it did not wait for the new one's answer"
+        )
+        self.assertEqual(self.connector_model(), threaded(PIN["model"]))
+        self.assertEqual(len(self.suite.notified), 1)
+
+    def test_a_notice_nextcloud_refuses_does_not_keep_ia_on_the_lost_card(self):
+        self.on_the_card()
+        with mock.patch.object(
+            self.suite, "notify", side_effect=provisionador.Unreachable("no")
+        ):
+            self.boot()
+        self.assertEqual(self.connector_model(), threaded(PIN["model"]))
+
+    def test_a_connector_an_admin_changes_during_the_download_stays_as_they_left_it(
+        self,
+    ):
+        for name, change in (
+            ("another Model", {"default_completion_model_id": threaded(E4B["model"])}),
+            ("another server's same tag", {"url": "https://otra.example/v1"}),
+            (
+                "another server",
+                {
+                    "url": "https://otra.example/v1",
+                    "default_completion_model_id": "otro",
+                },
+            ),
+        ):
+            with self.subTest(name):
+                self.stop()
+                self.setUp()
+                self.on_the_card()
+                connector = self.suite.apps["integration_openai"]
+                left, pull = connector | change, self.suite.pull
+
+                def changed(*args, pull=pull, connector=connector, change=change):
+                    pull(*args)
+                    connector.update(change)
+
+                self.suite.pull = changed
+                self.boot()
+                self.assertEqual(self.suite.pulls, [PIN["model"]])
+                self.assertEqual(connector, left)
+
+    def test_a_suite_that_goes_down_at_the_notice_tells_the_administrators_once_it_is_back(
+        self,
+    ):
+        self.on_the_card()
+        notify = self.suite.notify
+
+        def goes_down(*args):
+            self.suite.notify = notify
+            self.suite.down = {"nextcloud"}
+            notify(*args)
+
+        self.suite.notify = goes_down
+        self.boot(waits=lambda: self.suite.down.clear())
+        self.assertEqual(self.connector_model(), threaded(PIN["model"]))
+        ((_, message),) = self.suite.notified
+        self.assertNotIn("descargar", message)  # it is there by then
+
+    def test_a_boot_changes_no_model_but_one_that_only_a_lost_card_held(self):
+        def elsewhere():
+            self.suite.apps["integration_openai"]["url"] = "https://otra.example/v1"
+
+        def no_model():
+            self.admin_picks("")
+
+        def turned_off():
+            self.suite.switch_ollama(None)
+
+        def off_the_list():
+            self.admin_picks(threaded("otro:7b"))
+            self.suite.pulled["otro:7b"] = "sha256:" + "7" * 64
+            self.suite.model_needs["otro:7b"] = 7
+
+        for name, model, gpu, change in (
+            ("the processor runs it", E4B, None, lambda: None),
+            ("the processor runs it, off the list", E4B, None, off_the_list),
+            ("the card is there", GPU_ONLY, nvidia(8), lambda: None),
+            ("the connector is not on this server", GPU_ONLY, None, elsewhere),
+            ("the connector names no Model", GPU_ONLY, None, no_model),
+            ("«IA» is off", GPU_ONLY, None, turned_off),
+        ):
+            with self.subTest(name):
+                self.stop()
+                self.setUp()
+                self.suite.found_gpu = nvidia(8)
+                self.on(memory_gib=16, model=model["model"])
+                change()
+                before, held = json.dumps(self.suite.apps), dict(self.suite.pulled)
+                self.boot(gpu)
+                self.assertEqual(json.dumps(self.suite.apps), before)
+                self.assertEqual(self.suite.pulled, held)
+                self.assertEqual(self.suite.notified, [])
+
     def test_an_engine_that_does_not_answer_the_end_check_is_said_so(self):
         self.on(memory_gib=16)
         check = local_ai.check
