@@ -436,7 +436,7 @@ class Provisionador:
         gpu = self.suite.gpu()
         shown = {
             "chosen": bool(state.get("ai")),
-            "gpu": local_ai.FOUND[gpu],
+            "gpu": local_ai.FOUND[local_ai.vendor(gpu)],
             "fits": local_ai.fits(hardware),
         }
         if shown["fits"]:

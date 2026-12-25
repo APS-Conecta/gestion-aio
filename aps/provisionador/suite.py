@@ -30,6 +30,7 @@ browser's texts.
 """
 
 import base64
+import contextlib
 import html
 import http.client
 import io
@@ -242,6 +243,63 @@ def cgroup_limit():
     return None
 
 
+def kernel_text(path):
+    """What the kernel says in a file of its own, or "" when it has none."""
+    try:
+        return path.read_text(encoding="ascii").strip()
+    except (OSError, ValueError):
+        return ""
+
+
+def nvidia_ready():
+    """Whether Docker reaches the server's NVIDIA GPU: its driver is loaded and the NVIDIA Container Toolkit's runtime is
+    there."""
+    if not NVIDIA_DEVICE.exists():
+        return False
+    try:
+        info = subprocess.run(
+            ["docker", "info", "--format", "{{json .Runtimes}}"],
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=False,
+        )
+        return "nvidia" in json.loads(info.stdout or "{}")
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        return False
+
+
+def nvidia_memory_gib():
+    """The memory of the server's first NVIDIA GPU, the one AIO gives, as its driver reports it, or 0 when it reports
+    none."""
+    with contextlib.suppress(
+        OSError, ValueError, IndexError, subprocess.SubprocessError
+    ):
+        query = subprocess.run(
+            ["nvidia-smi", "--query-gpu=memory.total", "--format=csv,noheader,nounits"],
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=True,
+        )
+        return math.ceil(int(query.stdout.split()[0]) / 1024)
+    return 0
+
+
+def dedicated_gpus():
+    """The server's dedicated AMD and Intel GPUs, as gpu() answers one. An integrated AMD GPU is the one whose sensors
+    read the voltage it shares with the processor (in1), and an integrated Intel one sits at an address of its own.
+    AMD's memory is the kernel's figure, 0 when it gives none; the kernel gives none of Intel's."""
+    for card in DRM.glob("renderD*/device"):
+        maker = kernel_text(card / "vendor")
+        if maker == AMD_PCI and not any(card.glob("hwmon/hwmon*/in1_label")):
+            held = kernel_text(card / "mem_info_vram_total")
+            memory = math.ceil(int(held) / 2**30) if held.isdigit() else 0
+            yield {"vendor": "amd", "memory_gib": memory}
+        elif maker == INTEL_PCI and card.resolve().name != INTEL_INTEGRATED:
+            yield {"vendor": "intel", "memory_gib": 0}
+
+
 def total_memory():
     """The memory /proc/meminfo reports, in bytes, or None when it names no total."""
     for line in Path("/proc/meminfo").read_text(encoding="ascii").splitlines():
@@ -250,10 +308,12 @@ def total_memory():
     return None
 
 
-VENDORS = {
-    "0x1002": "AMD",
-    "0x8086": "Intel",
-}  # the PCI vendors whose GPUs Ollama reaches through the DRI devices
+NVIDIA_DEVICE = Path("/dev/nvidia0")  # an NVIDIA GPU, once its driver is loaded
+DRM = Path("/sys/class/drm")  # the kernel's folder of GPUs
+PCI = Path("/sys/bus/pci/devices")  # the kernel's folder of the server's cards
+NVIDIA_PCI, AMD_PCI, INTEL_PCI = "0x10de", "0x1002", "0x8086"  # the PCI vendors
+DISPLAY_CLASS = "0x03"  # a graphics card's PCI class starts so
+INTEL_INTEGRATED = "0000:00:02.0"  # the PCI address of every Intel integrated GPU
 # The folder whose filesystem is the system disk: Docker's storage, or /var/lib before Docker exists, as the bootstrap's
 # disk check reads it.
 DOCKER_STORAGE = ("/var/lib/docker", "/var/lib")
@@ -1021,29 +1081,21 @@ class Suite:
 
     @staticmethod
     def gpu():
-        """The GPU of this server that Ollama can use: "nvidia" for an NVIDIA one that Docker reaches through the
-        NVIDIA Container Toolkit's runtime, "dri" for an AMD or Intel one's render device, which the bootstrap hands
-        to AIO, and None for none, so the CPU."""
-        if Path("/dev/nvidia0").exists():
-            try:
-                info = subprocess.run(
-                    ["docker", "info", "--format", "{{json .Runtimes}}"],
-                    capture_output=True,
-                    text=True,
-                    timeout=30,
-                    check=False,
-                )
-                if "nvidia" in json.loads(info.stdout or "{}"):
-                    return "nvidia"
-            except (OSError, ValueError, subprocess.TimeoutExpired):
-                pass
-        devices = Path("/sys/class/drm").glob("renderD*/device/vendor")
-        return (
-            "dri"
-            if {path.read_text(encoding="ascii").strip() for path in devices}
-            & VENDORS.keys()
-            else None
-        )
+        """The dedicated GPU of this server that the engine is given, as its vendor and its own memory in GiB, which
+        the Models are sized to, 0 when it cannot be read: "nvidia" for one that Docker reaches, "amd" or "intel" for
+        one with a render device, which the bootstrap hands to AIO, and "nvidia-unready" for an NVIDIA card that
+        Docker does not reach, which the engine goes without. None for no such card: the CPU, integrated graphics
+        included. Whether Ollama uses the one it is given is its own to decide."""
+        if nvidia_ready():
+            return {"vendor": "nvidia", "memory_gib": nvidia_memory_gib()}
+        if found := list(dedicated_gpus()):
+            return max(found, key=lambda gpu: gpu["memory_gib"])
+        for card in PCI.glob("*"):
+            if kernel_text(card / "vendor") == NVIDIA_PCI and kernel_text(
+                card / "class"
+            ).startswith(DISPLAY_CLASS):
+                return {"vendor": "nvidia-unready", "memory_gib": 0}
+        return None
 
     @staticmethod
     def disks():
@@ -1282,9 +1334,9 @@ class Suite:
                 time.sleep(5)
 
     def switch_ollama(self, settings):
-        """«IA»'s container on, with these settings, the GPU found ("gpu") and the memory cap ("memory_gib"),
-        or, with None, off: it stops and AIO no longer runs it, and its volume, with the models, stays. AIO's own code
-        pulls its pinned image, which can take minutes."""
+        """«IA»'s container on, with these settings, the vendor of the GPU found ("gpu") and the memory cap
+        ("memory_gib"), or, with None, off: it stops and AIO no longer runs it, and its volume, with the models, stays.
+        AIO's own code pulls its pinned image, which can take minutes."""
         on = settings is not None
         self.mastercontainer(
             "php",
@@ -1321,11 +1373,12 @@ class Suite:
             timeout=30 * 60,
         )
 
-    def _held_models(self):
-        """The models Ollama holds, as its API lists them; Unreachable while it does not answer."""
+    def _held_models(self, path="tags"):
+        """The models Ollama holds, or with "ps" those it has loaded, as its API lists them; Unreachable while it does
+        not answer."""
         listed = self.execute(
             NEXTCLOUD,
-            ("curl", "-fsS", "--max-time", "20", OLLAMA_API + "tags"),
+            ("curl", "-fsS", "--max-time", "20", OLLAMA_API + path),
             failed=OLLAMA_FAILED.format("responder"),
         )
         return json.loads(listed)["models"]
@@ -1342,6 +1395,16 @@ class Suite:
         need the list states."""
         sizes = {held["name"]: held["size"] for held in self._held_models()}
         return math.ceil(sizes[model] / 2**30)
+
+    def on_gpu(self, model):
+        """How much of a loaded model Ollama has on the GPU: "all", "part" or "none", as `ollama ps` reads the same
+        figures; Unreachable while it does not answer or has not loaded it."""
+        for loaded in self._held_models("ps"):
+            if loaded["name"] == model:
+                if not loaded["size_vram"]:
+                    return "none"
+                return "all" if loaded["size_vram"] == loaded["size"] else "part"
+        raise Unreachable(OLLAMA_FAILED.format(f"cargar el modelo {model}"))
 
     def _ask_ollama(self, method, path, body, doing, wait=60):
         """Ollama's API at `path`, with the JSON body; Unreachable, naming what «IA» was `doing`, when it refuses or
@@ -1741,7 +1804,8 @@ class FakeSuite:
         # install.sh's floors (Recording tests) and a CPU the Model needs («IA» tests); "limit_gib", which a
         # test may set, is the container's cgroup limit, which the port reads beside /proc/meminfo and the physical
         # pages and takes the least of
-        self.found_gpu = None  # the GPU the server offers Ollama: "nvidia", "dri" (AMD or Intel) or None, the CPU
+        self.found_gpu = None  # the dedicated GPU the server offers Ollama, as gpu() answers it, or None, the CPU
+        self.placed = "none"  # how much of the Model Ollama has on the GPU, as on_gpu() answers it, None unknown
         self.found_disks = [
             dict(self.SYSTEM_DISK)
         ]  # the server's disks, as the suite port reads them
@@ -1970,6 +2034,12 @@ class FakeSuite:
         self._ollama_answers()
         if model in self.mute or model not in self.pulled:
             raise Unreachable(OLLAMA_FAILED.format(f"responder con el modelo {model}"))
+
+    def on_gpu(self, model):
+        self._ollama_answers()
+        if self.placed is None:
+            raise Unreachable(OLLAMA_FAILED.format(f"cargar el modelo {model}"))
+        return self.placed
 
     def remove_model(self, model):
         self._ollama_answers()
