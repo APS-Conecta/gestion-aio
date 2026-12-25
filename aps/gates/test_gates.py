@@ -826,9 +826,7 @@ class StoreGate(unittest.TestCase):
     def test_an_image_that_names_no_nextcloud_version_fails(self):
         code, out = self.gate(self.MANIFEST, [], self.PINS, image="FROM scratch\n")
         self.assertEqual(code, 1, out)
-        self.assertIn(
-            "aps/images/nextcloud/Dockerfile names no Nextcloud version", out
-        )
+        self.assertIn("aps/images/nextcloud/Dockerfile names no Nextcloud version", out)
 
 
 class ServerRelease(unittest.TestCase):
