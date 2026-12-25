@@ -6429,6 +6429,126 @@ class LocalAI(UpgradeTest):
         self.assertIn(local_ai.READY.format(E4B["model"]), self.texts(install))
         self.assertEqual(self.given_way(install), [])
 
+    def marked(self):
+        """The Models «Revisar» marks, by their tag."""
+        ai = self.browser.get("/api/state")[1]["ai"]
+        return [m["model"] for m in ai["models"] if m["picked"]]
+
+    def pick(self, model):
+        """Another Model picked on «Revisar» once «Instalar» was pressed, through to the run's end."""
+        self.assertEqual(
+            self.browser.request("POST", "/api/ai", {"model": model})[0], 200
+        )
+        return self.until("done")
+
+    def test_at_an_upgrade_revisar_marks_the_model_in_use_and_picking_the_biggest_changes_it(
+        self,
+    ):
+        """While the upgrade runs too, from before the suite stopped."""
+        self.on(memory_gib=16)
+        self.suite.found_gpu = nvidia(8)
+        reached, go, start = threading.Event(), threading.Event(), local_ai.start
+
+        def held(*args):
+            reached.set()
+            go.wait(10)
+            start(*args)
+
+        self.assertEqual(self.close()[0], 200)
+        self.stop()
+        with mock.patch.object(local_ai, "start", held):
+            self.upgrading()
+            self.assertTrue(reached.wait(10))
+            during = self.marked()
+            go.set()
+            self.until("done")
+        self.assertEqual(during, [PIN["model"]])
+        self.assertEqual(self.marked(), [PIN["model"]])
+        self.pick(PIN["model"])  # the marked one: nothing to change
+        self.assertEqual(self.suite.pulls, [PIN["model"]])
+        self.assertEqual(self.connector_model(), threaded(PIN["model"]))
+        self.pick(GPU_ONLY["model"])
+        self.assertEqual(self.connector_model(), threaded(GPU_ONLY["model"]))
+        self.assertEqual(self.marked(), [GPU_ONLY["model"]])
+
+    def test_revisar_marks_the_model_an_admin_switched_to_on_ias_page(self):
+        self.on(memory_gib=16)
+        self.admin_picks(E4B["model"])
+        self.assertEqual(self.marked(), [E4B["model"]])
+        self.assertEqual(self.close()[0], 200)
+        self.stop()
+        self.suite.down = {"nextcloud"}
+        self.upgrading()  # it reads nothing: the last pick known stays
+        self.until("failed")
+        self.assertEqual(self.marked(), [PIN["model"]])
+        self.suite.down = set()
+        self.install()
+        self.until("done")
+        self.assertEqual(self.marked(), [E4B["model"]])
+        self.pick(PIN["model"])
+        self.assertEqual(self.connector_model(), threaded(PIN["model"]))
+
+    def test_revisar_marks_a_model_in_use_that_left_the_list_and_offers_the_others(
+        self,
+    ):
+        self.on(memory_gib=16, model=E4B["model"])
+        with self.without(E4B):
+            self.closed_and_upgraded()
+            models = self.browser.get("/api/state")[1]["ai"]["models"]
+            self.assertEqual(
+                [(m["model"], m["download_gb"], m["picked"]) for m in models],
+                [
+                    (PIN["model"], PIN["download_gb"], False),
+                    (E4B["model"], None, True),
+                ],
+            )
+            self.assertEqual(models[1]["name"], E4B["model"])
+            self.pick(PIN["model"])
+            self.assertEqual(self.connector_model(), threaded(PIN["model"]))
+            self.assertEqual(self.marked(), [PIN["model"]])
+
+    def test_revisar_marks_a_pick_that_is_still_to_be_written(self):
+        self.on(memory_gib=16)
+        self.suite.pull_failures = local_ai.PULL_TRIES
+        with mock.patch.object(local_ai, "PULL_PAUSE", 0):
+            self.browser.request("POST", "/api/ai", {"model": E4B["model"]})
+            self.until("failed")
+        self.assertEqual(self.connector_model(), threaded(PIN["model"]))
+        self.assertEqual(self.marked(), [E4B["model"]])
+        self.install()
+        self.until("done")
+        self.assertEqual(self.connector_model(), threaded(E4B["model"]))
+
+    def test_a_model_off_the_list_stays_when_the_pick_needs_a_gpu_that_ollama_does_not_use(
+        self,
+    ):
+        """While the processor can run it: beside it, the server's memory has no room for a bigger one."""
+        for need, left in ((E4B["memory_gib"], E4B["model"]), (9, PIN["model"])):
+            with self.subTest(need):
+                self.stop()
+                self.setUp()
+                self.suite.found_gpu = nvidia(9)
+                self.on(memory_gib=16, model=E4B["model"])
+                self.suite.model_needs[E4B["model"]] = need
+                with self.without(E4B):
+                    self.closed_and_upgraded()
+                    self.suite.placed = "none"
+                    install = self.pick("qwen3.5:9b")  # for a GPU alone, too
+                self.assertEqual(self.steps(install)["IA"], ("green", None))
+                self.assertEqual(self.connector_model(), threaded(left))
+                self.assertEqual(set(self.suite.pulled), {left, threaded(left)})
+                self.assertEqual(
+                    self.suite.apps[IA_APP]["off_list_model"],
+                    left if left == E4B["model"] else "",
+                )
+                self.assertIn(
+                    local_ai.UNUSED_GPU.format(
+                        "Qwen 3.5 9B", left if left == E4B["model"] else PIN["name"]
+                    )
+                    + local_ai.USE_THE_GPU,
+                    self.texts(install),
+                )
+
     def test_turning_it_off_and_on_again_keeps_the_model_the_admin_chose(self):
         self.on(memory_gib=16)
         self.admin_picks(E4B["model"])
