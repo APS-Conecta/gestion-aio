@@ -3278,6 +3278,7 @@ class BootstrapRefusals(unittest.TestCase):
                 "systemctl enable --now aps-provisionador.service": (0, ""),
                 "systemctl disable --now aps-address.timer": (0, ""),
                 "systemctl enable --now aps-apps.timer": (0, ""),
+                "systemctl enable aps-model.service": (0, ""),
                 "python3 @DIR@/gestion/provisionador/provisionador.py link": (0, ""),
             },
             holds=(
@@ -3292,6 +3293,13 @@ class BootstrapRefusals(unittest.TestCase):
             calls,
         )
         self.assertNotIn("systemctl enable --now aps-address.timer", calls)
+        self.assertEqual(calls.count("systemctl enable aps-model.service"), 1, out)
+        unit = (self.server / "units/aps-model.service").read_text(encoding="utf-8")
+        for line in (
+            f"ExecStart=/usr/bin/python3 {self.server}/gestion/provisionador/provisionador.py fit-model",
+            "WantedBy=multi-user.target",
+        ):
+            self.assertIn(line, unit.splitlines())
 
     def test_a_server_whose_release_is_unknown_retakes_the_installation(self):
         _code, out, calls, _made = self.bootstrap(
