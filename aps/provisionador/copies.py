@@ -25,18 +25,6 @@ NAME = re.compile(
 )  # in UTC
 ADDRESS = re.compile(r"[a-z0-9.-]{1,253}")
 MOST = 366  # copies listed, newest first: more than AIO's retention keeps
-# The first and the last Nextcloud major a copy may bring. AIO starts a restored suite on the copy's own Nextcloud, and
-# this release's Suite app, which goes into it then, runs on the ones its info.xml declares.
-RUNS_ON = tuple(
-    int(
-        ElementTree.parse(
-            Path(__file__).resolve().parents[1] / "suite/appinfo/info.xml"
-        )
-        .find("dependencies/nextcloud")
-        .get(f"{end}-version")
-    )
-    for end in ("min", "max")
-)  # aps/suite, or suite/ in the bundle
 
 NO_PLACE = "Elige dónde están las copias: un disco, una carpeta de este servidor, escrita desde «/», u otro computador."
 DISK_GONE = "Ese disco ya no está en el servidor. Conéctalo y presiona «Volver a buscar discos»."
@@ -229,12 +217,21 @@ def look(folder):
         raise Unopened(LOCKED)
 
 
+def runs_on():
+    """The first and the last Nextcloud major a copy may bring. AIO starts a restored suite on the copy's own Nextcloud,
+    and this release's Suite app, which goes into it then, runs on the ones its info.xml declares (aps/suite, or suite/
+    in the bundle)."""
+    info = Path(__file__).resolve().parents[1] / "suite/appinfo/info.xml"
+    declared = ElementTree.parse(info).find("dependencies/nextcloud")
+    return int(declared.get("min-version")), int(declared.get("max-version"))
+
+
 def carried_on(version):
     """Unopened unless this release carries on a copy with that Nextcloud version."""
     if not version:
         raise Unopened(UNREADABLE)
     major = int(version.partition(".")[0])
-    first, last = RUNS_ON
+    first, last = runs_on()
     if major < first:
         raise Unopened(TOO_OLD.format(major, first))
     if major > last:

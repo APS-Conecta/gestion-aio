@@ -8869,7 +8869,7 @@ class RestoreOntoThisServer(UpgradeTest):
     ):
         """The Suite app of this release runs on the majors its info.xml declares, and the copy's Nextcloud is the one
         that runs it first."""
-        with mock.patch.object(copies, "RUNS_ON", (34, 35)):
+        with mock.patch.object(copies, "runs_on", lambda: (34, 35)):
             for version, why in (
                 ("33.0.9", copies.TOO_OLD.format(33, 34)),
                 ("9.1.0", copies.TOO_OLD.format(9, 34)),
@@ -8888,8 +8888,8 @@ class RestoreOntoThisServer(UpgradeTest):
     def test_the_majors_this_release_runs_on_are_the_suite_apps_own(self):
         image = Path(__file__).resolve().parents[1] / "images/nextcloud/Dockerfile"
         major = int(re.search(r"NEXTCLOUD_VERSION=(\d+)", image.read_text())[1])
-        low, high = copies.RUNS_ON
-        self.assertTrue(low <= major <= high, copies.RUNS_ON)
+        low, high = copies.runs_on()
+        self.assertTrue(low <= major <= high, (low, high))
 
 
 class Resume(WizardTest):
