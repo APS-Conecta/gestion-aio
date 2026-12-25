@@ -33,7 +33,17 @@ fi
 if [ "$LOCK_FILE_PRESENT" = 0 ] || ! [ -f "/mnt/docker-aio-config/data/daily_backup_running" ]; then
     find "/mnt/docker-aio-config/session/" -mindepth 1 -delete
 fi
+# APS: the mastercontainer's update, which follows a good backup, recreates the mastercontainer, and the new one runs
+# this script again: the lock file, written within the hour, says tonight's backup is made
+BACKED_UP=0
+if [ "$LOCK_FILE_PRESENT" = 1 ] && [ -n "$(find "/mnt/docker-aio-config/data/" -name daily_backup_running -mmin -60)" ] \
+    && grep -qx backed-up "/mnt/docker-aio-config/data/daily_backup_running"; then
+    BACKED_UP=1
+fi
 su-exec www-data touch "/mnt/docker-aio-config/data/daily_backup_running"
+if [ "$BACKED_UP" != 1 ]; then
+    : > "/mnt/docker-aio-config/data/daily_backup_running"
+fi
 
 # Check if apache is running/stopped, watchtower is stopped and backupcontainer is stopped
 LOCAL_APACHE_PORT="$(docker inspect nextcloud-aio-apache --format "{{.Config.Env}}" | grep -o 'APACHE_PORT=[0-9]\+' | grep -o '[0-9]\+' | head -1)"
@@ -58,6 +68,37 @@ while docker ps --format "{{.Names}}" | grep -q "^nextcloud-aio-borgbackup$"; do
     echo "Waiting for borgbackup to stop"
     sleep 30
 done
+
+# Execute the backup itself and some related tasks (also stops the containers)
+export BACKUP_FAILED=''
+if [ "$DAILY_BACKUP" = 1 ] && [ "$BACKED_UP" != 1 ]; then
+    echo "Creating daily backup..."
+    su-exec www-data php /var/www/docker-aio/php/src/Cron/CreateBackup.php || BACKUP_FAILED=1
+    if ! docker ps --format "{{.Names}}" | grep -q "^nextcloud-aio-borgbackup$"; then
+        echo "Something seems to be wrong: the borg container should be started at this step."
+    fi
+    while docker ps --format "{{.Names}}" | grep -q "^nextcloud-aio-borgbackup$"; do
+        echo "Waiting for backup container to stop"
+        sleep 30
+    done
+    if [ "$(docker inspect nextcloud-aio-borgbackup --format "{{.State.ExitCode}}")" != 0 ]; then
+        BACKUP_FAILED=1
+    fi
+    if [ -z "$BACKUP_FAILED" ]; then
+        echo backed-up > "/mnt/docker-aio-config/data/daily_backup_running"
+    fi
+fi
+
+# APS: no update without tonight's good backup: the suite comes back on the images it ran before, the mastercontainer's
+# own included. Without the lock file Nextcloud starts with its apps' updates off.
+export UPDATE_HELD_BACK=''
+if [ -n "$BACKUP_FAILED" ] && [ "$AUTOMATIC_UPDATES" = 1 ]; then
+    echo "The backup failed: tonight's update is held back."
+    UPDATE_HELD_BACK=1
+    AUTOMATIC_UPDATES=0
+    START_CONTAINERS=1
+    rm -f "/mnt/docker-aio-config/data/daily_backup_running"
+fi
 
 # Update the mastercontainer
 if [ "$AUTOMATIC_UPDATES" = 1 ]; then
@@ -84,23 +125,11 @@ if [ "$AUTOMATIC_UPDATES" = 1 ]; then
 fi
 
 # Stop containers if required
+# APS: the backup, which stops them, was the old mastercontainer's: a Caddy whose image changed is still up
 # shellcheck disable=SC2235
-if [ "$CHECK_BACKUP" != 1 ] && ([ "$DAILY_BACKUP" != 1 ] || [ "$STOP_CONTAINERS" = 1 ]); then
+if [ "$CHECK_BACKUP" != 1 ] && ([ "$DAILY_BACKUP" != 1 ] || [ "$STOP_CONTAINERS" = 1 ] || [ "$BACKED_UP" = 1 ]); then
     echo "Stopping containers..."
     su-exec www-data php /var/www/docker-aio/php/src/Cron/StopContainers.php
-fi
-
-# Execute the backup itself and some related tasks (also stops the containers)
-if [ "$DAILY_BACKUP" = 1 ]; then
-    echo "Creating daily backup..."
-    su-exec www-data php /var/www/docker-aio/php/src/Cron/CreateBackup.php
-    if ! docker ps --format "{{.Names}}" | grep -q "^nextcloud-aio-borgbackup$"; then
-        echo "Something seems to be wrong: the borg container should be started at this step."
-    fi
-    while docker ps --format "{{.Names}}" | grep -q "^nextcloud-aio-borgbackup$"; do
-        echo "Waiting for backup container to stop"
-        sleep 30
-    done
 fi
 
 # Execute backup check
@@ -116,7 +145,9 @@ if [ "$AUTOMATIC_UPDATES" = 1 ]; then
 else
     if [ "$START_CONTAINERS" = 1 ]; then
         echo "Starting containers without updating them..."
-        su-exec www-data php /var/www/docker-aio/php/src/Cron/StartContainers.php
+        # APS: a mastercontainer that is already newer than the suite names images this server does not have yet
+        su-exec www-data php /var/www/docker-aio/php/src/Cron/StartContainers.php \
+            || { UPDATE_HELD_BACK=''; su-exec www-data php /var/www/docker-aio/php/src/Cron/StartAndUpdateContainers.php; }
     fi
 fi
 
