@@ -1382,7 +1382,7 @@ class CiQueueGate(unittest.TestCase):
             {
                 ".github/workflows/aps-acceptance.yml": (
                     (
-                        "format('aps-acceptance-{0}', github.run_id)",
+                        "format('aps-acceptance-{0}-{1}', github.run_id, inputs.restore && 'restore' || 'acceptance')",
                         "'aps-name-service-ci'",
                     ),
                 )
@@ -1392,6 +1392,24 @@ class CiQueueGate(unittest.TestCase):
         self.assertIn(
             "a job waits in the aps-name-service-ci concurrency group; GitHub keeps one pending job",
             out,
+        )
+
+    def test_the_restore_and_the_acceptance_of_one_run_wait_and_hold_turns_under_names_of_their_own(
+        self,
+    ):
+        """They run at once (#475): in one concurrency group the second would wait for the first, and under one
+        holder the first to end would give back the turn the other still needs."""
+        workflow = (REPO / ".github" / "workflows" / "aps-acceptance.yml").read_text(
+            encoding="utf-8"
+        )
+        job = "inputs.restore && 'restore' || 'acceptance'"
+        self.assertIn(
+            f"format('aps-acceptance-{{0}}-{{1}}', github.run_id, {job})", workflow
+        )
+        self.assertIn(f"JOB: ${{{{ {job} }}}}", workflow)
+        self.assertEqual(
+            re.findall(r"queue\.sh (?:take|give) .*", workflow),
+            ['queue.sh take "$JOB" 200', 'queue.sh give "$JOB"'],
         )
 
     def test_a_deploy_without_the_turn_fails(self):
@@ -1479,7 +1497,7 @@ class CiQueueGate(unittest.TestCase):
         needle = (
             "if: env.TEST_BUILD == 'true'\n        env:\n"
             "          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}\n"
-            "        run: aps/name-service/queue.sh take acceptance 200"
+            '        run: aps/name-service/queue.sh take "$JOB" 200'
         )
         code, out = self.gate(
             {

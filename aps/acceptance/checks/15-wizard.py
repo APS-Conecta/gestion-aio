@@ -3,8 +3,9 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """The one-time link the one command printed opens the wizard in a browser that trusts the wizard's certificate because
 its fingerprint is the printed one. The operator reaches «Centro», under a header that shows the suite's motto, on a
-page in the brand fonts with no console error and no content-security-policy violation. A test build's run chooses a centre there, picked so concurrent runs claim different names under the name
-service's CI deployment, and writes its DEIS code to $GITHUB_OUTPUT before the claim, so the run releases it. A
+page in the brand fonts with no console error and no content-security-policy violation. A test build's run chooses the
+centre of its job there (centre.py), so jobs and runs at once claim different names under the name service's CI
+deployment, and writes its DEIS code to $GITHUB_OUTPUT before the claim, so the run releases it. A
 release's run never holds a real establishment's production name: before the one command it claimed the name of one
 of the register's cut establishments with APS's token (aps-acceptance.yml). The check hands that claim to the machine
 root-only, where the suite port takes it instead of claiming, sends the cut establishment, which «Centro» never lists,
@@ -20,6 +21,7 @@ from urllib.parse import urlsplit
 
 REPO = Path(__file__).resolve().parents[3]
 sys.path[:0] = [str(REPO / "aps" / "acceptance"), str(REPO / "aps" / "provisionador")]
+import centre
 from browser import (
     SHOT_VIEWPORT,
     TEST_BUILD,
@@ -48,13 +50,7 @@ if services["url"] != NAME_SERVICE:
 register = deis.Register(deis.newest(REPO / "aps" / "deis"))
 slugs = deis.slugs(register.every)
 if TEST_BUILD:
-    codes = sorted(r["codigo"] for r in register.listed)
-    turn = (
-        int(os.environ["GITHUB_RUN_ID"])
-        + int(os.environ["GITHUB_RUN_ATTEMPT"])
-        + len(codes) // 2
-    )
-    code = codes[turn % len(codes)]
+    code = centre.of_this_run(register, os.environ["JOB"])
 else:  # the run's claim, which holds the credential: never printed
     claim = Path(os.environ["RUNNER_TEMP"], "acceptance", "claim.json").read_text(
         encoding="utf-8"
