@@ -25,6 +25,18 @@ VERSION = r"<version>(\d+)\.(\d+)\.(\d+)<"
 IMAGE = "nextcloud:34.0.5-apache@sha256:d8ad0b77c863611b9fab6e72a82a5d35fbcb218b660f9f20fec9941a50806281"
 APP = "aps_suite"
 OCS = "http://localhost/ocs/v2.php"
+# Each step the install ran itself before the step moved here, with the settings it left on a server: a system setting by
+# its key and an app's by "app/key", each with the value the install set and one a person puts in its place.
+MOVED = {
+    "0001-timezone": {
+        "default_timezone": ("America/Santiago", "Europe/Madrid"),
+        "logtimezone": ("America/Santiago", "Europe/Madrid"),
+    },
+    "0002-jobs": {
+        "core/backgroundjobs_mode": ("cron", "webcron"),
+        "maintenance_window_start": (1, 5),
+    },
+}
 
 
 def docker(*args, stdin=None, env=None, check=True):
@@ -133,14 +145,14 @@ class SuiteSeam(unittest.TestCase):
     def zone(self):
         return self.occ("config:system:get", "default_timezone", check=False).strip()
 
-    def release(self, *steps, setting="default_timezone", value=None):
+    def release(self, *steps, sets="$s->system('default_timezone', '{step}')"):
         """What a newer release brings: each step's file in lib/Steps and a higher version, run by Nextcloud's upgrade;
-        a step sets `setting` to `value`, its own name by default."""
+        a step runs the PHP expression `sets`, by default the timezone set to its own name."""
         for step in steps:
             file = self.app / APP / "lib/Steps" / f"{step}.php"
             file.write_text(
                 "<?php use OCA\\ApsSuite\\Migration\\Settings;"
-                f"return static fn (Settings $s) => $s->system('{setting}', {json.dumps(value or step)});"
+                f"return static fn (Settings $s) => {sets.replace('{step}', step)};"
             )
             self.addCleanup(file.unlink)
         info = self.app / APP / "appinfo/info.xml"
@@ -204,17 +216,78 @@ class SuiteSeam(unittest.TestCase):
             "--type=integer",
             "--value=5",
         )
-        self.release("0006-window", setting="maintenance_window_start", value=3)
+        self.release("0006-window", sets="$s->system('maintenance_window_start', 3)")
         self.assertEqual(
             "5", self.occ("config:system:get", "maintenance_window_start").strip()
         )
 
     def test_an_untouched_maintenance_window_moves_to_a_newer_step_value(self):
         self.occ("aps_suite:steps")
-        self.release("0007-window", setting="maintenance_window_start", value=3)
+        self.release("0007-window", sets="$s->system('maintenance_window_start', 3)")
         self.assertEqual(
             "3", self.occ("config:system:get", "maintenance_window_start").strip()
         )
+
+    def put(self, pick):
+        """Every setting of MOVED at its value `pick` (0 the install's, 1 a person's), by occ config:import, as the
+        install set them."""
+        settings = {
+            name: values[pick]
+            for step in MOVED.values()
+            for name, values in step.items()
+        }
+        imported = {"system": {}, "apps": {}}
+        for name, value in settings.items():
+            app, _, key = name.rpartition("/")
+            held = imported["apps"].setdefault(app, {}) if app else imported["system"]
+            held[key] = value
+        docker(
+            "exec", "--interactive", "--user", "www-data", self.name,
+            "php", "occ", "config:import",
+            stdin=json.dumps(imported),
+        )  # fmt: skip
+        return settings
+
+    def assert_held(self, settings):
+        listed = json.loads(self.occ("config:list"))
+        for name, value in settings.items():
+            app, _, key = name.rpartition("/")
+            held = listed["apps"].get(app, {}) if app else listed["system"]
+            with self.subTest(name):
+                self.assertEqual(value, held.get(key))
+
+    def upgraded(self, pick):
+        """A server the install's own steps set up, before any step ran here, its settings as `put` leaves them: AIO's
+        night brings the steps, with no answers, and then the one command hands the answers over and runs them."""
+        settings = self.put(pick)
+        self.release()
+        self.occ("aps_suite:steps")
+        return settings
+
+    def test_an_upgraded_server_keeps_every_setting_a_person_changed(self):
+        self.assert_held(self.upgraded(1))
+
+    def test_an_upgraded_servers_untouched_settings_stay_and_move_with_a_newer_step(
+        self,
+    ):
+        self.assert_held(self.upgraded(0))
+        moves = []
+        for step in MOVED.values():
+            for name, (_, newer) in step.items():
+                app, _, key = name.rpartition("/")
+                call = f"app('{app}', '{key}'" if app else f"system('{key}'"
+                moves.append(f"$s->{call}, {json.dumps(newer, ensure_ascii=False)})")
+        self.release("0098-newer", sets=f"[{', '.join(moves)}]")
+        self.assert_held(
+            {name: v[1] for step in MOVED.values() for name, v in step.items()}
+        )
+
+    def test_a_change_a_person_makes_once_the_steps_ran_outlives_an_update(self):
+        self.occ("aps_suite:steps")
+        settings = self.put(1)
+        self.release()
+        self.occ("aps_suite:steps")
+        self.assert_held(settings)
 
     def test_the_app_is_enabled(self):
         self.assertIn(APP, json.loads(self.occ("app:list", "--output=json"))["enabled"])

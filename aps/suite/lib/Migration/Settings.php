@@ -12,7 +12,8 @@ use OCP\IConfig;
 
 /**
  * What a step may read and set. A setting changes only while it still holds the value the suite set before:
- * the suite records each value it sets, so one the administrator changed is kept.
+ * the suite records each value it sets, so one the administrator changed is kept. On a server where the install set it
+ * before its step moved here there is no record: a value other than the step's is the administrator's, and is kept too.
  */
 class Settings {
 	private const SET = 'set';
@@ -39,7 +40,7 @@ class Settings {
 
 	private function keep(string $id, mixed $current, string|int $value, callable $write): void {
 		$set = json_decode($this->appConfig->getValueString('aps_suite', self::SET, '{}'), true);
-		if (isset($set[$id]) && $set[$id] !== $current) {
+		if ($current !== ($set[$id] ?? ($current === '' ? '' : $value))) {
 			return;
 		}
 		$write();
