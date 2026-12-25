@@ -2,11 +2,12 @@
 # SPDX-FileCopyrightText: 2026 APS Conecta
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # The release the server ran before the night's update, with the backup made with it: what a server needs to go back to
-# both without internet. daily-backup.sh sources it and notes them after each good backup, before anything is replaced:
+# both without internet. daily-backup.sh sources it and notes them after each good backup, before anything is replaced,
+# and cron.sh, to end an update between nights:
 #   release=<the mastercontainer's version>
 #   backup=<the backup's name in the repository>
-#   updating=yes  from here until the suite answers after a night that ran the update, or before a later night's backup
-#                 on other images than these
+#   updating=yes  from here until the suite answers after a night that ran the update, or, on other images than these,
+#                 between nights or before a later night's backup
 #   image=<container> <the image as the container names it> <image id>   one per container of the suite
 # Beside it, the release that failed on this server, which the night does not install again: its mastercontainer image's
 # digest in the registry (sha256:…), one per line when the image has several. The repair command writes it when it goes
@@ -116,6 +117,10 @@ failed_release_next() {
 
 update_ended() { # the suite answers after its update
   [ -z "$(recorded updating)" ] || sed '/^updating=/d' "$RECORD" | write_record
+}
+# A suite the last update left down, and which answers by now on that update's images, has ended it.
+end_update_when_back() {
+  if [ -n "$(recorded updating)" ] && ! on_recorded_images && read_suite && suite_answers; then update_ended; fi
 }
 
 # Before the backup: with little room on the system disk the release before goes, or no backup would be good again.

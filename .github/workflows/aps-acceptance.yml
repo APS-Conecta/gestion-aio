@@ -1,7 +1,8 @@
 # SPDX-FileCopyrightText: 2026 APS Conecta
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # The clean-machine acceptance run (Seam 1): the one command from a pre-release on a fresh Debian 12 VM,
-# then every check module (aps/acceptance/run.sh documents their interface). The release pipeline calls
+# then every check module, then the way back from a release made to fail (aps/acceptance/run.sh documents both; #422).
+# The release pipeline calls
 # it for every test build and release candidate; a maintainer can dispatch it for any of them. A test build's
 # wizard claims a CI name. For a release's, the run first claims the production name of the register's cut
 # establishment with APS's token, which only that name needs, and the wizard takes that claim; the suite
@@ -102,9 +103,9 @@ jobs:
       cancel-in-progress: false
     permissions:
       contents: read
-      packages: write # the upgrade moves its run-only channel of the mastercontainer
+      packages: write # the run moves its run-only channel of the mastercontainer
     env:
-      UPGRADE_CHANNEL: upgrade-${{ github.run_id }}-${{ github.run_attempt }} # the upgrade's run-only channel
+      UPGRADE_CHANNEL: upgrade-${{ github.run_id }}-${{ github.run_attempt }} # the run-only channel
       ARTIFACTS: ${{ inputs.previous != '' && '-upgrade' || inputs.restore && '-restore' || '' }} # each job's own names
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -128,13 +129,14 @@ jobs:
       # A test build shares the name service's one CI deployment with every other run: only runs that deploy the same
       # service deploy and claim at once. The queue is the name service's own turns (aps/name-service/queue.sh), not a
       # GitHub concurrency group, which keeps only one pending job and lets a newer waiter cancel the older one
-      # (#181); a turn a dead run leaves behind expires. A release claims the production name instead, under its own group.
+      # (#181); a turn a dead run leaves behind expires. Its minutes hold the longest wait for the backup window, 155, and a
+      # run after it. A release claims the production name instead, under its own group.
       - name: Take the CI queue's turn anew, for the run
         if: env.TEST_BUILD == 'true'
-        timeout-minutes: 60 # the turn job took it: this waits only when that turn expired or this job alone is re-run
+        timeout-minutes: 25 # the turn job took it: this waits only when that turn expired or this job alone is re-run
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-        run: aps/name-service/queue.sh take "$JOB" 200
+        run: aps/name-service/queue.sh take "$JOB" 270
       # AIO's nightly backup stops the suite from 06:00 UTC (#207): a run whose span would overlap that window,
       # counted from here, waits until the window is over. A release has no turn to take; it decides here too.
       - name: Wait out AIO's nightly backup window when this run would cross it
@@ -179,8 +181,8 @@ jobs:
             echo "::error::The production name service refused the claim: $(jq -r '.error // empty' "$claim" 2> /dev/null)"
             exit 1
           fi
-      - name: Log in to ghcr.io, where the upgrade moves its run-only channel (an upgrade only)
-        if: inputs.previous != ''
+      - name: Log in to ghcr.io, where the run moves its run-only channel (not a restore)
+        if: ${{ !inputs.restore }}
         env:
           TOKEN: ${{ github.token }}
         run: printf '%s' "$TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
@@ -198,18 +200,16 @@ jobs:
           else
             aps/acceptance/run.sh "$TAG" "$PREVIOUS"
           fi
-      - name: Delete the run-only channel, the package versions that hold it alone (an upgrade only)
-        if: always() && inputs.previous != ''
+      - name: Delete the run-only channel, the package version that holds it alone (not a restore)
+        if: always() && !inputs.restore
         env:
           GH_TOKEN: ${{ github.token }}
           VERSIONS: /orgs/${{ github.repository_owner }}/packages/container/gestion-mastercontainer/versions
         run: |
-          ids="$(gh api --paginate "$VERSIONS" --jq ".[] | select(.metadata.container.tags | length > 0 and all(startswith(\"$UPGRADE_CHANNEL\"))) | .id")" \
+          id="$(gh api --paginate "$VERSIONS" --jq ".[] | select(.metadata.container.tags == [\"$UPGRADE_CHANNEL\"]) | .id")" \
             || { echo "::warning::The package versions could not be listed to delete the run-only channel $UPGRADE_CHANNEL."; exit 0; }
-          [ -n "$ids" ] || { echo "No package version holds $UPGRADE_CHANNEL alone."; exit 0; }
-          for id in $ids; do
-            gh api -X DELETE "$VERSIONS/$id" || echo "::warning::The run-only channel $UPGRADE_CHANNEL could not be deleted."
-          done
+          [ -n "$id" ] || { echo "No package version holds $UPGRADE_CHANNEL alone."; exit 0; }
+          gh api -X DELETE "$VERSIONS/$id" || echo "::warning::The run-only channel $UPGRADE_CHANNEL could not be deleted."
       - name: Release the name the run claimed
         if: always() && (steps.claim.outputs.code != '' || steps.run.outputs.code != '')
         env:

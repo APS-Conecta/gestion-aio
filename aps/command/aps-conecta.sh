@@ -17,16 +17,14 @@ DISK=aps-conecta-disk
 PAGE=aps-conecta-page
 PAGE_MINUTES=30
 DISKS_UNREAD="No se pudieron leer los discos de este servidor."
-CRON=/var/www/docker-aio/php/src/Cron
-MIN_FREE_GB=5  # AIO's own low-space threshold (php/src/Cron/CheckFreeDiskSpace.php)
 STALE_HOURS=48 # a night's backup was missed
 UNDER_WAY="Hay una copia de seguridad, una restauración, un reinicio de la suite o la actualización nocturna en curso."
 TAKEN=75 # alone's exit code while another stops and starts the suite
 INSTALLER="curl -fsSL https://github.com/APS-Conecta/gestion-aio/releases/latest/download/install.sh | sudo bash"
 # shellcheck source=/dev/null
-source /suite-back.sh # GOING_BACK
+source /suite-back.sh # GOING_BACK and CRON
 # shellcheck source=/dev/null
-source /release-before.sh # HISTORY and recorded
+source /release-before.sh # HISTORY, ROOM_GB and recorded
 # shellcheck source=/dev/null
 source /aps/go-back.sh
 
@@ -103,8 +101,8 @@ disk() { # <whose, with its preposition> <folder on the server>: its line when t
   free="$(df -Pk "$HOST$2" 2> /dev/null | awk 'NR == 2 {print int($4 / 1048576)}')" || free=""
   if [ -z "$free" ]; then
     say "- No se encuentra el disco $1 ($2)."
-  elif [ "$free" -lt "$MIN_FREE_GB" ]; then
-    say "- Queda menos de $MIN_FREE_GB GB en el disco $1 ($2)."
+  elif [ "$free" -lt "$ROOM_GB" ]; then
+    say "- Queda menos de $ROOM_GB GB en el disco $1 ($2)."
   fi
 }
 report_disks() {

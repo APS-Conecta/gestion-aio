@@ -6,8 +6,8 @@
 # needs is on the server (release-before.sh), so it works without internet.
 #
 # A file in the configuration volume, which a restore leaves alone, says how far it got (GOING_BACK, suite-back.sh). From
-# the first step until the mastercontainer is the release before's, nobody else starts the suite, after a power cut
-# either; the command, run again, goes on from the step that was cut:
+# the first step until the mastercontainer is the release before's, neither the night nor the boot service starts the
+# suite, after a power cut either; the command, run again, goes on from the step that was cut:
 #   copying    the suite stops and the safety copy is made; nothing was replaced, so it can still be undone
 #   restoring  the data is being replaced: only finishing it leaves a suite that works
 #   returning  the data is back, and the failed release marked and in the history; the mastercontainer is replaced, and
@@ -23,6 +23,7 @@ OPENED='export BORG_PASSPHRASE="${BACKUP_RESTORE_PASSWORD:-$BORG_PASSWORD}" BORG
   BORG_RSH="ssh -o StrictHostKeyChecking=accept-new -i /nextcloud_aio_volumes/nextcloud_aio_mastercontainer/data/id_borg"
 '
 
+recorded_master() { recorded image | sed -n "s/^$MASTER .* //p"; } # the release before's mastercontainer image
 going() { sed -n "s/^$1=//p" "$GOING_BACK" 2> /dev/null || true; }
 when() { # <a copy's name, or seconds since 1970>: its date and hour in the centre's time
   # shellcheck disable=SC2016 # PHP's own variables
@@ -80,7 +81,7 @@ restore_backup() { # AIO's own restore, of the whole copy
 way_back() {
   local image missing copies
   from="$(docker inspect -f '{{.Image}}' "$MASTER" 2> /dev/null)" || return 1
-  image="$(recorded image | sed -n "s/^$MASTER .* //p")"
+  image="$(recorded_master)"
   [ -n "$(recorded updating)" ] && [ -n "$image" ] && [ "$image" != "$from" ] || return 1
   before="$(recorded release)" backup="$(recorded backup)" failed="$APS_VERSION"
   say "La actualización a la versión $failed falló: la suite no volvió a responder después de ella."
@@ -214,7 +215,7 @@ replace_master() {
   if [ "$(docker inspect -f '{{.Image}}' "$MASTER" 2> /dev/null)" = "$from" ]; then
     channel="$(docker inspect -f '{{.Config.Image}}' "$MASTER")"
     docker rm --force "$RETURNING" > /dev/null 2>&1 || true
-    docker tag "$(recorded image | sed -n "s/^$MASTER .* //p")" "$channel" || return
+    docker tag "$(recorded_master)" "$channel" || return
     # shellcheck disable=SC2016 # PHP's own variables
     made="$(docker inspect "$MASTER" "$from" | php -r '[$old, $image] = json_decode(stream_get_contents(STDIN));
       echo json_encode(["Image" => $old->Config->Image, "HostConfig" => $old->HostConfig,

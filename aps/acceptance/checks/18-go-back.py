@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 # SPDX-FileCopyrightText: 2026 APS Conecta
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""«sudo aps-conecta» goes back to the release before (#422), on the upgrade path alone (run.sh): the night installed a
-release whose Nextcloud never starts, and here the update also leaves the data half changed: a file of the staff's,
-an account and Nextcloud's own version. With the internet cut, a wrong name changes nothing, and with the centre's name
-the command goes back; the power is cut in the middle of the restore, the server starts nothing of the suite by itself,
-and the same command ends it. The suite then runs the images it ran before that night, with that night's files,
-accounts, setting and app versions, the staff member signs in, and the server says when it went back, shows the copy
-made before it, which AIO does not list, and holds the mark of the release that failed (FAILED_MARK)."""
+"""«sudo aps-conecta» goes back to the release before (#422), on a clean machine after its other checks (run.sh): the
+night installed a release whose Nextcloud never starts, and here the update also leaves the data half changed: a file
+of the staff's, an account and Nextcloud's own version. With the internet cut, a wrong name changes nothing, and with
+the centre's name the command goes back; the power is cut in the middle of the restore, the server starts nothing of
+the suite by itself, and the same command ends it. The suite then runs the images it ran before that night, with that
+night's files, accounts, setting and app versions, the staff member signs in, and the server says when it went back,
+shows the copy made before it, which AIO does not list, and holds the mark of the release that failed (FAILED_MARK)."""
 
 import json
 import os

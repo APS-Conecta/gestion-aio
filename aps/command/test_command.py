@@ -844,6 +844,20 @@ class GoBack(Case):
         code, out, _changes = self.command("  cesfam dr. nunoa  OHIGGINS \n")
         self.assert_went_back(code, out)
 
+    def test_a_server_without_a_centre_is_named_by_its_address(self):
+        self.state.write_text(json.dumps({"closed": True}, indent=1))
+        code, out, _changes = self.command("cesfam.example\n")
+        self.assertIn(f"{self.OFFER} (cesfam.example)", out)
+        self.assert_went_back(code, out)
+
+    def test_without_a_time_zone_the_hour_is_the_one_of_santiago(self):
+        self.server["facts"] = [
+            [key, "" if key == "timezone" else value]
+            for key, value in self.server["facts"]
+        ]
+        _code, out, _changes = self.command("\nn\n")
+        self.assertIn("con la copia de seguridad del 25-12-2026 a las 01:00", out)
+
     def test_a_wrong_name_changes_nothing(self):
         for name in ("CESFAM", "s", self.BACKUP):
             code, out, changes = self.command(f"{name}\n")

@@ -2499,7 +2499,7 @@ class CiQueueGate(unittest.TestCase):
             re.findall(r"queue\.sh (?:take|give) .*", workflow),
             [
                 'queue.sh take "$JOB" 30 || [ $? -eq 124 ]',
-                'queue.sh take "$JOB" 200',
+                'queue.sh take "$JOB" 270',
                 'queue.sh give "$JOB"',
             ],
         )
@@ -2648,10 +2648,10 @@ class CiQueueGate(unittest.TestCase):
     def test_a_release_queuing_on_the_ci_deployment_fails(self):
         needle = (
             "if: env.TEST_BUILD == 'true'\n"
-            "        timeout-minutes: 60 # the turn job took it: this waits only when that turn expired or this job alone is re-run\n"
+            "        timeout-minutes: 25 # the turn job took it: this waits only when that turn expired or this job alone is re-run\n"
             "        env:\n"
             "          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}\n"
-            '        run: aps/name-service/queue.sh take "$JOB" 200'
+            '        run: aps/name-service/queue.sh take "$JOB" 270'
         )
         code, out = self.gate(
             {
