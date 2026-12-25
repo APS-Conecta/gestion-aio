@@ -375,13 +375,33 @@ jobs:
       - name: A Chilean Spanish question, WebM and MP4 by their content, a quiet room, the refusals and the threads
         run: python3 -I aps/images/speech/test_speech.py
 
+  certificate-turn:
+    name: The CI queue's turn, round ${{ matrix.round }}
+    needs: [images, release]
+    if: inputs.version == ''
+    runs-on: ubuntu-24.04
+    strategy:
+      max-parallel: 1
+      matrix:
+        round: [1, 2, 3, 4]
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Wait for the turn, and leave the wait to the next round when it has not come (124)
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: timeout 340m aps/name-service/queue.sh take certificate 30 || [ $? -eq 124 ]
+
   certificate:
     name: A staging certificate through the name service, with no open port
     # skipped with the pre-release
-    needs: [images, release]
+    needs: [images, release, certificate-turn]
     if: inputs.version == '' # a release gets a real certificate in its acceptance run
     runs-on: ubuntu-24.04
-    timeout-minutes: 240 # the wait for the CI queue's turn can outlast the proof by hours
+    timeout-minutes: 240
     permissions:
       contents: read
       packages: read
@@ -392,7 +412,8 @@ jobs:
       # Every run shares the one CI deployment: only runs that deploy the same service deploy and prove at once. The
       # queue is the name service's own turns (aps/name-service/queue.sh), not a GitHub concurrency group, which keeps
       # only one pending job and lets a newer waiter cancel the older one (#181); a turn a dead run leaves behind expires.
-      - name: Wait for the CI queue's turn
+      - name: Take the CI queue's turn anew, for the proof
+        timeout-minutes: 180 # certificate-turn took it: this waits only when that turn expired or this job alone is re-run
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: aps/name-service/queue.sh take certificate 60
