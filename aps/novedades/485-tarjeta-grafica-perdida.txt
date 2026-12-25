@@ -1,0 +1,2 @@
+Administración: Si la tarjeta gráfica del servidor falla o se retira, la suite vuelve a iniciar sin ella y la IA responde más lento. Cuando la tarjeta regresa, la usa de nuevo desde la noche siguiente.
+Administración: Si un servidor con tarjeta gráfica se instaló antes de esta versión, ejecuta de nuevo el comando de instalación fuera del horario de atención y sigue el asistente hasta «Listo»: la suite se detiene mientras se actualiza y conserva sus datos. Desde entonces, una falla de la tarjeta no la detiene.
