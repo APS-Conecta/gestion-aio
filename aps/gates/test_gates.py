@@ -1542,6 +1542,9 @@ namespace {
         }
         public function StartContainer(AIO\Container\Container $c, ?\Closure $say = null, bool $withCard = true): void {
             echo $c->identifier, "\n";
+            if ($c->identifier === 'nextcloud-aio-database') {
+                Docker::$case['running'] = array_diff(Docker::$case['running'], [Docker::$case['stops']]);
+            }
         }
         public function ConnectContainerToNetwork(AIO\Container\Container $c): void {}
     }
@@ -1555,10 +1558,11 @@ namespace {
     } catch (Exception $e) {
         echo $e->getMessage(), "\n";
     }
-    // a second start, beside the containers that run by then
+    // a second start, beside the containers that run by then, in a PHP of its own, which has no private key
     if (Docker::$case['then'] !== null) {
         $first = Docker::$held;
         Docker::$case['running'] = Docker::$case['then'];
+        $config->aioUnblockLoginPrivateKey = '';
         $controller->startTopContainer(true);
         // as the button in «Vista general» signs, and the suite's own app asks
         [$token, $key] = Docker::$held;
@@ -1574,11 +1578,13 @@ namespace {
 }
 """
 
-    def started(self, running=(), refused=None, then=None):
+    def started(self, running=(), refused=None, then=None, stops=None):
         """What AIO's start of the suite starts, in order, beside the `running` containers, with no image of `refused`;
         with `then`, a second start follows beside those containers, and last comes whether what Nextcloud holds signs
-        in to AIO."""
-        case = json.dumps({"running": running, "refused": refused, "then": then})
+        in to AIO; `stops` runs no more once the database starts."""
+        case = json.dumps(
+            {"running": running, "refused": refused, "then": then, "stops": stops}
+        )
         r = subprocess.run(
             ["php", "-d", "apc.enable_cli=1", "-r", self.PHP, "--", str(REPO), case],
             capture_output=True,
@@ -1615,15 +1621,17 @@ namespace {
     ):
         """The button in «Vista general» (APS-Conecta/gestion-aio#524); a Nextcloud made again gets a new key."""
         nextcloud = "nextcloud-aio-nextcloud"
-        for name, then, kept in (
-            ("the whole suite runs", [*self.started()], True),
-            ("only Nextcloud runs", [nextcloud], True),
-            ("only Nextcloud is stopped", [*{*self.started()} - {nextcloud}], False),
-            ("a full stop came between", [], False),
+        everything = self.started()
+        for name, then, stops, kept in (
+            ("the whole suite runs", everything, None, True),
+            ("only Nextcloud runs", [nextcloud], None, True),
+            ("it stops before its turn", [nextcloud], nextcloud, False),
+            ("only Nextcloud is stopped", [*{*everything} - {nextcloud}], None, False),
+            ("a full stop came between", [], None, False),
         ):
             with self.subTest(name):
                 self.assertEqual(
-                    json.loads(self.started(then=then)[-1]),
+                    json.loads(self.started(then=then, stops=stops)[-1]),
                     {"the button": True, "the token": True, "kept": [kept, kept]},
                 )
 
