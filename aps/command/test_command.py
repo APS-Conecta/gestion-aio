@@ -1052,6 +1052,7 @@ class Page(Case):
         self.addCleanup(self.docker, "rm", "-f", self.name)
         certificate(self.dir, "aio.internal")
         context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        context.minimum_version = ssl.TLSVersion.TLSv1_2
         context.load_cert_chain(self.dir / "cert.pem", self.dir / "key.pem")
         self.aio = http.server.ThreadingHTTPServer(("127.0.0.1", 0), AioStandIn)
         self.aio.socket = context.wrap_socket(self.aio.socket, server_side=True)
@@ -1101,6 +1102,7 @@ class Page(Case):
         """What the page's port answers to a request for `path` (the link's own by default) under the link's name:
         the status, the headers and the body, or None when it hangs up without a word."""
         context = ssl.create_default_context(cadata=trusted)
+        context.minimum_version = ssl.TLSVersion.TLSv1_2
         if not trusted:
             context.check_hostname, context.verify_mode = False, ssl.CERT_NONE
         address = "127.0.0.1" if link.hostname == "cesfam.example" else link.hostname
