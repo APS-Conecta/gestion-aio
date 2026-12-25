@@ -10,7 +10,7 @@ import { setTimeout } from 'node:timers/promises'
 import { runInNewContext } from 'node:vm'
 
 const html = readFileSync(new URL('maintenance.html', import.meta.url), 'utf8')
-const script = html.match(/<script>(.+)<\/script>/s)[1]
+const script = html.split('<script>')[1].split('</script>')[0]
 process.env.TZ = 'America/Santiago' // the browser's
 const SENTENCES = ['on-time', 'late', 'restarting']
 const SERVER = Date.parse('2026-12-24T05:20:00Z') // the server's clock
