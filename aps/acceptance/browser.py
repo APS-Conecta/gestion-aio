@@ -51,8 +51,9 @@ AIO_DATA = "/mnt/docker-aio-config/data"  # in AIO's mastercontainer: its config
 NEXTCLOUD = "sudo docker exec --interactive --user www-data nextcloud-aio-nextcloud"  # runs in Nextcloud's container
 PROVISIONADOR_DATA = "/var/lib/aps-conecta/provisionador"  # on the machine: the Provisionador's state and its files
 STORED = "Antes de retirarse.txt"  # 17-install has the retired person store it first, the username as its text
-# The people 17-install uploads on «Equipos», each with a cargo, and 18-upgrade uploads again where the upgraded wizard
-# rejects the spreadsheet the previous release kept; 47-people checks them but the one retired.
+# The people 17-install uploads on «Equipos», each with a cargo and some in a sector or
+# unidad, and 18-upgrade uploads again where the upgraded wizard rejects the spreadsheet the previous release kept;
+# 47-people checks them but the one retired.
 PEOPLE = (
     (
         "ana.rojas",
@@ -60,6 +61,7 @@ PEOPLE = (
         "Rojas Núñez",
         "ana.rojas@example.org",
         "Enfermera/o",
+        "",
         "sí",
     ),
     (
@@ -68,6 +70,7 @@ PEOPLE = (
         "Muñoz Tapia",
         "pedro.munoz@example.org",
         "medico general / de familia",
+        "sector norte",
         "no",
     ),
     (
@@ -76,6 +79,7 @@ PEOPLE = (
         "Vera Soto",
         "luis.vera@example.org",
         "TENS – Procedimientos / Vacunatorio",
+        "Sector Norte",
         "no",
     ),
     (
@@ -84,6 +88,16 @@ PEOPLE = (
         "Díaz Fuentes",
         "rosa.diaz@example.org",
         "Secretario/a de Dirección",
+        "",
+        "no",
+    ),
+    (
+        "marta.soto",
+        "Marta",
+        "Soto Lagos",
+        "marta.soto@example.org",
+        "TENS – Farmacia / PNAC",
+        "Farmacia",
         "no",
     ),
 )
@@ -500,7 +514,7 @@ def people_workbook(page):
     namespace = table.tag.removesuffix("sheetData")
     for number, values in enumerate(PEOPLE, 2):
         row = ElementTree.SubElement(table, f"{namespace}row", r=str(number))
-        for column, value in zip("ABCDEF", values):
+        for column, value in zip("ABCDEFG", values):
             if value:
                 cell = ElementTree.SubElement(
                     row, f"{namespace}c", r=f"{column}{number}", t="inlineStr"

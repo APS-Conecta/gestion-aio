@@ -543,16 +543,6 @@ rm -rf ".$1.old"
 """
 
 
-# In the Nextcloud container: each CA of AIO's own folder of trusted CAs, which AIO mounts there only when it has one
-# (a test build's Let's Encrypt staging roots), imported into Nextcloud's trusted certificates, as AIO's own start
-# leaves them out.
-CACERTS = r"""
-set -eu
-[ -n "${TRUSTED_CACERTS_DIR:-}" ] || exit 0
-for ca in /usr/local/share/ca-certificates/*.crt; do php /var/www/html/occ security:certificates:import "$ca"; done
-"""
-
-
 def downloads(listed, downloading):
     """A reader of AIO's start answer, given its text so far each time more arrives: it hands `downloading` each
     container of `listed`, as `containers` lists them, whose image AIO begins to download, once and in turn."""
@@ -976,15 +966,6 @@ class Suite:
             ("sh", "-c", SEED, "sh", str(folder)),
             json.dumps(files),
             SEED_FAILED,
-        )
-
-    def trust_cacerts(self):
-        """Nextcloud's own requests trust the CAs that AIO's folder of trusted CAs holds, as Talk does; a release has
-        none."""
-        self.execute(
-            NEXTCLOUD,
-            ("sh", "-c", CACERTS, "sh"),
-            failed=OCC_FAILED.format("security:certificates:import"),
         )
 
     def secrets(self):
@@ -1638,15 +1619,6 @@ class Suite:
         except OSError:
             return False
 
-    def eurooffice_answers(self):
-        """Whether Euro-Office answers Nextcloud, by its connector's own check: Euro-Office converts a file it fetches
-        from Nextcloud."""
-        try:
-            self.occ("eurooffice:documentserver", "--check")
-            return True
-        except Unreachable:
-            return False
-
 
 class FakeSuite:
     """The in-memory suite of the wizard-API tests, with the name service it claims from."""
@@ -1693,8 +1665,7 @@ class FakeSuite:
     def __init__(self):
         self.in_use = set()  # DEIS codes whose name another installation holds
         # Calls in an outage: the name service's "claim", "release" and "address", "aio" (the mastercontainer), "nextcloud"
-        # (Nextcloud's container), "cacerts" (Nextcloud importing the CAs AIO trusts) and "eurooffice" (Euro-Office, which
-        # does not answer Nextcloud).
+        # (Nextcloud's container) and "steps" (Nextcloud's pending steps of the Suite app).
         self.down = set()
         self.limited = False  # the name service refuses claims over its limits
         self.claims = []  # the DEIS codes the name service gave a name
@@ -1782,9 +1753,7 @@ class FakeSuite:
         # Each installed app's settings, as Nextcloud ships them: Nextcloud's own voice and its Dashboard on.
         self.apps = {
             "core": {},
-            "admin_audit": {},
             "theming": {},
-            "office": {},
             "eurooffice": {},
             **{
                 app: {"enabled": "yes"}
@@ -1821,8 +1790,6 @@ class FakeSuite:
         self.unpacked = []  # each app id and tarball unpacked into custom_apps, in turn
         self.api_calls = 0  # the calls to GitHub's API
         self.themes = {}  # each theme folder in Nextcloud's themes folder: its files by their path in it
-        self.cacerts = []  # AIO's folder of trusted CAs: a test build's staging roots; a release has none
-        self.trusted = []  # the CAs of that folder Nextcloud imported
         self.texts_built = []  # each build of the browser's texts: the theme folders and the enabled apps it found
 
     def claim(self, code, name):
@@ -1870,12 +1837,6 @@ class FakeSuite:
 
     def answers(self, name, address):
         return self.answering and name == self.domain
-
-    def eurooffice_answers(self):
-        return (
-            not self.down & {"nextcloud", "eurooffice"}
-            and self.apps.get("eurooffice", {}).get("enabled") == "yes"
-        )
 
     def _outage_guard(self, part="aio"):
         if part in self.down:
@@ -2087,6 +2048,10 @@ class FakeSuite:
             )
             return ""
         if args == ("aps_suite:steps",):
+            if "steps" in self.down:
+                raise Unreachable(OCC_FAILED.format("aps_suite:steps"))
+            # The suite app's search step builds the index, as the search apps are on.
+            self.indexed = self.apps.get("fulltextsearch", {}).get("enabled") == "yes"
             return ""
         if args[0] == "config:app:set" and "--type=array" in args[3:]:
             value = next(arg for arg in args[3:] if arg.startswith("--value="))
@@ -2158,13 +2123,6 @@ class FakeSuite:
                 raise Unreachable(OCC_FAILED.format(" ".join(args)))
             groups.append(args[2])
             return ""
-        if args == ("fulltextsearch:index", "--no-readline"):
-            if (
-                self.apps["fulltextsearch"].get("enabled") != "yes"
-            ):  # a disabled app's commands are not there
-                raise Unreachable(OCC_FAILED.format(" ".join(args)))
-            self.indexed = True
-            return ""
         raise AssertionError(f"the fake suite runs no occ {args}")
 
     def _theming(self, key, value):
@@ -2205,12 +2163,6 @@ class FakeSuite:
                 },
             }
         )
-
-    def trust_cacerts(self):
-        self._outage_guard("nextcloud")
-        if "cacerts" in self.down:
-            raise Unreachable(OCC_FAILED.format("security:certificates:import"))
-        self.trusted = list(self.cacerts)
 
     def secrets(self):
         self._outage_guard()
