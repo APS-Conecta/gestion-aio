@@ -105,6 +105,10 @@ fi
 # Execute the backup itself and some related tasks (also stops the containers)
 export BACKUP_FAILED=''
 if [ "$DAILY_BACKUP" = 1 ] && [ "$BACKED_UP" != 1 ]; then
+    # APS: a suite the last update left down, and which answers by now on that update's images, has ended it
+    if [ -n "$(recorded updating)" ] && ! on_recorded_images && read_suite && suite_answers; then
+        update_ended
+    fi
     make_room # APS
     echo "Creating daily backup..."
     su-exec www-data php /var/www/docker-aio/php/src/Cron/CreateBackup.php || BACKUP_FAILED=1
@@ -191,7 +195,11 @@ SUITE_DOWN=''
 if [ "$AUTOMATIC_UPDATES" = 1 ] || [ "$START_CONTAINERS" = 1 ]; then
     [ ! -f "$NIGHT_LOCK" ] || echo started >> "$NIGHT_LOCK"
     start_containers
-    if bring_back; then update_ended; else SUITE_DOWN=1; fi
+    if ! bring_back; then
+        SUITE_DOWN=1
+    elif [ "$AUTOMATIC_UPDATES" = 1 ]; then
+        update_ended
+    fi
 elif [ "$CHECK_BACKUP" != 1 ]; then
     clear_page
 fi

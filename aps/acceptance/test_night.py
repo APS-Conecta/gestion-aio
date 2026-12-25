@@ -799,6 +799,29 @@ class ReleaseBefore(Job):
         self.night()
         self.assert_remembers("v1", self.V1, 2)
 
+    def test_a_failed_backup_after_a_night_cut_short_leaves_the_update_unfinished(self):
+        self.night(WATCHTOWER="1")
+        self.night(DIES="PullContainerImages")
+        self.hours_pass()
+        self.night(BORG_EXIT="1")
+        self.assert_remembers("v1", self.V1, 1, updating="yes")
+        self.night(DIES="UpdateMastercontainer")
+        self.assert_remembers("v1", self.V1, 2, updating="yes")
+        self.hours_pass()
+        self.night(DIES="UpdateMastercontainer", BACK_AT="0")  # answers, not updated
+        self.assert_remembers("v1", self.V1, 3, updating="yes")
+
+    def test_nights_with_updates_paused_after_one_cut_short_leave_it_unfinished(self):
+        self.night(WATCHTOWER="1")
+        self.night(DIES="PullContainerImages")
+        self.hours_pass()
+        for night in (2, 3):
+            self.night(updates=False)
+            self.assert_remembers("v1", self.V1, night, updating="yes")
+        self.night()
+        self.assert_remembers("v1", self.V1, 4)
+        self.assert_server_has(self.V2, before=self.V1)
+
     def test_a_night_cut_short_in_the_suite_s_update_keeps_the_backup_before_it(self):
         self.update("v2", STARTED="2", DIES="StartAndUpdateContainers")
         self.hours_pass()
@@ -816,6 +839,14 @@ class ReleaseBefore(Job):
         self.archives.write_text("")  # another destination, without that backup
         self.night()
         self.assert_remembers("v2", self.V2, 3)
+
+    def test_a_suite_that_answers_by_the_next_night_has_ended_its_update(self):
+        self.update("v2", BACK_AT="9")
+        self.write_server(channel="v3")
+        self.night(WATCHTOWER="1", BACK_AT="0")
+        self.night()
+        self.assert_remembers("v2", self.V2, 2)
+        self.assert_server_has(self.V3, before=self.V2)
 
     def test_a_record_that_cannot_be_written_leaves_the_one_there_is(self):
         self.update("v2")

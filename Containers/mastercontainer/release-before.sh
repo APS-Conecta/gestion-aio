@@ -5,7 +5,8 @@
 # both without internet. daily-backup.sh sources it and notes them after each good backup, before anything is replaced:
 #   release=<the mastercontainer's version>
 #   backup=<the backup's name in the repository>
-#   updating=yes  from here until the suite answers after its update
+#   updating=yes  from here until the suite answers after a night that ran the update, or before a later night's backup
+#                 on other images than these
 #   image=<container> <the image as the container names it> <image id>   one per container of the suite
 # A backup does not carry the record and a restore leaves it (aps/images/borgbackup/Dockerfile).
 RECORD=/mnt/docker-aio-config/release-before/record
@@ -27,6 +28,7 @@ suite_images() { # the image= lines of the containers there are, stopped or not
 updated_last() { # of the image= lines on stdin, those of containers whose image changes with the suite's own update alone
   grep '^image=' | grep -vE '^image=nextcloud-aio-(mastercontainer|borgbackup|watchtower|domaincheck) '
 }
+on_recorded_images() { [ "$(suite_images | updated_last)" = "$(updated_last < "$RECORD")" ]; }
 
 keep_image() { # <the image as its container names it> <image id>
   local repository="${1%%@*}"
@@ -49,7 +51,7 @@ drop_images() {
 
 # After tonight's good backup. When it cannot, the record it has stays true: its images stay too.
 note_release() {
-  local backup images release name reference id unfinished
+  local backup images release name reference id unfinished updating="$AUTOMATIC_UPDATES"
   backup="$(tail -n 1 "$ARCHIVES")"
   backup="${backup%%,*}"
   images="$(suite_images)"
@@ -61,7 +63,8 @@ note_release() {
     # The mastercontainer may be the new release's already. A suite on the recorded images still ran that release, and
     # tonight's backup is the one to go back to. Any other may have data that release cannot read: the way back stays the
     # backup from before the update, while there is one.
-    if [ "$(updated_last <<< "$images")" = "$(updated_last < "$RECORD")" ]; then
+    if on_recorded_images; then
+      updating=1 # with tonight's update paused too
       release="$(recorded release)"
       images="$(grep '^image=' "$RECORD")"
     elif grep -qF "$(recorded backup)," "$ARCHIVES"; then
@@ -78,14 +81,14 @@ note_release() {
   done <<< "$images"
   {
     printf 'release=%s\nbackup=%s\n' "$release" "$backup"
-    [ "$AUTOMATIC_UPDATES" != 1 ] || echo updating=yes
+    [ "$updating" != 1 ] || echo updating=yes
     echo "$images"
   } | write_record || return 1
   # after an unfinished update, the new release's images are here already, and internet may not be
   [ -n "$unfinished" ] || drop_images
 }
 
-update_ended() { # the suite answers again
+update_ended() { # the suite answers after its update
   [ -z "$(recorded updating)" ] || sed '/^updating=/d' "$RECORD" | write_record
 }
 
