@@ -17,6 +17,7 @@ REPO = Path(__file__).resolve().parents[3]
 sys.path[:0] = [str(REPO / "aps" / "acceptance"), str(REPO / "aps" / "provisionador")]
 import notes
 from browser import (
+    NIGHT,
     aio_config,
     aio_file,
     as_person_when_up,
@@ -82,9 +83,7 @@ repository = config["borg_remote_repo"] or sys.exit(
 print(
     f"running AIO's backup to {repository}, as its nightly job does, then starting the suite again"
 )
-machine(
-    "sudo docker exec --env DAILY_BACKUP=1 --env START_CONTAINERS=1 nextcloud-aio-mastercontainer /daily-backup.sh"
-)
+machine(NIGHT)
 # AIO's archive list, written after each borg run: "<date>_<time>-nextcloud-aio,<when>" per suite archive
 archives = [
     line.split(",")[0]
