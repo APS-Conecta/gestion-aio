@@ -37,6 +37,8 @@ MOVED = {
         "maintenance_window_start": (1, 5),
     },
 }
+MENU_APP = "side_menu"
+MENU_KEYS = ("background-color", "background-color-to")
 
 
 def docker(*args, stdin=None, env=None, check=True):
@@ -136,9 +138,13 @@ class SuiteSeam(unittest.TestCase):
         return user
 
     def setUp(self):
-        for key in ("steps", "set", "timezone"):
+        for key in ("steps", "set", "timezone", "menu_color"):
             self.occ("config:app:delete", APP, key, check=False)
-        self.occ("config:app:delete", "core", "backgroundjobs_mode", check=False)
+        for app, key in (
+            ("core", "backgroundjobs_mode"),
+            *((MENU_APP, key) for key in MENU_KEYS),
+        ):
+            self.occ("config:app:delete", app, key, check=False)
         for key in ("default_timezone", "logtimezone", "maintenance_window_start"):
             self.occ("config:system:delete", key, check=False)
 
@@ -161,6 +167,12 @@ class SuiteSeam(unittest.TestCase):
             re.sub(VERSION, lambda m: f"<version>{m[1]}.{m[2]}.{int(m[3]) + 1}<", text)
         )
         self.occ("upgrade")
+
+    def menu(self):
+        return tuple(
+            self.occ("config:app:get", MENU_APP, key, check=False).strip()
+            for key in MENU_KEYS
+        )
 
     def test_a_fresh_instance_gets_the_default_timezone(self):
         self.occ("aps_suite:steps")
@@ -192,7 +204,7 @@ class SuiteSeam(unittest.TestCase):
         self.release("0004-first", "0005-second")
         self.assertEqual("0005-second", self.zone())
         self.assertEqual(
-            ["0001-timezone", "0002-jobs", "0004-first", "0005-second"],
+            ["0001-timezone", "0002-jobs", "0002-menu", "0004-first", "0005-second"],
             json.loads(self.occ("config:app:get", APP, "steps")),
         )
 
@@ -288,6 +300,23 @@ class SuiteSeam(unittest.TestCase):
         self.release()
         self.occ("aps_suite:steps")
         self.assert_held(settings)
+
+    def test_a_fresh_instance_paints_the_menu_in_the_colour_handed_to_the_suite_app(
+        self,
+    ):
+        self.occ("config:app:set", APP, "menu_color", "--value=#2468ac")
+        self.occ("aps_suite:steps")
+        self.assertEqual(("#2468ac",) * 2, self.menu())
+
+    def test_an_administrators_menu_colour_is_kept_when_a_newer_step_changes_it(self):
+        self.occ("config:app:set", APP, "menu_color", "--value=#2468ac")
+        self.occ("aps_suite:steps")
+        self.occ("config:app:set", MENU_APP, "background-color", "--value=#123456")
+        self.release(
+            "0090-newer-menu",
+            sets="$s->app('side_menu', 'background-color', '#abcdef')",
+        )
+        self.assertEqual("#123456", self.menu()[0])
 
     def test_the_app_is_enabled(self):
         self.assertIn(APP, json.loads(self.occ("app:list", "--output=json"))["enabled"])
