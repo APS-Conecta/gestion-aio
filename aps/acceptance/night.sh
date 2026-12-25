@@ -34,7 +34,8 @@ SH
 done
 [ -n "$next" ] || { echo "the mastercontainer does not answer: no night was set" >&2; exit 1; }
 echo "AIO's nightly job is set for $next"
-# The answer that ends a wait decides it: a second question may get none, while the containers start.
+# The answer that ends a wait decides it: a held-back night makes its lock file again once the containers started
+# (suite-back.sh, hold_lock), and a second question may also get no answer.
 for _ in $(seq 60); do now="$(state)"; [ "$now" != running ] || break; sleep 10; done
 [ "$now" = running ] || { echo "AIO's nightly job did not start at $next" >&2; exit 1; }
 for _ in $(seq 360); do now="$(state)"; [ "$now" != idle ] || break; sleep 10; done

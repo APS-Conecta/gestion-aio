@@ -46,8 +46,8 @@ class TheWait(unittest.TestCase):
                 check=False,
             )
 
-    def test_a_missed_reply_ends_no_night(self):
-        run = self.night("idle", "running", "none", "running", "idle", "none")
+    def test_the_answer_that_ends_a_wait_decides_it(self):
+        run = self.night("idle", "running", "none", "running", "idle", "running")
         self.assertEqual((run.returncode, run.stderr), (0, ""))
 
     def test_a_night_that_does_not_start_or_does_not_end_fails(self):
