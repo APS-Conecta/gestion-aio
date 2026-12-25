@@ -45,6 +45,16 @@ if [ "$BACKED_UP" != 1 ]; then
     : > "/mnt/docker-aio-config/data/daily_backup_running"
 fi
 
+# APS: each wait for a suite that does not answer ends after an hour, so that the backups go on. While Nextcloud updates
+# itself it ends after six: an update cut halfway leaves the apps off, or a Nextcloud that does not start again
+WAITS=120
+hour_over() { # <container>: whether this wait for it, 30 seconds each, is one too many
+    WAITS=$((WAITS - 1))
+    [ "$WAITS" -lt 0 ] || return 1
+    [ "$WAITS" -lt -600 ] || ! docker exec nextcloud-aio-nextcloud pgrep -f /data/update.log &>/dev/null || return 1
+    echo "$1 did not answer in time. Going on without it..."
+}
+
 # Check if apache is running/stopped, watchtower is stopped and backupcontainer is stopped
 LOCAL_APACHE_PORT="$(docker inspect nextcloud-aio-apache --format "{{.Config.Env}}" | grep -o 'APACHE_PORT=[0-9]\+' | grep -o '[0-9]\+' | head -1)"
 if [ -z "$LOCAL_APACHE_PORT" ]; then
@@ -55,7 +65,7 @@ else
     docker network connect nextcloud-aio nextcloud-aio-mastercontainer &>/dev/null
 
     # Wait for apache to start
-    while docker ps --format "{{.Names}}" | grep -q "^nextcloud-aio-apache$" && ! nc -z nextcloud-aio-apache "$LOCAL_APACHE_PORT"; do
+    while docker ps --format "{{.Names}}" | grep -q "^nextcloud-aio-apache$" && ! nc -z nextcloud-aio-apache "$LOCAL_APACHE_PORT" && ! hour_over nextcloud-aio-apache; do
         echo "Waiting for apache to become available"
         sleep 30
     done
@@ -161,7 +171,8 @@ if [ "$DAILY_BACKUP" = 1 ] && ([ "$AUTOMATIC_UPDATES" = 1 ] || [ "$START_CONTAIN
     if ! docker ps --format "{{.Names}}" | grep -q "^nextcloud-aio-nextcloud$"; then
         echo "Something seems to be wrong: Nextcloud should be started at this step."
     else
-        while docker ps --format "{{.Names}}" | grep -q "^nextcloud-aio-nextcloud$" && ! nc -z nextcloud-aio-nextcloud 9000; do
+        WAITS=120
+        while docker ps --format "{{.Names}}" | grep -q "^nextcloud-aio-nextcloud$" && ! nc -z nextcloud-aio-nextcloud 9000 && ! hour_over nextcloud-aio-nextcloud; do
             echo "Waiting for the Nextcloud container to start"
             sleep 30
             if [ "$(docker inspect nextcloud-aio-nextcloud --format "{{.State.Restarting}}")" = "true" ]; then
