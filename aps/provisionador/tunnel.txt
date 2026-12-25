@@ -1,0 +1,7 @@
+Si estás en otra red, abre un túnel SSH. Ejecuta esto en tu computador (no en el servidor):
+
+    ssh -L {port}:localhost:{port} <usuario>@<servidor>
+
+Sin cerrar esa conexión, abre en tu navegador:
+
+    https://localhost:{port}{suffix}

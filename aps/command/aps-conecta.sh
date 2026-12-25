@@ -5,13 +5,16 @@
 # read-only at /host, AIO's configuration volume read-only at /mnt/docker-aio-config, and Docker is the server's. It
 # says whether the suite, its address, its disks and its last backup are well, and offers a restart when something is
 # down. A change to the server goes through the mastercontainer, as AIO's own night makes it; only «disco», which
-# prepares a disk for the backups, reaches the server itself (on_server).
+# prepares a disk for the backups, reaches the server itself (on_server). «abrir» opens AIO's page to the server's
+# network for a while, from a container of its own.
 set -euo pipefail
 HOST=/host
 DATA=/mnt/docker-aio-config/data
 MASTER=nextcloud-aio-mastercontainer
 COMMAND=aps-conecta-command # this container, as launcher.sh names it
 DISK=aps-conecta-disk
+PAGE=aps-conecta-page
+PAGE_MINUTES=30
 DISKS_UNREAD="No se pudieron leer los discos de este servidor."
 CRON=/var/www/docker-aio/php/src/Cron
 MIN_FREE_GB=5  # AIO's own low-space threshold (php/src/Cron/CheckFreeDiskSpace.php)
@@ -44,6 +47,7 @@ fault() { # <container>: what to say of one that is not up
   esac
 }
 fact() { sed -n "s/^$1=//p" <<< "$facts"; }
+read_facts() { facts="$(php /aps/facts.php)" || refuse "No se pudo leer la configuración de la suite."; }
 answers() { # the suite, asked on this server under its own name, so no internet or DNS is needed
   local status
   status="$(curl -ksS --max-time 10 --resolve "$domain:443:127.0.0.1" "https://$domain/status.php" 2> /dev/null)" \
@@ -76,11 +80,14 @@ refuse_if_under_way() {
   ! under_way || refuse "$UNDER_WAY" "Espera a que termine y vuelve a ejecutar: sudo aps-conecta"
 }
 
-# Never while the wizard, a night, a backup or a restore is under way.
-refuse_unless_free() {
+refuse_unless_installed() {
   grep -qs '"closed": true' "$HOST/var/lib/aps-conecta/provisionador/state.json" \
     || refuse "El asistente de instalación no ha terminado: ábrelo con el enlace del instalador." \
       "Para obtener un enlace nuevo:  $INSTALLER"
+}
+# Never while the wizard, a night, a backup or a restore is under way.
+refuse_unless_free() {
+  refuse_unless_installed
   refuse_if_under_way
 }
 
@@ -175,7 +182,7 @@ restart() {
 diagnose() {
   local name down master="" answered=""
   refuse_unless_free
-  facts="$(php /aps/facts.php)" || refuse "No se pudo leer la configuración de la suite."
+  read_facts
   domain="$(fact domain)"
   up "$MASTER" || master=down
   down="$(down_containers)"
@@ -253,15 +260,88 @@ prepare_disk() {
   return "$((code > 0))"
 }
 
+close_page() { # without an error when there is none
+  docker rm -f "$PAGE" > /dev/null || refuse "No se pudo cerrar la página de AIO. Vuelve a ejecutar: sudo aps-conecta cerrar"
+}
+# The link itself lands on AIO's sign-in. curl says what a browser does when a person types an address, which AIO asks
+# for, and reads the link from its standard input: any process of the server may read its arguments.
+page_answers() {
+  local landed
+  landed="$(printf 'url = "https://localhost:%s/%s"\n' "$port" "$key" \
+    | curl -ks --max-time 20 -o /dev/null -w '%{redirect_url}' -H 'Sec-Fetch-Site: none' --config -)" || return 1
+  [ "$landed" = "https://localhost:$port/login" ]
+}
+fingerprint() { # of the passing certificate at the server's address, as browsers show it
+  { curl -ks --max-time 20 -o /dev/null -w '%{certs}' "https://$address:$port/" || true; } \
+    | php -r 'echo implode(":", str_split(strtoupper(openssl_x509_fingerprint(stream_get_contents(STDIN), "sha256")), 2));'
+}
+link() { printf '\n%s\n\n    https://%s:%s/%s\n' "$1" "$2" "$port" "$key"; } # <what to say of it> <host>
+
+# AIO's page for whoever has the link, on a free port of the server and under its firewall as it is: Docker publishes no
+# port. The container ends by itself, whatever becomes of this command, and Docker never starts it again; what it must
+# keep secret goes in through a pipe, and Docker keeps no log of it.
+open_page() {
+  local folder image name opening key port address text opened="" seconds=$((PAGE_MINUTES * 60))
+  refuse_unless_installed
+  up "$MASTER" || refuse "El contenedor maestro $(fault "$MASTER"). Ejecuta primero: sudo aps-conecta"
+  read_facts
+  name="$(fact domain)"
+  folder="$(mktemp -d)"
+  mkdir "$folder/aps-page"
+  # the certificate as AIO's own page on 8080 gets it, so the suite's front may be down
+  opening="$({ docker exec "$MASTER" curl -fsS "http://127.0.0.1:9876/certificate?server_name=$name" || true; } \
+    | php /aps/opening.php "$folder/aps-page" "$DATA/configuration.json" "$seconds")" \
+    || refuse "No se pudo preparar la página de AIO."
+  facts+=$'\n'"$opening"
+  key="$(fact key)" port="$(fact port)" address="$(fact address)"
+  image="$(docker inspect -f '{{.Image}}' "$COMMAND")"
+  close_page
+  if docker create --rm --init --pull never --no-healthcheck --name "$PAGE" --network host --log-driver none \
+    --user www-data --cap-drop ALL --cap-add NET_BIND_SERVICE --security-opt no-new-privileges \
+    --env "APS_NAME=$name" --env "APS_ADDRESS=$address" --env "APS_PORT=$port" --entrypoint timeout "$image" \
+    -s KILL "$seconds" caddy run --config /aps/page.Caddyfile --adapter caddyfile > /dev/null \
+    && tar -C "$folder" -c aps-page | docker cp - "$PAGE:/run" > /dev/null \
+    && docker start "$PAGE" > /dev/null; then
+    for _ in $(seq 15); do
+      ! page_answers || { opened=yes && break; }
+      sleep 1
+    done
+  fi
+  rm -r "$folder"
+  if [ -z "$opened" ]; then
+    close_page
+    refuse "La página de AIO no respondió, así que quedó cerrada. Revisa el estado con: sudo aps-conecta"
+  fi
+  say "La página de AIO está abierta por $PAGE_MINUTES minutos. Entra con uno de estos enlaces y la frase de contraseña de AIO."
+  if [ -n "$(fact named)" ]; then
+    link "Desde un computador de la red del establecimiento:" "$name"
+    link "Si el nombre no responde, usa la dirección del servidor:" "$address"
+  else
+    link "El certificado de $name no está vigente en este servidor. Usa la dirección del servidor:" "$address"
+  fi
+  say $'\n'"Con la dirección, el navegador advertirá que la conexión no es privada. Continúa solo si la huella SHA-256 del certificado es:"
+  say $'\n'"    $(fingerprint)"$'\n'
+  say "Si no responde, el cortafuegos puede tener cerrado el puerto $port. No lo cambies: usa el túnel SSH."
+  text="$(< /aps/provisionador/tunnel.txt)"
+  text="${text//\{port\}/$port}"
+  say $'\n'"${text//\{suffix\}//$key}"$'\n'
+  say "Si el inicio de sesión aparece bloqueado, abre el enlace de nuevo. No lo compartas."
+  say "Para cerrar la página antes: sudo aps-conecta cerrar"
+}
+
 say "APS Conecta Gestión ${APS_VERSION:-(versión desconocida)}"
 # The command's actions: a new one is one more line here.
 case "${1:-}" in
   "") diagnose ;;
   disco) prepare_disk ;;
+  abrir) open_page ;;
+  cerrar) close_page && say "La página de AIO está cerrada." ;;
   *)
     say "Uso:"
     say "  sudo aps-conecta          revisa la suite y ofrece reiniciarla"
     say "  sudo aps-conecta disco    prepara un disco para las copias de seguridad"
+    say "  sudo aps-conecta abrir    abre la página de AIO por $PAGE_MINUTES minutos"
+    say "  sudo aps-conecta cerrar   cierra la página de AIO"
     exit 2
     ;;
 esac

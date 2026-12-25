@@ -8,7 +8,7 @@
 # the apps are installed and updated, and Nextcloud's default for allow_local_remote_servers.
 # The cap is the block between upstream's "AIO one-click settings" markers in /entrypoint.sh and the
 # one-click keys of the image's aio.config.php; the build fails if any of it is left. Its start no longer
-# turns the support app back on, which the theme install step (aps/provisionador/steps/theme.py) turns off.
+# turns the support app back on, which the Suite app's theme step (aps/suite/lib/Steps/0012-theme.php) turns off.
 FROM ghcr.io/nextcloud-releases/aio-nextcloud:20261029_150718@sha256:4e955a9bd3e34d66dd2cd7a30ad0c21559848fa3b9d6304b065c5a1253dbd2ac
 
 # The Nextcloud version the suite ships, which the gates read here. It comes first, so every other step edits the new
@@ -95,6 +95,18 @@ RUN set -eux; \
     copy="$(grep -n -F 'for app in /usr/src/nextcloud/aps_apps/*; do rsync' /entrypoint.sh | head -n 1 | cut -d: -f1)"; \
     upgrade="$(grep -n -x 'php /var/www/html/occ upgrade' /entrypoint.sh | tail -n 1 | cut -d: -f1)"; \
     [ "$copy" -lt "$upgrade" ]
+
+# The APS Conecta theme ships in the image as aps/release/theme.py builds it, passed as the named context `theme`.
+# Upstream's start fills an empty themes folder from the image and never touches one that is there (its
+# upgrade.exclude). Every later start puts ours in place of the one a server holds, before any occ upgrade, whose theme
+# step reads it: file by file, so the web server, which keeps running when Nextcloud's container alone restarts, always
+# finds each of them, and never the two files the step writes with the establishment's name. browser-texts.php then
+# builds its files in it again. The build fails if the start does not copy the theme.
+COPY --from=theme . /usr/src/nextcloud/themes/apsconecta
+RUN set -eux; \
+    [ -f /usr/src/nextcloud/themes/apsconecta/core/css/server.css ]; \
+    sed -i 's|^# Skip any update if Nextcloud was just restored$|if [ -d /var/www/html/themes ]; then rsync -rlD --delete --exclude /contrasena.html --exclude /core/css/site.css /usr/src/nextcloud/themes/apsconecta/ /var/www/html/themes/apsconecta/; fi\n&|' /entrypoint.sh; \
+    grep -qxF 'if [ -d /var/www/html/themes ]; then rsync -rlD --delete --exclude /contrasena.html --exclude /core/css/site.css /usr/src/nextcloud/themes/apsconecta/ /var/www/html/themes/apsconecta/; fi' /entrypoint.sh
 
 # The release's notes, staff's «Novedades» and administrators' (aps/release/novedades.sh builds the file), travel in the
 # suite app, so a server shows them with no download.

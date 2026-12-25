@@ -858,7 +858,6 @@ COMPONENTS = {
 # Later tickets add steps of their own; these tests go by these.
 NEEDS_NEXTCLOUD = {
     "Pasos de la suite",
-    "Tema y marca",
 }
 AIO_SIDE = {
     "Componentes",
@@ -867,7 +866,6 @@ AIO_SIDE = {
     "Dirección de la suite",
     "Archivo de contraseñas",
 }
-THEME = "Tema y marca"
 
 
 def openssl(*args, data=None):
@@ -935,10 +933,10 @@ MODELS = json.loads(
 )  # the release's Model list
 PIN = next(
     model for model in MODELS if model["model"] == "gemma4:e2b"
-)  # the Model a CPU-only server preselects, the list's first entry
+)  # the Model «Revisar» preselects on every server, the list's first entry
 E4B = next(
     model for model in MODELS if model["model"] == "gemma4:e4b"
-)  # the bigger Model a CPU server may hold and a GPU preselects
+)  # the bigger Model a CPU server may hold
 SPEECH = "nextcloud-aio-speech"  # «IA»'s Speech model container, as community-containers/speech names it
 
 
@@ -2051,6 +2049,17 @@ class Instalar(InstallTest):
         )
         self.assertEqual(set(json.loads(handed.pop("components"))), COMPONENTS)
         self.assertEqual(
+            json.loads(handed.pop("theming")),
+            {
+                "name": "APS Conecta Gestión",
+                "productName": "APS Conecta Gestión",
+                "url": "https://apsconecta.cl",
+                "slogan": MOTTO,
+                "primary_color": TOKENS["--aps-violet"],
+                "background_color": TOKENS["--aps-violet-dark"],
+            },
+        )
+        self.assertEqual(
             handed,
             {
                 "timezone": "America/Punta_Arenas",
@@ -2243,22 +2252,13 @@ class StepRunner(InstallTest):
             },
             "the steps that need the groups wait for the suite app's steps",
         )
-        imports, starts = len(self.suite.imports), self.suite.starts
+        starts = self.suite.starts
         self.suite.down = set()
         self.install()
         self.assertEqual(
             self.steps(self.until("done"))["Pasos de la suite"], ("green", None)
         )
-        imported = {
-            key
-            for settings in self.suite.imports[imports:]
-            for key in settings.get("system", {})
-        }
-        self.assertFalse(
-            imported & {"theme"},
-            "a green step does not run again",
-        )
-        self.assertEqual(self.suite.starts, starts)
+        self.assertEqual(self.suite.starts, starts, "a green step does not run again")
 
     def test_the_suite_steps_that_fail_are_all_named_with_their_reasons(self):
         self.claim()
@@ -2307,115 +2307,6 @@ class StepRunner(InstallTest):
         self.suite.answering = True
         self.until("done")
         self.assertEqual(self.suite.published, [provisionador.lan_ip()] * 2)
-
-    def test_the_end_of_install_check_finds_what_changed_after_its_step_and_reintentar_sets_it_again(
-        self,
-    ):
-        """A setting that changed once its step went green keeps «Listo» away until «Reintentar» reruns that step."""
-        self.claim()
-        self.suite.down = {"steps"}
-        self.install()
-        steps = self.steps(self.until("failed"))
-        status, reason = steps["Pasos de la suite"]
-        self.assertEqual(status, "failed")
-        self.assertIn("aps_suite:steps", reason)
-        self.assertNotIn("internet", reason)
-        self.assertEqual(steps[THEME][0], "green")
-        self.suite.system["enforce_theme"] = "dark"
-        self.suite.down = set()
-        self.install()
-        install = self.until("failed")
-        status, reason = self.steps(install)[THEME]
-        self.assertEqual(status, "failed")
-        self.assertIn("enforce_theme", reason)
-        self.assertLessEqual(
-            (NEEDS_NEXTCLOUD - {THEME}) | AIO_SIDE, self.named(install, "green")
-        )
-        self.install()
-        self.until("done")
-        self.assertEqual(self.suite.system["enforce_theme"], "light")
-
-    def test_the_end_of_install_check_reads_the_settings_config_list_hides(self):
-        """occ config:list hides theming's link as sensitive: the check reads it, so a changed one is found too."""
-        self.claim()
-        self.suite.down = {"steps"}
-        self.install()
-        self.assertEqual(self.steps(self.until("failed"))[THEME], ("green", None))
-        self.suite.apps["theming"]["url"] = "https://nextcloud.com"
-        self.suite.down = set()
-        self.install()
-        status, reason = self.steps(self.until("failed"))[THEME]
-        self.assertEqual(status, "failed")
-        self.assertIn("theming.url", reason)
-        self.install()
-        self.until("done")
-        self.assertEqual(self.suite.apps["theming"]["url"], "https://apsconecta.cl")
-
-    def test_the_end_of_install_check_flags_a_slogan_that_is_not_the_motto_and_reintentar_sets_it_again(
-        self,
-    ):
-        self.claim()
-        self.suite.down = {"steps"}
-        self.install()
-        self.assertEqual(self.steps(self.until("failed"))[THEME], ("green", None))
-        self.suite.apps["theming"]["slogan"] = "un hogar seguro para todos tus datos"
-        self.suite.down = set()
-        self.install()
-        status, reason = self.steps(self.until("failed"))[THEME]
-        self.assertEqual(status, "failed")
-        self.assertIn("theming.slogan", reason)
-        self.install()
-        self.until("done")
-        self.assertEqual(self.suite.apps["theming"]["slogan"], MOTTO)
-
-    def test_the_end_of_install_check_flags_a_changed_defaults_php_and_reintentar_places_it_again(
-        self,
-    ):
-        self.claim()
-        self.suite.down = {"steps"}
-        self.install()
-        self.assertEqual(self.steps(self.until("failed"))[THEME], ("green", None))
-        placed = self.suite.themes["apsconecta"]["defaults.php"]
-        self.suite.themes["apsconecta"]["defaults.php"] = b"<?php // Nextcloud's own"
-        self.suite.down = set()
-        self.install()
-        status, reason = self.steps(self.until("failed"))[THEME]
-        self.assertEqual(status, "failed")
-        self.assertIn("defaults.php", reason)
-        self.install()
-        self.until("done")
-        self.assertEqual(self.suite.themes["apsconecta"]["defaults.php"], placed)
-
-    def help_link_flagged_then_set_again(self, change):
-        """The theme step green while the install failed elsewhere, `change` to Nextcloud's system settings: the
-        end-of-install check flags the help link, and «Reintentar» sets it again."""
-        self.claim("999004")
-        self.suite.down = {"steps"}
-        self.install()
-        self.assertEqual(self.steps(self.until("failed"))[THEME], ("green", None))
-        change(self.suite.system)
-        self.suite.down = set()
-        self.install()
-        status, reason = self.steps(self.until("failed"))[THEME]
-        self.assertEqual(status, "failed")
-        self.assertIn("lost_password_link", reason)
-        self.install()
-        self.until("done")
-        self.assertEqual(self.suite.system["lost_password_link"], HELP_LINK)
-
-    def test_the_end_of_install_check_flags_a_missing_help_link_and_reintentar_sets_it_again(
-        self,
-    ):
-        self.help_link_flagged_then_set_again(
-            lambda system: system.pop("lost_password_link", None)
-        )
-
-    def test_the_end_of_install_check_flags_a_changed_help_link_and_reintentar_sets_it_again(
-        self,
-    ):
-        self.help_link_flagged_then_set_again(
-            lambda system: system.update(lost_password_link="https://nextcloud.com")
-        )
 
 
 class UpgradeTest(InstallTest):
@@ -2638,7 +2529,7 @@ class Upgrade(UpgradeTest):
             s["install"].update(listo=False, upgrade="v0.0.1")
             del s["install"]["steps"]["suite_steps"]
             s["install"]["steps"]["jobs"] = {"status": "pending"}
-            s["install"]["steps"]["theme"] = {"status": "pending"}
+            s["install"]["steps"]["welcome"] = {"status": "pending"}
         self.suite.commands.clear()
         self.upgraded()
         self.assertIn(("aps_suite:steps",), self.suite.commands)
@@ -3178,19 +3069,17 @@ class Apps(InstallTest):
         self.assertLessEqual(DEFAULT_APPS, self.enabled())
 
     def test_an_app_that_installs_on_reintentar_gets_its_browser_texts_then(self):
-        """The browser texts are built again once «Reintentar» installs an app the theme step, already green, found
-        missing, rather than at the next start of Nextcloud's container."""
+        """The browser texts are built again once «Reintentar» installs an app that was missing, rather than at the next
+        start of Nextcloud's container."""
         self.suite.store.remove("calendar")
         self.claim()
         self.install()
-        steps = self.steps(self.until("failed"))
-        self.assertEqual((steps[THEME][0], steps[APPS_STEP][0]), ("green", "failed"))
+        self.assertEqual(self.steps(self.until("failed"))[APPS_STEP][0], "failed")
+        self.assertNotIn("calendar", self.suite.texts_built[-1])
         publish(self.suite)
         self.install()
         self.until("done")
-        built = self.suite.texts_built[-1]
-        self.assertIn("calendar", built["apps"])
-        self.assertIn("apsconecta", built["themes"])
+        self.assertIn("calendar", self.suite.texts_built[-1])
 
     def test_a_step_that_configures_an_app_ensures_it_and_ensuring_it_again_installs_nothing(
         self,
@@ -4194,8 +4083,8 @@ class Equipos(InstallTest):
             "yes"  # an administrator turned Nextcloud's Dashboard back on
         )
         self.suite.answering = True
-        steps = self.steps(self.until("failed"))
-        self.assertEqual(steps[WELCOME_STEP][0], "failed")
+        steps = self.steps(install := self.until("failed"))
+        self.assertEqual(self.named(install, "failed"), {WELCOME_STEP})
         self.assertIn("dashboard.enabled", steps[WELCOME_STEP][1])
         self.install()
         self.until("done")
@@ -6021,8 +5910,7 @@ class LocalAI(UpgradeTest):
     «Revisar» offers: one choice installs every piece — our «ollama»
     community container with the GPU the suite port found, one request at a time under a memory cap derived from the
     server's memory, the chosen Model — of the release's list, the operator's pick of the ones the fit rule allows or
-    the preselected one, E2B on a CPU-only server — pulled at its pinned digest, Nextcloud's OpenAI-compatible connector pointed
-    at it, tuned for long documents, and the app after it with the Cargo list in its app config, so the suite has a
+    the preselected one, E2B — pulled at its pinned digest, Nextcloud's OpenAI-compatible connector pointed at it, tuned for long documents, and the app after it with the Cargo list in its app config, so the suite has a
     text-generation provider. On a server with the Speech model's floor of memory, its «speech» community container
     runs beside Ollama's and the connector gains its speech address and model; below it, the step skips it and the
     install summary says why. Off, the containers stop, the connector and the app are disabled — the app keeps its
@@ -6088,9 +5976,9 @@ class LocalAI(UpgradeTest):
     ):
         """Before «Instalar», the row lists the Models the fit rule allows for this server, each with its
         download size, and marks the preselected one: a CPU-only server is offered E2B and E4B alone — never the
-        GPU-only Qwen 3.5 9B or Gemma 4 12B — with E2B preselected at every memory the rule allows; speech comes
-        first, so at its floor E4B no longer fits beside the Speech model's cap and the row keeps offering E2B
-        with speech on."""
+        GPU-only Qwen 3.5 9B or Gemma 4 12B — with E2B preselected at every memory the rule allows, and no word
+        on graphics cards; speech comes first, so at its floor E4B no longer fits beside the Speech model's cap and
+        the row keeps offering E2B with speech on."""
         self.claim()
         for memory_gib, offered in (
             (local_ai.MINIMUM_SERVER_GIB, [("gemma4:e2b", "Gemma 4 E2B", 4.6)]),
@@ -6127,32 +6015,34 @@ class LocalAI(UpgradeTest):
                 self.assertEqual(
                     [m["name"] for m in ai["models"] if m["picked"]], ["Gemma 4 E2B"]
                 )
+                self.assertEqual([m for m in ai["models"] if "note" in m], [])
 
-    def test_revisar_offers_a_dedicated_gpu_the_models_its_memory_holds_and_preselects_the_biggest(
+    def test_revisar_offers_a_dedicated_gpu_the_models_its_memory_holds_as_untested_and_preselects_e2b(
         self,
     ):
         """NVIDIA's, AMD's or Intel's: beside the CPU's E2B and E4B, the larger Models whose need fits in the GPU's
-        memory are offered — each need at its edge — and the biggest that fits the GPU is preselected. A GPU too small
-        for any Model leaves E2B, and so do one whose memory cannot be read, which the suite port reports as 0, and
-        none: integrated graphics, which it reports as none, give the CPU's list."""
+        memory are offered — each need at its edge — and E2B is preselected all the same: every other one says that
+        APS Conecta has not tested it on a card. A GPU too small for any Model gives the CPU's list, and so do one
+        whose memory cannot be read, which the suite port reports as 0, and none: integrated graphics, which it
+        reports as none."""
         self.claim()
         cpu, qwen, both = (
             ["gemma4:e2b", "gemma4:e4b"],
             ["gemma4:e2b", "gemma4:e4b", "qwen3.5:9b"],
             ["gemma4:e2b", "gemma4:e4b", "qwen3.5:9b", "gemma4:12b"],
         )
-        for server, gpu_gib, offered, picked in (
-            (32, None, cpu, "gemma4:e2b"),
-            (32, 0, cpu, "gemma4:e2b"),
-            (32, 4, cpu, "gemma4:e2b"),
-            (32, 5, cpu, "gemma4:e2b"),
-            (32, 6, cpu, "gemma4:e2b"),
-            (32, 7, qwen, "qwen3.5:9b"),
-            (32, 8, both, "gemma4:12b"),
-            (32, 24, both, "gemma4:12b"),
+        for server, gpu_gib, offered in (
+            (32, None, cpu),
+            (32, 0, cpu),
+            (32, 4, cpu),
+            (32, 5, cpu),
+            (32, 6, cpu),
+            (32, 7, qwen),
+            (32, 8, both),
+            (32, 24, both),
             # The server's own memory only has to hold the suite, and speech when it runs.
-            (local_ai.MINIMUM_SERVER_GIB, 24, both, "gemma4:12b"),
-            (local_ai.SPEECH_MEMORY_GIB, 7, qwen, "qwen3.5:9b"),
+            (local_ai.MINIMUM_SERVER_GIB, 24, both),
+            (local_ai.SPEECH_MEMORY_GIB, 7, qwen),
         ):
             for dedicated in (nvidia, amd, intel):
                 with self.subTest((server, gpu_gib, dedicated.__name__)):
@@ -6163,7 +6053,14 @@ class LocalAI(UpgradeTest):
                     models = self.browser.get("/api/state")[1]["ai"]["models"]
                     self.assertEqual([m["model"] for m in models], offered)
                     self.assertEqual(
-                        [m["model"] for m in models if m["picked"]], [picked]
+                        [m["model"] for m in models if m["picked"]], ["gemma4:e2b"]
+                    )
+                    self.assertEqual(
+                        {m["model"]: m["note"] for m in models if "note" in m},
+                        dict.fromkeys(
+                            offered[1:] if gpu_gib is not None else (),
+                            "APS Conecta no lo ha probado en una tarjeta gráfica.",
+                        ),
                     )
 
     def test_the_summary_says_where_ollama_runs_the_model_and_no_answer_never_stops_ia(
@@ -6199,11 +6096,11 @@ class LocalAI(UpgradeTest):
         self.assertEqual(self.steps(install)["IA"], ("green", None))
         self.assertIn(local_ai.PLACES[None], self.texts(install))
 
-    def test_a_dedicated_gpu_of_another_vendor_reaches_the_engine_with_the_biggest_model_it_holds(
+    def test_a_dedicated_gpu_of_another_vendor_reaches_the_engine_with_the_model_picked_for_it(
         self,
     ):
         self.suite.found_gpu = intel(8)
-        install = self.on(memory_gib=16)
+        install = self.on(memory_gib=16, model=GPU_ONLY["model"])
         self.assertEqual(self.steps(install)["IA"], ("green", None))
         self.assertEqual(
             self.suite.ollama,
@@ -6214,7 +6111,7 @@ class LocalAI(UpgradeTest):
                 - local_ai.SPEECH_CAP_GIB,
             },
         )
-        self.assertEqual(self.suite.pulls, [MODELS[-1]["model"]])
+        self.assertEqual(self.suite.pulls, [GPU_ONLY["model"]])
 
     def test_a_server_that_gains_an_amd_gpu_keeps_one_engine_and_its_models(self):
         """The upgrade runs the step again on the server it finds: the engine is given the card, there is one engine
@@ -6484,6 +6381,129 @@ class LocalAI(UpgradeTest):
         self.assertIn(local_ai.READY.format(E4B["model"]), self.texts(install))
         self.assertEqual(self.given_way(install), [])
 
+    def marked(self):
+        """The Models «Revisar» marks, by their tag."""
+        ai = self.browser.get("/api/state")[1]["ai"]
+        return [m["model"] for m in ai["models"] if m["picked"]]
+
+    def pick(self, model):
+        """Another Model picked on «Revisar» once «Instalar» was pressed, through to the run's end."""
+        self.assertEqual(
+            self.browser.request("POST", "/api/ai", {"model": model})[0], 200
+        )
+        return self.until("done")
+
+    def test_at_an_upgrade_revisar_marks_the_model_in_use_and_picking_another_changes_it(
+        self,
+    ):
+        """While the upgrade runs too, from before the suite stopped: a larger one on a card, chosen on «IA»'s page,
+        so the wizard holds no pick of it."""
+        self.suite.found_gpu = nvidia(8)
+        self.on(memory_gib=16)
+        self.admin_picks(GPU_ONLY["model"])
+        reached, go, start = threading.Event(), threading.Event(), local_ai.start
+
+        def held(*args):
+            reached.set()
+            go.wait(10)
+            start(*args)
+
+        self.assertEqual(self.close()[0], 200)
+        self.stop()
+        with mock.patch.object(local_ai, "start", held):
+            self.upgrading()
+            self.assertTrue(reached.wait(10))
+            during = self.marked()
+            go.set()
+            self.until("done")
+        self.assertEqual(during, [GPU_ONLY["model"]])
+        self.assertEqual(self.marked(), [GPU_ONLY["model"]])
+        pulls = list(self.suite.pulls)
+        self.pick(GPU_ONLY["model"])  # the marked one: nothing to change
+        self.assertEqual(self.suite.pulls, pulls)
+        self.assertEqual(self.connector_model(), threaded(GPU_ONLY["model"]))
+        self.pick(PIN["model"])
+        self.assertEqual(self.connector_model(), threaded(PIN["model"]))
+        self.assertEqual(self.marked(), [PIN["model"]])
+
+    def test_revisar_marks_the_model_an_admin_switched_to_on_ias_page(self):
+        self.on(memory_gib=16)
+        self.admin_picks(E4B["model"])
+        self.assertEqual(self.marked(), [E4B["model"]])
+        self.assertEqual(self.close()[0], 200)
+        self.stop()
+        self.suite.down = {"nextcloud"}
+        self.upgrading()  # it reads nothing: the last pick known stays
+        self.until("failed")
+        self.assertEqual(self.marked(), [PIN["model"]])
+        self.suite.down = set()
+        self.install()
+        self.until("done")
+        self.assertEqual(self.marked(), [E4B["model"]])
+        self.pick(PIN["model"])
+        self.assertEqual(self.connector_model(), threaded(PIN["model"]))
+
+    def test_revisar_marks_a_model_in_use_that_left_the_list_and_offers_the_others(
+        self,
+    ):
+        self.on(memory_gib=16, model=E4B["model"])
+        with self.without(E4B):
+            self.closed_and_upgraded()
+            models = self.browser.get("/api/state")[1]["ai"]["models"]
+            self.assertEqual(
+                [(m["model"], m["download_gb"], m["picked"]) for m in models],
+                [
+                    (PIN["model"], PIN["download_gb"], False),
+                    (E4B["model"], None, True),
+                ],
+            )
+            self.assertEqual(models[1]["name"], E4B["model"])
+            self.pick(PIN["model"])
+            self.assertEqual(self.connector_model(), threaded(PIN["model"]))
+            self.assertEqual(self.marked(), [PIN["model"]])
+
+    def test_revisar_marks_a_pick_that_is_still_to_be_written(self):
+        self.on(memory_gib=16)
+        self.suite.pull_failures = local_ai.PULL_TRIES
+        with mock.patch.object(local_ai, "PULL_PAUSE", 0):
+            self.browser.request("POST", "/api/ai", {"model": E4B["model"]})
+            self.until("failed")
+        self.assertEqual(self.connector_model(), threaded(PIN["model"]))
+        self.assertEqual(self.marked(), [E4B["model"]])
+        self.install()
+        self.until("done")
+        self.assertEqual(self.connector_model(), threaded(E4B["model"]))
+
+    def test_a_model_off_the_list_stays_when_the_pick_needs_a_gpu_that_ollama_does_not_use(
+        self,
+    ):
+        """While the processor can run it: beside it, the server's memory has no room for a bigger one."""
+        for need, left in ((E4B["memory_gib"], E4B["model"]), (9, PIN["model"])):
+            with self.subTest(need):
+                self.stop()
+                self.setUp()
+                self.suite.found_gpu = nvidia(9)
+                self.on(memory_gib=16, model=E4B["model"])
+                self.suite.model_needs[E4B["model"]] = need
+                with self.without(E4B):
+                    self.closed_and_upgraded()
+                    self.suite.placed = "none"
+                    install = self.pick("qwen3.5:9b")  # for a GPU alone, too
+                self.assertEqual(self.steps(install)["IA"], ("green", None))
+                self.assertEqual(self.connector_model(), threaded(left))
+                self.assertEqual(set(self.suite.pulled), {left, threaded(left)})
+                self.assertEqual(
+                    self.suite.apps[IA_APP]["off_list_model"],
+                    left if left == E4B["model"] else "",
+                )
+                self.assertIn(
+                    local_ai.UNUSED_GPU.format(
+                        "Qwen 3.5 9B", left if left == E4B["model"] else PIN["name"]
+                    )
+                    + local_ai.USE_THE_GPU,
+                    self.texts(install),
+                )
+
     def test_turning_it_off_and_on_again_keeps_the_model_the_admin_chose(self):
         self.on(memory_gib=16)
         self.admin_picks(E4B["model"])
@@ -6530,6 +6550,15 @@ class LocalAI(UpgradeTest):
             local_ai.GIVEN_WAY.format(E4B["model"], PIN["model"]), self.texts(install)
         )
 
+    def test_a_model_the_card_no_longer_holds_gives_way_to_e2b_not_to_the_next_biggest(
+        self,
+    ):
+        self.suite.found_gpu = nvidia(8)
+        self.on(memory_gib=16, model=GPU_ONLY["model"])
+        self.suite.found_gpu = nvidia(7)  # it holds Qwen 3.5 9B
+        self.closed_and_upgraded()
+        self.assertEqual(self.connector_model(), threaded(PIN["model"]))
+
     def test_an_upgrade_keeps_the_model_in_use_after_it_left_the_list_and_tells_ia(
         self,
     ):
@@ -6575,7 +6604,7 @@ class LocalAI(UpgradeTest):
                 self.suite.found_gpu = nvidia(8)
                 self.suite.placed, self.suite.mute = placed, set(mute)
                 held = self.held_at_each_pull()
-                install = self.on(memory_gib=12)
+                install = self.on(memory_gib=12, model=GPU_ONLY["model"])
                 self.assertEqual(held, [set(), set()])
                 self.assertEqual(self.steps(install)["IA"], ("green", None))
                 self.assertEqual(self.suite.pulls, [GPU_ONLY["model"], PIN["model"]])
@@ -6601,7 +6630,7 @@ class LocalAI(UpgradeTest):
 
     def test_a_model_in_use_gives_way_at_an_upgrade_once_ollama_leaves_the_gpu(self):
         self.suite.found_gpu = nvidia(8)
-        self.on(memory_gib=16)
+        self.on(memory_gib=16, model=GPU_ONLY["model"])
         self.assertEqual(self.connector_model(), threaded(GPU_ONLY["model"]))
         self.suite.placed = "none"
         held = self.held_at_each_pull()
@@ -6618,7 +6647,7 @@ class LocalAI(UpgradeTest):
     ):
         """The log does not send anyone to pick it in «IA», which no longer offers it."""
         self.suite.found_gpu = nvidia(8)
-        self.on(memory_gib=12)
+        self.on(memory_gib=12, model=GPU_ONLY["model"])
         self.assertEqual(self.connector_model(), threaded(GPU_ONLY["model"]))
         self.suite.placed = "none"
         self.suite.mute = {threaded(GPU_ONLY["model"])}
@@ -6639,7 +6668,7 @@ class LocalAI(UpgradeTest):
 
     def test_one_lost_answer_at_an_upgrade_does_not_cost_the_model_in_use(self):
         self.suite.found_gpu = nvidia(8)
-        self.on(memory_gib=16)
+        self.on(memory_gib=16, model=GPU_ONLY["model"])
         answer, lost = self.suite.answer, iter(["un tropiezo"])
 
         def once_lost(model):
@@ -6801,7 +6830,6 @@ class LocalAI(UpgradeTest):
         self.suite.found_gpu = nvidia(8)
         install = self.on(memory_gib=16)
         self.assertEqual(self.steps(install)["IA"], ("green", None))
-        biggest = MODELS[-1]  # Gemma 4 12B
         # The server's memory beside the suite's own floor, the bootstrap's, and the Speech model's cap.
         self.assertEqual(
             self.suite.ollama,
@@ -6814,21 +6842,21 @@ class LocalAI(UpgradeTest):
         )
         running = {(c["id"], c["state"]) for c in self.suite.containers()}
         self.assertIn(("nextcloud-aio-ollama", "running"), running)
-        # A GPU server preselects the biggest fitting Model, the list's last on this GPU: the pin pulled, then the model built from
-        # it with the CPUs the suite may run on as its thread count, which
-        # the connector points at: the engine's runner counts every CPU it can see unless the model says how many.
+        # A GPU server preselects E2B too: the pin pulled, then the model built from it with the CPUs the suite may
+        # run on as its thread count, which the connector points at: the engine's runner counts every CPU it can see
+        # unless the model says how many.
         self.assertEqual(
             (self.suite.pulls, self.suite.derives),
-            ([biggest["model"]], [(biggest["model"], 2)]),
+            ([PIN["model"]], [(PIN["model"], 2)]),
         )
-        self.assertEqual(self.suite.pulled[biggest["model"]], biggest["digest"])
-        self.assertIn(threaded(biggest["model"]), self.suite.pulled)
+        self.assertEqual(self.suite.pulled[PIN["model"]], PIN["digest"])
+        self.assertIn(threaded(PIN["model"]), self.suite.pulled)
         self.assertEqual(
             self.suite.apps["integration_openai"],
             {
                 "enabled": "yes",
                 "url": "http://nextcloud-aio-ollama:11434/v1",
-                "default_completion_model_id": threaded(biggest["model"]),
+                "default_completion_model_id": threaded(PIN["model"]),
                 "chat_endpoint_enabled": "1",
                 "request_timeout": "900",
                 "max_tokens": "1000",
@@ -6848,6 +6876,7 @@ class LocalAI(UpgradeTest):
         )
         self.assertEqual(self.suite.apps[IA_APP]["enabled"], "yes")
         self.assertEqual(self.suite.apps[IA_APP]["cargos"], sorted(teams.ROLES))
+        self.assertEqual(self.suite.apps[IA_APP]["preselected_model"], PIN["model"])
         self.assertIn("role-jefe-farmacia", self.suite.apps[IA_APP]["cargos"])
         self.assertIn(
             (
@@ -6860,7 +6889,7 @@ class LocalAI(UpgradeTest):
             self.suite.commands,
         )
         # The log the install closes «IA»'s part with names the Model and that speech runs.
-        self.assertIn(local_ai.READY.format(biggest["model"]), self.texts(install))
+        self.assertIn(local_ai.READY.format(PIN["model"]), self.texts(install))
         self.assertTrue(self.browser.get("/api/state")[1]["ai"]["chosen"])
 
     def test_a_limited_container_reads_its_own_limit_and_the_engine_budgets_from_it(
@@ -7803,161 +7832,7 @@ class InstallLog(InstallTest):
 
 
 TOKENS = brand.tokens()
-SUITE = "APS Conecta Gestión"
 MOTTO = "La salud que compartimos es la que mejora"
-HELP_PAGE = "contrasena.html"  # in the theme folder
-HELP_LINK = "https://cesfam-doctor-juan-perez.gestion.apsconecta.cl/themes/apsconecta/contrasena.html"
-OFF = ("nextcloud_announcements", "firstrunwizard", "survey_client", "support")
-
-
-class Branding(InstallTest):
-    """Every page says «APS Conecta Gestión» in the brand token file's colours and fonts: the theme folder goes into
-    Nextcloud's themes folder, theming takes the name, the colours, the logo and the backdrop, and Nextcloud's own voice
-    goes quiet."""
-
-    def setUp(self):
-        super().setUp()
-        self.claim("999004")
-        self.install()
-        self.until("done")
-        self.theme = self.suite.themes["apsconecta"]
-
-    def test_the_theme_carries_the_brand_token_file_its_fonts_the_art_in_its_colours_and_the_centres_name(
-        self,
-    ):
-        self.assertEqual(
-            self.theme["brand/tokens.css"], (brand.FOLDER / "tokens.css").read_bytes()
-        )
-        self.assertEqual(
-            self.theme["brand/nunito-sans.woff2"],
-            (brand.FOLDER / "nunito-sans.woff2").read_bytes(),
-        )
-        self.assertIn(
-            '@import url("../../brand/tokens.css")',
-            self.theme["core/css/server.css"].decode(),
-        )
-        self.assertEqual(
-            self.theme["core/css/site.css"].decode(),
-            ':root { --aps-establishment: "CESFAM Doctor Juan Pérez"; }\n',
-        )
-        for art in (
-            "core/img/logo.svg",
-            "core/img/logoheader.svg",
-            "brand/favicon.svg",
-        ):
-            self.assertTrue(self.theme[art].startswith(b"<svg"), art)
-            self.assertNotIn(b"var(--aps-", self.theme[art], art)
-            self.assertIn(TOKENS["--aps-logo-gold"].encode(), self.theme[art], art)
-        self.assertIn(TOKENS["--aps-violet"].encode(), self.theme["brand/favicon.svg"])
-
-    def test_theming_says_aps_conecta_gestion_in_the_token_files_colours_with_the_themes_logo(
-        self,
-    ):
-        theming = self.suite.apps["theming"]
-        self.assertEqual(self.suite.system["theme"], "apsconecta")
-        named = ("name", "productName", "primary_color", "background_color")
-        self.assertEqual(
-            {key: theming.get(key) for key in named},
-            {
-                "name": SUITE,
-                "productName": SUITE,
-                "primary_color": TOKENS["--aps-violet"],
-                "background_color": TOKENS["--aps-violet-dark"],
-            },
-        )
-        self.assertEqual(
-            [
-                theming.get(f"{image}Mime")
-                for image in ("logo", "logoheader", "favicon", "background")
-            ],
-            ["image/svg+xml"] * 3 + ["backgroundColor"],
-        )
-        self.assertEqual(
-            (self.suite.system["enforce_theme"], theming["disable-user-theming"]),
-            ("light", True),
-        )
-
-    def test_theming_takes_the_motto_as_its_slogan(self):
-        self.assertEqual(self.suite.apps["theming"]["slogan"], MOTTO)
-
-    def test_the_theme_carries_the_lost_password_help_page_naming_the_centre(self):
-        self.assertIn("CESFAM Doctor Juan Pérez", self.theme[HELP_PAGE].decode())
-
-    def test_the_theme_names_the_suite_its_address_and_the_motto_on_nextclouds_legacy_screens(
-        self,
-    ):
-        defaults = self.theme["defaults.php"].decode()
-        for named in (SUITE, "https://apsconecta.cl", MOTTO):
-            self.assertIn(named, defaults)
-        self.assertNotIn("nextcloud.com", defaults)
-
-    def test_lost_password_opens_the_help_page_on_the_suites_direccion(self):
-        self.assertEqual(self.suite.system["lost_password_link"], HELP_LINK)
-
-    def test_nextclouds_announcements_slides_survey_support_help_signup_and_update_banners_are_off(
-        self,
-    ):
-        self.assertEqual(
-            {app: self.suite.apps[app]["enabled"] for app in OFF},
-            dict.fromkeys(OFF, "no"),
-        )
-        self.assertLessEqual(
-            {
-                "knowledgebaseenabled": False,
-                "simpleSignUpLink.shown": False,
-                "updatechecker": False,
-                "skeletondirectory": "",
-                "customclient_ios_appid": "",
-            }.items(),
-            self.suite.system.items(),
-        )
-        self.assertNotIn("nextcloud.com", self.suite.apps["theming"]["url"])
-
-    def test_text_overrides_say_aps_conecta_gestion_where_nextclouds_spanish_names_the_suite_nextcloud(
-        self,
-    ):
-        texts = {
-            path: json.loads(data)["translations"]
-            for path, data in self.theme.items()
-            if path.endswith("/l10n/es.json")
-        }
-        self.assertLessEqual(
-            {
-                "core/l10n/es.json",
-                "apps/settings/l10n/es.json",
-                "custom_apps/spreed/l10n/es.json",
-                "custom_apps/files_antivirus/l10n/es.json",
-                "custom_apps/fulltextsearch/l10n/es.json",
-                "custom_apps/eurooffice/l10n/es.json",
-            },
-            set(texts),
-        )
-        said = [
-            value for translations in texts.values() for value in translations.values()
-        ]
-        self.assertFalse([value for value in said if "Nextcloud" in str(value)])
-        calendar = texts["custom_apps/calendar/l10n/es.json"].values()
-        unshipped = re.compile(r"\b(tareas|deck)\b", re.IGNORECASE)  # gestion-aio#157
-        self.assertFalse([value for value in calendar if unshipped.search(value)])
-        welcome = [
-            v
-            for k, v in texts["custom_apps/spreed/l10n/es.json"].items()
-            if k.startswith("# Welcome to")
-        ]
-        self.assertTrue(
-            welcome and welcome[0].startswith("# Bienvenido/a a Talk"), welcome
-        )
-
-    def test_the_browser_texts_are_built_once_the_theme_is_in_place(self):
-        self.assertIn("apsconecta", self.suite.texts_built[-1]["themes"])
-
-    def test_everyones_personal_settings_link_the_source_code_and_its_licence(self):
-        notice = self.theme[
-            "apps/settings/templates/settings/personal/development.notice.php"
-        ].decode()
-        self.assertIn('href="https://github.com/APS-Conecta/gestion-aio"', notice)
-        self.assertIn('href="https://www.gnu.org/licenses/agpl-3.0.html"', notice)
-        self.assertNotIn("nextcloud.com", notice)
 
 
 class CustomMenu(InstallTest):
