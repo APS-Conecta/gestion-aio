@@ -6937,11 +6937,11 @@ class Search(InstallTest):
         self,
     ):
         self.claim()
-        self.suite.down = {"steps"}
+        self.suite.store.remove("calendar")  # another step stops the install
         self.install()
         self.assertEqual(self.steps(self.until("failed"))[STEPS], ("green", None))
         self.suite.apps["fulltextsearch"]["enabled"] = "no"
-        self.suite.down = set()
+        self.suite.store.add("calendar")
         self.install()
         status, reason = self.steps(self.until("failed"))[STEPS]
         self.assertEqual(status, "failed")

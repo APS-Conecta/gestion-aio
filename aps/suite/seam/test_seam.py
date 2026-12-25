@@ -351,12 +351,12 @@ class SuiteSeam(unittest.TestCase):
         self.assertEqual(
             [
                 "0001-timezone",
-                "0002-certificates",
                 "0002-jobs",
                 "0003-menu",
                 "0004-office",
                 "0005-antivirus",
                 "0006-locale",
+                "0007-certificates",
                 "0009-establishment",
                 "0010-search",
                 "0004-first",
@@ -660,6 +660,18 @@ class SuiteSeam(unittest.TestCase):
         self.occ("aps_suite:steps")
         for name in (kept, missing, administrators):
             self.assertIn(name, self.trusted())
+
+    def test_an_upgraded_server_holds_the_issuer_its_install_imported_once(self):
+        issuer = self.ca(CACERTS)
+        self.occ("security:certificates:import", f"{CACERTS}/{issuer}")
+        self.occ("aps_suite:steps")
+        self.assertEqual(
+            1,
+            [
+                c["name"]
+                for c in json.loads(self.occ("security:certificates", "--output=json"))
+            ].count(issuer),
+        )
 
     def test_no_issuer_is_imported_when_aio_holds_no_folder_of_trusted_CAs(self):
         issuer = self.ca(CACERTS)
