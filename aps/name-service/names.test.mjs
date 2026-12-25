@@ -580,3 +580,32 @@ test('a turn nobody gives back expires with its minutes, and the first waiter ge
 	assert.equal((await names.queue('c-3.1', 30, TOKEN, 'other')).body.holder, 'b-2.1')
 	assert.equal((await names.queue('b-2.1', 30, TOKEN, 'changed')).status, 200)
 })
+
+test('a CI job gets its turn while the service on the deployment changes between the one that keeps places and the one before it', async () => {
+	const names = deployment()
+	const minute = 60_000
+	await names.queue('a-1.1', 30, TOKEN, 'main')
+	// The job of an older branch takes its one long turn; a newer one takes a short turn, then the long one.
+	assert.equal((await names.queue('older-2.1', 200, TOKEN, 'before')).status, 409)
+	assert.equal((await names.queue('newer-3.1', 30, TOKEN, 'main')).status, 409)
+	await names.unqueue('a-1.1')
+	assert.equal((await names.queue('older-2.1', 200, TOKEN, 'before')).status, 200, 'the older job gets its turn in its place')
+
+	// It deploys the service of its branch, which writes `turns` and `queue` and leaves `waiting` as it was: there it
+	// gives its turn back, and the newer job gets the next one.
+	const given = { holder: 'newer-3.1', until: names.clock.ms + 30 * minute }
+	await names.storage.put({ turns: [{ ...given, service: 'main' }], queue: given })
+	assert.equal((await names.queue('last-4.1', 30, TOKEN, 'before')).body.holder, 'newer-3.1', 'the turn it got there is held here')
+	assert.equal((await names.queue('newer-3.1', 200, TOKEN, 'main')).status, 200, 'and is renewed here')
+	assert.equal((await names.unqueue('newer-3.1')).status, 200)
+	assert.equal((await names.queue('last-4.1', 30, TOKEN, 'before')).status, 200)
+
+	// A turn taken and given back on the service before leaves a place behind: it lapses.
+	assert.equal((await names.queue('gone-5.1', 30, TOKEN, 'main')).status, 409)
+	assert.equal((await names.queue('next-6.1', 30, TOKEN, 'main')).status, 409)
+	await names.storage.delete(['turns', 'queue'])
+	names.clock.ms += 9 * minute
+	assert.equal((await names.queue('next-6.1', 30, TOKEN, 'main')).body.holder, 'gone-5.1')
+	names.clock.ms += minute
+	assert.equal((await names.queue('next-6.1', 30, TOKEN, 'main')).status, 200)
+})
