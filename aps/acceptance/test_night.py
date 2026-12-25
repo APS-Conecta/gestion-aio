@@ -223,6 +223,7 @@ class Job(unittest.TestCase):
                 .replace("/mnt/docker-aio-config", str(self.config))
                 .replace("/mnt/suite-caddy", str(self.front))
                 .replace("source /", f"source {self.root}/")
+                .replace("bash /", f"bash {self.root}/")
             )
         self.journal = self.root / "journal"
         self.waited = self.root / "waited"
@@ -704,6 +705,38 @@ echo '{"state":"failed","since":1}' > "$FRONT_DATA/aps-night.json"
                 self.lock.unlink(missing_ok=True)
                 self.assertEqual(self.night(script="cron.sh", **env), [])
                 self.assertEqual(self.state.exists(), kept)
+
+    def test_the_night_follows_the_pause_as_it_stands_when_it_begins(self):
+        """cron.sh waits up to a day for the night: a pause or its end chosen meanwhile counts that same night."""
+        switch = self.config / "data/daily_backup_time"
+        # cron.sh's first wait is when the administrator changes AIO's switch and the night's hour comes; its last ends
+        # the test.
+        (self.root / "sleep").write_text(
+            """#!/bin/sh
+[ "$1" != 60 ] || { kill "$PPID"; exit; }
+[ -s "$WAITED" ] || { printf 'never\\n%s\\n' "$CHOSEN" > "$CONFIG/data/daily_backup_time"; touch "$CONFIG/now"; }
+echo "$1" >> "$WAITED"
+"""
+        )
+        (self.root / "date").write_text(
+            """#!/bin/sh
+[ "$*" != "+%H:%M" ] || [ ! -e "$CONFIG/now" ] || { echo never; exit; }
+PATH=/usr/bin:/bin exec date "$@"
+"""
+        )
+        (self.root / "date").chmod(0o755)
+        paused, on = "automaticUpdatesAreNotEnabled", ""
+        for name, before, chosen, updates in (
+            ("paused in the day", on, paused, False),
+            ("resumed in the day", paused, on, True),
+        ):
+            with self.subTest(name):
+                (self.config / "now").unlink(missing_ok=True)
+                switch.write_text(f"never\n{before}\n")
+                steps = self.steps(self.night(script="cron.sh", CHOSEN=chosen))
+                self.assertIn("CreateBackup", steps)
+                self.assertEqual("UpdateMastercontainer" in steps, updates)
+                self.assertEqual("StartAndUpdateContainers" in steps, updates)
 
 
 def release(number, database=1):
