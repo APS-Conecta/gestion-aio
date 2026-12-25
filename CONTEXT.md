@@ -29,10 +29,10 @@ conformance gate enforces it.
 
 **Suite release**:
 One tested set, published as a version of this repo: our master container, our thin Nextcloud image (which carries our
-apps at pinned versions, the theme and the Suite app), Caddy, Borg and Speech images, and a small address container, all
-pinned by digest and signed at build, with the pins of Ollama's image and of every Model of its list. A server takes it
-only through its channel. No release carries a per-app screenshot (#220): the acceptance run's checks attach their own
-screenshots as their evidence.
+apps at pinned versions, the theme and the Suite app), Caddy, Borg, Speech and reader images, and a small address
+container, all pinned by digest and signed at build, with the pins of Ollama's image and of every Model of its list. A
+server takes it only through its channel. No release carries a per-app screenshot (#220): the acceptance run's checks
+attach their own screenshots as their evidence.
 
 **Suite app** («Administración de la suite», `aps_suite`):
 The Nextcloud app of this repo (aps/suite), built into our thin Nextcloud image and enabled at every start. Only an
@@ -200,7 +200,7 @@ install log says where Ollama runs it: the graphics card, part of it there, or t
 the language models a Suite release may serve, each with its tag, digest, download size, memory need — from its
 published requirements — where it runs (CPU and GPU, or GPU only) and its connector settings: Gemma 4 E2B, Gemma 4 E4B,
 Qwen 3.5 9B and Gemma 4 12B. Each release pins every Model by its tag and digest, and the pins gate asks Ollama's
-registry that every tag still serves its pin. «Revisar» offers the Models the fit rule allows — speech budgeted first,
+registry that every tag still serves its pin. «Revisar» offers the Models the fit rule allows — speech and the reader budgeted first,
 E2B and E4B alone on a CPU-only server, integrated graphics counting as one, and on a dedicated GPU also the larger ones
 its memory holds — each with its download size, and preselects E2B on every server: with a GPU, every other one says
 that APS Conecta has not tested it on a graphics card. It marks an AMD or Intel GPU «sin probar», and says what an
@@ -222,6 +222,7 @@ not answer: to the Model in use when the processor can run it, also one off the 
 what the «IA» step writes into «IA»'s app config at every run, for «IA»'s admin page and Off-hours runs:
 
 - `engine_url` (string): the engine's base address, `http://nextcloud-aio-ollama:11434/`; Ollama's API is under `api/`.
+- `reader_url` (string): the reader's base address, `http://nextcloud-aio-reader:8000/`.
 - `models` (array): the Models that fit this server, in Model list order, each an object with `model` (the Ollama
   tag), `name` (the label), `download_gb` (number, the download size in GB) and `settings` (the connector settings of
   the Model's own, by `integration_openai` key: `llm_extra_params`, a JSON string; no key when the Model needs none, and
@@ -240,6 +241,13 @@ Parakeet Ultra (8-bit), NVIDIA's Parakeet TDT 0.6B v3 as Moondream trained it fu
 model, served on the CPU by our own image (`aps/images/speech`), which each Suite release builds for amd64 and arm64
 and pins by digest. «IA» runs it as our «speech» community container beside Ollama, on a server with 14 GiB of memory or
 more; below that the step skips it and the install summary says why.
+
+**Reader** (lector):
+our own image (`aps/images/reader`) that turns one file into passages, each with its text and its place in the file, for
+«Buscar en documentos» in «IA», with OCR in Spanish for scans. It runs as two containers of the same image: the
+supervisor, on the suite's network, and the parser, which alone opens the file and has no network. It keeps no file.
+«IA» runs them as our «reader» community container, with 1 GiB of memory between both, which the fit rule counts for
+every Model but the one in use.
 
 **Files disk** (disco de archivos):
 The disk the staff's files live on, chosen on «Almacenamiento» until «Instalar»: by default the one with the most free
