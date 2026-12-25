@@ -109,7 +109,8 @@ backup are well, and offers a restart. With `disco` it prepares a new Backup dis
 what it runs ships in the mastercontainer's image.
 
 **Provisionador**:
-The single web wizard that runs the install, opened through the one-time link.
+The single web wizard that runs the install, opened through the one-time link. A test build's first asks «Instalación
+nueva» or «Restaurar una copia»; a published release's does not, until the wizard restores the copy it opens.
 
 **One-time link**:
 The link the bootstrap prints. Its secret opens a Provisionador session until the wizard closes.
@@ -145,6 +146,12 @@ Recovery sheet was downloaded; then the wizard closes.
 **Recovery sheet** (hoja de recuperación):
 One printable page with the suite's address, where the Backup destination is and the key that opens the copies, and no
 account or other secret. «Listo» is finished at a first install only once it was downloaded.
+
+**Copies view** (vista de las copias):
+What the wizard opens on «Restaurar una copia», before the server has its Dirección: another server's Backup destination,
+on a connected disk or in a folder, read-only under a layer that takes what Borg writes. The wizard reads the dates, the
+sizes and the establishment there and has AIO test the copies. It refuses copies in use and breaks no lock. When the look
+ends, or the Provisionador starts again after one cut short, nothing of it stays: no mount, no container, no key.
 
 **Component** (componente):
 An optional AIO container the suite runs, switched on with AIO's own switch: Talk, Euro-Office, Imaginary, ClamAV and
