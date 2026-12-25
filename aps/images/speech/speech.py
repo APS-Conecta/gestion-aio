@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: 2026 APS Conecta
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""The Speech model: NVIDIA's Parakeet TDT 0.6B v3 (int8) through sherpa-onnx, on the CPU, behind a minimal
+"""The Speech model: NVIDIA's Parakeet TDT 0.6B v3 (8-bit) through transcribe.cpp, on the CPU, behind a minimal
 OpenAI-style speech-to-text endpoint, POST /v1/audio/transcriptions, which integration_openai's audio-to-text provider
 reaches through its speech address, and the model list, GET /v1/models, which the connector's model-list call asks
 when its list refreshes: the one model under the name the suite's connector asks for (gestion-aio#232 — it answered
@@ -11,7 +11,7 @@ language itself), `response_format` (`json`, the default, or `verbose_json`). Th
 whatever the file is named, so WAV, WebM and MP4 all pass, and resampled to 16 kHz mono. The answer is OpenAI's JSON:
 the text, and for verbose_json also the duration and one segment spanning the audio, which integration_openai reads as
 the audio's length. Audio shorter than SHORTEST comes back empty; audio over MAX_SECONDS or a body over MAX_BYTES
-is refused.
+is refused. Audio longer than WHOLE is cut, by parts(), and its parts' texts are joined.
 
 It answers one request at a time (HTTPServer handles each before it accepts the next), with threads() threads, and
 reads nothing from the network: the model is part of the image.
@@ -27,9 +27,9 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import av
 import numpy
-import sherpa_onnx
+import transcribe_cpp
 
-MODEL = "/opt/parakeet"  # the model's files, which the image's build checked against their checksum
+MODEL = "/opt/parakeet/parakeet-tdt-0.6b-v3-Q8_0.gguf"  # the image's build checked it against its checksum
 MODEL_NAME = "parakeet"  # the one model's name, as the suite's connector asks for it (local_ai.SPEECH_MODEL)
 PORT = 8000
 PATH = "/v1/audio/transcriptions"
@@ -39,6 +39,10 @@ MAX_SECONDS = 60  # twice the longest piece «Escriba Virtual» sends
 SHORTEST = (
     RATE // 10
 )  # samples: no word is shorter than a tenth of a second, and the model fails under 80 samples
+WHOLE = 20 * RATE  # samples: in longer audio the model loses sentences
+LONGEST = 19 * RATE  # samples of a part cut from longer audio, at most
+LEFT = 5 * RATE  # samples a cut leaves for the last part, at least
+PAUSE = RATE // 2  # samples: about the pause between two sentences
 MAX_BYTES = 25 * 1024 * 1024  # OpenAI's own limit on an upload
 FORMATS = ("json", "verbose_json")
 
@@ -83,7 +87,10 @@ def samples(data):
     pieces, count = [], 0
     try:
         with av.open(io.BytesIO(data)) as container:
-            resampler = av.AudioResampler(format="flt", layout="mono", rate=RATE)
+            # one thread: by default the resampler starts one per core, which stay until Python collects it
+            resampler = av.AudioResampler(
+                format="flt", layout="mono", rate=RATE, threads=1
+            )
             for frame in container.decode(audio=0):
                 for piece in resampler.resample(frame):
                     pieces.append(piece.to_ndarray().reshape(-1))
@@ -103,7 +110,21 @@ def samples(data):
     return numpy.concatenate(pieces) if pieces else numpy.zeros(0, numpy.float32)
 
 
-def answer(recognizer, form):
+def parts(audio):
+    """The audio in the parts the model takes: whole up to WHOLE, else each part cut in the middle of its quietest
+    PAUSE between half of LONGEST and LONGEST."""
+    cut = []
+    while audio.size > (LONGEST if cut else WHOLE):
+        low, high = LONGEST // 2, min(LONGEST, audio.size - LEFT)
+        energy = numpy.cumsum(numpy.square(audio[low:high], dtype=numpy.float64))
+        quietest = numpy.argmin(energy[PAUSE:] - energy[:-PAUSE])
+        at = low + quietest + PAUSE // 2
+        cut.append(audio[:at])
+        audio = audio[at:]
+    return [*cut, audio]
+
+
+def answer(session, form):
     """OpenAI's JSON for the form's audio."""
     if "file" not in form:
         raise Refused(400, "The request has no file.")
@@ -113,10 +134,8 @@ def answer(recognizer, form):
     audio = samples(form["file"])
     text = ""
     if audio.size >= SHORTEST:
-        stream = recognizer.create_stream()
-        stream.accept_waveform(RATE, audio)
-        recognizer.decode_stream(stream)
-        text = stream.result.text.strip()
+        texts = [session.run(part, timestamps="none").text for part in parts(audio)]
+        text = " ".join(" ".join(texts).split())
     if response_format == "json":
         return {"text": text}
     duration = round(audio.size / RATE, 3)
@@ -140,7 +159,7 @@ def error(refusal):
     return {"error": {"message": str(refusal), "type": "invalid_request_error"}}
 
 
-def handler(recognizer):
+def handler(session):
     class Handler(BaseHTTPRequestHandler):
         def reply(self, status, body):
             """One JSON answer, as both endpoints send it."""
@@ -173,7 +192,7 @@ def handler(recognizer):
                         length -= len(chunk)  # gets the answer, but keep none of it
                     raise Refused(413, f"The request is larger than {MAX_BYTES} bytes.")
                 body = answer(
-                    recognizer,
+                    session,
                     fields(
                         self.headers.get("Content-Type", ""), self.rfile.read(length)
                     ),
@@ -194,17 +213,9 @@ def handler(recognizer):
 
 def main():
     count = threads()
-    recognizer = sherpa_onnx.OfflineRecognizer.from_transducer(
-        encoder=f"{MODEL}/encoder.int8.onnx",
-        decoder=f"{MODEL}/decoder.int8.onnx",
-        joiner=f"{MODEL}/joiner.int8.onnx",
-        tokens=f"{MODEL}/tokens.txt",
-        num_threads=count,
-        provider="cpu",
-        decoding_method="greedy_search",
-        model_type="nemo_transducer",
-    )
-    server = HTTPServer(("", PORT), handler(recognizer))
+    transcribe_cpp.set_log_callback(None)  # it logs lines on every request
+    session = transcribe_cpp.Model(MODEL, backend="cpu").session(n_threads=count)
+    server = HTTPServer(("", PORT), handler(session))
     print(f"Speech model ready on port {PORT} with {count} threads", flush=True)
     server.serve_forever()
 
