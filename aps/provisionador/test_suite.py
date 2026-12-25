@@ -275,36 +275,46 @@ class NvidiaGpu(unittest.TestCase):
 
 
 class AmdGpu(unittest.TestCase):
-    """The GPU the real port reports of a server with no NVIDIA card, from stand-ins of the kernel's folder of GPUs
-    and of /dev/kfd: a dedicated AMD card with the memory the kernel reports, and none for anything else, integrated
-    graphics among them."""
+    """The GPU the real port reports of a server with no NVIDIA card, from stand-ins of the kernel's folders of GPUs
+    and of /dev/kfd: a dedicated AMD card the pinned ROCm image runs on, with the memory the kernel reports, and none
+    for anything else, integrated graphics among them."""
 
     def gpu(self, *cards, kfd=True):
-        """What gpu() reads where each of `cards` is the files (name: text) the kernel gives a render device, and
-        /dev/kfd is there, or not."""
+        """What gpu() reads where each of `cards` is the target KFD gives a card, None when it lists none, and the
+        files (name: text) the kernel gives its render device, and /dev/kfd is there, or not."""
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         root = Path(tmp.name)
         (root / "drm").mkdir()
-        for number, files in enumerate(cards):
+        nodes = [(0, 0)]  # the processor's own node: no target and no render device
+        for number, (target, files) in enumerate(cards):
             device = root / "drm" / f"renderD{128 + number}" / "device"
             device.mkdir(parents=True)
+            if target:
+                nodes.append((target, 128 + number))
             for name, text in files.items():
                 (device / name).write_text(text, encoding="ascii")
+        for number, (target, minor) in enumerate(nodes):
+            (root / "nodes" / str(number)).mkdir(parents=True)
+            (root / "nodes" / str(number) / "properties").write_text(
+                f"simd_count 64\ngfx_target_version {target}\ndrm_render_minor {minor}\n",
+                encoding="ascii",
+            )
         if kfd:
             (root / "kfd").touch()
         with (
             mock.patch.object(suite, "NVIDIA_DEVICE", root / "nvidia0"),
             mock.patch.object(suite, "DRM", root / "drm"),
             mock.patch.object(suite, "KFD", root / "kfd"),
+            mock.patch.object(suite, "KFD_NODES", root / "nodes"),
         ):
             return suite.Suite.gpu()
 
     @staticmethod
-    def card(memory, maker="samsung"):
-        """The files of an AMD card whose video memory is `memory` bytes: amdgpu names the chip maker of a
-        dedicated card's memory, and of no integrated GPU's."""
-        return {
+    def card(memory, maker="samsung", target=100300):
+        """An AMD card whose video memory is `memory` bytes: amdgpu names the chip maker of a dedicated card's memory,
+        and of no integrated GPU's. Its target is an RX 6800's, gfx1030, unless said."""
+        return target, {
             "mem_info_vram_total": f"{memory}\n",
             "mem_info_vram_vendor": f"{maker}\n",
         }
@@ -322,24 +332,34 @@ class AmdGpu(unittest.TestCase):
         self,
     ):
         small, big = self.card(8 * 2**30), self.card(16 * 2**30, "micron")
-        integrated = self.card(32 * 2**30, "unknown")
+        integrated = self.card(32 * 2**30, "unknown", 110501)
         self.assertEqual(
             self.gpu(small, integrated, big), {"vendor": "amd", "memory_gib": 16}
         )
+
+    def test_a_card_the_pinned_rocm_image_is_not_built_for_does_not_count(self):
+        newer = self.card(8 * 2**30, target=100300)
+        for target in (90000, 100100, 100301, 100302):  # Vega, RX 5700, 6700 XT, 6600
+            with self.subTest(target):
+                other = self.card(16 * 2**30, target=target)
+                self.assertIsNone(self.gpu(other))
+                self.assertEqual(
+                    self.gpu(other, newer), {"vendor": "amd", "memory_gib": 8}
+                )
 
     def test_integrated_graphics_and_a_card_rocm_cannot_use_are_no_gpu(self):
         for label, cards, kfd in (
             (
                 "an AMD APU, which the kernel gives no chip maker",
-                [self.card(2**30, "unknown")],
+                [self.card(2**30, "unknown", 110501)],
                 True,
             ),
             (
                 "an AMD APU, whose newer kernel hides the chip maker",
-                [{"mem_info_vram_total": f"{2**30}\n"}],
+                [(110501, {"mem_info_vram_total": f"{2**30}\n"})],
                 True,
             ),
-            ("Intel integrated graphics", [{"vendor": "0x8086\n"}], True),
+            ("Intel integrated graphics", [(None, {"vendor": "0x8086\n"})], True),
             ("a card without AMD's compute interface", [self.card(16 * 2**30)], False),
             ("no render device", [], True),
         ):
@@ -417,7 +437,7 @@ class OllamaEngine(unittest.TestCase):
             ),
         )
         self.assertEqual(rocm["devices"], ["/dev/kfd", "/dev/dri"])
-        # Ollama enables Vulkan on any GPU device its container can reach, an integrated GPU's too.
+        # Ollama's Vulkan backend would use a dedicated GPU that «Revisar» does not count.
         self.assertNotIn("devices", standard)
         differing = ("display_name", "image_tag", "devices", "enable_nvidia_gpu")
         self.assertEqual(

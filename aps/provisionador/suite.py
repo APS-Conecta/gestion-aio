@@ -257,6 +257,13 @@ def total_memory():
 NVIDIA_DEVICE = Path("/dev/nvidia0")  # an NVIDIA GPU, once its driver is loaded
 DRM = Path("/sys/class/drm")  # the kernel's folder of GPUs
 KFD = Path("/dev/kfd")  # AMD's compute interface, which ROCm needs
+KFD_NODES = Path("/sys/class/kfd/kfd/topology/nodes")  # the GPUs it reaches
+# The GPU targets community-containers/ollama-rocm's pinned image is built for, as KFD writes them (gfx1030 is 100300):
+# AMDGPU_TARGETS of rocm_v7_2_linux in Ollama's llama/server/CMakePresets.json at v0.40.16. They move with the pin.
+ROCM_TARGETS = frozenset(
+    (90008, 90010, 90402, 90500, 100300, 110000, 110001, 110002)
+    + (110500, 110501, 120000, 120001)
+)
 # The folder whose filesystem is the system disk: Docker's storage, or /var/lib before Docker exists, as the bootstrap's
 # disk check reads it.
 DOCKER_STORAGE = ("/var/lib/docker", "/var/lib")
@@ -1097,8 +1104,9 @@ class Suite:
         sized to, and None for none, so the CPU, integrated graphics included: "nvidia" for an NVIDIA one that Docker
         reaches through the NVIDIA Container Toolkit's runtime, with its own memory as its driver reports it, rounded
         up as the server's is, or 0 when it cannot be read, and "amd" for an AMD one that ROCm reaches through
-        /dev/kfd, with its own memory as the kernel reports it. The kernel names the chip maker of a dedicated card's
-        memory and of no integrated GPU's, so the biggest card that has one is the AMD GPU."""
+        /dev/kfd and our ROCm image is built for, with its own memory as the kernel reports it. The kernel names the
+        chip maker of a dedicated card's memory and of no integrated GPU's, so the biggest card that has one is the
+        AMD GPU."""
         if NVIDIA_DEVICE.exists():
             try:
                 info = subprocess.run(
@@ -1129,14 +1137,19 @@ class Suite:
             except (OSError, ValueError, subprocess.TimeoutExpired):
                 pass
         memory = []
-        for card in DRM.glob("renderD*/device") if KFD.exists() else ():
+        for node in KFD_NODES.glob("*/properties") if KFD.exists() else ():
             try:
+                lines = node.read_text(encoding="ascii").splitlines()
+                held = dict(line.split() for line in lines)
+                if int(held["gfx_target_version"]) not in ROCM_TARGETS:
+                    continue
+                card = DRM / f"renderD{held['drm_render_minor']}" / "device"
                 maker = (card / "mem_info_vram_vendor").read_text(encoding="ascii")
                 if maker.strip() != "unknown":  # an APU's reads so, or has no such file
                     memory.append(
                         int((card / "mem_info_vram_total").read_text(encoding="ascii"))
                     )
-            except (OSError, ValueError):  # not amdgpu's, or an integrated GPU's
+            except (OSError, ValueError, KeyError):  # an integrated GPU's, or no GPU's
                 continue
         return (
             {"vendor": "amd", "memory_gib": math.ceil(max(memory) / 2**30)}

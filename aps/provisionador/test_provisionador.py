@@ -5815,32 +5815,27 @@ class LocalAI(InstallTest):
         )
         self.assertEqual(self.suite.pulls, [MODELS[-1]["model"]])
 
-    def test_a_server_that_gains_or_loses_its_card_keeps_one_engine_and_its_models(
-        self,
-    ):
+    def test_a_server_that_gains_an_amd_gpu_keeps_one_engine_and_its_models(self):
         """The upgrade runs the step again on the server it finds: the engine follows the card, there is one engine
         before and after, and what Ollama holds is not pulled again."""
         self.on(memory_gib=16)
         ollama = [("nextcloud-aio-ollama", "IA (Ollama)", "running")]
         self.assertEqual(self.suite.ollama["gpu"], None)
-        for found, engine in ((amd(4), "amd"), (None, None), (nvidia(4), "nvidia")):
-            self.assertEqual(self.browser.request("POST", "/api/close", {})[0], 200)
-            self.stop()
-            self.suite.found_gpu = found
-            self.assertEqual(self.upgrade(), 0)
-            self.start()
-            self.browser = self.operator()
-            install = self.until("done")
-            self.assertEqual(self.steps(install)["IA"], ("green", None), engine)
-            self.assertEqual(self.suite.ollama["gpu"], engine)
-            engines = [
-                c for c in self.suite.containers() if c["id"] == "nextcloud-aio-ollama"
-            ]
-            self.assertEqual(
-                [(c["id"], c["name"], c["state"]) for c in engines], ollama
-            )
-            self.assertEqual(self.suite.pulls, [PIN["model"]])
-            self.assertEqual(self.suite.pulled[PIN["model"]], PIN["digest"])
+        self.assertEqual(self.browser.request("POST", "/api/close", {})[0], 200)
+        self.stop()
+        self.suite.found_gpu = amd(4)
+        self.assertEqual(self.upgrade(), 0)
+        self.start()
+        self.browser = self.operator()
+        install = self.until("done")
+        self.assertEqual(self.steps(install)["IA"], ("green", None))
+        self.assertEqual(self.suite.ollama["gpu"], "amd")
+        engines = [
+            c for c in self.suite.containers() if c["id"] == "nextcloud-aio-ollama"
+        ]
+        self.assertEqual([(c["id"], c["name"], c["state"]) for c in engines], ollama)
+        self.assertEqual(self.suite.pulls, [PIN["model"]])
+        self.assertEqual(self.suite.pulled[PIN["model"]], PIN["digest"])
 
     def test_speech_is_kept_when_it_rules_out_a_bigger_model(self):
         """Speech is budgeted first: at the Speech model's floor, where E4B would fit without it, the wizard

@@ -36,11 +36,12 @@ ruling of 2026-11-10, ADR 0002): the list is built from each Model's published r
 - On a dedicated NVIDIA or AMD GPU a Model also fits when its need fits in the GPU's memory, on a server that reaches
   «IA»'s minimum, and the biggest the GPU holds is preselected (#237). NVIDIA's memory is what its driver reports. AMD's
   is the kernel's `mem_info_vram_total`, read only for a card whose video memory the kernel names a chip maker of, which
-  it does for no integrated GPU, and only where `/dev/kfd` is there for ROCm. Integrated graphics, AMD's and Intel's,
-  count as the CPU: such a server is offered what a CPU-only one is, and its engine gets no render device.
+  it does for no integrated GPU, and only where `/dev/kfd` is there for ROCm and the pinned ROCm image carries the
+  card's target. Integrated graphics, AMD's and Intel's, count as the CPU: such a server is offered what a CPU-only one
+  is, and its engine gets no render device.
 - On a dedicated AMD GPU Ollama runs its ROCm image, pinned by digest at the version of the standard image, from a
   second community-container definition, «ollama-rocm», with `/dev/kfd` and `/dev/dri`. Both definitions carry one
-  container name and one volume, so when a server gains or loses the card, or an upgrade finds it so, the switch removes
+  container name and one volume, so when the «IA» step finds a GPU that asks for the other definition, the switch removes
   the engine that ran and starts the other with the downloaded Models in place. The pins gate covers both images.
 - Qwen 3.5 9B and Gemma 4 12B are listed for GPU servers with no automated check and no label (the owner's ruling).
 
