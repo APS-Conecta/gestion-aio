@@ -8783,8 +8783,10 @@ class RestoreOntoThisServer(UpgradeTest):
         failed = self.restored("failed")
         self.assertEqual((failed["reason"], failed["files"]), (copies.CUT, "data"))
         self.suite.found_disks[1]["id"] = "sacado"
-        self.assertEqual(self.ask()[1], {"error": copies.FILES_DISK_GONE})
-        self.assertEqual(self.ask(files="sacado")[1], {"error": copies.FILES_DISK_GONE})
+        for files in ("data", "sacado", None):
+            self.assertEqual(
+                self.ask(files=files), (400, {"error": copies.KEPT_DISK_GONE})
+            )
         self.suite.found_disks[1]["id"] = "data"
         self.suite.down = set()
         self.restored()

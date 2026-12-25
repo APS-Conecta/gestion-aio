@@ -693,12 +693,16 @@ class Provisionador:
         if body.get("lost") is not True:
             return 400, {"error": copies.CONFIRM_LOST}
         archive, chosen = body.get("archive"), body.get("files")
-        if not isinstance(chosen, str):
-            return 400, {"error": copies.FILES_DISK}
 
         def begin(place, key):
             listed = self.suite.disks()
             by_id = {disk["id"]: disk for disk in listed}
+            before = self.state.read().get("restore", {})
+            begun = before.get("begun", False)
+            if begun and before["files"] not in by_id:
+                raise copies.Unopened(copies.KEPT_DISK_GONE)
+            if not isinstance(chosen, str):
+                raise copies.Unopened(copies.FILES_DISK)
             files = by_id.get(chosen)
             if files is None:
                 raise copies.Unopened(copies.FILES_DISK_GONE)
@@ -712,14 +716,9 @@ class Provisionador:
             )
             if held == files["drive"]:
                 raise copies.Unopened(copies.SAME_DRIVE)
-            before = self.state.read().get("restore", {})
-            begun = before.get("begun", False)
             if begun and before["files"] != chosen:
-                kept = by_id.get(before["files"])
                 raise copies.Unopened(
-                    copies.KEEP_DISK.format(storage.disk_name(kept))
-                    if kept
-                    else copies.FILES_DISK_GONE
+                    copies.KEEP_DISK.format(storage.disk_name(by_id[before["files"]]))
                 )
             opened = copies.opened(self.suite, *place, key)
             copy = next((c for c in opened["copies"] if c["archive"] == archive), None)

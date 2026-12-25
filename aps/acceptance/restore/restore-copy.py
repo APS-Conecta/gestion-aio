@@ -4,8 +4,9 @@
 """The restore run's second server (run.sh restore), once open-copies left the first server's copies in the folder the
 wizard offers, on the system disk. The operator picks the copy's date and the disk for the staff's files. Nothing starts
 until they accept what is lost, nor onto the disk that holds the copies. The restore onto the second disk is cut
-half-way, its Provisionador killed; the wizard says so and restores the same copy again on the same disk, and goes on to
-«Dirección», where the centre of the copy has its address, with nothing chosen on «Centro».
+half-way, its Provisionador killed; the wizard says so, asks for that disk while it is not connected, restores the same
+copy again on it and goes on to «Dirección», where the centre of the copy has its address, with nothing chosen on
+«Centro».
 
 The copies stay as they were, AIO keeps the staff's files on the second disk and holds neither a backup destination nor
 a nightly time, and the key is in no journal nor file of the wizard's. AIO's page is never opened."""
@@ -14,33 +15,27 @@ import os
 import re
 import sys
 from pathlib import Path
-from urllib.parse import urlsplit
 
 REPO = Path(__file__).resolve().parents[3]
 sys.path[:0] = [str(REPO / "aps" / "acceptance"), str(REPO / "aps" / "provisionador")]
 import copies
 import notes
 from browser import (
-    SHOT_VIEWPORT,
     aio_config,
-    chromium,
     files_folder,
     machine,
-    verified,
 )
 from playwright.sync_api import expect
 from steps.backups import BACKUP_FOLDER
 from steps.storage import FOLDER
 from suite import AIO_BACKUP_TIME, MASTERCONTAINER, MOUNTS
-from wizard import fresh_link, kill_during, look_for_copies
+from wizard import at_fresh_link, data_disk, kill_during, look_for_copies
 
 MINUTE = 60_000  # as Playwright counts
 KEY = os.environ["RESTORE_ENCRYPTION"]
 kept = notes.read()
 evidence = Path(os.environ["EVIDENCE"])
-data_id = machine(
-    f"sudo blkid --match-tag UUID --output value $(sudo blkid --label {os.environ['DATA_LABEL']})"
-).strip()
+data_id = data_disk()
 system_id = machine("findmnt --noheadings --output UUID /").strip()
 
 
@@ -65,11 +60,7 @@ def refused(page, reason):
 
 
 before = as_they_are()
-link, printed = fresh_link()
-url = urlsplit(link)
-with chromium(pinned=[verified(url.hostname, url.port, printed)]) as browser:
-    page = browser.new_page(viewport=SHOT_VIEWPORT)
-    page.goto(link)
+with at_fresh_link() as page:
     page.click("#restore")
     pick(page)
     page.check(f'#restore-files input[value="{system_id}"]')
@@ -91,6 +82,38 @@ with chromium(pinned=[verified(url.hostname, url.port, printed)]) as browser:
         mask=[page.locator("#copies-key")],
     )
     print("the restore whose Provisionador was killed says it was cut")
+
+    listed = page.evaluate("fetch('/api/copies').then(answer => answer.json())")
+    listed["files"] = [disk for disk in listed["files"] if disk["id"] != data_id]
+    asked = []
+    page.on(
+        "request",
+        lambda request: (
+            asked.append(request.method)
+            if request.url.endswith("/api/copies")
+            else None
+        ),
+    )
+    page.route(
+        "**/api/copies",
+        lambda route: (
+            route.fulfill(json=listed)
+            if route.request.method == "GET"
+            else route.fallback()
+        ),
+    )
+    page.click("#copies-disks-again")
+    expect(page.locator("#copies-status")).to_have_text(
+        f"{copies.CUT} {copies.KEPT_DISK_GONE}"
+    )
+    expect(page.locator("#restore-files input:checked")).to_have_count(0)
+    page.unroute("**/api/copies")
+    page.click("#copies-disks-again")
+    expect(page.locator(f'#restore-files input[value="{data_id}"]')).to_be_checked()
+    expect(page.locator("#copies-status")).to_have_text(copies.CUT)
+    if asked != ["GET", "GET"]:
+        sys.exit(f"two searches for disks asked for them {len(asked)} times")
+    print("without the disk the cut restore began to write, the page asks for it")
 
     pick(page)
     expect(page.locator(f'#restore-files input[value="{data_id}"]')).to_be_checked()

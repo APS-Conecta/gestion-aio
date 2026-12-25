@@ -91,3 +91,8 @@ class Release(unittest.TestCase):
     def test_a_name_another_run_holds_is_not_released(self):
         centre.release_at_the_end("999001")()
         self.assertIsNone(self.released())
+
+    def test_what_the_output_held_before_stays_when_a_claim_is_refused(self):
+        centre.release_at_the_end("999001")
+        centre.release_at_the_end("999001")()
+        self.assertEqual(self.released(), "999001")

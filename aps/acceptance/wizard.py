@@ -2,8 +2,9 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """The wizard past «Dirección», as the checks that walk it to «Listo» share it. 17-install, which checks each step on
 its way, takes from here the teams and the people «Equipos» declares, a fresh one-time link and the runner as the
-backup's other computer; the restore run (run.sh restore), which walks it on each of its two servers, also the way from
-a fresh link to «Almacenamiento», the search for copies, a Provisionador killed meanwhile and the wait for «Listo».
+backup's other computer; the restore run (run.sh restore), which walks it on each of its two servers, also the second
+disk's id, a page on a fresh link, the way from there to «Almacenamiento», the search for copies, a Provisionador killed
+meanwhile and the wait for «Listo».
 
 Checks import it after `sys.path[:0] = [<aps/acceptance>, <aps/provisionador>]`.
 """
@@ -132,6 +133,24 @@ def declare_teams(page):
     )
 
 
+def data_disk():
+    """The id of the machine's second disk, the one run.sh labels DATA_LABEL."""
+    return machine(
+        f"sudo blkid --match-tag UUID --output value $(sudo blkid --label {os.environ['DATA_LABEL']})"
+    ).strip()
+
+
+@contextlib.contextmanager
+def at_fresh_link():
+    """A page on the wizard, opened from a fresh link in a browser that trusts the certificate printed with it."""
+    link, printed = fresh_link()
+    url = urlsplit(link)
+    with chromium(pinned=[verified(url.hostname, url.port, printed)]) as browser:
+        page = browser.new_page(viewport=SHOT_VIEWPORT)
+        page.goto(link)
+        yield page
+
+
 @contextlib.contextmanager
 def at_almacenamiento():
     """A page on «Almacenamiento», as the operator reaches it from a fresh link: «Dirección» goes on to «Equipos», where
@@ -141,11 +160,7 @@ def at_almacenamiento():
     people = spreadsheet.read(spreadsheet.rows(CSV), DECLARED, centre["type"])[
         0
     ] or sys.exit("CSV loads nobody")
-    link, printed = fresh_link()
-    url = urlsplit(link)
-    with chromium(pinned=[verified(url.hostname, url.port, printed)]) as browser:
-        page = browser.new_page(viewport=SHOT_VIEWPORT)
-        page.goto(link)
+    with at_fresh_link() as page:
         page.click("#continue")
         expect(page.get_by_role("heading", name="Equipos")).to_be_visible()
         declare_teams(page)

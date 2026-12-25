@@ -21,6 +21,8 @@ const NO_BACKUP_DISK = 'Ningún disco del servidor tiene espacio suficiente para
 	+ 'conecta otro disco y vuelve a abrir «Almacenamiento».'
 const NO_FILES_DISK = 'Ningún disco del servidor tiene espacio suficiente para los archivos del personal. Libera '
 	+ 'espacio o conecta otro disco y vuelve a abrir «Almacenamiento».'
+const KEPT_DISK_GONE = 'El disco en que empezó la restauración ya no está en el servidor. Vuelve a conectarlo y presiona '
+	+ '«Volver a buscar discos».'
 const SAME_DISK = 'La copia de seguridad queda en el mismo disco que los archivos del personal: si ese disco falla, '
 	+ 'se pierden ambos. Para protegerlos, conecta otro disco al servidor.'
 /**
@@ -721,7 +723,7 @@ async function copias() {
 		$('copies-back').hidden = Boolean(kept)
 		$('restore-files').replaceChildren(...files.map((disk) => placeRow('files', disk.id, diskName(disk), disk, disk.id === kept, Boolean(kept))))
 		if (restore) {
-			followRestore(restore)
+			followRestore(restore, true)
 		}
 	} catch (e) {
 		status('copies-status', e.message, true)
@@ -817,8 +819,9 @@ async function restoreCopy(event) {
 /**
  *
  * @param restore the restore, as GET /api/state answers it
+ * @param listed whether the disks were listed for this answer
  */
-function followRestore(restore) {
+function followRestore(restore, listed = false) {
 	const running = restore.status === 'running'
 	$('copies').hidden = running
 	if (running) {
@@ -831,10 +834,11 @@ function followRestore(restore) {
 		restored = true
 		direccion()
 	} else {
-		if (restore.files && !$('restore-files').querySelector('input:disabled:checked')) {
+		if (restore.files && !listed) {
 			return copias()
 		} // the disk it began to write is the one it is repeated on
-		status('copies-status', restore.reason, true)
+		const gone = restore.files && !$('restore-files').querySelector('input:checked')
+		status('copies-status', gone ? `${restore.reason} ${KEPT_DISK_GONE}` : restore.reason, true)
 	}
 }
 

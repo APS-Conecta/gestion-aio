@@ -68,6 +68,10 @@ NO_SIZE = "No se pudo leer cuánto espacio ocupa esa copia, y sin eso no se rest
 KEEP_DISK = (
     "La restauración que se cortó ya escribió en otro disco: elige el mismo, {}."
 )
+KEPT_DISK_GONE = (
+    "El disco en que empezó la restauración ya no está en el servidor. Vuelve a conectarlo y presiona "
+    "«Volver a buscar discos»."
+)
 NOT_OURS = "Las copias son de {}, una dirección que este asistente no puede entregar. Contacta a APS Conecta."
 FILES_THERE = (
     "Ahí ya hay archivos de otra instalación de APS Conecta Gestión, y restaurar los borraría. Elige otro disco para "

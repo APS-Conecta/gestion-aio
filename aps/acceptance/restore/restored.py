@@ -14,27 +14,24 @@ import subprocess
 import sys
 import time
 from pathlib import Path
-from urllib.parse import quote, urlsplit
+from urllib.parse import quote
 
 REPO = Path(__file__).resolve().parents[3]
 sys.path[:0] = [str(REPO / "aps" / "acceptance"), str(REPO / "aps" / "provisionador")]
 import notes
 from browser import (
     NIGHT,
-    SHOT_VIEWPORT,
     aio_config,
     aio_file,
     as_person_when_up,
-    chromium,
     data_folder,
     machine,
     suite_name,
-    verified,
 )
 from playwright.sync_api import expect
 from steps.storage import FOLDER
 from suite import FREED, MOUNTS
-from wizard import fresh_link, install
+from wizard import at_fresh_link, data_disk, install
 
 from provisionador import OLD_SERVER
 
@@ -55,14 +52,8 @@ print(
 )
 
 evidence = Path(os.environ["EVIDENCE"])
-data_id = machine(
-    f"sudo blkid --match-tag UUID --output value $(sudo blkid --label {os.environ['DATA_LABEL']})"
-).strip()
-link, printed = fresh_link()
-url = urlsplit(link)
-with chromium(pinned=[verified(url.hostname, url.port, printed)]) as browser:
-    page = browser.new_page(viewport=SHOT_VIEWPORT)
-    page.goto(link)
+data_id = data_disk()
+with at_fresh_link() as page:
     page.click("#continue")
     expect(page.get_by_role("heading", name="Almacenamiento")).to_be_visible()
     expect(page.locator(f'#storage-files li[data-id="{data_id}"] span')).to_have_text(
