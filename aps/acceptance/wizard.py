@@ -134,9 +134,22 @@ def at_almacenamiento():
         yield page
 
 
+def recovery_sheet(page):
+    """The Recovery sheet, downloaded on «Listo» as the operator does, then the wizard closed: its text, which holds the
+    backup's key, so a check keeps it in memory."""
+    with page.expect_download() as download:
+        page.click("#sheet")
+    sheet = Path(download.value.path()).read_text(encoding="utf-8")
+    expect(page.locator("#listo-title")).to_have_text("Listo")
+    expect(page.locator("#closed")).to_contain_text(
+        "se cerró y su enlace ya no funciona"
+    )
+    return sheet
+
+
 def install(page, evidence):
-    """«Instalar» pressed on «Revisar» and waited on to «Listo»; an install that stops fails the check with the page's
-    reasons."""
+    """«Instalar» pressed on «Revisar» and waited on to «Listo», whose Recovery sheet it downloads; an install that
+    stops fails the check with the page's reasons."""
     page.click("#install")
     expect(page.locator("#install")).to_be_hidden(timeout=60_000)
     deadline = time.monotonic() + LISTO_WITHIN * 60
@@ -148,3 +161,4 @@ def install(page, evidence):
                 f"{page.inner_text('#steps')}"
             )
         page.wait_for_timeout(2000)
+    recovery_sheet(page)

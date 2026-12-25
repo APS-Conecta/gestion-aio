@@ -33,6 +33,7 @@ from unittest import mock
 from urllib.parse import urlencode, urlsplit
 from xml.etree import ElementTree
 
+import recovery
 import runner
 import steps
 import teams
@@ -1018,6 +1019,11 @@ class InstallTest(WizardTest):
             if value is not None
         }
         return self.browser.request("POST", "/api/storage", body)
+
+    def close(self):
+        """«Listo»'s end: the Recovery sheet downloaded, then the wizard closed; the answer of POST /api/close."""
+        self.browser.request("POST", "/api/sheet", {})
+        return self.browser.request("POST", "/api/close", {})
 
     def progress(self):
         return self.browser.get("/api/state")[1]["install"]
@@ -2373,7 +2379,7 @@ class UpgradeTest(InstallTest):
         self.assertEqual(self.install(optional=list(optional))[0], 202)
         self.until("done")
         shown = self.browser.get("/api/state")[1]
-        self.assertEqual(self.browser.request("POST", "/api/close", {})[0], 200)
+        self.assertEqual(self.close()[0], 200)
         self.stop()
         return shown
 
@@ -2389,6 +2395,7 @@ class UpgradeTest(InstallTest):
         by itself, and the wizard closes again."""
         self.upgrading()
         self.assertEqual(self.until("done")["status"], "done")
+        self.assertFalse(self.progress()["sheet_pending"])
         self.assertEqual(self.browser.request("POST", "/api/close", {})[0], 200)
         self.stop()
 
@@ -2646,9 +2653,7 @@ class Upgrade(UpgradeTest):
             ],
             "the upgrade touched the people's accounts",
         )
-        self.assertEqual(
-            self.browser.request("POST", "/api/close", {})[0], 200
-        )  # the wizard closes again
+        self.assertEqual(self.close()[0], 200)  # the wizard closes again
 
     def test_an_upgrade_keeps_the_people_with_their_users_page(self):
         self.installed()
@@ -3779,7 +3784,7 @@ class Equipos(InstallTest):
             },
         )
         self.assertEqual(self.suite.sub_admins["jefe.vacunatorio"], {"staff-recovery"})
-        passwords = self.browser.request("POST", "/api/close", {})[1]["passwords"]
+        passwords = self.close()[1]["passwords"]
         self.assertIn(
             "Usuario: jefe.vacunatorio\n  Contraseña: "
             f"{self.suite.users['jefe.vacunatorio']['password']}\n",
@@ -3971,7 +3976,7 @@ class Equipos(InstallTest):
         self.assertEqual(
             self.suite.users["jefe.norte"]["name"], "Jefe/a de Sector Norte"
         )
-        passwords = self.browser.request("POST", "/api/close", {})[1]["passwords"]
+        passwords = self.close()[1]["passwords"]
         for user in CARGO:
             self.assertIn(
                 f"  Usuario: {user}\n  Contraseña: {self.suite.users[user]['password']}\n",
@@ -5161,7 +5166,7 @@ class People(PeopleTest):
         self.upload(SPREADSHEET)
         self.install()
         self.until("done")
-        passwords = self.browser.request("POST", "/api/close", {})[1]["passwords"]
+        passwords = self.close()[1]["passwords"]
         for person in PEOPLE:
             password = self.suite.users[person["user"]]["password"]
             self.assertIn(
@@ -5239,7 +5244,7 @@ class PeopleChanges(PeopleTest):
             },
         )
         self.assertEqual(self.passwords(), first)
-        passwords = self.browser.request("POST", "/api/close", {})[1]["passwords"]
+        passwords = self.close()[1]["passwords"]
         self.assertIn(
             f"\nAna María Rojas Muñoz\n  Usuario: ana.rojas\n  Contraseña: {first['ana.rojas']}\n",
             passwords,
@@ -5560,7 +5565,7 @@ class PeopleChanges(PeopleTest):
         self.assertFalse(self.suite.users["pedro.munoz"]["enabled"])
         self.assertNotIn(
             "pedro.munoz",
-            self.browser.request("POST", "/api/close", {})[1]["passwords"],
+            self.close()[1]["passwords"],
         )
 
     def test_at_listo_the_people_stay_as_they_are_for_nextclouds_users_page(self):
@@ -6048,7 +6053,7 @@ class LocalAI(InstallTest):
     ):
         self.suite.found_gpu = "dri"
         self.on(memory_gib=12)
-        self.assertEqual(self.browser.request("POST", "/api/close", {})[0], 200)
+        self.assertEqual(self.close()[0], 200)
         before = len(self.suite.commands)
         self.stop()
         self.assertEqual(self.upgrade(), 0)
@@ -6098,7 +6103,7 @@ class LocalAI(InstallTest):
 
     def test_an_upgrade_runs_the_speech_model_again_under_the_same_rule(self):
         self.on(memory_gib=16)
-        self.assertEqual(self.browser.request("POST", "/api/close", {})[0], 200)
+        self.assertEqual(self.close()[0], 200)
         self.stop()
         self.assertEqual(self.upgrade(), 0)
         self.start()
@@ -6173,7 +6178,7 @@ class LocalAI(InstallTest):
         runs with is the operator's own, so every installed app stays a default or a chosen one."""
         self.suite.found_gpu = "dri"
         self.on(memory_gib=local_ai.MINIMUM_SERVER_GIB)
-        self.assertEqual(self.browser.request("POST", "/api/close", {})[0], 200)
+        self.assertEqual(self.close()[0], 200)
         self.stop()
         # v1.1.0 left the server with the AI on and none of what this release's «IA» adds — the app, the tuning,
         # the Cargo list were not there to keep — so the fake suite is set to what v1.1.0 left, as the ruling's
@@ -6212,7 +6217,7 @@ class LocalAI(InstallTest):
         the minimum."""
         self.suite.found_gpu = "dri"
         self.on(memory_gib=local_ai.MINIMUM_SERVER_GIB)
-        self.assertEqual(self.browser.request("POST", "/api/close", {})[0], 200)
+        self.assertEqual(self.close()[0], 200)
         self.stop()
         # v1.1.0 left the server with the AI on and none of what this release's «IA» adds — the app, the tuning,
         # the Cargo list were not there to keep — so the fake suite is set to what v1.1.0 left, and the memory cut
@@ -6264,7 +6269,7 @@ class LocalAI(InstallTest):
         floor = bootstrap_floors()["memory_gib"]
         self.suite.found_gpu = "dri"
         self.on(memory_gib=local_ai.MINIMUM_SERVER_GIB)
-        self.assertEqual(self.browser.request("POST", "/api/close", {})[0], 200)
+        self.assertEqual(self.close()[0], 200)
         self.stop()
         self.suite.machine.update(memory_gib=floor)
         self.assertEqual(self.upgrade(), 0)
@@ -6281,7 +6286,7 @@ class LocalAI(InstallTest):
         self.claim()
         self.install()
         self.until("done")
-        self.assertEqual(self.browser.request("POST", "/api/close", {})[0], 200)
+        self.assertEqual(self.close()[0], 200)
         self.stop()
         self.assertEqual(self.upgrade(), 0)
         self.start()
@@ -7195,7 +7200,7 @@ class Listo(InstallTest):
         self.claim()
         self.install()
         self.until("done")
-        status, body = self.browser.request("POST", "/api/close", {})
+        status, body = self.close()
         self.assertEqual(status, 200)
         passwords = body["passwords"]
         for text in (
@@ -7230,7 +7235,7 @@ class Listo(InstallTest):
         self.claim()
         self.install()
         self.until("done")
-        passwords = self.browser.request("POST", "/api/close", {})[1]["passwords"]
+        passwords = self.close()[1]["passwords"]
         self.assertIn(
             "\nCopias de seguridad: contraseña necesaria para restaurar una copia en este u otro servidor\n"
             "  Contraseña de cifrado: cifrado-que-aio-genero\n",
@@ -7257,7 +7262,137 @@ class Listo(InstallTest):
         self.until("done")
         self.assertIn(
             f"  Contraseña de cifrado: {FakeSuite.BACKUP_PASSWORD}\n",
-            self.browser.request("POST", "/api/close", {})[1]["passwords"],
+            self.close()[1]["passwords"],
+        )
+
+
+class RecoverySheet(InstallTest):
+    """«Listo»'s Recovery sheet: the suite's address, where the backups are and their key, which the operator downloads
+    before the wizard closes."""
+
+    def listed(self, backups=None, disks=()):
+        self.suite.found_disks += disks
+        self.claim()
+        if backups:
+            self.assertEqual(self.choose(backups=backups)[0], 200)
+        self.install()
+        self.until("done")
+
+    def sheet(self):
+        status, body = self.browser.request("POST", "/api/sheet", {})
+        self.assertEqual(status, 200, body)
+        self.assertEqual(body["file"], "hoja-de-recuperacion.html")
+        return body["sheet"]
+
+    def test_the_wizard_closes_only_once_the_sheet_was_downloaded(self):
+        self.listed()
+        self.assertTrue(self.progress()["sheet_pending"])
+        status, body = self.browser.request("POST", "/api/close", {})
+        self.assertEqual(status, 409)
+        self.assertIn("hoja de recuperación", body["error"])
+        self.sheet()
+        self.assertFalse(self.progress()["sheet_pending"])
+        self.assertEqual(self.browser.request("POST", "/api/close", {})[0], 200)
+
+    def reach_listo_under_an_earlier_release(self):
+        """«Listo» as an earlier release leaves it: no record that the sheet is pending."""
+        self.listed()
+        with provisionador.State(self.state).change() as s:
+            s.pop("sheet_pending", None)
+
+    def test_a_server_at_listo_from_an_earlier_release_is_not_asked(self):
+        self.reach_listo_under_an_earlier_release()
+        self.assertFalse(self.progress()["sheet_pending"])
+        self.assertEqual(self.browser.request("POST", "/api/close", {})[0], 200)
+
+    def test_a_later_run_does_not_ask_a_server_from_an_earlier_release(self):
+        self.reach_listo_under_an_earlier_release()
+        self.browser.request("POST", "/api/ai", {"on": True})
+        self.until("done")
+        self.assertFalse(self.progress()["sheet_pending"])
+
+    def test_a_later_run_does_not_ask_for_a_sheet_already_handed_over(self):
+        self.listed()
+        self.sheet()
+        self.browser.request("POST", "/api/ai", {"on": True})
+        self.until("done")
+        self.assertFalse(self.progress()["sheet_pending"])
+
+    def test_no_sheet_before_listo(self):
+        self.claim()
+        status, body = self.browser.request("POST", "/api/sheet", {})
+        self.assertEqual(status, 409)
+        self.assertNotIn(FakeSuite.BACKUP_PASSWORD, json.dumps(body))
+
+    def test_the_sheet_holds_the_address_the_backup_folder_and_the_key_and_no_other_secret(
+        self,
+    ):
+        self.listed()
+        sheet = self.sheet()
+        self.assertEqual(
+            recovery.fields(sheet),
+            {
+                "Dirección de la suite": f"https://{NAME}",
+                "Carpeta": "/var/backups/aps-conecta",
+                "Clave de las copias": FakeSuite.BACKUP_PASSWORD,
+            },
+        )
+        for secret in (
+            FakeSuite.ADMINISTRATOR,
+            FakeSuite.PASSPHRASE,
+            *(
+                user["password"]
+                for user in self.suite.users.values()
+                if "password" in user
+            ),
+        ):
+            self.assertNotIn(secret, sheet)
+        self.assertNotIn("admin", sheet)
+        for kept in ("state.json",):
+            self.assertNotIn(
+                FakeSuite.BACKUP_PASSWORD,
+                (self.state / kept).read_text(encoding="utf-8"),
+            )
+
+    def test_the_sheet_names_the_backup_disk(self):
+        self.listed({"disk": "copias"}, [disk("copias", model="Disco <A & B>")])
+        sheet = self.sheet()
+        self.assertNotIn("<A", sheet)
+        fields = recovery.fields(sheet)
+        self.assertEqual(
+            (fields["Disco"], fields["Carpeta"]),
+            (
+                "Disco <A & B> (/dev/copias)",
+                "/mnt/aps-conecta/copias/aps-conecta/copias",
+            ),
+        )
+
+    def test_with_the_backup_disk_gone_the_sheet_names_its_folder_and_the_wizard_closes(
+        self,
+    ):
+        self.listed({"disk": "copias"}, [disk("copias")])
+        self.suite.found_disks.pop()
+        fields = recovery.fields(self.sheet())
+        self.assertNotIn("Disco", fields)
+        self.assertEqual(
+            fields["Carpeta"], "/mnt/aps-conecta/copias/aps-conecta/copias"
+        )
+        self.assertEqual(self.browser.request("POST", "/api/close", {})[0], 200)
+
+    def test_the_sheet_names_the_other_computer_as_almacenamiento_asked_for_it(self):
+        self.listed({"ssh": RemoteBackup.HOSTED})
+        fields = recovery.fields(self.sheet())
+        self.assertEqual(
+            {
+                k: fields[k]
+                for k in ("Nombre o dirección", "Puerto", "Usuario", "Carpeta")
+            },
+            {
+                "Nombre o dirección": "xyz.repo.borgbase.com",
+                "Puerto": "22",
+                "Usuario": "xyz",
+                "Carpeta": "./repo",
+            },
         )
 
 
