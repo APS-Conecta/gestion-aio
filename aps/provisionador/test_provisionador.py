@@ -7,6 +7,7 @@ mints links with the real `link` command, as the bootstrap does. No browser, no 
 """
 
 import base64
+import contextlib
 import hashlib
 import http.client
 import io
@@ -34,6 +35,7 @@ from urllib.parse import urlencode, urlsplit
 from xml.etree import ElementTree
 
 import copies
+import disks
 import recovery
 import runner
 import steps
@@ -47,7 +49,11 @@ from steps import (
     local_ai,
     people,
     start,
+    suite_steps,
     welcome,
+)
+from steps import (
+    backups as steps_backups,
 )
 from suite import FakeSuite, Suite, threaded
 
@@ -937,6 +943,8 @@ PIN = next(
 E4B = next(
     model for model in MODELS if model["model"] == "gemma4:e4b"
 )  # the bigger Model a CPU server may hold
+READER = "nextcloud-aio-reader"  # «IA»'s reader, and its parser, as community-containers/reader names them
+READER_PARSER = "nextcloud-aio-reader-parser"
 SPEECH = "nextcloud-aio-speech"  # «IA»'s Speech model container, as community-containers/speech names it
 
 
@@ -1447,16 +1455,6 @@ class Almacenamiento(InstallTest):
             self.assertIn(reason, body["error"])
         self.assertEqual(self.storage()["files"], FakeSuite.SYSTEM_DISK["id"])
 
-    def test_a_restored_server_keeps_the_files_on_the_system_disk(self):
-        self.add("data")
-        self.suite.restored_files = True  # AIO's first-run restore, before «Instalar»
-        storage = self.storage()
-        self.assertEqual(storage["files"], FakeSuite.SYSTEM_DISK["id"])
-        self.assertIn("volumen propio de AIO", storage["disks"][1]["reasons"]["files"])
-        status, body = self.choose("data")
-        self.assertEqual(status, 400)
-        self.assertIn("volumen propio de AIO", body["error"])
-
     def test_once_instalar_was_pressed_the_files_disk_stays(self):
         self.add("data")
         self.claim()
@@ -1929,13 +1927,6 @@ class FilesDisk(InstallTest):
         self.assertEqual(
             (self.suite.mounts, self.suite.files_in, self.suite.restarts), ([], None, 0)
         )
-
-    def test_a_restore_after_another_disk_was_chosen_installs_in_place(self):
-        self.chosen("data", disk("data"))
-        self.suite.restored_files = True
-        self.install()
-        self.until("done")
-        self.assertEqual((self.suite.mounts, self.suite.files_in), ([], None))
 
     def test_a_chosen_disk_gone_turns_the_step_red_until_it_is_back(self):
         self.chosen("data", disk("data"))
@@ -6027,6 +6018,9 @@ class LocalAI(UpgradeTest):
                 ],
             ),
             (local_ai.SPEECH_MEMORY_GIB, [("gemma4:e2b", "Gemma 4 E2B", 4.6)]),
+            # Beside the reader, one GiB over each floor is still short of E4B.
+            (local_ai.MINIMUM_SERVER_GIB + 1, [("gemma4:e2b", "Gemma 4 E2B", 4.6)]),
+            (local_ai.SPEECH_MEMORY_GIB + 1, [("gemma4:e2b", "Gemma 4 E2B", 4.6)]),
         ):
             with self.subTest(memory_gib):
                 self.suite.machine.update(memory_gib=memory_gib)
@@ -6573,6 +6567,48 @@ class LocalAI(UpgradeTest):
             local_ai.GIVEN_WAY.format(E4B["model"], PIN["model"]), self.texts(install)
         )
 
+    def test_a_model_in_use_that_the_reader_leaves_without_room_stays(self):
+        """E4B in use where the reader's memory leaves it none, 13 and 15 GiB: the upgrade keeps it, listed or not and
+        beside a card Ollama does not use, with its room under the engine's cap. «Revisar» and «IA» offer it still,
+        until another one is in use."""
+        for memory_gib, gpu, listed in (
+            (13, None, True),
+            (13, nvidia(8), True),
+            (15, None, False),
+            (15, None, True),
+        ):
+            with self.subTest((memory_gib, gpu, listed)):
+                self.stop()
+                self.setUp()
+                self.suite.found_gpu, self.suite.placed = gpu, "none"
+                with mock.patch.object(local_ai, "READER_CAP_GIB", 0):  # before it
+                    self.on(memory_gib=memory_gib, model=E4B["model"])
+                with contextlib.nullcontext() if listed else self.without(E4B):
+                    install = self.closed_and_upgraded()
+                    self.assertEqual(self.marked(), [E4B["model"]])
+                self.assertEqual(self.steps(install)["IA"], ("green", None))
+                self.assertEqual(self.connector_model(), threaded(E4B["model"]))
+                self.assertEqual(self.suite.pulls, [E4B["model"]])
+                self.assertEqual(self.given_way(install), [])
+                self.assertNotIn("necesita la tarjeta", "\n".join(self.texts(install)))
+                self.assertGreaterEqual(
+                    self.suite.ollama["memory_gib"], E4B["memory_gib"]
+                )
+                self.assertReads()
+                contract = self.suite.apps[IA_APP]
+                offered = [m["model"] for m in contract["models"]]
+                self.assertEqual(
+                    (contract["off_list_model"], E4B["model"] in offered),
+                    ("", True) if listed else (E4B["model"], False),
+                )
+        self.pick(E4B["model"])  # the marked one: nothing to change
+        self.assertEqual(self.connector_model(), threaded(E4B["model"]))
+        self.pick(PIN["model"])
+        self.assertEqual(self.connector_model(), threaded(PIN["model"]))
+        self.assertEqual(
+            self.browser.request("POST", "/api/ai", {"model": E4B["model"]})[0], 400
+        )
+
     def test_a_model_the_card_no_longer_holds_gives_way_to_e2b_not_to_the_next_biggest(
         self,
     ):
@@ -6792,6 +6828,174 @@ class LocalAI(UpgradeTest):
         self.until("done")
         self.assertEqual(self.connector_model(), threaded(PIN["model"]))
 
+    def boot(self, gpu=None, waits=lambda: None):
+        """The server boots with this GPU, or none, and its unit runs to the end; `waits` runs at each of its waits."""
+        self.suite.found_gpu = gpu
+        with (
+            mock.patch("provisionador.time.sleep", side_effect=lambda _: waits()),
+            mock.patch("sys.stderr", io.StringIO()),
+        ):
+            self.assertEqual(command(self.suite, "fit-model"), 0)
+
+    def on_the_card(self, **holds):
+        """«IA» on, with a Model that only the server's card runs; `holds`, what else Ollama has."""
+        self.suite.found_gpu = nvidia(8)
+        self.on(memory_gib=16, model=GPU_ONLY["model"])
+        self.suite.pulled |= holds
+        self.suite.pulls.clear()
+
+    def test_a_boot_without_the_card_leaves_ia_a_model_the_processor_runs_and_tells_the_administrators_once(
+        self,
+    ):
+        for name, gpu, holds in (
+            ("no card, nothing to download", None, {PIN["model"]: PIN["digest"]}),
+            ("no driver", {"vendor": "nvidia-unready", "memory_gib": 0}, {}),
+        ):
+            with self.subTest(name):
+                self.stop()
+                self.setUp()
+                self.on_the_card(**holds)
+                connector = self.suite.apps["integration_openai"]
+                connector["request_timeout"] = "1200"  # an administrator's own
+                before = dict(connector)
+                self.boot(gpu)
+                self.assertEqual(
+                    connector,
+                    before | {"default_completion_model_id": threaded(PIN["model"])},
+                )
+                self.assertEqual(self.suite.pulls, [] if holds else [PIN["model"]])
+                # what a run asked before the change is still answered
+                self.assertIn(threaded(GPU_ONLY["model"]), self.suite.pulled)
+                ((_, message),) = self.suite.notified
+                self.assertIn(f"pasa a usar {PIN['name']}", message)
+                self.assertIn(GPU_ONLY["name"], message)
+                self.assertEqual("descargar" in message, not holds, message)
+                self.boot(gpu)
+                self.boot(nvidia(8))  # the card came back
+                self.assertEqual(self.connector_model(), threaded(PIN["model"]))
+                self.assertEqual(len(self.suite.notified), 1)
+                self.closed_and_upgraded()  # the step's next run
+                self.assertEqual(self.connector_model(), threaded(PIN["model"]))
+                self.assertEqual(
+                    set(self.suite.pulled), {PIN["model"], threaded(PIN["model"])}
+                )
+
+    def test_without_internet_the_old_model_stays_until_the_other_one_is_there_and_answers(
+        self,
+    ):
+        self.on_the_card()
+        self.suite.down = {"nextcloud"}  # the suite is still starting
+        self.suite.pull_failures = 2 * local_ai.PULL_TRIES
+        self.suite.mute = {threaded(PIN["model"])}
+        seen = []
+
+        def waits():
+            seen.append((self.connector_model(), len(self.suite.notified)))
+            if len(seen) == 3:
+                self.suite.down = set()
+            if self.suite.pulls and not self.suite.pull_failures:
+                self.suite.mute = set()
+
+        self.boot(waits=waits)
+        self.assertEqual({model for model, _ in seen}, {threaded(GPU_ONLY["model"])})
+        self.assertEqual([told for _, told in seen[:4]], [0, 0, 0, 1])
+        self.assertGreater(len(seen), 2 * local_ai.PULL_TRIES)
+        self.assertEqual(
+            self.suite.mute, set(), "it did not wait for the new one's answer"
+        )
+        self.assertEqual(self.connector_model(), threaded(PIN["model"]))
+        self.assertEqual(len(self.suite.notified), 1)
+
+    def test_a_notice_nextcloud_refuses_does_not_keep_ia_on_the_lost_card(self):
+        self.on_the_card()
+        with mock.patch.object(
+            self.suite, "notify", side_effect=provisionador.Unreachable("no")
+        ):
+            self.boot()
+        self.assertEqual(self.connector_model(), threaded(PIN["model"]))
+
+    def test_a_connector_an_admin_changes_during_the_download_stays_as_they_left_it(
+        self,
+    ):
+        for name, change in (
+            ("another Model", {"default_completion_model_id": threaded(E4B["model"])}),
+            ("another server's same tag", {"url": "https://otra.example/v1"}),
+            (
+                "another server",
+                {
+                    "url": "https://otra.example/v1",
+                    "default_completion_model_id": "otro",
+                },
+            ),
+        ):
+            with self.subTest(name):
+                self.stop()
+                self.setUp()
+                self.on_the_card()
+                connector = self.suite.apps["integration_openai"]
+                left, pull = connector | change, self.suite.pull
+
+                def changed(*args, pull=pull, connector=connector, change=change):
+                    pull(*args)
+                    connector.update(change)
+
+                self.suite.pull = changed
+                self.boot()
+                self.assertEqual(self.suite.pulls, [PIN["model"]])
+                self.assertEqual(connector, left)
+
+    def test_a_suite_that_goes_down_at_the_notice_tells_the_administrators_once_it_is_back(
+        self,
+    ):
+        self.on_the_card()
+        notify = self.suite.notify
+
+        def goes_down(*args):
+            self.suite.notify = notify
+            self.suite.down = {"nextcloud"}
+            notify(*args)
+
+        self.suite.notify = goes_down
+        self.boot(waits=lambda: self.suite.down.clear())
+        self.assertEqual(self.connector_model(), threaded(PIN["model"]))
+        ((_, message),) = self.suite.notified
+        self.assertNotIn("descargar", message)  # it is there by then
+
+    def test_a_boot_changes_no_model_but_one_that_only_a_lost_card_held(self):
+        def elsewhere():
+            self.suite.apps["integration_openai"]["url"] = "https://otra.example/v1"
+
+        def no_model():
+            self.admin_picks("")
+
+        def turned_off():
+            self.suite.switch_ollama(None)
+
+        def off_the_list():
+            self.admin_picks(threaded("otro:7b"))
+            self.suite.pulled["otro:7b"] = "sha256:" + "7" * 64
+            self.suite.model_needs["otro:7b"] = 7
+
+        for name, model, gpu, change in (
+            ("the processor runs it", E4B, None, lambda: None),
+            ("the processor runs it, off the list", E4B, None, off_the_list),
+            ("the card is there", GPU_ONLY, nvidia(8), lambda: None),
+            ("the connector is not on this server", GPU_ONLY, None, elsewhere),
+            ("the connector names no Model", GPU_ONLY, None, no_model),
+            ("«IA» is off", GPU_ONLY, None, turned_off),
+        ):
+            with self.subTest(name):
+                self.stop()
+                self.setUp()
+                self.suite.found_gpu = nvidia(8)
+                self.on(memory_gib=16, model=model["model"])
+                change()
+                before, held = json.dumps(self.suite.apps), dict(self.suite.pulled)
+                self.boot(gpu)
+                self.assertEqual(json.dumps(self.suite.apps), before)
+                self.assertEqual(self.suite.pulled, held)
+                self.assertEqual(self.suite.notified, [])
+
     def test_an_engine_that_does_not_answer_the_end_check_is_said_so(self):
         self.on(memory_gib=16)
         check = local_ai.check
@@ -6992,6 +7196,85 @@ class LocalAI(UpgradeTest):
             self.texts(install),
         )
 
+    def reader(self):
+        """The reader's containers AIO lists, each with its state."""
+        return {
+            c["id"]: c["state"]
+            for c in self.suite.containers()
+            if c["id"].startswith(READER)
+        }
+
+    def assertReads(self):
+        """Both of the reader's containers run and «IA» holds the address of the one that answers."""
+        self.assertEqual(self.reader(), {READER: "running", READER_PARSER: "running"})
+        self.assertEqual(
+            self.suite.apps[IA_APP]["reader_url"], f"http://{READER}:8000/"
+        )
+
+    def test_the_reader_runs_wherever_ia_does_and_leaves_with_it(self):
+        self.on(memory_gib=local_ai.MINIMUM_SERVER_GIB)
+        self.assertReads()
+        for on in (False, True):
+            self.browser.request("POST", "/api/ai", {"on": on})
+            self.until("done")
+            if on:
+                self.assertReads()
+            else:
+                self.assertEqual(self.reader(), {})
+
+    def test_the_end_of_install_check_finds_either_part_of_the_reader_stopped(self):
+        for part in (READER, READER_PARSER):
+            with self.subTest(part):
+                self.stop()
+                self.setUp()
+                self.suite.machine.update(memory_gib=local_ai.MINIMUM_SERVER_GIB)
+                self.suite.store.remove("calendar")  # another step stops the install
+                self.claim()
+                self.browser.request("POST", "/api/ai", {"on": True})
+                self.install()
+                self.assertEqual(
+                    self.steps(self.until("failed"))["IA"], ("green", None)
+                )
+                self.suite.states[part] = (part, "stopped")
+                self.suite.store.add("calendar")
+                self.install()
+                status, reason = self.steps(self.until("failed"))["IA"]
+                self.assertEqual(status, "failed")
+                self.assertIn(
+                    "El lector de documentos de «IA» no está en ejecución", reason
+                )
+                self.install()
+                self.until("done")
+                self.assertReads()
+
+    def test_the_reader_s_definition_keeps_its_cap_its_scratch_volume_and_its_parser_without_network(
+        self,
+    ):
+        """What the memory rule counts is what AIO caps, and no backup takes the documents' scratch volume."""
+        definition = (
+            Path(__file__).resolve().parents[2]
+            / "community-containers/reader/reader.json"
+        )
+        parts = {
+            c["container_name"]: c
+            for c in json.loads(definition.read_text(encoding="utf-8"))[
+                "aio_services_v1"
+            ]
+        }
+        self.assertEqual(set(parts), {READER, READER_PARSER})
+        self.assertEqual(
+            sum(int(c["memory_limit"]) for c in parts.values()),
+            local_ai.READER_CAP_GIB * 2**30,
+        )
+        self.assertEqual(parts[READER_PARSER]["internal_port"], "none")
+        # AIO would ask a port whether it runs, and the reader answers one at a time: busy, it would look stopped.
+        self.assertNotIn("internal_port", parts[READER])
+        self.assertEqual(parts[READER]["depends_on"], [READER_PARSER])
+        self.assertEqual(parts[READER]["volumes"], parts[READER_PARSER]["volumes"])
+        for part in parts.values():
+            self.assertTrue(part["read_only"])
+            self.assertNotIn("backup_volumes", part)
+
     def test_left_off_the_install_runs_no_ollama_and_the_suite_has_no_provider(self):
         self.claim()
         self.install()
@@ -7010,6 +7293,7 @@ class LocalAI(UpgradeTest):
             self.suite.apps.get("integration_openai", {}).get("enabled"), "yes"
         )
         self.assertNotIn(IA_APP, self.suite.apps)
+        self.assertEqual(self.reader(), {})
 
     def test_turned_off_after_the_install_the_provider_is_gone_and_the_models_volume_stays(
         self,
@@ -7061,6 +7345,7 @@ class LocalAI(UpgradeTest):
             self.suite.ollama,
             {"gpu": "amd", "memory_gib": 12 - bootstrap_floors()["memory_gib"]},
         )
+        self.assertReads()
         self.assertEqual(
             (self.suite.pulled[PIN["model"]], self.suite.pulls),
             (PIN["digest"], [PIN["model"]]),
@@ -8189,7 +8474,7 @@ class RecoverySheet(InstallTest):
 
 class RestoreACopy(WizardTest):
     """«Restaurar una copia»: the copies on a disk or in a folder, opened with their key, listed with the establishment
-    they are of, or refused with the reason. A test build's alone, until the wizard restores the copy it opened."""
+    they are of, or refused with the reason."""
 
     KEY = "clave-inventada-de-las-copias"
     PLACE: ClassVar[dict] = {"folder": "/srv/copias"}
@@ -8198,7 +8483,6 @@ class RestoreACopy(WizardTest):
     def setUp(self):
         super().setUp()
         self.browser = self.operator()
-        self.suite.test_build = True
         self.suite.copies_key = self.KEY
         self.suite.copies = {
             "archives": 2,
@@ -8334,10 +8618,12 @@ class RestoreACopy(WizardTest):
             {"folder": 3},
             {"disk": ["a"]},
             {"disk": "a", "folder": "/a"},
-            {"ssh": {}},
+            {"folder": RemoteBackup.REPO},
             "/srv/copias",
         ):
             self.refused(copies.NO_PLACE, place=place)
+        for target in ({}, {**RemoteBackup.TARGET, "port": 0}, RemoteBackup.REPO):
+            self.refused(steps_backups.NOT_A_COMPUTER, place={"ssh": target})
         for key in ("", "  ", None, 7):
             self.refused(copies.NO_KEY, key=key)
         self.assertEqual(self.suite.viewed, [])
@@ -8359,6 +8645,26 @@ class RestoreACopy(WizardTest):
         self.repository()
         self.suite.copies_folders["copias"] = self.folder
         self.assertEqual(self.look({"disk": "copias"})[0], 200)
+
+    def test_another_computers_copies_are_listed_once_it_takes_this_servers_key(self):
+        place = {"ssh": RemoteBackup.TARGET}
+        told = set()
+        for why in ("key", "unreachable", "changed", "empty", "borg"):
+            self.suite.remote_answer = why
+            status, body = self.look(place)
+            self.assertEqual((status, body["key"]), (400, FakeSuite.SSH_KEY), why)
+            told.add(body["error"])
+        self.assertEqual(len(told), 5, "a reason for each failure")
+        self.suite.remote_answer = None
+        self.refused(copies.WRONG_KEY, place=place, key="otra-clave-inventada")
+        self.suite.borg_code = 73
+        self.refused(copies.LOCKED, place=place)
+        self.suite.borg_code = 0
+        status, body = self.look(place)
+        self.assertEqual((status, len(body["copies"])), (200, 2), body)
+        self.assertEqual(set(self.suite.viewed), {RemoteBackup.REPO})
+        self.assertEqual(self.suite.aio_tested, [], "AIO's test waits for the restore")
+        self.assertEqual(self.suite.tested, [], "nothing is written there")
 
     def test_a_server_that_cannot_look_says_so_and_a_later_look_goes_on(self):
         self.repository()
@@ -8409,7 +8715,10 @@ class RestoreACopy(WizardTest):
             answers.append(self.look())
             self.suite.borg_code, self.suite.down = 0, {"aio-test"}
             answers.append(self.look())
-        self.assertEqual([status for status, _ in answers], [200, 400, 503])
+            answers.append(self.look({"ssh": RemoteBackup.TARGET}))
+            self.suite.remote_answer = "key"
+            answers.append(self.look({"ssh": RemoteBackup.TARGET}))
+        self.assertEqual([status for status, _ in answers], [200, 400, 503, 200, 400])
         kept = [file for file in self.state.rglob("*") if file.is_file()]
         self.assertIn(self.state / "state.json", kept)
         for text in (
@@ -8418,14 +8727,6 @@ class RestoreACopy(WizardTest):
             *(file.read_text(encoding="utf-8") for file in kept),
         ):
             self.assertNotIn(self.KEY, text)
-
-    def test_a_published_release_offers_no_copies(self):
-        self.assertTrue(self.browser.get("/api/state")[1]["copies"])
-        self.suite.test_build = False
-        self.assertFalse(self.browser.get("/api/state")[1]["copies"])
-        self.assertEqual(self.browser.get("/api/copies")[0], 404)
-        self.assertEqual(self.look()[0], 404)
-        self.assertEqual(self.suite.viewed, [])
 
     def test_what_a_look_left_behind_goes_at_the_next_start_until_the_address(self):
         closed = []
@@ -8451,6 +8752,405 @@ class RestoreACopy(WizardTest):
         self.browser = self.operator()
         self.assertEqual(self.browser.request("POST", "/api/address", {})[0], 503)
         self.assertEqual(self.suite.claims, [])
+
+
+class RestoreOntoThisServer(UpgradeTest):
+    """«Restaurar esta copia»: a server that ran to «Listo» is lost, and the wizard of a new one, with a system disk, a
+    data disk and the disk with the copies, restores the last copy and goes on to «Listo» without «Equipos»."""
+
+    KEY = "clave-inventada-de-las-copias"
+    ARCHIVE = "20261103_050000-nextcloud-aio"
+    SIZE = 300 * 10**9
+    FOLDER = "/mnt/aps-conecta/data/aps-conecta/archivos"
+    NEXTCLOUD = (
+        "users",
+        "groups",
+        "sub_admins",
+        "group_folders",
+        "intravox_provisioned",
+        "system",
+        "apps",
+        "delegated",
+    )
+
+    def setUp(self):
+        super().setUp()
+        self.new_server()
+
+    def new_server(self, old=None):
+        """A new server, whose disk with the copies holds the last one of the `old` server's suite."""
+        self.stop()
+        self.state = Path(tempfile.mkdtemp(dir=self.register.parent)) / "state"
+        self.suite = FakeSuite()
+        publish(self.suite)
+        for held in self.NEXTCLOUD if old else ():
+            setattr(self.suite, held, getattr(old, held))
+        self.suite.found_disks += [
+            disk("data"),
+            disk("copias", usb=True, model="Disco de copias"),
+        ]
+        folder = Path(tempfile.mkdtemp(dir=self.register.parent))
+        (folder / copies.BORG).mkdir()
+        (folder / copies.BORG / "config").write_text("[repository]\nversion = 1\n")
+        self.suite.copies_folders["copias"] = folder
+        self.suite.copies_key = self.KEY
+        self.suite.copies = {
+            "archives": 1,
+            "copies": [[self.ARCHIVE, self.SIZE]],
+            "address": NAME,
+            "code": "999001",
+        }
+        self.start()
+        self.browser = self.operator()
+
+    def settle(self):
+        self.suite.restore_goes_on.set()
+        super().settle()
+
+    def ask(self, **changed):
+        return self.browser.request(
+            "POST",
+            "/api/restore",
+            {
+                "place": {"disk": "copias"},
+                "key": self.KEY,
+                "archive": self.ARCHIVE,
+                "files": "data",
+                "lost": True,
+                **changed,
+            },
+        )
+
+    def restore_now(self):
+        return self.browser.get("/api/state")[1]["restore"]
+
+    def restored(self, status="done", **changed):
+        """The restore, once it ended."""
+        code, body = self.ask(**changed)
+        self.assertEqual((code, body["restore"]["status"]), (202, "running"), body)
+        deadline = time.monotonic() + 10
+        while (now := self.restore_now())["status"] == "running":
+            self.assertLess(time.monotonic(), deadline)
+            time.sleep(0.02)
+        self.assertEqual(now["status"], status, now)
+        return now
+
+    def refused(self, message, **changed):
+        """The restore is refused with the message, and this server stays as it was."""
+        self.assertEqual(self.ask(**changed), (400, {"error": message}))
+        self.assertEqual(
+            (self.suite.restores, self.suite.mounts, self.suite.files_in),
+            ([], [], None),
+        )
+
+    def address(self):
+        return self.browser.request("POST", "/api/address", {})
+
+    def finish(self, **body):
+        """From the restored copy to «Listo»."""
+        self.assertEqual(self.address()[0], 200)
+        self.assertEqual(self.choose(backups={"disk": "copias"})[0], 200)
+        self.assertEqual(self.install(old_server_off=True, **body)[0], 202)
+        self.until("done")
+
+    def test_the_copy_goes_onto_the_chosen_disk_and_the_wizard_goes_on_to_listo(self):
+        done = self.restored()
+        self.assertEqual((done["time"], done["reason"]), ("2026-11-03T05:00:00Z", None))
+        self.assertEqual(
+            self.suite.restores,
+            [(str(self.suite.copies_folders["copias"]), self.KEY, self.ARCHIVE)],
+        )
+        self.assertEqual(self.suite.files_in, self.FOLDER)
+        centre = self.browser.get("/api/state")[1]["centre"]
+        self.assertEqual(centre["code"], "999001", "the centre comes from the copy")
+        storage = self.browser.get("/api/storage")[1]
+        self.assertEqual((storage["files"], storage["files_locked"]), ("data", True))
+        self.suite.apps["aps_suite"] = {"teams": "[]"}
+        self.finish()
+        self.assertEqual((self.suite.freed, self.suite.claims), (["999001"],) * 2)
+        self.assertEqual(self.suite.published[-1], provisionador.lan_ip())
+        self.assertEqual(self.suite.files_at_start, self.FOLDER)
+        self.assertTrue(self.progress()["sheet_pending"], "a new sheet for this server")
+
+    def test_a_copy_on_another_computer_goes_onto_any_disk_with_room(self):
+        self.suite.copies["copies"] = [[self.ARCHIVE, 10**9]]
+        system = FakeSuite.SYSTEM_DISK["id"]
+        self.restored(place={"ssh": RemoteBackup.TARGET}, files=system)
+        self.assertEqual(
+            self.suite.restores, [(RemoteBackup.REPO, self.KEY, self.ARCHIVE)]
+        )
+        self.assertEqual(self.address()[0], 200)
+
+    def test_another_computer_lost_before_the_restore_begins_is_named(self):
+        read, looks = self.suite.read_copies, []
+
+        def second_fails(*asked):
+            looks.append(asked)
+            if len(looks) == 2:
+                self.suite.remote_answer = "unreachable"
+            return read(*asked)
+
+        with mock.patch.object(self.suite, "read_copies", second_fails):
+            failed = self.restored("failed", place={"ssh": RemoteBackup.TARGET})
+        self.assertIn("no responde por SSH", failed["reason"])
+        self.assertIsNone(failed["files"], "nothing was written over")
+        self.suite.remote_answer = None
+        self.restored(place={"ssh": RemoteBackup.TARGET})
+
+    def test_a_restore_onto_the_system_disk_leaves_the_files_in_aios_own_volume(self):
+        self.suite.copies["copies"] = [[self.ARCHIVE, 10**9]]
+        self.restored(files=FakeSuite.SYSTEM_DISK["id"])
+        self.assertEqual((self.suite.mounts, self.suite.files_in), ([], None))
+        self.assertEqual(len(self.suite.restores), 1)
+
+    def test_nothing_starts_until_the_operator_confirms_what_is_lost(self):
+        for lost in (False, None, "true"):
+            self.refused(copies.CONFIRM_LOST, lost=lost)
+
+    def test_the_files_disk_is_one_that_may_hold_them_and_not_the_copies_own(self):
+        self.suite.found_disks += [
+            disk("win", filesystem="ntfs"),
+            disk("mitad", drive="/dev/copias"),
+        ]
+        self.refused(copies.FILES_DISK, files=None)
+        self.refused(copies.FILES_DISK_GONE, files="otro")
+        self.refused(
+            provisionador.NOT_FOR_FILES.format("formato de Windows"), files="win"
+        )
+        self.refused(copies.SAME_DRIVE, files="mitad")
+        self.suite.copies_folders["/srv/copias"] = self.suite.copies_folders["copias"]
+        self.refused(
+            copies.SAME_DRIVE,
+            place={"folder": "/srv/copias"},
+            files=FakeSuite.SYSTEM_DISK["id"],
+        )
+        self.restored(place={"folder": "/srv/copias"})
+
+    def test_a_disk_without_room_for_the_copy_is_refused_before_it_starts(self):
+        data, system = self.suite.found_disks[1], self.suite.found_disks[0]
+        files, program = disks.FLOORS["files"], disks.FLOORS["program"]
+        no_room = copies.NO_ROOM.format(300, 21)
+        data["free"] = self.SIZE + files - 1
+        self.refused(no_room)
+        data["free"], system["free"] = self.SIZE + files, program - 1
+        self.refused(no_room)
+        system["free"] = program
+        self.refused(no_room, files=system["id"])
+        self.suite.copies["copies"] = [[self.ARCHIVE, None]]
+        self.refused(copies.NO_SIZE)
+        self.suite.copies["copies"] = [[self.ARCHIVE, self.SIZE]]
+        self.restored()
+
+    def test_only_a_listed_copy_whose_address_this_wizard_gives_back_is_restored(self):
+        self.refused(copies.NOT_LISTED, archive="20200101_050000-nextcloud-aio")
+        self.refused(copies.WRONG_KEY, key="otra")
+        self.refused(copies.NO_PLACE, place=None)
+        for changed in (
+            {"address": "otro.gestion.apsconecta.cl"},
+            {"code": "999888"},
+        ):
+            held = dict(self.suite.copies)
+            self.suite.copies.update(changed)
+            self.refused(copies.NOT_OURS.format(self.suite.copies["address"]))
+            self.suite.copies = held
+
+    def test_files_of_another_installation_are_never_written_over(self):
+        self.suite.carrying = {self.FOLDER}
+        failed = self.restored("failed")
+        self.assertEqual(
+            (failed["reason"], failed["files"]), (copies.FILES_THERE, None)
+        )
+        self.suite.carrying = set()
+        self.suite.restored_files = True  # in AIO's own volume
+        self.assertEqual(self.restored("failed")["reason"], copies.FILES_THERE)
+        self.assertEqual((self.suite.restores, self.suite.files_in), ([], None))
+        self.browser.request("POST", "/api/centre", {"code": "999002"})
+        self.assertEqual(self.address()[0], 200, "a new install is still open")
+
+    def test_while_a_copy_is_restored_nothing_else_changes(self):
+        self.suite.restore_goes_on.clear()
+        self.assertEqual(self.ask()[0], 202)
+        for path in ("/api/centre", "/api/address", "/api/copies", "/api/restore"):
+            self.assertEqual(
+                self.browser.request("POST", path, {"code": "999002"}),
+                (409, {"error": copies.RESTORING}),
+            )
+        self.suite.restore_goes_on.set()
+
+    def cut(self):
+        """A restore whose Provisionador died, started again."""
+        self.suite.restore_goes_on.clear()
+        self.suite.restore_dies = True
+        self.assertEqual(self.ask()[0], 202)
+        deadline = time.monotonic() + 10
+        while not self.suite.restored_files:
+            self.assertLess(time.monotonic(), deadline)
+            time.sleep(0.02)
+        lock = self.server.app.copies_lock
+        self.stop()
+        self.suite.restore_goes_on.set()
+        self.assertTrue(lock.acquire(timeout=10))  # its thread ended
+        self.suite.restore_dies = False
+        self.start()
+        self.browser = self.operator()
+
+    def test_a_restore_cut_by_a_restart_is_repeated_before_anything_else(self):
+        self.suite.found_disks.append(disk("otro"))
+        self.cut()
+        self.assertEqual(
+            self.restore_now(),
+            {
+                "status": "failed",
+                "reason": copies.CUT,
+                "time": "2026-11-03T05:00:00Z",
+                "files": "data",
+            },
+        )
+        for path in ("/api/centre", "/api/address", "/api/install"):
+            self.assertEqual(
+                self.browser.request("POST", path, {"code": "999001"}),
+                (409, {"error": copies.UNFINISHED}),
+            )
+        look = {"place": {"disk": "copias"}, "key": self.KEY}
+        self.assertEqual(self.browser.request("POST", "/api/copies", look)[0], 200)
+        self.assertEqual(
+            self.ask(files="otro"),
+            (
+                400,
+                {"error": copies.KEEP_DISK.format("Disco de datos (/dev/data)")},
+            ),
+        )
+        # What the cut restore wrote took the room, which the repeat writes over.
+        self.suite.found_disks[1]["free"] = 10**9
+        self.restored()
+        self.assertEqual(len(self.suite.restores), 1)
+        self.assertEqual(self.address()[0], 200)
+
+    def test_a_restore_aio_does_not_finish_says_so_and_is_repeated(self):
+        self.suite.down = {"aio-restore"}
+        failed = self.restored("failed")
+        self.assertEqual((failed["reason"], failed["files"]), (copies.CUT, "data"))
+        self.suite.found_disks[1]["id"] = "sacado"
+        for files in ("data", "sacado", None):
+            self.assertEqual(
+                self.ask(files=files), (400, {"error": copies.KEPT_DISK_GONE})
+            )
+        self.suite.found_disks[1]["id"] = "data"
+        self.suite.down = set()
+        self.restored()
+
+    def test_a_restore_that_cannot_open_the_copies_leaves_the_new_install_open(self):
+        test, looks = self.suite.test_copies, []
+
+        def second_fails(*asked):
+            looks.append(asked)
+            if len(looks) == 2:
+                raise suite.Unreachable()
+            test(*asked)
+
+        with mock.patch.object(self.suite, "test_copies", second_fails):
+            failed = self.restored("failed")
+        self.assertEqual((failed["reason"], failed["files"]), (copies.NOT_OPENED, None))
+        self.assertIsNone(self.suite.files_in)
+        self.browser.request("POST", "/api/centre", {"code": "999001"})
+        self.assertEqual(self.address()[0], 200)
+
+    def test_the_restored_centre_stays(self):
+        self.restored()
+        centre = {"code": "999002"}
+        status, body = self.browser.request("POST", "/api/centre", centre)
+        self.assertEqual((status, "Los Castaños" in body["error"]), (409, True), body)
+        centre = {"code": "999001"}
+        self.assertEqual(self.browser.request("POST", "/api/centre", centre)[0], 200)
+
+    def test_the_first_backup_waits_until_the_old_server_is_said_to_be_off(self):
+        self.restored()
+        self.address()
+        self.choose(backups={"disk": "copias"})
+        for body in ({}, {"old_server_off": False}, {"old_server_off": "sí"}):
+            self.assertEqual(
+                self.install(**body), (409, {"error": provisionador.OLD_SERVER})
+            )
+        self.assertEqual((self.suite.backup, self.progress()), (None, None))
+        self.suite.repositories = {"/mnt/aps-conecta/copias/aps-conecta/copias"}
+        self.suite.apps["aps_suite"] = {"teams": "[]"}
+        self.assertEqual(self.install(old_server_off=True)[0], 202)
+        self.until("done")
+        [folder] = self.suite.repositories
+        self.assertEqual(self.suite.backup, (folder, "06:00"))
+        self.assertEqual(self.suite.repository, folder, "the next backup goes on there")
+
+    def test_the_key_stays_out_of_the_state_the_journal_and_every_answer(self):
+        said = io.StringIO()
+        with mock.patch("sys.stderr", said), mock.patch("sys.stdout", said):
+            self.suite.down = {"aio-restore"}
+            answers = [self.ask(archive="otro"), self.restored("failed")]
+            self.suite.down = set()
+            answers.append(self.restored(place={"ssh": RemoteBackup.TARGET}))
+        for text in (
+            said.getvalue(),
+            json.dumps(answers),
+            *(f.read_text() for f in self.state.rglob("*") if f.is_file()),
+        ):
+            self.assertNotIn(self.KEY, text)
+
+    def test_what_the_copy_brings_stays_and_no_planilla_is_asked_for(self):
+        """The suite of a server with teams, an optional app, «IA» and what administrators changed after «Listo»."""
+        self.suite.found_disks.pop()  # the first server's
+        self.suite.found_disks.pop()
+        self.suite.machine = {**self.suite.machine, "cpus": 8, "memory_gib": 32}
+        self.assertEqual(self.browser.request("POST", "/api/ai", {"on": True})[0], 200)
+        self.installed(optional=["estadistica"], teams={"sectors": ["Norte"]})
+        old = self.suite
+        old.sub_admins["ana"] = {"cat-clinicos"}
+        folders = {f["mount"]: f["groups"] for f in old.group_folders.values()}
+        folders["Intranet"]["cat-clinicos"] = MANAGE
+        folders["Unidades/Dirección"]["role-jefe-some"] = 1
+        old.apps["deck"] = {"enabled": "yes"}
+        teams_held = old.apps["aps_suite"]["teams"]
+        before = json.dumps(
+            [old.users, old.sub_admins, folders], default=sorted, sort_keys=True
+        )
+        first = json.loads((self.state / "first-passwords.json").read_text())
+
+        self.new_server(old)
+        self.suite.machine = old.machine
+        self.suite.copied_containers = ["caddy", "ollama", "speech"]
+        self.restored()
+        self.assertTrue(self.browser.get("/api/state")[1]["ai"]["chosen"])
+        self.finish()
+        now = [self.suite.users, self.suite.sub_admins, folders]
+        self.assertEqual(json.dumps(now, default=sorted, sort_keys=True), before)
+        self.assertEqual(self.suite.apps["aps_suite"]["teams"], teams_held)
+        self.assertEqual(self.suite.apps["aps_suite"]["search_index"], "built")
+        self.assertIn("deck", self.enabled())
+        self.assertIsNotNone(self.suite.ollama)
+        shown = self.browser.get("/api/state")[1]
+        self.assertIn("Sector Norte", [team["name"] for team in shown["teams"]])
+        self.assertTrue(
+            next(a for a in shown["optional_apps"] if a["id"] == "estadistica")[
+                "chosen"
+            ]
+        )
+        listed = self.close()[1]["passwords"]
+        for user, account in first.items():
+            self.assertNotIn(account["password"], listed)
+            self.assertNotIn(f"Usuario: {user}\n", listed)
+
+        self.stop()
+        self.upgraded()
+        now = [self.suite.users, self.suite.sub_admins, folders]
+        self.assertEqual(json.dumps(now, default=sorted, sort_keys=True), before)
+        self.assertIn("deck", self.enabled())
+
+    def test_a_copy_that_names_no_teams_stops_before_any_is_changed(self):
+        self.restored()
+        self.address()
+        self.choose(backups={"folder": True})
+        self.install(old_server_off=True)
+        status, reason = self.steps(self.until("failed"))["Pasos de la suite"]
+        self.assertEqual((status, reason), ("failed", suite_steps.NO_TEAMS))
+        self.assertEqual(self.suite.group_folders, {})
 
 
 class Resume(WizardTest):

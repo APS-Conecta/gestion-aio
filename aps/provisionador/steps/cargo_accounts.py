@@ -5,14 +5,15 @@ group admin of the groups teams.py has it administer: the director's and subdire
 set a temporary password for any staff member, a sector's or unidad's jefatura of its own Team group alone, so the
 directorate's passwords are out of their reach; no other account is a group admin, but what an upgrade keeps of the group admins
 administrators made after «Listo» (`steps.kept`). An account that exists keeps its password, and an account is in the
-cargo groups (teams.ROLES) of its own cargo alone."""
+cargo groups (teams.ROLES) of its own cargo alone. The passwords file never lists a password for an account this server
+did not make, as one a copy brought back."""
 
 import json
 
 import teams
 
 import steps
-from steps import passwords
+from steps import passwords, people
 
 NAME = "Cuentas de cargo"
 NEEDS = ("suite_steps",)
@@ -47,7 +48,7 @@ def group_admin_changes(context):
     cargo account administers the groups teams.py declares for it, and no account administers another group but what
     an upgrade keeps (`steps.kept`)."""
     declared, held = declared_admins(context), context.suite.group_admins()
-    kept = steps.kept(context, KIND, held)
+    kept = steps.kept(context, KIND, held, declared)
     wanted = {
         user: sorted({*declared.get(user, []), *kept.get(user, [])})
         for user in declared.keys() | held.keys()
@@ -64,12 +65,19 @@ def run(context):
         context.suite,
         teams.cargo_accounts(context.teams, context.centre["type"]),
     )
+    found, listed = people.accounts(suite), passwords.accounts(context.folder)
     first = passwords.first(
-        context, {account["user"]: account["name"] for account in accounts}
+        context,
+        {
+            account["user"]: account["name"]
+            for account in accounts
+            if account["user"] not in found or account["user"] in listed
+        },
     )
     held = members(suite)
     for account in accounts:
-        suite.add_user(account["user"], account["name"], first[account["user"]])
+        if account["user"] not in found:
+            suite.add_user(account["user"], account["name"], first[account["user"]])
         for group in account["groups"]:
             if account["user"] not in held.get(group, ()):
                 suite.occ("group:adduser", group, account["user"])

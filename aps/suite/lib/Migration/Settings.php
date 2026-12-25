@@ -9,11 +9,14 @@ namespace OCA\ApsSuite\Migration;
 
 use OC\Installer;
 use OCA\Theming\Command\UpdateConfig;
+use OCA\Theming\ImageManager;
 use OCP\App\IAppManager;
+use OCP\Files\NotFoundException;
 use OCP\IAppConfig;
 use OCP\ICertificateManager;
 use OCP\IConfig;
 use OCP\IGroupManager;
+use Psr\Log\LoggerInterface;
 use Symfony\Component\Console\Input\ArrayInput;
 use Symfony\Component\Console\Output\NullOutput;
 
@@ -21,6 +24,8 @@ use Symfony\Component\Console\Output\NullOutput;
  * What a step may read and set. A setting changes only while it still holds the value the suite set before:
  * the suite records each value it sets, so one the administrator changed is kept. On a server where the install set it
  * before its step moved here there is no record: a value other than the step's is the administrator's, and is kept too.
+ * The Safety list's settings (enforce…, enableApp, disableApp) are set whatever the administrator put there, and
+ * Nextcloud's log says which of the administrator's changes that undid.
  */
 class Settings {
 	private const SET = 'set';
@@ -32,6 +37,7 @@ class Settings {
 		private ICertificateManager $certificates,
 		private Installer $installer,
 		private IGroupManager $groups,
+		private LoggerInterface $logger,
 	) {
 	}
 
@@ -63,18 +69,40 @@ class Settings {
 
 	/** A $current of null is a thing that is not there or was never named, which nobody can have changed. */
 	private function keep(string $id, mixed $current, string|int $value, callable $write): void {
-		$set = json_decode($this->appConfig->getValueString('aps_suite', self::SET, '{}'), true);
-		if ($current !== null && $current !== ($set[$id] ?? ($current === '' ? '' : $value))) {
+		if ($current !== null && $this->changed($id, $current, $value)) {
 			return;
 		}
 		$write();
-		$set[$id] = $value;
-		$this->appConfig->setValueString('aps_suite', self::SET, json_encode($set));
+		$this->record($id, $value);
 	}
 
-	/** A system setting of the safety list: always set to $value, whatever an administrator put there. */
+	/** Runs $write whatever the setting $id holds, as $read tells. $shipped is Nextcloud's own value, which nobody chose. */
+	private function enforce(string $id, callable $read, callable $write, string $shipped = ''): void {
+		$before = $read();
+		$write();
+		$after = $read();
+		if ($before !== $after && $this->changed($id, $before, $after, $shipped)) {
+			$this->logger->warning("La suite volvió a poner «{$id}» en el valor que fija en cada actualización.", ['app' => 'aps_suite']);
+		}
+		$this->record($id, $after);
+	}
+
+	/** Whether $current is the administrator's: not what the suite recorded or, without a record, neither $value nor $shipped. */
+	private function changed(string $id, mixed $current, mixed $value, string $shipped = ''): bool {
+		return $current !== ($this->recorded()[$id] ?? ($current === $shipped ? $shipped : $value));
+	}
+
+	private function recorded(): array {
+		return json_decode($this->appConfig->getValueString('aps_suite', self::SET, '{}'), true);
+	}
+
+	private function record(string $id, mixed $value): void {
+		$this->appConfig->setValueString('aps_suite', self::SET, json_encode([...$this->recorded(), $id => $value]));
+	}
+
+	/** A system setting of the Safety list: always set to $value, whatever an administrator put there. */
 	public function enforceSystem(string $key, string|int|bool $value): void {
-		$this->config->setSystemValue($key, $value);
+		$this->enforce($key, fn () => $this->config->getSystemValue($key), fn () => $this->config->setSystemValue($key, $value));
 	}
 
 	/** Deletes a system setting the suite does not set any more, while it holds $value, the one the suite set. */
@@ -84,19 +112,31 @@ class Settings {
 		}
 	}
 
-	/** An app's setting of the safety list: always set to $value, whatever an administrator put there. */
+	/** An app's setting of the Safety list: always set to $value, whatever an administrator put there. */
 	public function enforceApp(string $app, string $key, string $value): void {
-		$this->appConfig->setValueString($app, $key, $value);
+		$this->enforce("$app/$key", fn () => $this->appConfig->getValueString($app, $key), fn () => $this->appConfig->setValueString($app, $key, $value));
 	}
 
 	/**
-	 * A theming setting or image of the safety list, by the key and value `occ theming:config` takes. The command runs in
+	 * A theming setting or image of the Safety list, by the key and value `occ theming:config` takes. The command runs in
 	 * this process: `occ upgrade` runs the steps in maintenance mode, where a child occ loads no app commands.
 	 */
 	public function enforceTheming(string $key, string $value): void {
-		$input = new ArrayInput(['key' => $key, 'value' => $value]);
-		if (\OCP\Server::get(UpdateConfig::class)->run($input, new NullOutput()) !== 0) {
-			throw new \RuntimeException("Nextcloud no pudo completar «occ theming:config {$key}».");
+		$this->enforce("theming/$key", fn () => $this->theming($key), function () use ($key, $value): void {
+			$input = new ArrayInput(['key' => $key, 'value' => $value]);
+			if (\OCP\Server::get(UpdateConfig::class)->run($input, new NullOutput()) !== 0) {
+				throw new \RuntimeException("Nextcloud no pudo completar «occ theming:config {$key}».");
+			}
+		});
+	}
+
+	/** What theming holds under a key of `occ theming:config`: an image's hash or, where there is no image, the setting. */
+	private function theming(string $key): mixed {
+		try {
+			return hash('sha256', \OCP\Server::get(ImageManager::class)->getImage($key)->getContent());
+		} catch (NotFoundException) {
+			$settings = $this->appConfig->getAllValues('theming');
+			return $settings["{$key}Mime"] ?? $settings[$key] ?? '';
 		}
 	}
 
@@ -123,15 +163,24 @@ class Settings {
 		$this->certificates->addCertificate($pem, $name);
 	}
 
+	/** An app of the Safety list: always on for everyone. */
 	public function enableApp(string $app): void {
-		// What `occ app:enable` does: a shipped app that was never enabled has no installed version until installApp.
-		$this->installer->installApp($app);
-		$this->apps->enableApp($app);
+		$enabled = fn () => $this->appConfig->getValueString($app, 'enabled');
+		$this->enforce("$app/enabled", $enabled, function () use ($app, $enabled): void {
+			if ($enabled() !== 'yes') {
+				// What `occ app:enable` does: a shipped app that was never enabled has no installed version until installApp.
+				$this->installer->installApp($app);
+				$this->apps->enableApp($app);
+			}
+		});
 	}
 
+	/** An app of the Safety list that Nextcloud ships on: always off. */
 	public function disableApp(string $app): void {
-		if ($this->appEnabled($app)) {
-			$this->apps->disableApp($app);
-		}
+		$this->enforce("$app/enabled", fn () => $this->appConfig->getValueString($app, 'enabled'), function () use ($app): void {
+			if ($this->appEnabled($app)) {
+				$this->apps->disableApp($app);
+			}
+		}, 'yes');
 	}
 }

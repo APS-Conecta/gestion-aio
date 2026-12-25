@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
 # SPDX-FileCopyrightText: 2026 APS Conecta
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""The restore run's second server (run.sh restore), once 15-wizard chose the same centre and «Dirección» took its name
-back: the Provisionador's journal says it freed the name with the credential the restore brought back before claiming
-it. The operator walks on to «Listo»: «Equipos» as on the first server; «Almacenamiento», whose offer for the staff's
-files the check records, the system disk already chosen for them, the others refused, and the backup folder; «Revisar»
-with every optional app and «IA» left off. «Instalar» starts the restored suite. The staff member's file is back, their
-first password from the first server still signs them in, and the suite answers at its name on this server."""
+"""The restore run's last server (run.sh restore), once restore-copy restored the copy and «Dirección» took the first
+server's name back: the Provisionador's journal says it freed the name with the credential the restore brought back
+before claiming it. The operator walks on to «Listo» without «Equipos»: «Almacenamiento», where the second disk holds
+the staff's files for good, and the backup folder, which holds the first server's copies; «Revisar», where «Instalar»
+waits for their word that the old server is off. «Instalar» starts the restored suite. The staff member's file is back,
+on the second disk, their first password from the first server still signs them in, the suite answers at its name on
+this server, and AIO's next backup goes on in the same copies."""
 
-import json
 import os
 import subprocess
 import sys
@@ -19,14 +19,24 @@ from urllib.parse import quote
 REPO = Path(__file__).resolve().parents[3]
 sys.path[:0] = [str(REPO / "aps" / "acceptance"), str(REPO / "aps" / "provisionador")]
 import notes
-from browser import as_person_when_up, data_folder, machine, suite_name
+from browser import (
+    NIGHT,
+    aio_config,
+    aio_file,
+    as_person_when_up,
+    data_folder,
+    machine,
+    suite_name,
+)
 from playwright.sync_api import expect
-from suite import FREED
-from wizard import at_almacenamiento, install
+from steps.storage import FOLDER
+from suite import FREED, MOUNTS
+from wizard import at_fresh_link, data_disk, install
+
+from provisionador import OLD_SERVER
 
 ANSWERED_WITHIN = 10  # minutes for the suite to answer at its name once «Listo» shows
 ADDRESS_WITHIN = 2  # minutes for the name's record to answer this server's address
-STORAGE = "() => fetch('/api/storage').then(r => r.json())"  # what «Almacenamiento» offers, from the page's session
 
 kept = notes.read()
 name = suite_name()
@@ -42,30 +52,25 @@ print(
 )
 
 evidence = Path(os.environ["EVIDENCE"])
-with at_almacenamiento() as page:
-    offered = page.evaluate(STORAGE)
-    (evidence / "almacenamiento.json").write_text(
-        json.dumps(offered, ensure_ascii=False, indent=2), encoding="utf-8"
+data_id = data_disk()
+with at_fresh_link() as page:
+    page.click("#continue")
+    expect(page.get_by_role("heading", name="Almacenamiento")).to_be_visible()
+    expect(page.locator(f'#storage-files li[data-id="{data_id}"] span')).to_have_text(
+        "Se usará"
     )
-    page.screenshot(path=evidence / "almacenamiento.png")
-    for disk in offered["disks"]:
-        print(
-            f"«Almacenamiento» offers the staff's files "
-            f"{'the system disk' if disk['system'] else disk['device']}: "
-            f"{disk['reasons'].get('files') or 'available'}"
-            f"{', chosen' if offered['files'] == disk['id'] else ''}"
-        )
-    system = next(disk for disk in offered["disks"] if disk["system"])
-    others = [disk["files"] for disk in offered["disks"] if not disk["system"]]
-    if offered["files"] != system["id"] or True in others or not others:
-        sys.exit("«Almacenamiento» does not hold the restored files to the system disk")
-    expect(
-        page.locator(f'#storage-files li[data-id="{system["id"]}"] span')
-    ).to_have_text("Se usará")
+    expect(page.locator("#storage-files input:enabled")).to_have_count(0)
     page.check('#storage-backups input[value="folder"]')
     expect(page.locator("#storage-continue")).to_be_enabled()
+    page.screenshot(path=evidence / "almacenamiento.png")
     page.click("#storage-continue")
     expect(page.get_by_role("heading", name="Revisar")).to_be_visible()
+    expect(page.locator("#old-server")).to_be_visible()
+    page.click("#install")
+    expect(page.locator("#install-status")).to_have_text(OLD_SERVER)
+    if aio_config().get("borg_backup_host_location"):
+        sys.exit("AIO has a backup destination before the old server is said to be off")
+    page.check("#old-server-off")
     page.screenshot(path=evidence / "revisar.png")
     install(page, evidence)
     expect(page.locator("#suite-address")).to_have_text(f"https://{name}")
@@ -84,6 +89,8 @@ if status != 200 or body.decode("utf-8") != kept["text"]:
         f"{kept['user']} does not get {kept['file']} back with their first password at https://{name}: HTTP {status}"
     )
 folder, (disk, point) = data_folder()
+if folder != f"{MOUNTS}/{data_id}/{FOLDER}" or point != f"{MOUNTS}/{data_id}":
+    sys.exit(f"AIO keeps the staff's files in {folder}, on {disk} at {point}")
 print(
     f"{kept['user']} gets {kept['file']} back at https://{name} with their first password from the first server; "
     f"AIO keeps the staff's files in {folder}, on {disk} at {point}"
@@ -116,3 +123,10 @@ while (
         )
     time.sleep(5)
 print(f"the address container runs, and {name} holds {os.environ['ADDRESS']}")
+
+# The night's backup finds the first server's copies there and adds its own beside them.
+machine(NIGHT)
+listed = aio_file("backup_archives.list")
+if kept["archive"] not in listed or listed.count("-nextcloud-aio,") != 2:
+    sys.exit(f"after a backup AIO lists these copies:\n{listed}")
+print(f"AIO's backup went on beside {kept['archive']}")
