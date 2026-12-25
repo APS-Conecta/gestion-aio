@@ -41,6 +41,7 @@
 #                  whose folder does not exist yet; the check that chooses it adds AIO's key to its authorized_keys
 #   KEPT           on the upgrade path only, a JSON file of where the previous release keeps the suite's data
 #                  (browser.py's layout), as it stood before the upgrade: 18-upgrade finds it unchanged after the night
+#   JOB       the workflow's job, acceptance or restore, which names a test build's centre (centre.py)
 #   RESTORE_ENCRYPTION, RESTORE_PASSWORD
 #                  on the restore path only, for the second server's checks: the first server's backup encryption
 #                  password and the first password of the staff member whose file comes back, held in run.sh alone

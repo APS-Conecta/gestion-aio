@@ -28,7 +28,118 @@ VERSION = r"<version>(\d+)\.(\d+)\.(\d+)<"
 # The Nextcloud version our thin image ships, which test_the_seam_runs_the_version_the_thin_image_ships holds it to.
 IMAGE = "nextcloud:34.0.7-apache@sha256:36d602920e7bea51b323869acfd1ea0293d9813b15496eab8ccbcb5ff21ae441"
 APP = "aps_suite"
+LOCALE = {
+    "default_language": "es",
+    "force_language": "es",
+    "default_locale": "es_CL",
+    "default_phone_region": "CL",
+}
 OCS = "http://localhost/ocs/v2.php"
+# Each step the install ran itself before the step moved here, with the settings it left on a server: a system setting by
+# its key and an app's by "app/key", each with the value the install set and one a person puts in its place.
+MOVED = {
+    "0001-timezone": {
+        "default_timezone": ("America/Santiago", "Europe/Madrid"),
+        "logtimezone": ("America/Santiago", "Europe/Madrid"),
+    },
+    "0002-jobs": {
+        "core/backgroundjobs_mode": ("cron", "webcron"),
+        "maintenance_window_start": (1, 5),
+    },
+    "0003-menu": {
+        "side_menu/background-color": ("#654321", "#123456"),
+        "side_menu/background-color-to": ("#654321", "#123456"),
+    },
+    "0004-office": {
+        "office/enabled": ("yes", "no"),
+        "eurooffice/defFormats": ('{"odt":true,"ods":true,"odp":true}', "{}"),
+        "eurooffice/editFormats": ('{"odt":true,"ods":true,"odp":true}', "{}"),
+        "eurooffice/sameTab": ("true", "false"),
+        "eurooffice/enableSharing": ("false", "true"),
+        "eurooffice/DocumentServerInternalUrl": (
+            "http://nextcloud-aio-eurooffice/",
+            "http://otro/",
+        ),
+        "eurooffice/StorageUrl": (
+            "http://nextcloud-aio-apache.nextcloud-aio:23973/",
+            "http://otro/",
+        ),
+    },
+    "0006-locale": {
+        "default_language": ("es", "en"),
+        "force_language": ("es", "en"),
+        "default_locale": ("es_CL", "es_ES"),
+        "default_phone_region": ("CL", "ES"),
+    },
+    "0009-establishment": {
+        "estadistica/deis_code": ("999001", "999009"),
+        "estadistica/establishment_type": ("CESFAM", "SAPU"),
+        "estadistica/comuna_cut": ("13101", "05201"),
+        "recursos_humanos/establishment": ("CESFAM Los Castaños", "Otro"),
+    },
+}
+# The same for the steps of the safety list, which set their settings whatever a person put there.
+SAFETY = {
+    "0005-antivirus": {"files_antivirus/av_infected_action": ("delete", "only_log")},
+    "0008-security": {
+        "admin_audit/enabled": ("yes", "no"),
+        "remember_login_cookie_lifetime": (0, 1296000),
+        "session_lifetime": (900, 86400),
+        "session_keepalive": (False, True),
+    },
+}
+MENU_APP = "side_menu"
+MENU_KEYS = ("background-color", "background-color-to")
+# The Centro answers the install hands to the suite app, and the app setting each one becomes.
+CENTRE = {
+    "centre_code": "999001",
+    "centre_type": "CESFAM",
+    "centre_comuna_cut": "13101",
+    "centre_short_name": "CESFAM Los Castaños",
+}
+CENTRE_SETTINGS = {
+    "centre_code": ("estadistica", "deis_code"),
+    "centre_type": ("estadistica", "establishment_type"),
+    "centre_comuna_cut": ("estadistica", "comuna_cut"),
+    "centre_short_name": ("recursos_humanos", "establishment"),
+}
+
+
+def picked(table, pick):
+    """Every setting of MOVED or SAFETY with its value `pick`: 0 the install's, 1 a person's."""
+    return {
+        name: values[pick] for step in table.values() for name, values in step.items()
+    }
+
+
+FRESH = (
+    "/tmp/fresh"  # in the container: the fresh instance's database and configuration
+)
+SEARCH_APP = "fulltextsearch"
+SEARCH_STEP = "0010-search.php"
+INDEX_RUNS = "/tmp/fulltextsearch-index-runs"  # in the container: a line for each run of the stand-in's index command
+STAND_IN_INFO = """<?xml version="1.0"?>
+<info><id>fulltextsearch</id><name>Full text search</name><summary>Stand-in</summary><description>Stand-in</description>
+<version>1.0.0</version><licence>agpl</licence><author>APS Conecta</author><namespace>FullTextSearch</namespace>
+<category>search</category><dependencies><nextcloud min-version="34" max-version="34"/></dependencies>
+<commands><command>OCA\\FullTextSearch\\Command\\Index</command></commands></info>"""
+STAND_IN_INDEX = f"""<?php
+namespace OCA\\FullTextSearch\\Command;
+use Symfony\\Component\\Console\\Command\\Command;
+use Symfony\\Component\\Console\\Input\\InputInterface;
+use Symfony\\Component\\Console\\Input\\InputOption;
+use Symfony\\Component\\Console\\Output\\OutputInterface;
+class Index extends Command {{
+	protected function configure(): void {{
+		$this->setName('fulltextsearch:index')->addOption('no-readline', null, InputOption::VALUE_NONE);
+	}}
+	protected function execute(InputInterface $input, OutputInterface $output): int {{
+		return false === file_put_contents('{INDEX_RUNS}', "run\\n", FILE_APPEND) ? 1 : 0;
+	}}
+}}
+"""
+# AIO's folder of trusted CAs, as it mounts it in Nextcloud, and the variable that says it holds some.
+CACERTS = "/usr/local/share/ca-certificates"
 
 
 def docker(*args, stdin=None, env=None, check=True):
@@ -50,12 +161,22 @@ class SuiteSeam(unittest.TestCase):
         # A copy the tests add steps to and bump the version of, as a newer release would; the container reads it.
         cls.app = Path(tempfile.mkdtemp(prefix="aps-suite-seam-"))
         cls.addClassCleanup(shutil.rmtree, cls.app)
-        shutil.copytree(SUITE, cls.app / APP, ignore=shutil.ignore_patterns("seam"))
+        shutil.copytree(
+            SUITE, cls.app / APP, ignore=shutil.ignore_patterns("seam", SEARCH_STEP)
+        )
+        # A stand-in for full-text search, whose index command records each run (vanilla's app is not in the image).
+        stand_in = cls.app / SEARCH_APP
+        (stand_in / "appinfo").mkdir(parents=True)
+        (stand_in / "lib/Command").mkdir(parents=True)
+        (stand_in / "appinfo/info.xml").write_text(STAND_IN_INFO)
+        (stand_in / "lib/Command/Index.php").write_text(STAND_IN_INDEX)
         cls.app.chmod(0o755)
         cls.passwords = {"admin": secrets.token_hex(16)}
         docker(
             "run", "--detach", "--name", cls.name, "--memory", "1g",
             "--volume", f"{cls.app / APP}:/var/www/html/custom_apps/{APP}:ro",
+            "--volume", f"{cls.app / SEARCH_APP}:/var/www/html/custom_apps/{SEARCH_APP}:ro",
+            "--env", "TRUSTED_CACERTS_DIR=" + CACERTS,
             "--env", "SQLITE_DATABASE=nextcloud", "--env", "NEXTCLOUD_ADMIN_USER=admin", "--env", "NEXTCLOUD_ADMIN_PASSWORD",
             IMAGE,
             env={"NEXTCLOUD_ADMIN_PASSWORD": cls.passwords["admin"]},
@@ -70,6 +191,10 @@ class SuiteSeam(unittest.TestCase):
         cls.occ("app:enable", APP)
         docker("restart", cls.name)
         cls.wait(cls.web_up)
+        docker(
+            "exec", cls.name, "sh", "-c",
+            f"mkdir {FRESH} && cp -a config/config.php data/nextcloud.db* {FRESH}/",
+        )  # fmt: skip
 
     @classmethod
     def wait(cls, ready):
@@ -128,22 +253,36 @@ class SuiteSeam(unittest.TestCase):
         return user
 
     def setUp(self):
-        for key in ("steps", "set", "timezone"):
-            self.occ("config:app:delete", APP, key, check=False)
-        for key in ("default_timezone", "logtimezone"):
-            self.occ("config:system:delete", key, check=False)
+        """Each test starts from the fresh instance, whose app is at its own version and holds no search step."""
+        shutil.copy(SUITE / "appinfo/info.xml", self.app / APP / "appinfo/info.xml")
+        (self.app / APP / "lib/Steps" / SEARCH_STEP).unlink(missing_ok=True)
+        docker(
+            "exec", self.name, "sh", "-c",
+            f"rm -rf {INDEX_RUNS} config/config.php data/nextcloud.db* data/files_external"
+            f" && cp -a {FRESH}/config.php config/ && cp -a {FRESH}/nextcloud.db* data/",
+        )  # fmt: skip
+
+    def search_step(self):
+        """The suite's own search step joins the app's copy, as the image carries it."""
+        shutil.copy(SUITE / "lib/Steps" / SEARCH_STEP, self.app / APP / "lib/Steps")
+
+    def indexed(self):
+        """How many times the index command ran."""
+        return docker(
+            "exec", self.name, "sh", "-c", f"cat {INDEX_RUNS} 2>/dev/null; true"
+        ).count("run")
 
     def zone(self):
         return self.occ("config:system:get", "default_timezone", check=False).strip()
 
-    def release(self, *steps):
+    def release(self, *steps, sets="$s->system('default_timezone', '{step}')"):
         """What a newer release brings: each step's file in lib/Steps and a higher version, run by Nextcloud's upgrade;
-        a step sets the timezone to its own name."""
+        a step runs the PHP expression `sets`, by default the timezone set to its own name."""
         for step in steps:
             file = self.app / APP / "lib/Steps" / f"{step}.php"
             file.write_text(
                 "<?php use OCA\\ApsSuite\\Migration\\Settings;"
-                f"return static fn (Settings $s) => $s->system('default_timezone', '{step}');"
+                f"return static fn (Settings $s) => {sets.replace('{step}', step)};"
             )
             self.addCleanup(file.unlink)
         info = self.app / APP / "appinfo/info.xml"
@@ -152,6 +291,12 @@ class SuiteSeam(unittest.TestCase):
             re.sub(VERSION, lambda m: f"<version>{m[1]}.{m[2]}.{int(m[3]) + 1}<", text)
         )
         self.occ("upgrade")
+
+    def menu(self):
+        return tuple(
+            self.occ("config:app:get", MENU_APP, key, check=False).strip()
+            for key in MENU_KEYS
+        )
 
     def test_a_fresh_instance_gets_the_default_timezone(self):
         self.occ("aps_suite:steps")
@@ -163,6 +308,53 @@ class SuiteSeam(unittest.TestCase):
         self.assertEqual(
             ("America/Punta_Arenas",) * 2,
             (self.zone(), self.occ("config:system:get", "logtimezone").strip()),
+        )
+
+    def test_a_fresh_instance_gets_the_antivirus_deleting_what_it_finds_infected(self):
+        self.occ(
+            "config:app:set",
+            "files_antivirus",
+            "av_infected_action",
+            "--value=only_log",
+        )
+        self.occ("aps_suite:steps")
+        self.assertEqual(
+            "delete",
+            self.occ("config:app:get", "files_antivirus", "av_infected_action").strip(),
+        )
+
+    def test_a_fresh_instance_gets_spanish_with_chiles_formats(self):
+        self.occ("aps_suite:steps")
+        self.assertEqual(
+            LOCALE,
+            {key: self.occ("config:system:get", key).strip() for key in LOCALE},
+        )
+
+    def test_an_administrators_locale_is_kept_through_an_update(self):
+        self.occ("aps_suite:steps")
+        self.occ("config:system:set", "default_locale", "--value=es_ES")
+        self.occ("config:app:delete", APP, "steps")
+        self.release()
+        self.assertEqual(
+            "es_ES", self.occ("config:system:get", "default_locale").strip()
+        )
+
+    def test_a_fresh_instance_gets_the_security_settings(self):
+        self.occ("app:disable", "admin_audit")
+        self.occ("aps_suite:steps")
+        self.assertEqual(
+            ["0", "900", "false"],
+            [
+                self.occ("config:system:get", key).strip()
+                for key in (
+                    "remember_login_cookie_lifetime",
+                    "session_lifetime",
+                    "session_keepalive",
+                )
+            ],
+        )
+        self.assertIn(
+            "admin_audit", json.loads(self.occ("app:list", "--output=json"))["enabled"]
         )
 
     def test_an_untouched_instance_moves_to_a_newer_default(self):
@@ -179,11 +371,26 @@ class SuiteSeam(unittest.TestCase):
         self.assertEqual("Europe/Madrid", self.zone())
 
     def test_an_instance_two_steps_behind_runs_both_pending_steps_in_order(self):
-        self.occ("aps_suite:steps")
+        self.search_step()
+        self.occ("app:enable", SEARCH_APP)
+        self.run_steps()
         self.release("0004-first", "0005-second")
         self.assertEqual("0005-second", self.zone())
         self.assertEqual(
-            ["0001-timezone", "0004-first", "0005-second"],
+            [
+                "0001-timezone",
+                "0002-jobs",
+                "0003-menu",
+                "0004-office",
+                "0005-antivirus",
+                "0006-locale",
+                "0007-certificates",
+                "0008-security",
+                "0009-establishment",
+                "0010-search",
+                "0004-first",
+                "0005-second",
+            ],
             json.loads(self.occ("config:app:get", APP, "steps")),
         )
 
@@ -192,6 +399,320 @@ class SuiteSeam(unittest.TestCase):
         self.assertEqual(
             store.nextcloud_version(SUITE.parents[1]), status["versionstring"]
         )
+
+    def test_a_fresh_instance_gets_cron_and_the_night_maintenance_window(self):
+        self.occ("aps_suite:steps")
+        self.assertEqual(
+            ("cron", "1"),
+            (
+                self.occ("config:app:get", "core", "backgroundjobs_mode").strip(),
+                self.occ("config:system:get", "maintenance_window_start").strip(),
+            ),
+        )
+
+    def test_an_administrators_maintenance_window_is_kept_when_a_newer_step_sets_it(
+        self,
+    ):
+        self.occ("aps_suite:steps")
+        self.occ(
+            "config:system:set",
+            "maintenance_window_start",
+            "--type=integer",
+            "--value=5",
+        )
+        self.release("0006-window", sets="$s->system('maintenance_window_start', 3)")
+        self.assertEqual(
+            "5", self.occ("config:system:get", "maintenance_window_start").strip()
+        )
+
+    def test_an_untouched_maintenance_window_moves_to_a_newer_step_value(self):
+        self.occ("aps_suite:steps")
+        self.release("0007-window", sets="$s->system('maintenance_window_start', 3)")
+        self.assertEqual(
+            "3", self.occ("config:system:get", "maintenance_window_start").strip()
+        )
+
+    def put(self, settings):
+        for name, value in settings.items():
+            app, _, key = name.rpartition("/")
+            if app:
+                self.occ("config:app:set", app, key, f"--value={value}")
+            else:
+                kind = {bool: "boolean", int: "integer", str: "string"}[type(value)]
+                value = str(value).lower() if kind == "boolean" else value
+                self.occ("config:system:set", key, f"--type={kind}", f"--value={value}")
+
+    def assert_held(self, settings):
+        listed = json.loads(self.occ("config:list"))
+        for name, value in settings.items():
+            app, _, key = name.rpartition("/")
+            held = listed["apps"].get(app, {}) if app else listed["system"]
+            with self.subTest(name):
+                self.assertEqual(value, held.get(key))
+
+    def run_steps(self):
+        """What the install and the one command do: hand the answers over, then run the pending steps."""
+        self.hand_over(menu_color="#654321")
+        self.occ("aps_suite:steps")
+
+    def upgraded(self, settings):
+        """A server the install's own steps set up, before any step ran here, holding `settings`: AIO's night brings the
+        steps, with no answers, and then the one command hands the answers over and runs them."""
+        self.put(settings)
+        self.release()
+        self.run_steps()
+
+    def test_an_upgraded_server_keeps_every_setting_a_person_changed(self):
+        self.upgraded(picked(MOVED, 1))
+        self.assert_held(picked(MOVED, 1))
+
+    def test_an_upgraded_server_gets_every_safety_setting_back(self):
+        self.upgraded(picked(SAFETY, 1))
+        self.assert_held(picked(SAFETY, 0))
+
+    def test_an_upgraded_servers_untouched_settings_stay_and_move_with_a_newer_step(
+        self,
+    ):
+        self.upgraded(picked(MOVED, 0))
+        self.assert_held(picked(MOVED, 0))
+        moves = []
+        for name, newer in picked(MOVED, 1).items():
+            app, _, key = name.rpartition("/")
+            call = f"app('{app}', '{key}'" if app else f"system('{key}'"
+            moves.append(f"$s->{call}, {json.dumps(newer, ensure_ascii=False)})")
+        self.release("0098-newer", sets=f"[{', '.join(moves)}]")
+        self.assert_held(picked(MOVED, 1))
+
+    def test_a_change_a_person_makes_once_the_steps_ran_outlives_an_update(self):
+        self.run_steps()
+        changed = {**picked(MOVED, 1), **picked(SAFETY, 1)}
+        self.put(changed)
+        self.release()
+        self.run_steps()
+        self.assert_held(changed)
+
+    def test_a_fresh_instance_paints_the_menu_in_the_colour_handed_to_the_suite_app(
+        self,
+    ):
+        self.occ("config:app:set", APP, "menu_color", "--value=#2468ac")
+        self.occ("aps_suite:steps")
+        self.assertEqual(("#2468ac",) * 2, self.menu())
+
+    def test_an_administrators_menu_colour_is_kept_when_a_newer_step_changes_it(self):
+        self.occ("config:app:set", APP, "menu_color", "--value=#2468ac")
+        self.occ("aps_suite:steps")
+        self.occ("config:app:set", MENU_APP, "background-color", "--value=#123456")
+        self.release(
+            "0090-newer-menu",
+            sets="$s->app('side_menu', 'background-color', '#abcdef')",
+        )
+        self.assertEqual("#123456", self.menu()[0])
+
+    def eurooffice(self, key):
+        return self.occ("config:app:get", "eurooffice", key, check=False).strip()
+
+    def test_a_fresh_instance_gets_the_office_settings(self):
+        self.occ("aps_suite:steps")
+        self.assertIn(
+            "office", json.loads(self.occ("app:list", "--output=json"))["enabled"]
+        )
+        self.assertEqual(
+            (
+                self.eurooffice("sameTab"),
+                self.eurooffice("enableSharing"),
+                self.eurooffice("DocumentServerInternalUrl"),
+                self.eurooffice("StorageUrl"),
+                json.loads(self.eurooffice("defFormats")),
+                json.loads(self.eurooffice("editFormats")),
+            ),
+            (
+                "true",
+                "false",
+                "http://nextcloud-aio-eurooffice/",
+                "http://nextcloud-aio-apache.nextcloud-aio:23973/",
+                {"odt": True, "ods": True, "odp": True},
+                {"odt": True, "ods": True, "odp": True},
+            ),
+        )
+
+    def test_an_office_key_an_administrator_changed_is_kept_when_a_newer_step_sets_it(
+        self,
+    ):
+        self.occ("aps_suite:steps")
+        self.occ("config:app:set", "eurooffice", "sameTab", "--value=false")
+        self.release("0006-office", sets="$s->app('eurooffice', 'sameTab', 'true')")
+        self.assertEqual("false", self.eurooffice("sameTab"))
+
+    def test_an_untouched_office_key_moves_to_a_newer_step_value(self):
+        self.occ("aps_suite:steps")
+        self.release("0007-office", sets="$s->app('eurooffice', 'sameTab', 'moved')")
+        self.assertEqual("moved", self.eurooffice("sameTab"))
+
+    def hand_over(self, **answers):
+        for key, value in {**CENTRE, **answers}.items():
+            self.occ("config:app:set", APP, key, f"--value={value}")
+
+    def held(self):
+        return {
+            key: self.occ("config:app:get", app, name, check=False).strip()
+            for key, (app, name) in CENTRE_SETTINGS.items()
+        }
+
+    def test_the_centre_handed_to_the_suite_app_becomes_the_apps_establishment_settings(
+        self,
+    ):
+        self.hand_over()
+        self.occ("aps_suite:steps")
+        self.assertEqual(CENTRE, self.held())
+
+    def test_an_administrators_establishment_setting_is_kept_when_a_newer_step_sets_it_again(
+        self,
+    ):
+        self.hand_over()
+        self.occ("aps_suite:steps")
+        self.occ("config:app:set", "recursos_humanos", "establishment", "--value=Otro")
+        self.release(
+            "0006-newer", sets="$s->app('recursos_humanos', 'establishment', 'Nuevo')"
+        )
+        self.assertEqual({**CENTRE, "centre_short_name": "Otro"}, self.held())
+
+    def test_an_untouched_establishment_setting_moves_to_a_newer_step_value(self):
+        self.hand_over()
+        self.occ("aps_suite:steps")
+        self.release(
+            "0007-newer", sets="$s->app('recursos_humanos', 'establishment', 'Nuevo')"
+        )
+        self.assertEqual({**CENTRE, "centre_short_name": "Nuevo"}, self.held())
+
+    def test_a_server_with_no_centre_handed_over_keeps_its_establishment_settings(self):
+        self.occ("config:app:set", "estadistica", "deis_code", "--value=999009")
+        self.occ("aps_suite:steps")
+        self.assertEqual("999009", self.held()["centre_code"])
+
+    def test_a_code_that_is_not_six_digits_stops_the_step_and_sets_nothing(self):
+        self.hand_over(centre_code="99905")
+        self.occ("aps_suite:steps", check=False)
+        self.assertEqual(set(), set(self.held().values()) - {""})
+        self.assertNotIn(
+            "0009-establishment", json.loads(self.occ("config:app:get", APP, "steps"))
+        )
+
+    def ran(self):
+        """The ids of the steps that ran."""
+        return json.loads(self.occ("config:app:get", APP, "steps"))
+
+    def test_a_fresh_instance_builds_the_search_index_once_the_search_apps_are_on(self):
+        self.search_step()
+        self.occ("aps_suite:steps")
+        self.assertEqual(
+            (0, False),
+            (self.indexed(), "0010-search" in self.ran()),
+            "the step waits while the search apps are off",
+        )
+        self.occ("app:enable", SEARCH_APP)
+        self.occ("aps_suite:steps")
+        self.assertEqual(
+            (1, True),
+            (self.indexed(), "0010-search" in self.ran()),
+        )
+
+    def test_an_update_does_not_build_the_search_index_again(self):
+        self.search_step()
+        self.occ("app:enable", SEARCH_APP)
+        self.occ("aps_suite:steps")
+        self.release("0003-newer")
+        self.occ("aps_suite:steps")
+        self.assertEqual(
+            (1, "0003-newer"),
+            (self.indexed(), self.zone()),
+            "the newer step ran and the index was not built again",
+        )
+
+    def test_an_upgraded_server_does_not_build_the_index_its_install_built(self):
+        self.search_step()
+        self.occ("app:enable", SEARCH_APP)
+        self.occ("config:app:set", APP, "search_index", "--value=built")
+        self.occ("aps_suite:steps")
+        self.assertEqual((0, True), (self.indexed(), "0010-search" in self.ran()))
+
+    def test_a_step_waiting_for_the_search_apps_does_not_hold_back_the_next_one(self):
+        self.search_step()
+        self.occ("aps_suite:steps")
+        self.release("0003-newer")
+        self.assertEqual(
+            ("0003-newer", False),
+            (self.zone(), "0010-search" in self.ran()),
+            "the search step stays pending and the newer step runs",
+        )
+
+    def test_an_upgrade_leaves_the_search_index_to_the_steps_command(self):
+        self.search_step()
+        self.occ("aps_suite:steps")
+        self.occ("app:enable", SEARCH_APP)
+        self.release("0003-newer")
+        self.assertEqual(
+            (0, "0003-newer"),
+            (self.indexed(), self.zone()),
+            "the upgrade runs in maintenance mode and builds no index",
+        )
+        self.occ("aps_suite:steps")
+        self.assertEqual(
+            (1, True),
+            (
+                self.indexed(),
+                "0010-search" in self.ran(),
+            ),
+        )
+
+    def ca(self, directory):
+        """A new root certificate in `directory` of the container, named as its file: its name."""
+        name = f"seam-{secrets.token_hex(4)}.crt"
+        path = f"{directory}/{name}"
+        docker(
+            "exec", self.name, "openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes",
+            "-keyout", "/dev/null", "-out", path, "-subj", f"/CN={name}", "-days", "2",
+        )  # fmt: skip
+        self.addCleanup(docker, "exec", self.name, "rm", "-f", path)
+        self.addCleanup(self.occ, "security:certificates:remove", name, check=False)
+        return name
+
+    def trusted(self):
+        return self.occ("security:certificates")
+
+    def test_the_issuers_aio_trusts_are_imported(self):
+        issuer = self.ca(CACERTS)
+        self.occ("aps_suite:steps")
+        self.assertIn(issuer, self.trusted())
+
+    def test_a_missing_issuer_is_added_again_and_an_administrators_certificate_is_kept(
+        self,
+    ):
+        kept, missing = self.ca(CACERTS), self.ca(CACERTS)
+        administrators = self.ca("/tmp")
+        self.occ("aps_suite:steps")
+        self.occ("security:certificates:import", f"/tmp/{administrators}")
+        self.occ("security:certificates:remove", missing)
+        self.occ("config:app:delete", APP, "steps")
+        self.occ("aps_suite:steps")
+        for name in (kept, missing, administrators):
+            self.assertIn(name, self.trusted())
+
+    def test_an_upgraded_server_holds_the_issuer_its_install_imported_once(self):
+        issuer = self.ca(CACERTS)
+        self.occ("security:certificates:import", f"{CACERTS}/{issuer}")
+        self.occ("aps_suite:steps")
+        self.assertEqual(
+            1,
+            [
+                c["name"]
+                for c in json.loads(self.occ("security:certificates", "--output=json"))
+            ].count(issuer),
+        )
+
+    def test_no_issuer_is_imported_when_aio_holds_no_folder_of_trusted_CAs(self):
+        issuer = self.ca(CACERTS)
+        self.occ("aps_suite:steps", env={"TRUSTED_CACERTS_DIR": ""})
+        self.assertNotIn(issuer, self.trusted())
 
     def test_the_app_is_enabled(self):
         self.assertIn(APP, json.loads(self.occ("app:list", "--output=json"))["enabled"])

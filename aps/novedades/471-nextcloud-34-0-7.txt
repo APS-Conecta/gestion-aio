@@ -1,0 +1,1 @@
+Administración: El servidor pasa de Nextcloud 34.0.5 a 34.0.7, la corrección más reciente de la versión 34. Volver a la anterior solo es posible con una copia de seguridad.

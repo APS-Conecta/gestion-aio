@@ -577,15 +577,15 @@ class NovedadesNotes(unittest.TestCase):
         self.assertIn("Para administradores\n- Segunda para administradores.\n", out)
 
 
-JOBS, IMAGE = "aps/provisionador/steps/jobs.py", "aps/images/nextcloud/Dockerfile"
+JOBS, IMAGE = "aps/suite/lib/Steps/0002-jobs.php", "aps/images/nextcloud/Dockerfile"
 WINDOW = {
-    JOBS: 'NAME = "Tareas"\nMAINTENANCE_WINDOW = 1\nSETTINGS = {}\n',
+    JOBS: "\t$settings->system('maintenance_window_start', 1);\n",
     IMAGE: "FROM nextcloud\nENV NEXTCLOUD_MAINTENANCE_WINDOW=1\n",
 }
 
 
 class MaintenanceWindowGate(unittest.TestCase):
-    """The jobs install step and the thin Nextcloud image name one maintenance-window hour, the same one."""
+    """The jobs step of the Suite app and the thin Nextcloud image name one maintenance-window hour, the same one."""
 
     def setUp(self):
         self.repo = Repo(WINDOW)
@@ -603,7 +603,7 @@ class MaintenanceWindowGate(unittest.TestCase):
         self.assertIn(f"{IMAGE}: 5", out)
 
     def test_a_file_that_names_no_hour_fails_naming_it(self):
-        for path, text in ((JOBS, 'NAME = "Tareas"\n'), (IMAGE, "FROM nextcloud\n")):
+        for path, text in ((JOBS, "<?php\n"), (IMAGE, "FROM nextcloud\n")):
             with self.subTest(path):
                 repo = Repo({**WINDOW, path: text})
                 self.addCleanup(repo.close)
@@ -1703,7 +1703,7 @@ class CiQueueGate(unittest.TestCase):
             {
                 ".github/workflows/aps-acceptance.yml": (
                     (
-                        "format('aps-acceptance-{0}', github.run_id)",
+                        "format('aps-acceptance-{0}-{1}', github.run_id, inputs.restore && 'restore' || 'acceptance')",
                         "'aps-name-service-ci'",
                     ),
                 )
@@ -1713,6 +1713,24 @@ class CiQueueGate(unittest.TestCase):
         self.assertIn(
             "a job waits in the aps-name-service-ci concurrency group; GitHub keeps one pending job",
             out,
+        )
+
+    def test_the_restore_and_the_acceptance_of_one_run_wait_and_hold_turns_under_names_of_their_own(
+        self,
+    ):
+        """They run at once (#475): in one concurrency group the second would wait for the first, and under one
+        holder the first to end would give back the turn the other still needs."""
+        workflow = (REPO / ".github" / "workflows" / "aps-acceptance.yml").read_text(
+            encoding="utf-8"
+        )
+        job = "inputs.restore && 'restore' || 'acceptance'"
+        self.assertIn(
+            f"format('aps-acceptance-{{0}}-{{1}}', github.run_id, {job})", workflow
+        )
+        self.assertIn(f"JOB: ${{{{ {job} }}}}", workflow)
+        self.assertEqual(
+            re.findall(r"queue\.sh (?:take|give) .*", workflow),
+            ['queue.sh take "$JOB" 200', 'queue.sh give "$JOB"'],
         )
 
     def test_a_deploy_without_the_turn_fails(self):
@@ -1800,7 +1818,7 @@ class CiQueueGate(unittest.TestCase):
         needle = (
             "if: env.TEST_BUILD == 'true'\n        env:\n"
             "          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}\n"
-            "        run: aps/name-service/queue.sh take acceptance 200"
+            '        run: aps/name-service/queue.sh take "$JOB" 200'
         )
         code, out = self.gate(
             {
