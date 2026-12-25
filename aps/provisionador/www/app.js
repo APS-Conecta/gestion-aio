@@ -353,8 +353,8 @@ async function keepTeams() {
 		})
 		showTeams(plan)
 		showPeople(plan)
-		status('teams-status', 'Los equipos quedaron guardados.')
 		if (saving === edits) {
+			status('teams-status', 'Los equipos quedaron guardados.')
 			$('people-template').disabled = false
 		}
 		return true
@@ -1032,6 +1032,7 @@ async function start() {
 			clearTimeout(typing)
 			edits++
 			$('people-template').disabled = true
+			status('teams-status', '')
 			typing = setTimeout(keepTeams, 400)
 		})
 	}

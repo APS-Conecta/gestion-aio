@@ -163,7 +163,9 @@ NO_ADMIN = (
     "Ninguna persona está marcada como primer administrador. Escribe «sí» en «Primer administrador» para una "
     "sola."
 )
-EMPTY = "La planilla no tiene personas. Agrega una por línea, bajo la que nombra las columnas."
+EMPTY = (
+    "La planilla no tiene personas. Agrega una por fila, debajo de las filas grises."
+)
 
 
 def places(declared):
@@ -339,7 +341,7 @@ def person(line, cells, cargos, units, reserved, held, retired, seen, admins):
     user, email = user.lower(), email.lower()
     name = " ".join(unicodedata.normalize("NFC", f"{first} {last}").split())
     role, team, errors = cargos.get(fold(cargo)), units.get(fold(unit)), []
-    if not (first or last or email) and (user in reserved or role in held):
+    if user and not (first or last or email) and (user in reserved or role in held):
         # a grey row, but not as this «Equipos» gives it
         if user in reserved:
             return None, [RESERVED.format(line, user, reserved[user])]

@@ -1006,6 +1006,13 @@ class InstallTest(WizardTest):
             "POST", "/api/people", csv_file(spreadsheet("ana;Ana;Rojas;;;;sí"))
         )
 
+    def download(self):
+        status, body = self.browser.get("/api/spreadsheet")
+        self.assertEqual(
+            (status, body.get("file")), (200, "planilla-personal.xlsx"), body
+        )
+        return base64.b64decode(body["content"])
+
     def install(self, **body):
         return self.browser.request("POST", "/api/install", body)
 
@@ -4655,7 +4662,7 @@ class PeopleTest(InstallTest):
     def same_rows(self, rows):
         """What a workbook made from the downloaded one and a CSV, in UTF-8 and in Windows-1252, with these rows load,
         once the three agree: the people and the errors."""
-        blank = base64.b64decode(self.browser.get("/api/spreadsheet")[1]["content"])
+        blank = self.download()
         text = spreadsheet(*(";".join(row) for row in rows))
         loaded = [
             self.browser.request("POST", "/api/people", upload)[1]
@@ -4676,13 +4683,6 @@ class Planilla(InstallTest):
     """«Descargar la planilla»: once the centre is chosen and «Equipos» saved, an Excel workbook built for the centre's
     type, read here as a spreadsheet program opens it: «Instrucciones» first, «Personal» with its headers, its grey rows
     and a dropdown of the cargos, named for the centre's type, and of «sí» and «no», from the hidden «Listas»."""
-
-    def download(self):
-        status, body = self.browser.get("/api/spreadsheet")
-        self.assertEqual(
-            (status, body.get("file")), (200, "planilla-personal.xlsx"), body
-        )
-        return base64.b64decode(body["content"])
 
     def test_before_a_centre_is_chosen_the_workbook_answers_the_centro_first_error(
         self,
@@ -5209,9 +5209,7 @@ class GreyRows(PeopleTest):
     def test_personal_starts_with_one_grey_locked_row_per_cargo_account_and_takes_people_below(
         self,
     ):
-        book = OpenedWorkbook(
-            base64.b64decode(self.browser.get("/api/spreadsheet")[1]["content"])
-        )
+        book = OpenedWorkbook(self.download())
         self.assertEqual(book.rows("Personal"), [HEADERS, *self.ROWS])
         last = 1 + len(self.ROWS)
         for row in range(2, last + 1):
@@ -5237,9 +5235,7 @@ class GreyRows(PeopleTest):
             "POST", "/api/teams", {"unidades": ["Vacunatorio"]}
         )
         self.assertIs(saved[1]["teams_saved"], True)
-        book = OpenedWorkbook(
-            base64.b64decode(self.browser.get("/api/spreadsheet")[1]["content"])
-        )
+        book = OpenedWorkbook(self.download())
         self.assertEqual(
             [row[0] for row in book.rows("Personal")[1:]],
             ["director", "subdirector", "jefe.vacunatorio"],
@@ -5266,6 +5262,7 @@ class GreyRows(PeopleTest):
         people, errors = self.same_rows(self.ROWS)
         self.assertEqual((people, len(errors)), ([], 1))
         self.assertIn("no tiene personas", errors[0])
+        self.assertIn("debajo de las filas grises", errors[0])
 
     def test_an_edited_grey_row_is_refused_naming_it(self):
         norte = self.ROWS[2]
@@ -5294,6 +5291,15 @@ class GreyRows(PeopleTest):
             )
             self.assertEqual((people, len(errors)), ([], 1), errors)
             self.assertIn(f"Línea 2: la fila gris «{user}»", errors[0])
+
+    def test_a_grey_row_without_its_username_is_refused_naming_its_account(self):
+        people, errors = self.same_rows(
+            [["", "", "", "", self.SECTOR, "Sector Norte", ""], self.ANA]
+        )
+        self.assertEqual(people, [])
+        named = [error for error in errors if "«jefe.norte»" in error]
+        self.assertEqual([error[:8] for error in named], ["Línea 2:"], errors)
+        self.assertNotIn("fila gris «»", " ".join(errors))
 
     def test_a_person_with_a_cargo_accounts_cargo_is_refused_naming_its_grey_row(self):
         for typed, unit, named in (
