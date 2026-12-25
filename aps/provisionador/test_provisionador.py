@@ -51,6 +51,9 @@ from steps import (
     suite_steps,
     welcome,
 )
+from steps import (
+    backups as steps_backups,
+)
 from suite import FakeSuite, Suite, threaded
 
 import brand
@@ -8420,10 +8423,12 @@ class RestoreACopy(WizardTest):
             {"folder": 3},
             {"disk": ["a"]},
             {"disk": "a", "folder": "/a"},
-            {"ssh": {}},
+            {"folder": RemoteBackup.REPO},
             "/srv/copias",
         ):
             self.refused(copies.NO_PLACE, place=place)
+        for target in ({}, {**RemoteBackup.TARGET, "port": 0}, RemoteBackup.REPO):
+            self.refused(steps_backups.NOT_A_COMPUTER, place={"ssh": target})
         for key in ("", "  ", None, 7):
             self.refused(copies.NO_KEY, key=key)
         self.assertEqual(self.suite.viewed, [])
@@ -8445,6 +8450,26 @@ class RestoreACopy(WizardTest):
         self.repository()
         self.suite.copies_folders["copias"] = self.folder
         self.assertEqual(self.look({"disk": "copias"})[0], 200)
+
+    def test_another_computers_copies_are_listed_once_it_takes_this_servers_key(self):
+        place = {"ssh": RemoteBackup.TARGET}
+        told = set()
+        for why in ("key", "unreachable", "changed", "empty", "borg"):
+            self.suite.remote_answer = why
+            status, body = self.look(place)
+            self.assertEqual((status, body["key"]), (400, FakeSuite.SSH_KEY), why)
+            told.add(body["error"])
+        self.assertEqual(len(told), 5, "a reason for each failure")
+        self.suite.remote_answer = None
+        self.refused(copies.WRONG_KEY, place=place, key="otra-clave-inventada")
+        self.suite.borg_code = 73
+        self.refused(copies.LOCKED, place=place)
+        self.suite.borg_code = 0
+        status, body = self.look(place)
+        self.assertEqual((status, len(body["copies"])), (200, 2), body)
+        self.assertEqual(set(self.suite.viewed), {RemoteBackup.REPO})
+        self.assertEqual(self.suite.aio_tested, [], "AIO's test waits for the restore")
+        self.assertEqual(self.suite.tested, [], "nothing is written there")
 
     def test_a_server_that_cannot_look_says_so_and_a_later_look_goes_on(self):
         self.repository()
@@ -8495,7 +8520,10 @@ class RestoreACopy(WizardTest):
             answers.append(self.look())
             self.suite.borg_code, self.suite.down = 0, {"aio-test"}
             answers.append(self.look())
-        self.assertEqual([status for status, _ in answers], [200, 400, 503])
+            answers.append(self.look({"ssh": RemoteBackup.TARGET}))
+            self.suite.remote_answer = "key"
+            answers.append(self.look({"ssh": RemoteBackup.TARGET}))
+        self.assertEqual([status for status, _ in answers], [200, 400, 503, 200, 400])
         kept = [file for file in self.state.rglob("*") if file.is_file()]
         self.assertIn(self.state / "state.json", kept)
         for text in (
@@ -8648,6 +8676,31 @@ class RestoreOntoThisServer(UpgradeTest):
         self.assertEqual(self.suite.published[-1], provisionador.lan_ip())
         self.assertEqual(self.suite.files_at_start, self.FOLDER)
         self.assertTrue(self.progress()["sheet_pending"], "a new sheet for this server")
+
+    def test_a_copy_on_another_computer_goes_onto_any_disk_with_room(self):
+        self.suite.copies["copies"] = [[self.ARCHIVE, 10**9]]
+        system = FakeSuite.SYSTEM_DISK["id"]
+        self.restored(place={"ssh": RemoteBackup.TARGET}, files=system)
+        self.assertEqual(
+            self.suite.restores, [(RemoteBackup.REPO, self.KEY, self.ARCHIVE)]
+        )
+        self.assertEqual(self.address()[0], 200)
+
+    def test_another_computer_lost_before_the_restore_begins_is_named(self):
+        read, looks = self.suite.read_copies, []
+
+        def second_fails(*asked):
+            looks.append(asked)
+            if len(looks) == 2:
+                self.suite.remote_answer = "unreachable"
+            return read(*asked)
+
+        with mock.patch.object(self.suite, "read_copies", second_fails):
+            failed = self.restored("failed", place={"ssh": RemoteBackup.TARGET})
+        self.assertIn("no responde por SSH", failed["reason"])
+        self.assertIsNone(failed["files"], "nothing was written over")
+        self.suite.remote_answer = None
+        self.restored(place={"ssh": RemoteBackup.TARGET})
 
     def test_a_restore_onto_the_system_disk_leaves_the_files_in_aios_own_volume(self):
         self.suite.copies["copies"] = [[self.ARCHIVE, 10**9]]
@@ -8838,7 +8891,7 @@ class RestoreOntoThisServer(UpgradeTest):
             self.suite.down = {"aio-restore"}
             answers = [self.ask(archive="otro"), self.restored("failed")]
             self.suite.down = set()
-            answers.append(self.restored())
+            answers.append(self.restored(place={"ssh": RemoteBackup.TARGET}))
         for text in (
             said.getvalue(),
             json.dumps(answers),
