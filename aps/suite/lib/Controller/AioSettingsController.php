@@ -29,12 +29,14 @@ class AioSettingsController extends OCSController {
 	public function aioSettings(): DataResponse {
 		try {
 			// AIO answers this route in plain HTTP on its private Docker network alone. The token goes in a header, which AIO's access log does not hold, and is never logged here.
-			// Nextcloud's client refuses an address of that network by default: this request alone may reach it.
+			// Nextcloud's client refuses an address of that network by default: this request alone may reach it, and goes nowhere else, by a redirect or the server's proxy.
 			$answer = $this->clientService->newClient()->get(
 				(getenv('APS_AIO_API') ?: 'http://nextcloud-aio-mastercontainer:8081') . '/api/aps/settings',
 				[
 					'headers' => ['X-APS-Token' => (string)getenv('AIO_TOKEN')],
 					'timeout' => 10,
+					'allow_redirects' => false,
+					'proxy' => '',
 					'nextcloud' => ['allow_local_address' => true],
 				],
 			);

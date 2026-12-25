@@ -99,19 +99,19 @@ with chromium() as browser:
             "Iniciar sesión",
         ],
     )
-    # The settings route is not served on AIO's published port, even to its token.
-    # The request skips certificate checks: it proves the route is absent, and nothing trusts AIO's internal CA.
-    served = (
-        browser.new_context(ignore_https_errors=True)
-        .request.get(
-            f"{aio}/api/aps/settings", headers={"X-APS-Token": config["AIO_TOKEN"]}
+    # The settings route is not served on AIO's published port, even to its token, nor under a path that only looks like it.
+    # The requests skip certificate checks: they prove the route is absent, and nothing trusts AIO's internal CA.
+    outside = browser.new_context(ignore_https_errors=True).request
+    for path in ("/api/aps/settings", "//x/api/aps/settings"):
+        served = outside.get(
+            f"{aio}{path}", headers={"X-APS-Token": config["AIO_TOKEN"]}
         )
-        .status
-    )
-    if served != 404:
-        sys.exit(
-            f"AIO's published port answered {served}, not 404, on the settings route"
-        )
+        if "daily_backup_time" in served.text() or (
+            path.startswith("/api") and served.status != 404
+        ):
+            sys.exit(
+                f"AIO's published port answered {served.status} on {path}, a route of its private door"
+            )
     # Inside Nextcloud's container, AIO's private door takes the token from a header alone: it answers the right one
     # 200, and refuses no token, a wrong one and the right one in the URL with 401.
     for how, path, header, want in (

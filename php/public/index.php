@@ -40,7 +40,8 @@ $container->set(Guard::class, function () use ($responseFactory) {
 });
 
 // The suite's token-checked routes answer before any session or middleware: the token comes from a header, never the URL.
-if (($_SERVER['REQUEST_METHOD'] ?? '') === 'GET' && parse_url($_SERVER['REQUEST_URI'] ?? '', PHP_URL_PATH) === '/api/aps/settings') {
+// The path is compared as it came: parse_url reads //x/api/aps/settings as the host x, and Caddy keeps only the plain path off the published port.
+if (($_SERVER['REQUEST_METHOD'] ?? '') === 'GET' && strtok($_SERVER['REQUEST_URI'] ?? '', '?') === '/api/aps/settings') {
     $settings = $container->get(\AIO\Controller\ApsSuiteController::class)->ReadSettings($_SERVER['HTTP_X_APS_TOKEN'] ?? '');
     http_response_code($settings === null ? 401 : 200);
     if ($settings !== null) {

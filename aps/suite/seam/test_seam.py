@@ -162,16 +162,19 @@ SETTINGS = {
 
 
 @contextmanager
-def aio_stand_in(address, token, seen, answer=SETTINGS):
+def aio_stand_in(address, token, seen, answer=SETTINGS, redirect=None):
     """What AIO's settings route answers: `answer` (SETTINGS) to the token in the X-APS-Token header, 401 to any other; each
-    request's path and token header go in `seen`. Serves plain http on `address`, a (host, port), as AIO's private listener does."""
+    request's path and token header go in `seen`. Serves plain http on `address`, a (host, port), as AIO's private listener does.
+    With `redirect` it sends every request there instead."""
 
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):
             seen.append((self.path, self.headers.get("X-APS-Token")))
             right = self.headers.get("X-APS-Token") == token
-            body = json.dumps(answer).encode() if right else b""
-            self.send_response(200 if right else 401)
+            body = json.dumps(answer).encode() if right and not redirect else b""
+            self.send_response(302 if redirect else 200 if right else 401)
+            if redirect:
+                self.send_header("Location", redirect)
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             self.wfile.write(body)
@@ -1026,6 +1029,37 @@ class SuiteSeam(unittest.TestCase):
         with aio_stand_in(self.aio_address, self.aio_token, [], incomplete):
             status, _ = self.ocs("admin", f"/apps/{APP}/api/v1/aio-settings")
         self.assertEqual(502, status)
+
+    def elsewhere(self):
+        """The address of a second host, which must never see the token."""
+        with socket.socket() as free:
+            free.bind((bridge_gateway(), 0))
+            return free.getsockname()
+
+    def test_the_token_does_not_follow_a_redirect(self):
+        other, leaked = self.elsewhere(), []
+        there = f"http://{HOST}:{other[1]}/api/aps/settings"
+        with (
+            aio_stand_in(other, self.aio_token, leaked),
+            aio_stand_in(self.aio_address, self.aio_token, [], redirect=there),
+        ):
+            status, _ = self.ocs("admin", f"/apps/{APP}/api/v1/aio-settings")
+        self.assertEqual((502, []), (status, leaked))
+
+    def reload_apache(self):
+        # Apache's opcache holds config.php for 60 s after occ writes it.
+        docker("exec", self.name, "apache2ctl", "graceful")
+        self.wait(self.web_up)
+
+    def test_the_token_does_not_go_through_the_servers_proxy(self):
+        other, leaked = self.elsewhere(), []
+        self.addCleanup(self.reload_apache)
+        self.addCleanup(self.occ, "config:system:delete", "proxy")
+        self.occ("config:system:set", "proxy", f"--value={HOST}:{other[1]}")
+        self.reload_apache()
+        with aio_stand_in(other, self.aio_token, leaked), self.stand_in():
+            status, data = self.ocs("admin", f"/apps/{APP}/api/v1/aio-settings")
+        self.assertEqual((200, SETTINGS, []), (status, data, leaked))
 
     def test_a_staff_member_is_refused_aios_settings(self):
         with self.stand_in():
