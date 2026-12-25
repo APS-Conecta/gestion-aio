@@ -2,22 +2,36 @@
 # SPDX-FileCopyrightText: 2026 APS Conecta
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # The release the server ran before the night's update, with the backup made with it: what a server needs to go back to
-# both without internet. daily-backup.sh sources it and notes them after each good backup, before anything is replaced:
+# both without internet. daily-backup.sh sources it and notes them after each good backup, before anything is replaced,
+# and cron.sh, to end an update between nights:
 #   release=<the mastercontainer's version>
 #   backup=<the backup's name in the repository>
-#   updating=yes  from here until the suite answers after a night that ran the update, or before a later night's backup
-#                 on other images than these
+#   updating=yes  from here until the suite answers after a night that ran the update, or, on other images than these,
+#                 between nights or before a later night's backup
 #   image=<container> <the image as the container names it> <image id>   one per container of the suite
-# A backup does not carry the record and a restore leaves it (aps/images/borgbackup/Dockerfile).
+# Beside it, the release that failed on this server, which the night does not install again: its mastercontainer image's
+# digest in the registry (sha256:…), one per line when the image has several. The repair command writes it when it goes
+# back to the release before (aps/command/go-back.sh); the night only reads it, and removes it once the channel names a
+# newer release. And the history, a line for each time the server went back, which outlives the suite's data:
+#   <seconds since 1970> <the failed release> <the release before> <its backup's name> <the safety copy's name, if made>
+# A backup does not carry this folder and a restore leaves it (aps/images/borgbackup/Dockerfile).
 RECORD=/mnt/docker-aio-config/release-before/record
+FAILED=/mnt/docker-aio-config/release-before/failed
+HISTORY=/mnt/docker-aio-config/release-before/history
+CONFIGURATION=/mnt/docker-aio-config/data/configuration.json
+KEPT_CONFIGURATION=/mnt/docker-aio-config/release-before/configuration.json # AIO's, while the command goes back
 ARCHIVES=/mnt/docker-aio-config/data/backup_archives.list # Borg's own list, oldest first (Containers/borgbackup/start.sh)
 KEPT="release-before" # the tag that keeps an image, in its own repository, where its digest finds it too
 HOLDER="aps-conecta-$KEPT" # never started: Watchtower removes the mastercontainer's old image unless a container has it
 VENDOR=org.opencontainers.image.vendor
 ROOM_GB=5 # AIO's own low-space threshold (php/src/Cron/CheckFreeDiskSpace.php)
 
-write_record() { # the lines on stdin: whole, or not at all
-  mkdir -p "${RECORD%/*}" && cat > "$RECORD.new" && sync "$RECORD.new" && mv "$RECORD.new" "$RECORD" && sync "${RECORD%/*}"
+write_whole() { # <file>: the lines on stdin, or nothing at all
+  mkdir -p "${1%/*}" && cat > "$1.new" && sync "$1.new" && mv "$1.new" "$1" && sync "${1%/*}"
+}
+write_record() { write_whole "$RECORD"; }
+note_history() { # <line>, once
+  grep -qsxF "$1" "$HISTORY" || { cat "$HISTORY" 2> /dev/null; echo "$1"; } | write_whole "$HISTORY"
 }
 recorded() { sed -n "s/^$1=//p" "$RECORD" 2> /dev/null; }
 
@@ -88,8 +102,25 @@ note_release() {
   [ -n "$unfinished" ] || drop_images
 }
 
+# Whether tonight's update would install the release that failed here, as it may when the channel cannot be read. The
+# channel never moves back (ADR 0007), so any other release it names is newer, and the mark goes; but not when it names
+# the one this server runs, which updates nothing.
+failed_release_next() {
+  local image id channel
+  [ -e "$FAILED" ] || return 1
+  read -r image id <<< "$(docker container inspect --format '{{.Config.Image}} {{.Image}}' nextcloud-aio-mastercontainer)"
+  channel="$(timeout 60 su-exec www-data php "$CRON/ChannelDigest.php" "${image%:*}" "${image##*:}")" || return 0
+  ! grep -qxF "$channel" "$FAILED" || return 0
+  docker image inspect --format '{{.RepoDigests}}' "$id" | grep -qF "@$channel" || rm -f "$FAILED"
+  return 1
+}
+
 update_ended() { # the suite answers after its update
   [ -z "$(recorded updating)" ] || sed '/^updating=/d' "$RECORD" | write_record
+}
+# A suite the last update left down, and which answers by now on that update's images, has ended it.
+end_update_when_back() {
+  if [ -n "$(recorded updating)" ] && ! on_recorded_images && read_suite && suite_answers; then update_ended; fi
 }
 
 # Before the backup: with little room on the system disk the release before goes, or no backup would be good again.

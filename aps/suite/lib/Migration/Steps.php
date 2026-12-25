@@ -16,11 +16,13 @@ use Psr\Log\LoggerInterface;
  * Runs the pending steps of lib/Steps in file-name order: each file returns a function of Settings. The ids of the
  * steps run are kept, so a first install runs every step and a server behind runs those it has not run. A step that
  * answers false stays pending and the later steps go on: it is not ready (its app or its answer is not there yet), or
- * it must run every time, as the groups and theme steps do. So does a step that throws, which is also logged and kept
- * in FAILED, one sentence each, until the next run.
+ * it must run every time, as the groups step and those of the Safety list do. So does a step that throws, which is also
+ * logged and kept in FAILED, one sentence each, until the next run.
  */
 class Steps implements IRepairStep {
 	public const FAILED = 'failed';
+	/** Steps of the Safety list that a server may keep as run, from a build where they ran once. */
+	private const RAN_ONCE = ['0005-antivirus', '0008-security'];
 
 	public function __construct(
 		private IAppConfig $appConfig,
@@ -49,6 +51,7 @@ class Steps implements IRepairStep {
 		$failed = [];
 		$this->appConfig->setValueArray('aps_suite', self::FAILED, $failed);
 		$done = json_decode($this->appConfig->getValueString('aps_suite', 'steps', '[]'), true);
+		$done = array_values(array_diff($done, self::RAN_ONCE));
 		$files = glob(__DIR__ . '/../Steps/*.php');
 		sort($files);
 		foreach ($files as $file) {

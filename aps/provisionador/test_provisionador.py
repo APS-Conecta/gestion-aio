@@ -7,6 +7,7 @@ mints links with the real `link` command, as the bootstrap does. No browser, no 
 """
 
 import base64
+import contextlib
 import hashlib
 import http.client
 import io
@@ -942,6 +943,8 @@ PIN = next(
 E4B = next(
     model for model in MODELS if model["model"] == "gemma4:e4b"
 )  # the bigger Model a CPU server may hold
+READER = "nextcloud-aio-reader"  # «IA»'s reader, and its parser, as community-containers/reader names them
+READER_PARSER = "nextcloud-aio-reader-parser"
 SPEECH = "nextcloud-aio-speech"  # «IA»'s Speech model container, as community-containers/speech names it
 
 
@@ -4821,6 +4824,9 @@ class Planilla(InstallTest):
                 for column in columns.values()
             )
         )
+        self.assertIn(
+            "vacío si es del equipo directivo", columns["Sector o unidad"]["Qué acepta"]
+        )
         text = " ".join(" ".join(row) for row in rows)
         for told in (
             "«Personal»",
@@ -4925,6 +4931,40 @@ class People(PeopleTest):
         status, body = self.install()
         self.assertEqual(status, 409)
         self.assertIn("«Equipos»", body["error"])
+
+    def test_a_person_of_the_directorate_in_a_sector_or_unidad_is_refused_by_line_saying_why(
+        self,
+    ):
+        ana = ["ana.rojas", "Ana", "Rojas", "", "Enfermera/o", "Sector Norte", "sí"]
+        for cargo, unit in (
+            ("Secretario/a de Dirección", "Sector Norte"),
+            ("secretario/a de direccion", "farmacia"),
+            ("Secretario/a de Dirección", "Dirección"),  # no declared unidad
+        ):
+            people, errors = self.same_rows(
+                [ana, ["rosa.diaz", "Rosa", "Díaz", "", cargo, unit, ""]]
+            )
+            self.assertEqual((people, len(errors)), ([], 1), errors)
+            for told in (
+                f"Línea 3: «{cargo}»",
+                "equipo directivo",
+                "contraseña",
+                "Deja vacía la columna «Sector o unidad»",
+            ):
+                self.assertIn(told, errors[0])
+        people, errors = self.same_rows(
+            [ana, ["rosa.diaz", "Rosa", "Díaz", "", cargo, "", ""]]
+        )
+        self.assertEqual(
+            ([(person["cargo"], person["team"]) for person in people], errors),
+            (
+                [
+                    ("role-enfermeria", "team-norte"),
+                    ("role-secretario-direccion", None),
+                ],
+                [],
+            ),
+        )
 
     def test_a_workbook_and_a_csv_with_the_same_rows_load_the_same_people_and_the_same_errors(
         self,
@@ -5349,6 +5389,7 @@ class GreyRows(PeopleTest):
     def test_a_person_with_a_cargo_accounts_cargo_is_refused_naming_its_grey_row(self):
         for typed, unit, named in (
             ("Director/a de CESFAM", "", ["director"]),
+            ("Director/a de CESFAM", "Sector Norte", ["director"]),
             ("subdirector/a medico o jefe tecnico", "", ["subdirector"]),
             (self.SECTOR, "Sector Sur", ["jefe.sur"]),
             (self.SECTOR, "", ["jefe.norte", "jefe.sur"]),
@@ -5422,6 +5463,57 @@ class CargoHeldBefore(UpgradeTest):
         )[1]
         self.assertEqual((body["people"], len(body["errors"])), ([], 1))
         self.assertIn("«director»", body["errors"][0])
+
+
+class DirectorateInATeam(UpgradeTest):
+    """A server where an administrator put a person of the directorate in a sector's or unidad's Team group in «Cuentas»:
+    an upgrade leaves them there and tells the administrators once."""
+
+    PLACED: ClassVar = {
+        "all-staff",
+        "cat-administrativos",
+        "role-secretario-direccion",
+        "team-farmacia",
+    }
+
+    def test_an_upgrade_leaves_them_in_it_and_tells_the_administrators_once(self):
+        self.installed()
+        for group in self.PLACED:
+            self.suite.groups[group]["members"].add("rosa.diaz")
+        self.assertEqual(self.suite.notified, [])
+        self.upgraded()
+        self.assertEqual(self.member_of("rosa.diaz"), self.PLACED)
+        ((subject, message),) = self.suite.notified
+        self.assertIn("equipo directivo", subject)
+        self.assertIn("rosa.diaz (Farmacia)", message)
+        self.assertIn("«Cuentas»", message)
+        self.upgraded()
+        self.assertEqual(len(self.suite.notified), 1)
+        self.suite.groups["team-some"]["members"].add("rosa.diaz")
+        self.upgraded()  # an administrator placed them in another one since
+        self.assertIn("rosa.diaz (SOME, Farmacia)", self.suite.notified[1][1])
+        self.assertEqual(len(self.suite.notified), 2)
+
+    def test_a_notice_nextcloud_refuses_waits_for_the_next_upgrade_and_stops_nothing(
+        self,
+    ):
+        self.installed()
+        for group in self.PLACED:
+            self.suite.groups[group]["members"].add("rosa.diaz")
+        with mock.patch.object(
+            self.suite, "notify", side_effect=provisionador.Unreachable("no")
+        ):
+            self.upgraded()
+        self.assertEqual(self.suite.notified, [])
+        self.upgraded()
+        self.assertEqual(len(self.suite.notified), 1)
+
+    def test_an_upgrade_tells_nothing_of_a_directorate_in_no_sector_or_unidad(self):
+        self.installed()
+        for group in self.PLACED - {"team-farmacia"}:
+            self.suite.groups[group]["members"].add("rosa.diaz")
+        self.upgraded()
+        self.assertEqual(self.suite.notified, [])
 
 
 class PeopleChanges(PeopleTest):
@@ -5992,6 +6084,9 @@ class LocalAI(UpgradeTest):
                 ],
             ),
             (local_ai.SPEECH_MEMORY_GIB, [("gemma4:e2b", "Gemma 4 E2B", 4.6)]),
+            # Beside the reader, one GiB over each floor is still short of E4B.
+            (local_ai.MINIMUM_SERVER_GIB + 1, [("gemma4:e2b", "Gemma 4 E2B", 4.6)]),
+            (local_ai.SPEECH_MEMORY_GIB + 1, [("gemma4:e2b", "Gemma 4 E2B", 4.6)]),
         ):
             with self.subTest(memory_gib):
                 self.suite.machine.update(memory_gib=memory_gib)
@@ -6538,6 +6633,48 @@ class LocalAI(UpgradeTest):
             local_ai.GIVEN_WAY.format(E4B["model"], PIN["model"]), self.texts(install)
         )
 
+    def test_a_model_in_use_that_the_reader_leaves_without_room_stays(self):
+        """E4B in use where the reader's memory leaves it none, 13 and 15 GiB: the upgrade keeps it, listed or not and
+        beside a card Ollama does not use, with its room under the engine's cap. «Revisar» and «IA» offer it still,
+        until another one is in use."""
+        for memory_gib, gpu, listed in (
+            (13, None, True),
+            (13, nvidia(8), True),
+            (15, None, False),
+            (15, None, True),
+        ):
+            with self.subTest((memory_gib, gpu, listed)):
+                self.stop()
+                self.setUp()
+                self.suite.found_gpu, self.suite.placed = gpu, "none"
+                with mock.patch.object(local_ai, "READER_CAP_GIB", 0):  # before it
+                    self.on(memory_gib=memory_gib, model=E4B["model"])
+                with contextlib.nullcontext() if listed else self.without(E4B):
+                    install = self.closed_and_upgraded()
+                    self.assertEqual(self.marked(), [E4B["model"]])
+                self.assertEqual(self.steps(install)["IA"], ("green", None))
+                self.assertEqual(self.connector_model(), threaded(E4B["model"]))
+                self.assertEqual(self.suite.pulls, [E4B["model"]])
+                self.assertEqual(self.given_way(install), [])
+                self.assertNotIn("necesita la tarjeta", "\n".join(self.texts(install)))
+                self.assertGreaterEqual(
+                    self.suite.ollama["memory_gib"], E4B["memory_gib"]
+                )
+                self.assertReads()
+                contract = self.suite.apps[IA_APP]
+                offered = [m["model"] for m in contract["models"]]
+                self.assertEqual(
+                    (contract["off_list_model"], E4B["model"] in offered),
+                    ("", True) if listed else (E4B["model"], False),
+                )
+        self.pick(E4B["model"])  # the marked one: nothing to change
+        self.assertEqual(self.connector_model(), threaded(E4B["model"]))
+        self.pick(PIN["model"])
+        self.assertEqual(self.connector_model(), threaded(PIN["model"]))
+        self.assertEqual(
+            self.browser.request("POST", "/api/ai", {"model": E4B["model"]})[0], 400
+        )
+
     def test_a_model_the_card_no_longer_holds_gives_way_to_e2b_not_to_the_next_biggest(
         self,
     ):
@@ -6757,6 +6894,174 @@ class LocalAI(UpgradeTest):
         self.until("done")
         self.assertEqual(self.connector_model(), threaded(PIN["model"]))
 
+    def boot(self, gpu=None, waits=lambda: None):
+        """The server boots with this GPU, or none, and its unit runs to the end; `waits` runs at each of its waits."""
+        self.suite.found_gpu = gpu
+        with (
+            mock.patch("provisionador.time.sleep", side_effect=lambda _: waits()),
+            mock.patch("sys.stderr", io.StringIO()),
+        ):
+            self.assertEqual(command(self.suite, "fit-model"), 0)
+
+    def on_the_card(self, **holds):
+        """«IA» on, with a Model that only the server's card runs; `holds`, what else Ollama has."""
+        self.suite.found_gpu = nvidia(8)
+        self.on(memory_gib=16, model=GPU_ONLY["model"])
+        self.suite.pulled |= holds
+        self.suite.pulls.clear()
+
+    def test_a_boot_without_the_card_leaves_ia_a_model_the_processor_runs_and_tells_the_administrators_once(
+        self,
+    ):
+        for name, gpu, holds in (
+            ("no card, nothing to download", None, {PIN["model"]: PIN["digest"]}),
+            ("no driver", {"vendor": "nvidia-unready", "memory_gib": 0}, {}),
+        ):
+            with self.subTest(name):
+                self.stop()
+                self.setUp()
+                self.on_the_card(**holds)
+                connector = self.suite.apps["integration_openai"]
+                connector["request_timeout"] = "1200"  # an administrator's own
+                before = dict(connector)
+                self.boot(gpu)
+                self.assertEqual(
+                    connector,
+                    before | {"default_completion_model_id": threaded(PIN["model"])},
+                )
+                self.assertEqual(self.suite.pulls, [] if holds else [PIN["model"]])
+                # what a run asked before the change is still answered
+                self.assertIn(threaded(GPU_ONLY["model"]), self.suite.pulled)
+                ((_, message),) = self.suite.notified
+                self.assertIn(f"pasa a usar {PIN['name']}", message)
+                self.assertIn(GPU_ONLY["name"], message)
+                self.assertEqual("descargar" in message, not holds, message)
+                self.boot(gpu)
+                self.boot(nvidia(8))  # the card came back
+                self.assertEqual(self.connector_model(), threaded(PIN["model"]))
+                self.assertEqual(len(self.suite.notified), 1)
+                self.closed_and_upgraded()  # the step's next run
+                self.assertEqual(self.connector_model(), threaded(PIN["model"]))
+                self.assertEqual(
+                    set(self.suite.pulled), {PIN["model"], threaded(PIN["model"])}
+                )
+
+    def test_without_internet_the_old_model_stays_until_the_other_one_is_there_and_answers(
+        self,
+    ):
+        self.on_the_card()
+        self.suite.down = {"nextcloud"}  # the suite is still starting
+        self.suite.pull_failures = 2 * local_ai.PULL_TRIES
+        self.suite.mute = {threaded(PIN["model"])}
+        seen = []
+
+        def waits():
+            seen.append((self.connector_model(), len(self.suite.notified)))
+            if len(seen) == 3:
+                self.suite.down = set()
+            if self.suite.pulls and not self.suite.pull_failures:
+                self.suite.mute = set()
+
+        self.boot(waits=waits)
+        self.assertEqual({model for model, _ in seen}, {threaded(GPU_ONLY["model"])})
+        self.assertEqual([told for _, told in seen[:4]], [0, 0, 0, 1])
+        self.assertGreater(len(seen), 2 * local_ai.PULL_TRIES)
+        self.assertEqual(
+            self.suite.mute, set(), "it did not wait for the new one's answer"
+        )
+        self.assertEqual(self.connector_model(), threaded(PIN["model"]))
+        self.assertEqual(len(self.suite.notified), 1)
+
+    def test_a_notice_nextcloud_refuses_does_not_keep_ia_on_the_lost_card(self):
+        self.on_the_card()
+        with mock.patch.object(
+            self.suite, "notify", side_effect=provisionador.Unreachable("no")
+        ):
+            self.boot()
+        self.assertEqual(self.connector_model(), threaded(PIN["model"]))
+
+    def test_a_connector_an_admin_changes_during_the_download_stays_as_they_left_it(
+        self,
+    ):
+        for name, change in (
+            ("another Model", {"default_completion_model_id": threaded(E4B["model"])}),
+            ("another server's same tag", {"url": "https://otra.example/v1"}),
+            (
+                "another server",
+                {
+                    "url": "https://otra.example/v1",
+                    "default_completion_model_id": "otro",
+                },
+            ),
+        ):
+            with self.subTest(name):
+                self.stop()
+                self.setUp()
+                self.on_the_card()
+                connector = self.suite.apps["integration_openai"]
+                left, pull = connector | change, self.suite.pull
+
+                def changed(*args, pull=pull, connector=connector, change=change):
+                    pull(*args)
+                    connector.update(change)
+
+                self.suite.pull = changed
+                self.boot()
+                self.assertEqual(self.suite.pulls, [PIN["model"]])
+                self.assertEqual(connector, left)
+
+    def test_a_suite_that_goes_down_at_the_notice_tells_the_administrators_once_it_is_back(
+        self,
+    ):
+        self.on_the_card()
+        notify = self.suite.notify
+
+        def goes_down(*args):
+            self.suite.notify = notify
+            self.suite.down = {"nextcloud"}
+            notify(*args)
+
+        self.suite.notify = goes_down
+        self.boot(waits=lambda: self.suite.down.clear())
+        self.assertEqual(self.connector_model(), threaded(PIN["model"]))
+        ((_, message),) = self.suite.notified
+        self.assertNotIn("descargar", message)  # it is there by then
+
+    def test_a_boot_changes_no_model_but_one_that_only_a_lost_card_held(self):
+        def elsewhere():
+            self.suite.apps["integration_openai"]["url"] = "https://otra.example/v1"
+
+        def no_model():
+            self.admin_picks("")
+
+        def turned_off():
+            self.suite.switch_ollama(None)
+
+        def off_the_list():
+            self.admin_picks(threaded("otro:7b"))
+            self.suite.pulled["otro:7b"] = "sha256:" + "7" * 64
+            self.suite.model_needs["otro:7b"] = 7
+
+        for name, model, gpu, change in (
+            ("the processor runs it", E4B, None, lambda: None),
+            ("the processor runs it, off the list", E4B, None, off_the_list),
+            ("the card is there", GPU_ONLY, nvidia(8), lambda: None),
+            ("the connector is not on this server", GPU_ONLY, None, elsewhere),
+            ("the connector names no Model", GPU_ONLY, None, no_model),
+            ("«IA» is off", GPU_ONLY, None, turned_off),
+        ):
+            with self.subTest(name):
+                self.stop()
+                self.setUp()
+                self.suite.found_gpu = nvidia(8)
+                self.on(memory_gib=16, model=model["model"])
+                change()
+                before, held = json.dumps(self.suite.apps), dict(self.suite.pulled)
+                self.boot(gpu)
+                self.assertEqual(json.dumps(self.suite.apps), before)
+                self.assertEqual(self.suite.pulled, held)
+                self.assertEqual(self.suite.notified, [])
+
     def test_an_engine_that_does_not_answer_the_end_check_is_said_so(self):
         self.on(memory_gib=16)
         check = local_ai.check
@@ -6957,6 +7262,85 @@ class LocalAI(UpgradeTest):
             self.texts(install),
         )
 
+    def reader(self):
+        """The reader's containers AIO lists, each with its state."""
+        return {
+            c["id"]: c["state"]
+            for c in self.suite.containers()
+            if c["id"].startswith(READER)
+        }
+
+    def assertReads(self):
+        """Both of the reader's containers run and «IA» holds the address of the one that answers."""
+        self.assertEqual(self.reader(), {READER: "running", READER_PARSER: "running"})
+        self.assertEqual(
+            self.suite.apps[IA_APP]["reader_url"], f"http://{READER}:8000/"
+        )
+
+    def test_the_reader_runs_wherever_ia_does_and_leaves_with_it(self):
+        self.on(memory_gib=local_ai.MINIMUM_SERVER_GIB)
+        self.assertReads()
+        for on in (False, True):
+            self.browser.request("POST", "/api/ai", {"on": on})
+            self.until("done")
+            if on:
+                self.assertReads()
+            else:
+                self.assertEqual(self.reader(), {})
+
+    def test_the_end_of_install_check_finds_either_part_of_the_reader_stopped(self):
+        for part in (READER, READER_PARSER):
+            with self.subTest(part):
+                self.stop()
+                self.setUp()
+                self.suite.machine.update(memory_gib=local_ai.MINIMUM_SERVER_GIB)
+                self.suite.store.remove("calendar")  # another step stops the install
+                self.claim()
+                self.browser.request("POST", "/api/ai", {"on": True})
+                self.install()
+                self.assertEqual(
+                    self.steps(self.until("failed"))["IA"], ("green", None)
+                )
+                self.suite.states[part] = (part, "stopped")
+                self.suite.store.add("calendar")
+                self.install()
+                status, reason = self.steps(self.until("failed"))["IA"]
+                self.assertEqual(status, "failed")
+                self.assertIn(
+                    "El lector de documentos de «IA» no está en ejecución", reason
+                )
+                self.install()
+                self.until("done")
+                self.assertReads()
+
+    def test_the_reader_s_definition_keeps_its_cap_its_scratch_volume_and_its_parser_without_network(
+        self,
+    ):
+        """What the memory rule counts is what AIO caps, and no backup takes the documents' scratch volume."""
+        definition = (
+            Path(__file__).resolve().parents[2]
+            / "community-containers/reader/reader.json"
+        )
+        parts = {
+            c["container_name"]: c
+            for c in json.loads(definition.read_text(encoding="utf-8"))[
+                "aio_services_v1"
+            ]
+        }
+        self.assertEqual(set(parts), {READER, READER_PARSER})
+        self.assertEqual(
+            sum(int(c["memory_limit"]) for c in parts.values()),
+            local_ai.READER_CAP_GIB * 2**30,
+        )
+        self.assertEqual(parts[READER_PARSER]["internal_port"], "none")
+        # AIO would ask a port whether it runs, and the reader answers one at a time: busy, it would look stopped.
+        self.assertNotIn("internal_port", parts[READER])
+        self.assertEqual(parts[READER]["depends_on"], [READER_PARSER])
+        self.assertEqual(parts[READER]["volumes"], parts[READER_PARSER]["volumes"])
+        for part in parts.values():
+            self.assertTrue(part["read_only"])
+            self.assertNotIn("backup_volumes", part)
+
     def test_left_off_the_install_runs_no_ollama_and_the_suite_has_no_provider(self):
         self.claim()
         self.install()
@@ -6975,6 +7359,7 @@ class LocalAI(UpgradeTest):
             self.suite.apps.get("integration_openai", {}).get("enabled"), "yes"
         )
         self.assertNotIn(IA_APP, self.suite.apps)
+        self.assertEqual(self.reader(), {})
 
     def test_turned_off_after_the_install_the_provider_is_gone_and_the_models_volume_stays(
         self,
@@ -7026,6 +7411,7 @@ class LocalAI(UpgradeTest):
             self.suite.ollama,
             {"gpu": "amd", "memory_gib": 12 - bootstrap_floors()["memory_gib"]},
         )
+        self.assertReads()
         self.assertEqual(
             (self.suite.pulled[PIN["model"]], self.suite.pulls),
             (PIN["digest"], [PIN["model"]]),

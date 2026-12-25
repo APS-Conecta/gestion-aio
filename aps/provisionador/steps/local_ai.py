@@ -2,9 +2,9 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """«IA», the suite's AI: an optional step, off by default, that the operator turns on or off on «Revisar»
 whenever the wizard is open, once «Instalar» was pressed too. One choice carries every piece: the engine, the Model,
-the Speech model when the server's memory allows it, the connector and the «IA» app, which the step installs after
-the connector — an own app the Suite manifest no longer lists, for the step alone owns it, as it owns the engine: no
-state shows the app installed while the choice is off.
+the Speech model when the server's memory allows it, the reader, the connector and the «IA» app, which the step installs
+after the connector — an own app the Suite manifest no longer lists, for the step alone owns it, as it owns the engine:
+no state shows the app installed while the choice is off.
 
 On, our «ollama» community container (community-containers/ollama) runs beside Nextcloud through AIO's
 community-container switch, as Caddy does, with the dedicated GPU the suite port found: an NVIDIA one through the NVIDIA
@@ -42,6 +42,11 @@ budget counts beside the suite's floor: the connector gains the speech address
 text on the server. Below it the step skips the container — the AI still works — and says why in the install summary.
 An Upgrade applies the same rule, for the step runs again as at the install.
 
+The reader, which turns a file into passages for «Buscar en documentos», runs beside them wherever «IA» does, through
+our «reader» community container (community-containers/reader): two containers, whose address goes into «IA»'s app
+config, and which leave with it. The fit rule counts their 1 GiB for every Model but the one in use, which no update
+changes; so the engine's cap, which a Model must fit under, does not.
+
 An upgrade of a server the previous release left with the AI on, below the minimum server «IA» needs (the spec's
 Limits table), keeps the engine exactly as the previous release ran it and installs no app beside it (the owner's
 ruling of 2026-11-19): the step's run below the minimum stays the previous release's, and the app, which arrives with
@@ -50,18 +55,32 @@ the choice, and the install's log, say why, naming the minimum. At or above the 
 under the choice the wizard's state already holds — the row the operator ticked is the record, and every installed app
 stays a default or a chosen one.
 
+At each boot `fit_model` applies the same rule to the Model in use, for a server that lost its graphics card between two
+runs of the step: the preselected Model takes the place of one that only the card could hold.
+
 Off, the connector and the app are disabled — the app keeps its data — and the engine's and the Speech model's
 containers stop and leave AIO's list; Ollama's volume, with the model, stays. A Suite release pins Ollama's image (its
 definition's image_tag) and every Model of its list by digest, and only a release moves them: AIO's nightly job
 restarts the container on the same image, and nothing pulls the model again once Ollama holds it at its digest.
 """
 
+import contextlib
 import json
 import time
 from pathlib import Path
 
 import teams
-from suite import OLLAMA, OLLAMA_URL, SPEECH, SPEECH_URL, Unreachable, threaded
+from suite import (
+    IA_READER,
+    IA_READER_PARSER,
+    IA_READER_URL,
+    OLLAMA,
+    OLLAMA_URL,
+    SPEECH,
+    SPEECH_URL,
+    Unreachable,
+    threaded,
+)
 
 from steps import DIFFERS, apps, configure, differences, until
 
@@ -112,17 +131,23 @@ SPEECH_MEMORY_GIB = 14
 # The Speech model's container's own memory cap, in GiB, which the budget counts beside the suite's floor: the
 # model's 1.3 GiB (ia#53) beside its runtime, which the image's own test holds it to (aps/images/speech/test_speech.py).
 SPEECH_CAP_GIB = 2
+# The memory caps of the reader's two containers together, in GiB, which community-containers/reader sets (the «IA»
+# tests hold this to it).
+READER_CAP_GIB = 1
 # The suite's own memory in GiB beside the AI: the bootstrap's floor (aps/bootstrap/install.sh, MIN_MEMORY_GIB; the
 # «IA» tests hold this to it), the suite's peak with every component on.
 SUITE_MEMORY_GIB = 6
 # The engine's own room on the system disk, in GB, the floors' 25% counted: Ollama's image (its pinned digest's
-# layers, about 4 GB) and the Speech model's, ours (about 1.5 GB). The chosen Model's download adds to it, from the
-# list, beside the program floor the disk check counts.
-ENGINE_GB = 7
+# layers, about 4 GB) and two of ours, the Speech model's (about 1.5 GB) and the reader's (about 0.4 GB). The chosen
+# Model's download adds to it, from the list, beside the program floor the disk check counts.
+ENGINE_GB = 7.5
 # The minimum server «IA» needs, the spec's Limits table (Nextcloud's local-model figures): 12 GiB of memory, a
 # 64-bit x86 processor with AVX2. The app — the piece of «IA» the manifest once offered — belongs to the release that
 # carries it; this step's upgrade path below stays the previous release's.
 MINIMUM_SERVER_GIB = 12
+READS = dict.fromkeys(
+    (IA_READER, IA_READER_PARSER), "running"
+)  # both, or it reads nothing
 WAIT = 2 * 60  # seconds Ollama may take to answer once its container started
 # What «Revisar» says the server offers the model, by the vendor of the GPU the suite port found.
 FOUND = {
@@ -196,6 +221,10 @@ SPEECH_STILL_ON = (
     "El modelo de voz sigue instalado aunque el servidor tiene {} GiB de memoria y se requieren al "
     "menos {} GiB. Presiona «Reintentar»; si vuelve a ocurrir, contacta a APS Conecta."
 )
+READER_STOPPED = (
+    "El lector de documentos de «IA» no está en ejecución. Presiona «Reintentar»; si vuelve a ocurrir, "
+    "contacta a APS Conecta."
+)
 IA_DISABLED = (
     "La aplicación «IA» no está activada en Nextcloud. Presiona «Reintentar»; si vuelve a ocurrir, "
     "contacta a APS Conecta."
@@ -213,6 +242,17 @@ PLACES = {
 UNUSED_GPU = "«IA»: el modelo {} necesita la tarjeta gráfica y el motor no logra usarla: queda el modelo {}."
 # What follows it for a Model of the list alone: «IA» offers no other.
 USE_THE_GPU = " Para usar el primero, actualiza el controlador de la tarjeta y elígelo en la administración de «IA»."
+# What the administrators are told at a boot whose server cannot run the Model in use, and what follows it when the one
+# that takes its place is still to be downloaded.
+REFITTED = "«IA» cambia de modelo"
+REFITTED_WHY = (
+    "El servidor no encuentra una tarjeta gráfica que «IA» pueda usar, y el modelo {} la necesita. «IA» pasa a usar {}, "
+    "que corre en el procesador. Si la tarjeta vuelve, puedes elegir otro modelo en la administración de «IA»."
+)
+TO_DOWNLOAD = (
+    " Primero debe descargar el modelo nuevo de internet ({} GB). Hasta entonces «IA» puede responder muy lento o no "
+    "responder."
+)
 
 
 def model_settings(model):
@@ -320,6 +360,15 @@ def speech(suite):
     return next((c for c in suite.containers() if c["id"] == SPEECH), None)
 
 
+def reader(suite):
+    """The state of each of the reader's containers AIO lists, by its id."""
+    return {
+        c["id"]: c["state"]
+        for c in suite.containers()
+        if c["id"] in (IA_READER, IA_READER_PARSER)
+    }
+
+
 def speech_on(memory_gib):
     """Whether the memory rule runs the Speech model: a server with this much memory, in GiB, can afford it beside
     the suite and the Model."""
@@ -327,13 +376,14 @@ def speech_on(memory_gib):
 
 
 def on(suite):
-    """Whether any part of «IA» is on: the app, the connector, Ollama's container or the Speech model's."""
+    """Whether any part of «IA» is on: the app, the connector or one of its containers."""
     enabled = apps.enabled(suite)
     return (
         IA in enabled
         or APP in enabled
         or ollama(suite) is not None
         or speech(suite) is not None
+        or bool(reader(suite))
     )
 
 
@@ -356,31 +406,40 @@ def gpu_holds(gpu, need):
     return gpu is not None and need <= gpu["memory_gib"]
 
 
-def room_for(hardware, gpu, need, gpu_only=False):
+def room_for(hardware, gpu, need, gpu_only=False, used=False):
     """Whether a Model that needs `need` GiB fits. In the server's memory, unless it is for a GPU alone, speech
-    budgeted first: beside the suite's floor and the Speech model's cap, counted whenever the memory rule runs it. Or
-    in the GPU's memory, on a server that reaches the minimum, which holds the suite and speech."""
+    budgeted first: beside the suite's floor, the Speech model's cap, counted whenever the memory rule runs it, and
+    the reader's, but for the Model in use, `used`, which the reader's arrival never replaces. Or in the GPU's memory,
+    on a server that reaches the minimum, which holds the suite, speech and the reader."""
     speech = SPEECH_CAP_GIB if speech_on(hardware["memory_gib"]) else 0
-    in_memory = SUITE_MEMORY_GIB + speech + need <= hardware["memory_gib"]
+    reader = 0 if used else READER_CAP_GIB
+    in_memory = SUITE_MEMORY_GIB + speech + reader + need <= hardware["memory_gib"]
     return (in_memory and not gpu_only) or (fits(hardware) and gpu_holds(gpu, need))
 
 
-def fitting(hardware, gpu):
+def fitting(hardware, gpu, used=None):
     """The Models the fit rule allows on this server, as «Revisar» offers them: those whose need, from their published
-    requirements, the server's memory or the GPU's has room for."""
+    requirements, the server's memory or the GPU's has room for. `used` is the tag of the one in use."""
     return [
         model
         for model in MODELS
-        if room_for(hardware, gpu, model["memory_gib"], model["gpu_only"])
+        if room_for(
+            hardware,
+            gpu,
+            model["memory_gib"],
+            model["gpu_only"],
+            model["model"] == used,
+        )
     ]
 
 
-def chosen(hardware, gpu, pick):
+def chosen(hardware, gpu, pick, used=None):
     """The Model picked — by its tag: the operator's on «Revisar», or the one the connector holds — while the fit rule
     still allows it; E2B, the preselected one, otherwise, which an upgrade below «IA»'s minimum keeps too (v1.1.0's
     pin)."""
     return next(
-        (model for model in fitting(hardware, gpu) if model["model"] == pick), E2B
+        (model for model in fitting(hardware, gpu, used) if model["model"] == pick),
+        E2B,
     )
 
 
@@ -397,12 +456,12 @@ def kept(suite, hardware, gpu, tag, models):
     if (
         entry(tag) is None
         and tag in (models or {})
-        and room_for(hardware, gpu, suite.model_memory(tag))
+        and room_for(hardware, gpu, suite.model_memory(tag), used=True)
     ):
         # Off the Model list, no release pins it: the digest Ollama holds counts, and the connector settings it came
         # with stay, so it has none of its own to write.
         return {"model": tag, "name": tag, "digest": models[tag], "thinking": True}
-    return chosen(hardware, gpu, tag)
+    return chosen(hardware, gpu, tag, used=tag)
 
 
 def served(context, hardware, models):
@@ -456,10 +515,13 @@ def app_config(context, model):
     time, which `finish` writes."""
     return {
         "engine_url": OLLAMA_URL,
+        "reader_url": IA_READER_URL,
         "models": [
             {key: model[key] for key in ("model", "name", "download_gb")}
             | {"settings": model_settings(model)}
-            for model in fitting(context.suite.hardware(), context.suite.gpu())
+            for model in fitting(
+                context.suite.hardware(), context.suite.gpu(), used=model["model"]
+            )
         ],
         "preselected_model": E2B["model"],
         "off_list_model": "" if entry(model["model"]) else model["model"],
@@ -514,6 +576,8 @@ def run(context):
             suite.switch_ollama(None)
         if speech(suite) is not None:
             suite.switch_speech(None)
+        if reader(suite):
+            suite.switch_reader(False)
         return []
     hardware = suite.hardware()
     # The owner's ruling of 2026-11-19: an upgrade of a server the previous release left with the AI on, between
@@ -564,6 +628,7 @@ def run(context):
         },
     )
     suite.switch_speech({"memory_gib": SPEECH_CAP_GIB} if wanted else None)
+    suite.switch_reader(True)
     models = until(lambda: held(suite), lambda found: found is not None, WAIT)
     if models is None:
         return [SILENT]
@@ -576,6 +641,7 @@ def run(context):
         None,
         model.get("memory_gib") or suite.model_memory(model["model"]),
         model.get("gpu_only", False),
+        used=model["model"] == before,
     ):
         # Fitted to a GPU that Ollama does not use, so a server without one serves its own: the Model it had, or E2B.
         fallback = kept(suite, hardware, None, before, models)
@@ -644,9 +710,53 @@ def check(context):
             return [SPEECH_STOPPED]
     elif speech(suite) is not None:
         return [SPEECH_STILL_ON.format(memory, SPEECH_MEMORY_GIB)]
+    if reader(suite) != READS:
+        return [READER_STOPPED]
     return differences(suite, settings(model, speech_on(memory))) + app_config_differs(
         context, model
     )
+
+
+def tell(context, tag, model):
+    """The administrators' notification that `model` takes the place of the Model in use, unless one was sent."""
+    if context.told:
+        return
+    why = REFITTED_WHY.format((entry(tag) or {"name": tag})["name"], model["name"])
+    if not pinned(context.suite.models(), model):
+        why += TO_DOWNLOAD.format(model["download_gb"])
+    context.log(why)
+    with contextlib.suppress(Unreachable):  # its notifications may be off
+        context.suite.notify(REFITTED, why)
+        context.told = True
+
+
+def fit_model(context):
+    """The Model in use, at the server's boot, by the step's own rule: one that only a card the server lost could hold
+    gives way to the preselected one, once that one is there and answers. The administrators are told once, before a
+    download that may wait for the internet, or after the change when Nextcloud did not take that notification;
+    `context.told` remembers it. The old Model stays in Ollama, so what a run already asked of it is answered; the step
+    removes it at its next run. Nothing changes with «IA» off or while the connector points elsewhere. An Unreachable
+    leaves the old Model in use, for the caller to try again."""
+    suite = context.suite
+    here = {"apps": {APP: {"url": OLLAMA_URL + "v1"}}}
+    if ollama(suite) is None or differences(suite, here):
+        return
+    models, hardware, tag = suite.models(), suite.hardware(), in_use(suite)
+    model = kept(suite, hardware, suite.gpu(), tag, models)
+    if tag in (None, model["model"]):
+        return
+    tell(context, tag, model)
+    ready(context, model, models, hardware["cpus"])
+    suite.answer(threaded(model["model"]))
+    # The download has no time limit: a connector an administrator changed meanwhile stays as they left it.
+    if differences(suite, here) or in_use(suite) != tag:
+        return
+    used = {"default_completion_model_id": threaded(model["model"])}
+    suite.occ(
+        "config:import",
+        stdin=json.dumps({"apps": {APP: used | model_settings(model)}}),
+    )
+    tell(context, tag, model)  # Nextcloud may have been down before the download
 
 
 def finish(context):
