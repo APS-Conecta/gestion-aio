@@ -60,44 +60,52 @@ look() {
   done
   looks=$((looks + 1))
 }
-# Whether the suite answers: 1 after an hour, or once two looks in a row find a container that failed. 2 when a restart
-# would do harm: Nextcloud still updates itself after six hours, or somebody stopped the suite.
+# Whether the suite answers: 1 after an hour in which Nextcloud did not update itself, or once two looks in a row find a
+# container that failed. 2 when a restart would do harm: Nextcloud's updates took the wait to six hours, and another may
+# follow, or somebody stopped the suite.
 suite_back() {
   local -A before=() spans=()
-  local failed=() stopped=() failed_before looks=0 began
+  local failed=() stopped=() failed_before looks=0 waits=0 updated=0 began
   began="$(date -u +%Y-%m-%dT%H:%M:%S)"
-  # shellcheck disable=SC2034 # hour_over, in daily-backup.sh, counts it down
-  WAITS=120
   until suite_answers; do
     failed_before="${failed[*]}"
     failed=() stopped=()
-    nextcloud_updates || look # a restart never cuts an update
+    # a restart never cuts an update, nor the steps between two: a start of Nextcloud updates its apps one by one
+    if nextcloud_updates; then updated="$waits"; else look; fi
     if [ -n "${stopped[*]}" ]; then
       echo "Somebody stopped the suite, which stays as it is: ${stopped[*]}"
       clear_page
+      return 2
+    fi
+    if [ "$waits" -ge 720 ]; then
+      echo "Nextcloud's updates took six hours: the suite is not restarted."
       return 2
     fi
     if [ -n "$failed_before" ] && [ -n "${failed[*]}" ]; then
       echo "The suite did not start: ${failed[*]}"
       return 1
     fi
-    if hour_over "The suite"; then
-      nextcloud_updates || return 1
-      echo "Nextcloud still updates itself: the suite is not restarted."
-      return 2
+    if [ $((waits - updated)) -ge 120 ]; then
+      echo "The suite did not answer in time."
+      return 1
     fi
     echo "Waiting for the suite to answer"
     sleep 30
+    waits=$((waits + 1))
   done
 }
 
+hold_lock() { # with the restart, once made: a failed backup removes the lock file
+  su-exec www-data touch "$NIGHT_LOCK"
+  [ -z "$RESTARTED" ] || echo restarted >> "$NIGHT_LOCK"
+}
 # After the night's start: a suite that does not come back is restarted once, never twice, and no copy is restored.
 # The lock file keeps the repair command and AIO's page out meanwhile, and remembers the restart for a mastercontainer
 # that starts again half way.
 bring_back() {
   read_suite || { echo "AIO names no suite that can be asked. Going on..."; clear_page; return 0; }
   local came_back
-  su-exec www-data touch "$NIGHT_LOCK"
+  hold_lock
   while true; do
     suite_back
     came_back="$?"
@@ -108,14 +116,13 @@ bring_back() {
       return 1
     fi
     RESTARTED=1
-    echo restarted >> "$NIGHT_LOCK"
+    hold_lock
     echo "Restarting the suite, once..."
     tell_page restarting
     su-exec www-data php "$CRON/StopContainers.php"
     [ -z "$BACKUP_FAILED" ] || rm -f "$NIGHT_LOCK" # as its first start: Nextcloud's app updates stay off
     start_containers
-    su-exec www-data touch "$NIGHT_LOCK"
-    echo restarted >> "$NIGHT_LOCK"
+    hold_lock
   done
   [ "$came_back" != 0 ] || clear_page
   return "$came_back"

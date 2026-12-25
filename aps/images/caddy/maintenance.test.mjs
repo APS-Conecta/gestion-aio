@@ -42,8 +42,11 @@ async function open(body, headers = { 'x-aps-maintenance': '1' }) {
 		},
 		Date: Clock,
 	})
-	const settled = () => setTimeout(5)
-	await settled()
+	const deadline = performance.now() + 5000
+	while (reloads === 0 && Object.values(page).every((part) => part.hidden)) {
+		assert.ok(performance.now() < deadline, 'the page never settled: it shows nothing and did not reload')
+		await setTimeout(1)
+	}
 	return {
 		// each part a person sees: a sentence of «En mantenimiento» only with it
 		shown: () => Object.keys(page).filter((id) => !page[id].hidden && !(page.night.hidden && SENTENCES.includes(id))),

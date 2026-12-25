@@ -356,8 +356,9 @@ checks=(aps/acceptance/checks/*)
 for check in "${checks[@]}"; do
   name="$(basename "${check%.*}")"
   [ "$name" != 18-upgrade ] || continue  # the upgrade path runs it; a clean machine has no upgrade
-  [ "$name" != 92-maintenance ] || within=40
-  check "$check"
+  limit="$within"
+  [ "$name" != 92-maintenance ] || limit=40
+  within="$limit" check "$check"
   [ -z "$restore" ] || [ "${#failed[@]}" -eq 0 ] || break  # each of the restore's checks needs the one before
 done
 [ "${#failed[@]}" -eq 0 ] || { echo "failed: ${failed[*]}"; exit 1; }

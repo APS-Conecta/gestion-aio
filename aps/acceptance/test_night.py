@@ -397,13 +397,14 @@ class Night(unittest.TestCase):
                 self.assertFalse(self.state.exists())
 
     def test_an_update_of_nextcloud_is_never_cut_by_the_restart(self):
-        """Whatever failed meanwhile, the restart waits for the update to end; after six hours the night goes on without
-        one."""
+        """Whatever failed meanwhile, the restart waits for the update to end, and the hour without an answer counts from
+        the last look that found one; after six hours in all the night goes on without a restart."""
         redis, loops = {"STANDS": "redis"}, {"LOOPS": "nextcloud"}
         for failure, updating, waited, restarts in (
             (redis, "50", 51, 1),
             (loops, "50", 59, 1),
-            ({}, "130", 130, 1),
+            ({}, "130", 249, 1),
+            ({}, "700", 720, 0),
             (redis, "2000", 720, 0),
         ):
             with self.subTest((failure, updating)):
@@ -415,6 +416,10 @@ class Night(unittest.TestCase):
                 self.assertEqual(self.state.exists(), not restarts)
                 self.assertFalse(self.lock.exists())
         self.assertEqual(self.shown(), "night")
+        self.night(UPDATING="130", SLOW="135", SILENT="134")
+        self.assertNotIn("Restarting the suite", self.said)
+        self.assertEqual(self.waits(), 135)
+        self.assertFalse(self.state.exists())
 
     def test_a_suite_somebody_stopped_stays_stopped(self):
         """Stopped after the night's start: Docker itself starts a container that ends on its own again."""
@@ -459,6 +464,18 @@ class Night(unittest.TestCase):
                 self.assertEqual("CreateBackup" in steps, hours == 2)
                 self.assertEqual(self.shown(), "failed")
                 self.assertFalse(self.lock.exists())
+        # The second mastercontainer's backup fails, which removes the lock file, and it ends while it waits.
+        self.night(STANDS="apache", BACK_AT="9", DIES="StopContainers")
+        ago = time.time() - 2 * 3600
+        os.utime(self.lock, (ago, ago))
+        (self.root / "sleep").write_text(SLEEP + 'kill "$PPID"\n')
+        self.night(STANDS="apache", BACK_AT="9", BORG_EXIT="1")
+        self.assertEqual(self.waits(), 1)
+        self.assertIn("restarted", self.lock.read_text().splitlines())
+        (self.root / "sleep").write_text(SLEEP)
+        steps = self.steps(self.night(STANDS="apache", BACK_AT="9"))
+        self.assertNotIn("StopContainers", steps)
+        self.assertEqual(self.shown(), "failed")
         self.night(STANDS="apache", BACK_AT="2")  # the next night has its own
         self.assert_one_restart("")
 
