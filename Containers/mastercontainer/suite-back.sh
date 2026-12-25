@@ -19,11 +19,13 @@ tell_page() { # night | restarting | failed
 }
 clear_page() { in_front 'rm -f /data/aps-night.json'; }
 
-read_suite() { # the suite's name and containers, as AIO would run them; 1 when it has no front to be asked through
+# the suite's name and containers, as AIO would run them, without the address container, which the suite opens without; 1
+# when it has no front to be asked through
+read_suite() {
   local facts
   facts="$(su-exec www-data php /aps/facts.php)" || return 1
   domain="$(sed -n 's/^domain=//p' <<< "$facts")"
-  mapfile -t containers < <(sed -n 's/^container=//p' <<< "$facts")
+  mapfile -t containers < <(sed -n '/=nextcloud-aio-address$/d; s/^container=//p' <<< "$facts")
   [ -n "$domain" ] && [[ " ${containers[*]} " == *" $FRONT "* ]]
 }
 suite_answers() { # under its own name, through its front, so no DNS is needed

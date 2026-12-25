@@ -10,6 +10,7 @@ import re
 import runpy
 import shlex
 import shutil
+import signal
 import subprocess
 import sys
 import tarfile
@@ -1400,6 +1401,112 @@ esac""",
             self.assertIn(line, service.splitlines())
 
 
+class AddressBesideCaddy(unittest.TestCase):
+    """The address container comes with Caddy, whose definition holds it, so any list of AIO's with Caddy starts it, a
+    backup's from before it too, and the suite opens without it: AIO's own start and definitions over a stand-in for
+    Docker."""
+
+    ADDRESS, CADDY = "nextcloud-aio-address", "nextcloud-aio-caddy"
+    # It prints each container AIO starts, then the error AIO ends with, if any.
+    PHP = r"""
+namespace DI { class Container { public function get(string $class) { return \Docker::$aio; } } }
+namespace AIO\Data {
+    class ConfigurationManager {
+        public array $aioCommunityContainers = ['caddy', 'ollama'];
+        public OfficeSuite $officeSuite = OfficeSuite::Eurooffice;
+        public function __get(string $name): mixed { return str_starts_with($name, 'is') ? false : ''; }
+        public function registerSecret(string $secret): void {}
+    }
+}
+namespace {
+    [, $root, $case] = $argv;
+    spl_autoload_register(fn($name) => require $root . '/php/src/' . strtr(substr($name, 4), '\\', '/') . '.php');
+    ini_set('error_log', '/dev/null');
+    if (!function_exists('apcu_fetch')) {
+        function apcu_fetch(string $key): bool { return false; }
+        function apcu_add(string $key, string $value): bool { return true; }
+    }
+    final class Docker {
+        public static array $case;
+        public static object $aio;
+    }
+    Docker::$case = json_decode($case, true);
+    readonly class Aio extends AIO\Docker\DockerActionManager {
+        public function __construct() {}
+        public function GetContainerRunningState(AIO\Container\Container $c): AIO\Container\ContainerState {
+            return in_array($c->identifier, Docker::$case['running'], true)
+                ? AIO\Container\ContainerState::Running : AIO\Container\ContainerState::Stopped;
+        }
+        public function DeleteContainer(AIO\Container\Container $c): void {}
+        public function CreateVolumes(AIO\Container\Container $c): void {}
+        public function PullImage(AIO\Container\Container $c, bool $pull = true, ?\Closure $say = null): void {
+            if ($c->identifier === Docker::$case['refused']) {
+                throw new Exception('no image of ' . $c->identifier);
+            }
+        }
+        public function CreateContainer(AIO\Container\Container $c, bool $withCard = true): void {}
+        public function StartContainer(AIO\Container\Container $c, ?\Closure $say = null, bool $withCard = true): void {
+            echo $c->identifier, "\n";
+        }
+        public function ConnectContainerToNetwork(AIO\Container\Container $c): void {}
+    }
+    Docker::$aio = new Aio();
+    $config = new AIO\Data\ConfigurationManager();
+    $controller = new AIO\Controller\DockerController(Docker::$aio,
+        new AIO\ContainerDefinitionFetcher($config, new DI\Container()), $config,
+        (new ReflectionClass(AIO\Desec\DesecManager::class))->newInstanceWithoutConstructor());
+    try {
+        (new ReflectionMethod($controller, 'PerformRecursiveContainerStart'))->invoke($controller, 'nextcloud-aio-apache');
+    } catch (Exception $e) {
+        echo $e->getMessage(), "\n";
+    }
+}
+"""
+
+    def started(self, running=(), refused=None):
+        """What AIO's start of the suite starts, in order, beside the `running` containers, with no image of `refused`."""
+        case = json.dumps({"running": running, "refused": refused})
+        r = subprocess.run(
+            ["php", "-r", self.PHP, "--", str(REPO), case],
+            capture_output=True,
+            check=False,
+            text=True,
+        )
+        self.assertEqual((r.returncode, r.stderr), (0, ""), r.stdout)
+        return r.stdout.splitlines()
+
+    def test_a_list_with_caddy_alone_starts_the_address_container(self):
+        everything = self.started()
+        self.assertIn(self.ADDRESS, everything)
+        self.assertEqual(everything[-1], "nextcloud-aio-apache")
+
+    def test_the_address_container_starts_beside_the_caddy_the_night_left_running(self):
+        started = self.started(running=[self.CADDY])
+        self.assertIn(self.ADDRESS, started)
+        self.assertNotIn(self.CADDY, started)
+
+    def test_the_suite_opens_without_the_address_container_and_with_no_other_missing(
+        self,
+    ):
+        everything = self.started()
+        self.assertEqual(
+            self.started(refused=self.ADDRESS),
+            [c for c in everything if c != self.ADDRESS],
+        )
+        self.assertEqual(
+            self.started(refused=self.CADDY)[-1], f"no image of {self.CADDY}"
+        )
+
+    def test_the_address_container_holds_the_credential_caddy_holds(self):
+        text = (REPO / "community-containers/caddy/caddy.json").read_text()
+        caddy, address = json.loads(text)["aio_services_v1"]
+        self.assertEqual(address["container_name"], self.ADDRESS)
+        self.assertLessEqual(set(address["environment"]), set(caddy["environment"]))
+        self.assertEqual(
+            [f"{name}=%{name}%" for name in address["secrets"]], address["environment"]
+        )
+
+
 DEIS = GATES.parent / "provisionador" / "deis.py"
 HEADER = "codigo,tipo,nombre,direccion,comuna_codigo,comuna,region_codigo,region,servicio_salud,dependencia,latitud,longitud\n"
 
@@ -1592,6 +1699,7 @@ class ReleaseBundle(unittest.TestCase):
             ("gestion-caddy", "2"),
             ("gestion-speech", "3"),
             ("gestion-borgbackup", "4"),
+            ("gestion-address", "5"),
         )
     ]
     ROOTS = re.findall(
@@ -1654,7 +1762,7 @@ class ReleaseBundle(unittest.TestCase):
             },
         )
 
-    def test_images_lock_pins_each_of_our_images_by_digest_the_speech_model_among_them(
+    def test_images_lock_pins_each_of_our_images_by_digest_the_address_container_among_them(
         self,
     ):
         lock = self.bundle("v1.0.0")["images.lock"].decode().splitlines()
@@ -2932,7 +3040,7 @@ class BootstrapRefusals(unittest.TestCase):
                 self.INSPECT: (0, f"{self.IMAGE}:{self.CHANNEL}"),
                 "systemctl daemon-reload": (0, ""),
                 "systemctl enable --now aps-provisionador.service": (0, ""),
-                "systemctl enable --now aps-address.timer": (0, ""),
+                "systemctl disable --now aps-address.timer": (0, ""),
                 "systemctl enable --now aps-apps.timer": (0, ""),
                 "python3 @DIR@/gestion/provisionador/provisionador.py link": (0, ""),
             },
@@ -2947,6 +3055,7 @@ class BootstrapRefusals(unittest.TestCase):
             any(c.startswith(("curl -fsSL --retry 3 -o", "docker run")) for c in calls),
             calls,
         )
+        self.assertNotIn("systemctl enable --now aps-address.timer", calls)
 
     def test_a_server_whose_release_is_unknown_retakes_the_installation(self):
         _code, out, calls, _made = self.bootstrap(
@@ -3082,6 +3191,63 @@ class BootstrapRefusals(unittest.TestCase):
                 self.assertEqual(
                     calls, ["id -u", self.INSPECT, "systemctl daemon-reload"], out
                 )
+
+    def test_an_earlier_release_s_address_timer_goes_only_once_the_upgrade_ends(
+        self,
+    ):
+        """The host's timer is the address's only publisher until the upgrade has the suite start again."""
+        upgrade = "python3 @DIR@/gestion/provisionador/provisionador.py upgrade"
+        disable = "systemctl disable --now aps-address.timer"
+        answers = {
+            self.INSPECT: (0, f"{self.IMAGE}:{self.CHANNEL}"),
+            **self.upgrade_answers(self.RUN, (0, "")),
+            "systemctl daemon-reload": (0, ""),
+            "systemctl enable --now aps-provisionador.service": (0, ""),
+            disable: (0, ""),
+        }  # nothing answers past the timer's removal, so each run ends at the apps' timer
+        for failing in (f"docker pull --quiet {self.DIGEST}", upgrade):
+            with self.subTest(failing=failing):
+                _code, out, calls, _made = self.bootstrap(
+                    answers | {failing: (1, "")},
+                    holds=(("VERSION", "v1.0.0\n"), ("../units/aps-address.timer", "")),
+                    served=True,
+                )
+                timer = self.server / "units" / "aps-address.timer"
+                self.assertEqual(
+                    calls[-1], failing.replace("@DIR@", str(self.server)), out
+                )
+                self.assertTrue(timer.exists(), out)
+                _code, out, calls, _made = self.run_again(answers)
+                ran = upgrade.replace("@DIR@", str(self.server))
+                self.assertEqual(
+                    [c for c in calls if c in (ran, disable)], [ran, disable], out
+                )
+                self.assertFalse(timer.exists(), out)
+
+    def test_an_upgrade_cut_right_after_its_bundle_is_in_place_is_retaken(self):
+        self.bootstrap(
+            {self.INSPECT: (0, "nextcloud/all-in-one:latest")},
+            holds=(("VERSION", "v1.0.0\n"),),
+            served=True,
+        )  # refused: it only makes the server
+        answers = {
+            self.INSPECT: (0, f"{self.IMAGE}:{self.CHANNEL}"),
+            **self.upgrade_answers(self.RUN, (0, "")),
+        }
+        cut = self.server / "bin" / "mv"
+        cut.write_text(
+            f'#!/bin/sh\n{shutil.which("mv")} "$@"\nkill -9 $PPID\n', encoding="utf-8"
+        )
+        cut.chmod(0o755)
+        code, out, _calls, _made = self.run_again(answers)
+        self.assertEqual(code, -signal.SIGKILL, out)
+        cut.unlink()
+        _code, out, calls, _made = self.run_again(answers)
+        self.assertIn(
+            f"python3 {self.server}/gestion/provisionador/provisionador.py upgrade",
+            calls,
+            out,
+        )
 
     def started(self, files=None, command=("install.sh",)):
         """The `docker run` calls of a mastercontainer start, through an upgrade the bootstrap cut short or through
