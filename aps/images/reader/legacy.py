@@ -15,7 +15,9 @@ from pathlib import Path
 
 import olefile
 from extract import MAX_CELLS, OLE2, PAGE_SECONDS, Unreadable, plain
-from reader import MAX_ANSWER
+
+# What xls.py may write: a workbook's cells, before they are cut into passages.
+MAX_SHEETS = 64 * 1024**2
 
 # A Word piece of one byte a character is Latin-1 but for these ([MS-DOC] 2.9.73), which are Windows-1252's.
 SPECIAL = {
@@ -194,7 +196,7 @@ def xls(stream):
         except subprocess.TimeoutExpired as error:
             raise Unreadable("timeout") from error
         # Killed from outside: the memory ran out.
-        if run.returncode == -signal.SIGKILL or out.seek(0, 2) > MAX_ANSWER:
+        if run.returncode == -signal.SIGKILL or out.seek(0, 2) > MAX_SHEETS:
             raise Unreadable("too_large")
         out.seek(0)
         answer = json.load(out)  # nothing, when the workbook ended the program

@@ -37,7 +37,8 @@ PORT = 8000
 PATH = "/v1/passages"
 REASONS = {"password", "damaged", "too_large", "unsupported", "no_text", "timeout"}
 MAX_BYTES = 250 * 1024**2
-MAX_ANSWER = 64 * 1024**2
+# 4000 full passages. The supervisor may take ten times it to pass it on, so it stays well under its container's cap.
+MAX_ANSWER = 8 * 1024**2
 SILENT = 15  # seconds without a sign of the parser before it counts as gone
 STALLED = 300  # seconds a file may take without finishing a page
 LONGEST = 3600  # seconds a file may take in all
@@ -195,6 +196,8 @@ class Server(HTTPServer):
 
 def supervisor():
     clear()
+    # So the job under way ends in its clear().
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit())
     server = Server(("", PORT), Handler)
     print(f"Reader ready on port {PORT}", flush=True)
     server.serve_forever()
