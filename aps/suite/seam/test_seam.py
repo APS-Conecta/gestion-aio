@@ -1,9 +1,9 @@
 # SPDX-FileCopyrightText: 2026 APS Conecta
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """Seam 2 (gestion-aio#302, Testing Decisions): «Administración de la suite» in a throwaway Nextcloud container,
-reached only through occ and its OCS API, as an administrator and a staff member reach it. Docker runs on the machine
-that runs this test; the container has a memory ceiling and is removed when the class ends. Run with
-`python3 -I -B -m unittest discover -s aps/suite/seam`."""
+reached only through occ, its OCS API and its pages in Chromium, as an administrator and a staff member reach it. Docker
+runs on the machine that runs this test, with Playwright and its Chromium; the container has a memory ceiling and is
+removed when the class ends. Run with `python3 -I -B -m unittest discover -s aps/suite/seam`."""
 
 import json
 import os
@@ -18,9 +18,12 @@ import threading
 import time
 import unittest
 import xml.etree.ElementTree as ET
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
+
+from playwright.sync_api import TimeoutError as NoAnswer
+from playwright.sync_api import sync_playwright
 
 SUITE = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SUITE.parent / "gates"))
@@ -91,10 +94,12 @@ SAFETY = {
     "0008-security": {
         "admin_audit/enabled": ("yes", "no"),
         "remember_login_cookie_lifetime": (0, 1296000),
-        "session_lifetime": (900, 86400),
-        "session_keepalive": (False, True),
     },
 }
+# What the suite set until the sessions step, which deletes it.
+TIMED = {"session_lifetime": 900, "session_keepalive": False}
+SESSIONS_STEP = "0013-sessions"
+LIFETIME = 90  # seconds, a test's session_lifetime: an open page asks the server every 60 s at the most often
 MENU_APP = "side_menu"
 MENU_KEYS = ("background-color", "background-color-to")
 # The Centro answers the install hands to the suite app, and the app setting each one becomes.
@@ -453,24 +458,6 @@ class SuiteSeam(Seam):
             "es_ES", self.occ("config:system:get", "default_locale").strip()
         )
 
-    def test_a_fresh_instance_gets_the_security_settings(self):
-        self.occ("app:disable", "admin_audit")
-        self.occ("aps_suite:steps")
-        self.assertEqual(
-            ["0", "900", "false"],
-            [
-                self.occ("config:system:get", key).strip()
-                for key in (
-                    "remember_login_cookie_lifetime",
-                    "session_lifetime",
-                    "session_keepalive",
-                )
-            ],
-        )
-        self.assertIn(
-            "admin_audit", json.loads(self.occ("app:list", "--output=json"))["enabled"]
-        )
-
     def test_an_untouched_instance_moves_to_a_newer_default(self):
         self.occ("aps_suite:steps")
         self.release("0002-newer")
@@ -502,6 +489,7 @@ class SuiteSeam(Seam):
                 "0008-security",
                 "0009-establishment",
                 "0010-search",
+                SESSIONS_STEP,
                 "0004-first",
                 "0005-second",
             ],
@@ -716,7 +704,11 @@ class SuiteSeam(Seam):
                 "what the wizard reads",
             )
             self.assertEqual(
-                [*sorted({**MOVED, **SAFETY, "0007-certificates": {}}), "0099-counted"],
+                [
+                    *sorted({**MOVED, **SAFETY, "0007-certificates": {}}),
+                    SESSIONS_STEP,
+                    "0099-counted",
+                ],
                 self.ran(),
             )
         logged = [
@@ -1440,6 +1432,118 @@ class ThemeSeam(Seam):
         self.assertIn('href="https://github.com/APS-Conecta/gestion-aio"', notice)
         self.assertIn('href="https://www.gnu.org/licenses/agpl-3.0.html"', notice)
         self.assertNotIn("nextcloud.com", notice)
+
+
+class SecuritySeam(Seam):
+    """What the security and sessions steps leave: the audit log, no «Recordarme» and no session ended by time."""
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        playwright = cls.enterClassContext(sync_playwright())
+        cls.browser = playwright.chromium.launch()
+        cls.addClassCleanup(cls.browser.close)
+        cls.address = docker(
+            "inspect", "--format", "{{.NetworkSettings.Networks.bridge.IPAddress}}", cls.name,
+        ).strip()  # fmt: skip
+
+    def assert_nextclouds_own(self):
+        """Neither session setting is in the configuration, so Nextcloud's own default applies to both."""
+        self.assert_held(dict.fromkeys(TIMED))
+
+    def login_page(self):
+        """The login page in a browser of its own, with the configuration as it is at this moment."""
+        self.occ("config:system:set", "trusted_domains", "1", f"--value={self.address}")
+        self.reload_apache()
+        self.addCleanup(self.reload_apache)
+        page = self.browser.new_page()
+        self.addCleanup(page.close)
+        page.goto(f"http://{self.address}/index.php/login")
+        page.wait_for_selector("#password")
+        return page
+
+    def sign_in(self, page):
+        """A staff member signs in on the login page; their username."""
+        user = self.staff()
+        page.fill("#user", user)
+        page.fill("#password", self.passwords[user])
+        page.click("[data-login-form-submit]")
+        page.wait_for_url(lambda url: "/login" not in url)
+        return user
+
+    def test_a_fresh_instance_gets_the_security_settings_and_nextclouds_own_sessions(
+        self,
+    ):
+        self.occ("app:disable", "admin_audit")
+        self.occ("aps_suite:steps")
+        self.assert_held(picked({"security": SAFETY["0008-security"]}, 0))
+        self.assert_nextclouds_own()
+
+    def test_a_server_the_install_set_up_loses_the_old_session_values_at_its_update(
+        self,
+    ):
+        self.put(TIMED)
+        self.release()
+        self.assert_nextclouds_own()
+
+    def test_a_server_whose_step_enforced_them_loses_the_old_session_values_at_its_update(
+        self,
+    ):
+        self.occ("aps_suite:steps")
+        ran = json.loads(self.occ("config:app:get", APP, "steps"))
+        ran = json.dumps([step for step in ran if step != SESSIONS_STEP])
+        self.occ("config:app:set", APP, "steps", f"--value={ran}")
+        self.put(TIMED)
+        self.release()
+        self.assert_nextclouds_own()
+
+    def test_an_administrators_session_values_outlive_this_update_and_later_ones(self):
+        chosen = {"session_lifetime": 3600, "session_keepalive": True}
+        self.put(chosen)
+        self.release()
+        self.assert_held(chosen)
+        # Chosen after the sessions step ran, the suite's old values are the administrator's too.
+        for later in (chosen, TIMED):
+            self.put(later)
+            self.release()
+            self.occ("aps_suite:steps")
+            self.assert_held(later)
+
+    def test_an_open_page_nobody_touches_keeps_its_session_past_the_lifetime(self):
+        self.put(TIMED)
+        self.release()
+        self.put({"session_lifetime": LIFETIME})
+        page = self.login_page()
+        user = self.sign_in(page)
+        opened = time.monotonic()
+        for _ in range(2):
+            # Until the page renews its session, or past the lifetime when it never does.
+            with (
+                suppress(NoAnswer),
+                page.expect_response("**/csrftoken", timeout=(LIFETIME + 5) * 1000),
+            ):
+                pass
+        self.assertGreater(time.monotonic() - opened, LIFETIME)
+        page.reload()
+        self.assertEqual(
+            user, page.locator("head").get_attribute("data-user"), page.url
+        )
+
+    def test_the_login_page_offers_no_recordarme_and_a_sign_in_is_in_the_audit_log(
+        self,
+    ):
+        self.occ("aps_suite:steps")
+        # As AIO's Nextcloud start does: the audit log takes what admin_audit says below the log's own level.
+        self.occ(
+            "config:system:set", "log.condition", "apps", "0", "--value=admin_audit"
+        )
+        page = self.login_page()
+        self.assertEqual(0, page.get_by_text("Recordarme").count())
+        user = self.sign_in(page)
+        self.assertIn(
+            f'Login successful: \\"{user}\\"',
+            docker("exec", self.name, "cat", "data/audit.log"),
+        )
 
 
 if __name__ == "__main__":
