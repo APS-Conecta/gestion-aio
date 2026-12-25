@@ -8,8 +8,8 @@ under that channel, and every other container runs an image the candidate pins: 
 still the previous release's, so the channel alone moved the server. Each image of ours that runs carries the label AIO's
 image prune reads, and the prune left no unused image with it behind. The staff's files, the accounts and the settings
 are as seed.py left them, allow_local_remote_servers has Nextcloud's default, the staff member signs in with their
-password and reads the file they saved, and the suite's data stays where the previous release kept it (run.sh's
-KEPT)."""
+password and reads the file they saved, the server keeps the APS Conecta theme, whose help page answers, and the
+suite's data stays where the previous release kept it (run.sh's KEPT)."""
 
 import json
 import os
@@ -18,7 +18,7 @@ import time
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[3]
-sys.path[:0] = [str(REPO / "aps" / "acceptance")]
+sys.path[:0] = [str(REPO / "aps" / "acceptance"), str(REPO / "aps" / "provisionador")]
 from browser import (
     as_person,
     layout,
@@ -27,6 +27,7 @@ from browser import (
     server_setting,
     suite_name,
 )
+from steps.theme import HELP, THEME
 
 MASTER = "nextcloud-aio-mastercontainer"
 OURS = "ghcr.io/aps-conecta/gestion-"
@@ -104,6 +105,12 @@ if value != setting["value"]:
     sys.exit(
         f"the setting {setting['app']} {setting['key']} is {value!r}, not {setting['value']!r}"
     )
+if (theme := server_setting("theme")) != THEME:
+    sys.exit(f"after AIO's night the server's theme is {theme!r}, not {THEME!r}")
+page = f"https://{suite_name()}/themes/{THEME}/{HELP}"
+code, _ = as_person(seeded["user"], os.environ["TEST_PASSWORD"], "GET", page)
+if code != 200:
+    sys.exit(f"after AIO's night the theme's help page {page} answers HTTP {code}")
 code, text = as_person(
     seeded["user"],
     os.environ["TEST_PASSWORD"],
@@ -138,5 +145,5 @@ while left := docker(
     time.sleep(10)
 print(
     f"AIO's night moved the server to {tag}'s images through the channel {channel} alone, with the staff's files, the "
-    "accounts and the settings in place, and its image prune left no unused image behind"
+    "accounts, the settings and the theme in place, and its image prune left no unused image behind"
 )
