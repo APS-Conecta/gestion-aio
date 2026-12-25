@@ -75,9 +75,10 @@ The night hour AIO's backup time sets, 02:00 Chile time by default, in which the
 restart happen. An administrator moves it in «Administración de la suite».
 
 **En mantenimiento**:
-The branded page our Caddy front shows, with the expected return time, while the suite is stopped in the ventana
-nocturna. If the suite does not answer after the window, it shows «La suite no pudo volver a iniciar» and points to AIO's
-emergency door.
+The branded page our Caddy front shows while the suite is stopped. It follows the state the server's night leaves it: in
+the ventana nocturna, the expected return time; while the night restarts a suite that did not come back, which it does
+once, that it is restarting; after that, «La suite no pudo volver a iniciar» with the Repair command for whoever
+administers it. With the suite down for another reason it promises no hour.
 
 **Mi equipo**:
 The Suite app's page where a jefatura manages only their own team, without being a Nextcloud administrator.

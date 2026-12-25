@@ -160,8 +160,11 @@ with chromium() as browser:
         if FAILED not in text or COMMAND not in text or "avísale" not in text:
             problems.append(f"the suite that could not come back shows: {text}")
     machine("sudo docker restart nextcloud-aio-caddy")
-    time.sleep(15)
-    if FAILED not in (text := page_says(browser)):
+    for _ in range(12):
+        if FAILED in (text := page_says(browser)):
+            break
+        time.sleep(5)
+    else:
         problems.append(f"the front started again without Nextcloud shows: {text}")
     machine(f"sudo rm '{fault}'")
     print(machine(COMMAND, "s\n"))

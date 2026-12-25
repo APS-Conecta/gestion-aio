@@ -142,8 +142,9 @@ blanked() { # <command>: what it printed on the machine, without the secrets mas
 }
 check() { # <check file> [<tag>]: one check, named for its evidence, with the release it tests (a check of the
           # previous release runs under that release's tag); a failure is collected and remembered. A check stops
-          # after $within minutes: 17-install and 18-upgrade wait up to 20 minutes for «Listo», and each of the
-          # restore's checks may wait on an install, a backup or two restores.
+          # after $within minutes: 17-install and 18-upgrade wait up to 20 minutes for «Listo», 92-maintenance runs two
+          # nights whose suite does not come back at once, and each of the restore's checks may wait on an install, a
+          # backup or two restores.
   local name rc=0
   name="$(basename "${1%.*}")"
   export EVIDENCE="$work/evidence/$name"
@@ -313,6 +314,7 @@ if [ -n "$previous" ]; then
   # its update, on the night after the destination is repaired, replaces both. The backup folder is the server's own and
   # Borg runs as root there, so its files are made immutable: taking write permission away would not stop it.
   for file in Containers/mastercontainer/daily-backup.sh:/daily-backup.sh \
+    Containers/mastercontainer/suite-back.sh:/suite-back.sh \
     php/src/Cron/BackupNotification.php:/var/www/docker-aio/php/src/Cron/BackupNotification.php; do
     "$MACHINE" "sudo docker exec -i nextcloud-aio-mastercontainer sh -c 'cat > ${file#*:}'" < "${file%:*}"
   done
@@ -350,6 +352,7 @@ checks=(aps/acceptance/checks/*)
 for check in "${checks[@]}"; do
   name="$(basename "${check%.*}")"
   [ "$name" != 18-upgrade ] || continue  # the upgrade path runs it; a clean machine has no upgrade
+  [ "$name" != 92-maintenance ] || within=40
   check "$check"
   [ -z "$restore" ] || [ "${#failed[@]}" -eq 0 ] || break  # each of the restore's checks needs the one before
 done
