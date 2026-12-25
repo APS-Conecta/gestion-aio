@@ -37,7 +37,9 @@ screenshots as their evidence.
 **Suite app** («Administración de la suite», `aps_suite`):
 The Nextcloud app of this repo (aps/suite), built into our thin Nextcloud image and enabled at every start. Only an
 administrator reaches it; its OCS API reports the Suite release's version. Its admin section is «Administración de la
-suite», where an administrator manages the suite in one place.
+suite», where an administrator manages the suite in one place. A step of it that fails holds back no other: the wizard
+names it, Nextcloud's «Vista general» shows it to an administrator, and it runs again at the next update or with
+«Reintentar».
 
 **Suite answers**:
 What the install wizard hands to the Suite app as its app configuration before the Suite app's pending steps run, one
@@ -55,7 +57,9 @@ release «Latest» once every check passes, and is withdrawn otherwise.
 
 **Upgrade** (actualización):
 A server moves to a newer Suite release through AIO's own nightly job on its channel: backup, update, start, inside the
-ventana nocturna and with no wizard. AIO's Nextcloud start still updates every app the store offers above the
+ventana nocturna and with no wizard. A night whose backup fails updates nothing: the suite starts on the images it ran,
+or, when that start fails because the mastercontainer is already newer, on the ones the mastercontainer names. AIO's
+Nextcloud start still updates every app the store offers above the
 installed version, so the store gate (aps/gates/store.py) fails while the store offers the id of any app of ours
 (own, fork or «IA») above its pin in aps/pins.json. Rerunning the one command with a newer release starts the same
 update at once. An
@@ -101,8 +105,8 @@ The person who runs the install.
 
 **Repair command** (comando de reparación, `sudo aps-conecta`):
 The one command the installer leaves on the server: it says whether the suite, its address, its disks and its last
-backup are well, and offers a restart. The server keeps only its launcher; what it runs ships in the
-mastercontainer's image.
+backup are well, and offers a restart. With `disco` it prepares a new Backup disk. The server keeps only its launcher;
+what it runs ships in the mastercontainer's image.
 
 **Provisionador**:
 The single web wizard that runs the install, opened through the one-time link.
@@ -149,19 +153,22 @@ stays off.
 
 **IA**:
 The suite's AI, an optional install step, off by default, that the operator turns on or off on «Revisar» while the wizard is
-open: one choice carries every piece. Our «ollama» community container beside Nextcloud, on the server's GPU when it has
-one, serves the Model, and Nextcloud's OpenAI-compatible connector points at it, so Nextcloud's apps have a
-text-generation provider. The «IA» app, which reviews documents and writes Bulletins with the Model, installs with the
-same choice, which the Suite manifest no longer offers apart. No data leaves the server.
+open: one choice carries every piece. Our «ollama» community container beside Nextcloud, on the server's dedicated GPU,
+of any brand, when it has one that Ollama can use, serves the Model, and Nextcloud's OpenAI-compatible connector points at
+it, so Nextcloud's apps have a text-generation provider. The «IA» app, which reviews documents and writes Bulletins with
+the Model, installs with the same choice, which the Suite manifest no longer offers apart. Once the Model is loaded, the
+install log says where Ollama runs it: the graphics card, part of it there, or the processor. No data leaves the server.
 
 **Model list** (lista de modelos):
 the language models a Suite release may serve, each with its tag, digest, download size, memory need — from its
 published requirements — where it runs (CPU and GPU, or GPU only) and its connector settings: Gemma 4 E2B, Gemma 4 E4B,
 Qwen 3.5 9B and Gemma 4 12B. Each release pins every Model by its tag and digest, and the pins gate asks Ollama's
 registry that every tag still serves its pin. «Revisar» offers the Models the fit rule allows — speech budgeted first,
-E2B and E4B alone on a CPU-only server — each with its download size, and preselects E2B there, the biggest fitting one
-on a GPU; the Operator can pick another fitting one, and the disk check counts the chosen Model's download with the
-engine images.
+E2B and E4B alone on a CPU-only server, integrated graphics counting as one, and on a dedicated GPU also the larger ones
+its memory holds — each with its download size, and preselects the biggest one the GPU's memory holds, and E2B when it
+holds none, cannot be read or is not there. It marks an AMD or Intel GPU «sin probar», and says what an NVIDIA one lacks
+when Docker does not reach it. The Operator can pick another fitting one, and the disk check counts the chosen Model's
+download with the engine images.
 
 **Model** (modelo):
 the language model the admin chose from the Model list — on «IA»'s admin page after «Listo», and before it the
@@ -170,7 +177,8 @@ engine serves it under a tag the suite builds from the Model's pin on the server
 thread count. A rerun or an upgrade keeps the Model the connector holds while the server can run it, also once the Model
 list no longer carries it. Only when the server cannot, or the engine no longer holds one that left the list, does the
 preselected one take its place, which the install log says: the old Model answers until the new one is downloaded and
-answers, and is deleted then.
+answers, and is deleted then. One fitted to the GPU alone also gives way when Ollama does not use the GPU, or it does
+not answer: to the Model in use when the processor can run it, and otherwise to E2B.
 
 **«IA» contract** (contrato de «IA»):
 what the «IA» step writes into «IA»'s app config at every run, for «IA»'s admin page and Off-hours runs:
@@ -205,7 +213,10 @@ keep the files in its aps-conecta/archivos folder.
 **Backup disk** (disco de copias):
 A disk other than the system disk that the operator chose on «Almacenamiento» as the backup destination: the backup goes
 in its aps-conecta/copias folder, and the install mounts it for good, as it mounts the files disk. A USB disk may be
-one.
+one. After «Listo» the Repair command prepares another one: it offers only disks nothing uses, never the system disk, the
+Files disk or the current Backup disk, uses a compatible format (ext4, xfs or btrfs) as it is, and erases any other disk
+only after it showed what the disk holds and the person typed its name. It mounts the disk the same way and moves the
+Backup destination there; the old copies stay where they are. Only the Repair command ever formats a disk.
 
 **Backup destination** (destino de las copias):
 The one place AIO's nightly backup goes, which the operator chooses on «Almacenamiento» until the install's «Listo»:
@@ -214,7 +225,7 @@ repository on another computer over SSH, the establishment's own or a Borg hosti
 a server where no other disk may hold it, one drive being one disk, the backup folder, chosen already when the system
 disk has room for it. The install tests it before handing it to AIO, a test file written in a folder or the other
 computer reached with Borg, and warns when it sits on the files disk's drive. After «Listo», an upgrade included, AIO's
-page owns it.
+page owns it, and the Repair command moves it to another disk.
 
 **Backup folder** (carpeta de copias de seguridad):
 `/var/backups/aps-conecta` on the server: the backup destination on the system disk.
