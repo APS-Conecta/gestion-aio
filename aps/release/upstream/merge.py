@@ -6,7 +6,7 @@ Reads the keep-list's `# base:` header for the tag we follow, and takes upstream
 same AIO major and the same Nextcloud major (the `NEXTCLOUD_VERSION` of Containers/nextcloud/Dockerfile): a new major
 of either is never taken. Upstream publishes its official images only under the channel tag `latest`, which holds
 the newest release's images, so no older tag is taken. The merge moves the official images' digests in
-php/containers.json, and the header moves to the new tag. A merge that conflicts is aborted and leaves the branch as
+php/containers.json and in the base of each thin image of ours (aps/images/), and the header moves to the new tag. A merge that conflicts is aborted and leaves the branch as
 it was.
 
 It prints `key=value` lines for the workflow's output file: `tag=<tag>` when the branch took a tag, and
@@ -29,6 +29,8 @@ NEXTCLOUD = re.compile(r"(?m)^ENV NEXTCLOUD_VERSION=(\d+)\.")
 NEXTCLOUD_DOCKERFILE = "Containers/nextcloud/Dockerfile"
 IMAGE_LINE = re.compile(r'^      "image": "([^"]+)"')
 CONTAINERS = "php/containers.json"
+THIN_IMAGES = "aps/images/*/Dockerfile"  # our images built on an official one
+BASE = re.compile(r"(?m)^FROM ([^\s:@]+)(?::[^\s@]+)?@sha256:[0-9a-f]{64}")
 REGISTRY = "https://ghcr.io"
 CHANNEL = "latest"  # the tag upstream's containers.json resolves for its images
 OURS = "ghcr.io/aps-conecta/"  # our images: each release builds and pins them
@@ -133,6 +135,13 @@ def main():
             # a service lists its image_tag before its image
             lines[tag_line] = f'      "image_tag": "{digests[m[1]]}",\n'
     containers.write_text("".join(lines))
+    for dockerfile in Path(args.repo).glob(THIN_IMAGES):
+        dockerfile.write_text(
+            BASE.sub(
+                lambda m: f"FROM {m[1]}@{digests[m[1]]}" if m[1] in digests else m[0],
+                dockerfile.read_text(),
+            )
+        )
     sha = git(args.repo, "rev-parse", f"{tag}^{{commit}}").stdout.strip()
     keep_list.write_text(
         keep_list.read_text().replace(header[0], f"# base: {sha} {header[2]} {tag}")

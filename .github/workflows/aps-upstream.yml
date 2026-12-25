@@ -3,8 +3,8 @@
 # Every night, upstream AIO's newest patch tag in our major (and our Nextcloud major) is merged by a pull request that
 # merges itself once every check is green; the official images' digests move with the merge. A tag that conflicts with
 # our changes becomes an issue naming the files, with no pull request. A new AIO or Nextcloud major is never taken.
-# The pushes and the pull request use a token of their own (APS_UPSTREAM_TOKEN): a pull request opened with the
-# workflow's token starts no check. aps/release/upstream/merge.py does the merge.
+# The org's bot pushes, opens the pull request and merges it: a pull request opened with the workflow's own token starts
+# no check. The branch is a group/ one, so the clean-machine jobs run on it. aps/release/upstream/merge.py does the merge.
 name: APS upstream
 
 on:
@@ -21,39 +21,92 @@ jobs:
   merge:
     name: Merge upstream's newest patch tag
     runs-on: ubuntu-24.04
-    timeout-minutes: 240
+    timeout-minutes: 360 # the clean-machine jobs can outlast it; the next night takes up the open pull request
     permissions:
+      actions: read # the pull request's runs
+      checks: read
       contents: read
+      issues: write # the bot only reads issues
+      pull-requests: read
+      statuses: read
     env:
-      GH_TOKEN: ${{ secrets.APS_UPSTREAM_TOKEN }}
+      GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0 # the merge needs upstream's history and ours
-          token: ${{ secrets.APS_UPSTREAM_TOKEN }}
+          persist-credentials: false
       - name: Merge the tag
         id: merge
         run: |
           git config user.name "APS Conecta"
           git config user.email "noreply@apsconecta.cl"
           python3 -I aps/release/upstream/merge.py >> "$GITHUB_OUTPUT"
-      - name: Open the pull request and merge it once every check is green
+      - name: Take the tag only once upstream's published images were built from it
+        id: images
         if: steps.merge.outputs.tag != ''
+        run: |
+          base="$(sed -n 's/^# base: \([0-9a-f]\{40\}\) .*/\1/p' aps/keep-list.txt)"
+          image="$(sed -n 's/^FROM //p' aps/images/nextcloud/Dockerfile)"
+          if aps/release/revision.sh "$image" "$base"; then echo "built=true" >> "$GITHUB_OUTPUT"; fi
+      - uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+        id: open
+        if: steps.images.outputs.built == 'true'
+        with:
+          app-id: ${{ vars.APS_BOT_APP_ID }}
+          private-key: ${{ secrets.APS_BOT_APP_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
+          permission-workflows: write # upstream's tag can change its own workflow files
+      - name: Open the pull request, or take up the one an earlier night left open
+        id: pr
+        if: steps.images.outputs.built == 'true'
         env:
+          GH_TOKEN: ${{ steps.open.outputs.token }}
           TAG: ${{ steps.merge.outputs.tag }}
         run: |
-          branch="chore/upstream-$TAG"
-          [ -z "$(gh pr list --head "$branch" --state open --json number --jq '.[].number')" ] || exit 0
-          git push origin "HEAD:refs/heads/$branch"
-          pr=$(gh pr create --head "$branch" --base main --title "chore(release): merge upstream AIO $TAG" \
-            --body "Merges upstream AIO $TAG. The official images' digests move to that tag's set; the pull request merges itself once every check is green.")
+          branch="group/upstream-$TAG"
+          pr="$(gh pr list --head "$branch" --state open --json url --jq '.[].url')"
+          if [ -z "$pr" ]; then
+            git -c credential.helper='!gh auth git-credential' push origin "HEAD:refs/heads/$branch"
+            pr="$(gh pr create --head "$branch" --base main --title "chore(release): merge upstream AIO $TAG" \
+              --body "Merges upstream AIO $TAG. The official images' digests move to that tag's set; the pull request merges itself once every check is green.")"
+          fi
+          echo "url=$pr" >> "$GITHUB_OUTPUT"
+      - name: Wait until every check is green
+        if: steps.images.outputs.built == 'true'
+        env:
+          PR: ${{ steps.pr.outputs.url }}
+        run: |
           for _ in $(seq 10); do # the checks register on the pull request
-            [ -n "$(gh pr checks "$pr" --json name --jq '.[].name')" ] && break
+            [ -n "$(gh pr checks "$PR" --json name --jq '.[].name')" ] && break
             sleep 30
           done
-          [ -n "$(gh pr checks "$pr" --json name --jq '.[].name')" ] || { echo "no check registered" >&2; exit 1; }
-          gh pr checks "$pr" --watch --interval 60
-          gh pr merge "$pr" --merge
+          [ -n "$(gh pr checks "$PR" --json name --jq '.[].name')" ] || { echo "no check registered" >&2; exit 1; }
+          # a job registers its check only once the jobs it needs end, so the runs are waited for and then the checks read
+          head="$(gh pr view "$PR" --json headRefOid --jq .headRefOid)"
+          until [ "$(gh run list --commit "$head" --limit 100 --json status --jq 'length > 0 and all(.status == "completed")')" = true ]; do
+            sleep 60
+          done
+          gh pr checks "$PR" || true
+          # gh counts a cancelled check as no failure
+          [ "$(gh pr checks "$PR" --json bucket --jq 'all(.bucket == "pass" or .bucket == "skipping")')" = true ]
+      # a token lives one hour, and the checks take longer
+      - uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+        id: merger
+        if: steps.images.outputs.built == 'true'
+        with:
+          app-id: ${{ vars.APS_BOT_APP_ID }}
+          private-key: ${{ secrets.APS_BOT_APP_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
+          permission-workflows: write
+      - name: Merge the pull request
+        if: steps.images.outputs.built == 'true'
+        env:
+          GH_TOKEN: ${{ steps.merger.outputs.token }}
+          PR: ${{ steps.pr.outputs.url }}
+        run: gh pr merge "$PR" --merge # a squash would drop the upstream tag from main's history
       - name: Open an issue for a tag that conflicts
         if: steps.merge.outputs.conflicts != ''
         env:

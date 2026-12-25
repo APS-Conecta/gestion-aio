@@ -2242,7 +2242,7 @@ class UpstreamMerge(unittest.TestCase):
         )
         self.served = {
             (image, "latest"): f"sha256:{n:064x}"
-            for n, image in enumerate(self.OFFICIAL.values())
+            for n, image in enumerate(self.OFFICIAL.values(), 10)
         }
         self.registry = FakeRegistry(self.served)
         self.addCleanup(self.registry.close)
@@ -2286,7 +2286,14 @@ class UpstreamMerge(unittest.TestCase):
         return {s["container_name"]: s["image_tag"] for s in listed["aio_services_v1"]}
 
     def test_a_newer_patch_tag_moves_the_official_digests_and_the_base(self):
-        self.write_fork({"php/other.php": "ours\n"})
+        dockerfile = "# thin\nFROM {}\n\nFROM caddy:2@sha256:" + "c" * 64 + " AS b\n"
+        old = "ghcr.io/nextcloud-releases/aio-redis:2026@sha256:" + "a" * 64
+        self.write_fork(
+            {
+                "php/other.php": "ours\n",
+                "aps/images/redis/Dockerfile": dockerfile.format(old),
+            }
+        )
         self.release("v14.4.4", {"README.md": "4\n"})
         sha = self.release("v14.10.0", {"README.md": "10\n"})
         self.assertEqual(self.merge(), "tag=v14.10.0\n")
@@ -2302,6 +2309,11 @@ class UpstreamMerge(unittest.TestCase):
             },
         )
         self.assertEqual((fork / "php/other.php").read_text(), "ours\n")
+        served = self.served[("nextcloud-releases/aio-redis", "latest")]
+        self.assertEqual(
+            (fork / "aps/images/redis/Dockerfile").read_text(),
+            dockerfile.format(f"ghcr.io/nextcloud-releases/aio-redis@{served}"),
+        )
         self.assertIn(
             f"# base: {sha} upstream fixture v14.10.0\n",
             (fork / "aps/keep-list.txt").read_text(),
