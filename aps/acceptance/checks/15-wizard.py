@@ -2,8 +2,9 @@
 # SPDX-FileCopyrightText: 2026 APS Conecta
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """The one-time link the one command printed opens the wizard in a browser that trusts the wizard's certificate because
-its fingerprint is the printed one. The operator reaches «Centro», under a header that shows the suite's motto, on a
-page in the brand fonts with no console error and no content-security-policy violation. A test build's run chooses the
+its fingerprint is the printed one. The operator, who answers a test build's first question with «Instalación nueva»,
+reaches «Centro», under a header that shows the suite's motto, on a page in the brand fonts with no console error and no
+content-security-policy violation. A test build's run chooses the
 centre of its job there (centre.py), so jobs and runs at once claim different names under the name service's CI
 deployment, and names its DEIS code to the workflow before the claim, so the run releases it, unless another run holds
 the name. A release's run never holds a real establishment's production name: before the one command it claimed the name of one
@@ -76,6 +77,8 @@ with chromium(pinned=[verified(url.hostname, url.port, printed)]) as browser:
     page = browser.new_page(viewport=SHOT_VIEWPORT)
     found = faults(page)
     page.goto(link)
+    if TEST_BUILD:
+        page.click("#new-install")  # a test build's first question
     expect(page.get_by_role("heading", name="Centro")).to_be_visible()
     expect(page.get_by_role("banner").get_by_text(brand.MOTTO)).to_be_visible()
     page.wait_for_timeout(3000)  # the map draws its tiles

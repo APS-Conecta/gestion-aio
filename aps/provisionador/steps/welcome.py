@@ -19,7 +19,7 @@ from steps.folders import grant, listed, reasons
 from steps.people import ADMINS
 
 NAME = "Página de bienvenida"
-NEEDS = ("groups",)
+NEEDS = ("suite_steps",)
 APP = "intravox"
 MOUNT = "Intranet"  # the group folder's name, as staff see it in Files
 DASHBOARD = "dashboard"  # Nextcloud's Dashboard app, which the step turns off

@@ -14,8 +14,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "provisionador"))
 from steps.backups import BACKUP_TIME, BACKUP_WINDOW_END
 
 # A green run's span from the queue's turn to the job's end: 46 min (run 51726643291) and 51 min (run 51708947027) in
-# December 2026, before 94-disk, whose one more night takes 3 to 5; the next whole five minutes.
-SPAN_MINUTES = 60
+# December 2026, before 94-disk, whose one more night takes 3 to 5, and 92-maintenance's two nights without Nextcloud,
+# about 20; the next whole five minutes.
+SPAN_MINUTES = 80
 DAY = 24 * 60
 
 

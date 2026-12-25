@@ -33,6 +33,7 @@ from unittest import mock
 from urllib.parse import urlencode, urlsplit
 from xml.etree import ElementTree
 
+import copies
 import recovery
 import runner
 import steps
@@ -2029,7 +2030,14 @@ class Instalar(InstallTest):
         self.assertEqual(self.suite.starts, 1)
         state = self.browser.get("/api/state")[1]
         handed = dict(self.suite.apps["aps_suite"])
-        self.assertEqual(json.loads(handed.pop("teams")), state["teams"])
+        groups = ("some", "farmacia", "dental", "oirs", "estadistica-rem")
+        self.assertEqual(
+            json.loads(handed.pop("teams")),
+            [
+                {**team, "group": f"team-{group}"}
+                for team, group in zip(state["teams"], groups, strict=True)
+            ],
+        )
         self.assertEqual(set(json.loads(handed.pop("components"))), COMPONENTS)
         self.assertEqual(
             handed,
@@ -2211,7 +2219,19 @@ class StepRunner(InstallTest):
         self.claim()
         self.suite.down = {"steps"}
         self.install()
-        self.until("failed")
+        self.assertEqual(
+            self.named(self.until("failed"), "waiting"),
+            {
+                "Cuentas de cargo",
+                "Cuentas de servicio y de cargo",
+                "Cuentas del personal",
+                "Estadística para SOME",
+                "IA",
+                FOLDERS_STEP,
+                WELCOME_STEP,
+            },
+            "the steps that need the groups wait for the suite app's steps",
+        )
         imports, starts = len(self.suite.imports), self.suite.starts
         self.suite.down = set()
         self.install()
@@ -2448,17 +2468,6 @@ class Upgrade(UpgradeTest):
                 "ana": {"cat-clinicos"},
                 "jefe.some": {"team-some", "cat-administrativos"},
             },
-        )
-
-    def test_an_upgrade_renames_a_cargo_group_whose_name_the_release_changed(self):
-        self.installed()
-        groups = self.suite.groups
-        groups["role-quimico-farmaceutico"]["name"] = (
-            "Químico Farmacéutico (Dir. Técnico Farmacia)"  # v1.2.0's name
-        )
-        self.upgraded()
-        self.assertEqual(
-            groups["role-quimico-farmaceutico"]["name"], "Químico/a Farmacéutico/a"
         )
 
     def test_an_upgrade_takes_a_cargo_account_out_of_the_cargo_it_lost_and_keeps_its_other_groups(
@@ -2737,6 +2746,17 @@ class Upgrade(UpgradeTest):
     ):
         failed = self.after_a_failed_upgrade("steps", RELEASE)
         self.assertEqual(failed[start.NAME], ("green", None))
+
+    def test_the_same_release_after_an_upgrade_that_failed_at_the_suites_stop_reaches_listo(
+        self,
+    ):
+        self.installed()
+        self.suite.down = {"aio"}
+        with self.assertRaises(provisionador.Unreachable):
+            self.upgrade()
+        self.suite.down = set()
+        self.upgraded()
+        self.assertEqual((self.suite.stops, self.suite.starts), (1, 2))
 
     def test_a_newer_release_after_an_upgrade_that_failed_before_the_suite_started_runs_by_itself(
         self,
@@ -3928,6 +3948,12 @@ class Equipos(InstallTest):
             },
         )
         self.assertEqual(self.suite.groups["all-staff"]["name"], "Todo el personal")
+        handed = json.loads(self.suite.apps["aps_suite"]["teams"])
+        self.assertEqual(
+            {team["kind"] for team in handed if team["group"] is None},
+            {"program"},
+            "a program alone has no Team group",
+        )
         self.assertEqual(
             {mount: folder["groups"] for mount, folder in self.folders().items()},
             FOLDERS,
@@ -4064,24 +4090,6 @@ class Equipos(InstallTest):
         self.install()
         self.until("done")
         self.assertEqual(self.suite.sub_admins, TEAM_ADMINS)
-
-    def test_the_end_of_install_check_finds_a_group_with_another_name_and_reintentar_renames_it(
-        self,
-    ):
-        self.claim()
-        self.teams(**TEAMS)
-        self.suite.answering = False
-        self.install()
-        self.until_checked("Dirección de la suite")
-        group = self.suite.groups["role-quimico-farmaceutico"]
-        group["name"] = "Químico Farmacéutico (Dir. Técnico Farmacia)"
-        self.suite.answering = True
-        status, reason = self.steps(self.until("failed"))["Grupos y equipos"]
-        self.assertEqual(status, "failed")
-        self.assertIn("Químico/a Farmacéutico/a", reason)
-        self.install()
-        self.until("done")
-        self.assertEqual(group["name"], "Químico/a Farmacéutico/a")
 
     def test_every_staff_member_lands_on_the_welcome_page_which_names_the_establishment(
         self,
@@ -4246,7 +4254,7 @@ class Equipos(InstallTest):
         for name in (
             FOLDERS_STEP,
             WELCOME_STEP,
-            "Grupos y equipos",
+            STEPS,
             "Cuentas de cargo",
         ):
             self.assertEqual(steps[name], ("green", None), name)
@@ -4261,7 +4269,7 @@ class Equipos(InstallTest):
             self.assertEqual(steps[name][0], "failed", name)
             self.assertIn("«Carpetas de equipo»", steps[name][1], name)
         self.assertEqual(
-            (steps["Grupos y equipos"][0], steps["Cuentas de cargo"][0]),
+            (steps[STEPS][0], steps["Cuentas de cargo"][0]),
             ("green", "green"),
         )
         self.assertEqual(self.suite.group_folders, {})
@@ -5466,10 +5474,11 @@ class CargoHeldBefore(UpgradeTest):
     def test_the_install_reintentar_and_an_upgrade_keep_their_account_and_cargo(self):
         self.claim()
         self.loaded_before()
-        self.suite.down = {"steps"}
+        self.suite.store.remove("calendar")  # another step stops the install
         self.install()
         self.until("failed")
-        self.suite.down = set()
+        self.assertEqual(self.member_of("ana"), self.GROUPS)
+        self.suite.store.add("calendar")
         self.assertEqual(self.install()[0], 202)
         self.until("done")
         self.assertEqual(self.member_of("ana"), self.GROUPS)
@@ -5680,7 +5689,7 @@ class PeopleChanges(PeopleTest):
     def test_moving_the_first_administrator_takes_the_old_one_out_of_admin_and_retiring_them_out_of_every_group(
         self,
     ):
-        self.suite.down = {"steps"}
+        self.suite.store.remove("calendar")  # another step stops the install
         self.install()
         self.until("failed")
         self.upload(
@@ -5694,7 +5703,7 @@ class PeopleChanges(PeopleTest):
         self.assertNotIn("admin", self.member_of("ana.rojas"))
         self.assertIn("admin", self.member_of("pedro.munoz"))
         self.assertEqual(self.retire("ana.rojas")[0], 200)
-        self.suite.down = set()
+        self.suite.store.add("calendar")
         self.install()
         self.until("done")
         self.assertEqual(
@@ -5811,7 +5820,7 @@ class PeopleChanges(PeopleTest):
         self.assertIn("«pedro.munoz»", errors[0])
 
     def test_reintentar_answers_409_while_the_spreadsheet_has_errors(self):
-        self.suite.down = {"steps"}
+        self.suite.store.remove("calendar")  # another step stops the install
         self.install()
         self.assertEqual(self.steps(self.until("failed"))[PEOPLE_STEP], ("green", None))
         self.upload(spreadsheet("ana.rojas;Ana;Rojas;;Cardiólogo/a;;sí"))
@@ -5819,7 +5828,7 @@ class PeopleChanges(PeopleTest):
         status, body = self.install()
         self.assertEqual(status, 409)
         self.assertIn("«Equipos»", body["error"])
-        self.suite.down = set()
+        self.suite.store.add("calendar")
         self.upload(CORRECTED)
         self.assertEqual(self.install()[0], 202)
         self.until("done")
@@ -6998,16 +7007,14 @@ class LocalAI(UpgradeTest):
     ):
         """The Speech model's container, stopped once its step went green, keeps «Listo» away until «Reintentar»."""
         self.suite.machine.update(memory_gib=16)
-        self.suite.down = {
-            "steps"
-        }  # the Suite app's pending steps fail, so the install never reaches «Listo»
+        self.suite.store.remove("calendar")  # another step stops the install
         self.claim()
         self.browser.request("POST", "/api/ai", {"on": True})
         self.install()
         self.assertEqual(self.steps(self.until("failed"))["IA"], ("green", None))
         self.assertTrue(self.suite.speech)
         self.suite.states.pop(SPEECH)
-        self.suite.down = set()
+        self.suite.store.add("calendar")
         self.install()
         status, reason = self.steps(self.until("failed"))["IA"]
         self.assertEqual(status, "failed")
@@ -7021,16 +7028,14 @@ class LocalAI(UpgradeTest):
     ):
         """The Speech model's container, on below its floor, keeps «Listo» away: it belongs up only there."""
         self.suite.machine.update(memory_gib=local_ai.SPEECH_MEMORY_GIB - 1)
-        self.suite.down = {
-            "steps"
-        }  # the Suite app's pending steps fail, so the install never reaches «Listo»
+        self.suite.store.remove("calendar")  # another step stops the install
         self.claim()
         self.browser.request("POST", "/api/ai", {"on": True})
         self.install()
         self.assertEqual(self.steps(self.until("failed"))["IA"], ("green", None))
         self.assertFalse(self.suite.speech)
         self.suite.states[SPEECH] = ("IA (modelo de voz)", "running")
-        self.suite.down = set()
+        self.suite.store.add("calendar")
         self.install()
         status, reason = self.steps(self.until("failed"))["IA"]
         self.assertEqual(status, "failed")
@@ -7296,7 +7301,7 @@ class LocalAI(UpgradeTest):
     def test_the_jefaturas_administer_ia_once_after_an_install_a_rerun_and_an_upgrade(
         self,
     ):
-        self.suite.down = {"steps"}
+        self.suite.store.remove("calendar")  # another step stops the install
         self.suite.machine.update(memory_gib=16)
         self.claim()
         self.browser.request("POST", "/api/ai", {"on": True})
@@ -7307,7 +7312,7 @@ class LocalAI(UpgradeTest):
         self.assertEqual(
             self.suite.delegated, {"OCA\\Ia\\Settings\\Admin": ["cat-jefaturas"]}
         )
-        self.suite.down = set()
+        self.suite.store.add("calendar")
         self.install()
         self.until("done")
         self.assertEqual(self.delegations(), once)
@@ -7328,7 +7333,7 @@ class LocalAI(UpgradeTest):
     def test_a_missing_delegation_turns_the_check_red_and_reintentar_gives_it_again(
         self,
     ):
-        self.suite.down = {"steps"}
+        self.suite.store.remove("calendar")  # another step stops the install
         self.suite.machine.update(memory_gib=16)
         self.claim()
         self.browser.request("POST", "/api/ai", {"on": True})
@@ -7336,7 +7341,7 @@ class LocalAI(UpgradeTest):
         self.assertEqual(self.steps(self.until("failed"))["IA"], ("green", None))
         # Another group's delegation, an administrator's own, stays and does not stand in for the jefaturas'.
         self.suite.delegated = {local_ai.ADMINISTRATION: ["informatica"]}
-        self.suite.down = set()
+        self.suite.store.add("calendar")
         self.install()
         self.assertEqual(
             self.steps(self.until("failed"))["IA"], ("failed", local_ai.UNDELEGATED)
@@ -7352,7 +7357,7 @@ class LocalAI(UpgradeTest):
         self,
     ):
         """The end-of-install check holds each key of «IA»'s app config in step, like the Cargo list."""
-        self.suite.down = {"steps"}
+        self.suite.store.remove("calendar")  # another step stops the install
         self.suite.machine.update(memory_gib=16)
         self.claim()
         self.browser.request(
@@ -7365,7 +7370,7 @@ class LocalAI(UpgradeTest):
         right = {key: self.suite.apps[IA_APP][key] for key in keys}
         for key in keys:
             self.suite.apps[IA_APP][key] = []
-        self.suite.down = set()
+        self.suite.store.add("calendar")
         self.install()
         status, reason = self.steps(self.until("failed"))["IA"]
         self.assertEqual(status, "failed")
@@ -7380,16 +7385,14 @@ class LocalAI(UpgradeTest):
     ):
         """The end-of-install check holds the Cargo list in step with the suite's Cargo groups, and a rerun writes it
         again."""
-        self.suite.down = {
-            "steps"
-        }  # the Suite app's pending steps fail: «IA» is green, «Listo» never comes
+        self.suite.store.remove("calendar")  # another step stops the install
         self.suite.machine.update(memory_gib=16)
         self.claim()
         self.browser.request("POST", "/api/ai", {"on": True})
         self.install()
         self.assertEqual(self.steps(self.until("failed"))["IA"], ("green", None))
         self.suite.apps[IA_APP]["cargos"] = ["role-ajena"]
-        self.suite.down = set()
+        self.suite.store.add("calendar")
         self.install()
         status, reason = self.steps(self.until("failed"))["IA"]
         self.assertEqual(status, "failed")
@@ -7981,6 +7984,7 @@ class Search(InstallTest):
             steps[STEPS][1],
         )
         self.assertEqual(self.named(install, "failed"), {STEPS})
+        self.assertEqual(self.named(install, "green"), set(steps) - {STEPS})
         self.assertFalse(self.suite.indexed)
 
     def test_with_the_search_apps_off_the_handover_and_the_suite_steps_still_run(self):
@@ -8237,6 +8241,272 @@ class RecoverySheet(InstallTest):
                 "Carpeta": "./repo",
             },
         )
+
+
+class RestoreACopy(WizardTest):
+    """«Restaurar una copia»: the copies on a disk or in a folder, opened with their key, listed with the establishment
+    they are of, or refused with the reason. A test build's alone, until the wizard restores the copy it opened."""
+
+    KEY = "clave-inventada-de-las-copias"
+    PLACE: ClassVar[dict] = {"folder": "/srv/copias"}
+    NIGHTS = ("20261103_050000-nextcloud-aio", "20261102_050000-nextcloud-aio")
+
+    def setUp(self):
+        super().setUp()
+        self.browser = self.operator()
+        self.suite.test_build = True
+        self.suite.copies_key = self.KEY
+        self.suite.copies = {
+            "archives": 2,
+            "copies": [[name, size] for name, size in zip(self.NIGHTS, (3000, 2000))],
+            "address": NAME,
+            "code": "999001",
+        }
+        self.folder = self.register.parent / "copias"
+        self.folder.mkdir()
+        self.suite.copies_folders["/srv/copias"] = self.folder
+
+    def repository(self):
+        """AIO's repository in the copies' folder."""
+        repository = self.folder / copies.BORG
+        repository.mkdir()
+        (repository / "config").write_text("[repository]\nversion = 1\n")
+        return repository
+
+    def look(self, place=None, key=KEY):
+        return self.browser.request(
+            "POST", "/api/copies", {"place": place or self.PLACE, "key": key}
+        )
+
+    def refused(self, message, **asked):
+        """The look is refused with the message, and AIO is never asked to open the copies."""
+        status, body = self.look(**asked)
+        self.assertEqual((status, body), (400, {"error": message}))
+        self.assertEqual(self.suite.aio_tested, [])
+
+    def test_the_copies_are_listed_newest_first_with_their_size_and_establishment(self):
+        self.repository()
+        status, body = self.look()
+        self.assertEqual(status, 200, body)
+        self.assertEqual(
+            body["copies"],
+            [
+                {
+                    "archive": self.NIGHTS[0],
+                    "time": "2026-11-03T05:00:00Z",
+                    "size": 3000,
+                },
+                {
+                    "archive": self.NIGHTS[1],
+                    "time": "2026-11-02T05:00:00Z",
+                    "size": 2000,
+                },
+            ],
+        )
+        self.assertEqual(
+            (body["address"], body["centre"]["name"], body["centre"]["comuna"]),
+            (NAME, "Centro de Salud Familiar Los Castaños", "Santiago"),
+        )
+        self.assertEqual(self.suite.aio_tested, [(str(self.folder), self.KEY)])
+
+    def test_the_key_is_taken_without_the_spaces_around_it(self):
+        self.repository()
+        self.assertEqual(self.look(key=f" {self.KEY}\n")[0], 200)
+
+    def test_an_establishment_outside_the_register_is_shown_by_its_address_alone(self):
+        self.repository()
+        self.suite.copies["code"] = "999888"
+        body = self.look()[1]
+        self.assertEqual((body["address"], body["centre"]), (NAME, None))
+
+    def test_a_wrong_key_an_empty_folder_and_another_programs_backup_are_told_apart(
+        self,
+    ):
+        self.refused(copies.EMPTY)
+        (self.folder / "lost+found").mkdir()
+        self.refused(copies.EMPTY)
+        (self.folder / copies.BORG).mkdir()
+        self.refused(copies.EMPTY)
+        (self.folder / copies.BORG).rmdir()
+        (self.folder / "respaldo.tib").write_text("otro programa")
+        self.refused(copies.OTHER)
+        (self.repository() / "config").write_text("[otro]\n")
+        self.refused(copies.OTHER)
+        (self.folder / copies.BORG / "config").write_text("[repository]\n")
+        self.refused(copies.WRONG_KEY, key="otra-clave-inventada")
+        self.assertEqual(self.look()[0], 200)
+        self.assertEqual(
+            len({copies.EMPTY, copies.OTHER, copies.WRONG_KEY}), 3, "three reasons"
+        )
+
+    def test_what_borg_finds_is_the_suites_only_when_it_looks_like_it(self):
+        self.repository()
+        found = dict(self.suite.copies)
+        for message, changed in (
+            (copies.EMPTY, {"archives": 0, "copies": []}),
+            (copies.OTHER, {"copies": []}),
+            (copies.OTHER, {"address": None}),
+            (copies.OTHER, {"address": "a" * 254}),
+            (copies.OTHER, {"address": "<img src=x>"}),
+            (copies.OTHER, {"address": ["a"]}),
+            (copies.OTHER, {"code": None}),
+            (copies.OTHER, {"code": {"a": 1}}),
+        ):
+            self.suite.copies = {**found, **changed}
+            with self.subTest(changed):
+                self.refused(message)
+        self.suite.copies = {**found, "address": "a" * 253}
+        self.assertEqual(self.look()[0], 200)
+        self.suite.copies = {**found, "copies": [[self.NIGHTS[0], None]]}
+        self.assertIsNone(self.look()[1]["copies"][0]["size"])
+
+    def test_borgs_failures_other_than_the_key_say_whose_they_are(self):
+        self.repository()
+        for code, message in (
+            (15, copies.OTHER),
+            (42, copies.OTHER),
+            (1, copies.UNREADABLE),
+            (83, copies.UNREADABLE),
+        ):
+            self.suite.borg_code = code
+            self.refused(message)
+
+    def test_copies_in_use_are_refused_and_their_lock_stays(self):
+        repository = self.repository()
+        for lock, make in (
+            ("lock.exclusive", Path.mkdir),
+            ("aio-lockfile", Path.touch),
+        ):
+            make(repository / lock)
+            self.refused(copies.LOCKED)
+            self.assertTrue((repository / lock).exists(), "the wizard breaks no lock")
+            shutil.rmtree(repository)
+            repository = self.repository()
+        self.assertEqual(self.look()[0], 200)
+
+    def test_the_place_and_the_key_are_asked_for(self):
+        for place in (
+            {"folder": "srv/copias"},
+            {"folder": 3},
+            {"disk": ["a"]},
+            {"disk": "a", "folder": "/a"},
+            {"ssh": {}},
+            "/srv/copias",
+        ):
+            self.refused(copies.NO_PLACE, place=place)
+        for key in ("", "  ", None, 7):
+            self.refused(copies.NO_KEY, key=key)
+        self.assertEqual(self.suite.viewed, [])
+
+    def test_the_disks_offered_are_every_one_but_the_systems_with_why_not(self):
+        self.suite.found_disks += [
+            disk("copias", usb=True),
+            disk("win", filesystem="ntfs"),
+        ]
+        status, body = self.browser.get("/api/copies")
+        self.assertEqual((status, body["folder"]), (200, "/var/backups/aps-conecta"))
+        self.assertEqual(
+            {found["id"]: found["reasons"]["copies"] for found in body["disks"]},
+            {"copias": None, "win": "formato de Windows"},
+        )
+        self.refused(copies.UNFIT.format("formato de Windows"), place={"disk": "win"})
+        self.refused(copies.DISK_GONE, place={"disk": "otro"})
+        self.assertEqual(self.suite.viewed, [])
+        self.repository()
+        self.suite.copies_folders["copias"] = self.folder
+        self.assertEqual(self.look({"disk": "copias"})[0], 200)
+
+    def test_a_server_that_cannot_look_says_so_and_a_later_look_goes_on(self):
+        self.repository()
+        for part in ("aio", "aio-test"):
+            self.suite.down = {part}
+            status, body = self.look()
+            self.assertEqual((status, body), (503, {"error": copies.NOT_OPENED}))
+        self.suite.down = set()
+        self.assertEqual(self.look()[0], 200)
+
+    def test_one_look_at_a_time_and_the_address_waits_for_it(self):
+        self.repository()
+        self.browser.request("POST", "/api/centre", {"code": "999001"})
+        looking, go_on = threading.Event(), threading.Event()
+        read = self.suite.read_copies
+
+        def held(*asked):
+            looking.set()
+            go_on.wait(20)
+            return read(*asked)
+
+        with mock.patch.object(self.suite, "read_copies", held):
+            first = threading.Thread(target=self.look)
+            first.start()
+            self.assertTrue(looking.wait(20))
+            other = self.operator()
+            busy = (409, {"error": copies.BUSY})
+            asked = {"place": self.PLACE, "key": self.KEY}
+            self.assertEqual(other.request("POST", "/api/copies", asked), busy)
+            self.assertEqual(other.request("POST", "/api/address", {}), busy)
+            go_on.set()
+            first.join()
+        self.assertEqual(self.suite.claims, [])
+        self.assertEqual(self.browser.request("POST", "/api/address", {})[0], 200)
+
+    def test_a_server_with_its_address_opens_no_copies(self):
+        self.browser.request("POST", "/api/centre", {"code": "999001"})
+        self.browser.request("POST", "/api/address", {})
+        self.assertEqual(self.look(), (409, {"error": copies.STARTED}))
+        self.assertEqual(self.suite.viewed, [])
+
+    def test_the_key_stays_out_of_the_state_the_journal_and_every_answer(self):
+        self.repository()
+        said = io.StringIO()
+        with mock.patch("sys.stderr", said), mock.patch("sys.stdout", said):
+            answers = [self.look()]
+            self.suite.borg_code = 1
+            answers.append(self.look())
+            self.suite.borg_code, self.suite.down = 0, {"aio-test"}
+            answers.append(self.look())
+        self.assertEqual([status for status, _ in answers], [200, 400, 503])
+        kept = [file for file in self.state.rglob("*") if file.is_file()]
+        self.assertIn(self.state / "state.json", kept)
+        for text in (
+            said.getvalue(),
+            json.dumps(answers),
+            *(file.read_text(encoding="utf-8") for file in kept),
+        ):
+            self.assertNotIn(self.KEY, text)
+
+    def test_a_published_release_offers_no_copies(self):
+        self.assertTrue(self.browser.get("/api/state")[1]["copies"])
+        self.suite.test_build = False
+        self.assertFalse(self.browser.get("/api/state")[1]["copies"])
+        self.assertEqual(self.browser.get("/api/copies")[0], 404)
+        self.assertEqual(self.look()[0], 404)
+        self.assertEqual(self.suite.viewed, [])
+
+    def test_what_a_look_left_behind_goes_at_the_next_start_until_the_address(self):
+        closed = []
+        with mock.patch.object(
+            self.suite, "close_copies_view", lambda: closed.append("closed")
+        ):
+            self.stop()
+            self.start()
+            self.assertEqual(closed, ["closed"])
+            self.browser = self.operator()
+            self.browser.request("POST", "/api/centre", {"code": "999001"})
+            self.browser.request("POST", "/api/address", {})
+            self.assertEqual(closed, ["closed"] * 2, "«Dirección» makes sure again")
+            self.stop()
+            self.start()
+            self.assertEqual(closed, ["closed"] * 2)
+
+    def test_a_look_that_cannot_be_undone_holds_the_address_and_not_the_wizard(self):
+        self.browser.request("POST", "/api/centre", {"code": "999001"})
+        self.suite.down = {"copies-view"}
+        self.stop()
+        self.start()
+        self.browser = self.operator()
+        self.assertEqual(self.browser.request("POST", "/api/address", {})[0], 503)
+        self.assertEqual(self.suite.claims, [])
 
 
 class Resume(WizardTest):

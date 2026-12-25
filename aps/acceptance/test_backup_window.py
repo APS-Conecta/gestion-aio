@@ -15,13 +15,13 @@ def at(hour, minute):
 class BackupWindow(unittest.TestCase):
     def test_a_start_before_the_window_that_ends_before_it_starts_at_once(self):
         self.assertEqual(
-            backup_window.minutes_to_wait(at(4, 59)), 0
-        )  # 04:59 + 60 min ends 05:59
+            backup_window.minutes_to_wait(at(4, 39)), 0
+        )  # 04:39 + 80 min ends 05:59
 
     def test_a_start_before_the_window_whose_span_crosses_06_00_waits_for_its_end(self):
         self.assertEqual(
-            backup_window.minutes_to_wait(at(5, 0)), 90
-        )  # 05:00 + 60 min reaches 06:00
+            backup_window.minutes_to_wait(at(4, 40)), 110
+        )  # 04:40 + 80 min reaches 06:00
         self.assertEqual(backup_window.minutes_to_wait(at(5, 59)), 31)
 
     def test_a_start_inside_the_window_waits_for_its_end(self):
