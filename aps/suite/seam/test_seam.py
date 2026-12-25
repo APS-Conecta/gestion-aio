@@ -1166,7 +1166,48 @@ class AntivirusSeam(Seam):
         self.assertEqual(("success", ""), self.antivirus(self.STOPPED, enabled=""))
 
 
+class BrowserSeam(Seam):
+    """A test class whose tests also open the instance's pages in Chromium."""
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        playwright = cls.enterClassContext(sync_playwright())
+        cls.browser = playwright.chromium.launch()
+        cls.addClassCleanup(cls.browser.close)
+        cls.address = docker(
+            "inspect", "--format", "{{.NetworkSettings.Networks.bridge.IPAddress}}", cls.name,
+        ).strip()  # fmt: skip
+
+    def login_page(self):
+        """The login page in a browser of its own, with the configuration as it is at this moment."""
+        self.occ("config:system:set", "trusted_domains", "1", f"--value={self.address}")
+        self.reload_apache()
+        self.addCleanup(self.reload_apache)
+        page = self.browser.new_page()
+        self.addCleanup(page.close)
+        page.goto(f"http://{self.address}/index.php/login")
+        page.wait_for_selector("#password")
+        return page
+
+    def sign_in(self, page):
+        """A staff member signs in on the login page; their username."""
+        user = self.staff()
+        page.fill("#user", user)
+        page.fill("#password", self.passwords[user])
+        page.click("[data-login-form-submit]")
+        page.wait_for_url(lambda url: "/login" not in url)
+        return user
+
+
 THEMES = "/var/www/html/themes"
+BROWSER_TEXTS = SUITE.parent / "images/nextcloud/browser-texts.php"
+# What «Oficina» shows a person with no files, whose only kind of document here is the one of Nextcloud's Text.
+OFFICE_TEXTS = (
+    "Recientes: Documento de texto",
+    "Mis archivos",
+    "Elige «Todo» para ver todos los archivos a los que tienes acceso",
+)
 RELEASED = "/tmp/theme"  # in the container: the theme as the image ships it
 RELEASE = "1.2.3"  # the Suite release the theme is built for
 # The theming keys as the install hands them to the suite app, with colours of the test's own.
@@ -1212,7 +1253,7 @@ IMAGES = {
 }
 
 
-class ThemeSeam(Seam):
+class ThemeSeam(BrowserSeam):
     """The theme step, over the theme folder as the thin image's start places it."""
 
     @classmethod
@@ -1471,6 +1512,42 @@ class ThemeSeam(Seam):
             welcome and welcome[0].startswith("# Bienvenido/a a Talk"), welcome
         )
 
+    def test_an_override_never_hides_a_spanish_text_nextcloud_has_of_its_own(self):
+        """An override replaces a text that names Nextcloud or gives one Nextcloud lacks: once a new Nextcloud translates
+        that one, this names it, and it leaves aps/theme/texts.json. The apps the image lacks (custom_apps) are not read."""
+        texts = json.loads((SUITE.parent / "theme/texts.json").read_text())
+        self.assertIn("apps/office", list(texts))
+        for folder in [f for f in texts if not f.startswith("custom_apps/")]:
+            own = json.loads(self.shell(f"cat {folder}/l10n/es.json"))["translations"]
+            hidden = [
+                key
+                for key in texts[folder]
+                if key in own and "Nextcloud" not in str(own[key])
+            ]
+            with self.subTest(folder):
+                self.assertEqual([], hidden)
+
+    def test_the_new_file_menu_and_the_office_page_read_in_spanish(self):
+        self.brand_step()
+        docker("cp", str(BROWSER_TEXTS), f"{self.name}:/tmp/browser-texts.php")
+        self.shell("php /tmp/browser-texts.php")
+        apps = f"http://{self.address}/index.php/apps"
+        for language in ("es", "es_CL"):
+            page = self.login_page()
+            user = self.sign_in(page)
+            self.occ("user:setting", user, "core", "lang", language)
+            page.goto(f"{apps}/files/")
+            page.get_by_role("button", name="Nuevo", exact=True).click()
+            entries = page.get_by_role("menuitem")
+            entries.first.wait_for()
+            with self.subTest("Nuevo", language=language):
+                self.assertIn("Documento de texto", entries.all_inner_texts())
+            page.goto(f"{apps}/office/")
+            page.locator("#files-section-heading").wait_for()
+            shown = page.locator("main").inner_text().splitlines()
+            with self.subTest("Oficina", language=language):
+                self.assertEqual([], [t for t in OFFICE_TEXTS if t not in shown], shown)
+
     def test_everyones_personal_settings_link_the_source_code_and_its_licence(self):
         notice = (
             self.theme
@@ -1481,42 +1558,12 @@ class ThemeSeam(Seam):
         self.assertNotIn("nextcloud.com", notice)
 
 
-class SecuritySeam(Seam):
+class SecuritySeam(BrowserSeam):
     """What the security and sessions steps leave: the audit log, no «Recordarme» and no session ended by time."""
-
-    @classmethod
-    def setUpClass(cls):
-        super().setUpClass()
-        playwright = cls.enterClassContext(sync_playwright())
-        cls.browser = playwright.chromium.launch()
-        cls.addClassCleanup(cls.browser.close)
-        cls.address = docker(
-            "inspect", "--format", "{{.NetworkSettings.Networks.bridge.IPAddress}}", cls.name,
-        ).strip()  # fmt: skip
 
     def assert_nextclouds_own(self):
         """Neither session setting is in the configuration, so Nextcloud's own default applies to both."""
         self.assert_held(dict.fromkeys(TIMED))
-
-    def login_page(self):
-        """The login page in a browser of its own, with the configuration as it is at this moment."""
-        self.occ("config:system:set", "trusted_domains", "1", f"--value={self.address}")
-        self.reload_apache()
-        self.addCleanup(self.reload_apache)
-        page = self.browser.new_page()
-        self.addCleanup(page.close)
-        page.goto(f"http://{self.address}/index.php/login")
-        page.wait_for_selector("#password")
-        return page
-
-    def sign_in(self, page):
-        """A staff member signs in on the login page; their username."""
-        user = self.staff()
-        page.fill("#user", user)
-        page.fill("#password", self.passwords[user])
-        page.click("[data-login-form-submit]")
-        page.wait_for_url(lambda url: "/login" not in url)
-        return user
 
     def test_a_fresh_instance_gets_the_security_settings_and_nextclouds_own_sessions(
         self,

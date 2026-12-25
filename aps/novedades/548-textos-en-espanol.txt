@@ -1,0 +1,1 @@
+Novedades: En Archivos y en «Oficina», los textos que seguían en inglés están en español: «Documento de texto» en el menú «Nuevo», y «Mis archivos» y «Recientes» en «Oficina».
