@@ -3425,6 +3425,9 @@ TEAM_GROUPS = (
     "team-oirs",
     "team-estadistica-rem",
 )
+GPU_ONLY = next(
+    model for model in MODELS if model["model"] == "gemma4:12b"
+)  # the biggest of the list, which only a GPU runs
 # The 43 cargos by category, in order, as a SAPU names them: each cargo's group id and name.
 CARGOS = {
     "cat-jefaturas": {
@@ -6154,6 +6157,97 @@ class LocalAI(UpgradeTest):
         self.assertEqual(self.connector_model(), threaded(biggest["model"]))
         self.assertEqual(self.given_way(install), [])
         self.assertEqual(self.suite.apps[IA_APP]["off_list_model"], biggest["model"])
+
+    def test_a_gpu_that_ollama_does_not_use_leaves_ia_on_a_model_of_the_processors_list(
+        self,
+    ):
+        """Or one it does not answer with. The Model made for the card goes before the other's download, for the disk was
+        counted for one, and the log says what the card lacks."""
+        for placed, mute in (("none", ()), ("all", {threaded(GPU_ONLY["model"])})):
+            with self.subTest(placed):
+                self.setUp()
+                self.suite.found_gpu = nvidia(8)
+                self.suite.placed, self.suite.mute = placed, set(mute)
+                held = self.held_at_each_pull()
+                install = self.on(memory_gib=12)
+                self.assertEqual(held, [set(), set()])
+                self.assertEqual(self.steps(install)["IA"], ("green", None))
+                self.assertEqual(self.suite.pulls, [GPU_ONLY["model"], PIN["model"]])
+                self.assertEqual(self.connector_model(), threaded(PIN["model"]))
+                self.assertEqual(
+                    set(self.suite.pulled), {PIN["model"], threaded(PIN["model"])}
+                )
+                self.assertIn(self.unused_gpu(PIN), self.texts(install))
+
+    def test_a_pick_that_only_an_unused_gpu_holds_leaves_the_model_in_use(self):
+        self.suite.found_gpu = nvidia(8)
+        self.on(memory_gib=16, model=E4B["model"])
+        self.suite.placed = "none"
+        self.assertEqual(
+            self.browser.request("POST", "/api/ai", {"model": GPU_ONLY["model"]})[0],
+            200,
+        )
+        install = self.until("done")
+        self.assertEqual(self.steps(install)["IA"], ("green", None))
+        self.assertEqual(self.connector_model(), threaded(E4B["model"]))
+        self.assertEqual(set(self.suite.pulled), {E4B["model"], threaded(E4B["model"])})
+        self.assertIn(self.unused_gpu(E4B), self.texts(install))
+
+    def test_a_model_in_use_gives_way_at_an_upgrade_once_ollama_leaves_the_gpu(self):
+        self.suite.found_gpu = nvidia(8)
+        self.on(memory_gib=16)
+        self.assertEqual(self.connector_model(), threaded(GPU_ONLY["model"]))
+        self.suite.placed = "none"
+        held = self.held_at_each_pull()
+        install = self.closed_and_upgraded()
+        # the Model in use stays until the other one is there
+        self.assertEqual(held, [{GPU_ONLY["model"], threaded(GPU_ONLY["model"])}])
+        self.assertEqual(self.connector_model(), threaded(PIN["model"]))
+        self.assertEqual(set(self.suite.pulled), {PIN["model"], threaded(PIN["model"])})
+        self.assertIn(self.unused_gpu(PIN), self.texts(install))
+        self.assertEqual(len(self.given_way(install)), 1)
+
+    def test_one_lost_answer_at_an_upgrade_does_not_cost_the_model_in_use(self):
+        self.suite.found_gpu = nvidia(8)
+        self.on(memory_gib=16)
+        answer, lost = self.suite.answer, iter(["un tropiezo"])
+
+        def once_lost(model):
+            if reason := next(lost, None):
+                raise suite.Unreachable(reason)
+            answer(model)
+
+        self.suite.answer = once_lost
+        install = self.closed_and_upgraded()
+        self.assertEqual(self.connector_model(), threaded(GPU_ONLY["model"]))
+        self.assertEqual(self.suite.pulls, [GPU_ONLY["model"]])
+        self.assertNotIn(self.unused_gpu(PIN), self.texts(install))
+
+    def test_a_model_the_gpu_holds_in_part_or_the_processor_can_run_stays(self):
+        for placed, model in (("part", GPU_ONLY), ("none", E4B)):
+            with self.subTest(placed):
+                self.setUp()
+                self.suite.found_gpu, self.suite.placed = nvidia(8), placed
+                install = self.on(memory_gib=16, model=model["model"])
+                self.assertEqual(self.connector_model(), threaded(model["model"]))
+                self.assertEqual(self.suite.pulls, [model["model"]])
+                self.assertNotIn(self.unused_gpu(PIN), self.texts(install))
+
+    def held_at_each_pull(self):
+        """The Models Ollama holds as each download from here on begins."""
+        held, pull = [], self.suite.pull
+
+        def recorded(model, progress):
+            held.append(set(self.suite.pulled))
+            pull(model, progress)
+
+        self.suite.pull = recorded
+        return held
+
+    @staticmethod
+    def unused_gpu(left):
+        """The log's line once the Model that only the GPU holds gives way to `left`."""
+        return local_ai.UNUSED_GPU.format(GPU_ONLY["name"], left["name"])
 
     def test_a_model_off_the_list_gives_way_once_the_server_cannot_hold_it(self):
         self.on(memory_gib=16, model=E4B["model"])

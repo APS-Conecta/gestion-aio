@@ -173,7 +173,8 @@ engine serves it under a tag the suite builds from the Model's pin on the server
 thread count. A rerun or an upgrade keeps the Model the connector holds while the server can run it, also once the Model
 list no longer carries it. Only when the server cannot, or the engine no longer holds one that left the list, does the
 preselected one take its place, which the install log says: the old Model answers until the new one is downloaded and
-answers, and is deleted then.
+answers, and is deleted then. One fitted to the GPU alone also gives way when Ollama does not use the GPU, or it does
+not answer: to the Model in use when the processor can run it, and otherwise to E2B.
 
 **«IA» contract** (contrato de «IA»):
 what the «IA» step writes into «IA»'s app config at every run, for «IA»'s admin page and Off-hours runs:

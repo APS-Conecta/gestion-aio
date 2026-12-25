@@ -18,10 +18,11 @@ Speech model's cap when the memory rule runs it, on a server that reaches the mi
 x86_64 with AVX2, which the step refuses below naming the minimum; the bootstrap's own 6 GiB floor stays the least for
 the rest of the suite. The Model is one of the release's Model list in model.json, fitted to this server: the
 operator's pick of the ones «Revisar» offers — the fit rule's, which budgets speech first — or the preselected one,
-the biggest the GPU's memory holds, and E2B with no GPU or none it holds. It is pulled by its tag and kept only at its pinned
-digest, and the suite builds from it, under a tag of the server alone, the model the engine answers with: as many
-threads as the CPUs the suite may run on, which the engine's runner uses only when the model says so — it counts every
-CPU it can see otherwise, and no limit on its container changes what it counts. Nextcloud's OpenAI-compatible connector
+the biggest the GPU's memory holds, and E2B with no GPU or none it holds; one that only a GPU runs gives way when Ollama
+does not use the GPU. It is pulled by its tag and kept only at its pinned digest, and the suite builds from it, under a
+tag of the server alone, the model the engine answers with: as many threads as the CPUs the suite may run on, which the
+engine's runner uses only when the model says so — it counts every CPU it can see otherwise, and no limit on its
+container changes what it counts. Nextcloud's OpenAI-compatible connector
 (integration_openai, a store app outside the Suite manifest, which the step gets through `apps.ensure`) points at
 Ollama with that model and its chat endpoint on, a 900 s request timeout and max_tokens of 1000, so «IA»'s chunk size is
 predictable, and the Model's own connector settings, such as its thinking off, which would spend its tokens before it
@@ -125,7 +126,8 @@ MINIMUM_SERVER_GIB = 12
 WAIT = 2 * 60  # seconds Ollama may take to answer once its container started
 # What «Revisar» says the server offers the model, by the vendor of the GPU the suite port found.
 FOUND = {
-    "nvidia": "El servidor tiene una GPU NVIDIA con su NVIDIA Container Toolkit: «IA» la usará.",
+    "nvidia": "El servidor tiene una GPU NVIDIA con su NVIDIA Container Toolkit: «IA» intentará usarla y, si no puede, "
+    "usará el procesador.",
     "amd": "El servidor tiene una GPU AMD (sin probar): «IA» intentará usarla y, si no puede, usará el procesador.",
     "intel": "El servidor tiene una GPU Intel (sin probar): «IA» intentará usarla y, si no puede, usará el procesador.",
     "nvidia-unready": "El servidor tiene una GPU NVIDIA, pero le falta su controlador o el NVIDIA Container Toolkit: "
@@ -205,6 +207,10 @@ PLACES = {
     "none": "«IA»: el modelo corre en el procesador.",
     None: "«IA»: no se pudo comprobar si el modelo corre en la tarjeta gráfica o en el procesador.",
 }
+UNUSED_GPU = (
+    "«IA»: el modelo {} necesita la tarjeta gráfica y el motor no logra usarla: queda el modelo {}. Para usar el "
+    "primero, actualiza el controlador de la tarjeta y elígelo en la administración de «IA»."
+)
 
 
 def model_settings(model):
@@ -407,12 +413,26 @@ def served(context, hardware, models):
 
 
 def place(suite, model):
-    """Where the Model runs, as Ollama says once it is loaded; a card it cannot use, or no answer, never stops «IA»."""
+    """Where the Model runs, as Ollama says once it is loaded, by PLACES' keys: no answer stops nothing."""
     try:
-        suite.answer(model)
-        return PLACES[suite.on_gpu(model)]
+        suite.answer(threaded(model["model"]))
+        return suite.on_gpu(threaded(model["model"]))
     except Unreachable:
-        return PLACES[None]
+        return None
+
+
+def ready(context, model, models, cpus):
+    """The Model at its pinned digest and the one the suite builds from it, in Ollama: where that one runs. `models`
+    are the ones Ollama holds."""
+    suite = context.suite
+    if not pinned(models, model):
+        # Ollama pulls by tag alone (it refuses a digest): once it re-tags the model, a fresh install pulls another
+        # digest and stops here, MOVED, until a release moves the pin.
+        download(context, model)
+        if not pinned(suite.models(), model):
+            raise Unreachable(MOVED.format(model["model"]))
+    suite.derive(model["model"], cpus)
+    return place(suite, model)
 
 
 def room(model):
@@ -547,14 +567,23 @@ def run(context):
     if models is None:
         return [SILENT]
     model, before = served(context, hardware, models)
+    where = ready(context, model, models, hardware["cpus"])
+    if where is None:  # one lost answer is no proof that the GPU is not used
+        where = place(suite, model)
+    if (
+        where not in ("all", "part")
+        and model in MODELS
+        and model not in fitting(hardware, None)
+    ):
+        # Fitted to a GPU that Ollama does not use, so a server without one serves its own: the Model it had, or E2B.
+        fallback = chosen(hardware, None, before)
+        context.log(UNUSED_GPU.format(model["name"], fallback["name"]))
+        if model["model"] != before:  # its room on the disk is the other's
+            for tag in (threaded(model["model"]), model["model"]):
+                suite.remove_model(tag)
+        model, models, context.repick = fallback, suite.models(), False
+        where = ready(context, model, models, hardware["cpus"])
     gives_way = before not in (None, model["model"]) and not context.repick
-    if not pinned(models, model):
-        # Ollama pulls by tag alone (it refuses a digest): once it re-tags the model, a fresh install pulls another
-        # digest and stops here, MOVED, until a release moves the pin.
-        download(context, model)
-        if not pinned(suite.models(), model):
-            return [MOVED.format(model["model"])]
-    suite.derive(model["model"], hardware["cpus"])
     if gives_way:  # the old Model answers until the new one does
         suite.answer(threaded(model["model"]))
         context.log(GIVEN_WAY.format(before, model["model"]))
@@ -566,7 +595,7 @@ def run(context):
     context.log(
         (READY if wanted else READY_WITHOUT_SPEECH).format(model["model"])
     )  # the log at «Listo» names the Model, whether speech runs and where the Model does
-    context.log(place(suite, threaded(model["model"])))
+    context.log(PLACES[where])
     left = configure(suite, settings(model, wanted)) + app_config_differs(
         context, model
     )

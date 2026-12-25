@@ -1805,7 +1805,7 @@ class FakeSuite:
         # test may set, is the container's cgroup limit, which the port reads beside /proc/meminfo and the physical
         # pages and takes the least of
         self.found_gpu = None  # the dedicated GPU the server offers Ollama, as gpu() answers it, or None, the CPU
-        self.placed = "none"  # how much of the Model Ollama has on the GPU, as on_gpu() answers it, None unknown
+        self.placed = "all"  # how much of the Model Ollama has on a GPU it is given, as on_gpu() answers it, None unknown
         self.found_disks = [
             dict(self.SYSTEM_DISK)
         ]  # the server's disks, as the suite port reads them
@@ -2039,7 +2039,7 @@ class FakeSuite:
         self._ollama_answers()
         if self.placed is None:
             raise Unreachable(OLLAMA_FAILED.format(f"cargar el modelo {model}"))
-        return self.placed
+        return "none" if self.ollama["gpu"] in (None, "nvidia-unready") else self.placed
 
     def remove_model(self, model):
         self._ollama_answers()

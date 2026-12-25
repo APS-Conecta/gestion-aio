@@ -47,8 +47,10 @@ ruling of 2026-11-10, ADR 0002): the list is built from each Model's published r
   leaves out and which count as the CPU, by what the kernel says of them: an integrated AMD GPU has a sensor on the
   voltage it shares with the processor, and an integrated Intel one has a PCI address of its own.
 - What a server really does is read, not assumed: the step loads the Model, asks Ollama how much of it is in the GPU's
-  memory and says so in the log at «Listo». A GPU that Ollama cannot use, or no answer, never stops «IA». «Revisar» marks
-  AMD and Intel «sin probar» until a real card has run it, and names an NVIDIA card that lacks its driver or its toolkit.
+  memory and says so in the log at «Listo». A GPU that Ollama cannot use never stops «IA»: a Model fitted to the GPU
+  alone that Ollama leaves on the processor, or that does not answer, gives way to the Model in use when the list has it
+  for a server without a GPU, and otherwise to the one preselected there, and the log says why. «Revisar» marks AMD and
+  Intel «sin probar» until a real card has run it, and names an NVIDIA card that lacks its driver or its toolkit.
 - Qwen 3.5 9B and Gemma 4 12B are listed for GPU servers with no automated check and no label (the owner's ruling).
 
 ## Considered Options
@@ -57,7 +59,6 @@ ruling of 2026-11-10, ADR 0002): the list is built from each Model's published r
   Model only at its pinned digest; a moved tag is refused (#235, the spec's out-of-scope ruling).
 - Measuring each Model's accuracy or speed before listing it: rejected, the ruling of 2026-11-10 stands (ADR 0002):
   the bar no longer chooses the Model, and a Model's published requirements are all the list needs.
-
 - Ollama's ROCm image for AMD cards beside the standard one: rejected (#237). It adds a second engine, a list of AMD
   chips kept by hand and one more device the server must have. It can come back if a centre with an AMD card measures
   that Vulkan is too slow.
@@ -71,4 +72,4 @@ ruling of 2026-11-10, ADR 0002): the list is built from each Model's published r
 - Adding a Model costs no benchmark run: its published requirements land in the list, the pins gate watches its tag,
   and the fit rule offers it wherever the server holds it.
 - The wizard's disk check, its speech rule and the engine's memory cap now answer the Model list's needs, so a server
-  that reaches «IA»'s minimum always leaves the preselected Model its room.
+  that reaches «IA»'s minimum always leaves the preselected Model its room, in its own memory or in the GPU's (#237).
