@@ -39,7 +39,8 @@ from browser import (
     server_setting,
     suite_name,
 )
-from steps.theme import HELP, THEME
+
+from brand import HELP, THEME
 
 MASTER = "nextcloud-aio-mastercontainer"
 OURS = "ghcr.io/aps-conecta/gestion-"

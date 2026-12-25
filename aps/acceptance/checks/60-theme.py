@@ -51,12 +51,13 @@ from browser import (
     suite_name,
 )
 from playwright.sync_api import Error
-from steps.theme import HELP, PLACED, SUITE, THEME
 from steps.welcome import APP, DASHBOARD, GREETING
 
 import brand
+from brand import HELP, SUITE, THEME
 
 PERSON = "tema-prueba"
+PLACED = f"/var/www/html/themes/{THEME}"
 WINDOW = {"viewport": {"width": 1280, "height": 900}, "locale": "es-CL"}
 NAMED_FROM = 601  # px: the narrowest window whose top bar names the establishment
 NOTHING = (

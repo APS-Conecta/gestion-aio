@@ -1,0 +1,1 @@
+Administración: Cada actualización vuelve a poner el nombre, los colores y el logo de APS Conecta Gestión, y mantiene el nombre que tu establecimiento muestra al iniciar sesión y en la barra superior.
