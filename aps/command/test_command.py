@@ -5,7 +5,6 @@ mastercontainer's image, with `docker`, `php`, `curl`, `df`, `id` and `sleep` fa
 server's own disk tools too. The fake server is one JSON file the fakes read and change; its disks are plain files. The
 mastercontainer runs AIO's stop and start of the suite, and its own boot service beside them."""
 
-import fcntl
 import json
 import os
 import re
@@ -599,15 +598,15 @@ until [ -e {self.dir}/go ]; do /bin/sleep 0.01; done""",
         self,
     ):
         (self.dir / "go").touch()
-        self.server["boots"] = self.service
+        done = self.dir / "done"
+        self.server["boots"] = ["sh", "-c", f'"$@"; touch {done}', "sh", *self.service]
         code, out, changes = self.command("s\n")
         self.assertEqual(
             (code, changes), (0, [f"{CRON}{name}" for name in self.AGAIN]), out
         )
+        self.until(done.exists)
         log = self.dir / "boot.log"
         self.assertIn("Waiting for the suite's other start", log.read_text())
-        with (self.dir / "suite-back.sh").open() as lock:
-            fcntl.flock(lock, fcntl.LOCK_EX)  # once the service is done
         self.assertEqual(self.steps(), [])
 
     def test_a_start_that_was_killed_half_way_holds_nobody(self):
