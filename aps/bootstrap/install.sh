@@ -170,10 +170,11 @@ install_docker() {
   apt_install docker-ce docker-ce-cli containerd.io
 }
 
-unpack() {
+unpack() { # [<a file the bundle's folder carries from the moment it is in place>]
   rm -rf "$INSTALL_DIR.new"
   mkdir -p "$INSTALL_DIR.new"
   tar -xzf "$WORK_DIR/gestion-aio-$RELEASE_TAG.tar.gz" -C "$INSTALL_DIR.new"
+  [ -z "${1:-}" ] || touch "$INSTALL_DIR.new/$1"
   rm -rf "$INSTALL_DIR"
   mv "$INSTALL_DIR.new" "$INSTALL_DIR"
 }
@@ -198,7 +199,7 @@ upgrade_server() {
   fi
   if [ "$(cat "$INSTALL_DIR/VERSION" 2>/dev/null || true)" != "$RELEASE_TAG" ]; then
     fetch_and_verify
-    unpack
+    unpack "${UPGRADING##*/}"
   fi
   touch "$UPGRADING"
   start_mastercontainer keep

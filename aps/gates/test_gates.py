@@ -10,6 +10,7 @@ import re
 import runpy
 import shlex
 import shutil
+import signal
 import subprocess
 import sys
 import tarfile
@@ -2944,6 +2945,31 @@ class BootstrapRefusals(unittest.TestCase):
                     [c for c in calls if c in (ran, disable)], [ran, disable], out
                 )
                 self.assertFalse(timer.exists(), out)
+
+    def test_an_upgrade_cut_right_after_its_bundle_is_in_place_is_retaken(self):
+        self.bootstrap(
+            {self.INSPECT: (0, "nextcloud/all-in-one:latest")},
+            holds=(("VERSION", "v1.0.0\n"),),
+            served=True,
+        )  # refused: it only makes the server
+        answers = {
+            self.INSPECT: (0, f"{self.IMAGE}:{self.CHANNEL}"),
+            **self.upgrade_answers(self.RUN, (0, "")),
+        }
+        cut = self.server / "bin" / "mv"
+        cut.write_text(
+            f'#!/bin/sh\n{shutil.which("mv")} "$@"\nkill -9 $PPID\n', encoding="utf-8"
+        )
+        cut.chmod(0o755)
+        code, out, _calls, _made = self.run_again(answers)
+        self.assertEqual(code, -signal.SIGKILL, out)
+        cut.unlink()
+        _code, out, calls, _made = self.run_again(answers)
+        self.assertIn(
+            f"python3 {self.server}/gestion/provisionador/provisionador.py upgrade",
+            calls,
+            out,
+        )
 
     def started(self, files=None, command=("install.sh",)):
         """The `docker run` calls of a mastercontainer start, through an upgrade the bootstrap cut short or through
