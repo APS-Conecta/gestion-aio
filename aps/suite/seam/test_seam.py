@@ -340,13 +340,15 @@ class Seam(unittest.TestCase):
             f" && cp -a {FRESH}/config.php config/ && cp -a {FRESH}/nextcloud.db* data/",
         )  # fmt: skip
 
-    def put_back(self):
-        """The settings Nextcloud's log says the suite put back, each entry with its time, in name order."""
-        log = docker(
+    def log(self):
+        return docker(
             "exec", self.name, "sh", "-c", "cat data/nextcloud.log 2>/dev/null; true"
         )
+
+    def put_back(self):
+        """The settings Nextcloud's log says the suite put back, each entry with its time, in name order."""
         said = []
-        for entry in map(json.loads, log.splitlines()):
+        for entry in map(json.loads, self.log().splitlines()):
             if found := re.match("La suite volvió a poner «(.*?)»", entry["message"]):
                 self.assertTrue(entry["time"])
                 said.append(found[1])
@@ -1591,6 +1593,95 @@ class SecuritySeam(Seam):
             f'Login successful: \\"{user}\\"',
             docker("exec", self.name, "cat", "data/audit.log"),
         )
+
+
+FILES_PROVIDER = "files_fulltextsearch"  # full-text search's provider of files
+TEAM_FOLDERS = f"{FILES_PROVIDER}/files_group_folders"  # its option, off as it ships
+JOB = "OCA\\ApsSuite\\BackgroundJob\\IndexTeamFolders"
+FAILED = "Error while running background job"  # what Nextcloud's log says of a job that throws
+
+
+class TeamFolderSearchSeam(Seam):
+    """The index of the team folders' documents, with the store's Groupfolders and the stand-in for full-text search."""
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        # Docker made the folder for the apps it mounts, as root.
+        docker("exec", cls.name, "chown", "www-data", "custom_apps")
+        cls.occ("app:install", "groupfolders")
+
+    def setUp(self):
+        """A server as an earlier release left it: a folder that a group works in, and the option saved as off."""
+        super().setUp()
+        docker("exec", self.name, "rm", "-rf", "data/__groupfolders")
+        self.occ("app:enable", SEARCH_APP, "groupfolders")
+        self.occ("config:app:set", FILES_PROVIDER, "installed_version", "--value=1.0.0")
+        self.folders(False)
+        self.occ("group:add", "norte")
+        self.folder = self.occ("groupfolders:create", "Sector Norte").strip()
+        self.occ("groupfolders:group", self.folder, "norte", "read")
+
+    def folders(self, on):
+        app, key = TEAM_FOLDERS.split("/")
+        self.occ(
+            "config:app:set", app, key, "--type=boolean", f"--value={str(on).lower()}"
+        )
+
+    def runs_after_a_tick(self):
+        """How many times the index command ran once the suite app's job, run at once, ended."""
+        jobs = json.loads(self.occ("background-job:list", "--output=json"))
+        for job in jobs:
+            if job["class"] == JOB:
+                self.occ(
+                    "background-job:execute", "--force-execute", job["id"], check=False
+                )
+        return self.indexed()
+
+    def test_an_update_turns_the_team_folders_on_and_a_job_indexes_them_once(self):
+        self.release()
+        self.assert_held({TEAM_FOLDERS: True})
+        self.assertEqual(0, self.indexed(), "the update does not wait for the index")
+        self.assertEqual([1, 1], [self.runs_after_a_tick() for _ in range(2)])
+
+    def test_a_new_version_of_the_files_provider_is_indexed_once(self):
+        self.release()
+        self.runs_after_a_tick()
+        self.occ("config:app:set", FILES_PROVIDER, "installed_version", "--value=1.0.1")
+        self.assertEqual([2, 2], [self.runs_after_a_tick() for _ in range(2)])
+
+    def test_a_group_given_a_folder_or_taken_from_it_is_indexed_once(self):
+        self.release()
+        self.runs_after_a_tick()
+        self.occ("group:add", "sur")
+        self.occ("groupfolders:group", self.folder, "sur", "read")
+        self.assertEqual([2, 2], [self.runs_after_a_tick() for _ in range(2)])
+        self.occ("groupfolders:group", self.folder, "sur", "--delete")
+        self.assertEqual([3, 3], [self.runs_after_a_tick() for _ in range(2)])
+
+    def test_an_index_that_fails_runs_again(self):
+        self.release()
+        # The stand-in cannot write its line in a folder.
+        docker("exec", self.name, "mkdir", INDEX_RUNS)
+        self.runs_after_a_tick()
+        self.assertIn(FAILED, self.log())
+        docker("exec", self.name, "rmdir", INDEX_RUNS)
+        self.assertEqual(1, self.runs_after_a_tick())
+
+    def test_the_job_waits_for_the_search_and_for_groupfolders(self):
+        self.release()
+        for app in (SEARCH_APP, "groupfolders"):
+            self.occ("app:disable", app)
+            self.assertEqual(0, self.runs_after_a_tick(), app)
+            self.assertNotIn(FAILED, self.log(), app)
+            self.occ("app:enable", app)
+        self.assertEqual(1, self.runs_after_a_tick())
+
+    def test_an_administrator_who_turns_the_team_folders_off_keeps_them_off(self):
+        self.release()
+        self.folders(False)
+        self.release()
+        self.assert_held({TEAM_FOLDERS: False})
 
 
 if __name__ == "__main__":
