@@ -39,7 +39,8 @@ The Nextcloud app of this repo (aps/suite), built into our thin Nextcloud image 
 administrator reaches it; its OCS API reports the Suite release's version. Its admin section is «Administración de la
 suite», where an administrator manages the suite in one place. A step of it that fails holds back no other: the wizard
 names it, Nextcloud's «Vista general» shows it to an administrator, and it runs again at the next update or with
-«Reintentar».
+«Reintentar». «Vista general» also warns an administrator when ClamAV is on by AIO's switch and the antivirus app is off
+or ClamAV does not answer.
 
 **Suite answers**:
 What the install wizard hands to the Suite app as its app configuration before the Suite app's pending steps run, one
