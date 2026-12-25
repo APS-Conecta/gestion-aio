@@ -782,6 +782,23 @@ class Gpu(unittest.TestCase):
         )
 
 
+class Notice(unittest.TestCase):
+    """What the port tells the suite's administrators."""
+
+    def test_it_goes_through_aio_s_script_for_administrators_in_nextcloud_s_container(
+        self,
+    ):
+        port = suite.Suite.__new__(suite.Suite)
+        done = subprocess.CompletedProcess([], 0, "", "")
+        with mock.patch.object(suite.subprocess, "run", return_value=done) as ran:
+            port.notify("Asunto", "Un mensaje.")
+        command = ran.call_args.args[0]
+        self.assertEqual(
+            command[command.index(suite.NEXTCLOUD) + 1 :],
+            ["bash", "/notify.sh", "Asunto", "Un mensaje."],
+        )
+
+
 class WhereTheModelRuns(unittest.TestCase):
     """How much of a Model Ollama has on the GPU, from its API's list of loaded ones."""
 
