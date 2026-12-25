@@ -329,6 +329,24 @@ class SuiteSeam(unittest.TestCase):
             "es_ES", self.occ("config:system:get", "default_locale").strip()
         )
 
+    def test_a_fresh_instance_gets_the_security_settings(self):
+        self.occ("app:disable", "admin_audit")
+        self.occ("aps_suite:steps")
+        self.assertEqual(
+            ["0", "900", "false"],
+            [
+                self.occ("config:system:get", key).strip()
+                for key in (
+                    "remember_login_cookie_lifetime",
+                    "session_lifetime",
+                    "session_keepalive",
+                )
+            ],
+        )
+        self.assertIn(
+            "admin_audit", json.loads(self.occ("app:list", "--output=json"))["enabled"]
+        )
+
     def test_an_untouched_instance_moves_to_a_newer_default(self):
         self.occ("aps_suite:steps")
         self.release("0002-newer")
@@ -352,6 +370,7 @@ class SuiteSeam(unittest.TestCase):
             [
                 "0001-timezone",
                 "0002-jobs",
+                "0002-security",
                 "0003-menu",
                 "0004-office",
                 "0005-antivirus",

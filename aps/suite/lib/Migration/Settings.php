@@ -7,6 +7,7 @@ declare(strict_types=1);
 
 namespace OCA\ApsSuite\Migration;
 
+use OC\Installer;
 use OCP\App\IAppManager;
 use OCP\IAppConfig;
 use OCP\ICertificateManager;
@@ -25,6 +26,7 @@ class Settings {
 		private IAppConfig $appConfig,
 		private IAppManager $apps,
 		private ICertificateManager $certificates,
+		private Installer $installer,
 	) {
 	}
 
@@ -78,5 +80,11 @@ class Settings {
 			}
 		}
 		$this->certificates->addCertificate($pem, $name);
+	}
+
+	public function enableApp(string $app): void {
+		// What `occ app:enable` does: a shipped app that was never enabled has no installed version until installApp.
+		$this->installer->installApp($app);
+		$this->apps->enableApp($app);
 	}
 }
