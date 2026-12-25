@@ -2262,6 +2262,10 @@ class CiQueueGate(unittest.TestCase):
                 f"{job}'s longest waits and its run leave half an hour for its other steps",
             )
             rounds = every[waits]["text"]
+            if waits == "turn":
+                self.assertIn(
+                    "if: env.TEST_BUILD == 'true'", rounds, "a release takes no turn"
+                )
             self.assertIn("max-parallel: 1", rounds)
             self.assertIn("round: [1, 2, 3, 4]", rounds)
             run = re.search(
@@ -2369,7 +2373,7 @@ class CiQueueGate(unittest.TestCase):
     def test_a_release_queuing_on_the_ci_deployment_fails(self):
         needle = (
             "if: env.TEST_BUILD == 'true'\n"
-            "        timeout-minutes: 60 # the turn job took it: this waits only when that turn expired\n"
+            "        timeout-minutes: 60 # the turn job took it: this waits only when that turn expired or this job alone is re-run\n"
             "        env:\n"
             "          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}\n"
             '        run: aps/name-service/queue.sh take "$JOB" 200'

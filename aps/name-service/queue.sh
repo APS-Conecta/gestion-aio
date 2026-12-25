@@ -50,7 +50,7 @@ case "$1" in
         409)
           held="$(jq -r '.holder // "an unknown run"' "$answer" 2> /dev/null || echo 'an unknown run')"
           expires="$(jq -r '.until // 0' "$answer" 2> /dev/null || echo 0)"
-          echo "this run waits for its CI queue turn behind $held (which has it until $(date -u --date="@$((expires / 1000))" '+%H:%M' 2> /dev/null || echo '?') UTC)"
+          echo "this run waits for its CI queue turn behind $held (whose turn or place ends at $(date -u --date="@$((expires / 1000))" '+%H:%M' 2> /dev/null || echo '?') UTC)"
           ;;
         *)
           echo "::error::the CI name service answered $code: $(cat "$answer")"
