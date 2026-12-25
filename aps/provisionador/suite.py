@@ -1084,8 +1084,8 @@ class Suite:
         """The dedicated GPU of this server that the engine is given, as its vendor and its own memory in GiB, which
         the Models are sized to, 0 when it cannot be read: "nvidia" for one that Docker reaches, "amd" or "intel" for
         one with a render device, which the bootstrap hands to AIO, and "nvidia-unready" for an NVIDIA card that
-        Docker does not reach, which the engine goes without. None for no such card: the CPU, integrated graphics
-        included. Whether Ollama uses the one it is given is its own to decide."""
+        Docker does not reach, for which AIO's NVIDIA switch stays off. None for no such card: the CPU, integrated
+        graphics included. Whether Ollama uses the one it is given is its own to decide."""
         if nvidia_ready():
             return {"vendor": "nvidia", "memory_gib": nvidia_memory_gib()}
         if found := list(dedicated_gpus()):

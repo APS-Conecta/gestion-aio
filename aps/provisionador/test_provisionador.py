@@ -5633,7 +5633,8 @@ class LocalAI(UpgradeTest):
             (intel(), "una GPU Intel (sin probar)"),
             (
                 {"vendor": "nvidia-unready", "memory_gib": 0},
-                "una GPU NVIDIA, pero le falta su controlador o el NVIDIA Container Toolkit",
+                # may: the kernel's own driver gives the engine a render device all the same
+                "pero le falta su controlador o el NVIDIA Container Toolkit: sin eso, «IA» puede quedar en el procesador",
             ),
         ):
             self.suite.found_gpu = gpu

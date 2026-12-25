@@ -131,7 +131,7 @@ FOUND = {
     "amd": "El servidor tiene una GPU AMD (sin probar): «IA» intentará usarla y, si no puede, usará el procesador.",
     "intel": "El servidor tiene una GPU Intel (sin probar): «IA» intentará usarla y, si no puede, usará el procesador.",
     "nvidia-unready": "El servidor tiene una GPU NVIDIA, pero le falta su controlador o el NVIDIA Container Toolkit: "
-    "«IA» usará el procesador y responderá más lento.",
+    "sin eso, «IA» puede quedar en el procesador y responder más lento.",
     None: "El servidor no tiene ninguna GPU que «IA» pueda usar: usará el procesador y responderá más lento.",
 }
 
