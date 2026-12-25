@@ -21,12 +21,11 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from browser import chromium, fonts, machine, suite_name, tls
+from browser import NIGHT, chromium, fonts, machine, suite_name, tls
 from playwright.sync_api import Error
 
 evidence = Path(os.environ["EVIDENCE"])
 suite = f"https://{suite_name()}"
-NIGHT = "sudo docker exec --env DAILY_BACKUP=1 --env START_CONTAINERS=1 nextcloud-aio-mastercontainer /daily-backup.sh"
 NEXTCLOUD = "nextcloud-aio-nextcloud"
 MAINTENANCE = "En mantenimiento"
 FAILED = "La suite no pudo volver a iniciar"

@@ -1,0 +1,1 @@
+Administración: Si un ajuste de la suite falla durante una actualización, los demás se aplican igual. Lo ves en Configuraciones de administración → Vista general, con el motivo, y la suite vuelve a intentarlo en su próxima actualización.
