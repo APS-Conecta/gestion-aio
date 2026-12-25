@@ -45,11 +45,13 @@ names it, Nextcloud's «Vista general» shows it to an administrator, and it run
 What the install wizard hands to the Suite app as its app configuration before the Suite app's pending steps run, one
 key each: `timezone`; the «Centro» answers `centre_code` (the DEIS code), `centre_type` (the register's type),
 `centre_comuna_cut` (the comuna's CUT) and `centre_short_name`; `address`, the Dirección; `teams`, the teams declared on
-«Equipos», and `components`, the Components turned on by AIO's switch, both as JSON; `menu_color`, the brand's dark
-violet; and, at an upgrade, `search_index`, `built`: the server has its first search index. The establishment step
-(`0009-establishment`) turns the «Centro» answers into Estadística's `deis_code`, `establishment_type` and `comuna_cut`
-and Recursos Humanos' `establishment`, and keeps what an administrator changed afterwards. A server whose install handed
-over no «Centro» keeps the settings it holds.
+«Equipos», each with its Team group's id, and `components`, the Components turned on by AIO's switch, both as JSON;
+`menu_color`, the brand's dark violet; and, at an upgrade, `search_index`, `built`: the server has its first search
+index. The establishment step (`0009-establishment`) turns the «Centro» answers into Estadística's `deis_code`,
+`establishment_type` and `comuna_cut` and Recursos Humanos' `establishment`, and keeps what an administrator changed
+afterwards. The groups step (`0011-groups`) runs every time: it makes each group that is missing, the fixed ones of
+`aps/suite/lib/groups.json` and the Team groups of `teams`, and keeps a group name an administrator changed. A server
+whose install handed over no «Centro» keeps the settings and the groups it holds.
 
 **Release candidate** (candidata):
 A Suite release before its clean-machine acceptance run: a pre-release under its version, never «Latest». It becomes the
@@ -77,9 +79,10 @@ The night hour AIO's backup time sets, 02:00 Chile time by default, in which the
 restart happen. An administrator moves it in «Administración de la suite».
 
 **En mantenimiento**:
-The branded page our Caddy front shows, with the expected return time, while the suite is stopped in the ventana
-nocturna. If the suite does not answer after the window, it shows «La suite no pudo volver a iniciar» and points to AIO's
-emergency door.
+The branded page our Caddy front shows while the suite is stopped. It follows the state the server's night leaves it: in
+the ventana nocturna, the expected return time; while the night restarts a suite that did not come back, which it does
+once, that it is restarting; after that, «La suite no pudo volver a iniciar» with the Repair command for whoever
+administers it. With the suite down for another reason it promises no hour.
 
 **Mi equipo**:
 The Suite app's page where a jefatura manages only their own team, without being a Nextcloud administrator.
@@ -109,7 +112,8 @@ backup are well, and offers a restart. With `disco` it prepares a new Backup dis
 what it runs ships in the mastercontainer's image.
 
 **Provisionador**:
-The single web wizard that runs the install, opened through the one-time link.
+The single web wizard that runs the install, opened through the one-time link. A test build's first asks «Instalación
+nueva» or «Restaurar una copia»; a published release's does not, until the wizard restores the copy it opens.
 
 **One-time link**:
 The link the bootstrap prints. Its secret opens a Provisionador session until the wizard closes.
@@ -145,6 +149,12 @@ Recovery sheet was downloaded; then the wizard closes.
 **Recovery sheet** (hoja de recuperación):
 One printable page with the suite's address, where the Backup destination is and the key that opens the copies, and no
 account or other secret. «Listo» is finished at a first install only once it was downloaded.
+
+**Copies view** (vista de las copias):
+What the wizard opens on «Restaurar una copia», before the server has its Dirección: another server's Backup destination,
+on a connected disk or in a folder, read-only under a layer that takes what Borg writes. The wizard reads the dates, the
+sizes and the establishment there and has AIO test the copies. It refuses copies in use and breaks no lock. When the look
+ends, or the Provisionador starts again after one cut short, nothing of it stays: no mount, no container, no key.
 
 **Component** (componente):
 An optional AIO container the suite runs, switched on with AIO's own switch: Talk, Euro-Office, Imaginary, ClamAV and

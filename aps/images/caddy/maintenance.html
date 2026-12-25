@@ -2,8 +2,11 @@
 <!-- SPDX-FileCopyrightText: 2026 APS Conecta
      SPDX-License-Identifier: AGPL-3.0-or-later -->
 <!-- The page this suite's Caddy answers with while the suite behind it is down (maintenance.sed). It reads the brand
-     token file and fonts the image carries beside it. The first time a browser sees it, it counts WINDOW minutes to the
-     expected return; after that it says the suite could not start again. -->
+     token file and fonts the image carries beside it, and the state the server's night leaves beside them
+     (Containers/mastercontainer/suite-back.sh): night, restarting or failed, since a time of the server's clock. It
+     counts with that clock alone, which the answer's Date header gives, and writes the hour in the browser's time zone.
+     With no state, or one of a night long over, the suite is down for
+     another reason. -->
 <html lang="es-CL">
 <head>
   <meta charset="utf-8">
@@ -16,54 +19,62 @@
     main { max-width: 34rem; margin: 1.5rem; padding: 2rem; background: var(--aps-paper);
            border: 1px solid var(--aps-border); border-top: 0.375rem solid var(--aps-violet); border-radius: 0.5rem; }
     h1 { margin-top: 0; color: var(--aps-violet-dark); font-family: var(--aps-font-display); }
-    [data-state=failed] h1 { color: var(--aps-error-text); }
+    #failed h1 { color: var(--aps-error-text); }
     p { line-height: 1.5; }
+    code { display: block; margin: 0.75rem 0; padding: 0.75rem 1rem; background: var(--aps-canvas);
+           border-radius: 0.375rem; font-size: 1.125rem; }
     .muted { color: var(--aps-muted); }
     [hidden] { display: none; }
   </style>
 </head>
 <body>
-  <main id="maintenance">
+  <main id="night" hidden>
     <h1>En mantenimiento</h1>
-    <p>La suite se está actualizando y respaldando, como cada noche. Volverá a estar disponible hacia las
+    <p id="on-time">La suite se está actualizando y respaldando, como cada noche. Volverá a estar disponible hacia las
       <strong id="back"></strong>.</p>
+    <p id="late">La suite se está actualizando y respaldando, y esta vez tarda más de lo habitual. Volverá en cuanto
+      termine.</p>
+    <p id="restarting">La suite no respondió después del mantenimiento de la noche, así que el servidor la está
+      reiniciando. Puede tardar varios minutos.</p>
     <p class="muted">Esta página se actualiza sola: no necesitas hacer nada.</p>
   </main>
-  <main id="failed" data-state="failed" hidden>
+  <main id="failed" hidden>
     <h1>La suite no pudo volver a iniciar</h1>
-    <p>Si eres administrador, abre la puerta de emergencia de AIO en
-      <a id="aio" href="#"></a> con la frase de contraseña de AIO y revisa qué contenedor no inició.</p>
-    <p class="muted">Si no eres administrador, avísale: la suite no responde aún.</p>
+    <p>El servidor ya la reinició una vez y sigue sin responder.</p>
+    <p><strong>Si administras la suite</strong>, ejecuta este comando en el servidor. Te dice qué falla y te ayuda a
+      repararla: <code>sudo aps-conecta</code></p>
+    <p><strong>Si no la administras</strong>, avísale a quien lo hace: la suite no volverá sola.</p>
+  </main>
+  <main id="down" hidden>
+    <h1>La suite no está disponible</h1>
+    <p>No responde en este momento. Si se está iniciando, volverá en unos minutos y esta página se actualizará sola.</p>
+    <p><strong>Si administras la suite</strong> y sigue así, ejecuta este comando en el servidor. Te dice qué falla y te
+      ayuda a repararla: <code>sudo aps-conecta</code></p>
+    <p><strong>Si no la administras</strong> y sigue así, avísale a quien lo hace.</p>
   </main>
   <script>
-    const WINDOW = 45 * 60 * 1000;
-    const KEY = "aps-maintenance-since";
-    const since = Number(sessionStorage.getItem(KEY)) || Date.now();
-    sessionStorage.setItem(KEY, since);
-    document.getElementById("back").textContent = new Date(since + WINDOW)
-      .toLocaleTimeString("es-CL", { hour: "2-digit", minute: "2-digit" });
-    const aio = `https://${location.hostname}:8080`;
-    const link = document.getElementById("aio");
-    link.href = aio;
-    link.textContent = aio;
-    const show = () => {
-      const failed = Date.now() - since >= WINDOW;
-      document.getElementById("maintenance").hidden = failed;
-      document.getElementById("failed").hidden = !failed;
+    const WINDOW = 45 * 60 * 1000; // a night's usual length
+    const OVER = 6 * 60 * 60 * 1000; // a night that never said how it ended is no longer news
+    const show = (shown, ids) => ids.forEach((id) => { document.getElementById(id).hidden = id !== shown; });
+    let night = null; // the state, kept through a failed request
+    const look = async () => {
+      const answer = await fetch("/aps-night.json", { cache: "no-store" }).catch(() => null);
+      // The suite is back when the address answers with something other than this page and its files.
+      if (answer && !answer.headers.has("x-aps-maintenance")) return location.reload();
+      if (answer) night = await answer.json().catch(() => null);
+      if (night && answer) {
+        const since = night.since * 1000;
+        const back = since + WINDOW;
+        const now = Date.parse(answer.headers.get("date"));
+        document.getElementById("back").textContent = new Date(back)
+          .toLocaleTimeString("es-CL", { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+        show(night.state === "night" ? now >= back ? "late" : "on-time" : "restarting", ["on-time", "late", "restarting"]);
+        if (night.state !== "failed" && now - since >= OVER) night = null;
+      }
+      show(!night ? "down" : night.state === "failed" ? "failed" : "night", ["night", "failed", "down"]);
     };
-    // The suite is back when the address answers with something other than this page.
-    const poll = async () => {
-      show();
-      try {
-        const answer = await fetch("/", { cache: "no-store" });
-        if (!answer.headers.has("x-aps-maintenance")) {
-          sessionStorage.removeItem(KEY);
-          location.reload();
-        }
-      } catch { /* still down */ }
-    };
-    show();
-    setInterval(poll, 15000);
+    look();
+    setInterval(look, 15000);
   </script>
 </body>
 </html>

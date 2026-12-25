@@ -15,8 +15,9 @@ use Psr\Log\LoggerInterface;
 /**
  * Runs the pending steps of lib/Steps in file-name order: each file returns a function of Settings. The ids of the
  * steps run are kept, so a first install runs every step and a server behind runs those it has not run. A step that
- * answers false is not ready (its app or its answer is not there yet): it stays pending and the later steps go on. So
- * does a step that throws, which is also logged and kept in FAILED, one sentence each, until the next run.
+ * answers false stays pending and the later steps go on: it is not ready (its app or its answer is not there yet), or
+ * it must run every time, as the groups step does. So does a step that throws, which is also logged and kept in FAILED,
+ * one sentence each, until the next run.
  */
 class Steps implements IRepairStep {
 	public const FAILED = 'failed';
