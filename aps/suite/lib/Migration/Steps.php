@@ -14,7 +14,8 @@ use OCP\Migration\IRepairStep;
 /**
  * Runs the pending steps of lib/Steps in file-name order: each file returns a function of Settings. The ids of the
  * steps run are kept, so a first install runs every step and a server behind runs those it has not run. A step that
- * answers false is not ready (its app or its answer is not there yet): it stays pending and the later steps go on.
+ * answers false stays pending and the later steps go on: it is not ready (its app or its answer is not there yet), or
+ * it must run every time, as the groups step does.
  */
 class Steps implements IRepairStep {
 	public function __construct(

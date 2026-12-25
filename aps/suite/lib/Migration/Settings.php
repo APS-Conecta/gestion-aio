@@ -48,7 +48,9 @@ class Settings {
 
 	/** The group $id, made when it is missing, and its display name. */
 	public function group(string $id, string $name): void {
-		$this->keep("group:$id", $this->groups->get($id)?->getDisplayName(), $name, function () use ($id, $name): void {
+		// A name equal to the id is createGroup's own, left when the naming failed or the run was cut there: nobody chose it.
+		$current = $this->groups->get($id)?->getDisplayName();
+		$this->keep("group:$id", $current === $id ? null : $current, $name, function () use ($id, $name): void {
 			// createGroup answers the group that is there already.
 			if (!$this->groups->createGroup($id)?->setDisplayName($name)) {
 				throw new \RuntimeException("Nextcloud no pudo crear el grupo «{$id}» o darle su nombre");
@@ -56,7 +58,7 @@ class Settings {
 		});
 	}
 
-	/** A $current of null is a thing that is not there, which nobody can have changed. */
+	/** A $current of null is a thing that is not there or was never named, which nobody can have changed. */
 	private function keep(string $id, mixed $current, string|int $value, callable $write): void {
 		$set = json_decode($this->appConfig->getValueString('aps_suite', self::SET, '{}'), true);
 		if ($current !== null && $current !== ($set[$id] ?? ($current === '' ? '' : $value))) {
