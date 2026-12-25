@@ -213,7 +213,6 @@ OLLAMA_API = OLLAMA_URL + "api/"  # Ollama's own API
 SPEECH = "nextcloud-aio-speech"  # the Speech model's container, as community-containers/speech names it
 SPEECH_URL = f"http://{SPEECH}:8000/"  # the Speech model, as Nextcloud reaches it inside the suite
 OLLAMA_FAILED = "«IA» no pudo {}. Presiona «Reintentar»; si vuelve a ocurrir, contacta a APS Conecta."
-PULL_WAIT = 2 * 60 * 60  # seconds a model's pull may take
 
 
 def threaded(model):
@@ -570,6 +569,13 @@ def downloads(listed, downloading):
     return read
 
 
+def exec_prefix(container, interactive):
+    """The `docker exec` words that run a command in the container as its web user, keeping stdin open when
+    `interactive`."""
+    flag = ["--interactive"] if interactive else []
+    return ["docker", "exec", *flag, "--user", "www-data", container]
+
+
 def host(*command, failed, timeout=120):
     """What a command on this server printed; a failure logs its errors only and is Unreachable with `failed`."""
     try:
@@ -842,18 +848,9 @@ class Suite:
         be a secret and is never logged; a failure logs its errors only and is Unreachable: the container's own message
         when it does not answer, `failed` when the command fails. A command without input gets no stdin: Docker's attach
         now and then loses an empty stdin's close, and a command reading it waits forever (#149)."""
-        interactive = ("--interactive",) if stdin else ()
         try:
             run = subprocess.run(
-                [
-                    "docker",
-                    "exec",
-                    *interactive,
-                    "--user",
-                    "www-data",
-                    container,
-                    *command,
-                ],
+                [*exec_prefix(container, bool(stdin)), *command],
                 input=stdin or None,
                 capture_output=True,
                 text=True,
@@ -1355,24 +1352,29 @@ class Suite:
             model["name"]: f"sha256:{model['digest']}" for model in listed["models"]
         }
 
-    def pull(self, model):
-        """Ollama pulls the model's tag from its registry; it resumes a pull cut short."""
-        command = (
-            "curl",
-            "-fsS",
-            "--max-time",
-            str(PULL_WAIT),
-            "--data-binary",
-            "@-",
-            OLLAMA_API + "pull",
-        )
-        self.execute(
-            NEXTCLOUD,
-            command,
-            json.dumps({"model": model, "stream": False}),
-            OLLAMA_FAILED.format(f"descargar el modelo {model}"),
-            timeout=PULL_WAIT + 60,
-        )
+    def pull(self, model, progress):
+        """Ollama pulls the model's tag, with no time limit; `progress` hears the bytes held so far, every
+        layer's, and a pull that ends short of success is Unreachable. It resumes a pull cut short."""
+        command = exec_prefix(NEXTCLOUD, True)
+        command += ["curl", "-fsSN", "--data-binary", "@-", OLLAMA_API + "pull"]
+        done, layers = False, {}
+        try:
+            with subprocess.Popen(
+                command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True
+            ) as run:
+                run.stdin.write(json.dumps({"model": model}))
+                run.stdin.close()
+                for line in run.stdout:
+                    reading = json.loads(line)
+                    done = done or reading.get("status") == "success"
+                    if reading.get("total"):
+                        layers[reading.get("digest")] = reading.get("completed", 0)
+                        progress(sum(layers.values()))
+        except (OSError, ValueError) as error:
+            print(f"{NEXTCLOUD} curl: {error}", file=sys.stderr)
+            raise Unreachable(DOWN[NEXTCLOUD]) from error
+        if run.returncode or not done:
+            raise Unreachable(OLLAMA_FAILED.format(f"descargar el modelo {model}"))
 
     def derive(self, model, threads):
         """Ollama builds the model the connector answers with, from the release's pin with this many threads: its
@@ -1747,7 +1749,10 @@ class FakeSuite:
         )  # the Docker volumes «IA» made, which outlive its container
         self.registry = {}  # what Ollama's registry serves, each model's tag with its digest
         self.pulled = {}  # the models Ollama holds in its volume, each tag with its digest
-        self.pulls = []  # each model Ollama was asked to pull, in turn
+        self.pulls = []  # each model Ollama pulled to the end, in turn
+        self.pull_failures = 0  # the pulls that fail before one succeeds
+        self.switch_failures = 0  # the starts of «IA» that fail before one succeeds
+        self.pull_bytes = (10**8, 2 * 10**9, 9 * 10**9)  # held as a pull goes
         self.derives = []  # each model Ollama was asked to build from the pin, in turn: (its tag, its threads)
         self.switched = (
             None  # the optional containers AIO was set to run; every other one is off
@@ -1922,6 +1927,9 @@ class FakeSuite:
         """«IA»'s container, as AIO creates and starts it with the settings, or stops and removes it, its volume
         kept."""
         self._outage_guard()
+        if settings is not None and self.switch_failures:
+            self.switch_failures -= 1
+            raise Unreachable(SUITE_DOWN)
         self.ollama = settings
         if settings is None:
             self.states.pop(OLLAMA, None)
@@ -1948,8 +1956,13 @@ class FakeSuite:
         self._ollama_answers()
         return dict(self.pulled)
 
-    def pull(self, model):
+    def pull(self, model, progress):
         self._ollama_answers()
+        if self.pull_failures:
+            self.pull_failures -= 1
+            raise Unreachable(OLLAMA_FAILED.format(f"descargar el modelo {model}"))
+        for held in self.pull_bytes:
+            progress(held)
         self.pulls.append(model)
         self.pulled[model] = self.registry[model]
 
