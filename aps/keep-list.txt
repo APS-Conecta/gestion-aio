@@ -36,7 +36,7 @@ php/containers.json official images pinned by digest to upstream v14.4.3's set; 
 php/containers-schema.json an image_tag may be a sha256 digest pin; a memory_limit caps a container's memory
 php/src/Container/Container.php a container carries its memory_limit
 php/src/ContainerDefinitionFetcher.php a container definition's memory_limit is read
-Containers/mastercontainer/daily-backup.sh the night updates only after its own good backup: the mastercontainer update and the image pulls follow it, and a failed one starts the images the suite ran, or pulls the ones the mastercontainer names when that start fails
+Containers/mastercontainer/daily-backup.sh the night updates only after its own good backup: the mastercontainer update and the image pulls follow it, and a failed one starts the images the suite ran, or pulls the ones the mastercontainer names when that start fails; each wait for a suite that does not answer ends after an hour, or after six while Nextcloud updates itself
 php/public/click-handlers.js Spanish «APS Conecta Gestión» text on AIO's page
 php/public/containers-form-submit.js Spanish «APS Conecta Gestión» text on AIO's page
 php/public/forms.js Spanish «APS Conecta Gestión» text on AIO's page
