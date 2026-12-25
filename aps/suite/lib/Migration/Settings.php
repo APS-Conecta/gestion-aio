@@ -11,7 +11,7 @@ use OCP\IAppConfig;
 use OCP\IConfig;
 
 /**
- * What a step may read and set. A system setting changes only while it still holds the value the suite set before:
+ * What a step may read and set. A setting changes only while it still holds the value the suite set before:
  * the suite records each value it sets, so one the administrator changed is kept.
  */
 class Settings {
@@ -28,13 +28,22 @@ class Settings {
 		return $this->appConfig->getValueString('aps_suite', $key, $default);
 	}
 
-	public function system(string $key, string $value): void {
+	public function system(string $key, string|int $value): void {
+		$this->keep($key, $this->config->getSystemValue($key), $value, fn () => $this->config->setSystemValue($key, $value));
+	}
+
+	/** An app's setting (Nextcloud's own are the app «core»). */
+	public function app(string $app, string $key, string $value): void {
+		$this->keep("$app/$key", $this->appConfig->getValueString($app, $key), $value, fn () => $this->appConfig->setValueString($app, $key, $value));
+	}
+
+	private function keep(string $id, mixed $current, string|int $value, callable $write): void {
 		$set = json_decode($this->appConfig->getValueString('aps_suite', self::SET, '{}'), true);
-		if (isset($set[$key]) && $set[$key] !== $this->config->getSystemValue($key)) {
+		if (isset($set[$id]) && $set[$id] !== $current) {
 			return;
 		}
-		$this->config->setSystemValue($key, $value);
-		$set[$key] = $value;
+		$write();
+		$set[$id] = $value;
 		$this->appConfig->setValueString('aps_suite', self::SET, json_encode($set));
 	}
 }

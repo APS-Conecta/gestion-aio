@@ -837,7 +837,6 @@ NEEDS_NEXTCLOUD = {
     "Certificados de confianza",
     "Idioma y formato regional",
     "Sesiones y registro de auditoría",
-    "Tareas en segundo plano",
     "Pasos de la suite",
     "Tema y marca",
 }
@@ -2001,7 +2000,6 @@ class Instalar(InstallTest):
                 "remember_login_cookie_lifetime": 0,
                 "session_lifetime": 900,
                 "session_keepalive": False,
-                "maintenance_window_start": 1,
             }.items(),
             self.suite.system.items(),
         )
@@ -2020,13 +2018,7 @@ class Instalar(InstallTest):
             ),
             commands.index(("aps_suite:steps",)),
         )
-        self.assertEqual(
-            (
-                self.suite.apps["admin_audit"]["enabled"],
-                self.suite.apps["core"]["backgroundjobs_mode"],
-            ),
-            ("yes", "cron"),
-        )
+        self.assertEqual(self.suite.apps["admin_audit"]["enabled"], "yes")
 
     def test_progress_shows_each_container_as_aio_reports_it(self):
         """A component's container goes by its «Revisar» name; every other one keeps AIO's."""
@@ -2214,7 +2206,7 @@ class StepRunner(InstallTest):
         }
         self.assertIn("session_lifetime", imported)
         self.assertFalse(
-            imported & {"default_language", "maintenance_window_start"},
+            imported & {"default_language"},
             "a green step does not run again",
         )
         self.assertEqual(
