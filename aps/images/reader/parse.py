@@ -10,7 +10,8 @@ import traceback
 from pathlib import Path
 
 import extract
-from split import TooManyPassages, split
+import inside
+from split import MAX_PASSAGES, TooManyPassages, split
 
 
 def crashed(kind, _, trace):
@@ -23,10 +24,27 @@ def crashed(kind, _, trace):
 
 def answer(file, request, progress):
     try:
-        pages, scanned = extract.read(
+        documents, scanned = inside.read(
             file, request["name"], request["ocr_pages"], progress
         )
-        passages = split(pages)
+        passages, refused = [], None
+        for name, pages in documents:
+            try:
+                found = split(pages)
+            except TooManyPassages as error:
+                if name is None:
+                    raise
+                refused = error  # it costs itself, not the files beside it
+                continue
+            if name:  # «Convenio.pdf, página 3»
+                for passage in found:
+                    place = passage["place"]
+                    passage["place"] = f"{name}, {place[0].lower()}{place[1:]}"
+            passages += found
+            if len(passages) > MAX_PASSAGES:
+                raise TooManyPassages
+        if refused and not passages:
+            raise refused
     except extract.NeedsOcr as error:
         return {"needs_ocr": error.needed, "pages": error.pages}
     except extract.Unreadable as error:
@@ -35,7 +53,11 @@ def answer(file, request, progress):
         return {"reason": "too_large"}
     if not passages:
         return {"reason": "no_text"}
-    return {"passages": passages, "pages": len(pages), "scanned": scanned}
+    return {
+        "passages": passages,
+        "pages": sum(len(pages) for _, pages in documents),
+        "scanned": scanned,
+    }
 
 
 if __name__ == "__main__":
