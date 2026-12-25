@@ -14,7 +14,7 @@
 # twice with a backup destination that cannot be written, after which check 18-upgrade finds the images unchanged and,
 # with updates on, the notice that the update was held back; the destination repaired, night.sh runs the job again
 # and check 18-upgrade finds the server on the candidate's images with its data, and the previous release remembered with
-# its images (#420); 93-server-setting and 94-nextcloud then run on the upgraded server, and after one more night
+# its images (#420); 21-store-apps, 93-server-setting and 94-nextcloud then run on it, and after one more night
 # 18-upgrade finds the candidate remembered and the previous release's images gone. Those are that run's last checks: the
 # one command ran once, so the bundle on the machine stays the previous release's. Either way the machine starts clean.
 #
@@ -340,6 +340,7 @@ if [ -n "$previous" ]; then
   "$MACHINE" "sudo chattr -R -i '$destination'"
   aps/acceptance/night.sh
   check aps/acceptance/checks/18-upgrade.py
+  check aps/acceptance/checks/21-store-apps.sh
   check aps/acceptance/checks/93-server-setting.py
   check aps/acceptance/checks/94-nextcloud.py
   [ "${#failed[@]}" -eq 0 ] || { echo "failed: ${failed[*]}"; exit 1; }
