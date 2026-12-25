@@ -1,0 +1,1 @@
+Administración: Cada actualización vuelve a activar el registro de auditoría y el borrado de los archivos infectados, y sigue sin ofrecer «Recordarme», aunque lo hayas cambiado. Lo que repone, también de la marca, queda con su fecha en Configuraciones de administración → Registros.

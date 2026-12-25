@@ -5,7 +5,7 @@
 # certificate proof and the acceptance run — take a queue turn from the name service itself and give it
 # back when their use ends, instead of waiting in a GitHub concurrency group, which keeps only one pending
 # job and lets a newer waiter cancel the older one. A turn nobody gives back expires after the minutes its
-# taker asked for, so a run that dies holding it blocks the queue only that long. A deployment from before
+# taker asked for, and a waiter gives back the turn of a job that GitHub says has ended (#554). A deployment from before
 # the queue answers no such endpoint: `take` then runs without the turn, as the group did before, until one
 # such deployment is replaced.
 # What the turn protects (#434): each job deploys its commit's service on the deployment (deploy.sh ci), so two runs
@@ -15,7 +15,8 @@
 # Turns go in the order they were asked for, so the wait can take hours (#435): a job of its own waits, in rounds that end
 # before GitHub's limit cancels them, and takes a short turn that the job that uses it, the same holder, takes anew.
 # Usage: queue.sh take <name> <minutes> | queue.sh give <name>
-# The holder is <name>-<run id>-<run attempt>; CLOUDFLARE_API_TOKEN (from the environment) authenticates both.
+# The holder is <name>-<run id>-<run attempt>; CLOUDFLARE_API_TOKEN (from the environment) authenticates both, and
+# GH_TOKEN, with actions: read, the question about the job behind a turn.
 set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
 usage() { echo "usage: $0 <take|give> <name> [minutes]" >&2; exit 2; }
@@ -30,6 +31,21 @@ post() { # <path> <json>: the HTTP status; the answer's body waits in $answer
   printf 'Authorization: Bearer %s\n' "$CLOUDFLARE_API_TOKEN" \
     | curl -sS --max-time 30 --retry 3 -o "$answer" -w '%{http_code}' -H @- -H 'Content-Type: application/json' \
       -X POST "$url$1" --data "$2"
+}
+unqueue() { post /unqueue "{\"holder\":\"$1\"}"; } # <holder>: the HTTP status
+# Whether GitHub says that the job behind a turn has ended, in the very run and attempt that its holder names. Any other
+# answer, or none, is a no: the turn stays.
+ended() { # <holder>
+  local job vm='The one command on a fresh Debian 12 VM' # the whole name in a run of aps-acceptance.yml alone
+  [[ "$1" =~ ^(certificate|acceptance|restore)-([0-9]+)-([0-9]+)$ ]] || return 1
+  case "${BASH_REMATCH[1]}" in
+    certificate) job='A staging certificate through the name service, with no open port' ;;
+    acceptance) job="Clean-machine acceptance / $vm" ;;
+    restore) job="Clean-machine restore from a backup onto a new server / $vm" ;;
+  esac
+  timeout 30 gh api "repos/$GITHUB_REPOSITORY/actions/runs/${BASH_REMATCH[2]}/attempts/${BASH_REMATCH[3]}/jobs?per_page=100" \
+    | jq -e --arg job "$job" --arg vm "$vm" \
+      '[.jobs[] | select(.name == $job or .name == $vm)] | length > 0 and all(.status == "completed")' > /dev/null
 }
 case "$1" in
   take)
@@ -51,6 +67,11 @@ case "$1" in
           held="$(jq -r '.holder // "an unknown run"' "$answer" 2> /dev/null || echo 'an unknown run')"
           expires="$(jq -r '.until // 0' "$answer" 2> /dev/null || echo 0)"
           echo "this run waits for its CI queue turn behind $held (whose turn or place ends at $(date -u --date="@$((expires / 1000))" '+%H:%M' 2> /dev/null || echo '?') UTC)"
+          # 200: ask again at once. Any other status: another waiter gave it back first, or it is a place, which lapses.
+          if ended "$held" && [ "$(unqueue "$held")" = 200 ]; then
+            echo "GitHub says that the job of $held has ended: this run gave its turn back"
+            continue
+          fi
           ;;
         *)
           echo "::error::the CI name service answered $code: $(cat "$answer")"
@@ -61,7 +82,7 @@ case "$1" in
     ;;
   give)
     [ "$#" -eq 2 ] || usage
-    code="$(post /unqueue "{\"holder\":\"$holder\"}")" || code=000
+    code="$(unqueue "$holder")" || code=000
     case "$code" in
       200 | 404) exit 0 ;; # 404: the turn is not ours — given back, or expired and taken
       *)

@@ -3,7 +3,7 @@
 """The people spreadsheet the operator downloads on «Equipos» as an Excel workbook built for the centre, fills in and
 uploads, as Excel or as CSV with «;»: a first row naming the columns, one grey row per cargo account, which the upload
 skips, then one person per row. A person's cargo is blank or one of the cargo names teams.py gives but those cargo
-accounts hold, their sector or unidad blank or one «Equipos» declares; exactly one person
+accounts hold, their sector or unidad blank, as the directorate's must be, or one «Equipos» declares; exactly one person
 is the first administrator, «sí» in «Primer administrador», and not one retired with «Retirar». Headers, cargos and
 «sí» are read without accents or capitals. The suite's administrator and the cargo accounts keep their usernames.
 Both formats become the same rows, each numbered by its line; each error names its line, and a spreadsheet with any
@@ -55,8 +55,8 @@ GUIDE = (
         "Sector o unidad",
         "No",
         (
-            "Uno de la lista de la celda: donde trabaja la persona. Déjalo vacío si no trabaja en ningún sector "
-            "ni unidad."
+            "Uno de la lista de la celda: donde trabaja la persona. Déjalo vacío si es del equipo directivo, porque la "
+            "jefatura del sector o unidad podría cambiar su contraseña, o si no trabaja en ninguno."
         ),
         "Farmacia",
     ),
@@ -142,6 +142,10 @@ TOO_LONG = "Línea {}: «{}» es demasiado largo: el nombre y los apellidos debe
 BAD_EMAIL = "Línea {}: el correo «{}» no es válido."
 NO_CARGO = "Línea {}: el cargo «{}» no está en la lista de cargos del establecimiento. Corrígelo o déjalo vacío."
 NO_TEAM = "Línea {}: «{}» no es un sector ni una unidad declarada en «Equipos». Corrígelo o déjalo vacío."
+APART = (
+    "Línea {}: «{}» es un cargo del equipo directivo y no va en un sector o unidad, porque su jefatura podría cambiar "
+    "la contraseña de esta persona. Deja vacía la columna «Sector o unidad»."
+)
 HELD_CARGO = (
     "Línea {}: el cargo «{}» es de una cuenta de cargo, en la fila gris {}. Usa el cargo de su profesión o déjalo "
     "vacío."
@@ -301,6 +305,8 @@ def read(rows, declared, centre_type, retired=(), one_holder=True):
         role: [account for account in accounts if account["cargo"] == role]
         for role in (teams.HELD if one_holder else ())
     }
+    # a cargo only a cargo account holds has its own error
+    apart = teams.DIRECTORATE.keys() - held.keys()
     units = {fold(name): group for name, group in places(declared).items()}
     people, errors, seen, admins, lines = [], [], {}, [], 0
     for line, row in rows[1:]:
@@ -314,7 +320,7 @@ def read(rows, declared, centre_type, retired=(), one_holder=True):
             errors.append(WIDTH.format(line, len(cells), len(COLUMNS)))
         else:
             found, wrong = person(
-                line, cells, cargos, units, reserved, held, retired, seen, admins
+                line, cells, cargos, units, reserved, held, apart, retired, seen, admins
             )
             people += [found] if found else []
             errors += wrong
@@ -333,10 +339,11 @@ def trimmed(row):
     return cells
 
 
-def person(line, cells, cargos, units, reserved, held, retired, seen, admins):
+def person(line, cells, cargos, units, reserved, held, apart, retired, seen, admins):
     """The person a line with every column loads, or None, and its errors. `cargos` holds each cargo's group id by its
     folded name, `units` each sector's and unidad's Team group id, `held` the accounts of each cargo only cargo accounts
-    hold; `seen` and `admins` gather the usernames and the first administrators' lines so far."""
+    hold, `apart` the cargos that go in no sector or unidad; `seen` and `admins` gather the usernames and the first
+    administrators' lines so far."""
     user, first, last, email, cargo, unit, admin = cells
     user, email = user.lower(), email.lower()
     name = " ".join(unicodedata.normalize("NFC", f"{first} {last}").split())
@@ -370,7 +377,9 @@ def person(line, cells, cargos, units, reserved, held, retired, seen, admins):
         errors.append(HELD_CARGO.format(line, cargo, named))
     elif role in held:
         errors.append(NOT_DECLARED.format(line, cargo))
-    if unit and not team:
+    if unit and role in apart:
+        errors.append(APART.format(line, cargo))
+    elif unit and not team:
         errors.append(NO_TEAM.format(line, unit))
     if fold(admin) not in FIRST_ADMIN:
         errors.append(BAD_FIRST_ADMIN.format(line, admin))

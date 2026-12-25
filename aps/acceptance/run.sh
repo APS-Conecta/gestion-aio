@@ -27,12 +27,14 @@
 # With `restore` instead, the run is a restore from a backup onto a new server (#246), a test build's alone: a
 # release's would take another production certificate. The first server is installed to «Listo» on a test centre with
 # the staff's files on the second disk and the backup on the runner (15-wizard, then restore/back-up.py, which stores a
-# staff member's file and has AIO back up); a fresh VM then takes its place, the one command runs, and only the restore's
-# checks run, from aps/acceptance/restore/ but 15-wizard: restore/open-copies.py opens the first server's copies from a
-# disk in the wizard and leaves the server as it was; restore/aio-restore.py restores on AIO's first-run page,
-# 15-wizard chooses the same centre, whose name «Dirección» takes back, and restore/restored.py walks the wizard to
-# «Listo», whose «Instalar» starts the restored suite, and finds the file back. Both VMs have one MAC address, and the
-# DHCP server ignores the client identifier each VM's new machine-id makes, so the second takes the first's lease.
+# staff member's file and has AIO back up). A fresh VM then takes its place, the one command runs, and over-ssh.py restores
+# the copy in the wizard from the runner over SSH, as far as «Dirección». Another fresh VM takes its place, the one command
+# runs, and only the restore's other checks run, from aps/acceptance/restore/ too: open-copies.py opens the first server's
+# copies from a disk in the wizard and leaves the server as it was; restore-copy.py restores the copy in the wizard onto
+# the second disk, once cut and repeated, and «Dirección» takes the first server's name back; restored.py walks the wizard
+# to «Listo», whose «Instalar» starts the restored suite, finds the file back and backs up to the same copies. The VMs have
+# one MAC address, and the DHCP server ignores the client identifier each VM's new machine-id makes, so each takes the
+# first's lease.
 #
 # A check is an executable file aps/acceptance/checks/<NN>-<name>.<sh|py>; NN orders it. It runs on the
 # runner, from the repo root, with:
@@ -54,7 +56,7 @@
 #                  (browser.py's layout), as it stood before the upgrade: 18-upgrade finds it unchanged after the night
 #   JOB       the workflow's job, acceptance or restore, which names a test build's centre (centre.py)
 #   RESTORE_ENCRYPTION, RESTORE_PASSWORD
-#                  on the restore path only, for the second server's checks: the first server's backup encryption
+#                  on the restore path only, for the later servers' checks: the first server's backup encryption
 #                  password and the first password of the staff member whose file comes back, held in run.sh alone
 #   UPGRADE_CHANNEL, SEEDED, IMAGES_BEFORE
 #                  for the two 18-* only: the run-only channel (the workflow names it, and deletes it at the end),
@@ -170,7 +172,7 @@ check() { # <check file> [<tag>]: one check, named for its evidence, with the re
   local name rc=0
   name="$(basename "${1%.*}")"
   export EVIDENCE="$work/evidence/$name"
-  [ ! -e "$EVIDENCE" ] || EVIDENCE+="-again" # a check the restore run runs on each server
+  [ ! -e "$EVIDENCE" ] || EVIDENCE+="-again" # a check that a run repeats
   echo "$(date +%s) $name" >> "$work/hardware/stages.txt"
   mkdir -p "$EVIDENCE"
   echo "::group::$name"
@@ -269,12 +271,21 @@ boot() { # <serial log>: a fresh Debian 12 VM at $ADDRESS, from a new system dis
   # shellcheck disable=SC2016 # expands on the VM
   "$MACHINE" '. /etc/os-release; echo "$PRETTY_NAME, $(uname -m)"; [ "$ID $VERSION_ID" = "debian 12" ]'
 }
+replace() { # <serial log>: the VM stops and a fresh one takes its address, with secrets of its own; the old one's stay
+  # masked
+  local vm found
+  vm="$(sudo cat "$work/vm.pid")"
+  sudo kill "$vm"
+  while sudo kill -0 "$vm" 2> /dev/null; do sleep 1; done
+  for found in "$password" "$passphrase"; do [ -z "$found" ] || masked+=("$found"); done
+  password="" passphrase=""
+  boot "$1"
+}
 boot serial.log
 
 if [ -n "$restore" ]; then
   within=60
-  # The first server, installed to «Listo» and backed up to the runner, then thrown away: its VM stops, and a fresh one
-  # takes its address. The second server's secrets are its own; the first's stay masked.
+  # The first server, installed to «Listo» and backed up to the runner, then thrown away.
   stage="install the first server and back it up"
   one_command "$TAG"
   failed=()
@@ -282,7 +293,7 @@ if [ -n "$restore" ]; then
     check "$check"
     [ "${#failed[@]}" -eq 0 ] || { echo "failed: ${failed[*]}"; exit 1; }
   done
-  # The two secrets the second server's checks need, read before the first server goes: they stay in this shell and
+  # the two secrets the later servers' checks need, read before the first server goes: they stay in this shell and
   # reach the checks in their environment, never in a file. restore/notes.py names the staff member.
   secret RESTORE_ENCRYPTION "$aio_config" '.secrets.BORGBACKUP_PASSWORD'
   secret RESTORE_PASSWORD 'sudo cat /var/lib/aps-conecta/provisionador/first-passwords.json' \
@@ -290,13 +301,13 @@ if [ -n "$restore" ]; then
   [ -n "$RESTORE_ENCRYPTION" ] && [ -n "$RESTORE_PASSWORD" ] \
     || { echo "the first server's backup encryption password or first password is missing"; exit 1; }
   export RESTORE_ENCRYPTION RESTORE_PASSWORD
+  stage="a fresh VM that restores over SSH"
+  replace serial-over-ssh.log
+  one_command "$TAG"
+  check aps/acceptance/restore/over-ssh.py
+  [ "${#failed[@]}" -eq 0 ] || { echo "failed: ${failed[*]}"; exit 1; }
   stage="a fresh VM in the first server's place"
-  vm="$(sudo cat "$work/vm.pid")"
-  sudo kill "$vm"
-  while sudo kill -0 "$vm" 2> /dev/null; do sleep 1; done
-  for found in "$password" "$passphrase"; do [ -z "$found" ] || masked+=("$found"); done
-  password="" passphrase=""
-  boot serial-restored.log
+  replace serial-restored.log
 fi
 
 stage="sample the VM's hardware use"
@@ -383,8 +394,8 @@ stage=""
 failed=()
 checks=(aps/acceptance/checks/*)
 [ -z "$restore" ] \
-  || checks=(aps/acceptance/restore/open-copies.py aps/acceptance/restore/aio-restore.py
-    aps/acceptance/checks/15-wizard.py aps/acceptance/restore/restored.py)
+  || checks=(aps/acceptance/restore/open-copies.py aps/acceptance/restore/restore-copy.py
+    aps/acceptance/restore/restored.py)
 for check in "${checks[@]}"; do
   name="$(basename "${check%.*}")"
   [[ "$name" != 18-* ]] || continue  # they need a night that updates: below, and on the upgrade path
@@ -397,6 +408,7 @@ done
 [ -z "$restore" ] || { echo "acceptance: every check passed"; exit 0; }
 
 stage="go back from a release that fails"
+"$MACHINE" 'sudo aps-conecta cerrar' # AIO's page, which 96-lost-card left open: no container of the suite's below
 PYTHONPATH=aps/acceptance python3 aps/acceptance/seed.py > "$SEEDED"
 # the mark 92-maintenance leaves would hold the night's update back if the channel could not be read
 PYTHONPATH=aps/acceptance python3 -c 'import browser; browser.machine(
