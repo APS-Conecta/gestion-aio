@@ -1,7 +1,9 @@
 The Speech model in this image is NVIDIA's Parakeet TDT 0.6B v3 (https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3),
-copyright NVIDIA Corporation, in the int8 ONNX export the sherpa-onnx project publishes
-(sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8). It is used under the Creative Commons Attribution 4.0 International
-licence (CC-BY-4.0), whose text follows. APS Conecta did not change the model.
+copyright NVIDIA Corporation, in the Q8_0 GGUF file handy-computer publishes
+(https://huggingface.co/handy-computer/parakeet-tdt-0.6b-v3-gguf): handy-computer converted NVIDIA's commit 6d590f7 to
+GGUF for transcribe.cpp and quantised it, which stores the weights at reduced numeric precision; it did not retrain
+them. It is used under the Creative Commons Attribution 4.0 International licence (CC-BY-4.0), whose text follows. APS
+Conecta did not change the file.
 
 Creative Commons Attribution 4.0 International
 

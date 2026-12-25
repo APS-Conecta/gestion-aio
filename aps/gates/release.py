@@ -8,8 +8,10 @@ a release can be skipped: each check, and each job it needs, has an `if` that ho
 run leaves nothing
 that the one command (releases/latest/download/install.sh) installs. That job also waits for each job that
 attaches files to the release (`gh release upload`), so «Latest» carries them all, and it moves the
-mastercontainer's `stable` channel, which AIO's nightly job moves each server to. No other job moves `stable`, and none
-moves `ci`: the rule covers every file of .github/workflows/. Each image is signed (keyless, by the workflow's
+mastercontainer's `stable` channel, which AIO's nightly job moves each server to. No other job moves `stable`. Only the
+nightly test build's `move-ci` moves `ci`, once every check of that test build passed: the rule covers every file of
+.github/workflows/. A newer run of main cancels an older one, so the older cannot end last and move `ci` back. Each
+image is signed (keyless, by the workflow's
 identity) before it is tagged: the builder signs the digest it pushed, the job that runs it can sign, and no step
 pushes an image around it.
 
@@ -41,6 +43,19 @@ HOLDS = {
 STATUS = re.compile(
     r"\b(always|failure|cancelled)\s*\("
 )  # each lets a job run after a needed job failed
+TEST_CHECKS = (
+    "acceptance",
+    "acceptance-restore",
+    "bootstrap",
+    "certificate",
+    "host-checks",
+    "speech",
+)  # the jobs that check a test build
+NEWEST = (
+    "\nconcurrency:\n"
+    "  group: aps-release-${{ inputs.version != '' && 'version' || github.head_ref || github.ref }}\n"
+    "  cancel-in-progress: ${{ inputs.version == '' }}\n"
+)  # two test builds of main share a group, where the newer cancels the older
 PUBLISHES = {
     "--latest",
     "--latest=true",
@@ -56,7 +71,7 @@ PUSHES = re.compile(
 )  # a push the builder does not own
 MOVERS = {
     "stable": {(RELEASE, "publish")},
-    "ci": set(),
+    "ci": {(RELEASE, "move-ci")},
 }  # each channel: the (workflow file, job) pairs that may move it
 
 
@@ -150,6 +165,21 @@ def problems(text):
             for job in attaching
             if job not in every[name]["needs"]
         ]
+    movers = [n for n, j in every.items() if "ci" in MOVES.findall(j["text"])]
+    if not movers:
+        found.append("no job moves ci")
+    if NEWEST not in text:
+        found.append("a newer run of main does not cancel an older one")
+    for name in movers:
+        found += [
+            f"{name} moves the ci channel without waiting for {check}"
+            for check in TEST_CHECKS
+            if check not in every[name]["needs"]
+        ]
+        if STATUS.search(every[name]["if"]):
+            found.append(f"{name} moves the ci channel even when a check failed")
+        if every[name]["if"].strip() != "github.event_name == 'schedule'":
+            found.append(f"{name} moves the ci channel outside the nightly run")
     found += [
         f"{name} can skip a check of a release: if: {every[name]['if']}"
         for name in sorted(needed(every, CHECKS))
@@ -158,8 +188,11 @@ def problems(text):
     for check in CHECKS:
         if check not in every:
             found.append(f"no job {check} checks the candidate")
-        elif "continue-on-error:" in every[check]["text"]:
-            found.append(f"{check} passes even when it fails: it continues on error")
+    found += [
+        f"{check} passes even when it fails: it continues on error"
+        for check in sorted({*CHECKS, *TEST_CHECKS})
+        if check in every and "continue-on-error:" in every[check]["text"]
+    ]
     return found
 
 
