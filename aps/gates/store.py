@@ -19,6 +19,7 @@ import http.client
 import json
 import re
 import sys
+import urllib.error
 import urllib.request
 from pathlib import Path
 
@@ -31,17 +32,24 @@ SHIPS = re.compile(r"(?m)^ENV NEXTCLOUD_VERSION=(\S+)$")
 
 
 class Unanswered(Exception):
-    """A service the gate asks did not answer; the message names it."""
+    """A service the gate asks gave no list; the message names it."""
 
 
 def ask(url, service):
-    """What `service` serves at the URL; a failure to answer names the service."""
+    """What `service` serves at the URL; a failure names the service, which «did not answer» when it refused or dropped
+    the request: aps/release/retry-refused.sh asks again on those words."""
     request = urllib.request.Request(url, headers={"User-Agent": "aps-conecta-gestion"})
     try:
         with urllib.request.urlopen(request, timeout=60) as response:
             return response.read()
     except (OSError, http.client.HTTPException) as error:
-        raise Unanswered(f"{service} did not answer: {error}") from error
+        final = (
+            isinstance(error, urllib.error.HTTPError)
+            and error.code < 500
+            and error.code != 429
+        )
+        said = "answered" if final else "did not answer"
+        raise Unanswered(f"{service} {said}: {error}") from error
 
 
 def numbers(version):
@@ -106,7 +114,8 @@ def main():
     try:
         found = problems(Path(args.repo), args.apps_url)
     except Unanswered as outage:
-        found = [str(outage)]
+        print(f"ERROR: {outage}", file=sys.stderr)
+        return 1
     except (OSError, ValueError, KeyError, TypeError) as error:
         found = [f"an input of the gate does not read: {error!r}"]
     if found:
