@@ -53,7 +53,8 @@
 # Exit 0 passes. A failing check is named in the log, its EVIDENCE gets every container's log and the
 # Provisionador's journal (the name's credential, AIO's passphrase, its secrets and the first passwords blanked out) and
 # the disk usage, and the workflow attaches it to the run. In a test build, the check that has the wizard claim a CI
-# name writes its DEIS code as code= to $GITHUB_OUTPUT first, and the workflow releases it; a release's workflow claims
+# name writes its DEIS code as code= to $GITHUB_OUTPUT first, takes it back when the claim is refused, and the workflow
+# releases what is left; a release's workflow claims
 # a cut establishment's production name before run.sh, the wizard takes that claim, and the workflow releases it.
 # A test build gets a staging certificate and the checks trust the staging roots alone (browser.py); a release's
 # candidate gets a real one, which the system's real roots alone verify.

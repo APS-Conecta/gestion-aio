@@ -92,7 +92,10 @@ with chromium(pinned=[verified(url.hostname, url.port, printed)]) as browser:
         )
         if page.locator("#address-status").text_content() == IN_USE.format(name):
             take_back()
-            sys.exit(f"another run holds {name}: the name service refused the claim")
+            sys.exit(
+                f"the name service refused the claim of {name}, which is held already: by another run, by a run that "
+                "ended without releasing it or, on a restore's second server, by its first"
+            )
     else:
         machine(
             "sudo sh -c 'umask 077 && cat > /var/lib/aps-conecta/name-service.json'",

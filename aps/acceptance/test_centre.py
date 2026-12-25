@@ -85,16 +85,16 @@ class Release(unittest.TestCase):
         return dict(line.split("=", 1) for line in lines).get("code")
 
     def test_a_name_is_released_however_the_check_ends_once_its_claim_began(self):
-        centre.release_at_the_end("102301")
-        self.assertEqual(self.released(), "102301")
+        centre.release_at_the_end("999001")
+        self.assertEqual(self.released(), "999001")
 
     def test_a_name_another_run_holds_is_not_released(self):
-        centre.release_at_the_end("102301")()
+        centre.release_at_the_end("999001")()
         self.assertIsNone(self.released())
 
     def test_a_restore_refused_on_its_second_server_still_releases_the_first_one_s_claim(
         self,
     ):
-        centre.release_at_the_end("102301")
-        centre.release_at_the_end("102301")()
-        self.assertEqual(self.released(), "102301")
+        centre.release_at_the_end("999001")
+        centre.release_at_the_end("999001")()
+        self.assertEqual(self.released(), "999001")
