@@ -742,7 +742,7 @@ class SuiteSeam(Seam):
             )
             self.assertEqual(
                 [
-                    *sorted({**MOVED, **SAFETY, "0007-certificates": {}}),
+                    *sorted({**MOVED, "0007-certificates": {}}),
                     SESSIONS_STEP,
                     "0099-counted",
                 ],
