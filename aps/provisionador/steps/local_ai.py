@@ -664,36 +664,46 @@ def check(context):
     )
 
 
+def tell(context, tag, model):
+    """The administrators' notification that `model` takes the place of the Model in use, unless one was sent."""
+    if context.told:
+        return
+    why = REFITTED_WHY.format((entry(tag) or {"name": tag})["name"], model["name"])
+    if not pinned(context.suite.models(), model):
+        why += TO_DOWNLOAD.format(model["download_gb"])
+    context.log(why)
+    with contextlib.suppress(Unreachable):  # its notifications may be off
+        context.suite.notify(REFITTED, why)
+        context.told = True
+
+
 def fit_model(context):
     """The Model in use, at the server's boot, by the step's own rule: one that only a card the server lost could hold
     gives way to the preselected one, once that one is there and answers. The administrators are told once, before a
-    download that may wait for the internet; `context.told` remembers it. The old Model stays in Ollama, so what a run
-    already asked of it is answered; the step removes it at its next run. Nothing changes with «IA» off or while the
-    connector points elsewhere. An Unreachable leaves the old Model in use, for the caller to try again."""
+    download that may wait for the internet, or after the change when Nextcloud did not take that notification;
+    `context.told` remembers it. The old Model stays in Ollama, so what a run already asked of it is answered; the step
+    removes it at its next run. Nothing changes with «IA» off or while the connector points elsewhere. An Unreachable
+    leaves the old Model in use, for the caller to try again."""
     suite = context.suite
-    if ollama(suite) is None or differences(
-        suite, {"apps": {APP: {"url": OLLAMA_URL + "v1"}}}
-    ):
+    here = {"apps": {APP: {"url": OLLAMA_URL + "v1"}}}
+    if ollama(suite) is None or differences(suite, here):
         return
     models, hardware, tag = suite.models(), suite.hardware(), in_use(suite)
     model = kept(suite, hardware, suite.gpu(), tag, models)
     if tag in (None, model["model"]):
         return
-    if not context.told:
-        why = REFITTED_WHY.format((entry(tag) or {"name": tag})["name"], model["name"])
-        if not pinned(models, model):
-            why += TO_DOWNLOAD.format(model["download_gb"])
-        context.log(why)
-        with contextlib.suppress(Unreachable):  # its notifications may be off
-            suite.notify(REFITTED, why)
-        context.told = True
+    tell(context, tag, model)
     ready(context, model, models, hardware["cpus"])
     suite.answer(threaded(model["model"]))
+    # The download has no time limit: a connector an administrator changed meanwhile stays as they left it.
+    if differences(suite, here) or in_use(suite) != tag:
+        return
     used = {"default_completion_model_id": threaded(model["model"])}
     suite.occ(
         "config:import",
         stdin=json.dumps({"apps": {APP: used | model_settings(model)}}),
     )
+    tell(context, tag, model)  # Nextcloud may have been down before the download
 
 
 def finish(context):

@@ -6855,6 +6855,53 @@ class LocalAI(UpgradeTest):
             self.boot()
         self.assertEqual(self.connector_model(), threaded(PIN["model"]))
 
+    def test_a_connector_an_admin_changes_during_the_download_stays_as_they_left_it(
+        self,
+    ):
+        for name, change in (
+            ("another Model", {"default_completion_model_id": threaded(E4B["model"])}),
+            ("another server's same tag", {"url": "https://otra.example/v1"}),
+            (
+                "another server",
+                {
+                    "url": "https://otra.example/v1",
+                    "default_completion_model_id": "otro",
+                },
+            ),
+        ):
+            with self.subTest(name):
+                self.stop()
+                self.setUp()
+                self.on_the_card()
+                connector = self.suite.apps["integration_openai"]
+                left, pull = connector | change, self.suite.pull
+
+                def changed(*args, pull=pull, connector=connector, change=change):
+                    pull(*args)
+                    connector.update(change)
+
+                self.suite.pull = changed
+                self.boot()
+                self.assertEqual(self.suite.pulls, [PIN["model"]])
+                self.assertEqual(connector, left)
+
+    def test_a_suite_that_goes_down_at_the_notice_tells_the_administrators_once_it_is_back(
+        self,
+    ):
+        self.on_the_card()
+        notify = self.suite.notify
+
+        def goes_down(*args):
+            self.suite.notify = notify
+            self.suite.down = {"nextcloud"}
+            notify(*args)
+
+        self.suite.notify = goes_down
+        self.boot(waits=lambda: self.suite.down.clear())
+        self.assertEqual(self.connector_model(), threaded(PIN["model"]))
+        ((_, message),) = self.suite.notified
+        self.assertNotIn("descargar", message)  # it is there by then
+
     def test_a_boot_changes_no_model_but_one_that_only_a_lost_card_held(self):
         def elsewhere():
             self.suite.apps["integration_openai"]["url"] = "https://otra.example/v1"
