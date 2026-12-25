@@ -1029,6 +1029,45 @@ class StoreGate(unittest.TestCase):
         self.assertIn("aps/images/nextcloud/Dockerfile names no Nextcloud version", out)
 
 
+class UpdatesOn(unittest.TestCase):
+    """What Nextcloud's start asks AIO before it updates the store's apps: only an answer that says that automatic
+    updates are on lets it. A stand-in for curl keeps what it was given and serves AIO's answer, or none."""
+
+    CURL = """#!/usr/bin/env bash
+printf '%s\\n' "$@" > "$SEEN/arguments"; cat > "$SEEN/input"
+[ -n "$ANSWER" ] || exit 7
+printf '%s' "$ANSWER"
+"""
+
+    def test_only_aios_switch_on_lets_the_start_update_store_apps(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            write(Path(tmp), {"curl": self.CURL})
+            (Path(tmp) / "curl").chmod(0o755)
+            for answer, updates in (
+                ('{"daily_backup_time":"05:00","automatic_updates":true}', True),
+                ('{"daily_backup_time":"05:00","automatic_updates":false}', False),
+                ("", False),
+            ):
+                with self.subTest(answer):
+                    run = subprocess.run(
+                        [str(REPO / "aps/images/nextcloud/updates-on.sh")],
+                        env={
+                            "PATH": f"{tmp}:{os.environ['PATH']}",
+                            "SEEN": tmp,
+                            "ANSWER": answer,
+                            "AIO_TOKEN": "token-de-prueba",
+                        },
+                        capture_output=True,
+                        check=False,
+                    )
+                    self.assertEqual(updates, run.returncode == 0)
+                    given = (Path(tmp) / "input").read_text()
+                    self.assertEqual("X-APS-Token: token-de-prueba\n", given)
+                    self.assertNotIn(
+                        "token-de-prueba", (Path(tmp) / "arguments").read_text()
+                    )
+
+
 class ServerRelease(unittest.TestCase):
     """The thin Nextcloud image's build takes Nextcloud's release only if the signature of the pinned key verifies it
     and it is the version asked for; it then replaces the server's code and keeps what AIO's image added. A stand-in

@@ -41,10 +41,14 @@ $container->set(Guard::class, function () use ($responseFactory) {
 
 // The suite's token-checked routes answer before any session or middleware: the token comes from a header, never the URL.
 // The path is compared as it came: parse_url reads //x/api/aps/settings as the host x, and Caddy keeps only the plain path off the published port.
-if (($_SERVER['REQUEST_METHOD'] ?? '') === 'GET' && strtok($_SERVER['REQUEST_URI'] ?? '', '?') === '/api/aps/settings') {
-    $settings = $container->get(\AIO\Controller\ApsSuiteController::class)->ReadSettings($_SERVER['HTTP_X_APS_TOKEN'] ?? '');
-    http_response_code($settings === null ? 401 : 200);
-    if ($settings !== null) {
+// A GET reads; a POST makes the one change its JSON body names, or none at all.
+$apsMethod = $_SERVER['REQUEST_METHOD'] ?? '';
+if (in_array($apsMethod, ['GET', 'POST'], true) && strtok($_SERVER['REQUEST_URI'] ?? '', '?') === '/api/aps/settings') {
+    $apsSuite = $container->get(\AIO\Controller\ApsSuiteController::class);
+    $apsToken = $_SERVER['HTTP_X_APS_TOKEN'] ?? '';
+    $settings = $apsMethod === 'GET' ? $apsSuite->ReadSettings($apsToken) : $apsSuite->ChangeSetting($apsToken, (string)file_get_contents('php://input'));
+    http_response_code($settings === null ? 401 : ($settings === false ? 400 : 200));
+    if (is_array($settings)) {
         header('Content-Type: application/json');
         echo json_encode($settings);
     }

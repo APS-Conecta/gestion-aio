@@ -6,7 +6,7 @@ then the passphrase, in a browser that trusts the suite's roots alone and holds 
 Gestión» in Spanish: brand in the title and heading, Spanish text and controls, the source-code link, and no
 «Nextcloud» in what it shows. Its colours are the brand token file's and it serves Nunito Sans itself. Its backups go to
 the backup folder. Its settings route for the suite is not served on that page's port; on AIO's private door it answers
-the token in a header and refuses a request without it."""
+the token in a header and refuses a request without it, and refuses every change but the ones it knows."""
 
 import os
 import sys
@@ -19,6 +19,7 @@ sys.path[:0] = [
 from browser import (
     AIO_SECRETS,
     aio_config,
+    aio_file,
     chromium,
     fonts,
     machine,
@@ -127,6 +128,23 @@ with chromium() as browser:
         )
         if status != str(want):
             sys.exit(f"AIO's private door answered {status}, not {want}, to {how}")
+    # A change it does not know, or a value of another kind, changes nothing; none is taken without the token.
+    held = aio_file("daily_backup_time")
+    for header, change, want in (
+        (config["AIO_TOKEN"], '{"borg_remote_repo":"ssh://otro/copias"}', 400),
+        (config["AIO_TOKEN"], '{"automatic_updates":false,"apache_port":"1"}', 400),
+        (config["AIO_TOKEN"], '{"automatic_updates":"no"}', 400),
+        (config["AIO_TOKEN"], "", 400),
+        ("wrong", '{"automatic_updates":false}', 401),
+    ):
+        quoted = change.replace('"', '\\"')
+        status = machine(
+            f"sudo docker exec --interactive nextcloud-aio-nextcloud curl --silent --config - --output /dev/null "
+            f"--write-out '%{{http_code}}' {PRIVATE_DOOR}",
+            f'header = "X-APS-Token: {header}"\ndata = "{quoted}"\n',
+        )
+        if status != str(want) or aio_file("daily_backup_time") != held:
+            sys.exit(f"AIO's private door answered {status}, not {want}, to {change!r}")
     page.fill("#master-password", config["password"])
     page.click("input[type=submit]")
     page.wait_for_url("**/containers", timeout=60_000)

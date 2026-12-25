@@ -37,10 +37,11 @@ screenshots as their evidence.
 **Suite app** («Administración de la suite», `aps_suite`):
 The Nextcloud app of this repo (aps/suite), built into our thin Nextcloud image and enabled at every start. Only an
 administrator reaches it; its OCS API reports the Suite release's version. Its admin section is «Administración de la
-suite», where an administrator manages the suite in one place. A step of it that fails holds back no other: the wizard
-names it, Nextcloud's «Vista general» shows it to an administrator, and it runs again at the next update or with
-«Reintentar». «Vista general» also warns an administrator when ClamAV is on by AIO's switch and the antivirus app is off
-or ClamAV does not answer.
+suite», where an administrator manages the suite in one place; it records each change made there, and each update of the
+suite, in its **Historial** and in Nextcloud's audit log: who, what and when. A step of it that fails holds back no
+other: the wizard names it, Nextcloud's «Vista general» shows it to an administrator, and it runs again at the next
+update or with «Reintentar». «Vista general» also warns an administrator when ClamAV is on by AIO's switch and the
+antivirus app is off or ClamAV does not answer.
 
 **Suite answers**:
 What the install wizard hands to the Suite app as its app configuration before the Suite app's pending steps run, one
@@ -74,6 +75,12 @@ update at once. An
 Upgrade never deletes files, accounts, the database, volumes or backups, and keeps the settings an administrator changed
 after the install, except the safety list the Suite app sets again after every update. A server that missed nights runs
 each release's steps in turn. ADR 0007 records why.
+
+**Pausa de las actualizaciones** (pause):
+AIO's switch for automatic updates, turned off by an administrator in «Administración de la suite»: no new Suite release
+and no update of a store app, by night, by our timer or at a start, until an administrator resumes them. The nightly
+backup keeps running, and rerunning the one command keeps the pause.
+_Avoid_: desactivar, apagar las actualizaciones
 
 **Channel** (canal):
 The tag of the master container a server follows: `stable` for establishments, `ci` for the test server. `ci` moves
