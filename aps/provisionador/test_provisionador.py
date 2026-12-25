@@ -2547,6 +2547,18 @@ class Upgrade(UpgradeTest):
         held = provisionador.State(self.state).read()["install"]["steps"]
         self.assertEqual(held.keys() & {"jobs", "locale"}, set())
 
+    def test_an_upgrade_an_earlier_release_began_runs_the_steps_this_release_adds(self):
+        self.installed()
+        with provisionador.State(self.state).change() as s:
+            del s["closed"]
+            s["install"].update(listo=False, upgrade="v0.0.1")
+            del s["install"]["steps"]["suite_steps"]
+            s["install"]["steps"]["jobs"] = {"status": "pending"}
+            s["install"]["steps"]["theme"] = {"status": "pending"}
+        self.suite.commands.clear()
+        self.upgraded()
+        self.assertIn(("aps_suite:steps",), self.suite.commands)
+
     def test_an_upgrade_tells_the_suite_app_the_search_index_is_built(self):
         self.installed()
         self.assertNotIn("search_index", self.suite.apps["aps_suite"])

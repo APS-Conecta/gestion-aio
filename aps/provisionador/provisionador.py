@@ -353,7 +353,7 @@ class Provisionador:
         with self.state.change() as s:
             s["server"] = {"host": host, "port": port, "fingerprint": self.fingerprint}
             if install := s.get("install"):
-                runner.forget_retired(install)
+                runner.match_steps(install)
         if install and runner.unfinished(install):
             runner.log(self.state, runner.RESUMED)
             self.run_install(

@@ -101,10 +101,13 @@ def reopen(install, *names):
             install["steps"][name] = {"status": "pending"}
 
 
-def forget_retired(install):
-    """A step an earlier release ran and this one no longer has leaves the install's record."""
+def match_steps(install):
+    """The install's record holds this release's steps: one an earlier release ran and this one no longer has leaves it,
+    and one this release adds is to run, also in an install the earlier release began."""
     for name in install["steps"].keys() - STEPS.keys():
         del install["steps"][name]
+    for name in STEPS:
+        install["steps"].setdefault(name, {"status": "pending"})
 
 
 def set_upgrade(install, version):

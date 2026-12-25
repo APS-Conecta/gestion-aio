@@ -17,7 +17,7 @@ return static function (Settings $settings): bool {
 		return false;
 	}
 	if (!preg_match('/^[0-9]{6}$/', $code)) {
-		throw new RuntimeException("El código DEIS del establecimiento, «$code», no tiene seis dígitos.");
+		throw new RuntimeException("El código DEIS del establecimiento, «{$code}», no tiene seis dígitos.");
 	}
 	$settings->app('estadistica', 'deis_code', $code);
 	$settings->app('estadistica', 'establishment_type', $settings->answer('centre_type', ''));
