@@ -2,7 +2,7 @@
 # SPDX-FileCopyrightText: 2026 APS Conecta
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # The suite «Instalar» started runs at the name «Dirección» claimed: AIO started exactly the core, our Caddy image as
-# the reverse proxy and the chosen components (Talk's recording server among them when AIO's switch for it is on;
+# the reverse proxy, the address container and the chosen components (Talk's recording server among them when AIO's switch for it is on;
 # 70-talk checks the switch follows the hardware) and «IA»'s community container when the wizard has it on
 # (17-install ticks it; an upgrade from a release that installed it keeps it, which 18-upgrade checks), each from an
 # image the release pins by digest — ours in images.lock, a community container's in its own definition, which the
@@ -11,7 +11,7 @@
 set -euo pipefail
 chosen=(nextcloud-aio-apache nextcloud-aio-caddy nextcloud-aio-clamav nextcloud-aio-database nextcloud-aio-eurooffice
   nextcloud-aio-fulltextsearch nextcloud-aio-imaginary nextcloud-aio-nextcloud
-  nextcloud-aio-notify-push nextcloud-aio-redis nextcloud-aio-talk)
+  nextcloud-aio-notify-push nextcloud-aio-redis nextcloud-aio-talk nextcloud-aio-address)
 aio='sudo docker exec nextcloud-aio-mastercontainer cat /mnt/docker-aio-config/data/configuration.json'
 [ "$("$MACHINE" "$aio" | jq -r '.isTalkRecordingEnabled // false')" != true ] || chosen+=(nextcloud-aio-talk-recording)
 # «IA»'s container too, when the wizard has it on — the operator ticked it on «Revisar» (17-install) or a
