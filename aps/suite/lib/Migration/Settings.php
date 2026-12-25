@@ -9,6 +9,7 @@ namespace OCA\ApsSuite\Migration;
 
 use OCP\App\IAppManager;
 use OCP\IAppConfig;
+use OCP\ICertificateManager;
 use OCP\IConfig;
 
 /**
@@ -23,6 +24,7 @@ class Settings {
 		private IConfig $config,
 		private IAppConfig $appConfig,
 		private IAppManager $apps,
+		private ICertificateManager $certificates,
 	) {
 	}
 
@@ -66,5 +68,15 @@ class Settings {
 		if ($code !== 0) {
 			throw new \RuntimeException('occ ' . $args[0] . ' failed');
 		}
+	}
+
+	/** Nextcloud trusts the issuer certificate $pem as $name, unless it already trusts a certificate of that name. */
+	public function trustCertificate(string $name, string $pem): void {
+		foreach ($this->certificates->listCertificates() as $certificate) {
+			if ($certificate->getName() === $name) {
+				return;
+			}
+		}
+		$this->certificates->addCertificate($pem, $name);
 	}
 }

@@ -128,6 +128,8 @@ class Index extends Command {{
 	}}
 }}
 """
+# AIO's folder of trusted CAs, as it mounts it in Nextcloud, and the variable that says it holds some.
+CACERTS = "/usr/local/share/ca-certificates"
 
 
 def docker(*args, stdin=None, env=None, check=True):
@@ -164,6 +166,7 @@ class SuiteSeam(unittest.TestCase):
             "run", "--detach", "--name", cls.name, "--memory", "1g",
             "--volume", f"{cls.app / APP}:/var/www/html/custom_apps/{APP}:ro",
             "--volume", f"{cls.app / SEARCH_APP}:/var/www/html/custom_apps/{SEARCH_APP}:ro",
+            "--env", "TRUSTED_CACERTS_DIR=" + CACERTS,
             "--env", "SQLITE_DATABASE=nextcloud", "--env", "NEXTCLOUD_ADMIN_USER=admin", "--env", "NEXTCLOUD_ADMIN_PASSWORD",
             IMAGE,
             env={"NEXTCLOUD_ADMIN_PASSWORD": cls.passwords["admin"]},
@@ -348,6 +351,7 @@ class SuiteSeam(unittest.TestCase):
         self.assertEqual(
             [
                 "0001-timezone",
+                "0002-certificates",
                 "0002-jobs",
                 "0003-menu",
                 "0004-office",
@@ -623,6 +627,44 @@ class SuiteSeam(unittest.TestCase):
                 "0010-search" in self.ran(),
             ),
         )
+
+    def ca(self, directory):
+        """A new root certificate in `directory` of the container, named as its file: its name."""
+        name = f"seam-{secrets.token_hex(4)}.crt"
+        path = f"{directory}/{name}"
+        docker(
+            "exec", self.name, "openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes",
+            "-keyout", "/dev/null", "-out", path, "-subj", f"/CN={name}", "-days", "2",
+        )  # fmt: skip
+        self.addCleanup(docker, "exec", self.name, "rm", "-f", path)
+        self.addCleanup(self.occ, "security:certificates:remove", name, check=False)
+        return name
+
+    def trusted(self):
+        return self.occ("security:certificates")
+
+    def test_the_issuers_aio_trusts_are_imported(self):
+        issuer = self.ca(CACERTS)
+        self.occ("aps_suite:steps")
+        self.assertIn(issuer, self.trusted())
+
+    def test_a_missing_issuer_is_added_again_and_an_administrators_certificate_is_kept(
+        self,
+    ):
+        kept, missing = self.ca(CACERTS), self.ca(CACERTS)
+        administrators = self.ca("/tmp")
+        self.occ("aps_suite:steps")
+        self.occ("security:certificates:import", f"/tmp/{administrators}")
+        self.occ("security:certificates:remove", missing)
+        self.occ("config:app:delete", APP, "steps")
+        self.occ("aps_suite:steps")
+        for name in (kept, missing, administrators):
+            self.assertIn(name, self.trusted())
+
+    def test_no_issuer_is_imported_when_aio_holds_no_folder_of_trusted_CAs(self):
+        issuer = self.ca(CACERTS)
+        self.occ("aps_suite:steps", env={"TRUSTED_CACERTS_DIR": ""})
+        self.assertNotIn(issuer, self.trusted())
 
     def test_the_app_is_enabled(self):
         self.assertIn(APP, json.loads(self.occ("app:list", "--output=json"))["enabled"])
