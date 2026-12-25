@@ -340,7 +340,8 @@ jobs:
 
   certificate:
     name: A staging certificate through the name service, with no open port
-    needs: [images, release] # skipped with the pre-release
+    # skipped with the pre-release
+    needs: [images, release]
     if: inputs.version == '' # a release gets a real certificate in its acceptance run
     runs-on: ubuntu-24.04
     timeout-minutes: 240 # the wait for the CI queue's turn can outlast the proof by hours

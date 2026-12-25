@@ -81,7 +81,7 @@ Una versión se publica desde `main` con `.github/workflows/aps-release.yml`, si
 
 3. Sigue la ejecución en GitHub Actions: el flujo publica la candidata como versión previa, la deja como «Latest» después de que pasa sus comprobaciones y, si no pasa, la retira junto con su etiqueta para volver a publicar la misma versión.
 
-Un pull request que cambia el arranque, el Provisionador, las imágenes o la página de AIO publica además una versión de prueba, `v0.0.0-ci.<ejecución>`.
+Un pull request que cambia el arranque, el Provisionador, las imágenes o la página de AIO construye las imágenes y comprueba el modelo de voz. Solo si su rama empieza por `group/` publica además una versión de prueba, `v0.0.0-ci.<ejecución>`, y la prueba en máquinas limpias.
 
 ## Documentación
 
