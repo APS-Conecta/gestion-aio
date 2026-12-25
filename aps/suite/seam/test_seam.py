@@ -842,6 +842,8 @@ class SuiteSeam(unittest.TestCase):
         with self.assertRaises(subprocess.CalledProcessError) as refused:
             self.occ("aps_suite:steps")
         self.assertIn("team-norte", refused.exception.stdout + refused.exception.stderr)
+        self.run_groups()
+        self.assertEqual("Sector Norte", self.groups()["team-norte"])
 
     def test_the_app_is_enabled(self):
         self.assertIn(APP, json.loads(self.occ("app:list", "--output=json"))["enabled"])
