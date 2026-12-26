@@ -116,7 +116,8 @@ with chromium(pinned=[verified(url.hostname, url.port, printed)]) as browser:
     page.goto(link)
     expect(page.locator("#new-install")).to_be_visible()
     page.screenshot(path=evidence / "primera-pregunta.png")
-    page.click("#restore")
+    with page.expect_response("**/api/state"):  # not the one the wait below is for
+        page.click("#restore")
     expect(page.locator(f'#copies-disks input[value="{data_id}"]')).to_be_enabled()
 
     # The disks' answer, which offers the backup folder, comes when the operator is in the empty field: what they type

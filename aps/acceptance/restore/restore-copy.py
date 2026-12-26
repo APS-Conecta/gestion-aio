@@ -62,9 +62,11 @@ def refused(page, reason):
     print(f"the restore does not start: {reason}")
 
 
-# the evidence of a failure: the folder as the check leaves it
-atexit.register(lambda: (evidence / "copias.txt").write_text(as_they_are()))
+# the evidence of a failure: the folder as the check leaves it, or as it found it when run.sh's time limit ends it
+listing = evidence / "copias.txt"
 before = as_they_are()
+listing.write_text(before)
+atexit.register(lambda: listing.write_text(as_they_are()))
 with at_fresh_link() as page:
     page.click("#restore")
     pick(page)
