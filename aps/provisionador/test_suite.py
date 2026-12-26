@@ -956,6 +956,37 @@ class Archive:
         )
 
 
+class CopiedModel(unittest.TestCase):
+    """The Model a restored copy's connector holds, from the database dump AIO's restore brought back."""
+
+    def test_the_model_is_read_from_the_connectors_row_of_the_dump(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        dump = Path(tmp.name) / "database-dump.sql"
+        head = "COPY public.oc_appconfig (appid, configkey, configvalue, type, lazy) FROM stdin;\n"
+        other = (
+            "core\tnote\tintegration_openai\\tdefault_completion_model_id\\tx\t4\t0\n"
+        )
+        row = "integration_openai\tdefault_completion_model_id\t{}\t4\t0\n"
+        port = suite.Suite.__new__(suite.Suite)
+        for text, model in (
+            (head + other + row.format("gemma4:e4b-aps"), "gemma4:e4b-aps"),
+            (head + row.format(""), ""),
+            (head + other, None),
+            (None, None),
+        ):
+            if text is None:
+                dump.unlink()
+            else:
+                dump.write_text(text, encoding="utf-8")
+            with (
+                self.subTest(text),
+                mock.patch.object(suite, "host", return_value=f"{tmp.name}\n"),
+                mock.patch("sys.stderr", io.StringIO()),
+            ):
+                self.assertEqual(port.copied_model(), model)
+
+
 class Gpu(unittest.TestCase):
     """The GPU the real port reports, from stand-ins of the kernel's folders, of NVIDIA's device, of docker and of
     nvidia-smi: the dedicated one the engine is given, whatever its model, with the memory the Models are sized to."""
