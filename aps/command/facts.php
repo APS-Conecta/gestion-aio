@@ -12,7 +12,6 @@ require '/var/www/docker-aio/php/vendor/autoload.php';
 
 $services = \AIO\DependencyInjection::GetContainer();
 $config = $services->get(\AIO\Data\ConfigurationManager::class);
-$definitions = $services->get(\AIO\ContainerDefinitionFetcher::class);
 
 $last = $config->getLastBackupTime();
 $at = $last === '' ? false : strtotime($last);
@@ -24,15 +23,6 @@ echo 'backup=', $config->borgBackupHostLocation ?: $config->borgRemoteRepo, "\n"
 echo 'backup_time=', $last, "\n";
 echo 'backup_age_hours=', $at === false ? '' : intdiv(time() - $at, 3600), "\n";
 
-// From AIO's top container through its dependencies, as AIO starts the suite.
-$queue = ['nextcloud-aio-apache'];
-$seen = [];
-while ($queue !== []) {
-	$id = array_shift($queue);
-	if (isset($seen[$id])) {
-		continue;
-	}
-	$seen[$id] = true;
+foreach (array_keys($services->get(\AIO\Controller\ApsSuiteController::class)->SuiteContainers()) as $id) {
 	echo 'container=', $id, "\n";
-	array_push($queue, ...$definitions->GetContainerById($id)->dependsOn);
 }

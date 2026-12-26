@@ -184,31 +184,57 @@ SETTINGS = {
     "automatic_updates": True,
     "daily_backup": True,
 }
+# What the same route says of the backup, and the places AIO's other route lists: this server's folder and two disks.
+DISK, FOLDER = "/mnt/aps-conecta/copias/aps-conecta/copias", "/var/backups/aps-conecta"
+BACKUP = {
+    "backup_destination": DISK,
+    "last_backup": {"at": 1798264812, "failed": False},  # 26 December 2026, 06:00 UTC
+}
+PLACES = [
+    {"folder": FOLDER, "disk": None, "free": 212 * 10**9, "reason": None},
+    {"folder": DISK, "disk": "WD Elements (/dev/sdb)", "free": 912 * 10**9, "reason": None},
+    {"folder": "/mnt/aps-conecta/viejo/aps-conecta/copias", "disk": "Kingston (/dev/sdc)", "free": 10**9, "reason": "sin espacio suficiente"},
+]  # fmt: skip
+MOVE_ROUTE = "/api/aps/backup-destination"
 
 
 @contextmanager
 def aio_stand_in(address, token, seen, answer=SETTINGS, redirect=None):
     """What AIO's settings route answers: `answer` (SETTINGS) to the token in the X-APS-Token header, 401 to any other; each
-    request's path and token header go in `seen`, with the change when it is a POST, which later answers hold. Serves plain
+    request's path and token header go in `seen`, with the change when it is a POST, which later answers hold. At
+    MOVE_ROUTE it lists PLACES, and a POST moves the backup, or answers the `refusal` that `answer` holds. Serves plain
     http on `address`, a (host, port), as AIO's private listener does. With `redirect` it sends every request there
     instead."""
     answer = dict(answer)
+    refusal = answer.pop("refusal", None)
+
+    def move(to):
+        if refusal:
+            return refusal
+        if "ssh" in to:
+            to = {"folder": "ssh://{user}@{host}:{port}{folder}".format(**to["ssh"])}
+        answer["backup_destination"] = to["folder"]
+        return {"destination": to["folder"]}
 
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):
             seen.append((self.path, self.headers.get("X-APS-Token")))
-            self.reply()
+            self.reply({"places": PLACES} if self.path == MOVE_ROUTE else answer)
 
         def do_POST(self):
             change = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
             seen.append((self.path, self.headers.get("X-APS-Token"), change))
+            told = answer
             if self.headers.get("X-APS-Token") == token:
-                answer.update(change)
-            self.reply()
+                if self.path == MOVE_ROUTE:
+                    told = move(change)
+                else:
+                    answer.update(change)
+            self.reply(told)
 
-        def reply(self):
+        def reply(self, told):
             right = self.headers.get("X-APS-Token") == token
-            body = json.dumps(answer).encode() if right and not redirect else b""
+            body = json.dumps(told).encode() if right and not redirect else b""
             self.send_response(302 if redirect else 200 if right else 401)
             if redirect:
                 self.send_header("Location", redirect)
@@ -454,6 +480,10 @@ class Seam(unittest.TestCase):
         body, status = out.rsplit("\n", 1)
         return int(status), body
 
+    def shell(self, script):
+        """What `script` prints in the container; it stops at the first command that fails."""
+        return docker("exec", self.name, "sh", "-euc", script)
+
     def place(self, user, path, *request):
         return self.ocs(user, f"/apps/{APP}/api/v1/{path}", *request)
 
@@ -520,6 +550,18 @@ class Seam(unittest.TestCase):
         jobs = json.loads(self.occ("background-job:list", "--output=json"))
         [id] = [each["id"] for each in jobs if each["class"] == job]
         return id
+
+    def run_job(self, job, **env):
+        """A run of AIO's cron, in its environment and `env`, for a job of the suite app alone."""
+        env = {"AIO_TOKEN": self.aio_token, **env}
+        docker(
+            "exec", "--user", "www-data", *(f"--env={key}" for key in env), self.name,
+            "php", "cron.php", job, env=env,
+        )  # fmt: skip
+
+    def version(self, app):
+        """The version of an app that is on, None of one that is off."""
+        return json.loads(self.occ("app:list", "--output=json"))["enabled"].get(app)
 
     def place_code(self, app, folder):
         """The app's code at 1.0.0 in a folder of the container, as the image's start or an earlier night left it."""
@@ -1526,8 +1568,8 @@ IMAGES = {
 }
 
 
-class ThemeSeam(BrowserSeam):
-    """The theme step, over the theme folder as the thin image's start places it."""
+class ThemedSeam(BrowserSeam):
+    """A test class whose instance has the theme folder as the thin image's start places it."""
 
     @classmethod
     def setUpClass(cls):
@@ -1549,9 +1591,6 @@ class ThemeSeam(BrowserSeam):
             f"rm -rf {THEMES}/apsconecta data/appdata_*"
             f" && cp -a {RELEASED} {THEMES}/apsconecta && cp -a {FRESH}/appdata_* data/"
         )
-
-    def shell(self, script):
-        return docker("exec", self.name, "sh", "-c", script)
 
     def brand_step(self, **answers):
         """What the install does: hand the theme's answers over and run the steps."""
@@ -1593,6 +1632,10 @@ class ThemeSeam(BrowserSeam):
                     self.file(path).strip(),
                     self.get(f"/index.php/apps/theming/image/{image}").strip(),
                 )
+
+
+class ThemeSeam(ThemedSeam):
+    """The theme step, over that theme folder."""
 
     def test_a_fresh_instance_gets_the_theming_keys_and_the_establishments_name(self):
         self.brand_step()
@@ -2108,6 +2151,12 @@ class PlacePage(BrowserSeam):
         page.wait_for_url("**/settings/admin/aps_suite")
         return page
 
+    def assert_fits(self, page):
+        self.assertLessEqual(
+            page.evaluate("document.documentElement.scrollWidth"),
+            page.viewport_size["width"],
+        )
+
     def switch(self, on, user="admin"):
         """The place's switch for automatic updates, as its page asks for it."""
         return self.place(
@@ -2120,6 +2169,13 @@ class PlacePage(BrowserSeam):
             user, "night-window", "--request", "PUT", "--data-urlencode", f"start={start}"
         )  # fmt: skip
 
+    def move_backup(self, user="admin", **asked):
+        """The backup's destination, as the place's page asks to change it."""
+        return self.place(
+            user, "backup-destination", "--request", "PUT",
+            "--header", "Content-Type: application/json", "--data", json.dumps(asked),
+        )  # fmt: skip
+
     def audited(self, text):
         """The audit log's lines that hold `text`, as (user, message)."""
         log = docker("exec", self.name, "cat", "data/audit.log", check=False)
@@ -2129,8 +2185,8 @@ class PlacePage(BrowserSeam):
     def stand_in(self, **answer):
         self.aio_seen.clear()
         return aio_stand_in(
-            self.aio_address, self.aio_token, self.aio_seen, {**SETTINGS, **answer}
-        )
+            self.aio_address, self.aio_token, self.aio_seen, {**SETTINGS, **BACKUP, **answer}
+        )  # fmt: skip
 
     def record_audit(self):
         """The audit log, empty, as AIO's Nextcloud start sets it: it takes what admin_audit says below the log's own
@@ -2268,9 +2324,13 @@ class PlaceSeam(PlacePage):
         )
         for user in (self.staff(), jefa):
             with self.subTest(user), self.stand_in():
-                for path in ("version", "aio-settings", "history", "night-window"):
+                for path in (
+                    *("version", "aio-settings", "history", "night-window"),
+                    *("backup", "backup-places"),
+                ):
                     self.assertEqual(403, self.place(user, path)[0], path)
                 self.assertEqual(403, self.switch("false", user)[0])
+                self.assertEqual(403, self.move_backup(user, folder=FOLDER)[0])
                 self.assertEqual(403, self.move("02:00", user)[0])
                 self.assertEqual([], self.aio_seen)
                 self.assertEqual(403, self.section_status(user))
@@ -2307,10 +2367,7 @@ class PlaceSeam(PlacePage):
                             page.get_by_role("listitem").filter(has_text="· admin").first
                         ).to_contain_text(line)  # fmt: skip
                         self.assertEqual(0, page.get_by_text(NO_HISTORY).count())
-                        self.assertLessEqual(
-                            page.evaluate("document.documentElement.scrollWidth"),
-                            size["width"],
-                        )
+                        self.assert_fits(page)
 
     def test_the_page_links_the_settings_of_each_of_our_apps_that_is_on(self):
         with self.stand_in():
@@ -2939,21 +2996,13 @@ class StoreAppsSeam(Seam):
 
     def cron(self, night="yes"):
         """A run of AIO's cron in the container the suite's start made; `night`, what AIO told that container."""
-        env = {"UPDATE_NEXTCLOUD_APPS": night, "AIO_TOKEN": self.aio_token}
-        docker(
-            "exec", "--user", "www-data", *(f"--env={key}" for key in env), self.name,
-            "php", "cron.php", UPDATE_JOB, env=env,
-        )  # fmt: skip
+        self.run_job(UPDATE_JOB, UPDATE_NEXTCLOUD_APPS=night)
 
     def night(self, settings=SETTINGS):
         """AIO's night ended: it made the container anew, and cron runs, with AIO's `settings` to read."""
         self.sh("rm -f /tmp/aps-store-apps-updated")
         with aio_stand_in(self.aio_address, self.aio_token, [], settings):
             self.cron()
-
-    def version(self, app):
-        """The version of an app that is on, None of one that is off."""
-        return json.loads(self.occ("app:list", "--output=json"))["enabled"].get(app)
 
     def versions(self):
         return self.version(STORE_APP), self.version(OUR_APP)
@@ -3383,10 +3432,7 @@ class NightWindowSeam(PlacePage):
                     page.keyboard.type(shown[:2])
                     # The window that ends at that hour is not offered.
                     expect(page.get_by_role("option")).to_have_text([shown])
-                    self.assertLessEqual(
-                        page.evaluate("document.documentElement.scrollWidth"),
-                        size["width"],
-                    )
+                    self.assert_fits(page)
                     page.keyboard.press("Enter")
                     line = page.get_by_role("listitem").filter(
                         has_text=f"a las {start}."
@@ -3425,6 +3471,160 @@ class NightWindowSeam(PlacePage):
         page.keyboard.press("Enter")
         page.get_by_text("No se pudo mover la ventana nocturna.").wait_for()
         self.assertEqual(before, chosen.inner_text())
+
+
+SSH = {"host": "copias.example", "port": 22, "user": "borg", "folder": "/srv/copias"}
+REPOSITORY = "ssh://borg@copias.example:22/srv/copias"
+MOVED_BACKUP = "Cambió el destino de las copias de seguridad a {}. Las copias anteriores siguen en {}."
+NO_COMPUTER = {
+    "refused": "El otro computador (copias.example) no responde por SSH.",
+    "key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIKestaeslaclavepublicadelservidordeprueba aio",
+}
+
+
+class BackupSeam(PlacePage):
+    """Where the backup goes, as AIO holds it, and the change to another destination, which AIO tests."""
+
+    def in_santiago(self):
+        self.occ("config:system:set", "default_timezone", "--value=America/Santiago")
+        self.occ("config:system:set", "force_language", "--value=es")
+        self.occ("config:system:set", "force_locale", "--value=es_CL")
+
+    def test_the_destination_and_the_last_backup_are_told_in_the_centres_time(self):
+        self.in_santiago()
+        when = "26 de diciembre de 2026, 3:00"
+        for last, said in (
+            (BACKUP["last_backup"], {"failed": False, "last": when}),
+            ({"at": 1798264812, "failed": True}, {"failed": True, "last": when}),
+            ({"at": None, "failed": False}, {"failed": False, "last": None}),
+        ):
+            with self.subTest(last), self.stand_in(last_backup=last):
+                self.assertEqual(
+                    (200, {"destination": DISK, **said}), self.place("admin", "backup")
+                )
+        with self.stand_in():
+            self.assertEqual((200, PLACES), self.place("admin", "backup-places"))
+
+    def test_a_switch_leaves_one_history_line_and_one_audit_line(self):
+        self.occ("aps_suite:steps")
+        self.record_audit()
+        with self.stand_in():
+            status, backup = self.move_backup(ssh=SSH)
+            self.assertEqual((200, REPOSITORY), (status, backup["destination"]))
+            self.move_backup(ssh=SSH)  # the same: nothing is recorded
+            self.assertEqual(200, self.move_backup(folder=FOLDER)[0])
+            self.assertEqual(
+                [{"ssh": SSH}, {"ssh": SSH}, {"folder": FOLDER}], self.changes()
+            )
+            said = [
+                MOVED_BACKUP.format(FOLDER, REPOSITORY),
+                MOVED_BACKUP.format(REPOSITORY, DISK),
+            ]
+            self.assertEqual([("admin", line) for line in said], self.history())
+        for line in said:
+            self.assertEqual([("admin", line)], self.audited(line))
+
+    def test_a_refused_destination_is_told_with_its_reason_and_leaves_no_line(self):
+        with self.stand_in(refusal=NO_COMPUTER):
+            status, answer = self.move_backup(ssh=SSH)
+            self.assertEqual(
+                (400, {"message": NO_COMPUTER["refused"], "key": NO_COMPUTER["key"]}),
+                (status, answer),
+            )
+            self.assertEqual(DISK, self.place("admin", "backup")[1]["destination"])
+            self.assertEqual([], self.history())
+
+    def test_a_change_that_names_no_destination_or_two_asks_aio_nothing(self):
+        with self.stand_in():
+            for asked in ({}, {"folder": FOLDER, "ssh": SSH}):
+                with self.subTest(asked):
+                    self.assertEqual(400, self.move_backup(**asked)[0])
+            self.assertEqual([], self.aio_seen)
+
+    def test_aio_that_does_not_answer_is_a_clear_error_that_holds_no_token(self):
+        for (status, data), said in (
+            (self.place("admin", "backup"), "No se pudo leer la configuración de AIO."),
+            (
+                self.place("admin", "backup-places"),
+                "No se pudieron leer los discos de este servidor.",
+            ),
+            (
+                self.move_backup(folder=FOLDER),
+                "No se pudo cambiar la configuración de AIO.",
+            ),
+        ):
+            with self.subTest(said):
+                self.assertEqual((502, said), (status, data["message"]))
+                self.assertNotIn(self.aio_token, json.dumps(data))
+        self.assertEqual([], self.history())
+
+    def open_backup(self, size):
+        """The place open at that size, and its section of the backup."""
+        page = self.open_place()
+        page.set_viewport_size(size)
+        return page, page.locator("#aps-suite .backup")
+
+    def name_computer(self, section, folder):
+        """Another computer typed as the new destination, with the folder as it is given."""
+        section.get_by_text("Otro computador (SSH)").click()
+        for label, value in (
+            ("Nombre o dirección", SSH["host"]),
+            ("Usuario", SSH["user"]),
+            ("Carpeta", folder),
+        ):
+            section.get_by_label(label, exact=True).fill(value)
+
+    def test_an_administrator_changes_the_destination_on_the_page(self):
+        self.in_santiago()
+        sizes = ({"width": 1280, "height": 900}, {"width": 390, "height": 844})
+        for changes, size in enumerate(sizes, 1):
+            with self.subTest(size["width"]), self.stand_in():
+                page, section = self.open_backup(size)
+                expect(section).to_contain_text(DISK)
+                expect(section).to_contain_text("26 de diciembre de 2026, 3:00")
+                self.assert_fits(page)
+                section.get_by_role("button", name="Cambiar el destino").click()
+                expect(
+                    section.get_by_role("radio", name="Kingston (/dev/sdc)")
+                ).to_be_disabled()
+                expect(section).to_contain_text("(212 GB libres)")
+                expect(section).to_contain_text("(sin espacio suficiente)")
+                expect(section).to_contain_text("sudo aps-conecta disco")
+                self.name_computer(section, f" {SSH['folder']} ")
+                self.assert_fits(page)
+                section.get_by_role("button", name="Probar y guardar").click()
+                expect(section).to_contain_text(f"Las anteriores siguen en {DISK}.")
+                expect(section).to_contain_text(REPOSITORY)
+                self.assertEqual([{"ssh": SSH}], self.changes())
+                line = MOVED_BACKUP.format(REPOSITORY, DISK)
+                expect(
+                    page.get_by_role("listitem").filter(has_text=line)
+                ).to_have_count(changes)
+                self.assert_fits(page)
+
+    def test_the_page_says_why_a_destination_is_refused_and_shows_the_key(self):
+        for size in ({"width": 1280, "height": 900}, {"width": 390, "height": 844}):
+            with self.subTest(size["width"]), self.stand_in(refusal=NO_COMPUTER):
+                page, section = self.open_backup(size)
+                section.get_by_role("button", name="Cambiar el destino").click()
+                self.name_computer(section, SSH["folder"])
+                section.get_by_role("button", name="Probar y guardar").click()
+                section.get_by_text(NO_COMPUTER["refused"]).wait_for()
+                section.get_by_text(NO_COMPUTER["key"]).wait_for()
+                self.assert_fits(page)
+                section.get_by_role("button", name="Cancelar").click()
+                section.get_by_role("button", name="Cambiar el destino").wait_for()
+                expect(section).to_contain_text(DISK)
+                self.assertEqual([], self.history())
+
+    def test_the_page_says_that_the_last_backup_failed_or_that_there_is_none(self):
+        for last, said in (
+            ({"at": None, "failed": False}, "Todavía no hay copias."),
+            ({"at": 1798264812, "failed": True}, "La última copia de seguridad falló."),
+        ):
+            with self.subTest(said), self.stand_in(last_backup=last):
+                self.open_place().get_by_text(said).wait_for()
+        self.open_place().get_by_text("No se pudo leer dónde se guardan").wait_for()
 
 
 class SearchAndAddressSeam(Seam):

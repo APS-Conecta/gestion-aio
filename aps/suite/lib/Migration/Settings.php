@@ -29,6 +29,8 @@ use Symfony\Component\Console\Output\NullOutput;
  */
 class Settings {
 	private const SET = 'set';
+	/** The Safety list's settings that the last run of the steps set. */
+	public const ENFORCED = 'enforced';
 
 	public function __construct(
 		private IConfig $config,
@@ -85,6 +87,21 @@ class Settings {
 			$this->logger->warning("La suite volvió a poner «{$id}» en el valor que fija en cada actualización.", ['app' => 'aps_suite']);
 		}
 		$this->record($id, $after);
+		$this->appConfig->setValueArray('aps_suite', self::ENFORCED, [...$this->appConfig->getValueArray('aps_suite', self::ENFORCED), $id]);
+	}
+
+	/**
+	 * The Safety list's settings that no longer hold what the last run of the steps left. The theme's are not among them:
+	 * the login page shows whether they do.
+	 *
+	 * @return list<string>
+	 */
+	public function changedSince(): array {
+		return array_values(array_filter($this->appConfig->getValueArray('aps_suite', self::ENFORCED), function (string $id): bool {
+			[$app, $key] = array_pad(explode('/', $id, 2), 2, null);
+			return $app !== 'theme' && $app !== 'theming'
+				&& ($key === null ? $this->config->getSystemValue($id) : $this->appConfig->getValueString($app, $key)) !== $this->recorded()[$id];
+		}));
 	}
 
 	/** Whether $current is the administrator's: not what the suite recorded or, without a record, neither $value nor $shipped. */

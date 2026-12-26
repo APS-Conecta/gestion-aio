@@ -160,6 +160,7 @@ if [ "$AUTOMATIC_UPDATES" = 1 ]; then
         echo "Waiting for watchtower to stop"
         sleep 30
     done
+    UPDATE_LEFT="$(update_left)" # APS
 fi
 
 # Update container images to reduce downtime later on
@@ -220,6 +221,9 @@ if [ "$AUTOMATIC_UPDATES" = 1 ] || [ "$START_CONTAINERS" = 1 ]; then
 elif [ "$CHECK_BACKUP" != 1 ]; then
     clear_page
 fi
+
+# APS: the suite app checks the suite once it reads that a night ended
+[ "$DAILY_BACKUP" != 1 ] || note_night "${UPDATE_LEFT:-}"
 
 # Delete the lock file
 rm -f "/mnt/docker-aio-config/data/daily_backup_running"

@@ -5,14 +5,17 @@
 server's name back: the Provisionador's journal says it freed the name with the credential the restore brought back
 before claiming it. The operator walks on to «Listo» without «Equipos»: «Almacenamiento», where the second disk holds
 the staff's files for good, and the backup folder, which holds the first server's copies; «Revisar», whose «Instalar»
-starts the restored suite. The staff member's file is back, on the second disk, their first password from the first
-server still signs them in, the suite answers at its name on this server, and AIO's next backup goes on in the same
-copies."""
+starts the restored suite. From its first answer on the staff member, who asks all along, is refused, until an
+administrator enters in a browser, disables who has left and opens the suite to everyone. The staff member's file is
+back, on the second disk, their first password from the first server still signs them in, the suite answers at its name
+on this server, and AIO's next backup goes on in the same copies."""
 
 import os
 import subprocess
 import sys
+import threading
 import time
+from http.client import HTTPException
 from pathlib import Path
 from urllib.parse import quote
 
@@ -22,10 +25,16 @@ import notes
 import published
 from browser import (
     NIGHT,
+    SHOT_VIEWPORT,
+    aio_config,
+    as_person,
     as_person_when_up,
     backup_archives,
+    chromium,
     data_folder,
     machine,
+    person,
+    signed_in,
     suite_name,
 )
 from playwright.sync_api import expect
@@ -34,6 +43,7 @@ from suite import FREED, MOUNTS
 from wizard import at_fresh_link, data_disk, install
 
 ANSWERED_WITHIN = 10  # minutes for the suite to answer at its name once «Listo» shows
+GONE = "quien.se.fue"  # the account the review disables
 ADDRESS_WITHIN = 2  # minutes for the name's record to answer this server's address
 
 kept = notes.read()
@@ -50,6 +60,21 @@ print(
 )
 
 evidence = Path(os.environ["EVIDENCE"])
+file = f"https://{name}/remote.php/dav/files/{kept['user']}/{quote(kept['file'])}"
+listo, answers = threading.Event(), set()
+
+
+def ask():
+    """The staff member's phone, which asks for their file with every second of the suite's start."""
+    while not listo.wait(1):
+        try:
+            asked = as_person(kept["user"], os.environ["RESTORE_PASSWORD"], "GET", file)
+            answers.add(asked[0])
+        except (OSError, HTTPException):
+            pass  # the suite is not there yet
+
+
+phone = threading.Thread(target=ask, daemon=True)
 data_id = data_disk()
 with at_fresh_link() as page:
     page.click("#continue")
@@ -64,15 +89,53 @@ with at_fresh_link() as page:
     page.click("#storage-continue")
     expect(page.get_by_role("heading", name="Revisar")).to_be_visible()
     page.screenshot(path=evidence / "revisar.png")
+    phone.start()
     install(page, evidence)
+    expect(page.locator("#accounts-review")).to_be_visible()
     expect(page.locator("#suite-address")).to_have_text(f"https://{name}")
     page.screenshot(path=evidence / "listo.png")
+
+status, _ = as_person_when_up(
+    kept["user"],
+    os.environ["RESTORE_PASSWORD"],
+    "GET",
+    file,
+    None,
+    time.monotonic() + ANSWERED_WITHIN * 60,
+)
+# the phone asks on its own: the suite may have refused this check first
+deadline = time.monotonic() + ANSWERED_WITHIN * 60
+while 503 not in answers and time.monotonic() < deadline:
+    time.sleep(1)
+listo.set()
+phone.join()
+# 502 and 504 are the front's, while the suite behind it starts
+if status != 503 or not {503} <= answers <= {502, 503, 504}:
+    sys.exit(f"before the review {kept['user']} is answered {status}, and {answers}")
+gone_password = person(GONE, "Quien ya no trabaja aquí")
+with chromium() as browser:
+    page = browser.new_page(viewport=SHOT_VIEWPORT)
+    page.goto(f"https://{name}/")
+    expect(page.locator("body")).to_contain_text("tiene que revisar las cuentas")
+    page.screenshot(path=evidence / "espera.png")
+    admin = aio_config()["secrets"]["NEXTCLOUD_PASSWORD"]
+    page = signed_in(browser, f"https://{name}", "admin", admin)
+    page.goto(f"https://{name}/settings/admin/aps_suite")
+    accounts = page.get_by_role("list", name="Cuentas por revisar")
+    accounts.get_by_role("listitem").filter(has_text=GONE).get_by_text(GONE).click()
+    page.screenshot(path=evidence / "revision.png")
+    page.get_by_role("button", name="Desactivar 1 cuenta y abrir la suite").click()
+    expect(page.get_by_text("La suite está abierta para todos.")).to_be_visible()
+status, _ = as_person(GONE, gone_password, "GET", file.replace(kept["user"], GONE))
+if status < 400:
+    sys.exit(f"{GONE}, disabled in the review, is answered {status}")
+print(f"nobody but an administrator entered before the review: {sorted(answers)}")
 
 status, body = as_person_when_up(
     kept["user"],
     os.environ["RESTORE_PASSWORD"],
     "GET",
-    f"https://{name}/remote.php/dav/files/{kept['user']}/{quote(kept['file'])}",
+    file,
     None,
     time.monotonic() + ANSWERED_WITHIN * 60,
 )
