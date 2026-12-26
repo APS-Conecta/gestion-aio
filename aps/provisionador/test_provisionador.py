@@ -2069,8 +2069,6 @@ class Instalar(InstallTest):
                 "productName": "APS Conecta Gestión",
                 "url": "https://apsconecta.cl",
                 "slogan": MOTTO,
-                "primary_color": TOKENS["--aps-violet"],
-                "background_color": TOKENS["--aps-violet-dark"],
             },
         )
         self.assertEqual(
@@ -8537,6 +8535,7 @@ class RestoreOntoThisServer(UpgradeTest):
                 "archive": self.ARCHIVE,
                 "files": "data",
                 "lost": True,
+                "old_server_off": True,
                 **changed,
             },
         )
@@ -8570,7 +8569,7 @@ class RestoreOntoThisServer(UpgradeTest):
         """From the restored copy to «Listo»."""
         self.assertEqual(self.address()[0], 200)
         self.assertEqual(self.choose(backups={"disk": "copias"})[0], 200)
-        self.assertEqual(self.install(old_server_off=True, **body)[0], 202)
+        self.assertEqual(self.install(**body)[0], 202)
         self.until("done")
 
     def test_the_copy_goes_onto_the_chosen_disk_and_the_wizard_goes_on_to_listo(self):
@@ -8626,6 +8625,17 @@ class RestoreOntoThisServer(UpgradeTest):
     def test_nothing_starts_until_the_operator_confirms_what_is_lost(self):
         for lost in (False, None, "true"):
             self.refused(copies.CONFIRM_LOST, lost=lost)
+
+    def test_no_copy_is_read_until_the_old_server_is_said_to_be_off(self):
+        """A restore that was cut asks for the word again."""
+        for off in (False, None, "sí"):
+            self.refused(provisionador.OLD_SERVER, old_server_off=off)
+        self.assertEqual(self.suite.viewed, [])
+        self.suite.down = {"aio-restore"}
+        self.restored("failed")
+        self.assertEqual(
+            self.ask(old_server_off=False), (400, {"error": provisionador.OLD_SERVER})
+        )
 
     def test_the_files_disk_is_one_that_may_hold_them_and_not_the_copies_own(self):
         self.suite.found_disks += [
@@ -8791,18 +8801,14 @@ class RestoreOntoThisServer(UpgradeTest):
         centre = {"code": "999001"}
         self.assertEqual(self.browser.request("POST", "/api/centre", centre)[0], 200)
 
-    def test_the_first_backup_waits_until_the_old_server_is_said_to_be_off(self):
+    def test_the_first_backup_goes_on_in_the_old_servers_copies(self):
         self.restored()
         self.address()
         self.choose(backups={"disk": "copias"})
-        for body in ({}, {"old_server_off": False}, {"old_server_off": "sí"}):
-            self.assertEqual(
-                self.install(**body), (409, {"error": provisionador.OLD_SERVER})
-            )
-        self.assertEqual((self.suite.backup, self.progress()), (None, None))
+        self.assertIsNone(self.suite.backup)
         self.suite.repositories = {"/mnt/aps-conecta/copias/aps-conecta/copias"}
         self.suite.apps["aps_suite"] = {"teams": "[]"}
-        self.assertEqual(self.install(old_server_off=True)[0], 202)
+        self.assertEqual(self.install()[0], 202)
         self.until("done")
         [folder] = self.suite.repositories
         self.assertEqual(self.suite.backup, (folder, "06:00"))
@@ -8874,7 +8880,7 @@ class RestoreOntoThisServer(UpgradeTest):
         self.restored()
         self.address()
         self.choose(backups={"folder": True})
-        self.install(old_server_off=True)
+        self.install()
         status, reason = self.steps(self.until("failed"))["Pasos de la suite"]
         self.assertEqual((status, reason), ("failed", suite_steps.NO_TEAMS))
         self.assertEqual(self.suite.group_folders, {})
@@ -9143,7 +9149,9 @@ class BackupUpgrade(UpgradeTest):
         self.suite.remote_answer = (
             "unreachable"  # the other computer is off while the upgrade runs
         )
-        self.upgraded()
+        with mock.patch.object(self.suite, "back_up") as set_again:
+            self.upgraded()
+        set_again.assert_not_called()  # the computers AIO's backup knows stay too
         self.assertEqual(
             (self.suite.backup, self.suite.repository), ((self.SSH, "03:30"), self.SSH)
         )

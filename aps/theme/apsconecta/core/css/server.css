@@ -2,12 +2,11 @@
    SPDX-License-Identifier: AGPL-3.0-or-later */
 
 /* The APS Conecta theme on every page Nextcloud renders: the brand token file's roles on Nextcloud's variables (the
-   variable map), its fonts, and the establishment's name, which the Suite app writes in site.css, over the login form
-   and in the top bar. Theming's name, colours, logo and background come from the Suite app's theme step
-   (aps/suite/lib/Steps/0012-theme.php). */
+   variable map), its fonts, and the establishment's name over the login form and in the top bar, which the Suite app
+   writes in site.css and links on each page (aps/suite/lib/Listener/EstablishmentName.php). Theming's name, colours,
+   logo and background come from the Suite app's theme step (aps/suite/lib/Steps/0012-theme.php). */
 @import url("../../brand/tokens.css");
 @import url("variable-map.css");
-@import url("site.css");
 
 /* Nextcloud's font is its --font-face, which theming sets on body, and which the guest pages' body passes over for a
    system font list of its own. Headings take the display font with the manual's letter spacing. */
@@ -16,6 +15,15 @@ body {
   font-family: var(--font-face) !important;
 }
 h1, h2, h3 { font-family: var(--aps-font-display); letter-spacing: -0.015em; }
+
+/* A phone gives the page the whole width: Nextcloud says so on :root, and a chosen or enforced theme's own values on
+   body win over it. */
+@media screen and (width < 1024px) {
+  body {
+    --body-container-margin: 0px !important;
+    --body-container-radius: 0px !important;
+  }
+}
 
 /* The logged-in top bar shows the brand's gradient. The guest pages' top area is a bare box, which it would paint as a
    strip, and the main background stays a solid colour, as Nextcloud reads it. */

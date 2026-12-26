@@ -1,0 +1,1 @@
+Administración: Antes de restaurar una copia, el asistente te pide confirmar que el servidor anterior está apagado, para que no guarde en las mismas copias mientras se restauran.

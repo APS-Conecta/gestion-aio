@@ -68,6 +68,10 @@ exit "$UNWRITTEN"
 SLEEP = """#!/bin/sh
 echo "$1" >> "$WAITED"
 """
+# The same, ending cron.sh at the last wait of its round.
+ONE_ROUND = """#!/bin/sh
+[ "$1" != 60 ] || { kill "$PPID"; exit; }
+"""
 # Each PHP step by name, with what the notice is told and whether the night's lock file is there; in $PAGE, with what the
 # maintenance page reads then; in $FREE, each step at which another could take the lock of the suite's stops and starts.
 # The channel's digest is the server's to say, unless OFFLINE.
@@ -804,9 +808,8 @@ class Night(Job):
         # cron.sh's first wait is when the administrator changes AIO's switch and the night's hour comes; its last ends
         # the test.
         (self.root / "sleep").write_text(
-            """#!/bin/sh
-[ "$1" != 60 ] || { kill "$PPID"; exit; }
-if [ ! -s "$WAITED" ]; then
+            ONE_ROUND
+            + """if [ ! -s "$WAITED" ]; then
   touch "$CONFIG/now"
   printf 'never\\n%s\\n' "$CHOSEN" > "$CONFIG/data/daily_backup_time"
   [ "$CHOSEN" != off ] || rm "$CONFIG/data/daily_backup_time"
@@ -1102,6 +1105,32 @@ class ReleaseBefore(Job):
         self.assert_marked()
         self.write_server(channel="v2")
         self.assertEqual(self.night(), list(self.HELD))
+
+    def saturdays_notices(self, **env):
+        """The notices cron.sh sends once a Saturday's hour has come, on a server without a daily backup."""
+        for name, script in (
+            ("sleep", ONE_ROUND),
+            (
+                "date",
+                '#!/bin/sh\ncase "$1" in +%H:%M) echo 04:00 ;; +%u) echo 6 ;; esac\n',
+            ),
+        ):
+            (self.root / name).write_text(script)
+            (self.root / name).chmod(0o755)
+        steps = self.steps(self.night(script="cron.sh", **env))
+        self.assertIn("CheckFreeDiskSpace", steps, "cron.sh went on after them")
+        return [step for step in steps if step.endswith("Notification")]
+
+    def test_no_notice_offers_the_release_that_failed_here(self):
+        offered = ["UpdateNotification", "OutdatedNotification"]
+        self.assertEqual(self.saturdays_notices(), offered)
+        self.mark_failed()
+        for name, env in (("named", {}), ("unread", {"OFFLINE": "1"})):
+            with self.subTest(name):
+                self.assertEqual(self.saturdays_notices(**env), [])
+                self.assert_marked()
+        self.write_server(channel="v3")
+        self.assertEqual(self.saturdays_notices(), offered)
 
     def test_with_updates_paused_nothing_is_held_and_the_mark_stays(self):
         self.mark_failed()

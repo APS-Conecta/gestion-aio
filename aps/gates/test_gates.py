@@ -3235,7 +3235,10 @@ class CiQueueGate(unittest.TestCase):
             "a job waits in the aps-name-service-ci concurrency group; GitHub keeps one pending job",
             out,
         )
-        self.assertIn("jobs that deploy different name services never overlap", out)
+        self.assertIn(
+            "the CI queue cancels no waiter, and jobs that deploy different name services never overlap in it",
+            out,
+        )
 
     def test_the_restores_and_both_halves_of_one_run_wait_and_hold_turns_under_names_of_their_own(
         self,
