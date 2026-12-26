@@ -240,6 +240,20 @@ class NameServiceAnswers(PortTest):
             )
 
 
+class BackupTime(PortTest):
+    def test_the_backup_time_is_the_one_aio_holds_and_none_without_a_daily_backup(self):
+        config, held = self.folder / "configuration.json", self.folder / "time"
+        config.write_text('{"borg_backup_host_location": "/srv/copias"}')
+        with (
+            mock.patch("suite.AIO_CONFIG", config),
+            mock.patch("suite.AIO_BACKUP_TIME", held),
+            mock.patch("suite.exec_prefix", return_value=[]),
+        ):
+            self.assertEqual(self.suite.backup_settings(), ("/srv/copias", None))
+            held.write_text("02:00\nautomaticUpdatesAreNotEnabled\n")
+            self.assertEqual(self.suite.backup_settings(), ("/srv/copias", "02:00"))
+
+
 class Machine:
     """A server without the suite, as the port's commands see it: what is mounted, the containers there and the files of
     AIO's data folder. A mount shows its source's files; mounted again elsewhere, they are the layer's own copy."""
