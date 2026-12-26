@@ -14,10 +14,12 @@
 # back to the release before (aps/command/go-back.sh); the night only reads it, and removes it once the channel names a
 # newer release. And the history, a line for each time the server went back, which outlives the suite's data:
 #   <seconds since 1970> <the failed release> <the release before> <its backup's name> <the safety copy's name, if made>
+# And the nights whose update waited because the backup failed: the seconds since 1970 of each, the last 50 alone.
 # A backup does not carry this folder and a restore leaves it (aps/images/borgbackup/Dockerfile).
 RECORD=/mnt/docker-aio-config/release-before/record
 FAILED=/mnt/docker-aio-config/release-before/failed
 HISTORY=/mnt/docker-aio-config/release-before/history
+HELD_BACK=/mnt/docker-aio-config/release-before/held-back
 CONFIGURATION=/mnt/docker-aio-config/data/configuration.json
 KEPT_CONFIGURATION=/mnt/docker-aio-config/release-before/configuration.json # AIO's, while the command goes back
 ARCHIVES=/mnt/docker-aio-config/data/backup_archives.list # Borg's own list, oldest first (Containers/borgbackup/start.sh)
@@ -32,6 +34,9 @@ write_whole() { # <file>: the lines on stdin, or nothing at all
 write_record() { write_whole "$RECORD"; }
 note_history() { # <line>, once
   grep -qsxF "$1" "$HISTORY" || { cat "$HISTORY" 2> /dev/null; echo "$1"; } | write_whole "$HISTORY"
+}
+note_held_back() {
+  { tail -n 49 "$HELD_BACK" 2> /dev/null; date +%s; } | write_whole "$HELD_BACK"
 }
 recorded() { sed -n "s/^$1=//p" "$RECORD" 2> /dev/null; }
 

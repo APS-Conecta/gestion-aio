@@ -1,0 +1,2 @@
+Novedades: Si tu establecimiento usa Estadística, en Archivos está la carpeta «REM». Todo el personal puede leerla, y la jefatura de SOME agrega y ordena sus planillas.
+Administración: La jefatura de SOME puede cambiar la configuración de Estadística sin ser administradora de la suite.

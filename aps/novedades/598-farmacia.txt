@@ -1,0 +1,3 @@
+Novedades: Las hojas que imprimes en Farmacia llevan arriba el nombre de tu establecimiento, y ya no «APS Conecta Gestión».
+Novedades: En la ficha de un medicamento, cada valor aparece junto a su propia etiqueta en cualquier ancho de pantalla.
+Administración: Si editas un medicamento desde un script mientras se aplica o se deshace una planilla de Farmacia, se guarda todo lo que enviaste.

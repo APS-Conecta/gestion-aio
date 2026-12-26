@@ -1,0 +1,1 @@
+Administración: El botón de AIO en «Vista general» abre la página de AIO con el certificado de la suite. Antes el navegador la bloqueaba.

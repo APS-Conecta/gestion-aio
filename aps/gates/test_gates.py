@@ -2022,6 +2022,26 @@ sys.exit(code)
                     "upgrade" in calls, cut in ("app:disable 2", "app:update 1")
                 )
 
+    def test_a_copy_made_after_a_cut_and_restored_under_a_newer_version_has_its_apps_on(
+        self,
+    ):
+        """AIO's restore leaves skip.update (Containers/borgbackup/backupscript.sh), so the first start updates nothing."""
+        for cut in ("app:disable 2", "app:update 1", "app:update 3"):
+            with self.subTest(cut):
+                self.setUp()
+                self.assertEqual(self.start(cut), -signal.SIGKILL)
+                held = (self.html / "version.php").read_text()
+                self.version(self.source, 9)
+                (self.data / "skip.update").touch()
+                self.assertEqual(self.start(), 0)
+                self.assertEqual(self.apps(), self.APPS)
+                self.assertEqual([f.name for f in self.data.iterdir()], ["skip.update"])
+                self.assertEqual((self.html / "version.php").read_text(), held)
+                (self.data / "skip.update").unlink()  # as the start's end does
+                self.assertEqual(self.start(), 0)
+                self.assertEqual(self.apps(), self.APPS)
+                self.assertNotEqual((self.html / "version.php").read_text(), held)
+
     def test_an_app_that_cannot_be_turned_on_leaves_the_others_on(self):
         self.start("app:update 2")
         state = json.loads(self.state.read_text())
@@ -2728,6 +2748,23 @@ class ReleaseWorkflowGate(unittest.TestCase):
         self.assertEqual(code, 1, out)
         self.assertIn("publish moves the ci channel", out)
 
+    def test_a_test_build_runs_each_half_on_a_machine_and_a_release_runs_both_on_one(
+        self,
+    ):
+        """A release's second machine would take one more production name and certificate than its two cut
+        establishments give (#218). One half that fails must not cancel the other (#591)."""
+        gate = runpy.run_path(str(GATES / "release.py"))
+        acceptance = gate["jobs"](gate["read"](self.WORKFLOW))["acceptance"]["text"]
+        self.assertIn(
+            """    strategy:
+      fail-fast: false
+      matrix:
+        half: ${{ fromJSON(inputs.version == '' && '["suite", "nights"]' || '[""]') }}
+""",
+            acceptance,
+        )
+        self.assertIn("      half: ${{ matrix.half }}\n", acceptance)
+
     MOVE_CI = "  move-ci:\n"
     MOVE_CI_NEEDS = (
         "    needs: [images, release, bootstrap, host-checks, speech, reader, certificate, acceptance, acceptance-restore, acceptance-restore-older]\n"
@@ -3186,7 +3223,7 @@ class CiQueueGate(unittest.TestCase):
             {
                 ".github/workflows/aps-acceptance.yml": (
                     (
-                        "format('aps-acceptance-{0}-{1}', github.run_id, inputs.restore && (inputs.previous != '' && 'restore-older' || 'restore') || 'acceptance')",
+                        "format('aps-acceptance-{0}-{1}', github.run_id, inputs.restore && (inputs.previous != '' && 'restore-older' || 'restore') || inputs.half == 'nights' && 'nights' || 'acceptance')",
                         "'aps-name-service-ci'",
                     ),
                 )
@@ -3202,7 +3239,7 @@ class CiQueueGate(unittest.TestCase):
             out,
         )
 
-    def test_the_restores_and_the_acceptance_of_one_run_wait_and_hold_turns_under_names_of_their_own(
+    def test_the_restores_and_both_halves_of_one_run_wait_and_hold_turns_under_names_of_their_own(
         self,
     ):
         """They run at once (#475): in one concurrency group the second would wait for the first, and under one
@@ -3211,13 +3248,13 @@ class CiQueueGate(unittest.TestCase):
         workflow = (REPO / ".github" / "workflows" / "aps-acceptance.yml").read_text(
             encoding="utf-8"
         )
-        job = "inputs.restore && (inputs.previous != '' && 'restore-older' || 'restore') || 'acceptance'"
+        job = "inputs.restore && (inputs.previous != '' && 'restore-older' || 'restore') || inputs.half == 'nights' && 'nights' || 'acceptance'"
         self.assertIn(
             f"format('aps-acceptance-{{0}}-{{1}}', github.run_id, {job})", workflow
         )
         self.assertIn(f"JOB: ${{{{ {job} }}}}", workflow)
         self.assertIn(
-            "UPGRADE_CHANNEL: upgrade-${{ github.run_id }}-${{ github.run_attempt }}${{ inputs.restore && '-restore' || '' }}\n",
+            "UPGRADE_CHANNEL: upgrade-${{ github.run_id }}-${{ github.run_attempt }}${{ inputs.restore && '-restore' || inputs.half == 'nights' && '-nights' || '' }}\n",
             workflow,
         )
         self.assertEqual(

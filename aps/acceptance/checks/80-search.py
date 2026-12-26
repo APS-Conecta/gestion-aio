@@ -5,7 +5,7 @@
 after the install, and Nextcloud's search finds it through full-text search by a word only its text holds. Vanilla's
 index job indexes it; AIO's cron runs that job every 12 minutes, and the check runs it at once instead of waiting. The
 person then searches that word from the top bar, and full-text search lists the document there. One staff account also puts
-a PDF, a DOCX and an ODT in the protocols folder: another finds each by a word of its name and by a word of its text, and
+a PDF, a DOCX and an ODT in the protocols folder: another finds each by a word of its name with a capital, typed with it and without (#589), and by a word of its text, and
 the first person, who is in no group of that folder, finds none (#282). The browser step waits on the search's state, its results section, and carries the page's console story, printed when it fails (#216)."""
 
 import io
@@ -158,10 +158,10 @@ upload(
 )
 shared = []  # each word of a team folder's document, in its name or in its text, with the document's name
 for kind, document in {"pdf": pdf, "docx": docx, "odt": odt}.items():
-    title, text = new_word(), new_word()
+    title, text = new_word().capitalize(), new_word()
     name = f"Protocolo {title} de prueba.{kind}"
     upload(AUTHOR, f"{teams.PROTOCOLS}/{name}", document(f"Se revisa el {text} hoy."))
-    shared += [(title, name), (text, name)]
+    shared += [(title, name), (title.lower(), name), (text, name)]
 
 jobs = json.loads(occ(f"background-job:list --class='{JOB}' --output=json"))
 if not jobs:

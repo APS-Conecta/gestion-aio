@@ -467,17 +467,17 @@ test('a turn is {"holder": "<name>", "minutes": <n>} and giving it back is {"hol
 	assert.equal((await names.post('/queue', { holder: 'a-run', minutes: 1440 }, as)).status, 200, 'a whole day is the longest turn')
 })
 
-test('two CI turns are held at once up to TURNS and one more waits for the first to end', async () => {
+test('five CI turns are held at once, one per job of a run, and one more waits for the first to end', async () => {
 	const names = deployment()
-	const holders = ['a-1.1', 'b-2.1', 'c-3.1']
+	const holders = ['a-1.1', 'b-2.1', 'c-3.1', 'd-4.1', 'e-5.1'] // as many as one run of the release workflow has jobs
 	for (const holder of holders) {
 		assert.equal((await names.queue(holder, 30, TOKEN, 'main')).status, 200, `${holder} holds a turn beside the others`)
 	}
-	const { status, body } = await names.queue('d-4.1', 30, TOKEN, 'main')
-	assert.equal(status, 409, 'the fourth waits')
+	const { status, body } = await names.queue('f-6.1', 30, TOKEN, 'main')
+	assert.equal(status, 409, 'the sixth waits')
 	assert.deepEqual(body, { holder: 'a-1.1', until: 30 * 60_000 }, 'for the turn that ends first')
 	assert.equal((await names.unqueue('b-2.1')).status, 200)
-	assert.equal((await names.queue('d-4.1', 30, TOKEN, 'main')).status, 200, 'a turn given back is the waiter\'s')
+	assert.equal((await names.queue('f-6.1', 30, TOKEN, 'main')).status, 200, 'a turn given back is the waiter\'s')
 	assert.equal((await names.queue('a-1.1', 30, TOKEN, 'main')).status, 200, 'a holder renews its own turn when all are held')
 })
 
@@ -630,7 +630,8 @@ function jobName(workflow, job) {
 
 const VM = jobName('aps-acceptance', 'clean-machine')
 const CERTIFICATE = jobName('aps-release', 'certificate')
-const ACCEPTANCE = `${jobName('aps-release', 'acceptance')} / ${VM}`
+const ACCEPTANCE = `${jobName('aps-release', 'acceptance').replace(/\$\{\{.*/, '')} / ${VM}` // the suite's half, or both
+const NIGHTS = `Clean-machine acceptance${jobName('aps-release', 'acceptance').match(/'( of the .*?)'/)?.[1]} / ${VM}`
 const RESTORE = `${jobName('aps-release', 'acceptance-restore')} / ${VM}`
 const OLDER = `${jobName('aps-release', 'acceptance-restore-older')} / ${VM}`
 /**
@@ -714,6 +715,7 @@ test('a waiter gives back the turn of a job that GitHub says has ended, and gets
 	for (const [name, answer] of [
 		['certificate', says([ACCEPTANCE, 'in_progress'], [CERTIFICATE, 'completed'])],
 		['acceptance', says([RESTORE, 'in_progress'], [ACCEPTANCE, 'completed'])],
+		['nights', says([ACCEPTANCE, 'in_progress'], [NIGHTS, 'completed'])],
 		['restore', LOST],
 		['restore-older', says([RESTORE, 'in_progress'], [OLDER, 'completed'])],
 		['restore', says([VM, 'completed'])], // a run dispatched on its own

@@ -177,6 +177,9 @@ OWN_VOLUME = (
 # That volume's folder, as Docker lists it, and a Nextcloud data folder's marks, as AIO's backup checks them.
 OWN_FOLDER = '{{if eq .Name "nextcloud_aio_nextcloud_data"}}{{.Mountpoint}}{{end}}'
 DATA_MARKS = (".ncdata", ".ocdata")
+# AIO's volume with the dump of Nextcloud's database, and the start of the connector's Model in it, a row of oc_appconfig.
+DUMP_VOLUME = "nextcloud_aio_database_dump"
+MODEL_ROW = b"integration_openai\tdefault_completion_model_id\t"
 SUITE_REFUSED = (
     "El contenedor maestro de la suite rechazó la instalación (HTTP {code}). Presiona «Reintentar»; si "
     "vuelve a ocurrir, contacta a APS Conecta."
@@ -1930,6 +1933,27 @@ class Suite:
         config = json.loads(self.mastercontainer("cat", AIO_CONFIG))
         return config.get("aio_community_containers", "").split()
 
+    @staticmethod
+    def copied_model():
+        """The tag the connector holds in the copy `restore` brought back, from the database dump AIO keeps for its
+        backups, for the suite does not answer yet; None when it holds none or this server cannot read it."""
+        try:
+            folder = host(
+                "docker",
+                "volume",
+                "inspect",
+                "--format",
+                "{{.Mountpoint}}",
+                DUMP_VOLUME,
+                failed=SUITE_DOWN,
+            )
+            with open(f"{folder.strip()}/database-dump.sql", "rb") as dump:
+                row = next((line for line in dump if line.startswith(MODEL_ROW)), None)
+        except (OSError, Unreachable) as error:
+            print(f"the copy's Model: {error}", file=sys.stderr)
+            return None
+        return row and row.split(b"\t")[2].decode(errors="replace")
+
     def _run_borg(self, page, path, form, failed, timeout):
         """AIO's borg container, run by its page's form and waited for: the page answers once the container runs, and
         how it ends is the answer, Unreachable with `failed` unless it ends well."""
@@ -2152,6 +2176,7 @@ class FakeSuite:
             "address": None,
             "code": None,
             "version": None,
+            "release": None,
         }
         self.borg_code = 0  # how Borg's reading ends with the right key
         self.aio_tested = []  # each folder and key AIO's own test opened
@@ -2449,6 +2474,11 @@ class FakeSuite:
         self.domain = name
         self.restored_claim = {"name": name, "username": self.copies["code"]}
         return self.copied_containers
+
+    def copied_model(self):
+        return self.apps.get("integration_openai", {}).get(
+            "default_completion_model_id"
+        )
 
     def writable(self, folder):
         if folder in self.unwritable:

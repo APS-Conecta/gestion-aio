@@ -1,0 +1,1 @@
+Administración: Mientras se descarga el modelo de «IA», el registro de la instalación muestra el porcentaje. Si la descarga se corta, continúa por sí sola y ya no tiene un tiempo máximo.

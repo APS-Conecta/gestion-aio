@@ -17,6 +17,7 @@ from steps.backups import BACKUP_TIME, BACKUP_WINDOW_END
 # December 2026, before 94-disk, whose one more night takes 3 to 5, and 92-maintenance's two nights without Nextcloud,
 # about 20: 80. Then 18-go-back, with the night that fails and the night after, 45 at most by estimate (#422).
 SPAN_MINUTES = 125
+PART_MINUTES = 75  # one half of the checks or a restore, a machine each: 56 at most by run 51886366698's times (#591)
 DAY = 24 * 60
 
 
@@ -29,7 +30,7 @@ def _minute_of_day(clock):
 START, END = _minute_of_day(BACKUP_TIME), _minute_of_day(BACKUP_WINDOW_END)
 
 
-def minutes_to_wait(now):
+def minutes_to_wait(now, span=SPAN_MINUTES):
     """Minutes `now` (an aware datetime) must wait: 0 when a run starting then ends before the window or
     starts after it, else the time to the window's end."""
     start, end = START, END
@@ -38,15 +39,16 @@ def minutes_to_wait(now):
     )
     before = (start - minute) % DAY  # minutes until the window opens
     inside = (minute - start) % DAY < end - start
-    if inside or before <= SPAN_MINUTES:
+    if inside or before <= span:
         return (end - minute) % DAY
     return 0
 
 
 if __name__ == "__main__":
-    if sys.argv[1:] != ["wait"]:
-        sys.exit("usage: backup_window.py wait")
-    wait = minutes_to_wait(datetime.now(timezone.utc))
+    if sys.argv[1:] not in (["wait"], ["wait", "part"]):
+        sys.exit("usage: backup_window.py wait [part]")
+    span = PART_MINUTES if sys.argv[2:] else SPAN_MINUTES
+    wait = minutes_to_wait(datetime.now(timezone.utc), span)
     if wait:
         print(
             f"A run now would overlap the nightly backup window; waiting {wait} min until it is over."

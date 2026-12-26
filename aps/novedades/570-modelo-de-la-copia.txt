@@ -1,0 +1,1 @@
+Administración: Cuando restauras una copia en un servidor nuevo, «Revisar» marca el modelo de «IA» que usaba la copia, si este servidor puede usarlo. Si eliges otro antes de instalar, «IA» usa el que elegiste.

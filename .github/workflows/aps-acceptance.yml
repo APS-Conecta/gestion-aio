@@ -16,6 +16,7 @@
 # run whose server must be bigger, such as the upgrade path from a build with the AI on (#168). With `restore`, a test
 # build's run restores a backup onto a new server (#246; aps/acceptance/run.sh documents it); with `previous` as well,
 # the backup is one that release made (#430).
+# `half` runs one half of the checks (aps/acceptance/run.sh documents them): a test build has a machine for each half, a release runs both on one.
 name: APS acceptance
 
 on:
@@ -57,6 +58,8 @@ on:
         required: false
         type: boolean
         default: false
+      half: # of the checks: suite or nights (aps/acceptance/run.sh); empty runs both on this machine
+        type: string
     secrets:
       CLOUDFLARE_API_TOKEN:
         required: true
@@ -69,7 +72,7 @@ defaults:
 
 env:
   TEST_BUILD: ${{ startsWith(inputs.tag, 'v0.0.0-ci.') }}
-  JOB: ${{ inputs.restore && (inputs.previous != '' && 'restore-older' || 'restore') || 'acceptance' }} # its turn and its centre are its own (centre.py's JOBS)
+  JOB: ${{ inputs.restore && (inputs.previous != '' && 'restore-older' || 'restore') || inputs.half == 'nights' && 'nights' || 'acceptance' }} # its turn and its centre are its own (centre.py's JOBS)
 
 jobs:
   turn:
@@ -102,7 +105,7 @@ jobs:
     # why (#181) — so its group is this job's alone: the run's acceptance and its restores, which claim names of
     # their own (aps/acceptance/centre.py), run at once (#475).
     concurrency:
-      group: ${{ startsWith(inputs.tag, 'v0.0.0-ci.') && format('aps-acceptance-{0}-{1}', github.run_id, inputs.restore && (inputs.previous != '' && 'restore-older' || 'restore') || 'acceptance') || 'aps-acceptance-production-name' }}
+      group: ${{ startsWith(inputs.tag, 'v0.0.0-ci.') && format('aps-acceptance-{0}-{1}', github.run_id, inputs.restore && (inputs.previous != '' && 'restore-older' || 'restore') || inputs.half == 'nights' && 'nights' || 'acceptance') || 'aps-acceptance-production-name' }}
       cancel-in-progress: false
     permissions:
       contents: read
@@ -110,8 +113,8 @@ jobs:
       packages: write # the run moves its run-only channel of the mastercontainer
     env:
       # the run-only channel, of the job's own: the acceptance and the restore of an older release's copy run at once
-      UPGRADE_CHANNEL: upgrade-${{ github.run_id }}-${{ github.run_attempt }}${{ inputs.restore && '-restore' || '' }}
-      ARTIFACTS: ${{ inputs.restore && inputs.previous != '' && '-restore-older' || inputs.previous != '' && '-upgrade' || inputs.restore && '-restore' || '' }} # each job's own names
+      UPGRADE_CHANNEL: upgrade-${{ github.run_id }}-${{ github.run_attempt }}${{ inputs.restore && '-restore' || inputs.half == 'nights' && '-nights' || '' }}
+      ARTIFACTS: ${{ inputs.restore && inputs.previous != '' && '-restore-older' || inputs.previous != '' && '-upgrade' || inputs.restore && '-restore' || inputs.half == 'nights' && '-nights' || '' }} # each job's own names
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -146,7 +149,7 @@ jobs:
       # AIO's nightly backup stops the suite from 06:00 UTC (#207): a run whose span would overlap that window,
       # counted from here, waits until the window is over. A release has no turn to take; it decides here too.
       - name: Wait out AIO's nightly backup window when this run would cross it
-        run: python3 -I aps/acceptance/backup_window.py wait
+        run: python3 -I aps/acceptance/backup_window.py wait ${{ (inputs.half != '' || inputs.restore) && 'part' || '' }}
       - name: Deploy the name service's CI deployment, gestion-nombres-ci.apsconecta.workers.dev, from this commit
         if: env.TEST_BUILD == 'true'
         env:
@@ -199,6 +202,7 @@ jobs:
           TAG: ${{ inputs.tag }}
           PREVIOUS: ${{ inputs.previous }}
           RESTORE: ${{ inputs.restore }}
+          HALF: ${{ inputs.half }}
           VM_MEMORY_GIB: ${{ inputs.memory }}
         run: |
           if [ "$RESTORE" = true ]; then

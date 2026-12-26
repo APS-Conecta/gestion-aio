@@ -449,8 +449,12 @@ def chosen(hardware, gpu, pick, used=None):
 def in_use(suite):
     """The tag of the Model in use, as the connector holds it, without our suffix; None when it holds none."""
     connector = json.loads(suite.occ("config:list"))["apps"].get(APP, {})
-    tag = connector.get("default_completion_model_id") or ""
-    return tag.removesuffix(threaded("")) or None
+    return own_tag(connector.get("default_completion_model_id"))
+
+
+def own_tag(tag):
+    """The Model's own tag, of the one the connector holds; None when it holds none."""
+    return (tag or "").removesuffix(threaded("")) or None
 
 
 def kept(suite, hardware, gpu, tag, models):

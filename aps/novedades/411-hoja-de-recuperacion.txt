@@ -1,0 +1,1 @@
+Administración: Al terminar una instalación nueva, el asistente te pide descargar la hoja de recuperación: dice dónde quedan las copias de seguridad y la clave que las abre. Imprímela o guárdala fuera del servidor.
