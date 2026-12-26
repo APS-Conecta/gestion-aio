@@ -4249,6 +4249,8 @@ class BootstrapRefusals(unittest.TestCase):
         unit = (self.server / "units/aps-model.service").read_text(encoding="utf-8")
         for line in (
             f"ExecStart=/usr/bin/python3 {self.server}/gestion/provisionador/provisionador.py fit-model",
+            "Restart=on-failure",
+            "RestartSec=60",
             "WantedBy=multi-user.target",
         ):
             self.assertIn(line, unit.splitlines())
