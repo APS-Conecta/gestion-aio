@@ -4044,6 +4044,34 @@ class DockerPackages(unittest.TestCase):
         self.assertEqual(self.repo("ID=fedora\nVERSION_CODENAME=\n"), "")
 
 
+class SettingsAtTheStart(unittest.TestCase):
+    def test_the_start_never_closes_the_settings_folder_to_its_readers(self):
+        """AIO takes settings it cannot reach for empty ones: a boot's check then found «IA» off (#659)."""
+        start = REPO / "Containers/mastercontainer/start.sh"
+        lines = start.read_text(encoding="utf-8")
+        lines = lines.partition("# Adjust permissions for all instances\n")[2]
+        lines = lines.partition("chown ")[0]
+        with tempfile.TemporaryDirectory() as folder:
+            settings, seen, shim = (
+                Path(folder) / name for name in ("settings", "seen", "chmod")
+            )
+            (settings / "data").mkdir(parents=True)
+            held = settings / "data/configuration.json"
+            held.touch(0o600)
+            settings.chmod(0o777)
+            shim.write_text(
+                f'#!/bin/sh\n{shutil.which("chmod")} "$@"\nstat -c %a {settings} >> {seen}\n'
+            )
+            shim.chmod(0o755)
+            subprocess.run(
+                ["sh", "-c", lines.replace("/mnt/docker-aio-config", str(settings))],
+                check=True,
+                env={**os.environ, "PATH": f"{folder}:{os.environ['PATH']}"},
+            )
+            self.assertEqual(set(seen.read_text().split()), {"777"})
+            self.assertEqual(held.stat().st_mode & 0o777, 0o770)
+
+
 class BootstrapRefusals(unittest.TestCase):
     """aps/bootstrap/install.sh, as a release fills it in, as root on a server with Docker: another installation, or
     the configuration one left, is refused before anything changes; an older release of ours is upgraded, and an
