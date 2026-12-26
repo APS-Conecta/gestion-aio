@@ -176,6 +176,12 @@ class Unopened(Exception):
     """The copies cannot be opened; the Spanish message says why."""
 
 
+def nothing(seen):
+    """Unopened, for a place that holds no copy, once the journal has where the look ended and the names there."""
+    print(f"copies: no copy found: {seen}", file=sys.stderr)
+    return Unopened(EMPTY)
+
+
 def elsewhere(place):
     """Whether the place is a repository on another computer, ssh://user@host:port/folder."""
     return isinstance(place, str) and place.startswith("ssh://")
@@ -225,7 +231,7 @@ def look(folder):
     repository = folder / BORG
     unused = repository.is_dir() and not any(repository.iterdir())
     if not held or held == {BORG} and unused:
-        raise Unopened(EMPTY)
+        raise nothing(f"no repository in the folder, which holds {sorted(held)}")
     config = repository / "config"
     mark = b"[repository]"
     if not config.is_file():
@@ -297,7 +303,7 @@ def found(code, printed):
         raise Unopened(WHY.get(code, UNREADABLE))
     read = json.loads(printed)
     if not read["archives"]:
-        raise Unopened(EMPTY)
+        raise nothing("Borg's repository holds no archive")
     address, code = read["address"], read["code"]
     if not (
         read["copies"]
