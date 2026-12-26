@@ -91,5 +91,6 @@ transcribe.cpp, on the processor, with 669 clips of the same public Chilean Span
 
 - The model's CC-BY-4.0 licence asks for credit to NVIDIA and Moondream in the suite's documentation; the image carries the
   licence and the credit in `/usr/share/doc/parakeet/MODEL-LICENSE`.
-- Vulkan and Mesa's drivers add 0.3 GB to the image, on every server. A server without a card starts speech as fast as
-  before: only a container with a card's device makes the check.
+- Vulkan and Mesa's drivers add 0.3 GB to the image, on every server. A server with no graphics device
+  starts speech as fast as without them. One with integrated graphics alone takes a few seconds more, to find that out;
+  only a dedicated card makes the check.
