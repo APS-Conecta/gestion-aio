@@ -1946,6 +1946,26 @@ sys.exit(code)
                     "upgrade" in calls, cut in ("app:disable 2", "app:update 1")
                 )
 
+    def test_a_copy_made_after_a_cut_and_restored_under_a_newer_version_has_its_apps_on(
+        self,
+    ):
+        """AIO's restore leaves skip.update (Containers/borgbackup/backupscript.sh), so the first start updates nothing."""
+        for cut in ("app:disable 2", "app:update 1", "app:update 3"):
+            with self.subTest(cut):
+                self.setUp()
+                self.assertEqual(self.start(cut), -signal.SIGKILL)
+                held = (self.html / "version.php").read_text()
+                self.version(self.source, 9)
+                (self.data / "skip.update").touch()
+                self.assertEqual(self.start(), 0)
+                self.assertEqual(self.apps(), self.APPS)
+                self.assertEqual([f.name for f in self.data.iterdir()], ["skip.update"])
+                self.assertEqual((self.html / "version.php").read_text(), held)
+                (self.data / "skip.update").unlink()  # as the start's end does
+                self.assertEqual(self.start(), 0)
+                self.assertEqual(self.apps(), self.APPS)
+                self.assertNotEqual((self.html / "version.php").read_text(), held)
+
     def test_an_app_that_cannot_be_turned_on_leaves_the_others_on(self):
         self.start("app:update 2")
         state = json.loads(self.state.read_text())
