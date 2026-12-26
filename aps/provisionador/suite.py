@@ -283,6 +283,19 @@ def threaded(model):
     return f"{model}-aps"
 
 
+def delegated(suite, administration, group):
+    """Whether the group holds an app's administration, by its settings class, as occ shows it."""
+    for section in json.loads(suite.occ("admin-delegation:show", "--output=json")):
+        for setting in section["settings"]:
+            if setting["className"] == administration:
+                groups = setting["delegatedGroups"]
+                # occ sorts the groups and keeps their keys: PHP writes an object once their order changed.
+                return group in (
+                    groups.values() if isinstance(groups, dict) else groups
+                )
+    return False
+
+
 # The cgroup's own memory limit, as the wizard's process reads it: v2's memory.max, v1's memory.limit_in_bytes.
 CGROUPS = ("/sys/fs/cgroup/memory.max", "/sys/fs/cgroup/memory/memory.limit_in_bytes")
 
@@ -1630,9 +1643,11 @@ class Suite:
 
     def backup_settings(self):
         """Where AIO's nightly backup goes, a folder or a remote repository, and at what time (UTC), as AIO holds
-        them."""
+        them; no time without a daily backup, which has no file."""
         config = json.loads(self.mastercontainer("cat", AIO_CONFIG))
-        time = self.mastercontainer("cat", AIO_BACKUP_TIME).splitlines()
+        time = self.mastercontainer(
+            "sh", "-c", f"[ ! -e {AIO_BACKUP_TIME} ] || cat {AIO_BACKUP_TIME}"
+        ).splitlines()
         return config.get("borg_backup_host_location") or config.get(
             "borg_remote_repo"
         ), time[0] if time else None
