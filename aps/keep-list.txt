@@ -31,7 +31,7 @@ community-containers/reader/ «IA»: the reader, our own image each release pins
 community-containers/caddy/caddy.json the reverse proxy is our thin Caddy image, pinned per release, with the name service's acme-dns credential and the ACME directory; Spanish display name; with it comes the address container, our own image each release pins, which publishes the server's inside address every 10 minutes with that credential, so any list of AIO's with Caddy, an older backup's too, starts it
 Containers/mastercontainer/acme.Caddyfile the suite's token-checked routes are answered 404 on published port 8443 too
 Containers/mastercontainer/Dockerfile the image ships what «sudo aps-conecta» runs (aps/command/), with the Provisionador's rules for disks and its SSH tunnel recipe, and the tool that lists an NTFS disk's files
-Containers/mastercontainer/start.sh a server already set up starts without internet, so the repair command works then; the service lost-card starts with the others; AIO's page may read what the night notes of updates
+Containers/mastercontainer/start.sh a server already set up starts without internet, so the repair command works then; the service lost-card starts with the others; AIO's page may read what the night notes of updates; the settings' folder stays open to its readers while the start sets its permissions
 Containers/mastercontainer/lost-card.sh at boot, a suite whose graphics card is gone starts again without it
 Containers/mastercontainer/dinit.d/lost-card at boot, a suite whose graphics card is gone starts again without it
 Containers/mastercontainer/headers.Caddyfile AIO's page serves its own fonts: its CSP allows fonts from itself
