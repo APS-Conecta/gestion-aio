@@ -42,11 +42,16 @@ $container->set(Guard::class, function () use ($responseFactory) {
 // The suite's token-checked routes answer before any session or middleware: the token comes from a header, never the URL.
 // The path is compared as it came: parse_url reads //x/api/aps/settings as the host x, and Caddy keeps only the plain path off the published port.
 // A GET reads; a POST makes the one change its JSON body names, or none at all.
-$apsMethod = $_SERVER['REQUEST_METHOD'] ?? '';
-if (in_array($apsMethod, ['GET', 'POST'], true) && strtok($_SERVER['REQUEST_URI'] ?? '', '?') === '/api/aps/settings') {
+$apsAsked = ($_SERVER['REQUEST_METHOD'] ?? '') . ' ' . strtok($_SERVER['REQUEST_URI'] ?? '', '?');
+if (preg_match('~^(GET|POST) /api/aps/(settings|backup-destination)$~D', $apsAsked) === 1) {
     $apsSuite = $container->get(\AIO\Controller\ApsSuiteController::class);
     $apsToken = $_SERVER['HTTP_X_APS_TOKEN'] ?? '';
-    $settings = $apsMethod === 'GET' ? $apsSuite->ReadSettings($apsToken) : $apsSuite->ChangeSetting($apsToken, (string)file_get_contents('php://input'));
+    $settings = match ($apsAsked) {
+        'GET /api/aps/settings' => $apsSuite->ReadSettings($apsToken),
+        'POST /api/aps/settings' => $apsSuite->ChangeSetting($apsToken, (string)file_get_contents('php://input')),
+        'GET /api/aps/backup-destination' => $apsSuite->BackupPlaces($apsToken),
+        'POST /api/aps/backup-destination' => $apsSuite->MoveBackup($apsToken, (string)file_get_contents('php://input')),
+    };
     http_response_code($settings === null ? 401 : ($settings === false ? 400 : 200));
     if (is_array($settings)) {
         header('Content-Type: application/json');

@@ -6,7 +6,7 @@ backup goes to one. Before AIO first creates Nextcloud's container, each chosen 
 files disk's aps-conecta/archivos folder: its NEXTCLOUD_DATADIR, which the bootstrap's mastercontainer start passes from
 then on. Files on the system disk, and an install that stored no files disk, stay in AIO's own volume. Nothing is
 formatted, partitioned or deleted. At an upgrade only the files disk counts: after «Listo» the backup destination is
-AIO's page's, which may have moved it off the backup disk."""
+«Administración de la suite»'s, which may have moved it off the backup disk."""
 
 from suite import MOUNTS, OWN_VOLUME
 

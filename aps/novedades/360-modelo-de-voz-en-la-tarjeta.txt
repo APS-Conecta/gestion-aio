@@ -1,0 +1,1 @@
+Administración: Si el servidor tiene una tarjeta gráfica dedicada, de cualquier marca, el modelo de voz la usa para escribir más rápido. Antes comprueba que escribe bien: si algo falla, sigue en el procesador. APS Conecta aún no lo ha probado en una tarjeta.

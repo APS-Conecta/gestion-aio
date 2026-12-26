@@ -117,7 +117,8 @@ if [ "$DAILY_BACKUP" = 1 ] && [ "$BACKED_UP" != 1 ]; then
     end_update_when_back # APS
     make_room # APS
     echo "Creating daily backup..."
-    su-exec www-data php /var/www/docker-aio/php/src/Cron/CreateBackup.php || BACKUP_FAILED=1
+    SUITE_STOPPED=1 # APS
+    su-exec www-data php /var/www/docker-aio/php/src/Cron/CreateBackup.php || { BACKUP_FAILED=1; SUITE_STOPPED=''; }
     if ! docker ps --format "{{.Names}}" | grep -q "^nextcloud-aio-borgbackup$"; then
         echo "Something seems to be wrong: the borg container should be started at this step."
     fi
@@ -132,6 +133,10 @@ if [ "$DAILY_BACKUP" = 1 ] && [ "$BACKED_UP" != 1 ]; then
         note_release || echo "The release before tonight's update could not be noted."
         echo backed-up >> "/mnt/docker-aio-config/data/daily_backup_running"
     fi
+    # APS: the backup stopped the suite, by the switches it ran with; it starts by the ones chosen in its administration.
+    # A step that failed may have left a container running, which no later stop would reach with its switch off
+    { [ -n "$SUITE_STOPPED" ] && su-exec www-data php /var/www/docker-aio/php/src/Cron/ApplyComponents.php; } \
+        || echo "The components chosen could not be turned on or off tonight: they wait for the next night."
 fi
 
 # APS: no update without tonight's good backup: the suite comes back on the images it ran before, the mastercontainer's
@@ -160,6 +165,7 @@ if [ "$AUTOMATIC_UPDATES" = 1 ]; then
         echo "Waiting for watchtower to stop"
         sleep 30
     done
+    UPDATE_LEFT="$(update_left)" # APS
 fi
 
 # Update container images to reduce downtime later on
@@ -220,6 +226,9 @@ if [ "$AUTOMATIC_UPDATES" = 1 ] || [ "$START_CONTAINERS" = 1 ]; then
 elif [ "$CHECK_BACKUP" != 1 ]; then
     clear_page
 fi
+
+# APS: the suite app checks the suite once it reads that a night ended
+[ "$DAILY_BACKUP" != 1 ] || note_night "${UPDATE_LEFT:-}"
 
 # Delete the lock file
 rm -f "/mnt/docker-aio-config/data/daily_backup_running"

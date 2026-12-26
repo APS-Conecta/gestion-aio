@@ -6,12 +6,14 @@
 # says whether the suite, its address, its disks and its last backup are well, and offers a restart when something is
 # down, or, after an update that broke the suite, the way back to the release before it (go-back.sh). A change to the
 # suite goes through the mastercontainer, as AIO's own night makes it; the way back also replaces its data and the
-# mastercontainer itself, and only «disco», which prepares a disk for the backups, reaches the server itself (on_server).
-# «abrir» opens AIO's page to the server's network for a while, from a container of its own.
+# mastercontainer itself, and only «disco», which prepares a disk for the backups, reaches the server itself (on-server.sh).
+# «abrir» opens AIO's page to the server's network for a while, from a container of its own; «cuentas» opens the suite to
+# everyone after a restore, for when no administrator can review the accounts on its page.
 set -euo pipefail
 HOST=/host
 DATA=/mnt/docker-aio-config/data
 MASTER=nextcloud-aio-mastercontainer
+NEXTCLOUD=nextcloud-aio-nextcloud
 COMMAND=aps-conecta-command # this container, as launcher.sh names it
 DISK=aps-conecta-disk
 PAGE=aps-conecta-page
@@ -171,6 +173,25 @@ wait_for_suite() {
   return 1
 }
 
+review_pending() { # a restored copy whose accounts no administrator reviewed yet: nobody else enters (aps/suite/lib/Door.php)
+  # shellcheck disable=SC2016 # expands in Nextcloud's container
+  docker exec "$NEXTCLOUD" sh -c 'test -e "$NEXTCLOUD_DATA_DIR/aps-accounts-review/pending"' > /dev/null 2>&1
+}
+open_to_everyone() {
+  refuse_unless_installed
+  up "$NEXTCLOUD" || refuse "Nextcloud $(fault "$NEXTCLOUD"). Ejecuta primero: sudo aps-conecta"
+  review_pending || refuse "La suite no espera una revisión de cuentas."
+  say "Se restauró una copia de seguridad. Por ahora solo entran los administradores, hasta que uno revise las cuentas en «Administración de la suite»."
+  say "Si la abres sin esa revisión, también podrá entrar quien ya no trabaja aquí y tenía cuenta el día de la copia."
+  yes_to "¿Abrir la suite para todos ahora?" || refuse "La suite sigue abierta solo para los administradores."
+  # the app's own way leaves a line in the history; without it, the mark goes all the same
+  docker exec --user www-data "$NEXTCLOUD" php /var/www/html/occ aps_suite:open > /dev/null 2>&1 || true
+  # shellcheck disable=SC2016 # expands in Nextcloud's container
+  docker exec "$NEXTCLOUD" sh -c 'rm -rf "$NEXTCLOUD_DATA_DIR/aps-accounts-review"' > /dev/null 2>&1 \
+    || refuse "No se pudo abrir la suite. Anota este mensaje y pide ayuda a APS Conecta."
+  say "La suite está abierta para todos."
+}
+
 restart() {
   local code="$TAKEN"
   yes_to "¿Reiniciar ahora? La suite puede quedar sin servicio unos minutos." || refuse "No se reinició."
@@ -223,6 +244,10 @@ diagnose() {
   report_disks
   report_backup
   report_history
+  if review_pending; then
+    say "Se restauró una copia de seguridad: solo entran los administradores, hasta que uno revise las cuentas en «Administración de la suite»."
+    say "Para abrirla sin esa revisión: sudo aps-conecta cuentas"
+  fi
   if [ -z "$master$down" ] && [ -n "$answered" ]; then
     say "No se cambió nada."
   else
@@ -232,25 +257,13 @@ diagnose() {
   fi
 }
 
-# disk.py on the server itself, in its first process's mount namespace and with its own Python: a container of this image
-# that lives for one command has the rights over the server that mounting and formatting take, and this one never does.
-# The files go through a pipe to a folder in the server's memory, gone when the command ends.
-on_server() { # <disk.py's command> [<its arguments>]
-  local image
-  image="$(docker inspect -f '{{.Image}}' "$COMMAND")" || return
-  # shellcheck disable=SC2016 # expands in that container and on the server
-  docker run --rm --pull never --no-healthcheck --network none --name "$DISK" --privileged --pid host \
-    --entrypoint sh "$image" -c 'tar -C /aps -c command provisionador bootstrap | APS_IMAGE="/proc/$$/root" nsenter -t 1 -m -- sh -c '\''
-      folder="$(mktemp -d /run/aps-conecta.XXXXXX)" || exit 10
-      trap "rm -rf $folder" EXIT
-      tar -C "$folder" -x && python3 -I -B "$folder/command/disk.py" "$@"'\'' sh "$@"' sh "$@" < /dev/null
-}
+on_server() { /aps/on-server.sh disk.py "$@" < /dev/null; } # <disk.py's command> [<its arguments>]
 
 prepare_disk() {
   local name shown how mark code=0
   refuse_unless_free
   up "$MASTER" || refuse "El contenedor maestro $(fault "$MASTER"). Ejecuta primero: sudo aps-conecta"
-  ! up "$DISK" || refuse "Este comando ya está preparando un disco. Espera a que termine."
+  ! up "$DISK" || refuse "Este servidor ya está preparando un disco o probando un destino para las copias. Espera a que termine."
   shown="$(on_server list)" || refuse "${shown:-$DISKS_UNREAD}"
   [ -n "$shown" ] \
     || refuse "No hay un disco libre para las copias. Conecta uno y vuelve a ejecutar: sudo aps-conecta disco"
@@ -361,12 +374,14 @@ case "${1:-}" in
   disco) prepare_disk ;;
   abrir) open_page ;;
   cerrar) close_page && say "La página de AIO está cerrada." ;;
+  cuentas) open_to_everyone ;;
   *)
     say "Uso:"
     say "  sudo aps-conecta          revisa la suite y ofrece repararla"
     say "  sudo aps-conecta disco    prepara un disco para las copias de seguridad"
     say "  sudo aps-conecta abrir    abre la página de AIO por $PAGE_MINUTES minutos"
     say "  sudo aps-conecta cerrar   cierra la página de AIO"
+    say "  sudo aps-conecta cuentas  abre la suite para todos después de restaurar una copia, sin revisar las cuentas"
     exit 2
     ;;
 esac
