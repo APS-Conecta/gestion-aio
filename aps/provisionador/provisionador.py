@@ -112,7 +112,7 @@ IN_USE = (
 CENTRE_OF_COPY = (
     "El centro es el de la copia que se restauró, {}, y no puede cambiarse."
 )
-OLD_SERVER = "Antes de instalar, confirma que el servidor anterior está apagado."
+OLD_SERVER = "Antes de restaurar, confirma que el servidor anterior está apagado."
 CENTRE_KEPT = "El centro ya no puede cambiarse: su dirección, {}, ya se obtuvo."
 RESTORED_ELSEWHERE = (
     "En este servidor se restauró la instalación de {} desde una copia de seguridad. Vuelve a «Centro» y "
@@ -731,13 +731,16 @@ class Provisionador:
 
     def post_restore(self, query, body):
         """POST /api/restore {"place", "key": as POST /api/copies takes them, "archive": the copy's, "files": the files
-        disk's id, "lost": true, the operator's word that everything after the copy goes}: AIO restores the copy in the
+        disk's id, "lost": true, the operator's word that everything after the copy goes, "old_server_off": true, their
+        word that the old server is off, whose nightly backup writes to the same copies}: AIO restores the copy in the
         background, and GET /api/state follows it. Nothing begins unless the files disk is the server's, may hold the
         files, has room for the copy and is not on the drive that holds the copies; nor for copies whose address this
         wizard's name service would not give back, or a copy whose Nextcloud this release cannot carry on. A restore that
         was cut is asked again the same way, on the disk it began to write."""
         if body.get("lost") is not True:
             return 400, {"error": copies.CONFIRM_LOST}
+        if body.get("old_server_off") is not True:
+            return 400, {"error": OLD_SERVER}
         archive, chosen = body.get("archive"), body.get("files")
 
         def begin(place, key):
@@ -1141,13 +1144,11 @@ class Provisionador:
         self.worker.start()
 
     def post_install(self, query, body):
-        """POST /api/install {"optional": [ids], "old_server_off": true}, «Instalar» and «Reintentar»: the steps not
+        """POST /api/install {"optional": [ids]}, «Instalar» and «Reintentar»: the steps not
         green yet run in the background and GET /api/state shows their progress. The optional apps ticked on «Revisar»
         are those of the first «Instalar», which keeps the files disk «Revisar» showed and waits for one with room. Both
-        wait for a spreadsheet that loads people, but on a restored server, whose people are the copy's: there the first
-        «Instalar» waits for the operator's word that the old server is off, for only its steps give AIO a backup
-        destination and a nightly time, and two servers must not write to the same copies. While the steps run, or at
-        «Listo», pressing it again starts nothing more."""
+        wait for a spreadsheet that loads people, but on a restored server, whose people are the copy's. While the steps
+        run, or at «Listo», pressing it again starts nothing more."""
         optional = body.get("optional", [])
         if not (
             isinstance(optional, list)
@@ -1158,14 +1159,11 @@ class Provisionador:
             busy, state = self.snapshot()
             if not state.get("address"):
                 return 409, {"error": NO_ADDRESS}
-            restored = runner.restored(state)
-            if not restored and not plan(state)["people"]:
+            if not runner.restored(state) and not plan(state)["people"]:
                 return 409, {
                     "error": PEOPLE_WRONG if plan(state)["errors"] else NO_PEOPLE
                 }
             first = not state.get("install")
-            if first and restored and body.get("old_server_off") is not True:
-                return 409, {"error": OLD_SERVER}
             if first:
                 found = disks.shown(
                     self.suite.disks(),

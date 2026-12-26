@@ -204,7 +204,7 @@ A server whose wizard restored a copy before the install. AIO's own restore, rep
 back the files, the accounts and the settings, onto the disk the operator picked for the staff's files; the centre comes
 from the copy, and its Dirección moves to this server. The teams come from the copy too: from the Suite answers or, in a
 copy made before the Suite app, from the group folders. The install then reconciles what came back, as an upgrade does,
-and gives no account a new password. «Instalar» waits for the operator's word that the old server is off, for two
+and gives no account a new password. The restore waits for the operator's word that the old server is off, for two
 servers must not write to the same copies. A restore that is cut leaves the copy as it was, and the wizard repeats it
 onto the same disk.
 

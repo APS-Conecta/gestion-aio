@@ -4,10 +4,10 @@
 """The restore run's last server (run.sh restore), once restore-copy restored the copy and «Dirección» took the first
 server's name back: the Provisionador's journal says it freed the name with the credential the restore brought back
 before claiming it. The operator walks on to «Listo» without «Equipos»: «Almacenamiento», where the second disk holds
-the staff's files for good, and the backup folder, which holds the first server's copies; «Revisar», where «Instalar»
-waits for their word that the old server is off. «Instalar» starts the restored suite. The staff member's file is back,
-on the second disk, their first password from the first server still signs them in, the suite answers at its name on
-this server, and AIO's next backup goes on in the same copies."""
+the staff's files for good, and the backup folder, which holds the first server's copies; «Revisar», whose «Instalar»
+starts the restored suite. The staff member's file is back, on the second disk, their first password from the first
+server still signs them in, the suite answers at its name on this server, and AIO's next backup goes on in the same
+copies."""
 
 import os
 import subprocess
@@ -21,7 +21,6 @@ sys.path[:0] = [str(REPO / "aps" / "acceptance"), str(REPO / "aps" / "provisiona
 import notes
 from browser import (
     NIGHT,
-    aio_config,
     as_person_when_up,
     backup_archives,
     data_folder,
@@ -32,8 +31,6 @@ from playwright.sync_api import expect
 from steps.storage import FOLDER
 from suite import FREED, MOUNTS
 from wizard import at_fresh_link, data_disk, install
-
-from provisionador import OLD_SERVER
 
 ANSWERED_WITHIN = 10  # minutes for the suite to answer at its name once «Listo» shows
 ADDRESS_WITHIN = 2  # minutes for the name's record to answer this server's address
@@ -65,12 +62,6 @@ with at_fresh_link() as page:
     page.screenshot(path=evidence / "almacenamiento.png")
     page.click("#storage-continue")
     expect(page.get_by_role("heading", name="Revisar")).to_be_visible()
-    expect(page.locator("#old-server")).to_be_visible()
-    page.click("#install")
-    expect(page.locator("#install-status")).to_have_text(OLD_SERVER)
-    if aio_config().get("borg_backup_host_location"):
-        sys.exit("AIO has a backup destination before the old server is said to be off")
-    page.check("#old-server-off")
     page.screenshot(path=evidence / "revisar.png")
     install(page, evidence)
     expect(page.locator("#suite-address")).to_have_text(f"https://{name}")
