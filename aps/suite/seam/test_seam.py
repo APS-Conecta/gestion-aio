@@ -1847,13 +1847,21 @@ class PlaceSeam(BrowserSeam):
     def test_the_history_shows_the_servers_own_updates_in_its_time(self):
         self.occ("aps_suite:steps")
         self.reload_apache()
-        # Chile's summer time is UTC-3 and its winter time UTC-4: 24 December 02:31 and 15 July 02:05 there.
+        # Chile's summer time is UTC-3 and its winter time UTC-4: 24 December 02:31, 25 December 02:36 and 15 July 02:05
+        # there.
         back = {"at": 1798090260, "from": "v1.6.0", "to": "v1.5.0"}
-        with self.stand_in(went_back=[back], unfinished_update=1784095500):
+        with self.stand_in(
+            went_back=[back], held_back=[1798176960], unfinished_update=1784095500
+        ):
             status, lines = self.place("admin", "history")
         self.assertEqual(200, status)
         self.assertEqual(
             [
+                {
+                    "when": "25 de diciembre de 2026, 2:36",
+                    "who": "El servidor",
+                    "what": "La actualización de esa noche quedó retenida porque falló la copia de seguridad.",
+                },
                 {
                     "when": "24 de diciembre de 2026, 2:31",
                     "who": "El servidor",
@@ -2139,6 +2147,7 @@ STORE_APP = (
     "agenda"  # an app of the store, on the server and behind the store's version
 )
 OTHER_STORE_APP = "zapatos"
+AGENDA_UPDATED = "«Agenda» se actualizó de la versión 1.0.0 a la versión 1.1.0."
 STARTUP_APPS = (
     "deck",
     "notes",
@@ -2294,6 +2303,9 @@ class StoreAppsSeam(Seam):
         """The version of an app that is on, None of one that is off."""
         return json.loads(self.occ("app:list", "--output=json"))["enabled"].get(app)
 
+    # The place's history, as its own tests read it.
+    place, history = PlaceSeam.place, PlaceSeam.history
+
     def versions(self):
         return self.version(STORE_APP), self.version(OUR_APP)
 
@@ -2314,6 +2326,23 @@ class StoreAppsSeam(Seam):
         self.assertEqual(("1.1.0", "1.0.0"), self.versions())
         self.assertEqual(("success", ""), self.warning())
         self.assertEqual(1, self.texts_built(), "the browser gets the new texts")
+        self.night()
+        self.assertEqual(
+            [("El servidor", AGENDA_UPDATED)],
+            self.history(),
+            "the night with nothing new leaves no line",
+        )
+
+    def test_a_night_leaves_one_history_line_for_all_the_store_apps_it_updated(self):
+        self.behind()
+        self.place_code(OTHER_STORE_APP, "custom_apps")
+        self.occ("app:enable", OTHER_STORE_APP)
+        self.offer(OTHER_STORE_APP, "2.0.3")
+        self.night()
+        zapatos = "«Zapatos» se actualizó de la versión 1.0.0 a la versión 2.0.3."
+        self.assertEqual(
+            [("El servidor", f"{AGENDA_UPDATED} {zapatos}")], self.history()
+        )
 
     def test_a_paused_server_updates_no_store_app(self):
         self.behind()
@@ -2383,6 +2412,7 @@ class StoreAppsSeam(Seam):
         )
         self.assertIn(FAILED_NIGHT_AGAIN, text)
         self.assertNotIn("en su próxima actualización", text)
+        self.assertNotIn("Agenda", self.history()[0][1], "it did not update")
         self.offer(STORE_APP, "1.1.1")
         self.night()
         self.assertEqual("1.1.1", self.versions()[0])
