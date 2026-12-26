@@ -897,11 +897,15 @@ class Provisionador:
 
     def ai_room(self, state):
         """The room «IA» takes on the system disk, in bytes: the chosen Model's download — the one the row
-        marks before «Instalar» — and the engine's images, or 0 while the choice is off. The disk check counts it beside
-        the program floor."""
+        marks before «Instalar» —, the embedding model's where it may run and the engine's images, or 0 while the choice
+        is off. The disk check counts it beside the program floor."""
         if not state.get("ai"):
             return 0
-        return local_ai.room(self.to_install(state, state.get("model")))
+        return local_ai.room(
+            self.suite.hardware(),
+            self.suite.gpu(),
+            self.to_install(state, state.get("model")),
+        )
 
     def storage(self, listed, files, backups, state):
         """GET /api/storage's answer, with AIO's public key for remote backups when the backup goes to another

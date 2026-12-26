@@ -1211,5 +1211,29 @@ class WhereTheModelRuns(unittest.TestCase):
             self.on_gpu("uno:1b", ("otro:1b", 5, 5))
 
 
+class EngineSettings(unittest.TestCase):
+    """What AIO starts «IA»'s engine with: the memory cap and how many models it keeps loaded."""
+
+    def test_each_one_reaches_the_place_the_definition_has_for_it(self):
+        port = suite.Suite.__new__(suite.Suite)
+        with mock.patch.object(suite.Suite, "mastercontainer") as ran:
+            port.switch_ollama({"gpu": None, "memory_gib": 8, "loaded": 2})
+        sent = json.loads(ran.call_args.kwargs["stdin"])["secrets"]
+        self.assertEqual(
+            sent,
+            {"OLLAMA_MEMORY_LIMIT": "8589934592", "OLLAMA_MAX_LOADED_MODELS": "2"},
+        )
+        path = "community-containers/ollama/ollama.json"
+        (engine,) = json.loads(
+            (Path(__file__).resolve().parents[2] / path).read_text(encoding="utf-8")
+        )["aio_services_v1"]
+        self.assertEqual(set(engine["secrets"]), set(sent))
+        self.assertEqual(engine["memory_limit"], "%OLLAMA_MEMORY_LIMIT%")
+        self.assertIn(
+            "OLLAMA_MAX_LOADED_MODELS=%OLLAMA_MAX_LOADED_MODELS%",
+            engine["environment"],
+        )
+
+
 if __name__ == "__main__":
     unittest.main()

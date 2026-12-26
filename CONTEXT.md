@@ -260,6 +260,9 @@ what the «IA» step writes into «IA»'s app config at every run, for «IA»'s 
 
 - `engine_url` (string): the engine's base address, `http://nextcloud-aio-ollama:11434/`; Ollama's API is under `api/`.
 - `reader_url` (string): the reader's base address, `http://nextcloud-aio-reader:8000/`.
+- `embeddings` (array): where «IA» asks for vectors, an object with `url` (the engine's base address) and `model` (the
+  embedding model's Ollama tag), both or neither: empty where the embedding model does not run, and «IA» then searches
+  by words alone.
 - `models` (array): the Models that fit this server, in Model list order, each an object with `model` (the Ollama
   tag), `name` (the label), `download_gb` (number, the download size in GB) and `settings` (the connector settings of
   the Model's own, by `integration_openai` key: `llm_extra_params`, a JSON string; no key when the Model needs none, and
@@ -276,6 +279,14 @@ what the «IA» step writes into «IA»'s app config at every run, for «IA»'s 
 
 The connector's `default_completion_model_id` holds the Model in use: its tag, or its tag with `-aps`, the one the suite
 builds with this server's CPUs as its thread count.
+
+**Embedding model** (modelo de vectores):
+bge-m3, which turns text into the vectors «Buscar en documentos» in «IA» searches by meaning with. The release pins it
+in the same file as the Model list, and the pins gate checks it, but it is no Model: it writes nothing and «Revisar»
+never offers it. The engine keeps it loaded beside the Model only where its 2 GiB fit after the suite, speech, the
+reader and the Model in use, in the server's memory or in that of the graphics card Ollama uses. Elsewhere, or when its
+download fails, the step skips it, the install log says so and «IA» searches by words alone. The disk check counts its
+download where it may run.
 
 **Speech model** (modelo de voz):
 Parakeet Ultra (8-bit), NVIDIA's Parakeet TDT 0.6B v3 as Moondream trained it further, the suite's one speech-to-text
