@@ -1,1 +1,1 @@
-Novedades: En «IA», «Escriba Virtual» ya trae un destino para las actas de cada sector, programa y unidad, y de Dirección y Subdirección. La jefatura de cada equipo administra el suyo.
+Novedades: En «IA», «Escriba Virtual» ya trae un destino para las actas de cada sector, programa y unidad, y de Dirección y Subdirección. La jefatura de cada equipo administra el suyo. Los destinos que agregaste antes ya no están en la lista, pero tus actas siguen en sus carpetas.

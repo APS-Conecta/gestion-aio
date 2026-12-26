@@ -5,4 +5,5 @@ Novedades: En Recursos Humanos firmas tus solicitudes con tu nombre, descargas t
 Administración: Recursos Humanos borra el RUT y los nombres escritos en cada ficha al actualizar: la ficha usa la cuenta de la persona. Si conectaste otro sistema a Recursos Humanos, revisa antes sus novedades, porque cambia la forma de conectarse.
 Novedades: En «IA» escribes qué más revisar al pedir una revisión, y en «Escriba Virtual» pruebas el micrófono, ajustas su volumen y lo silencias sin pausar la reunión.
 Novedades: Farmacia muestra el nivel de lactancia de cada medicamento, importa y exporta su planilla en Excel e imprime el arsenal en hojas, tarjetas o fichas.
-Administración: En Farmacia solo editan y exportan los cargos «Jefe/a de Farmacia» y «Químico/a Farmacéutico/a», y los administradores. Si otra persona mantiene la lista, agrégala a uno de esos grupos.
+Novedades: En Farmacia, los medicamentos que ya estaban en la lista muestran «falta la unidad» hasta que farmacia la complete en «Falta la unidad».
+Administración: En Farmacia solo editan y exportan los cargos «Jefe/a de Farmacia (Director/a Técnico/a)» y «Químico/a Farmacéutico/a», y los administradores. Si otra persona mantiene la lista, agrégala a uno de esos grupos.
