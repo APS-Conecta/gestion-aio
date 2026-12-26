@@ -7,6 +7,7 @@ declare(strict_types=1);
 
 namespace OCA\ApsSuite\BackgroundJob;
 
+use OC\App\AppStore\Fetcher\AppFetcher;
 use OC\Installer;
 use OCA\ApsSuite\Aio;
 use OCA\ApsSuite\History;
@@ -15,13 +16,14 @@ use OCP\App\IAppManager;
 use OCP\AppFramework\Utility\ITimeFactory;
 use OCP\BackgroundJob\Job;
 use OCP\IAppConfig;
+use Psr\Log\LoggerInterface;
 
 /**
  * The nightly update of the store's apps, those the suite installs and those AIO's components bring; an app of ours
- * moves with the image alone, whatever the store offers under its id. AIO's night (its backup, the suite's update and its
- * start) makes Nextcloud's container anew and tells it UPDATE_NEXTCLOUD_APPS, and cron starts once that start ended: its
- * first run there is the night's one try. A start by a person tells it nothing, and one with updates paused neither; a
- * pause that came later is read from AIO.
+ * moves with the image alone, whatever the store offers under its id. It also installs the Default apps a release added.
+ * AIO's night (its backup, the suite's update and its start) makes Nextcloud's container anew and tells it
+ * UPDATE_NEXTCLOUD_APPS, and cron starts once that start ended: its first run there is the night's one try. A start by a
+ * person tells it nothing, and one with updates paused neither; a pause that came later is read from AIO.
  */
 class UpdateStoreApps extends Job {
 	/** The sentences of the night's failures, until the next night. */
@@ -36,7 +38,9 @@ class UpdateStoreApps extends Job {
 		private IAppManager $apps,
 		private History $history,
 		private Installer $installer,
+		private LoggerInterface $logger,
 		private Settings $settings,
+		private AppFetcher $store,
 	) {
 		parent::__construct($time);
 	}
@@ -62,7 +66,11 @@ class UpdateStoreApps extends Job {
 		$ours = ['aps_suite', ...array_map('basename', glob(self::OURS))];
 		$theirs = array_diff(array_map('basename', glob(\OC::$SERVERROOT . '/custom_apps/*', GLOB_ONLYDIR)), $ours);
 		$behind = array_filter(array_combine($theirs, array_map($this->installer->isUpdateAvailable(...), $theirs)));
-		$failed = $updated = [];
+		// Nextcloud finds no update of any app both with nothing new and without the store, whose list is then empty.
+		$failed = $this->store->get() !== [] ? [] : [
+			'La tienda de aplicaciones de Nextcloud no respondió, así que sus aplicaciones no se actualizaron.',
+		];
+		$updated = [];
 		foreach ($behind as $app => $newest) {
 			$info = $this->apps->getAppInfo($app, false, 'es');
 			if ($this->updated($app)) {
@@ -71,13 +79,33 @@ class UpdateStoreApps extends Job {
 				$failed[] = "«{$info['name']}» no se pudo actualizar y sigue en la versión {$info['version']}.";
 			}
 		}
-		if ($behind !== []) {
+		$new = $this->newApps();
+		foreach ($new as $app) {
+			try {
+				$this->settings->installApp($app['id']);
+			} catch (\Throwable $error) {
+				$failed[] = "«{$app['name']}» no se pudo instalar.";
+				$this->logger->error(end($failed), ['app' => 'aps_suite', 'exception' => $error]);
+			}
+		}
+		if ($behind !== [] || $new !== []) {
 			exec(PHP_BINARY . ' /browser-texts.php'); // the theme's texts of the apps, over their new ones
 		}
 		if ($updated !== []) {
 			$this->history->add(implode(' ', $updated));
 		}
 		return $failed;
+	}
+
+	/**
+	 * The Default apps this server never had, from the Suite manifest its image carries (aps/provisionador/apps.json).
+	 * Nextcloud keeps `enabled` of an app that was turned off or removed.
+	 */
+	private function newApps(): array {
+		return array_filter(
+			json_decode((string)file_get_contents(__DIR__ . '/../apps.json'), true, 512, JSON_THROW_ON_ERROR),
+			fn (array $app): bool => !isset($app['optional']) && !$this->appConfig->hasKey($app['id'], 'enabled'),
+		);
 	}
 
 	/**

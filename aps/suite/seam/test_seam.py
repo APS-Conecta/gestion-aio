@@ -2147,6 +2147,10 @@ STORE_APP = (
     "agenda"  # an app of the store, on the server and behind the store's version
 )
 OTHER_STORE_APP = "zapatos"
+NO_STORE = "La tienda de aplicaciones de Nextcloud no respondió, así que sus aplicaciones no se actualizaron."
+MANIFEST = (
+    "lib/apps.json"  # in the suite app: the Suite manifest, as the image carries it
+)
 AGENDA_UPDATED = "«Agenda» se actualizó de la versión 1.0.0 a la versión 1.1.0."
 STARTUP_APPS = (
     "deck",
@@ -2247,6 +2251,11 @@ class StoreAppsSeam(Seam):
             self.sh(f"rm -rf custom_apps/{app}")
         self.place_code(OUR_APP, OUR_APPS_FOLDER)
         self.place_code(OUR_APP, "custom_apps")
+        self.release_apps()
+
+    def release_apps(self, *apps):
+        """The Suite manifest of the release the server runs."""
+        (self.app / APP / MANIFEST).write_text(json.dumps(apps))
 
     def offer(self, app, version, nextcloud=34):
         """The store's newest release of an app, signed for its id. Its list says it runs from Nextcloud 34 on, as a
@@ -2433,6 +2442,61 @@ class StoreAppsSeam(Seam):
         self.assertNotIn(self.aio_token, self.sh("cat data/nextcloud.log"))
         self.night()
         self.assertEqual(("1.1.0", "1.0.0"), self.versions())
+        self.assertEqual(("success", ""), self.warning())
+
+    def test_a_store_that_does_not_answer_is_told_until_a_night_reaches_it(self):
+        self.behind()
+        self.occ("config:system:set", "appstoreurl", f"--value=http://{HOST}:9")
+        for _ in range(2):
+            self.night()
+            self.assertEqual(("1.0.0", "1.0.0"), self.versions())
+            severity, text = self.warning()
+            self.assertEqual("error", severity)
+            self.assertEqual(1, text.count(f"{NO_STORE} {FAILED_NIGHT_AGAIN}"), text)
+        self.assertEqual([], self.history())
+        self.occ("config:system:set", "appstoreurl", f"--value={self.store_url}")
+        self.occ("config:app:delete", "settings", "appstore-fetcher-lastFailure")
+        self.offer(STORE_APP, "1.0.0")
+        self.night()
+        self.assertEqual(("success", ""), self.warning(), "nothing new is no failure")
+
+    def test_the_night_of_a_release_turns_on_its_new_default_apps_alone(self):
+        self.place_code(OTHER_STORE_APP, "custom_apps")
+        self.occ("app:enable", OTHER_STORE_APP)
+        self.occ("app:disable", OTHER_STORE_APP)  # an administrator
+        self.place_code("deck", "custom_apps")
+        self.offer(STORE_APP, "1.1.0")
+        self.release_apps(
+            {"id": OUR_APP, "name": "Propia", "source": "own"},
+            {"id": STORE_APP, "name": "Agenda", "source": "store"},
+            {"id": OTHER_STORE_APP, "name": "Zapatos", "source": "store"},
+            {"id": "deck", "name": "Deck", "source": "own", "optional": True},
+        )
+        self.night()
+        self.assertEqual(("1.1.0", "1.0.0"), self.versions())
+        self.assertIsNone(self.version(OTHER_STORE_APP), "turned off")
+        self.assertIsNone(self.version("deck"), "not chosen")
+        self.assertEqual(("success", ""), self.warning())
+        self.assertEqual(1, self.texts_built(), "the browser gets the new texts")
+        self.occ("app:disable", OUR_APP)
+        self.night()
+        self.assertIsNone(self.version(OUR_APP), "turned off after the release's night")
+
+    def test_a_new_default_app_that_does_not_install_is_told_and_tried_the_next_night(
+        self,
+    ):
+        self.release_apps(
+            {"id": STORE_APP, "name": "Agenda", "source": "store"},
+            {"id": OUR_APP, "name": "Propia", "source": "own"},
+        )
+        self.offer(OTHER_STORE_APP, "1.1.0")  # the store answers, without «Agenda»
+        self.night()
+        self.assertEqual((None, "1.0.0"), self.versions())
+        failed = f"«Agenda» no se pudo instalar. {FAILED_NIGHT_AGAIN}"
+        self.assertIn(failed, self.warning()[1])
+        self.offer(STORE_APP, "1.1.0")
+        self.night()
+        self.assertEqual("1.1.0", self.version(STORE_APP))
         self.assertEqual(("success", ""), self.warning())
 
     def test_a_failed_step_and_a_failed_night_each_say_when_the_suite_tries_again(self):

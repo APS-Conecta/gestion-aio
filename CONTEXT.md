@@ -394,10 +394,12 @@ An upstream app kept as an APS-Conecta fork, with our changes as commits.
 **Store app**:
 An unmodified upstream app from the Nextcloud app store. The Suite app updates it every night, once AIO's night started
 the suite again and unless AIO's automatic updates are paused, with the apps the Components bring, and never an own or
-fork app. One that fails stays at its version, and «Vista general» names it until the next night.
+fork app. One that fails stays at its version, and «Vista general» names it until the next night, or says that the store
+did not answer.
 
 **Default app**:
-An app installed on every establishment, without a question.
+An app installed on every establishment, without a question. One that a Suite release adds installs in the night that
+brings the release, once: the Suite app turns on no app the server had before.
 
 **Optional app** (aplicación opcional):
 An app offered in the Provisionador, off by default.
@@ -413,8 +415,8 @@ and fork app against it before unpacking it.
 **Suite manifest**:
 The only list of the apps the suite adds, and of the forks that replace a component's app; the other components' apps
 come with AIO's switches, «IA»'s app with its step, and its connector with the Suite app's or, turned on later, that
-step. The pin file replaces it, and it goes when the last
-Provisionador step that reads it is ported.
+step. Our Nextcloud image carries it too: the Suite app reads there the Default apps a release added. The pin file
+replaces it, and it goes when the last of its readers is ported.
 
 **Pin file** (`aps/pins.json`):
 The App release tag of each own and fork app, by repo, and of «IA»'s app. The release build proves each pinned release
