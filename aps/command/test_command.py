@@ -25,6 +25,7 @@ import threading
 import time
 import unittest
 from pathlib import Path
+from typing import ClassVar
 from urllib.parse import urlsplit
 
 COMMAND = Path(__file__).resolve().parent
@@ -173,11 +174,12 @@ elif name == "docker":
     elif args[0] in ("start", "restart"):
         containers[args[-1]] = "running healthy"
     elif args[0] == "run" and "aps-conecta-disk" in args:
-        containers.update(server.get("starts_with", {{}}).get(args[args.index("sh", -4) + 1], {{}}))
+        asked = args[args.index("-c") + 4 :]  # after on-server.sh's own script and the name of the one it runs
+        containers.update(server.get("starts_with", {{}}).get(asked[0], {{}}))
         json.dump(server, open(path, "w"))
-        if server.get("run_fails") == args[args.index("sh", -4) + 1]:
+        if server.get("run_fails") == asked[0]:
             sys.exit(125)
-        disk = [sys.executable, "-I", "-B", os.environ["DISK_PY"], *args[args.index("sh", -4) + 1 :]]
+        disk = [sys.executable, "-I", "-B", os.environ["DISK_PY"], *asked]
         done = subprocess.run(disk, stdout=subprocess.PIPE, text=True)
         server, out, code = json.load(open(path)), done.stdout.rstrip("\\n"), done.returncode
     elif args[0] == "exec" and "pgrep" in args:  # an update that has run for so many seconds, once asked so many times
@@ -192,8 +194,38 @@ elif name == "docker":
         out, code = json.dumps(server["aio"]), 1 if server.get("aio_silent") else 0
     elif args[0] == "exec" and "destination" in args[-1]:
         if not server.get("aio_refuses"):
-            server["aio"] = {{"borg_backup_host_location": json.load(sys.stdin)["destination"]}}
+            given = json.load(sys.stdin)
+            remote = given["destination"].startswith("ssh://")
+            server["aio"] = {{"borg_remote_repo" if remote else "borg_backup_host_location": given["destination"]}}
+            server["kept"] = given["kept"]
         server["aio_silent"] = server.get("aio_dies")
+    elif args[0] == "exec" and "BORGBACKUP_PASSWORD" in args[-1]:
+        out = "this server's key"
+    elif args[0] == "exec" and args[-1].endswith("echo night"):
+        server["nights"] = server.get("nights", 0) + 1
+        out = "night" if server["nights"] == server.get("night") else ""
+    elif args[0] == "exec" and "id_borg" in args[-1]:
+        out = "ssh-ed25519 AAAA aio" if args[-1].endswith(".pub") else "held"
+    elif args[0] == "run" and "--entrypoint" in args and args[args.index("--entrypoint") + 1] == "borg":
+        server["borg_images"] = sorted({{*server.get("borg_images", []), args[args.index("--entrypoint") + 2]}})
+        repo, asked = os.environ["BORG_REPO"], set(args)
+        if repo == "/copies/borg":  # a folder's copies, whose key is in a file
+            volume = args[len(args) - 1 - args[::-1].index("--volume") + 1]
+            key = os.path.join(volume.removesuffix(":/copies:ro"), "borg", "key")
+            opens = os.path.exists(key) and open(key).read() == os.environ["BORG_PASSPHRASE"].strip()
+            why = "Passphrase supplied in BORG_PASSPHRASE is incorrect." if os.path.exists(key) else repo + " is not a valid repository."
+            out, code = (server["borg_says"], 2) if server.get("borg_says") else ("", 0) if opens else (why, 2)
+        elif server.get("borg_says"):
+            out, code = server["borg_says"], 2
+        elif "init" in asked:
+            server["repositories"].append(repo)
+        elif repo not in server["repositories"]:
+            out, code = f"Repository {{repo}} does not exist.", 2
+        elif "delete" in asked:
+            server["repositories"].remove(repo)
+    elif args[0] == "container" and args[-1] == "nextcloud-aio-borgbackup":
+        out = server.get("last_backup_image", "")
+        code = 0 if out else 1
     elif args[0] == "container" and "Env" in args[3]:
         out = f"NEXTCLOUD_DATADIR={{dict(server['facts'])['files']}}"
     elif args[0] == "exec":  # in the mastercontainer, whose files are the test's
@@ -416,6 +448,7 @@ class Case(unittest.TestCase):
                     f"\nsource {self.dir}/release-before.sh ",
                 ),
                 ("\nsource /aps/go-back.sh\n", f"\nsource {COMMAND}/go-back.sh\n"),
+                (" /aps/on-server.sh ", f" {COMMAND}/on-server.sh "),
                 *replaced,
             ),
         )
@@ -1180,11 +1213,9 @@ class ReturningMaster(unittest.TestCase):
         )
 
 
-class Disk(Case):
-    """«disco» against a server with a system disk (sda), the files' (sdb), the current backup's (sdc), and whatever
-    disk each test connects as sdd."""
-
-    ERASED = ("wipefs", "mkfs.ext4")
+class Disks(Case):
+    """A server with a system disk (sda), the files' (sdb), the current backup's (sdc), and whatever disk each test
+    connects as sdd."""
 
     def setUp(self):
         super().setUp()
@@ -1244,6 +1275,15 @@ class Disk(Case):
     def connect(self, **fields):
         self.server["disks"].append(self.device("sdd", **fields))
 
+    def destination(self):
+        return self.server["aio"]["borg_backup_host_location"]
+
+
+class Disk(Disks):
+    """«disco» against that server."""
+
+    ERASED = ("wipefs", "mkfs.ext4")
+
     def windows_disk(self):
         part = self.device(
             "sdd1",
@@ -1263,9 +1303,6 @@ class Disk(Case):
             if c.startswith((*self.ERASED, "chattr", f"mount {self.dir}"))
         ]
         return code, out, changes
-
-    def destination(self):
-        return self.server["aio"]["borg_backup_host_location"]
 
     def left_alone(self, result, said, listed=True):
         code, out, changes = result
@@ -1615,8 +1652,12 @@ if sys.argv[1] == {command!r}:
             r"/aps/[\w/]+\.\w+", (COMMAND / "aps-conecta.sh").read_text()
         ):
             self.assertTrue((self.dir / "image" / used.strip("/")).is_file(), used)
-        disk = self.dir / "image/aps/command/disk.py"
-        load = f"import runpy; runpy.run_path({str(disk)!r})"
+        self.assertTrue((self.dir / "image/aps/on-server.sh").is_file())
+        scripts = [
+            str(self.dir / "image/aps/command" / script)
+            for script in ("disk.py", "destination.py")
+        ]
+        load = f"import runpy; [runpy.run_path(script) for script in {scripts!r}]"
         loaded = subprocess.run(
             [sys.executable, "-I", "-B", "-c", load],
             capture_output=True,
@@ -1655,6 +1696,200 @@ def certificate(folder, name, days=90):
 def free_port():
     with socket.create_server(("127.0.0.1", 0)) as held:
         return held.getsockname()[1]
+
+
+class Destination(Disks):
+    """The place's change of destination, as AIO's route runs it: on-server.sh with a JSON object on its standard input,
+    against the same server and another computer that holds Borg repositories."""
+
+    SSH: ClassVar = {"host": "copias.example", "port": 22, "user": "borg", "folder": "/srv/copias"}  # fmt: skip
+    REPOSITORY = "ssh://borg@copias.example:22/srv/copias"
+
+    def setUp(self):
+        super().setUp()
+        self.folder = f"{self.dir}/backups"  # the backup folder, on the system disk
+        (self.dir / "images.lock").write_text("ours/gestion-borgbackup@sha256:pinned\n")
+        driver = self.dir / "driver.py"
+        runs = f"""import destination
+destination.BACKUP_FOLDER, destination.BUNDLE = {self.folder!r}, Path({str(self.dir)!r})
+sys.exit(destination.main("""
+        driver.write_text(
+            driver.read_text().replace("sys.exit(disk.main(", runs), encoding="utf-8"
+        )
+        self.held = (
+            f"{self.dir}/copies"  # the backup disk, which the server mounts at boot
+        )
+        os.makedirs(self.copies)
+        self.server |= {
+            "repositories": [],
+            "last_backup_image": "sha256:borg",
+            "fstab": [
+                {"source": f"{self.dir}/dev/{disk}", "target": target, "options": ""}
+                for disk, target in (
+                    ("sdb", f"{self.dir}/files"),
+                    ("sdc", self.held),
+                )
+            ],
+        }
+
+    def asked(self, command, asked=""):
+        """What on-server.sh answers, with the exit code."""
+        code, out, _ = self.run_script(
+            COMMAND / "on-server.sh",
+            json.dumps(asked) if asked else "",
+            ("destination.py", command),
+        )
+        answers = [line for line in out.splitlines() if line.startswith("{")]
+        return code, json.loads(answers[0]) if answers else out
+
+    def move(self, **asked):
+        return self.asked("move", asked)[1]
+
+    def copies_of(self, folder, key="this server's key"):
+        """A repository in the folder, with its key."""
+        os.makedirs(f"{folder}/borg")
+        for name, text in (("config", ""), ("key", key)):
+            Path(folder, "borg", name).write_text(text)
+
+    def stays(self, answer, said):
+        """The destination was refused with that reason, and AIO holds the one before."""
+        self.assertIn(said, answer["refused"])
+        self.assertEqual(self.server["aio"], {"borg_backup_host_location": self.copies})
+
+    def test_it_lists_the_backup_folder_and_the_backup_disks_mounted_at_boot(self):
+        other = {"fstype": "ext4", "mountpoint": f"{self.dir}/other"}  # no backup disk
+        os.mkdir(other["mountpoint"])
+        self.connect(**other)
+        self.server["fstab"].append(
+            {
+                "source": f"{self.dir}/dev/sdd",
+                "target": other["mountpoint"],
+                "options": "",
+            }
+        )
+        self.server["space"] = {"free": 5 * 10**9}
+        listed = [
+            {"folder": folder, "disk": name, "free": 5 * 10**9, "reason": None}
+            for folder, name in (
+                (self.folder, None),
+                (self.copies, f"WD Elements ({self.dir}/dev/sdc)"),
+            )
+        ]
+        self.assertEqual(self.asked("list"), (0, {"places": listed}))
+        self.server["space"]["free"] -= 1
+        _, answer = self.asked("list")
+        self.assertEqual(
+            {place["reason"] for place in answer["places"]}, {"sin espacio suficiente"}
+        )
+        self.stays(self.move(folder=self.folder), "no tiene espacio")
+
+    def test_a_backup_disk_not_mounted_at_boot_is_not_listed(self):
+        self.server["fstab"] = []
+        _, answer = self.asked("list")
+        self.assertEqual([place["folder"] for place in answer["places"]], [self.folder])
+
+    def test_disks_that_cannot_be_read_are_no_empty_list(self):
+        self.server["disks"] = [{}]
+        code, _ = self.asked("list")
+        self.assertNotEqual(code, 0)
+
+    def test_the_backup_folder_takes_the_backups_and_the_old_copies_stay(self):
+        self.copies_of(self.copies)
+        self.assertEqual(self.move(folder=self.folder), {"destination": self.folder})
+        self.assertEqual(self.destination(), self.folder)
+        self.assertFalse(self.server["kept"])
+        self.assertEqual(sorted(os.listdir(f"{self.copies}/borg")), ["config", "key"])
+        self.assertEqual(os.listdir(self.folder), [])
+
+    def test_the_servers_own_copies_go_on_and_another_servers_stay_beside_the_new_ones(
+        self,
+    ):
+        self.copies_of(self.folder)
+        self.assertEqual(self.move(folder=self.folder), {"destination": self.folder})
+        self.assertTrue(self.server["kept"])
+        self.assertEqual(self.server["borg_images"], ["sha256:borg"])
+        key, beside = Path(self.folder, "borg", "key"), f"{self.folder}-2"
+        key.write_text("another server's key")
+        self.assertEqual(self.move(folder=self.folder), {"destination": beside})
+        self.assertFalse(self.server["kept"])
+        key.unlink()  # a folder named borg that holds no repository
+        self.assertEqual(self.move(folder=self.folder), {"destination": beside})
+
+    def test_copies_borg_cannot_read_now_change_nothing(self):
+        self.copies_of(self.folder)
+        self.server["borg_says"] = "Cannot connect to the Docker daemon"
+        self.stays(self.move(folder=self.folder), "No se pudo terminar de probar")
+
+    def test_another_computer_is_tested_and_then_takes_the_backups(self):
+        self.assertEqual(self.move(ssh=self.SSH), {"destination": self.REPOSITORY})
+        self.assertEqual(self.server["aio"], {"borg_remote_repo": self.REPOSITORY})
+        self.assertFalse(self.server["kept"])
+        self.assertEqual(self.server["repositories"], [])  # the test leaves none
+        self.server["repositories"] = [self.REPOSITORY]
+        self.assertEqual(self.move(ssh=self.SSH), {"destination": self.REPOSITORY})
+        self.assertTrue(self.server["kept"])
+
+    def test_a_computer_that_does_not_take_them_is_refused_with_the_reason_and_the_key(
+        self,
+    ):
+        for says, said in (
+            ("ssh: connect to host: Connection refused", "no responde por SSH"),
+            ("Permission denied (publickey).", "no acepta la clave de este servidor"),
+            ("Host key verification failed.", "no se identifica como antes"),
+        ):
+            with self.subTest(says):
+                self.server["borg_says"] = says
+                answer = self.move(ssh=self.SSH)
+                self.stays(answer, said)
+                self.assertEqual(answer["key"], "ssh-ed25519 AAAA aio")
+
+    def test_what_a_person_typed_is_checked_before_any_command_sees_it(self):
+        for wrong in (
+            {"host": "copias.example;reboot"},
+            {"host": "-oProxyCommand=reboot"},
+            {"user": "borg$(reboot)"},
+            {"folder": "/srv/`reboot`"},
+            {"folder": "/srv/../root"},
+            {"folder": "/srv/copias\nBORG_RSH=reboot"},
+            {"port": "22"},
+            {"port": 65536},
+            {"host": None},
+        ):
+            with self.subTest(**wrong):
+                self.stays(self.move(ssh=self.SSH | wrong), "Indica el otro computador")
+                self.assertNotIn("borg_images", self.server)
+                self.assertFalse(
+                    [call for call in self.server["calls"] if "reboot" in call]
+                )
+        self.stays(self.move(ssh="copias.example"), "Indica el otro computador")
+
+    def test_only_a_listed_place_is_taken(self):
+        for folder in ("/etc", f"{self.dir}/files/aps-conecta/copias", None, ["/etc"]):
+            with self.subTest(folder):
+                self.stays(self.move(folder=folder), "Ese destino ya no está")
+
+    def test_a_place_that_cannot_be_written_is_refused(self):
+        Path(self.folder).write_text("a file in its place")
+        self.stays(self.move(folder=self.folder), f"escribir en {self.folder}.")
+
+    def test_nothing_changes_during_the_night_nor_in_one_that_begins_during_the_test(
+        self,
+    ):
+        for asked in (1, 2):
+            with self.subTest(asked):
+                self.server |= {"nights": 0, "night": asked}
+                self.stays(self.move(folder=self.folder), "La ventana nocturna está")
+
+    def test_a_change_aio_does_not_keep_is_refused(self):
+        self.server["aio_refuses"] = True
+        self.stays(self.move(folder=self.folder), "AIO no guardó el destino nuevo.")
+
+    def test_before_the_first_backup_borg_comes_from_the_installs_pins(self):
+        self.server["last_backup_image"] = ""
+        self.move(ssh=self.SSH)
+        self.assertEqual(
+            self.server["borg_images"], ["ours/gestion-borgbackup@sha256:pinned"]
+        )
 
 
 class AioStandIn(http.server.BaseHTTPRequestHandler):

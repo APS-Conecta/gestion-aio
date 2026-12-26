@@ -1563,6 +1563,7 @@ namespace AIO\Data {
         public array $aioCommunityContainers = ['caddy', 'ollama'];
         public function getRegisteredSecret(string $secret): string { return \Docker::$case['claim']; }
         public function getDailyBackupTime(): string { return ''; }
+        public function getLastBackupTime(): string { return \Docker::$case['last']; }
         public function areAutomaticUpdatesEnabled(): bool { return true; }
         public OfficeSuite $officeSuite = OfficeSuite::Eurooffice;
         public function __get(string $name): mixed { return str_starts_with($name, 'is') ? false : ''; }
@@ -1598,6 +1599,7 @@ namespace {
                 ? AIO\Container\ContainerState::Running : AIO\Container\ContainerState::Stopped;
         }
         public function DeleteContainer(AIO\Container\Container $c): void {}
+        public function GetBackupcontainerExitCode(): int { return Docker::$case['ended']; }
         public function CreateVolumes(AIO\Container\Container $c): void {}
         public function PullImage(AIO\Container\Container $c, bool $pull = true, ?\Closure $say = null): void {
             if ($c->identifier === Docker::$case['refused']) {
@@ -1703,6 +1705,8 @@ class AioStart(unittest.TestCase):
                 "asked": asked,
                 "claim": claim,
                 "log": log,
+                "last": "",
+                "ended": -1,
             }
         )
         r = subprocess.run(
@@ -1796,6 +1800,115 @@ class AioStart(unittest.TestCase):
         self.assertLessEqual(set(address["environment"]), set(caddy["environment"]))
         self.assertEqual(
             [f"{name}=%{name}%" for name in address["secrets"]], address["environment"]
+        )
+
+
+class AioBackup(unittest.TestCase):
+    """What AIO's routes tell the suite app of the backup, and what they hand to the server, over a stand-in for AIO's
+    settings, Docker and on-server.sh."""
+
+    # The script of on-server.sh is the case's: it prints its arguments and its standard input, or fails.
+    PHP = r"""
+namespace AIO\Controller {
+    function proc_open(array $command, array $pipes, ?array &$opened): mixed {
+        $command[0] = $command[0] === '/aps/on-server.sh' ? \Docker::$case['server'] : '/bin/false';
+        return \proc_open($command, $pipes, $opened);
+    }
+}
+""" + AIO_CONTROLLER.replace(
+        "// act",
+        r"""$config->aioToken = 'token';
+        foreach (Docker::$case['settings'] as $name => $value) {
+            $config->$name = $value;
+        }
+        $suite = new AIO\Controller\ApsSuiteController(new AIO\Auth\AuthManager($config), $config, Docker::$aio, $definitions);
+        [$method, $arguments] = Docker::$case['ask'];
+        echo json_encode($suite->$method(...$arguments)), "\n";""",
+    ).replace(
+        "public string $aioToken = '';",
+        "public string $aioToken = '', $backupMode = '', $borgBackupHostLocation = '', $borgRemoteRepo = '';",
+    )
+
+    def answer(self, method, *arguments, last="", ended=0, server="", **settings):
+        case = {
+            "ask": [method, arguments],
+            "settings": settings,
+            "server": server,
+            "last": last,
+            "ended": ended,
+            "claim": "",
+        }
+        r = subprocess.run(
+            ["php", "-r", self.PHP, "--", str(REPO), json.dumps(case)],
+            capture_output=True,
+            check=False,
+            text=True,
+        )
+        self.assertEqual((r.returncode, r.stderr), (0, ""), r.stdout)
+        return json.loads(r.stdout)
+
+    def server(self, body):
+        script = Path(self.enterContext(tempfile.TemporaryDirectory()), "server")
+        script.write_text(f"#!/bin/sh\n{body}\n")
+        script.chmod(0o755)
+        return str(script)
+
+    def test_the_destination_is_told_without_a_password(self):
+        for settings, told in (
+            ({}, ""),
+            ({"borgBackupHostLocation": "/mnt/copias"}, "/mnt/copias"),
+            ({"borgRemoteRepo": "ssh://a@b.cl:22/./c"}, "ssh://a@b.cl:22/./c"),
+            ({"borgRemoteRepo": "ssh://a:x@y/z@b.cl:22/c"}, "ssh://a@b.cl:22/c"),
+            ({"borgRemoteRepo": "a@b.cl:c"}, "a@b.cl:c"),
+        ):
+            with self.subTest(told):
+                read = self.answer("ReadSettings", "token", **settings)
+                self.assertEqual(told, read["backup_destination"])
+
+    def test_the_last_backup_is_told_as_aios_page_says_it(self):
+        last, at = "2026-12-26 06:00:12", 1798264812  # `date --utc --date` of it
+        for name, case, told in (
+            ("good", {"last": last}, {"at": at, "failed": False}),
+            ("failed", {"last": last, "ended": 2}, {"at": at, "failed": True}),
+            ("failed with none", {"ended": 1}, {"at": None, "failed": True}),
+            ("none yet", {"ended": -1}, {"at": None, "failed": False}),
+            (
+                "a failed check",
+                {"last": last, "ended": 1, "backupMode": "check"},
+                {"at": at, "failed": False},
+            ),
+        ):
+            with self.subTest(name):
+                read = self.answer(
+                    "ReadSettings", "token", **{"backupMode": "backup", **case}
+                )
+                self.assertEqual(told, read["last_backup"])
+
+    def test_a_destination_reaches_the_server_by_its_standard_input_alone(self):
+        server = self.server(
+            r"""printf '{"arguments": "%s", "asked": %s}\n' "$*" "$(cat)" """
+        )
+        asked = '{"ssh": {"host": "$(reboot)"}}'
+        self.assertEqual(
+            {"arguments": "destination.py move", "asked": json.loads(asked)},
+            self.answer("MoveBackup", "token", asked, server=server),
+        )
+        server = self.server(r"""printf '{"places": ["%s"]}\n' "$*" """)
+        self.assertEqual(
+            {"places": ["destination.py list"]},
+            self.answer("BackupPlaces", "token", server=server),
+        )
+
+    def test_nothing_runs_without_the_token_and_a_failure_is_no_answer(self):
+        ran = Path(self.enterContext(tempfile.TemporaryDirectory()), "ran")
+        server = self.server(f"touch {ran}; echo {{}}; exit 1")
+        for ask in (("BackupPlaces", "wrong"), ("MoveBackup", "wrong", "{}")):
+            self.assertIsNone(self.answer(*ask, server=server))
+        self.assertFalse(ran.exists())
+        self.assertIs(False, self.answer("MoveBackup", "token", "{}", server=server))
+        self.assertTrue(ran.exists())
+        self.assertIs(
+            False, self.answer("BackupPlaces", "token", server=self.server("echo no"))
         )
 
 
