@@ -1277,15 +1277,14 @@ OFFICE_FAILED = "No se pudieron cargar los archivos"
 WRONG_SPANISH = {"apps/office": {"Failed to load files", "No {category} found"}}
 RELEASED = "/tmp/theme"  # in the container: the theme as the image ships it
 RELEASE = "1.2.3"  # the Suite release the theme is built for
-# The theming keys as the install hands them to the suite app, with colours of the test's own.
+# The theming keys as the install hands them to the suite app; the colours are those of the theme's brand token file.
 THEMING = {
     "name": "APS Conecta Gestión",
     "productName": "APS Conecta Gestión",
     "url": "https://apsconecta.cl",
     "slogan": "La salud que compartimos es la que mejora",
-    "primary_color": "#2468ac",
-    "background_color": "#13579b",
 }
+TOKENS = brand.tokens()
 SHORT_NAME = 'CESFAM "Los Castaños" & Cía. \\'
 ADDRESS = "cesfam-los-castanos.gestion.apsconecta.cl"
 # What the brand is on a server, as MOVED names a setting: its value, and one a person puts in its place.
@@ -1302,8 +1301,8 @@ BRAND = {
     ),
     "theming/name": (THEMING["name"], "Otra suite"),
     "theming/productName": (THEMING["productName"], "Otra suite"),
-    "theming/primary_color": (THEMING["primary_color"], "#111111"),
-    "theming/background_color": (THEMING["background_color"], "#222222"),
+    "theming/primary_color": (TOKENS["--aps-violet"], "#111111"),
+    "theming/background_color": (TOKENS["--aps-violet-dark"], "#222222"),
     "theming/disable-user-theming": (True, "0"),
     "theming/backgroundMime": ("backgroundColor", ""),
     "nextcloud_announcements/enabled": ("no", "yes"),
@@ -1498,6 +1497,54 @@ class ThemeSeam(BrowserSeam):
         self.assertEqual(named, self.named())
         self.assertEqual([], self.put_back(), "all was in place")
 
+    def test_a_release_with_other_brand_colours_shows_them_after_the_nightly_update_alone(
+        self,
+    ):
+        """An earlier install handed the colours over with the rest of the theming: that answer stays as it was."""
+        installed = {"primary_color": "#2468ac", "background_color": "#13579b"}
+        self.brand_step(theming=json.dumps({**THEMING, **installed}))
+        self.shell(
+            "sed -i -E -e 's/(--aps-violet:) *[^;]+/\\1 #123abc/'"
+            " -e 's/(--aps-violet-dark:) *[^;]+/\\1 #0a1b2c/'"
+            f" {THEMES}/apsconecta/brand/tokens.css"
+        )
+        self.release()
+        self.assert_held(
+            {
+                "theming/primary_color": "#123abc",
+                "theming/background_color": "#0a1b2c",
+            }
+        )
+        self.assertEqual([], self.put_back(), "no administrator changed them")
+
+    def test_a_new_establishment_name_shows_on_the_next_page_load(self):
+        """In a browser that holds the old name's stylesheet, which it keeps while the name stays, and after the start
+        that every night puts the release's theme files back (aps/images/nextcloud/Dockerfile)."""
+
+        def loaded():
+            page.goto(f"http://{self.address}/index.php/login")
+            page.wait_for_selector("#password")
+            return page.evaluate(
+                "getComputedStyle(document.querySelector('.login-form__headline'), '::before').content"
+            )
+
+        def asked():
+            return re.findall(r"GET (\S*/site\.css\S*)", docker("logs", self.name))
+
+        before = len(asked())
+        self.brand_step(centre_short_name="CESFAM Los Castaños")
+        page = self.login_page()
+        self.assertEqual(['"CESFAM Los Castaños"'] * 2, [loaded(), loaded()])
+        self.assertEqual(
+            1, len(asked()[before:]), "the browser kept the old name's stylesheet"
+        )
+        self.occ("config:app:set", APP, "establishment_name", "--value=CESFAM Nuevo")
+        self.occ("aps_suite:steps")
+        self.shell(f"cp {RELEASED}/core/css/*.css {THEMES}/apsconecta/core/css/")
+        self.assertEqual(['"CESFAM Nuevo"'] * 2, [loaded(), loaded()])
+        first, second = asked()[before:]
+        self.assertNotEqual(first, second, "each name has an address of its own")
+
     def test_a_theme_folder_without_its_files_fails_the_step_alone(self):
         for missing, reason in (
             (
@@ -1505,6 +1552,10 @@ class ThemeSeam(BrowserSeam):
                 "Nextcloud no pudo completar «occ theming:config favicon»",
             ),
             ("core/css", "Nextcloud no pudo escribir «core/css/site.css» en el tema"),
+            (
+                "brand/tokens.css",
+                "Nextcloud no encontró «--aps-violet» en «brand/tokens.css» del tema",
+            ),
         ):
             with self.subTest(missing):
                 self.shell(f"rm -r {THEMES}/apsconecta/{missing}")
@@ -1537,7 +1588,6 @@ class ThemeSeam(BrowserSeam):
             [
                 "../../brand/tokens.css?v=1.2.3",
                 "variable-map.css?v=1.2.3",
-                "site.css?v=1.2.3",
                 "server.css?v=1.2.3",
             ],
             imported,

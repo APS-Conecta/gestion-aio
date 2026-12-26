@@ -8,7 +8,8 @@ declare(strict_types=1);
 use OCA\ApsSuite\Migration\Settings;
 
 // The APS brand, on the Safety list: every run sets it again, so the step always answers false. Theming says what the
-// install hands over, with the theme's logo and the dark violet as backdrop, light only. Nextcloud's own voice goes
+// install hands over, in the colours of the release's brand token file, which the image puts in the theme folder, with
+// the theme's logo and the dark violet as backdrop, light only. Nextcloud's own voice goes
 // quiet: its announcements, first-login slides, usage survey and support apps, its help links, its «get your own free
 // account» link, its update banners and its iOS app banner are off. «¿Contraseña olvidada?» opens the help page, which
 // Nextcloud's web server serves from the theme folder, in place of Nextcloud's email reset, which then answers that
@@ -23,6 +24,13 @@ return static function (Settings $settings): bool {
 		return false;
 	}
 	$folder = \OC::$SERVERROOT . '/themes/apsconecta';
+	$tokens = (string)@file_get_contents("$folder/brand/tokens.css");
+	foreach (['primary_color' => '--aps-violet', 'background_color' => '--aps-violet-dark'] as $key => $token) {
+		if (preg_match("/$token:\s*(#[0-9a-f]{6})\s*;/i", $tokens, $found) !== 1) {
+			throw new RuntimeException("Nextcloud no encontró «{$token}» en «brand/tokens.css» del tema.");
+		}
+		$theming[$key] = $found[1];
+	}
 	$settings->app('aps_suite', 'establishment_name', $settings->answer('centre_short_name', ''));
 	$name = $settings->answer('establishment_name', '');
 	$page = (string)file_get_contents(__DIR__ . '/../contrasena.html');
