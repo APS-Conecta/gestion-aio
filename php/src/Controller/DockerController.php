@@ -63,7 +63,15 @@ readonly class DockerController {
 
         // Pull all dependencies first and then itself
         foreach($container->dependsOn as $dependency) {
-            $this->PerformRecursiveImagePull($dependency);
+            try {
+                $this->PerformRecursiveImagePull($dependency);
+            } catch (\Exception $e) {
+                // APS: the address container's image holds back no other, as at the start above
+                if ($dependency !== 'nextcloud-aio-address') {
+                    throw $e;
+                }
+                error_log($e->getMessage());
+            }
         }
 
         $this->dockerActionManager->PullImage($container, true);

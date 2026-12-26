@@ -148,7 +148,8 @@ that name. PR runs use a separate CI deployment, `gestion-nombres-ci.apsconecta.
 **Dirección**:
 The establishment's name, `<slug>.gestion.apsconecta.cl`, one per DEIS code. The slug is the short name,
 lowercase with accents and «ñ» folded and hyphens, plus the comuna when two short names fold the same.
-It points to the server's inside address.
+It points to the server's inside address, which the address container publishes through the name service every 10 minutes.
+«Vista general» warns an administrator when that container is missing or its last publish failed.
 
 **Install step**:
 One idempotent unit of the install, with the steps it depends on.
@@ -186,7 +187,8 @@ onto the same disk.
 **Component** (componente):
 An optional AIO container the suite runs, switched on with AIO's own switch: Talk, Euro-Office, Imaginary, ClamAV and
 full-text search, and Talk recording on a server that passes the recording threshold. Every other optional container
-stays off.
+stays off. «Vista general» warns an administrator when full-text search is on by AIO's switch and one of its apps is off or
+its engine does not answer.
 
 **IA**:
 The suite's AI, an optional install step, off by default, that the operator turns on or off on «Revisar» while the wizard is

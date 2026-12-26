@@ -54,8 +54,8 @@ php/public/log-load.js Spanish «APS Conecta Gestión» text on AIO's page
 php/public/second-tab-warning.js Spanish «APS Conecta Gestión» text on AIO's page
 php/public/style.css the palette and Nunito Sans from the brand token file, and the source-code link, on AIO's page
 php/src/Auth/AuthManager.php Spanish «APS Conecta Gestión» text on AIO's page
-php/src/Controller/ApsSuiteController.php the suite's read-only route to AIO's settings, checked against AIO's token (APS-Conecta/gestion-aio#302)
-php/src/Controller/DockerController.php Spanish «APS Conecta Gestión» text on AIO's page; the suite opens without the address container
+php/src/Controller/ApsSuiteController.php the suite's read-only route to AIO's settings and to what keeps the server's address from being published, checked against AIO's token (APS-Conecta/gestion-aio#302)
+php/src/Controller/DockerController.php Spanish «APS Conecta Gestión» text on AIO's page; the suite opens without the address container, whose image, when refused, stops no other early download
 php/src/Controller/LoginController.php Spanish «APS Conecta Gestión» text on AIO's page
 php/src/Cron/BackupNotification.php AIO's notifications in Spanish, naming «APS Conecta Gestión»; the backup's says when, and why, the night's update was held back
 php/src/Cron/CheckFreeDiskSpace.php AIO's notifications in Spanish, naming «APS Conecta Gestión»
