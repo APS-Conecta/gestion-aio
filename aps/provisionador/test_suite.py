@@ -799,6 +799,25 @@ class CopiesView(PortTest):
         self.assertIn(hosts, kept[-1])
         self.assertIn("known_hosts", kept[-1])
 
+    def test_aios_backup_knows_the_computer_almacenamiento_accepted(self):
+        self.suite.back_up(self.THERE)
+        [handed, destination] = self.machine.ran
+        self.assertIn(suite.BORG_HOME, handed)
+        self.assertIn(suite.BORG_HOSTS, handed[-1])
+        self.assertEqual(destination[-1], suite.BACK_UP)
+
+    def test_a_destination_is_not_set_when_its_identification_cannot_be_handed_over(
+        self,
+    ):
+        self.machine.answer = (1, "")
+        with self.assertRaises(suite.Unreachable):
+            self.suite.back_up(self.THERE)
+        self.assertNotIn(suite.BACK_UP, [ran[-1] for ran in self.machine.ran])
+
+    def test_a_folder_on_this_server_has_no_identification_to_hand_over(self):
+        self.suite.back_up("/var/backups/aps-conecta")
+        self.assertEqual([ran[-1] for ran in self.machine.ran], [suite.BACK_UP])
+
 
 class FilesFolder(PortTest):
     """Where AIO keeps the staff's files, and a backup destination that is AIO's already."""

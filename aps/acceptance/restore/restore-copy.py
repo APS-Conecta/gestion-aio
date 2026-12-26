@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """The restore run's last server (run.sh restore), once open-copies left the first server's copies in the folder the
 wizard offers, on the system disk. The operator picks the copy's date and the disk for the staff's files. Nothing starts
-until they accept what is lost, nor onto the disk that holds the copies. The restore onto the second disk is cut
+until they accept what is lost and say the old server is off, nor onto the disk that holds the copies. The restore onto the second disk is cut
 half-way, its Provisionador killed; the wizard says so, asks for that disk while it is not connected, restores the same
 copy again on it and goes on to «Dirección», where the centre of the copy has its address, with nothing chosen on
 «Centro».
@@ -31,6 +31,8 @@ from wizard import (
     look_for_copies,
     restored_files,
 )
+
+from provisionador import OLD_SERVER
 
 MINUTE = 60_000  # as Playwright counts
 KEY = os.environ["RESTORE_ENCRYPTION"]
@@ -69,6 +71,8 @@ with at_fresh_link() as page:
     page.check(f'#restore-files input[value="{system_id}"]')
     refused(page, copies.CONFIRM_LOST)
     page.check("#restore-lost")
+    refused(page, OLD_SERVER)
+    page.check("#old-server-off")
     refused(page, copies.SAME_DRIVE)
     page.check(f'#restore-files input[value="{data_id}"]')
     page.screenshot(
