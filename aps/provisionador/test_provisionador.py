@@ -2065,8 +2065,6 @@ class Instalar(InstallTest):
                 "productName": "APS Conecta Gestión",
                 "url": "https://apsconecta.cl",
                 "slogan": MOTTO,
-                "primary_color": TOKENS["--aps-violet"],
-                "background_color": TOKENS["--aps-violet-dark"],
             },
         )
         self.assertEqual(

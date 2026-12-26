@@ -56,9 +56,8 @@ key each: `apps`, the Default apps and the Optional apps ticked, and with «IA»
 JSON; `timezone`; the «Centro» answers `centre_code` (the DEIS code), `centre_type` (the register's type),
 `centre_comuna_cut` (the comuna's CUT) and `centre_short_name`; `address`, the Dirección; `teams`, the teams declared on
 «Equipos», each with its Team group's id, and `components`, the Components turned on by AIO's switch, both as JSON;
-`menu_color`, the brand's dark violet; `theming`, the suite's name, address, motto and colours as Nextcloud's theming
-takes them, as JSON; at an upgrade or on a Restored server, `search_index`, `built`: the server has its first
-search index; and, at an upgrade alone, `startup_apps`, `remove`: Deck, Notes and Tasks, which AIO's own start added, go
+`menu_color`, the brand's dark violet; `theming`, the suite's name, address and motto as Nextcloud's theming takes them,
+as JSON; at an upgrade or on a Restored server, `search_index`, `built`: the server has its first search index; and, at an upgrade alone, `startup_apps`, `remove`: Deck, Notes and Tasks, which AIO's own start added, go
 once (`0014-startup-apps`), while a Restored server keeps those its copy brought.
 The apps step (`0000-apps`) runs first, each time the wizard runs the steps, and enables each app of `apps`
 that is off; a start of the suite leaves off what an administrator turned off. The establishment step (`0009-establishment`) turns the «Centro» answers into Estadística's `deis_code`,
@@ -66,8 +65,8 @@ that is off; a start of the suite leaves off what an administrator turned off. T
 administrator changed afterwards; `0016-farmacia-establishment` runs it once more on a server that ran it before it wrote
 Farmacia's. The groups step (`0011-groups`) runs every time: it makes each group that is missing, the fixed ones of
 `aps/suite/lib/groups.json` and the Team groups of `teams`, and keeps a group name an administrator changed. The theme
-step (`0012-theme`) runs every time too: it sets the brand again and writes the establishment's name into the theme from
-its own setting `establishment_name`, which is `centre_short_name` until an administrator changes it. A server whose
+step (`0012-theme`) runs every time too: it sets the brand again, in the colours of the
+release's brand token file, and writes the establishment's name into the theme from its own setting `establishment_name`, which is `centre_short_name` until an administrator changes it. A server whose
 install handed over no «Centro» or no `theming` keeps the settings, the groups and the look it holds.
 
 **Release candidate** (candidata):
