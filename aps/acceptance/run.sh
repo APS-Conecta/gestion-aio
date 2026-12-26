@@ -8,7 +8,7 @@
 # mastercontainer starts again under the run-only channel UPGRADE_CHANNEL, which first names the candidate's own digest;
 # the channel moves to a release made here from the candidate, whose Nextcloud never starts, and night.sh installs it;
 # 18-go-back has the repair command go back from it to the candidate, with its power cut on the way, and after one more
-# night 18-upgrade finds that release left out.
+# night 18-upgrade finds that release left out and the administrator without a notification of a healthy night (#334).
 # With HALF, the machine runs one half of the checks, and a test build has a machine for each at once (#591): `suite`, those
 # of a working suite and then the way back above; `nights`, those that stop it, change its disks or reboot it.
 #
@@ -23,8 +23,9 @@
 # as failed on the server makes its backup and updates nothing (#421); the channel moves, night.sh runs the job again
 # and check 18-upgrade finds the server on the candidate's images with its data, and the previous release remembered with
 # its images (#420); 21-store-apps, 93-server-setting and 94-nextcloud then run on it, and after one more night
-# 18-upgrade finds the candidate remembered and the previous release's images gone. Those are that run's last checks: the
-# one command ran once, so the bundle on the machine stays the previous release's. Either way the machine starts clean.
+# 18-upgrade finds the candidate remembered, the previous release's images gone and no notification of the night (#334).
+# Those are that run's last checks: the one command ran once, so the bundle on the machine stays the previous release's.
+# Either way the machine starts clean.
 #
 # With `restore` instead, the run is a restore from a backup onto a new server (#246), a test build's alone: a
 # release's would take another production certificate. The first server is installed to «Listo» on a test centre with
@@ -118,7 +119,7 @@ mkdir -p "$work/evidence" "$work/hardware"
 export TAG="$1" ADDRESS=192.168.77.10 MACHINE="$work/machine" CONSOLE="$work/console.txt" DATA_LABEL=datos \
   QMP=127.0.0.1:4444
 export COMMAND="curl -fsSL https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/install.sh | sudo bash"
-NIGHTS='/(92-maintenance|93-command|93-open-page|94-disk|95-reboot|96-lost-card)\.' # each may read what one before left
+NIGHTS='/(92-components|92-maintenance|93-command|93-open-page|94-disk|94-place-backups|95-reboot|96-lost-card)\.' # each may read what one before left
 half_of() { # <suite | nights | "">: that half's checks, after the install's own, or all; the 18-* need a night that updates
   printf '%s\n' aps/acceptance/checks/* | grep -v /18- | case "$1" in
     suite) grep -vE "$NIGHTS" ;;

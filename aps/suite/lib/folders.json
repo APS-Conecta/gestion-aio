@@ -1,0 +1,27 @@
+{
+  "fixed": {
+    "Protocolos y normativa": {"all-staff": ["read", "write", "delete", "share"]},
+    "Unidades/Dirección": {
+      "role-director-cesfam": ["read", "write", "delete", "share"],
+      "role-subdirector-jefe-tecnico": ["read", "write", "delete", "share"],
+      "role-secretario-direccion": ["read", "write", "delete", "share"]
+    },
+    "Unidades/Subdirección": {
+      "role-director-cesfam": ["read", "write", "delete", "share"],
+      "role-subdirector-jefe-tecnico": ["read", "write", "delete", "share"],
+      "role-secretario-direccion": ["read", "write", "delete", "share"]
+    }
+  },
+  "team": {"all-staff": ["read", "write", "delete", "share"]},
+  "apps": {
+    "recursos_humanos": [
+      "Unidades/Recursos Humanos",
+      {
+        "role-director-cesfam": ["read", "write", "delete", "share"],
+        "role-subdirector-jefe-tecnico": ["read", "write", "delete", "share"],
+        "role-recursos-humanos": ["read", "write", "delete", "share"]
+      }
+    ],
+    "estadistica": ["REM", {"all-staff": ["read"], "role-jefe-some": ["read", "write", "delete"]}]
+  }
+}

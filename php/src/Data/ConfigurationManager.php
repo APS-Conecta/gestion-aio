@@ -118,7 +118,14 @@ class ConfigurationManager
     public bool $isTalkRecordingEnabled {
         // Type-cast because old configs could have 1/0 for this key.
         get => (bool) $this->isTalkEnabled && $this->get('isTalkRecordingEnabled', false);
-        set { $this->set('isTalkRecordingEnabled', $this->isTalkEnabled && $value); }
+        // APS: kept also while Talk is off, for the night that turns Talk on again
+        set { $this->set('isTalkRecordingEnabled', $value); }
+    }
+
+    /** @var array<string, bool> APS: the Components turned on or off since the last night (ApsComponents) */
+    public array $apsChosenComponents {
+        get => $this->get('aps_chosen_components', []);
+        set { $this->set('aps_chosen_components', $value); }
     }
 
     public bool $isImaginaryEnabled {

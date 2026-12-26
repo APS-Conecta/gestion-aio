@@ -82,8 +82,8 @@ REMOTE = {  # why another computer can't take AIO's backup or give its copies, a
         "puerto y que esté encendido y conectado, y vuelve a probar."
     ),
     "key": (
-        "El otro computador no acepta la clave de este servidor para el usuario {user}. Agrega la línea que el "
-        "asistente muestra junto a los datos de ese computador a ~/.ssh/authorized_keys de ese usuario y vuelve a "
+        "El otro computador no acepta la clave de este servidor para el usuario {user}. Agrega la línea que "
+        "aparece junto a los datos de ese computador a ~/.ssh/authorized_keys de ese usuario y vuelve a "
         "probar."
     ),
     "changed": (
@@ -1596,6 +1596,10 @@ class Suite:
                 form[component] = "on"
         self._signed_in().post("/api/configuration", form)
 
+    def components(self):
+        """The optional containers AIO has on, by its switch for each: AIO lists no container whose switch is off."""
+        return {c["id"].removeprefix("nextcloud-aio-") for c in self.containers()}
+
     def back_up(self, destination, kept=False):
         """AIO's own backup to the destination, a folder on this server or a remote repository. Set through AIO's own
         code in its mastercontainer, the same calls its page makes, so a destination changed once the suite runs, when
@@ -1669,7 +1673,8 @@ class Suite:
             "BORG_PASSPHRASE": passphrase,
             "BORG_RSH": BORG_RSH,
         }
-        answer = self.borg("borg", "info", env=env, failed=None)
+        # not `info`, which first reads the list of files of every copy
+        answer = self.borg("borg", "list", "--short", env=env, failed=None)
         if answer is None:
             return True
         if (why := remote_failure(answer)) != "empty":
@@ -1695,16 +1700,18 @@ class Suite:
             self.borg("borg", "info", env=env, failed=None) is None
         )  # kept whole, not half deleted
 
-    @staticmethod
-    def _borg_run(command, options, env, failed, timeout):
-        """A command in a throwaway container of the thin Borg image pinned in images.lock, started with these `docker
-        run` options and `env` passed by name, so no value reaches a command line: how it ended and what it printed;
-        Unreachable with `failed` when it did not run to its end in time."""
-        image = next(
+    def borg_image(self):
+        """The thin Borg image the bundle pins."""
+        return next(
             line.strip()
             for line in IMAGES.read_text(encoding="utf-8").splitlines()
             if "/gestion-borgbackup@sha256:" in line
         )
+
+    def _borg_run(self, command, options, env, failed, timeout):
+        """A command in a throwaway container of `borg_image`, started with these `docker run` options and `env` passed
+        by name, so no value reaches a command line: how it ended and what it printed; Unreachable with `failed` when it
+        did not run to its end in time."""
         names = [part for key in env for part in ("--env", key)]
         try:
             return subprocess.run(
@@ -1716,7 +1723,7 @@ class Suite:
                     *names,
                     "--entrypoint",
                     command[0],
-                    image,
+                    self.borg_image(),
                     *command[1:],
                 ],
                 env={**os.environ, **env},
@@ -1780,14 +1787,19 @@ class Suite:
             elif os.path.isdir(path):
                 how = ("--bind", "-o", "ro", path)
             else:
-                raise copies.Unopened(copies.EMPTY)
+                # not what was typed after it, which may be the key in the wrong field
+                there = next(part for part in Path(path).parents if os.path.isdir(part))
+                raise copies.nothing(
+                    f"the path asked for exists only up to {str(there)!r}"
+                )
             host("mount", *how, str(source), failed=copies.NOT_OPENED)
             folder = next(
                 (source / part for part in folders if (source / part).is_dir()), None
             )
             if folder is None:
-                held = copies.contents(source)
-                raise copies.Unopened(copies.OTHER if held else copies.EMPTY)
+                if copies.contents(source):
+                    raise copies.Unopened(copies.OTHER)
+                raise copies.nothing(f"none of {folders} in the place, which holds []")
             host(
                 "mount",
                 "-t",
@@ -2403,6 +2415,13 @@ class FakeSuite:
         self._signed_in()
         self.switched = set(components)
 
+    def components(self):
+        """Those of `switch`, or, on a server that holds a copy, every one the copy's server ran."""
+        self._outage_guard()
+        if self.switched is None:
+            return {"talk", "eurooffice", "imaginary", "clamav", "fulltextsearch"}
+        return self.switched
+
     def back_up(self, destination, kept=False):
         self._outage_guard()
         if (
@@ -2587,6 +2606,11 @@ class FakeSuite:
             }
             for group, name in names.items():
                 self.groups.setdefault(group, {"name": name, "members": set()})
+            # Its folders step makes the folders that are missing; no step here reads their groups.
+            mounts = {folder["mount"] for folder in self.group_folders.values()}
+            for team in json.loads(answers["teams"]):
+                if team["folder"] not in mounts:
+                    self._group_folder(team["folder"], {})
             return ""
         if args[0] == "config:app:set" and args[3].startswith("--type="):
             value = args[4].removeprefix("--value=")

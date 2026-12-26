@@ -1,8 +1,9 @@
 # SPDX-FileCopyrightText: 2026 APS Conecta
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """The answers the wizard hands to the Suite app (`aps_suite`) as its app configuration, and the Suite app's pending
-steps, which install the suite's apps, set its Nextcloud settings and its brand, make its groups and keep what an
-administrator changed later. A step that configures an app needs this one, so it runs once the app is there."""
+steps, which install the suite's apps, set its Nextcloud settings and its brand, make its groups and its team folders and
+keep what an administrator changed later. A step that configures an app needs this one, so it runs once the app is
+there."""
 
 import json
 
@@ -11,11 +12,10 @@ import teams
 from suite import Unreachable
 
 import brand
-from steps import components, folders, local_ai
+from steps import components, local_ai, welcome
 
 NAME = "Pasos de la suite"
 NEEDS = ("start",)
-SEARCH_APPS = ("fulltextsearch", "fulltextsearch_elasticsearch", "files_fulltextsearch")
 DISABLED = (
     "Estas aplicaciones no están activadas en Nextcloud: {}. Presiona «Reintentar»; si vuelve a ocurrir, "
     "contacta a APS Conecta."
@@ -35,9 +35,11 @@ def answers(context):
     «Suite answers»)."""
     centre = context.centre
     wanted = apps.chosen(context) + ([local_ai.CONNECTOR] if context.ai else [])
+    stay_off = components.apps_off(context)
     return {
         "apps": json.dumps(
-            {app["id"]: app["name"] for app in wanted}, ensure_ascii=False
+            {app["id"]: app["name"] for app in wanted if app["id"] not in stay_off},
+            ensure_ascii=False,
         ),
         "timezone": centre["timezone"],
         "centre_code": centre["code"],
@@ -49,7 +51,6 @@ def answers(context):
             [{**team, "group": teams.team_group(team)} for team in context.teams],
             ensure_ascii=False,
         ),
-        "components": json.dumps(list(components.chosen(context.suite.hardware()))),
         "menu_color": brand.tokens()["--aps-violet-dark"],
         "theming": json.dumps(
             {
@@ -79,7 +80,7 @@ def run(context):
         if held is None:
             # A copy without Groupfolders has none: the suite app's steps, which bring it, run below.
             on = "groupfolders" in apps.enabled(suite)
-            held = teams.of_folders(folders.listed(suite)) if on else []
+            held = teams.of_folders(welcome.listed(suite)) if on else []
             if not held:
                 return [NO_TEAMS]
         context.adopt(
@@ -104,8 +105,8 @@ def run(context):
 
 
 def check(context):
-    on = apps.enabled(context.suite)
+    on = apps.enabled(context.suite) | components.apps_off(context)
     off = [app["name"] for app in apps.chosen(context) if app["id"] not in on]
     return ([DISABLED.format(", ".join(off))] if off else []) + (
-        [OFF] if set(SEARCH_APPS) - on else []
+        [OFF] if set(components.APPS["fulltextsearch"]) - on else []
     )
