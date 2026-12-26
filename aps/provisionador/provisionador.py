@@ -474,11 +474,16 @@ class Provisionador:
             ],
         }
 
+    def used(self, state, tag):
+        """The tag that the fit rule takes as the Model in use, which the step keeps: before «Instalar» the restored
+        copy's, None without one, whatever the operator picks; after it, `tag`."""
+        return tag if "install" in state else state.get("restore", {}).get("model")
+
     def to_install(self, state, tag):
-        """The Model of the list «IA» would install with this tag picked, or the preselected one. A restored copy's fits
-        as the one in use, which the step keeps."""
-        used = state.get("restore", {}).get("model")
-        return local_ai.chosen(self.suite.hardware(), self.suite.gpu(), tag, used)
+        """The Model of the list «IA» would install with this tag picked, or the preselected one."""
+        return local_ai.chosen(
+            self.suite.hardware(), self.suite.gpu(), tag, self.used(state, tag)
+        )
 
     def marked(self, busy, state):
         """The tag of the Model «Revisar» marks: the one in use once «Instalar» was pressed, also one it does not
@@ -526,7 +531,9 @@ class Provisionador:
                     "picked": model["model"] == marked,
                 }
                 | ({"note": local_ai.UNTESTED} if gpu and model != local_ai.E2B else {})
-                for model in local_ai.fitting(hardware, gpu, used=marked)
+                for model in local_ai.fitting(
+                    hardware, gpu, used=self.used(state, marked)
+                )
             ]
             if not any(model["picked"] for model in shown["models"]):
                 shown["models"].append(
@@ -1230,7 +1237,7 @@ class Provisionador:
                 not in {
                     found["model"]
                     for found in local_ai.fitting(
-                        hardware, self.suite.gpu(), used=marked
+                        hardware, self.suite.gpu(), used=self.used(state, marked)
                     )
                 }
             ):

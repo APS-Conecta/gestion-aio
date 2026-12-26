@@ -9174,10 +9174,16 @@ class RestoreOntoThisServer(UpgradeTest):
                 self.assertEqual(self.marked(), [marked])
 
     def test_the_model_picked_on_revisar_of_a_restored_server_is_the_one_ia_runs(self):
+        """At 15 GiB E4B fits as the copy's Model alone, and stays on offer once E2B is picked."""
         e2b, e4b = PIN["model"], E4B["model"]
-        for held, picks in ((e4b, [e2b]), (e2b, [e4b]), (e4b, [e2b, e4b])):
-            with self.subTest(held=held, picks=picks):
-                self.with_model(held, 16)
+        for held, memory_gib, picks in (
+            (e4b, 16, [e2b]),
+            (e2b, 16, [e4b]),
+            (e4b, 16, [e2b, e4b]),
+            (e4b, 15, [e2b, e4b]),
+        ):
+            with self.subTest(held=held, memory_gib=memory_gib, picks=picks):
+                self.with_model(held, memory_gib)
                 for pick in picks:
                     body = {"model": pick}
                     self.assertEqual(
