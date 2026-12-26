@@ -210,7 +210,8 @@ from the copy, and its Dirección moves to this server. The teams come from the 
 copy made before the Suite app, from the group folders. The install then reconciles what came back, as an upgrade does,
 and gives no account a new password. «Instalar» waits for the operator's word that the old server is off, for two
 servers must not write to the same copies. A restore that is cut leaves the copy as it was, and the wizard repeats it
-onto the same disk.
+onto the same disk. A copy that a newer Suite release made is refused before anything changes, with the release to
+install first: the copy's Suite app carries its release's version, and one from before that app is not checked.
 
 **Component** (componente):
 An optional AIO container the suite runs, switched on with AIO's own switch: Talk, Euro-Office, Imaginary, ClamAV and
@@ -235,12 +236,13 @@ E2B and E4B alone on a CPU-only server, integrated graphics counting as one, and
 its memory holds — each with its download size, and preselects E2B on every server: with a GPU, every other one says
 that APS Conecta has not tested it on a graphics card. It marks an AMD or Intel GPU «sin probar», and says what an
 NVIDIA one lacks when Docker does not reach it. The Operator can pick another fitting one, and the disk check counts the chosen Model's
-download with the engine images. Once «Instalar» was pressed, «Revisar» marks the Model in use instead, wherever it was
+download with the engine images. On a Restored server «Revisar» marks the copy's Model while this server can run it, and E2B
+otherwise; what the operator picks there takes its place. Once «Instalar» was pressed, «Revisar» marks the Model in use instead, wherever it was
 chosen, and shows it also when it is none of those.
 
 **Model** (modelo):
 the language model the admin chose from the Model list — on «IA»'s admin page after «Listo», and before it the
-operator's pick on «Revisar», the preselected one while none was picked. The
+operator's pick on «Revisar», or the restored copy's; the preselected one while there is neither. The
 engine serves it under a tag the suite builds from the Model's pin on the server, with the CPUs the suite may run on as its
 thread count. A rerun or an upgrade keeps the Model the connector holds while the server can run it, also once the Model
 list no longer carries it. Only when the server cannot, or the engine no longer holds one that left the list, does the

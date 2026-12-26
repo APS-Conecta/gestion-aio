@@ -1072,6 +1072,14 @@ class InstallTest(WizardTest):
         self.browser.request("POST", "/api/sheet", {})
         return self.browser.request("POST", "/api/close", {})
 
+    def marked(self):
+        """The Models «Revisar» marks, by their tag."""
+        ai = self.browser.get("/api/state")[1]["ai"]
+        return [m["model"] for m in ai["models"] if m["picked"]]
+
+    def connector_model(self):
+        return self.suite.apps["integration_openai"]["default_completion_model_id"]
+
     def progress(self):
         return self.browser.get("/api/state")[1]["install"]
 
@@ -6274,9 +6282,6 @@ class LocalAI(UpgradeTest):
         """The log's lines saying a Model gave way to another."""
         return [line for line in self.texts(install) if "pasa a usar" in line]
 
-    def connector_model(self):
-        return self.suite.apps["integration_openai"]["default_completion_model_id"]
-
     def test_the_install_writes_into_ia_the_contract_it_switches_the_model_with(self):
         # AIO holds a time of its own, not one «IA» could have guessed: the step reads it from AIO.
         with mock.patch("steps.backups.BACKUP_TIME", "04:30"):
@@ -6351,11 +6356,6 @@ class LocalAI(UpgradeTest):
         self.assertEqual(self.connector_model(), threaded(E4B["model"]))
         self.assertIn(local_ai.READY.format(E4B["model"]), self.texts(install))
         self.assertEqual(self.given_way(install), [])
-
-    def marked(self):
-        """The Models «Revisar» marks, by their tag."""
-        ai = self.browser.get("/api/state")[1]["ai"]
-        return [m["model"] for m in ai["models"] if m["picked"]]
 
     def pick(self, model):
         """Another Model picked on «Revisar» once «Instalar» was pressed, through to the run's end."""
@@ -8422,6 +8422,7 @@ class RestoreACopy(WizardTest):
             "address": NAME,
             "code": "999001",
             "version": None,
+            "release": None,
         }
         self.folder = self.register.parent / "copias"
         self.folder.mkdir()
@@ -8708,6 +8709,9 @@ class RestoreOntoThisServer(UpgradeTest):
 
     def setUp(self):
         super().setUp()
+        self.bundled = self.register.parent / "VERSION"
+        self.bundled.write_text(f"{RELEASE}\n", encoding="utf-8")
+        self.enterContext(mock.patch.object(provisionador, "VERSION", self.bundled))
         self.new_server()
 
     def new_server(self, old=None):
@@ -8733,6 +8737,7 @@ class RestoreOntoThisServer(UpgradeTest):
             "address": NAME,
             "code": "999001",
             "version": "34.0.5",
+            "release": None,
         }
         self.start()
         self.browser = self.operator()
@@ -9150,6 +9155,84 @@ class RestoreOntoThisServer(UpgradeTest):
                 with self.subTest(version):
                     self.restored()
                     self.new_server()
+
+    def test_a_copy_of_a_newer_release_is_refused_before_anything_changes(self):
+        """Among releases, and among test builds. A test build comes from a main newer than the releases, whose copies
+        the acceptance run restores with it."""
+        for own, made in (
+            ("v1.9.0", "1.10.0"),
+            ("v1.9.0", "2.0.0"),
+            ("v0.0.0-ci.98", "0.0.0-ci.101"),
+        ):
+            self.bundled.write_text(f"{own}\n", encoding="utf-8")
+            self.suite.copies["release"] = made
+            with self.subTest(own=own, made=made):
+                self.refused(copies.NEWER_RELEASE.format(made, own[1:]))
+        for own, made in (
+            ("v1.10.0", "1.10.0"),
+            ("v1.10.0", "1.9.3"),
+            ("v0.0.0-ci.101", "0.0.0-ci.98"),
+            ("v0.0.0-ci.101", "1.10.0"),
+            ("v1.10.0", "0.0.0-ci.101"),
+            ("v1.10.0", "otra"),
+            ("v1.10.0", None),
+        ):
+            self.bundled.write_text(f"{own}\n", encoding="utf-8")
+            self.suite.copies["release"] = made
+            with self.subTest(own=own, made=made):
+                self.restored()
+                self.new_server()
+
+    def with_model(self, model, memory_gib):
+        """This server, with that memory, once it restored a copy whose suite ran «IA» with the Model."""
+        self.new_server()
+        self.suite.machine.update(memory_gib=memory_gib)
+        self.suite.copied_containers = ["caddy", "ollama"]
+        self.suite.apps |= {
+            "aps_suite": {"teams": "[]"},
+            "integration_openai": {
+                "enabled": "yes",
+                "default_completion_model_id": threaded(model),
+            },
+        }
+        self.restored()
+
+    def test_revisar_marks_the_copy_s_model_while_this_server_can_run_it(self):
+        """As the «IA» step keeps it: at 15 GiB E4B fits as the Model in use alone, and 14 GiB are too few."""
+        e2b, e4b = PIN["model"], E4B["model"]
+        for held, memory_gib, marked in (
+            (e4b, 16, e4b),
+            (e4b, 15, e4b),
+            (e4b, 14, e2b),
+            ("otro:1b", 16, e2b),
+        ):
+            with self.subTest(held=held, memory_gib=memory_gib):
+                self.with_model(held, memory_gib)
+                self.assertEqual(self.marked(), [marked])
+                self.finish()
+                self.assertEqual(self.connector_model(), threaded(marked))
+                self.assertEqual(self.marked(), [marked])
+
+    def test_the_model_picked_on_revisar_of_a_restored_server_is_the_one_ia_runs(self):
+        """At 15 GiB E4B fits as the copy's Model alone, and stays on offer once E2B is picked."""
+        e2b, e4b = PIN["model"], E4B["model"]
+        for held, memory_gib, picks in (
+            (e4b, 16, [e2b]),
+            (e2b, 16, [e4b]),
+            (e4b, 16, [e2b, e4b]),
+            (e4b, 15, [e2b, e4b]),
+        ):
+            with self.subTest(held=held, memory_gib=memory_gib, picks=picks):
+                self.with_model(held, memory_gib)
+                for pick in picks:
+                    body = {"model": pick}
+                    self.assertEqual(
+                        self.browser.request("POST", "/api/ai", body)[0], 200
+                    )
+                    self.assertEqual(self.marked(), [pick])
+                self.finish()
+                self.assertEqual(self.connector_model(), threaded(pick))
+                self.assertEqual(self.marked(), [pick])
 
     def test_the_majors_this_release_runs_on_are_the_suite_apps_own(self):
         image = Path(__file__).resolve().parents[1] / "images/nextcloud/Dockerfile"
