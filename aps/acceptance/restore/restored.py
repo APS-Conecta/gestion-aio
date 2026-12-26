@@ -5,10 +5,10 @@
 server's name back: the Provisionador's journal says it freed the name with the credential the restore brought back
 before claiming it. The operator walks on to «Listo» without «Equipos»: «Almacenamiento», where the second disk holds
 the staff's files for good, and the backup folder, which holds the first server's copies; «Revisar», whose «Instalar»
-starts the restored suite. From its first answer on the staff member, who asks all along, is refused, until an
-administrator enters in a browser, disables who has left and opens the suite to everyone. The staff member's file is
-back, on the second disk, their first password from the first server still signs them in, the suite answers at its name
-on this server, and AIO's next backup goes on in the same copies."""
+starts the restored suite. From its first answer on a staff member who administers nothing, and who asks all along, is
+refused, until an administrator enters in a browser, disables who has left and opens the suite to everyone. The file of
+the centre's first administrator is back, on the second disk, their first password from the first server still signs them
+in, the suite answers at its name on this server, and AIO's next backup goes on in the same copies."""
 
 import os
 import subprocess
@@ -61,15 +61,17 @@ print(
 
 evidence = Path(os.environ["EVIDENCE"])
 file = f"https://{name}/remote.php/dav/files/{kept['user']}/{quote(kept['file'])}"
+staff = os.environ["RESTORE_STAFF"]
+staff_password = os.environ["RESTORE_STAFF_PASSWORD"]
+staff_files = f"https://{name}/remote.php/dav/files/{staff}/"
 listo, answers = threading.Event(), set()
 
 
 def ask():
-    """The staff member's phone, which asks for their file with every second of the suite's start."""
+    """The staff member's phone, which asks for their files with every second of the suite's start."""
     while not listo.wait(1):
         try:
-            asked = as_person(kept["user"], os.environ["RESTORE_PASSWORD"], "GET", file)
-            answers.add(asked[0])
+            answers.add(as_person(staff, staff_password, "PROPFIND", staff_files)[0])
         except (OSError, HTTPException):
             pass  # the suite is not there yet
 
@@ -96,10 +98,10 @@ with at_fresh_link() as page:
     page.screenshot(path=evidence / "listo.png")
 
 status, _ = as_person_when_up(
-    kept["user"],
-    os.environ["RESTORE_PASSWORD"],
-    "GET",
-    file,
+    staff,
+    staff_password,
+    "PROPFIND",
+    staff_files,
     None,
     time.monotonic() + ANSWERED_WITHIN * 60,
 )
@@ -111,7 +113,7 @@ listo.set()
 phone.join()
 # 502 and 504 are the front's, while the suite behind it starts
 if status != 503 or not {503} <= answers <= {502, 503, 504}:
-    sys.exit(f"before the review {kept['user']} is answered {status}, and {answers}")
+    sys.exit(f"before the review {staff} is answered {status}, and {answers}")
 gone_password = person(GONE, "Quien ya no trabaja aquí")
 with chromium() as browser:
     page = browser.new_page(viewport=SHOT_VIEWPORT)
@@ -129,6 +131,9 @@ with chromium() as browser:
 status, _ = as_person(GONE, gone_password, "GET", file.replace(kept["user"], GONE))
 if status < 400:
     sys.exit(f"{GONE}, disabled in the review, is answered {status}")
+status, _ = as_person(staff, staff_password, "PROPFIND", staff_files)
+if status != 207:
+    sys.exit(f"after the review {staff} is answered {status}")
 print(f"nobody but an administrator entered before the review: {sorted(answers)}")
 
 status, body = as_person_when_up(
