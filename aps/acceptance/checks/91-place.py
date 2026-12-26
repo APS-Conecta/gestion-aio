@@ -9,6 +9,7 @@ The page fits a phone."""
 
 import json
 import os
+import re
 import sys
 import time
 from pathlib import Path
@@ -39,8 +40,9 @@ SETTINGS = {
     "totem": ("navigation", "Totem"),
 }
 CONTAINER = "nextcloud-aio-nextcloud"
-# What `occ app:update` prints for an app the store has nothing newer for, and for one it updated.
-UPDATE_TRIED = ("is up-to-date or no updates could be found", " updated")
+# What `occ app:update` prints for an app the store has nothing newer for, and for one it updated. Nextcloud's start also
+# prints «.htaccess has been updated» and «Config value was not updated», which are about no app.
+UPDATE_TRIED = re.compile(r".+ up-to-date or no updates could be found|\w+ updated")
 wrong = []
 
 
@@ -92,7 +94,7 @@ with chromium() as browser:
         if not backup or (updates == "automaticUpdatesAreNotEnabled") != paused:
             wrong.append(f"{line} left AIO's backup at {backup!r} with {updates!r}")
         started = start_nextcloud()
-        tried = [row for row in started.splitlines() if row.endswith(UPDATE_TRIED)]
+        tried = [row for row in started.splitlines() if UPDATE_TRIED.fullmatch(row)]
         print(f"after «{line}» Nextcloud's start printed {tried}")
         if bool(tried) == paused:
             wrong.append(f"after «{line}» Nextcloud's start printed {tried}")
