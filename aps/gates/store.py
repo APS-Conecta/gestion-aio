@@ -19,9 +19,11 @@ import http.client
 import json
 import re
 import sys
-import urllib.error
 import urllib.request
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "release"))
+from ask_again import ask_again
 
 MANIFEST = "aps/provisionador/apps.json"
 IMAGE = "aps/images/nextcloud/Dockerfile"
@@ -36,19 +38,13 @@ class Unanswered(Exception):
 
 
 def ask(url, service):
-    """What `service` serves at the URL; a failure names the service, which «did not answer» when it refused or dropped
-    the request: aps/release/retry-refused.sh asks again on those words."""
+    """What `service` serves at the URL; a failure names the service."""
     request = urllib.request.Request(url, headers={"User-Agent": "aps-conecta-gestion"})
     try:
         with urllib.request.urlopen(request, timeout=60) as response:
             return response.read()
     except (OSError, http.client.HTTPException) as error:
-        final = (
-            isinstance(error, urllib.error.HTTPError)
-            and error.code < 500
-            and error.code != 429
-        )
-        said = "answered" if final else "did not answer"
+        said = "did not answer" if ask_again(error) else "answered"
         raise Unanswered(f"{service} {said}: {error}") from error
 
 

@@ -7,3 +7,5 @@
 /suite/js/
 /suite/node_modules/
 /.php-cs-fixer.cache
+# Written by Python: its bytecode.
+__pycache__/
