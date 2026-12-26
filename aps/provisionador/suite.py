@@ -528,14 +528,14 @@ $config->deleteDailyBackupTime();
 
 
 # AIO's nightly backup's time, from stdin's JSON, set as its page sets it, with the success notification and the
-# automatic updates on, unless an administrator paused them.
+# automatic updates on, unless an administrator paused them or, when AIO held no time, the JSON says they were.
 NIGHTLY_BACKUP = r"""
 ini_set('display_errors', 'stderr');
 require '/var/www/docker-aio/php/vendor/autoload.php';
 $in = json_decode(stream_get_contents(STDIN), true, 4, JSON_THROW_ON_ERROR);
 $settings = \AIO\DependencyInjection::GetContainer()->get(\AIO\Data\ConfigurationManager::class);
-// AIO holds the switch with the backup's time: without one nobody has paused the updates yet.
-$settings->setDailyBackupTime($in['time'], $settings->getDailyBackupTime() === '' || $settings->areAutomaticUpdatesEnabled(), true);
+// AIO holds the switch with the backup's time: without one nobody has paused the updates here yet.
+$settings->setDailyBackupTime($in['time'], $settings->getDailyBackupTime() === '' ? $in['updates'] : $settings->areAutomaticUpdatesEnabled(), true);
 """
 
 
@@ -1649,25 +1649,30 @@ class Suite:
             volumes=(BORG_HOME,),
         )
 
-    def nightly_backup(self, time):
+    def nightly_backup(self, time, updates=True):
         """AIO's backup daily at the time (UTC), with its success notification and its automatic updates on, unless an
         administrator paused them: AIO's nightly job then stops the suite for the backup, restarts the containers on the
         pins the release holds, and the suite app updates the store's apps, so security fixes reach the suite between
-        releases. Set through AIO's own code, as `back_up`."""
-        self.mastercontainer(
-            "php", "-r", NIGHTLY_BACKUP, stdin=json.dumps({"time": time})
-        )
+        releases. `updates` counts only while AIO holds no time. Set through AIO's own code, as `back_up`."""
+        asked = json.dumps({"time": time, "updates": updates})
+        self.mastercontainer("php", "-r", NIGHTLY_BACKUP, stdin=asked)
+
+    def night(self):
+        """AIO's nightly backup time (UTC) and whether its updates are on; None without a daily backup, with no file."""
+        held = self.mastercontainer(
+            "sh", "-c", f"[ ! -e {AIO_BACKUP_TIME} ] || cat {AIO_BACKUP_TIME}"
+        ).splitlines()
+        on = "automaticUpdatesAreNotEnabled" not in held
+        return {"time": held[0], "updates": on} if held else None
 
     def backup_settings(self):
         """Where AIO's nightly backup goes, a folder or a remote repository, and at what time (UTC), as AIO holds
         them; no time without a daily backup, which has no file."""
         config = json.loads(self.mastercontainer("cat", AIO_CONFIG))
-        time = self.mastercontainer(
-            "sh", "-c", f"[ ! -e {AIO_BACKUP_TIME} ] || cat {AIO_BACKUP_TIME}"
-        ).splitlines()
+        night = self.night()
         return config.get("borg_backup_host_location") or config.get(
             "borg_remote_repo"
-        ), time[0] if time else None
+        ), night and night["time"]
 
     def ssh_key(self):
         """AIO's public key for remote backups, made first when AIO has none, as AIO's backup script makes it: in the
@@ -2177,6 +2182,7 @@ class FakeSuite:
         self.copies_folders = {}  # the folder with the copies on each place that has one, by its path or its disk's id
         self.viewed = []  # the places looked at for copies, in turn
         self.copies_key = "clave-de-las-copias"  # what opens them
+        self.copied_night = {"time": "06:00", "updates": True}  # `night` as they had it
         self.copies = {
             "archives": 0,
             "copies": [],
@@ -2433,12 +2439,15 @@ class FakeSuite:
             self.repository = destination
         self.backup = (destination, self.backup and self.backup[1])
 
-    def nightly_backup(self, time):
+    def nightly_backup(self, time, updates=True):
         self._outage_guard()
         self.backup, self.automatic_updates = (
             ((self.backup or (None, None))[0], time),
-            self.automatic_updates is not False,
+            updates if self.automatic_updates is None else self.automatic_updates,
         )
+
+    def night(self):
+        return self.copied_night
 
     def backup_settings(self):
         self._outage_guard()

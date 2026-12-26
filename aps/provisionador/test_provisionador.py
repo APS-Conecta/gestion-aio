@@ -8961,6 +8961,7 @@ class RestoreOntoThisServer(UpgradeTest):
                 "reason": copies.CUT,
                 "time": "2026-11-03T05:00:00Z",
                 "files": "data",
+                "notice": None,
             },
         )
         for path in ("/api/centre", "/api/address", "/api/install"):
@@ -9032,6 +9033,48 @@ class RestoreOntoThisServer(UpgradeTest):
         [folder] = self.suite.repositories
         self.assertEqual(self.suite.backup, (folder, "06:00"))
         self.assertEqual(self.suite.repository, folder, "the next backup goes on there")
+
+    def test_the_pause_and_the_hour_are_the_copy_s_and_a_copy_without_them_is_told(
+        self,
+    ):
+        """With the pause or without it, the daily backup is on. Later what the administrator chose here stays, and an
+        upgrade that finds no daily backup begins one as at an install, not as the copy had it."""
+        for night, held, told in (
+            ({"time": "18:30", "updates": False}, ("18:30", False), False),
+            ({"time": "18:30", "updates": True}, ("18:30", True), False),
+            (None, ("06:00", True), True),
+        ):
+            with self.subTest(night):
+                self.new_server()
+                self.suite.copied_night = night
+                notice = self.restored().get("notice")
+                self.suite.apps["aps_suite"] = {"teams": "[]"}
+                self.finish()
+                backup = ("/mnt/aps-conecta/copias/aps-conecta/copias", held[0])
+                self.assertEqual(
+                    (self.suite.backup, self.suite.automatic_updates),
+                    (backup, held[1]),
+                )
+                self.assertEqual(notice is not None, told)
+                self.assertIn("a las 06:00 UTC" if told else "", notice or "")
+                self.assertEqual(self.close()[0], 200)
+                self.suite.backup = (backup[0], "04:00")
+                self.suite.automatic_updates = not held[1]
+                self.upgrading()
+                self.assertIsNone(self.restore_now()["notice"])
+                self.until("done")
+                self.assertEqual(
+                    (self.suite.backup, self.suite.automatic_updates),
+                    ((backup[0], "04:00"), not held[1]),
+                )
+                self.assertEqual(self.close()[0], 200)
+                self.suite.backup = (backup[0], None)
+                self.suite.automatic_updates = None
+                self.upgraded()
+                self.assertEqual(
+                    (self.suite.backup, self.suite.automatic_updates),
+                    ((backup[0], "06:00"), True),
+                )
 
     def test_the_key_stays_out_of_the_state_the_journal_and_every_answer(self):
         said = io.StringIO()

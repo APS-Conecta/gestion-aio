@@ -94,7 +94,7 @@ release's steps in turn. ADR 0007 records why.
 **Pausa de las actualizaciones** (pause):
 AIO's switch for automatic updates, turned off by an administrator in «Administración de la suite»: no new Suite release
 and no update of a store app, by night or at a start, until an administrator resumes them. The nightly backup keeps
-running, and rerunning the one command keeps the pause.
+running, and rerunning the one command keeps the pause. A Restored server is paused when the server of its copy was.
 _Avoid_: desactivar, apagar las actualizaciones
 
 **Channel** (canal):
@@ -105,8 +105,10 @@ or the same night when the owner marked it urgent, and never back.
 **Ventana nocturna**:
 The night hour AIO's backup time sets, 06:00 UTC by default (02:00 or 03:00 in continental Chile), in which the nightly
 backup, the Upgrade and the restart happen. An administrator moves it in «Administración de la suite», in the centre's own
-time, and rerunning the one command keeps it. AIO holds it in UTC, so when the centre's clock changes it begins an hour
-earlier or later there: the page gives the date and the new hour.
+time, and rerunning the one command keeps it. A Restored server has the hour of its copy; for a copy without a daily
+backup, which holds neither the hour nor the pause, «Revisar» says that the updates are on and at what hour. AIO holds it
+in UTC, so when the centre's clock changes it begins an hour earlier or later there: the page gives the date and the new
+hour.
 
 **En mantenimiento**:
 The branded page our Caddy front shows while the suite is stopped. It follows the state the server's night leaves it: in
