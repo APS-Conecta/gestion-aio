@@ -75,6 +75,7 @@ ONE_ROUND = """#!/bin/sh
 # Each PHP step by name, with what the notice is told and whether the night's lock file is there; in $PAGE, with what the
 # maintenance page reads then; in $FREE, each step at which another could take the lock of the suite's stops and starts.
 # The channel's digest is the server's to say, unless OFFLINE.
+# UNPULLED is a mastercontainer whose newer image could not be downloaded.
 # WATCHTOWER=1 ends the script at the mastercontainer's update, as its recreation does, and
 # DIES at the step it names.
 SU_EXEC = """#!/bin/sh
@@ -147,7 +148,7 @@ def step(name):
             each["running"] = False
         containers["nextcloud-aio-borgbackup"] = {**pull("nextcloud-aio-borgbackup"), "running": False}
         containers[MASTER]["running"] = True
-    elif name == "UpdateMastercontainer":
+    elif name == "UpdateMastercontainer" and not os.environ["UNPULLED"]:
         state["pins"] = state["channel"]
         old = containers[MASTER]["id"]
         for image in images.values():
@@ -288,6 +289,7 @@ class Job(unittest.TestCase):
                     "UNWRITTEN": "0",
                     "UNLISTED": "",
                     "OFFLINE": "",
+                    "UNPULLED": "",
                     "LOCK": str(self.start_lock),
                     "FREE": str(self.free),
                     "ON_HOST": str(self.on_host),
@@ -1151,6 +1153,53 @@ class ReleaseBefore(Job):
             ],
         )
         self.assertEqual([], self.held_back(), "its backup is not what held it")
+
+    def night_noted(self):
+        """What the last night left of its update, which it notes with its own end; None when none ended."""
+        noted = self.config / "release-before/night"
+        if not noted.exists():
+            return None
+        ended, left = noted.read_text().removesuffix("\n").split(" ")
+        noted.unlink()
+        self.assertAlmostEqual(int(ended), time.time(), delta=60)
+        return left
+
+    def test_a_night_notes_its_end_and_what_its_update_left(self):
+        for name, channel, env, left in (
+            ("nothing newer", "v1", {}, "current"),
+            ("not downloaded", "v2", {"UNPULLED": "1"}, "behind"),
+            ("no internet", "v2", {"UNPULLED": "1", "OFFLINE": "1"}, "unread"),
+            ("paused", "v2", {"updates": False}, ""),
+            ("the backup failed", "v2", {"BORG_EXIT": "1"}, ""),
+        ):
+            with self.subTest(name):
+                self.write_server(channel=channel)
+                self.night(**env)
+                self.assertEqual(self.night_noted(), left)
+        self.night(WATCHTOWER="1")
+        self.assertIsNone(self.night_noted(), "it goes on in the new mastercontainer")
+        self.night(BACK_AT="99")  # the suite does not come back
+        self.assertEqual(self.night_noted(), "current")
+
+    def test_a_night_that_skips_the_failed_release_notes_no_missed_update(self):
+        self.mark_failed()
+        for env in ({}, {"OFFLINE": "1"}):
+            with self.subTest(env):
+                self.night(**env)
+                self.assertEqual(self.night_noted(), "")
+
+    def test_the_weekly_notice_leaves_an_automatic_update_to_the_suite_app(self):
+        """Run without AIO's libraries, the notice ends well only where it stops before anything else."""
+        notice = MASTER.parents[1] / "php/src/Cron/UpdateNotification.php"
+        for daily, automatic, silent in (("1", "1", True), ("1", "0", False), ("0", "1", False)):  # fmt: skip
+            with self.subTest(daily=daily, automatic=automatic):
+                env = {**os.environ, "DAILY_BACKUP": daily, "AUTOMATIC_UPDATES": automatic}  # fmt: skip
+                run = subprocess.run(["php", notice], env=env, capture_output=True, check=False)  # fmt: skip
+                self.assertEqual(silent, run.returncode == 0)
+
+    def test_a_backup_check_is_no_night(self):
+        self.night(DAILY_BACKUP="0", CHECK_BACKUP="1", AUTOMATIC_UPDATES="0")
+        self.assertIsNone(self.night_noted())
 
     def test_no_night_runs_while_the_command_goes_back_from_the_running_release(self):
         going = self.config / "release-before/going-back"

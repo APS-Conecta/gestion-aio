@@ -21,7 +21,10 @@ images stay, the server remembers the previous release with that night's backup,
 the update was held back, and the mark is there. The upgrade itself takes the mark away.
 
 With NIGHT_AFTER, it follows the next good night: the server remembers the candidate, and nothing is left of the previous
-release's images that the candidate replaced."""
+release's images that the candidate replaced.
+
+On the last night of either run, which leaves this release running, the suite app has checked the suite and found
+nothing wrong: the administrator has no notification of it (#334)."""
 
 import json
 import os
@@ -51,6 +54,7 @@ MASTER = "nextcloud-aio-mastercontainer"
 OURS = "ghcr.io/aps-conecta/gestion-"
 READY_WITHIN = 10  # minutes for Nextcloud to finish its own upgrade
 NOTICE_WITHIN = 10  # minutes for the night's job, which sends the notice last
+CHECKED_WITHIN = 20  # minutes for Nextcloud's cron, every 5, to update the store's apps and then check the night
 FAILED = "¡Falló la copia de seguridad diaria!"
 GOOD = "¡Copia de seguridad diaria exitosa!"
 HELD_FOR_RELEASE = "La actualización de esta noche quedó retenida porque la versión nueva falló en este servidor"
@@ -82,8 +86,8 @@ def community(name):
     return f"{service['image']}@{service['image_tag']}"
 
 
-def notices(subject):
-    """The messages of the administrator's notices with that subject; none while Nextcloud does not answer."""
+def read_notices():
+    """Each of the administrator's notices, None when the notifications API does not answer 200."""
     try:
         code, text = as_person(
             "admin",
@@ -93,14 +97,40 @@ def notices(subject):
             headers={"OCS-APIRequest": "true"},
         )
     except OSError:
-        return []
-    if code != 200:
-        return []
+        return None
+    return json.loads(text)["ocs"]["data"] if code == 200 else None
+
+
+def notices(subject):
+    """The messages of the administrator's notices with that subject; none while Nextcloud does not answer."""
     return [
         notice["message"]
-        for notice in json.loads(text)["ocs"]["data"]
+        for notice in read_notices() or []
         if subject in notice["subject"]
     ]
+
+
+def healthy_night():
+    """The suite app has checked the last night, by Nextcloud's own cron, and tells the administrator nothing."""
+    ended = int(
+        docker(
+            f"exec {MASTER} cat /mnt/docker-aio-config/release-before/night"
+        ).split()[0]
+    )
+    deadline = time.monotonic() + CHECKED_WITHIN * 60
+    while int(occ("config:app:get aps_suite night_checked --default-value=0")) != ended:
+        if time.monotonic() > deadline:
+            sys.exit(f"the night was not checked in {CHECKED_WITHIN} minutes")
+        time.sleep(10)
+    while (found := read_notices()) is None:
+        if time.monotonic() > deadline:
+            sys.exit(
+                "the night was checked, but the administrator's notifications could not be read"
+            )
+        time.sleep(10)
+    if told := [each["message"] for each in found if each["app"] == "aps_suite"]:
+        sys.exit(f"a healthy night leaves the administrator a notification: {told}")
+    print("the suite app checked the night, and the administrator has no notification")
 
 
 def night_without_backup(before):
@@ -143,6 +173,8 @@ if held_images := os.environ.get("HELD_IMAGES"):
     ran = json.loads(Path(held_images).read_text(encoding="utf-8"))
     if mark := os.environ.get("FAILED_MARK"):
         night_with_the_release_marked(ran, mark)
+        if os.environ["PREVIOUS"] == os.environ["TAG"]:  # the way back's night
+            healthy_night()
     else:
         night_without_backup(ran)
     sys.exit(0)
@@ -150,6 +182,7 @@ if held_images := os.environ.get("HELD_IMAGES"):
 tag, channel = os.environ["TAG"], os.environ["UPGRADE_CHANNEL"]
 if os.environ.get("NIGHT_AFTER"):
     release_before(tag)
+    healthy_night()
     print(f"after the next night the server remembers {tag}, and has no older image")
     sys.exit(0)
 
