@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """The thin Borg image from outside, as AIO runs it: a backup of made-up volumes, then a restore over the same server.
 What the backup skips on purpose stays where it is: the Recordings account's home and the mastercontainer's
-caddy-internal and release-before. Everything else is as on the night of the copy. And «sudo aps-conecta»'s way back to
+caddy-internal and release-before. Everything else is as on the night of the copy, and the mark that closes the suite to
+the staff until the Accounts review is there. And «sudo aps-conecta»'s way back to
 that copy (aps/command/go-back.sh), which runs this image as AIO's last backup did: cut half way, it still ends.
 
 Usage: BORG_IMAGE=<image reference> python3 -I aps/images/borgbackup/test_restore.py
@@ -32,6 +33,7 @@ RECORDING = f"{DATA}/ia-grabaciones/files/1/1.wav"
 FAILED = f"{AIO}mastercontainer/release-before/failed"
 AUTHORITY = f"{AIO}mastercontainer/caddy-internal/root.crt"
 RECORD = f"{AIO}mastercontainer/release-before/record"
+REVIEW = f"{DATA}/aps-accounts-review"
 REPOSITORY = "/mnt/borgbackup/borg"
 # A server as AIO's backup requires it, with one staff file.
 SERVER = f"""
@@ -52,6 +54,8 @@ echo release > {RECORD}
 echo digest > {FAILED}
 echo after > {DATA}/ana/acta.txt
 echo after > {DATA}/ana/later.txt
+mkdir -p {REVIEW}
+echo older > {REVIEW}/last-used.json
 """
 
 
@@ -85,7 +89,7 @@ class Restore(unittest.TestCase):
         self.assertEqual(ran.returncode, 0, ran.stderr)
         return ran.stdout
 
-    def borg(self, mode, remote, *options):
+    def borg(self, mode, remote, *options, ends=0):
         """AIO's Borg container in one mode, with the options containers.json gives it."""
         fuse = ("--cap-add", "SYS_ADMIN", "--device", "/dev/fuse")
         ran = self.container(
@@ -97,7 +101,7 @@ class Restore(unittest.TestCase):
             *(options or ("--rm",)),
             IMAGE,
         )
-        self.assertEqual(ran.returncode, 0, ran.stdout + ran.stderr)
+        self.assertEqual(ran.returncode, ends, ran.stdout + ran.stderr)
 
     def test_a_restore_over_the_same_server_keeps_what_the_backup_skips(self):
         for remote in (False, True):
@@ -113,6 +117,19 @@ class Restore(unittest.TestCase):
                 self.assertEqual(
                     self.sh(f"cat {RECORDING} || echo deleted"), "meeting\n"
                 )
+                # Nextcloud's own user holds the mark; what an earlier review noted is gone.
+                self.assertEqual(
+                    self.sh(f"cd {REVIEW} && stat -c '%n %u' . *"), ". 33\npending 33\n"
+                )
+
+    def test_a_restore_that_cannot_close_the_suite_replaces_nothing(self):
+        for remote in (False, True):
+            with self.subTest(repository="remote" if remote else "local"):
+                self.sh(f"rm -rf {REVIEW}")
+                self.borg("backup", remote)
+                self.sh(f"echo after > {DATA}/ana/acta.txt; echo x > {REVIEW}")
+                self.borg("restore", remote, ends=1)
+                self.assertEqual(self.sh(f"cat {DATA}/ana/acta.txt"), "after\n")
 
     def go_back(self, script, safety="20260102_100000-before-going-back"):
         """A script over the command's own functions, with the container of the last backup as AIO left it."""
@@ -172,6 +189,7 @@ class Restore(unittest.TestCase):
         self.assertEqual(self.sh(f"cat {RECORD} {FAILED}"), "release\ndigest\n")
         self.assertEqual(self.sh(f"cat {archives}"), listed)
         self.assertEqual(self.names(), names)
+        self.assertEqual(self.sh(f"ls {REVIEW}"), "last-used.json\n")  # no mark
 
 
 if __name__ == "__main__":

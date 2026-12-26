@@ -180,6 +180,15 @@ elif name == "docker":
         disk = [sys.executable, "-I", "-B", os.environ["DISK_PY"], *args[args.index("sh", -4) + 1 :]]
         done = subprocess.run(disk, stdout=subprocess.PIPE, text=True)
         server, out, code = json.load(open(path)), done.stdout.rstrip("\\n"), done.returncode
+    elif args[0] == "exec" and "nextcloud-aio-nextcloud" in args and "pgrep" not in args:  # the mark of the Accounts review
+        if "aps_suite:open" in args:
+            code = 1 if server.get("app_broken") else 0
+        elif "rm -rf" in args[-1]:
+            code = 1 if server.get("stuck_mark") else 0
+        elif not server.get("review"):
+            code = 1
+        if "test -e" not in args[-1] and not code:
+            server["review"] = False
     elif args[0] == "exec" and "pgrep" in args:  # an update that has run for so many seconds, once asked so many times
         server["asked"] = server.get("asked", 0) + 1
         since = server.get("updating", -1) if server["asked"] > server.get("updates_after", 0) else -1
@@ -399,7 +408,8 @@ class Case(unittest.TestCase):
                 ("docker start", "docker restart", "docker exec", "docker run", CRON)
             )
             and not re.match(
-                rf"docker exec (.*{MASTER} (php|bash)|{NEXTCLOUD} pgrep) ", c
+                rf"docker exec (.*{MASTER} (php|bash)|{NEXTCLOUD} (pgrep|sh -c test)) ",
+                c,
             )
         ]
         return r.returncode, r.stdout + r.stderr, changes
@@ -578,6 +588,48 @@ class Diagnosis(Case):
         self.assertEqual(code, 0, out)
         self.assertIn("Discos: con espacio.", out)
         self.assertNotIn("disco de la copia", out)
+
+
+class AccountsReview(Case):
+    WAITS = "Se restauró una copia de seguridad"
+
+    def test_it_says_that_only_administrators_enter_until_the_review(self):
+        self.assertNotIn(self.WAITS, self.command()[1])
+        self.server.update(review=True)
+        code, out, _ = self.command()
+        self.assertEqual(code, 0)
+        self.assertIn(self.WAITS, out)
+        self.assertIn("sudo aps-conecta cuentas", out)
+
+    def test_after_a_yes_the_suite_opens_to_everyone_though_its_app_is_broken(self):
+        for broken in (False, True):
+            with self.subTest(broken=broken):
+                self.server.update(review=True, app_broken=broken)
+                code, out, _ = self.command("s\n", args=("cuentas",))
+                self.assertEqual(code, 0)
+                self.assertIn("La suite está abierta para todos.", out)
+                self.assertFalse(self.server["review"])
+
+    def test_it_stays_closed_without_a_yes_or_when_the_mark_cannot_go(self):
+        for answer, said, more in (
+            ("\n", "sigue abierta solo para los administradores", {}),
+            ("s\n", "No se pudo abrir", {"app_broken": True, "stuck_mark": True}),
+        ):
+            self.server.update(review=True, **more)
+            code, out, _ = self.command(answer, args=("cuentas",))
+            self.assertEqual(code, 1)
+            self.assertIn(said, out)
+            self.assertTrue(self.server["review"])
+
+    def test_without_a_review_or_with_nextcloud_stopped_there_is_nothing_to_open(self):
+        code, out, _ = self.command("s\n", args=("cuentas",))
+        self.assertEqual(code, 1)
+        self.assertIn("no espera una revisión", out)
+        self.server["review"] = True
+        self.server["containers"][NEXTCLOUD] = "exited "
+        code, out, _ = self.command("s\n", args=("cuentas",))
+        self.assertEqual(code, 1)
+        self.assertIn("está detenido", out)
 
 
 class Refusals(Case):
@@ -871,6 +923,7 @@ class GoBack(Case):
             "con la copia de seguridad del 25-12-2026 a las 01:00",
             "Se perderá todo lo que se guardó en la suite después del 25-12-2026 a las 01:00.",
             "La versión v1.2.3 no se instalará de nuevo",
+            "El personal ya puede entrar.",
         ):
             self.assertIn(said, out)
         (safety,) = self.safety()
@@ -885,6 +938,12 @@ class GoBack(Case):
             rf"- Copia hecha antes de volver, el \d\d-\d\d-\d{{4}} a las \d\d:\d\d: {safety}\n",
         )
         self.assertIn("Última copia de seguridad: 2026-12-24 04:00:00 UTC.", out)
+
+    def test_a_restored_server_whose_review_waits_is_not_said_to_be_open(self):
+        self.server["review"] = True
+        code, out, _changes = self.command(self.ENTERS)
+        self.assert_went_back(code, out)
+        self.assertNotIn("El personal ya puede entrar.", out)
 
     def test_the_name_may_lack_what_a_consoles_keyboard_lacks(self):
         code, out, _changes = self.command("  cesfam dr. nunoa  OHIGGINS \n")
