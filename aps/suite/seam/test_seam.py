@@ -1472,18 +1472,21 @@ OFFICE_TEXTS = (
     "Recientes: Documento de texto",
     "Mis archivos",
     "Elige «Todo» para ver todos los archivos a los que tienes acceso",
+    "No hay archivos en Documento de texto",
 )
+OFFICE_FAILED = "No se pudieron cargar los archivos"
+# The Spanish texts of Nextcloud's own that aps/theme/texts.json replaces on purpose, since they read wrong (#576).
+WRONG_SPANISH = {"apps/office": {"Failed to load files", "No {category} found"}}
 RELEASED = "/tmp/theme"  # in the container: the theme as the image ships it
 RELEASE = "1.2.3"  # the Suite release the theme is built for
-# The theming keys as the install hands them to the suite app, with colours of the test's own.
+# The theming keys as the install hands them to the suite app; the colours are those of the theme's brand token file.
 THEMING = {
     "name": "APS Conecta Gestión",
     "productName": "APS Conecta Gestión",
     "url": "https://apsconecta.cl",
     "slogan": "La salud que compartimos es la que mejora",
-    "primary_color": "#2468ac",
-    "background_color": "#13579b",
 }
+TOKENS = brand.tokens()
 SHORT_NAME = 'CESFAM "Los Castaños" & Cía. \\'
 ADDRESS = "cesfam-los-castanos.gestion.apsconecta.cl"
 # What the brand is on a server, as MOVED names a setting: its value, and one a person puts in its place.
@@ -1500,8 +1503,8 @@ BRAND = {
     ),
     "theming/name": (THEMING["name"], "Otra suite"),
     "theming/productName": (THEMING["productName"], "Otra suite"),
-    "theming/primary_color": (THEMING["primary_color"], "#111111"),
-    "theming/background_color": (THEMING["background_color"], "#222222"),
+    "theming/primary_color": (TOKENS["--aps-violet"], "#111111"),
+    "theming/background_color": (TOKENS["--aps-violet-dark"], "#222222"),
     "theming/disable-user-theming": (True, "0"),
     "theming/backgroundMime": ("backgroundColor", ""),
     "nextcloud_announcements/enabled": ("no", "yes"),
@@ -1705,6 +1708,86 @@ class ThemeSeam(BrowserSeam):
         self.assertEqual(named, self.named())
         self.assertEqual([], self.put_back(), "all was in place")
 
+    def test_a_release_with_other_brand_colours_shows_them_after_the_nightly_update_alone(
+        self,
+    ):
+        """An earlier install handed the colours over with the rest of the theming: that answer stays as it was."""
+        installed = {"primary_color": "#2468ac", "background_color": "#13579b"}
+        self.brand_step(theming=json.dumps({**THEMING, **installed}))
+        self.shell(
+            "sed -i -E -e 's/(--aps-violet:) *[^;]+/\\1 #123abc/'"
+            " -e 's/(--aps-violet-dark:) *[^;]+/\\1 #0a1b2c/'"
+            f" {THEMES}/apsconecta/brand/tokens.css"
+        )
+        self.release()
+        self.assert_held(
+            {
+                "theming/primary_color": "#123abc",
+                "theming/background_color": "#0a1b2c",
+            }
+        )
+        self.assertEqual([], self.put_back(), "no administrator changed them")
+
+    def test_a_new_establishment_name_shows_on_the_next_page_load(self):
+        """In a browser that holds the old name's stylesheet, which it keeps while the name stays, and after the start
+        that every night puts the release's theme files back (aps/images/nextcloud/Dockerfile)."""
+
+        def loaded():
+            page.goto(f"http://{self.address}/index.php/login")
+            page.wait_for_selector("#password")
+            return page.evaluate(
+                "getComputedStyle(document.querySelector('.login-form__headline'), '::before').content"
+            )
+
+        def asked():
+            return re.findall(r"GET (\S*/site\.css\S*)", docker("logs", self.name))
+
+        before = len(asked())
+        self.brand_step(centre_short_name="CESFAM Los Castaños")
+        page = self.login_page()
+        self.assertEqual(['"CESFAM Los Castaños"'] * 2, [loaded(), loaded()])
+        self.assertEqual(
+            1, len(asked()[before:]), "the browser kept the old name's stylesheet"
+        )
+        self.occ("config:app:set", APP, "establishment_name", "--value=CESFAM Nuevo")
+        self.occ("aps_suite:steps")
+        self.shell(f"cp {RELEASED}/core/css/*.css {THEMES}/apsconecta/core/css/")
+        self.assertEqual(['"CESFAM Nuevo"'] * 2, [loaded(), loaded()])
+        first, second = asked()[before:]
+        self.assertNotEqual(first, second, "each name has an address of its own")
+
+    def test_a_phone_gives_a_page_its_whole_width_and_a_wider_screen_keeps_the_margin(
+        self,
+    ):
+        self.brand_step()
+        for theme in ("light", "none"):
+            if theme == "none":
+                self.occ("config:system:delete", "enforce_theme")
+            page = self.login_page()
+            user = self.sign_in(page)
+            page.request.put(
+                f"http://{self.address}/remote.php/dav/files/{user}/Acta.md",
+                data="Acta",
+                headers={"OCS-APIRequest": "true"},
+            )
+            page.goto(f"http://{self.address}/index.php/apps/files/")
+            page.get_by_role("button", name="Opciones de compartir").click()
+            title = page.locator("#app-sidebar-vue .app-sidebar-header__mainname")
+            title.wait_for()
+            for width, margin in ((390, 0), (1023, 0), (1024, 8)):
+                page.set_viewport_size({"width": width, "height": 800})
+                with self.subTest(theme=theme, width=width):
+                    content = page.locator("#content-vue").bounding_box()
+                    cut = title.bounding_box()["x"] < content["x"]
+                    self.assertEqual(
+                        {"x": margin, "width": width - 2 * margin, "title cut": False},
+                        {
+                            "x": content["x"],
+                            "width": content["width"],
+                            "title cut": cut,
+                        },
+                    )
+
     def test_a_theme_folder_without_its_files_fails_the_step_alone(self):
         for missing, reason in (
             (
@@ -1712,6 +1795,10 @@ class ThemeSeam(BrowserSeam):
                 "Nextcloud no pudo completar «occ theming:config favicon»",
             ),
             ("core/css", "Nextcloud no pudo escribir «core/css/site.css» en el tema"),
+            (
+                "brand/tokens.css",
+                "Nextcloud no encontró «--aps-violet» en «brand/tokens.css» del tema",
+            ),
         ):
             with self.subTest(missing):
                 self.shell(f"rm -r {THEMES}/apsconecta/{missing}")
@@ -1744,7 +1831,6 @@ class ThemeSeam(BrowserSeam):
             [
                 "../../brand/tokens.css?v=1.2.3",
                 "variable-map.css?v=1.2.3",
-                "site.css?v=1.2.3",
                 "server.css?v=1.2.3",
             ],
             imported,
@@ -1787,8 +1873,10 @@ class ThemeSeam(BrowserSeam):
         )
 
     def test_an_override_never_hides_a_spanish_text_nextcloud_has_of_its_own(self):
-        """An override replaces a text that names Nextcloud or gives one Nextcloud lacks: once a new Nextcloud translates
-        that one, this names it, and it leaves aps/theme/texts.json. The apps the image lacks (custom_apps) are not read."""
+        """An override replaces a text that names Nextcloud, gives one Nextcloud lacks, or replaces a Spanish text of
+        Nextcloud's own that reads wrong (WRONG_SPANISH lists those, two on the page «Oficina»). Once a new Nextcloud
+        translates one it lacked, this names it, and it leaves aps/theme/texts.json. The apps the image lacks
+        (custom_apps) are not read."""
         texts = json.loads((SUITE.parent / "theme/texts.json").read_text())
         self.assertIn("apps/office", list(texts))
         for folder in [f for f in texts if not f.startswith("custom_apps/")]:
@@ -1799,7 +1887,20 @@ class ThemeSeam(BrowserSeam):
                 if key in own and "Nextcloud" not in str(own[key])
             ]
             with self.subTest(folder):
-                self.assertEqual([], hidden)
+                self.assertEqual(WRONG_SPANISH.get(folder, set()), set(hidden))
+
+    def test_every_override_is_of_a_text_the_shipped_nextcloud_has(self):
+        """Nextcloud's own apps: their Spanish holds the text, or their code does. A dead one leaves aps/theme/texts.json."""
+        texts = json.loads((SUITE.parent / "theme/texts.json").read_text())
+        for folder in [f for f in texts if f.startswith("apps/")]:
+            own = json.loads(self.shell(f"cat {folder}/l10n/es.json"))["translations"]
+            missing = [key for key in texts[folder] if key not in own]
+            code = missing and self.shell(
+                f"find {folder} -name l10n -prune -o -type f"
+                " \\( -name '*.php' -o -name '*.js' -o -name '*.mjs' \\) -exec cat {} +"
+            )
+            with self.subTest(folder):
+                self.assertEqual([], [key for key in missing if key not in code])
 
     def test_the_new_file_menu_and_the_office_page_read_in_spanish(self):
         self.brand_step()
@@ -1821,6 +1922,10 @@ class ThemeSeam(BrowserSeam):
             shown = page.locator("main").inner_text().splitlines()
             with self.subTest("Oficina", language=language):
                 self.assertEqual([], [t for t in OFFICE_TEXTS if t not in shown], shown)
+            page.route("**/remote.php/dav/**", lambda route: route.fulfill(status=500))
+            page.reload()
+            with self.subTest("Oficina without its list", language=language):
+                expect(page.locator("main")).to_contain_text(OFFICE_FAILED)
 
     def test_everyones_personal_settings_link_the_source_code_and_its_licence(self):
         notice = (

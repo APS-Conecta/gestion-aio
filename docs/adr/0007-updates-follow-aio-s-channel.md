@@ -22,10 +22,14 @@ that shares its id. AIO already runs a nightly job: backup, master container upd
   pin file's versions, the theme and the Suite app, which installs or upgrades them at start.
 - The Suite app owns the suite's Nextcloud settings in versioned steps. A step changes a setting only while it holds the
   value the suite set before; a repair step after every update sets the short [Safety list](../../CONTEXT.md) again
-  (antivirus, audit log, no «Recordarme», the APS brand). AIO's nightly backup is not on it: with its token the Suite
-  app can only read AIO's settings. One step is an exception: `0015-team-folder-search` turns on the search of the team
-  folders' documents once, even where it is saved as off, because the provider's settings page saves every option with
-  the one changed. An administrator who turns it off afterwards keeps it off.
+  (antivirus, audit log, no «Recordarme», the APS brand). AIO's nightly backup is not on it: the Suite app cannot turn
+  that backup on or off. One step is an exception: `0015-team-folder-search` turns on the search of the team folders'
+  documents once, even where it is saved as off, because the provider's settings page saves every option with the one
+  changed. An administrator who turns it off afterwards keeps it off.
+- The Suite app may change two of AIO's settings: `automatic_updates` (the pause) and `daily_backup_time` (the start of
+  the ventana nocturna). Only an administrator makes these changes, in «Administración de la suite», and the Suite app
+  sends them with AIO's token to AIO's route `/api/aps/settings`, on its private Docker network. AIO refuses both on a
+  server without a daily backup. Every other setting of AIO is read only for the Suite app.
 - A nightly release run publishes «Latest» only when every check passes. `stable` moves one day later, or the same night
   when the owner marks the release urgent, and never moves back: a release found bad after it moved is followed by an
   urgent fix.

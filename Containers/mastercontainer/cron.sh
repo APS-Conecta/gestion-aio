@@ -59,12 +59,13 @@ while true; do
     rm -f "/mnt/docker-aio-config/data/daily_backup_running"
 
     # Check for updates and send notification if yes on saturdays
-    if [ "$(date +%u)" = 6 ]; then
+    # APS: neither notice offers the release that failed on this server; the night's says it was skipped
+    if [ "$(date +%u)" = 6 ] && ! failed_release_next; then
         su-exec www-data php /var/www/docker-aio/php/src/Cron/UpdateNotification.php
     fi
 
     # Check if AIO is outdated
-    su-exec www-data php /var/www/docker-aio/php/src/Cron/OutdatedNotification.php
+    failed_release_next || su-exec www-data php /var/www/docker-aio/php/src/Cron/OutdatedNotification.php
 
     # Remove sessions older than 24h
     find "/mnt/docker-aio-config/session/" -mindepth 1 -mmin +1440 -delete
