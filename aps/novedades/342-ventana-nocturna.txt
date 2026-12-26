@@ -1,0 +1,1 @@
+Administración: En «Administración de la suite» mueves la ventana nocturna, la hora en que la suite se cierra para hacer la copia de seguridad y actualizarse. La eliges en la hora de tu centro, y se conserva cuando vuelves a ejecutar el instalador.
