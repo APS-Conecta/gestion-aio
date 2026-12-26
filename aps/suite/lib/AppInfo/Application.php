@@ -8,8 +8,10 @@ declare(strict_types=1);
 namespace OCA\ApsSuite\AppInfo;
 
 use OCA\ApsSuite\Listener\EstablishmentName;
+use OCA\ApsSuite\SetupChecks\Address;
 use OCA\ApsSuite\SetupChecks\Antivirus;
 use OCA\ApsSuite\SetupChecks\FailedSteps;
+use OCA\ApsSuite\SetupChecks\Search;
 use OCP\AppFramework\App;
 use OCP\AppFramework\Bootstrap\IBootContext;
 use OCP\AppFramework\Bootstrap\IBootstrap;
@@ -25,6 +27,8 @@ class Application extends App implements IBootstrap {
 	public function register(IRegistrationContext $context): void {
 		$context->registerSetupCheck(FailedSteps::class);
 		$context->registerSetupCheck(Antivirus::class);
+		$context->registerSetupCheck(Search::class);
+		$context->registerSetupCheck(Address::class);
 		$context->registerEventListener(BeforeTemplateRenderedEvent::class, EstablishmentName::class);
 		$context->registerEventListener(BeforeLoginTemplateRenderedEvent::class, EstablishmentName::class);
 	}
