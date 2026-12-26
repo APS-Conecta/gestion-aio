@@ -351,6 +351,15 @@ class Seam(unittest.TestCase):
         body, status = out.rsplit("\n", 1)
         return int(status), json.loads(body)["ocs"]["data"] if body else None
 
+    def place(self, user, path, *request):
+        return self.ocs(user, f"/apps/{APP}/api/v1/{path}", *request)
+
+    def history(self):
+        """Each line of the history, newest first, as (who, what)."""
+        status, lines = self.place("admin", "history")
+        self.assertEqual(200, status)
+        return [(line["who"], line["what"]) for line in lines]
+
     @classmethod
     def staff(cls, *options):
         """A fresh staff account, its password given to occ in its environment alone; `options` are user:add's."""
@@ -1787,20 +1796,11 @@ class PlaceSeam(BrowserSeam):
         page.wait_for_url("**/settings/admin/aps_suite")
         return page
 
-    def place(self, user, path, *request):
-        return self.ocs(user, f"/apps/{APP}/api/v1/{path}", *request)
-
     def switch(self, on, user="admin"):
         """The place's switch for automatic updates, as its page asks for it."""
         return self.place(
             user, "automatic-updates", "--request", "PUT", "--data", f"enabled={on}"
         )
-
-    def history(self):
-        """Each line of the history, newest first, as (who, what)."""
-        status, lines = self.place("admin", "history")
-        self.assertEqual(200, status)
-        return [(line["who"], line["what"]) for line in lines]
 
     def audited(self, text):
         """The audit log's lines that hold `text`, as (user, message)."""
@@ -2311,9 +2311,6 @@ class StoreAppsSeam(Seam):
     def version(self, app):
         """The version of an app that is on, None of one that is off."""
         return json.loads(self.occ("app:list", "--output=json"))["enabled"].get(app)
-
-    # The place's history, as its own tests read it.
-    place, history = PlaceSeam.place, PlaceSeam.history
 
     def versions(self):
         return self.version(STORE_APP), self.version(OUR_APP)
