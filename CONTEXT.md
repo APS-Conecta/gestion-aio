@@ -145,7 +145,8 @@ Upgrade that left the suite down it first offers to go back: the whole data of t
 with the images of the release that made it, for whoever types the centre's name. It makes a Safety copy first, marks
 the release that failed, and a power cut on the way leaves what the same command ends. With `disco` it prepares a new
 Backup disk. With `abrir` it opens AIO's page to the server's network for 30 minutes, on a free port and only for
-whoever has the link it prints; `cerrar` closes it before. The server keeps only its launcher; what it runs ships in
+whoever has the link it prints; `cerrar` closes it before. With `cuentas` it opens the suite to everyone without the
+Accounts review, for when no administrator can make it. The server keeps only its launcher; what it runs ships in
 the mastercontainer's image.
 
 **Safety copy** (copia hecha antes de volver):
@@ -213,6 +214,15 @@ and gives no account a new password. «Instalar» waits for the operator's word 
 servers must not write to the same copies. A restore that is cut leaves the copy as it was, and the wizard repeats it
 onto the same disk. A copy that a newer Suite release made is refused before anything changes, with the release to
 install first: the copy's Suite app carries its release's version, and one from before that app is not checked.
+
+**Accounts review** (revisión de cuentas):
+What a server waits for after any restore but the Repair command's way back to last night's copy, for a copy brings back
+the accounts and passwords of its day. From the suite's first answer only an administrator enters, whatever the way in:
+a browser, a client, an app password, an open session, a public link or an app's public page. Everyone else gets the
+waiting page, and a client the answer of a server in maintenance, so it keeps what it has. In «Administración de la
+suite» an administrator marks the accounts of who has left, each with when it was last used in the copy, and one button
+disables them, opens the suite to everyone and leaves a line in the Historial. The restore leaves its mark in the data
+folder before it replaces anything; no copy holds it, and only the review or the Repair command's `cuentas` removes it.
 
 **Component** (componente):
 An optional AIO container the suite runs, switched on with AIO's own switch: Talk, Euro-Office, Imaginary, ClamAV and

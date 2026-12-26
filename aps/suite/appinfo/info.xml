@@ -13,6 +13,11 @@
     <licence>AGPL-3.0-or-later</licence>
     <author>APS Conecta</author>
     <namespace>ApsSuite</namespace>
+    <!-- Nextcloud loads such an app before anything else answers, at index.php, remote.php, public.php and ocs alike, which
+      the door after a restore needs (lib/Door.php). -->
+    <types>
+        <authentication/>
+    </types>
     <category>organization</category>
     <bugs>https://github.com/APS-Conecta/gestion-aio/issues</bugs>
     <background-jobs>
@@ -26,6 +31,7 @@
         </post-migration>
     </repair-steps>
     <commands>
+        <command>OCA\ApsSuite\Command\OpenSuite</command>
         <command>OCA\ApsSuite\Command\RunSteps</command>
     </commands>
     <settings>

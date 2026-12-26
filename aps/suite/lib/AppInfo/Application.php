@@ -7,6 +7,7 @@ declare(strict_types=1);
 
 namespace OCA\ApsSuite\AppInfo;
 
+use OCA\ApsSuite\Door;
 use OCA\ApsSuite\SetupChecks\Address;
 use OCA\ApsSuite\SetupChecks\Antivirus;
 use OCA\ApsSuite\SetupChecks\FailedSteps;
@@ -29,5 +30,8 @@ class Application extends App implements IBootstrap {
 	}
 
 	public function boot(IBootContext $context): void {
+		if (!\OC::$CLI) {
+			$context->injectFn(static fn (Door $door) => $door->guard());
+		}
 	}
 }

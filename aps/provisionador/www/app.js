@@ -1140,6 +1140,7 @@ async function listo(name, sheetPending) {
 		$('listo-title').textContent = 'Falta la hoja de recuperación'
 	}
 	show('listo')
+	$('accounts-review').hidden = !(restored && sheetPending)
 	$('suite-address').textContent = `https://${name}`
 	$('suite-address').href = `https://${name}`
 	for (const link of document.querySelectorAll('.step-link')) {
