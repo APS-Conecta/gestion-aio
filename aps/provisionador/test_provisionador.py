@@ -943,6 +943,9 @@ PIN = next(
 E4B = next(
     model for model in MODELS if model["model"] == "gemma4:e4b"
 )  # the bigger Model a CPU server may hold
+VECTORS = next(
+    model for model in MODELS if model["model"] == "bge-m3:567m"
+)  # the embedding model, which «Revisar» never offers
 READER = "nextcloud-aio-reader"  # «IA»'s reader, and its parser, as community-containers/reader names them
 READER_PARSER = "nextcloud-aio-reader-parser"
 SPEECH = "nextcloud-aio-speech"  # «IA»'s Speech model container, as community-containers/speech names it
@@ -6262,6 +6265,290 @@ class LocalAI(UpgradeTest):
         self.assertTrue(storage["disks"][0]["files"])
         self.assertTrue(storage["disks"][0]["backups"])
 
+    def test_a_server_with_room_serves_the_embedding_model_beside_the_model(self):
+        """At its pinned digest and under its plain tag, with the engine set to keep both loaded, and never as a Model
+        that writes; an upgrade keeps it, with no second download."""
+        install = self.on(memory_gib=16)
+        for run in ("install", "upgrade"):
+            with self.subTest(run):
+                self.assertEqual(self.steps(install)["IA"], ("green", None))
+                self.assertServesVectors()
+                self.assertEqual(self.suite.pulls, [PIN["model"], VECTORS["model"]])
+                self.assertEqual(
+                    set(self.suite.pulled),
+                    {PIN["model"], threaded(PIN["model"]), VECTORS["model"]},
+                )
+                self.assertEqual(self.words_only(install), [])
+                for offered in (
+                    self.suite.apps[IA_APP]["models"],
+                    self.browser.get("/api/state")[1]["ai"]["models"],
+                ):
+                    self.assertEqual(
+                        [model["model"] for model in offered],
+                        [PIN["model"], E4B["model"]],
+                    )
+            if run == "install":
+                starts = self.suite.switch_ollama
+                with mock.patch.object(
+                    self.suite, "switch_ollama", side_effect=starts
+                ) as started:
+                    install = self.closed_and_upgraded()
+                self.assertEqual(started.call_count, 1)  # nothing cuts the Model twice
+
+    def assertServesVectors(self, serves=True):
+        """Whether the engine keeps the embedding model loaded beside the Model, and «IA» holds where to ask it."""
+        self.assertEqual(
+            (self.suite.apps[IA_APP]["embeddings"], self.suite.ollama["loaded"]),
+            (
+                {
+                    "url": "http://nextcloud-aio-ollama:11434/",
+                    "model": VECTORS["model"],
+                },
+                2,
+            )
+            if serves
+            else ([], 1),
+        )
+        if serves:
+            self.assertEqual(self.suite.pulled[VECTORS["model"]], VECTORS["digest"])
+
+    def words_only(self, install):
+        """The log's lines saying that «Buscar en documentos» searches by words alone."""
+        return [
+            line for line in self.texts(install) if "busca solo por palabras" in line
+        ]
+
+    def test_the_embedding_model_takes_only_the_memory_that_the_rest_leaves(self):
+        """The suite, speech, the reader and the Model come first, in the server's memory or, where the engine uses a
+        card, in the card's. Elsewhere the step stays green, downloads nothing and says so."""
+        for name, server, card, placed, model, serves in (
+            ("E2B, 1 GiB short", 15, None, "all", PIN, False),
+            ("E2B, just enough", 16, None, "all", PIN, True),
+            ("E4B, 1 GiB short", 17, None, "all", E4B, False),
+            ("E4B, just enough", 18, None, "all", E4B, True),
+            ("a card 1 GiB short", 32, nvidia(6), "all", PIN, False),
+            ("a card with just enough", 12, nvidia(7), "all", PIN, True),
+            ("a card that Ollama does not use", 16, nvidia(6), "none", PIN, True),
+            ("a card without its driver", 15, nvidia(24), "none", PIN, False),
+        ):
+            with self.subTest(name):
+                self.stop()
+                self.setUp()
+                self.suite.found_gpu, self.suite.placed = card, placed
+                install = self.on(memory_gib=server, model=model["model"])
+                self.assertEqual(self.steps(install)["IA"], ("green", None))
+                self.assertEqual(self.connector_model(), threaded(model["model"]))
+                self.assertServesVectors(serves)
+                self.assertEqual(VECTORS["model"] in self.suite.pulls, serves)
+                self.assertEqual(
+                    self.words_only(install), [] if serves else [local_ai.NO_VECTORS]
+                )
+
+    def test_the_engines_cap_holds_both_models_wherever_both_run_in_the_servers_memory(
+        self,
+    ):
+        for memory_gib, model in ((16, PIN), (18, E4B)):
+            with self.subTest(memory_gib):
+                self.stop()
+                self.setUp()
+                self.on(memory_gib=memory_gib, model=model["model"])
+                self.assertServesVectors()
+                self.assertGreaterEqual(
+                    self.suite.ollama["memory_gib"],
+                    model["memory_gib"] + VECTORS["memory_gib"],
+                )
+
+    def test_the_models_offered_and_preselected_do_not_make_room_for_the_embedding_model(
+        self,
+    ):
+        """The lists of the release before it, at every size: E4B needs 16 GiB, or 13 or 15 where it is in use, and
+        a card offers what it holds."""
+        e2b, e4b, qwen, g12b = (model["model"] for model in local_ai.MODELS)
+        in_memory = dict.fromkeys(range(12, 16), [e2b]) | dict.fromkeys(
+            range(16, 33), [e2b, e4b]
+        )
+        on_card = {
+            0: [],
+            4: [],
+            5: [e2b],
+            6: [e2b],
+            7: [e2b, e4b, qwen],
+            8: [e2b, e4b, qwen, g12b],
+            24: [e2b, e4b, qwen, g12b],
+        }
+        for memory_gib, listed in in_memory.items():
+            hardware = {**self.suite.hardware(), "memory_gib": memory_gib}
+            for card, held in on_card.items():
+                gpu = nvidia(card) if card else None
+                offered = [m for m in (e2b, e4b, qwen, g12b) if m in listed + held]
+                with self.subTest(memory_gib=memory_gib, card=card):
+                    self.assertEqual(
+                        [m["model"] for m in local_ai.fitting(hardware, gpu)], offered
+                    )
+                    for pick in (None, e2b, e4b, qwen, g12b, VECTORS["model"]):
+                        self.assertEqual(
+                            local_ai.chosen(hardware, gpu, pick)["model"],
+                            pick if pick in offered else e2b,
+                        )
+                    in_use = local_ai.chosen(hardware, gpu, e4b, used=e4b)["model"]
+                    stays = e4b in offered or memory_gib in (13, 15)
+                    self.assertEqual(in_use, e4b if stays else e2b)
+
+    def test_an_embedding_model_that_does_not_come_leaves_the_model_answering_and_the_step_green(
+        self,
+    ):
+        """Its download cut at every try, or its tag moved off the pin: «IA» searches by words until a run gets it."""
+        pin = VECTORS["digest"]
+
+        def cut(tag, progress):
+            if tag == VECTORS["model"]:
+                raise provisionador.Unreachable("no")
+            FakeSuite.pull(self.suite, tag, progress)
+
+        for name in ("cut", "moved"):
+            with self.subTest(name):
+                self.stop()
+                self.setUp()
+                pull = self.suite.pull
+                if name == "cut":
+                    self.suite.pull = cut
+                else:
+                    self.suite.registry[VECTORS["model"]] = "sha256:" + "0" * 64
+                with mock.patch.object(local_ai, "PULL_PAUSE", 0):
+                    install = self.on(memory_gib=16)
+                self.assertEqual(self.steps(install)["IA"], ("green", None))
+                self.assertEqual(self.connector_model(), threaded(PIN["model"]))
+                self.assertServesVectors(False)
+                self.assertEqual(
+                    self.words_only(install),
+                    [local_ai.VECTORS_FAILED.format(VECTORS["model"])],
+                )
+                self.suite.pull = pull
+                self.suite.registry[VECTORS["model"]] = pin
+                self.closed_and_upgraded()
+                self.assertServesVectors()
+
+    def test_the_model_and_ias_page_do_not_wait_for_the_embedding_models_download(self):
+        pull, ready = self.suite.pull, []
+
+        def seen(tag, progress):
+            if tag == VECTORS["model"]:
+                self.suite.answer(self.connector_model())
+                ready.append(self.suite.apps[IA_APP]["engine_url"])
+            pull(tag, progress)
+
+        self.suite.pull = seen
+        self.on(memory_gib=16)
+        self.assertEqual(ready, ["http://nextcloud-aio-ollama:11434/"])
+
+    def test_an_engine_that_does_not_come_back_beside_the_embedding_model_is_said_so(
+        self,
+    ):
+        switch, models = self.suite.switch_ollama, self.suite.models
+
+        def switched(settings):
+            switch(settings)
+            if settings["loaded"] == 2:
+                self.suite.models = mock.Mock(side_effect=provisionador.Unreachable())
+
+        self.suite.switch_ollama = switched
+        self.suite.machine.update(memory_gib=16)
+        self.claim()
+        self.browser.request("POST", "/api/ai", {"on": True})
+        with mock.patch.object(local_ai, "WAIT", 0):
+            self.install()
+            install = self.until("failed")
+        self.assertEqual(self.steps(install)["IA"], ("failed", local_ai.SILENT))
+        self.suite.models = models
+        self.suite.switch_ollama = switch
+        self.install()
+        self.until("done")
+        self.assertServesVectors()
+
+    def test_a_larger_model_picked_on_ias_page_takes_the_embedding_models_room_at_the_next_run(
+        self,
+    ):
+        self.on(memory_gib=16)
+        self.assertServesVectors()
+        self.suite.pull(E4B["model"], lambda held: None)
+        self.admin_picks(E4B["model"])
+        install = self.closed_and_upgraded()
+        self.assertEqual(self.connector_model(), threaded(E4B["model"]))
+        self.assertServesVectors(False)
+        self.assertEqual(self.words_only(install), [local_ai.NO_VECTORS])
+
+    def test_a_boot_without_the_card_keeps_the_embedding_model_only_where_the_memory_holds_it(
+        self,
+    ):
+        for memory_gib, card, kept in (
+            (12, None, False),
+            (16, None, True),
+            (12, nvidia(8), True),
+        ):
+            with self.subTest((memory_gib, card)):
+                self.stop()
+                self.setUp()
+                self.suite.found_gpu = nvidia(8)
+                self.on(memory_gib=memory_gib)
+                served = self.suite.apps[IA_APP]["embeddings"]
+                self.assertTrue(served)
+                self.boot(card)
+                self.assertEqual(
+                    self.suite.apps[IA_APP]["embeddings"], served if kept else []
+                )
+                self.assertEqual(self.connector_model(), threaded(PIN["model"]))
+
+    def test_an_embedding_model_out_of_step_turns_the_check_red_and_reintentar_serves_it_again(
+        self,
+    ):
+        def another():
+            self.suite.apps[IA_APP]["embeddings"] = {"url": "", "model": "otro:1b"}
+
+        def gone():
+            del self.suite.pulled[VECTORS["model"]]
+
+        for change in (another, gone):
+            with self.subTest(change.__name__):
+                self.stop()
+                self.setUp()
+                self.suite.machine.update(memory_gib=16)
+                self.claim()
+                self.suite.down = {"address"}  # another step stops the install
+                self.browser.request("POST", "/api/ai", {"on": True})
+                self.install()
+                self.assertEqual(
+                    self.steps(self.until("failed"))["IA"], ("green", None)
+                )
+                change()
+                self.suite.down = set()
+                self.install()
+                status, reason = self.steps(self.until("failed"))["IA"]
+                self.assertEqual(status, "failed")
+                self.assertIn(f"{IA_APP}.embeddings", reason)
+                self.install()
+                self.until("done")
+                self.assertServesVectors()
+
+    def test_the_disk_check_counts_the_embedding_model_where_it_may_run(self):
+        """The same disk holds the files at 15 GiB of memory, without it, and not at 16, nor with a card that may go
+        unused there."""
+        self.claim()
+        self.browser.request("POST", "/api/ai", {"on": True})
+        room = self.ai_disk(15)
+        self.assertEqual(self.ai_disk(16) - room, 12 * 10**8)
+        self.assertEqual(self.ai_disk(32, nvidia(6)) - room, 12 * 10**8)
+
+    def ai_disk(self, memory_gib, gpu=None):
+        """The least free space, to 0.1 GB, with which the system disk may hold the files on such a server."""
+        self.suite.machine.update(memory_gib=memory_gib)
+        self.suite.found_gpu = gpu
+        for tenths in range(300, 500):
+            free = tenths * 10**8
+            self.suite.found_disks = [dict(FakeSuite.SYSTEM_DISK, free=free)]
+            if self.browser.get("/api/storage")[1]["disks"][0]["files"]:
+                return free
+        return self.fail("no free space is enough")
+
     def closed_and_upgraded(self):
         """The wizard closed, then the one command's upgrade, through to «Listo»."""
         self.assertEqual(self.close()[0], 200)
@@ -6275,7 +6562,7 @@ class LocalAI(UpgradeTest):
 
     def without(self, model):
         """A release whose Model list no longer carries the Model."""
-        kept = [listed for listed in MODELS if listed != model]
+        kept = [listed for listed in local_ai.MODELS if listed != model]
         return mock.patch.object(local_ai, "MODELS", kept)
 
     def given_way(self, install):
