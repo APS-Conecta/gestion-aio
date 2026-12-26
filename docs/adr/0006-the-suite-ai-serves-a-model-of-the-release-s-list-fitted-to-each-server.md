@@ -28,7 +28,8 @@ ruling of 2026-11-10, ADR 0002): the list is built from each Model's published r
   server: no Model has run on a real graphics card, so with a GPU every other one says that APS Conecta has not tested
   it on one (the owner's ruling of 2026-12-25, #538). The Operator can pick another fitting one; the step pulls the chosen Model, checks its digest and writes its connector settings. Once «Instalar»
   was pressed it marks the Model in use instead, also one the list no longer carries, so a pick is always a change
-  (#515).
+  (#515). On a restored server, before «Instalar», it marks the copy's Model while this server can run it, E2B
+  otherwise, and another pick made there is the one the step writes (#570).
 - An upgrade never changes the Model in use, also once the list no longer carries it: it keeps answering and «IA» asks
   the admins for another (the owner's ruling of 2026-12-24, #239). Off the list, its need is the size the engine holds,
   rounded up to GiB, which for the listed ones gives the need the list states. Only when the server cannot run it, or

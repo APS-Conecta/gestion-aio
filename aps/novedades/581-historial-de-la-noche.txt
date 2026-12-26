@@ -1,0 +1,1 @@
+Administración: El historial de «Administración de la suite» también muestra cada noche en que la actualización quedó retenida porque falló la copia de seguridad, y qué aplicaciones de la tienda se actualizaron, con la versión de antes y la nueva.

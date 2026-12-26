@@ -1,0 +1,1 @@
+Administración: Con «sudo aps-conecta» ves en el servidor si la suite, su dirección, sus discos y su última copia de seguridad están bien. Si hay un problema, dice cuál es y ofrece reiniciar la suite.

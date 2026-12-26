@@ -38,7 +38,8 @@ attach their own screenshots as their evidence.
 The Nextcloud app of this repo (aps/suite), built into our thin Nextcloud image and enabled at every start. Only an
 administrator reaches it; its OCS API reports the Suite release's version. Its admin section is «Administración de la
 suite», where an administrator manages the suite in one place; it records each change made there, and each update of the
-suite, in its **Historial** and in Nextcloud's audit log: who, what and when. A step of it that fails holds back no
+suite and of the store apps, in its **Historial** and in Nextcloud's audit log: who, what and when. The Historial also
+shows what the server noted of its updates, such as each night held back because its backup failed. A step of it that fails holds back no
 other: the wizard names it, Nextcloud's «Vista general» shows it to an administrator, and it runs again at the next
 update or with «Reintentar». «Vista general» also warns an administrator when ClamAV is on by AIO's switch and the
 antivirus app is off or ClamAV does not answer.
@@ -61,8 +62,9 @@ search index; and, at an upgrade alone, `startup_apps`, `remove`: Deck, Notes an
 once (`0014-startup-apps`), while a Restored server keeps those its copy brought.
 The apps step (`0000-apps`) runs first, each time the wizard runs the steps, and enables each app of `apps`
 that is off; a start of the suite leaves off what an administrator turned off. The establishment step (`0009-establishment`) turns the «Centro» answers into Estadística's `deis_code`,
-`establishment_type` and `comuna_cut` and Recursos Humanos' `establishment`, and keeps what an administrator changed
-afterwards. The groups step (`0011-groups`) runs every time: it makes each group that is missing, the fixed ones of
+`establishment_type` and `comuna_cut` and the `establishment` of Recursos Humanos and of Farmacia, and keeps what an
+administrator changed afterwards; `0016-farmacia-establishment` runs it once more on a server that ran it before it wrote
+Farmacia's. The groups step (`0011-groups`) runs every time: it makes each group that is missing, the fixed ones of
 `aps/suite/lib/groups.json` and the Team groups of `teams`, and keeps a group name an administrator changed. The theme
 step (`0012-theme`) runs every time too: it sets the brand again and writes the establishment's name into the theme from
 its own setting `establishment_name`, which is `centre_short_name` until an administrator changes it. A server whose
@@ -209,7 +211,8 @@ from the copy, and its Dirección moves to this server. The teams come from the 
 copy made before the Suite app, from the group folders. The install then reconciles what came back, as an upgrade does,
 and gives no account a new password. «Instalar» waits for the operator's word that the old server is off, for two
 servers must not write to the same copies. A restore that is cut leaves the copy as it was, and the wizard repeats it
-onto the same disk.
+onto the same disk. A copy that a newer Suite release made is refused before anything changes, with the release to
+install first: the copy's Suite app carries its release's version, and one from before that app is not checked.
 
 **Component** (componente):
 An optional AIO container the suite runs, switched on with AIO's own switch: Talk, Euro-Office, Imaginary, ClamAV and
@@ -234,12 +237,13 @@ E2B and E4B alone on a CPU-only server, integrated graphics counting as one, and
 its memory holds — each with its download size, and preselects E2B on every server: with a GPU, every other one says
 that APS Conecta has not tested it on a graphics card. It marks an AMD or Intel GPU «sin probar», and says what an
 NVIDIA one lacks when Docker does not reach it. The Operator can pick another fitting one, and the disk check counts the chosen Model's
-download with the engine images. Once «Instalar» was pressed, «Revisar» marks the Model in use instead, wherever it was
+download with the engine images. On a Restored server «Revisar» marks the copy's Model while this server can run it, and E2B
+otherwise; what the operator picks there takes its place. Once «Instalar» was pressed, «Revisar» marks the Model in use instead, wherever it was
 chosen, and shows it also when it is none of those.
 
 **Model** (modelo):
 the language model the admin chose from the Model list — on «IA»'s admin page after «Listo», and before it the
-operator's pick on «Revisar», the preselected one while none was picked. The
+operator's pick on «Revisar», or the restored copy's; the preselected one while there is neither. The
 engine serves it under a tag the suite builds from the Model's pin on the server, with the CPUs the suite may run on as its
 thread count. A rerun or an upgrade keeps the Model the connector holds while the server can run it, also once the Model
 list no longer carries it. Only when the server cannot, or the engine no longer holds one that left the list, does the
@@ -401,10 +405,12 @@ An upstream app kept as an APS-Conecta fork, with our changes as commits.
 **Store app**:
 An unmodified upstream app from the Nextcloud app store. The Suite app updates it every night, once AIO's night started
 the suite again and unless AIO's automatic updates are paused, with the apps the Components bring, and never an own or
-fork app. One that fails stays at its version, and «Vista general» names it until the next night.
+fork app. One that fails stays at its version, and «Vista general» names it until the next night, or says that the store
+did not answer.
 
 **Default app**:
-An app installed on every establishment, without a question.
+An app installed on every establishment, without a question. One that a Suite release adds installs in the night that
+brings the release, once: the Suite app turns on no app the server had before.
 
 **Optional app** (aplicación opcional):
 An app offered in the Provisionador, off by default.
@@ -420,8 +426,8 @@ and fork app against it before unpacking it.
 **Suite manifest**:
 The only list of the apps the suite adds, and of the forks that replace a component's app; the other components' apps
 come with AIO's switches, «IA»'s app with its step, and its connector with the Suite app's or, turned on later, that
-step. The pin file replaces it, and it goes when the last
-Provisionador step that reads it is ported.
+step. Our Nextcloud image carries it too: the Suite app reads there the Default apps a release added. The pin file
+replaces it, and it goes when the last of its readers is ported.
 
 **Pin file** (`aps/pins.json`):
 The App release tag of each own and fork app, by repo, and of «IA»'s app. The release build proves each pinned release

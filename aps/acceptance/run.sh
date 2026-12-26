@@ -9,6 +9,8 @@
 # the channel moves to a release made here from the candidate, whose Nextcloud never starts, and night.sh installs it;
 # 18-go-back has the repair command go back from it to the candidate, with its power cut on the way, and after one more
 # night 18-upgrade finds that release left out.
+# With HALF, the machine runs one half of the checks, and a test build has a machine for each at once (#591): `suite`, those
+# of a working suite and then the way back above; `nights`, those that stop it, change its disks or reboot it.
 #
 # With a <previous-release> argument, the run is the upgrade through AIO's own night (#321): the previous release
 # is installed first, driven by its own wizard-driving checks (15-wizard and 17-install) from a worktree at
@@ -63,7 +65,7 @@
 #   QMP            the VM's QEMU control socket, host:port on the runner, through which 94-disk connects more disks
 #   KEPT           on the upgrade path only, a JSON file of where the previous release keeps the suite's data
 #                  (browser.py's layout), as it stood before the upgrade: 18-upgrade finds it unchanged after the night
-#   JOB       the workflow's job, acceptance, restore or restore-older, which names a test build's centre (centre.py)
+#   JOB       the workflow's job (acceptance, nights, restore, restore-older), which names a test build's centre (centre.py)
 #   RESTORE_ENCRYPTION, RESTORE_PASSWORD
 #                  on the restore path only, for the later servers' checks: the first server's backup encryption
 #                  password and the first password of the staff member whose file comes back, held in run.sh alone
@@ -116,6 +118,15 @@ mkdir -p "$work/evidence" "$work/hardware"
 export TAG="$1" ADDRESS=192.168.77.10 MACHINE="$work/machine" CONSOLE="$work/console.txt" DATA_LABEL=datos \
   QMP=127.0.0.1:4444
 export COMMAND="curl -fsSL https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/install.sh | sudo bash"
+NIGHTS='/(92-maintenance|93-command|93-open-page|94-disk|95-reboot|96-lost-card)\.' # each may read what one before left
+half_of() { # <suite | nights | "">: that half's checks, after the install's own, or all; the 18-* need a night that updates
+  printf '%s\n' aps/acceptance/checks/* | grep -v /18- | case "$1" in
+    suite) grep -vE "$NIGHTS" ;;
+    nights) grep -E "/1[057]-|$NIGHTS" ;;
+    '') cat ;;
+    *) return 2 ;;
+  esac
+}
 one_command() { # <tag>: the one command of that release, as the manual prints it
   export COMMAND="curl -fsSL https://github.com/$GITHUB_REPOSITORY/releases/download/$1/install.sh | sudo bash"
   echo "$COMMAND"
@@ -418,20 +429,20 @@ if [ -n "$previous" ]; then
 else
   # A stand-in for an AMD or Intel graphics card, which the suite gives its containers; the VM's kernel has no driver to
   # make one, so 95-reboot's reboot takes it away.
-  [ -n "$restore" ] || "$MACHINE" 'sudo mkdir /dev/dri && sudo mknod --mode=660 /dev/dri/renderD128 c 1 3 \
+  [[ -n "$restore" || "${HALF:-}" = suite ]] || "$MACHINE" 'sudo mkdir /dev/dri && sudo mknod --mode=660 /dev/dri/renderD128 c 1 3 \
     && sudo chgrp render /dev/dri/renderD128'
   one_command "$TAG"
 fi
 
 stage=""
 failed=()
-checks=(aps/acceptance/checks/*)
+list="$(half_of "${HALF:-}")"
+mapfile -t checks <<< "$list"
 [ -z "$restore" ] \
   || checks=(aps/acceptance/restore/open-copies.py aps/acceptance/restore/restore-copy.py
     aps/acceptance/restore/restored.py)
 for check in "${checks[@]}"; do
   name="$(basename "${check%.*}")"
-  [[ "$name" != 18-* ]] || continue  # they need a night that updates: below, and on the upgrade path
   limit="$within"
   [ "$name" != 92-maintenance ] || limit=40
   within="$limit" check "$check"
@@ -449,7 +460,7 @@ if [ -n "$older" ]; then
   check aps/acceptance/checks/94-nextcloud.py
   [ "${#failed[@]}" -eq 0 ] || { echo "failed: ${failed[*]}"; exit 1; }
 fi
-[ -z "$restore" ] || { echo "acceptance: every check passed"; exit 0; }
+[[ -z "$restore" && "${HALF:-}" != nights ]] || { echo "acceptance: every check passed"; exit 0; }
 
 stage="go back from a release that fails"
 "$MACHINE" 'sudo aps-conecta cerrar' # AIO's page, which 96-lost-card left open: no container of the suite's below

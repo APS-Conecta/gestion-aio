@@ -1,0 +1,1 @@
+Administración: Cada programa tiene su cuenta de jefatura, como «Jefe/a de Programa Cardiovascular». Al ejecutar el comando de instalación para actualizar, se crean las de los programas que ya tienes.

@@ -1,0 +1,1 @@
+Administración: Si una actualización con el comando de instalación se corta o falla, ejecuta el mismo comando otra vez y la termina. Antes la daba por hecha.

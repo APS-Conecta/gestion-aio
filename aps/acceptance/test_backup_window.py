@@ -13,6 +13,16 @@ def at(hour, minute):
 
 
 class BackupWindow(unittest.TestCase):
+    def test_a_half_or_a_restore_starts_later_than_every_check_on_one_machine(self):
+        """Each is the shorter run (#591)."""
+        part = backup_window.PART_MINUTES
+        self.assertEqual(backup_window.minutes_to_wait(at(4, 44), part), 0)
+        self.assertEqual(  # 04:45 + 75 min reaches 06:00
+            backup_window.minutes_to_wait(at(4, 45), part), 105
+        )
+        self.assertEqual(backup_window.minutes_to_wait(at(6, 0), part), 30)
+        self.assertEqual(backup_window.minutes_to_wait(at(4, 44)), 106)
+
     def test_a_start_before_the_window_that_ends_before_it_starts_at_once(self):
         self.assertEqual(
             backup_window.minutes_to_wait(at(3, 54)), 0

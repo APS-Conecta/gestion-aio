@@ -1,0 +1,2 @@
+Novedades: Si tienes un cargo de jefatura o del equipo directivo, puedes administrar «IA» en Configuraciones de administración, sin ser administrador de la suite.
+Administración: La dirección, la subdirección y todos los cargos de jefatura pueden administrar «IA». Si le quitas ese permiso a las jefaturas, vuelve al ejecutar de nuevo el comando de instalación.

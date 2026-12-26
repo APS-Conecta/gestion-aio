@@ -1,0 +1,1 @@
+Administración: La suite se actualiza sola cuando hay una versión nueva, de noche y después de la copia de seguridad. Si tu servidor tiene la versión 1.4.0 o una anterior, ejecuta una vez más el comando de instalación para que empiece a hacerlo.
