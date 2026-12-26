@@ -7404,6 +7404,21 @@ class LocalAI(UpgradeTest):
             self.assertTrue(part["read_only"])
             self.assertNotIn("backup_volumes", part)
 
+    def test_the_speech_model_s_definition_asks_for_the_same_graphics_card_as_ollama_s(
+        self,
+    ):
+        folder = Path(__file__).resolve().parents[2] / "community-containers"
+        speech, ollama = (
+            json.loads((folder / name / f"{name}.json").read_text(encoding="utf-8"))[
+                "aio_services_v1"
+            ][0]
+            for name in ("speech", "ollama")
+        )
+        self.assertEqual(speech["devices"], ["/dev/dri"])
+        self.assertTrue(speech["enable_nvidia_gpu"])
+        for key in ("devices", "enable_nvidia_gpu"):
+            self.assertEqual(speech[key], ollama[key])
+
     def test_left_off_the_install_runs_no_ollama_and_the_suite_has_no_provider(self):
         self.claim()
         self.install()
