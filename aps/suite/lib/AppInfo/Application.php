@@ -8,6 +8,7 @@ declare(strict_types=1);
 namespace OCA\ApsSuite\AppInfo;
 
 use OCA\ApsSuite\Door;
+use OCA\ApsSuite\Listener\EstablishmentName;
 use OCA\ApsSuite\SetupChecks\Address;
 use OCA\ApsSuite\SetupChecks\Antivirus;
 use OCA\ApsSuite\SetupChecks\FailedSteps;
@@ -16,6 +17,8 @@ use OCP\AppFramework\App;
 use OCP\AppFramework\Bootstrap\IBootContext;
 use OCP\AppFramework\Bootstrap\IBootstrap;
 use OCP\AppFramework\Bootstrap\IRegistrationContext;
+use OCP\AppFramework\Http\Events\BeforeLoginTemplateRenderedEvent;
+use OCP\AppFramework\Http\Events\BeforeTemplateRenderedEvent;
 
 class Application extends App implements IBootstrap {
 	public function __construct() {
@@ -27,6 +30,8 @@ class Application extends App implements IBootstrap {
 		$context->registerSetupCheck(Antivirus::class);
 		$context->registerSetupCheck(Search::class);
 		$context->registerSetupCheck(Address::class);
+		$context->registerEventListener(BeforeTemplateRenderedEvent::class, EstablishmentName::class);
+		$context->registerEventListener(BeforeLoginTemplateRenderedEvent::class, EstablishmentName::class);
 	}
 
 	public function boot(IBootContext $context): void {

@@ -11,9 +11,10 @@ establishment's name, core/css/site.css and the lost-password help page, are the
 The text overrides (aps/theme/texts.json) are Spanish translations, Nextcloud's and its apps', that name the suite
 «Nextcloud», saying «APS Conecta Gestión» instead («Nextcloud Talk» is «Talk», and Euro-Office's «Nextcloud Office» is
 «Office»), in «tú»; one that names Nextcloud's company, editions, versions or community keeps upstream's. They also give
-Spanish to a text of «Nuevo» in Archivos and of the page «Oficina» that Nextcloud leaves in English. Nextcloud's server
-adds a theme's translations to its own on every screen and email it renders, and its browser gets them as
-aps/images/nextcloud/browser-texts.php builds them.
+Spanish to a text of «Nuevo» in Archivos and of the page «Oficina» that Nextcloud leaves in English, and replace a Spanish
+text of Nextcloud's own that reads wrong (two on the page «Oficina»). Nextcloud's server adds a theme's translations to
+its own on every screen and email it renders, and its browser gets them as aps/images/nextcloud/browser-texts.php builds
+them.
 
 Usage: theme.py <suite version> <folder>
 """

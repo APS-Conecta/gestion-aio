@@ -79,7 +79,9 @@
           <h2>Disco para los archivos del personal</h2>
           <ul class="progress" id="restore-files" aria-label="Discos para los archivos del personal"></ul>
           <p id="restore-download" hidden></p>
-          <ul class="choices confirm"><li><label><input type="checkbox" id="restore-lost"><strong id="restore-loses"></strong></label></li></ul>
+          <ul class="choices confirm"><li><label><input type="checkbox" id="restore-lost"><strong id="restore-loses"></strong></label></li>
+            <li><label><input type="checkbox" id="old-server-off"><strong>El servidor anterior está apagado y no se volverá
+              a encender: dos servidores no pueden guardar en las mismas copias.</strong></label></li></ul>
           <div class="actions"><button type="submit" class="primary" id="restore-start">Restaurar esta copia</button></div>
           <p class="message" id="restore-status" role="status"></p>
         </form>
@@ -221,9 +223,6 @@
         <dt>Archivos del personal</dt><dd id="summary-files"></dd>
         <dt>Copias de seguridad</dt><dd id="summary-backups"></dd>
       </dl>
-      <ul class="choices confirm" id="old-server" hidden><li><label><input type="checkbox" id="old-server-off"><strong>El
-        servidor anterior está apagado y no se volverá a encender: dos servidores no pueden guardar en las mismas
-        copias.</strong></label></li></ul>
       <div class="actions"><button type="button" class="primary" id="install" hidden>Instalar</button></div>
       <p class="message" id="install-status" role="status"></p>
       <ul class="progress" id="steps" aria-label="Avance de la instalación"></ul>
