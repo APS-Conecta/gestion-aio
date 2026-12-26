@@ -75,7 +75,7 @@ each good backup, before anything is replaced, the server records the Suite rele
 that release's images until the next good night, so that going back needs no internet
 (`Containers/mastercontainer/release-before.sh`). A release marked there as failed on this server is skipped: the nights
 make their backup and start the suite as it is, and the administrators' notice says why, until the channel names a newer
-release. AIO's Nextcloud start still updates every app the store offers above the
+release. When an Upgrade leaves the suite down, the Repair command goes back to the recorded release. AIO's Nextcloud start still updates every app the store offers above the
 installed version, so the store gate (aps/gates/store.py) fails while the store offers the id of any app of ours
 (own, fork or «IA») above its pin in aps/pins.json. Rerunning the one command with a newer release starts the same
 update at once. An
@@ -123,9 +123,17 @@ The person who runs the install.
 **Repair command** (comando de reparación, `sudo aps-conecta`):
 The one command the installer leaves on the server: it says whether the suite, its address, its disks and its last
 backup are well, and offers a restart, unless the night or the start without the server's graphics card has the suite
-already. With `disco` it prepares a new Backup disk. With `abrir` it opens AIO's page to the server's network for 30
+already. After an Upgrade that left the suite down it first offers to go back: the whole data of the backup made just
+before it, together with the images of the release that made it, for whoever types the centre's name. It makes a Safety
+copy first, marks the release that failed, and a power cut on the way leaves what the same command ends. With `disco` it prepares a new Backup disk. With `abrir` it opens AIO's page to the server's network for 30
 minutes, on a free port and only for whoever has the link it prints; `cerrar` closes it before. The server keeps only its
 launcher; what it runs ships in the mastercontainer's image.
+
+**Safety copy** (copia hecha antes de volver):
+What the Repair command saves of the suite's data as a failed Upgrade left it, just before it goes back, beside the
+nights' backups and under a name of its own (`…-before-going-back`), so neither AIO nor the wizard offers it. The server
+keeps the last one, and the Repair command shows it with the date it went back.
+_Avoid_: backup, for the nights' alone are good to go back to.
 
 **Provisionador**:
 The single web wizard that runs the install, opened through the one-time link. It first asks «Instalación nueva» or

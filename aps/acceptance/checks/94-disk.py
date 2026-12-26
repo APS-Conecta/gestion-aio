@@ -9,9 +9,7 @@ its own name the disk is erased and takes the backups, while the blank disk, sti
 Backup destination the Recovery sheet names, and those on the blank disk, are the same files as before. 95-reboot
 makes the next backup, on the disk that was Windows's, and finds it mounted after a reboot."""
 
-import json
 import os
-import socket
 import sys
 import time
 from pathlib import Path
@@ -22,7 +20,7 @@ import recovery
 from browser import NIGHT, SHEET, aio_config, data_folder, machine
 from suite import MOUNTS
 
-from command import COMMAND, MASTER, expect, run
+from command import COMMAND, MASTER, expect, run, tell_qemu
 
 DISCO = f"{COMMAND} disco"
 QUESTION = (
@@ -41,23 +39,7 @@ def connect(serial):
     file = {"driver": "file", "filename": str(image)}
     drive = {"driver": "raw", "node-name": serial, "file": file}
     device = {"driver": "virtio-blk-pci", "drive": serial, "serial": serial}
-    host, port = os.environ["QMP"].split(":")
-    with (
-        socket.create_connection((host, int(port)), timeout=30) as control,
-        control.makefile("rw") as qmp,
-    ):
-        for command, arguments in (
-            ("qmp_capabilities", {}),
-            ("blockdev-add", drive),
-            ("device_add", device),
-        ):
-            qmp.write(json.dumps({"execute": command, "arguments": arguments}) + "\n")
-            qmp.flush()
-            answer = {}
-            while not {"return", "error"} & answer.keys():  # greeting, events
-                answer = json.loads(qmp.readline())
-            if "error" in answer:
-                sys.exit(f"QEMU refused {command}: {answer['error']}")
+    tell_qemu(("blockdev-add", drive), ("device_add", device))
     deadline = time.monotonic() + SEEN_WITHIN
     while time.monotonic() < deadline:
         for line in machine(

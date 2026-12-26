@@ -16,6 +16,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 MASTER = Path(__file__).resolve().parents[2] / "Containers/mastercontainer"
+MASTER_NAME = "nextcloud-aio-mastercontainer"
 SUITE = ("caddy", "apache", "nextcloud", "database", "redis", "whiteboard")
 FACTS = "domain=cesfam.example\n" + "".join(
     f"container=nextcloud-aio-{name}\n" for name in SUITE
@@ -289,6 +290,22 @@ class Job(unittest.TestCase):
             )
         self.said = self.output.read_text()
         return self.journal.read_text().splitlines()
+
+    def between_nights(self, **env):
+        """cron.sh's first two looks between nights: at its first wait the page's state appears, unless NO_STATE, and
+        BY_HAND a night's lock file; its second one ends the run."""
+        (self.config / "data/daily_backup_time").write_text("never\n")
+        self.lock.unlink(missing_ok=True)
+        self.state.unlink(missing_ok=True)
+        (self.root / "sleep").write_text(
+            """#!/bin/sh
+[ ! -s "$WAITED" ] || { kill "$PPID"; exit; }
+echo "$1" >> "$WAITED"
+[ -n "$NO_STATE" ] || echo '{"state":"failed","since":1}' > "$FRONT_DATA/aps-night.json"
+[ -z "$BY_HAND" ] || touch "$CONFIG/data/daily_backup_running"
+"""
+        )
+        return self.night(script="cron.sh", **env)
 
     def steps(self, journal):
         return [line.split()[0] for line in journal]
@@ -693,24 +710,13 @@ class Night(Job):
                 self.assertFalse(self.state.exists())
 
     def test_between_nights_the_page_loses_its_state_once_the_suite_answers(self):
-        (self.config / "data/daily_backup_time").write_text("never\n")
-        # cron.sh's first wait is when the state, and by hand a night's lock file, appear; its second one ends the test.
-        (self.root / "sleep").write_text(
-            """#!/bin/sh
-[ ! -s "$WAITED" ] || { kill "$PPID"; exit; }
-echo "$1" >> "$WAITED"
-echo '{"state":"failed","since":1}' > "$FRONT_DATA/aps-night.json"
-[ -z "$BY_HAND" ] || touch "$CONFIG/data/daily_backup_running"
-"""
-        )
         for name, env, kept in (
             ("the suite is still down", {"BACK_AT": "1"}, True),
             ("a night run by hand", {"BACK_AT": "0", "BY_HAND": "1"}, True),
             ("somebody repaired it", {"BACK_AT": "0"}, False),
         ):
             with self.subTest(name):
-                self.lock.unlink(missing_ok=True)
-                self.assertEqual(self.night(script="cron.sh", **env), [])
+                self.assertEqual(self.between_nights(**env), [])
                 self.assertEqual(self.state.exists(), kept)
 
 
@@ -892,6 +898,31 @@ class ReleaseBefore(Job):
         self.assert_remembers("v2", self.V2, 2)
         self.assert_server_has(self.V3, before=self.V2)
 
+    def test_between_nights_an_update_the_suite_recovered_from_ends(self):
+        self.update("v2", BACK_AT="9")
+        self.assert_remembers("v1", self.V1, 1, updating="yes")
+        unfinished = self.record.read_text()
+        ended = unfinished.replace("updating=yes\n", "")
+        old = json.loads(self.server.read_text())["containers"]
+        for name in set(self.V1) - {MASTER_NAME}:
+            ref, image = self.V1[name]
+            old[name] = {"ref": ref, "id": image, "running": True}
+        for case, server, env, left in (
+            ("the suite does not answer", {}, {"BACK_AT": "1"}, unfinished),
+            ("a night run by hand", {}, {"BY_HAND": "1"}, unfinished),
+            ("it never left the old images", {"containers": old}, {}, unfinished),
+            ("the page has its state", {}, {}, ended),
+            ("the page has no state", {}, {"NO_STATE": "1"}, ended),
+        ):
+            with self.subTest(case):
+                kept = self.server.read_text()
+                self.write_server(**server)
+                self.record.write_text(unfinished)
+                # it answers from the first wait on, when a night run by hand has its lock file
+                self.between_nights(**{"BACK_AT": "0", "SLOW": "1", **env})
+                self.assertEqual(self.record.read_text(), left, self.said)
+                self.server.write_text(kept)
+
     def test_a_record_that_cannot_be_written_leaves_the_one_there_is(self):
         self.update("v2")
         for failure in ({"UNWRITTEN": "1"}, {"UNLISTED": "1"}):
@@ -973,6 +1004,17 @@ class ReleaseBefore(Job):
                 "BackupNotification unlocked failed=1 held=failed-release",
             ],
         )
+
+    def test_no_night_runs_while_the_command_goes_back_from_the_running_release(self):
+        going = self.config / "release-before/going-back"
+        going.parent.mkdir()
+        going.write_text(f"step=restoring\nfrom={self.V1[MASTER_NAME][1]}\n")
+        self.lock.touch()
+        self.assertEqual(self.night(), [])
+        self.assertIn("The server is going back", self.said)
+        self.assertFalse(self.lock.exists())
+        going.write_text("step=returning\nfrom=sha256:other\n")
+        self.assertIn("CreateBackup", self.steps(self.night()))
 
     def test_a_disk_with_little_room_loses_the_release_before_ahead_of_the_backup(self):
         self.update("v2")

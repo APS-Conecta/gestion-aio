@@ -9,16 +9,27 @@ CRON=/var/www/docker-aio/php/src/Cron
 NIGHT_LOCK=/mnt/docker-aio-config/data/daily_backup_running
 NIGHT_STATE=/mnt/suite-caddy/aps-night.json
 FRONT=nextcloud-aio-caddy
+GOING_BACK=/mnt/docker-aio-config/release-before/going-back # the command's way back, half way (aps/command/go-back.sh)
 
 # Only one of the night, lost-card.sh and the repair command stops and starts the suite at a time: the one that holds
 # this file's lock, on descriptor 8. The kernel drops the lock when its holder ends, a crash or a reboot included. The
 # night's lock file cannot serve: one left behind makes the next boot run a night (cron.sh).
+# While the command goes back to the release before, nobody else gets the lock from the failed release's mastercontainer:
+# a power cut frees it with the data half replaced.
 take_suite() { # [now]: waits for another holder to end; with «now», fails
   exec 8< "${BASH_SOURCE[0]}"
-  flock -n 8 && return
-  [ "${1:-}" != now ] || return 1
-  echo "Waiting for the suite's other start to end"
-  flock 8
+  if ! flock -n 8; then
+    [ "${1:-}" != now ] || return 1
+    echo "Waiting for the suite's other start to end"
+    flock 8
+  fi
+  [ -n "${COMMAND_GOES_BACK:-}" ] || ! going_back
+}
+going_back() { # from this mastercontainer's release
+  [ -f "$GOING_BACK" ] || return 1
+  local image
+  image="$(docker container inspect --format '{{.Image}}' nextcloud-aio-mastercontainer)" || return 0
+  grep -qxF "from=$image" "$GOING_BACK"
 }
 
 in_front() { # <script> [<argument>]
