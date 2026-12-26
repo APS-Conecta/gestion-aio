@@ -1751,7 +1751,7 @@ class PlacePage(BrowserSeam):
         )
 
     def move(self, start, user="admin"):
-        """The night window moved to `start`, the centre's hour, as the place's page asks for it."""
+        """The ventana nocturna moved to `start`, the centre's hour, as the place's page asks for it."""
         return self.place(
             user, "night-window", "--request", "PUT", "--data-urlencode", f"start={start}"
         )  # fmt: skip
@@ -2061,7 +2061,7 @@ def clock_change(start, zone):
 
 
 class NightWindowSeam(PlacePage):
-    """The night window an administrator moves, in the centre's own time; AIO and «IA» hold it in UTC."""
+    """The ventana nocturna an administrator moves, in the centre's own time; AIO and «IA» hold it in UTC."""
 
     def in_zone(self, zone):
         self.occ("config:system:set", "default_timezone", f"--value={zone}")
@@ -2180,6 +2180,9 @@ class NightWindowSeam(PlacePage):
                     page.get_by_text(CLOCK).wait_for()
                     expect(chosen).to_contain_text(change["date"])
                     expect(chosen).to_contain_text(f"a las {change['start']}")
+                    expect(chosen).to_contain_text(
+                        "Si prefieres otra hora, muévela a partir del día siguiente."
+                    )
                     self.assertEqual(
                         {"daily_backup_time": utc(start, "America/Santiago")},
                         self.changes()[-1],
@@ -2187,7 +2190,7 @@ class NightWindowSeam(PlacePage):
             self.in_zone("America/Punta_Arenas")  # its clock never changes
             self.reload_apache()
             page.reload()
-            page.get_by_text(CLOSED).wait_for()
+            window.wait_for()  # the answer renders it together with the clock's line
             self.assertEqual(0, page.get_by_text(CLOCK).count())
 
     def test_the_page_says_that_the_window_was_not_read_or_not_moved(self):

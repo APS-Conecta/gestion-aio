@@ -157,7 +157,7 @@ with chromium() as browser:
         status = asked(header, change)
         if status != str(want) or aio_file("daily_backup_time") != held:
             sys.exit(f"AIO's private door answered {status}, not {want}, to {change!r}")
-    # While a night runs, which its lock file says, the night window does not move.
+    # While a night runs, which its lock file says, the ventana nocturna does not move.
     lock = "/mnt/docker-aio-config/data/daily_backup_running"
     master = "sudo docker exec --interactive nextcloud-aio-mastercontainer"
     machine(f"{master} touch {lock}")

@@ -4,9 +4,9 @@
 """«Administración de la suite», opened by an administrator from Nextcloud's administration settings: it shows the
 installed version and a history with no line yet, and links the settings of each of our apps that is on, which open. The
 pause turns AIO's automatic updates off with the daily backup on, and Nextcloud's start then updates none of the store's
-apps; resuming turns them on, and its start updates them. Moving the night window moves AIO's backup time, and the time
-«IA» holds, to the same hour in UTC and keeps the pause as it is; it goes back to its first hour at the end. Every change
-is in the history and in Nextcloud's audit log. The page fits a phone."""
+apps; resuming turns them on, and its start updates them. Moving the ventana nocturna moves AIO's backup time, and the
+time «IA» holds, to the same hour in UTC and keeps the pause as it is; it goes back to its first hour at the end. Every
+change is in the history and in Nextcloud's audit log. The page fits a phone."""
 
 import json
 import os
@@ -158,5 +158,5 @@ with chromium() as browser:
 if wrong:
     sys.exit("\n".join(wrong))
 print(
-    "the place shows the version, pauses and resumes, moves the night window and opens each app's settings"
+    "the place shows the version, pauses and resumes, moves the ventana nocturna and opens each app's settings"
 )

@@ -9326,15 +9326,15 @@ class FilesDiskUpgrade(UpgradeTest):
 
 class BackupUpgrade(UpgradeTest):
     """An upgrade keeps where AIO's nightly backup goes and its time, as AIO holds them now: after «Listo» an
-    administrator may have changed the destination on AIO's page and moved the night window. The upgrade sets only the
-    success notification and the automatic updates: it neither tests nor mounts that destination, and AIO's repository
-    stays."""
+    administrator may have changed the destination on AIO's page and moved the ventana nocturna. The upgrade sets only
+    the success notification and the automatic updates: it neither tests nor mounts that destination, and AIO's
+    repository stays."""
 
     SSH = "ssh://copias@nas.cesfam.local:2222/volume1/aio"
 
     def changed_on_aios_page(self, destination):
-        """After «Listo», an administrator moved the backup on AIO's page and the night window to 03:30 UTC, and AIO's
-        backup ran there once."""
+        """After «Listo», an administrator moved the backup on AIO's page and the ventana nocturna to 03:30 UTC, and
+        AIO's backup ran there once."""
         self.suite.backup, self.suite.repository = (destination, "03:30"), destination
 
     def test_a_destination_changed_on_aios_page_to_another_folder_is_kept_untested(

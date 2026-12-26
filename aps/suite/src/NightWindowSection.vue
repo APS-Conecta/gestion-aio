@@ -19,7 +19,7 @@
 				@update:modelValue="move" />
 			<p v-if="clockChange">
 				Cuando cambie la hora, el {{ clockChange.date }}, la ventana pasará a empezar a las {{ clockChange.start }}.
-				Si prefieres otra hora, muévela ese día.
+				Si prefieres otra hora, muévela a partir del día siguiente.
 			</p>
 		</div>
 		<p v-else-if="start === null">
