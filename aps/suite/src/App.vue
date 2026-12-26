@@ -6,6 +6,7 @@
   «changed» once the change is recorded, and the history shows it. -->
 <template>
 	<UpdatesSection @changed="$refs.history.load()" />
+	<NightWindowSection @changed="$refs.history.load()" />
 	<AppsSection />
 	<HistorySection ref="history" />
 </template>
@@ -13,10 +14,11 @@
 <script>
 import AppsSection from './AppsSection.vue'
 import HistorySection from './HistorySection.vue'
+import NightWindowSection from './NightWindowSection.vue'
 import UpdatesSection from './UpdatesSection.vue'
 
 export default {
 	name: 'App',
-	components: { AppsSection, HistorySection, UpdatesSection },
+	components: { AppsSection, HistorySection, NightWindowSection, UpdatesSection },
 }
 </script>
