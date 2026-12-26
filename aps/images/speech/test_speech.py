@@ -4,7 +4,8 @@
 (docker run --network none) and posts to it from a second container that shares only its loopback, as
 integration_openai's audio-to-text provider would: the file always named file.mp3, whatever it holds. The fixtures'
 WebM (Opus) and MP4 (AAC) are their WAV encoded as a browser records it. The model list, GET /v1/models, is asked the
-same way: the connector's model-list call, which its refresh makes and speech once answered with 501.
+same way: the connector's model-list call, which its refresh makes and speech once answered with 501. No machine of
+these checks has a graphics card (Device).
 
 Usage: SPEECH_IMAGE=<image reference> python3 -I aps/images/speech/test_speech.py
 """
@@ -15,6 +16,7 @@ import random
 import re
 import struct
 import subprocess
+import tempfile
 import time
 import unittest
 import uuid
@@ -49,7 +51,67 @@ LICENCES = {
         "inside libavcodec Source: https://github.com/basswood-io/lamer",
     ),
     "the model": ("/usr/share/doc/parakeet/MODEL-LICENSE", "NVIDIA Corporation"),
+    "the check's exercise": (
+        "/opt/speech/chilean-exercise.wav.license",
+        "https://creativecommons.org/licenses/by-sa/4.0/",
+    ),
+    "the check's question": (
+        "/opt/speech/chilean-question.wav.license",
+        "https://creativecommons.org/licenses/by-sa/4.0/",
+    ),
 }
+# The names of the files of NVIDIA's, AMD's and Intel's own drivers and libraries: NVIDIA's driver, CUDA and TensorRT;
+# AMD's AMDVLK, OpenCL and ROCm; Intel's oneAPI, MKL and OpenMP. Mesa's (radeon, intel, nouveau) are free software.
+PROPRIETARY = re.compile(
+    r"nvidia|cuda|cudnn|cublas|cufft|curand|cusparse|cusolver|nvrtc|nvcuvid|nvoptix|tensorrt|nvml"
+    r"|amdvlk|amdocl|amdhip|rocm|rocblas|libhsa|hiprtc"
+    r"|libmkl|libiomp|libsvml|libze_|libsycl|libigc|openvino|onevpl",
+    re.IGNORECASE,
+)
+CARD = ("--device", "/dev/null:/dev/dri/renderD128")  # a card's device, without a card
+# As the image's sitecustomize, stands in for the engine in the card's own process alone: one dedicated card that writes
+# the check's words and then CARD_WRITES, but for the fault that FAULT names.
+STAND_IN = """
+import os, sys, time
+from types import SimpleNamespace
+
+if "--multiprocessing-fork" in sys.orig_argv:
+    import transcribe_cpp
+
+    fault, runs = os.environ["FAULT"], []
+
+    def model(path, backend, device):
+        if fault == "refuses the model":
+            raise transcribe_cpp.BackendError("the driver is too old")
+        if fault == "ends its process at start":
+            os.abort()
+        if fault == "never answers":
+            time.sleep(3600)
+        return SimpleNamespace(session=lambda n_threads: SimpleNamespace(run=run))
+
+    def run(part, timestamps):
+        runs.append(part)
+        words = sys.modules["__main__"].CHECK_WORDS if len(runs) == 1 else []
+        if fault == "writes nothing":
+            words = []
+        if fault == "writes other words":
+            words = ["words"] * len(words)
+        if fault.startswith("loses"):  # its last words
+            words = words[: -int(fault.split()[1])]
+        if len(runs) > 2:  # the check has two parts
+            words = ["escrito", "por", "la", "tarjeta"]
+            if fault == "has no memory for the first clip" and len(runs) == 3:
+                raise transcribe_cpp.OutOfMemory("out of memory")
+            if fault == "ends its process in the middle of a clip" and len(runs) == 4:
+                os.abort()
+        return SimpleNamespace(text=" ".join(words))
+
+    kind = "igpu" if fault == "is integrated" else "gpu"
+    card = SimpleNamespace(device_type=kind, memory_total=8 << 30, description="a stand-in")
+    transcribe_cpp.backends = lambda: [card]
+    transcribe_cpp.Model = model
+"""
+CARD_WRITES = "escrito por la tarjeta"
 # Runs in the client container: asks argv[1] with argv[3]'s method, argv[2]'s Content-Type on a body, and prints the
 # answer's status, then its body.
 CLIENT = """
@@ -95,6 +157,21 @@ def stop(container):
     subprocess.run(
         ["docker", "rm", "--force", container], capture_output=True, check=False
     )
+
+
+def refused(setting):
+    """What the image prints as it stops at start because of the environment setting; it fails when the image serves."""
+    container, log = serve("--env", setting)
+    try:
+        if "ready" in log:
+            raise AssertionError(f"the image started with {setting}: {log}")
+        if docker("inspect", "--format", "{{.State.ExitCode}}", container) == "0\n":
+            raise AssertionError(f"the image ended without an error with {setting}")
+        return subprocess.run(
+            ["docker", "logs", container], capture_output=True, check=True, text=True
+        ).stderr
+    finally:
+        stop(container)
 
 
 def ask(container, url, method, content_type="application/octet-stream", stdin=b""):
@@ -165,6 +242,17 @@ def room(seconds):
     """A quiet room: low noise at about -54 dBFS, the same on every run."""
     noise = random.Random(71)
     return wav([noise.gauss(0, 0.002) for _ in range(seconds * 16000)])
+
+
+def question_twice():
+    """The Chilean question, 16 seconds of silence and the question again, which speech.py cuts in two parts."""
+    with wave.open(str(FIXTURES / "chilean-question.wav")) as file:
+        rate, question = file.getframerate(), file.readframes(file.getnframes())
+    out = BytesIO()
+    with wave.open(out, "wb") as file:
+        file.setparams((1, 2, rate, 0, "NONE", ""))
+        file.writeframes(question + bytes(2 * rate * 16) + question)
+    return out.getvalue()
 
 
 def seconds(path):
@@ -243,15 +331,10 @@ class Transcriptions(unittest.TestCase):
         self,
     ):
         sample = FIXTURES / "chilean-question.wav"
-        with wave.open(str(sample)) as file:
-            rate, question = file.getframerate(), file.readframes(file.getnframes())
-        silence = bytes(2 * rate * 16)
-        out = BytesIO()
-        with wave.open(out, "wb") as file:
-            file.setparams((1, 2, rate, 0, "NONE", ""))
-            file.writeframes(question + silence + question)
         once = self.transcribe(sample.read_bytes())[1]["text"]
-        status, answer = self.transcribe(out.getvalue(), response_format="verbose_json")
+        status, answer = self.transcribe(
+            question_twice(), response_format="verbose_json"
+        )
         self.assertEqual((status, answer["text"]), (200, f"{once} {once}"))
         self.assertAlmostEqual(answer["duration"], 2 * seconds(sample) + 16, places=2)
         self.assertEqual(
@@ -353,7 +436,10 @@ class ModelList(unittest.TestCase):
         self.assertEqual(status, 200, answer)
         self.assertEqual(
             answer,
-            {"object": "list", "data": [{"id": SPEECH_MODEL, "object": "model"}]},
+            {
+                "object": "list",
+                "data": [{"id": SPEECH_MODEL, "object": "model", "device": "cpu"}],
+            },
             answer,
         )
 
@@ -363,6 +449,166 @@ class ModelList(unittest.TestCase):
             (status, answer["error"]["type"]),
             (404, "invalid_request_error"),
             answer,
+        )
+
+
+class Device(unittest.TestCase):
+    """Where the Speech model runs. No test has a graphics card: STAND_IN takes the place of the engine on one, and
+    Mesa's software driver the place of a card's driver."""
+
+    @classmethod
+    def setUpClass(cls):
+        folder = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(folder.cleanup)
+        os.chmod(folder.name, 0o755)
+        Path(folder.name, "sitecustomize.py").write_text(STAND_IN, encoding="utf-8")
+        cls.stand_in = (*CARD, "--volume", f"{folder.name}:/stand-in:ro")
+        cls.stand_in += ("--env", "PYTHONPATH=/stand-in", "--env")
+        cls.question = multipart(
+            {"file": ("file.mp3", (FIXTURES / "chilean-question.wav").read_bytes())}
+        )
+
+    def start(self, *options):
+        container, log = serve(*options)
+        self.addCleanup(stop, container)
+        self.assertIn("ready", log)
+        return container, log
+
+    def device(self, container):
+        return ask(container, MODELS_URL, "GET")[1]["data"][0]["device"]
+
+    def assertWrites(self, container, words):
+        status, answer = ask(container, URL, "POST", *self.question)
+        self.assertEqual(status, 200, answer)
+        self.assertIn(words, answer["text"])
+
+    def test_without_a_card_it_runs_on_the_processor_and_says_so(self):
+        for setting in ("", "auto", "gpu"):
+            with self.subTest(setting):
+                container, log = self.start("--env", f"SPEECH_DEVICE={setting}")
+                self.assertIn(
+                    "Speech runs on the processor: the suite gave it no graphics card",
+                    log,
+                )
+                self.assertEqual(self.device(container), "cpu")
+
+    def test_the_processor_can_be_chosen_on_a_server_with_a_card(self):
+        container, log = self.start(
+            *self.stand_in, "FAULT=", "--env", "SPEECH_DEVICE=cpu"
+        )
+        self.assertIn("Speech runs on the processor: SPEECH_DEVICE is cpu", log)
+        self.assertEqual(self.device(container), "cpu")
+
+    def test_an_unknown_speech_device_stops_it_naming_the_variable(self):
+        self.assertIn(
+            "SPEECH_DEVICE must be one of auto, gpu, cpu", refused("SPEECH_DEVICE=cuda")
+        )
+
+    def test_a_card_that_passes_the_check_writes_the_clips(self):
+        for fault in ("", "loses 3 words"):
+            with self.subTest(fault):
+                container, log = self.start(*self.stand_in, f"FAULT={fault}")
+                self.assertIn("Speech runs on the graphics card: a stand-in", log)
+                self.assertEqual(self.device(container), "gpu")
+                self.assertWrites(container, CARD_WRITES)
+
+    def test_a_card_that_fails_at_start_leaves_speech_on_the_processor(self):
+        for fault, why in (
+            ("is integrated", "Vulkan finds no dedicated graphics card"),
+            ("refuses the model", "the driver is too old"),
+            ("ends its process at start", "its process ended"),
+            ("writes nothing", "it wrote 69 of the check's 69 words wrong"),
+            ("writes other words", "it wrote 69 of the check's 69 words wrong"),
+            ("loses 4 words", "it wrote 4 of the check's 69 words wrong"),
+        ):
+            with self.subTest(fault):
+                container, log = self.start(*self.stand_in, f"FAULT={fault}")
+                self.assertIn(
+                    f"Speech runs on the processor: the graphics card is not used: {why}",
+                    log,
+                )
+                self.assertEqual(self.device(container), "cpu")
+                self.assertWrites(container, "obras artísticas")
+
+    def test_the_processor_writes_every_word_of_the_check(self):
+        script = """
+import sys
+sys.path.insert(0, "/opt/speech")
+import speech
+speech.MISSES = 0
+speech.check(speech.Engine("cpu", 2))
+print("passed")
+"""
+        self.assertIn("passed", in_image("python3", "-I", "-c", script))
+
+    def test_a_card_that_never_answers_leaves_speech_on_the_processor(self):
+        script = """
+import sys
+sys.path.insert(0, "/opt/speech")
+import speech
+speech.CARD_WAIT = 1
+print(speech.Engine("auto", 1).device)
+"""
+        log = docker(
+            *("run", "--rm", "--network", "none", "--memory", MEMORY),
+            *(*self.stand_in, "FAULT=never answers"),
+            *("--entrypoint", "python3", IMAGE, "-c", script),
+        )
+        self.assertIn("the graphics card is not used: no answer in 1 seconds", log)
+        self.assertEqual(log.splitlines()[-1], "cpu")
+
+    def test_the_processor_writes_a_clip_the_card_has_no_memory_for(self):
+        container, _ = self.start(
+            *self.stand_in, "FAULT=has no memory for the first clip"
+        )
+        self.assertWrites(container, "obras artísticas")
+        self.assertEqual(self.device(container), "gpu")
+        self.assertWrites(container, CARD_WRITES)
+
+    def test_the_processor_goes_on_with_the_clip_in_which_the_card_s_process_ends(self):
+        container, _ = self.start(
+            *self.stand_in, "FAULT=ends its process in the middle of a clip"
+        )
+        self.assertEqual(self.device(container), "gpu")
+        clip = multipart({"file": ("file.mp3", question_twice())})
+        status, answer = ask(container, URL, "POST", *clip)
+        self.assertEqual(status, 200, answer)
+        self.assertRegex(answer["text"], f"^{CARD_WRITES} .*obras artísticas")
+        self.assertEqual(self.device(container), "cpu")
+        self.assertWrites(container, "obras artísticas")
+        log = docker("logs", container)
+        self.assertIn("The processor answers for the card: its process ended", log)
+        self.assertNotIn("artísticas", log)
+
+    def test_mesa_s_software_driver_is_no_card(self):
+        container, log = self.start(*CARD)
+        self.assertIn("Vulkan finds no dedicated graphics card", log)
+        self.assertEqual(self.device(container), "cpu")
+
+    def test_the_model_writes_the_question_through_vulkan_on_mesa_s_software_driver(
+        self,
+    ):
+        # on the processor Vulkan is too slow for the check at start, so the card's process alone runs
+        script = """
+import sys
+sys.path.insert(0, "/opt/speech")
+import speech
+speech.CARD_WAIT = 1200
+card = speech.Card(4)
+print(card.receive())
+with open("/opt/speech/chilean-question.wav", "rb") as file:
+    print(card.run(speech.samples(file.read())))
+"""
+        name, text = docker(
+            *("run", "--rm", "--network", "none", "--memory", MEMORY),
+            *("--env", "VK_LOADER_DRIVERS_SELECT=lvp*"),
+            *("--env", "GGML_VK_VISIBLE_DEVICES=0"),
+            *("--entrypoint", "python3", IMAGE, "-c", script),
+        ).splitlines()
+        self.assertIn("llvmpipe", name)
+        self.assertEqual(
+            " ".join(re.findall(r"\w+", text.lower())),
+            "tú sabes si esta persona ha presentado este tipo de obras artísticas en otros países",
         )
 
 
@@ -380,6 +626,37 @@ class Licence(unittest.TestCase):
             with self.subTest(part, file=file):
                 found = in_image("sh", "-c", f"cat {file}")
                 self.assertIn(words, " ".join(found.split()))
+
+    def test_every_debian_package_is_free_software_and_has_its_licence_file(self):
+        script = """
+dpkg-query --show --showformat '${Package} ${Section}\n' | while read -r package section; do
+    [ -s "/usr/share/doc/$package/copyright" ] && echo "$package $section" || echo "$package none/$section"
+done
+"""
+        packages = dict(
+            line.split() for line in in_image("sh", "-c", script).splitlines()
+        )
+        self.assertIn("mesa-vulkan-drivers", packages)
+        for package, section in packages.items():
+            with self.subTest(package):  # main's sections have no component before them
+                self.assertNotIn("/", section, "it has no licence, or is not from main")
+
+    def test_no_file_is_of_a_proprietary_driver_or_library(self):
+        for name in (
+            "libGLX_nvidia.so.0",
+            "libcudart.so.12",
+            "amdvlk64.so",
+            "libmkl_rt.so",
+        ):
+            self.assertRegex(name, PROPRIETARY)
+        # as root, which every folder lets in
+        files = docker(
+            *("run", "--rm", "--network", "none", "--memory", MEMORY, "--user", "0"),
+            *("--entrypoint", "find", IMAGE, "/", "-xdev"),
+            *("(", "-name", "*.so*", "-o", "-path", "*vulkan*", ")"),
+        )
+        self.assertIn("libvulkan_radeon.so", files)
+        self.assertEqual([f for f in files.splitlines() if PROPRIETARY.search(f)], [])
 
     def test_every_library_pyav_bundles_is_named_with_its_licence(self):
         notice = in_image("cat", "/usr/share/doc/pyav/PYAV-LICENSES")
@@ -502,28 +779,10 @@ for _ in range(int(sys.argv[1])):
     ):
         for value in ("0", "two"):
             with self.subTest(value):
-                log = subprocess.run(
-                    [
-                        "docker",
-                        "run",
-                        "--rm",
-                        "--network",
-                        "none",
-                        "--memory",
-                        MEMORY,
-                        "--env",
-                        f"SPEECH_THREADS={value}",
-                        IMAGE,
-                    ],
-                    capture_output=True,
-                    text=True,
-                    check=False,
-                )
-                self.assertNotEqual(log.returncode, 0)
                 self.assertIn(
-                    "SPEECH_THREADS must be a whole number of at least 1", log.stderr
+                    "SPEECH_THREADS must be a whole number of at least 1",
+                    refused(f"SPEECH_THREADS={value}"),
                 )
-                self.assertNotIn("ready", log.stdout)
 
 
 if __name__ == "__main__":
