@@ -1,0 +1,1 @@
+Novedades: La búsqueda de texto completo encuentra un documento por cualquier palabra de su nombre, con o sin mayúsculas: «protocolo» encuentra «Protocolo de prueba». En un servidor que ya está en uso, empieza a hacerlo la noche siguiente a la actualización.
