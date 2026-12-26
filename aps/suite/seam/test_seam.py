@@ -25,6 +25,7 @@ from contextlib import contextmanager, suppress
 from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
+from types import SimpleNamespace
 from urllib.parse import quote, unquote
 from zoneinfo import ZoneInfo
 
@@ -36,6 +37,10 @@ sys.path.insert(0, str(SUITE.parent / "gates"))
 import store
 
 sys.path.insert(0, str(SUITE.parent / "provisionador"))
+import teams
+from steps import welcome
+from suite import OCC
+
 import brand
 
 # An app's version element in appinfo/info.xml.
@@ -1617,6 +1622,15 @@ class ThemeSeam(BrowserSeam):
             self.named(),
         )
 
+    def test_the_help_page_sends_staff_without_a_team_to_the_director_or_the_subdirector(
+        self,
+    ):
+        self.brand_step()
+        self.assertIn(
+            "Si no eres de un sector ni de una unidad, pídela al director/a o al subdirector/a.",
+            self.file("contrasena.html"),
+        )
+
     def test_the_login_page_loads_the_theme_and_says_the_suites_name_and_the_motto(
         self,
     ):
@@ -2745,6 +2759,229 @@ class FoldersSeam(TeamFoldersSeam):
         )
         kept = docker("exec", self.name, "sh", "-c", f"cat {files}/acta.txt")
         self.assertEqual(["acta"] * len(before), kept.splitlines())
+
+
+INTRAVOX = "http://localhost/index.php/apps/intravox/api"
+HEADING = {
+    "column": 1,
+    "order": 1,
+    "type": "heading",
+    "content": "Bienvenida",
+    "level": 3,
+}
+OLD_HOME = "page-aps-00000001-0000-4000-8000-000000000001"
+# «Inicio» and the menu as the install wrote them up to v1.4.0 (its aps/provisionador/steps/welcome.py), with the
+# establishment's heading alone of its rows.
+OLD_PAGES = {
+    "home.json": {
+        "uniqueId": OLD_HOME,
+        "title": "Inicio",
+        "language": "es",
+        "layout": {
+            "columns": 1,
+            "sideColumns": [],
+            "rows": [
+                {"columns": 1, "widgets": [HEADING]},
+            ],
+        },
+    },
+    "navigation.json": {
+        "type": "megamenu",
+        "items": [
+            {
+                "id": "nav_inicio",
+                "title": "Inicio",
+                "uniqueId": OLD_HOME,
+                "url": None,
+                "target": None,
+                "children": [],
+            }
+        ],
+    },
+}
+
+
+class WelcomeSeam(TeamFoldersSeam):
+    """The install's welcome step against the IntraVox release aps/pins.json pins: what its site command makes of the
+    facts the step hands it, on a new server and on one v1.4.0 installed."""
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        aps, pin = SUITE.parent, "APS-Conecta/IntraVox"
+        released = Path(cls.enterClassContext(tempfile.TemporaryDirectory()))
+        tag = json.loads((aps / "pins.json").read_text())[pin]
+        (released / "pins.json").write_text(json.dumps({pin: tag}))
+        subprocess.run(
+            [
+                aps / "release/retry-refused.sh", sys.executable, "-I", aps / "release/apps.py",
+                released / "pins.json", aps / "provisionador/apps.pub", released,
+            ],
+            check=True,
+        )  # fmt: skip
+        docker(
+            "cp", str(released / "intravox"), f"{cls.name}:/var/www/html/custom_apps/"
+        )
+        docker("exec", cls.name, "chown", "-R", "www-data", "custom_apps/intravox")
+
+    def setUp(self):
+        """What the steps before the welcome step leave: the staff's group, each declared team's folder and the apps."""
+        super().setUp()
+        self.put(LOCALE)
+        self.occ("group:add", teams.STAFF)
+        self.occ("app:enable", "intravox")
+        declared = teams.declare(["Norte"], ["Cardiovascular"], ["SOME", "Farmacia"])
+        for team in declared:
+            self.occ("groupfolders:create", team["folder"])
+        self.context = SimpleNamespace(
+            suite=SimpleNamespace(occ=self.occ_with_input),
+            centre={
+                "name": "Centro de Salud Familiar Los Castaños",
+                "comuna": "Santiago",
+                "health_service": "Servicio de Salud Metropolitano Central",
+            },
+            teams=declared,
+            folder=Path(self.enterContext(tempfile.TemporaryDirectory())),
+            upgrade=False,
+            restored=False,
+        )
+        self.person = self.staff(f"--group={teams.STAFF}")
+
+    def occ_with_input(self, *args, stdin=""):
+        """occ as the Provisionador's port runs it (its `OCC`)."""
+        return docker(
+            "exec", "--interactive", "--user", "www-data", self.name,
+            "sh", "-c", OCC, "sh", *args, stdin=stdin,
+        )  # fmt: skip
+
+    def welcome(self):
+        self.assertEqual([], welcome.run(self.context))
+
+    def as_v1_4_0(self):
+        """The server as v1.4.0 left it, with its two pages in the Intranet."""
+        self.occ("config:app:set", "intravox", "groupfolder_name", "--value=Intranet")
+        self.occ("intravox:setup", "--skip-demo")
+        [intranet] = [
+            str(folder["id"])
+            for folder in json.loads(self.occ("groupfolders:list", "--output=json"))
+            if folder["mountPoint"] == "Intranet"
+        ]
+        self.occ("groupfolders:group", intranet, teams.STAFF, *teams.MANAGE)
+        files = f"data/__groupfolders/{intranet}/files/es"
+        for name, page in OLD_PAGES.items():
+            docker(
+                "exec", "--interactive", "--user", "www-data", self.name,
+                "sh", "-c", f"mkdir -p {files} && cat > {files}/{name}",
+                stdin=json.dumps(page, ensure_ascii=False, indent=1) + "\n",
+            )  # fmt: skip
+        self.occ("groupfolders:scan", intranet)
+        self.occ("intravox:reindex")
+
+    def intranet(self, path, body=None, verb="PUT"):
+        """What IntraVox answers the staff member at `path`, to a change when `body` is given."""
+        change = () if body is None else (
+            "--request", verb, "--header", "Content-Type: application/json", "--data", json.dumps(body),
+        )  # fmt: skip
+        status, answer = self.curl(
+            self.person, f"{INTRAVOX}/{path}", "--header", "OCS-APIRequest: true", *change,
+        )  # fmt: skip
+        self.assertIn(status, (200, 201), answer)
+        return json.loads(answer)
+
+    def pages(self):
+        """Each page's title by its id."""
+        return {page["uniqueId"]: page["title"] for page in self.intranet("pages")}
+
+    def site_menu(self):
+        """The menu as nested titles, each with the page it opens."""
+
+        def titles(items):
+            return [
+                (item["title"], item["uniqueId"], titles(item.get("children") or []))
+                for item in items
+            ]
+
+        return titles(self.intranet("navigation")["navigation"]["items"])
+
+    def content(self, page):
+        """What a person writes in a page: its title and its layout."""
+        answer = self.intranet(f"pages/{page}")
+        return answer["title"], answer["layout"]
+
+    def headings(self, page):
+        return [
+            widget["content"]
+            for row in self.content(page)[1]["rows"]
+            for widget in row["widgets"]
+            if widget["type"] == "heading"
+        ]
+
+    def assert_teams_in(self, menu):
+        """The menu holds the declared teams by kind, each entry opening a page the staff member reads."""
+        [equipos] = [children for title, _, children in menu if title == "Equipos"]
+        self.assertEqual(
+            {
+                "Sectores": ["Sector Norte"],
+                "Programas": ["Programa Cardiovascular"],
+                "Unidades": ["SOME", "Farmacia"],
+            },
+            {kind: [team for team, *_ in found] for kind, _, found in equipos},
+        )
+        opened = {page for _, _, found in equipos for _, page, _ in found}
+        self.assertLessEqual(opened, self.pages().keys())
+
+    def test_a_new_server_opens_inicio_with_the_declared_teams_in_its_menu(self):
+        self.welcome()
+        self.assertEqual("Inicio", self.pages()["page-inicio"])
+        self.assertIn("Del establecimiento", self.headings("page-inicio"))
+        self.assert_teams_in(self.site_menu())
+
+    def test_an_upgrade_replaces_an_untouched_inicio_and_keeps_a_persons_page_and_menu_entry(
+        self,
+    ):
+        self.as_v1_4_0()
+        layout = {"columns": 1, "rows": [{"columns": 1, "widgets": [HEADING]}]}
+        own = self.intranet(
+            "pages", {"id": "manos", "title": "Lavado de manos", "layout": layout}, "POST"
+        )["uniqueId"]  # fmt: skip
+        menu = self.intranet("navigation")["navigation"]
+        entry = {"id": "nav_manos", "title": "Lavado de manos", "uniqueId": own, "children": []}  # fmt: skip
+        self.intranet("navigation", {**menu, "items": [*menu["items"], entry]}, "POST")
+        page = self.content(own)
+        self.context.upgrade = True
+        for run in ("the upgrade", "the next one"):
+            with self.subTest(run):
+                self.welcome()
+                pages, menu = self.pages(), self.site_menu()
+                self.assertNotIn(OLD_HOME, pages)
+                self.assertIn("Del establecimiento", self.headings("page-inicio"))
+                self.assertNotIn("Bienvenida", self.headings("page-inicio"))
+                self.assertEqual(page, self.content(own))
+                self.assertEqual(
+                    [("Inicio", "page-inicio", []), ("Lavado de manos", own, [])],
+                    menu[:2],
+                )
+                self.assert_teams_in(menu)
+
+    def test_an_upgrade_keeps_an_inicio_a_person_edited_and_tells_the_administrators(
+        self,
+    ):
+        self.as_v1_4_0()
+        home = self.intranet(f"pages/{OLD_HOME}")
+        home["layout"]["rows"][0]["widgets"][0]["content"] = "Nuestro Inicio"
+        self.intranet(f"pages/{OLD_HOME}", home)
+        self.context.upgrade = True
+        for run in ("the upgrade", "the next one"):
+            with self.subTest(run):
+                self.welcome()
+                self.assertEqual(["Nuestro Inicio"], self.headings("page-inicio"))
+                self.assert_teams_in(self.site_menu())
+        status, told = self.ocs("admin", "/apps/notifications/api/v2/notifications")
+        self.assertEqual(200, status)
+        self.assertEqual(
+            ["Hay un nuevo Inicio disponible"],
+            [each["subject"] for each in told if each["app"] == "intravox"],
+        )
 
 
 FAILED_STEP_AGAIN = "La suite vuelve a intentarlo en su próxima actualización."

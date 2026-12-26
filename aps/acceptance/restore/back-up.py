@@ -5,11 +5,13 @@
 wizard to «Listo»: «Equipos» as 17-install fills it, the staff's files on the second disk, the backup on the runner
 over SSH, and every optional app and «IA» left off. AIO keeps the staff's files on the second disk; a staff member saves
 a file in their own files at the suite's name; AIO's backup runs, as its nightly job would, and leaves an archive in the
-runner's repository. What the later servers need stays on the runner (notes.py), its secrets in run.sh."""
+runner's repository. Before it an administrator pauses the updates and moves the ventana nocturna, far from the checks'
+hours, so the copy holds both. What the later servers need stays on the runner (notes.py), its secrets in run.sh."""
 
 import os
 import sys
 import time
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import quote
 
@@ -19,6 +21,7 @@ import notes
 from browser import (
     NIGHT,
     aio_config,
+    as_person,
     as_person_when_up,
     backup_archives,
     data_folder,
@@ -77,6 +80,20 @@ print(
 )
 
 config = aio_config()
+# On the centre's clock, hours behind UTC: about half a day from now, and never the first hour.
+away = (datetime.now(timezone.utc) + timedelta(hours=9)).strftime("%H:47")
+for change in ("automatic-updates?enabled=0", f"night-window?start={away}"):
+    status, _ = as_person(
+        "admin",
+        config["secrets"]["NEXTCLOUD_PASSWORD"],
+        "PUT",
+        f"https://{name}/ocs/v2.php/apps/aps_suite/api/v1/{change}",
+    )
+    if status != 200:
+        sys.exit(f"the administrator's {change} answers HTTP {status}")
+night = notes.night()
+if night[0] == "06:00" or night[1] != "automaticUpdatesAreNotEnabled":
+    sys.exit(f"the pause and the hour did not reach AIO's backup time file: {night}")
 repository = config["borg_remote_repo"] or sys.exit(
     "AIO's backup does not go to the runner"
 )
@@ -95,6 +112,7 @@ notes.keep(
         "user": PERSON,
         "file": SAVED,
         "text": text,
+        "night": night,
     }
 )
 print(

@@ -318,6 +318,11 @@ def cargo_accounts(teams, centre_type):
     return list(accounts.values())
 
 
+def contract_kind(team):
+    """The team's kind as our apps take it: sector, programa or unidad."""
+    return "programa" if team["kind"] == "program" else team["kind"]
+
+
 def escriba_teams(teams):
     """The teams «IA» offers as shared destinations, as its app config holds them: id, kind (sector, programa, unidad,
     or equipo for the fixed Dirección and Subdirección), bare name, group folder mount point and jefatura username.
@@ -326,7 +331,7 @@ def escriba_teams(teams):
     declared = [
         {
             "id": team["id"],
-            "kind": "programa" if team["kind"] == "program" else team["kind"],
+            "kind": contract_kind(team),
             "name": team["name"].removeprefix((KINDS[team["kind"]][1] or "") + " "),
             "folder": team["folder"],
             "jefatura": jefe[team["id"]][0],
