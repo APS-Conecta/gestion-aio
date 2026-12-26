@@ -79,6 +79,7 @@ from suite import (
     SPEECH,
     SPEECH_URL,
     Unreachable,
+    delegated,
     threaded,
 )
 
@@ -553,19 +554,6 @@ def app_config_differs(context, model):
     ]
 
 
-def delegated(suite):
-    """Whether the jefaturas' group holds «IA»'s administration, as occ shows it."""
-    for section in json.loads(suite.occ("admin-delegation:show", "--output=json")):
-        for setting in section["settings"]:
-            if setting["className"] == ADMINISTRATION:
-                groups = setting["delegatedGroups"]
-                # occ sorts the groups and keeps their keys: PHP writes an object once their order changed.
-                return teams.JEFATURAS in (
-                    groups.values() if isinstance(groups, dict) else groups
-                )
-    return False
-
-
 def run(context):
     suite = context.suite
     if not context.ai:
@@ -662,7 +650,7 @@ def run(context):
     if failed := apps.ensure(context, CONNECTOR, IA_APP):
         return failed
     write_app_config(context, model)
-    if not delegated(suite):  # adding it twice fails
+    if not delegated(suite, ADMINISTRATION, teams.JEFATURAS):  # adding it twice fails
         suite.occ("admin-delegation:add", ADMINISTRATION, teams.JEFATURAS)
     context.log(
         (READY if wanted else READY_WITHOUT_SPEECH).format(model["model"])
@@ -704,7 +692,7 @@ def check(context):
         return [UNBUILT.format(threaded(model["model"]))]
     if IA not in apps.enabled(suite):
         return [IA_DISABLED]
-    if not delegated(suite):
+    if not delegated(suite, ADMINISTRATION, teams.JEFATURAS):
         return [UNDELEGATED]
     if speech_on(memory):
         if (speech(suite) or {}).get("state") != "running":

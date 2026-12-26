@@ -4,7 +4,7 @@
 the jefatura of SOME, so SOME configures the app without being a Nextcloud admin. It only adds: a delegation an
 administrator gave another group stays. The app's team folder «REM» is `teams.APP_FOLDERS`'."""
 
-import json
+from suite import delegated
 
 from steps import apps
 
@@ -16,28 +16,17 @@ SOME = "role-jefe-some"
 UNDELEGATED = "SOME no puede configurar Estadística. Presiona «Reintentar»; si vuelve a ocurrir, contacta a APS Conecta."
 
 
-def delegated(suite):
-    """Whether SOME's jefatura group holds Estadística's administration, as occ shows it."""
-    for section in json.loads(suite.occ("admin-delegation:show", "--output=json")):
-        for setting in section["settings"]:
-            if setting["className"] == ADMINISTRATION:
-                groups = setting["delegatedGroups"]
-                # occ sorts the groups and keeps their keys: PHP writes an object once their order changed.
-                return SOME in (groups.values() if isinstance(groups, dict) else groups)
-    return False
-
-
 def run(context):
     if APP not in context.optional:
         return []
     if failed := apps.ensure(context, APP):
         return failed
-    if not delegated(context.suite):  # adding it twice fails
+    if not delegated(context.suite, ADMINISTRATION, SOME):  # adding it twice fails
         context.suite.occ("admin-delegation:add", ADMINISTRATION, SOME)
     return check(context)
 
 
 def check(context):
-    if APP not in context.optional or delegated(context.suite):
+    if APP not in context.optional or delegated(context.suite, ADMINISTRATION, SOME):
         return []
     return [UNDELEGATED]
