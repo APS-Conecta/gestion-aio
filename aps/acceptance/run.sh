@@ -8,7 +8,7 @@
 # mastercontainer starts again under the run-only channel UPGRADE_CHANNEL, which first names the candidate's own digest;
 # the channel moves to a release made here from the candidate, whose Nextcloud never starts, and night.sh installs it;
 # 18-go-back has the repair command go back from it to the candidate, with its power cut on the way, and after one more
-# night 18-upgrade finds that release left out.
+# night 18-upgrade finds that release left out and the administrator without a notification of a healthy night (#334).
 # With HALF, the machine runs one half of the checks, and a test build has a machine for each at once (#591): `suite`, those
 # of a working suite and then the way back above; `nights`, those that stop it, change its disks or reboot it.
 #
@@ -23,8 +23,9 @@
 # as failed on the server makes its backup and updates nothing (#421); the channel moves, night.sh runs the job again
 # and check 18-upgrade finds the server on the candidate's images with its data, and the previous release remembered with
 # its images (#420); 21-store-apps, 93-server-setting and 94-nextcloud then run on it, and after one more night
-# 18-upgrade finds the candidate remembered and the previous release's images gone. Those are that run's last checks: the
-# one command ran once, so the bundle on the machine stays the previous release's. Either way the machine starts clean.
+# 18-upgrade finds the candidate remembered, the previous release's images gone and no notification of the night (#334).
+# Those are that run's last checks: the one command ran once, so the bundle on the machine stays the previous release's.
+# Either way the machine starts clean.
 #
 # With `restore` instead, the run is a restore from a backup onto a new server (#246), a test build's alone: a
 # release's would take another production certificate. The first server is installed to «Listo» on a test centre with
@@ -118,7 +119,7 @@ mkdir -p "$work/evidence" "$work/hardware"
 export TAG="$1" ADDRESS=192.168.77.10 MACHINE="$work/machine" CONSOLE="$work/console.txt" DATA_LABEL=datos \
   QMP=127.0.0.1:4444
 export COMMAND="curl -fsSL https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/install.sh | sudo bash"
-NIGHTS='/(92-components|92-maintenance|93-command|93-open-page|94-disk|95-reboot|96-lost-card)\.' # each may read what one before left
+NIGHTS='/(92-components|92-maintenance|93-command|93-open-page|94-disk|94-place-backups|95-reboot|96-lost-card)\.' # each may read what one before left
 half_of() { # <suite | nights | "">: that half's checks, after the install's own, or all; the 18-* need a night that updates
   printf '%s\n' aps/acceptance/checks/* | grep -v /18- | case "$1" in
     suite) grep -vE "$NIGHTS" ;;
@@ -147,6 +148,10 @@ channel_names() { # <master@digest>: the run-only channel names that image under
   # channel deletes no release's image
   docker buildx imagetools create --annotation "index:org.opencontainers.image.description=run-only channel $UPGRADE_CHANNEL" \
     --tag "$master:$UPGRADE_CHANNEL" "$1"
+}
+set_updates() { # <"" | automaticUpdatesAreNotEnabled>: line 2 of AIO's backup time file, on or paused
+  "$MACHINE" "sudo docker exec nextcloud-aio-mastercontainer sh -c 'f=/mnt/docker-aio-config/data/daily_backup_time \
+    && sed \"2s/.*/$1/\" \$f > /tmp/time && cat /tmp/time > \$f'"
 }
 TEST_PASSWORD="$(head -c 18 /dev/urandom | base64 | tr '+/' '-_')"
 printf '::add-mask::%s\n' "$TEST_PASSWORD"
@@ -398,9 +403,8 @@ if [ -n "$previous" ]; then
   destination=$(PYTHONPATH=aps/acceptance python3 -c 'import browser; print(browser.aio_config()["borg_backup_host_location"])')
   "$MACHINE" "sudo chattr -R +i '$destination'"
   failed=()
-  for updates in automaticUpdatesAreNotEnabled ''; do # line 2 of AIO's backup time file
-    "$MACHINE" "sudo docker exec nextcloud-aio-mastercontainer sh -c 'f=/mnt/docker-aio-config/data/daily_backup_time \
-      && sed \"2s/.*/$updates/\" \$f > /tmp/time && cat /tmp/time > \$f'"
+  for updates in automaticUpdatesAreNotEnabled ''; do
+    set_updates "$updates"
     aps/acceptance/night.sh
     HELD_IMAGES="$IMAGES_BEFORE" UPDATES_PAUSED="$updates" check aps/acceptance/checks/18-upgrade.py
     [ "${#failed[@]}" -eq 0 ] || { echo "failed: ${failed[*]}"; exit 1; }
@@ -453,6 +457,7 @@ if [ -n "$older" ]; then
   # A test build's mastercontainer follows `ci`, last night's build of main: the channel names this build's instead.
   stage="the restored server's next night"
   channel_names "$(installed_master)"
+  set_updates '' # the copy's pause, if its release has one, holds until an administrator ends it
   "$MACHINE" "sudo bash /opt/aps-conecta/gestion/bootstrap/mastercontainer.sh keep $UPGRADE_CHANNEL"
   aps/acceptance/night.sh
   stage=""

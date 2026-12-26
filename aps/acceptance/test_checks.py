@@ -65,6 +65,8 @@ class Halves(unittest.TestCase):
         for reads, left in (
             ("92-maintenance", "92-components"),  # it leaves the last night's record
             ("94-disk", "92-maintenance"),  # the copies of its nights
+            ("94-place-backups", "94-disk"),  # the empty disk the backups go to
+            ("95-reboot", "94-place-backups"),  # that disk, where the backups go back
             ("95-reboot", "92-maintenance"),  # the mark of a release that failed
             ("95-reboot", "94-disk"),  # the disk the backups moved to
             ("96-lost-card", "95-reboot"),  # the graphics card gone with the reboot

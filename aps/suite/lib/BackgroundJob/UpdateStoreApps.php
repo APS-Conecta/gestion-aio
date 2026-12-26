@@ -29,7 +29,7 @@ class UpdateStoreApps extends Job {
 	/** The sentences of the night's failures, until the next night. */
 	public const FAILED = 'store_apps_failed';
 	private const TRIED = '/tmp/aps-store-apps-updated'; // goes with the container, which the next night makes anew
-	private const OURS = '/usr/src/nextcloud/aps_apps/*'; // the apps the image carries, at the tags aps/pins.json pins
+	public const OURS = '/usr/src/nextcloud/aps_apps/*'; // the apps the image carries, at the tags aps/pins.json pins
 
 	public function __construct(
 		ITimeFactory $time,
@@ -49,7 +49,8 @@ class UpdateStoreApps extends Job {
 		if (getenv('UPDATE_NEXTCLOUD_APPS') !== 'yes' || is_file(self::TRIED)) {
 			return;
 		}
-		touch(self::TRIED);
+		$running = fopen(self::TRIED, 'c');
+		flock($running, LOCK_EX); // until this run ends, or is cut: over()
 		try {
 			$paused = $this->aio->settings()['automatic_updates'] !== true;
 		} catch (\Throwable) {
@@ -59,6 +60,12 @@ class UpdateStoreApps extends Job {
 			return;
 		}
 		$this->appConfig->setValueArray('aps_suite', self::FAILED, $paused ? [] : $this->update());
+	}
+
+	/** Whether the store apps are done with for tonight: the job's one try has ended, or this night has none. */
+	public static function over(): bool {
+		return getenv('UPDATE_NEXTCLOUD_APPS') !== 'yes'
+			|| (is_file(self::TRIED) && flock(fopen(self::TRIED, 'r'), LOCK_SH | LOCK_NB));
 	}
 
 	/** @return list<string> */

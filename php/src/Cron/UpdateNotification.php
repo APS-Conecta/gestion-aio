@@ -1,6 +1,12 @@
 <?php
 declare(strict_types=1);
 
+// APS: with automatic updates on (cron.sh says it), an update left after the night is one it could not download or held
+// back, and the suite app or the backup's notice tells that already
+if (getenv('DAILY_BACKUP') === '1' && getenv('AUTOMATIC_UPDATES') === '1') {
+    exit;
+}
+
 // increase memory limit to 2GB
 ini_set('memory_limit', '2048M');
 

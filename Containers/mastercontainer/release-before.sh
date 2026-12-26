@@ -15,11 +15,14 @@
 # newer release. And the history, a line for each time the server went back, which outlives the suite's data:
 #   <seconds since 1970> <the failed release> <the release before> <its backup's name> <the safety copy's name, if made>
 # And the nights whose update waited because the backup failed: the seconds since 1970 of each, the last 50 alone.
+# And the last night, for the suite app's check after it: the seconds since 1970 of its end and what its update left
+# (update_left), nothing when it had none: updates paused, or held back.
 # A backup does not carry this folder and a restore leaves it (aps/images/borgbackup/Dockerfile).
 RECORD=/mnt/docker-aio-config/release-before/record
 FAILED=/mnt/docker-aio-config/release-before/failed
 HISTORY=/mnt/docker-aio-config/release-before/history
 HELD_BACK=/mnt/docker-aio-config/release-before/held-back
+NIGHT=/mnt/docker-aio-config/release-before/night
 CONFIGURATION=/mnt/docker-aio-config/data/configuration.json
 KEPT_CONFIGURATION=/mnt/docker-aio-config/release-before/configuration.json # AIO's, while the command goes back
 ARCHIVES=/mnt/docker-aio-config/data/backup_archives.list # Borg's own list, oldest first (Containers/borgbackup/start.sh)
@@ -37,6 +40,9 @@ note_history() { # <line>, once
 }
 note_held_back() {
   { tail -n 49 "$HELD_BACK" 2> /dev/null; date +%s; } | write_whole "$HELD_BACK"
+}
+note_night() { # <what its update left>
+  echo "$(date +%s) $1" | write_whole "$NIGHT"
 }
 recorded() { sed -n "s/^$1=//p" "$RECORD" 2> /dev/null; }
 
@@ -107,16 +113,30 @@ note_release() {
   [ -n "$unfinished" ] || drop_images
 }
 
+# Into the caller's `id` and `channel`: the image the mastercontainer runs, and the digest the registry has for its channel.
+read_channel() {
+  local image
+  read -r image id <<< "$(docker container inspect --format '{{.Config.Image}} {{.Image}}' nextcloud-aio-mastercontainer)"
+  channel="$(timeout 60 su-exec www-data php "$CRON/ChannelDigest.php" "${image%:*}" "${image##*:}")"
+}
+runs_channel() { docker image inspect --format '{{.RepoDigests}}' "$id" | grep -qF "@$channel"; }
+
+# What the mastercontainer's update left: `current`, `behind` a newer release the channel names, whose image could not be
+# downloaded, or `unread`, when the registry does not say what the channel names.
+update_left() {
+  local id channel
+  if ! read_channel; then echo unread; elif runs_channel; then echo current; else echo behind; fi
+}
+
 # Whether tonight's update would install the release that failed here, as it may when the channel cannot be read. The
 # channel never moves back (ADR 0007), so any other release it names is newer, and the mark goes; but not when it names
 # the one this server runs, which updates nothing.
 failed_release_next() {
-  local image id channel
+  local id channel
   [ -e "$FAILED" ] || return 1
-  read -r image id <<< "$(docker container inspect --format '{{.Config.Image}} {{.Image}}' nextcloud-aio-mastercontainer)"
-  channel="$(timeout 60 su-exec www-data php "$CRON/ChannelDigest.php" "${image%:*}" "${image##*:}")" || return 0
+  read_channel || return 0
   ! grep -qxF "$channel" "$FAILED" || return 0
-  docker image inspect --format '{{.RepoDigests}}' "$id" | grep -qF "@$channel" || rm -f "$FAILED"
+  runs_channel || rm -f "$FAILED"
   return 1
 }
 

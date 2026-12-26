@@ -73,8 +73,9 @@ save_safety_copy() { # without the logs AIO's backup leaves out; of the safety c
       --exclude "${aio}_data/lost+found" --exclude-from /borg_excludes "::$1" /nextcloud_aio_volumes/ || exit
     borg prune --glob-archives "*-$2" --keep-last 1 || true' "$safety" "$SAFETY"
 }
-restore_backup() { # AIO's own restore, of the whole copy
-  with_borg rw --env BORG_MODE=restore --env "SELECTED_RESTORE_TIME=$backup" --env RESTORE_EXCLUDE_PREVIEWS= "$(borg_image)"
+restore_backup() { # AIO's own restore, of the whole copy; the accounts are last night's, so nobody has to review them
+  with_borg rw --env BORG_MODE=restore --env "SELECTED_RESTORE_TIME=$backup" --env RESTORE_EXCLUDE_PREVIEWS= \
+    --env APS_GOING_BACK=1 "$(borg_image)"
 }
 
 # Whether the last update broke the suite and the server has all it takes to go back; says what is missing when not.
@@ -246,7 +247,8 @@ return_to_images() {
   facts="$(docker exec --user www-data "$MASTER" php /aps/facts.php)" || read_facts
   domain="$(fact domain)"
   wait_for_suite || exit 1
-  say "El servidor volvió a la versión $before, con los datos del $(when "$backup"). El personal ya puede entrar."
+  say "El servidor volvió a la versión $before, con los datos del $(when "$backup")."
+  review_pending || say "El personal ya puede entrar."
   say "La versión $failed no se instalará de nuevo: la suite se actualizará cuando haya una más nueva."
   exit 0
 }

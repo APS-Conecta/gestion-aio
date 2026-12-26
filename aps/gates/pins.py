@@ -4,11 +4,11 @@
 
 An image_tag in php/containers.json and in each community container the keep-list declares (the ones the suite
 switches on) is a sha256 digest, but for our own images, which each release builds and pins in its bundle's
-images.lock. The Models, aps/provisionador/model.json, are the release's list: each entry names its tag and its
-digest, never a bare tag, and the gate asks Ollama's registry what digest each tag serves now, so a tag that moved off
-its pin fails before a release ships it; the gate asks again (aps/release/retry-refused.sh) when the registry refused
-or dropped the request and nothing else is wrong. So only a Suite release moves them: AIO's nightly job pulls the same
-digests, and Ollama keeps the model it holds.
+images.lock. The Models, aps/provisionador/model.json, are the release's list, the embedding model among them: each
+entry names its tag and its digest, never a bare tag, and the gate asks Ollama's registry what digest each tag serves
+now, so a tag that moved off its pin fails before a release ships it; the gate asks again
+(aps/release/retry-refused.sh) when the registry refused or dropped the request and nothing else is wrong. So only a
+Suite release moves them: AIO's nightly job pulls the same digests, and Ollama keeps the model it holds.
 """
 
 import argparse

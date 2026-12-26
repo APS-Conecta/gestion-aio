@@ -5,11 +5,12 @@ server, the aps-conecta/copias folder of the backup disk, which «Almacenamiento
 another computer over SSH. The destination is tested first, so «Listo» never comes with a backup that cannot be made: a
 file written in the folder and removed at once, or the other computer reached with AIO's key and Borg alone. A
 repository of AIO's already there goes on, as the one a restored server's copy came from. After
-«Listo» AIO's page owns the destination and «Administración de la suite» the time: an upgrade keeps the ones AIO holds,
+«Listo» «Administración de la suite» owns the destination and the time: an upgrade keeps the ones AIO holds,
 the destination untested.
 AIO gets the time only once the install is done, as «Listo» comes: its nightly backup stops the suite, so at 06:00 UTC
 during an install it would cut Nextcloud's first install short for good, or stop Nextcloud under the steps then running.
-AIO's automatic updates are on too, unless an administrator paused them: AIO's nightly job
+AIO's automatic updates are on too, unless an administrator paused them, here or on the server a restored copy is of,
+whose time stays too: AIO's nightly job
 (Containers/mastercontainer/daily-backup.sh) then keeps the containers on the release's pins, and the suite app
 updates the store's apps (aps/suite/lib/BackgroundJob/UpdateStoreApps.php)."""
 
@@ -67,7 +68,7 @@ def remote(ssh):
 
 
 def held_destination(suite, upgrade):
-    """At an upgrade, the backup destination AIO holds, which its page owns since «Listo»; None otherwise, and when AIO
+    """At an upgrade, the backup destination AIO holds, which «Administración de la suite» owns since «Listo»; None otherwise, and when AIO
     holds none."""
     return suite.backup_settings()[0] if upgrade else None
 
@@ -109,8 +110,9 @@ def finish(context):
         )
     except LookupError:
         return [BACKUP_GONE]
-    # a window an administrator moved stays
-    wanted = target, context.suite.backup_settings()[1] or BACKUP_TIME
-    context.suite.nightly_backup(wanted[1])
+    # a window an administrator moved stays, here or on the server a copy is of
+    night = context.night or {"time": BACKUP_TIME, "updates": True}
+    wanted = target, context.suite.backup_settings()[1] or night["time"]
+    context.suite.nightly_backup(wanted[1], night["updates"])
     held = context.suite.backup_settings()
     return [DIFFERS.format(*held, *wanted)] if held != wanted else None

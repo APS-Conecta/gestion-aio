@@ -1,0 +1,1 @@
+Administración: Después de cada noche, la suite revisa que todo haya quedado funcionando. Si algo falla, recibes un aviso en Nextcloud que dice qué pasa y qué hacer; por ejemplo, si no se pudo descargar la actualización. Si todo está bien, no recibes nada.
