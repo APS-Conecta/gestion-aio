@@ -92,8 +92,12 @@ while docker ps --format "{{.Names}}" | grep -q "^nextcloud-aio-borgbackup$"; do
     sleep 30
 done
 # APS: lost-card.sh, after a boot, and the repair command stop and start the suite too: the night goes on when they are
-# done, and they leave the suite to it
-take_suite
+# done, and they leave the suite to it; no night while the command goes back to the release before
+if ! take_suite; then
+    echo "The server is going back to the release before its last update. Exiting..."
+    rm -f "/mnt/docker-aio-config/data/daily_backup_running"
+    exit 0
+fi
 
 # APS: the night that goes on in a new mastercontainer began when the first one said
 if [ "$CHECK_BACKUP" != 1 ] && { [ "$BACKED_UP" != 1 ] || [ ! -f "$NIGHT_STATE" ]; }; then
@@ -113,10 +117,7 @@ fi
 # Execute the backup itself and some related tasks (also stops the containers)
 export BACKUP_FAILED=''
 if [ "$DAILY_BACKUP" = 1 ] && [ "$BACKED_UP" != 1 ]; then
-    # APS: a suite the last update left down, and which answers by now on that update's images, has ended it
-    if [ -n "$(recorded updating)" ] && ! on_recorded_images && read_suite && suite_answers; then
-        update_ended
-    fi
+    end_update_when_back # APS
     make_room # APS
     echo "Creating daily backup..."
     su-exec www-data php /var/www/docker-aio/php/src/Cron/CreateBackup.php || BACKUP_FAILED=1
