@@ -30,8 +30,8 @@ const SAME_DISK = 'La copia de seguridad queda en el mismo disco que los archivo
  * @param place
  */
 function KEPT_BACKUP(place) {
-	return `La actualización mantiene la copia de seguridad diaria en ${place}, donde AIO `
-		+ 'la guarda; su destino se cambia en la página de AIO, como explica el manual.'
+	return `La actualización mantiene la copia de seguridad de cada noche en ${place}, donde AIO `
+		+ 'la guarda; su destino se cambia en «Administración de la suite».'
 }
 const AI = 'Instala el motor de IA en este servidor con el modelo que se ajuste a este servidor, el modelo de voz '
 	+ 'cuando la memoria lo permite, el conector de Nextcloud y la aplicación «IA», que revisa documentos y escribe '
@@ -731,7 +731,9 @@ async function copias() {
 	try {
 		const { disks, folder, files } = await api('GET', '/api/copies')
 		$('copies-disks').replaceChildren(...disks.map((disk) => placeRow('copies', disk.id, diskName(disk), disk, false)))
-		$('copies-folder').value ||= folder
+		if (document.activeElement !== $('copies-folder')) { // it would join the path being typed
+			$('copies-folder').value ||= folder
+		}
 		const { restore } = await api('GET', '/api/state')
 		const kept = restore?.files
 		$('copies-back').hidden = Boolean(kept)
@@ -1140,6 +1142,7 @@ async function listo(name, sheetPending) {
 		$('listo-title').textContent = 'Falta la hoja de recuperación'
 	}
 	show('listo')
+	$('accounts-review').hidden = !(restored && sheetPending)
 	$('suite-address').textContent = `https://${name}`
 	$('suite-address').href = `https://${name}`
 	for (const link of document.querySelectorAll('.step-link')) {

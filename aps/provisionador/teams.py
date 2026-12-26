@@ -32,11 +32,14 @@ CARGO_ACCOUNTS = "cargo-accounts"
 SERVICE_USERS = ("ia-lectura", "ia-grabaciones")
 # The groups every establishment has, by id: each one's name, {type} the centre's DEIS type, and a cargo's category,
 # whose group its holders also join. The Suite app, whose groups step makes them (0011-groups), carries the file.
-FIXED = json.loads(
-    (Path(__file__).resolve().parents[1] / "suite/lib/groups.json").read_text(
-        encoding="utf-8"
-    )
+CARRIED = (
+    Path(__file__).resolve().parents[1] / "suite/lib"
 )  # aps/suite, or suite/ in the bundle
+FIXED = json.loads((CARRIED / "groups.json").read_text(encoding="utf-8"))
+# The group folders but the Intranet, each group's permissions in them as Groupfolders' words: the fixed ones by mount
+# point, what each declared team's grants, and that of each optional app that has one. The Suite app, whose folders step
+# makes them (0018-team-folders), carries the file.
+FOLDERS = json.loads((CARRIED / "folders.json").read_text(encoding="utf-8"))
 # The cargos, in category order: each one's name and category.
 ROLES = {
     group: (fixed["name"], fixed["category"])
@@ -59,7 +62,7 @@ BITS = {
     "delete": 8,
     "share": 16,
 }  # each word's permissions, as Groupfolders lists them
-SHARED = {STAFF: MANAGE}  # a shared folder's grants: every staff member manages it
+SHARED = FOLDERS["team"]  # a shared folder's grants: every staff member manages it
 PROTOCOLS = (
     "Protocolos y normativa"  # the folder of the establishment's protocols and rules
 )
@@ -70,45 +73,25 @@ UNITS = (
     "OIRS",
     "Estadística-REM",
 )  # the unidades «Equipos» starts with, until the operator edits them
-PRIVATE = (
-    "Dirección",
-    "Subdirección",
-)  # the fixed private unidades, whose folders only the directorate's cargos manage and see
+# The fixed private unidades, whose folders only the directorate's cargos manage and see, in the order of POSITIONS,
+# which `zip(PRIVATE, POSITIONS)` needs.
+PRIVATE = tuple(
+    mount.removeprefix("Unidades/")
+    for mount in FOLDERS["fixed"]
+    if mount.startswith("Unidades/")
+)
 RESERVED = (
     *PRIVATE,
     "Recursos Humanos",
 )  # the unidades no declaration may take: the fixed ones and the optional app's
-DIRECTORATE = dict.fromkeys(
-    (
-        "role-director-cesfam",
-        "role-subdirector-jefe-tecnico",
-        "role-secretario-direccion",
-    ),
-    MANAGE,
-)
-# The folder of an optional app that keeps the folder's groups itself, by the app's id: the install creates it with
+DIRECTORATE = FOLDERS["fixed"]["Unidades/Dirección"]  # its cargos, by their group
+# The folder of an optional app that keeps the folder's groups itself, by the app's id: the Suite app makes it with
 # these grants only when the operator ticked the app, and leaves its groups to the app from then on. «Recursos Humanos»
 # gives its restricted folder to HR's cargo group and its Overview groups, and «IA» knows the folder by this exact mount
-# point. The app shows the Secretario/a de Dirección their own record only, so the install does not give them the folder.
+# point. The app shows the Secretario/a de Dirección their own record only, so the folder is not theirs either.
 # Estadística finds «REM» by its mount point too: all staff read it, and SOME, who coordinates the REM, reads, writes
 # and deletes in it without sharing it.
-APP_FOLDERS = {
-    "recursos_humanos": (
-        "Unidades/Recursos Humanos",
-        dict.fromkeys(
-            (
-                "role-director-cesfam",
-                "role-subdirector-jefe-tecnico",
-                "role-recursos-humanos",
-            ),
-            MANAGE,
-        ),
-    ),
-    "estadistica": (
-        "REM",
-        {STAFF: ("read",), "role-jefe-some": ("read", "write", "delete")},
-    ),
-}
+APP_FOLDERS = FOLDERS["apps"]
 # The positions every establishment has, whatever its unidades: username, name and role.
 POSITIONS = (
     ("director", "Director/a de {type}", "role-director-cesfam"),
@@ -264,14 +247,13 @@ def folders(teams):
     member manages the protocols folder and each declared team's folder — sector, program or unidad — and the fixed
     private unidades' only the directorate's cargos, which nobody else sees."""
     return {
-        PROTOCOLS: SHARED,
-        **{unidad_folder(unit): DIRECTORATE for unit in PRIVATE},
+        **FOLDERS["fixed"],
         **{team["folder"]: SHARED for team in teams},
     }
 
 
 def app_folders(optional):
-    """The folders of the ticked optional apps, by mount point, with the grants the install gives each as it creates
+    """The folders of the ticked optional apps, by mount point, with the grants the Suite app gives each as it makes
     it."""
     return dict(folder for app, folder in APP_FOLDERS.items() if app in optional)
 

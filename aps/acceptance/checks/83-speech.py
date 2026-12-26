@@ -6,9 +6,9 @@ and the server has the model's floor of memory or more — the Provisionador's s
 below with the reason in the install summary — and, up, it runs the digest the release pins in images.lock. It answers
 Spanish through the connector's speech address, as integration_openai reaches it: the Chilean Spanish question the
 Speech model image's own checks use, sent the way the connector sends it (named file.mp3 with audio/mpeg), comes back
-with words. The image itself names how many threads it serves with, half the machine's cores at most four. The suite
-runs a second TaskProcessing worker beside AIO's own, and the container mounts no volume, so nothing of it reaches a
-backup."""
+with words. The image itself names how many threads it serves with, half the machine's cores at most four, and the
+device it runs on, the same in its log and in its model list. The suite runs a second TaskProcessing worker beside
+AIO's own, and the container mounts no volume, so nothing of it reaches a backup."""
 
 import base64
 import json
@@ -24,6 +24,10 @@ from steps.local_ai import APP, SPEECH_MEMORY_GIB, SPEECH_MODEL
 CONTAINER = "nextcloud-aio-speech"
 SAMPLE = REPO / "aps" / "images" / "speech" / "fixtures" / "chilean-question.wav"
 ANSWER = "/tmp/chilean-answer.json"
+DEVICES = {  # the line the image prints for each device its model list names
+    "gpu": "Speech runs on the graphics card:",
+    "cpu": "Speech runs on the processor:",
+}
 THREADED = (
     "Speech model ready on port"  # the line the image prints once its model is loaded
 )
@@ -113,11 +117,17 @@ print(
     f"{answer['duration']} s of audio"
 )
 
-ready = [
-    line
-    for line in machine(f"sudo docker logs {CONTAINER}").splitlines()
-    if THREADED in line
-]
+log = machine(f"sudo docker logs {CONTAINER}").splitlines()
+listed = json.loads(machine(f"{NEXTCLOUD} curl -fsS --max-time 60 {address}/models"))
+device = listed["data"][0].get("device")
+where = [line for line in log if line.startswith(tuple(DEVICES.values()))]
+if not where or not where[-1].startswith(DEVICES.get(device, "no such device")):
+    sys.exit(
+        f"{CONTAINER}'s model list names the device {device!r}, and its log says: {where}"
+    )
+print(f"{CONTAINER}'s model list names the device {device!r}: {where[-1]}")
+
+ready = [line for line in log if THREADED in line]
 cap = max(1, min(4, server["cpus"] // 2))
 if not ready or f"with {cap} threads" not in ready[-1]:
     sys.exit(
