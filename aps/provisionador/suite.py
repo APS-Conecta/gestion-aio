@@ -206,10 +206,6 @@ GITHUB_LIMITED = (
     "GitHub limitó las consultas de este servidor al pedir {}. Presiona «Reintentar» en una hora; si "
     "vuelve a ocurrir, contacta a APS Conecta."
 )
-SEED_FAILED = (
-    "Nextcloud no pudo recibir las páginas de la Intranet. Presiona «Reintentar»; si vuelve a ocurrir, "
-    "contacta a APS Conecta."
-)
 GROUP_ADMIN_FAILED = (
     "Nextcloud no pudo revisar ni asignar los administradores de grupo de las cuentas de cargo. "
     "Presiona «Reintentar»; si vuelve a ocurrir, contacta a APS Conecta."
@@ -528,14 +524,14 @@ $config->deleteDailyBackupTime();
 
 
 # AIO's nightly backup's time, from stdin's JSON, set as its page sets it, with the success notification and the
-# automatic updates on, unless an administrator paused them.
+# automatic updates on, unless an administrator paused them or, when AIO held no time, the JSON says they were.
 NIGHTLY_BACKUP = r"""
 ini_set('display_errors', 'stderr');
 require '/var/www/docker-aio/php/vendor/autoload.php';
 $in = json_decode(stream_get_contents(STDIN), true, 4, JSON_THROW_ON_ERROR);
 $settings = \AIO\DependencyInjection::GetContainer()->get(\AIO\Data\ConfigurationManager::class);
-// AIO holds the switch with the backup's time: without one nobody has paused the updates yet.
-$settings->setDailyBackupTime($in['time'], $settings->getDailyBackupTime() === '' || $settings->areAutomaticUpdatesEnabled(), true);
+// AIO holds the switch with the backup's time: without one nobody has paused the updates here yet.
+$settings->setDailyBackupTime($in['time'], $settings->getDailyBackupTime() === '' ? $in['updates'] : $settings->areAutomaticUpdatesEnabled(), true);
 """
 
 
@@ -551,9 +547,9 @@ echo \AIO\DependencyInjection::GetContainer()->get(\AIO\Data\ConfigurationManage
 
 # «IA»'s switch of its community containers (community-containers/ollama, speech and reader),
 # from the JSON object on stdin: on, the named container joins AIO's community containers — with AIO's NVIDIA switch
-# as the GPU found asks and its memory cap among AIO's secrets when it takes one — and AIO's own code recreates and
-# starts it, as AIO's start does; off, it stops, AIO removes it, keeping its volume, and it leaves the list. AIO's
-# start, every night too, then starts it with the suite only while it is listed.
+# as the GPU found asks and the settings its definition takes, such as its memory cap, among AIO's secrets — and AIO's
+# own code recreates and starts it, as AIO's start does; off, it stops, AIO removes it, keeping its volume, and it
+# leaves the list. AIO's start, every night too, then starts it with the suite only while it is listed.
 SWITCH_CONTAINER = r"""
 ini_set('display_errors', 'stderr');
 require '/var/www/docker-aio/php/vendor/autoload.php';
@@ -584,10 +580,10 @@ if (!$in['on']) {
     $config->aioCommunityContainers = $others;
     exit(0);
 }
-if (isset($in['memory'])) {
-    (function (string $secret, string $memory): void {
-        $this->set('secrets', array_merge($this->get('secrets', []), [$secret => $memory]));
-    })->call($config, strtoupper($name) . '_MEMORY_LIMIT', $in['memory']);
+if (isset($in['secrets'])) {
+    (function (array $secrets): void {
+        $this->set('secrets', array_merge($this->get('secrets', []), $secrets));
+    })->call($config, $in['secrets']);
 }
 $config->aioCommunityContainers = [...$others, $name];
 foreach ([...$fetcher->GetContainerById($id)->dependsOn, $id] as $part) {
@@ -631,27 +627,6 @@ php /var/www/html/occ --no-ansi user:info "$1" > /dev/null 2>&1 && exit 0
 OC_PASS=$(cat)
 export OC_PASS
 php /var/www/html/occ --no-ansi --no-interaction user:add --password-from-env --display-name="$2" "$1" > /dev/null
-"""
-
-
-# In the Nextcloud container, the group folder $1's missing files, from the JSON object on stdin that holds each file's
-# text by its path in the group folder; whatever the folder holds stays. Groupfolders then scans the folder, so
-# Nextcloud lists what was added.
-SEED = r"""
-set -eu
-files="$(php /var/www/html/occ --no-ansi config:system:get datadirectory)/__groupfolders/$1/files"
-php -r '
-foreach (json_decode(stream_get_contents(STDIN), true, 3, JSON_THROW_ON_ERROR) as $path => $text) {
-    $target = $argv[1] . "/" . $path;
-    $folder = dirname($target);
-    if (in_array("..", explode("/", $path), true) || !(is_dir($folder) || mkdir($folder, 0755, true))) {
-        exit(1);
-    }
-    if (!file_exists($target) && file_put_contents($target, $text) === false) {
-        exit(1);
-    }
-}' -- "$files"
-php /var/www/html/occ --no-ansi groupfolders:scan "$1" > /dev/null
 """
 
 
@@ -1116,16 +1091,6 @@ class Suite:
             )
         )
 
-    def seed(self, folder, files):
-        """The group folder holds each of the files it does not hold yet: their text by their path in it. What it holds
-        stays as staff left it."""
-        self.execute(
-            NEXTCLOUD,
-            ("sh", "-c", SEED, "sh", str(folder)),
-            json.dumps(files),
-            SEED_FAILED,
-        )
-
     def secrets(self):
         """AIO's passphrase, the first password of the suite's administrator, `admin`, and the backup's encryption
         password, as AIO keeps them here; without the last, Unreachable."""
@@ -1467,15 +1432,21 @@ class Suite:
         )
 
     def switch_ollama(self, settings):
-        """«IA»'s container on, with these settings, the vendor of the GPU found ("gpu") and the memory cap
-        ("memory_gib"), or, with None, off: it stops and AIO no longer runs it, and its volume, with the models, stays.
+        """«IA»'s container on, with these settings, the vendor of the GPU found ("gpu"), the memory cap
+        ("memory_gib") and how many models it keeps loaded ("loaded"), or, with None, off: it stops and AIO no longer
+        runs it, and its volume, with the models, stays.
         AIO's own code pulls its pinned image, which can take minutes."""
         on = settings is not None
         self._switch_container(
             "ollama",
             on,
             nvidia=on and settings["gpu"] == "nvidia",
-            memory=str(settings["memory_gib"] * 2**30) if on else "",
+            secrets={
+                "OLLAMA_MEMORY_LIMIT": str(settings["memory_gib"] * 2**30),
+                "OLLAMA_MAX_LOADED_MODELS": str(settings["loaded"]),
+            }
+            if on
+            else {},
         )
 
     def switch_speech(self, settings):
@@ -1487,7 +1458,9 @@ class Suite:
         self._switch_container(
             "speech",
             on,
-            memory=str(settings["memory_gib"] * 2**30) if on else "",
+            secrets={"SPEECH_MEMORY_LIMIT": str(settings["memory_gib"] * 2**30)}
+            if on
+            else {},
         )
 
     def switch_reader(self, on):
@@ -1649,25 +1622,30 @@ class Suite:
             volumes=(BORG_HOME,),
         )
 
-    def nightly_backup(self, time):
+    def nightly_backup(self, time, updates=True):
         """AIO's backup daily at the time (UTC), with its success notification and its automatic updates on, unless an
         administrator paused them: AIO's nightly job then stops the suite for the backup, restarts the containers on the
         pins the release holds, and the suite app updates the store's apps, so security fixes reach the suite between
-        releases. Set through AIO's own code, as `back_up`."""
-        self.mastercontainer(
-            "php", "-r", NIGHTLY_BACKUP, stdin=json.dumps({"time": time})
-        )
+        releases. `updates` counts only while AIO holds no time. Set through AIO's own code, as `back_up`."""
+        asked = json.dumps({"time": time, "updates": updates})
+        self.mastercontainer("php", "-r", NIGHTLY_BACKUP, stdin=asked)
+
+    def night(self):
+        """AIO's nightly backup time (UTC) and whether its updates are on; None without a daily backup, with no file."""
+        held = self.mastercontainer(
+            "sh", "-c", f"[ ! -e {AIO_BACKUP_TIME} ] || cat {AIO_BACKUP_TIME}"
+        ).splitlines()
+        on = "automaticUpdatesAreNotEnabled" not in held
+        return {"time": held[0], "updates": on} if held else None
 
     def backup_settings(self):
         """Where AIO's nightly backup goes, a folder or a remote repository, and at what time (UTC), as AIO holds
         them; no time without a daily backup, which has no file."""
         config = json.loads(self.mastercontainer("cat", AIO_CONFIG))
-        time = self.mastercontainer(
-            "sh", "-c", f"[ ! -e {AIO_BACKUP_TIME} ] || cat {AIO_BACKUP_TIME}"
-        ).splitlines()
+        night = self.night()
         return config.get("borg_backup_host_location") or config.get(
             "borg_remote_repo"
-        ), time[0] if time else None
+        ), night and night["time"]
 
     def ssh_key(self):
         """AIO's public key for remote backups, made first when AIO has none, as AIO's backup script makes it: in the
@@ -2100,7 +2078,7 @@ class FakeSuite:
     def __init__(self):
         self.in_use = set()  # DEIS codes whose name another installation holds
         # Calls in an outage: the name service's "claim", "release" and "address", "aio" (the mastercontainer), "nextcloud"
-        # (Nextcloud's container) and "steps" (Nextcloud's pending steps of the Suite app).
+        # (Nextcloud's container), "steps" (Nextcloud's pending steps of the Suite app) and "site" (IntraVox's site command).
         self.down = set()
         self.failed_steps = []  # the suite app's sentence for each of its steps that fails
         self.failed_apps = []  # its sentence for the apps its apps step could not install
@@ -2121,10 +2099,11 @@ class FakeSuite:
             "admin": {"name": "admin", "members": {"admin"}}
         }  # each group, by its id: its name and members
         self.sub_admins = {}  # each group admin's groups, by its username: Nextcloud's sub-admins
-        self.group_folders = {}  # by id: each group folder's mount point, its groups' permissions and its seeded files
+        self.group_folders = {}  # by id: each group folder's mount point and its groups' permissions
         self.intravox_provisioned = (
             False  # whether IntraVox's setup ran to the end once
         )
+        self.sites = []  # the facts of each run of IntraVox's site command
         self.answering = True  # whether the suite's reverse proxy answers at its name
         self.machine = {
             "cpus": 2,
@@ -2182,6 +2161,7 @@ class FakeSuite:
         self.copies_folders = {}  # the folder with the copies on each place that has one, by its path or its disk's id
         self.viewed = []  # the places looked at for copies, in turn
         self.copies_key = "clave-de-las-copias"  # what opens them
+        self.copied_night = {"time": "06:00", "updates": True}  # `night` as they had it
         self.copies = {
             "archives": 0,
             "copies": [],
@@ -2438,12 +2418,15 @@ class FakeSuite:
             self.repository = destination
         self.backup = (destination, self.backup and self.backup[1])
 
-    def nightly_backup(self, time):
+    def nightly_backup(self, time, updates=True):
         self._outage_guard()
         self.backup, self.automatic_updates = (
             ((self.backup or (None, None))[0], time),
-            self.automatic_updates is not False,
+            updates if self.automatic_updates is None else self.automatic_updates,
         )
+
+    def night(self):
+        return self.copied_night
 
     def backup_settings(self):
         self._outage_guard()
@@ -2552,7 +2535,7 @@ class FakeSuite:
         self._outage_guard("nextcloud")
         self.commands.append(args)
         if args[0].split(":")[0] in ("group", "groupfolders", "intravox"):
-            return self._teams(*args)
+            return self._teams(*args, stdin=stdin)
         if args[0].startswith("user:"):
             return self._users(*args)
         if args == ("config:list",):
@@ -2668,9 +2651,9 @@ class FakeSuite:
             "backup_password": self.backup_password,
         }
 
-    def _teams(self, command, *args):
-        """occ's groups, Groupfolders' folders and IntraVox's setup, as the «Equipos» steps run them. An app's commands
-        fail while it is not enabled, as occ does not know them then."""
+    def _teams(self, command, *args, stdin=""):
+        """occ's groups, Groupfolders' folders and IntraVox's setup and site command, as the «Equipos» steps run them.
+        An app's commands fail while it is not enabled, as occ does not know them then."""
         failed = Unreachable(OCC_FAILED.format(" ".join((command, *args))))
         app = command.split(":")[0]
         if app != "group" and not self._on(app):
@@ -2729,18 +2712,16 @@ class FakeSuite:
             ):  # once provisioned, a folder's groups are the administrator's
                 self.group_folders[mounts[mount]]["groups"].update(self.INTRAVOX_GRANTS)
             self.intravox_provisioned = True
-        elif (command, args) == (
-            "intravox:reindex",
-            (),
-        ):  # as Nextcloud's admin, whom the admin group's grant lets read
+        elif (command, args) == ("intravox:site", ("/dev/stdin",)):
+            # as Nextcloud's admin, whom the admin group's grant lets write
             mount = self.apps[app].get("groupfolder_name", "IntraVox")
+            granted = self.group_folders.get(mounts.get(mount), {}).get("groups", {})
             if (
-                not self.group_folders.get(mounts.get(mount), {})
-                .get("groups", {})
-                .get("admin", 0)
-                & 1
+                "site" in self.down
+                or granted.get("admin") != self.INTRAVOX_GRANTS["admin"]
             ):
                 raise failed
+            self.sites.append(json.loads(stdin))
         else:
             raise AssertionError(f"the fake suite runs no occ {(command, *args)}")
         return ""
@@ -2798,7 +2779,7 @@ class FakeSuite:
         id_ = (
             max(self.group_folders, default=0) + 1
         )  # as Groupfolders numbers them: a deleted folder's id stays unused
-        self.group_folders[id_] = {"mount": mount, "groups": groups, "files": {}}
+        self.group_folders[id_] = {"mount": mount, "groups": groups}
         return id_
 
     def add_user(self, user, name, password):
@@ -2818,9 +2799,3 @@ class FakeSuite:
     def group_admins(self):
         self._outage_guard("nextcloud")
         return {user: sorted(groups) for user, groups in self.sub_admins.items()}
-
-    def seed(self, folder, files):
-        self._outage_guard("nextcloud")
-        held = self.group_folders[folder]["files"]
-        for path, text in files.items():
-            held.setdefault(path, text)

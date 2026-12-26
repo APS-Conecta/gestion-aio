@@ -303,7 +303,8 @@ head = start(5) + record(0xE0, bytes(20)) + record(0xFC, struct.pack("<IIHB", 1,
 sheet = record(0x85, struct.pack("<IHBB", len(head) + 60 * 13 + 4, 0, 1, 0) + b"A")
 cells = b"".join(record(0xFD, struct.pack("<HHHI", n // 200, n % 200, 0, 0)) for n in range(3700))
 blank = random.Random(1).randbytes(4_000_000).translate(b" \n" * 128)
-files["expande.zip"] = zipped({"blanco.txt": blank, "expande.xls": ole({"Workbook": head + sheet * 60 + record(0x0A, b"") + start(0x10) + cells + record(0x0A, b"")}), "carta.txt": "hola"})
+files["expande.xls"] = ole({"Workbook": head + sheet * 60 + record(0x0A, b"") + start(0x10) + cells + record(0x0A, b"")})
+files["expande.zip"] = zipped({"blanco.txt": blank, "expande.xls": files["expande.xls"], "carta.txt": "hola"})
 out = io.BytesIO()
 with zipfile.ZipFile(out, "w") as archive:  # its second name, in Unicode, as some programs for Windows write it
     name = "Área – final.txt".encode()
@@ -348,6 +349,12 @@ for reach in (lambda: socket.create_connection(("1.1.1.1", 443), 3), lambda: soc
     except OSError:
         print("refused")
 print(open("/proc/net/dev").read().count(":"))
+"""
+# Runs inside the parser until a process there says the kernel may end it first; the parser ends it with the job.
+YIELDS = """
+while :; do
+  for file in /proc/[0-9]*/oom_score_adj; do read -r score < $file && [ "$score" = 1000 ] && exit; done
+done 2> /dev/null
 """
 
 
@@ -420,6 +427,11 @@ class Reader:
         """The most memory the parser took, in MiB."""
         found = docker("exec", self.parser, "cat", "/sys/fs/cgroup/memory.peak")
         return int(found) // 1024**2
+
+    def killed(self):
+        """How many of the parser's processes the kernel ended for memory."""
+        found = docker("exec", self.parser, "cat", "/sys/fs/cgroup/memory.events")
+        return dict(line.split() for line in found.decode().splitlines())["oom_kill"]
 
     def close(self):
         subprocess.run(
@@ -538,10 +550,26 @@ class Files(unittest.TestCase):
     def test_a_workbook_that_fills_the_memory_leaves_those_beside_it(self):
         reader = Reader(parser="256m")
         self.addCleanup(reader.close)
+        yields = subprocess.Popen(["docker", "exec", reader.parser, "sh", "-c", YIELDS])
         answer = reader.post("expande.zip", self.files["expande.zip"])[1]
+        places = [passage["place"] for passage in answer.get("passages", [])]
         self.assertEqual(
-            answer.get("passages"), [{"text": "hola", "place": "carta.txt, párrafo 1"}]
+            (None, ["carta.txt, párrafo 1"]), (answer.get("reason"), places)
         )
+        # The kernel can end a second process with the first, so none may bring it to that.
+        self.assertEqual("0", reader.killed())
+        self.assertEqual(0, yields.wait(60), "no process yields to the others")
+
+    def test_a_workbook_is_held_to_the_memory_left_when_there_is_a_cap(self):
+        for cap, name, reason in (
+            ("72m", "expande.xls", "too_large"),  # less is left than it must spare
+            ("0", "turnos.xls", None),  # docker's word for no cap
+        ):
+            with self.subTest(cap):
+                reader = Reader(parser=cap)
+                self.addCleanup(reader.close)
+                answer = reader.post(name, self.files[name])[1]
+                self.assertEqual((reason, "0"), (answer.get("reason"), reader.killed()))
 
     def test_scans_inside_a_zip_count_as_the_zip_s(self):
         self.assertEqual(
