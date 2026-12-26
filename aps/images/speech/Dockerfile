@@ -1,9 +1,8 @@
 # SPDX-FileCopyrightText: 2026 APS Conecta
 # SPDX-License-Identifier: AGPL-3.0-or-later
-# The Speech model image: speech.py serves Parakeet Ultra (transcribe.cpp) on the CPU. Every command runs in the fetch
-# stage on the build machine, so one build makes linux/amd64 and linux/arm64 without emulation: the model's file is the
-# same for both, and pip takes the target's wheels. The build fails unless the model's file and every wheel match their
-# checksums.
+# The Speech model image: speech.py serves Parakeet Ultra (transcribe.cpp) on the processor or on a graphics card of any
+# brand. The model's file and the wheels are fetched on the build machine, and the build fails unless each matches its
+# checksum; Debian's packages are installed on the target, so arm64 needs an emulator or an arm64 builder.
 FROM --platform=$BUILDPLATFORM python:3.13-slim@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7 AS fetch
 ARG TARGETARCH
 # The model's file from one commit of handy-computer's Hugging Face repository, which never changes as an asset can.
@@ -18,13 +17,22 @@ RUN set -eux; \
         -r /tmp/requirements.txt
 
 FROM python:3.13-slim@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7
+# Vulkan with Mesa's free drivers, for AMD's and Intel's cards. NVIDIA's driver is the server's own: the NVIDIA Container
+# Toolkit mounts its Vulkan part because of the variable, and it opens libEGL and libXext.
+RUN set -eux; \
+    apt-get update; \
+    apt-get install -y --no-install-recommends libegl1 libvulkan1 libxext6 mesa-vulkan-drivers; \
+    rm -rf /var/lib/apt/lists/*
+ENV NVIDIA_DRIVER_CAPABILITIES=graphics
 COPY --from=fetch /opt/packages /usr/local/lib/python3.13/site-packages
 COPY --from=fetch /opt/parakeet /opt/parakeet
 # The model's licence, CC-BY-4.0, with the credits it asks for, and the licences of the libraries PyAV's wheel bundles,
 # which it does not carry. Every other part's are in its wheel's dist-info.
 COPY MODEL-LICENSE /usr/share/doc/parakeet/
 COPY PYAV-LICENSES /usr/share/doc/pyav/
-COPY speech.py /opt/speech/
+# The recordings of the check at start, each with its credit and licence beside it.
+COPY fixtures/chilean-exercise.wav fixtures/chilean-exercise.wav.license \
+    fixtures/chilean-question.wav fixtures/chilean-question.wav.license speech.py /opt/speech/
 USER 65534:65534
 EXPOSE 8000
 ENTRYPOINT ["python3", "/opt/speech/speech.py"]

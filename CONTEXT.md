@@ -277,8 +277,9 @@ builds with this server's CPUs as its thread count.
 
 **Speech model** (modelo de voz):
 Parakeet Ultra (8-bit), NVIDIA's Parakeet TDT 0.6B v3 as Moondream trained it further, the suite's one speech-to-text
-model, served on the CPU by our own image (`aps/images/speech`), which each Suite release builds for amd64 and arm64
-and pins by digest. «IA» runs it as our «speech» community container beside Ollama, on a server with 14 GiB of memory or
+model, served by our own image (`aps/images/speech`), which each Suite release builds for amd64 and arm64 and pins by
+digest. It runs on the server's dedicated GPU, of any brand, while it passes a check at start, and otherwise on the
+processor (ADR 0004). «IA» runs it as our «speech» community container beside Ollama, on a server with 14 GiB of memory or
 more; below that the step skips it and the install summary says why.
 
 **Reader** (lector):
