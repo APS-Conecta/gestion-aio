@@ -14,8 +14,6 @@
   provisionador.py upgrade stop the suite and set every install step but an owned one to run again
                            (the bootstrap's upgrade of an installed server to this release; the
                            restarted Provisionador then resumes the install by itself)
-  provisionador.py update-apps update the store's apps through Nextcloud's own command, waiting out
-                           AIO's backup window (the host's timer, nightly after it)
   provisionador.py fit-model change «IA»'s Model when only a graphics card the server lost could hold it
                            (the host's unit, at each boot)
 
@@ -50,6 +48,7 @@ from types import SimpleNamespace
 from typing import ClassVar
 from urllib.parse import parse_qs
 
+import apps
 import copies
 import disks
 import recovery
@@ -57,8 +56,8 @@ import runner
 import spreadsheet
 import teams
 import tunnel
-from steps import apps, components, local_ai, passwords, people, start, storage
 from steps import backups as steps_backups
+from steps import components, local_ai, passwords, people, start, storage
 from suite import RemoteRefusal, Restored, Suite, Taken, Unreachable
 
 import brand
@@ -661,6 +660,7 @@ class Provisionador:
         def look(place, key):
             opened = copies.opened(self.suite, *place, key)
             row = self.register.by_code.get(opened.pop("code"))
+            del opened["version"]  # of no copy in particular: none is chosen yet
             return 200, {**opened, "centre": row and deis.establishment(row)}
 
         return self.at_copies(body, look)
@@ -734,8 +734,8 @@ class Provisionador:
         disk's id, "lost": true, the operator's word that everything after the copy goes}: AIO restores the copy in the
         background, and GET /api/state follows it. Nothing begins unless the files disk is the server's, may hold the
         files, has room for the copy and is not on the drive that holds the copies; nor for copies whose address this
-        wizard's name service would not give back. A restore that was cut is asked again the same way, on the disk it
-        began to write."""
+        wizard's name service would not give back, or a copy whose Nextcloud this release cannot carry on. A restore that
+        was cut is asked again the same way, on the disk it began to write."""
         if body.get("lost") is not True:
             return 400, {"error": copies.CONFIRM_LOST}
         archive, chosen = body.get("archive"), body.get("files")
@@ -768,10 +768,12 @@ class Provisionador:
                 raise copies.Unopened(
                     copies.KEEP_DISK.format(storage.disk_name(by_id[before["files"]]))
                 )
-            opened = copies.opened(self.suite, *place, key)
+            named = isinstance(archive, str) and copies.NAME.fullmatch(archive)
+            opened = copies.opened(self.suite, *place, key, archive if named else "")
             copy = next((c for c in opened["copies"] if c["archive"] == archive), None)
             if copy is None:
                 raise copies.Unopened(copies.NOT_LISTED)
+            copies.carried_on(opened["version"])
             row = self.register.by_code.get(opened["code"])
             if row is None or self.name(opened["code"]) != opened["address"]:
                 raise copies.Unopened(copies.NOT_OURS.format(opened["address"]))
@@ -1517,27 +1519,6 @@ def release(state, suite):
     return 0
 
 
-def update_apps(suite, wait, retry=30):
-    """The nightly update of the manifest's store apps (steps/apps.py), as the host's timer runs it after AIO's
-    backup window: while the suite is down, as it is while AIO's nightly job backs it up and restarts its containers,
-    it waits `wait` seconds, asking again every `retry` seconds. An own or fork app is never updated from the store:
-    it comes from the image at its pin in aps/pins.json, on install and on an upgrade, whatever upstream publishes —
-    so only the store's apps come here, and the store gate (aps/gates/store.py) guards every id of ours (own, fork and
-    «IA») against its pin. Returns the exit code; what Nextcloud printed, naming each app it updated, goes to the
-    journal."""
-    deadline = time.monotonic() + wait
-    while True:
-        try:
-            if printed := suite.update_apps(apps.STORE):
-                print(printed)
-            return 0
-        except Unreachable as outage:
-            if time.monotonic() > deadline:
-                print(outage, file=sys.stderr)
-                return 1
-            time.sleep(retry)
-
-
 def fit_model(suite, retry=60):
     """At the server's boot, «IA» is left with a Model this server can run (steps/local_ai.py): asked again every
     `retry` seconds, with no limit, while the suite starts, is down or has no internet for a download."""
@@ -1605,15 +1586,7 @@ def main(argv=None):
     )
     parser.add_argument(
         "command",
-        choices=(
-            "serve",
-            "link",
-            "publish",
-            "release",
-            "upgrade",
-            "update-apps",
-            "fit-model",
-        ),
+        choices=("serve", "link", "publish", "release", "upgrade", "fit-model"),
     )
     parser.add_argument(
         "--state",
@@ -1629,8 +1602,6 @@ def main(argv=None):
         return publish(Suite(SERVICES))
     if args.command == "release":
         return release(State(args.state), Suite(SERVICES))
-    if args.command == "update-apps":
-        return update_apps(Suite(SERVICES), 60 * 60)
     if args.command == "fit-model":
         return fit_model(Suite(SERVICES))
     if args.command == "upgrade":

@@ -1,0 +1,1 @@
+Administración: El asistente restaura también las copias que hizo una versión anterior, y la suite queda en la versión instalada. Si la copia es de una versión con la que no puede seguir, lo dice antes de cambiar nada en el servidor y explica qué instalar primero.
