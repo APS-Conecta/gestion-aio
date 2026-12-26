@@ -1844,10 +1844,10 @@ class Suite:
             made += [AIO_CONFIG, f"{AIO_DATA}/backupsecret"]
         self.mastercontainer("rm", "-f", *made)
 
-    def read_copies(self, folder, key):
-        """Borg's own reading of the copies in the folder with their key (copies.READ): its exit code and what it
-        printed. On another computer Borg reads them over SSH with AIO's key; RemoteRefusal says why it does not reach
-        them."""
+    def read_copies(self, folder, key, chosen=""):
+        """Borg's own reading of the copies in the folder with their key (copies.READ), and of the `chosen` one's
+        version: its exit code and what it printed. On another computer Borg reads them over SSH with AIO's key;
+        RemoteRefusal says why it does not reach them."""
         remote = copies.elsewhere(folder)
         env = {"BORG_PASSPHRASE": key}
         if remote:
@@ -1857,7 +1857,7 @@ class Suite:
             repository = f"/copies/{copies.BORG}"
             options = ("--network", "none", "--volume", f"{folder}:/copies")
         run = self._borg_run(
-            copies.reading(repository),
+            copies.reading(repository, chosen),
             ("--name", READER, *options),
             env,
             copies.NOT_OPENED,
@@ -2137,7 +2137,13 @@ class FakeSuite:
         self.copies_folders = {}  # the folder with the copies on each place that has one, by its path or its disk's id
         self.viewed = []  # the places looked at for copies, in turn
         self.copies_key = "clave-de-las-copias"  # what opens them
-        self.copies = {"archives": 0, "copies": [], "address": None, "code": None}
+        self.copies = {
+            "archives": 0,
+            "copies": [],
+            "address": None,
+            "code": None,
+            "version": None,
+        }
         self.borg_code = 0  # how Borg's reading ends with the right key
         self.aio_tested = []  # each folder and key AIO's own test opened
         self.unwritable = set()  # backup destinations a file cannot be written to
@@ -2416,7 +2422,7 @@ class FakeSuite:
     def close_copies_view(self):
         self._outage_guard("copies-view")
 
-    def read_copies(self, folder, key):
+    def read_copies(self, folder, key, chosen=""):
         self._outage_guard()
         if copies.elsewhere(folder) and self.remote_answer:
             raise remote_refusal(self.remote_answer, folder)

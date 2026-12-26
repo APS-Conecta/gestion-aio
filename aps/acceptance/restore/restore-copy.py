@@ -45,12 +45,12 @@ def as_they_are():
 
 
 def pick(page):
-    """The copies looked for and the first server's one picked."""
+    """The copies looked for and the first server's newest one picked."""
     look_for_copies(page, BACKUP_FOLDER, KEY)
     expect(page.locator("#copies-status")).to_have_text(
-        "Se encontró 1 copia.", timeout=20 * MINUTE
+        notes.found(kept), timeout=20 * MINUTE
     )
-    page.check("#copies-list input")
+    page.locator("#copies-list input").first.check()
 
 
 def refused(page, reason):

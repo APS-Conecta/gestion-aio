@@ -10,7 +10,7 @@ import teams
 from suite import Unreachable
 
 import brand
-from steps import apps, components
+from steps import apps, components, folders
 
 NAME = "Pasos de la suite"
 NEEDS = ("start",)
@@ -62,12 +62,15 @@ def answers(context):
 def run(context):
     suite = context.suite
     if context.restored and not context.upgrade:
-        # «Equipos» did not ask for them: the copy brought them, as this step of the old server wrote them.
+        # «Equipos» did not ask for them: the copy brought them, as this step of the old server wrote them, or, from a
+        # release without the Suite app, by their folders alone.
         held = json.loads(
             suite.occ("config:app:get", "aps_suite", "teams", "--default-value=null")
         )
         if held is None:
-            return [NO_TEAMS]
+            held = teams.of_folders(folders.listed(suite))
+            if not held:
+                return [NO_TEAMS]
         context.adopt(
             [
                 {key: value for key, value in team.items() if key != "group"}

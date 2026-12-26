@@ -1969,6 +1969,7 @@ class ReleaseBundle(unittest.TestCase):
                 "bootstrap/install.sh",
                 "bootstrap/mastercontainer.sh",
                 "command/launcher.sh",
+                "suite/appinfo/info.xml",
                 "suite/lib/groups.json",
             },
             set(files),
@@ -2369,7 +2370,7 @@ class ReleaseWorkflowGate(unittest.TestCase):
 
     MOVE_CI = "  move-ci:\n"
     MOVE_CI_NEEDS = (
-        "    needs: [images, release, bootstrap, host-checks, speech, reader, certificate, acceptance, acceptance-restore]\n"
+        "    needs: [images, release, bootstrap, host-checks, speech, reader, certificate, acceptance, acceptance-restore, acceptance-restore-older]\n"
         "    if: github.event_name == 'schedule'\n"
     )
 
@@ -2380,14 +2381,16 @@ class ReleaseWorkflowGate(unittest.TestCase):
         self.assertEqual(text.count(':ci"'), job.count(':ci"'))
 
     def test_the_nightly_job_moving_ci_before_a_check_passed_fails_naming_it(self):
-        code, out = self.gate(
-            self.MOVE_CI_NEEDS,
-            self.MOVE_CI_NEEDS.replace(", acceptance-restore]", "]"),
-        )
-        self.assertEqual(code, 1, out)
-        self.assertIn(
-            "move-ci moves the ci channel without waiting for acceptance-restore", out
-        )
+        for check in ("acceptance-restore", "acceptance-restore-older"):
+            with self.subTest(check=check):
+                code, out = self.gate(
+                    self.MOVE_CI_NEEDS,
+                    re.sub(rf", {check}(?=[],])", "", self.MOVE_CI_NEEDS),
+                )
+                self.assertEqual(code, 1, out)
+                self.assertIn(
+                    f"move-ci moves the ci channel without waiting for {check}\n", out
+                )
 
     def test_the_nightly_job_moving_ci_whatever_the_checks_did_fails(self):
         code, out = self.gate(
@@ -2413,18 +2416,14 @@ class ReleaseWorkflowGate(unittest.TestCase):
                 )
 
     def test_a_check_of_the_nightly_build_that_passes_when_it_fails_fails(self):
-        for check, needs in (
-            (
-                "certificate",
-                "    needs: [images, release, certificate-turn]\n    if: inputs.version == '' #",
-            ),
-            (
-                "acceptance-restore",
-                "    needs: [images, release]\n    if: inputs.version == ''\n    permissions:",
-            ),
+        for check in (
+            "certificate",
+            "acceptance-restore",
+            "acceptance-restore-older",
         ):
             with self.subTest(check=check):
-                code, out = self.gate(needs, "    continue-on-error: true\n" + needs)
+                job = f"\n  {check}:\n"
+                code, out = self.gate(job, job + "    continue-on-error: true\n")
                 self.assertEqual(code, 1, out)
                 self.assertIn(f"{check} passes even when it fails", out)
 
@@ -2827,7 +2826,7 @@ class CiQueueGate(unittest.TestCase):
             {
                 ".github/workflows/aps-acceptance.yml": (
                     (
-                        "format('aps-acceptance-{0}-{1}', github.run_id, inputs.restore && 'restore' || 'acceptance')",
+                        "format('aps-acceptance-{0}-{1}', github.run_id, inputs.restore && (inputs.previous != '' && 'restore-older' || 'restore') || 'acceptance')",
                         "'aps-name-service-ci'",
                     ),
                 )
@@ -2839,19 +2838,24 @@ class CiQueueGate(unittest.TestCase):
             out,
         )
 
-    def test_the_restore_and_the_acceptance_of_one_run_wait_and_hold_turns_under_names_of_their_own(
+    def test_the_restores_and_the_acceptance_of_one_run_wait_and_hold_turns_under_names_of_their_own(
         self,
     ):
         """They run at once (#475): in one concurrency group the second would wait for the first, and under one
-        holder the first to end would give back the turn the other still needs."""
+        holder the first to end would give back the turn the other still needs. In one run-only channel the restored
+        server would install the release that the acceptance makes to fail."""
         workflow = (REPO / ".github" / "workflows" / "aps-acceptance.yml").read_text(
             encoding="utf-8"
         )
-        job = "inputs.restore && 'restore' || 'acceptance'"
+        job = "inputs.restore && (inputs.previous != '' && 'restore-older' || 'restore') || 'acceptance'"
         self.assertIn(
             f"format('aps-acceptance-{{0}}-{{1}}', github.run_id, {job})", workflow
         )
         self.assertIn(f"JOB: ${{{{ {job} }}}}", workflow)
+        self.assertIn(
+            "UPGRADE_CHANNEL: upgrade-${{ github.run_id }}-${{ github.run_attempt }}${{ inputs.restore && '-restore' || '' }}\n",
+            workflow,
+        )
         self.assertEqual(
             re.findall(r"queue\.sh (?:take|give) .*", workflow),
             [

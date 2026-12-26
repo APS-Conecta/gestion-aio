@@ -898,6 +898,7 @@ class Archive:
                     "size": 1000 + age,
                     "files": {
                         "nextcloud_aio_volumes/otro.json": {},
+                        copies.CODE: f"<?php\n$OC_VersionString = '34.0.{age}';\n",
                         copies.CONFIG: {
                             "domain": f"hace-{age}.gestion.apsconecta.cl",
                             "secrets": {"ACMEDNS_USERNAME": f"code-{age}"},
@@ -914,12 +915,19 @@ class Archive:
                 json.dumps({name: archives[name] for name in unsorted})
             )
             for where in (str(repository), f"ssh://copias@otro.example:22{repository}"):
-                with self.subTest(made=made, where=where):
-                    self.assert_listed(folder, where, made, newest_first[:listed])
+                for chosen, version in (("", None), (newest_first[7], "34.0.7")):
+                    with self.subTest(made=made, where=where, chosen=chosen):
+                        self.assert_listed(
+                            folder,
+                            copies.reading(where, chosen),
+                            made,
+                            newest_first[:listed],
+                            version,
+                        )
 
-    def assert_listed(self, folder, where, made, newest_first):
+    def assert_listed(self, folder, reading, made, newest_first, version):
         run = subprocess.run(
-            copies.reading(where),
+            reading,
             env={**os.environ, "PYTHONPATH": str(folder)},
             capture_output=True,
             text=True,
@@ -934,6 +942,7 @@ class Archive:
                 "copies": [[name, 1000 + age] for age, name in enumerate(newest_first)],
                 "address": "hace-0.gestion.apsconecta.cl",
                 "code": "code-0",
+                "version": version,
             },
         )
 

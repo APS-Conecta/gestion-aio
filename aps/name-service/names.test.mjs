@@ -632,6 +632,7 @@ const VM = jobName('aps-acceptance', 'clean-machine')
 const CERTIFICATE = jobName('aps-release', 'certificate')
 const ACCEPTANCE = `${jobName('aps-release', 'acceptance')} / ${VM}`
 const RESTORE = `${jobName('aps-release', 'acceptance-restore')} / ${VM}`
+const OLDER = `${jobName('aps-release', 'acceptance-restore-older')} / ${VM}`
 /**
  * @param run
  * @param attempt
@@ -714,6 +715,7 @@ test('a waiter gives back the turn of a job that GitHub says has ended, and gets
 		['certificate', says([ACCEPTANCE, 'in_progress'], [CERTIFICATE, 'completed'])],
 		['acceptance', says([RESTORE, 'in_progress'], [ACCEPTANCE, 'completed'])],
 		['restore', LOST],
+		['restore-older', says([RESTORE, 'in_progress'], [OLDER, 'completed'])],
 		['restore', says([VM, 'completed'])], // a run dispatched on its own
 		['restore', says([ACCEPTANCE, 'completed'], [RESTORE, 'completed'])], // the whole attempt ended
 	]) {
@@ -731,6 +733,7 @@ test('a waiter leaves the turn alone while its job runs or GitHub does not say t
 	for (const [holder, answer] of [
 		['restore-51-2', says([ACCEPTANCE, 'completed'], [CERTIFICATE, 'completed'], [RESTORE, 'in_progress'])],
 		['restore-51-2', says([ACCEPTANCE, 'completed'], [RESTORE, 'queued'])],
+		['restore-51-2', says([OLDER, 'completed'], [RESTORE, 'in_progress'])],
 		['restore-51-2', says([ACCEPTANCE, 'completed'], [CERTIFICATE, 'completed'])], // nothing about the job
 		['restore-51-2', { status: 200, body: '{"jobs":[]}' }],
 		['restore-51-2', { status: 200, body: '' }],
