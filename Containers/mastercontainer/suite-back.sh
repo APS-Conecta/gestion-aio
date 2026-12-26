@@ -2,9 +2,10 @@
 # SPDX-FileCopyrightText: 2026 APS Conecta
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Who may stop and start the suite, how the night brings it back and what the maintenance page
-# (aps/images/caddy/maintenance.html) says meanwhile. daily-backup.sh, cron.sh, lost-card.sh and the repair command
-# (aps/command/aps-conecta.sh) source it. The page reads the state from the Caddy front's volume, which only the front
-# writes; a front that is old, missing or restarting loses the page its state, never the night its way.
+# (aps/images/caddy/maintenance.html) says meanwhile. daily-backup.sh, cron.sh, lost-card.sh, the repair command
+# (aps/command/aps-conecta.sh) and AIO's page (php/src/Controller/DockerController.php) source it. The maintenance page
+# reads the state from the Caddy front's volume, which only the front writes; a front that is old, missing or restarting
+# loses the page its state, never the night its way.
 CRON=/var/www/docker-aio/php/src/Cron
 NIGHT_LOCK=/mnt/docker-aio-config/data/daily_backup_running
 NIGHT_STATE=/mnt/suite-caddy/aps-night.json
@@ -31,6 +32,14 @@ going_back() { # from this mastercontainer's release
   image="$(docker container inspect --format '{{.Image}}' nextcloud-aio-mastercontainer)" || return 0
   grep -qxF "from=$image" "$GOING_BACK"
 }
+
+nextcloud_updates() { # itself, or its apps [, for so many seconds or more]
+  docker exec nextcloud-aio-nextcloud pgrep ${1:+-O "$1"} -f '/data/update.log|occ (upgrade|app:update)' &> /dev/null
+}
+# Whether whoever would stop the suite by hand, on AIO's page or with the repair command, must wait: a stop in the middle
+# of an update leaves the apps off, or a Nextcloud that does not start again. One that is an hour old is stuck, and holds
+# nobody: a clean machine's whole night, with its backup and its update, took five minutes at most.
+update_under_way() { nextcloud_updates && ! nextcloud_updates 3600; }
 
 in_front() { # <script> [<argument>]
   timeout 10 docker exec "$FRONT" sh -c "$1" sh "${2:-}" || echo "The maintenance page could not be told the night's state."

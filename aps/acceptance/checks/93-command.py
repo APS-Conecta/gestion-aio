@@ -2,7 +2,7 @@
 # SPDX-FileCopyrightText: 2026 APS Conecta
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """«sudo aps-conecta» on the installed server: healthy, it says so and changes nothing; without root, or with a night
-under way, it explains and changes nothing; with Nextcloud stopped, and then the mastercontainer, it names what is
+under way, or Nextcloud updating itself, it explains and changes nothing; with Nextcloud stopped, and then the mastercontainer, it names what is
 down, restarts it after a yes and the suite answers again; the same with the server's internet cut."""
 
 import contextlib
@@ -14,7 +14,7 @@ from pathlib import Path
 sys.path[:0] = [str(Path(__file__).resolve().parents[1])]
 from browser import machine, suite_name, tls
 
-from command import COMMAND, MASTER, expect, internet_cut, run
+from command import COMMAND, MASTER, expect, internet_cut, nextcloud_updating, run
 
 LOCK = "/mnt/docker-aio-config/data/daily_backup_running"
 ANSWERS_WITHIN = (
@@ -62,6 +62,10 @@ try:
     unchanged(COMMAND, 1, "en curso", "No se cambió nada.")
 finally:
     machine(f"sudo docker exec --user www-data {MASTER} rm -f {LOCK}")
+machine("sudo docker stop nextcloud-aio-apache")
+with nextcloud_updating():
+    unchanged(COMMAND, 1, "La suite se está actualizando", "No se cambió nada.")
+repair("nextcloud-aio-apache", "- apache está detenido.")
 for internet in (contextlib.nullcontext, internet_cut):
     with internet():
         repair("nextcloud-aio-nextcloud", "- nextcloud está detenido.")

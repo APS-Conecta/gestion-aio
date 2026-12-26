@@ -118,6 +118,7 @@ offer_to_go_back() {
   [ -n "$REPLY" ] || return 0
   [ "$(plain "$REPLY")" = "$(plain "$centre")" ] || refuse "El nombre no coincide."
   refuse_if_under_way # a night may have started while the question waited
+  refuse_if_updating
   since="$(date +%s)"
   hold_suite now || refuse "$UNDER_WAY" "Espera a que termine y vuelve a ejecutar: sudo aps-conecta"
   # shellcheck disable=SC2016 # expands in on_volume's container
@@ -138,6 +139,7 @@ resume_going_back() {
     say "La suite sigue detenida. Para terminar, vuelve a ejecutar: sudo aps-conecta"
     exit 1
   fi
+  refuse_if_updating # a server that started again goes on with the update it was going back from
   go_back
 }
 

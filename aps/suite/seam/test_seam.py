@@ -2180,11 +2180,13 @@ class StoreAppsSeam(Seam):
                 "cp", str(cls.authority / f"ca.{file}"),
                 f"{cls.name}:/var/www/html/resources/codesigning/root.{file}",
             )  # fmt: skip
-        cls.offered, cls.archives = [], {}
+        cls.offered, cls.archives, cls.running = [], {}, []
 
         class Handler(BaseHTTPRequestHandler):
             def do_GET(self):
                 body = cls.archives.get(self.path)
+                if body is not None:
+                    cls.running.append(docker("top", cls.name, "-eo", "pid,args"))
                 if self.path == "/apps.json":
                     body = json.dumps(cls.offered).encode()
                 self.send_response(404 if body is None else 200)
@@ -2336,6 +2338,27 @@ class StoreAppsSeam(Seam):
         self.assertEqual("1.2.0", self.versions()[0])
         self.night()
         self.assertEqual(2, self.texts_built(), "a night with no update builds none")
+
+    def test_the_night_s_job_is_an_update_under_way_only_while_an_app_updates(self):
+        """AIO's page and the repair command refuse to stop the suite by this name in the process list. Each app has a
+        process of its own, so the hour after which they refuse no more is each app's."""
+        self.behind()
+        self.place_code(OTHER_STORE_APP, "custom_apps")
+        self.occ("app:enable", OTHER_STORE_APP)
+        self.offer(OTHER_STORE_APP, "1.1.0")
+        script = SUITE.parents[1] / "Containers/mastercontainer/suite-back.sh"
+        name = re.search(r"pgrep .* -f '([^']+)'", script.read_text())[1]
+        self.running.clear()
+        self.night()
+        updates = [
+            [line for line in seen.splitlines() if re.search(name, line)]
+            for seen in [*self.running, docker("top", self.name, "-eo", "pid,args")]
+        ]
+        self.assertEqual([1, 1, 0], [len(lines) for lines in updates], updates)
+        self.assertEqual(
+            {STORE_APP, OTHER_STORE_APP},
+            {lines[0].split()[-1] for lines in updates[:2]},
+        )
 
     def test_an_update_that_fails_leaves_its_app_on_at_its_version_and_an_administrator_is_told(
         self,

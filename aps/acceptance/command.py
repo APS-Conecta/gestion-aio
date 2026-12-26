@@ -97,6 +97,22 @@ def expect(code, out, wanted, *said):
         sys.exit(f"exit {code}, not {wanted}, or missing from the output: {said}")
 
 
+@contextlib.contextmanager
+def nextcloud_updating():
+    """A process of Nextcloud's container that is named as the log of its own update, ten minutes at most."""
+    inside = "sudo docker exec {} nextcloud-aio-nextcloud {}"
+    code, out = run(
+        inside.format(
+            "--detach", "timeout 600 tail -f /dev/null /var/www/html/data/update.log"
+        )
+    )
+    expect(code, out, 0)
+    try:
+        yield
+    finally:
+        run(inside.format("", "pkill -f /data/update.log"))
+
+
 def redacted(text):
     """`text` with a placeholder in place of what each link in it holds after its host: the secret of «abrir»."""
     return re.sub(r"(https://[^/\s]+/)\S+", r"\1<secret>", text)
