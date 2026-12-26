@@ -89,10 +89,16 @@ from steps import DIFFERS, configure, differences, until
 
 NAME = "IA"
 NEEDS = ("start", "suite_steps")  # the jefaturas' group administers «IA»
-MODELS = json.loads(
+LISTED = json.loads(
     (Path(__file__).resolve().parents[1] / "model.json").read_text(encoding="utf-8")
-)  # the release's Model list, each entry: its name, tag, digest, download size, memory need — from its published
+)
+MODELS = [
+    model for model in LISTED if not model.get("embedding")
+]  # the release's Model list, each entry: its name, tag, digest, download size, memory need — from its published
 # requirements — where it runs, CPU and GPU or GPU only, and its connector settings
+(EMBEDDING,) = (
+    model for model in LISTED if model.get("embedding")
+)  # the embedding model, which no one picks: it writes nothing
 APP = "integration_openai"  # Nextcloud's OpenAI-compatible connector, a store app
 
 
