@@ -9,7 +9,7 @@ IntraVox update and Nextcloud's repair run it (only a red leaves the suite chang
 (Unidades/Recursos Humanos) with exactly the grants the install gives it, and no such folder for an app left unticked;
 each declared unidad's cargo account is enabled and in its groups — the removed standard unidad's is gone — and the
 passwords file lists each. A sector's jefatura, as a staff member
-who never logged in, sees the welcome page, which names the declared unidades, where every login lands (46-folders
+who never logged in, sees «Inicio», where every login lands, with every declared team in its menu (46-folders
 checks what staff do in the folders)."""
 
 import json
@@ -21,7 +21,14 @@ sys.path[:0] = [
     str(Path(__file__).resolve().parents[2] / "provisionador"),
 ]
 import teams
-from browser import first_password, occ, provisionador_file, provisionador_state
+from browser import (
+    as_person,
+    first_password,
+    occ,
+    provisionador_file,
+    provisionador_state,
+    suite_name,
+)
 from steps.passwords import FILE
 from steps.welcome import APP, GRANTS, MOUNT, SETUP
 
@@ -106,9 +113,38 @@ jefe = next(
     for account in accounts
     if "role-jefe-sector-mais" in account["groups"]
 )
-occ(
-    f"info:file /{jefe}/files/{MOUNT}/es/home.json"
-)  # fails the check unless the jefatura reads the welcome page
+
+
+def intranet(path):
+    """What IntraVox answers the jefatura at `path` of its API."""
+    status, body = as_person(
+        jefe,
+        first_password(passwords, jefe),
+        "GET",
+        f"https://{suite_name()}/index.php/apps/{APP}/api/{path}",
+    )
+    if status != 200:
+        sys.exit(f"IntraVox answers {jefe} HTTP {status} at {path}")
+    return json.loads(body)
+
+
+def titles(items):
+    """Every title of the menu, at any depth."""
+    return [
+        title
+        for item in items
+        for title in (item["title"], *titles(item.get("children") or []))
+    ]
+
+
+home = intranet("pages/page-inicio")["title"]
+menu = titles(intranet("navigation")["navigation"]["items"])
+print(f"{jefe} opens «{home}», with the menu: {', '.join(menu)}")
+wrong += [
+    f"the menu of «Inicio» lacks {team['name']}"
+    for team in declared
+    if team["name"] not in menu
+]
 if occ("config:system:get defaultapp").strip() != APP:
     wrong.append(f"logins do not land on {APP}")
 if wrong:
@@ -116,5 +152,5 @@ if wrong:
 print(
     f"the groups with their names, the {len(teams.ROLES)} cargos' among them, the group folders with their "
     f"permissions, {', '.join(ticked) or 'no optional app folder'}, and the {len(accounts)} cargo accounts are what "
-    f"«Equipos» and «Revisar» declared; {jefe} sees the welcome page"
+    f"«Equipos» and «Revisar» declared; {jefe} sees «Inicio» with them in its menu"
 )

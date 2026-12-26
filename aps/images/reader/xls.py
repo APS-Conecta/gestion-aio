@@ -6,13 +6,16 @@ Usage: xls.py <the most cells to read>
 It answers {"sheets": [{"name", "rows"}, …]}, each row the texts up to its last cell and the empty rows left out, or
 {"refused": r}, where r is password or too_large. A damaged workbook ends it with an error."""
 
+import contextlib
 import json
+import resource
 import sys
 from collections import defaultdict
 from pathlib import Path
 
 import xlrd
 
+SPARE = 32 * 1024**2  # bytes of the container's memory left to its other processes
 ERRORS = defaultdict(str, xlrd.error_text_from_code)
 
 
@@ -44,7 +47,10 @@ TEXTS = {
 
 def sheets(stream, most):
     with xlrd.open_workbook(
-        file_contents=stream, logfile=sys.stderr, on_demand=True, ragged_rows=True
+        file_contents=stream.read(),
+        logfile=sys.stderr,
+        on_demand=True,
+        ragged_rows=True,
     ) as book:
         read = 0
         for index, name in enumerate(book.sheet_names()):
@@ -72,7 +78,20 @@ def answer(stream, most):
         return b'{"refused": "password"}'
 
 
+def limit():
+    """Holds this process to the memory the container has left: at its cap the kernel can end a second process while the
+    first one's memory is still on its way back. Without a cap to read, there is no limit."""
+    cgroup = Path("/sys/fs/cgroup")
+    with contextlib.suppress(OSError, ValueError):
+        cap = int((cgroup / "memory.max").read_text())
+        taken = int((cgroup / "memory.current").read_text())
+        stat = dict(map(str.split, (cgroup / "memory.stat").read_text().splitlines()))
+        left = cap - taken + int(stat["file"])  # the kernel takes a file's pages back
+        resource.setrlimit(resource.RLIMIT_DATA, (max(left - SPARE, 0),) * 2)
+
+
 if __name__ == "__main__":
     # When the memory runs out, this process ends and not the one that waits for it.
     Path("/proc/self/oom_score_adj").write_text("1000")
-    sys.stdout.buffer.write(answer(sys.stdin.buffer.read(), int(sys.argv[1])))
+    limit()
+    sys.stdout.buffer.write(answer(sys.stdin.buffer, int(sys.argv[1])))

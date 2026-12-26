@@ -1,0 +1,2 @@
+Novedades: «Inicio» es nuevo: reúne tus aplicaciones, tus próximas reuniones y los avisos del establecimiento. Su menú lleva a una página de cada sector, programa y unidad, a los protocolos, al directorio del personal y a la ayuda.
+Administración: Si nadie ha editado «Inicio», la actualización pone el nuevo. Si alguien lo editó, se mantiene y recibes una notificación para cambiarlo por el nuevo cuando quieras. Las páginas y las entradas del menú que agregó el personal se mantienen.

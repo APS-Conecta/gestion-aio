@@ -12,7 +12,7 @@ import os
 import time
 from pathlib import Path
 
-from browser import as_person_when_up
+from browser import aio_file, as_person_when_up
 
 PATH = Path(os.environ["RUNNER_TEMP"], "acceptance", "restore.json")
 ANSWERS_WITHIN = 10  # minutes for the suite to answer once its containers started
@@ -31,6 +31,11 @@ def read():
 def copies(kept):
     """How many copies the first server made."""
     return kept.get("copies", 1)
+
+
+def night():
+    """The hour (UTC) of the server's nightly job and its pause, as AIO's backup time file holds them."""
+    return aio_file("daily_backup_time").split("\n")[:2]
 
 
 def found(kept):
