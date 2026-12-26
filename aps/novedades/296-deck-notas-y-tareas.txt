@@ -1,0 +1,2 @@
+Novedades: Deck, Notas y Tareas ya no vienen con la suite.
+Administración: Al ejecutar el comando de instalación para actualizar, se quitan una sola vez Deck, Notas y Tareas, con sus datos. Avisa antes al personal que las usa, para que copie lo que necesite. Si después instalas alguna desde la tienda, se mantiene.

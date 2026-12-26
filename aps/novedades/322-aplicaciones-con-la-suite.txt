@@ -1,0 +1,8 @@
+Administración: Las aplicaciones de APS Conecta vienen dentro de cada versión de la suite, probadas en conjunto. Instalar o actualizar ya no las descarga por separado desde GitHub.
+Novedades: Epidemiología tiene tres pantallas, «Inicio», «Alertas» y «Vigilancia», y vuelve a mostrar las alertas y los informes nuevos del ISP.
+Novedades: En Territorio dibujas líneas y áreas punto por punto, con su longitud o superficie a la vista, y cada sector registra su población inscrita.
+Novedades: En Recursos Humanos firmas tus solicitudes con tu nombre, descargas tu cartola en PDF y, si decides una solicitud, ves quiénes más de tu equipo faltan esos días.
+Administración: Recursos Humanos borra el RUT y los nombres escritos en cada ficha al actualizar: la ficha usa la cuenta de la persona. Si conectaste otro sistema a Recursos Humanos, revisa antes sus novedades, porque cambia la forma de conectarse.
+Novedades: En «IA» escribes qué más revisar al pedir una revisión, y en «Escriba Virtual» pruebas el micrófono, ajustas su volumen y lo silencias sin pausar la reunión.
+Novedades: Farmacia muestra el nivel de lactancia de cada medicamento, importa y exporta su planilla en Excel e imprime el arsenal en hojas, tarjetas o fichas.
+Administración: En Farmacia solo editan y exportan los cargos «Jefe/a de Farmacia» y «Químico/a Farmacéutico/a», y los administradores. Si otra persona mantiene la lista, agrégala a uno de esos grupos.
