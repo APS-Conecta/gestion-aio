@@ -2,8 +2,9 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """The address container: every 10 minutes it publishes the server's inside address at the claimed name, through the
 name service, with the claim's credential, which AIO passes it as it does to Caddy. It runs on the host's network, so
-the default route's source is the server's own address. Without a claim there is nothing to publish; what goes wrong is
-logged without the claim and tried again at the next tick."""
+the default route's source is the server's own address. Without a claim there is nothing to publish. Each publish logs
+whether it held, which AIO reads (php/src/Controller/ApsSuiteController.php); what goes wrong is logged without the claim
+and tried again at the next tick."""
 
 import json
 import os
@@ -43,6 +44,7 @@ def once(claim, address):
             },
         )
         urllib.request.urlopen(request, timeout=30).close()
+        print("address published", file=sys.stderr, flush=True)
     except Exception as error:  # noqa: BLE001 any failure waits for the next tick
         # HTTPError and URLError name the status or the reason; another error's text may name the credential.
         reason = error if isinstance(error, OSError) else type(error).__name__
