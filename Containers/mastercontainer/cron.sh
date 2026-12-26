@@ -15,12 +15,6 @@ while true; do
         BACKUP_TIME="$(head -1 "/mnt/docker-aio-config/data/daily_backup_time")"
         export BACKUP_TIME
         export DAILY_BACKUP=1
-        if [ "$(sed -n '2p' "/mnt/docker-aio-config/data/daily_backup_time")" != 'automaticUpdatesAreNotEnabled' ]; then
-            export AUTOMATIC_UPDATES=1
-        else
-            export AUTOMATIC_UPDATES=0
-            export START_CONTAINERS=1
-        fi
         if [ "$(sed -n '3p' "/mnt/docker-aio-config/data/daily_backup_time")" != 'successNotificationsAreNotEnabled' ]; then
             export SEND_SUCCESS_NOTIFICATIONS=1
         else
@@ -50,6 +44,14 @@ while true; do
     fi
 
     if [ "$DAILY_BACKUP" = 1 ]; then
+        # APS: read now, not a day ahead: updates paused or resumed in the day are so tonight. Without the file, which
+        # goes when the daily backup is turned off, AIO's automatic updates are off
+        if [ -s "/mnt/docker-aio-config/data/daily_backup_time" ] && [ "$(sed -n '2p' "/mnt/docker-aio-config/data/daily_backup_time")" != 'automaticUpdatesAreNotEnabled' ]; then
+            export AUTOMATIC_UPDATES=1
+        else
+            export AUTOMATIC_UPDATES=0
+            export START_CONTAINERS=1
+        fi
         bash /daily-backup.sh
     fi
 

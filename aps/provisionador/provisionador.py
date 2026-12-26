@@ -1526,11 +1526,14 @@ def update_apps(suite, wait, retry=30):
     it waits `wait` seconds, asking again every `retry` seconds. An own or fork app is never updated from the store:
     it comes from the image at its pin in aps/pins.json, on install and on an upgrade, whatever upstream publishes —
     so only the store's apps come here, and the store gate (aps/gates/store.py) guards every id of ours (own, fork and
-    «IA») against its pin. Returns the exit code; what Nextcloud printed, naming each app it updated, goes to the
-    journal."""
+    «IA») against its pin. While an administrator has the updates paused it updates nothing. Returns the exit code; what
+    Nextcloud printed, naming each app it updated, goes to the journal."""
     deadline = time.monotonic() + wait
     while True:
         try:
+            if suite.updates_paused():
+                print("Las actualizaciones están pausadas: no se actualizó nada.")
+                return 0
             if printed := suite.update_apps(apps.STORE):
                 print(printed)
             return 0

@@ -5,10 +5,21 @@
 # with AIO's notifications and admin section in Spanish, Nextcloud's maintenance window at night, an
 # antivirus that deletes infected files, a second TaskProcessing worker beside AIO's own, a cron that leaves the
 # tasks to the workers, our own and fork apps at the tags aps/pins.json pins, the theme's browser texts rebuilt once
-# the apps are installed and updated, and Nextcloud's default for allow_local_remote_servers.
+# the apps are installed and updated, Nextcloud's default for allow_local_remote_servers, and no update of a store app
+# at a start while the updates are paused.
 # The cap is the block between upstream's "AIO one-click settings" markers in /entrypoint.sh and the
 # one-click keys of the image's aio.config.php; the build fails if any of it is left. Its start no longer
 # turns the support app back on, which the Suite app's theme step (aps/suite/lib/Steps/0012-theme.php) turns off.
+# The first stage builds the Suite app's page (aps/suite/src) from its lockfile; the image takes its js folder alone.
+FROM node:24.24.0-alpine@sha256:deb5d6677935319519001805859a80efb24b45a7e9e291f574809f3b938eba6f AS suite-page
+WORKDIR /suite
+ENV NODE_OPTIONS=--max-old-space-size=1024
+COPY --from=suite package.json package-lock.json ./
+RUN npm ci --no-audit --no-fund
+COPY --from=suite vite.config.js ./
+COPY --from=suite src src
+RUN npm run build
+
 FROM ghcr.io/nextcloud-releases/aio-nextcloud:20261029_150718@sha256:4e955a9bd3e34d66dd2cd7a30ad0c21559848fa3b9d6304b065c5a1253dbd2ac
 
 # The Nextcloud version the suite ships, which the gates read here. It comes first, so every other step edits the new
@@ -76,12 +87,23 @@ RUN set -eux; \
     sed -i 's|^# Remove the update skip file always$|for app in /usr/src/nextcloud/aps_apps/*; do rsync -rlD --delete "$app/" "/var/www/html/custom_apps/$(basename "$app")/"; done\n&|' /entrypoint.sh; \
     grep -qxF 'for app in /usr/src/nextcloud/aps_apps/*; do rsync -rlD --delete "$app/" "/var/www/html/custom_apps/$(basename "$app")/"; done' /entrypoint.sh
 
+# Upstream's start updates some of the store's apps each time, whatever AIO's switch says: while an administrator has the
+# updates paused it leaves them, as after a restore (its own SKIP_UPDATE). The build fails if the start does not ask.
+COPY updates-on.sh /
+RUN set -eux; \
+    sed -i 's|^# Notify push$|bash /updates-on.sh \|\| SKIP_UPDATE=1\n&|' /entrypoint.sh; \
+    asked="$(grep -n -x 'bash /updates-on.sh || SKIP_UPDATE=1' /entrypoint.sh | cut -d: -f1)"; \
+    first="$(grep -n -m 1 -F '[ "$SKIP_UPDATE" != 1 ]' /entrypoint.sh | cut -d: -f1)"; \
+    [ "$asked" -lt "$first" ]
+
 # «Administración de la suite» (aps/suite) ships in the image as Nextcloud's apps/aps_suite, enabled at every start
 # before browser-texts.php runs, and carries the Suite release's version, which the release build passes as
 # SUITE_VERSION (aps/release/build-image.sh); the build fails without it or if the start does not enable the app.
 ARG SUITE_VERSION
 COPY --from=suite appinfo /usr/src/nextcloud/apps/aps_suite/appinfo
 COPY --from=suite lib /usr/src/nextcloud/apps/aps_suite/lib
+COPY --from=suite templates /usr/src/nextcloud/apps/aps_suite/templates
+COPY --from=suite-page /suite/js /usr/src/nextcloud/apps/aps_suite/js
 RUN set -eux; \
     [ -n "$SUITE_VERSION" ]; \
     sed -i "s|<version>0.0.0</version>|<version>$SUITE_VERSION</version>|" /usr/src/nextcloud/apps/aps_suite/appinfo/info.xml; \
