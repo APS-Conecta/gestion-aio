@@ -2618,15 +2618,17 @@ class FoldersSeam(TeamFoldersSeam):
         self.hand_over(
             teams=json.dumps(TEAMS), apps=json.dumps({app: app for app in apps})
         )
+        self.run_steps()
+
+    def run_steps(self):
         self.occ("aps_suite:steps")
 
     def delete(self, mount):
         self.occ("groupfolders:delete", "--force", self.folder_id(mount))
 
     def cut(self, message, *about, ends="exit(1)"):
-        """An install with every Optional app that `ends`, by default with its process, as Groupfolders says `message`
-        with the parameters `about`, before the call that did it returns. The step that does it ran, so no later run is
-        cut."""
+        """A run that `ends`, by default with its process, as Groupfolders says `message` with the parameters `about`,
+        before the call that did it returns. The step that does it ran, so no later run is cut."""
         dies = (
             f"\\OCP\\Server::get(\\OCP\\EventDispatcher\\IEventDispatcher::class)->addListener({AUDIT}::class,"
             f" fn ($e) => str_contains($e->getLogMessage(), '{message}')"
@@ -2634,7 +2636,7 @@ class FoldersSeam(TeamFoldersSeam):
         )
         self.step(f"0017-cut-{secrets.token_hex(4)}", dies)
         with self.assertRaises(subprocess.CalledProcessError):
-            self.install(*APP_FOLDERS)
+            self.run_steps()
 
     def test_an_install_makes_each_declared_folder_with_its_groups_permissions(self):
         self.install()
@@ -2652,7 +2654,7 @@ class FoldersSeam(TeamFoldersSeam):
         self.assertEqual(FOLDERS, self.grants())
 
     def test_a_server_whose_install_handed_over_no_centro_gets_no_folder(self):
-        self.occ("aps_suite:steps")
+        self.run_steps()
         self.release()
         self.assertEqual({}, self.grants())
 
@@ -2676,7 +2678,7 @@ class FoldersSeam(TeamFoldersSeam):
             SOME: {},
             HR_FOLDER: {"cat-jefaturas": 1},
         }
-        for update in (self.release, lambda: self.install(*APP_FOLDERS)):
+        for update in (self.release, self.run_steps):
             self.delete(SECTOR)
             kept = self.listed_folders()
             update()
@@ -2701,17 +2703,19 @@ class FoldersSeam(TeamFoldersSeam):
                 self.delete(REM)
                 self.cut("The permissions of group", "role-jefe-some", ends=ends)
                 self.assertEqual({}, self.grants()[REM])
-                self.install(*APP_FOLDERS)
+                self.run_steps()
                 self.assertEqual(EVERY_FOLDER, self.grants())
 
     def test_a_folder_a_cut_run_left_keeps_the_groups_somebody_gave_it_since(self):
+        self.install(*APP_FOLDERS)
+        self.delete(HR_FOLDER)
         self.cut("was created", HR_FOLDER)
         self.grant(HR_FOLDER, "cat-jefaturas", "read")
         kept = {**EVERY_FOLDER, HR_FOLDER: {"cat-jefaturas": 1}}
-        self.install(*APP_FOLDERS)
+        self.run_steps()
         self.assertEqual(kept, self.grants())
         self.grant(HR_FOLDER, "cat-jefaturas", "--delete")
-        self.install(*APP_FOLDERS)
+        self.run_steps()
         self.assertEqual({**kept, HR_FOLDER: {}}, self.grants())
 
     def test_an_update_from_v1_4_0_deletes_nothing_and_gives_rem(self):
@@ -2720,9 +2724,9 @@ class FoldersSeam(TeamFoldersSeam):
         for group in {group for groups in left.values() for group in groups}:
             self.occ("group:add", group)
         for mount, groups in left.items():
-            self.occ("groupfolders:create", mount)
+            made = self.occ("groupfolders:create", mount).strip()
             for group in groups:
-                self.grant(mount, group, *EVERY_PERMISSION)
+                self.occ("groupfolders:group", made, group, *EVERY_PERMISSION)
         self.occ("group:add", "norte")
         self.grant(SOME, "norte", "write")
         self.occ("groupfolders:create", "Comité")
