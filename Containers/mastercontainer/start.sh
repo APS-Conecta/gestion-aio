@@ -410,7 +410,8 @@ mkdir -p /mnt/docker-aio-config/caddy/
 mkdir -p /mnt/docker-aio-config/caddy-internal/
 
 # Adjust permissions for all instances
-chmod 770 -R /mnt/docker-aio-config
+# APS: never the folder itself at 770, even for an instant: AIO takes settings it cannot reach for empty ones
+find /mnt/docker-aio-config -mindepth 1 ! -type l -exec chmod 770 {} +
 chmod 777 /mnt/docker-aio-config
 chown www-data:www-data -R /mnt/docker-aio-config/data/
 chown www-data:www-data -R /mnt/docker-aio-config/session/

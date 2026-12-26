@@ -6,7 +6,7 @@
 # 4. Speech-to-text runs Parakeet in a small container of our own
 
 Accepted, 2026-12-01 (spec APS-Conecta/ia#53, ticket #175); engine and model changed 2026-12-25 (tickets #491
-and #505).
+and #505); the graphics card added 2026-12-26 (ticket #360).
 
 «Escriba Virtual» needs Spanish speech-to-text that keeps up live on any suite machine, CPU only, without crowding the
 Model. We run Parakeet Ultra (8-bit, transcribe.cpp), NVIDIA's Parakeet TDT 0.6B v3 as Moondream trained it further, as
@@ -21,9 +21,9 @@ audio on 2 threads) in 1.3 GB of memory.
 
 ## The engine
 
-transcribe.cpp replaces sherpa-onnx because it can also use a graphics card of any brand (ticket #360 adds that; the
-processor stays the default) and every part of it has a licence that lets the suite publish it. One engine and one model
-file serve both. On the processor, with Chilean Spanish and v3, against sherpa-onnx (2026-12-25, ticket #484):
+transcribe.cpp replaces sherpa-onnx because it can also use a graphics card of any brand (see «The device») and every
+part of it has a licence that lets the suite publish it. One engine and one model file serve both. On the processor,
+with Chilean Spanish and v3, against sherpa-onnx (2026-12-25, ticket #484):
 
 - It makes fewer word errors: 3.4 against 5.1 per 100 words in live-sized pieces, and 4.5 against 5.0 on the 40
   utterances above.
@@ -35,6 +35,34 @@ file serve both. On the processor, with Chilean Spanish and v3, against sherpa-o
 
 transcribe.cpp has one main maintainer. The second choice is NVIDIA's own NeMo-Speech.cpp: the same kind of engine, for
 the same model.
+
+## The device
+
+One image serves every server: the processor always, and a dedicated graphics card of any brand, through Vulkan, while
+it works. AMD and Intel use Mesa's free drivers, from Debian, which the image carries; NVIDIA uses the server's own
+driver, which the NVIDIA Container Toolkit mounts. The image holds no proprietary file. The container asks for the same
+two things as Ollama's: `/dev/dri` and AIO's NVIDIA switch. In `aps/images/speech/speech.py`:
+
+- `device()` reads `SPEECH_DEVICE`: `cpu` keeps speech on the processor; `auto`, the default, and `gpu` use the card when
+  it works. Any other value stops the start.
+- `Engine` tries a card only when the container has a card's device. `card_process()` takes the dedicated one with the most
+  memory; integrated graphics count as the processor, as for the Models (ADR 0006).
+- `check()` has the card write 32 seconds of Chilean Spanish, cut by `parts()` as any clip, and compares the words with
+  the processor's. More than 3 wrong and the card is not used: old drivers have made this model write empty or cut text
+  without an error, and four words in a row are a lost sentence (ticket #484).
+
+Speech goes back to the processor, with the reason in the log:
+
+- for good, until the container starts again, when at start there is no card or no driver, the model does not load on it
+  or the check fails; and at any time when the card does not answer in 120 seconds or its process ends;
+- for the part of the clip that failed, when the engine reports an error, such as no memory left. The next part tries the
+  card again.
+
+The card has a process of its own because ggml ends the process on some of a driver's errors (`GGML_ABORT`), and a server
+that ended at start would start again and again. The server's process loads no graphics driver, and holds the model on the
+processor at all times. `GET /v1/models` names the device in use, `gpu` or `cpu`.
+
+APS Conecta has run this on no real card: the tests use a stand-in, and Mesa's software driver.
 
 ## The model
 
@@ -63,3 +91,6 @@ transcribe.cpp, on the processor, with 669 clips of the same public Chilean Span
 
 - The model's CC-BY-4.0 licence asks for credit to NVIDIA and Moondream in the suite's documentation; the image carries the
   licence and the credit in `/usr/share/doc/parakeet/MODEL-LICENSE`.
+- Vulkan and Mesa's drivers add 0.3 GB to the image, on every server. A server with no graphics device
+  starts speech as fast as without them. One with integrated graphics alone takes a few seconds more, to find that out;
+  only a dedicated card makes the check.

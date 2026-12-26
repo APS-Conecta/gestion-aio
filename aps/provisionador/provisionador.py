@@ -131,7 +131,7 @@ NOT_A_DESTINATION = (
     "computador."
 )
 NOT_FOR_BACKUP = "Ese lugar no puede guardar la copia de seguridad: {}."
-BACKUP_KEPT = "Tras «Listo», el destino de la copia de seguridad se cambia en la página de AIO, como explica el manual."
+BACKUP_KEPT = "Tras «Listo», el destino de la copia de seguridad se cambia en «Administración de la suite»."
 STORAGE_BUSY = "Espera a que termine la instalación en curso para cambiar el destino de la copia de seguridad."
 BACKUP_LINE = "«Almacenamiento»: cambia el destino de la copia de seguridad."
 CHOOSE_BACKUP = (
@@ -910,7 +910,7 @@ class Provisionador:
     def storage(self, listed, files, backups, state):
         """GET /api/storage's answer, with AIO's public key for remote backups when the backup goes to another
         computer. During an upgrade the backup destination is the one AIO holds, {"kept": destination}, for after
-        «Listo» AIO's page owns it: «Almacenamiento» shows it locked."""
+        «Listo» «Administración de la suite» owns it: «Almacenamiento» shows it locked."""
         held = steps_backups.held_destination(self.suite, upgrading(state))
         found = disks.shown(
             listed,
@@ -934,9 +934,9 @@ class Provisionador:
         beside the other. The files disk stays once «Instalar» was pressed or a copy was restored on it: the one stored,
         or the system disk on a server installed before «Almacenamiento». Another computer is tested at once, with AIO's
         key, which is made first when AIO has none; a refusal carries its public half. The backup destination may change
-        until «Listo», though not while the steps run nor during an upgrade, when AIO's page owns it; a change after
-        «Instalar» runs «Almacenamiento» and «Copias de seguridad» again, then the end-of-install check. The answer is
-        GET's, from the same reading of the disks."""
+        until «Listo», though not while the steps run nor during an upgrade, when «Administración de la suite» owns
+        it; a change after «Instalar» runs «Almacenamiento» and «Copias de seguridad» again, then the end-of-install
+        check. The answer is GET's, from the same reading of the disks."""
         backups = body.get("backups")
         if (
             "backups" in body
@@ -949,9 +949,8 @@ class Provisionador:
         ):
             return 400, {"error": NOT_A_DESTINATION}
         if "backups" in body and upgrading(self.state.read()):
-            return 409, {
-                "error": BACKUP_KEPT
-            }  # during an upgrade AIO's page owns the destination, as after «Listo»
+            # during an upgrade «Administración de la suite» owns the destination, as after «Listo»
+            return 409, {"error": BACKUP_KEPT}
         if "ssh" in (backups or {}):
             try:
                 repo = steps_backups.remote(backups["ssh"])
