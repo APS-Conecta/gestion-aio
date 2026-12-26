@@ -2088,7 +2088,7 @@ class FakeSuite:
     def __init__(self):
         self.in_use = set()  # DEIS codes whose name another installation holds
         # Calls in an outage: the name service's "claim", "release" and "address", "aio" (the mastercontainer), "nextcloud"
-        # (Nextcloud's container) and "steps" (Nextcloud's pending steps of the Suite app).
+        # (Nextcloud's container), "steps" (Nextcloud's pending steps of the Suite app) and "site" (IntraVox's site command).
         self.down = set()
         self.failed_steps = []  # the suite app's sentence for each of its steps that fails
         self.failed_apps = []  # its sentence for the apps its apps step could not install
@@ -2113,6 +2113,7 @@ class FakeSuite:
         self.intravox_provisioned = (
             False  # whether IntraVox's setup ran to the end once
         )
+        self.sites = []  # the facts of each run of IntraVox's site command
         self.answering = True  # whether the suite's reverse proxy answers at its name
         self.machine = {
             "cpus": 2,
@@ -2540,7 +2541,7 @@ class FakeSuite:
         self._outage_guard("nextcloud")
         self.commands.append(args)
         if args[0].split(":")[0] in ("group", "groupfolders", "intravox"):
-            return self._teams(*args)
+            return self._teams(*args, stdin=stdin)
         if args[0].startswith("user:"):
             return self._users(*args)
         if args == ("config:list",):
@@ -2656,7 +2657,7 @@ class FakeSuite:
             "backup_password": self.backup_password,
         }
 
-    def _teams(self, command, *args):
+    def _teams(self, command, *args, stdin=""):
         """occ's groups, Groupfolders' folders and IntraVox's setup, as the «Equipos» steps run them. An app's commands
         fail while it is not enabled, as occ does not know them then."""
         failed = Unreachable(OCC_FAILED.format(" ".join((command, *args))))
@@ -2729,6 +2730,16 @@ class FakeSuite:
                 & 1
             ):
                 raise failed
+        elif (command, args) == ("intravox:site", ("/dev/stdin",)):
+            # as Nextcloud's admin, whom the admin group's grant lets write
+            mount = self.apps[app].get("groupfolder_name", "IntraVox")
+            granted = self.group_folders.get(mounts.get(mount), {}).get("groups", {})
+            if (
+                "site" in self.down
+                or granted.get("admin") != self.INTRAVOX_GRANTS["admin"]
+            ):
+                raise failed
+            self.sites.append(json.loads(stdin))
         else:
             raise AssertionError(f"the fake suite runs no occ {(command, *args)}")
         return ""
