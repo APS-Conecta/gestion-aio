@@ -314,9 +314,9 @@ async function equipos() {
 	try {
 		const state = await api('GET', '/api/state')
 		installed = Boolean(state.install)
-		for (const kind of ['sector', 'program', 'unidad']) {
-			$(`${kind}s`).value = state.teams.filter((team) => team.kind === kind).map((team) => team.name).join('\n')
-			$(`${kind}s`).disabled = installed
+		for (const [kind, list] of [['sector', 'sectors'], ['program', 'programs'], ['unidad', 'unidades']]) {
+			$(list).value = state.teams.filter((team) => team.kind === kind).map((team) => team.name).join('\n')
+			$(list).disabled = installed
 		}
 		$('teams-save').disabled = installed
 		$('people-template').disabled = !state.teams_saved

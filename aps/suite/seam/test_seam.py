@@ -1602,6 +1602,15 @@ class ThemeSeam(BrowserSeam):
             self.named(),
         )
 
+    def test_the_help_page_sends_staff_without_a_team_to_the_director_or_the_subdirector(
+        self,
+    ):
+        self.brand_step()
+        self.assertIn(
+            "Si no eres de un sector ni de una unidad, pídela al director/a o al subdirector/a.",
+            self.file("contrasena.html"),
+        )
+
     def test_the_login_page_loads_the_theme_and_says_the_suites_name_and_the_motto(
         self,
     ):
