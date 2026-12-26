@@ -16,6 +16,7 @@
 # run whose server must be bigger, such as the upgrade path from a build with the AI on (#168). With `restore`, a test
 # build's run restores a backup onto a new server (#246; aps/acceptance/run.sh documents it); with `previous` as well,
 # the backup is one that release made (#430).
+# `half` runs one half of the checks (aps/acceptance/run.sh documents them): a test build has a machine for each half, a release runs both on one.
 name: APS acceptance
 
 on:

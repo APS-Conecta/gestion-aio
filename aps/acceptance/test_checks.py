@@ -46,6 +46,13 @@ class Halves(unittest.TestCase):
             sorted(suite[3:] + nights[3:]),
             sorted(files - set(INSTALL) - NIGHT_THAT_UPDATES),
         )
+        # Those two are the suite's: the nights' machine ends between the loop over its checks and the way back.
+        run = (HERE / "run.sh").read_text(encoding="utf-8")
+        _, rest = run.split('\nfor check in "${checks[@]}"; do\n')
+        end, way_back = rest.split('\nstage="go back from a release that fails"\n')
+        self.assertRegex(end, r'"\$\{HALF:-\}" != nights \]\] \|\| \{ .*exit 0; \}\n')
+        for name in NIGHT_THAT_UPDATES:
+            self.assertIn(f"check aps/acceptance/checks/{name}.py", way_back)
 
     def test_one_machine_alone_runs_them_all_in_name_order(self):
         """A release's candidate (aps-release.yml), whose second machine would take one more certificate."""
