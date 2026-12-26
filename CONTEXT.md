@@ -133,7 +133,7 @@ The Suite app's page where a jefatura manages only their own team, without being
 APS Conecta's own entries beside the DEIS register, under codes outside DEIS's. «Centro» never lists them, and only
 APS's token claims their names — except on the name service's open CI deployment, where a test build's «Centro»
 lists the register's test rows, claims them without the token, and a re-claim replaces the last, records and all,
-so a wiped machine's hold never blocks the next install (#214); `provisionador.py release` frees the machine's
+so a wiped machine's hold never blocks the next install (#214); the Repair command's `liberar` frees the machine's
 own name. The register may hold further entries — the dev sandbox's among them — which no release's job claims.
 
 **Cut establishment** (establecimiento de corte):
@@ -157,8 +157,9 @@ with the images of the release that made it, for whoever types the centre's name
 the release that failed, and a power cut on the way leaves what the same command ends. With `disco` it prepares a new
 Backup disk. With `abrir` it opens AIO's page to the server's network for 30 minutes, on a free port and only for
 whoever has the link it prints; `cerrar` closes it before. With `cuentas` it opens the suite to everyone without the
-Accounts review, for when no administrator can make it. The server keeps only its launcher; what it runs ships in
-the mastercontainer's image.
+Accounts review, for when no administrator can make it. With `liberar` it frees the centre's name, to move the
+suite to another server or retire this one, once the person at the terminal says yes; the installed Provisionador does
+that one. The server keeps only its launcher; what the rest runs ships in the mastercontainer's image.
 
 **Safety copy** (copia hecha antes de volver):
 What the Repair command saves of the suite's data as a failed Upgrade left it, just before it goes back, beside the
