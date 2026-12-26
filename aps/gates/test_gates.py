@@ -676,11 +676,11 @@ class PinsGate(unittest.TestCase):
         {"model": "gemma4:e4b", "digest": "sha256:" + "b" * 64},
     ]
 
-    def gate(self, models=None, moved=None, **files):
-        """Runs the pins gate on a repo whose Model list is `models` (the class's when none) and files `files`
-        changed, against a stand-in for Ollama's registry that serves each tag at the digest the list pins —
-        `moved` overrides what one tag serves, or makes the registry answer nothing (HTTP 404); returns the exit
-        code and what the gate printed."""
+    def gate(self, models=None, moved=None, first=(), **files):
+        """Runs the pins gate, as aps/gates/run.sh does, on a repo whose Model list is `models` (the class's when none)
+        and files `files` changed, against a stand-in for Ollama's registry that serves each tag at the digest the list
+        pins — `moved` overrides what one tag serves, or makes the registry answer nothing (HTTP 404), and the first
+        Model's tag gets the statuses `first` before that; returns the exit code and what the gate printed."""
         models = self.LIST if models is None else models
         repo = Repo(
             {
@@ -715,16 +715,13 @@ class PinsGate(unittest.TestCase):
                     b"",
                 )
             )
-        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), StandIn)
-        server.answers = answers
-        self.addCleanup(server.server_close)
-        threading.Thread(target=server.serve_forever, daemon=True).start()
-        return run_gate(
-            "pins.py",
-            repo,
-            "--registry",
-            f"http://127.0.0.1:{server.server_address[1]}",
+        if first:
+            asked = next(iter(answers))
+            answers[asked] = [*((status, {}, b"") for status in first), answers[asked]]
+        code, out, self.waits = run_as_ci(
+            self, "pins.py", repo, "--registry", serve(self, answers)
         )
+        return code, out
 
     def test_the_committed_tree_passes(self):
         models = json.loads(
@@ -783,6 +780,25 @@ class PinsGate(unittest.TestCase):
         code, out = self.gate(moved={"gemma4:e4b": None})
         self.assertEqual(code, 1, out)
         self.assertIn("gemma4:e4b", out)
+        self.assertEqual(self.waits, [], out)
+
+    def test_a_registry_that_refuses_or_drops_a_request_is_asked_again(self):
+        for status, why in ((429, "429"), (500, "500"), (None, "closed connection")):
+            with self.subTest(status):
+                code, out = self.gate(first=[status])
+                self.assertEqual(code, 0, out)
+                self.assertRegex(
+                    out, f"try 2 of 3 .*gemma4:e2b: .*did not answer: .*{why}"
+                )
+                self.assertEqual(self.waits, ["120"])
+
+    def test_a_pin_that_is_wrong_fails_at_once_though_another_request_was_refused(self):
+        moved = "sha256:" + "c" * 64
+        code, out = self.gate(moved={"gemma4:e4b": moved}, first=[429])
+        self.assertEqual(code, 1, out)
+        self.assertIn("gemma4:e4b moved", out)
+        self.assertIn("gemma4:e2b: Ollama's registry did not answer", out)
+        self.assertEqual(self.waits, [], out)
 
     def test_a_registry_that_does_not_answer_fails_the_gate_naming_it(self):
         repo = Repo({**PINS, "aps/provisionador/model.json": json.dumps(self.LIST)})
@@ -793,8 +809,8 @@ class PinsGate(unittest.TestCase):
 
 
 class StandIn(http.server.BaseHTTPRequestHandler):
-    """The services two gates ask, each serving what its test set up: the app store's list of apps for the store gate,
-    and Ollama's registry for the pins gate's Models. The answers live on the server each test starts, in its
+    """The services two gates and the images' build ask, each serving what its test set up: the app store's list of apps for the store gate,
+    and Ollama's registry for the pins gate's Models; and the host of the App releases the image ships. The answers live on the server each test starts, in its
     `answers`: (method, path): (status, headers, body), or a list of them, each given once; a status of None cuts the
     connection with no answer."""
 
@@ -818,6 +834,17 @@ class StandIn(http.server.BaseHTTPRequestHandler):
     do_GET = do_HEAD = _answer
 
 
+def serve(test, answers):
+    """The address of a StandIn that gives these answers until the test ends."""
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), StandIn)
+    server.answers = answers
+    threading.Thread(target=server.serve_forever, args=(0.05,), daemon=True).start()
+    test.addCleanup(server.server_close)
+    # before the close: a server that still serves on its closed socket spins, and slows every later test
+    test.addCleanup(server.shutdown)
+    return f"http://127.0.0.1:{server.server_address[1]}"
+
+
 def without_sleep(test):
     """The environment in which `sleep` waits for nothing, and the file that lists the seconds it was asked for."""
     tools = tempfile.TemporaryDirectory()
@@ -830,12 +857,28 @@ def without_sleep(test):
     return {**os.environ, "PATH": f"{tools.name}:{os.environ['PATH']}"}, waits
 
 
+def run_as_ci(test, name, repo, *extra):
+    """The exit code and output of the gate as aps/gates/run.sh runs it, on the repo, and the seconds it waited."""
+    run = (GATES / "run.sh").read_text(encoding="utf-8").splitlines()
+    [command] = [line for line in run if f"aps/gates/{name}" in line]
+    env, waits = without_sleep(test)
+    r = subprocess.run(
+        [*command.split(), "--repo", str(repo.path), *extra],
+        cwd=REPO,
+        env=env,
+        capture_output=True,
+        check=False,
+        text=True,
+    )
+    return r.returncode, r.stdout + r.stderr, waits.read_text(encoding="utf-8").split()
+
+
 class StoreGate(unittest.TestCase):
     """The store gate: the store never offers the id of an own or fork app above the release the pin file pins, for
-    the Nextcloud version the release's thin image runs. update-apps updates the manifest's store apps alone, but
-    AIO's Nextcloud entrypoint still runs `occ app:update --all` on Saturdays, and Nextcloud replaces any app whose
-    id the store offers above the version installed, wherever that copy came from: the gate — on every PR and
-    nightly — is the alarm that an app needs a release above the store's."""
+    the Nextcloud version the release's thin image runs. The suite app's nightly job leaves our ids alone, but AIO's
+    Nextcloud entrypoint runs `occ app:update --all` when it moves Nextcloud to a newer version, and Nextcloud replaces
+    any app whose id the store offers above the version installed, wherever that copy came from: the gate — on every PR
+    and nightly — is the alarm that an app needs a release above the store's."""
 
     # The thin image's Dockerfile: its base image, which holds Nextcloud 34.0.5, and the version it ships.
     IMAGE = (
@@ -877,33 +920,20 @@ class StoreGate(unittest.TestCase):
             }
         )
         self.addCleanup(repo.close)
-        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), StandIn)
-        server.answers = {
+        answers = {
             ("GET", "/apps.json"): [
                 *((status, {}, b"") for status in first),
                 (200, {}, json.dumps(store).encode()),
             ]
         }
-        self.addCleanup(server.server_close)
-        threading.Thread(target=server.serve_forever, daemon=True).start()
-        run = (GATES / "run.sh").read_text(encoding="utf-8").splitlines()
-        [command] = [line for line in run if "aps/gates/store.py" in line]
-        env, self.waits = without_sleep(self)
-        r = subprocess.run(
-            [
-                *command.split(),
-                "--repo",
-                str(repo.path),
-                "--apps-url",
-                apps_url or f"http://127.0.0.1:{server.server_address[1]}/apps.json",
-            ],
-            cwd=REPO,
-            env=env,
-            capture_output=True,
-            check=False,
-            text=True,
+        code, out, self.waits = run_as_ci(
+            self,
+            "store.py",
+            repo,
+            "--apps-url",
+            apps_url or f"{serve(self, answers)}/apps.json",
         )
-        return r.returncode, r.stdout + r.stderr
+        return code, out
 
     def release(self, version, spec=">=32 <=35", nightly=False):
         return {
@@ -1015,18 +1045,57 @@ class StoreGate(unittest.TestCase):
                 code, out = self.gate(self.MANIFEST, [], self.PINS, first=[status])
                 self.assertEqual(code, 0, out)
                 self.assertRegex(out, f"try 2 of 3 .*did not answer: .*{why}")
-                self.assertEqual(self.waits.read_text(encoding="utf-8"), "120\n")
+                self.assertEqual(self.waits, ["120"])
 
     def test_a_store_that_answers_an_error_of_the_request_is_asked_once(self):
         code, out = self.gate(self.MANIFEST, [], self.PINS, first=[404])
         self.assertEqual(code, 1, out)
         self.assertIn("the app store answered: HTTP Error 404", out)
-        self.assertEqual(self.waits.read_text(encoding="utf-8"), "", out)
+        self.assertEqual(self.waits, [], out)
 
     def test_an_image_that_names_no_nextcloud_version_fails(self):
         code, out = self.gate(self.MANIFEST, [], self.PINS, image="FROM scratch\n")
         self.assertEqual(code, 1, out)
         self.assertIn("aps/images/nextcloud/Dockerfile names no Nextcloud version", out)
+
+
+class UpdatesOn(unittest.TestCase):
+    """What Nextcloud's start asks AIO before it updates the store's apps: only an answer that says that automatic
+    updates are on lets it. A stand-in for curl keeps what it was given and serves AIO's answer, or none."""
+
+    CURL = """#!/usr/bin/env bash
+printf '%s\\n' "$@" > "$SEEN/arguments"; cat > "$SEEN/input"
+[ -n "$ANSWER" ] || exit 7
+printf '%s' "$ANSWER"
+"""
+
+    def test_only_aios_switch_on_lets_the_start_update_store_apps(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            write(Path(tmp), {"curl": self.CURL})
+            (Path(tmp) / "curl").chmod(0o755)
+            for answer, updates in (
+                ('{"daily_backup_time":"05:00","automatic_updates":true}', True),
+                ('{"daily_backup_time":"05:00","automatic_updates":false}', False),
+                ("", False),
+            ):
+                with self.subTest(answer):
+                    run = subprocess.run(
+                        [str(REPO / "aps/images/nextcloud/updates-on.sh")],
+                        env={
+                            "PATH": f"{tmp}:{os.environ['PATH']}",
+                            "SEEN": tmp,
+                            "ANSWER": answer,
+                            "AIO_TOKEN": "token-de-prueba",
+                        },
+                        capture_output=True,
+                        check=False,
+                    )
+                    self.assertEqual(updates, run.returncode == 0)
+                    given = (Path(tmp) / "input").read_text()
+                    self.assertEqual("X-APS-Token: token-de-prueba\n", given)
+                    self.assertNotIn(
+                        "token-de-prueba", (Path(tmp) / "arguments").read_text()
+                    )
 
 
 class ServerRelease(unittest.TestCase):
@@ -1243,21 +1312,36 @@ namespace {
     final class Docker {
         public static array $case;
         public static bool $card = false;
+        public static array $running = []; // the labels of the container that runs
+        public static array $made = [];
     }
     Docker::$case = json_decode($case, true);
+    readonly class Answer implements Psr\Http\Message\ResponseInterface {
+        public function __construct(private string $body = '') {}
+        public function getBody() { return $this->body; }
+    }
     readonly class Aio extends AIO\Docker\DockerActionManager {
         protected function sendHttpRequest(string $method, string $url, array $options = []): Psr\Http\Message\ResponseInterface {
+            if ($method === 'GET') { // the containers that run and have every label asked for
+                parse_str(parse_url($url, PHP_URL_QUERY), $query);
+                $asked = json_decode($query['filters'], true)['label'];
+                return new Answer(json_encode(array_diff($asked, array_keys(Docker::$running)) === [] ? [['Id' => 'c']] : []));
+            }
             $call = $method === 'DELETE' ? 'delete' : (str_ends_with($url, '/start') ? 'start' : 'create');
             if ($call === 'create') {
                 $host = $options['json']['HostConfig'];
                 Docker::$card = isset($host['Runtime']) || isset($host['DeviceRequests']) || isset($host['GroupAdd'])
                     || in_array('/dev/dri', array_column($host['Devices'] ?? [], 'PathOnHost'), true);
+                Docker::$made = $options['json']['Labels'];
             }
             echo $call, $call !== 'delete' && Docker::$card ? ' with the card' : '', "\n";
             if (in_array($call, Docker::$case['refused'], true) && (Docker::$card || Docker::$case['always'])) {
                 throw new GuzzleHttp\Exception\RequestException('refused', 500);
             }
-            return new class implements Psr\Http\Message\ResponseInterface {};
+            if ($call === 'start') {
+                Docker::$running = Docker::$made;
+            }
+            return new Answer();
         }
     }
     $new = fn(string $class) => (new ReflectionClass($class))->newInstanceWithoutConstructor();
@@ -1273,20 +1357,30 @@ namespace {
     } catch (Exception $e) {
         echo $e->getMessage(), "\n";
     }
+    if (Docker::$case['page']) {
+        echo $aio->RunsWithoutCard() ? 'the page: without the card' : 'the page: the settings', "\n";
+    }
 }
 """
 
     def aio(
-        self, *refused, devices=("/dev/dri",), nvidia=False, always=False, given=True
+        self,
+        *refused,
+        devices=("/dev/dri",),
+        nvidia=False,
+        always=False,
+        given=True,
+        page=False,
     ):
         """What AIO asks of Docker, and says, for a container with these devices; `given`, whether AIO's own settings
-        have the server's card."""
+        have the server's card; `page`, whether to end with what AIO's page then says of the card."""
         case = {
             "given": given,
             "refused": refused,
             "devices": devices,
             "nvidia": nvidia,
             "always": always,
+            "page": page,
         }
         r = subprocess.run(
             ["php", "-r", self.PHP, "--", str(REPO), json.dumps(case)],
@@ -1320,6 +1414,19 @@ namespace {
 
     def test_the_card_stays_while_docker_takes_it(self):
         self.assertEqual(self.aio(), ["create with the card", "start with the card"])
+
+    def test_aio_s_page_reads_from_docker_whether_the_suite_runs_without_the_card(self):
+        for name, says, refused, case in (
+            ("not started with it", "without the card", ["start"], {}),
+            ("not created with it", "without the card", ["create"], {"nvidia": True}),
+            ("the card is there", "the settings", [], {}),
+            ("AIO gives no card", "the settings", [], {"given": False}),
+            ("nothing runs", "the settings", ["start"], {"always": True}),
+        ):
+            with self.subTest(name):
+                self.assertEqual(
+                    self.aio(*refused, page=True, **case)[-1], f"the page: {says}"
+                )
 
     def test_a_refusal_the_card_does_not_explain_is_still_an_error(self):
         self.assertEqual(
@@ -1446,43 +1553,46 @@ esac""",
             self.assertIn(line, service.splitlines())
 
 
-class AddressBesideCaddy(unittest.TestCase):
-    """The address container comes with Caddy, whose definition holds it, so any list of AIO's with Caddy starts it, a
-    backup's from before it too, and the suite opens without it; what keeps the claimed name from holding the address is
-    told to the suite app: AIO's own start, early download, settings route and definitions over a stand-in for Docker."""
-
-    ADDRESS, CADDY = "nextcloud-aio-address", "nextcloud-aio-caddy"
-    # It prints each container AIO starts, or whose image it downloads early (`pull`), then the error AIO ends with, if
-    # any; or the fault AIO's settings route tells of (`fault`).
-    PHP = r"""
+# AIO's DockerController over a stand-in for Docker, whose `running` containers run and which has no image of `refused`. It
+# prints each container AIO starts or stops, or whose image it downloads early (`pull`), then the error AIO ends with, if
+# any.
+AIO_CONTROLLER = r"""
 namespace DI { class Container { public function get(string $class) { return \Docker::$aio; } } }
 namespace AIO\Data {
     class ConfigurationManager {
         public array $aioCommunityContainers = ['caddy', 'ollama'];
-        public string $aioToken = 'token';
         public function getRegisteredSecret(string $secret): string { return \Docker::$case['claim']; }
         public function getDailyBackupTime(): string { return ''; }
         public function areAutomaticUpdatesEnabled(): bool { return true; }
         public OfficeSuite $officeSuite = OfficeSuite::Eurooffice;
         public function __get(string $name): mixed { return str_starts_with($name, 'is') ? false : ''; }
+        public string $aioToken = '';
+        public string $aioUnblockLoginPrivateKey = '';
+        public string $aioUnblockLoginPublicKey = '';
         public function registerSecret(string $secret): void {}
+        public function isDesecDomain(): bool { return false; }
+        public function __set(string $name, mixed $value): void { echo "set $name\n"; }
+        public function __call(string $name, array $arguments): void {}
     }
 }
+namespace GuzzleHttp { class Client { public function __construct(array $options) {} } }
 namespace {
     [, $root, $case] = $argv;
     spl_autoload_register(fn($name) => require $root . '/php/src/' . strtr(substr($name, 4), '\\', '/') . '.php');
     ini_set('error_log', '/dev/null');
     if (!function_exists('apcu_fetch')) {
         function apcu_fetch(string $key): bool { return false; }
-        function apcu_add(string $key, string $value): bool { return true; }
+        function apcu_add(string $key, mixed $value): bool { return true; }
     }
     final class Docker {
         public static array $case;
         public static object $aio;
+        public static array $held = []; // the token and the private key Nextcloud's container was made with
     }
     Docker::$case = json_decode($case, true);
     readonly class Aio extends AIO\Docker\DockerActionManager {
         public function __construct() {}
+        public function StopContainer(AIO\Container\Container $c, bool $force = false): void { echo "stop $c->identifier\n"; }
         public function GetContainerRunningState(AIO\Container\Container $c): AIO\Container\ContainerState {
             return in_array($c->identifier, Docker::$case['running'], true)
                 ? AIO\Container\ContainerState::Running : AIO\Container\ContainerState::Stopped;
@@ -1493,7 +1603,7 @@ namespace {
             if ($c->identifier === Docker::$case['refused']) {
                 throw new Exception('no image of ' . $c->identifier);
             }
-            echo Docker::$case['asked'] === 'pull' ? $c->identifier . "\n" : '';
+            echo (Docker::$case['asked'] ?? null) === 'pull' ? $c->identifier . "\n" : '';
         }
         public function GetLogs(string $id, string $since = ''): string {
             if (Docker::$case['log'] === null) {
@@ -1503,49 +1613,100 @@ namespace {
             $lines = array_filter(Docker::$case['log'], fn($line) => time() - $line[0] * 60 >= (int)$since);
             return implode('', array_map(fn($line) => "2026-12-26T03:00:00.000000000Z {$line[1]}\r\n", $lines));
         }
-        public function CreateContainer(AIO\Container\Container $c, bool $withCard = true): void {}
+        public function CreateContainer(AIO\Container\Container $c, bool $withCard = true): void {
+            if ($c->identifier === 'nextcloud-aio-nextcloud') {
+                global $config;
+                Docker::$held = [$config->aioToken, $config->aioUnblockLoginPrivateKey];
+            }
+        }
         public function StartContainer(AIO\Container\Container $c, ?\Closure $say = null, bool $withCard = true): void {
             echo $c->identifier, "\n";
+            if ($c->identifier === 'nextcloud-aio-database') {
+                Docker::$case['running'] = array_diff(Docker::$case['running'], [Docker::$case['stops']]);
+            }
         }
         public function ConnectContainerToNetwork(AIO\Container\Container $c): void {}
     }
     Docker::$aio = new Aio();
     $config = new AIO\Data\ConfigurationManager();
     $definitions = new AIO\ContainerDefinitionFetcher($config, new DI\Container());
-    if (Docker::$case['asked'] === 'fault') {
-        $suite = new AIO\Controller\ApsSuiteController(new AIO\Auth\AuthManager($config), $config, Docker::$aio, $definitions);
-        echo json_encode($suite->ReadSettings('token')['address_fault']), "\n";
-        exit;
-    }
     $controller = new AIO\Controller\DockerController(Docker::$aio, $definitions, $config,
-        (new ReflectionClass(AIO\Desec\DesecManager::class))->newInstanceWithoutConstructor());
+        new AIO\Desec\DesecManager($config));
     try {
-        if (Docker::$case['asked'] === 'pull') {
-            $controller->PullAllContainerImages();
-            exit;
-        }
-        (new ReflectionMethod($controller, 'PerformRecursiveContainerStart'))->invoke($controller, 'nextcloud-aio-apache');
+        // act
     } catch (Exception $e) {
         echo $e->getMessage(), "\n";
     }
 }
 """
 
+
+class AioStart(unittest.TestCase):
+    """The address container comes with Caddy, whose definition holds it, so any list of AIO's with Caddy starts it, a
+    backup's from before it too, and the suite opens without it; what keeps the claimed name from holding the address is
+    told to the suite app. A second start leaves Nextcloud its sign-in to AIO. AIO's own start, early download, settings
+    route and definitions over a stand-in for Docker."""
+
+    ADDRESS, CADDY = "nextcloud-aio-address", "nextcloud-aio-caddy"
+    PHP = AIO_CONTROLLER.replace(
+        "// act",
+        r"""if (Docker::$case['asked'] === 'pull') {
+            $controller->PullAllContainerImages();
+            exit;
+        }
+        if (Docker::$case['asked'] === 'fault') {
+            $config->aioToken = 'token';
+            $suite = new AIO\Controller\ApsSuiteController(new AIO\Auth\AuthManager($config), $config, Docker::$aio, $definitions);
+            echo json_encode($suite->ReadSettings('token')['address_fault']), "\n";
+            exit;
+        }
+        $controller->startTopContainer(true);
+        // a second start, beside the containers that run by then, in a PHP of its own, which has no private key
+        if (Docker::$case['then'] !== null) {
+            $first = Docker::$held;
+            Docker::$case['running'] = Docker::$case['then'];
+            $config->aioUnblockLoginPrivateKey = '';
+            $controller->startTopContainer(true);
+            // as the button in «Vista general» signs, and the suite's own app asks
+            [$token, $key] = Docker::$held;
+            $url = SODIUM_BASE64_VARIANT_URLSAFE_NO_PADDING;
+            $signature = sodium_bin2base64(sodium_crypto_sign((string)time(), sodium_base642bin($key, $url)), $url);
+            $auth = new AIO\Auth\AuthManager($config);
+            echo json_encode([
+                'the button' => $auth->checkSignature($signature),
+                'the token' => $auth->CheckToken($token),
+                'kept' => [$first[0] === $token, $first[1] === $key],
+            ]), "\n";
+        }""",
+    )
+
     def started(
-        self, running=(), refused=None, asked="start", claim="https://n.test", log=()
+        self,
+        running=(),
+        refused=None,
+        then=None,
+        stops=None,
+        asked="start",
+        claim="https://n.test",
+        log=(),
     ):
-        """What AIO's start of the suite starts, in order, beside the `running` containers, with no image of `refused`."""
+        """What AIO's start of the suite stops and starts, in order, beside the `running` containers, with no image of
+        `refused`; with `then`, a second start follows beside those containers, and last comes whether what Nextcloud
+        holds signs in to AIO; `stops` runs no more once the database starts. Or, as `asked`, the images AIO downloads
+        early (`pull`), or the fault its settings route tells of (`fault`) with this `claim` and container's `log`."""
         case = json.dumps(
             {
                 "running": running,
                 "refused": refused,
+                "then": then,
+                "stops": stops,
                 "asked": asked,
                 "claim": claim,
                 "log": log,
             }
         )
         r = subprocess.run(
-            ["php", "-r", self.PHP, "--", str(REPO), case],
+            ["php", "-d", "apc.enable_cli=1", "-r", self.PHP, "--", str(REPO), case],
             capture_output=True,
             check=False,
             text=True,
@@ -1574,6 +1735,25 @@ namespace {
         self.assertEqual(
             self.started(refused=self.CADDY)[-1], f"no image of {self.CADDY}"
         )
+
+    def test_a_nextcloud_that_keeps_running_still_signs_in_to_aio_after_a_second_start(
+        self,
+    ):
+        """The button in «Vista general» (APS-Conecta/gestion-aio#524); a Nextcloud made again gets a new key."""
+        nextcloud = "nextcloud-aio-nextcloud"
+        everything = self.started()
+        for name, then, stops, kept in (
+            ("the whole suite runs", everything, None, True),
+            ("only Nextcloud runs", [nextcloud], None, True),
+            ("it stops before its turn", [nextcloud], nextcloud, False),
+            ("only Nextcloud is stopped", [*{*everything} - {nextcloud}], None, False),
+            ("a full stop came between", [], None, False),
+        ):
+            with self.subTest(name):
+                self.assertEqual(
+                    json.loads(self.started(then=then, stops=stops)[-1]),
+                    {"the button": True, "the token": True, "kept": [kept, kept]},
+                )
 
     def test_a_refused_address_image_stops_no_other_early_download_and_another_does(
         self,
@@ -1617,6 +1797,242 @@ namespace {
         self.assertEqual(
             [f"{name}=%{name}%" for name in address["secrets"]], address["environment"]
         )
+
+
+class PageDuringAnUpdate(unittest.TestCase):
+    """AIO's page while Nextcloud updates itself: its buttons that stop the suite, over the mastercontainer's own check
+    (suite-back.sh) and a stand-in for Docker."""
+
+    # What the page shows, and each wait, printed; the check is the repo's, in $SUITE_BACK.
+    PHP = r"""
+namespace Psr\Http\Message {
+    interface ServerRequestInterface {}
+    interface ResponseInterface {}
+}
+namespace Slim\Psr7 {
+    class NonBufferedBody {
+        public function write(string $html): void { echo trim(strip_tags($html)), "\n"; }
+    }
+}
+namespace AIO\Controller {
+    function exec(string $command, ?array &$output = null, ?int &$result_code = null): string|false {
+        return \exec(str_replace('/suite-back.sh', getenv('SUITE_BACK'), $command), $output, $result_code);
+    }
+    function sleep(int $seconds): void { echo "wait $seconds\n"; }
+}
+""" + AIO_CONTROLLER.replace(
+        "// act",
+        r"""$request = new class implements Psr\Http\Message\ServerRequestInterface {
+            public function getParsedBody(): array { return ['selected_restore_time' => '']; }
+        };
+        $response = new class implements Psr\Http\Message\ResponseInterface {
+            public object $body;
+            public function withBody(object $body): static { $this->body = $body; return $this; }
+            public function withHeader(string $name, string $value): static { return $this; }
+            public function getBody(): object { return $this->body; }
+        };
+        $controller->{Docker::$case['button']}($request, $response, []);""",
+    )
+    # An update that has run for $UPDATING seconds, none when empty, as pgrep in Nextcloud's container finds it.
+    DOCKER = """#!/bin/sh
+case "$*" in
+  "exec nextcloud-aio-nextcloud pgrep -f /data/update.log|occ (upgrade|app:update)") [ -n "$UPDATING" ] ;;
+  "exec nextcloud-aio-nextcloud pgrep -O "*" -f /data/update.log|occ (upgrade|app:update)")
+    [ "${UPDATING:-0}" -ge "$5" ] ;;
+  *) echo "unexpected: docker $*" >&2; exit 99 ;;
+esac
+"""
+
+    def press(self, button, updating=""):
+        """What the button did, line by line."""
+        case = json.dumps({"running": [], "refused": None, "button": button})
+        with tempfile.TemporaryDirectory() as folder:
+            docker = Path(folder, "docker")
+            docker.write_text(self.DOCKER)
+            docker.chmod(0o755)
+            r = subprocess.run(
+                ["php", "-r", self.PHP, "--", str(REPO), case],
+                capture_output=True,
+                check=False,
+                text=True,
+                env={
+                    "PATH": f"{folder}:{os.environ['PATH']}",
+                    "SUITE_BACK": str(
+                        REPO / "Containers/mastercontainer/suite-back.sh"
+                    ),
+                    "UPDATING": updating,
+                },
+            )
+        self.assertEqual((r.returncode, r.stderr), (0, ""), r.stdout)
+        return [line for line in r.stdout.splitlines() if line]
+
+    def test_the_buttons_that_stop_the_suite_leave_an_update_to_end_for_an_hour(self):
+        for button in (
+            "StopContainer",
+            "StartBackupContainerBackup",
+            "StartBackupContainerRestore",
+        ):
+            with self.subTest(button):
+                said = self.press(button, "3599")
+                self.assertIn("La suite se está actualizando", said[0])
+                self.assertIn("Espera unos minutos", said[0])
+                self.assertEqual(
+                    said[1:],
+                    ["La página se recargará automáticamente en 10 s.", "wait 10"],
+                )
+                for updating in ("", "3600"):
+                    done = self.press(button, updating)
+                    self.assertIn("stop nextcloud-aio-nextcloud", done)
+                    self.assertNotIn("La suite se está actualizando", "".join(done))
+
+
+class AppsAfterACut(unittest.TestCase):
+    """The apps a Nextcloud's update turns off, once somebody stopped it half way: the start of the thin image, which is
+    upstream's entrypoint with the edit of aps/images/nextcloud/Dockerfile, up to where its update ends. occ, the
+    app store, Redis and rsync are stood in."""
+
+    APPS: ClassVar = {
+        "intravox": "yes",
+        "totem": '["Dirección","SOME"]',
+        "deck": "no",
+        "territorio": "yes",
+    }
+    # occ over the server's apps in $STATE; at the call $CUT names, counted from 1 (`app:update 2`), everything is killed.
+    OCC = """#!{python} -IS
+import json, os, signal, sys
+if not sys.argv[1].endswith("/occ"):
+    os.execv({php!r}, ["php", *sys.argv[1:]])
+state = json.load(open(os.environ["STATE"]))
+args = sys.argv[2:]
+state["calls"].append(args[0])
+json.dump(state, open(os.environ["STATE"], "w"))
+if f"{{args[0]}} {{state['calls'].count(args[0])}}" == os.environ["CUT"]:
+    os.killpg(0, signal.SIGKILL)
+apps, code = state["apps"], 0
+if args[0] == "config:app:get":
+    print(apps[args[1]])
+elif args[0] == "app:disable":
+    apps[args[1]] = "no"
+elif args[0] == "app:enable" and args[1] in apps:
+    if args[1] == state["broken"]:
+        code = 1
+    elif apps[args[1]] == "no":
+        apps[args[1]] = "yes"
+elif args[0] == "config:app:set" and args[2] == "enabled":
+    apps[args[1]] = args[3].removeprefix("--value=")
+json.dump(state, open(os.environ["STATE"], "w"))
+sys.exit(code)
+"""
+
+    def setUp(self):
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.html, self.data = self.root / "html", self.root / "ncdata"
+        self.source, tools = self.root / "source", self.root / "bin"
+        for folder in (self.html / "data", self.data, self.source, tools):
+            folder.mkdir(parents=True)
+        for app in self.APPS:
+            (self.html / "custom_apps" / app).mkdir(parents=True)
+        (self.source / "custom_apps").mkdir()
+        self.version(self.html, 5)
+        self.version(self.source, 7)
+        for name, body in (
+            ("php", self.OCC.format(python=sys.executable, php=shutil.which("php"))),
+            ("curl", "#!/bin/sh\necho 200\n"),
+            ("nc", "#!/bin/sh\n"),
+            (  # Nextcloud's code changes last with its version
+                "rsync",
+                f'#!/bin/sh\n[ "$3" != /version.php ] || cp {self.source}/version.php {self.html}/\n',
+            ),
+        ):
+            (tools / name).write_text(body)
+            (tools / name).chmod(0o755)
+        self.state = self.root / "state.json"
+        self.state.write_text(
+            json.dumps({"apps": self.APPS, "calls": [], "broken": ""})
+        )
+        self.entrypoint = self.root / "entrypoint.sh"
+        shutil.copy(REPO / "Containers/nextcloud/entrypoint.sh", self.entrypoint)
+        image = REPO / "aps/images/nextcloud"
+        for run in re.findall(
+            r"^RUN ((?:.*\\\n)*.*\n)", (image / "Dockerfile").read_text(), re.MULTILINE
+        ):
+            if "apps-after-cut.sh" in run:
+                edit = run.replace("/entrypoint.sh", str(self.entrypoint))
+                subprocess.run(["bash", "-c", edit], check=True, capture_output=True)
+        text, rest = self.entrypoint.read_text().split(
+            '\nif [ -z "$OBJECTSTORE_S3_BUCKET" ]', 1
+        )
+        self.assertIn("Applying", rest)
+        text = text.replace("/apps-after-cut.sh", str(self.root / "apps-after-cut.sh"))
+        self.entrypoint.write_text(self.moved(text))
+        if (script := image / "apps-after-cut.sh").exists():
+            (self.root / script.name).write_text(self.moved(script.read_text()))
+
+    def moved(self, text):
+        return text.replace("/var/www/html", str(self.html))
+
+    @staticmethod
+    def version(folder, patch):
+        (folder / "version.php").write_text(f"<?php $OC_Version = [34, 0, {patch}, 1];")
+
+    def start(self, cut=""):
+        """The container's start, killed at that call of occ; its exit code."""
+        state = json.loads(self.state.read_text())
+        self.state.write_text(json.dumps(state | {"calls": []}))
+        return subprocess.run(
+            ["bash", str(self.entrypoint)],
+            capture_output=True,
+            check=False,
+            start_new_session=True,
+            timeout=60,
+            env={
+                "PATH": f"{self.root / 'bin'}:{os.environ['PATH']}",
+                "STATE": str(self.state),
+                "CUT": cut,
+                "NEXTCLOUD_DATA_DIR": str(self.data),
+                "SOURCE_LOCATION": str(self.source),
+                "NEXTCLOUD_SKIP_DATABASE_OPTIMIZATION": "yes",
+            },
+        ).returncode
+
+    def apps(self):
+        return json.loads(self.state.read_text())["apps"]
+
+    def test_an_update_leaves_the_apps_as_they_were_and_no_note(self):
+        self.assertEqual(self.start(), 0)
+        self.assertEqual(self.apps(), self.APPS)
+        self.assertEqual(list(self.data.iterdir()), [])
+
+    def test_the_start_after_a_cut_leaves_the_apps_as_they_were(self):
+        for cut in (
+            "app:disable 2",  # some off and some on
+            "app:update 1",  # every one off, on the old version
+            "app:update 2",  # every one off, on the new version
+            "config:app:set 1",  # some on again
+            "app:update 3",
+        ):
+            with self.subTest(cut):
+                self.setUp()
+                self.assertEqual(self.start(cut), -signal.SIGKILL)
+                self.assertEqual(self.start(), 0)
+                self.assertEqual(self.apps(), self.APPS)
+                self.assertEqual(list(self.data.iterdir()), [])
+                calls = json.loads(self.state.read_text())["calls"]
+                self.assertEqual(
+                    "upgrade" in calls, cut in ("app:disable 2", "app:update 1")
+                )
+
+    def test_an_app_that_cannot_be_turned_on_leaves_the_others_on(self):
+        self.start("app:update 2")
+        state = json.loads(self.state.read_text())
+        self.state.write_text(json.dumps(state | {"broken": "totem"}))
+        self.assertEqual(self.start(), 0)
+        self.assertEqual(self.apps(), self.APPS | {"totem": "no"})
+
+    def test_a_cut_of_the_database_s_update_still_asks_for_a_restore(self):
+        self.start("upgrade 1")
+        self.assertEqual(self.start(), 1)
+        self.assertTrue((self.data / "update.failed").exists())
 
 
 DEIS = GATES.parent / "provisionador" / "deis.py"
@@ -1838,6 +2254,60 @@ class ReleaseBundle(unittest.TestCase):
                 if m.isfile()
             }
 
+    WORKFLOW = REPO / ".github" / "workflows" / "aps-release.yml"
+
+    def taken(self):
+        """The tracked files the bundle and our images are made of, read from what makes them: what package.sh packs
+        and names, what each step that builds an image names, itself or in the scripts of aps/release it runs, and what
+        the image's Dockerfile copies from the checkout."""
+        workflow = self.WORKFLOW.read_text(encoding="utf-8")
+        named = [
+            step
+            for step in workflow.split("\n      - ")
+            if "aps/release/build-image.sh" in step
+        ] + ["aps/release/package.sh"]
+        for text in named[:]:
+            named += [
+                (REPO / script).read_text(encoding="utf-8")
+                for script in re.findall(r"aps/release/[\w-]+\.(?:sh|py)", text)
+            ]
+        sources = {f"aps/{name}" for name in self.bundle("v1.0.0")}
+        for text in named:
+            sources |= set(re.findall(r"(?<![\w./$-])[A-Za-z][\w.*-]*/[\w./*-]+", text))
+        for dockerfile, context in re.findall(
+            r'build-image\.sh "\$\w+" (\S+) (\S+)', workflow
+        ):
+            for copied in re.findall(
+                r"(?m)^COPY (?!.*--from=)(?:--\S+ )*(.+) \S+$",
+                (REPO / dockerfile).read_text(encoding="utf-8"),
+            ):
+                sources |= {f"{context}/{source}" for source in copied.split()}
+        return git(REPO, "ls-files", "--", *sources).splitlines()
+
+    def test_each_file_the_bundle_or_an_image_takes_starts_the_release_workflow(self):
+        [listed] = re.findall(
+            r"\n    paths:.*\n((?:      - .+\n)+)",
+            self.WORKFLOW.read_text(encoding="utf-8"),
+        )
+        patterns = listed.replace("      - ", "").splitlines()
+        taken = self.taken()
+
+        def left_out(patterns):
+            """The files no pattern names: a path, or a folder that ends in /**."""
+            folders = tuple(p[:-2] for p in patterns if p.endswith("/**"))
+            return [f for f in taken if f not in patterns and not f.startswith(folders)]
+
+        self.assertEqual(left_out(patterns), [])
+        for dropped in (
+            "aps/deis/**",  # package.sh packs it
+            "aps/suite/**",  # a named context of the Nextcloud image
+            "aps/novedades/**",  # a script the Nextcloud image's step runs reads it
+            "community-containers/**",  # the mastercontainer's Dockerfile copies it
+        ):
+            with self.subTest(dropped=dropped):
+                kept = [p for p in patterns if p != dropped]
+                self.assertNotEqual(left_out(kept), [])
+
     def test_a_release_carries_no_staging_root_and_names_production_alone(self):
         files = self.bundle("v1.0.0")
         self.assertEqual(
@@ -1859,6 +2329,7 @@ class ReleaseBundle(unittest.TestCase):
                 "bootstrap/install.sh",
                 "bootstrap/mastercontainer.sh",
                 "command/launcher.sh",
+                "suite/appinfo/info.xml",
                 "suite/lib/groups.json",
             },
             set(files),
@@ -1945,8 +2416,8 @@ class ReleaseWorkflowGate(unittest.TestCase):
     def test_a_builder_that_tags_an_image_before_signing_it_fails(self):
         script = self.BUILDER.read_text(encoding="utf-8")
         for planted in (
-            script.replace('cosign sign --yes "$image@$digest"', "true"),
-            script.replace('cosign sign --yes "$image@$digest" >&2\n', "").replace(
+            script.replace('cosign sign --yes "$1"', "true"),
+            script.replace('cosign sign --yes "$1"', "true").replace(
                 'echo "$image@$digest"',
                 'cosign sign --yes "$image@$digest" >&2\necho "$image@$digest"',
             ),
@@ -2090,7 +2561,7 @@ class ReleaseWorkflowGate(unittest.TestCase):
                 self.assertIn(message, out)
         script = self.BUILDER.read_text(encoding="utf-8")
         code, out = self.gate(
-            builder=script.replace("\ncosign sign", "\n# cosign sign")
+            builder=script.replace("\n  cosign sign", "\n  # cosign sign")
         )
         self.assertEqual(code, 1, out)
         self.assertIn("build-image.sh does not sign an image before it tags it", out)
@@ -2259,7 +2730,7 @@ class ReleaseWorkflowGate(unittest.TestCase):
 
     MOVE_CI = "  move-ci:\n"
     MOVE_CI_NEEDS = (
-        "    needs: [images, release, bootstrap, host-checks, speech, reader, certificate, acceptance, acceptance-restore]\n"
+        "    needs: [images, release, bootstrap, host-checks, speech, reader, certificate, acceptance, acceptance-restore, acceptance-restore-older]\n"
         "    if: github.event_name == 'schedule'\n"
     )
 
@@ -2270,14 +2741,16 @@ class ReleaseWorkflowGate(unittest.TestCase):
         self.assertEqual(text.count(':ci"'), job.count(':ci"'))
 
     def test_the_nightly_job_moving_ci_before_a_check_passed_fails_naming_it(self):
-        code, out = self.gate(
-            self.MOVE_CI_NEEDS,
-            self.MOVE_CI_NEEDS.replace(", acceptance-restore]", "]"),
-        )
-        self.assertEqual(code, 1, out)
-        self.assertIn(
-            "move-ci moves the ci channel without waiting for acceptance-restore", out
-        )
+        for check in ("acceptance-restore", "acceptance-restore-older"):
+            with self.subTest(check=check):
+                code, out = self.gate(
+                    self.MOVE_CI_NEEDS,
+                    re.sub(rf", {check}(?=[],])", "", self.MOVE_CI_NEEDS),
+                )
+                self.assertEqual(code, 1, out)
+                self.assertIn(
+                    f"move-ci moves the ci channel without waiting for {check}\n", out
+                )
 
     def test_the_nightly_job_moving_ci_whatever_the_checks_did_fails(self):
         code, out = self.gate(
@@ -2303,18 +2776,14 @@ class ReleaseWorkflowGate(unittest.TestCase):
                 )
 
     def test_a_check_of_the_nightly_build_that_passes_when_it_fails_fails(self):
-        for check, needs in (
-            (
-                "certificate",
-                "    needs: [images, release, certificate-turn]\n    if: inputs.version == '' #",
-            ),
-            (
-                "acceptance-restore",
-                "    needs: [images, release]\n    if: inputs.version == ''\n    permissions:",
-            ),
+        for check in (
+            "certificate",
+            "acceptance-restore",
+            "acceptance-restore-older",
         ):
             with self.subTest(check=check):
-                code, out = self.gate(needs, "    continue-on-error: true\n" + needs)
+                job = f"\n  {check}:\n"
+                code, out = self.gate(job, job + "    continue-on-error: true\n")
                 self.assertEqual(code, 1, out)
                 self.assertIn(f"{check} passes even when it fails", out)
 
@@ -2370,8 +2839,8 @@ class ReleaseWorkflowGate(unittest.TestCase):
 
 
 class ImageBuild(unittest.TestCase):
-    """aps/release/build-image.sh and aps/release/revision.sh try a request the registry refused or dropped again,
-    and never a build that failed on its own (#487)."""
+    """The scripts of aps/release that build, sign and pull an image, and the pulls of the release workflow, try a
+    request the registry refused or dropped again, and never a build that failed on its own (#487, #532)."""
 
     DIGEST_URL = "https://ghcr.io/v2/a/b/manifests/" + DIGEST
     REFUSED = (
@@ -2389,10 +2858,21 @@ while [ "$#" -gt 1 ]; do
   shift
 done
 """
+    # cosign v3.1.5: `verify` ends with 10 while the image has no signature, and `sign` adds one each time. Its calls go
+    # to docker's log and fail as docker's do; with LOST, a `sign` that fails has left its signature.
+    COSIGN = """#!/usr/bin/env bash
+echo "cosign $*" >> "$CALLS"
+fail=
+if [[ "cosign $*" = "$FAILS"* ]] && [ "$(grep -c "^$FAILS" "$CALLS")" -le "$TIMES" ]; then fail=1; fi
+if [ "$1" = sign ] && [ -z "$fail" -o -n "$LOST" ]; then echo signature >> "$CALLS.signatures"; fi
+if [ -n "$fail" ]; then echo "$ERROR" >&2; exit 1; fi
+[ -s "$CALLS.signatures" ] || { echo "Error: no signatures found" >&2; exit 10; }
+"""
 
-    def run_script(self, script, *args, fails, error, times=1):
-        """The script's run with the commit of a repo of its own as the last argument, how many docker calls started
-        with `fails`, the first `times` of which failed with `error`, and the seconds waited."""
+    def run_script(self, script, *args, fails, error, times=1, lost=False):
+        """The script's run with the commit of a repo of its own as the last argument, how many docker or cosign calls
+        started with `fails`, the first `times` of which failed with `error`, and the seconds waited. Every call stays
+        in self.calls, and self.signatures counts what cosign left on the image."""
         repo = Repo(
             {
                 str(path.relative_to(REPO)): path.read_text(encoding="utf-8")
@@ -2404,7 +2884,7 @@ done
             path.chmod(0o755)
         env, waits = without_sleep(self)
         tools = waits.parent
-        for name, text in (("docker", self.DOCKER), ("cosign", "#!/bin/sh\n")):
+        for name, text in (("docker", self.DOCKER), ("cosign", self.COSIGN)):
             (tools / name).write_text(text, encoding="utf-8")
             (tools / name).chmod(0o755)
         r = subprocess.run(
@@ -2416,26 +2896,32 @@ done
                 "FAILS": fails,
                 "TIMES": str(times),
                 "ERROR": error,
+                "LOST": "1" if lost else "",
                 "REVISION": repo.base,
             },
             capture_output=True,
             check=False,
             text=True,
         )
-        calls = (tools / "calls").read_text(encoding="utf-8").splitlines()
+        self.calls = (tools / "calls").read_text(encoding="utf-8").splitlines()
+        left = tools / "calls.signatures"
+        self.signatures = (
+            len(left.read_text(encoding="utf-8").split()) if left.exists() else 0
+        )
         return (
             r,
-            sum(call.startswith(fails) for call in calls),
+            sum(call.startswith(fails) for call in self.calls),
             waits.read_text(encoding="utf-8").split(),
         )
 
-    def build(self, error, times=1, fails="buildx build"):
+    def build(self, error, times=1, fails="buildx build", lost=False):
         return self.run_script(
             "build-image.sh",
             *("ghcr.io/a/b", "Dockerfile", ".", "v1"),
             fails=fails,
             error=error,
             times=times,
+            lost=lost,
         )
 
     def test_a_request_the_registry_refused_or_dropped_is_tried_again(self):
@@ -2491,6 +2977,166 @@ done
         self.assertEqual((calls, waits), (2, ["120"]))
         self.assertIn("try 2 of 3", r.stderr)
 
+    # What cosign v3.1.5 says when the registry, or the certificate and log services of a keyless signature, refuse or
+    # drop its request.
+    SIGNING = f"Error: signing [ghcr.io/a/b@{DIGEST}]: signing digest: "
+    UNSIGNED = (
+        f"{SIGNING}HEAD {DIGEST_URL}: unexpected status code 429 Too Many Requests (HEAD responses have no body, use GET for details)",
+        f"{SIGNING}failed to upload manifest: PUT {DIGEST_URL}: TOOMANYREQUESTS: retry-after: 720us, allowed: 44000/minute",
+        f"{SIGNING}failed to upload manifest: PUT {DIGEST_URL}: unexpected status code 502 Bad Gateway: oops",
+        f'{SIGNING}failed to upload manifest: Put "{DIGEST_URL}": EOF',
+        f"{SIGNING}signing bundle: error signing bundle: http: read on closed response body",
+        f'{SIGNING}signing bundle: error signing bundle: Post "https://rekor.sigstore.dev/api/v1/log/entries": giving up after 2 attempt(s): status 503: oops',
+    )
+
+    def test_a_signature_the_registry_refused_or_dropped_is_tried_again(self):
+        for error in self.UNSIGNED:
+            with self.subTest(error):
+                r, calls, waits = self.build(error, fails="cosign sign")
+                self.assertEqual(r.returncode, 0, r.stderr)
+                self.assertEqual(r.stdout, "ghcr.io/a/b@sha256:built\n")
+                self.assertEqual((calls, waits), (2, ["120"]))
+                self.assertIn(f"try 2 of 3 in 120 s: {error}", r.stderr)
+                self.assertEqual(self.signatures, 1)
+
+    def test_a_try_whose_answer_was_lost_leaves_one_signature(self):
+        r, calls, waits = self.build(self.UNSIGNED[3], fails="cosign sign", lost=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual((calls, waits), (1, ["120"]))
+        self.assertEqual(self.signatures, 1)
+
+    def test_an_image_whose_signatures_the_registry_does_not_tell_is_not_signed_blind(
+        self,
+    ):
+        refused = f"Error: GET {self.DIGEST_URL}.sig: TOOMANYREQUESTS: slow down"
+        r, calls, waits = self.build(refused, fails="cosign verify")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual((calls, waits), (2, ["120"]))
+        self.assertEqual(self.signatures, 1)
+
+    def test_a_signature_that_fails_on_its_own_is_tried_once_and_the_image_not_tagged(
+        self,
+    ):
+        for fails, error in (
+            (
+                "cosign verify",
+                "Error: no matching attestations: failed to verify signature: could not verify envelope",
+            ),
+            (
+                "cosign sign",
+                f"{self.SIGNING}failed to upload manifest: PUT {self.DIGEST_URL}: unexpected status code 403 Forbidden: oops",
+            ),
+            (
+                "cosign sign",
+                f"{self.SIGNING}signing bundle: error signing bundle: Fulcio returned 400: oops",
+            ),
+        ):
+            with self.subTest(error):
+                r, calls, waits = self.build(error, fails=fails)
+                self.assertNotEqual(r.returncode, 0)
+                self.assertEqual((calls, waits), (1, []))
+                self.assertIn(error, r.stderr)
+                self.assertEqual(self.signatures, 0)
+                self.assertNotIn("imagetools create", " ".join(self.calls))
+
+    # What Docker 29.10.2 says when the registry refuses or drops a request of a pull.
+    RESOLVE = f'Error response from daemon: unknown: failed to resolve reference "ghcr.io/a/b@{DIGEST}": '
+    UNPULLED = (
+        f"{RESOLVE}unexpected status from HEAD request to {DIGEST_URL}: 429 Too Many Requests",
+        "error from registry: retry-after: 720us, allowed: 44000/minute",
+        f"unknown: failed to copy: httpReadSeeker: failed open: unexpected status from GET request to {DIGEST_URL}: 500 Internal Server Error",
+        f'failed to copy: httpReadSeeker: failed open: failed to do request: Get "{DIGEST_URL}": EOF',
+    )
+
+    def pull(self, error):
+        return self.run_script(
+            "retry-refused.sh", "docker", "pull", "--quiet", fails="pull", error=error
+        )
+
+    def test_a_pull_the_registry_refused_or_dropped_is_tried_again(self):
+        for error in self.UNPULLED:
+            with self.subTest(error):
+                r, calls, waits = self.pull(error)
+                self.assertEqual(r.returncode, 0, r.stderr)
+                self.assertEqual((calls, waits), (2, ["120"]))
+                self.assertIn(f"try 2 of 3 in 120 s: {error}", r.stderr)
+
+    def test_a_pull_of_an_image_that_is_not_there_or_not_ours_to_read_is_tried_once(
+        self,
+    ):
+        for error in (
+            f"{self.RESOLVE}ghcr.io/a/b@{DIGEST}: not found",
+            f"{self.RESOLVE}unexpected status from HEAD request to {self.DIGEST_URL}: 403 Forbidden",
+        ):
+            with self.subTest(error):
+                r, calls, waits = self.pull(error)
+                self.assertNotEqual(r.returncode, 0)
+                self.assertEqual((calls, waits), (1, []))
+
+    def test_the_jobs_of_a_release_pull_their_images_so(self):
+        workflow = ReleaseWorkflowGate.WORKFLOW.read_text(encoding="utf-8")
+        for image in ("BORG_IMAGE", "SPEECH_IMAGE", "UBUNTU"):
+            self.assertIn(
+                f'aps/release/retry-refused.sh docker pull --quiet "${image}"\n',
+                workflow,
+            )
+        # the certificate's script pulls before it claims a name: its repo here has no name service to claim one from
+        _, calls, waits = self.run_script(
+            "certificate.sh", fails="pull", error=self.UNPULLED[0]
+        )
+        self.assertEqual((calls, waits), (2, ["120"]))
+
+
+class AppDownloads(unittest.TestCase):
+    """The App releases the Nextcloud image ships, downloaded as the release workflow does: a request the service
+    refused or dropped is asked again, and any other failure is final (#532)."""
+
+    def download(self, *answers):
+        """The exit code and output of the workflow's command while the first pinned App release's SHA256SUMS gets
+        these answers, one per request, and its other files a 404, and the seconds waited."""
+        workflow = ReleaseWorkflowGate.WORKFLOW.read_text(encoding="utf-8")
+        [command] = re.findall(r"\n +(.*aps/release/apps\.py .*)", workflow)
+        pins = json.loads((REPO / "aps" / "pins.json").read_text(encoding="utf-8"))
+        self.repo, self.tag = next(iter(pins.items()))
+        path = f"/{self.repo}/releases/download/{self.tag}/SHA256SUMS"
+        env, waits = without_sleep(self)
+        r = subprocess.run(
+            ["bash", "-c", command],
+            cwd=REPO,
+            env={
+                **env,
+                "APPS_BASE": serve(self, {("GET", path): list(answers)}),
+                "RUNNER_TEMP": str(waits.parent),
+            },
+            capture_output=True,
+            check=False,
+            text=True,
+        )
+        return (
+            r.returncode,
+            r.stdout + r.stderr,
+            waits.read_text(encoding="utf-8").split(),
+        )
+
+    def test_a_download_refused_or_dropped_is_asked_again_and_one_that_is_not_there_is_not(
+        self,
+    ):
+        for refused, why in (
+            ((429, {}, b""), "429"),
+            ((503, {}, b""), "503"),
+            ((None, {}, b""), "closed connection"),
+            ((200, {"Content-Length": "9"}, b"cut"), "IncompleteRead"),
+        ):
+            with self.subTest(why):
+                code, out, waits = self.download(refused, (404, {}, b""))
+                self.assertEqual(code, 1, out)
+                self.assertRegex(
+                    out,
+                    f"try 2 of 3 .*{self.repo} {self.tag}: .*did not answer: .*{why}",
+                )
+                self.assertIn(f"::error::{self.repo} {self.tag}: HTTP Error 404", out)
+                self.assertEqual(waits, ["120"])
+
 
 class CiQueueGate(unittest.TestCase):
     """aps/gates/ci-queue.py: the jobs that deploy the CI name service — the release workflow's certificate
@@ -2540,7 +3186,7 @@ class CiQueueGate(unittest.TestCase):
             {
                 ".github/workflows/aps-acceptance.yml": (
                     (
-                        "format('aps-acceptance-{0}-{1}', github.run_id, inputs.restore && 'restore' || 'acceptance')",
+                        "format('aps-acceptance-{0}-{1}', github.run_id, inputs.restore && (inputs.previous != '' && 'restore-older' || 'restore') || 'acceptance')",
                         "'aps-name-service-ci'",
                     ),
                 )
@@ -2552,24 +3198,29 @@ class CiQueueGate(unittest.TestCase):
             out,
         )
 
-    def test_the_restore_and_the_acceptance_of_one_run_wait_and_hold_turns_under_names_of_their_own(
+    def test_the_restores_and_the_acceptance_of_one_run_wait_and_hold_turns_under_names_of_their_own(
         self,
     ):
         """They run at once (#475): in one concurrency group the second would wait for the first, and under one
-        holder the first to end would give back the turn the other still needs."""
+        holder the first to end would give back the turn the other still needs. In one run-only channel the restored
+        server would install the release that the acceptance makes to fail."""
         workflow = (REPO / ".github" / "workflows" / "aps-acceptance.yml").read_text(
             encoding="utf-8"
         )
-        job = "inputs.restore && 'restore' || 'acceptance'"
+        job = "inputs.restore && (inputs.previous != '' && 'restore-older' || 'restore') || 'acceptance'"
         self.assertIn(
             f"format('aps-acceptance-{{0}}-{{1}}', github.run_id, {job})", workflow
         )
         self.assertIn(f"JOB: ${{{{ {job} }}}}", workflow)
+        self.assertIn(
+            "UPGRADE_CHANNEL: upgrade-${{ github.run_id }}-${{ github.run_attempt }}${{ inputs.restore && '-restore' || '' }}\n",
+            workflow,
+        )
         self.assertEqual(
             re.findall(r"queue\.sh (?:take|give) .*", workflow),
             [
                 'queue.sh take "$JOB" 30 || [ $? -eq 124 ]',
-                'queue.sh take "$JOB" 200',
+                'queue.sh take "$JOB" 270',
                 'queue.sh give "$JOB"',
             ],
         )
@@ -2740,11 +3391,11 @@ class CiQueueGate(unittest.TestCase):
     def test_a_release_queuing_on_the_ci_deployment_fails(self):
         needle = (
             "if: env.TEST_BUILD == 'true'\n"
-            "        timeout-minutes: 60 # the turn job took it: this waits only when that turn expired or this job alone is re-run\n"
+            "        timeout-minutes: 25 # the turn job took it: this waits only when that turn expired or this job alone is re-run\n"
             "        env:\n"
             "          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}\n"
             "          GH_TOKEN: ${{ github.token }}\n"
-            '        run: aps/name-service/queue.sh take "$JOB" 200'
+            '        run: aps/name-service/queue.sh take "$JOB" 270'
         )
         code, out = self.gate(
             {
@@ -3367,7 +4018,7 @@ class BootstrapRefusals(unittest.TestCase):
                 "systemctl daemon-reload": (0, ""),
                 "systemctl enable --now aps-provisionador.service": (0, ""),
                 "systemctl disable --now aps-address.timer": (0, ""),
-                "systemctl enable --now aps-apps.timer": (0, ""),
+                "systemctl disable --now aps-apps.timer": (0, ""),
                 "systemctl enable aps-model.service": (0, ""),
                 "python3 @DIR@/gestion/provisionador/provisionador.py link": (0, ""),
             },
@@ -3382,7 +4033,9 @@ class BootstrapRefusals(unittest.TestCase):
             any(c.startswith(("curl -fsSL --retry 3 -o", "docker run")) for c in calls),
             calls,
         )
-        self.assertNotIn("systemctl enable --now aps-address.timer", calls)
+        self.assertFalse(
+            [c for c in calls if c.startswith("systemctl enable") and ".timer" in c]
+        )
         self.assertEqual(calls.count("systemctl enable aps-model.service"), 1, out)
         unit = (self.server / "units/aps-model.service").read_text(encoding="utf-8")
         for line in (
@@ -3526,37 +4179,45 @@ class BootstrapRefusals(unittest.TestCase):
                     calls, ["id -u", self.INSPECT, "systemctl daemon-reload"], out
                 )
 
-    def test_an_earlier_release_s_address_timer_goes_only_once_the_upgrade_ends(
+    def test_an_earlier_release_s_timers_go_only_once_the_upgrade_ends(
         self,
     ):
-        """The host's timer is the address's only publisher until the upgrade has the suite start again."""
+        """The host's timers are the address's only publisher and the store apps' only updater until the upgrade has the
+        suite start again."""
         upgrade = "python3 @DIR@/gestion/provisionador/provisionador.py upgrade"
-        disable = "systemctl disable --now aps-address.timer"
+        disable = [
+            f"systemctl disable --now aps-{name}.timer" for name in ("address", "apps")
+        ]
+        units = [
+            f"../units/aps-{name}.{kind}"
+            for name in ("address", "apps")
+            for kind in ("service", "timer")
+        ]
         answers = {
             self.INSPECT: (0, f"{self.IMAGE}:{self.CHANNEL}"),
             **self.upgrade_answers(self.RUN, (0, "")),
             "systemctl daemon-reload": (0, ""),
             "systemctl enable --now aps-provisionador.service": (0, ""),
-            disable: (0, ""),
-        }  # nothing answers past the timer's removal, so each run ends at the apps' timer
+            **dict.fromkeys(disable, (0, "")),
+        }  # the test's bundle has no repair command, so each run ends past the timers' removal
         for failing in (f"docker pull --quiet {self.DIGEST}", upgrade):
             with self.subTest(failing=failing):
                 _code, out, calls, _made = self.bootstrap(
                     answers | {failing: (1, "")},
-                    holds=(("VERSION", "v1.0.0\n"), ("../units/aps-address.timer", "")),
+                    holds=(("VERSION", "v1.0.0\n"), *((unit, "") for unit in units)),
                     served=True,
                 )
-                timer = self.server / "units" / "aps-address.timer"
+                held = self.server / "units"
                 self.assertEqual(
                     calls[-1], failing.replace("@DIR@", str(self.server)), out
                 )
-                self.assertTrue(timer.exists(), out)
+                self.assertEqual(len(units), len(list(held.iterdir())), out)
                 _code, out, calls, _made = self.run_again(answers)
                 ran = upgrade.replace("@DIR@", str(self.server))
                 self.assertEqual(
-                    [c for c in calls if c in (ran, disable)], [ran, disable], out
+                    [c for c in calls if c in (ran, *disable)], [ran, *disable], out
                 )
-                self.assertFalse(timer.exists(), out)
+                self.assertEqual([], list(held.glob("aps-a*")), out)
 
     def test_an_upgrade_cut_right_after_its_bundle_is_in_place_is_retaken(self):
         self.bootstrap(

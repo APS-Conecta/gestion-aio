@@ -188,6 +188,16 @@ def aio_file(name):
     )
 
 
+def backup_archives():
+    """The names of the suite's archives in the backup, in the order of AIO's archive list, which it writes after each
+    borg run with a line "<date>_<time>-nextcloud-aio,<when>" per suite archive."""
+    return [
+        line.split(",")[0]
+        for line in aio_file("backup_archives.list").splitlines()
+        if "-nextcloud-aio," in line
+    ]
+
+
 def aio_certificate(address="127.0.0.1:8080"):
     """AIO's own :8080 certificate, or another of the machine's own ones, as it serves it to itself at `address`, for a
     check to pin."""
@@ -339,8 +349,9 @@ def person(user, display_name, *groups):
     `groups`; its password."""
     password = os.environ["TEST_PASSWORD"]
     machine(
+        # occ says a refusal on its standard output, and a failed command shows its standard error.
         f"{NEXTCLOUD} sh -c 'read -r OC_PASS && export OC_PASS && "
-        f'php occ user:add --password-from-env --display-name "{display_name}" {user}\'',
+        f'php occ user:add --password-from-env --display-name "{display_name}" {user} >&2\'',
         stdin=f"{password}\n",
     )
     for group in groups:

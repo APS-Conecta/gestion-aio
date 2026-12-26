@@ -8,6 +8,7 @@ the real thing on this machine: the page's own container, with the image's Caddy
 page."""
 
 import contextlib
+import fcntl
 import http.client
 import http.server
 import json
@@ -36,7 +37,8 @@ import tunnel
 import provisionador
 
 MASTER = "nextcloud-aio-mastercontainer"
-SUITE = ["nextcloud-aio-apache", "nextcloud-aio-nextcloud"]
+NEXTCLOUD = "nextcloud-aio-nextcloud"
+SUITE = ["nextcloud-aio-apache", NEXTCLOUD]
 CRON = "php /var/www/docker-aio/php/src/Cron/"
 
 FAKE = """#!{python} -IS
@@ -48,9 +50,15 @@ if name == "php" and not args[0].endswith(("facts.php", "Containers.php")):  # b
     os.environ["PATH"] = real
     os.execvp("php", ["php", *args])
 server = json.load(open(path))
-server["calls"].append(" ".join([name, *args]))
+call = " ".join([name, *args])
+def power_cut():
+    json.dump(server | {{"cut": None}}, open(path, "w"))
+    os.killpg(0, signal.SIGKILL)
+server["calls"].append(call)
 out, code = "", 0
 containers = server["containers"]
+if server.get("cut") and server["cut"] in call and server["cut"] != "BORG_MODE=restore":  # that one half way
+    power_cut()
 if name == "id":
     out = server["uid"]
 elif name == "php" and args[0].endswith("StopContainers.php"):
@@ -66,6 +74,10 @@ elif name == "php" and args[0].endswith("StartContainers.php"):
     for c in server["suite"]:
         containers[c] = "running healthy"
     containers.update(server.get("stays", {{}}))
+elif name == "curl" and "--unix-socket" in args:  # Docker makes the container the script describes
+    made = json.load(sys.stdin)
+    containers[args[-1].split("name=")[1]] = "created "
+    server["returning"] = server["tags"][made["Image"]]
 elif "page" in server and (name == "curl" or name == "docker" and "aps-conecta-page" in " ".join(args)):
     json.dump(server, open(path, "w"))
     os.environ["PATH"] = real
@@ -80,7 +92,7 @@ elif name == "php":
     out = "".join(f"{{k}}={{v}}\\n" for k, v in server["facts"]) + "".join(f"container={{c}}\\n" for c in server["suite"])
 elif name == "curl":
     server["curls_left"] = server.get("curls_left", 1000) - 1
-    broken = server["stuck"] or any(containers.get(c) != "running healthy" for c in server["suite"])
+    broken = server["stuck"] or server.get("breaks") == server["master_image"] or any(containers.get(c) != "running healthy" for c in server["suite"])
     broken = broken or server["curls_left"] < 0
     out, code = ("", 7) if broken else ('{{"installed":true,"maintenance":false}}', 0)
 elif name == "df":
@@ -90,13 +102,68 @@ elif name == "getent":
     code = 2
     containers.update(server.get("starts_after_diagnosis", {{}}))
 elif name == "docker":
-    if args[0] == "ps":
+    if args[0] == "run" and "aps-conecta-copy" in args:  # Borg, over the suite's data and its repository
+        task, others = " ".join(args), open(os.environ["SUITE_BACK"])
+        try:
+            fcntl.flock(others, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            server["free_during"] += [] if "list --short" in task else [task]
+        except BlockingIOError:
+            pass
+        ran = [c for c in containers if c in server["suite"] and containers[c].startswith("running")]
+        if "list --short" in task:
+            code = 0 if args[-1] in server["copies"] else 1
+        elif "borg create" in task:
+            code = 1 if ran or server.get("no_safety") else 0
+            if not code:
+                server["copies"][args[-2]] = server["data"]
+        elif "BORG_MODE=restore" in task:
+            wanted = [a for a in args if a.startswith("SELECTED_RESTORE_TIME=")][0].split("=")[1]
+            configuration = os.environ["CONFIG"] + "/data/configuration.json"
+            code = 1 if ran or server.get("restore_fails") or not os.path.getsize(configuration) else 0
+            if server.get("cut") == "BORG_MODE=restore" and not code:
+                server["data"] = "half"
+                open(configuration, "w").close()
+                power_cut()
+            if not code:
+                server["data"] = server["copies"][wanted]
+    elif args[0] == "run" and "nextcloud_aio_mastercontainer:/mnt/docker-aio-config" in args:
+        os.environ["PATH"] = real
+        json.dump(server, open(path, "w"))
+        script = args[args.index("-c") + 1].replace("/suite-back.sh", os.environ["SUITE_BACK"])
+        script = script.replace("/release-before.sh", os.environ["RELEASE_BEFORE"])
+        sys.exit(subprocess.run(["bash", "-c", script, *args[args.index("-c") + 2 :]]).returncode)
+    elif args[0] == "tag":
+        server["tags"][args[2]] = args[1]
+    elif args[0] == "rm":
+        code = 0 if containers.pop(args[-1], None) else 1
+        if args[-1] == "nextcloud-aio-mastercontainer":  # its lock goes with it: the next one has a file of its own
+            own = open(os.environ["SUITE_BACK"]).read()
+            open(os.environ["SUITE_BACK"] + ".new", "w").write(own)
+            os.replace(os.environ["SUITE_BACK"] + ".new", os.environ["SUITE_BACK"])
+    elif args[0] == "rename":
+        containers[args[2]], server["master_image"] = containers.pop(args[1]), server["returning"]
+    elif args[0] == "exec" and "--interactive" in args and "take_suite" in args[-1]:  # who holds the suite's lock
+        json.dump(server, open(path, "w"))
+        inside = args[args.index("nextcloud-aio-mastercontainer") + 1 :]
+        os.execvp(inside[0], [a.replace("/suite-back.sh", os.environ["SUITE_BACK"]) for a in inside])
+    elif args[0] == "ps":
         named = [a[6:-1] for a in args if a.startswith("name=^")]
         out = "\\n".join(n for n, s in containers.items() if s.startswith("running") and n in (named or containers))
     elif args[0] == "info":
         out, code = ("", 1) if server.get("no_docker") else ("/var/lib/docker", 0)
     elif args[0] == "inspect" and args[2] == "{{{{.Image}}}}":
-        out = "sha256:running"
+        master = args[-1] == "nextcloud-aio-mastercontainer"
+        out = server["master_image"] if master else "sha256:running"
+        out, code = ("", 1) if master and args[-1] not in containers else (out, 0)
+    elif args[0] == "inspect" and args[2] == "{{{{.Config.Image}}}}":
+        out = "ours/mastercontainer:stable"
+    elif args[0] == "inspect" and "/mnt/borgbackup" in args[2]:
+        out = "" if server.get("remote") else "/mnt/copias/borg"
+    elif args[0] == "inspect" and args[1] != "-f":
+        out = json.dumps([{{"Config": {{"Image": "ours/mastercontainer:stable", "Env": ["OWN=1", "V=2"], "ExposedPorts": {{}}}},
+            "HostConfig": {{}}}}, {{"Config": {{"Env": ["V=2"]}}}}])
+    elif args[0] == "inspect" and ("Networks" in args[2] or ".Config.Env" in args[2]):
+        pass
     elif args[0] == "inspect":
         if args[-1] not in containers:
             print()  # as Docker's CLI does: an empty line, then the failure
@@ -113,6 +180,10 @@ elif name == "docker":
         disk = [sys.executable, "-I", "-B", os.environ["DISK_PY"], *args[args.index("sh", -4) + 1 :]]
         done = subprocess.run(disk, stdout=subprocess.PIPE, text=True)
         server, out, code = json.load(open(path)), done.stdout.rstrip("\\n"), done.returncode
+    elif args[0] == "exec" and "pgrep" in args:  # an update that has run for so many seconds, once asked so many times
+        server["asked"] = server.get("asked", 0) + 1
+        since = server.get("updating", -1) if server["asked"] > server.get("updates_after", 0) else -1
+        code = int(since < (int(args[args.index("-O") + 1]) if "-O" in args else 0))
     elif args[0] == "exec" and "/certificate?server_name=cesfam.example" in args[-1]:
         out = server.get("certificate", "")
     elif args[0] == "exec" and args[-1].endswith("daily_backup_time"):
@@ -136,9 +207,13 @@ elif name == "docker":
         code = subprocess.run(inside).returncode
         server = json.load(open(path))
     elif args[0] == "container":
-        out, code = ("sha256:running", 0) if MASTER in containers else ("", 1)
+        out, code = (server["master_image"], 0) if MASTER in containers else ("", 1)
     elif args[:2] == ["image", "ls"]:
         out = "" if server.get("no_image") else "sha256:tagged"
+    elif args[:2] == ["image", "inspect"] and "RepoDigests" in args[3]:
+        out = "" if server.get("no_digest") else "ours/mastercontainer@sha256:served"
+    elif args[:2] == ["image", "inspect"] and args[2] != "-f":
+        code = 1 if server.get("image_gone") in args else 0
     elif args[:2] == ["image", "inspect"]:
         out = "v1.2.3"
     elif args[0] != "run":
@@ -256,6 +331,7 @@ class Case(unittest.TestCase):
         self.server = {
             "uid": "0",
             "calls": [],
+            "master_image": "sha256:running",
             "containers": dict.fromkeys([MASTER, *SUITE], "running healthy"),
             "suite": SUITE,
             "stuck": False,
@@ -265,6 +341,7 @@ class Case(unittest.TestCase):
                 ["backup", "/mnt/copias/borg"],
                 ["backup_time", "2026-12-24 04:00:00"],
                 ["backup_age_hours", "5"],
+                ["timezone", "America/Santiago"],
             ],
         }
         host = self.dir / "host"
@@ -277,7 +354,10 @@ class Case(unittest.TestCase):
         self.state = state / "state.json"
         self.state.write_text(json.dumps({"closed": True}, indent=1))
         (self.dir / "data").mkdir()
-        shutil.copy(MASTERCONTAINER / "suite-back.sh", self.dir)
+        for name in ("suite-back.sh", "release-before.sh"):
+            text = (MASTERCONTAINER / name).read_text(encoding="utf-8")
+            text = text.replace("/mnt/docker-aio-config", str(self.dir))
+            (self.dir / name).write_text(text, encoding="utf-8")
 
     def script(self, name, replaced=()):
         text = (COMMAND / name).read_text(encoding="utf-8")
@@ -290,6 +370,7 @@ class Case(unittest.TestCase):
 
     def run_script(self, path, answer="", args=()):
         """The exit code, the output, and what changed or started on the fake server."""
+        self.server["calls"] = []
         (self.dir / "server.json").write_text(json.dumps(self.server))
         r = subprocess.run(
             [shutil.which("bash"), str(path), *args],
@@ -297,12 +378,15 @@ class Case(unittest.TestCase):
             capture_output=True,
             check=False,
             encoding="utf-8",
+            start_new_session=True,  # a power cut ends it all, and not the tests
             env={
                 "PATH": f"{self.dir / 'bin'}:{os.environ['PATH']}",
                 "SERVER": str(self.dir / "server.json"),
                 "APS_VERSION": "v1.2.3",
                 "DISK_PY": str(self.dir / "driver.py"),
                 "SUITE_BACK": str(self.dir / "suite-back.sh"),
+                "RELEASE_BEFORE": str(self.dir / "release-before.sh"),
+                "CONFIG": str(self.dir),
                 "BOOT_LOG": str(self.dir / "boot.log"),
                 "PYTHONIOENCODING": "utf-8",
             },
@@ -314,7 +398,9 @@ class Case(unittest.TestCase):
             if c.startswith(
                 ("docker start", "docker restart", "docker exec", "docker run", CRON)
             )
-            and not re.match(rf"docker exec .*{MASTER} (php|bash) ", c)
+            and not re.match(
+                rf"docker exec (.*{MASTER} (php|bash)|{NEXTCLOUD} pgrep) ", c
+            )
         ]
         return r.returncode, r.stdout + r.stderr, changes
 
@@ -324,6 +410,12 @@ class Case(unittest.TestCase):
             (
                 ("\nHOST=/host\n", f"\nHOST={self.dir}/host\n"),
                 ("\nDATA=/mnt/docker-aio-config/data\n", f"\nDATA={self.dir}/data\n"),
+                ("\nsource /suite-back.sh ", f"\nsource {self.dir}/suite-back.sh "),
+                (
+                    "\nsource /release-before.sh ",
+                    f"\nsource {self.dir}/release-before.sh ",
+                ),
+                ("\nsource /aps/go-back.sh\n", f"\nsource {COMMAND}/go-back.sh\n"),
                 *replaced,
             ),
         )
@@ -352,7 +444,9 @@ class Diagnosis(Case):
         self.assertEqual(
             changes, [f"{CRON}StopContainers.php", f"{CRON}StartContainers.php"]
         )
-        inside = [c for c in self.server["calls"] if c.startswith("docker exec")]
+        inside = [
+            c for c in self.server["calls"] if re.match(f"docker exec .*{MASTER}", c)
+        ]
         self.assertTrue(all("--user www-data" in c for c in inside), inside)
 
     def test_a_terminal_that_closes_during_the_restart_does_not_leave_the_suite_stopped(
@@ -499,8 +593,14 @@ class Refusals(Case):
             self.refused("releases/latest/download/install.sh | sudo bash")
 
     def test_a_night_under_way_is_refused(self):
-        (self.dir / "data" / "daily_backup_running").touch()
+        lock = self.dir / "data" / "daily_backup_running"
+        lock.touch()
         self.refused("en curso")
+        lock.unlink()  # as after a failed backup, while the night starts the suite
+        self.server["containers"][NEXTCLOUD] = "exited "
+        with (self.dir / "suite-back.sh").open() as night:
+            fcntl.flock(night, fcntl.LOCK_EX)
+            self.refused("en curso")
 
     def test_a_backup_restore_or_update_container_is_refused(self):
         for name in ("nextcloud-aio-borgbackup", "nextcloud-aio-watchtower"):
@@ -539,6 +639,37 @@ class Refusals(Case):
         code, out, _changes = self.command("s\n")
         self.assertEqual(code, 0, out)
 
+    def updating(self, seconds):
+        """Nextcloud has updated itself for so many seconds, and Apache waits for it."""
+        self.server["containers"]["nextcloud-aio-apache"] = "running unhealthy"
+        self.server["updating"] = seconds
+
+    def test_an_update_of_nextcloud_is_left_to_end_for_an_hour(self):
+        self.updating(3599)
+        self.refused("La suite se está actualizando")
+        code, out, _changes = self.command("s\n")
+        self.assertIn("Espera unos minutos y vuelve a ejecutar: sudo aps-conecta", out)
+        self.assertNotIn("¿Reiniciar ahora?", out)
+        self.updating(3600)
+        code, out, _changes = self.command("s\n")
+        self.assertEqual(code, 0, out)
+        self.assertIn("La suite volvió a responder.", out)
+
+    def test_an_update_that_begins_while_the_question_waits_is_left_to_end(self):
+        self.updating(5)
+        self.server["updates_after"] = 1  # the diagnosis asks once, and finds none
+        code, out, changes = self.command("s\n")
+        self.assertEqual((code, changes), (1, []), out)
+        self.assertLess(
+            out.index("¿Reiniciar ahora?"), out.index("La suite se está actualizando")
+        )
+
+    def test_an_app_that_updates_beside_a_healthy_suite_keeps_the_diagnosis(self):
+        self.server["updating"] = 5
+        code, out, changes = self.command()
+        self.assertEqual((code, changes), (0, []), out)
+        self.assertIn("La suite funciona.", out)
+
     def test_an_unknown_action_is_refused(self):
         code, out, changes = self.command(args=("borrar",))
         self.assertEqual((code, changes), (2, []), out)
@@ -559,6 +690,7 @@ class OneAtATime(Case):
                 "docker",
                 f"""case "$1" in
 ps) echo c ;;
+container) echo sha256:running ;;
 inspect) grep -qs '{CRON}StartContainers' {self.dir}/server.json {self.dir}/boot.steps || echo /dev/dri ;;
 esac""",
             ),
@@ -640,6 +772,15 @@ until [ -e {self.dir}/go ]; do /bin/sleep 0.01; done""",
         self.assertIn("Waiting for the suite's other start", log.read_text())
         self.assertEqual(self.steps(), [])
 
+    def test_the_boot_service_leaves_a_suite_the_command_is_taking_back(self):
+        (self.dir / "go").touch()
+        going = self.dir / "release-before" / "going-back"
+        going.parent.mkdir()
+        for release, steps in (("running", []), ("other", [*self.AGAIN])):
+            going.write_text(f"step=restoring\nfrom=sha256:{release}\n")
+            subprocess.run(self.service, check=True)
+            self.assertEqual(self.steps(), steps)
+
     def test_a_start_that_was_killed_half_way_holds_nobody(self):
         os.killpg(self.boot().pid, signal.SIGKILL)
         code, out, changes = self.command("s\n")
@@ -651,6 +792,392 @@ until [ -e {self.dir}/go ]; do /bin/sleep 0.01; done""",
         (self.dir / "go").touch()
         subprocess.run(self.service, check=True, capture_output=True, timeout=30)
         self.assertEqual(self.steps(), [*self.AGAIN])
+
+
+class GoBack(Case):
+    """After an update that left the suite down: v1.2.3 took the place of v1.2.2, whose images and backup are here."""
+
+    BACKUP = "20261225_040012-nextcloud-aio"
+    CENTRE = "CESFAM Dr. Ñuñoa O'Higgins"
+    ENTERS = f"{CENTRE}\n"
+    OFFER = "Para volver, escribe el nombre del establecimiento"
+
+    def setUp(self):
+        super().setUp()
+        self.folder = self.dir / "release-before"
+        self.folder.mkdir()
+        self.record = (
+            f"release=v1.2.2\nbackup={self.BACKUP}\nupdating=yes\n"
+            f"image=nextcloud-aio-apache ours/apache@sha256:a sha256:apache\n"
+            f"image={MASTER} ours/mastercontainer:stable sha256:before\n"
+        )
+        (self.folder / "record").write_text(self.record)
+        self.configuration = self.dir / "data" / "configuration.json"
+        self.configuration.write_text("the server's own")
+        self.state.write_text(
+            json.dumps({"closed": True, "centre": {"name": self.CENTRE}}, indent=1)
+        )
+        self.server.update(
+            breaks="sha256:running",
+            data="after",
+            copies={self.BACKUP: "before"},
+            tags={"ours/mastercontainer:stable": "sha256:running"},
+            free_during=[],
+        )
+        self.server["containers"]["nextcloud-aio-nextcloud"] = "exited "
+        self.server["free"][f"{self.dir}/host/mnt/copias/borg"] = 100
+
+    def noted(self, name):
+        file = self.folder / name
+        return file.read_text() if file.exists() else None
+
+    def safety(self):
+        return [name for name in self.server["copies"] if name != self.BACKUP]
+
+    def assert_untouched(self):
+        self.assertEqual(self.server["data"], "after")
+        self.assertEqual(self.server["master_image"], "sha256:running")
+        self.assertEqual(self.noted("record"), self.record)
+        for name in ("going-back", "failed", "history", "configuration.json"):
+            self.assertIsNone(self.noted(name))
+
+    def assert_went_back(self, code, out):
+        self.assertEqual(code, 0, out)
+        self.assertIn("La suite volvió a responder.", out)
+        self.assertIn("El servidor volvió a la versión v1.2.2", out)
+        self.assertEqual(self.server["data"], "before")
+        self.assertEqual(self.server["master_image"], "sha256:before")
+        self.assertEqual(
+            self.server["tags"], {"ours/mastercontainer:stable": "sha256:before"}
+        )
+        self.assertEqual(
+            self.server["containers"],
+            dict.fromkeys([MASTER, *SUITE], "running healthy"),
+        )
+        self.assertEqual(self.noted("failed"), "sha256:served\n")
+        self.assertEqual(
+            self.noted("record"), self.record.replace("updating=yes\n", "")
+        )
+        self.assertEqual(self.configuration.read_text(), "the server's own")
+        self.assertIsNone(self.noted("going-back"))
+        self.assertIsNone(self.noted("configuration.json"))
+        self.assertEqual(self.server["free_during"], [])
+
+    def test_the_centres_name_brings_back_last_nights_data_and_the_release_before(self):
+        code, out, _changes = self.command(self.ENTERS)
+        self.assert_went_back(code, out)
+        for said in (
+            "La actualización a la versión v1.2.3 falló",
+            "con la copia de seguridad del 25-12-2026 a las 01:00",
+            "Se perderá todo lo que se guardó en la suite después del 25-12-2026 a las 01:00.",
+            "La versión v1.2.3 no se instalará de nuevo",
+        ):
+            self.assertIn(said, out)
+        (safety,) = self.safety()
+        self.assertRegex(safety, r"^\d{8}_\d{6}-before-going-back$")
+        self.assertEqual(self.server["copies"][safety], "after")
+        code, out, changes = self.command()
+        self.assertEqual((code, changes), (0, []), out)
+        self.assertRegex(
+            out,
+            r"El \d\d-\d\d-\d{4} a las \d\d:\d\d este servidor volvió de la versión v1.2.3 a la versión v1.2.2, "
+            r"con la copia del 25-12-2026 a las 01:00\.\n"
+            rf"- Copia hecha antes de volver, el \d\d-\d\d-\d{{4}} a las \d\d:\d\d: {safety}\n",
+        )
+        self.assertIn("Última copia de seguridad: 2026-12-24 04:00:00 UTC.", out)
+
+    def test_the_name_may_lack_what_a_consoles_keyboard_lacks(self):
+        code, out, _changes = self.command("  cesfam dr. nunoa  OHIGGINS \n")
+        self.assert_went_back(code, out)
+
+    def test_a_server_without_a_centre_is_named_by_its_address(self):
+        self.state.write_text(json.dumps({"closed": True}, indent=1))
+        code, out, _changes = self.command("cesfam.example\n")
+        self.assertIn(f"{self.OFFER} (cesfam.example)", out)
+        self.assert_went_back(code, out)
+
+    def test_without_a_time_zone_the_hour_is_the_one_of_santiago(self):
+        self.server["facts"] = [
+            [key, "" if key == "timezone" else value]
+            for key, value in self.server["facts"]
+        ]
+        _code, out, _changes = self.command("\nn\n")
+        self.assertIn("con la copia de seguridad del 25-12-2026 a las 01:00", out)
+
+    def test_a_wrong_name_changes_nothing(self):
+        for name in ("CESFAM", "s", self.BACKUP):
+            code, out, changes = self.command(f"{name}\n")
+            self.assertEqual(code, 1, out)
+            self.assertIn("El nombre no coincide.\nNo se cambió nada.", out)
+            self.assert_untouched()
+            self.assertFalse([c for c in changes if "aps-conecta-copy" not in c])
+
+    def test_without_a_name_the_restart_is_offered(self):
+        code, out, _changes = self.command("\nn\n")
+        self.assertEqual(code, 1, out)
+        self.assertLess(out.index(self.OFFER), out.index("¿Reiniciar ahora?"))
+        self.assertIn("No se cambió nada.", out)
+        self.assert_untouched()
+
+    def assert_not_offered(self, *said):
+        code, out, _changes = self.command(self.ENTERS)
+        self.assertEqual(code, 1, out)
+        self.assertNotIn(self.OFFER, out)
+        self.assertIn("¿Reiniciar ahora?", out)
+        for each in said:
+            self.assertIn(each, out)
+        self.assertEqual("falló" in out, bool(said), out)
+        self.assertEqual(self.server["data"], "after")
+
+    def test_without_a_failed_update_it_is_not_offered(self):
+        ended = self.record.replace("updating=yes\n", "")
+        for record in (ended, "", self.record.replace(":before", ":running")):
+            (self.folder / "record").write_text(record)
+            self.assert_not_offered()
+
+    def test_a_suite_that_answers_is_not_taken_back(self):
+        del self.server["breaks"]
+        self.server["containers"]["nextcloud-aio-nextcloud"] = "running healthy"
+        self.server["containers"]["nextcloud-aio-whiteboard"] = "exited "
+        code, out, _changes = self.command(self.ENTERS)
+        self.assertEqual(code, 0, out)
+        self.assertNotIn(self.OFFER, out)
+
+    def test_the_update_it_would_go_back_from_is_left_to_end_first(self):
+        self.server["containers"][NEXTCLOUD] = "running starting"
+        self.server["updating"] = 5
+        for asked, offered in ((0, False), (1, True)):  # by then, or after the answer
+            self.server.update(asked=0, updates_after=asked)
+            code, out, _changes = self.command(self.ENTERS)
+            self.assertEqual(code, 1, out)
+            self.assertIn("La suite se está actualizando", out)
+            self.assertEqual(self.OFFER in out, offered, out)
+            self.assert_untouched()
+        self.server["updating"] = 3600
+        self.assert_went_back(*self.command(self.ENTERS)[:2])
+
+    def test_a_cut_return_is_not_finished_over_an_update(self):
+        self.server["cut"] = "StopContainers.php"
+        self.command(self.ENTERS)
+        self.server["containers"][NEXTCLOUD] = "running starting"
+        self.server["updating"] = 5
+        code, out, changes = self.command("s\n")
+        self.assertEqual((code, changes), (1, []), out)
+        self.assertIn("La suite se está actualizando", out)
+        self.assertIn("step=copying\n", self.noted("going-back"))
+        del self.server["updating"]
+        self.assert_went_back(*self.command("s\n")[:2])
+
+    def test_what_is_missing_to_go_back_is_said_and_it_is_not_offered(self):
+        free = self.server["free"]
+        copies = f"{self.dir}/host/mnt/copias/borg"
+        for missing, said in (
+            ({"image_gone": "sha256:apache"}, "Falta una parte de la versión v1.2.2"),
+            ({"copies": {}}, "No se pudo abrir la copia de seguridad"),
+            ({"free": {**free, copies: 4}}, "- Queda menos de 5 GB en el disco"),
+            ({"no_digest": True}, "No se pudo reconocer la versión que falló"),
+        ):
+            with self.subTest(missing):
+                kept = json.loads(json.dumps(self.server))
+                self.server.update(missing)
+                self.assert_not_offered("No se puede volver a la versión v1.2.2", said)
+                self.server = kept
+        self.server["free"] = {**free, copies: 5}
+        self.assert_went_back(*self.command(self.ENTERS)[:2])
+
+    def test_a_copy_on_another_computer_asks_for_no_room_here(self):
+        self.server["remote"] = True
+        self.server["free"][f"{self.dir}/host"] = 4
+        self.server["free"][f"{self.dir}/host/mnt/copias/borg"] = 4
+        self.assert_went_back(*self.command(self.ENTERS)[:2])
+
+    def test_without_the_safety_copy_it_asks_again(self):
+        self.server["no_safety"] = True
+        code, out, changes = self.command(f"{self.ENTERS}n\n")
+        self.assertEqual(code, 1, out)
+        self.assertIn("No se pudo guardar una copia de cómo está ahora.", out)
+        self.assertIn("No se restauró nada", out)
+        self.assertEqual(changes[-1], f"{CRON}StartContainers.php")
+        self.assert_untouched()
+        self.server["containers"]["nextcloud-aio-nextcloud"] = "exited "
+        self.assert_went_back(*self.command(f"{self.ENTERS}s\n")[:2])
+        _code, out, _changes = self.command()
+        self.assertIn("volvió de la versión v1.2.3", out)
+        self.assertNotIn("Copia hecha antes de volver", out)
+
+    def test_a_suite_that_cannot_be_stopped_is_left_with_its_data(self):
+        self.server["containers"]["nextcloud-aio-database"] = "running healthy"
+        code, out, _changes = self.command(self.ENTERS)
+        self.assertEqual(code, 1, out)
+        self.assertIn("No se pudo detener la suite.", out)
+        self.assert_untouched()
+
+    def test_a_night_that_begins_after_the_answer_keeps_the_suite(self):
+        with (self.dir / "suite-back.sh").open() as held:
+            fcntl.flock(held, fcntl.LOCK_EX)
+            code, out, _changes = self.command(self.ENTERS)
+        self.assertEqual(code, 1, out)
+        self.assertIn("en curso", out)
+        self.assert_untouched()
+
+    def taken(self):
+        """Whether the failed release's mastercontainer keeps everybody else from the suite."""
+        script = f"source {self.dir}/suite-back.sh; take_suite now"
+        code, _out, _changes = self.run_script("-c", args=(script,))
+        return code != 0
+
+    # Each step, cut just before the call that names it, but the restore, which is cut half way.
+    CUTS = (
+        ("StopContainers.php", "copying"),
+        ("borg create", "copying"),
+        ("BORG_MODE=restore", "restoring"),
+        ("docker tag", "returning"),
+        ("--unix-socket", "returning"),
+        (f"rm --force {MASTER}", "returning"),
+        ("docker rename", "returning"),
+        (f"docker start {MASTER}", "returning"),
+        ("StartContainers.php", "returning"),
+    )
+
+    def test_a_power_cut_at_any_step_leaves_what_the_command_finishes(self):
+        kept = json.loads(json.dumps(self.server))
+        for cut, step in self.CUTS:
+            with self.subTest(cut):
+                self.server = json.loads(json.dumps(kept))
+                for file in self.folder.iterdir():
+                    file.unlink()
+                (self.folder / "record").write_text(self.record)
+                self.configuration.write_text("the server's own")
+                self.server["cut"] = cut
+                code, out, _changes = self.command(self.ENTERS)
+                self.assertEqual(code, -signal.SIGKILL, out)
+                self.assertIn(f"step={step}\n", self.noted("going-back"))
+                if MASTER in self.server["containers"]:
+                    failed = self.server["master_image"] == "sha256:running"
+                    self.assertEqual(self.taken(), failed)
+                code, out, _changes = self.command("s\n")
+                self.assertIn("no alcanzó a terminar", out)
+                self.assert_went_back(code, out)
+                self.assertEqual(self.noted("history").count("\n"), 1)
+                self.assertEqual(self.server["copies"][self.safety()[-1]], "after")
+
+    def test_a_cut_before_anything_was_replaced_can_be_undone(self):
+        self.server["cut"] = "borg create"
+        self.command(self.ENTERS)
+        code, out, changes = self.command("n\n")
+        self.assertEqual(code, 1, out)
+        self.assertIn("No se restauró nada", out)
+        self.assertEqual(changes[-1], f"{CRON}StartContainers.php")
+        self.assert_untouched()
+        self.assertFalse(self.taken())
+
+    def test_a_restore_that_was_cut_can_only_be_finished(self):
+        self.server["cut"] = "BORG_MODE=restore"
+        self.command(self.ENTERS)
+        for answer, args in (("n\n", ()), ("", ()), ("", ("disco",))):
+            code, out, changes = self.command(answer, args)
+            self.assertEqual(code, 1, out)
+            self.assertFalse([c for c in changes if c.startswith(CRON)])
+            self.assertTrue(self.taken())
+
+    def test_a_restore_that_fails_says_so_and_nobody_starts_the_suite(self):
+        self.server["restore_fails"] = True
+        code, out, _changes = self.command(self.ENTERS)
+        self.assertEqual(code, 1, out)
+        self.assertIn("No se pudo terminar.", out)
+        self.assertNotIn("No se cambió nada", out)
+        self.assertTrue(self.taken())
+        del self.server["restore_fails"]
+        self.assert_went_back(*self.command("s\n")[:2])
+
+
+class ReturningMaster(unittest.TestCase):
+    """The mastercontainer's replacement on Docker itself, for what Docker makes of the container it is described."""
+
+    RUN = f"aps-go-back-test-{os.getpid()}"
+
+    def docker(self, *args, stdin=None):
+        ran = subprocess.run(
+            ["docker", *args], input=stdin, capture_output=True, text=True, check=False
+        )
+        self.assertEqual(ran.returncode, 0, ran.stderr)
+        return ran.stdout.strip()
+
+    def replace(self, before, failed):
+        script = f"""source "$1"; MASTER={self.RUN} RETURNING={self.RUN}-returning from={failed}
+            recorded() {{ echo "$MASTER {self.RUN}:stable {before}"; }}
+            state_of() {{ docker container inspect "$1" > /dev/null 2>&1 || echo missing; }}
+            wait_for_master() {{ :; }}
+            replace_master"""
+        ran = subprocess.run(
+            ["bash", "-euo", "pipefail", "-c", script, "bash", COMMAND / "go-back.sh"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(ran.returncode, 0, ran.stderr)
+
+    def facts(self):
+        """What must stay, and the image and the environment, which become the release before's."""
+        (container,) = json.loads(self.docker("inspect", self.RUN))
+        config, networks = container["Config"], container["NetworkSettings"]["Networks"]
+        mounts = [(m["Type"], m["Destination"], m["RW"]) for m in container["Mounts"]]
+        kept = (
+            config["Image"],
+            container["HostConfig"],
+            sorted(mounts),
+            sorted(networks),
+            container["State"]["Status"],
+        )
+        return kept, container["Image"], sorted(config["Env"])
+
+    def test_the_release_before_takes_its_place_with_everything_it_had(self):
+        base = re.search(
+            r"^FROM (caddy:\S+) AS caddy$",
+            (MASTERCONTAINER / "Dockerfile").read_text(),
+            re.MULTILINE,
+        )[1]
+        name = self.RUN
+        for what in (["volume", "rm"], ["network", "rm"], ["image", "rm", "-f"]):
+            tags = [f"{name}:kept", f"{name}:stable"]
+            things = tags if what[0] == "image" else [name]
+            self.addCleanup(
+                subprocess.run, ["docker", *what, *things], capture_output=True
+            )
+        for container in (name, f"{name}-returning"):
+            self.addCleanup(
+                subprocess.run, ["docker", "rm", "-f", container], capture_output=True
+            )
+        before, failed = (
+            self.docker(
+                *("build", "--quiet", "--tag", f"{name}:{tag}", "-"),
+                stdin=f"FROM {base}\nENV RELEASE={release}\nCMD sleep 600\n",
+            )
+            for tag, release in (("kept", "before"), ("stable", "failed"))
+        )
+        self.docker("network", "create", name)
+        self.docker(
+            *("run", "--detach", "--name", name, "--memory", "64m", "--init"),
+            *("--restart", "always", "--env", "OWN=1", "--publish", "127.0.0.1::8080"),
+            *("--volume", f"{name}:/config", "--volume", "/etc/hostname:/host:ro"),
+            f"{name}:stable",
+        )
+        self.docker("network", "connect", name, name)
+        kept, image, env = self.facts()
+        self.assertEqual(image, failed)
+        for _again in range(2):  # the second finds it done
+            self.replace(before, failed)
+            self.assertEqual(
+                self.facts(),
+                (
+                    kept,
+                    before,
+                    [e.replace("RELEASE=failed", "RELEASE=before") for e in env],
+                ),
+            )
+        self.assertNotIn(
+            "returning", self.docker("ps", "--all", "--filter", f"name={name}")
+        )
 
 
 class Disk(Case):

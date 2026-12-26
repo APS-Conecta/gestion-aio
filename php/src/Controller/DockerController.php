@@ -50,6 +50,12 @@ readonly class DockerController {
             return;
         }
 
+        // APS: only a Nextcloud that is made again gets a new token and key pair; one that runs signs in with those it has
+        if ($id === 'nextcloud-aio-nextcloud') {
+            $this->configurationManager->aioToken = bin2hex(random_bytes(24));
+            [$this->configurationManager->aioUnblockLoginPrivateKey, $this->configurationManager->aioUnblockLoginPublicKey] = AuthManager::generateKeyPair();
+        }
+
         $this->dockerActionManager->DeleteContainer($container);
         $this->dockerActionManager->CreateVolumes($container);
         $this->dockerActionManager->PullImage($container, $pullImage, $addToStreamingResponseBody);
@@ -107,7 +113,31 @@ readonly class DockerController {
             ->withHeader('Content-Disposition', 'inline');
     }
 
+    // APS: a stop while Nextcloud updates itself can leave its apps off, or a suite that does not start again. The check
+    // and its time limit are the repair command's too (suite-back.sh). Null when no update is under way
+    private function RefuseDuringUpdate(Response $response) : ?Response {
+        exec('timeout 30 bash -c "source /suite-back.sh && update_under_way"', result_code: $code);
+        if ($code !== 0) {
+            return null;
+        }
+
+        $nonbufResp = $this->startStreamingResponse($response);
+        $addToStreamingResponseBody = $this->getAddToStreamingResponseBody($nonbufResp);
+        $addToStreamingResponseBody("La suite se está actualizando. Si se detiene ahora, puede quedar con aplicaciones apagadas o sin funcionar. Espera unos minutos y vuelve a intentarlo.");
+
+        // The page reloads once the response ends: as below, time to read it
+        $addToStreamingResponseBody("La página se recargará automáticamente en 10 s.");
+        sleep(10);
+
+        $this->finalizeStreamingResponse($nonbufResp);
+        return $nonbufResp;
+    }
+
     public function StartBackupContainerBackup(Request $request, Response $response, array $args) : Response {
+        if ($refusal = $this->RefuseDuringUpdate($response)) {
+            return $refusal;
+        }
+
         // Get streaming response start and closure
         $nonbufResp = $this->startStreamingResponse($response);
         $addToStreamingResponseBody = $this->getAddToStreamingResponseBody($nonbufResp);
@@ -169,6 +199,10 @@ readonly class DockerController {
     }
 
     public function StartBackupContainerRestore(Request $request, Response $response, array $args) : Response {
+        if ($refusal = $this->RefuseDuringUpdate($response)) {
+            return $refusal;
+        }
+
         $this->configurationManager->startTransaction();
         $this->configurationManager->backupMode = 'restore';
         $this->configurationManager->selectedRestoreTime = $request->getParsedBody()['selected_restore_time'] ?? '';
@@ -279,9 +313,6 @@ readonly class DockerController {
     }
 
     public function startTopContainer(bool $pullImage, ?\Closure $addToStreamingResponseBody = null) : void {
-        $this->configurationManager->aioToken = bin2hex(random_bytes(24));
-        [$this->configurationManager->aioUnblockLoginPrivateKey, $this->configurationManager->aioUnblockLoginPublicKey] = AuthManager::generateKeyPair();
-
         // Stop domaincheck since apache would not be able to start otherwise
         $this->StopDomaincheckContainer();
 
@@ -340,6 +371,10 @@ readonly class DockerController {
 
     public function StopContainer(Request $request, Response $response, array $args) : Response
     {
+        if ($refusal = $this->RefuseDuringUpdate($response)) {
+            return $refusal;
+        }
+
         // Get streaming response start and closure
         $nonbufResp = $this->startStreamingResponse($response);
         $addToStreamingResponseBody = $this->getAddToStreamingResponseBody($nonbufResp);

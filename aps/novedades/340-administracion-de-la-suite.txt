@@ -1,0 +1,1 @@
+Administración: En «Configuración de administración → Administración de la suite» ves la versión instalada y el historial de actualizaciones, pausas y reanudas las actualizaciones automáticas, y abres la configuración de cada aplicación. Las copias de seguridad siguen cada noche durante la pausa.

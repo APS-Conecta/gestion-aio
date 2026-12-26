@@ -1,0 +1,100 @@
+<?php
+
+// SPDX-FileCopyrightText: 2026 APS Conecta
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+declare(strict_types=1);
+
+namespace OCA\ApsSuite\BackgroundJob;
+
+use OC\Installer;
+use OCA\ApsSuite\Aio;
+use OCA\ApsSuite\Migration\Settings;
+use OCP\App\IAppManager;
+use OCP\AppFramework\Utility\ITimeFactory;
+use OCP\BackgroundJob\Job;
+use OCP\IAppConfig;
+
+/**
+ * The nightly update of the store's apps, those the suite installs and those AIO's components bring; an app of ours
+ * moves with the image alone, whatever the store offers under its id. AIO's night (its backup, the suite's update and its
+ * start) makes Nextcloud's container anew and tells it UPDATE_NEXTCLOUD_APPS, and cron starts once that start ended: its
+ * first run there is the night's one try. A start by a person tells it nothing, and one with updates paused neither; a
+ * pause that came later is read from AIO.
+ */
+class UpdateStoreApps extends Job {
+	/** The sentences of the night's failures, until the next night. */
+	public const FAILED = 'store_apps_failed';
+	private const TRIED = '/tmp/aps-store-apps-updated'; // goes with the container, which the next night makes anew
+	private const OURS = '/usr/src/nextcloud/aps_apps/*'; // the apps the image carries, at the tags aps/pins.json pins
+
+	public function __construct(
+		ITimeFactory $time,
+		private Aio $aio,
+		private IAppConfig $appConfig,
+		private IAppManager $apps,
+		private Installer $installer,
+		private Settings $settings,
+	) {
+		parent::__construct($time);
+	}
+
+	protected function run($argument): void {
+		if (getenv('UPDATE_NEXTCLOUD_APPS') !== 'yes' || is_file(self::TRIED)) {
+			return;
+		}
+		touch(self::TRIED);
+		try {
+			$paused = $this->aio->settings()['automatic_updates'] !== true;
+		} catch (\Throwable) {
+			$this->appConfig->setValueArray('aps_suite', self::FAILED, [
+				'No se pudo leer la configuración de AIO, así que las aplicaciones de la tienda no se actualizaron.',
+			]);
+			return;
+		}
+		$this->appConfig->setValueArray('aps_suite', self::FAILED, $paused ? [] : $this->update());
+	}
+
+	/** @return list<string> */
+	private function update(): array {
+		$ours = ['aps_suite', ...array_map('basename', glob(self::OURS))];
+		$behind = array_filter(
+			array_diff(array_map('basename', glob(\OC::$SERVERROOT . '/custom_apps/*', GLOB_ONLYDIR)), $ours),
+			fn (string $app): bool => $this->installer->isUpdateAvailable($app) !== false,
+		);
+		$failed = [];
+		foreach ($behind as $app) {
+			$info = $this->apps->getAppInfo($app, false, 'es');
+			if (!$this->updated($app)) {
+				$failed[] = "«{$info['name']}» no se pudo actualizar y sigue en la versión {$info['version']}.";
+			}
+		}
+		if ($behind !== []) {
+			exec(PHP_BINARY . ' /browser-texts.php'); // the theme's texts of the apps, over their new ones
+		}
+		return $failed;
+	}
+
+	/**
+	 * Updates one app with vanilla's own command, whose name in the process list holds AIO's night back while it runs. An
+	 * update Nextcloud cannot finish leaves the new code under the old version, which shows everyone the page that asks
+	 * for an update: the code before it goes back.
+	 */
+	private function updated(string $app): bool {
+		$code = escapeshellarg(\OC::$SERVERROOT . "/custom_apps/$app");
+		$copy = escapeshellarg("/tmp/aps-before-$app");
+		exec("rm -rf $copy && cp -a $code $copy", $output, $status);
+		if ($status !== 0) {
+			return false;
+		}
+		try {
+			$this->settings->occ('app:update', $app);
+			return true;
+		} catch (\RuntimeException) {
+			exec("rm -rf $code && cp -a $copy $code");
+			return false;
+		} finally {
+			exec("rm -rf $copy");
+		}
+	}
+}

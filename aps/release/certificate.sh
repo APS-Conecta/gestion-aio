@@ -12,6 +12,7 @@ cd "$(git rev-parse --show-toplevel)"
 caddy=$1
 staging=https://acme-staging-v02.api.letsencrypt.org/directory
 
+aps/release/retry-refused.sh docker pull --quiet "$caddy" # before the name is claimed
 code="$(python3 -I aps/acceptance/centre.py certificate)"
 claim="$(aps/name-service/names.sh ci claim "$code")" || { echo "::error::the CI name service refused the claim: $claim"; exit 1; }
 ACMEDNS_PASSWORD="$(printf '%s' "$claim" | jq -r .password)"

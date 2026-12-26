@@ -6,15 +6,14 @@ and voice, is off, so «Inicio» is the only one; without IntraVox, Nextcloud la
 the group folder Intranet, which grants every staff member what teams.SHARED declares, and no other group but
 Nextcloud's administrators, as whom IntraVox's setup and occ reach the folder, and what an upgrade keeps of the grants
 administrators added after «Listo» (`steps.kept`), but for IntraVox's own groups; IntraVox follows those grants, so
-every staff member edits the pages. A page that is already there stays as staff left it. The step ensures IntraVox
-and Groupfolders."""
+every staff member edits the pages. A page that is already there stays as staff left it."""
 
 import json
 
 import teams
 
 import steps
-from steps import apps, differences
+from steps import differences
 from steps.folders import grant, listed, reasons
 from steps.people import ADMINS
 
@@ -137,8 +136,6 @@ def pages(centre, declared):
 
 
 def run(context):
-    if failed := apps.ensure(context, "groupfolders", APP):
-        return failed
     suite = context.suite
     suite.occ(
         "config:import", stdin=json.dumps(IMPORTED)

@@ -416,6 +416,8 @@ chown www-data:www-data -R /mnt/docker-aio-config/data/
 chown www-data:www-data -R /mnt/docker-aio-config/session/
 chown www-data:www-data -R /mnt/docker-aio-config/caddy/
 chown www-data:www-data -R /mnt/docker-aio-config/caddy-internal/
+# APS: AIO tells the suite about its updates from there (php/src/Controller/ApsSuiteController.php)
+[ ! -d /mnt/docker-aio-config/release-before ] || chgrp www-data -R /mnt/docker-aio-config/release-before
 
 print_green "Initial startup of Nextcloud All-in-One complete!
 You should be able to open the Nextcloud AIO Interface now on port 8080 of this server!

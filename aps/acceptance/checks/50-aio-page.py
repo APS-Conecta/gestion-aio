@@ -6,8 +6,10 @@ then the passphrase, in a browser that trusts the suite's roots alone and holds 
 Gestión» in Spanish: brand in the title and heading, Spanish text and controls, the source-code link, and no
 «Nextcloud» in what it shows. Its colours are the brand token file's and it serves Nunito Sans itself. Its backups go to
 the backup folder. Its settings route for the suite is not served on that page's port; on AIO's private door it answers
-the token in a header and refuses a request without it."""
+the token in a header and refuses a request without it, and refuses every change but the ones it knows. It reads there
+what the server noted of its updates: a time it went back to the release before, and an update that has not ended."""
 
+import json
 import os
 import sys
 from pathlib import Path
@@ -19,6 +21,7 @@ sys.path[:0] = [
 from browser import (
     AIO_SECRETS,
     aio_config,
+    aio_file,
     chromium,
     fonts,
     machine,
@@ -32,6 +35,8 @@ import brand
 suite = f"https://{suite_name()}"
 aio = f"https://{os.environ['ADDRESS']}:8080"
 PRIVATE_DOOR = "http://nextcloud-aio-mastercontainer:8081/api/aps/settings"  # on AIO's Docker network only
+# What the server notes of its updates: the folder of Containers/mastercontainer/release-before.sh.
+NOTED = "/mnt/docker-aio-config/release-before"
 evidence = Path(os.environ["EVIDENCE"])
 # The token behind the button, the administrator's password and the passphrase stay in memory: never printed.
 config = aio_config()
@@ -39,6 +44,16 @@ violet = brand.tokens()["--aps-violet"]
 # The page's primary colour.
 BRANDED = """() => getComputedStyle(document.documentElement)
                      .getPropertyValue('--color-primary-element').trim().toLowerCase()"""
+
+
+def asked(token, change):
+    """The status AIO's private door answers Nextcloud's container with when it posts `change` with `token`."""
+    quoted = change.replace("\\", "\\\\").replace('"', '\\"')
+    return machine(
+        f"sudo docker exec --interactive nextcloud-aio-nextcloud curl --silent --config - --output /dev/null "
+        f"--write-out '%{{http_code}}' {PRIVATE_DOOR}",
+        f'header = "X-APS-Token: {token}"\ndata = "{quoted}"\n',
+    )
 
 
 def check_page(page, name, texts):
@@ -127,6 +142,59 @@ with chromium() as browser:
         )
         if status != str(want):
             sys.exit(f"AIO's private door answered {status}, not {want}, to {how}")
+    # A change it does not know, or a value of another kind, changes nothing; none is taken without the token.
+    held = aio_file("daily_backup_time")
+    for header, change, want in (
+        (config["AIO_TOKEN"], '{"borg_remote_repo":"ssh://otro/copias"}', 400),
+        (config["AIO_TOKEN"], '{"automatic_updates":false,"apache_port":"1"}', 400),
+        (config["AIO_TOKEN"], '{"automatic_updates":"no"}', 400),
+        (config["AIO_TOKEN"], '{"daily_backup_time":"24:00"}', 400),
+        (config["AIO_TOKEN"], '{"daily_backup_time":"04:00\\n"}', 400),
+        (config["AIO_TOKEN"], '{"daily_backup_time":4}', 400),
+        (config["AIO_TOKEN"], "", 400),
+        ("wrong", '{"automatic_updates":false}', 401),
+    ):
+        status = asked(header, change)
+        if status != str(want) or aio_file("daily_backup_time") != held:
+            sys.exit(f"AIO's private door answered {status}, not {want}, to {change!r}")
+    # While a night runs, which its lock file says, the ventana nocturna does not move.
+    lock = "/mnt/docker-aio-config/data/daily_backup_running"
+    master = "sudo docker exec --interactive nextcloud-aio-mastercontainer"
+    machine(f"{master} touch {lock}")
+    try:
+        status = asked(config["AIO_TOKEN"], '{"daily_backup_time":"18:00"}')
+    finally:
+        machine(f"{master} rm {lock}")
+    if status != "400" or aio_file("daily_backup_time") != held:
+        sys.exit(f"while a night ran, AIO's private door answered {status} to a move")
+    # What the server noted of its updates, in made-up files; its own folder waits aside and comes back whatever happens.
+    machine(f"{master} sh -c '[ ! -e {NOTED} ] || mv {NOTED} {NOTED}.aside'")
+    try:
+        machine(f"{master} mkdir {NOTED}")
+        for name, text in (
+            ("history", "1798090260 v1.6.0 v1.5.0 20261224_050000-nextcloud-aio\n"),
+            (
+                "record",
+                "release=v1.5.0\nbackup=20261224_053000-nextcloud-aio\nupdating=yes\n",
+            ),
+        ):
+            machine(f"{master} tee {NOTED}/{name}", text)
+        read = json.loads(
+            machine(
+                f"sudo docker exec --interactive nextcloud-aio-nextcloud curl --silent --config - {PRIVATE_DOOR}",
+                f'header = "X-APS-Token: {config["AIO_TOKEN"]}"\n',
+            )
+        )
+        noted = (read["went_back"], read["unfinished_update"])
+        if noted != (
+            [{"at": 1798090260, "from": "v1.6.0", "to": "v1.5.0"}],
+            1798090200,  # 2026-12-24 05:30 UTC, the backup's time
+        ):
+            sys.exit(f"AIO's private door read the server's notes as {noted}")
+    finally:
+        machine(
+            f"{master} sh -c 'rm -rf {NOTED}; [ ! -e {NOTED}.aside ] || mv {NOTED}.aside {NOTED}'"
+        )
     page.fill("#master-password", config["password"])
     page.click("input[type=submit]")
     page.wait_for_url("**/containers", timeout=60_000)

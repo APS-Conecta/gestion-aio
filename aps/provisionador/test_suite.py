@@ -240,6 +240,20 @@ class NameServiceAnswers(PortTest):
             )
 
 
+class BackupTime(PortTest):
+    def test_the_backup_time_is_the_one_aio_holds_and_none_without_a_daily_backup(self):
+        config, held = self.folder / "configuration.json", self.folder / "time"
+        config.write_text('{"borg_backup_host_location": "/srv/copias"}')
+        with (
+            mock.patch("suite.AIO_CONFIG", config),
+            mock.patch("suite.AIO_BACKUP_TIME", held),
+            mock.patch("suite.exec_prefix", return_value=[]),
+        ):
+            self.assertEqual(self.suite.backup_settings(), ("/srv/copias", None))
+            held.write_text("02:00\nautomaticUpdatesAreNotEnabled\n")
+            self.assertEqual(self.suite.backup_settings(), ("/srv/copias", "02:00"))
+
+
 class Machine:
     """A server without the suite, as the port's commands see it: what is mounted, the containers there and the files of
     AIO's data folder. A mount shows its source's files; mounted again elsewhere, they are the layer's own copy."""
@@ -898,6 +912,7 @@ class Archive:
                     "size": 1000 + age,
                     "files": {
                         "nextcloud_aio_volumes/otro.json": {},
+                        copies.CODE: f"<?php\n$OC_VersionString = '34.0.{age}';\n",
                         copies.CONFIG: {
                             "domain": f"hace-{age}.gestion.apsconecta.cl",
                             "secrets": {"ACMEDNS_USERNAME": f"code-{age}"},
@@ -914,12 +929,19 @@ class Archive:
                 json.dumps({name: archives[name] for name in unsorted})
             )
             for where in (str(repository), f"ssh://copias@otro.example:22{repository}"):
-                with self.subTest(made=made, where=where):
-                    self.assert_listed(folder, where, made, newest_first[:listed])
+                for chosen, version in (("", None), (newest_first[7], "34.0.7")):
+                    with self.subTest(made=made, where=where, chosen=chosen):
+                        self.assert_listed(
+                            folder,
+                            copies.reading(where, chosen),
+                            made,
+                            newest_first[:listed],
+                            version,
+                        )
 
-    def assert_listed(self, folder, where, made, newest_first):
+    def assert_listed(self, folder, reading, made, newest_first, version):
         run = subprocess.run(
-            copies.reading(where),
+            reading,
             env={**os.environ, "PYTHONPATH": str(folder)},
             capture_output=True,
             text=True,
@@ -934,6 +956,7 @@ class Archive:
                 "copies": [[name, 1000 + age] for age, name in enumerate(newest_first)],
                 "address": "hace-0.gestion.apsconecta.cl",
                 "code": "code-0",
+                "version": version,
             },
         )
 

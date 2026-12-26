@@ -2,16 +2,20 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """The thin Borg image from outside, as AIO runs it: a backup of made-up volumes, then a restore over the same server.
 What the backup skips on purpose stays where it is: the Recordings account's home and the mastercontainer's
-caddy-internal and release-before. Everything else is as on the night of the copy.
+caddy-internal and release-before. Everything else is as on the night of the copy. And «sudo aps-conecta»'s way back to
+that copy (aps/command/go-back.sh), which runs this image as AIO's last backup did: cut half way, it still ends.
 
 Usage: BORG_IMAGE=<image reference> python3 -I aps/images/borgbackup/test_restore.py
 """
 
 import os
 import subprocess
+import time
 import unittest
 import uuid
+from pathlib import Path
 
+GO_BACK = Path(__file__).resolve().parents[2] / "command/go-back.sh"
 IMAGE = os.environ.get("BORG_IMAGE", "")
 VOLUMES = (
     "apache",
@@ -70,18 +74,18 @@ class Restore(unittest.TestCase):
         mounts += [f"{self.run_id}-repo:/mnt/borgbackup", f"{self.run_id}-root:/root"]
         volumes = [part for mount in mounts for part in ("--volume", mount)]
         return subprocess.run(
-            ["docker", "run", "--rm", *volumes, *options],
+            ["docker", "run", *volumes, *options],
             capture_output=True,
             text=True,
             check=False,
         )
 
     def sh(self, script):
-        ran = self.container("--entrypoint", "sh", IMAGE, "-euc", script)
+        ran = self.container("--rm", "--entrypoint", "sh", IMAGE, "-euc", script)
         self.assertEqual(ran.returncode, 0, ran.stderr)
         return ran.stdout
 
-    def borg(self, mode, remote):
+    def borg(self, mode, remote, *options):
         """AIO's Borg container in one mode, with the options containers.json gives it."""
         fuse = ("--cap-add", "SYS_ADMIN", "--device", "/dev/fuse")
         ran = self.container(
@@ -89,6 +93,8 @@ class Restore(unittest.TestCase):
             *("--security-opt", "apparmor=unconfined"),
             *("--env", f"BORG_MODE={mode}", "--env", "BORG_PASSWORD=made-up"),
             *("--env", f"BORG_REMOTE_REPO={REPOSITORY if remote else ''}"),
+            *("--env", "BORG_HOST_ID=nextcloud-aio-borgbackup"),
+            *(options or ("--rm",)),
             IMAGE,
         )
         self.assertEqual(ran.returncode, 0, ran.stdout + ran.stderr)
@@ -107,6 +113,65 @@ class Restore(unittest.TestCase):
                 self.assertEqual(
                     self.sh(f"cat {RECORDING} || echo deleted"), "meeting\n"
                 )
+
+    def go_back(self, script, safety="20260102_100000-before-going-back"):
+        """A script over the command's own functions, with the container of the last backup as AIO left it."""
+        return subprocess.Popen(
+            [
+                *("bash", "-euo", "pipefail", "-c"),
+                f'source "$1"; BACKUP=$2 COPY=$2-copy backup=$3 safety=$4; {script}',
+                *("bash", GO_BACK, self.run_id, self.backup, safety),
+            ]
+        )
+
+    def names(self):
+        """The copies in the repository."""
+        return self.sh(
+            f"BORG_PASSPHRASE=made-up BORG_RELOCATED_REPO_ACCESS_IS_OK=yes borg list --short {REPOSITORY}"
+        ).split()
+
+    def cut(self, script, begun):
+        """The step killed, as a power cut does, once its container did what `begun` looks for."""
+        step = self.go_back(script)
+        deadline = time.monotonic() + 60
+        look = ["docker", "exec", f"{self.run_id}-copy", "sh", "-c", begun]
+        while subprocess.run(look, capture_output=True, check=False).returncode:
+            self.assertLess(time.monotonic(), deadline, "it did not begin")
+            self.assertIsNone(step.poll(), "it ended before the cut")
+        subprocess.run(["docker", "kill", f"{self.run_id}-copy"], check=True)
+        self.assertNotEqual(step.wait(60), 0)
+
+    def test_the_command_goes_back_to_the_copy_though_it_was_cut_half_way(self):
+        for name in (self.run_id, f"{self.run_id}-copy"):
+            self.addCleanup(subprocess.run, ["docker", "rm", "--force", name])
+        self.borg("backup", False, "--name", self.run_id)
+        archives = f"{AIO}mastercontainer/data/backup_archives.list"
+        listed = self.sh(f"cat {archives}")
+        self.backup = listed.split(",")[0]
+        before = self.sh(f"cd {REPOSITORY} && find . | sort")
+        self.assertEqual(self.go_back("copy_opens").wait(60), 0)
+        self.assertNotEqual(self.go_back("backup=other; copy_opens").wait(60), 0)
+        self.assertEqual(self.sh(f"cd {REPOSITORY} && find . | sort"), before)
+        self.sh(LATER)
+        self.sh(f"dd if=/dev/urandom of={DATA}/ana/big bs=1M count=600 status=none")
+        locked = f"ls {REPOSITORY}/lock.exclusive"
+        self.cut("save_safety_copy", locked)
+        self.assertEqual(self.go_back("copy_opens").wait(60), 0)
+        self.sh(f"rm {DATA}/ana/big")
+        for safety in ("20260102_110000", "20260102_120000"):
+            step = self.go_back(
+                "break_lock; save_safety_copy", f"{safety}-before-going-back"
+            )
+            self.assertEqual(step.wait(120), 0)
+        names = [self.backup, "20260102_120000-before-going-back"]
+        self.assertEqual(self.names(), names)
+        self.cut("restore_backup", "ls /tmp/borg/nextcloud_aio_volumes")
+        self.assertEqual(self.go_back("break_lock; restore_backup").wait(120), 0)
+        self.assertEqual(self.sh(f"ls {DATA}/ana"), "acta.txt\n")
+        self.assertEqual(self.sh(f"cat {DATA}/ana/acta.txt"), "before\n")
+        self.assertEqual(self.sh(f"cat {RECORD} {FAILED}"), "release\ndigest\n")
+        self.assertEqual(self.sh(f"cat {archives}"), listed)
+        self.assertEqual(self.names(), names)
 
 
 if __name__ == "__main__":

@@ -9,7 +9,8 @@ source /suite-back.sh # CRON, NIGHT_LOCK and take_suite
 
 # a mastercontainer just made is no boot: the wizard or AIO's night made it, and starts the suite
 [ -e /made ] || { touch /made; exit 0; }
-take_suite # who held it may have made the containers again, and then none is left to mend
+# who held it may have made the containers again, and then none is left to mend
+take_suite || exit 0
 docker ps --all --quiet --filter name=nextcloud-aio- --filter status=created --filter status=exited \
   | xargs -r docker inspect --format \
     '{{if .State.Error}}{{range .HostConfig.DeviceRequests}}{{.Driver}} {{end}}{{range .HostConfig.Devices}}{{.PathOnHost}} {{end}}{{end}}' \

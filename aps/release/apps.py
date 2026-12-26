@@ -4,7 +4,8 @@
 
 A release is proven before anything is unpacked: the app key signed its SHA256SUMS, which hold its tarball's checksum,
 and the tarball holds only the app's folder, at the version its tag names. One release that fails the proof stops the
-build, naming the repo and the tag. APPS_BASE, when set, replaces https://github.com as the place releases are
+build, naming the repo and the tag; a download the host refused or dropped says that it «did not answer», and
+retry-refused.sh runs this again. APPS_BASE, when set, replaces https://github.com as the place releases are
 downloaded from.
 
 Usage: apps.py <pins file> <app key> <folder>
@@ -12,6 +13,7 @@ Usage: apps.py <pins file> <app key> <folder>
 
 import base64
 import hashlib
+import http.client
 import io
 import json
 import os
@@ -22,6 +24,9 @@ import tempfile
 import urllib.request
 import xml.etree.ElementTree as ET
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from ask_again import ask_again
 
 ED25519 = bytes.fromhex(
     "302a300506032b6570032100"
@@ -118,8 +123,14 @@ def main(pins, key, folder):
     for repo, tag in json.loads(Path(pins).read_text(encoding="utf-8")).items():
         try:
             tarball = proven(key, repo, tag)
-        except (Refused, OSError) as failure:
+        except Refused as failure:
             print(f"::error::{failure}", file=sys.stderr)
+            return 1
+        except (OSError, http.client.HTTPException) as failure:
+            said = f"::error::{repo} {tag}: {failure}"
+            if ask_again(failure):
+                said = f"ERROR: {repo} {tag}: its host did not answer: {failure}"
+            print(said, file=sys.stderr)
             return 1
         with tarfile.open(fileobj=io.BytesIO(tarball), mode="r:gz") as tar:
             tar.extractall(folder, filter="data")
