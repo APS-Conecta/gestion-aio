@@ -1887,6 +1887,10 @@ namespace AIO\Controller {
             "last": last,
             "ended": ended,
             "claim": "",
+            "running": (),
+            "restarting": (),
+            "silent": False,
+            "files": None,
         }
         r = subprocess.run(
             ["php", "-r", self.PHP, "--", str(REPO), json.dumps(case)],
