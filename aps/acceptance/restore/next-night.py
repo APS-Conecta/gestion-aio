@@ -15,8 +15,8 @@ from urllib.parse import quote
 REPO = Path(__file__).resolve().parents[3]
 sys.path[:0] = [str(REPO / "aps" / "acceptance"), str(REPO / "aps" / "provisionador")]
 import notes
+from apps import MANIFEST, OPTIONAL
 from browser import backup_archives, occ
-from steps.apps import MANIFEST, OPTIONAL
 
 kept = notes.read()
 wrong = []

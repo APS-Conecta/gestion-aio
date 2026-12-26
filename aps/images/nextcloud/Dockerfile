@@ -3,10 +3,10 @@
 # The thin Nextcloud image: upstream v14.4.3's Nextcloud image without AIO's one-click 100-user cap,
 # with the Nextcloud release NEXTCLOUD_VERSION names in place of the one it holds,
 # with AIO's notifications and admin section in Spanish, Nextcloud's maintenance window at night, an
-# antivirus that deletes infected files, a second TaskProcessing worker beside AIO's own, a cron that leaves the
-# tasks to the workers, our own and fork apps at the tags aps/pins.json pins, the theme's browser texts rebuilt once
-# the apps are installed and updated, Nextcloud's default for allow_local_remote_servers, and no update of a store app
-# at a start while the updates are paused.
+# antivirus that deletes infected files, no Saturday update of every app, a second TaskProcessing worker beside
+# AIO's own, a cron that leaves the tasks to the workers, our own and fork apps at the tags aps/pins.json pins, the
+# theme's browser texts rebuilt once the apps are installed and updated, Nextcloud's default for
+# allow_local_remote_servers, and no update of a store app at a start while the updates are paused.
 # The cap is the block between upstream's "AIO one-click settings" markers in /entrypoint.sh and the
 # one-click keys of the image's aio.config.php; the build fails if any of it is left. Its start no longer
 # turns the support app back on, which the Suite app's theme step (aps/suite/lib/Steps/0012-theme.php) turns off.
@@ -38,6 +38,14 @@ RUN set -eux; \
     sed -i '/^php \/var\/www\/html\/occ app:enable support$/d' /entrypoint.sh; \
     if grep -n -e one-click-instance -e 'app:enable support' /entrypoint.sh \
         /usr/src/nextcloud/config/aio.config.php; then exit 1; fi
+
+# Upstream's start updates every app from the store on Saturdays, an own or fork app too. Ours does not: the suite app
+# updates the store's apps every night (aps/suite/lib/BackgroundJob/UpdateStoreApps.php). The build fails if any of
+# upstream's block is left.
+RUN set -eux; \
+    sed -i '/^    # Performing update of all apps if daily backups are enabled, running and successful and if it is saturday$/,/^    fi$/d' /entrypoint.sh; \
+    if grep -n -e 'date +%u' -e UPDATED_APPS /entrypoint.sh; then exit 1; fi; \
+    bash -n /entrypoint.sh
 
 # AIO's texts in this container in Spanish, naming «APS Conecta Gestión»: aio-texts.sed rewrites every /notify.sh
 # call and hint in /entrypoint.sh and every heading and link of the AIO admin section; the build fails if any of
@@ -80,7 +88,8 @@ RUN set -eux; \
 # Our own and fork apps ship in the image at the tags aps/pins.json pins, each proven at the build by aps/release/apps.py
 # and passed as the named context `apps`. Every start puts each app's folder in Nextcloud's custom_apps in place of any
 # copy there (AIO's store copy of a fork too), before the start's occ upgrade moves the ones already installed; the
-# Provisionador's apps step enables them. The build fails without an app or if the start does not copy them.
+# suite app's apps step (aps/suite/lib/Steps/0000-apps.php) enables them. The build fails without an app or if the start
+# does not copy them.
 COPY --from=apps . /usr/src/nextcloud/aps_apps
 RUN set -eux; \
     [ -n "$(ls /usr/src/nextcloud/aps_apps)" ]; \

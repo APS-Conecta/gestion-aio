@@ -51,12 +51,16 @@ setting, for «Registros» in the administration settings to show. Every other s
 
 **Suite answers**:
 What the install wizard hands to the Suite app as its app configuration before the Suite app's pending steps run, one
-key each: `timezone`; the «Centro» answers `centre_code` (the DEIS code), `centre_type` (the register's type),
+key each: `apps`, the Default apps and the Optional apps ticked, and with «IA» on its connector, their names by id as
+JSON; `timezone`; the «Centro» answers `centre_code` (the DEIS code), `centre_type` (the register's type),
 `centre_comuna_cut` (the comuna's CUT) and `centre_short_name`; `address`, the Dirección; `teams`, the teams declared on
 «Equipos», each with its Team group's id, and `components`, the Components turned on by AIO's switch, both as JSON;
 `menu_color`, the brand's dark violet; `theming`, the suite's name, address, motto and colours as Nextcloud's theming
-takes them, as JSON; and, at an upgrade or on a Restored server, `search_index`, `built`: the server has its first
-search index. The establishment step (`0009-establishment`) turns the «Centro» answers into Estadística's `deis_code`,
+takes them, as JSON; at an upgrade or on a Restored server, `search_index`, `built`: the server has its first
+search index; and, at an upgrade alone, `startup_apps`, `remove`: Deck, Notes and Tasks, which AIO's own start added, go
+once (`0014-startup-apps`), while a Restored server keeps those its copy brought.
+The apps step (`0000-apps`) runs first, each time the wizard runs the steps, and enables each app of `apps`
+that is off; a start of the suite leaves off what an administrator turned off. The establishment step (`0009-establishment`) turns the «Centro» answers into Estadística's `deis_code`,
 `establishment_type` and `comuna_cut` and Recursos Humanos' `establishment`, and keeps what an administrator changed
 afterwards. The groups step (`0011-groups`) runs every time: it makes each group that is missing, the fixed ones of
 `aps/suite/lib/groups.json` and the Team groups of `teams`, and keeps a group name an administrator changed. The theme
@@ -76,9 +80,9 @@ each good backup, before anything is replaced, the server records the Suite rele
 that release's images until the next good night, so that going back needs no internet
 (`Containers/mastercontainer/release-before.sh`). A release marked there as failed on this server is skipped: the nights
 make their backup and start the suite as it is, and the administrators' notice says why, until the channel names a newer
-release. When an Upgrade leaves the suite down, the Repair command goes back to the recorded release. While AIO's
-automatic updates are on, AIO's Nextcloud start still updates every app the store offers above the
-installed version, so the store gate (aps/gates/store.py) fails while the store offers the id of any app of ours
+release. When an Upgrade leaves the suite down, the Repair command goes back to the recorded release. AIO's Nextcloud
+start updates every app the store offers above the installed version when it moves Nextcloud to a newer one, so the store
+gate (aps/gates/store.py) fails while the store offers the id of any app of ours
 (own, fork or «IA») above its pin in aps/pins.json. Rerunning the one command with a newer release starts the same
 update at once. An
 Upgrade never deletes files, accounts, the database, volumes or backups, and keeps the settings an administrator changed
@@ -88,8 +92,8 @@ release's steps in turn. ADR 0007 records why.
 
 **Pausa de las actualizaciones** (pause):
 AIO's switch for automatic updates, turned off by an administrator in «Administración de la suite»: no new Suite release
-and no update of a store app, by night, by our timer or at a start, until an administrator resumes them. The nightly
-backup keeps running, and rerunning the one command keeps the pause.
+and no update of a store app, by night or at a start, until an administrator resumes them. The nightly backup keeps
+running, and rerunning the one command keeps the pause.
 _Avoid_: desactivar, apagar las actualizaciones
 
 **Channel** (canal):
@@ -385,7 +389,9 @@ An app whose code lives in an APS-Conecta repo.
 An upstream app kept as an APS-Conecta fork, with our changes as commits.
 
 **Store app**:
-An unmodified upstream app from the Nextcloud app store.
+An unmodified upstream app from the Nextcloud app store. The Suite app updates it every night, once AIO's night started
+the suite again and unless AIO's automatic updates are paused, with the apps the Components bring, and never an own or
+fork app. One that fails stays at its version, and «Vista general» names it until the next night.
 
 **Default app**:
 An app installed on every establishment, without a question.
@@ -403,7 +409,8 @@ and fork app against it before unpacking it.
 
 **Suite manifest**:
 The only list of the apps the suite adds, and of the forks that replace a component's app; the other components' apps
-come with AIO's switches, and «IA»'s app and connector with its step. The pin file replaces it, and it goes when the last
+come with AIO's switches, «IA»'s app with its step, and its connector with the Suite app's or, turned on later, that
+step. The pin file replaces it, and it goes when the last
 Provisionador step that reads it is ported.
 
 **Pin file** (`aps/pins.json`):

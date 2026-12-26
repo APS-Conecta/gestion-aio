@@ -24,6 +24,7 @@ sys.path[:0] = [
     str(Path(__file__).resolve().parents[2] / "provisionador"),
 ]
 import teams
+from apps import MANIFEST, OPTIONAL
 from browser import (
     as_person,
     chromium,
@@ -37,7 +38,6 @@ from browser import (
     suite_name,
 )
 from playwright.sync_api import Error
-from steps.apps import MANIFEST, OPTIONAL, UNCHOSEN
 from steps.backups import BACKUP_TIME
 from steps.local_ai import IA_APP
 from steps.passwords import FILE
@@ -144,9 +144,9 @@ nightly = {
 if read != nightly:
     wrong.append(f"{suite_app} read AIO's settings as {read}, not {nightly}")
 wrong += [
-    f"{app['id']} is installed, though the suite leaves it out of AIO's startup apps"
-    for app in UNCHOSEN
-    if app["id"] in listed["enabled"] or app["id"] in listed["disabled"]
+    f"{app} is installed, though the suite leaves it out of AIO's startup apps"
+    for app in ("deck", "notes", "tasks")
+    if app in listed["enabled"] or app in listed["disabled"]
 ]
 
 
