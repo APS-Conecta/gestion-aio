@@ -2354,6 +2354,21 @@ class Upgrade(UpgradeTest):
     every step but the people's to run again; the restarted Provisionador resumes the install by itself and «Listo»
     follows, as at the first install. The people stay with their Users page."""
 
+    def test_an_app_limited_to_a_group_is_on_and_stays_limited(self):
+        """A Default app, one that later steps work with, and «IA»'s two, as an administrator limits them in «Aplicaciones»."""
+        self.suite.machine = {**self.suite.machine, "cpus": 8, "memory_gib": 32}
+        self.assertEqual(self.browser.request("POST", "/api/ai", {"on": True})[0], 200)
+        self.installed()
+        limited = dict.fromkeys(
+            ("calendar", "groupfolders", local_ai.APP, local_ai.IA), '["cat-clinicos"]'
+        )
+        for app, groups in limited.items():
+            self.suite.apps[app]["enabled"] = groups
+        self.upgraded()
+        self.assertEqual(
+            {app: self.suite.apps[app]["enabled"] for app in limited}, limited
+        )
+
     def test_an_upgrade_keeps_the_group_admins_administrators_added_and_restores_the_declared_ones(
         self,
     ):

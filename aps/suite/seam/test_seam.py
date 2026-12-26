@@ -2414,6 +2414,16 @@ class StoreAppsSeam(Seam):
             [], self.put_back(), "no app handed over is of the Safety list"
         )
 
+    def test_an_app_limited_to_a_group_is_on_and_stays_limited(self):
+        self.occ("group:add", "clinicos")
+        self.occ("app:enable", OUR_APP, "--groups", "clinicos")
+        self.hand_over(apps=json.dumps({OUR_APP: "Propia"}))
+        self.occ("aps_suite:steps")
+        self.assertEqual(
+            '["clinicos"]',
+            self.occ("config:app:get", OUR_APP, "enabled").strip(),
+        )
+
     def test_an_app_that_does_not_install_is_named_and_the_others_are_enabled(self):
         self.hand_over(
             apps=json.dumps(

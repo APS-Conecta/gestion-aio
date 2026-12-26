@@ -2522,6 +2522,8 @@ class FakeSuite:
             # The suite app's apps step enables what is off and names what it could not install.
             missing = []
             for app, name in json.loads(answers["apps"]).items():
+                if self._on(app):
+                    continue
                 if app in self.apps or app in self.store:
                     self.apps.setdefault(app, {})["enabled"] = "yes"
                 else:
@@ -2536,7 +2538,7 @@ class FakeSuite:
             if self.failed_steps or self.failed_apps:
                 raise Unreachable(OCC_FAILED.format("aps_suite:steps"))
             # Its search step builds the index, as the search apps are on.
-            self.indexed = self.apps.get("fulltextsearch", {}).get("enabled") == "yes"
+            self.indexed = self._on("fulltextsearch")
             # Its groups step makes the groups that are missing.
             fixed = Path(__file__).resolve().parents[1] / "suite/lib/groups.json"
             names = {
@@ -2591,11 +2593,13 @@ class FakeSuite:
             return ""
         raise AssertionError(f"the fake suite runs no occ {args}")
 
+    def _on(self, app):
+        """Whether Nextcloud has the app enabled for anyone: "yes", or the groups it is limited to."""
+        return self.apps.get(app, {}).get("enabled", "no") != "no"
+
     def browser_texts(self):
         self._outage_guard("nextcloud")
-        self.texts_built.append(
-            {app for app, values in self.apps.items() if values.get("enabled") == "yes"}
-        )
+        self.texts_built.append({app for app in self.apps if self._on(app)})
 
     def secrets(self):
         self._outage_guard()
@@ -2612,7 +2616,7 @@ class FakeSuite:
         fail while it is not enabled, as occ does not know them then."""
         failed = Unreachable(OCC_FAILED.format(" ".join((command, *args))))
         app = command.split(":")[0]
-        if app != "group" and self.apps.get(app, {}).get("enabled") != "yes":
+        if app != "group" and not self._on(app):
             raise failed
         mounts = {folder["mount"]: id_ for id_, folder in self.group_folders.items()}
         if (command, args) == ("group:list", ("--info", "--output=json")):
@@ -2654,7 +2658,7 @@ class FakeSuite:
             else:
                 raise failed
         elif (command, args) == ("intravox:setup", ("--skip-demo",)):
-            if self.apps.get("groupfolders", {}).get("enabled") != "yes":
+            if not self._on("groupfolders"):
                 raise failed
             for group in self.INTRAVOX_GRANTS.keys() - {"admin"}:
                 self.groups.setdefault(group, {"name": group, "members": set()})

@@ -145,6 +145,10 @@ class Settings {
 		return $this->config->getSystemValueBool('maintenance');
 	}
 
+	/**
+	 * Whether the app is on: enabled for anyone, so one an administrator limited to a group is on, as the wizard counts
+	 * it too (aps/provisionador/apps.py, `enabled`).
+	 */
 	public function appEnabled(string $app): bool {
 		return $this->apps->isEnabledForAnyone($app);
 	}

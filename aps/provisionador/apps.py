@@ -29,10 +29,12 @@ def chosen(context):
 
 
 def enabled(suite):
+    """The apps that are on: enabled for anyone, so one an administrator limited to a group is on, as the suite app
+    counts it too (aps/suite/lib/Migration/Settings.php, `appEnabled`)."""
     return {
         app
         for app, values in json.loads(suite.occ("config:list"))["apps"].items()
-        if values.get("enabled") == "yes"
+        if values.get("enabled", "no") != "no"
     }
 
 
