@@ -8,6 +8,9 @@ declare(strict_types=1);
 namespace AIO\Controller;
 
 use AIO\Auth\AuthManager;
+use AIO\Container\ContainerState;
+use AIO\ContainerDefinitionFetcher;
+use AIO\Docker\DockerActionManager;
 use AIO\Data\ConfigurationManager;
 use AIO\Data\DataConst;
 
@@ -19,16 +22,41 @@ readonly class ApsSuiteController {
     public function __construct(
         private AuthManager $authManager,
         private ConfigurationManager $configurationManager,
+        private DockerActionManager $dockerActionManager,
+        private ContainerDefinitionFetcher $containerDefinitionFetcher,
     ) {
     }
 
     /**
-     * AIO's backup time (UTC, empty when no daily backup is set), its automatic updates and its daily backup, with what
-     * the server noted about its updates: each time it went back to the release before, each night whose update waited
-     * because the backup failed, and since when an update has not ended, in seconds since 1970. Null when the token is not
-     * AIO's.
+     * 'missing' when the address container does not run, 'not published' when its last publish failed
+     * (aps/images/address/address.py); null when neither, without a claim, or when Docker does not say.
+     */
+    private function AddressFault() : ?string {
+        try {
+            $container = $this->containerDefinitionFetcher->GetContainerById('nextcloud-aio-address');
+            // AIO makes up a random secret where nobody set one.
+            if (!str_contains($this->configurationManager->getRegisteredSecret('ACMEDNS_SERVER_URL'), '://')) {
+                return null;
+            }
+            if ($container->GetRunningState() !== ContainerState::Running) {
+                return 'missing';
+            }
+            // It publishes every 10 minutes.
+            $log = explode("\n", trim($this->dockerActionManager->GetLogs($container->identifier, (string)(time() - 15 * 60))));
+            return str_contains(end($log), 'address not published') ? 'not published' : null;
+        } catch (\Exception $e) {
+            error_log($e->getMessage());
+            return null;
+        }
+    }
+
+    /**
+     * AIO's backup time (UTC, empty when no daily backup is set), its automatic updates and its daily backup, and what
+     * keeps the claimed name from holding the server's address (AddressFault), with what the server noted about its
+     * updates: each time it went back to the release before, each night whose update waited because the backup failed,
+     * and since when an update has not ended, in seconds since 1970. Null when the token is not AIO's.
      *
-     * @return array{daily_backup_time: string, automatic_updates: bool, daily_backup: bool, went_back: list<array{at: int, from: string, to: string}>, held_back: list<int>, unfinished_update: ?int}|null
+     * @return array{address_fault: ?string, daily_backup_time: string, automatic_updates: bool, daily_backup: bool, went_back: list<array{at: int, from: string, to: string}>, held_back: list<int>, unfinished_update: ?int}|null
      */
     public function ReadSettings(string $token) : ?array {
         if (!$this->authManager->CheckToken($token)) {
@@ -36,6 +64,7 @@ readonly class ApsSuiteController {
         }
         $time = $this->configurationManager->getDailyBackupTime();
         return [
+            'address_fault' => $this->AddressFault(),
             'daily_backup_time' => $time,
             'automatic_updates' => $this->configurationManager->areAutomaticUpdatesEnabled(),
             'daily_backup' => $time !== '',
@@ -59,20 +88,25 @@ readonly class ApsSuiteController {
         $change = json_decode($body, true);
         $name = is_array($change) && count($change) === 1 ? array_key_first($change) : null;
         $changed = match ($name) {
-            'automatic_updates' => $this->SetAutomaticUpdates($change[$name]),
+            'automatic_updates' => is_bool($change[$name]) && $this->SetDailyBackup($this->configurationManager->getDailyBackupTime(), $change[$name]),
+            'daily_backup_time' => $this->IsNewTime($change[$name]) && $this->SetDailyBackup($change[$name], $this->configurationManager->areAutomaticUpdatesEnabled()),
             default => false,
         };
         return $changed ? $this->ReadSettings($token) : false;
     }
 
-    /** AIO's switch for automatic updates, kept beside the backup's time: without a daily backup there is none. */
-    private function SetAutomaticUpdates(mixed $on) : bool {
-        $time = $this->configurationManager->getDailyBackupTime();
-        if (!is_bool($on) || $time === '') {
+    /** HH:MM in UTC. None while the night runs: a new time restarts cron.sh, which would begin the night a second time. */
+    private function IsNewTime(mixed $time) : bool {
+        return is_string($time) && preg_match('/^([01]\d|2[0-3]):[0-5]\d$/D', $time) === 1 && !$this->configurationManager->isDailyBackupRunning();
+    }
+
+    /** AIO keeps the backup's time and its switch for automatic updates together: without a daily backup there is neither. */
+    private function SetDailyBackup(string $time, bool $updates) : bool {
+        if ($this->configurationManager->getDailyBackupTime() === '') {
             return false;
         }
         $successNotification = (explode("\n", (string)file_get_contents(DataConst::GetDailyBackupTimeFile()))[2] ?? '') !== 'successNotificationsAreNotEnabled';
-        $this->configurationManager->setDailyBackupTime($time, $on, $successNotification);
+        $this->configurationManager->setDailyBackupTime($time, $updates, $successNotification);
         return true;
     }
 

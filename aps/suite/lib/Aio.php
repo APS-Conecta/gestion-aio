@@ -32,7 +32,7 @@ class Aio {
 	 *
 	 * @throws \Throwable when AIO refuses it or does not answer
 	 */
-	public function change(string $name, bool $value): array {
+	public function change(string $name, bool|string $value): array {
 		return $this->known($this->ask('POST', ['json' => [$name => $value]]));
 	}
 
