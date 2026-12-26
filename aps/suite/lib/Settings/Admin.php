@@ -7,6 +7,7 @@ declare(strict_types=1);
 
 namespace OCA\ApsSuite\Settings;
 
+use OCA\ApsSuite\AccountsReview;
 use OCP\App\IAppManager;
 use OCP\AppFramework\Http\TemplateResponse;
 use OCP\AppFramework\Services\IInitialState;
@@ -27,6 +28,7 @@ class Admin implements ISettings {
 	];
 
 	public function __construct(
+		private AccountsReview $review,
 		private IAppManager $apps,
 		private IInitialState $initialState,
 		private IManager $settings,
@@ -35,6 +37,7 @@ class Admin implements ISettings {
 	}
 
 	public function getForm(): TemplateResponse {
+		$this->initialState->provideInitialState('review', $this->review->pending());
 		$this->initialState->provideInitialState('version', $this->apps->getAppVersion('aps_suite'));
 		$this->initialState->provideInitialState('apps', $this->links());
 		Util::addScript('aps_suite', 'aps_suite-main');

@@ -44,6 +44,13 @@ other: the wizard names it, Nextcloud's «Vista general» shows it to an adminis
 update or with «Reintentar». «Vista general» also warns an administrator when ClamAV is on by AIO's switch and the
 antivirus app is off or ClamAV does not answer.
 
+**Check after the night** (`NightCheck`):
+What the Suite app checks once after each night, with updates paused too: the suite answers, its login page has the APS
+brand, its apps are on and ours at the running release's versions, the chosen components' containers run, the Safety
+list holds, and the night downloaded the release its channel names. Each check that fails is one notification to every
+administrator, which says what to do and goes away once it passes; a healthy night leaves none. A release held back on
+purpose and an app an administrator turned off are no failure. When AIO has not answered for a day, it says so.
+
 **Safety list**:
 The settings every run of the Suite app's steps sets again, each named in its own step: the antivirus deletes infected
 files (`0005-antivirus`), the audit log is on and no «Recordarme» (`0008-security`), and the APS brand (`0012-theme`). It
@@ -55,7 +62,7 @@ What the install wizard hands to the Suite app as its app configuration before t
 key each: `apps`, the Default apps and the Optional apps ticked, and with «IA» on its connector, their names by id as
 JSON; `timezone`; the «Centro» answers `centre_code` (the DEIS code), `centre_type` (the register's type),
 `centre_comuna_cut` (the comuna's CUT) and `centre_short_name`; `address`, the Dirección; `teams`, the teams declared on
-«Equipos», each with its Team group's id, and `components`, the Components turned on by AIO's switch, both as JSON;
+«Equipos», each with its Team group's id, as JSON;
 `menu_color`, the brand's dark violet; `theming`, the suite's name, address and motto as Nextcloud's theming takes them,
 as JSON; at an upgrade or on a Restored server, `search_index`, `built`: the server has its first search index; and, at an upgrade alone, `startup_apps`, `remove`: Deck, Notes and Tasks, which AIO's own start added, go
 once (`0014-startup-apps`), while a Restored server keeps those its copy brought.
@@ -146,7 +153,8 @@ Upgrade that left the suite down it first offers to go back: the whole data of t
 with the images of the release that made it, for whoever types the centre's name. It makes a Safety copy first, marks
 the release that failed, and a power cut on the way leaves what the same command ends. With `disco` it prepares a new
 Backup disk. With `abrir` it opens AIO's page to the server's network for 30 minutes, on a free port and only for
-whoever has the link it prints; `cerrar` closes it before. The server keeps only its launcher; what it runs ships in
+whoever has the link it prints; `cerrar` closes it before. With `cuentas` it opens the suite to everyone without the
+Accounts review, for when no administrator can make it. The server keeps only its launcher; what it runs ships in
 the mastercontainer's image.
 
 **Safety copy** (copia hecha antes de volver):
@@ -215,10 +223,21 @@ servers must not write to the same copies. A restore that is cut leaves the copy
 onto the same disk. A copy that a newer Suite release made is refused before anything changes, with the release to
 install first: the copy's Suite app carries its release's version, and one from before that app is not checked.
 
+**Accounts review** (revisión de cuentas):
+What a server waits for after any restore but the Repair command's way back to last night's copy, for a copy brings back
+the accounts and passwords of its day. From the suite's first answer only an administrator enters, whatever the way in:
+a browser, a client, an app password, an open session, a public link or an app's public page. Everyone else gets the
+waiting page, and a client the answer of a server in maintenance, so it keeps what it has. In «Administración de la
+suite» an administrator marks the accounts of who has left, each with when it was last used in the copy, and one button
+disables them, opens the suite to everyone and leaves a line in the Historial. The restore leaves its mark in the data
+folder before it replaces anything; no copy holds it, and only the review or the Repair command's `cuentas` removes it.
+
 **Component** (componente):
 An optional AIO container the suite runs, switched on with AIO's own switch: Talk, Euro-Office, Imaginary, ClamAV and
 full-text search, and Talk recording on a server that passes the recording threshold. Every other optional container
-stays off. «Vista general» warns an administrator when full-text search is on by AIO's switch and one of its apps is off or
+stays off. An administrator turns Talk, Euro-Office, ClamAV and full-text search on or off in «Administración de la
+suite»: the choice waits in AIO for the next ventana nocturna, and an upgrade keeps it. A Component that is off loses no
+data: its volumes, its app's settings and what staff wrote come back with it. «Vista general» warns an administrator when full-text search is on by AIO's switch and one of its apps is off or
 its engine does not answer.
 
 **IA**:
@@ -323,9 +342,11 @@ repository on another computer over SSH, the establishment's own or a Borg hosti
 a server where no other disk may hold it, one drive being one disk, the backup folder, chosen already when the system
 disk has room for it. The install tests it before handing it to AIO, a test file written in a folder or the other
 computer reached with Borg, and warns when it sits on the files disk's drive. AIO's nightly backup sends nothing to a
-computer that identifies itself differently from the one the install reached. A Restored server's may be the one its
-copy came from, and its copies go on there. After «Listo», an upgrade included, AIO's page owns it, and the Repair
-command moves it to another disk.
+computer that identifies itself differently from the one that test reached. A Restored server's may be the one its copy
+came from, and its copies go on there. After «Listo», an upgrade included, AIO holds it and an administrator changes it
+in «Administración de la suite», which shows it with the last backup's result and time: to the backup folder, to a
+Backup disk the server mounts already or to another computer over SSH, each tested before AIO takes it. The Repair
+command moves it to a new disk. The old copies stay where they are, and go on there when the destination comes back.
 
 **Backup folder** (carpeta de copias de seguridad):
 `/var/backups/aps-conecta` on the server: the backup destination on the system disk.

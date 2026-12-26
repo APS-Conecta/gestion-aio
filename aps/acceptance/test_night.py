@@ -75,6 +75,7 @@ ONE_ROUND = """#!/bin/sh
 # Each PHP step by name, with what the notice is told and whether the night's lock file is there; in $PAGE, with what the
 # maintenance page reads then; in $FREE, each step at which another could take the lock of the suite's stops and starts.
 # The channel's digest is the server's to say, unless OFFLINE.
+# UNPULLED is a mastercontainer whose newer image could not be downloaded.
 # WATCHTOWER=1 ends the script at the mastercontainer's update, as its recreation does, and
 # DIES at the step it names.
 SU_EXEC = """#!/bin/sh
@@ -90,6 +91,7 @@ echo "$step $lock failed=${BACKUP_FAILED:-} held=${UPDATE_HELD_BACK:-}" >> "$JOU
 [ ! -e "$STATE" ] || python3 -IS "$SERVER" step "$step"
 [ "$step" != "$DIES" ] || kill "$PPID"
 [ "$step" != CreateBackup ] || exit "${BACKUP_STEP:-0}"
+[ "$step" != ApplyComponents ] || exit "${APPLY_STEP:-0}"
 [ "$step" != StartContainers ] || exit "${START_STEP:-0}"
 [ "$step $WATCHTOWER" != "UpdateMastercontainer 1" ] || kill "$PPID"
 """
@@ -147,7 +149,7 @@ def step(name):
             each["running"] = False
         containers["nextcloud-aio-borgbackup"] = {**pull("nextcloud-aio-borgbackup"), "running": False}
         containers[MASTER]["running"] = True
-    elif name == "UpdateMastercontainer":
+    elif name == "UpdateMastercontainer" and not os.environ["UNPULLED"]:
         state["pins"] = state["channel"]
         old = containers[MASTER]["id"]
         for image in images.values():
@@ -288,6 +290,7 @@ class Job(unittest.TestCase):
                     "UNWRITTEN": "0",
                     "UNLISTED": "",
                     "OFFLINE": "",
+                    "UNPULLED": "",
                     "LOCK": str(self.start_lock),
                     "FREE": str(self.free),
                     "ON_HOST": str(self.on_host),
@@ -361,6 +364,7 @@ class Night(Job):
             self.steps(self.night()),
             [
                 "CreateBackup",
+                "ApplyComponents",
                 "UpdateMastercontainer",
                 "PullContainerImages",
                 "StartAndUpdateContainers",
@@ -369,16 +373,41 @@ class Night(Job):
         )
 
     def test_a_failed_backup_updates_nothing_and_says_so(self):
-        for failure in ({"BORG_EXIT": "1"}, {"BACKUP_STEP": "255"}):
-            with self.subTest(failure):
+        came_back = [
+            "StartContainers unlocked failed=1 held=1",
+            "BackupNotification unlocked failed=1 held=1",
+        ]
+        self.assertEqual(
+            self.night(BORG_EXIT="1"),
+            [
+                "CreateBackup locked failed= held=",
+                "ApplyComponents locked failed=1 held=",
+                *came_back,
+            ],
+        )
+        self.assertNotIn("they wait for the next night", self.said)
+        # A container may still run: the components chosen wait.
+        self.assertEqual(
+            self.night(BACKUP_STEP="255"),
+            ["CreateBackup locked failed= held=", *came_back],
+        )
+        self.assertIn("they wait for the next night", self.said)
+
+    def test_a_component_that_cannot_be_turned_on_or_off_tonight_waits_and_the_suite_starts(
+        self,
+    ):
+        for updates in (True, False):
+            with self.subTest(updates=updates):
                 self.assertEqual(
-                    self.night(**failure),
-                    [
-                        "CreateBackup locked failed= held=",
-                        "StartContainers unlocked failed=1 held=1",
-                        "BackupNotification unlocked failed=1 held=1",
-                    ],
+                    self.steps(self.night(updates=updates)),
+                    self.steps(self.night(updates=updates, APPLY_STEP="255")),
                 )
+                self.assertIn("they wait for the next night", self.said)
+
+    def test_a_backup_check_turns_no_component_on_or_off(self):
+        steps = self.steps(self.night(DAILY_BACKUP="0", CHECK_BACKUP="1"))
+        self.assertIn("CheckBackup", steps)
+        self.assertNotIn("ApplyComponents", steps)
 
     def test_each_night_held_back_by_its_backup_is_noted_and_no_other(self):
         self.night()
@@ -405,7 +434,7 @@ class Night(Job):
 
     def test_a_failed_backup_whose_images_are_missing_pulls_them_and_starts(self):
         self.assertEqual(
-            self.night(BORG_EXIT="1", START_STEP="255")[1:],
+            self.night(BORG_EXIT="1", START_STEP="255")[2:],
             [
                 "StartContainers unlocked failed=1 held=1",
                 "StartAndUpdateContainers unlocked failed=1 held=",
@@ -417,7 +446,7 @@ class Night(Job):
         self,
     ):
         self.assertEqual(
-            self.night(updates=False, BORG_EXIT="1")[1:],
+            self.night(updates=False, BORG_EXIT="1")[2:],
             [
                 "StartContainers locked failed=1 held=",
                 "BackupNotification unlocked failed=1 held=",
@@ -444,7 +473,7 @@ class Night(Job):
     ):
         self.assertEqual(
             self.steps(self.night(WATCHTOWER="1")),
-            ["CreateBackup", "UpdateMastercontainer"],
+            ["CreateBackup", "ApplyComponents", "UpdateMastercontainer"],
         )
         # Caddy, which the old mastercontainer left up through the backup, stops here when its image changed
         self.assertEqual(
@@ -518,7 +547,12 @@ class Night(Job):
         os.utime(self.lock, (hours_ago, hours_ago))
         self.assertEqual(
             self.steps(self.night(BORG_EXIT="1")),
-            ["CreateBackup", "StartContainers", "BackupNotification"],
+            [
+                "CreateBackup",
+                "ApplyComponents",
+                "StartContainers",
+                "BackupNotification",
+            ],
         )
 
     def test_the_new_mastercontainer_backs_up_again_after_a_failed_backup(self):
@@ -548,6 +582,7 @@ class Night(Job):
             self.page.read_text().splitlines(),
             [
                 "CreateBackup night",
+                "ApplyComponents night",
                 "UpdateMastercontainer night",
                 "PullContainerImages night",
                 "StartAndUpdateContainers night",
@@ -569,7 +604,9 @@ class Night(Job):
 
     def test_a_run_that_starts_nothing_leaves_the_page_no_state(self):
         self.night(AUTOMATIC_UPDATES="0")
-        self.assertEqual(self.page.read_text(), "CreateBackup night\n")
+        self.assertEqual(
+            self.page.read_text(), "CreateBackup night\nApplyComponents night\n"
+        )
         self.assertFalse(self.state.exists())
         self.state.write_text('{"state":"failed","since":1}')
         self.night(DAILY_BACKUP="0", AUTOMATIC_UPDATES="0", CHECK_BACKUP="1")
@@ -581,7 +618,7 @@ class Night(Job):
     def assert_one_restart(self, page):
         self.assertEqual(self.said.count("Restarting the suite, once"), 1, self.said)
         self.assertEqual(
-            self.page.read_text().splitlines()[3:],
+            self.page.read_text().splitlines()[4:],
             [
                 f"{self.RESTART[0]} night",
                 f"{self.RESTART[1]} restarting",
@@ -596,7 +633,7 @@ class Night(Job):
             with self.subTest(name):
                 self.assertEqual(
                     [line.split()[1] for line in self.night(STANDS=name, BACK_AT="2")],
-                    ["locked"] * 6 + ["unlocked"],
+                    ["locked"] * 7 + ["unlocked"],
                 )
                 self.assert_one_restart("")
                 self.assertEqual(self.waits(), 1)
@@ -730,7 +767,7 @@ class Night(Job):
 
     def test_a_night_without_a_backup_cut_in_its_start_holds_nobody(self):
         steps = self.steps(self.night(BORG_EXIT="1", DIES="StartContainers"))
-        self.assertEqual(steps, ["CreateBackup", "StartContainers"])
+        self.assertEqual(steps, ["CreateBackup", "ApplyComponents", "StartContainers"])
         self.assertFalse(self.lock.exists())
         with self.start_lock.open() as suite:
             fcntl.flock(suite, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -770,7 +807,7 @@ class Night(Job):
 
     def test_the_restart_of_a_night_without_a_backup_updates_nothing(self):
         self.assertEqual(
-            self.night(BORG_EXIT="1", STANDS="apache", BACK_AT="2")[1:],
+            self.night(BORG_EXIT="1", STANDS="apache", BACK_AT="2")[2:],
             [
                 "StartContainers unlocked failed=1 held=1",
                 "StopContainers locked failed=1 held=1",
@@ -1058,6 +1095,7 @@ class ReleaseBefore(Job):
     FAILED = f"sha256:{'served2':0<64}"
     HELD = (
         "CreateBackup locked failed= held=failed-release",
+        "ApplyComponents locked failed= held=failed-release",
         "StartContainers locked failed= held=failed-release",
         "BackupNotification unlocked failed= held=failed-release",
     )
@@ -1088,7 +1126,7 @@ class ReleaseBefore(Job):
     def test_a_server_that_starts_again_half_way_still_skips_the_failed_release(self):
         self.mark_failed()
         self.night(DIES="StartContainers")
-        self.assertEqual(self.night(), list(self.HELD[1:]))
+        self.assertEqual(self.night(), list(self.HELD[2:]))
         self.assert_marked()
 
     def test_a_channel_that_cannot_be_read_may_still_name_the_failed_release(self):
@@ -1146,11 +1184,59 @@ class ReleaseBefore(Job):
             self.night(BORG_EXIT="1"),
             [
                 "CreateBackup locked failed= held=failed-release",
+                "ApplyComponents locked failed=1 held=failed-release",
                 "StartContainers unlocked failed=1 held=failed-release",
                 "BackupNotification unlocked failed=1 held=failed-release",
             ],
         )
         self.assertEqual([], self.held_back(), "its backup is not what held it")
+
+    def night_noted(self):
+        """What the last night left of its update, which it notes with its own end; None when none ended."""
+        noted = self.config / "release-before/night"
+        if not noted.exists():
+            return None
+        ended, left = noted.read_text().removesuffix("\n").split(" ")
+        noted.unlink()
+        self.assertAlmostEqual(int(ended), time.time(), delta=60)
+        return left
+
+    def test_a_night_notes_its_end_and_what_its_update_left(self):
+        for name, channel, env, left in (
+            ("nothing newer", "v1", {}, "current"),
+            ("not downloaded", "v2", {"UNPULLED": "1"}, "behind"),
+            ("no internet", "v2", {"UNPULLED": "1", "OFFLINE": "1"}, "unread"),
+            ("paused", "v2", {"updates": False}, ""),
+            ("the backup failed", "v2", {"BORG_EXIT": "1"}, ""),
+        ):
+            with self.subTest(name):
+                self.write_server(channel=channel)
+                self.night(**env)
+                self.assertEqual(self.night_noted(), left)
+        self.night(WATCHTOWER="1")
+        self.assertIsNone(self.night_noted(), "it goes on in the new mastercontainer")
+        self.night(BACK_AT="99")  # the suite does not come back
+        self.assertEqual(self.night_noted(), "current")
+
+    def test_a_night_that_skips_the_failed_release_notes_no_missed_update(self):
+        self.mark_failed()
+        for env in ({}, {"OFFLINE": "1"}):
+            with self.subTest(env):
+                self.night(**env)
+                self.assertEqual(self.night_noted(), "")
+
+    def test_the_weekly_notice_leaves_an_automatic_update_to_the_suite_app(self):
+        """Run without AIO's libraries, the notice ends well only where it stops before anything else."""
+        notice = MASTER.parents[1] / "php/src/Cron/UpdateNotification.php"
+        for daily, automatic, silent in (("1", "1", True), ("1", "0", False), ("0", "1", False)):  # fmt: skip
+            with self.subTest(daily=daily, automatic=automatic):
+                env = {**os.environ, "DAILY_BACKUP": daily, "AUTOMATIC_UPDATES": automatic}  # fmt: skip
+                run = subprocess.run(["php", notice], env=env, capture_output=True, check=False)  # fmt: skip
+                self.assertEqual(silent, run.returncode == 0)
+
+    def test_a_backup_check_is_no_night(self):
+        self.night(DAILY_BACKUP="0", CHECK_BACKUP="1", AUTOMATIC_UPDATES="0")
+        self.assertIsNone(self.night_noted())
 
     def test_no_night_runs_while_the_command_goes_back_from_the_running_release(self):
         going = self.config / "release-before/going-back"
