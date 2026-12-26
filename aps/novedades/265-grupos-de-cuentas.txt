@@ -1,0 +1,1 @@
+Administración: En «Cuentas» hay dos grupos nuevos: «Cargos» reúne las cuentas de cargo, y «Cuentas de servicio», las que usa «IA». No dan acceso a ninguna carpeta ni aplicación.

@@ -325,6 +325,11 @@ echo "$1" >> "$WAITED"
     def steps(self, journal):
         return [line.split()[0] for line in journal]
 
+    def held_back(self):
+        """When each night's update waited for a good backup, as the place's history reads it, oldest first."""
+        noted = self.config / "release-before/held-back"
+        return [int(at) for at in noted.read_text().split()] if noted.exists() else []
+
 
 class Night(Job):
     def test_an_update_drops_the_hosts_timer_for_the_store_apps_before_the_suite_starts(
@@ -374,6 +379,29 @@ class Night(Job):
                         "BackupNotification unlocked failed=1 held=1",
                     ],
                 )
+
+    def test_each_night_held_back_by_its_backup_is_noted_and_no_other(self):
+        self.night()
+        self.night(updates=False, BORG_EXIT="1")
+        self.night(BORG_EXIT="1", START_STEP="255")  # it updated after all
+        self.assertEqual([], self.held_back())
+        began = int(time.time())
+        self.night(BORG_EXIT="1")
+        (at,) = self.held_back()
+        self.assertTrue(began <= at <= time.time(), at)
+        self.night()
+        self.assertEqual([at], self.held_back())
+
+    def test_the_last_fifty_nights_held_back_are_kept(self):
+        noted = self.config / "release-before/held-back"
+        noted.parent.mkdir()
+        for before, kept in ((49, 50), (50, 50)):
+            with self.subTest(before=before):
+                noted.write_text("".join(f"{at}\n" for at in range(before)))
+                self.night(BORG_EXIT="1")
+                held = self.held_back()
+                self.assertEqual(kept, len(held))
+                self.assertEqual(before - 1, held[-2])
 
     def test_a_failed_backup_whose_images_are_missing_pulls_them_and_starts(self):
         self.assertEqual(
@@ -1122,6 +1150,7 @@ class ReleaseBefore(Job):
                 "BackupNotification unlocked failed=1 held=failed-release",
             ],
         )
+        self.assertEqual([], self.held_back(), "its backup is not what held it")
 
     def test_no_night_runs_while_the_command_goes_back_from_the_running_release(self):
         going = self.config / "release-before/going-back"

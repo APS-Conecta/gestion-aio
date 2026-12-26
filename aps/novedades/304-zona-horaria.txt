@@ -1,0 +1,1 @@
+Administración: Si cambias la zona horaria de Nextcloud, las actualizaciones la mantienen.

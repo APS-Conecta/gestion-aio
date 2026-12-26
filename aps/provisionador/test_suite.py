@@ -240,6 +240,20 @@ class NameServiceAnswers(PortTest):
             )
 
 
+class BackupTime(PortTest):
+    def test_the_backup_time_is_the_one_aio_holds_and_none_without_a_daily_backup(self):
+        config, held = self.folder / "configuration.json", self.folder / "time"
+        config.write_text('{"borg_backup_host_location": "/srv/copias"}')
+        with (
+            mock.patch("suite.AIO_CONFIG", config),
+            mock.patch("suite.AIO_BACKUP_TIME", held),
+            mock.patch("suite.exec_prefix", return_value=[]),
+        ):
+            self.assertEqual(self.suite.backup_settings(), ("/srv/copias", None))
+            held.write_text("02:00\nautomaticUpdatesAreNotEnabled\n")
+            self.assertEqual(self.suite.backup_settings(), ("/srv/copias", "02:00"))
+
+
 class Machine:
     """A server without the suite, as the port's commands see it: what is mounted, the containers there and the files of
     AIO's data folder. A mount shows its source's files; mounted again elsewhere, they are the layer's own copy."""
@@ -918,6 +932,7 @@ class Archive:
                     "files": {
                         "nextcloud_aio_volumes/otro.json": {},
                         copies.CODE: f"<?php\n$OC_VersionString = '34.0.{age}';\n",
+                        copies.SUITE_APP: f"<version>1.{age}.0</version>\n<version>9</version>",
                         copies.CONFIG: {
                             "domain": f"hace-{age}.gestion.apsconecta.cl",
                             "secrets": {"ACMEDNS_USERNAME": f"code-{age}"},
@@ -926,6 +941,8 @@ class Archive:
                 }
                 for age, name in enumerate(newest_first)
             }
+            # a copy from before the Suite app
+            del archives[newest_first[8]]["files"][copies.SUITE_APP]
             archives["zz-otro"] = {"size": 1, "files": {}}
             unsorted = sorted(archives, key=lambda name: name[::-1])
             self.assertNotIn(unsorted, (sorted(archives), sorted(archives)[::-1]))
@@ -934,7 +951,11 @@ class Archive:
                 json.dumps({name: archives[name] for name in unsorted})
             )
             for where in (str(repository), f"ssh://copias@otro.example:22{repository}"):
-                for chosen, version in (("", None), (newest_first[7], "34.0.7")):
+                for chosen, version, release in (
+                    ("", None, None),
+                    (newest_first[7], "34.0.7", "1.7.0"),
+                    (newest_first[8], "34.0.8", None),
+                ):
                     with self.subTest(made=made, where=where, chosen=chosen):
                         self.assert_listed(
                             folder,
@@ -942,9 +963,10 @@ class Archive:
                             made,
                             newest_first[:listed],
                             version,
+                            release,
                         )
 
-    def assert_listed(self, folder, reading, made, newest_first, version):
+    def assert_listed(self, folder, reading, made, newest_first, version, release):
         run = subprocess.run(
             reading,
             env={**os.environ, "PYTHONPATH": str(folder)},
@@ -962,8 +984,40 @@ class Archive:
                 "address": "hace-0.gestion.apsconecta.cl",
                 "code": "code-0",
                 "version": version,
+                "release": release,
             },
         )
+
+
+class CopiedModel(unittest.TestCase):
+    """The Model a restored copy's connector holds, from the database dump AIO's restore brought back."""
+
+    def test_the_model_is_read_from_the_connectors_row_of_the_dump(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        dump = Path(tmp.name) / "database-dump.sql"
+        head = "COPY public.oc_appconfig (appid, configkey, configvalue, type, lazy) FROM stdin;\n"
+        other = (
+            "core\tnote\tintegration_openai\\tdefault_completion_model_id\\tx\t4\t0\n"
+        )
+        row = "integration_openai\tdefault_completion_model_id\t{}\t4\t0\n"
+        port = suite.Suite.__new__(suite.Suite)
+        for text, model in (
+            (head + other + row.format("gemma4:e4b-aps"), "gemma4:e4b-aps"),
+            (head + row.format(""), ""),
+            (head + other, None),
+            (None, None),
+        ):
+            if text is None:
+                dump.unlink()
+            else:
+                dump.write_text(text, encoding="utf-8")
+            with (
+                self.subTest(text),
+                mock.patch.object(suite, "host", return_value=f"{tmp.name}\n"),
+                mock.patch("sys.stderr", io.StringIO()),
+            ):
+                self.assertEqual(port.copied_model(), model)
 
 
 class Gpu(unittest.TestCase):

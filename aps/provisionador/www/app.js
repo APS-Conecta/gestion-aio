@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // The Provisionador's page: it exchanges the link's secret (the URL fragment, never sent in a request
 // line) for a session, then drives «Centro», «Dirección», «Equipos», «Almacenamiento», «Revisar» and «Listo» through
-// the HTTP API. Before them, on a test build, it asks whether this is a new installation or a copy to restore.
+// the HTTP API. Before them it asks whether this is a new installation or a copy to restore.
 'use strict'
 
 // Leaflet's global: index.html loads leaflet.js before this script.
@@ -958,8 +958,8 @@ function choice(app) {
 
 // «IA»'s Models: the ones the fit rule allows this server, each with its download size and, on a server with a graphics
 // card, the note that it is untested on one (E2B has none), the picked one's radio
-// checked — the Model in use, which also has a row when it is none of those, or before «Instalar» the operator's pick or
-// the preselected one — and choosing another one changes it.
+// checked — the Model in use, which also has a row when it is none of those, or before «Instalar» the operator's pick, a
+// restored copy's or the preselected one — and choosing another one changes it.
 /**
  *
  * @param offered

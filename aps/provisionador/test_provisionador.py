@@ -1072,6 +1072,14 @@ class InstallTest(WizardTest):
         self.browser.request("POST", "/api/sheet", {})
         return self.browser.request("POST", "/api/close", {})
 
+    def marked(self):
+        """The Models «Revisar» marks, by their tag."""
+        ai = self.browser.get("/api/state")[1]["ai"]
+        return [m["model"] for m in ai["models"] if m["picked"]]
+
+    def connector_model(self):
+        return self.suite.apps["integration_openai"]["default_completion_model_id"]
+
     def progress(self):
         return self.browser.get("/api/state")[1]["install"]
 
@@ -3454,9 +3462,13 @@ UNITS_AND_INTRANET = {
 HR_APP = "recursos_humanos"
 IA_APP = "ia"  # «IA»'s app, which its step installs after the connector, off the Suite manifest
 HR_FOLDER = "Unidades/Recursos Humanos"  # «IA» knows «Recursos Humanos»'s folder by this exact mount point
-# The groups the install gives «Recursos Humanos»'s folder: HR's cargo group and the directorate, each with every
-# permission.
-HR_GRANTS = {**DIRECTORATE, "role-recursos-humanos": MANAGE}
+# The groups the install gives «Recursos Humanos»'s folder, each with every permission: HR's cargo group, the Director/a
+# and the Subdirector/a.
+HR_GRANTS = {
+    "role-director-cesfam": MANAGE,
+    "role-subdirector-jefe-tecnico": MANAGE,
+    "role-recursos-humanos": MANAGE,
+}
 # The groups «Recursos Humanos» keeps on its folder once it rewrites the Record sheet: HR's cargo group with every
 # permission and an Overview group, here the Jefaturas, read-only.
 APP_KEPT = {"role-recursos-humanos": MANAGE, "cat-jefaturas": 1}
@@ -3985,20 +3997,33 @@ class Equipos(InstallTest):
             {user: self.suite.users[user]["password"] for user in CARGO}, first
         )
 
-    def test_instalar_with_recursos_humanos_gives_its_folder_to_hr_and_the_directorate_alone(
+    def test_instalar_with_recursos_humanos_gives_its_folder_to_hr_the_director_and_the_subdirector_alone(
         self,
     ):
-        """Only the Recursos Humanos cargo and the directorate's three cargos manage Unidades/Recursos Humanos, so
-        nobody else sees it; an install without the app has no such folder
+        """Only the Recursos Humanos cargo, the Director/a and the Subdirector/a manage Unidades/Recursos Humanos, so
+        nobody else sees it, the Secretario/a de Dirección included; an install without the app has no such folder
         (test_instalar_creates_no_team_group_and_each_folder_grants_exactly_its_groups)."""
         self.claim()
         self.teams(**TEAMS)
+        rosa = "rosa.diaz;Rosa;Díaz;;Secretario/a de Dirección;;sí"
+        self.assertEqual(
+            self.browser.request("POST", "/api/people", csv_file(spreadsheet(rosa)))[1][
+                "errors"
+            ],
+            [],
+        )
         self.install(optional=[HR_APP])
         self.until("done")
         self.assertEqual(
             {mount: folder["groups"] for mount, folder in self.folders().items()},
             {**FOLDERS, HR_FOLDER: HR_GRANTS},
         )
+        # Rosa holds no group the folder is given to until somebody gives her HR's cargo too.
+        given = self.folders()[HR_FOLDER]["groups"].keys()
+        self.assertIn("role-secretario-direccion", self.member_of("rosa.diaz"))
+        self.assertEqual(self.member_of("rosa.diaz") & given, set())
+        self.suite.occ("group:adduser", "role-recursos-humanos", "rosa.diaz")
+        self.assertEqual(self.member_of("rosa.diaz") & given, {"role-recursos-humanos"})
 
     def test_the_end_of_install_check_leaves_the_recursos_humanos_folders_groups_to_the_app(
         self,
@@ -6257,9 +6282,6 @@ class LocalAI(UpgradeTest):
         """The log's lines saying a Model gave way to another."""
         return [line for line in self.texts(install) if "pasa a usar" in line]
 
-    def connector_model(self):
-        return self.suite.apps["integration_openai"]["default_completion_model_id"]
-
     def test_the_install_writes_into_ia_the_contract_it_switches_the_model_with(self):
         # AIO holds a time of its own, not one «IA» could have guessed: the step reads it from AIO.
         with mock.patch("steps.backups.BACKUP_TIME", "04:30"):
@@ -6270,7 +6292,13 @@ class LocalAI(UpgradeTest):
         self.assertEqual(
             {
                 key: held[key]
-                for key in ("engine_url", "models", "preselected_model", "backup_time")
+                for key in (
+                    "engine_url",
+                    "models",
+                    "preselected_model",
+                    "gpu_vendor",
+                    "backup_time",
+                )
             },
             {
                 "engine_url": "http://nextcloud-aio-ollama:11434/",
@@ -6289,9 +6317,26 @@ class LocalAI(UpgradeTest):
                     },
                 ],
                 "preselected_model": "gemma4:e2b",
+                "gpu_vendor": "",
                 "backup_time": "04:30",
             },
         )
+
+    def test_each_run_tells_ia_which_graphics_card_the_server_has(self):
+        self.suite.found_gpu = amd()
+        self.on(memory_gib=16)
+        self.assertEqual(self.suite.apps[IA_APP]["gpu_vendor"], "amd")
+        for gpu, vendor in (
+            (nvidia(), "nvidia"),
+            ({"vendor": "nvidia-unready", "memory_gib": 0}, ""),  # it lost its driver
+            (intel(), "intel"),
+            (None, ""),  # it lost the card
+        ):
+            with self.subTest(gpu):
+                self.suite.found_gpu = gpu
+                install = self.closed_and_upgraded()
+                self.assertEqual(self.steps(install)["IA"], ("green", None))
+                self.assertEqual(self.suite.apps[IA_APP]["gpu_vendor"], vendor)
 
     def test_an_upgrade_keeps_the_fitting_model_the_admin_chose(self):
         self.on(memory_gib=16)
@@ -6311,11 +6356,6 @@ class LocalAI(UpgradeTest):
         self.assertEqual(self.connector_model(), threaded(E4B["model"]))
         self.assertIn(local_ai.READY.format(E4B["model"]), self.texts(install))
         self.assertEqual(self.given_way(install), [])
-
-    def marked(self):
-        """The Models «Revisar» marks, by their tag."""
-        ai = self.browser.get("/api/state")[1]["ai"]
-        return [m["model"] for m in ai["models"] if m["picked"]]
 
     def pick(self, model):
         """Another Model picked on «Revisar» once «Instalar» was pressed, through to the run's end."""
@@ -7664,7 +7704,7 @@ class LocalAI(UpgradeTest):
         self.browser.request("POST", "/api/ai", {"on": True})
         self.install()
         self.assertEqual(self.steps(self.until("failed"))["IA"], ("green", None))
-        keys = ("escriba_teams", "escriba_managers")
+        keys = ("escriba_teams", "escriba_managers", "gpu_vendor")
         right = {key: self.suite.apps[IA_APP][key] for key in keys}
         for key in keys:
             self.suite.apps[IA_APP][key] = []
@@ -8382,6 +8422,7 @@ class RestoreACopy(WizardTest):
             "address": NAME,
             "code": "999001",
             "version": None,
+            "release": None,
         }
         self.folder = self.register.parent / "copias"
         self.folder.mkdir()
@@ -8668,6 +8709,9 @@ class RestoreOntoThisServer(UpgradeTest):
 
     def setUp(self):
         super().setUp()
+        self.bundled = self.register.parent / "VERSION"
+        self.bundled.write_text(f"{RELEASE}\n", encoding="utf-8")
+        self.enterContext(mock.patch.object(provisionador, "VERSION", self.bundled))
         self.new_server()
 
     def new_server(self, old=None):
@@ -8693,6 +8737,7 @@ class RestoreOntoThisServer(UpgradeTest):
             "address": NAME,
             "code": "999001",
             "version": "34.0.5",
+            "release": None,
         }
         self.start()
         self.browser = self.operator()
@@ -9119,6 +9164,84 @@ class RestoreOntoThisServer(UpgradeTest):
                     self.restored()
                     self.new_server()
 
+    def test_a_copy_of_a_newer_release_is_refused_before_anything_changes(self):
+        """Among releases, and among test builds. A test build comes from a main newer than the releases, whose copies
+        the acceptance run restores with it."""
+        for own, made in (
+            ("v1.9.0", "1.10.0"),
+            ("v1.9.0", "2.0.0"),
+            ("v0.0.0-ci.98", "0.0.0-ci.101"),
+        ):
+            self.bundled.write_text(f"{own}\n", encoding="utf-8")
+            self.suite.copies["release"] = made
+            with self.subTest(own=own, made=made):
+                self.refused(copies.NEWER_RELEASE.format(made, own[1:]))
+        for own, made in (
+            ("v1.10.0", "1.10.0"),
+            ("v1.10.0", "1.9.3"),
+            ("v0.0.0-ci.101", "0.0.0-ci.98"),
+            ("v0.0.0-ci.101", "1.10.0"),
+            ("v1.10.0", "0.0.0-ci.101"),
+            ("v1.10.0", "otra"),
+            ("v1.10.0", None),
+        ):
+            self.bundled.write_text(f"{own}\n", encoding="utf-8")
+            self.suite.copies["release"] = made
+            with self.subTest(own=own, made=made):
+                self.restored()
+                self.new_server()
+
+    def with_model(self, model, memory_gib):
+        """This server, with that memory, once it restored a copy whose suite ran «IA» with the Model."""
+        self.new_server()
+        self.suite.machine.update(memory_gib=memory_gib)
+        self.suite.copied_containers = ["caddy", "ollama"]
+        self.suite.apps |= {
+            "aps_suite": {"teams": "[]"},
+            "integration_openai": {
+                "enabled": "yes",
+                "default_completion_model_id": threaded(model),
+            },
+        }
+        self.restored()
+
+    def test_revisar_marks_the_copy_s_model_while_this_server_can_run_it(self):
+        """As the «IA» step keeps it: at 15 GiB E4B fits as the Model in use alone, and 14 GiB are too few."""
+        e2b, e4b = PIN["model"], E4B["model"]
+        for held, memory_gib, marked in (
+            (e4b, 16, e4b),
+            (e4b, 15, e4b),
+            (e4b, 14, e2b),
+            ("otro:1b", 16, e2b),
+        ):
+            with self.subTest(held=held, memory_gib=memory_gib):
+                self.with_model(held, memory_gib)
+                self.assertEqual(self.marked(), [marked])
+                self.finish()
+                self.assertEqual(self.connector_model(), threaded(marked))
+                self.assertEqual(self.marked(), [marked])
+
+    def test_the_model_picked_on_revisar_of_a_restored_server_is_the_one_ia_runs(self):
+        """At 15 GiB E4B fits as the copy's Model alone, and stays on offer once E2B is picked."""
+        e2b, e4b = PIN["model"], E4B["model"]
+        for held, memory_gib, picks in (
+            (e4b, 16, [e2b]),
+            (e2b, 16, [e4b]),
+            (e4b, 16, [e2b, e4b]),
+            (e4b, 15, [e2b, e4b]),
+        ):
+            with self.subTest(held=held, memory_gib=memory_gib, picks=picks):
+                self.with_model(held, memory_gib)
+                for pick in picks:
+                    body = {"model": pick}
+                    self.assertEqual(
+                        self.browser.request("POST", "/api/ai", body)[0], 200
+                    )
+                    self.assertEqual(self.marked(), [pick])
+                self.finish()
+                self.assertEqual(self.connector_model(), threaded(pick))
+                self.assertEqual(self.marked(), [pick])
+
     def test_the_majors_this_release_runs_on_are_the_suite_apps_own(self):
         image = Path(__file__).resolve().parents[1] / "images/nextcloud/Dockerfile"
         major = int(re.search(r"NEXTCLOUD_VERSION=(\d+)", image.read_text())[1])
@@ -9209,14 +9332,16 @@ class FilesDiskUpgrade(UpgradeTest):
 
 
 class BackupUpgrade(UpgradeTest):
-    """An upgrade keeps where AIO's nightly backup goes, as AIO holds it now: after «Listo» AIO's page owns the
-    destination, which an administrator may have changed there. The upgrade sets only the time, the success
-    notification and the automatic updates: it neither tests nor mounts that destination, and AIO's repository stays."""
+    """An upgrade keeps where AIO's nightly backup goes and its time, as AIO holds them now: after «Listo» an
+    administrator may have changed the destination on AIO's page and moved the ventana nocturna. The upgrade sets only
+    the success notification and the automatic updates: it neither tests nor mounts that destination, and AIO's
+    repository stays."""
 
     SSH = "ssh://copias@nas.cesfam.local:2222/volume1/aio"
 
     def changed_on_aios_page(self, destination):
-        """After «Listo», an administrator moved the backup on AIO's page, and AIO's backup ran there once."""
+        """After «Listo», an administrator moved the backup on AIO's page and the ventana nocturna to 03:30 UTC, and
+        AIO's backup ran there once."""
         self.suite.backup, self.suite.repository = (destination, "03:30"), destination
 
     def test_a_destination_changed_on_aios_page_to_another_folder_is_kept_untested(
@@ -9230,7 +9355,7 @@ class BackupUpgrade(UpgradeTest):
         self.upgraded()
         self.assertEqual(
             (self.suite.backup, self.suite.repository),
-            (("/mnt/usb/copias-aio", "06:00"), "/mnt/usb/copias-aio"),
+            (("/mnt/usb/copias-aio", "03:30"), "/mnt/usb/copias-aio"),
         )
         self.assertNotIn("/mnt/usb/copias-aio", self.suite.tested)
         self.assertIn(
@@ -9250,7 +9375,7 @@ class BackupUpgrade(UpgradeTest):
             self.upgraded()
         set_again.assert_not_called()  # the computers AIO's backup knows stay too
         self.assertEqual(
-            (self.suite.backup, self.suite.repository), ((self.SSH, "06:00"), self.SSH)
+            (self.suite.backup, self.suite.repository), ((self.SSH, "03:30"), self.SSH)
         )
         self.assertNotIn(self.SSH, self.suite.tested)
 
@@ -9264,7 +9389,7 @@ class BackupUpgrade(UpgradeTest):
         self.upgraded()
         self.assertEqual(
             (self.suite.mounts, self.suite.backup),
-            ([("usb", "/mnt/aps-conecta/usb")], ("/srv/copias-aio", "06:00")),
+            ([("usb", "/mnt/aps-conecta/usb")], ("/srv/copias-aio", "03:30")),
         )
 
     def reopened(self):
@@ -9291,7 +9416,7 @@ class BackupUpgrade(UpgradeTest):
         self.assertEqual(status, 409, body)
         self.assertIn("se cambia en la página de AIO", body["error"])
         self.until("done")
-        self.assertEqual(self.suite.backup, ("/mnt/usb/copias-aio", "06:00"))
+        self.assertEqual(self.suite.backup, ("/mnt/usb/copias-aio", "03:30"))
 
     def test_a_one_disk_server_s_kept_backup_still_warns_that_it_shares_the_files_disk(
         self,

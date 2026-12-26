@@ -22,8 +22,11 @@ import time
 import unittest
 import xml.etree.ElementTree as ET
 from contextlib import contextmanager, suppress
+from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
+from urllib.parse import quote, unquote
+from zoneinfo import ZoneInfo
 
 from playwright.sync_api import TimeoutError as NoAnswer
 from playwright.sync_api import expect, sync_playwright
@@ -89,6 +92,7 @@ MOVED = {
         "estadistica/establishment_type": ("CESFAM", "SAPU"),
         "estadistica/comuna_cut": ("13101", "05201"),
         "recursos_humanos/establishment": ("CESFAM Los Castaños", "Otro"),
+        "farmacia/establishment": ("CESFAM Los Castaños", "Otro"),
     },
 }
 # The same for the steps of the Safety list, which set their settings at every update, whatever a person put there.
@@ -103,6 +107,7 @@ SAFETY = {
 TIMED = {"session_lifetime": 900, "session_keepalive": False}
 SESSIONS_STEP = "0013-sessions"
 FOLDERS_STEP = "0015-team-folder-search"
+FARMACIA_STEP = "0016-farmacia-establishment"
 LIFETIME = 90  # seconds, a test's session_lifetime: an open page asks the server every 60 s at the most often
 MENU_APP = "side_menu"
 MENU_KEYS = ("background-color", "background-color-to")
@@ -132,8 +137,10 @@ FRESH = (
     "/tmp/fresh"  # in the container: the fresh instance's database and configuration
 )
 SEARCH_APP = "fulltextsearch"
+SEARCH_ENGINE_APP = "fulltextsearch_elasticsearch"
 FILES_SEARCH_APP = "files_fulltextsearch"
 SEARCH_STEP = "0010-search.php"
+NAMES_JOB = "OCA\\ApsSuite\\BackgroundJob\\IndexNames"
 INDEX_RUNS = "/tmp/fulltextsearch-index-runs"  # in the container: a line for each run of the stand-in's index command
 STAND_IN_INFO = """<?xml version="1.0"?>
 <info><id>fulltextsearch</id><name>Full text search</name><summary>Stand-in</summary><description>Stand-in</description>
@@ -207,10 +214,90 @@ def aio_stand_in(address, token, seen, answer=SETTINGS, redirect=None):
         def log_message(self, *args):
             pass
 
-    server = HTTPServer(address, Handler)
+    with listening(address, Handler):
+        yield
+
+
+class Engine:
+    """A stand-in for Elasticsearch with the index of vanilla's app: `terms` holds each document's name as the index
+    stores it, whole. Its analyzer «keyword» leaves a name as written until the index's settings redefine it, which
+    Elasticsearch takes only on a closed index; `_update_by_query` takes the regexp `CAPITALS` alone and stores once
+    more the names it matches, all of them or, with `cut`, the first alone before it fails."""
+
+    NAMES = ("Protocolo de prueba.pdf", "sector/ÁREA de salud.odt", "acta.odt")
+    CAPITALS = ".*[A-ZÀ-ÖØ-Þ].*"
+
+    def __init__(self):
+        self.terms, self.asked = list(self.NAMES), []
+        self.analyzers, self.open, self.cut = {"analyzer": {}}, True, False
+        self.password = secrets.token_hex(16)
+
+    def answer(self, action, body):
+        """The status and body of one request."""
+        self.asked.append(action)
+        if action in ("_open", "_close"):
+            self.open = action == "_open"
+        elif action == "_settings" and body:
+            if self.open:
+                return 400, {"error": "Can't update non dynamic setting(s)"}
+            self.analyzers |= body["analysis"]["analyzer"]
+        elif action == "_settings":
+            settings = {"index": {"analysis": {"analyzer": self.analyzers}}}
+            return 200, {"nextcloud-aio": {"settings": settings}}
+        elif not self.open:
+            return 400, {"error": "index_closed_exception"}
+        elif action == "_update_by_query":
+            lower = "lowercase" in self.analyzers.get("keyword", {}).get("filter", [])
+            if body["query"] != {"regexp": {"title": self.CAPITALS}}:
+                return 400, {"error": "unknown query"}
+            for place, term in enumerate(self.terms):
+                if re.fullmatch(self.CAPITALS, term):
+                    self.terms[place] = term.lower() if lower else term
+                    if self.cut:
+                        return 500, {"error": "cut"}
+        else:
+            return 404, {"error": f"unknown request {action}"}
+        return 200, {"acknowledged": True}
+
+    @contextmanager
+    def serving(self):
+        """Its address, with its login, as vanilla's app holds it."""
+        engine = self
+        login = base64.b64encode(f"elastic:{self.password}".encode()).decode()
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_POST(self):
+                sent = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+                index, action = self.path.partition("?")[0].strip("/").split("/")
+                status, answer = 401, {"error": "security_exception"}
+                if self.headers.get("Authorization") == f"Basic {login}":
+                    status, answer = 404, {"error": "index_not_found_exception"}
+                    if index == "nextcloud-aio":
+                        status, answer = engine.answer(
+                            action, json.loads(sent) if sent else None
+                        )
+                body = json.dumps(answer).encode()
+                self.send_response(status)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            do_GET = do_PUT = do_POST
+
+            def log_message(self, *args):
+                pass
+
+        with listening((bridge_gateway(), 0), Handler) as port:
+            yield f"http://elastic:{self.password}@{HOST}:{port}"
+
+
+@contextmanager
+def listening(address, handler):
+    """The port of an HTTP server at `address`, a (host, port), while it answers with `handler`."""
+    server = HTTPServer(address, handler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     try:
-        yield
+        yield server.server_port
     finally:
         server.shutdown()
         server.server_close()
@@ -340,16 +427,36 @@ class Seam(unittest.TestCase):
     @classmethod
     def ocs(cls, user, path, *request):
         """The status and parsed body the OCS API answers `user` at `path`, a GET unless `request`, curl's options, says
-        otherwise; the login goes in on curl's stdin."""
+        otherwise."""
+        status, body = cls.curl(
+            user,
+            f"{OCS}{path}?format=json",
+            "--header",
+            "OCS-APIRequest: true",
+            *request,
+        )
+        return status, json.loads(body)["ocs"]["data"] if body else None
+
+    @classmethod
+    def curl(cls, user, url, *options):
+        """The status and body Nextcloud answers `user` at `url`; the login goes in on curl's stdin."""
         login = f'user = "{user}:{cls.passwords[user]}"\n'
         out = docker(
             "exec", "--interactive", cls.name, "curl", "--silent", "--config", "-",
-            "--header", "OCS-APIRequest: true", "--write-out", "\n%{http_code}",
-            *request, f"{OCS}{path}?format=json",
+            "--write-out", "\n%{http_code}", *options, url,
             stdin=login,
         )  # fmt: skip
         body, status = out.rsplit("\n", 1)
-        return int(status), json.loads(body)["ocs"]["data"] if body else None
+        return int(status), body
+
+    def place(self, user, path, *request):
+        return self.ocs(user, f"/apps/{APP}/api/v1/{path}", *request)
+
+    def history(self):
+        """Each line of the history, newest first, as (who, what)."""
+        status, lines = self.place("admin", "history")
+        self.assertEqual(200, status)
+        return [(line["who"], line["what"]) for line in lines]
 
     @classmethod
     def staff(cls, *options):
@@ -390,8 +497,24 @@ class Seam(unittest.TestCase):
         return sorted(said)
 
     def search_step(self):
-        """The suite's own search step joins the app's copy, as the image carries it."""
+        """The suite's own search step joins the app's copy, as the image carries it, and full-text search its engine."""
         shutil.copy(SUITE / "lib/Steps" / SEARCH_STEP, self.app / APP / "lib/Steps")
+        engine = Engine()
+        for key, value in {
+            "elastic_host": self.enterContext(engine.serving()),
+            "elastic_index": "nextcloud-aio",
+        }.items():
+            self.occ("config:app:set", SEARCH_ENGINE_APP, key, f"--value={value}", "--lazy")  # fmt: skip
+        return engine
+
+    def tick(self, job):
+        """Runs a job of the suite app once, at once."""
+        self.occ("background-job:execute", "--force-execute", self.job(job), check=False)  # fmt: skip
+
+    def job(self, job):
+        jobs = json.loads(self.occ("background-job:list", "--output=json"))
+        [id] = [each["id"] for each in jobs if each["class"] == job]
+        return id
 
     def place_code(self, app, folder):
         """The app's code at 1.0.0 in a folder of the container, as the image's start or an earlier night left it."""
@@ -555,6 +678,7 @@ class SuiteSeam(Seam):
                 SESSIONS_STEP,
                 "0014-startup-apps",
                 FOLDERS_STEP,
+                FARMACIA_STEP,
                 "0004-first",
                 "0005-second",
             ],
@@ -736,6 +860,24 @@ class SuiteSeam(Seam):
         self.hand_over()
         self.occ("aps_suite:steps")
         self.assertEqual(CENTRE, self.held())
+        self.assert_held({"farmacia/establishment": CENTRE["centre_short_name"]})
+
+    def test_a_server_whose_establishment_step_ran_without_farmacias_name_gets_it_at_its_update(
+        self,
+    ):
+        self.run_steps()
+        for pick, own in ((0, {}), (1, picked(MOVED, 1))):
+            with self.subTest(own=own):
+                # What the release before Farmacia's name left on the server.
+                self.occ("config:app:delete", "farmacia", "establishment")
+                ran = [step for step in self.ran() if step != FARMACIA_STEP]
+                settings = json.loads(self.occ("config:app:get", APP, "set"))
+                settings.pop("farmacia/establishment", None)
+                for key, value in (("steps", ran), ("set", settings)):
+                    self.occ("config:app:set", APP, key, f"--value={json.dumps(value)}")
+                self.put(own)
+                self.release()
+                self.assert_held(picked({"": MOVED["0009-establishment"]}, pick))
 
     def test_an_administrators_establishment_setting_is_kept_when_a_newer_step_sets_it_again(
         self,
@@ -801,6 +943,7 @@ class SuiteSeam(Seam):
                     SESSIONS_STEP,
                     "0014-startup-apps",
                     FOLDERS_STEP,
+                    FARMACIA_STEP,
                     "0099-counted",
                 ],
                 self.ran(),
@@ -912,6 +1055,65 @@ class SuiteSeam(Seam):
                 "0010-search" in self.ran(),
             ),
         )
+
+    def test_the_first_search_index_holds_each_name_in_lower_case(self):
+        engine = self.search_step()
+        self.search_apps()
+        self.occ("aps_suite:steps")
+        self.assertEqual(
+            (1, [name.lower() for name in Engine.NAMES], True),
+            (self.indexed(), engine.terms, engine.open),
+        )
+
+    def a_server_with_an_index(self, hours):
+        """The engine of a server whose index was there before its update, `hours` after its night window opened."""
+        engine = self.search_step()
+        self.search_apps()
+        self.occ("config:app:set", APP, "search_index", "--value=built")
+        self.occ("background-job:delete", self.job(NAMES_JOB))
+        self.release()  # the update that brings the job
+        self.occ("aps_suite:steps")
+        self.night(hours)
+        return engine
+
+    def night(self, hours):
+        opens = (time.gmtime().tm_hour - hours) % 24
+        self.occ("config:system:set", "maintenance_window_start", "--type=integer", f"--value={opens}")  # fmt: skip
+
+    def test_an_index_a_server_has_is_repaired_once_by_the_job_and_only_at_night(self):
+        engine = self.a_server_with_an_index(hours=5)
+        self.tick(NAMES_JOB)
+        self.assertEqual([], engine.asked, "nothing by day, nor in the update")
+        self.night(2)
+        for _ in range(2):
+            self.tick(NAMES_JOB)
+        self.assertEqual(
+            ([name.lower() for name in Engine.NAMES], True, 1),
+            (engine.terms, engine.open, engine.asked.count("_close")),
+        )
+
+    def test_a_repair_that_is_cut_goes_on_at_the_next_run(self):
+        engine = self.a_server_with_an_index(hours=2)
+        engine.cut = True
+        self.tick(NAMES_JOB)
+        self.assertEqual(["protocolo de prueba.pdf", *Engine.NAMES[1:]], engine.terms)
+        self.assertIn(FAILED, self.log())
+        self.assertNotIn(engine.password, self.log())
+        engine.cut, engine.open = False, False  # cut with the index closed too
+        self.tick(NAMES_JOB)
+        self.assertEqual(
+            ([name.lower() for name in Engine.NAMES], True),
+            (engine.terms, engine.open),
+        )
+
+    def test_the_repair_waits_for_the_search_apps(self):
+        engine = self.a_server_with_an_index(hours=2)
+        self.occ("app:disable", SEARCH_APP)
+        self.tick(NAMES_JOB)
+        self.assertEqual([], engine.asked)
+        self.occ("app:enable", SEARCH_APP, "--groups", "admin")
+        self.tick(NAMES_JOB)
+        self.assertEqual([name.lower() for name in Engine.NAMES], engine.terms)
 
     def ca(self, directory):
         """A new root certificate in `directory` of the container, named as its file: its name."""
@@ -1739,9 +1941,9 @@ OUR_APPS = {
 }
 
 
-class PlaceSeam(BrowserSeam):
-    """«Administración de la suite», the section of Nextcloud's administration settings, and what it asks and records.
-    Its page is the one the thin image carries, built by the same stage of its Dockerfile."""
+class PlacePage(BrowserSeam):
+    """A test class of «Administración de la suite», the section of Nextcloud's administration settings. Its page is the
+    one the thin image carries, built by the same stage of its Dockerfile."""
 
     @classmethod
     def setUpClass(cls):
@@ -1787,20 +1989,17 @@ class PlaceSeam(BrowserSeam):
         page.wait_for_url("**/settings/admin/aps_suite")
         return page
 
-    def place(self, user, path, *request):
-        return self.ocs(user, f"/apps/{APP}/api/v1/{path}", *request)
-
     def switch(self, on, user="admin"):
         """The place's switch for automatic updates, as its page asks for it."""
         return self.place(
             user, "automatic-updates", "--request", "PUT", "--data", f"enabled={on}"
         )
 
-    def history(self):
-        """Each line of the history, newest first, as (who, what)."""
-        status, lines = self.place("admin", "history")
-        self.assertEqual(200, status)
-        return [(line["who"], line["what"]) for line in lines]
+    def move(self, start, user="admin"):
+        """The ventana nocturna moved to `start`, the centre's hour, as the place's page asks for it."""
+        return self.place(
+            user, "night-window", "--request", "PUT", "--data-urlencode", f"start={start}"
+        )  # fmt: skip
 
     def audited(self, text):
         """The audit log's lines that hold `text`, as (user, message)."""
@@ -1814,14 +2013,26 @@ class PlaceSeam(BrowserSeam):
             self.aio_address, self.aio_token, self.aio_seen, {**SETTINGS, **answer}
         )
 
-    def test_each_pause_and_resume_leaves_one_history_line_and_one_audit_line(self):
-        self.occ("aps_suite:steps")
-        # As AIO's Nextcloud start does: the audit log takes what admin_audit says below the log's own level.
+    def record_audit(self):
+        """The audit log, empty, as AIO's Nextcloud start sets it: it takes what admin_audit says below the log's own
+        level."""
         self.occ(
             "config:system:set", "log.condition", "apps", "0", "--value=admin_audit"
         )
         self.reload_apache()
         docker("exec", self.name, "rm", "-f", "data/audit.log")
+
+    def changes(self):
+        """Each change AIO was asked for, in order."""
+        return [asked[2] for asked in self.aio_seen if len(asked) == 3]
+
+
+class PlaceSeam(PlacePage):
+    """What «Administración de la suite» asks and records of the updates."""
+
+    def test_each_pause_and_resume_leaves_one_history_line_and_one_audit_line(self):
+        self.occ("aps_suite:steps")
+        self.record_audit()
         name = f"Administradora {secrets.token_hex(4)}"
         admin = self.staff("--group", "admin", "--display-name", name)
         with self.stand_in():
@@ -1847,13 +2058,21 @@ class PlaceSeam(BrowserSeam):
     def test_the_history_shows_the_servers_own_updates_in_its_time(self):
         self.occ("aps_suite:steps")
         self.reload_apache()
-        # Chile's summer time is UTC-3 and its winter time UTC-4: 24 December 02:31 and 15 July 02:05 there.
+        # Chile's summer time is UTC-3 and its winter time UTC-4: 24 December 02:31, 25 December 02:36 and 15 July 02:05
+        # there.
         back = {"at": 1798090260, "from": "v1.6.0", "to": "v1.5.0"}
-        with self.stand_in(went_back=[back], unfinished_update=1784095500):
+        with self.stand_in(
+            went_back=[back], held_back=[1798176960], unfinished_update=1784095500
+        ):
             status, lines = self.place("admin", "history")
         self.assertEqual(200, status)
         self.assertEqual(
             [
+                {
+                    "when": "25 de diciembre de 2026, 2:36",
+                    "who": "El servidor",
+                    "what": "La actualización de esa noche quedó retenida porque falló la copia de seguridad.",
+                },
                 {
                     "when": "24 de diciembre de 2026, 2:31",
                     "who": "El servidor",
@@ -1930,9 +2149,10 @@ class PlaceSeam(BrowserSeam):
         )
         for user in (self.staff(), jefa):
             with self.subTest(user), self.stand_in():
-                for path in ("version", "aio-settings", "history"):
+                for path in ("version", "aio-settings", "history", "night-window"):
                     self.assertEqual(403, self.place(user, path)[0], path)
                 self.assertEqual(403, self.switch("false", user)[0])
+                self.assertEqual(403, self.move("02:00", user)[0])
                 self.assertEqual([], self.aio_seen)
                 self.assertEqual(403, self.section_status(user))
         self.assertEqual(200, self.section_status("admin"))
@@ -1940,14 +2160,7 @@ class PlaceSeam(BrowserSeam):
 
     def section_status(self, user):
         """The status Nextcloud answers `user` with at the section's own address."""
-        return int(
-            docker(
-                "exec", "--interactive", self.name, "curl", "--silent", "--config", "-",
-                "--output", "/dev/null", "--write-out", "%{http_code}",
-                "http://localhost/index.php/settings/admin/aps_suite",
-                stdin=f'user = "{user}:{self.passwords[user]}"\n',
-            )
-        )  # fmt: skip
+        return self.curl(user, "http://localhost/index.php/settings/admin/aps_suite")[0]
 
     def test_an_administrator_pauses_and_resumes_the_updates_on_the_page(self):
         with self.stand_in():
@@ -1960,7 +2173,7 @@ class PlaceSeam(BrowserSeam):
                 page.set_viewport_size(size)
                 for paused, line, note in (
                     (True, PAUSED, "Las actualizaciones están pausadas hasta que"),
-                    (False, RESUMED, "se actualizan de noche"),
+                    (False, RESUMED, "se actualizan en la ventana nocturna"),
                 ):
                     with self.subTest(size=size["width"], paused=paused):
                         page.get_by_text(SWITCH).click()
@@ -2050,8 +2263,8 @@ JOB = "OCA\\ApsSuite\\BackgroundJob\\IndexTeamFolders"
 FAILED = "Error while running background job"  # what Nextcloud's log says of a job that throws
 
 
-class TeamFolderSearchSeam(Seam):
-    """The index of the team folders' documents, with the store's Groupfolders and the stand-in for full-text search."""
+class TeamFoldersSeam(Seam):
+    """A test class whose instance has the store's Groupfolders, each test from no folder."""
 
     @classmethod
     def setUpClass(cls):
@@ -2061,10 +2274,18 @@ class TeamFolderSearchSeam(Seam):
         cls.occ("app:install", "groupfolders")
 
     def setUp(self):
-        """A server as an earlier release left it: a folder that a group works in, and the option saved as off."""
         super().setUp()
         docker("exec", self.name, "rm", "-rf", "data/__groupfolders")
-        self.occ("app:enable", SEARCH_APP, "groupfolders")
+        self.occ("app:enable", "groupfolders")
+
+
+class TeamFolderSearchSeam(TeamFoldersSeam):
+    """The index of the team folders' documents, with the stand-in for full-text search."""
+
+    def setUp(self):
+        """A server as an earlier release left it: a folder that a group works in, and the option saved as off."""
+        super().setUp()
+        self.occ("app:enable", SEARCH_APP)
         self.occ("config:app:set", FILES_PROVIDER, "installed_version", "--value=1.0.0")
         self.folders(False)
         self.occ("group:add", "norte")
@@ -2079,12 +2300,7 @@ class TeamFolderSearchSeam(Seam):
 
     def runs_after_a_tick(self):
         """How many times the index command ran once the suite app's job, run at once, ended."""
-        jobs = json.loads(self.occ("background-job:list", "--output=json"))
-        for job in jobs:
-            if job["class"] == JOB:
-                self.occ(
-                    "background-job:execute", "--force-execute", job["id"], check=False
-                )
+        self.tick(JOB)
         return self.indexed()
 
     def test_an_update_turns_the_team_folders_on_and_a_job_indexes_them_once(self):
@@ -2133,12 +2349,113 @@ class TeamFolderSearchSeam(Seam):
         self.assert_held({TEAM_FOLDERS: False})
 
 
+HR_FOLDER = "Unidades/Recursos Humanos"
+DIRECTION = "Unidades/Dirección"
+SECRETARY = "role-secretario-direccion"
+HR = "role-recursos-humanos"
+MANAGE = 31  # Groupfolders' permission bits to read, write, delete and share
+EVERY_PERMISSION = ("write", "delete", "share")
+
+
+class HrFolderSeam(TeamFoldersSeam):
+    """The step that takes the folder of «Recursos Humanos» from the Secretario/a de Dirección, once."""
+
+    def setUp(self):
+        """A server an earlier release installed: that cargo has every permission in both folders. The app keeps HR's
+        cargo and an Overview group in its own, and an administrator let another group write there."""
+        super().setUp()
+        for group in (SECRETARY, HR, "cat-jefaturas", "norte"):
+            self.occ("group:add", group)
+        self.folders = {
+            mount: self.occ("groupfolders:create", mount).strip()
+            for mount in (HR_FOLDER, DIRECTION)
+        }
+        for mount in self.folders:
+            self.grant(SECRETARY, *EVERY_PERMISSION, mount=mount)
+        self.grant(HR, *EVERY_PERMISSION)
+        self.grant("cat-jefaturas", "read")
+        self.grant("norte", "write")
+
+    def grant(self, group, *words, mount=HR_FOLDER):
+        self.occ("groupfolders:group", self.folders[mount], group, *words)
+
+    def grants(self):
+        """Each folder's groups with their permissions, by mount point."""
+        return {
+            folder["mountPoint"]: folder["groups_list"]
+            for folder in json.loads(self.occ("groupfolders:list", "--output=json"))
+        }
+
+    def assert_secretary(self, permissions):
+        """That cargo holds `permissions` in the folder of «Recursos Humanos», and every other grant is as it was."""
+        held = {HR: MANAGE, "cat-jefaturas": 1, "norte": 7}
+        if permissions:
+            held[SECRETARY] = permissions
+        self.assertEqual(
+            {HR_FOLDER: held, DIRECTION: {SECRETARY: MANAGE}}, self.grants()
+        )
+
+    def listed(self, user, path):
+        """The status a WebDAV listing of `path` in the person's files answers, and the names in it."""
+        status, body = self.curl(
+            user, f"http://localhost/remote.php/dav/files/{user}/{quote(path)}",
+            "--request", "PROPFIND", "--header", "Depth: 1",
+        )  # fmt: skip
+        hrefs = [href.text for href in ET.fromstring(body).iter("{DAV:}href")]
+        return status, {unquote(href).rstrip("/").split("/")[-1] for href in hrefs[1:]}
+
+    def test_an_update_takes_the_folder_from_that_cargo_alone(self):
+        secretary = self.staff(f"--group={SECRETARY}")
+        both = self.staff(f"--group={SECRETARY}", f"--group={HR}")
+        self.release()
+        self.assert_secretary(None)
+        for user, sees, opens in (
+            (secretary, {"Dirección"}, 404),
+            (both, {"Dirección", "Recursos Humanos"}, 207),
+        ):
+            # Nextcloud makes the folder that holds the team folders as the person opens their files.
+            self.assertIn("Unidades", self.listed(user, "")[1])
+            self.assertEqual((207, sees), self.listed(user, "Unidades"))
+            self.assertEqual(opens, self.listed(user, HR_FOLDER)[0])
+
+    def test_the_one_command_takes_the_folder_from_that_cargo_too(self):
+        self.occ("aps_suite:steps")
+        self.assert_secretary(None)
+
+    def test_an_administrator_who_gives_the_folder_back_later_keeps_it_so(self):
+        self.release()
+        self.grant(SECRETARY, *EVERY_PERMISSION)
+        self.release()
+        self.occ("aps_suite:steps")
+        self.assert_secretary(MANAGE)
+
+    def test_a_read_only_grant_which_the_install_never_gave_stays(self):
+        # As the app leaves a cargo that an administrator picked as an Overview group.
+        self.grant(SECRETARY, "read")
+        self.release()
+        self.assert_secretary(1)
+
+    def test_the_step_waits_for_groupfolders(self):
+        self.occ("app:disable", "groupfolders")
+        self.release()
+        self.assertEqual("[]", self.occ("config:app:get", APP, "failed").strip())
+        self.occ("app:enable", "groupfolders")
+        self.assert_secretary(MANAGE)
+        self.release()
+        self.assert_secretary(None)
+
+
 FAILED_STEP_AGAIN = "La suite vuelve a intentarlo en su próxima actualización."
 FAILED_NIGHT_AGAIN = "La suite vuelve a intentarlo la próxima noche."
 STORE_APP = (
     "agenda"  # an app of the store, on the server and behind the store's version
 )
 OTHER_STORE_APP = "zapatos"
+NO_STORE = "La tienda de aplicaciones de Nextcloud no respondió, así que sus aplicaciones no se actualizaron."
+MANIFEST = (
+    "lib/apps.json"  # in the suite app: the Suite manifest, as the image carries it
+)
+AGENDA_UPDATED = "«Agenda» se actualizó de la versión 1.0.0 a la versión 1.1.0."
 STARTUP_APPS = (
     "deck",
     "notes",
@@ -2197,11 +2514,8 @@ class StoreAppsSeam(Seam):
             def log_message(self, *args):
                 pass
 
-        server = HTTPServer((bridge_gateway(), 0), Handler)
-        threading.Thread(target=server.serve_forever, daemon=True).start()
-        cls.addClassCleanup(server.server_close)
-        cls.addClassCleanup(server.shutdown)
-        cls.store_url = f"http://{HOST}:{server.server_address[1]}"
+        port = cls.enterClassContext(listening((bridge_gateway(), 0), Handler))
+        cls.store_url = f"http://{HOST}:{port}"
         cls.sh(
             "chown www-data custom_apps"
             f' && echo \'<?php file_put_contents("{TEXTS_BUILT}", "built\\n", FILE_APPEND);\' > /browser-texts.php'
@@ -2238,6 +2552,11 @@ class StoreAppsSeam(Seam):
             self.sh(f"rm -rf custom_apps/{app}")
         self.place_code(OUR_APP, OUR_APPS_FOLDER)
         self.place_code(OUR_APP, "custom_apps")
+        self.release_apps()
+
+    def release_apps(self, *apps):
+        """The Suite manifest of the release the server runs."""
+        (self.app / APP / MANIFEST).write_text(json.dumps(apps))
 
     def offer(self, app, version, nextcloud=34):
         """The store's newest release of an app, signed for its id. Its list says it runs from Nextcloud 34 on, as a
@@ -2314,6 +2633,23 @@ class StoreAppsSeam(Seam):
         self.assertEqual(("1.1.0", "1.0.0"), self.versions())
         self.assertEqual(("success", ""), self.warning())
         self.assertEqual(1, self.texts_built(), "the browser gets the new texts")
+        self.night()
+        self.assertEqual(
+            [("El servidor", AGENDA_UPDATED)],
+            self.history(),
+            "the night with nothing new leaves no line",
+        )
+
+    def test_a_night_leaves_one_history_line_for_all_the_store_apps_it_updated(self):
+        self.behind()
+        self.place_code(OTHER_STORE_APP, "custom_apps")
+        self.occ("app:enable", OTHER_STORE_APP)
+        self.offer(OTHER_STORE_APP, "2.0.3")
+        self.night()
+        zapatos = "«Zapatos» se actualizó de la versión 1.0.0 a la versión 2.0.3."
+        self.assertEqual(
+            [("El servidor", f"{AGENDA_UPDATED} {zapatos}")], self.history()
+        )
 
     def test_a_paused_server_updates_no_store_app(self):
         self.behind()
@@ -2383,6 +2719,7 @@ class StoreAppsSeam(Seam):
         )
         self.assertIn(FAILED_NIGHT_AGAIN, text)
         self.assertNotIn("en su próxima actualización", text)
+        self.assertNotIn("Agenda", self.history()[0][1], "it did not update")
         self.offer(STORE_APP, "1.1.1")
         self.night()
         self.assertEqual("1.1.1", self.versions()[0])
@@ -2403,6 +2740,61 @@ class StoreAppsSeam(Seam):
         self.assertNotIn(self.aio_token, self.sh("cat data/nextcloud.log"))
         self.night()
         self.assertEqual(("1.1.0", "1.0.0"), self.versions())
+        self.assertEqual(("success", ""), self.warning())
+
+    def test_a_store_that_does_not_answer_is_told_until_a_night_reaches_it(self):
+        self.behind()
+        self.occ("config:system:set", "appstoreurl", f"--value=http://{HOST}:9")
+        for _ in range(2):
+            self.night()
+            self.assertEqual(("1.0.0", "1.0.0"), self.versions())
+            severity, text = self.warning()
+            self.assertEqual("error", severity)
+            self.assertEqual(1, text.count(f"{NO_STORE} {FAILED_NIGHT_AGAIN}"), text)
+        self.assertEqual([], self.history())
+        self.occ("config:system:set", "appstoreurl", f"--value={self.store_url}")
+        self.occ("config:app:delete", "settings", "appstore-fetcher-lastFailure")
+        self.offer(STORE_APP, "1.0.0")
+        self.night()
+        self.assertEqual(("success", ""), self.warning(), "nothing new is no failure")
+
+    def test_the_night_of_a_release_turns_on_its_new_default_apps_alone(self):
+        self.place_code(OTHER_STORE_APP, "custom_apps")
+        self.occ("app:enable", OTHER_STORE_APP)
+        self.occ("app:disable", OTHER_STORE_APP)  # an administrator
+        self.place_code("deck", "custom_apps")
+        self.offer(STORE_APP, "1.1.0")
+        self.release_apps(
+            {"id": OUR_APP, "name": "Propia", "source": "own"},
+            {"id": STORE_APP, "name": "Agenda", "source": "store"},
+            {"id": OTHER_STORE_APP, "name": "Zapatos", "source": "store"},
+            {"id": "deck", "name": "Deck", "source": "own", "optional": True},
+        )
+        self.night()
+        self.assertEqual(("1.1.0", "1.0.0"), self.versions())
+        self.assertIsNone(self.version(OTHER_STORE_APP), "turned off")
+        self.assertIsNone(self.version("deck"), "not chosen")
+        self.assertEqual(("success", ""), self.warning())
+        self.assertEqual(1, self.texts_built(), "the browser gets the new texts")
+        self.occ("app:disable", OUR_APP)
+        self.night()
+        self.assertIsNone(self.version(OUR_APP), "turned off after the release's night")
+
+    def test_a_new_default_app_that_does_not_install_is_told_and_tried_the_next_night(
+        self,
+    ):
+        self.release_apps(
+            {"id": STORE_APP, "name": "Agenda", "source": "store"},
+            {"id": OUR_APP, "name": "Propia", "source": "own"},
+        )
+        self.offer(OTHER_STORE_APP, "1.1.0")  # the store answers, without «Agenda»
+        self.night()
+        self.assertEqual((None, "1.0.0"), self.versions())
+        failed = f"«Agenda» no se pudo instalar. {FAILED_NIGHT_AGAIN}"
+        self.assertIn(failed, self.warning()[1])
+        self.offer(STORE_APP, "1.1.0")
+        self.night()
+        self.assertEqual("1.1.0", self.version(STORE_APP))
         self.assertEqual(("success", ""), self.warning())
 
     def test_a_failed_step_and_a_failed_night_each_say_when_the_suite_tries_again(self):
@@ -2498,6 +2890,319 @@ class StoreAppsSeam(Seam):
         self.hand_over(apps=json.dumps({STORE_APP: "Agenda", OUR_APP: "Propia"}))
         self.occ("aps_suite:steps")
         self.assertEqual(("1.0.0", "1.0.0"), self.versions())
+
+
+WINDOW = "Hora de tu centro"
+CLOSED = "Durante esa hora la suite se cierra y nadie puede usarla"
+CLOCK = "Cuando cambie la hora"
+MONTHS = [
+    "enero",
+    "febrero",
+    "marzo",
+    "abril",
+    "mayo",
+    "junio",
+    "julio",
+    "agosto",
+    "septiembre",
+    "octubre",
+    "noviembre",
+    "diciembre",
+]
+
+
+def utc(local, zone):
+    """The UTC hour at which the clock of `zone` reads `local` today."""
+    offset = datetime.now(ZoneInfo(zone)).utcoffset()
+    return (datetime.strptime(local, "%H:%M") - offset).strftime("%H:%M")
+
+
+def clock_change(start, zone):
+    """The next clock change of `zone` within a year as the place tells it, its date there and the hour the window that
+    starts at `start` moves to, found by asking each hour's offset; None without one."""
+    now = datetime.now(timezone.utc).replace(minute=0, second=0, microsecond=0)
+    before = now.astimezone(ZoneInfo(zone)).utcoffset()
+    for hours in range(1, 366 * 24):
+        at = (now + timedelta(hours=hours)).astimezone(ZoneInfo(zone))
+        if at.utcoffset() != before:
+            moved = (
+                datetime.strptime(start, "%H:%M") + at.utcoffset() - before
+            ).strftime("%H:%M")
+            return {
+                "date": f"{at.day} de {MONTHS[at.month - 1]} de {at.year}",
+                "start": moved,
+            }
+    return None
+
+
+class NightWindowSeam(PlacePage):
+    """The ventana nocturna an administrator moves, in the centre's own time; AIO and «IA» hold it in UTC."""
+
+    def in_zone(self, zone):
+        self.occ("config:system:set", "default_timezone", f"--value={zone}")
+
+    def held_by_ia(self):
+        return self.occ("config:app:get", "ia", "backup_time", check=False).strip()
+
+    def test_the_window_is_shown_and_moved_in_the_centres_own_time_and_recorded(self):
+        self.occ("aps_suite:steps")
+        self.record_audit()
+        for zone in ("America/Santiago", "America/Punta_Arenas", "Pacific/Easter"):
+            with self.subTest(zone), self.stand_in(daily_backup_time="06:00"):
+                self.in_zone(zone)
+                offset = datetime.now(ZoneInfo(zone)).utcoffset()
+                was = (datetime(2026, 1, 1, 6) + offset).strftime("%H:%M")
+                self.assertEqual(
+                    (200, {"start": was, "clock_change": clock_change(was, zone)}),
+                    self.place("admin", "night-window"),
+                )
+                lines = len(self.history())
+                window = {"start": "23:30", "clock_change": clock_change("23:30", zone)}
+                self.assertEqual((200, window), self.move("23:30"))
+                self.assertEqual((200, window), self.place("admin", "night-window"))
+                self.assertEqual((200, window), self.move("23:30"))
+                self.assertEqual(
+                    [{"daily_backup_time": utc("23:30", zone)}], self.changes()
+                )
+                said = f"Movió la ventana nocturna de las {was} a las 23:30."
+                self.assertEqual(("admin", said), self.history()[0])
+                self.assertEqual(lines + 1, len(self.history()))
+                self.assertIn(("admin", said), self.audited(said))
+        self.assertEqual(3, len(self.audited("Movió la ventana nocturna")))
+        self.assertIsNone(clock_change("23:30", "America/Punta_Arenas"))
+        self.assertIsNotNone(clock_change("23:30", "America/Santiago"))
+
+    def test_ia_holds_the_time_aio_holds_also_while_it_is_off(self):
+        self.in_zone("America/Santiago")
+        with self.stand_in():
+            self.assertEqual(200, self.move("01:00")[0])
+            self.assertEqual("", self.held_by_ia())  # no «IA» on this server
+            self.our_apps()
+            self.reload_apache()
+            self.move("01:00")
+            self.assertEqual(utc("01:00", "America/Santiago"), self.held_by_ia())
+            self.occ("app:disable", "ia")
+            self.move("04:00")
+            self.assertEqual(utc("04:00", "America/Santiago"), self.held_by_ia())
+        with aio_stand_in(self.aio_address, secrets.token_hex(24), []):
+            status, data = self.move("05:00")
+        self.assertEqual(
+            (502, "No se pudo cambiar la configuración de AIO."),
+            (status, data["message"]),
+        )
+        self.assertEqual(utc("04:00", "America/Santiago"), self.held_by_ia())
+        self.assertEqual(2, len(self.history()))
+
+    def test_an_hour_that_is_none_is_refused_and_asks_aio_nothing(self):
+        with self.stand_in():
+            for start in ("24:00", "23:60", "2:00", "02:00\n", "", "ahora"):
+                with self.subTest(start):
+                    self.assertEqual(400, self.move(start)[0])
+            self.assertEqual(
+                400, self.place("admin", "night-window", "--request", "PUT")[0]
+            )
+            self.assertEqual([], self.aio_seen)
+
+    def test_without_the_daily_backup_there_is_no_window(self):
+        off = {"daily_backup_time": "", "automatic_updates": False}
+        with self.stand_in(**off, daily_backup=False):
+            self.assertEqual(
+                (200, {"start": None, "clock_change": None}),
+                self.place("admin", "night-window"),
+            )
+            page = self.open_place()
+            page.get_by_text(
+                "Sin la copia de seguridad diaria no hay ventana nocturna."
+            ).wait_for()
+            self.assertEqual(0, page.get_by_role("combobox", name=WINDOW).count())
+
+    def test_an_administrator_moves_the_window_on_the_page_with_the_keyboard_alone(
+        self,
+    ):
+        self.occ("aps_suite:steps")
+        self.in_zone("America/Santiago")
+        was = (
+            datetime(2026, 1, 1, 6)
+            + datetime.now(ZoneInfo("America/Santiago")).utcoffset()
+        ).strftime("%H:%M")
+        with self.stand_in():
+            page = self.open_place()
+            window = page.get_by_role("combobox", name=WINDOW)
+            chosen = page.locator("#aps-suite .night-window")
+            expect(chosen).to_contain_text(f"{was}–{int(was[:2]) + 1:02}:00")
+            page.get_by_text(CLOSED).wait_for()
+            for size, start, shown in (
+                ({"width": 1280, "height": 900}, "13:00", "13:00–14:00"),
+                ({"width": 390, "height": 844}, "23:00", "23:00–00:00"),
+            ):
+                with self.subTest(size=size["width"]):
+                    page.set_viewport_size(size)
+                    window.focus()
+                    page.keyboard.type(shown[:2])
+                    # The window that ends at that hour is not offered.
+                    expect(page.get_by_role("option")).to_have_text([shown])
+                    self.assertLessEqual(
+                        page.evaluate("document.documentElement.scrollWidth"),
+                        size["width"],
+                    )
+                    page.keyboard.press("Enter")
+                    line = page.get_by_role("listitem").filter(
+                        has_text=f"a las {start}."
+                    )
+                    line.wait_for()
+                    expect(chosen).to_contain_text(shown)
+                    change = clock_change(start, "America/Santiago")
+                    page.get_by_text(CLOCK).wait_for()
+                    expect(chosen).to_contain_text(change["date"])
+                    expect(chosen).to_contain_text(f"a las {change['start']}")
+                    expect(chosen).to_contain_text(
+                        "Si prefieres otra hora, muévela a partir del día siguiente."
+                    )
+                    self.assertEqual(
+                        {"daily_backup_time": utc(start, "America/Santiago")},
+                        self.changes()[-1],
+                    )
+            self.in_zone("America/Punta_Arenas")  # its clock never changes
+            self.reload_apache()
+            page.reload()
+            window.wait_for()  # the answer renders it together with the clock's line
+            self.assertEqual(0, page.get_by_text(CLOCK).count())
+
+    def test_the_page_says_that_the_window_was_not_read_or_not_moved(self):
+        page = self.open_place()
+        page.get_by_text("No se pudo leer la ventana nocturna.").wait_for()
+        window = page.get_by_role("combobox", name=WINDOW)
+        self.assertEqual(0, window.count())
+        with self.stand_in():
+            page.reload()
+            window.wait_for()
+        chosen = page.locator("#aps-suite .night-window")
+        before = chosen.inner_text()
+        window.focus()
+        page.keyboard.type("13:00")
+        page.keyboard.press("Enter")
+        page.get_by_text("No se pudo mover la ventana nocturna.").wait_for()
+        self.assertEqual(before, chosen.inner_text())
+
+
+class SearchAndAddressSeam(Seam):
+    """The warnings about the file search and the server's address. The engine's stand-in answers AIO's own health check."""
+
+    PASSWORD = "the-engines-password"
+    APPS = ("fulltextsearch", "fulltextsearch_elasticsearch", "files_fulltextsearch")
+
+    def setUp(self):
+        super().setUp()
+        for app in self.APPS:
+            self.search_app(app, "yes")
+
+    def search_app(self, app, enabled):
+        """An app of the search on (`yes`) or off (`no`), as AIO's start leaves it."""
+        self.occ("config:app:set", app, "enabled", f"--value={enabled}")
+
+    def engine(self, status):
+        """The port of an engine whose health is `status`."""
+        login = base64.b64encode(f"elastic:{self.PASSWORD}".encode()).decode()
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_GET(self):
+                known = self.headers.get("Authorization") == f"Basic {login}"
+                health = self.path == "/_cluster/health?filter_path=status"
+                body = json.dumps({"status": status}).encode()
+                self.send_response(200 if known and health else 401)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *args):
+                pass
+
+        server = HTTPServer((bridge_gateway(), 0), Handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        return server.server_port
+
+    def search(self, port, enabled="yes", password=PASSWORD):
+        """The search's warning on a server whose AIO switch for it is `enabled`, with its engine at `port`."""
+        env = {
+            "FULLTEXTSEARCH_ENABLED": enabled,
+            "FULLTEXTSEARCH_PROTOCOL": "http",
+            "FULLTEXTSEARCH_HOST": HOST,
+            "FULLTEXTSEARCH_PORT": str(port),
+            "FULLTEXTSEARCH_USER": "elastic",
+            "FULLTEXTSEARCH_PASSWORD": password,
+        }
+        return self.warning("Search", env)
+
+    def assert_told(self, says, warning):
+        severity, text = warning
+        self.assertEqual("warning", severity)
+        for part in says:
+            self.assertIn(part, text)
+
+    RESTART = "En la página de AIO, detén los contenedores"
+
+    def test_an_administrator_is_told_that_the_search_is_off(self):
+        port = self.engine("green")
+        for app in self.APPS:
+            with self.subTest(app):
+                self.search_app(app, "no")
+                self.assert_told(
+                    ("está apagada", "pero no por lo que dicen", self.RESTART),
+                    self.search(port),
+                )
+                self.search_app(app, "yes")
+
+    def test_an_administrator_is_told_that_the_search_engine_does_not_answer(self):
+        silent = socket.create_server((bridge_gateway(), 0))
+        self.addCleanup(silent.close)
+        with socket.create_server((bridge_gateway(), 0)) as closed:
+            stopped = closed.getsockname()[1]
+        says = ("no responde", "pero no por lo que dicen", self.RESTART)
+        self.assert_told(says, self.search(stopped))
+        self.assert_told(says, self.search(self.engine("red")))
+        self.assert_told(says, self.search(self.engine("green"), password="another"))
+        started = time.monotonic()
+        self.assert_told(says, self.search(silent.getsockname()[1]))
+        self.assertLess(
+            time.monotonic() - started, 30, "«Vista general» waits for the engine"
+        )
+
+    def test_there_is_no_warning_while_the_search_works(self):
+        for status in ("green", "yellow"):
+            with self.subTest(status):
+                self.assertEqual(("success", ""), self.search(self.engine(status)))
+
+    def test_there_is_no_warning_on_a_server_set_up_without_the_search(self):
+        self.search_app("fulltextsearch", "no")
+        self.assertEqual(("success", ""), self.search(self.engine("red"), enabled=""))
+
+    def address(self, answer):
+        """The address's warning when AIO's settings route answers `answer`."""
+        with aio_stand_in(self.aio_address, self.aio_token, self.aio_seen, answer):
+            return self.warning("Address")
+
+    def test_an_administrator_is_told_what_keeps_the_address_from_being_published(self):
+        for fault, says in (
+            ("missing", ("no está publicando su dirección", self.RESTART)),
+            ("not published", ("no pudo publicar", "cada 10 minutos")),
+        ):
+            with self.subTest(fault):
+                self.assert_told(
+                    (*says, "el personal no puede abrir la suite por su nombre"),
+                    self.address({**SETTINGS, "address_fault": fault}),
+                )
+
+    def test_there_is_no_warning_about_the_address_without_a_fault(self):
+        for answer in ({**SETTINGS, "address_fault": None}, SETTINGS):
+            with self.subTest(answer):
+                self.assertEqual(("success", ""), self.address(answer))
+
+    def test_an_aio_that_does_not_answer_is_no_warning_and_is_said(self):
+        severity, text = self.warning("Address")
+        self.assertEqual("info", severity)
+        self.assertIn("AIO no responde", text)
 
 
 if __name__ == "__main__":

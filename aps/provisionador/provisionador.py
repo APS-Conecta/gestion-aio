@@ -474,13 +474,25 @@ class Provisionador:
             ],
         }
 
+    def used(self, state, tag):
+        """The tag that the fit rule takes as the Model in use, which the step keeps: before «Instalar» the restored
+        copy's, None without one, whatever the operator picks; after it, `tag`."""
+        return tag if "install" in state else state.get("restore", {}).get("model")
+
+    def to_install(self, state, tag):
+        """The Model of the list «IA» would install with this tag picked, or the preselected one."""
+        return local_ai.chosen(
+            self.suite.hardware(), self.suite.gpu(), tag, self.used(state, tag)
+        )
+
     def marked(self, busy, state):
         """The tag of the Model «Revisar» marks: the one in use once «Instalar» was pressed, also one it does not
-        offer, and the operator's pick or the preselected one before. While the install runs, the last one known."""
+        offer, and before it the operator's pick, the restored copy's or the preselected one. While the install runs,
+        the last one known."""
         tag = state.get("model") if busy else model_known(self.suite, state)
         if tag and "install" in state:
             return tag
-        return local_ai.chosen(self.suite.hardware(), self.suite.gpu(), tag)["model"]
+        return self.to_install(state, tag)["model"]
 
     def ai(self, busy, state):
         """«IA» as «Revisar» shows it: whether it is on, the GPU the suite port found, whether this server reaches
@@ -519,7 +531,9 @@ class Provisionador:
                     "picked": model["model"] == marked,
                 }
                 | ({"note": local_ai.UNTESTED} if gpu and model != local_ai.E2B else {})
-                for model in local_ai.fitting(hardware, gpu, used=marked)
+                for model in local_ai.fitting(
+                    hardware, gpu, used=self.used(state, marked)
+                )
             ]
             if not any(model["picked"] for model in shown["models"]):
                 shown["models"].append(
@@ -660,7 +674,7 @@ class Provisionador:
         def look(place, key):
             opened = copies.opened(self.suite, *place, key)
             row = self.register.by_code.get(opened.pop("code"))
-            del opened["version"]  # of no copy in particular: none is chosen yet
+            del opened["version"], opened["release"]  # no copy is chosen yet
             return 200, {**opened, "centre": row and deis.establishment(row)}
 
         return self.at_copies(body, look)
@@ -735,8 +749,8 @@ class Provisionador:
         word that the old server is off, whose nightly backup writes to the same copies}: AIO restores the copy in the
         background, and GET /api/state follows it. Nothing begins unless the files disk is the server's, may hold the
         files, has room for the copy and is not on the drive that holds the copies; nor for copies whose address this
-        wizard's name service would not give back, or a copy whose Nextcloud this release cannot carry on. A restore that
-        was cut is asked again the same way, on the disk it began to write."""
+        wizard's name service would not give back, or a copy whose Nextcloud this release cannot carry on or that a newer
+        release made. A restore that was cut is asked again the same way, on the disk it began to write."""
         if body.get("lost") is not True:
             return 400, {"error": copies.CONFIRM_LOST}
         if body.get("old_server_off") is not True:
@@ -776,7 +790,8 @@ class Provisionador:
             copy = next((c for c in opened["copies"] if c["archive"] == archive), None)
             if copy is None:
                 raise copies.Unopened(copies.NOT_LISTED)
-            copies.carried_on(opened["version"])
+            own = VERSION.read_text(encoding="utf-8").strip()
+            copies.carried_on(opened["version"], opened["release"], own)
             row = self.register.by_code.get(opened["code"])
             if row is None or self.name(opened["code"]) != opened["address"]:
                 raise copies.Unopened(copies.NOT_OURS.format(opened["address"]))
@@ -819,7 +834,8 @@ class Provisionador:
 
     def run_restore(self, place, key, archive, files, centre):
         """The restore `post_restore` checked, in the background: the files disk mounted for good, then AIO's own
-        restore. The wizard then has the copy's centre, the files disk and whether its suite ran «IA»."""
+        restore. The wizard then has the copy's centre, the files disk, whether its suite ran «IA» and with which
+        Model."""
 
         def begin():
             with self.state.change() as s:
@@ -838,8 +854,10 @@ class Provisionador:
             ):
                 raise copies.Unopened(copies.FILES_THERE)
             containers = copies.restore(self.suite, *place, key, archive, begin)
+            model = local_ai.own_tag(self.suite.copied_model())
             with self.state.change() as s:
-                s["restore"]["status"] = "done"
+                s["restore"].update(status="done", model=model)
+                s["model"] = model
                 s["centre"] = centre
                 s["storage"] = {"files": files["id"]}
                 s["ai"] = "ollama" in containers and local_ai.fits(
@@ -865,14 +883,12 @@ class Provisionador:
         return 200, self.storage(self.suite.disks(), *stored(state), state)
 
     def ai_room(self, state):
-        """The room «IA» takes on the system disk, in bytes: the chosen Model's download — the operator's pick or
-        the preselected one, as the row shows it — and the engine's images, or 0 while the choice is off. The
-        disk check counts it beside the program floor."""
+        """The room «IA» takes on the system disk, in bytes: the chosen Model's download — the one the row
+        marks before «Instalar» — and the engine's images, or 0 while the choice is off. The disk check counts it beside
+        the program floor."""
         if not state.get("ai"):
             return 0
-        return local_ai.room(
-            local_ai.chosen(self.suite.hardware(), self.suite.gpu(), state.get("model"))
-        )
+        return local_ai.room(self.to_install(state, state.get("model")))
 
     def storage(self, listed, files, backups, state):
         """GET /api/storage's answer, with AIO's public key for remote backups when the backup goes to another
@@ -1185,6 +1201,11 @@ class Provisionador:
                             "backups": found["backups"],
                         }
                 runner.begin(self.state)
+                copied = state.get("restore", {}).get("model")
+                if first and runner.restored(state) and state.get("model") != copied:
+                    # The operator's pick takes the place of the copy's Model.
+                    with self.state.change() as s:
+                        s["install"]["repick"] = True
                 self.run_install()
         return 202, {"install": self.progress(*self.snapshot())}
 
@@ -1214,7 +1235,7 @@ class Provisionador:
                 not in {
                     found["model"]
                     for found in local_ai.fitting(
-                        hardware, self.suite.gpu(), used=marked
+                        hardware, self.suite.gpu(), used=self.used(state, marked)
                     )
                 }
             ):

@@ -32,13 +32,14 @@ class Aio {
 	 *
 	 * @throws \Throwable when AIO refuses it or does not answer
 	 */
-	public function change(string $name, bool $value): array {
+	public function change(string $name, bool|string $value): array {
 		return $this->known($this->ask('POST', ['json' => [$name => $value]]));
 	}
 
 	/**
 	 * What the server noted about its updates, in seconds since 1970: each time it went back to the release before
-	 * ('went_back': 'at', 'from' and 'to'), and since when an update has not ended ('unfinished_update').
+	 * ('went_back': 'at', 'from' and 'to'), each night whose update waited because the backup failed ('held_back'), and
+	 * since when an update has not ended ('unfinished_update').
 	 *
 	 * @throws \Throwable when AIO does not answer it
 	 */

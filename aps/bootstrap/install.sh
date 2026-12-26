@@ -34,6 +34,7 @@ BUNDLE_SHA256=""
 # measure again. Release run 41927261032 (4 cores, MemTotal 5.80 GiB) measured:
 #   memory  4.50 GiB: 4.50 × 1.25 = 5.6, so 6 GiB.
 #   cores   0.58 after «Listo», too thin a measure to go below the 2 the install keeps busy (1.97), so 2.
+# A test build has a second peaks.txt, in its acceptance-hardware-nights artifact: the higher value of the two counts.
 # The disk floors are per role, as «Almacenamiento» places the staff's files and the backup (aps/provisionador/disks.py
 # reads them here; the bundle carries this file for it): the one command checks the program's room on the system disk
 # alone, and «Almacenamiento» the room of each disk it offers, the system disk's adding the program's. Release run

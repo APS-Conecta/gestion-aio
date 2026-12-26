@@ -1554,12 +1554,16 @@ esac""",
 
 
 # AIO's DockerController over a stand-in for Docker, whose `running` containers run and which has no image of `refused`. It
-# prints each container AIO starts or stops, then the error AIO ends with, if any.
+# prints each container AIO starts or stops, or whose image it downloads early (`pull`), then the error AIO ends with, if
+# any.
 AIO_CONTROLLER = r"""
 namespace DI { class Container { public function get(string $class) { return \Docker::$aio; } } }
 namespace AIO\Data {
     class ConfigurationManager {
         public array $aioCommunityContainers = ['caddy', 'ollama'];
+        public function getRegisteredSecret(string $secret): string { return \Docker::$case['claim']; }
+        public function getDailyBackupTime(): string { return ''; }
+        public function areAutomaticUpdatesEnabled(): bool { return true; }
         public OfficeSuite $officeSuite = OfficeSuite::Eurooffice;
         public function __get(string $name): mixed { return str_starts_with($name, 'is') ? false : ''; }
         public string $aioToken = '';
@@ -1599,6 +1603,15 @@ namespace {
             if ($c->identifier === Docker::$case['refused']) {
                 throw new Exception('no image of ' . $c->identifier);
             }
+            echo (Docker::$case['asked'] ?? null) === 'pull' ? $c->identifier . "\n" : '';
+        }
+        public function GetLogs(string $id, string $since = ''): string {
+            if (Docker::$case['log'] === null) {
+                throw new Exception('Docker does not answer');
+            }
+            // Docker's own order; each line holds its time, and `since` leaves out the older ones.
+            $lines = array_filter(Docker::$case['log'], fn($line) => time() - $line[0] * 60 >= (int)$since);
+            return implode('', array_map(fn($line) => "2026-12-26T03:00:00.000000000Z {$line[1]}\r\n", $lines));
         }
         public function CreateContainer(AIO\Container\Container $c, bool $withCard = true): void {
             if ($c->identifier === 'nextcloud-aio-nextcloud') {
@@ -1616,8 +1629,8 @@ namespace {
     }
     Docker::$aio = new Aio();
     $config = new AIO\Data\ConfigurationManager();
-    $controller = new AIO\Controller\DockerController(Docker::$aio,
-        new AIO\ContainerDefinitionFetcher($config, new DI\Container()), $config,
+    $definitions = new AIO\ContainerDefinitionFetcher($config, new DI\Container());
+    $controller = new AIO\Controller\DockerController(Docker::$aio, $definitions, $config,
         new AIO\Desec\DesecManager($config));
     try {
         // act
@@ -1630,13 +1643,24 @@ namespace {
 
 class AioStart(unittest.TestCase):
     """The address container comes with Caddy, whose definition holds it, so any list of AIO's with Caddy starts it, a
-    backup's from before it too, and the suite opens without it. A second start leaves Nextcloud its sign-in to AIO.
-    AIO's own start and definitions over a stand-in for Docker."""
+    backup's from before it too, and the suite opens without it; what keeps the claimed name from holding the address is
+    told to the suite app. A second start leaves Nextcloud its sign-in to AIO. AIO's own start, early download, settings
+    route and definitions over a stand-in for Docker."""
 
     ADDRESS, CADDY = "nextcloud-aio-address", "nextcloud-aio-caddy"
     PHP = AIO_CONTROLLER.replace(
         "// act",
-        r"""$controller->startTopContainer(true);
+        r"""if (Docker::$case['asked'] === 'pull') {
+            $controller->PullAllContainerImages();
+            exit;
+        }
+        if (Docker::$case['asked'] === 'fault') {
+            $config->aioToken = 'token';
+            $suite = new AIO\Controller\ApsSuiteController(new AIO\Auth\AuthManager($config), $config, Docker::$aio, $definitions);
+            echo json_encode($suite->ReadSettings('token')['address_fault']), "\n";
+            exit;
+        }
+        $controller->startTopContainer(true);
         // a second start, beside the containers that run by then, in a PHP of its own, which has no private key
         if (Docker::$case['then'] !== null) {
             $first = Docker::$held;
@@ -1656,12 +1680,30 @@ class AioStart(unittest.TestCase):
         }""",
     )
 
-    def started(self, running=(), refused=None, then=None, stops=None):
+    def started(
+        self,
+        running=(),
+        refused=None,
+        then=None,
+        stops=None,
+        asked="start",
+        claim="https://n.test",
+        log=(),
+    ):
         """What AIO's start of the suite stops and starts, in order, beside the `running` containers, with no image of
         `refused`; with `then`, a second start follows beside those containers, and last comes whether what Nextcloud
-        holds signs in to AIO; `stops` runs no more once the database starts."""
+        holds signs in to AIO; `stops` runs no more once the database starts. Or, as `asked`, the images AIO downloads
+        early (`pull`), or the fault its settings route tells of (`fault`) with this `claim` and container's `log`."""
         case = json.dumps(
-            {"running": running, "refused": refused, "then": then, "stops": stops}
+            {
+                "running": running,
+                "refused": refused,
+                "then": then,
+                "stops": stops,
+                "asked": asked,
+                "claim": claim,
+                "log": log,
+            }
         )
         r = subprocess.run(
             ["php", "-d", "apc.enable_cli=1", "-r", self.PHP, "--", str(REPO), case],
@@ -1712,6 +1754,40 @@ class AioStart(unittest.TestCase):
                     json.loads(self.started(then=then, stops=stops)[-1]),
                     {"the button": True, "the token": True, "kept": [kept, kept]},
                 )
+
+    def test_a_refused_address_image_stops_no_other_early_download_and_another_does(
+        self,
+    ):
+        everything = self.started(asked="pull")
+        self.assertIn(self.ADDRESS, everything)
+        self.assertEqual(everything[-1], "nextcloud-aio-apache")
+        self.assertEqual(
+            self.started(refused=self.ADDRESS, asked="pull"),
+            [c for c in everything if c != self.ADDRESS],
+        )
+        self.assertEqual(
+            self.started(refused=self.CADDY, asked="pull")[-1],
+            f"no image of {self.CADDY}",
+        )
+
+    def test_aio_tells_the_suite_app_what_keeps_the_claimed_name_from_its_address(self):
+        refused, done = "address not published: HTTP Error 503", "address published"
+        for case, running, log, fault in (
+            ("missing", [], [], "missing"),
+            ("not tried yet", [self.ADDRESS], [], None),
+            ("published", [self.ADDRESS], [(12, refused), (2, done)], None),
+            ("failed", [self.ADDRESS], [(12, done), (2, refused)], "not published"),
+            ("an older release's log", [self.ADDRESS], [(16, refused)], None),
+            ("unknown, with the settings answered", [self.ADDRESS], None, None),
+        ):
+            with self.subTest(case):
+                told = self.started(running=running, asked="fault", log=log)
+                self.assertEqual([json.dumps(fault)], told)
+
+    def test_aio_tells_of_no_fault_without_a_claim(self):
+        # AIO makes up a random secret where nobody set one.
+        told = self.started(asked="fault", claim="9f0c" * 12)
+        self.assertEqual(["null"], told)
 
     def test_the_address_container_holds_the_credential_caddy_holds(self):
         text = (REPO / "community-containers/caddy/caddy.json").read_text()
@@ -1945,6 +2021,26 @@ sys.exit(code)
                 self.assertEqual(
                     "upgrade" in calls, cut in ("app:disable 2", "app:update 1")
                 )
+
+    def test_a_copy_made_after_a_cut_and_restored_under_a_newer_version_has_its_apps_on(
+        self,
+    ):
+        """AIO's restore leaves skip.update (Containers/borgbackup/backupscript.sh), so the first start updates nothing."""
+        for cut in ("app:disable 2", "app:update 1", "app:update 3"):
+            with self.subTest(cut):
+                self.setUp()
+                self.assertEqual(self.start(cut), -signal.SIGKILL)
+                held = (self.html / "version.php").read_text()
+                self.version(self.source, 9)
+                (self.data / "skip.update").touch()
+                self.assertEqual(self.start(), 0)
+                self.assertEqual(self.apps(), self.APPS)
+                self.assertEqual([f.name for f in self.data.iterdir()], ["skip.update"])
+                self.assertEqual((self.html / "version.php").read_text(), held)
+                (self.data / "skip.update").unlink()  # as the start's end does
+                self.assertEqual(self.start(), 0)
+                self.assertEqual(self.apps(), self.APPS)
+                self.assertNotEqual((self.html / "version.php").read_text(), held)
 
     def test_an_app_that_cannot_be_turned_on_leaves_the_others_on(self):
         self.start("app:update 2")
@@ -2652,6 +2748,23 @@ class ReleaseWorkflowGate(unittest.TestCase):
         self.assertEqual(code, 1, out)
         self.assertIn("publish moves the ci channel", out)
 
+    def test_a_test_build_runs_each_half_on_a_machine_and_a_release_runs_both_on_one(
+        self,
+    ):
+        """A release's second machine would take one more production name and certificate than its two cut
+        establishments give (#218). One half that fails must not cancel the other (#591)."""
+        gate = runpy.run_path(str(GATES / "release.py"))
+        acceptance = gate["jobs"](gate["read"](self.WORKFLOW))["acceptance"]["text"]
+        self.assertIn(
+            """    strategy:
+      fail-fast: false
+      matrix:
+        half: ${{ fromJSON(inputs.version == '' && '["suite", "nights"]' || '[""]') }}
+""",
+            acceptance,
+        )
+        self.assertIn("      half: ${{ matrix.half }}\n", acceptance)
+
     MOVE_CI = "  move-ci:\n"
     MOVE_CI_NEEDS = (
         "    needs: [images, release, bootstrap, host-checks, speech, reader, certificate, acceptance, acceptance-restore, acceptance-restore-older]\n"
@@ -3110,7 +3223,7 @@ class CiQueueGate(unittest.TestCase):
             {
                 ".github/workflows/aps-acceptance.yml": (
                     (
-                        "format('aps-acceptance-{0}-{1}', github.run_id, inputs.restore && (inputs.previous != '' && 'restore-older' || 'restore') || 'acceptance')",
+                        "format('aps-acceptance-{0}-{1}', github.run_id, inputs.restore && (inputs.previous != '' && 'restore-older' || 'restore') || inputs.half == 'nights' && 'nights' || 'acceptance')",
                         "'aps-name-service-ci'",
                     ),
                 )
@@ -3121,8 +3234,9 @@ class CiQueueGate(unittest.TestCase):
             "a job waits in the aps-name-service-ci concurrency group; GitHub keeps one pending job",
             out,
         )
+        self.assertIn("jobs that deploy different name services never overlap", out)
 
-    def test_the_restores_and_the_acceptance_of_one_run_wait_and_hold_turns_under_names_of_their_own(
+    def test_the_restores_and_both_halves_of_one_run_wait_and_hold_turns_under_names_of_their_own(
         self,
     ):
         """They run at once (#475): in one concurrency group the second would wait for the first, and under one
@@ -3131,13 +3245,13 @@ class CiQueueGate(unittest.TestCase):
         workflow = (REPO / ".github" / "workflows" / "aps-acceptance.yml").read_text(
             encoding="utf-8"
         )
-        job = "inputs.restore && (inputs.previous != '' && 'restore-older' || 'restore') || 'acceptance'"
+        job = "inputs.restore && (inputs.previous != '' && 'restore-older' || 'restore') || inputs.half == 'nights' && 'nights' || 'acceptance'"
         self.assertIn(
             f"format('aps-acceptance-{{0}}-{{1}}', github.run_id, {job})", workflow
         )
         self.assertIn(f"JOB: ${{{{ {job} }}}}", workflow)
         self.assertIn(
-            "UPGRADE_CHANNEL: upgrade-${{ github.run_id }}-${{ github.run_attempt }}${{ inputs.restore && '-restore' || '' }}\n",
+            "UPGRADE_CHANNEL: upgrade-${{ github.run_id }}-${{ github.run_attempt }}${{ inputs.restore && '-restore' || inputs.half == 'nights' && '-nights' || '' }}\n",
             workflow,
         )
         self.assertEqual(

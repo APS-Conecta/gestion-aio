@@ -1,0 +1,1 @@
+Administración: El comando de instalación explica también cómo abrir el asistente desde un computador en otra red, por un túnel SSH.

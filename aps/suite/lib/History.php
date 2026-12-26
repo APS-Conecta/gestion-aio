@@ -13,7 +13,7 @@ use OCP\IDBConnection;
 use OCP\IUserSession;
 use OCP\Log\Audit\CriticalActionPerformedEvent;
 
-/** The place's history: every change made in it and every update of the suite. */
+/** The place's history: every change made in it and every update of the suite and of the store's apps. */
 class History {
 	private const TABLE = 'aps_suite_history';
 	private const SHOWN = 50;

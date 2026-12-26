@@ -1,0 +1,2 @@
+Novedades: En Farmacia, aplicar una planilla ya no reemplaza un medicamento que otra persona editó mientras la revisabas: te dice cuál es y muestra qué cambia.
+Administración: En el registro de Nextcloud, las acciones de Farmacia se llaman «FARMACIA_AUDIT» en vez de «HIPAA_AUDIT». Si tienes una alerta o una búsqueda, agrégale el nombre nuevo.
