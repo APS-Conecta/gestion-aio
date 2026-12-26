@@ -209,7 +209,7 @@ A server whose wizard restored a copy before the install. AIO's own restore, rep
 back the files, the accounts and the settings, onto the disk the operator picked for the staff's files; the centre comes
 from the copy, and its Dirección moves to this server. The teams come from the copy too: from the Suite answers or, in a
 copy made before the Suite app, from the group folders. The install then reconciles what came back, as an upgrade does,
-and gives no account a new password. «Instalar» waits for the operator's word that the old server is off, for two
+and gives no account a new password. The restore waits for the operator's word that the old server is off, for two
 servers must not write to the same copies. A restore that is cut leaves the copy as it was, and the wizard repeats it
 onto the same disk. A copy that a newer Suite release made is refused before anything changes, with the release to
 install first: the copy's Suite app carries its release's version, and one from before that app is not checked.
@@ -310,7 +310,8 @@ backup folder, the aps-conecta/copias folder of another disk, USB included, whic
 repository on another computer over SSH, the establishment's own or a Borg hosting service's, which takes AIO's key. On
 a server where no other disk may hold it, one drive being one disk, the backup folder, chosen already when the system
 disk has room for it. The install tests it before handing it to AIO, a test file written in a folder or the other
-computer reached with Borg, and warns when it sits on the files disk's drive. A Restored server's may be the one its
+computer reached with Borg, and warns when it sits on the files disk's drive. AIO's nightly backup sends nothing to a
+computer that identifies itself differently from the one the install reached. A Restored server's may be the one its
 copy came from, and its copies go on there. After «Listo», an upgrade included, AIO's page owns it, and the Repair
 command moves it to another disk.
 

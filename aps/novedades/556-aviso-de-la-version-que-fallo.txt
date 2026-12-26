@@ -1,0 +1,1 @@
+Administración: Si una versión falló en tu servidor, los avisos de actualización dejan de ofrecerla hasta que salga una más nueva.
