@@ -68,9 +68,11 @@ PROPRIETARY = re.compile(
     r"|libmkl|libiomp|libsvml|libze_|libsycl|libigc|openvino|onevpl",
     re.IGNORECASE,
 )
-CARD = ("--device", "/dev/null:/dev/dri/renderD128")  # a card's device, without a card
-# As the image's sitecustomize, stands in for the engine in the card's own process alone: one dedicated card that writes
-# the check's words and then CARD_WRITES, but for the fault that FAULT names.
+# A card's device, without a card: as Mesa's drivers name it, and as NVIDIA's does.
+CARD = ("--device", "/dev/null:/dev/dri/renderD128")
+NVIDIA_CARD = ("--device", "/dev/null:/dev/nvidia0")
+# As the image's sitecustomize, stands in for the engine in the card's own process alone: the dedicated card with the
+# most memory writes the check's words and then CARD_WRITES, but for the fault that FAULT names.
 STAND_IN = """
 import os, sys, time
 from types import SimpleNamespace
@@ -106,12 +108,31 @@ if "--multiprocessing-fork" in sys.orig_argv:
                 os.abort()
         return SimpleNamespace(text=" ".join(words))
 
-    kind = "igpu" if fault == "is integrated" else "gpu"
-    card = SimpleNamespace(device_type=kind, memory_total=8 << 30, description="a stand-in")
-    transcribe_cpp.backends = lambda: [card]
+    cards = [
+        SimpleNamespace(device_type=kind, memory_total=gib << 30, description=name)
+        for kind, gib, name in (
+            ("igpu", 16, "integrated graphics"),
+            ("gpu", 4, "a smaller card"),
+            ("gpu", 8, "a stand-in"),
+        )
+    ]
+    transcribe_cpp.backends = lambda: cards[:1] if fault == "is integrated" else cards
     transcribe_cpp.Model = model
 """
 CARD_WRITES = "escrito por la tarjeta"
+# Runs in the Speech model's container: ends the card's process, and returns once it has ended.
+END_CARD = """
+import os, select, signal
+from pathlib import Path
+[card] = [
+    int(file.parent.name)
+    for file in Path("/proc").glob("[0-9]*/cmdline")
+    if b"--multiprocessing-fork" in file.read_bytes().split(b"\\0")
+]
+ended = os.pidfd_open(card)
+os.kill(card, signal.SIGKILL)
+assert select.select([ended], [], [], 30)[0], "the card's process has not ended within 30 seconds"
+"""
 # Runs in the client container: asks argv[1] with argv[3]'s method, argv[2]'s Content-Type on a body, and prints the
 # answer's status, then its body.
 CLIENT = """
@@ -221,10 +242,11 @@ def multipart(fields):
     return f"multipart/form-data; boundary={boundary}", body.getvalue()
 
 
-def in_image(*command):
-    """What the command prints in a container of the image that has no network and does not start the model."""
-    options = ("--rm", "--network", "none", "--memory", MEMORY, "--entrypoint")
-    return docker("run", *options, command[0], IMAGE, *command[1:])
+def in_image(*command, options=()):
+    """What the command prints in the server's place, in a container of the image with no network and the docker run
+    options."""
+    options = ("--rm", "--network", "none", "--memory", MEMORY, *options)
+    return docker("run", *options, "--entrypoint", command[0], IMAGE, *command[1:])
 
 
 def wav(samples, rate=16000):
@@ -462,8 +484,9 @@ class Device(unittest.TestCase):
         cls.addClassCleanup(folder.cleanup)
         os.chmod(folder.name, 0o755)
         Path(folder.name, "sitecustomize.py").write_text(STAND_IN, encoding="utf-8")
-        cls.stand_in = (*CARD, "--volume", f"{folder.name}:/stand-in:ro")
-        cls.stand_in += ("--env", "PYTHONPATH=/stand-in", "--env")
+        cls.engine = ("--volume", f"{folder.name}:/stand-in:ro")
+        cls.engine += ("--env", "PYTHONPATH=/stand-in", "--env")
+        cls.stand_in = (*CARD, *cls.engine)
         cls.question = multipart(
             {"file": ("file.mp3", (FIXTURES / "chilean-question.wav").read_bytes())}
         )
@@ -505,9 +528,9 @@ class Device(unittest.TestCase):
         )
 
     def test_a_card_that_passes_the_check_writes_the_clips(self):
-        for fault in ("", "loses 3 words"):
-            with self.subTest(fault):
-                container, log = self.start(*self.stand_in, f"FAULT={fault}")
+        for card, fault in ((CARD, ""), (CARD, "loses 3 words"), (NVIDIA_CARD, "")):
+            with self.subTest(card=card, fault=fault):
+                container, log = self.start(*card, *self.engine, f"FAULT={fault}")
                 self.assertIn("Speech runs on the graphics card: a stand-in", log)
                 self.assertEqual(self.device(container), "gpu")
                 self.assertWrites(container, CARD_WRITES)
@@ -549,11 +572,8 @@ import speech
 speech.CARD_WAIT = 1
 print(speech.Engine("auto", 1).device)
 """
-        log = docker(
-            *("run", "--rm", "--network", "none", "--memory", MEMORY),
-            *(*self.stand_in, "FAULT=never answers"),
-            *("--entrypoint", "python3", IMAGE, "-c", script),
-        )
+        options = (*self.stand_in, "FAULT=never answers")
+        log = in_image("python3", "-c", script, options=options)
         self.assertIn("the graphics card is not used: no answer in 1 seconds", log)
         self.assertEqual(log.splitlines()[-1], "cpu")
 
@@ -579,6 +599,21 @@ print(speech.Engine("auto", 1).device)
         log = docker("logs", container)
         self.assertIn("The processor answers for the card: its process ended", log)
         self.assertNotIn("artísticas", log)
+        device = [line for line in log.splitlines() if line.startswith("Speech runs")]
+        self.assertEqual(
+            device[-1], "Speech runs on the processor: the graphics card is lost"
+        )
+
+    def test_the_processor_writes_the_clip_after_the_card_s_process_ends(self):
+        container, _ = self.start(*self.stand_in, "FAULT=")
+        self.assertWrites(container, CARD_WRITES)
+        docker("exec", container, "python3", "-I", "-c", END_CARD)
+        self.assertWrites(container, "obras artísticas")
+        self.assertEqual(self.device(container), "cpu")
+        self.assertIn(
+            "The processor answers for the card: its process ended",
+            docker("logs", container),
+        )
 
     def test_mesa_s_software_driver_is_no_card(self):
         container, log = self.start(*CARD)
@@ -599,14 +634,13 @@ print(card.receive())
 with open("/opt/speech/chilean-question.wav", "rb") as file:
     print(card.run(speech.samples(file.read())))
 """
-        name, text = docker(
-            *("run", "--rm", "--network", "none", "--memory", MEMORY),
+        options = (
             *("--env", "VK_LOADER_DRIVERS_SELECT=lvp*"),
             *("--env", "GGML_VK_VISIBLE_DEVICES=0"),
             # with vectors of 128 bits, arm64's default, Mesa's software driver crashes on this model, on amd64 too
             *("--env", "LP_NATIVE_VECTOR_WIDTH=256"),
-            *("--entrypoint", "python3", IMAGE, "-c", script),
-        ).splitlines()
+        )
+        name, text = in_image("python3", "-c", script, options=options).splitlines()
         self.assertIn("llvmpipe", name)
         self.assertEqual(
             " ".join(re.findall(r"\w+", text.lower())),
@@ -652,10 +686,10 @@ done
         ):
             self.assertRegex(name, PROPRIETARY)
         # as root, which every folder lets in
-        files = docker(
-            *("run", "--rm", "--network", "none", "--memory", MEMORY, "--user", "0"),
-            *("--entrypoint", "find", IMAGE, "/", "-xdev"),
+        files = in_image(
+            *("find", "/", "-xdev"),
             *("(", "-name", "*.so*", "-o", "-path", "*vulkan*", ")"),
+            options=("--user", "0"),
         )
         self.assertIn("libvulkan_radeon.so", files)
         self.assertEqual([f for f in files.splitlines() if PROPRIETARY.search(f)], [])

@@ -287,7 +287,10 @@ class Engine:
                 print(f"The processor answers for the card: {failure}", flush=True)
                 if self.card.lost:
                     self.card = None
-                    print("Speech runs on the processor from now on", flush=True)
+                    print(
+                        "Speech runs on the processor: the graphics card is lost",
+                        flush=True,
+                    )
         return self.processor.run(part, timestamps="none").text
 
 
