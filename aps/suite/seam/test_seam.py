@@ -5,6 +5,7 @@ reached only through occ, its OCS API and its pages in Chromium, as an administr
 runs on the machine that runs this test, with Playwright and its Chromium; the container has a memory ceiling and is
 removed when the class ends. Run with `python3 -I -B -m unittest discover -s aps/suite/seam`."""
 
+import base64
 import json
 import os
 import re
@@ -1638,6 +1639,126 @@ class SecuritySeam(BrowserSeam):
             f'Login successful: \\"{user}\\"',
             docker("exec", self.name, "cat", "data/audit.log"),
         )
+
+
+class SearchAndAddressSeam(Seam):
+    """The warnings about the file search and the server's address. The engine's stand-in answers AIO's own health check."""
+
+    PASSWORD = "the-engines-password"
+    APPS = ("fulltextsearch", "fulltextsearch_elasticsearch", "files_fulltextsearch")
+
+    def setUp(self):
+        super().setUp()
+        for app in self.APPS:
+            self.search_app(app, "yes")
+
+    def search_app(self, app, enabled):
+        """An app of the search on (`yes`) or off (`no`), as AIO's start leaves it."""
+        self.occ("config:app:set", app, "enabled", f"--value={enabled}")
+
+    def engine(self, status):
+        """The port of an engine whose health is `status`."""
+        login = base64.b64encode(f"elastic:{self.PASSWORD}".encode()).decode()
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_GET(self):
+                known = self.headers.get("Authorization") == f"Basic {login}"
+                health = self.path == "/_cluster/health?filter_path=status"
+                body = json.dumps({"status": status}).encode()
+                self.send_response(200 if known and health else 401)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *args):
+                pass
+
+        server = HTTPServer((bridge_gateway(), 0), Handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        return server.server_port
+
+    def search(self, port, enabled="yes", password=PASSWORD):
+        """The search's warning on a server whose AIO switch for it is `enabled`, with its engine at `port`."""
+        env = {
+            "FULLTEXTSEARCH_ENABLED": enabled,
+            "FULLTEXTSEARCH_PROTOCOL": "http",
+            "FULLTEXTSEARCH_HOST": HOST,
+            "FULLTEXTSEARCH_PORT": str(port),
+            "FULLTEXTSEARCH_USER": "elastic",
+            "FULLTEXTSEARCH_PASSWORD": password,
+        }
+        return self.warning("Search", env)
+
+    def assert_told(self, says, warning):
+        severity, text = warning
+        self.assertEqual("warning", severity)
+        for part in says:
+            self.assertIn(part, text)
+
+    RESTART = "En la página de AIO, detén los contenedores"
+
+    def test_an_administrator_is_told_that_the_search_is_off(self):
+        port = self.engine("green")
+        for app in self.APPS:
+            with self.subTest(app):
+                self.search_app(app, "no")
+                self.assert_told(
+                    ("está apagada", "pero no por lo que dicen", self.RESTART),
+                    self.search(port),
+                )
+                self.search_app(app, "yes")
+
+    def test_an_administrator_is_told_that_the_search_engine_does_not_answer(self):
+        silent = socket.create_server((bridge_gateway(), 0))
+        self.addCleanup(silent.close)
+        with socket.create_server((bridge_gateway(), 0)) as closed:
+            stopped = closed.getsockname()[1]
+        says = ("no responde", "pero no por lo que dicen", self.RESTART)
+        self.assert_told(says, self.search(stopped))
+        self.assert_told(says, self.search(self.engine("red")))
+        self.assert_told(says, self.search(self.engine("green"), password="another"))
+        started = time.monotonic()
+        self.assert_told(says, self.search(silent.getsockname()[1]))
+        self.assertLess(
+            time.monotonic() - started, 30, "«Vista general» waits for the engine"
+        )
+
+    def test_there_is_no_warning_while_the_search_works(self):
+        for status in ("green", "yellow"):
+            with self.subTest(status):
+                self.assertEqual(("success", ""), self.search(self.engine(status)))
+
+    def test_there_is_no_warning_on_a_server_set_up_without_the_search(self):
+        self.search_app("fulltextsearch", "no")
+        self.assertEqual(("success", ""), self.search(self.engine("red"), enabled=""))
+
+    def address(self, answer):
+        """The address's warning when AIO's settings route answers `answer`."""
+        with aio_stand_in(self.aio_address, self.aio_token, self.aio_seen, answer):
+            return self.warning("Address")
+
+    def test_an_administrator_is_told_what_keeps_the_address_from_being_published(self):
+        for fault, says in (
+            ("missing", ("no está publicando su dirección", self.RESTART)),
+            ("not published", ("no pudo publicar", "cada 10 minutos")),
+        ):
+            with self.subTest(fault):
+                self.assert_told(
+                    (*says, "el personal no puede abrir la suite por su nombre"),
+                    self.address({**SETTINGS, "address_fault": fault}),
+                )
+
+    def test_there_is_no_warning_about_the_address_without_a_fault(self):
+        for answer in ({**SETTINGS, "address_fault": None}, SETTINGS):
+            with self.subTest(answer):
+                self.assertEqual(("success", ""), self.address(answer))
+
+    def test_an_aio_that_does_not_answer_is_no_warning_and_is_said(self):
+        severity, text = self.warning("Address")
+        self.assertEqual("info", severity)
+        self.assertIn("AIO no responde", text)
 
 
 if __name__ == "__main__":

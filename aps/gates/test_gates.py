@@ -1448,16 +1448,21 @@ esac""",
 
 class AddressBesideCaddy(unittest.TestCase):
     """The address container comes with Caddy, whose definition holds it, so any list of AIO's with Caddy starts it, a
-    backup's from before it too, and the suite opens without it: AIO's own start and definitions over a stand-in for
-    Docker."""
+    backup's from before it too, and the suite opens without it; what keeps the claimed name from holding the address is
+    told to the suite app: AIO's own start, early download, settings route and definitions over a stand-in for Docker."""
 
     ADDRESS, CADDY = "nextcloud-aio-address", "nextcloud-aio-caddy"
-    # It prints each container AIO starts, then the error AIO ends with, if any.
+    # It prints each container AIO starts, or whose image it downloads early (`pull`), then the error AIO ends with, if
+    # any; or the fault AIO's settings route tells of (`fault`).
     PHP = r"""
 namespace DI { class Container { public function get(string $class) { return \Docker::$aio; } } }
 namespace AIO\Data {
     class ConfigurationManager {
         public array $aioCommunityContainers = ['caddy', 'ollama'];
+        public string $aioToken = 'token';
+        public function getRegisteredSecret(string $secret): string { return \Docker::$case['claim']; }
+        public function getDailyBackupTime(): string { return ''; }
+        public function areAutomaticUpdatesEnabled(): bool { return true; }
         public OfficeSuite $officeSuite = OfficeSuite::Eurooffice;
         public function __get(string $name): mixed { return str_starts_with($name, 'is') ? false : ''; }
         public function registerSecret(string $secret): void {}
@@ -1488,6 +1493,15 @@ namespace {
             if ($c->identifier === Docker::$case['refused']) {
                 throw new Exception('no image of ' . $c->identifier);
             }
+            echo Docker::$case['asked'] === 'pull' ? $c->identifier . "\n" : '';
+        }
+        public function GetLogs(string $id, string $since = ''): string {
+            if (Docker::$case['log'] === null) {
+                throw new Exception('Docker does not answer');
+            }
+            // Docker's own order; each line holds its time, and `since` leaves out the older ones.
+            $lines = array_filter(Docker::$case['log'], fn($line) => time() - $line[0] * 60 >= (int)$since);
+            return implode('', array_map(fn($line) => "2026-12-26T03:00:00.000000000Z {$line[1]}\r\n", $lines));
         }
         public function CreateContainer(AIO\Container\Container $c, bool $withCard = true): void {}
         public function StartContainer(AIO\Container\Container $c, ?\Closure $say = null, bool $withCard = true): void {
@@ -1497,10 +1511,19 @@ namespace {
     }
     Docker::$aio = new Aio();
     $config = new AIO\Data\ConfigurationManager();
-    $controller = new AIO\Controller\DockerController(Docker::$aio,
-        new AIO\ContainerDefinitionFetcher($config, new DI\Container()), $config,
+    $definitions = new AIO\ContainerDefinitionFetcher($config, new DI\Container());
+    if (Docker::$case['asked'] === 'fault') {
+        $suite = new AIO\Controller\ApsSuiteController(new AIO\Auth\AuthManager($config), $config, Docker::$aio, $definitions);
+        echo json_encode($suite->ReadSettings('token')['address_fault']), "\n";
+        exit;
+    }
+    $controller = new AIO\Controller\DockerController(Docker::$aio, $definitions, $config,
         (new ReflectionClass(AIO\Desec\DesecManager::class))->newInstanceWithoutConstructor());
     try {
+        if (Docker::$case['asked'] === 'pull') {
+            $controller->PullAllContainerImages();
+            exit;
+        }
         (new ReflectionMethod($controller, 'PerformRecursiveContainerStart'))->invoke($controller, 'nextcloud-aio-apache');
     } catch (Exception $e) {
         echo $e->getMessage(), "\n";
@@ -1508,9 +1531,19 @@ namespace {
 }
 """
 
-    def started(self, running=(), refused=None):
+    def started(
+        self, running=(), refused=None, asked="start", claim="https://n.test", log=()
+    ):
         """What AIO's start of the suite starts, in order, beside the `running` containers, with no image of `refused`."""
-        case = json.dumps({"running": running, "refused": refused})
+        case = json.dumps(
+            {
+                "running": running,
+                "refused": refused,
+                "asked": asked,
+                "claim": claim,
+                "log": log,
+            }
+        )
         r = subprocess.run(
             ["php", "-r", self.PHP, "--", str(REPO), case],
             capture_output=True,
@@ -1541,6 +1574,40 @@ namespace {
         self.assertEqual(
             self.started(refused=self.CADDY)[-1], f"no image of {self.CADDY}"
         )
+
+    def test_a_refused_address_image_stops_no_other_early_download_and_another_does(
+        self,
+    ):
+        everything = self.started(asked="pull")
+        self.assertIn(self.ADDRESS, everything)
+        self.assertEqual(everything[-1], "nextcloud-aio-apache")
+        self.assertEqual(
+            self.started(refused=self.ADDRESS, asked="pull"),
+            [c for c in everything if c != self.ADDRESS],
+        )
+        self.assertEqual(
+            self.started(refused=self.CADDY, asked="pull")[-1],
+            f"no image of {self.CADDY}",
+        )
+
+    def test_aio_tells_the_suite_app_what_keeps_the_claimed_name_from_its_address(self):
+        refused, done = "address not published: HTTP Error 503", "address published"
+        for case, running, log, fault in (
+            ("missing", [], [], "missing"),
+            ("not tried yet", [self.ADDRESS], [], None),
+            ("published", [self.ADDRESS], [(12, refused), (2, done)], None),
+            ("failed", [self.ADDRESS], [(12, done), (2, refused)], "not published"),
+            ("an older release's log", [self.ADDRESS], [(16, refused)], None),
+            ("unknown, with the settings answered", [self.ADDRESS], None, None),
+        ):
+            with self.subTest(case):
+                told = self.started(running=running, asked="fault", log=log)
+                self.assertEqual([json.dumps(fault)], told)
+
+    def test_aio_tells_of_no_fault_without_a_claim(self):
+        # AIO makes up a random secret where nobody set one.
+        told = self.started(asked="fault", claim="9f0c" * 12)
+        self.assertEqual(["null"], told)
 
     def test_the_address_container_holds_the_credential_caddy_holds(self):
         text = (REPO / "community-containers/caddy/caddy.json").read_text()
