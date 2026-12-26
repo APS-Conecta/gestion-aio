@@ -321,6 +321,11 @@ echo "$1" >> "$WAITED"
     def steps(self, journal):
         return [line.split()[0] for line in journal]
 
+    def held_back(self):
+        """When each night's update waited for a good backup, as the place's history reads it, oldest first."""
+        noted = self.config / "release-before/held-back"
+        return [int(at) for at in noted.read_text().split()] if noted.exists() else []
+
 
 class Night(Job):
     def test_an_update_drops_the_hosts_timer_for_the_store_apps_before_the_suite_starts(
@@ -370,11 +375,6 @@ class Night(Job):
                         "BackupNotification unlocked failed=1 held=1",
                     ],
                 )
-
-    def held_back(self):
-        """When each night's update waited for a good backup, as the place's history reads it, oldest first."""
-        noted = self.config / "release-before/held-back"
-        return [int(at) for at in noted.read_text().split()] if noted.exists() else []
 
     def test_each_night_held_back_by_its_backup_is_noted_and_no_other(self):
         self.night()
@@ -1121,6 +1121,7 @@ class ReleaseBefore(Job):
                 "BackupNotification unlocked failed=1 held=failed-release",
             ],
         )
+        self.assertEqual([], self.held_back(), "its backup is not what held it")
 
     def test_no_night_runs_while_the_command_goes_back_from_the_running_release(self):
         going = self.config / "release-before/going-back"
