@@ -551,9 +551,9 @@ echo \AIO\DependencyInjection::GetContainer()->get(\AIO\Data\ConfigurationManage
 
 # «IA»'s switch of its community containers (community-containers/ollama, speech and reader),
 # from the JSON object on stdin: on, the named container joins AIO's community containers — with AIO's NVIDIA switch
-# as the GPU found asks and its memory cap among AIO's secrets when it takes one — and AIO's own code recreates and
-# starts it, as AIO's start does; off, it stops, AIO removes it, keeping its volume, and it leaves the list. AIO's
-# start, every night too, then starts it with the suite only while it is listed.
+# as the GPU found asks and the settings its definition takes, such as its memory cap, among AIO's secrets — and AIO's
+# own code recreates and starts it, as AIO's start does; off, it stops, AIO removes it, keeping its volume, and it
+# leaves the list. AIO's start, every night too, then starts it with the suite only while it is listed.
 SWITCH_CONTAINER = r"""
 ini_set('display_errors', 'stderr');
 require '/var/www/docker-aio/php/vendor/autoload.php';
@@ -584,10 +584,10 @@ if (!$in['on']) {
     $config->aioCommunityContainers = $others;
     exit(0);
 }
-if (isset($in['memory'])) {
-    (function (string $secret, string $memory): void {
-        $this->set('secrets', array_merge($this->get('secrets', []), [$secret => $memory]));
-    })->call($config, strtoupper($name) . '_MEMORY_LIMIT', $in['memory']);
+if (isset($in['secrets'])) {
+    (function (array $secrets): void {
+        $this->set('secrets', array_merge($this->get('secrets', []), $secrets));
+    })->call($config, $in['secrets']);
 }
 $config->aioCommunityContainers = [...$others, $name];
 foreach ([...$fetcher->GetContainerById($id)->dependsOn, $id] as $part) {
@@ -1467,15 +1467,21 @@ class Suite:
         )
 
     def switch_ollama(self, settings):
-        """«IA»'s container on, with these settings, the vendor of the GPU found ("gpu") and the memory cap
-        ("memory_gib"), or, with None, off: it stops and AIO no longer runs it, and its volume, with the models, stays.
+        """«IA»'s container on, with these settings, the vendor of the GPU found ("gpu"), the memory cap
+        ("memory_gib") and how many models it keeps loaded ("loaded"), or, with None, off: it stops and AIO no longer
+        runs it, and its volume, with the models, stays.
         AIO's own code pulls its pinned image, which can take minutes."""
         on = settings is not None
         self._switch_container(
             "ollama",
             on,
             nvidia=on and settings["gpu"] == "nvidia",
-            memory=str(settings["memory_gib"] * 2**30) if on else "",
+            secrets={
+                "OLLAMA_MEMORY_LIMIT": str(settings["memory_gib"] * 2**30),
+                "OLLAMA_MAX_LOADED_MODELS": str(settings["loaded"]),
+            }
+            if on
+            else {},
         )
 
     def switch_speech(self, settings):
@@ -1487,7 +1493,9 @@ class Suite:
         self._switch_container(
             "speech",
             on,
-            memory=str(settings["memory_gib"] * 2**30) if on else "",
+            secrets={"SPEECH_MEMORY_LIMIT": str(settings["memory_gib"] * 2**30)}
+            if on
+            else {},
         )
 
     def switch_reader(self, on):

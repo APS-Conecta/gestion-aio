@@ -934,18 +934,19 @@ DEFAULT_APPS = {app["id"] for app in apps.MANIFEST if not app.get("optional")}
 OPTIONAL_APPS = {app["id"] for app in apps.MANIFEST if app.get("optional")}
 STEPS = "Pasos de la suite"  # the step that installs the apps
 NOT_INSTALLED = "El paso «0000-apps» falló: Nextcloud no pudo instalar {}."
-MODELS = json.loads(
-    (HERE / "model.json").read_text(encoding="utf-8")
-)  # the release's Model list
+LISTED = json.loads((HERE / "model.json").read_text(encoding="utf-8"))
+MODELS = [
+    model for model in LISTED if model["model"] != "bge-m3:567m"
+]  # the release's Model list
+(VECTORS,) = (
+    model for model in LISTED if model not in MODELS
+)  # the embedding model, which «Revisar» never offers
 PIN = next(
     model for model in MODELS if model["model"] == "gemma4:e2b"
 )  # the Model «Revisar» preselects on every server, the list's first entry
 E4B = next(
     model for model in MODELS if model["model"] == "gemma4:e4b"
 )  # the bigger Model a CPU server may hold
-VECTORS = next(
-    model for model in MODELS if model["model"] == "bge-m3:567m"
-)  # the embedding model, which «Revisar» never offers
 READER = "nextcloud-aio-reader"  # «IA»'s reader, and its parser, as community-containers/reader names them
 READER_PARSER = "nextcloud-aio-reader-parser"
 SPEECH = "nextcloud-aio-speech"  # «IA»'s Speech model container, as community-containers/speech names it
@@ -1002,8 +1003,8 @@ def publish(suite):
         "integration_openai",
         local_ai.IA,
     }
-    suite.registry = {model["model"]: model["digest"] for model in MODELS}
-    suite.model_needs = {model["model"]: model["memory_gib"] for model in MODELS}
+    suite.registry = {model["model"]: model["digest"] for model in LISTED}
+    suite.model_needs = {model["model"]: model["memory_gib"] for model in LISTED}
 
 
 RELEASE = "v0.0.0-ci.1"  # the release an upgrade brings, as its bundle's VERSION names it: a test build's tag
@@ -6068,6 +6069,7 @@ class LocalAI(UpgradeTest):
                 "memory_gib": 16
                 - bootstrap_floors()["memory_gib"]
                 - local_ai.SPEECH_CAP_GIB,
+                "loaded": 1,
             },
         )
         self.assertEqual(self.suite.pulls, [GPU_ONLY["model"]])
@@ -6086,13 +6088,13 @@ class LocalAI(UpgradeTest):
             c for c in self.suite.containers() if c["id"] == "nextcloud-aio-ollama"
         ]
         self.assertEqual([(c["id"], c["name"], c["state"]) for c in engines], ollama)
-        self.assertEqual(self.suite.pulls, [PIN["model"]])
+        self.assertEqual(self.suite.pulls, [PIN["model"], VECTORS["model"]])
         self.assertEqual(self.suite.pulled[PIN["model"]], PIN["digest"])
 
     def test_the_model_download_shows_its_progress_in_the_log(self):
         size = PIN["download_gb"] * 10**9
         self.suite.pull_bytes = [size * part for part in (0.05, 0.42, 0.47, 1.01)]
-        install = self.on(memory_gib=16)
+        install = self.on(memory_gib=local_ai.SPEECH_MEMORY_GIB)
         pulled = [
             t for t in self.texts(install) if t.startswith("«IA»: descarga del modelo")
         ]
@@ -6109,7 +6111,7 @@ class LocalAI(UpgradeTest):
         with mock.patch.object(local_ai, "PULL_PAUSE", 0):
             install = self.on(memory_gib=16)
         self.assertEqual(self.steps(install)["IA"], ("green", None))
-        self.assertEqual(self.suite.pulls, [PIN["model"]])
+        self.assertEqual(self.suite.pulls, [PIN["model"], VECTORS["model"]])
         retries = self.texts(install).count(local_ai.PULL_RETRY.format(PIN["model"]))
         self.assertEqual(retries, local_ai.PULL_TRIES - 1)
 
@@ -6120,7 +6122,7 @@ class LocalAI(UpgradeTest):
         with mock.patch.object(local_ai, "PULL_PAUSE", 0):
             install = self.on(memory_gib=16)
         self.assertEqual(self.steps(install)["IA"], ("green", None))
-        self.assertEqual(self.suite.pulls, [PIN["model"]])
+        self.assertEqual(self.suite.pulls, [PIN["model"], VECTORS["model"]])
         retries = self.texts(install).count(local_ai.SWITCH_RETRY)
         self.assertEqual(retries, local_ai.PULL_TRIES - 1)
 
@@ -6140,7 +6142,7 @@ class LocalAI(UpgradeTest):
         self.assertEqual(self.suite.pulls, [])
         self.install()
         self.assertEqual(self.steps(self.until("done"))["IA"], ("green", None))
-        self.assertEqual(self.suite.pulls, [PIN["model"]])
+        self.assertEqual(self.suite.pulls, [PIN["model"], VECTORS["model"]])
 
     def test_the_real_pull_streams_every_layers_bytes_with_no_time_limit(self):
         stream = io.StringIO(
@@ -6230,7 +6232,9 @@ class LocalAI(UpgradeTest):
             self.browser.request("POST", "/api/ai", {"model": "gemma4:e2b"})[0], 200
         )
         install = self.until("done")
-        self.assertEqual(self.suite.pulls, ["gemma4:e4b", "gemma4:e2b"])
+        self.assertEqual(
+            self.suite.pulls, ["gemma4:e4b", "gemma4:e2b", VECTORS["model"]]
+        )
         self.assertEqual(
             self.suite.apps["integration_openai"]["default_completion_model_id"],
             threaded("gemma4:e2b"),
@@ -6363,10 +6367,7 @@ class LocalAI(UpgradeTest):
     ):
         """The lists of the release before it, at every size: E4B needs 16 GiB, or 13 or 15 where it is in use, and
         a card offers what it holds."""
-        e2b, e4b, qwen, g12b = (model["model"] for model in local_ai.MODELS)
-        in_memory = dict.fromkeys(range(12, 16), [e2b]) | dict.fromkeys(
-            range(16, 33), [e2b, e4b]
-        )
+        e2b, e4b, qwen, g12b = (model["model"] for model in MODELS)
         on_card = {
             0: [],
             4: [],
@@ -6376,7 +6377,8 @@ class LocalAI(UpgradeTest):
             8: [e2b, e4b, qwen, g12b],
             24: [e2b, e4b, qwen, g12b],
         }
-        for memory_gib, listed in in_memory.items():
+        for memory_gib in range(12, 33):
+            listed = [e2b] if memory_gib < 16 else [e2b, e4b]
             hardware = {**self.suite.hardware(), "memory_gib": memory_gib}
             for card, held in on_card.items():
                 gpu = nvidia(card) if card else None
@@ -6482,6 +6484,7 @@ class LocalAI(UpgradeTest):
     ):
         for memory_gib, card, kept in (
             (12, None, False),
+            (12, {"vendor": "nvidia-unready", "memory_gib": 0}, False),
             (16, None, True),
             (12, nvidia(8), True),
         ):
@@ -6530,13 +6533,15 @@ class LocalAI(UpgradeTest):
                 self.assertServesVectors()
 
     def test_the_disk_check_counts_the_embedding_model_where_it_may_run(self):
-        """The same disk holds the files at 15 GiB of memory, without it, and not at 16, nor with a card that may go
-        unused there."""
+        """The same disk holds the files at 15 GiB of memory, without it, and not at 16, nor with a card that holds
+        both or that the engine may leave unused."""
+        self.suite.machine.update(memory_gib=15)
         self.claim()
         self.browser.request("POST", "/api/ai", {"on": True})
         room = self.ai_disk(15)
         self.assertEqual(self.ai_disk(16) - room, 12 * 10**8)
         self.assertEqual(self.ai_disk(32, nvidia(6)) - room, 12 * 10**8)
+        self.assertEqual(self.ai_disk(12, nvidia(7)) - room, 12 * 10**8)
 
     def ai_disk(self, memory_gib, gpu=None):
         """The least free space, to 0.1 GB, with which the system disk may hold the files on such a server."""
@@ -6562,7 +6567,7 @@ class LocalAI(UpgradeTest):
 
     def without(self, model):
         """A release whose Model list no longer carries the Model."""
-        kept = [listed for listed in local_ai.MODELS if listed != model]
+        kept = [listed for listed in MODELS if listed != model]
         return mock.patch.object(local_ai, "MODELS", kept)
 
     def given_way(self, install):
@@ -6749,7 +6754,9 @@ class LocalAI(UpgradeTest):
                     install = self.pick("qwen3.5:9b")  # for a GPU alone, too
                 self.assertEqual(self.steps(install)["IA"], ("green", None))
                 self.assertEqual(self.connector_model(), threaded(left))
-                self.assertEqual(set(self.suite.pulled), {left, threaded(left)})
+                self.assertEqual(
+                    set(self.suite.pulled) - {VECTORS["model"]}, {left, threaded(left)}
+                )
                 self.assertEqual(
                     self.suite.apps[IA_APP]["off_list_model"],
                     left if left == E4B["model"] else "",
@@ -6905,12 +6912,15 @@ class LocalAI(UpgradeTest):
                 self.suite.placed, self.suite.mute = placed, set(mute)
                 held = self.held_at_each_pull()
                 install = self.on(memory_gib=12, model=GPU_ONLY["model"])
-                self.assertEqual(held, [set(), set()])
+                self.assertEqual(held[:2], [set(), set()])
                 self.assertEqual(self.steps(install)["IA"], ("green", None))
-                self.assertEqual(self.suite.pulls, [GPU_ONLY["model"], PIN["model"]])
+                self.assertEqual(
+                    self.suite.pulls[:2], [GPU_ONLY["model"], PIN["model"]]
+                )
                 self.assertEqual(self.connector_model(), threaded(PIN["model"]))
                 self.assertEqual(
-                    set(self.suite.pulled), {PIN["model"], threaded(PIN["model"])}
+                    set(self.suite.pulled) - {VECTORS["model"]},
+                    {PIN["model"], threaded(PIN["model"])},
                 )
                 self.assertIn(self.unused_gpu(PIN), self.texts(install))
 
@@ -6936,9 +6946,12 @@ class LocalAI(UpgradeTest):
         held = self.held_at_each_pull()
         install = self.closed_and_upgraded()
         # the Model in use stays until the other one is there
-        self.assertEqual(held, [{GPU_ONLY["model"], threaded(GPU_ONLY["model"])}])
+        self.assertEqual(held[0], {GPU_ONLY["model"], threaded(GPU_ONLY["model"])})
         self.assertEqual(self.connector_model(), threaded(PIN["model"]))
-        self.assertEqual(set(self.suite.pulled), {PIN["model"], threaded(PIN["model"])})
+        self.assertEqual(
+            set(self.suite.pulled),
+            {PIN["model"], threaded(PIN["model"]), VECTORS["model"]},
+        )
         self.assertIn(self.unused_gpu(PIN), self.texts(install))
         self.assertEqual(len(self.given_way(install)), 1)
 
@@ -7118,7 +7131,8 @@ class LocalAI(UpgradeTest):
                 self.closed_and_upgraded()  # the step's next run
                 self.assertEqual(self.connector_model(), threaded(PIN["model"]))
                 self.assertEqual(
-                    set(self.suite.pulled), {PIN["model"], threaded(PIN["model"])}
+                    set(self.suite.pulled),
+                    {PIN["model"], threaded(PIN["model"]), VECTORS["model"]},
                 )
 
     def test_without_internet_the_old_model_stays_until_the_other_one_is_there_and_answers(
@@ -7306,6 +7320,7 @@ class LocalAI(UpgradeTest):
                 "memory_gib": 16
                 - bootstrap_floors()["memory_gib"]
                 - local_ai.SPEECH_CAP_GIB,
+                "loaded": 2,
             },
         )
         running = {(c["id"], c["state"]) for c in self.suite.containers()}
@@ -7315,7 +7330,7 @@ class LocalAI(UpgradeTest):
         # unless the model says how many.
         self.assertEqual(
             (self.suite.pulls, self.suite.derives),
-            ([PIN["model"]], [(PIN["model"], 2)]),
+            ([PIN["model"], VECTORS["model"]], [(PIN["model"], 2)]),
         )
         self.assertEqual(self.suite.pulled[PIN["model"]], PIN["digest"])
         self.assertIn(threaded(PIN["model"]), self.suite.pulled)
@@ -7376,6 +7391,7 @@ class LocalAI(UpgradeTest):
                 "memory_gib": 16
                 - bootstrap_floors()["memory_gib"]
                 - local_ai.SPEECH_CAP_GIB,
+                "loaded": 2,
             },
         )
         self.assertEqual(self.suite.speech, {"memory_gib": local_ai.SPEECH_CAP_GIB})
@@ -7560,7 +7576,7 @@ class LocalAI(UpgradeTest):
         self.until("done")
         self.assertEqual(
             self.suite.pulls,
-            [PIN["model"]],
+            [PIN["model"], VECTORS["model"]],
             "the model in the kept volume was pulled again",
         )
         self.assertTrue(self.suite.speech)
@@ -7585,7 +7601,11 @@ class LocalAI(UpgradeTest):
         )
         self.assertEqual(
             self.suite.ollama,
-            {"gpu": "amd", "memory_gib": 12 - bootstrap_floors()["memory_gib"]},
+            {
+                "gpu": "amd",
+                "memory_gib": 12 - bootstrap_floors()["memory_gib"],
+                "loaded": 1,
+            },
         )
         self.assertReads()
         self.assertEqual(
@@ -7739,7 +7759,11 @@ class LocalAI(UpgradeTest):
         self.assertEqual(self.steps(install)["IA"], ("green", None))
         self.assertEqual(
             self.suite.ollama,
-            {"gpu": "nvidia", "memory_gib": 10 - bootstrap_floors()["memory_gib"]},
+            {
+                "gpu": "nvidia",
+                "memory_gib": 10 - bootstrap_floors()["memory_gib"],
+                "loaded": 1,
+            },
         )
         self.assertEqual(
             (self.suite.pulled[PIN["model"]], self.suite.pulls),

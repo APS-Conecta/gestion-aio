@@ -48,6 +48,13 @@ our «reader» community container (community-containers/reader): two containers
 config, and which leave with it. The fit rule counts their 1 GiB for every Model but the one in use, which no update
 changes; so the engine's cap, which a Model must fit under, does not.
 
+The embedding model, which makes «Buscar en documentos»'s vectors and is never offered as a Model, runs in the same
+engine where its memory fits beside all of that: `embeds` decides it once the Model is settled, so it changes neither
+the Models offered nor the one chosen. The engine then keeps both loaded, each answering one request at a time, under
+the same cap, whose room `embeds` counted, and «IA»'s app config says where to ask it.
+Without room, or while its download fails, the engine keeps one Model loaded, the install summary says so, and «IA»
+searches by words alone.
+
 An upgrade of a server the previous release left with the AI on, below the minimum server «IA» needs (the spec's
 Limits table), keeps the engine exactly as the previous release ran it and installs no app beside it (the owner's
 ruling of 2026-11-19): the step's run below the minimum stays the previous release's, and the app, which arrives with
@@ -100,6 +107,10 @@ MODELS = [
     model for model in LISTED if model.get("embedding")
 )  # the embedding model, which no one picks: it writes nothing
 APP = "integration_openai"  # Nextcloud's OpenAI-compatible connector, a store app
+
+
+EMBEDDINGS = "embeddings"  # «IA»'s app config key: where it asks for vectors
+SERVED = {"url": OLLAMA_URL, "model": EMBEDDING["model"]}  # what the key holds then
 
 
 def entry(tag):
@@ -189,6 +200,14 @@ NO_SPEECH = (
 )
 SPEECH_YES = "El modelo de voz se instalará."
 SPEECH_NO = "El modelo de voz no se instalará: el servidor tiene {} GiB de memoria y se requieren al menos {} GiB."
+NO_VECTORS = (
+    "«IA»: «Buscar en documentos» busca solo por palabras: no hay memoria suficiente para el modelo que busca por "
+    "significado."
+)
+VECTORS_FAILED = (
+    "«IA»: «Buscar en documentos» busca solo por palabras: no se pudo obtener el modelo {}, que busca por "
+    "significado. La próxima actualización lo intentará de nuevo."
+)
 SILENT = "«IA» no responde. Presiona «Reintentar» en unos minutos; si vuelve a ocurrir, contacta a APS Conecta."
 PULLING = "«IA»: se descarga el modelo {}; puede tardar varios minutos."
 GIVEN_WAY = "«IA»: este servidor ya no puede usar el modelo {}: pasa a usar {}."
@@ -410,6 +429,11 @@ def vendor(gpu):
     return gpu and gpu["vendor"]
 
 
+def without_gpu(gpu):
+    """Whether the suite gives the engine no GPU: there is none, or an NVIDIA one lacks its driver or toolkit."""
+    return vendor(gpu) in (None, "nvidia-unready")
+
+
 def gpu_holds(gpu, need):
     """Whether the GPU's own memory holds a Model that needs `need` GiB."""
     return gpu is not None and need <= gpu["memory_gib"]
@@ -424,6 +448,14 @@ def room_for(hardware, gpu, need, gpu_only=False, used=False):
     reader = 0 if used else READER_CAP_GIB
     in_memory = SUITE_MEMORY_GIB + speech + reader + need <= hardware["memory_gib"]
     return (in_memory and not gpu_only) or (fits(hardware) and gpu_holds(gpu, need))
+
+
+def embeds(hardware, gpu, need):
+    """Whether the embedding model has room beside a Model that needs `need` GiB: in the memory of the GPU the engine
+    uses, for it unloads one model there to load another that does not fit whole, or, with no `gpu`, in the
+    server's, beside the suite, speech and the reader."""
+    both = need + EMBEDDING["memory_gib"]
+    return gpu_holds(gpu, both) if gpu else room_for(hardware, None, both)
 
 
 def fitting(hardware, gpu, used=None):
@@ -450,6 +482,22 @@ def chosen(hardware, gpu, pick, used=None):
         (model for model in fitting(hardware, gpu, used) if model["model"] == pick),
         E2B,
     )
+
+
+def memory_need(suite, model):
+    """The memory the Model needs, in GiB; Ollama knows it for one off the list."""
+    return model.get("memory_gib") or suite.model_memory(model["model"])
+
+
+def embeddings(suite):
+    """Where «IA» asks for vectors, as its app config holds it; empty where it searches by words alone."""
+    held = json.loads(suite.occ("config:list"))["apps"].get(IA, {})
+    return held.get(EMBEDDINGS) or []
+
+
+def loaded(vectors):
+    """How many models the engine keeps loaded: the Model, and the embedding model where it runs."""
+    return 2 if vectors else 1
 
 
 def in_use(suite):
@@ -496,24 +544,47 @@ def place(suite, model):
         return None
 
 
-def ready(context, model, models, cpus):
-    """The Model at its pinned digest and the one the suite builds from it, in Ollama: where that one runs. `models`
-    are the ones Ollama holds."""
-    suite = context.suite
+def fetch(context, model, models):
+    """Ollama holds the model at its pinned digest, downloaded unless `models`, the ones it holds, have it."""
     if not pinned(models, model):
         # Ollama pulls by tag alone (it refuses a digest): once it re-tags the model, a fresh install pulls another
         # digest and stops here, MOVED, until a release moves the pin.
         download(context, model)
-        if not pinned(suite.models(), model):
+        if not pinned(context.suite.models(), model):
             raise Unreachable(MOVED.format(model["model"]))
+
+
+def ready(context, model, models, cpus):
+    """The Model at its pinned digest and the one the suite builds from it, in Ollama: where that one runs. `models`
+    are the ones Ollama holds."""
+    suite = context.suite
+    fetch(context, model, models)
     suite.derive(model["model"], cpus)
     return place(suite, model)
 
 
-def room(model):
-    """The room «IA» takes on the system disk, in bytes: the chosen Model's download and the engine's images,
-    which the disk check counts beside the program floor."""
-    return round((model["download_gb"] + ENGINE_GB) * 10**9)
+def vectors(context, hardware, gpu, need):
+    """What «IA»'s `embeddings` key holds: the embedding model, once Ollama has it, where `embeds` finds it room;
+    empty otherwise, and the log says why. It never fails the step: «IA» then searches by words alone."""
+    if not embeds(hardware, gpu, need):
+        context.log(NO_VECTORS)
+        return []
+    try:
+        fetch(context, EMBEDDING, context.suite.models())
+    except Unreachable:
+        context.log(VECTORS_FAILED.format(EMBEDDING["model"]))
+        return []
+    return SERVED
+
+
+def room(hardware, gpu, model):
+    """The room «IA» takes on the system disk, in bytes: the chosen Model's download, the embedding model's where it
+    may run, for the engine may not use the GPU, and the engine's images, which the disk check counts beside the
+    program floor."""
+    gb = model["download_gb"] + ENGINE_GB
+    if any(embeds(hardware, card, model["memory_gib"]) for card in (gpu, None)):
+        gb += EMBEDDING["download_gb"]
+    return round(gb * 10**9)
 
 
 def cargos():
@@ -525,7 +596,7 @@ def cargos():
 def app_config(context, model):
     """What «IA»'s app config holds, by key: the Cargo list; as ia#160's contract, the teams offered as shared
     destinations and the cargo groups that manage Dirección and Subdirección; and the «IA» contract but its backup
-    time, which `finish` writes."""
+    time, which `finish` writes, and its `embeddings`, which `run` writes last."""
     gpu = context.suite.gpu()
     return {
         "engine_url": OLLAMA_URL,
@@ -538,22 +609,20 @@ def app_config(context, model):
         "preselected_model": E2B["model"],
         "off_list_model": "" if entry(model["model"]) else model["model"],
         # Without its driver or toolkit the suite does not use an NVIDIA card, so «IA» hears of none.
-        "gpu_vendor": "" if vendor(gpu) in (None, "nvidia-unready") else vendor(gpu),
+        "gpu_vendor": "" if without_gpu(gpu) else vendor(gpu),
         CARGOS: cargos(),
         ESCRIBA_TEAMS: teams.escriba_teams(context.teams),
         ESCRIBA_MANAGERS: [role for _, _, role in teams.POSITIONS],
     }
 
 
-def write_app_config(context, model):
-    """The app config's keys into «IA»'s app config, with the command ia#12's contract names: the lists as
+def write_app_config(suite, values):
+    """The `values` into «IA»'s app config, by key, with the command ia#12's contract names: the lists as
     array-typed keys."""
-    for key, value in app_config(context, model).items():
+    for key, value in values.items():
         kind = "string" if isinstance(value, str) else "array"
         text = value if kind == "string" else json.dumps(value)
-        context.suite.occ(
-            "config:app:set", IA, key, f"--type={kind}", f"--value={text}"
-        )
+        suite.occ("config:app:set", IA, key, f"--type={kind}", f"--value={text}")
 
 
 def app_config_differs(context, model):
@@ -598,6 +667,7 @@ def run(context):
             {
                 "gpu": vendor(suite.gpu()),
                 "memory_gib": hardware["memory_gib"] - SUITE_MEMORY_GIB,
+                "loaded": loaded([]),
             },
         )
         models = until(lambda: held(suite), lambda found: found is not None, WAIT)
@@ -619,15 +689,15 @@ def run(context):
         not wanted
     ):  # the AI still works: the skip is no failure, and the install summary says why
         context.log(NO_SPEECH.format(hardware["memory_gib"], SPEECH_MEMORY_GIB))
-    start(
-        context,
-        {
-            "gpu": vendor(suite.gpu()),
-            "memory_gib": hardware["memory_gib"]
-            - SUITE_MEMORY_GIB
-            - (SPEECH_CAP_GIB if wanted else 0),
-        },
-    )
+    # As the last run left it, so a rerun that changes nothing starts the engine once.
+    engine = {
+        "gpu": vendor(suite.gpu()),
+        "memory_gib": hardware["memory_gib"]
+        - SUITE_MEMORY_GIB
+        - (SPEECH_CAP_GIB if wanted else 0),
+        "loaded": loaded(embeddings(suite)),
+    }
+    start(context, engine)
     suite.switch_speech({"memory_gib": SPEECH_CAP_GIB} if wanted else None)
     suite.switch_reader(True)
     models = until(lambda: held(suite), lambda found: found is not None, WAIT)
@@ -640,7 +710,7 @@ def run(context):
     if where not in ("all", "part") and not room_for(
         hardware,
         None,
-        model.get("memory_gib") or suite.model_memory(model["model"]),
+        memory_need(suite, model),
         model.get("gpu_only", False),
         used=model["model"] == before,
     ):
@@ -661,7 +731,7 @@ def run(context):
         context.log(GIVEN_WAY.format(before, model["model"]))
     if failed := apps.ensure(context, CONNECTOR, IA_APP):
         return failed
-    write_app_config(context, model)
+    write_app_config(suite, app_config(context, model))
     if not delegated(suite, ADMINISTRATION, teams.JEFATURAS):  # adding it twice fails
         suite.occ("admin-delegation:add", ADMINISTRATION, teams.JEFATURAS)
     context.log(
@@ -677,6 +747,14 @@ def run(context):
             old = tag.removesuffix(threaded(""))
             if old != model["model"] and (old == before or threaded(old) in models):
                 suite.remove_model(tag)
+    # Last, for the Model answers while the embedding model downloads.
+    gpu = None if where == "none" else suite.gpu()
+    served_vectors = vectors(context, hardware, gpu, memory_need(suite, model))
+    if loaded(served_vectors) != engine["loaded"]:
+        start(context, engine | {"loaded": loaded(served_vectors)})
+        if until(lambda: held(suite), lambda found: found is not None, WAIT) is None:
+            return [SILENT]
+    write_app_config(suite, {EMBEDDINGS: served_vectors})
     return left
 
 
@@ -713,6 +791,11 @@ def check(context):
         return [SPEECH_STILL_ON.format(memory, SPEECH_MEMORY_GIB)]
     if reader(suite) != READS:
         return [READER_STOPPED]
+    # Empty is no fault: the server has no room for it, or its download failed.
+    if (asked := embeddings(suite)) and not (
+        asked == SERVED and pinned(models, EMBEDDING)
+    ):
+        return [DIFFERS.format(f"{IA}.{EMBEDDINGS}")]
     return differences(suite, settings(model, speech_on(memory))) + app_config_differs(
         context, model
     )
@@ -736,14 +819,22 @@ def fit_model(context):
     gives way to the preselected one, once that one is there and answers. The administrators are told once, before a
     download that may wait for the internet, or after the change when Nextcloud did not take that notification;
     `context.told` remembers it. The old Model stays in Ollama, so what a run already asked of it is answered; the step
-    removes it at its next run. Nothing changes with «IA» off or while the connector points elsewhere. An Unreachable
-    leaves the old Model in use, for the caller to try again."""
+    removes it at its next run. A server whose memory does not hold the embedding model beside the Model once the
+    card is gone has «IA» search by words alone. Nothing changes with «IA» off or while the connector points elsewhere.
+    An Unreachable leaves the old Model in use, for the caller to try again."""
     suite = context.suite
     here = {"apps": {APP: {"url": OLLAMA_URL + "v1"}}}
     if ollama(suite) is None or differences(suite, here):
         return
     models, hardware, tag = suite.models(), suite.hardware(), in_use(suite)
-    model = kept(suite, hardware, suite.gpu(), tag, models)
+    gpu = suite.gpu()
+    model = kept(suite, hardware, gpu, tag, models)
+    if (
+        without_gpu(gpu)
+        and embeddings(suite)
+        and not embeds(hardware, None, memory_need(suite, model))
+    ):
+        write_app_config(suite, {EMBEDDINGS: []})
     if tag in (None, model["model"]):
         return
     tell(context, tag, model)
