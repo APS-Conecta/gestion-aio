@@ -6422,7 +6422,13 @@ class LocalAI(UpgradeTest):
         self.assertEqual(
             {
                 key: held[key]
-                for key in ("engine_url", "models", "preselected_model", "backup_time")
+                for key in (
+                    "engine_url",
+                    "models",
+                    "preselected_model",
+                    "gpu_vendor",
+                    "backup_time",
+                )
             },
             {
                 "engine_url": "http://nextcloud-aio-ollama:11434/",
@@ -6441,9 +6447,26 @@ class LocalAI(UpgradeTest):
                     },
                 ],
                 "preselected_model": "gemma4:e2b",
+                "gpu_vendor": "",
                 "backup_time": "04:30",
             },
         )
+
+    def test_each_run_tells_ia_which_graphics_card_the_server_has(self):
+        self.suite.found_gpu = amd()
+        self.on(memory_gib=16)
+        self.assertEqual(self.suite.apps[IA_APP]["gpu_vendor"], "amd")
+        for gpu, vendor in (
+            (nvidia(), "nvidia"),
+            ({"vendor": "nvidia-unready", "memory_gib": 0}, ""),  # it lost its driver
+            (intel(), "intel"),
+            (None, ""),  # it lost the card
+        ):
+            with self.subTest(gpu):
+                self.suite.found_gpu = gpu
+                install = self.closed_and_upgraded()
+                self.assertEqual(self.steps(install)["IA"], ("green", None))
+                self.assertEqual(self.suite.apps[IA_APP]["gpu_vendor"], vendor)
 
     def test_an_upgrade_keeps_the_fitting_model_the_admin_chose(self):
         self.on(memory_gib=16)
@@ -7815,7 +7838,7 @@ class LocalAI(UpgradeTest):
         self.browser.request("POST", "/api/ai", {"on": True})
         self.install()
         self.assertEqual(self.steps(self.until("failed"))["IA"], ("green", None))
-        keys = ("escriba_teams", "escriba_managers")
+        keys = ("escriba_teams", "escriba_managers", "gpu_vendor")
         right = {key: self.suite.apps[IA_APP][key] for key in keys}
         for key in keys:
             self.suite.apps[IA_APP][key] = []
