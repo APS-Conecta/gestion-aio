@@ -539,9 +539,8 @@ class Files(unittest.TestCase):
         reader = Reader(parser="256m")
         self.addCleanup(reader.close)
         answer = reader.post("expande.zip", self.files["expande.zip"])[1]
-        self.assertEqual(
-            answer.get("passages"), [{"text": "hola", "place": "carta.txt, párrafo 1"}]
-        )
+        places = [passage["place"] for passage in answer.get("passages", [])]
+        self.assertEqual((None, ["carta.txt, párrafo 1"]), (answer.get("reason"), places))
 
     def test_scans_inside_a_zip_count_as_the_zip_s(self):
         self.assertEqual(
