@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """The components: AIO's optional containers the suite runs, on through AIO's own switches; every other one is off,
 HaRP among them, as no app the suite adds is an ExApp and HaRP reaches the Docker socket. Talk recording is one of them
-on a server that passes the recording threshold, with no choice for the operator."""
+on a server that passes the recording threshold, with no choice for the operator. After «Listo» an administrator turns
+the others on and off in «Administración de la suite»: AIO's switches hold it, and an upgrade keeps them."""
 
 NAME = "Componentes"
 NEEDS = ()
@@ -13,6 +14,15 @@ COMPONENTS = {
     "imaginary": "Imaginary",
     "clamav": "ClamAV (antivirus)",
     "fulltextsearch": "Búsqueda de texto completo",
+}
+# The apps that need a component, by its switch: they are off while it is.
+APPS = {
+    "eurooffice": ("eurooffice",),
+    "fulltextsearch": (
+        "fulltextsearch",
+        "fulltextsearch_elasticsearch",
+        "files_fulltextsearch",
+    ),
 }
 RECORDING = "talk-recording"  # AIO's switch for Talk's recording server
 # The least a server needs to record Talk calls: the bootstrap's floors (aps/bootstrap/install.sh; the Recording tests
@@ -37,5 +47,18 @@ def named(container):
     )
 
 
+def off(context):
+    """The components an administrator turned off, on this server or on the one whose copy it holds: those AIO has off. One
+    that a later release adds to COMPONENTS counts as off too, until that release's upgrade says otherwise."""
+    if not (context.upgrade or context.restored):
+        return set()
+    return COMPONENTS.keys() - context.suite.components()
+
+
+def apps_off(context):
+    """The apps that stay off with their component."""
+    return {app for component in off(context) for app in APPS.get(component, ())}
+
+
 def run(context):
-    context.suite.switch(chosen(context.suite.hardware()))
+    context.suite.switch(chosen(context.suite.hardware()).keys() - off(context))

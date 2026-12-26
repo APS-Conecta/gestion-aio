@@ -1678,7 +1678,7 @@ class AioStart(unittest.TestCase):
         }
         if (in_array(Docker::$case['asked'], ['address_fault', 'containers', 'night'], true)) {
             $config->aioToken = 'token';
-            $suite = new AIO\Controller\ApsSuiteController(new AIO\Auth\AuthManager($config), $config, Docker::$aio, $definitions);
+            $suite = new AIO\Controller\ApsSuiteController(new AIO\Auth\AuthManager($config), $config, Docker::$aio, $definitions, new AIO\Data\ApsComponents($config));
             echo json_encode($suite->ReadSettings('token')[Docker::$case['asked']]), "\n";
             exit;
         }
@@ -1871,7 +1871,7 @@ namespace AIO\Controller {
         foreach (Docker::$case['settings'] as $name => $value) {
             $config->$name = $value;
         }
-        $suite = new AIO\Controller\ApsSuiteController(new AIO\Auth\AuthManager($config), $config, Docker::$aio, $definitions);
+        $suite = new AIO\Controller\ApsSuiteController(new AIO\Auth\AuthManager($config), $config, Docker::$aio, $definitions, new AIO\Data\ApsComponents($config));
         [$method, $arguments] = Docker::$case['ask'];
         echo json_encode($suite->$method(...$arguments)), "\n";""",
     ).replace(

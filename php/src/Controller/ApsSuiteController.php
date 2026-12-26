@@ -12,6 +12,7 @@ use AIO\Container\Container;
 use AIO\Container\ContainerState;
 use AIO\ContainerDefinitionFetcher;
 use AIO\Docker\DockerActionManager;
+use AIO\Data\ApsComponents;
 use AIO\Data\ConfigurationManager;
 use AIO\Data\DataConst;
 
@@ -25,6 +26,7 @@ readonly class ApsSuiteController {
         private ConfigurationManager $configurationManager,
         private DockerActionManager $dockerActionManager,
         private ContainerDefinitionFetcher $containerDefinitionFetcher,
+        private ApsComponents $components,
     ) {
     }
 
@@ -101,10 +103,10 @@ readonly class ApsSuiteController {
      * keeps the claimed name from holding the server's address (AddressFault), with what the server noted about its
      * updates: each time it went back to the release before, each night whose update waited because the backup failed,
      * and since when an update has not ended, in seconds since 1970; whether each container runs (Containers); the last
-     * night (Night); and where the backup goes (BackupDestination) and how the last one ended (LastBackup). Null when the
-     * token is not AIO's.
+     * night (Night); where the backup goes (BackupDestination) and how the last one ended (LastBackup); and its Components
+     * (ApsComponents). Null when the token is not AIO's.
      *
-     * @return array{containers: ?array<string, bool>, night: ?array{ended: int, update: ?string}, address_fault: ?string, daily_backup_time: string, automatic_updates: bool, daily_backup: bool, backup_destination: string, last_backup: array{at: ?int, failed: bool}, went_back: list<array{at: int, from: string, to: string}>, held_back: list<int>, unfinished_update: ?int}|null
+     * @return array{containers: ?array<string, bool>, night: ?array{ended: int, update: ?string}, address_fault: ?string, daily_backup_time: string, automatic_updates: bool, daily_backup: bool, backup_destination: string, last_backup: array{at: ?int, failed: bool}, went_back: list<array{at: int, from: string, to: string}>, held_back: list<int>, unfinished_update: ?int, components: array<string, array{on: bool, chosen: bool, refused: ?string}>}|null
      */
     public function ReadSettings(string $token) : ?array {
         if (!$this->authManager->CheckToken($token)) {
@@ -123,14 +125,15 @@ readonly class ApsSuiteController {
             'went_back' => $this->WentBack(),
             'held_back' => array_map(intval(...), $this->Lines('held-back')),
             'unfinished_update' => $this->UnfinishedUpdate(),
+            'components' => $this->components->Read(),
         ];
     }
 
     /**
      * Makes the one change $body names, a JSON object {"<name>": <value>}, and answers the settings after it. False, with
      * nothing changed, for any other body: another name, two of them or a value of another kind. Null when the token is
-     * not AIO's. A new change is a line in the match below; no key is ever one, nor the backup destination, which is
-     * tested first (MoveBackup).
+     * not AIO's. A new change is a line in the match below, and a Component is one in ApsComponents, whose choice waits
+     * for the night; no key is ever one, nor the backup destination, which is tested first (MoveBackup).
      *
      * @return array<string, mixed>|false|null
      */
@@ -143,7 +146,7 @@ readonly class ApsSuiteController {
         $changed = match ($name) {
             'automatic_updates' => is_bool($change[$name]) && $this->SetDailyBackup($this->configurationManager->getDailyBackupTime(), $change[$name]),
             'daily_backup_time' => $this->IsNewTime($change[$name]) && $this->SetDailyBackup($change[$name], $this->configurationManager->areAutomaticUpdatesEnabled()),
-            default => false,
+            default => is_string($name) && $this->components->Choose($name, $change[$name]),
         };
         return $changed ? $this->ReadSettings($token) : false;
     }

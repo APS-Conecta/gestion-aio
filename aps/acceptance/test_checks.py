@@ -63,6 +63,7 @@ class Halves(unittest.TestCase):
     def test_a_check_that_reads_what_another_left_runs_after_it_on_its_machine(self):
         nights = checks("nights")
         for reads, left in (
+            ("92-maintenance", "92-components"),  # it leaves the last night's record
             ("94-disk", "92-maintenance"),  # the copies of its nights
             ("94-place-backups", "94-disk"),  # the empty disk the backups go to
             ("95-reboot", "94-place-backups"),  # that disk, where the backups go back
