@@ -24,7 +24,7 @@ name: APS release
 
 on:
   pull_request:
-    paths:
+    paths: # every file the bundle or one of our images takes is under one of these: aps/gates/test_gates.py checks it
       - .github/workflows/aps-acceptance.yml
       - .github/workflows/aps-release.yml
       - aps/acceptance/**
@@ -34,10 +34,13 @@ on:
       - aps/deis/**
       - aps/images/**
       - aps/name-service/**
+      - aps/novedades/**
       - aps/pins.json
       - aps/provisionador/**
       - aps/release/**
+      - aps/suite/**
       - aps/theme/**
+      - community-containers/**
       - community-containers/caddy/**
       - community-containers/reader/**
       - community-containers/speech/**
@@ -144,7 +147,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           aps/release/novedades.sh > aps/images/nextcloud/novedades.md
-          python3 -I aps/release/apps.py aps/pins.json aps/provisionador/apps.pub "$RUNNER_TEMP/apps"
+          aps/release/retry-refused.sh python3 -I aps/release/apps.py aps/pins.json aps/provisionador/apps.pub "$RUNNER_TEMP/apps"
           python3 -I aps/release/theme.py "${TAG#v}" "$RUNNER_TEMP/theme"
           pinned="$(BUILD_FLAGS="--build-context suite=aps/suite --build-context apps=$RUNNER_TEMP/apps --build-context theme=$RUNNER_TEMP/theme --build-arg SUITE_VERSION=${TAG#v}" \
             aps/release/build-image.sh "$NEXTCLOUD" aps/images/nextcloud/Dockerfile aps/images/nextcloud "$TAG" "$COMMIT")"
@@ -160,7 +163,9 @@ jobs:
       - name: A restore with the thin Borg image keeps what the backup skips
         env:
           BORG_IMAGE: ${{ steps.borgbackup.outputs.pinned }}
-        run: python3 -I aps/images/borgbackup/test_restore.py
+        run: |
+          aps/release/retry-refused.sh docker pull --quiet "$BORG_IMAGE"
+          python3 -I aps/images/borgbackup/test_restore.py
       - name: Build the thin Caddy image
         id: caddy
         env:
@@ -391,7 +396,9 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          sparse-checkout: aps/images/speech
+          sparse-checkout: |
+            aps/images/speech
+            aps/release
           persist-credentials: false
       - name: Pull the image the release pins, for this runner's architecture
         env:
@@ -399,7 +406,7 @@ jobs:
           TOKEN: ${{ github.token }}
         run: |
           printf '%s' "$TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
-          docker pull --quiet "$SPEECH_IMAGE"
+          aps/release/retry-refused.sh docker pull --quiet "$SPEECH_IMAGE"
           [ "$(docker image inspect --format '{{.Architecture}}' "$SPEECH_IMAGE")" = "$ARCH" ]
       - name: A Chilean Spanish question, WebM and MP4 by their content, a quiet room, the refusals and the threads
         run: python3 -I aps/images/speech/test_speech.py
@@ -585,11 +592,19 @@ jobs:
     name: A machine below the minimum is refused before it is changed
     needs: [images, release]
     runs-on: ubuntu-24.04-arm
-    permissions: {}
+    permissions:
+      contents: read
     env:
       RELEASE_URL: https://github.com/${{ github.repository }}/releases/download/${{ needs.images.outputs.tag }}
       UBUNTU: ubuntu:24.04@sha256:fe81560990fae86dc4743202b2cb4d3df98d0bcf949173cecef15ce1127ef852
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: aps/release/retry-refused.sh
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - name: Pull the machine's image
+        run: aps/release/retry-refused.sh docker pull --quiet "$UBUNTU"
       - name: An arm64 machine with 1 CPU, 2 GiB of memory and 1 GB of disk
         run: |
           curl -fsSL --retry 5 -o install.sh "$RELEASE_URL/install.sh"

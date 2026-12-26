@@ -3193,7 +3193,7 @@ class ReleaseApps(unittest.TestCase):
                 {**assets, "SHA256SUMS": two, "SHA256SUMS.minisig": KEY.sign(two)},
                 f"{self.REPO} {tag}: ",
             ),
-            "a tarball that is not there": (without, "::error::"),
+            "a tarball that is not there": (without, "did not answer"),
         }.items():
             with self.subTest(defect):
                 code, out, apps_folder = self.build(release, tag)
