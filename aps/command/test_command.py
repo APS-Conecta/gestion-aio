@@ -2289,8 +2289,31 @@ class Page(Case):
 
 
 class Launcher(Case):
-    def launch(self):
-        return self.run_script(self.script("launcher.sh"))
+    def launch(self, *args):
+        """The launcher on a server whose installed bundle is the test's own folder and whose Python says what it runs."""
+        python = self.dir / "bin/python3"
+        python.write_text('#!/bin/sh\necho "python3 $*"\n')
+        python.chmod(0o755)
+        installed = (("=/opt/aps-conecta/gestion/", f"={self.dir}/gestion/"),)
+        return self.run_script(self.script("launcher.sh", installed), args=args)
+
+    def test_liberar_is_the_installed_provisionadors_release_without_docker(self):
+        self.server["no_docker"] = True
+        bundled = self.dir / "gestion/provisionador/provisionador.py"
+        code, out, _changes = self.launch("liberar")
+        self.assertEqual((code, self.server["calls"]), (1, ["id -u"]), out)
+        self.assertIn("No se encuentra la instalación", out)
+        self.assertIn("No se cambió nada.", out)
+        bundled.parent.mkdir(parents=True)
+        bundled.touch()
+        code, out, _changes = self.launch("liberar")
+        self.assertEqual((code, self.server["calls"]), (0, ["id -u"]), out)
+        self.assertEqual(out, f"python3 {bundled} release\n")
+
+    def test_the_help_names_liberar(self):
+        code, out, changes = self.command(args=("ayuda",))
+        self.assertEqual((code, changes), (2, []), out)
+        self.assertIn("sudo aps-conecta liberar ", out)
 
     def test_docker_not_answering_is_said(self):
         self.server["no_docker"] = True
