@@ -122,6 +122,10 @@ while (
             f"{name} does not answer this server's address {os.environ['ADDRESS']}"
         )
     time.sleep(5)
+# The wizard publishes the address too: only the container's own log says that the container does.
+published = machine("sudo docker logs nextcloud-aio-address 2>&1")
+if "address not published" in published or "address published" not in published:
+    sys.exit(f"the address container did not publish the address:\n{published}")
 print(f"the address container runs, and {name} holds {os.environ['ADDRESS']}")
 
 # The night's backup finds the first server's copies there and adds its own beside them.

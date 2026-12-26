@@ -21,10 +21,10 @@
 			<NcNoteCard
 				v-else-if="!settings.automatic_updates"
 				type="warning"
-				text="Las actualizaciones están pausadas hasta que quites la pausa. Las copias de seguridad siguen cada noche." />
+				text="Las actualizaciones están pausadas hasta que quites la pausa. Las copias de seguridad siguen cada día." />
 			<p v-else>
-				La suite y las aplicaciones de la tienda se actualizan de noche, después de la copia de seguridad. Si
-				pausas las actualizaciones, se quedan en la versión que tienen y las copias siguen cada noche.
+				La suite y las aplicaciones de la tienda se actualizan en la ventana nocturna, después de la copia de
+				seguridad. Si pausas las actualizaciones, se quedan en la versión que tienen y las copias siguen cada día.
 			</p>
 		</template>
 	</NcSettingsSection>
