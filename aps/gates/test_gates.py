@@ -875,10 +875,10 @@ def run_as_ci(test, name, repo, *extra):
 
 class StoreGate(unittest.TestCase):
     """The store gate: the store never offers the id of an own or fork app above the release the pin file pins, for
-    the Nextcloud version the release's thin image runs. update-apps updates the manifest's store apps alone, but
-    AIO's Nextcloud entrypoint still runs `occ app:update --all` on Saturdays, and Nextcloud replaces any app whose
-    id the store offers above the version installed, wherever that copy came from: the gate — on every PR and
-    nightly — is the alarm that an app needs a release above the store's."""
+    the Nextcloud version the release's thin image runs. The suite app's nightly job leaves our ids alone, but AIO's
+    Nextcloud entrypoint runs `occ app:update --all` when it moves Nextcloud to a newer version, and Nextcloud replaces
+    any app whose id the store offers above the version installed, wherever that copy came from: the gate — on every PR
+    and nightly — is the alarm that an app needs a release above the store's."""
 
     # The thin image's Dockerfile: its base image, which holds Nextcloud 34.0.5, and the version it ships.
     IMAGE = (
@@ -3697,7 +3697,7 @@ class BootstrapRefusals(unittest.TestCase):
                 "systemctl daemon-reload": (0, ""),
                 "systemctl enable --now aps-provisionador.service": (0, ""),
                 "systemctl disable --now aps-address.timer": (0, ""),
-                "systemctl enable --now aps-apps.timer": (0, ""),
+                "systemctl disable --now aps-apps.timer": (0, ""),
                 "systemctl enable aps-model.service": (0, ""),
                 "python3 @DIR@/gestion/provisionador/provisionador.py link": (0, ""),
             },
@@ -3712,7 +3712,9 @@ class BootstrapRefusals(unittest.TestCase):
             any(c.startswith(("curl -fsSL --retry 3 -o", "docker run")) for c in calls),
             calls,
         )
-        self.assertNotIn("systemctl enable --now aps-address.timer", calls)
+        self.assertFalse(
+            [c for c in calls if c.startswith("systemctl enable") and ".timer" in c]
+        )
         self.assertEqual(calls.count("systemctl enable aps-model.service"), 1, out)
         unit = (self.server / "units/aps-model.service").read_text(encoding="utf-8")
         for line in (
@@ -3856,37 +3858,45 @@ class BootstrapRefusals(unittest.TestCase):
                     calls, ["id -u", self.INSPECT, "systemctl daemon-reload"], out
                 )
 
-    def test_an_earlier_release_s_address_timer_goes_only_once_the_upgrade_ends(
+    def test_an_earlier_release_s_timers_go_only_once_the_upgrade_ends(
         self,
     ):
-        """The host's timer is the address's only publisher until the upgrade has the suite start again."""
+        """The host's timers are the address's only publisher and the store apps' only updater until the upgrade has the
+        suite start again."""
         upgrade = "python3 @DIR@/gestion/provisionador/provisionador.py upgrade"
-        disable = "systemctl disable --now aps-address.timer"
+        disable = [
+            f"systemctl disable --now aps-{name}.timer" for name in ("address", "apps")
+        ]
+        units = [
+            f"../units/aps-{name}.{kind}"
+            for name in ("address", "apps")
+            for kind in ("service", "timer")
+        ]
         answers = {
             self.INSPECT: (0, f"{self.IMAGE}:{self.CHANNEL}"),
             **self.upgrade_answers(self.RUN, (0, "")),
             "systemctl daemon-reload": (0, ""),
             "systemctl enable --now aps-provisionador.service": (0, ""),
-            disable: (0, ""),
-        }  # nothing answers past the timer's removal, so each run ends at the apps' timer
+            **dict.fromkeys(disable, (0, "")),
+        }  # the test's bundle has no repair command, so each run ends past the timers' removal
         for failing in (f"docker pull --quiet {self.DIGEST}", upgrade):
             with self.subTest(failing=failing):
                 _code, out, calls, _made = self.bootstrap(
                     answers | {failing: (1, "")},
-                    holds=(("VERSION", "v1.0.0\n"), ("../units/aps-address.timer", "")),
+                    holds=(("VERSION", "v1.0.0\n"), *((unit, "") for unit in units)),
                     served=True,
                 )
-                timer = self.server / "units" / "aps-address.timer"
+                held = self.server / "units"
                 self.assertEqual(
                     calls[-1], failing.replace("@DIR@", str(self.server)), out
                 )
-                self.assertTrue(timer.exists(), out)
+                self.assertEqual(len(units), len(list(held.iterdir())), out)
                 _code, out, calls, _made = self.run_again(answers)
                 ran = upgrade.replace("@DIR@", str(self.server))
                 self.assertEqual(
-                    [c for c in calls if c in (ran, disable)], [ran, disable], out
+                    [c for c in calls if c in (ran, *disable)], [ran, *disable], out
                 )
-                self.assertFalse(timer.exists(), out)
+                self.assertEqual([], list(held.glob("aps-a*")), out)
 
     def test_an_upgrade_cut_right_after_its_bundle_is_in_place_is_retaken(self):
         self.bootstrap(

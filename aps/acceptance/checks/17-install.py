@@ -48,6 +48,7 @@ import recovery
 import refusals
 import spreadsheet
 import teams
+from apps import OPTIONAL
 from browser import (
     SHEET,
     STORED,
@@ -70,7 +71,6 @@ from browser import (
     verified,
 )
 from playwright.sync_api import expect
-from steps.apps import OPTIONAL
 from steps.backups import BACKUP_FOLDER, BACKUP_TIME
 from steps.components import chosen
 from steps.passwords import FILE

@@ -8,6 +8,7 @@ server's (SERVER), which the steps of an update change as AIO's do."""
 import fcntl
 import json
 import os
+import re
 import subprocess
 import tempfile
 import time
@@ -24,13 +25,14 @@ FACTS = "domain=cesfam.example\n" + "".join(
 # RUNNING names the containers that run, if any; the backup container never does, and ends with BORG_EXIT. Nextcloud
 # updates itself for the first UPDATING waits. Of the suite, until its start number FIXED_AT (BACK_AT when unset), the
 # container STANDS stands still since FINISHED, with ERROR when Docker could not start it, and LOOPS restarts after every
-# wait, up to LOOPS_FOR times. The front's /data is the folder $FRONT_DATA, unless FRONT_GONE.
+# wait, up to LOOPS_FOR times. What it runs on the server itself goes to $ON_HOST. The front's /data is the folder $FRONT_DATA, unless FRONT_GONE.
 DOCKER = """#!/bin/sh
 waits="$(wc -l < "$WAITED")"
 broken() { [ "$(grep -c ^Start "$JOURNAL")" -lt "${FIXED_AT:-$BACK_AT}" ]; }
 case "$*" in
   "ps --all "* | "container inspect "* | "image "* | "tag "* | "create "* | "rm "*)
     [ ! -e "$STATE" ] || exec python3 -IS "$SERVER" "$@" ;;
+  "run "*) echo "$*" >> "$ON_HOST" ;;
   "exec nextcloud-aio-nextcloud pgrep -f /data/update.log|occ (upgrade|app:update)") [ "$waits" -lt "$UPDATING" ] ;;
   exec*) [ -z "$FRONT_GONE" ] || exit 1
     script="$(printf %s "$5" | sed "s|/data/|$FRONT_DATA/|g")"; exec sh -c "$script" sh "$7" ;;
@@ -237,13 +239,20 @@ class Job(unittest.TestCase):
         self.waited = self.root / "waited"
         self.page = self.root / "page"
         self.free = self.root / "free"
+        self.on_host = self.root / "on-host"
         self.start_lock = self.root / "suite-back.sh"
         self.output = self.root / "output"
         (self.root / "server.py").write_text(SERVER)
 
     def night(self, updates=True, script="daily-backup.sh", **env):
         """The steps one run of the job takes, as cron.sh starts it."""
-        for record in (self.journal, self.waited, self.page, self.free):
+        for record in (
+            self.journal,
+            self.waited,
+            self.page,
+            self.free,
+            self.on_host,
+        ):
             record.write_text("")
         with self.output.open("w") as output:
             subprocess.run(
@@ -277,6 +286,7 @@ class Job(unittest.TestCase):
                     "OFFLINE": "",
                     "LOCK": str(self.start_lock),
                     "FREE": str(self.free),
+                    "ON_HOST": str(self.on_host),
                     **(
                         {"AUTOMATIC_UPDATES": "1"}
                         if updates
@@ -313,6 +323,30 @@ echo "$1" >> "$WAITED"
 
 
 class Night(Job):
+    def test_an_update_drops_the_hosts_timer_for_the_store_apps_before_the_suite_starts(
+        self,
+    ):
+        self.night(DIES="StartAndUpdateContainers")
+        self.assertEqual(
+            [
+                "disable --now aps-apps.timer",
+                "stop aps-apps.service",
+                "daemon-reload",
+            ],
+            re.findall(r"systemctl ([^;\n]+)", self.on_host.read_text()),
+        )
+        for unit in ("service", "timer"):
+            self.assertIn(
+                f"/etc/systemd/system/aps-apps.{unit}", self.on_host.read_text()
+            )
+
+    def test_a_night_that_updates_nothing_leaves_the_hosts_timer(self):
+        """The suite it starts may be the one from before the suite app updated the store's apps."""
+        for night in ({"updates": False}, {"BORG_EXIT": "1"}):
+            with self.subTest(night):
+                self.night(**night)
+                self.assertEqual("", self.on_host.read_text())
+
     def test_a_good_backup_comes_before_every_update(self):
         self.assertEqual(
             self.steps(self.night()),
