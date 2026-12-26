@@ -716,7 +716,7 @@ function folderName(storage) {
 // key, sent in a request's body alone. Another computer is asked for with the fields of «Almacenamiento», and the search
 // for copies is its test: a refusal says why, with the key to add. The copies found are listed newest first, with the
 // establishment they are of; what the copies say reaches the page as text. The one picked is restored on the disk picked
-// for the files, once the operator accepts what is lost; a restore that was cut says why and is asked again, on the disk it began to write.
+// for the files, once the operator accepts what is lost and says the old server is off; a restore that was cut says why and is asked again, on the disk it began to write.
 /**
  *
  */
@@ -848,6 +848,7 @@ async function restoreCopy(event) {
 			archive: $('copies-list').querySelector('input:checked')?.value,
 			files: $('restore-files').querySelector('input:checked')?.value,
 			lost: $('restore-lost').checked,
+			old_server_off: $('old-server-off').checked,
 		})
 		status('restore-status', '')
 		followRestore(restore)
@@ -1028,7 +1029,6 @@ function follow(state, jump = true) {
 	showLog(install?.log || [])
 	$('install').hidden = Boolean(install) && install.status !== 'failed'
 	$('install').textContent = install?.status === 'failed' ? 'Reintentar' : 'Instalar'
-	$('old-server').hidden = !restored || Boolean(install)
 	for (const [part, hidden] of [['new', restored], ['restored', !restored]]) {
 		for (const node of document.querySelectorAll(`[data-${part}]`)) {
 			node.hidden = hidden
@@ -1095,7 +1095,7 @@ async function install() {
 	status('install-status', '')
 	try {
 		const optional = [...$('optional-apps').querySelectorAll('input:checked')].map((box) => box.value)
-		await api('POST', '/api/install', { optional, old_server_off: $('old-server-off').checked })
+		await api('POST', '/api/install', { optional })
 		follow(await api('GET', '/api/state'))
 	} catch (e) {
 		$('install').hidden = false

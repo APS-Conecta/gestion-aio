@@ -96,6 +96,7 @@ with at_fresh_link() as page:
     )
     page.check(f'#restore-files input[value="{data_id}"]')
     page.check("#restore-lost")
+    page.check("#old-server-off")
     shot(page, "restaurar.png")
     page.route("**/api/address", lambda route: route.abort())
     page.click("#restore-start")
