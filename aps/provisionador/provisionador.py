@@ -135,7 +135,12 @@ BACKUP_KEPT = "Tras «Listo», el destino de la copia de seguridad se cambia en 
 STORAGE_BUSY = "Espera a que termine la instalación en curso para cambiar el destino de la copia de seguridad."
 BACKUP_LINE = "«Almacenamiento»: cambia el destino de la copia de seguridad."
 CHOOSE_BACKUP = (
-    "Elige en «Almacenamiento» dónde se guarda la copia de seguridad de cada noche."
+    "Elige en «Almacenamiento» dónde se guarda la copia de seguridad diaria."
+)
+NIGHT_NOT_IN_COPY = (
+    "La copia no dice si las actualizaciones automáticas estaban en pausa ni a qué hora era la ventana nocturna: este "
+    f"servidor se actualizará solo, todos los días a las {steps_backups.BACKUP_TIME} UTC (02:00 o 03:00 en Chile "
+    "continental). Después de instalar puedes cambiarlo en «Administración de la suite»."
 )
 NO_BACKUP_DISK = (
     "Ningún disco del servidor tiene espacio suficiente para la copia de seguridad. Libera espacio o "
@@ -361,6 +366,11 @@ def restore_begun(state):
 def upgrading(state):
     """Whether the install under way is the one command's upgrade of an installed server."""
     return bool(state.get("install", {}).get("upgrade"))
+
+
+def copied_night(state):
+    """`Suite.night` as the restored copy had it, None without one; an upgrade finds this server's own."""
+    return None if upgrading(state) else state.get("restore", {}).get("night")
 
 
 def model_known(suite, state):
@@ -734,13 +744,16 @@ class Provisionador:
 
     def restore_shown(self, state):
         """The restore as the page shows it, None before any: its status, running, failed or done, why it failed, the
-        copy's time and, once it began to overwrite this server, the files disk a repeat keeps."""
+        copy's time, once it began to overwrite this server the files disk a repeat keeps, and the notice of a copy
+        without a night."""
         restore = state.get("restore")
+        told = runner.restored(state) and not (upgrading(state) or copied_night(state))
         return restore and {
             "status": restore["status"],
             "reason": restore.get("reason"),
             "time": restore["time"],
             "files": restore["files"] if restore["begun"] else None,
+            "notice": NIGHT_NOT_IN_COPY if told else None,
         }
 
     def post_restore(self, query, body):
@@ -832,7 +845,7 @@ class Provisionador:
     def run_restore(self, place, key, archive, files, centre):
         """The restore `post_restore` checked, in the background: the files disk mounted for good, then AIO's own
         restore. The wizard then has the copy's centre, the files disk, whether its suite ran «IA» and with which
-        Model."""
+        Model, and its night."""
 
         def begin():
             with self.state.change() as s:
@@ -850,10 +863,10 @@ class Provisionador:
                 self.suite.files_held() or folder and self.suite.carries_files(folder)
             ):
                 raise copies.Unopened(copies.FILES_THERE)
-            containers = copies.restore(self.suite, *place, key, archive, begin)
+            containers, night = copies.restore(self.suite, *place, key, archive, begin)
             model = local_ai.own_tag(self.suite.copied_model())
             with self.state.change() as s:
-                s["restore"].update(status="done", model=model)
+                s["restore"].update(status="done", model=model, night=night)
                 s["model"] = model
                 s["centre"] = centre
                 s["storage"] = {"files": files["id"]}
@@ -1138,6 +1151,7 @@ class Provisionador:
             declared=lambda: declared(self.state.read()),
             upgrade=upgrading(state),
             restored=runner.restored(state),
+            night=copied_night(state),
             files=files,
             backups=backups,
             log=lambda text: runner.log(self.state, text),

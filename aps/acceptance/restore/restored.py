@@ -128,7 +128,13 @@ if "address not published" in published or "address published" not in published:
     sys.exit(f"the address container did not publish the address:\n{published}")
 print(f"the address container runs, and {name} holds {os.environ['ADDRESS']}")
 
-# The night's backup finds the first server's copies there and adds its own beside them.
+# v1.4.0's back-up.py leaves both as its install set them, with no note of them.
+night, copied = notes.night(), kept.get("night", ["06:00", ""])
+if night != copied:
+    sys.exit(f"AIO's nightly job is at {night}, not {copied} as the copy had it")
+print(f"AIO's nightly job is at {night}, as the copy had it")
+
+# The night's backup, which goes on during the pause, finds the first server's copies there and adds its own beside them.
 machine(NIGHT)
 archives = backup_archives()
 if kept["archive"] not in archives or len(archives) != notes.copies(kept) + 1:

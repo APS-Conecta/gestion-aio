@@ -251,7 +251,10 @@ class BackupTime(PortTest):
         ):
             self.assertEqual(self.suite.backup_settings(), ("/srv/copias", None))
             self.assertIsNone(self.suite.night())
-            for switch, updates in (("automaticUpdatesAreNotEnabled", False), ("", True)):
+            for switch, updates in (
+                ("automaticUpdatesAreNotEnabled", False),
+                ("", True),
+            ):
                 held.write_text(f"02:00\n{switch}\n")
                 self.assertEqual(self.suite.backup_settings(), ("/srv/copias", "02:00"))
                 self.assertEqual(

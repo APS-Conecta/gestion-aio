@@ -16,7 +16,7 @@ const STEP_STATES = { pending: 'Pendiente', running: 'En curso', green: 'Complet
 const ADMINISTRATOR = 'primer/a administrador/a de la suite'
 const APPLY = ' Los cambios se aplican al presionar «Reintentar» en «Revisar».'
 const DROPPED = 'Retirado/a: ya no está en la planilla'
-const CHOOSE_BACKUP = 'Elige dónde se guarda la copia de seguridad de cada noche.'
+const CHOOSE_BACKUP = 'Elige dónde se guarda la copia de seguridad diaria.'
 const NO_BACKUP_DISK = 'Ningún disco del servidor tiene espacio suficiente para la copia de seguridad. Libera espacio o '
 	+ 'conecta otro disco y vuelve a abrir «Almacenamiento».'
 const NO_FILES_DISK = 'Ningún disco del servidor tiene espacio suficiente para los archivos del personal. Libera '
@@ -30,7 +30,7 @@ const SAME_DISK = 'La copia de seguridad queda en el mismo disco que los archivo
  * @param place
  */
 function KEPT_BACKUP(place) {
-	return `La actualización mantiene la copia de seguridad de cada noche en ${place}, donde AIO `
+	return `La actualización mantiene la copia de seguridad diaria en ${place}, donde AIO `
 		+ 'la guarda; su destino se cambia en la página de AIO, como explica el manual.'
 }
 const AI = 'Instala el motor de IA en este servidor con el modelo que se ajuste a este servidor, el modelo de voz '
@@ -646,7 +646,7 @@ async function testRemote() {
 	status('ssh-status', 'Probando el otro computador…')
 	try {
 		showStorage(await api('POST', '/api/storage', { backups: { ssh } }))
-		status('ssh-status', 'El otro computador responde: la copia de seguridad de cada noche irá allí.')
+		status('ssh-status', 'El otro computador responde: la copia de seguridad diaria irá allí.')
 	} catch (e) {
 		if (e.answer?.key) {
 			showKey(e.answer.key)
@@ -676,12 +676,12 @@ function backupPlace(storage) {
 	const place = !storage.backups
 		? 'Aún sin elegir: se elige en «Almacenamiento».'
 		: storage.backups.kept
-			? `Cada noche, en ${storage.backups.kept}, donde AIO la guarda.`
+			? `Cada día, en ${storage.backups.kept}, donde AIO la guarda.`
 			: storage.backups.folder
-				? `Cada noche, en la carpeta ${storage.folder} del servidor.`
+				? `Cada día, en la carpeta ${storage.folder} del servidor.`
 				: ssh
-					? `Cada noche, en el otro computador ${ssh.host}, carpeta ${ssh.folder} del usuario ${ssh.user}.`
-					: `Cada noche, en el disco ${diskName(byId(storage.backups.disk))}.`
+					? `Cada día, en el otro computador ${ssh.host}, carpeta ${ssh.folder} del usuario ${ssh.user}.`
+					: `Cada día, en el disco ${diskName(byId(storage.backups.disk))}.`
 	return storage.same_disk ? `${place} ${SAME_DISK}` : place
 }
 
@@ -897,7 +897,7 @@ async function revisar() {
 		$('summary-centre').textContent = `${centre.name} (${centre.comuna}, ${centre.region})`
 		$('summary-address').textContent = `https://${address.name}`
 		$('summary-copy').textContent = restored
-			? `La del ${moment(state.restore.time)}, con sus archivos, equipos, personas, cuentas y aplicaciones.`
+			? `La del ${moment(state.restore.time)}, con sus archivos, equipos, personas, cuentas y aplicaciones. ${state.restore.notice || ''}`
 			: ''
 		$('summary-teams').replaceChildren(...(state.teams.length
 			? state.teams.map((team) => element('li', team.name))
