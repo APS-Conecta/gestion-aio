@@ -6,7 +6,7 @@
 # says whether the suite, its address, its disks and its last backup are well, and offers a restart when something is
 # down, or, after an update that broke the suite, the way back to the release before it (go-back.sh). A change to the
 # suite goes through the mastercontainer, as AIO's own night makes it; the way back also replaces its data and the
-# mastercontainer itself, and only «disco», which prepares a disk for the backups, reaches the server itself (on_server).
+# mastercontainer itself, and only «disco», which prepares a disk for the backups, reaches the server itself (on-server.sh).
 # «abrir» opens AIO's page to the server's network for a while, from a container of its own.
 set -euo pipefail
 HOST=/host
@@ -232,25 +232,13 @@ diagnose() {
   fi
 }
 
-# disk.py on the server itself, in its first process's mount namespace and with its own Python: a container of this image
-# that lives for one command has the rights over the server that mounting and formatting take, and this one never does.
-# The files go through a pipe to a folder in the server's memory, gone when the command ends.
-on_server() { # <disk.py's command> [<its arguments>]
-  local image
-  image="$(docker inspect -f '{{.Image}}' "$COMMAND")" || return
-  # shellcheck disable=SC2016 # expands in that container and on the server
-  docker run --rm --pull never --no-healthcheck --network none --name "$DISK" --privileged --pid host \
-    --entrypoint sh "$image" -c 'tar -C /aps -c command provisionador bootstrap | APS_IMAGE="/proc/$$/root" nsenter -t 1 -m -- sh -c '\''
-      folder="$(mktemp -d /run/aps-conecta.XXXXXX)" || exit 10
-      trap "rm -rf $folder" EXIT
-      tar -C "$folder" -x && python3 -I -B "$folder/command/disk.py" "$@"'\'' sh "$@"' sh "$@" < /dev/null
-}
+on_server() { /aps/on-server.sh disk.py "$@" < /dev/null; } # <disk.py's command> [<its arguments>]
 
 prepare_disk() {
   local name shown how mark code=0
   refuse_unless_free
   up "$MASTER" || refuse "El contenedor maestro $(fault "$MASTER"). Ejecuta primero: sudo aps-conecta"
-  ! up "$DISK" || refuse "Este comando ya está preparando un disco. Espera a que termine."
+  ! up "$DISK" || refuse "Este servidor ya está preparando un disco o probando un destino para las copias. Espera a que termine."
   shown="$(on_server list)" || refuse "${shown:-$DISKS_UNREAD}"
   [ -n "$shown" ] \
     || refuse "No hay un disco libre para las copias. Conecta uno y vuelve a ejecutar: sudo aps-conecta disco"
