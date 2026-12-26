@@ -603,6 +603,8 @@ with open("/opt/speech/chilean-question.wav", "rb") as file:
             *("run", "--rm", "--network", "none", "--memory", MEMORY),
             *("--env", "VK_LOADER_DRIVERS_SELECT=lvp*"),
             *("--env", "GGML_VK_VISIBLE_DEVICES=0"),
+            # with vectors of 128 bits, arm64's default, Mesa's software driver crashes on this model, on amd64 too
+            *("--env", "LP_NATIVE_VECTOR_WIDTH=256"),
             *("--entrypoint", "python3", IMAGE, "-c", script),
         ).splitlines()
         self.assertIn("llvmpipe", name)
