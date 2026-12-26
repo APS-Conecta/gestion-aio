@@ -339,8 +339,9 @@ def person(user, display_name, *groups):
     `groups`; its password."""
     password = os.environ["TEST_PASSWORD"]
     machine(
+        # occ says a refusal on its standard output, and a failed command shows its standard error.
         f"{NEXTCLOUD} sh -c 'read -r OC_PASS && export OC_PASS && "
-        f'php occ user:add --password-from-env --display-name "{display_name}" {user}\'',
+        f'php occ user:add --password-from-env --display-name "{display_name}" {user} >&2\'',
         stdin=f"{password}\n",
     )
     for group in groups:
