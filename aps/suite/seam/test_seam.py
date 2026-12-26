@@ -24,6 +24,7 @@ import xml.etree.ElementTree as ET
 from contextlib import contextmanager, suppress
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
+from urllib.parse import quote, unquote
 
 from playwright.sync_api import TimeoutError as NoAnswer
 from playwright.sync_api import expect, sync_playwright
@@ -340,16 +341,27 @@ class Seam(unittest.TestCase):
     @classmethod
     def ocs(cls, user, path, *request):
         """The status and parsed body the OCS API answers `user` at `path`, a GET unless `request`, curl's options, says
-        otherwise; the login goes in on curl's stdin."""
+        otherwise."""
+        status, body = cls.curl(
+            user,
+            f"{OCS}{path}?format=json",
+            "--header",
+            "OCS-APIRequest: true",
+            *request,
+        )
+        return status, json.loads(body)["ocs"]["data"] if body else None
+
+    @classmethod
+    def curl(cls, user, url, *options):
+        """The status and body Nextcloud answers `user` at `url`; the login goes in on curl's stdin."""
         login = f'user = "{user}:{cls.passwords[user]}"\n'
         out = docker(
             "exec", "--interactive", cls.name, "curl", "--silent", "--config", "-",
-            "--header", "OCS-APIRequest: true", "--write-out", "\n%{http_code}",
-            *request, f"{OCS}{path}?format=json",
+            "--write-out", "\n%{http_code}", *options, url,
             stdin=login,
         )  # fmt: skip
         body, status = out.rsplit("\n", 1)
-        return int(status), json.loads(body)["ocs"]["data"] if body else None
+        return int(status), body
 
     @classmethod
     def staff(cls, *options):
@@ -1940,14 +1952,7 @@ class PlaceSeam(BrowserSeam):
 
     def section_status(self, user):
         """The status Nextcloud answers `user` with at the section's own address."""
-        return int(
-            docker(
-                "exec", "--interactive", self.name, "curl", "--silent", "--config", "-",
-                "--output", "/dev/null", "--write-out", "%{http_code}",
-                "http://localhost/index.php/settings/admin/aps_suite",
-                stdin=f'user = "{user}:{self.passwords[user]}"\n',
-            )
-        )  # fmt: skip
+        return self.curl(user, "http://localhost/index.php/settings/admin/aps_suite")[0]
 
     def test_an_administrator_pauses_and_resumes_the_updates_on_the_page(self):
         with self.stand_in():
@@ -2050,8 +2055,8 @@ JOB = "OCA\\ApsSuite\\BackgroundJob\\IndexTeamFolders"
 FAILED = "Error while running background job"  # what Nextcloud's log says of a job that throws
 
 
-class TeamFolderSearchSeam(Seam):
-    """The index of the team folders' documents, with the store's Groupfolders and the stand-in for full-text search."""
+class TeamFoldersSeam(Seam):
+    """A test class whose instance has the store's Groupfolders, each test from no folder."""
 
     @classmethod
     def setUpClass(cls):
@@ -2061,10 +2066,18 @@ class TeamFolderSearchSeam(Seam):
         cls.occ("app:install", "groupfolders")
 
     def setUp(self):
-        """A server as an earlier release left it: a folder that a group works in, and the option saved as off."""
         super().setUp()
         docker("exec", self.name, "rm", "-rf", "data/__groupfolders")
-        self.occ("app:enable", SEARCH_APP, "groupfolders")
+        self.occ("app:enable", "groupfolders")
+
+
+class TeamFolderSearchSeam(TeamFoldersSeam):
+    """The index of the team folders' documents, with the stand-in for full-text search."""
+
+    def setUp(self):
+        """A server as an earlier release left it: a folder that a group works in, and the option saved as off."""
+        super().setUp()
+        self.occ("app:enable", SEARCH_APP)
         self.occ("config:app:set", FILES_PROVIDER, "installed_version", "--value=1.0.0")
         self.folders(False)
         self.occ("group:add", "norte")
@@ -2131,6 +2144,102 @@ class TeamFolderSearchSeam(Seam):
         self.folders(False)
         self.release()
         self.assert_held({TEAM_FOLDERS: False})
+
+
+HR_FOLDER = "Unidades/Recursos Humanos"
+DIRECTION = "Unidades/Dirección"
+SECRETARY = "role-secretario-direccion"
+HR = "role-recursos-humanos"
+MANAGE = 31  # Groupfolders' permission bits to read, write, delete and share
+EVERY_PERMISSION = ("write", "delete", "share")
+
+
+class HrFolderSeam(TeamFoldersSeam):
+    """The step that takes the folder of «Recursos Humanos» from the Secretario/a de Dirección, once."""
+
+    def setUp(self):
+        """A server an earlier release installed: that cargo has every permission in both folders. The app keeps HR's
+        cargo and an Overview group in its own, and an administrator let another group write there."""
+        super().setUp()
+        for group in (SECRETARY, HR, "cat-jefaturas", "norte"):
+            self.occ("group:add", group)
+        self.folders = {
+            mount: self.occ("groupfolders:create", mount).strip()
+            for mount in (HR_FOLDER, DIRECTION)
+        }
+        for mount in self.folders:
+            self.grant(SECRETARY, *EVERY_PERMISSION, mount=mount)
+        self.grant(HR, *EVERY_PERMISSION)
+        self.grant("cat-jefaturas", "read")
+        self.grant("norte", "write")
+
+    def grant(self, group, *words, mount=HR_FOLDER):
+        self.occ("groupfolders:group", self.folders[mount], group, *words)
+
+    def grants(self):
+        """Each folder's groups with their permissions, by mount point."""
+        return {
+            folder["mountPoint"]: folder["groups_list"]
+            for folder in json.loads(self.occ("groupfolders:list", "--output=json"))
+        }
+
+    def assert_secretary(self, permissions):
+        """That cargo holds `permissions` in the folder of «Recursos Humanos», and every other grant is as it was."""
+        held = {HR: MANAGE, "cat-jefaturas": 1, "norte": 7}
+        if permissions:
+            held[SECRETARY] = permissions
+        self.assertEqual(
+            {HR_FOLDER: held, DIRECTION: {SECRETARY: MANAGE}}, self.grants()
+        )
+
+    def listed(self, user, path):
+        """The status a WebDAV listing of `path` in the person's files answers, and the names in it."""
+        status, body = self.curl(
+            user, f"http://localhost/remote.php/dav/files/{user}/{quote(path)}",
+            "--request", "PROPFIND", "--header", "Depth: 1",
+        )  # fmt: skip
+        hrefs = [href.text for href in ET.fromstring(body).iter("{DAV:}href")]
+        return status, {unquote(href).rstrip("/").split("/")[-1] for href in hrefs[1:]}
+
+    def test_an_update_takes_the_folder_from_that_cargo_alone(self):
+        secretary = self.staff(f"--group={SECRETARY}")
+        both = self.staff(f"--group={SECRETARY}", f"--group={HR}")
+        self.release()
+        self.assert_secretary(None)
+        for user, sees, opens in (
+            (secretary, {"Dirección"}, 404),
+            (both, {"Dirección", "Recursos Humanos"}, 207),
+        ):
+            # Nextcloud makes the folder that holds the team folders as the person opens their files.
+            self.assertIn("Unidades", self.listed(user, "")[1])
+            self.assertEqual((207, sees), self.listed(user, "Unidades"))
+            self.assertEqual(opens, self.listed(user, HR_FOLDER)[0])
+
+    def test_the_one_command_takes_the_folder_from_that_cargo_too(self):
+        self.occ("aps_suite:steps")
+        self.assert_secretary(None)
+
+    def test_an_administrator_who_gives_the_folder_back_later_keeps_it_so(self):
+        self.release()
+        self.grant(SECRETARY, *EVERY_PERMISSION)
+        self.release()
+        self.occ("aps_suite:steps")
+        self.assert_secretary(MANAGE)
+
+    def test_a_read_only_grant_which_the_install_never_gave_stays(self):
+        # As the app leaves a cargo that an administrator picked as an Overview group.
+        self.grant(SECRETARY, "read")
+        self.release()
+        self.assert_secretary(1)
+
+    def test_the_step_waits_for_groupfolders(self):
+        self.occ("app:disable", "groupfolders")
+        self.release()
+        self.assertEqual("[]", self.occ("config:app:get", APP, "failed").strip())
+        self.occ("app:enable", "groupfolders")
+        self.assert_secretary(MANAGE)
+        self.release()
+        self.assert_secretary(None)
 
 
 FAILED_STEP_AGAIN = "La suite vuelve a intentarlo en su próxima actualización."

@@ -3454,9 +3454,13 @@ UNITS_AND_INTRANET = {
 HR_APP = "recursos_humanos"
 IA_APP = "ia"  # «IA»'s app, which its step installs after the connector, off the Suite manifest
 HR_FOLDER = "Unidades/Recursos Humanos"  # «IA» knows «Recursos Humanos»'s folder by this exact mount point
-# The groups the install gives «Recursos Humanos»'s folder: HR's cargo group and the directorate, each with every
-# permission.
-HR_GRANTS = {**DIRECTORATE, "role-recursos-humanos": MANAGE}
+# The groups the install gives «Recursos Humanos»'s folder, each with every permission: HR's cargo group, the Director/a
+# and the Subdirector/a.
+HR_GRANTS = {
+    "role-director-cesfam": MANAGE,
+    "role-subdirector-jefe-tecnico": MANAGE,
+    "role-recursos-humanos": MANAGE,
+}
 # The groups «Recursos Humanos» keeps on its folder once it rewrites the Record sheet: HR's cargo group with every
 # permission and an Overview group, here the Jefaturas, read-only.
 APP_KEPT = {"role-recursos-humanos": MANAGE, "cat-jefaturas": 1}
@@ -3985,20 +3989,33 @@ class Equipos(InstallTest):
             {user: self.suite.users[user]["password"] for user in CARGO}, first
         )
 
-    def test_instalar_with_recursos_humanos_gives_its_folder_to_hr_and_the_directorate_alone(
+    def test_instalar_with_recursos_humanos_gives_its_folder_to_hr_the_director_and_the_subdirector_alone(
         self,
     ):
-        """Only the Recursos Humanos cargo and the directorate's three cargos manage Unidades/Recursos Humanos, so
-        nobody else sees it; an install without the app has no such folder
+        """Only the Recursos Humanos cargo, the Director/a and the Subdirector/a manage Unidades/Recursos Humanos, so
+        nobody else sees it, the Secretario/a de Dirección included; an install without the app has no such folder
         (test_instalar_creates_no_team_group_and_each_folder_grants_exactly_its_groups)."""
         self.claim()
         self.teams(**TEAMS)
+        rosa = "rosa.diaz;Rosa;Díaz;;Secretario/a de Dirección;;sí"
+        self.assertEqual(
+            self.browser.request("POST", "/api/people", csv_file(spreadsheet(rosa)))[1][
+                "errors"
+            ],
+            [],
+        )
         self.install(optional=[HR_APP])
         self.until("done")
         self.assertEqual(
             {mount: folder["groups"] for mount, folder in self.folders().items()},
             {**FOLDERS, HR_FOLDER: HR_GRANTS},
         )
+        # Rosa holds no group the folder is given to until somebody gives her HR's cargo too.
+        given = self.folders()[HR_FOLDER]["groups"].keys()
+        self.assertIn("role-secretario-direccion", self.member_of("rosa.diaz"))
+        self.assertEqual(self.member_of("rosa.diaz") & given, set())
+        self.suite.occ("group:adduser", "role-recursos-humanos", "rosa.diaz")
+        self.assertEqual(self.member_of("rosa.diaz") & given, {"role-recursos-humanos"})
 
     def test_the_end_of_install_check_leaves_the_recursos_humanos_folders_groups_to_the_app(
         self,
