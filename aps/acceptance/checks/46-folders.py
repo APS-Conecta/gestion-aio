@@ -6,11 +6,11 @@ name with the first password the passwords file lists for each: a person the spr
 no directorate cargo writes and deletes a file in a sector's, a program's, each declared unidad's and the Intranet's
 folder, and
 finds neither Dirección nor Subdirección in their files, nor Recursos Humanos when «Recursos Humanos» was ticked on
-«Revisar»; the Secretario/a de Dirección sees each of them and writes and deletes a file in each. With «Recursos
-Humanos» ticked, a staff member occ gives the Recursos Humanos cargo, with the run's test password, sees Recursos
-Humanos, but neither Dirección nor Subdirección, and writes and deletes a file in it. With «Estadística» ticked, the
-person the spreadsheet loaded sees the folder REM and cannot write in it, and SOME's jefatura writes and deletes a file
-in it. The passwords are masked in the log, never printed."""
+«Revisar»; the Secretario/a de Dirección sees Dirección and Subdirección alone of them and writes and deletes a file in
+each. With «Recursos Humanos» ticked, a staff member occ gives the Recursos Humanos cargo, with the run's test password,
+sees Recursos Humanos, but neither Dirección nor Subdirección, and writes and deletes a file in it. With «Estadística»
+ticked, the person the spreadsheet loaded sees the folder REM and cannot write in it, and SOME's jefatura writes and
+deletes a file in it. The passwords are masked in the log, never printed."""
 
 import json
 import sys
@@ -134,11 +134,13 @@ wrong += [
 seen = units(person)
 if seen & restricted or seen != set(unit_names):
     wrong.append(f"{person} does not see exactly the declared unidades in Unidades")
-if not restricted <= units(secretary):
-    wrong.append(f"{secretary} does not see {', '.join(sorted(restricted))}")
+if units(secretary) & restricted != set(teams.PRIVATE):
+    wrong.append(
+        f"{secretary} does not see exactly {', '.join(teams.PRIVATE)} of {', '.join(sorted(restricted))}"
+    )
 wrong += [
     f"{secretary} does not write in Unidades/{unit}"
-    for unit in sorted(restricted)
+    for unit in teams.PRIVATE
     if not writes(secretary, f"Unidades/{unit}")
 ]
 if apps:
@@ -175,7 +177,8 @@ if wrong:
     sys.exit("\n".join(wrong))
 print(
     f"{person} writes in a sector, a program, the declared unidades and the {MOUNT} and does not see "
-    f"{' or '.join(sorted(restricted))}; {secretary} sees and writes in each"
+    f"{' or '.join(sorted(restricted))}; {secretary} sees and writes in "
+    f"{' and '.join(teams.PRIVATE)} alone of them"
     + (
         f"; {HR_OFFICER[0]} sees and writes in {', '.join(apps)} alone of them"
         if apps
