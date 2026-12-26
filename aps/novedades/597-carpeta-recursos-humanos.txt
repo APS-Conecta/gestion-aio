@@ -1,0 +1,1 @@
+Administración: El cargo Secretario/a de Dirección ya no tiene acceso a la carpeta «Recursos Humanos», salvo que la persona tenga además un cargo que sí lo tiene. La suite quita ese permiso una sola vez, al actualizarse: si después se lo das de nuevo en «Carpetas de equipo», se mantiene.
