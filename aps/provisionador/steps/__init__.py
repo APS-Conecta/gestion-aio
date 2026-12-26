@@ -33,8 +33,7 @@ Spanish line, never a secret nor what occ or AIO printed, to the install's log. 
 suite_steps step calls at the first install over a restored copy, stores the copy's teams and optional apps as this
 server's: the steps after it read those in `teams` and `optional`. A new step is a new module: no other file lists the
 steps.
-A step that configures an app gets it through `steps.apps.ensure`, a manifest app by its id and one outside the manifest
-(«IA»'s connector and app) by its record: that orders the step after its app, never NEEDS "apps". A step that sets what
+A step that configures an app of the manifest needs `suite_steps`, which installs them. A step that sets what
 administrators may change after «Listo» answers its check through `record`, which keeps what the step set once the
 check is clean, and asks `kept` what an upgrade or a restored copy leaves of the rest; a step whose one setting AIO's
 page owns after «Listo» reads it from the suite at an upgrade instead.

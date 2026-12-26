@@ -15,8 +15,8 @@ from steps.backups import BACKUP_TIME, BACKUP_WINDOW_END
 
 # A green run's span from the queue's turn to the job's end: 46 min (run 51726643291) and 51 min (run 51708947027) in
 # December 2026, before 94-disk, whose one more night takes 3 to 5, and 92-maintenance's two nights without Nextcloud,
-# about 20; the next whole five minutes.
-SPAN_MINUTES = 80
+# about 20: 80. Then 18-go-back, with the night that fails and the night after, 45 at most by estimate (#422).
+SPAN_MINUTES = 125
 DAY = 24 * 60
 
 

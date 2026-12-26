@@ -1,0 +1,72 @@
+#!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2026 APS Conecta
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""The restore run's first server when an older release installed it (run.sh restore <older-release>), right after that
+release's own back-up.py. The staff member puts a file in their sector's shared folder and an event in their calendar,
+so the copy holds data of the apps, and AIO's backup, as that release makes it, leaves one more archive in the runner's
+repository. The notes then name that archive, how many there are, the accounts and where the data is."""
+
+import json
+import sys
+from pathlib import Path
+from urllib.parse import quote
+
+REPO = Path(__file__).resolve().parents[3]
+sys.path[:0] = [str(REPO / "aps" / "acceptance"), str(REPO / "aps" / "provisionador")]
+import notes
+from browser import (
+    NIGHT,
+    backup_archives,
+    first_password,
+    machine,
+    occ,
+    provisionador_file,
+)
+from steps.passwords import FILE
+
+NOTE = "Acta del sector guardada antes de la restauración."
+EVENT = "SUMMARY:Reunión anterior a la restauración"
+CALENDAR = f"""BEGIN:VCALENDAR
+VERSION:2.0
+PRODID:-//APS Conecta//Acceptance//ES
+BEGIN:VEVENT
+UID:antes-de-la-restauracion
+DTSTAMP:20261103T120000Z
+DTSTART:20261104T120000Z
+DTEND:20261104T130000Z
+{EVENT}
+END:VEVENT
+END:VCALENDAR
+""".replace("\n", "\r\n")
+
+kept = notes.read()
+user = kept["user"]
+password = first_password(provisionador_file(FILE), user) or sys.exit(
+    f"the passwords file does not list {user}"
+)
+folder = f"files/{user}/{quote('Sectores/Sector Norte')}"  # as the wizard's checks declare it (wizard.py)
+data = {}
+for path, text, mark in (
+    (f"{folder}/{quote('Acta del sector.txt')}", NOTE, NOTE),
+    (f"calendars/{user}/personal/antes-de-la-restauracion.ics", CALENDAR, EVENT),
+):
+    status, _ = notes.dav(kept, password, "PUT", path, text.encode())
+    if status not in (201, 204):  # 204: a retry of a PUT that was stored
+        sys.exit(f"{user} does not save {path}: HTTP {status}")
+    data[path] = mark
+users = sorted(json.loads(occ("user:list --output=json")))
+
+machine(NIGHT)
+archives = backup_archives()
+if len(archives) != 2 or archives[-1] == kept["archive"]:
+    sys.exit(f"after the second backup AIO lists these copies: {archives}")
+notes.keep(
+    {
+        **kept,
+        "archive": archives[-1],
+        "copies": len(archives),
+        "users": users,
+        "data": data,
+    }
+)
+print(f"{user}'s data in the apps and {len(users)} accounts are in {archives[-1]}")
