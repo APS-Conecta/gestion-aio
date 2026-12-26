@@ -530,7 +530,12 @@ jobs:
         run: aps/name-service/queue.sh give certificate
 
   acceptance:
-    name: Clean-machine acceptance
+    name: Clean-machine acceptance${{ matrix.half == 'nights' && ' of the nights' || '' }}
+    # A test build has two machines at once. A release runs both halves on one: a second would take one more certificate.
+    strategy:
+      fail-fast: false
+      matrix:
+        half: ${{ fromJSON(inputs.version == '' && '["suite", "nights"]' || '[""]') }}
     needs: [images, release]
     permissions:
       contents: read
@@ -539,6 +544,7 @@ jobs:
     uses: ./.github/workflows/aps-acceptance.yml
     with:
       tag: ${{ needs.images.outputs.tag }}
+      half: ${{ matrix.half }}
     secrets:
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
 
