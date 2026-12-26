@@ -15,14 +15,22 @@
     <namespace>ApsSuite</namespace>
     <category>organization</category>
     <bugs>https://github.com/APS-Conecta/gestion-aio/issues</bugs>
+    <background-jobs>
+        <job>OCA\ApsSuite\BackgroundJob\UpdateStoreApps</job>
+    </background-jobs>
     <repair-steps>
         <post-migration>
             <step>OCA\ApsSuite\Migration\Steps</step>
+            <step>OCA\ApsSuite\NoteUpdate</step>
         </post-migration>
     </repair-steps>
     <commands>
         <command>OCA\ApsSuite\Command\RunSteps</command>
     </commands>
+    <settings>
+        <admin>OCA\ApsSuite\Settings\Admin</admin>
+        <admin-section>OCA\ApsSuite\Settings\Section</admin-section>
+    </settings>
     <dependencies>
         <nextcloud min-version="34" max-version="34"/>
     </dependencies>

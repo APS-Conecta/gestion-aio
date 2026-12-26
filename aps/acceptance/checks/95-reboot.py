@@ -19,8 +19,9 @@ answers a fresh Review and the interrupted Edition finishes and is published onc
 that only a graphics card runs when the machine reboots: by itself the server puts E2B in its place and tells the
 administrators once. An upgrade below the minimum
 server «IA» needs kept «IA local» as the previous release ran it — the connector, with no «IA» installed — and «IA»'s
-part of this check rests, nothing asking for «IA»'s admin settings. It runs last: the reboot ends hardware.sh's
-sampler, whose peaks cover every stage before it."""
+part of this check rests, nothing asking for «IA»'s admin settings. Only 96-lost-card, which reads AIO's page as the
+reboot leaves it, and then 18-go-back run after it: the reboot ends hardware.sh's sampler, whose peaks cover every stage
+before it."""
 
 import json
 import os
@@ -39,8 +40,8 @@ from browser import (
     NIGHT,
     SHEET,
     aio_config,
-    aio_file,
     as_person,
+    backup_archives,
     data_folder,
     failed_mark,
     hardware,
@@ -53,12 +54,10 @@ from browser import (
 from steps.local_ai import APP, E2B, MINIMUM_SERVER_GIB, MODELS, REFITTED
 from suite import OLLAMA_API, threaded
 
-from command import answers_at, open_page
+from command import answers_at, boot_id, open_page, rebooted, until
 
 USER, FILE = "prueba.reinicio", "reinicio.txt"
 BODY = b"Guardado antes de reiniciar el servidor.\n"
-BACK = 15 * 60  # seconds the machine, then the suite, may take to answer again
-BOOT_ID = "/proc/sys/kernel/random/boot_id"  # new at every boot
 RECORDINGS = "ia-grabaciones"  # «IA»'s Recordings account, whose home the backup skips
 PIECE = (
     "files/1/1.wav",
@@ -107,27 +106,6 @@ def stored():
         return False
 
 
-def rebooted():
-    """Whether the machine runs a new boot, not the one before the reboot, and its Docker answers."""
-    answer = subprocess.run(
-        [os.environ["MACHINE"], f"cat {BOOT_ID} && sudo docker info > /dev/null"],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    return answer.returncode == 0 and answer.stdout.strip() != boot
-
-
-def until(answers, what):
-    deadline = time.monotonic() + BACK
-    while not answers():
-        if time.monotonic() > deadline:
-            sys.exit(
-                f"{what} did not come back within {BACK // 60} minutes of the reboot"
-            )
-        time.sleep(10)
-
-
 def model_in_use():
     """The Model the connector names."""
     return occ(f"config:app:get {APP} default_completion_model_id").strip()
@@ -163,16 +141,11 @@ print(
     f"running AIO's backup to {destination}, as its nightly job does, then starting the suite again"
 )
 machine(NIGHT)
-# AIO's archive list, written after each borg run: "<date>_<time>-nextcloud-aio,<when>" per suite archive
-archives = [
-    line
-    for line in aio_file("backup_archives.list").splitlines()
-    if "-nextcloud-aio," in line
-]
+archives = backup_archives()
 machine(f"sudo test -f {destination}/borg/config")
 if not archives:
     sys.exit(f"AIO's backup to {destination} left no archive")
-archive = archives[-1].split(",")[0]
+archive = archives[-1]
 print(
     f"AIO's backup left the archive {archive} in the Borg repository at {destination}/borg"
 )
@@ -316,7 +289,7 @@ if not answers_at(opened):
     sys.exit("«sudo aps-conecta abrir» left nothing that answers before the reboot")
 if not (mark := failed_mark()):
     sys.exit("92-maintenance left no mark of a release that failed on the server")
-boot = machine(f"cat {BOOT_ID}").strip()
+boot = boot_id()
 machine(f"sudo test -f {folder}/{USER}/files/{FILE}")
 print(
     f"{FILE} lies in AIO's data folder {folder}, on {held[0]} mounted at {held[1]}; rebooting"
@@ -325,7 +298,7 @@ print(
 subprocess.run(
     [os.environ["MACHINE"], "sudo systemctl reboot"], capture_output=True, check=False
 )
-until(rebooted, "The machine, rebooted, with Docker,")
+until(lambda: rebooted(boot), "The machine, rebooted, with Docker,")
 now = data_folder()
 if now != (folder, held):
     sys.exit(

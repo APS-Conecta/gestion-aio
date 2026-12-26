@@ -5,7 +5,7 @@
 
 # 7. Updates follow AIO's channel
 
-Accepted, 2026-12-23 (spec #302, ticket #338).
+Accepted, 2026-12-23 (spec #302, ticket #338). Amended 2026-12-25 (spec #408, ticket #422): the one way back.
 
 ## Context
 
@@ -23,19 +23,27 @@ that shares its id. AIO already runs a nightly job: backup, master container upd
 - The Suite app owns the suite's Nextcloud settings in versioned steps. A step changes a setting only while it holds the
   value the suite set before; a repair step after every update sets the short [Safety list](../../CONTEXT.md) again
   (antivirus, audit log, no «Recordarme», the APS brand). AIO's nightly backup is not on it: with its token the Suite
-  app can only read AIO's settings.
+  app can only read AIO's settings. One step is an exception: `0015-team-folder-search` turns on the search of the team
+  folders' documents once, even where it is saved as off, because the provider's settings page saves every option with
+  the one changed. An administrator who turns it off afterwards keeps it off.
 - A nightly release run publishes «Latest» only when every check passes. `stable` moves one day later, or the same night
   when the owner marks the release urgent, and never moves back: a release found bad after it moved is followed by an
   urgent fix.
 - Only the release workflow, in a protected environment, moves `stable`.
+- One exception goes back, on one server and never on the channel: after an update that left the suite down,
+  `sudo aps-conecta` restores the whole data of the backup made just before that update together with the images of the
+  release that made it, never one without the other. It needs both on the server and the centre's name typed. The
+  server then skips the release that failed until the channel names a newer one.
 - The Suite manifest and the lock file are replaced by the pin file and the image, and go at the end of the port.
 
 ## Considered Options
 
 - Our own update engine on the host (the host timers and the one command rerun): rejected. It needs a person, duplicates
   what AIO's job does, and cannot keep an administrator's changes.
-- Moving `stable` back to an older release: rejected. A server cannot go back to older images than the ones it runs, so
-  the fix goes forward.
+- Moving `stable` back to an older release: rejected. A server cannot go back to older images over the data a newer
+  release changed, so the fix goes forward.
+- Going back by the images alone, or by the data alone: rejected for the same reason. Older images may not read the
+  data, and the failed release would change the restored data in the same way.
 
 ## Consequences
 

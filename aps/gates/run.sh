@@ -18,7 +18,7 @@ python3 -I aps/gates/ci-queue.py
 python3 -I aps/gates/test-establishments.py
 python3 -I aps/gates/tunnel-recipe.py
 python3 -I aps/gates/maintenance_window.py
-python3 -I aps/gates/pins.py
+aps/release/retry-refused.sh python3 -I aps/gates/pins.py
 aps/release/retry-refused.sh python3 -I aps/gates/store.py
 aps/gates/style.sh
 python3 -I aps/provisionador/deis.py slugs > /dev/null

@@ -3,14 +3,14 @@
 """Store gate: the store never offers the id of an own or fork app above the release the pin file pins, for the
 Nextcloud version the release's thin image runs.
 
-An own or fork app moves only with an APS's signed App release: the Provisionador's nightly update-apps asks
-Nextcloud to update the manifest's store apps alone (issue #152, the ruling of #200), but AIO's Nextcloud
-entrypoint still runs `occ app:update --all` on Saturdays, and Nextcloud replaces any app whose id the store
+An own or fork app moves only with an APS's signed App release: the suite app's nightly job updates the store's apps
+and leaves ours alone (aps/suite/lib/BackgroundJob/UpdateStoreApps.php), but AIO's Nextcloud entrypoint runs `occ
+app:update --all` when it moves Nextcloud to a newer version, and Nextcloud replaces any app whose id the store
 offers above the version installed, wherever that copy came from. So this gate asks the app store for the id of
 each app the pin file (aps/pins.json) pins — reading a release by the platform's lower bound alone, no nightly,
 no pre-release; the PHP version spec and the release channel are deliberately ignored, erring toward alarm — and
 fails while the store's newest stands above the pinned release, naming both: release the app above it before
-any Saturday update installs the store's copy. It runs on every PR and nightly (aps-gates.yml), for upstream can
+an update of Nextcloud installs the store's copy. It runs on every PR and nightly (aps-gates.yml), for upstream can
 publish at any time.
 """
 
@@ -19,9 +19,11 @@ import http.client
 import json
 import re
 import sys
-import urllib.error
 import urllib.request
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "release"))
+from ask_again import ask_again
 
 MANIFEST = "aps/provisionador/apps.json"
 IMAGE = "aps/images/nextcloud/Dockerfile"
@@ -36,19 +38,13 @@ class Unanswered(Exception):
 
 
 def ask(url, service):
-    """What `service` serves at the URL; a failure names the service, which «did not answer» when it refused or dropped
-    the request: aps/release/retry-refused.sh asks again on those words."""
+    """What `service` serves at the URL; a failure names the service."""
     request = urllib.request.Request(url, headers={"User-Agent": "aps-conecta-gestion"})
     try:
         with urllib.request.urlopen(request, timeout=60) as response:
             return response.read()
     except (OSError, http.client.HTTPException) as error:
-        final = (
-            isinstance(error, urllib.error.HTTPError)
-            and error.code < 500
-            and error.code != 429
-        )
-        said = "answered" if final else "did not answer"
+        said = "did not answer" if ask_again(error) else "answered"
         raise Unanswered(f"{service} {said}: {error}") from error
 
 

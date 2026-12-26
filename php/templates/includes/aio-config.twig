@@ -29,7 +29,9 @@
     <p>APS Conecta Gestión tiene configurado un tiempo máximo de {{ nextcloud_max_time }} segundos (importante para subir archivos grandes). Consulta la <a target="_blank" href="https://github.com/nextcloud/all-in-one#how-to-adjust-the-max-execution-time-for-nextcloud">documentación de NEXTCLOUD_MAX_TIME</a> para cambiarlo.</p>
 
     <p>
-        {% if is_dri_device_enabled == true and is_nvidia_gpu_enabled == true %}
+        {% if runs_without_card == true %}
+            La suite funciona sin la tarjeta gráfica del servidor, porque no pudo usarla al iniciar. Revisa que la tarjeta siga conectada y que su controlador esté instalado; si es NVIDIA, también el NVIDIA Container Toolkit. Después, detén e inicia los contenedores.
+        {% elseif is_dri_device_enabled == true and is_nvidia_gpu_enabled == true %}
             La aceleración por hardware está activada con el dispositivo /dev/dri y el runtime de Nvidia.
         {% elseif is_dri_device_enabled == true %}
             La aceleración por hardware está activada con el dispositivo /dev/dri.
