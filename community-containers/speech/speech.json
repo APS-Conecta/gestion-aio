@@ -11,7 +11,11 @@
             "secrets": [
                 "SPEECH_MEMORY_LIMIT"
             ],
-            "memory_limit": "%SPEECH_MEMORY_LIMIT%"
+            "memory_limit": "%SPEECH_MEMORY_LIMIT%",
+            "devices": [
+                "/dev/dri"
+            ],
+            "enable_nvidia_gpu": true
         }
     ]
 }

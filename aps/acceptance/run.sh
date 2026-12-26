@@ -67,9 +67,10 @@
 #   KEPT           on the upgrade path only, a JSON file of where the previous release keeps the suite's data
 #                  (browser.py's layout), as it stood before the upgrade: 18-upgrade finds it unchanged after the night
 #   JOB       the workflow's job (acceptance, nights, restore, restore-older), which names a test build's centre (centre.py)
-#   RESTORE_ENCRYPTION, RESTORE_PASSWORD
+#   RESTORE_ENCRYPTION, RESTORE_PASSWORD, RESTORE_STAFF, RESTORE_STAFF_PASSWORD
 #                  on the restore path only, for the later servers' checks: the first server's backup encryption
-#                  password and the first password of the staff member whose file comes back, held in run.sh alone
+#                  password, the first password of the person whose file comes back, who is the centre's first
+#                  administrator, and a staff member who administers nothing, with theirs; held in run.sh alone
 #   UPGRADE_CHANNEL, SEEDED, IMAGES_BEFORE
 #                  for the two 18-* only: the run-only channel (the workflow names it, and deletes it at the end),
 #                  seed.py's JSON of what must be there afterwards, and the image each container ran before AIO's nights
@@ -158,6 +159,7 @@ printf '::add-mask::%s\n' "$TEST_PASSWORD"
 export TEST_PASSWORD
 
 password="" passphrase="" masked=() sampling="" within=25 RESTORE_ENCRYPTION="" RESTORE_PASSWORD=""
+RESTORE_STAFF=pedro.munoz RESTORE_STAFF_PASSWORD="" # among the PEOPLE of browser.py
 aio_config='sudo docker exec nextcloud-aio-mastercontainer cat /mnt/docker-aio-config/data/configuration.json'
 secret() { # <variable> <command> [<jq filter>]: the secret the filter (.password by default) finds in the JSON the
   # command prints on the machine, masked in the log once found
@@ -193,6 +195,7 @@ collect() { # <dir>: every container's log and the Provisionador's journal, with
     blanked "sudo docker logs --timestamps $name" > "$1/$name.log"
   done
   blanked 'sudo journalctl --unit aps-provisionador --no-pager' > "$1/aps-provisionador.log"
+  blanked 'sudo journalctl --unit aps-model --no-pager' > "$1/aps-model.log"
 }
 blanked() { # <command>: what it printed on the machine, without the secrets mask_secrets finds
   local log found
@@ -343,14 +346,16 @@ if [ -n "$restore" ]; then
     check "$check"
     [ "${#failed[@]}" -eq 0 ] || { echo "failed: ${failed[*]}"; exit 1; }
   done
-  # the two secrets the later servers' checks need, read before the first server goes: they stay in this shell and
+  # the secrets the later servers' checks need, read before the first server goes: they stay in this shell and
   # reach the checks in their environment, never in a file. restore/notes.py names the staff member.
   secret RESTORE_ENCRYPTION "$aio_config" '.secrets.BORGBACKUP_PASSWORD'
   secret RESTORE_PASSWORD 'sudo cat /var/lib/aps-conecta/provisionador/first-passwords.json' \
     ".[\"$(jq -r .user "$work/restore.json")\"].password"
-  [ -n "$RESTORE_ENCRYPTION" ] && [ -n "$RESTORE_PASSWORD" ] \
+  secret RESTORE_STAFF_PASSWORD 'sudo cat /var/lib/aps-conecta/provisionador/first-passwords.json' \
+    ".[\"$RESTORE_STAFF\"].password"
+  [ -n "$RESTORE_ENCRYPTION" ] && [ -n "$RESTORE_PASSWORD" ] && [ -n "$RESTORE_STAFF_PASSWORD" ] \
     || { echo "the first server's backup encryption password or first password is missing"; exit 1; }
-  export RESTORE_ENCRYPTION RESTORE_PASSWORD
+  export RESTORE_ENCRYPTION RESTORE_PASSWORD RESTORE_STAFF RESTORE_STAFF_PASSWORD
   if [ -z "$older" ]; then
     stage="a fresh VM that restores over SSH"
     replace serial-over-ssh.log

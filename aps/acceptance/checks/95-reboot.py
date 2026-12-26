@@ -336,7 +336,8 @@ if bulletin is not None:
             f"{MANAGER} was told {len(told)} times of the Model's change: HTTP {status}"
         )
     print(
-        f"«IA» went from {lost} to {E2B['model']} by itself, and the administrators know"
+        f"«IA» went from {lost} to {E2B['model']} by itself, and the administrators know:\n"
+        + machine("sudo journalctl --boot --unit aps-model --no-pager")
     )
 
 # With «IA» on: the Model answers a fresh Review — a contradiction the check planted, so the findings come —
