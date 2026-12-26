@@ -4,3 +4,5 @@
 /node_modules/
 /vendor/
 /.php-cs-fixer.cache
+# Written by Python: its bytecode.
+__pycache__/
