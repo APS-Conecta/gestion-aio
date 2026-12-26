@@ -1,0 +1,1 @@
+Administración: Si restauras una copia de seguridad en el mismo servidor, se conservan las grabaciones de «Escriba Virtual» que todavía esperan su acta.

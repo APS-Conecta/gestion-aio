@@ -107,10 +107,12 @@ RUN set -eux; \
 
 # «Administración de la suite» (aps/suite) ships in the image as Nextcloud's apps/aps_suite, enabled at every start
 # before browser-texts.php runs, and carries the Suite release's version, which the release build passes as
-# SUITE_VERSION (aps/release/build-image.sh); the build fails without it or if the start does not enable the app.
+# SUITE_VERSION (aps/release/build-image.sh), and the Suite manifest (the named context `provisionador`), whose new
+# Default apps its nightly job installs; the build fails without it or if the start does not enable the app.
 ARG SUITE_VERSION
 COPY --from=suite appinfo /usr/src/nextcloud/apps/aps_suite/appinfo
 COPY --from=suite lib /usr/src/nextcloud/apps/aps_suite/lib
+COPY --from=provisionador apps.json /usr/src/nextcloud/apps/aps_suite/lib/
 COPY --from=suite templates /usr/src/nextcloud/apps/aps_suite/templates
 COPY --from=suite-page /suite/js /usr/src/nextcloud/apps/aps_suite/js
 RUN set -eux; \
@@ -140,14 +142,15 @@ RUN set -eux; \
     grep -qxF 'if [ -d /var/www/html/themes ]; then rsync -rlD --delete --exclude /contrasena.html --exclude /core/css/site.css /usr/src/nextcloud/themes/apsconecta/ /var/www/html/themes/apsconecta/; fi' /entrypoint.sh
 
 # An update that is stopped half way leaves no app off (apps-after-cut.sh): each app's state is noted before the update
-# turns it off, the next start turns them on, and the note goes once they are. The build fails if any edit is missing.
+# turns it off, the next start turns them on, one that updates nothing (skip.update, as after a restore) too, and the
+# note goes once they are. The build fails if any edit is missing.
 COPY apps-after-cut.sh /
 RUN set -eux; \
     sed -i \
-        -e 's|^# Skip any update if Nextcloud was just restored$|source /apps-after-cut.sh\nif ! version_greater "$image_version" "$installed_version"; then turn_on_apps_before; fi\n&|' \
+        -e 's|^# Skip any update if Nextcloud was just restored$|source /apps-after-cut.sh\nif [ -f "$NEXTCLOUD_DATA_DIR/skip.update" ] \|\| ! version_greater "$image_version" "$installed_version"; then turn_on_apps_before; fi\n&|' \
         -e 's|"$(php /var/www/html/occ config:app:get "$app" enabled)"|"$(enabled_before "$app")"|' \
         -e 's|^ *# Apply optimization$|rm -f "$APPS_BEFORE"\n&|' /entrypoint.sh; \
-    [ "$(grep -c -x -e 'source /apps-after-cut.sh' -e 'if ! version_greater "$image_version" "$installed_version"; then turn_on_apps_before; fi' \
+    [ "$(grep -c -x -e 'source /apps-after-cut.sh' -e 'if \[ -f "$NEXTCLOUD_DATA_DIR/skip.update" \] || ! version_greater "$image_version" "$installed_version"; then turn_on_apps_before; fi' \
         -e ' *if APPSTORAGE\[$app\]="$(enabled_before "$app")"; then' -e 'rm -f "$APPS_BEFORE"' /entrypoint.sh)" = 4 ]
 
 # The release's notes, staff's «Novedades» and administrators' (aps/release/novedades.sh builds the file), travel in the

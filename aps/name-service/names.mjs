@@ -19,7 +19,7 @@
 import { CloudflareError, dnsRecords } from './cloudflare.mjs'
 
 const IPV4 = /^(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(\.(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3}$/
-const TURNS = 3 // the CI queue's turns held at once, by jobs that deploy the same service
+const TURNS = 5 // the CI queue's turns held at once, by jobs that deploy the same service: one run has five
 const PLACE = 10 * 60_000 // a waiter asks each minute; one silent this long, its run ended, loses its place
 const CHALLENGE = /^[A-Za-z0-9_-]{43}$/ // an ACME DNS-01 value (base64url SHA-256), as acme-dns checks it
 const IPV4_MAPPED = /^::ffff:[0-9a-f]{1,4}:[0-9a-f]{1,4}$/ // an IPv4 address dressed as IPv6, normalized

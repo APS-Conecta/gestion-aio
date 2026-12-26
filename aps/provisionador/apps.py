@@ -2,9 +2,10 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """The suite's apps, as the Suite manifest (apps.json) lists them: every default app, and the optional apps the operator
 ticked on «Revisar». The suite app installs them, as the first of its steps («Pasos de la suite», steps/suite_steps.py),
-and updates the store's every night. The apps of the components (Talk, Euro-Office, the antivirus, full-text search) are
-AIO's, which installs them with each component's switch, but for full-text search's files provider and Euro-Office's
-connector: the manifest's forks replace AIO's store copies (aps/keep-list.txt says why).
+updates the store's every night and installs, that night, a default app a release adds. The apps of the components (Talk,
+Euro-Office, the antivirus, full-text search) are AIO's, which installs them with each component's switch, but for
+full-text search's files provider and Euro-Office's connector: the manifest's forks replace AIO's store copies
+(aps/keep-list.txt says why).
 """
 
 import json

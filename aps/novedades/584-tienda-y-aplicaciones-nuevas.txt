@@ -1,0 +1,2 @@
+Administración: Si la tienda de aplicaciones de Nextcloud no responde durante la noche, lo ves en Configuraciones de administración → Vista general hasta la noche en que responda.
+Administración: Una aplicación nueva que la suite trae para todos los establecimientos se instala la misma noche en que llega la actualización. Las que desactivaste siguen desactivadas.
