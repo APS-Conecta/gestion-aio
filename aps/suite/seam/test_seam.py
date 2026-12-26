@@ -2623,13 +2623,14 @@ class FoldersSeam(TeamFoldersSeam):
     def delete(self, mount):
         self.occ("groupfolders:delete", "--force", self.folder_id(mount))
 
-    def cut(self, message, *about):
-        """An install with every Optional app whose process dies as Groupfolders says `message` with the parameters
-        `about`, before the call that did it returns. The step that does it ran, so no later run is cut."""
+    def cut(self, message, *about, ends="exit(1)"):
+        """An install with every Optional app that `ends`, by default with its process, as Groupfolders says `message`
+        with the parameters `about`, before the call that did it returns. The step that does it ran, so no later run is
+        cut."""
         dies = (
             f"\\OCP\\Server::get(\\OCP\\EventDispatcher\\IEventDispatcher::class)->addListener({AUDIT}::class,"
             f" fn ($e) => str_contains($e->getLogMessage(), '{message}')"
-            f" && array_slice($e->getParameters(), 0, {len(about)}) === {json.dumps(about, ensure_ascii=False)} && exit(1))"
+            f" && array_slice($e->getParameters(), 0, {len(about)}) === {json.dumps(about, ensure_ascii=False)} && {ends})"
         )
         self.step(f"0017-cut-{secrets.token_hex(4)}", dies)
         with self.assertRaises(subprocess.CalledProcessError):
@@ -2694,10 +2695,14 @@ class FoldersSeam(TeamFoldersSeam):
                 self.assertEqual(EVERY_FOLDER, self.grants())
 
     def test_a_run_cut_between_two_groups_gives_both_on_the_next_one(self):
-        self.cut("The permissions of group", "role-jefe-some")
-        self.assertEqual({}, self.grants()[REM])
         self.install(*APP_FOLDERS)
-        self.assertEqual(EVERY_FOLDER, self.grants())
+        for ends in ("exit(1)", "throw new \\RuntimeException('Sin arreglo')"):
+            with self.subTest(ends):
+                self.delete(REM)
+                self.cut("The permissions of group", "role-jefe-some", ends=ends)
+                self.assertEqual({}, self.grants()[REM])
+                self.install(*APP_FOLDERS)
+                self.assertEqual(EVERY_FOLDER, self.grants())
 
     def test_a_folder_a_cut_run_left_keeps_the_groups_somebody_gave_it_since(self):
         self.cut("was created", HR_FOLDER)
