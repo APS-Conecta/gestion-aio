@@ -1656,7 +1656,7 @@ class AioStart(unittest.TestCase):
         }
         if (Docker::$case['asked'] === 'fault') {
             $config->aioToken = 'token';
-            $suite = new AIO\Controller\ApsSuiteController(new AIO\Auth\AuthManager($config), $config, Docker::$aio, $definitions);
+            $suite = new AIO\Controller\ApsSuiteController(new AIO\Auth\AuthManager($config), $config, Docker::$aio, $definitions, new AIO\Data\ApsComponents($config));
             echo json_encode($suite->ReadSettings('token')['address_fault']), "\n";
             exit;
         }

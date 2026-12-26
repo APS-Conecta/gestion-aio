@@ -47,6 +47,16 @@ class Aio {
 		return $this->ask('GET');
 	}
 
+	/**
+	 * AIO's Components: each with whether it is 'on', whether it will be after the next night ('chosen') and why this
+	 * server cannot turn it on, in Spanish ('refused'), null when it can. `change` keeps a choice, by the Component's name.
+	 *
+	 * @throws \Throwable when AIO does not answer them
+	 */
+	public function components(): array {
+		return $this->ask('GET')['components'] ?? throw new \UnexpectedValueException();
+	}
+
 	private function known(array $answer): array {
 		$settings = array_intersect_key($answer, array_flip(self::SETTINGS));
 		if (count($settings) !== count(self::SETTINGS)) {

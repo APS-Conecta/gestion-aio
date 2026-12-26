@@ -55,7 +55,7 @@ What the install wizard hands to the Suite app as its app configuration before t
 key each: `apps`, the Default apps and the Optional apps ticked, and with «IA» on its connector, their names by id as
 JSON; `timezone`; the «Centro» answers `centre_code` (the DEIS code), `centre_type` (the register's type),
 `centre_comuna_cut` (the comuna's CUT) and `centre_short_name`; `address`, the Dirección; `teams`, the teams declared on
-«Equipos», each with its Team group's id, and `components`, the Components turned on by AIO's switch, both as JSON;
+«Equipos», each with its Team group's id, as JSON;
 `menu_color`, the brand's dark violet; `theming`, the suite's name, address and motto as Nextcloud's theming takes them,
 as JSON; at an upgrade or on a Restored server, `search_index`, `built`: the server has its first search index; and, at an upgrade alone, `startup_apps`, `remove`: Deck, Notes and Tasks, which AIO's own start added, go
 once (`0014-startup-apps`), while a Restored server keeps those its copy brought.
@@ -216,7 +216,9 @@ install first: the copy's Suite app carries its release's version, and one from 
 **Component** (componente):
 An optional AIO container the suite runs, switched on with AIO's own switch: Talk, Euro-Office, Imaginary, ClamAV and
 full-text search, and Talk recording on a server that passes the recording threshold. Every other optional container
-stays off. «Vista general» warns an administrator when full-text search is on by AIO's switch and one of its apps is off or
+stays off. An administrator turns Talk, Euro-Office, ClamAV and full-text search on or off in «Administración de la
+suite»: the choice waits in AIO for the next ventana nocturna, and an upgrade keeps it. A Component that is off loses no
+data: its volumes, its app's settings and what staff wrote come back with it. «Vista general» warns an administrator when full-text search is on by AIO's switch and one of its apps is off or
 its engine does not answer.
 
 **IA**:

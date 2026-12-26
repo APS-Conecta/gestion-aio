@@ -118,7 +118,7 @@ mkdir -p "$work/evidence" "$work/hardware"
 export TAG="$1" ADDRESS=192.168.77.10 MACHINE="$work/machine" CONSOLE="$work/console.txt" DATA_LABEL=datos \
   QMP=127.0.0.1:4444
 export COMMAND="curl -fsSL https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/install.sh | sudo bash"
-NIGHTS='/(92-maintenance|93-command|93-open-page|94-disk|95-reboot|96-lost-card)\.' # each may read what one before left
+NIGHTS='/(92-components|92-maintenance|93-command|93-open-page|94-disk|95-reboot|96-lost-card)\.' # each may read what one before left
 half_of() { # <suite | nights | "">: that half's checks, after the install's own, or all; the 18-* need a night that updates
   printf '%s\n' aps/acceptance/checks/* | grep -v /18- | case "$1" in
     suite) grep -vE "$NIGHTS" ;;

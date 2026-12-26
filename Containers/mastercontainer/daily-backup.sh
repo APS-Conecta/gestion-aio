@@ -132,6 +132,9 @@ if [ "$DAILY_BACKUP" = 1 ] && [ "$BACKED_UP" != 1 ]; then
         note_release || echo "The release before tonight's update could not be noted."
         echo backed-up >> "/mnt/docker-aio-config/data/daily_backup_running"
     fi
+    # APS: the backup stopped the suite, by the switches it ran with; it starts by the ones chosen in its administration
+    su-exec www-data php /var/www/docker-aio/php/src/Cron/ApplyComponents.php \
+        || echo "The components chosen could not be turned on or off tonight: they wait for the next night."
 fi
 
 # APS: no update without tonight's good backup: the suite comes back on the images it ran before, the mastercontainer's

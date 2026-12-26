@@ -26,10 +26,15 @@ that shares its id. AIO already runs a nightly job: backup, master container upd
   that backup on or off. One step is an exception: `0015-team-folder-search` turns on the search of the team folders'
   documents once, even where it is saved as off, because the provider's settings page saves every option with the one
   changed. An administrator who turns it off afterwards keeps it off.
-- The Suite app may change two of AIO's settings: `automatic_updates` (the pause) and `daily_backup_time` (the start of
-  the ventana nocturna). Only an administrator makes these changes, in «Administración de la suite», and the Suite app
-  sends them with AIO's token to AIO's route `/api/aps/settings`, on its private Docker network. AIO refuses both on a
-  server without a daily backup. Every other setting of AIO is read only for the Suite app.
+- The Suite app may change these of AIO's settings: `automatic_updates` (the pause), `daily_backup_time` (the start of
+  the ventana nocturna) and four [Components](../../CONTEXT.md), `talk`, `eurooffice`, `clamav` and `fulltextsearch`, on
+  or off. Only an administrator makes these changes, in «Administración de la suite», and the Suite app sends them with
+  AIO's token to AIO's route `/api/aps/settings`, on its private Docker network. AIO refuses all of them on a server
+  without a daily backup, and refuses to turn a Component on where the server has less than the installer's own least
+  memory or CPU cores, or another architecture. Every other setting of AIO is read only for the Suite app.
+- AIO's configuration alone holds which Components are on, and the choice that waits. The night applies the choice once
+  its backup has stopped the suite: a switch turned by day would leave a container that AIO no longer stops. The install
+  turns every Component on once; an upgrade, and the wizard on a Restored server, read AIO's switches and keep them.
 - A nightly release run publishes «Latest» only when every check passes. `stable` moves one day later, or the same night
   when the owner marks the release urgent, and never moves back: a release found bad after it moved is followed by an
   urgent fix.

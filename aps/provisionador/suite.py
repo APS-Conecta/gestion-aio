@@ -1623,6 +1623,10 @@ class Suite:
                 form[component] = "on"
         self._signed_in().post("/api/configuration", form)
 
+    def components(self):
+        """The optional containers AIO has on, by its switch for each: AIO lists no container whose switch is off."""
+        return {c["id"].removeprefix("nextcloud-aio-") for c in self.containers()}
+
     def back_up(self, destination, kept=False):
         """AIO's own backup to the destination, a folder on this server or a remote repository. Set through AIO's own
         code in its mastercontainer, the same calls its page makes, so a destination changed once the suite runs, when
@@ -2422,6 +2426,13 @@ class FakeSuite:
     def switch(self, components):
         self._signed_in()
         self.switched = set(components)
+
+    def components(self):
+        """Those of `switch`, or, on a server that holds a copy, every one the copy's server ran."""
+        self._outage_guard()
+        if self.switched is None:
+            return {"talk", "eurooffice", "imaginary", "clamav", "fulltextsearch"}
+        return self.switched
 
     def back_up(self, destination, kept=False):
         self._outage_guard()
