@@ -7,6 +7,7 @@ declare(strict_types=1);
 
 namespace OCA\ApsSuite\BackgroundJob;
 
+use OCA\ApsSuite\Migration\Settings;
 use OCP\AppFramework\Utility\ITimeFactory;
 use OCP\BackgroundJob\TimedJob;
 use OCP\Http\Client\IClientService;
@@ -25,6 +26,7 @@ class IndexNames extends TimedJob {
 		private IAppConfig $appConfig,
 		private IConfig $config,
 		private IClientService $clientService,
+		private Settings $settings,
 	) {
 		parent::__construct($time);
 		$this->setInterval(60 * 60);
@@ -34,7 +36,7 @@ class IndexNames extends TimedJob {
 	protected function run($argument): void {
 		// Nextcloud holds a job to the night window only from its second run on.
 		$night = ((int)gmdate('G') - $this->config->getSystemValueInt('maintenance_window_start', 1) + 24) % 24 < 4;
-		if ($night && $this->appConfig->getValueString('fulltextsearch', 'enabled') === 'yes') {
+		if ($night && $this->settings->appEnabled('fulltextsearch')) {
 			$this->repair();
 		}
 	}

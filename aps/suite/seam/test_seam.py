@@ -1066,6 +1066,9 @@ class SuiteSeam(Seam):
         self.occ("app:disable", SEARCH_APP)
         self.tick(NAMES_JOB)
         self.assertEqual([], engine.asked)
+        self.occ("app:enable", SEARCH_APP, "--groups", "admin")
+        self.tick(NAMES_JOB)
+        self.assertEqual([name.lower() for name in Engine.NAMES], engine.terms)
 
     def ca(self, directory):
         """A new root certificate in `directory` of the container, named as its file: its name."""
@@ -2346,11 +2349,8 @@ class StoreAppsSeam(Seam):
             def log_message(self, *args):
                 pass
 
-        server = HTTPServer((bridge_gateway(), 0), Handler)
-        threading.Thread(target=server.serve_forever, daemon=True).start()
-        cls.addClassCleanup(server.server_close)
-        cls.addClassCleanup(server.shutdown)
-        cls.store_url = f"http://{HOST}:{server.server_address[1]}"
+        port = cls.enterClassContext(listening((bridge_gateway(), 0), Handler))
+        cls.store_url = f"http://{HOST}:{port}"
         cls.sh(
             "chown www-data custom_apps"
             f' && echo \'<?php file_put_contents("{TEXTS_BUILT}", "built\\n", FILE_APPEND);\' > /browser-texts.php'
