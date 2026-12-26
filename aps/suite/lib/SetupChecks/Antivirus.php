@@ -16,7 +16,8 @@ use OCP\SetupCheck\SetupResult;
  * turns the antivirus app off when ClamAV does not start. AIO's switch for ClamAV says whether the server should have it.
  */
 class Antivirus implements ISetupCheck {
-	private const REMEDY = ' En la página de AIO, detén los contenedores y vuelve a iniciarlos: la suite queda sin servicio unos minutos. Si el aviso sigue, contacta a APS Conecta.';
+	/** What to do about a container that is missing or does not answer. */
+	public const REMEDY = ' En la página de AIO, detén los contenedores y vuelve a iniciarlos: la suite queda sin servicio unos minutos. Si el aviso sigue, contacta a APS Conecta.';
 
 	public function __construct(
 		private IAppManager $apps,

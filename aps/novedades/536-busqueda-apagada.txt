@@ -1,0 +1,1 @@
+Administración: Si la búsqueda de archivos por su texto está apagada o no responde, lo ves en Configuraciones de administración → Vista general, con lo que significa para el personal y qué hacer.

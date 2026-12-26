@@ -102,8 +102,10 @@ with the nightly test build of main once its checks pass; `stable` moves to a re
 or the same night when the owner marked it urgent, and never back.
 
 **Ventana nocturna**:
-The night hour AIO's backup time sets, 02:00 Chile time by default, in which the nightly backup, the Upgrade and the
-restart happen. An administrator moves it in «Administración de la suite».
+The night hour AIO's backup time sets, 06:00 UTC by default (02:00 or 03:00 in continental Chile), in which the nightly
+backup, the Upgrade and the restart happen. An administrator moves it in «Administración de la suite», in the centre's own
+time, and rerunning the one command keeps it. AIO holds it in UTC, so when the centre's clock changes it begins an hour
+earlier or later there: the page gives the date and the new hour.
 
 **En mantenimiento**:
 The branded page our Caddy front shows while the suite is stopped. It follows the state the server's night leaves it: in
@@ -171,7 +173,8 @@ that name. PR runs use a separate CI deployment, `gestion-nombres-ci.apsconecta.
 **Dirección**:
 The establishment's name, `<slug>.gestion.apsconecta.cl`, one per DEIS code. The slug is the short name,
 lowercase with accents and «ñ» folded and hyphens, plus the comuna when two short names fold the same.
-It points to the server's inside address.
+It points to the server's inside address, which the address container publishes through the name service every 10 minutes.
+«Vista general» warns an administrator when that container is missing or its last publish failed.
 
 **Install step**:
 One idempotent unit of the install, with the steps it depends on.
@@ -212,7 +215,8 @@ install first: the copy's Suite app carries its release's version, and one from 
 **Component** (componente):
 An optional AIO container the suite runs, switched on with AIO's own switch: Talk, Euro-Office, Imaginary, ClamAV and
 full-text search, and Talk recording on a server that passes the recording threshold. Every other optional container
-stays off.
+stays off. «Vista general» warns an administrator when full-text search is on by AIO's switch and one of its apps is off or
+its engine does not answer.
 
 **IA**:
 The suite's AI, an optional install step, off by default, that the operator turns on or off on «Revisar» while the wizard is
@@ -257,11 +261,15 @@ what the «IA» step writes into «IA»'s app config at every run, for «IA»'s 
   tag), `name` (the label), `download_gb` (number, the download size in GB) and `settings` (the connector settings of
   the Model's own, by `integration_openai` key: `llm_extra_params`, a JSON string; no key when the Model needs none, and
   a switch to it then clears the connector's).
+- `gpu_vendor` (string): the vendor of the dedicated graphics card the engine is given, `nvidia`, `amd` or `intel`;
+  empty with none, which integrated graphics and an NVIDIA card without its driver or its Container Toolkit count as.
+  Whether Ollama uses the card is not in it.
 - `preselected_model` (string): the tag of the preselected Model, one of `models`.
 - `off_list_model` (string): the tag of the Model in use when the Model list no longer carries it, which asks the admin
   for another; empty while it does. A switch on «IA»'s page leaves it until the next run: the notice stands only while
   the connector still holds that tag.
-- `backup_time` (string): the time of AIO's nightly backup, `HH:MM` UTC, written once the install is done.
+- `backup_time` (string): the time of AIO's nightly backup, `HH:MM` UTC, as AIO holds it: written once the install
+  is done and, by the Suite app, each time an administrator moves the ventana nocturna.
 
 The connector's `default_completion_model_id` holds the Model in use: its tag, or its tag with `-aps`, the one the suite
 builds with this server's CPUs as its thread count.

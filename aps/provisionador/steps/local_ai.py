@@ -81,6 +81,7 @@ from suite import (
     SPEECH,
     SPEECH_URL,
     Unreachable,
+    delegated,
     threaded,
 )
 
@@ -519,18 +520,19 @@ def app_config(context, model):
     """What «IA»'s app config holds, by key: the Cargo list; as ia#160's contract, the teams offered as shared
     destinations and the cargo groups that manage Dirección and Subdirección; and the «IA» contract but its backup
     time, which `finish` writes."""
+    gpu = context.suite.gpu()
     return {
         "engine_url": OLLAMA_URL,
         "reader_url": IA_READER_URL,
         "models": [
             {key: model[key] for key in ("model", "name", "download_gb")}
             | {"settings": model_settings(model)}
-            for model in fitting(
-                context.suite.hardware(), context.suite.gpu(), used=model["model"]
-            )
+            for model in fitting(context.suite.hardware(), gpu, used=model["model"])
         ],
         "preselected_model": E2B["model"],
         "off_list_model": "" if entry(model["model"]) else model["model"],
+        # Without its driver or toolkit the suite does not use an NVIDIA card, so «IA» hears of none.
+        "gpu_vendor": "" if vendor(gpu) in (None, "nvidia-unready") else vendor(gpu),
         CARGOS: cargos(),
         ESCRIBA_TEAMS: teams.escriba_teams(context.teams),
         ESCRIBA_MANAGERS: [role for _, _, role in teams.POSITIONS],
@@ -556,19 +558,6 @@ def app_config_differs(context, model):
         for key, value in app_config(context, model).items()
         if held.get(key) != value
     ]
-
-
-def delegated(suite):
-    """Whether the jefaturas' group holds «IA»'s administration, as occ shows it."""
-    for section in json.loads(suite.occ("admin-delegation:show", "--output=json")):
-        for setting in section["settings"]:
-            if setting["className"] == ADMINISTRATION:
-                groups = setting["delegatedGroups"]
-                # occ sorts the groups and keeps their keys: PHP writes an object once their order changed.
-                return teams.JEFATURAS in (
-                    groups.values() if isinstance(groups, dict) else groups
-                )
-    return False
 
 
 def run(context):
@@ -667,7 +656,7 @@ def run(context):
     if failed := apps.ensure(context, CONNECTOR, IA_APP):
         return failed
     write_app_config(context, model)
-    if not delegated(suite):  # adding it twice fails
+    if not delegated(suite, ADMINISTRATION, teams.JEFATURAS):  # adding it twice fails
         suite.occ("admin-delegation:add", ADMINISTRATION, teams.JEFATURAS)
     context.log(
         (READY if wanted else READY_WITHOUT_SPEECH).format(model["model"])
@@ -709,7 +698,7 @@ def check(context):
         return [UNBUILT.format(threaded(model["model"]))]
     if IA not in apps.enabled(suite):
         return [IA_DISABLED]
-    if not delegated(suite):
+    if not delegated(suite, ADMINISTRATION, teams.JEFATURAS):
         return [UNDELEGATED]
     if speech_on(memory):
         if (speech(suite) or {}).get("state") != "running":
