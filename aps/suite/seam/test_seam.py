@@ -1664,8 +1664,10 @@ class ThemeSeam(BrowserSeam):
         )
 
     def test_an_override_never_hides_a_spanish_text_nextcloud_has_of_its_own(self):
-        """An override replaces a text that names Nextcloud or gives one Nextcloud lacks: once a new Nextcloud translates
-        that one, this names it, and it leaves aps/theme/texts.json. The apps the image lacks (custom_apps) are not read."""
+        """An override replaces a text that names Nextcloud, gives one Nextcloud lacks, or replaces a Spanish text of
+        Nextcloud's own that reads wrong (WRONG_SPANISH lists those, two on the page «Oficina»). Once a new Nextcloud
+        translates one it lacked, this names it, and it leaves aps/theme/texts.json. The apps the image lacks
+        (custom_apps) are not read."""
         texts = json.loads((SUITE.parent / "theme/texts.json").read_text())
         self.assertIn("apps/office", list(texts))
         for folder in [f for f in texts if not f.startswith("custom_apps/")]:
