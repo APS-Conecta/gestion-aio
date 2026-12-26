@@ -200,7 +200,8 @@ def opened(suite, place, folders, key, chosen=""):
 
 def restore(suite, place, folders, key, archive, begin):
     """AIO's own restore of that archive, once nobody writes to the copies and AIO's test opened them; `begin` is called
-    right before anything on this server is overwritten. AIO's community containers, as the copy lists them."""
+    right before anything on this server is overwritten. AIO's community containers and its night (`suite.night`), as the
+    copy has them."""
     with suite.copies_view(place, folders) as folder:
         if elsewhere(place):
             found(*suite.read_copies(folder, key))
@@ -208,7 +209,7 @@ def restore(suite, place, folders, key, archive, begin):
             look(folder)
         suite.test_copies(folder, key)
         begin()
-        return suite.restore(archive)
+        return suite.restore(archive), suite.night()
 
 
 def contents(folder):

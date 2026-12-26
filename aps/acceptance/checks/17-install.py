@@ -306,7 +306,7 @@ with (
     )
     expect(page.locator("#summary-components li")).to_have_text(CHOSEN)
     expect(page.locator("#summary-backups")).to_have_text(
-        f"Cada noche, en la carpeta {BACKUP_FOLDER} del servidor."
+        f"Cada día, en la carpeta {BACKUP_FOLDER} del servidor."
     )
     offered = page.locator("#optional-apps input")  # every optional app, off by default
     expect(offered).to_have_count(len(OPTIONAL))
