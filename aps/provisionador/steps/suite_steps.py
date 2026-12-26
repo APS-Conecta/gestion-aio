@@ -33,7 +33,7 @@ NO_TEAMS = (
 def answers(context):
     """The wizard's answers and the brand's menu colour and theming, by the Suite app's configuration key (CONTEXT.md,
     «Suite answers»)."""
-    centre, tokens = context.centre, brand.tokens()
+    centre = context.centre
     wanted = apps.chosen(context) + ([local_ai.CONNECTOR] if context.ai else [])
     return {
         "apps": json.dumps(
@@ -50,15 +50,13 @@ def answers(context):
             ensure_ascii=False,
         ),
         "components": json.dumps(list(components.chosen(context.suite.hardware()))),
-        "menu_color": tokens["--aps-violet-dark"],
+        "menu_color": brand.tokens()["--aps-violet-dark"],
         "theming": json.dumps(
             {
                 "name": brand.SUITE,
                 "productName": brand.SUITE,
                 "url": brand.SITE,
                 "slogan": brand.MOTTO,
-                "primary_color": tokens["--aps-violet"],
-                "background_color": tokens["--aps-violet-dark"],
             },
             ensure_ascii=False,
         ),
