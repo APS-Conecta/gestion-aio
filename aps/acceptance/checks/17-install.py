@@ -6,7 +6,8 @@
 starts with the standard five, and the operator removes one the centre lacks (Dental) and adds one it has
 (Vacunatorio) — and sees the team each becomes, with the fixed private Dirección and Subdirección among them,
 downloads the people workbook, which waits for them, uploads the people as Excel saves a CSV, then in the downloaded workbook, its grey rows kept,
-and each time sees the people the install will create with their cargos, on a page in the brand fonts with no console
+and each time sees the people the install will create with their cargos, comes back to «Equipos» on the page loaded
+again and finds the teams and the people as saved, on a page in the brand fonts with no console
 error and no content-security-policy violation, then to «Almacenamiento», which lists the system disk and the machine's
 second disk, ext4 and not mounted: the staff's files go to the second disk, which has the most free space, and the
 backup, which may go to either disk, waits for the operator's choice, «Continuar» with it: the runner, another computer
@@ -17,8 +18,8 @@ people, the cargo accounts, the components, where the staff's files go and that 
 and offers every optional app off, each of which the operator ticks (55-apps opens each one), and «IA» off, which
 the operator ticks too (84-ia checks the Model's work); «Instalar» shows each step and,
 once AIO runs our components, each container's progress live, and below them «Registro de la instalación», which logs
-the suite's start as it runs. Meanwhile the operator goes back to «Equipos», ticks a person who left and presses
-«Retirar», then confirms: the install applies the people as they were at «Instalar», so that person can still store a
+the suite's start as it runs. Meanwhile the operator goes back to «Equipos», whose lists stay as saved and locked,
+ticks a person who left and presses «Retirar», then confirms: the install applies the people as they were at «Instalar», so that person can still store a
 file in their own files, and stops with the people step red until «Reintentar» applies «Retirar» (48-retire checks the
 person). Then «Listo» shows the suite's address and is not finished, the wizard still open, until the operator downloads
 the Recovery sheet, which names the address, the backup folder and AIO's backup key and nothing else secret; 95-reboot
@@ -82,6 +83,7 @@ from suite import MOUNTS
 from wizard import (
     CSV,
     DECLARED,
+    FIXED,
     LISTO_WITHIN,
     SECTORS,
     declare_teams,
@@ -91,6 +93,8 @@ from wizard import (
 )
 
 RETIRED = "luis.vera"  # retired with «Retirar» while the install runs
+STANDARD = ["SOME", "Farmacia", "Dental", "OIRS", "Estadística-REM"]
+FIELDS = {"sector": "sectors", "program": "programs", "unidad": "unidades"}
 CHOSEN = list(
     chosen(hardware()).values()
 )  # «Revisar» lists them, and the progress names their containers so
@@ -124,9 +128,17 @@ def whole(page, path):
     page.set_viewport_size(window)
 
 
+def lists(page, declared):
+    """Each field of «Equipos» holds the declared teams of its kind, one per line."""
+    for kind, field in FIELDS.items():
+        names = [team["name"] for team in declared if team["kind"] == kind]
+        expect(page.locator(f"#{field}")).to_have_value("\n".join(names))
+
+
 def planilla_waits(page):
     """«Descargar la planilla» waits until «Equipos» is saved: «Guardar los equipos» with nothing typed enables it, and
-    while a newer change is not saved the answer to an older save neither enables it nor says the teams are saved."""
+    while a newer change is not saved the answer to an older save neither enables it nor says the teams are saved. One
+    sector typed and nothing else keeps the standard unidades."""
     download, status = page.locator("#people-template"), page.locator("#teams-status")
     expect(download).to_be_disabled()
     page.click("#teams-save")
@@ -138,9 +150,9 @@ def planilla_waits(page):
         with page.expect_request("**/api/teams"):
             page.fill("#sectors", typed)
     held[0].continue_()
-    expect(
-        page.locator("#teams strong", has_text=DECLARED[0]["name"])
-    ).to_be_visible()  # the page took the older answer
+    expect(page.locator("#teams li strong")).to_have_text(
+        [DECLARED[0]["name"], *STANDARD, *FIXED]
+    )  # the page took the older answer
     expect(download).to_be_disabled()
     expect(status).not_to_contain_text("guardados")
     held[1].continue_()
@@ -241,6 +253,8 @@ with (
     page.goto(link)
     page.click("#continue")
     expect(page.get_by_role("heading", name="Equipos")).to_be_visible()
+    lists(page, teams.declare([], [], STANDARD))
+    expect(page.locator("#teams-status")).to_be_empty()
     planilla_waits(page)
     declare_teams(page)
     workbook = people_workbook(page)
@@ -249,6 +263,10 @@ with (
         (spreadsheet.FILE, XLSX, workbook),
     ):
         upload_people(page, file, kind, data, people)
+    page.reload()
+    page.click("#continue")
+    lists(page, DECLARED)
+    expect(page.locator("#teams-status")).to_be_empty()
     expect(page.locator("#people li span")).to_contain_text(
         [
             teams.ROLES[person["cargo"]][0].format(type=centre["type"])
@@ -306,7 +324,7 @@ with (
     )
     expect(page.locator("#summary-components li")).to_have_text(CHOSEN)
     expect(page.locator("#summary-backups")).to_have_text(
-        f"Cada noche, en la carpeta {BACKUP_FOLDER} del servidor."
+        f"Cada día, en la carpeta {BACKUP_FOLDER} del servidor."
     )
     offered = page.locator("#optional-apps input")  # every optional app, off by default
     expect(offered).to_have_count(len(OPTIONAL))
@@ -333,6 +351,9 @@ with (
     page.click("#install")
     expect(page.locator("#steps li")).not_to_have_count(0)
     page.click(".step-link[data-step=equipos]")
+    lists(page, DECLARED)
+    for field in FIELDS.values():
+        expect(page.locator(f"#{field}")).to_be_disabled()
     page.check(f"#people input[value='{RETIRED}']")
     page.click("#retire")
     leaving = next(person["name"] for person in people if person["user"] == RETIRED)

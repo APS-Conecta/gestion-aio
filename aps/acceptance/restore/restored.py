@@ -22,6 +22,7 @@ from urllib.parse import quote
 REPO = Path(__file__).resolve().parents[3]
 sys.path[:0] = [str(REPO / "aps" / "acceptance"), str(REPO / "aps" / "provisionador")]
 import notes
+import published
 from browser import (
     NIGHT,
     SHOT_VIEWPORT,
@@ -158,6 +159,8 @@ if (
     != "true"
 ):
     sys.exit("the restored server's address container is not running")
+# The wizard publishes the address too: only the container's own log says that the container does.
+published.wait(lambda: machine("sudo docker logs nextcloud-aio-address 2>&1"))
 nameserver = subprocess.run(
     ["dig", "+short", "NS", "apsconecta.cl"], capture_output=True, text=True, check=True
 ).stdout.split()[0]
@@ -176,13 +179,15 @@ while (
             f"{name} does not answer this server's address {os.environ['ADDRESS']}"
         )
     time.sleep(5)
-# The wizard publishes the address too: only the container's own log says that the container does.
-published = machine("sudo docker logs nextcloud-aio-address 2>&1")
-if "address not published" in published or "address published" not in published:
-    sys.exit(f"the address container did not publish the address:\n{published}")
 print(f"the address container runs, and {name} holds {os.environ['ADDRESS']}")
 
-# The night's backup finds the first server's copies there and adds its own beside them.
+# v1.4.0's back-up.py leaves both as its install set them, with no note of them.
+night, copied = notes.night(), kept.get("night", ["06:00", ""])
+if night != copied:
+    sys.exit(f"AIO's nightly job is at {night}, not {copied} as the copy had it")
+print(f"AIO's nightly job is at {night}, as the copy had it")
+
+# The night's backup, which goes on during the pause, finds the first server's copies there and adds its own beside them.
 machine(NIGHT)
 archives = backup_archives()
 if kept["archive"] not in archives or len(archives) != notes.copies(kept) + 1:

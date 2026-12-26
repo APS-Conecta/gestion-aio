@@ -50,6 +50,7 @@ class Steps implements IRepairStep {
 	public function pending(): array {
 		$failed = [];
 		$this->appConfig->setValueArray('aps_suite', self::FAILED, $failed);
+		$this->appConfig->deleteKey('aps_suite', Settings::ENFORCED);
 		$done = json_decode($this->appConfig->getValueString('aps_suite', 'steps', '[]'), true);
 		$done = array_values(array_diff($done, self::RAN_ONCE));
 		$files = glob(__DIR__ . '/../Steps/*.php');

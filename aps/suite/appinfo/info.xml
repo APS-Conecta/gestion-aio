@@ -23,6 +23,7 @@
     <background-jobs>
         <job>OCA\ApsSuite\BackgroundJob\IndexNames</job>
         <job>OCA\ApsSuite\BackgroundJob\UpdateStoreApps</job>
+        <job>OCA\ApsSuite\BackgroundJob\CheckNight</job>
     </background-jobs>
     <repair-steps>
         <post-migration>

@@ -44,6 +44,13 @@ other: the wizard names it, Nextcloud's «Vista general» shows it to an adminis
 update or with «Reintentar». «Vista general» also warns an administrator when ClamAV is on by AIO's switch and the
 antivirus app is off or ClamAV does not answer.
 
+**Check after the night** (`NightCheck`):
+What the Suite app checks once after each night, with updates paused too: the suite answers, its login page has the APS
+brand, its apps are on and ours at the running release's versions, the chosen components' containers run, the Safety
+list holds, and the night downloaded the release its channel names. Each check that fails is one notification to every
+administrator, which says what to do and goes away once it passes; a healthy night leaves none. A release held back on
+purpose and an app an administrator turned off are no failure. When AIO has not answered for a day, it says so.
+
 **Safety list**:
 The settings every run of the Suite app's steps sets again, each named in its own step: the antivirus deletes infected
 files (`0005-antivirus`), the audit log is on and no «Recordarme» (`0008-security`), and the APS brand (`0012-theme`). It
@@ -94,7 +101,7 @@ release's steps in turn. ADR 0007 records why.
 **Pausa de las actualizaciones** (pause):
 AIO's switch for automatic updates, turned off by an administrator in «Administración de la suite»: no new Suite release
 and no update of a store app, by night or at a start, until an administrator resumes them. The nightly backup keeps
-running, and rerunning the one command keeps the pause.
+running, and rerunning the one command keeps the pause. A Restored server is paused when the server of its copy was.
 _Avoid_: desactivar, apagar las actualizaciones
 
 **Channel** (canal):
@@ -105,8 +112,10 @@ or the same night when the owner marked it urgent, and never back.
 **Ventana nocturna**:
 The night hour AIO's backup time sets, 06:00 UTC by default (02:00 or 03:00 in continental Chile), in which the nightly
 backup, the Upgrade and the restart happen. An administrator moves it in «Administración de la suite», in the centre's own
-time, and rerunning the one command keeps it. AIO holds it in UTC, so when the centre's clock changes it begins an hour
-earlier or later there: the page gives the date and the new hour.
+time, and rerunning the one command keeps it. A Restored server has the hour of its copy; for a copy without a daily
+backup, which holds neither the hour nor the pause, «Revisar» says that the updates are on and at what hour. AIO holds it
+in UTC, so when the centre's clock changes it begins an hour earlier or later there: the page gives the date and the new
+hour.
 
 **En mantenimiento**:
 The branded page our Caddy front shows while the suite is stopped. It follows the state the server's night leaves it: in
@@ -268,6 +277,9 @@ what the «IA» step writes into «IA»'s app config at every run, for «IA»'s 
 
 - `engine_url` (string): the engine's base address, `http://nextcloud-aio-ollama:11434/`; Ollama's API is under `api/`.
 - `reader_url` (string): the reader's base address, `http://nextcloud-aio-reader:8000/`.
+- `embeddings` (array): where «IA» asks for vectors, an object with `url` (the engine's base address) and `model` (the
+  embedding model's Ollama tag), both or neither: empty where the embedding model does not run, and «IA» then searches
+  by words alone.
 - `models` (array): the Models that fit this server, in Model list order, each an object with `model` (the Ollama
   tag), `name` (the label), `download_gb` (number, the download size in GB) and `settings` (the connector settings of
   the Model's own, by `integration_openai` key: `llm_extra_params`, a JSON string; no key when the Model needs none, and
@@ -284,6 +296,14 @@ what the «IA» step writes into «IA»'s app config at every run, for «IA»'s 
 
 The connector's `default_completion_model_id` holds the Model in use: its tag, or its tag with `-aps`, the one the suite
 builds with this server's CPUs as its thread count.
+
+**Embedding model** (modelo de vectores):
+bge-m3, which turns text into the vectors «Buscar en documentos» in «IA» searches by meaning with. The release pins it
+in the same file as the Model list, and the pins gate checks it, but it is no Model: it writes nothing and «Revisar»
+never offers it. The engine keeps it loaded beside the Model only where its 2 GiB fit after the suite, speech, the
+reader and the Model in use, in the server's memory or in that of the graphics card Ollama uses. Elsewhere, or when its
+download fails, the step skips it, the install log says so and «IA» searches by words alone. The disk check counts its
+download where it may run.
 
 **Speech model** (modelo de voz):
 Parakeet Ultra (8-bit), NVIDIA's Parakeet TDT 0.6B v3 as Moondream trained it further, the suite's one speech-to-text
@@ -320,9 +340,11 @@ repository on another computer over SSH, the establishment's own or a Borg hosti
 a server where no other disk may hold it, one drive being one disk, the backup folder, chosen already when the system
 disk has room for it. The install tests it before handing it to AIO, a test file written in a folder or the other
 computer reached with Borg, and warns when it sits on the files disk's drive. AIO's nightly backup sends nothing to a
-computer that identifies itself differently from the one the install reached. A Restored server's may be the one its
-copy came from, and its copies go on there. After «Listo», an upgrade included, AIO's page owns it, and the Repair
-command moves it to another disk.
+computer that identifies itself differently from the one that test reached. A Restored server's may be the one its copy
+came from, and its copies go on there. After «Listo», an upgrade included, AIO holds it and an administrator changes it
+in «Administración de la suite», which shows it with the last backup's result and time: to the backup folder, to a
+Backup disk the server mounts already or to another computer over SSH, each tested before AIO takes it. The Repair
+command moves it to a new disk. The old copies stay where they are, and go on there when the destination comes back.
 
 **Backup folder** (carpeta de copias de seguridad):
 `/var/backups/aps-conecta` on the server: the backup destination on the system disk.

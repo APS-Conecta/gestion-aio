@@ -8,6 +8,7 @@ declare(strict_types=1);
 namespace AIO\Controller;
 
 use AIO\Auth\AuthManager;
+use AIO\Container\Container;
 use AIO\Container\ContainerState;
 use AIO\ContainerDefinitionFetcher;
 use AIO\Docker\DockerActionManager;
@@ -51,12 +52,59 @@ readonly class ApsSuiteController {
     }
 
     /**
+     * The containers AIO would run, the components not chosen left out, from its top one through its dependencies, as it
+     * starts the suite.
+     *
+     * @return array<string, Container> by name
+     */
+    public function SuiteContainers() : array {
+        $containers = [];
+        $queue = ['nextcloud-aio-apache'];
+        while ($queue !== []) {
+            $id = array_shift($queue);
+            if (!isset($containers[$id])) {
+                $containers[$id] = $this->containerDefinitionFetcher->GetContainerById($id);
+                array_push($queue, ...$containers[$id]->dependsOn);
+            }
+        }
+        return $containers;
+    }
+
+    /**
+     * Whether each of the suite's containers runs, and does not start again and again; null when Docker does not say.
+     *
+     * @return ?array<string, bool>
+     */
+    private function Containers() : ?array {
+        try {
+            return array_map(static fn(Container $container): bool => $container->GetRunningState() === ContainerState::Running
+                && $container->GetRestartingState() !== ContainerState::Restarting, $this->SuiteContainers());
+        } catch (\Exception $e) {
+            error_log($e->getMessage());
+            return null;
+        }
+    }
+
+    /**
+     * When the last night ended, in seconds since 1970, and what its update left: 'current', 'behind' a newer release that
+     * was not downloaded, 'unread' when the registry did not answer, or null when it had none. Null before the first.
+     *
+     * @return ?array{ended: int, update: ?string}
+     */
+    private function Night() : ?array {
+        $night = explode(' ', $this->Lines('night')[0] ?? '');
+        return $night[0] === '' ? null : ['ended' => (int)$night[0], 'update' => ($night[1] ?? '') ?: null];
+    }
+
+    /**
      * AIO's backup time (UTC, empty when no daily backup is set), its automatic updates and its daily backup, and what
      * keeps the claimed name from holding the server's address (AddressFault), with what the server noted about its
      * updates: each time it went back to the release before, each night whose update waited because the backup failed,
-     * and since when an update has not ended, in seconds since 1970. Null when the token is not AIO's.
+     * and since when an update has not ended, in seconds since 1970; whether each container runs (Containers); the last
+     * night (Night); and where the backup goes (BackupDestination) and how the last one ended (LastBackup). Null when the
+     * token is not AIO's.
      *
-     * @return array{address_fault: ?string, daily_backup_time: string, automatic_updates: bool, daily_backup: bool, went_back: list<array{at: int, from: string, to: string}>, held_back: list<int>, unfinished_update: ?int}|null
+     * @return array{containers: ?array<string, bool>, night: ?array{ended: int, update: ?string}, address_fault: ?string, daily_backup_time: string, automatic_updates: bool, daily_backup: bool, backup_destination: string, last_backup: array{at: ?int, failed: bool}, went_back: list<array{at: int, from: string, to: string}>, held_back: list<int>, unfinished_update: ?int}|null
      */
     public function ReadSettings(string $token) : ?array {
         if (!$this->authManager->CheckToken($token)) {
@@ -65,9 +113,13 @@ readonly class ApsSuiteController {
         $time = $this->configurationManager->getDailyBackupTime();
         return [
             'address_fault' => $this->AddressFault(),
+            'containers' => $this->Containers(),
+            'night' => $this->Night(),
             'daily_backup_time' => $time,
             'automatic_updates' => $this->configurationManager->areAutomaticUpdatesEnabled(),
             'daily_backup' => $time !== '',
+            'backup_destination' => $this->BackupDestination(),
+            'last_backup' => $this->LastBackup(),
             'went_back' => $this->WentBack(),
             'held_back' => array_map(intval(...), $this->Lines('held-back')),
             'unfinished_update' => $this->UnfinishedUpdate(),
@@ -77,7 +129,8 @@ readonly class ApsSuiteController {
     /**
      * Makes the one change $body names, a JSON object {"<name>": <value>}, and answers the settings after it. False, with
      * nothing changed, for any other body: another name, two of them or a value of another kind. Null when the token is
-     * not AIO's. A new change is a line in the match below; no key and no backup destination is ever one.
+     * not AIO's. A new change is a line in the match below; no key is ever one, nor the backup destination, which is
+     * tested first (MoveBackup).
      *
      * @return array<string, mixed>|false|null
      */
@@ -93,6 +146,62 @@ readonly class ApsSuiteController {
             default => false,
         };
         return $changed ? $this->ReadSettings($token) : false;
+    }
+
+    /**
+     * The places on this server that may take the backup (aps/command/destination.py, list). False when the server does
+     * not say, null when the token is not AIO's.
+     *
+     * @return array<string, mixed>|false|null
+     */
+    public function BackupPlaces(string $token) : array|false|null {
+        return $this->authManager->CheckToken($token) ? $this->OnServer('list') : null;
+    }
+
+    /**
+     * Tests the destination $body names, a JSON object, and only then sends the backup there: the destination, or why it
+     * was refused (aps/command/destination.py, move). False when the server does not say, null when the token is not
+     * AIO's.
+     *
+     * @return array<string, mixed>|false|null
+     */
+    public function MoveBackup(string $token, string $body) : array|false|null {
+        return $this->authManager->CheckToken($token) ? $this->OnServer('move', $body) : null;
+    }
+
+    /** What the server answers. $asked, as a person typed it, goes in by a pipe alone: no shell and no command line sees it. */
+    private function OnServer(string $command, string $asked = '') : array|false {
+        $process = proc_open(['/aps/on-server.sh', 'destination.py', $command], [['pipe', 'r'], ['pipe', 'w']], $pipes);
+        if ($process === false) {
+            return false;
+        }
+        fwrite($pipes[0], $asked);
+        fclose($pipes[0]);
+        $answer = json_decode((string)stream_get_contents($pipes[1]), true);
+        return proc_close($process) === 0 && is_array($answer) ? $answer : false;
+    }
+
+    /** A folder of the server or a remote repository, without the password its address may hold; empty when none is set. */
+    private function BackupDestination() : string {
+        $remote = preg_replace('~^(\w+://[^:@/]*):.*@~', '$1@', $this->configurationManager->borgRemoteRepo);
+        return $this->configurationManager->borgBackupHostLocation ?: (string)$remote;
+    }
+
+    /**
+     * When the last good backup was made, in seconds since 1970, null without one, and whether the last one failed, as
+     * AIO's page says it.
+     *
+     * @return array{at: ?int, failed: bool}
+     */
+    private function LastBackup() : array {
+        try {
+            $failed = $this->configurationManager->backupMode === 'backup' && $this->dockerActionManager->GetBackupcontainerExitCode() > 0;
+        } catch (\Exception $e) {
+            error_log($e->getMessage());
+            $failed = false;
+        }
+        $time = $this->configurationManager->getLastBackupTime(); // in UTC
+        return ['at' => $time === '' ? null : (strtotime("$time UTC") ?: null), 'failed' => $failed];
     }
 
     /** HH:MM in UTC. None while the night runs: a new time restarts cron.sh, which would begin the night a second time. */
