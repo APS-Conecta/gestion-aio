@@ -52,8 +52,8 @@ class Publishing(unittest.TestCase):
             address.once(self.claim, "192.168.1.20")
         return logged.getvalue()
 
-    def test_the_claim_publishes_the_address_with_its_credential(self):
-        address.once(self.claim, "192.168.1.20")
+    def test_the_claim_publishes_the_address_with_its_credential_and_logs_it(self):
+        self.assertEqual(self.logged(), "address published\n")
         self.assertEqual(
             NameService.seen,
             [("/address", "999009", CREDENTIAL, {"address": "192.168.1.20"})],
@@ -75,7 +75,7 @@ class Publishing(unittest.TestCase):
             self.assertIn(str(status), logged)
             self.assertNotIn(CREDENTIAL, logged)
         NameService.status = 200
-        self.assertEqual(self.logged(), "")
+        self.assertEqual(self.logged(), "address published\n")
         self.assertEqual(len(NameService.seen), 3)
 
     def test_a_credential_no_header_can_carry_is_neither_logged_nor_the_end(self):

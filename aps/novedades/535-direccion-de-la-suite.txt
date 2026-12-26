@@ -1,0 +1,1 @@
+Administración: Si la suite no puede publicar la dirección del servidor en la red, lo ves en Configuraciones de administración → Vista general, con lo que significa para el personal y qué hacer.
