@@ -61,8 +61,9 @@ search index; and, at an upgrade alone, `startup_apps`, `remove`: Deck, Notes an
 once (`0014-startup-apps`), while a Restored server keeps those its copy brought.
 The apps step (`0000-apps`) runs first, each time the wizard runs the steps, and enables each app of `apps`
 that is off; a start of the suite leaves off what an administrator turned off. The establishment step (`0009-establishment`) turns the «Centro» answers into Estadística's `deis_code`,
-`establishment_type` and `comuna_cut` and Recursos Humanos' `establishment`, and keeps what an administrator changed
-afterwards. The groups step (`0011-groups`) runs every time: it makes each group that is missing, the fixed ones of
+`establishment_type` and `comuna_cut` and the `establishment` of Recursos Humanos and of Farmacia, and keeps what an
+administrator changed afterwards; `0016-farmacia-establishment` runs it once more on a server that ran it before it wrote
+Farmacia's. The groups step (`0011-groups`) runs every time: it makes each group that is missing, the fixed ones of
 `aps/suite/lib/groups.json` and the Team groups of `teams`, and keeps a group name an administrator changed. The theme
 step (`0012-theme`) runs every time too: it sets the brand again and writes the establishment's name into the theme from
 its own setting `establishment_name`, which is `centre_short_name` until an administrator changes it. A server whose
