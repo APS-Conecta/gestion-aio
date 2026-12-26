@@ -184,11 +184,11 @@ open_to_everyone() {
   say "Se restauró una copia de seguridad. Por ahora solo entran los administradores, hasta que uno revise las cuentas en «Administración de la suite»."
   say "Si la abres sin esa revisión, también podrá entrar quien ya no trabaja aquí y tenía cuenta el día de la copia."
   yes_to "¿Abrir la suite para todos ahora?" || refuse "La suite sigue abierta solo para los administradores."
-  # its own way leaves a line in the history; without it, the mark goes all the same
+  # the app's own way leaves a line in the history; without it, the mark goes all the same
+  docker exec --user www-data "$NEXTCLOUD" php /var/www/html/occ aps_suite:open > /dev/null 2>&1 || true
   # shellcheck disable=SC2016 # expands in Nextcloud's container
-  docker exec --user www-data "$NEXTCLOUD" php /var/www/html/occ aps_suite:open > /dev/null 2>&1 && ! review_pending \
-    || docker exec "$NEXTCLOUD" sh -c 'rm -rf "$NEXTCLOUD_DATA_DIR/aps-accounts-review"' > /dev/null 2>&1 || true
-  ! review_pending || refuse "No se pudo abrir la suite. Anota este mensaje y pide ayuda a APS Conecta."
+  docker exec "$NEXTCLOUD" sh -c 'rm -rf "$NEXTCLOUD_DATA_DIR/aps-accounts-review"' > /dev/null 2>&1 \
+    || refuse "No se pudo abrir la suite. Anota este mensaje y pide ayuda a APS Conecta."
   say "La suite está abierta para todos."
 }
 
