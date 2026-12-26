@@ -206,7 +206,8 @@ from the copy, and its Dirección moves to this server. The teams come from the 
 copy made before the Suite app, from the group folders. The install then reconciles what came back, as an upgrade does,
 and gives no account a new password. «Instalar» waits for the operator's word that the old server is off, for two
 servers must not write to the same copies. A restore that is cut leaves the copy as it was, and the wizard repeats it
-onto the same disk.
+onto the same disk. A copy that a newer Suite release made is refused before anything changes, with the release to
+install first: the copy's Suite app carries its release's version, and one from before that app is not checked.
 
 **Component** (componente):
 An optional AIO container the suite runs, switched on with AIO's own switch: Talk, Euro-Office, Imaginary, ClamAV and

@@ -899,6 +899,7 @@ class Archive:
                     "files": {
                         "nextcloud_aio_volumes/otro.json": {},
                         copies.CODE: f"<?php\n$OC_VersionString = '34.0.{age}';\n",
+                        copies.SUITE_APP: f"<version>1.{age}.0</version>\n<version>9</version>",
                         copies.CONFIG: {
                             "domain": f"hace-{age}.gestion.apsconecta.cl",
                             "secrets": {"ACMEDNS_USERNAME": f"code-{age}"},
@@ -907,6 +908,8 @@ class Archive:
                 }
                 for age, name in enumerate(newest_first)
             }
+            # a copy from before the Suite app
+            del archives[newest_first[8]]["files"][copies.SUITE_APP]
             archives["zz-otro"] = {"size": 1, "files": {}}
             unsorted = sorted(archives, key=lambda name: name[::-1])
             self.assertNotIn(unsorted, (sorted(archives), sorted(archives)[::-1]))
@@ -915,7 +918,11 @@ class Archive:
                 json.dumps({name: archives[name] for name in unsorted})
             )
             for where in (str(repository), f"ssh://copias@otro.example:22{repository}"):
-                for chosen, version in (("", None), (newest_first[7], "34.0.7")):
+                for chosen, version, release in (
+                    ("", None, None),
+                    (newest_first[7], "34.0.7", "1.7.0"),
+                    (newest_first[8], "34.0.8", None),
+                ):
                     with self.subTest(made=made, where=where, chosen=chosen):
                         self.assert_listed(
                             folder,
@@ -923,9 +930,10 @@ class Archive:
                             made,
                             newest_first[:listed],
                             version,
+                            release,
                         )
 
-    def assert_listed(self, folder, reading, made, newest_first, version):
+    def assert_listed(self, folder, reading, made, newest_first, version, release):
         run = subprocess.run(
             reading,
             env={**os.environ, "PYTHONPATH": str(folder)},
@@ -943,6 +951,7 @@ class Archive:
                 "address": "hace-0.gestion.apsconecta.cl",
                 "code": "code-0",
                 "version": version,
+                "release": release,
             },
         )
 

@@ -2161,6 +2161,7 @@ class FakeSuite:
         self.release = (
             threading.Event()
         )  # AIO's start answers once it is set: tests clear it to watch a start
+            "release": None,
         self.release.set()
         self.dies = False  # the Provisionador dies while AIO's start runs; AIO goes on
         self.system = {}  # Nextcloud's system settings

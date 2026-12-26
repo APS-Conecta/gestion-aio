@@ -8382,6 +8382,7 @@ class RestoreACopy(WizardTest):
             "address": NAME,
             "code": "999001",
             "version": None,
+            "release": None,
         }
         self.folder = self.register.parent / "copias"
         self.folder.mkdir()
@@ -8668,6 +8669,9 @@ class RestoreOntoThisServer(UpgradeTest):
 
     def setUp(self):
         super().setUp()
+        self.bundled = self.register.parent / "VERSION"
+        self.bundled.write_text(f"{RELEASE}\n", encoding="utf-8")
+        self.enterContext(mock.patch.object(provisionador, "VERSION", self.bundled))
         self.new_server()
 
     def new_server(self, old=None):
@@ -8693,6 +8697,7 @@ class RestoreOntoThisServer(UpgradeTest):
             "address": NAME,
             "code": "999001",
             "version": "34.0.5",
+            "release": None,
         }
         self.start()
         self.browser = self.operator()
@@ -9110,6 +9115,33 @@ class RestoreOntoThisServer(UpgradeTest):
                 with self.subTest(version):
                     self.restored()
                     self.new_server()
+
+    def test_a_copy_of_a_newer_release_is_refused_before_anything_changes(self):
+        """Among releases, and among test builds. A test build comes from a main newer than the releases, whose copies
+        the acceptance run restores with it."""
+        for own, made in (
+            ("v1.9.0", "1.10.0"),
+            ("v1.9.0", "2.0.0"),
+            ("v0.0.0-ci.98", "0.0.0-ci.101"),
+        ):
+            self.bundled.write_text(f"{own}\n", encoding="utf-8")
+            self.suite.copies["release"] = made
+            with self.subTest(own=own, made=made):
+                self.refused(copies.NEWER_RELEASE.format(made, own[1:]))
+        for own, made in (
+            ("v1.10.0", "1.10.0"),
+            ("v1.10.0", "1.9.3"),
+            ("v0.0.0-ci.101", "0.0.0-ci.98"),
+            ("v0.0.0-ci.101", "1.10.0"),
+            ("v1.10.0", "0.0.0-ci.101"),
+            ("v1.10.0", "otra"),
+            ("v1.10.0", None),
+        ):
+            self.bundled.write_text(f"{own}\n", encoding="utf-8")
+            self.suite.copies["release"] = made
+            with self.subTest(own=own, made=made):
+                self.restored()
+                self.new_server()
 
     def test_the_majors_this_release_runs_on_are_the_suite_apps_own(self):
         image = Path(__file__).resolve().parents[1] / "images/nextcloud/Dockerfile"

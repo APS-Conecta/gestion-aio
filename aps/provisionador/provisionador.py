@@ -660,7 +660,7 @@ class Provisionador:
         def look(place, key):
             opened = copies.opened(self.suite, *place, key)
             row = self.register.by_code.get(opened.pop("code"))
-            del opened["version"]  # of no copy in particular: none is chosen yet
+            del opened["version"], opened["release"]  # no copy is chosen yet
             return 200, {**opened, "centre": row and deis.establishment(row)}
 
         return self.at_copies(body, look)
@@ -734,8 +734,8 @@ class Provisionador:
         disk's id, "lost": true, the operator's word that everything after the copy goes}: AIO restores the copy in the
         background, and GET /api/state follows it. Nothing begins unless the files disk is the server's, may hold the
         files, has room for the copy and is not on the drive that holds the copies; nor for copies whose address this
-        wizard's name service would not give back, or a copy whose Nextcloud this release cannot carry on. A restore that
-        was cut is asked again the same way, on the disk it began to write."""
+        wizard's name service would not give back, or a copy whose Nextcloud this release cannot carry on or that a newer
+        release made. A restore that was cut is asked again the same way, on the disk it began to write."""
         if body.get("lost") is not True:
             return 400, {"error": copies.CONFIRM_LOST}
         archive, chosen = body.get("archive"), body.get("files")
@@ -773,7 +773,8 @@ class Provisionador:
             copy = next((c for c in opened["copies"] if c["archive"] == archive), None)
             if copy is None:
                 raise copies.Unopened(copies.NOT_LISTED)
-            copies.carried_on(opened["version"])
+            own = VERSION.read_text(encoding="utf-8").strip()
+            copies.carried_on(opened["version"], opened["release"], own)
             row = self.register.by_code.get(opened["code"])
             if row is None or self.name(opened["code"]) != opened["address"]:
                 raise copies.Unopened(copies.NOT_OURS.format(opened["address"]))
