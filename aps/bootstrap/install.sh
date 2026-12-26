@@ -18,6 +18,8 @@
 # ours, another AIO installation's mastercontainer, or the configuration volume one left behind without a
 # bundle of ours, is refused before anything changes. An upgrade the bootstrap cut short, its bundle unpacked
 # but its last step not done or its mastercontainer gone, is retaken where it stood.
+# With `liberar` (… | sudo bash -s -- liberar) it only runs the installed server's `sudo aps-conecta liberar`, which frees
+# the centre's name.
 # Everything runs inside main, so a truncated download never runs half a script.
 # GESTION_DOWNLOAD_URL is the tamper test's seam: it serves the release assets from elsewhere, under the
 # same verification.
@@ -296,6 +298,13 @@ main() {
     || die "ejecuta el instalador como administrador: curl -fsSL $REPO_URL/releases/latest/download/install.sh | sudo bash"
   if [ -z "$RELEASE_TAG" ] || [ -z "$BUNDLE_SHA256" ]; then
     die "este archivo es la copia del repositorio y no trae la suma del paquete. Usa el instalador publicado en $REPO_URL/releases"
+  fi
+  if [ "${1:-}" = liberar ]; then
+    [ -f "$INSTALL_DIR/command/launcher.sh" ] \
+      || die "este servidor no tiene APS Conecta Gestión, o tiene una versión que todavía no libera su nombre. Si la tiene, actualízala primero:
+  curl -fsSL $REPO_URL/releases/latest/download/install.sh | sudo bash
+No se modificó nada."
+    exec bash "$INSTALL_DIR/command/launcher.sh" liberar
   fi
   if command -v docker >/dev/null 2>&1; then
     image="$(docker container inspect -f '{{.Config.Image}}' nextcloud-aio-mastercontainer 2>/dev/null || true)"

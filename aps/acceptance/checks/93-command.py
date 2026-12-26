@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 # SPDX-FileCopyrightText: 2026 APS Conecta
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""«sudo aps-conecta» on the installed server: healthy, it says so and changes nothing; without root, or with a night
-under way, or Nextcloud updating itself, it explains and changes nothing; with Nextcloud stopped, and then the mastercontainer, it names what is
-down, restarts it after a yes and the suite answers again; the same with the server's internet cut."""
+"""«sudo aps-conecta» on the installed server: healthy, it says so and changes nothing; without root, or asked to free
+the centre's name with no terminal to say yes at, or with a night under way, or Nextcloud updating itself, it explains
+and changes nothing; with Nextcloud stopped, and then the mastercontainer, it names what is down, restarts it after a yes and the suite answers again; the same with the server's internet cut."""
 
 import contextlib
 import sys
@@ -57,6 +57,7 @@ def repair(stopped, named):
 
 unchanged(COMMAND, 0, "La suite funciona.", "No se cambió nada.")
 unchanged("/usr/local/sbin/aps-conecta", 1, "sudo aps-conecta")
+unchanged(f"{COMMAND} liberar", 1, "No se liberó el nombre: hay que confirmarlo")
 machine(f"sudo docker exec --user www-data {MASTER} touch {LOCK}")
 try:
     unchanged(COMMAND, 1, "en curso", "No se cambió nada.")

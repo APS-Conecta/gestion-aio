@@ -4248,6 +4248,30 @@ class BootstrapRefusals(unittest.TestCase):
             out,
         )
 
+    def test_liberar_runs_the_installed_release_and_nothing_else(self):
+        code, out, calls, made = self.bootstrap({}, command=("install.sh", "liberar"))
+        self.assertEqual((code, calls, made), (1, ["id -u"], []), out)
+        self.assertIn("este servidor no tiene APS Conecta Gestión", out)
+        self.assertIn("No se modificó nada.", out)
+        launcher = (REPO / "aps/command/launcher.sh").read_text(encoding="utf-8")
+        installed = {
+            "VERSION": "v1.0.0\n",  # an older release, which the same command without «liberar» upgrades
+            "command/launcher.sh": launcher.replace(
+                "/opt/aps-conecta", str(self.server)
+            ),
+            "provisionador/provisionador.py": "",
+        }
+        write(self.server / "gestion", installed)
+        release = "python3 @DIR@/gestion/provisionador/provisionador.py release"
+        for answer in (0, 1):
+            code, out, calls, made = self.run_again(
+                {release: (answer, "")}, ("install.sh", "liberar")
+            )
+            ran = release.replace("@DIR@", str(self.server))
+            self.assertEqual(
+                (code, calls, made), (answer, ["id -u", "id -u", ran], []), out
+            )
+
     def test_this_release_s_own_server_is_neither_upgraded_nor_downloaded_again(self):
         _code, out, calls, _made = self.bootstrap(
             {
