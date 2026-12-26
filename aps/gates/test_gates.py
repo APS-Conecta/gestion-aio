@@ -676,11 +676,11 @@ class PinsGate(unittest.TestCase):
         {"model": "gemma4:e4b", "digest": "sha256:" + "b" * 64},
     ]
 
-    def gate(self, models=None, moved=None, **files):
-        """Runs the pins gate on a repo whose Model list is `models` (the class's when none) and files `files`
-        changed, against a stand-in for Ollama's registry that serves each tag at the digest the list pins —
-        `moved` overrides what one tag serves, or makes the registry answer nothing (HTTP 404); returns the exit
-        code and what the gate printed."""
+    def gate(self, models=None, moved=None, first=(), **files):
+        """Runs the pins gate, as aps/gates/run.sh does, on a repo whose Model list is `models` (the class's when none)
+        and files `files` changed, against a stand-in for Ollama's registry that serves each tag at the digest the list
+        pins — `moved` overrides what one tag serves, or makes the registry answer nothing (HTTP 404), and the first
+        Model's tag gets the statuses `first` before that; returns the exit code and what the gate printed."""
         models = self.LIST if models is None else models
         repo = Repo(
             {
@@ -715,16 +715,13 @@ class PinsGate(unittest.TestCase):
                     b"",
                 )
             )
-        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), StandIn)
-        server.answers = answers
-        self.addCleanup(server.server_close)
-        threading.Thread(target=server.serve_forever, daemon=True).start()
-        return run_gate(
-            "pins.py",
-            repo,
-            "--registry",
-            f"http://127.0.0.1:{server.server_address[1]}",
+        if first:
+            asked = next(iter(answers))
+            answers[asked] = [*((status, {}, b"") for status in first), answers[asked]]
+        code, out, self.waits = run_as_ci(
+            self, "pins.py", repo, "--registry", serve(self, answers)
         )
+        return code, out
 
     def test_the_committed_tree_passes(self):
         models = json.loads(
@@ -783,6 +780,25 @@ class PinsGate(unittest.TestCase):
         code, out = self.gate(moved={"gemma4:e4b": None})
         self.assertEqual(code, 1, out)
         self.assertIn("gemma4:e4b", out)
+        self.assertEqual(self.waits, [], out)
+
+    def test_a_registry_that_refuses_or_drops_a_request_is_asked_again(self):
+        for status, why in ((429, "429"), (500, "500"), (None, "closed connection")):
+            with self.subTest(status):
+                code, out = self.gate(first=[status])
+                self.assertEqual(code, 0, out)
+                self.assertRegex(
+                    out, f"try 2 of 3 .*gemma4:e2b: .*did not answer: .*{why}"
+                )
+                self.assertEqual(self.waits, ["120"])
+
+    def test_a_pin_that_is_wrong_fails_at_once_though_another_request_was_refused(self):
+        moved = "sha256:" + "c" * 64
+        code, out = self.gate(moved={"gemma4:e4b": moved}, first=[429])
+        self.assertEqual(code, 1, out)
+        self.assertIn("gemma4:e4b moved", out)
+        self.assertIn("gemma4:e2b: Ollama's registry did not answer", out)
+        self.assertEqual(self.waits, [], out)
 
     def test_a_registry_that_does_not_answer_fails_the_gate_naming_it(self):
         repo = Repo({**PINS, "aps/provisionador/model.json": json.dumps(self.LIST)})
@@ -793,8 +809,8 @@ class PinsGate(unittest.TestCase):
 
 
 class StandIn(http.server.BaseHTTPRequestHandler):
-    """The services two gates ask, each serving what its test set up: the app store's list of apps for the store gate,
-    and Ollama's registry for the pins gate's Models. The answers live on the server each test starts, in its
+    """The services two gates and the images' build ask, each serving what its test set up: the app store's list of apps for the store gate,
+    and Ollama's registry for the pins gate's Models; and the host of the App releases the image ships. The answers live on the server each test starts, in its
     `answers`: (method, path): (status, headers, body), or a list of them, each given once; a status of None cuts the
     connection with no answer."""
 
@@ -818,6 +834,17 @@ class StandIn(http.server.BaseHTTPRequestHandler):
     do_GET = do_HEAD = _answer
 
 
+def serve(test, answers):
+    """The address of a StandIn that gives these answers until the test ends."""
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), StandIn)
+    server.answers = answers
+    threading.Thread(target=server.serve_forever, args=(0.05,), daemon=True).start()
+    test.addCleanup(server.server_close)
+    # before the close: a server that still serves on its closed socket spins, and slows every later test
+    test.addCleanup(server.shutdown)
+    return f"http://127.0.0.1:{server.server_address[1]}"
+
+
 def without_sleep(test):
     """The environment in which `sleep` waits for nothing, and the file that lists the seconds it was asked for."""
     tools = tempfile.TemporaryDirectory()
@@ -828,6 +855,22 @@ def without_sleep(test):
     sleep.write_text(f'#!/bin/sh\necho "$1" >> "{waits}"\n', encoding="utf-8")
     sleep.chmod(0o755)
     return {**os.environ, "PATH": f"{tools.name}:{os.environ['PATH']}"}, waits
+
+
+def run_as_ci(test, name, repo, *extra):
+    """The exit code and output of the gate as aps/gates/run.sh runs it, on the repo, and the seconds it waited."""
+    run = (GATES / "run.sh").read_text(encoding="utf-8").splitlines()
+    [command] = [line for line in run if f"aps/gates/{name}" in line]
+    env, waits = without_sleep(test)
+    r = subprocess.run(
+        [*command.split(), "--repo", str(repo.path), *extra],
+        cwd=REPO,
+        env=env,
+        capture_output=True,
+        check=False,
+        text=True,
+    )
+    return r.returncode, r.stdout + r.stderr, waits.read_text(encoding="utf-8").split()
 
 
 class StoreGate(unittest.TestCase):
@@ -877,33 +920,20 @@ class StoreGate(unittest.TestCase):
             }
         )
         self.addCleanup(repo.close)
-        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), StandIn)
-        server.answers = {
+        answers = {
             ("GET", "/apps.json"): [
                 *((status, {}, b"") for status in first),
                 (200, {}, json.dumps(store).encode()),
             ]
         }
-        self.addCleanup(server.server_close)
-        threading.Thread(target=server.serve_forever, daemon=True).start()
-        run = (GATES / "run.sh").read_text(encoding="utf-8").splitlines()
-        [command] = [line for line in run if "aps/gates/store.py" in line]
-        env, self.waits = without_sleep(self)
-        r = subprocess.run(
-            [
-                *command.split(),
-                "--repo",
-                str(repo.path),
-                "--apps-url",
-                apps_url or f"http://127.0.0.1:{server.server_address[1]}/apps.json",
-            ],
-            cwd=REPO,
-            env=env,
-            capture_output=True,
-            check=False,
-            text=True,
+        code, out, self.waits = run_as_ci(
+            self,
+            "store.py",
+            repo,
+            "--apps-url",
+            apps_url or f"{serve(self, answers)}/apps.json",
         )
-        return r.returncode, r.stdout + r.stderr
+        return code, out
 
     def release(self, version, spec=">=32 <=35", nightly=False):
         return {
@@ -1015,13 +1045,13 @@ class StoreGate(unittest.TestCase):
                 code, out = self.gate(self.MANIFEST, [], self.PINS, first=[status])
                 self.assertEqual(code, 0, out)
                 self.assertRegex(out, f"try 2 of 3 .*did not answer: .*{why}")
-                self.assertEqual(self.waits.read_text(encoding="utf-8"), "120\n")
+                self.assertEqual(self.waits, ["120"])
 
     def test_a_store_that_answers_an_error_of_the_request_is_asked_once(self):
         code, out = self.gate(self.MANIFEST, [], self.PINS, first=[404])
         self.assertEqual(code, 1, out)
         self.assertIn("the app store answered: HTTP Error 404", out)
-        self.assertEqual(self.waits.read_text(encoding="utf-8"), "", out)
+        self.assertEqual(self.waits, [], out)
 
     def test_an_image_that_names_no_nextcloud_version_fails(self):
         code, out = self.gate(self.MANIFEST, [], self.PINS, image="FROM scratch\n")
@@ -1864,6 +1894,60 @@ class ReleaseBundle(unittest.TestCase):
                 if m.isfile()
             }
 
+    WORKFLOW = REPO / ".github" / "workflows" / "aps-release.yml"
+
+    def taken(self):
+        """The tracked files the bundle and our images are made of, read from what makes them: what package.sh packs
+        and names, what each step that builds an image names, itself or in the scripts of aps/release it runs, and what
+        the image's Dockerfile copies from the checkout."""
+        workflow = self.WORKFLOW.read_text(encoding="utf-8")
+        named = [
+            step
+            for step in workflow.split("\n      - ")
+            if "aps/release/build-image.sh" in step
+        ] + ["aps/release/package.sh"]
+        for text in named[:]:
+            named += [
+                (REPO / script).read_text(encoding="utf-8")
+                for script in re.findall(r"aps/release/[\w-]+\.(?:sh|py)", text)
+            ]
+        sources = {f"aps/{name}" for name in self.bundle("v1.0.0")}
+        for text in named:
+            sources |= set(re.findall(r"(?<![\w./$-])[A-Za-z][\w.*-]*/[\w./*-]+", text))
+        for dockerfile, context in re.findall(
+            r'build-image\.sh "\$\w+" (\S+) (\S+)', workflow
+        ):
+            for copied in re.findall(
+                r"(?m)^COPY (?!.*--from=)(?:--\S+ )*(.+) \S+$",
+                (REPO / dockerfile).read_text(encoding="utf-8"),
+            ):
+                sources |= {f"{context}/{source}" for source in copied.split()}
+        return git(REPO, "ls-files", "--", *sources).splitlines()
+
+    def test_each_file_the_bundle_or_an_image_takes_starts_the_release_workflow(self):
+        [listed] = re.findall(
+            r"\n    paths:.*\n((?:      - .+\n)+)",
+            self.WORKFLOW.read_text(encoding="utf-8"),
+        )
+        patterns = listed.replace("      - ", "").splitlines()
+        taken = self.taken()
+
+        def left_out(patterns):
+            """The files no pattern names: a path, or a folder that ends in /**."""
+            folders = tuple(p[:-2] for p in patterns if p.endswith("/**"))
+            return [f for f in taken if f not in patterns and not f.startswith(folders)]
+
+        self.assertEqual(left_out(patterns), [])
+        for dropped in (
+            "aps/deis/**",  # package.sh packs it
+            "aps/suite/**",  # a named context of the Nextcloud image
+            "aps/novedades/**",  # a script the Nextcloud image's step runs reads it
+            "community-containers/**",  # the mastercontainer's Dockerfile copies it
+        ):
+            with self.subTest(dropped=dropped):
+                kept = [p for p in patterns if p != dropped]
+                self.assertNotEqual(left_out(kept), [])
+
     def test_a_release_carries_no_staging_root_and_names_production_alone(self):
         files = self.bundle("v1.0.0")
         self.assertEqual(
@@ -1971,8 +2055,8 @@ class ReleaseWorkflowGate(unittest.TestCase):
     def test_a_builder_that_tags_an_image_before_signing_it_fails(self):
         script = self.BUILDER.read_text(encoding="utf-8")
         for planted in (
-            script.replace('cosign sign --yes "$image@$digest"', "true"),
-            script.replace('cosign sign --yes "$image@$digest" >&2\n', "").replace(
+            script.replace('cosign sign --yes "$1"', "true"),
+            script.replace('cosign sign --yes "$1"', "true").replace(
                 'echo "$image@$digest"',
                 'cosign sign --yes "$image@$digest" >&2\necho "$image@$digest"',
             ),
@@ -2116,7 +2200,7 @@ class ReleaseWorkflowGate(unittest.TestCase):
                 self.assertIn(message, out)
         script = self.BUILDER.read_text(encoding="utf-8")
         code, out = self.gate(
-            builder=script.replace("\ncosign sign", "\n# cosign sign")
+            builder=script.replace("\n  cosign sign", "\n  # cosign sign")
         )
         self.assertEqual(code, 1, out)
         self.assertIn("build-image.sh does not sign an image before it tags it", out)
@@ -2396,8 +2480,8 @@ class ReleaseWorkflowGate(unittest.TestCase):
 
 
 class ImageBuild(unittest.TestCase):
-    """aps/release/build-image.sh and aps/release/revision.sh try a request the registry refused or dropped again,
-    and never a build that failed on its own (#487)."""
+    """The scripts of aps/release that build, sign and pull an image, and the pulls of the release workflow, try a
+    request the registry refused or dropped again, and never a build that failed on its own (#487, #532)."""
 
     DIGEST_URL = "https://ghcr.io/v2/a/b/manifests/" + DIGEST
     REFUSED = (
@@ -2415,10 +2499,21 @@ while [ "$#" -gt 1 ]; do
   shift
 done
 """
+    # cosign v3.1.5: `verify` ends with 10 while the image has no signature, and `sign` adds one each time. Its calls go
+    # to docker's log and fail as docker's do; with LOST, a `sign` that fails has left its signature.
+    COSIGN = """#!/usr/bin/env bash
+echo "cosign $*" >> "$CALLS"
+fail=
+if [[ "cosign $*" = "$FAILS"* ]] && [ "$(grep -c "^$FAILS" "$CALLS")" -le "$TIMES" ]; then fail=1; fi
+if [ "$1" = sign ] && [ -z "$fail" -o -n "$LOST" ]; then echo signature >> "$CALLS.signatures"; fi
+if [ -n "$fail" ]; then echo "$ERROR" >&2; exit 1; fi
+[ -s "$CALLS.signatures" ] || { echo "Error: no signatures found" >&2; exit 10; }
+"""
 
-    def run_script(self, script, *args, fails, error, times=1):
-        """The script's run with the commit of a repo of its own as the last argument, how many docker calls started
-        with `fails`, the first `times` of which failed with `error`, and the seconds waited."""
+    def run_script(self, script, *args, fails, error, times=1, lost=False):
+        """The script's run with the commit of a repo of its own as the last argument, how many docker or cosign calls
+        started with `fails`, the first `times` of which failed with `error`, and the seconds waited. Every call stays
+        in self.calls, and self.signatures counts what cosign left on the image."""
         repo = Repo(
             {
                 str(path.relative_to(REPO)): path.read_text(encoding="utf-8")
@@ -2430,7 +2525,7 @@ done
             path.chmod(0o755)
         env, waits = without_sleep(self)
         tools = waits.parent
-        for name, text in (("docker", self.DOCKER), ("cosign", "#!/bin/sh\n")):
+        for name, text in (("docker", self.DOCKER), ("cosign", self.COSIGN)):
             (tools / name).write_text(text, encoding="utf-8")
             (tools / name).chmod(0o755)
         r = subprocess.run(
@@ -2442,26 +2537,32 @@ done
                 "FAILS": fails,
                 "TIMES": str(times),
                 "ERROR": error,
+                "LOST": "1" if lost else "",
                 "REVISION": repo.base,
             },
             capture_output=True,
             check=False,
             text=True,
         )
-        calls = (tools / "calls").read_text(encoding="utf-8").splitlines()
+        self.calls = (tools / "calls").read_text(encoding="utf-8").splitlines()
+        left = tools / "calls.signatures"
+        self.signatures = (
+            len(left.read_text(encoding="utf-8").split()) if left.exists() else 0
+        )
         return (
             r,
-            sum(call.startswith(fails) for call in calls),
+            sum(call.startswith(fails) for call in self.calls),
             waits.read_text(encoding="utf-8").split(),
         )
 
-    def build(self, error, times=1, fails="buildx build"):
+    def build(self, error, times=1, fails="buildx build", lost=False):
         return self.run_script(
             "build-image.sh",
             *("ghcr.io/a/b", "Dockerfile", ".", "v1"),
             fails=fails,
             error=error,
             times=times,
+            lost=lost,
         )
 
     def test_a_request_the_registry_refused_or_dropped_is_tried_again(self):
@@ -2516,6 +2617,166 @@ done
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual((calls, waits), (2, ["120"]))
         self.assertIn("try 2 of 3", r.stderr)
+
+    # What cosign v3.1.5 says when the registry, or the certificate and log services of a keyless signature, refuse or
+    # drop its request.
+    SIGNING = f"Error: signing [ghcr.io/a/b@{DIGEST}]: signing digest: "
+    UNSIGNED = (
+        f"{SIGNING}HEAD {DIGEST_URL}: unexpected status code 429 Too Many Requests (HEAD responses have no body, use GET for details)",
+        f"{SIGNING}failed to upload manifest: PUT {DIGEST_URL}: TOOMANYREQUESTS: retry-after: 720us, allowed: 44000/minute",
+        f"{SIGNING}failed to upload manifest: PUT {DIGEST_URL}: unexpected status code 502 Bad Gateway: oops",
+        f'{SIGNING}failed to upload manifest: Put "{DIGEST_URL}": EOF',
+        f"{SIGNING}signing bundle: error signing bundle: http: read on closed response body",
+        f'{SIGNING}signing bundle: error signing bundle: Post "https://rekor.sigstore.dev/api/v1/log/entries": giving up after 2 attempt(s): status 503: oops',
+    )
+
+    def test_a_signature_the_registry_refused_or_dropped_is_tried_again(self):
+        for error in self.UNSIGNED:
+            with self.subTest(error):
+                r, calls, waits = self.build(error, fails="cosign sign")
+                self.assertEqual(r.returncode, 0, r.stderr)
+                self.assertEqual(r.stdout, "ghcr.io/a/b@sha256:built\n")
+                self.assertEqual((calls, waits), (2, ["120"]))
+                self.assertIn(f"try 2 of 3 in 120 s: {error}", r.stderr)
+                self.assertEqual(self.signatures, 1)
+
+    def test_a_try_whose_answer_was_lost_leaves_one_signature(self):
+        r, calls, waits = self.build(self.UNSIGNED[3], fails="cosign sign", lost=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual((calls, waits), (1, ["120"]))
+        self.assertEqual(self.signatures, 1)
+
+    def test_an_image_whose_signatures_the_registry_does_not_tell_is_not_signed_blind(
+        self,
+    ):
+        refused = f"Error: GET {self.DIGEST_URL}.sig: TOOMANYREQUESTS: slow down"
+        r, calls, waits = self.build(refused, fails="cosign verify")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual((calls, waits), (2, ["120"]))
+        self.assertEqual(self.signatures, 1)
+
+    def test_a_signature_that_fails_on_its_own_is_tried_once_and_the_image_not_tagged(
+        self,
+    ):
+        for fails, error in (
+            (
+                "cosign verify",
+                "Error: no matching attestations: failed to verify signature: could not verify envelope",
+            ),
+            (
+                "cosign sign",
+                f"{self.SIGNING}failed to upload manifest: PUT {self.DIGEST_URL}: unexpected status code 403 Forbidden: oops",
+            ),
+            (
+                "cosign sign",
+                f"{self.SIGNING}signing bundle: error signing bundle: Fulcio returned 400: oops",
+            ),
+        ):
+            with self.subTest(error):
+                r, calls, waits = self.build(error, fails=fails)
+                self.assertNotEqual(r.returncode, 0)
+                self.assertEqual((calls, waits), (1, []))
+                self.assertIn(error, r.stderr)
+                self.assertEqual(self.signatures, 0)
+                self.assertNotIn("imagetools create", " ".join(self.calls))
+
+    # What Docker 29.10.2 says when the registry refuses or drops a request of a pull.
+    RESOLVE = f'Error response from daemon: unknown: failed to resolve reference "ghcr.io/a/b@{DIGEST}": '
+    UNPULLED = (
+        f"{RESOLVE}unexpected status from HEAD request to {DIGEST_URL}: 429 Too Many Requests",
+        "error from registry: retry-after: 720us, allowed: 44000/minute",
+        f"unknown: failed to copy: httpReadSeeker: failed open: unexpected status from GET request to {DIGEST_URL}: 500 Internal Server Error",
+        f'failed to copy: httpReadSeeker: failed open: failed to do request: Get "{DIGEST_URL}": EOF',
+    )
+
+    def pull(self, error):
+        return self.run_script(
+            "retry-refused.sh", "docker", "pull", "--quiet", fails="pull", error=error
+        )
+
+    def test_a_pull_the_registry_refused_or_dropped_is_tried_again(self):
+        for error in self.UNPULLED:
+            with self.subTest(error):
+                r, calls, waits = self.pull(error)
+                self.assertEqual(r.returncode, 0, r.stderr)
+                self.assertEqual((calls, waits), (2, ["120"]))
+                self.assertIn(f"try 2 of 3 in 120 s: {error}", r.stderr)
+
+    def test_a_pull_of_an_image_that_is_not_there_or_not_ours_to_read_is_tried_once(
+        self,
+    ):
+        for error in (
+            f"{self.RESOLVE}ghcr.io/a/b@{DIGEST}: not found",
+            f"{self.RESOLVE}unexpected status from HEAD request to {self.DIGEST_URL}: 403 Forbidden",
+        ):
+            with self.subTest(error):
+                r, calls, waits = self.pull(error)
+                self.assertNotEqual(r.returncode, 0)
+                self.assertEqual((calls, waits), (1, []))
+
+    def test_the_jobs_of_a_release_pull_their_images_so(self):
+        workflow = ReleaseWorkflowGate.WORKFLOW.read_text(encoding="utf-8")
+        for image in ("BORG_IMAGE", "SPEECH_IMAGE", "UBUNTU"):
+            self.assertIn(
+                f'aps/release/retry-refused.sh docker pull --quiet "${image}"\n',
+                workflow,
+            )
+        # the certificate's script pulls before it claims a name: its repo here has no name service to claim one from
+        _, calls, waits = self.run_script(
+            "certificate.sh", fails="pull", error=self.UNPULLED[0]
+        )
+        self.assertEqual((calls, waits), (2, ["120"]))
+
+
+class AppDownloads(unittest.TestCase):
+    """The App releases the Nextcloud image ships, downloaded as the release workflow does: a request the service
+    refused or dropped is asked again, and any other failure is final (#532)."""
+
+    def download(self, *answers):
+        """The exit code and output of the workflow's command while the first pinned App release's SHA256SUMS gets
+        these answers, one per request, and its other files a 404, and the seconds waited."""
+        workflow = ReleaseWorkflowGate.WORKFLOW.read_text(encoding="utf-8")
+        [command] = re.findall(r"\n +(.*aps/release/apps\.py .*)", workflow)
+        pins = json.loads((REPO / "aps" / "pins.json").read_text(encoding="utf-8"))
+        self.repo, self.tag = next(iter(pins.items()))
+        path = f"/{self.repo}/releases/download/{self.tag}/SHA256SUMS"
+        env, waits = without_sleep(self)
+        r = subprocess.run(
+            ["bash", "-c", command],
+            cwd=REPO,
+            env={
+                **env,
+                "APPS_BASE": serve(self, {("GET", path): list(answers)}),
+                "RUNNER_TEMP": str(waits.parent),
+            },
+            capture_output=True,
+            check=False,
+            text=True,
+        )
+        return (
+            r.returncode,
+            r.stdout + r.stderr,
+            waits.read_text(encoding="utf-8").split(),
+        )
+
+    def test_a_download_refused_or_dropped_is_asked_again_and_one_that_is_not_there_is_not(
+        self,
+    ):
+        for refused, why in (
+            ((429, {}, b""), "429"),
+            ((503, {}, b""), "503"),
+            ((None, {}, b""), "closed connection"),
+            ((200, {"Content-Length": "9"}, b"cut"), "IncompleteRead"),
+        ):
+            with self.subTest(why):
+                code, out, waits = self.download(refused, (404, {}, b""))
+                self.assertEqual(code, 1, out)
+                self.assertRegex(
+                    out,
+                    f"try 2 of 3 .*{self.repo} {self.tag}: .*did not answer: .*{why}",
+                )
+                self.assertIn(f"::error::{self.repo} {self.tag}: HTTP Error 404", out)
+                self.assertEqual(waits, ["120"])
 
 
 class CiQueueGate(unittest.TestCase):
