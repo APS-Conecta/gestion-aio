@@ -137,8 +137,10 @@ FRESH = (
     "/tmp/fresh"  # in the container: the fresh instance's database and configuration
 )
 SEARCH_APP = "fulltextsearch"
+SEARCH_ENGINE_APP = "fulltextsearch_elasticsearch"
 FILES_SEARCH_APP = "files_fulltextsearch"
 SEARCH_STEP = "0010-search.php"
+NAMES_JOB = "OCA\\ApsSuite\\BackgroundJob\\IndexNames"
 INDEX_RUNS = "/tmp/fulltextsearch-index-runs"  # in the container: a line for each run of the stand-in's index command
 STAND_IN_INFO = """<?xml version="1.0"?>
 <info><id>fulltextsearch</id><name>Full text search</name><summary>Stand-in</summary><description>Stand-in</description>
@@ -212,10 +214,90 @@ def aio_stand_in(address, token, seen, answer=SETTINGS, redirect=None):
         def log_message(self, *args):
             pass
 
-    server = HTTPServer(address, Handler)
+    with listening(address, Handler):
+        yield
+
+
+class Engine:
+    """A stand-in for Elasticsearch with the index of vanilla's app: `terms` holds each document's name as the index
+    stores it, whole. Its analyzer «keyword» leaves a name as written until the index's settings redefine it, which
+    Elasticsearch takes only on a closed index; `_update_by_query` takes the regexp `CAPITALS` alone and stores once
+    more the names it matches, all of them or, with `cut`, the first alone before it fails."""
+
+    NAMES = ("Protocolo de prueba.pdf", "sector/ÁREA de salud.odt", "acta.odt")
+    CAPITALS = ".*[A-ZÀ-ÖØ-Þ].*"
+
+    def __init__(self):
+        self.terms, self.asked = list(self.NAMES), []
+        self.analyzers, self.open, self.cut = {"analyzer": {}}, True, False
+        self.password = secrets.token_hex(16)
+
+    def answer(self, action, body):
+        """The status and body of one request."""
+        self.asked.append(action)
+        if action in ("_open", "_close"):
+            self.open = action == "_open"
+        elif action == "_settings" and body:
+            if self.open:
+                return 400, {"error": "Can't update non dynamic setting(s)"}
+            self.analyzers |= body["analysis"]["analyzer"]
+        elif action == "_settings":
+            settings = {"index": {"analysis": {"analyzer": self.analyzers}}}
+            return 200, {"nextcloud-aio": {"settings": settings}}
+        elif not self.open:
+            return 400, {"error": "index_closed_exception"}
+        elif action == "_update_by_query":
+            lower = "lowercase" in self.analyzers.get("keyword", {}).get("filter", [])
+            if body["query"] != {"regexp": {"title": self.CAPITALS}}:
+                return 400, {"error": "unknown query"}
+            for place, term in enumerate(self.terms):
+                if re.fullmatch(self.CAPITALS, term):
+                    self.terms[place] = term.lower() if lower else term
+                    if self.cut:
+                        return 500, {"error": "cut"}
+        else:
+            return 404, {"error": f"unknown request {action}"}
+        return 200, {"acknowledged": True}
+
+    @contextmanager
+    def serving(self):
+        """Its address, with its login, as vanilla's app holds it."""
+        engine = self
+        login = base64.b64encode(f"elastic:{self.password}".encode()).decode()
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_POST(self):
+                sent = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+                index, action = self.path.partition("?")[0].strip("/").split("/")
+                status, answer = 401, {"error": "security_exception"}
+                if self.headers.get("Authorization") == f"Basic {login}":
+                    status, answer = 404, {"error": "index_not_found_exception"}
+                    if index == "nextcloud-aio":
+                        status, answer = engine.answer(
+                            action, json.loads(sent) if sent else None
+                        )
+                body = json.dumps(answer).encode()
+                self.send_response(status)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            do_GET = do_PUT = do_POST
+
+            def log_message(self, *args):
+                pass
+
+        with listening((bridge_gateway(), 0), Handler) as port:
+            yield f"http://elastic:{self.password}@{HOST}:{port}"
+
+
+@contextmanager
+def listening(address, handler):
+    """The port of an HTTP server at `address`, a (host, port), while it answers with `handler`."""
+    server = HTTPServer(address, handler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     try:
-        yield
+        yield server.server_port
     finally:
         server.shutdown()
         server.server_close()
@@ -406,8 +488,24 @@ class Seam(unittest.TestCase):
         return sorted(said)
 
     def search_step(self):
-        """The suite's own search step joins the app's copy, as the image carries it."""
+        """The suite's own search step joins the app's copy, as the image carries it, and full-text search its engine."""
         shutil.copy(SUITE / "lib/Steps" / SEARCH_STEP, self.app / APP / "lib/Steps")
+        engine = Engine()
+        for key, value in {
+            "elastic_host": self.enterContext(engine.serving()),
+            "elastic_index": "nextcloud-aio",
+        }.items():
+            self.occ("config:app:set", SEARCH_ENGINE_APP, key, f"--value={value}", "--lazy")  # fmt: skip
+        return engine
+
+    def tick(self, job):
+        """Runs a job of the suite app once, at once."""
+        self.occ("background-job:execute", "--force-execute", self.job(job), check=False)  # fmt: skip
+
+    def job(self, job):
+        jobs = json.loads(self.occ("background-job:list", "--output=json"))
+        [id] = [each["id"] for each in jobs if each["class"] == job]
+        return id
 
     def place_code(self, app, folder):
         """The app's code at 1.0.0 in a folder of the container, as the image's start or an earlier night left it."""
@@ -948,6 +1046,65 @@ class SuiteSeam(Seam):
                 "0010-search" in self.ran(),
             ),
         )
+
+    def test_the_first_search_index_holds_each_name_in_lower_case(self):
+        engine = self.search_step()
+        self.search_apps()
+        self.occ("aps_suite:steps")
+        self.assertEqual(
+            (1, [name.lower() for name in Engine.NAMES], True),
+            (self.indexed(), engine.terms, engine.open),
+        )
+
+    def a_server_with_an_index(self, hours):
+        """The engine of a server whose index was there before its update, `hours` after its night window opened."""
+        engine = self.search_step()
+        self.search_apps()
+        self.occ("config:app:set", APP, "search_index", "--value=built")
+        self.occ("background-job:delete", self.job(NAMES_JOB))
+        self.release()  # the update that brings the job
+        self.occ("aps_suite:steps")
+        self.night(hours)
+        return engine
+
+    def night(self, hours):
+        opens = (time.gmtime().tm_hour - hours) % 24
+        self.occ("config:system:set", "maintenance_window_start", "--type=integer", f"--value={opens}")  # fmt: skip
+
+    def test_an_index_a_server_has_is_repaired_once_by_the_job_and_only_at_night(self):
+        engine = self.a_server_with_an_index(hours=5)
+        self.tick(NAMES_JOB)
+        self.assertEqual([], engine.asked, "nothing by day, nor in the update")
+        self.night(2)
+        for _ in range(2):
+            self.tick(NAMES_JOB)
+        self.assertEqual(
+            ([name.lower() for name in Engine.NAMES], True, 1),
+            (engine.terms, engine.open, engine.asked.count("_close")),
+        )
+
+    def test_a_repair_that_is_cut_goes_on_at_the_next_run(self):
+        engine = self.a_server_with_an_index(hours=2)
+        engine.cut = True
+        self.tick(NAMES_JOB)
+        self.assertEqual(["protocolo de prueba.pdf", *Engine.NAMES[1:]], engine.terms)
+        self.assertIn(FAILED, self.log())
+        self.assertNotIn(engine.password, self.log())
+        engine.cut, engine.open = False, False  # cut with the index closed too
+        self.tick(NAMES_JOB)
+        self.assertEqual(
+            ([name.lower() for name in Engine.NAMES], True),
+            (engine.terms, engine.open),
+        )
+
+    def test_the_repair_waits_for_the_search_apps(self):
+        engine = self.a_server_with_an_index(hours=2)
+        self.occ("app:disable", SEARCH_APP)
+        self.tick(NAMES_JOB)
+        self.assertEqual([], engine.asked)
+        self.occ("app:enable", SEARCH_APP, "--groups", "admin")
+        self.tick(NAMES_JOB)
+        self.assertEqual([name.lower() for name in Engine.NAMES], engine.terms)
 
     def ca(self, directory):
         """A new root certificate in `directory` of the container, named as its file: its name."""
@@ -2135,12 +2292,7 @@ class TeamFolderSearchSeam(TeamFoldersSeam):
 
     def runs_after_a_tick(self):
         """How many times the index command ran once the suite app's job, run at once, ended."""
-        jobs = json.loads(self.occ("background-job:list", "--output=json"))
-        for job in jobs:
-            if job["class"] == JOB:
-                self.occ(
-                    "background-job:execute", "--force-execute", job["id"], check=False
-                )
+        self.tick(JOB)
         return self.indexed()
 
     def test_an_update_turns_the_team_folders_on_and_a_job_indexes_them_once(self):
@@ -2349,11 +2501,8 @@ class StoreAppsSeam(Seam):
             def log_message(self, *args):
                 pass
 
-        server = HTTPServer((bridge_gateway(), 0), Handler)
-        threading.Thread(target=server.serve_forever, daemon=True).start()
-        cls.addClassCleanup(server.server_close)
-        cls.addClassCleanup(server.shutdown)
-        cls.store_url = f"http://{HOST}:{server.server_address[1]}"
+        port = cls.enterClassContext(listening((bridge_gateway(), 0), Handler))
+        cls.store_url = f"http://{HOST}:{port}"
         cls.sh(
             "chown www-data custom_apps"
             f' && echo \'<?php file_put_contents("{TEXTS_BUILT}", "built\\n", FILE_APPEND);\' > /browser-texts.php'
