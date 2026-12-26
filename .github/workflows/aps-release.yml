@@ -119,7 +119,7 @@ jobs:
         run: |
           base="$(sed -n 's/^# base: \([0-9a-f]\{40\}\) .*/\1/p' aps/keep-list.txt)"
           { jq -r '.aio_services_v1[] | select(.image | startswith("ghcr.io/aps-conecta/") | not) | "\(.image)@\(.image_tag)"' php/containers.json
-            sed -n 's/^FROM //p' aps/images/nextcloud/Dockerfile aps/images/borgbackup/Dockerfile; } \
+            sed -n 's/^FROM \(ghcr.io\/nextcloud-releases\/\)/\1/p' aps/images/nextcloud/Dockerfile aps/images/borgbackup/Dockerfile; } \
             | while read -r pinned; do
                 case "$pinned" in *@sha256:*) ;; *) echo "::error::$pinned is not pinned by digest"; exit 1 ;; esac
                 aps/release/revision.sh "$pinned" "$base"

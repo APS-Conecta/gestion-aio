@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """The real suite port's answers to the name service's refusals and outages, with urlopen patched (and docker exec,
 where a restored AIO holds the claim's credential); the GPU it finds on a server, from stand-ins of the kernel's folders;
-where Ollama says a Model runs; and what it does on the server to look at copies, with every command answered by a
-stand-in for the server."""
+where Ollama says a Model runs; whether AIO's updates are paused, with its shell line run here on a made-up file; and
+what it does on the server to look at copies, with every command answered by a stand-in for the server."""
 
 import contextlib
 import io
@@ -238,6 +238,28 @@ class NameServiceAnswers(PortTest):
             self.assertEqual(
                 self.message("/claim", outcome), suite.UNREACHABLE, outcome
             )
+
+
+class Pause(PortTest):
+    def test_updates_are_paused_by_aios_switch_and_without_a_daily_backup(self):
+        held = self.folder / "daily_backup_time"
+        with (
+            mock.patch("suite.AIO_BACKUP_TIME", held),
+            mock.patch("suite.exec_prefix", return_value=[]) as docker,
+            mock.patch("sys.stderr", io.StringIO()),
+        ):
+            for text, paused in (
+                (None, True),
+                ("06:00\n\n", False),
+                ("06:00\nautomaticUpdatesAreNotEnabled\n", True),
+            ):
+                with self.subTest(text):
+                    if text:
+                        held.write_text(text)
+                    self.assertIs(self.suite.updates_paused(), paused)
+            docker.return_value = ["false"]  # docker exec fails: no answer
+            with self.assertRaises(suite.Unreachable):
+                self.suite.updates_paused()
 
 
 class Machine:
