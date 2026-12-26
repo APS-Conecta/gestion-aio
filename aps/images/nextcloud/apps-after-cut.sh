@@ -17,7 +17,7 @@ enabled_before() { # <app>: its state as an update that was cut noted it, or as 
   sed -n "s/^$1 //p" "$APPS_BEFORE"
 }
 
-turn_on_apps_before() { # after an update that was cut with Nextcloud's own part done, which no start repeats
+turn_on_apps_before() { # after an update that was cut, at a start that does not repeat it
   local app state
   [ -f "$APPS_BEFORE" ] || return 0
   run_upgrade_if_needed_due_to_app_update
