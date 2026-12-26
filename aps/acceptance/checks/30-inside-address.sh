@@ -45,7 +45,7 @@ record "$ADDRESS"
 # shellcheck disable=SC2016 # expands on the machine
 "$MACHINE" sudo bash -s "$ADDRESS" "$moved" << 'MOVE'
 set -euo pipefail
-route="$(ip -4 route show default | head -n 1)"
+route="$(ip -4 route show default | sed -n 1p)"
 echo "$route" > /run/aps-default-route
 dev="$(awk '{for (i = 1; i < NF; i++) if ($i == "dev") print $(i + 1)}' <<< "$route")"
 ip address add "$2/24" dev "$dev"
