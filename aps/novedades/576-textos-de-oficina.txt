@@ -1,0 +1,1 @@
+Novedades: En «Oficina», si la lista de archivos no se puede cargar o está vacía, el mensaje ahora lo dice con claridad. Antes hablaba de un error al subir archivos.
