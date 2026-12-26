@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 APS Conecta
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """The register's centre each job of a test build's run claims a CI name for. The run's id and attempt move the pick, so
-each run claims others, and the run's jobs stand a quarter of the list apart, so they claim four different names and may
+each run claims others, and the run's jobs stand a sixth of the list apart, so they claim five different names and may
 run at once. Should two runs meet at one centre, the name service refuses the second claim: a name has one holder.
 Run as `centre.py <job>`, it prints the job's code for the run of $GITHUB_RUN_ID and $GITHUB_RUN_ATTEMPT."""
 
@@ -11,12 +11,12 @@ from pathlib import Path
 
 # A test build's jobs that claim a name. restore-older installs an older release first, whose own 15-wizard picks the
 # centre; up to v1.4.0 it picks the one half the list on, the place restore-older has here.
-JOBS = ("certificate", "acceptance", "restore-older", "restore")
+JOBS = ("certificate", "acceptance", "nights", "restore-older", "restore")
 
 
 def centre(codes, job, run, attempt):
     """The job's DEIS code of the sorted `codes`."""
-    apart = JOBS.index(job) * (len(codes) // len(JOBS))
+    apart = JOBS.index(job) * (len(codes) // 6)
     return codes[(run + attempt + apart) % len(codes)]
 
 

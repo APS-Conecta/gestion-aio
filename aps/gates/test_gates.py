@@ -2728,6 +2728,23 @@ class ReleaseWorkflowGate(unittest.TestCase):
         self.assertEqual(code, 1, out)
         self.assertIn("publish moves the ci channel", out)
 
+    def test_a_test_build_runs_each_half_on_a_machine_and_a_release_runs_both_on_one(
+        self,
+    ):
+        """A release's second machine would take one more production name and certificate than its two cut
+        establishments give (#218). One half that fails must not cancel the other (#591)."""
+        gate = runpy.run_path(str(GATES / "release.py"))
+        acceptance = gate["jobs"](gate["read"](self.WORKFLOW))["acceptance"]["text"]
+        self.assertIn(
+            """    strategy:
+      fail-fast: false
+      matrix:
+        half: ${{ fromJSON(inputs.version == '' && '["suite", "nights"]' || '[""]') }}
+""",
+            acceptance,
+        )
+        self.assertIn("      half: ${{ matrix.half }}\n", acceptance)
+
     MOVE_CI = "  move-ci:\n"
     MOVE_CI_NEEDS = (
         "    needs: [images, release, bootstrap, host-checks, speech, reader, certificate, acceptance, acceptance-restore, acceptance-restore-older]\n"
@@ -3186,7 +3203,7 @@ class CiQueueGate(unittest.TestCase):
             {
                 ".github/workflows/aps-acceptance.yml": (
                     (
-                        "format('aps-acceptance-{0}-{1}', github.run_id, inputs.restore && (inputs.previous != '' && 'restore-older' || 'restore') || 'acceptance')",
+                        "format('aps-acceptance-{0}-{1}', github.run_id, inputs.restore && (inputs.previous != '' && 'restore-older' || 'restore') || inputs.half == 'nights' && 'nights' || 'acceptance')",
                         "'aps-name-service-ci'",
                     ),
                 )
@@ -3197,8 +3214,9 @@ class CiQueueGate(unittest.TestCase):
             "a job waits in the aps-name-service-ci concurrency group; GitHub keeps one pending job",
             out,
         )
+        self.assertIn("jobs that deploy different name services never overlap", out)
 
-    def test_the_restores_and_the_acceptance_of_one_run_wait_and_hold_turns_under_names_of_their_own(
+    def test_the_restores_and_both_halves_of_one_run_wait_and_hold_turns_under_names_of_their_own(
         self,
     ):
         """They run at once (#475): in one concurrency group the second would wait for the first, and under one
@@ -3207,13 +3225,13 @@ class CiQueueGate(unittest.TestCase):
         workflow = (REPO / ".github" / "workflows" / "aps-acceptance.yml").read_text(
             encoding="utf-8"
         )
-        job = "inputs.restore && (inputs.previous != '' && 'restore-older' || 'restore') || 'acceptance'"
+        job = "inputs.restore && (inputs.previous != '' && 'restore-older' || 'restore') || inputs.half == 'nights' && 'nights' || 'acceptance'"
         self.assertIn(
             f"format('aps-acceptance-{{0}}-{{1}}', github.run_id, {job})", workflow
         )
         self.assertIn(f"JOB: ${{{{ {job} }}}}", workflow)
         self.assertIn(
-            "UPGRADE_CHANNEL: upgrade-${{ github.run_id }}-${{ github.run_attempt }}${{ inputs.restore && '-restore' || '' }}\n",
+            "UPGRADE_CHANNEL: upgrade-${{ github.run_id }}-${{ github.run_attempt }}${{ inputs.restore && '-restore' || inputs.half == 'nights' && '-nights' || '' }}\n",
             workflow,
         )
         self.assertEqual(

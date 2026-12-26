@@ -48,8 +48,8 @@ def problems(repo):
         if GROUP in text:
             found.append(
                 f"{path.relative_to(repo)}: a job waits in the {GROUP} concurrency group; GitHub keeps one"
-                " pending job per group and a newer waiter cancels the older one — the CI queue is the"
-                " one-at-a-time guarantee"
+                " pending job per group and a newer waiter cancels the older one — the CI queue cancels no"
+                " waiter, and jobs that deploy different name services never overlap"
             )
     for rel in WORKFLOWS:
         try:
