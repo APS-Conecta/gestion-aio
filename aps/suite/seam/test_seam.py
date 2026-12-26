@@ -449,6 +449,10 @@ class Seam(unittest.TestCase):
         body, status = out.rsplit("\n", 1)
         return int(status), body
 
+    def shell(self, script):
+        """What `script` prints in the container; it stops at the first command that fails."""
+        return docker("exec", self.name, "sh", "-euc", script)
+
     def place(self, user, path, *request):
         return self.ocs(user, f"/apps/{APP}/api/v1/{path}", *request)
 
@@ -1544,9 +1548,6 @@ class ThemeSeam(BrowserSeam):
             f"rm -rf {THEMES}/apsconecta data/appdata_*"
             f" && cp -a {RELEASED} {THEMES}/apsconecta && cp -a {FRESH}/appdata_* data/"
         )
-
-    def shell(self, script):
-        return docker("exec", self.name, "sh", "-c", script)
 
     def brand_step(self, **answers):
         """What the install does: hand the theme's answers over and run the steps."""

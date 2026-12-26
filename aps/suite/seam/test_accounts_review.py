@@ -28,9 +28,6 @@ class AccountsReviewSeam(seam.PlacePage):
         self.shell(f"rm -rf {FOLDER}")
         self.occ("aps_suite:steps")
 
-    def shell(self, script):
-        return docker("exec", self.name, "sh", "-euc", script)
-
     def restored(self, owner="www-data"):
         """What AIO's restore of a copy leaves in the data folder."""
         self.shell(
@@ -153,20 +150,14 @@ class AccountsReviewSeam(seam.PlacePage):
         page.reload()
         page.get_by_text(WAITING).wait_for()
         self.shot(page, "espera-con-sesion")
-        page.get_by_role("link", name="Entrar con otra cuenta").click()
-        page.wait_for_selector("#password")
-        page.goto(f"http://{self.address}/")
+        self.leave(page)
         page.get_by_text(WAITING).wait_for()
         self.shot(page, "espera")
         # A staff member who signs in on the login page sees the wait, and does not count as a use of the account.
         page.get_by_role("link", name="Entrar como administrador").click()
-        page.fill("#user", stays)
-        page.fill("#password", self.passwords[stays])
-        page.click("[data-login-form-submit]")
+        self.sign_in(page, stays)
         page.get_by_text(WAITING).wait_for()
-        page.get_by_role("link", name="Entrar con otra cuenta").click()
-        page.wait_for_selector("#password")
-        page.goto(f"http://{self.address}/")
+        self.leave(page)
         page.get_by_role("link", name="Entrar como administrador").click()
 
         with self.stand_in():
@@ -195,11 +186,18 @@ class AccountsReviewSeam(seam.PlacePage):
             page.get_by_text("Historial").first.wait_for()
             self.assertEqual(0, page.get_by_text("Revisión de cuentas").count())
         self.assertEqual("admin", who)
-        self.assertIn(f"Desactivó: {left}.", what)
+        self.assertIn(f"Desactivó: {gone}.", what)
+        self.assertNotIn(left, what)
         self.assertEqual([("admin", what)], self.audited(OPENED))
         self.assert_in(stays)
         for path, status in self.ways_in(gone).items():
             self.assertIn(status, (401, 503), path)
+
+    def leave(self, page):
+        """Signs out from the waiting page and opens the suite's address with no session."""
+        page.get_by_role("link", name="Entrar con otra cuenta").click()
+        page.wait_for_selector("#password")
+        page.goto(f"http://{self.address}/")
 
     def shot(self, page, name):
         """A picture of the screen in the folder SHOTS names, on a computer's and a phone's width, which it fits."""

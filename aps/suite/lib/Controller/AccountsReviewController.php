@@ -58,9 +58,10 @@ class AccountsReviewController extends OCSController {
 			$user->setEnabled(false);
 		}
 		$this->review->open();
-		$names = implode(', ', array_map(static fn ($user): string => $user->getDisplayName(), $left));
+		// The line goes to the audit log too, which holds no person's name.
+		$uids = implode(', ', array_map(static fn ($user): string => $user->getUID(), $left));
 		$this->history->add('Revisó las cuentas de la copia restaurada y abrió la suite para todos. '
-			. ($left === [] ? 'No desactivó ninguna cuenta.' : "Desactivó: $names."));
+			. ($left === [] ? 'No desactivó ninguna cuenta.' : "Desactivó: $uids."));
 		return new DataResponse();
 	}
 

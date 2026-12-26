@@ -102,6 +102,10 @@ status, _ = as_person_when_up(
     None,
     time.monotonic() + ANSWERED_WITHIN * 60,
 )
+# the phone asks on its own: the suite may have refused this check first
+deadline = time.monotonic() + ANSWERED_WITHIN * 60
+while 503 not in answers and time.monotonic() < deadline:
+    time.sleep(1)
 listo.set()
 phone.join()
 # 502 and 504 are the front's, while the suite behind it starts
