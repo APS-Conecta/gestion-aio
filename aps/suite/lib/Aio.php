@@ -52,6 +52,16 @@ class Aio {
 	}
 
 	/**
+	 * AIO's Components: each with whether it is 'on', whether it will be after the next night ('chosen') and why this
+	 * server cannot turn it on, in Spanish ('refused'), null when it can. `change` keeps a choice, by the Component's name.
+	 *
+	 * @throws \Throwable when AIO does not answer them
+	 */
+	public function components(): array {
+		return $this->ask('GET')['components'] ?? throw new \UnexpectedValueException();
+	}
+
+	/**
 	 * Where the backup goes ('backup_destination', a folder or another computer's address, without a password) and the
 	 * last one ('last_backup': 'at', when the last good one was made, in seconds since 1970, and 'failed').
 	 *

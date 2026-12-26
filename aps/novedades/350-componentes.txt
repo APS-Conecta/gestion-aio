@@ -1,0 +1,1 @@
+Administración: En «Administración de la suite» enciendes o apagas Talk, Euro-Office, el antivirus y la búsqueda de texto completo. El cambio se aplica en la próxima ventana nocturna. Apagar un componente no borra nada: lo que tenía vuelve cuando lo enciendes. La página dice qué deja de funcionar mientras está apagado.
