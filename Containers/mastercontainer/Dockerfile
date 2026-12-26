@@ -25,10 +25,11 @@ COPY php /var/www/docker-aio/php
 COPY --chmod=775 Containers/mastercontainer/*.sh /
 COPY --chmod=664 Containers/mastercontainer/*.Caddyfile /
 # APS: what «sudo aps-conecta» runs (aps/command/launcher.sh starts it in a container of this image); disk.py, which it
-# hands to the server, takes the Provisionador's rules for disks and the bootstrap's floors. AIO's page, which it opens
-# for a while, comes with the Provisionador's SSH tunnel recipe.
-COPY --chmod=775 aps/command/aps-conecta.sh aps/command/go-back.sh aps/command/facts.php aps/command/opening.php aps/command/page.Caddyfile /aps/
-COPY aps/command/disk.py /aps/command/
+# hands to the server, and destination.py, which AIO's route for the suite app hands to it, take the Provisionador's
+# rules for disks and backups and the bootstrap's floors. AIO's page, which the command opens for a while, comes with the
+# Provisionador's SSH tunnel recipe.
+COPY --chmod=775 aps/command/aps-conecta.sh aps/command/go-back.sh aps/command/on-server.sh aps/command/facts.php aps/command/opening.php aps/command/page.Caddyfile /aps/
+COPY aps/command/disk.py aps/command/destination.py /aps/command/
 COPY aps/provisionador/suite.py aps/provisionador/copies.py aps/provisionador/disks.py aps/provisionador/tunnel.txt /aps/provisionador/
 COPY aps/provisionador/steps/__init__.py aps/provisionador/steps/backups.py aps/provisionador/steps/storage.py /aps/provisionador/steps/
 COPY aps/bootstrap/install.sh /aps/bootstrap/

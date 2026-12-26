@@ -117,7 +117,7 @@ with chromium() as browser:
     # The settings route is not served on AIO's published port, even to its token, nor under a path that only looks like it.
     # The requests skip certificate checks: they prove the route is absent, and nothing trusts AIO's internal CA.
     outside = browser.new_context(ignore_https_errors=True).request
-    for path in ("/api/aps/settings", "//x/api/aps/settings"):
+    for path in ("/api/aps/settings", "//x/api/aps/settings", "/api/aps/backup-destination"):  # fmt: skip
         served = outside.get(
             f"{aio}{path}", headers={"X-APS-Token": config["AIO_TOKEN"]}
         )
