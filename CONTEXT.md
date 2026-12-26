@@ -38,7 +38,8 @@ attach their own screenshots as their evidence.
 The Nextcloud app of this repo (aps/suite), built into our thin Nextcloud image and enabled at every start. Only an
 administrator reaches it; its OCS API reports the Suite release's version. Its admin section is «Administración de la
 suite», where an administrator manages the suite in one place; it records each change made there, and each update of the
-suite, in its **Historial** and in Nextcloud's audit log: who, what and when. A step of it that fails holds back no
+suite and of the store apps, in its **Historial** and in Nextcloud's audit log: who, what and when. The Historial also
+shows what the server noted of its updates, as each night held back because its backup failed. A step of it that fails holds back no
 other: the wizard names it, Nextcloud's «Vista general» shows it to an administrator, and it runs again at the next
 update or with «Reintentar». «Vista general» also warns an administrator when ClamAV is on by AIO's switch and the
 antivirus app is off or ClamAV does not answer.

@@ -9,6 +9,7 @@ namespace OCA\ApsSuite\BackgroundJob;
 
 use OC\Installer;
 use OCA\ApsSuite\Aio;
+use OCA\ApsSuite\History;
 use OCA\ApsSuite\Migration\Settings;
 use OCP\App\IAppManager;
 use OCP\AppFramework\Utility\ITimeFactory;
@@ -33,6 +34,7 @@ class UpdateStoreApps extends Job {
 		private Aio $aio,
 		private IAppConfig $appConfig,
 		private IAppManager $apps,
+		private History $history,
 		private Installer $installer,
 		private Settings $settings,
 	) {
@@ -58,19 +60,22 @@ class UpdateStoreApps extends Job {
 	/** @return list<string> */
 	private function update(): array {
 		$ours = ['aps_suite', ...array_map('basename', glob(self::OURS))];
-		$behind = array_filter(
-			array_diff(array_map('basename', glob(\OC::$SERVERROOT . '/custom_apps/*', GLOB_ONLYDIR)), $ours),
-			fn (string $app): bool => $this->installer->isUpdateAvailable($app) !== false,
-		);
-		$failed = [];
-		foreach ($behind as $app) {
+		$theirs = array_diff(array_map('basename', glob(\OC::$SERVERROOT . '/custom_apps/*', GLOB_ONLYDIR)), $ours);
+		$behind = array_filter(array_combine($theirs, array_map($this->installer->isUpdateAvailable(...), $theirs)));
+		$failed = $updated = [];
+		foreach ($behind as $app => $newest) {
 			$info = $this->apps->getAppInfo($app, false, 'es');
-			if (!$this->updated($app)) {
+			if ($this->updated($app)) {
+				$updated[] = "«{$info['name']}» se actualizó de la versión {$info['version']} a la versión $newest.";
+			} else {
 				$failed[] = "«{$info['name']}» no se pudo actualizar y sigue en la versión {$info['version']}.";
 			}
 		}
 		if ($behind !== []) {
 			exec(PHP_BINARY . ' /browser-texts.php'); // the theme's texts of the apps, over their new ones
+		}
+		if ($updated !== []) {
+			$this->history->add(implode(' ', $updated));
 		}
 		return $failed;
 	}

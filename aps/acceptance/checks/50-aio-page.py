@@ -156,6 +156,7 @@ with chromium() as browser:
         machine(f"{master} mkdir {NOTED}")
         for name, text in (
             ("history", "1798090260 v1.6.0 v1.5.0 20261224_050000-nextcloud-aio\n"),
+            ("held-back", "1798176960\n"),
             (
                 "record",
                 "release=v1.5.0\nbackup=20261224_053000-nextcloud-aio\nupdating=yes\n",
@@ -168,9 +169,10 @@ with chromium() as browser:
                 f'header = "X-APS-Token: {config["AIO_TOKEN"]}"\n',
             )
         )
-        noted = (read["went_back"], read["unfinished_update"])
+        noted = (read["went_back"], read["held_back"], read["unfinished_update"])
         if noted != (
             [{"at": 1798090260, "from": "v1.6.0", "to": "v1.5.0"}],
+            [1798176960],
             1798090200,  # 2026-12-24 05:30 UTC, the backup's time
         ):
             sys.exit(f"AIO's private door read the server's notes as {noted}")

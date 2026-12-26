@@ -54,6 +54,9 @@ class HistoryController extends OCSController {
 			'who' => null,
 			'what' => 'Falló la actualización a la versión ' . ltrim($back['from'], 'v') . ': el servidor volvió a la versión ' . ltrim($back['to'], 'v') . '.',
 		], $updates['went_back'] ?? []);
+		foreach ($updates['held_back'] ?? [] as $at) {
+			$lines[] = ['at' => $at, 'who' => null, 'what' => 'La actualización de esa noche quedó retenida porque falló la copia de seguridad.'];
+		}
 		if (isset($updates['unfinished_update'])) {
 			$lines[] = ['at' => $updates['unfinished_update'], 'who' => null, 'what' => 'La actualización de esa noche todavía no termina.'];
 		}
