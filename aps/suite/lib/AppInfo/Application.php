@@ -7,6 +7,7 @@ declare(strict_types=1);
 
 namespace OCA\ApsSuite\AppInfo;
 
+use OCA\ApsSuite\Door;
 use OCA\ApsSuite\Listener\EstablishmentName;
 use OCA\ApsSuite\Notifier;
 use OCA\ApsSuite\SetupChecks\Address;
@@ -41,5 +42,8 @@ class Application extends App implements IBootstrap {
 	}
 
 	public function boot(IBootContext $context): void {
+		if (!\OC::$CLI) {
+			$context->injectFn(static fn (Door $door) => $door->guard());
+		}
 	}
 }
