@@ -70,34 +70,36 @@ def listed(suite):
     }
 
 
-def wanted(context, kind, held, declared, *, app_groups=()):
-    """Each declared folder's grants once the step is done, by mount point and group: each declared group's
-    permissions, and each other group's that an upgrade keeps (`steps.kept`, the step's record under `kind`) as `held`
-    (as `listed` answers it) has them, never one of `app_groups`, the groups an app grants a folder itself."""
+def wanted(context, held):
+    """The Intranet's grants once the step is done, by mount point and group: each declared group's permissions, and
+    each other group's that an upgrade keeps (`steps.kept`) as `held` (as `listed` answers it) has them, never one of
+    IntraVox's own groups."""
     kept = steps.kept(
         context,
-        kind,
+        KIND,
         {
-            mount: [group for group in held[mount]["groups"] if group not in app_groups]
-            for mount in declared
+            mount: [
+                group for group in held[mount]["groups"] if group not in INTRAVOX_GROUPS
+            ]
+            for mount in GRANTS
             if mount in held
         },
-        declared,
+        GRANTS,
     )
     return {
         mount: {
             **{group: held[mount]["groups"][group] for group in kept.get(mount, [])},
             **{group: teams.bits(words) for group, words in grants.items()},
         }
-        for mount, grants in declared.items()
+        for mount, grants in GRANTS.items()
     }
 
 
-def grant(context, kind, held, declared, *, app_groups=()):
-    """Give each declared folder's groups, {mount point: {group: permissions}}, their permissions where `held` (as
-    `listed` answers it) has others, and no group the step does not want any (`wanted`)."""
-    target = wanted(context, kind, held, declared, app_groups=app_groups)
-    for mount, grants in declared.items():
+def grant(context, held):
+    """Give the Intranet's declared groups their permissions where `held` (as `listed` answers it) has others, and no
+    group the step does not want any (`wanted`)."""
+    target = wanted(context, held)
+    for mount, grants in GRANTS.items():
         folder = held[mount]
         for group, words in grants.items():
             if folder["groups"].get(group) != teams.bits(words):
@@ -110,15 +112,15 @@ def grant(context, kind, held, declared, *, app_groups=()):
             )
 
 
-def reasons(context, kind, declared, *, app_groups=()):
-    """What differs between the declared folders, by mount point with each group's permissions, and Groupfolders: the
-    missing ones and those with other grants than the step wants (`wanted`), as Spanish reasons."""
+def reasons(context):
+    """What differs between the Intranet the step wants and Groupfolders, as Spanish reasons: the folder is missing, or
+    has other grants (`wanted`)."""
     held = listed(context.suite)
-    target = wanted(context, kind, held, declared, app_groups=app_groups)
-    missing = [mount for mount in declared if mount not in held]
+    target = wanted(context, held)
+    missing = [mount for mount in GRANTS if mount not in held]
     wrong = [
         mount
-        for mount in declared
+        for mount in GRANTS
         if mount in held and held[mount]["groups"] != target[mount]
     ]
     return [
@@ -166,13 +168,11 @@ def run(context):
     suite.occ(*SETUP)
     held = listed(suite)
     if MOUNT not in held:
-        return reasons(context, KIND, GRANTS, app_groups=INTRAVOX_GROUPS)
-    grant(context, KIND, held, GRANTS, app_groups=INTRAVOX_GROUPS)
+        return reasons(context)
+    grant(context, held)
     suite.occ(*SITE, stdin=json.dumps(facts(context, held)))
     return steps.record(context, KIND, GRANTS, check(context))
 
 
 def check(context):
-    return differences(context.suite, SETTINGS) + reasons(
-        context, KIND, GRANTS, app_groups=INTRAVOX_GROUPS
-    )
+    return differences(context.suite, SETTINGS) + reasons(context)

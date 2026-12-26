@@ -73,10 +73,13 @@ UNITS = (
     "OIRS",
     "Estadística-REM",
 )  # the unidades «Equipos» starts with, until the operator edits them
-PRIVATE = (
-    "Dirección",
-    "Subdirección",
-)  # the fixed private unidades, whose folders only the directorate's cargos manage and see
+# The fixed private unidades, whose folders only the directorate's cargos manage and see, in the order of POSITIONS,
+# which `zip(PRIVATE, POSITIONS)` needs.
+PRIVATE = tuple(
+    mount.removeprefix("Unidades/")
+    for mount in FOLDERS["fixed"]
+    if mount.startswith("Unidades/")
+)
 RESERVED = (
     *PRIVATE,
     "Recursos Humanos",
