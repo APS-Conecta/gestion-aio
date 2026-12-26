@@ -1553,14 +1553,9 @@ esac""",
             self.assertIn(line, service.splitlines())
 
 
-class AioStart(unittest.TestCase):
-    """The address container comes with Caddy, whose definition holds it, so any list of AIO's with Caddy starts it, a
-    backup's from before it too, and the suite opens without it. A second start leaves Nextcloud its sign-in to AIO.
-    AIO's own start and definitions over a stand-in for Docker."""
-
-    ADDRESS, CADDY = "nextcloud-aio-address", "nextcloud-aio-caddy"
-    # It prints each container AIO starts, then the error AIO ends with, if any.
-    PHP = r"""
+# AIO's DockerController over a stand-in for Docker, whose `running` containers run and which has no image of `refused`. It
+# prints each container AIO starts or stops, then the error AIO ends with, if any.
+AIO_CONTROLLER = r"""
 namespace DI { class Container { public function get(string $class) { return \Docker::$aio; } } }
 namespace AIO\Data {
     class ConfigurationManager {
@@ -1572,6 +1567,8 @@ namespace AIO\Data {
         public string $aioUnblockLoginPublicKey = '';
         public function registerSecret(string $secret): void {}
         public function isDesecDomain(): bool { return false; }
+        public function __set(string $name, mixed $value): void { echo "set $name\n"; }
+        public function __call(string $name, array $arguments): void {}
     }
 }
 namespace GuzzleHttp { class Client { public function __construct(array $options) {} } }
@@ -1591,7 +1588,7 @@ namespace {
     Docker::$case = json_decode($case, true);
     readonly class Aio extends AIO\Docker\DockerActionManager {
         public function __construct() {}
-        public function StopContainer(AIO\Container\Container $c, bool $force = false): void {}
+        public function StopContainer(AIO\Container\Container $c, bool $force = false): void { echo "stop $c->identifier\n"; }
         public function GetContainerRunningState(AIO\Container\Container $c): AIO\Container\ContainerState {
             return in_array($c->identifier, Docker::$case['running'], true)
                 ? AIO\Container\ContainerState::Running : AIO\Container\ContainerState::Stopped;
@@ -1623,34 +1620,46 @@ namespace {
         new AIO\ContainerDefinitionFetcher($config, new DI\Container()), $config,
         new AIO\Desec\DesecManager($config));
     try {
-        $controller->startTopContainer(true);
+        // act
     } catch (Exception $e) {
         echo $e->getMessage(), "\n";
-    }
-    // a second start, beside the containers that run by then, in a PHP of its own, which has no private key
-    if (Docker::$case['then'] !== null) {
-        $first = Docker::$held;
-        Docker::$case['running'] = Docker::$case['then'];
-        $config->aioUnblockLoginPrivateKey = '';
-        $controller->startTopContainer(true);
-        // as the button in «Vista general» signs, and the suite's own app asks
-        [$token, $key] = Docker::$held;
-        $url = SODIUM_BASE64_VARIANT_URLSAFE_NO_PADDING;
-        $signature = sodium_bin2base64(sodium_crypto_sign((string)time(), sodium_base642bin($key, $url)), $url);
-        $auth = new AIO\Auth\AuthManager($config);
-        echo json_encode([
-            'the button' => $auth->checkSignature($signature),
-            'the token' => $auth->CheckToken($token),
-            'kept' => [$first[0] === $token, $first[1] === $key],
-        ]), "\n";
     }
 }
 """
 
+
+class AioStart(unittest.TestCase):
+    """The address container comes with Caddy, whose definition holds it, so any list of AIO's with Caddy starts it, a
+    backup's from before it too, and the suite opens without it. A second start leaves Nextcloud its sign-in to AIO.
+    AIO's own start and definitions over a stand-in for Docker."""
+
+    ADDRESS, CADDY = "nextcloud-aio-address", "nextcloud-aio-caddy"
+    PHP = AIO_CONTROLLER.replace(
+        "// act",
+        r"""$controller->startTopContainer(true);
+        // a second start, beside the containers that run by then, in a PHP of its own, which has no private key
+        if (Docker::$case['then'] !== null) {
+            $first = Docker::$held;
+            Docker::$case['running'] = Docker::$case['then'];
+            $config->aioUnblockLoginPrivateKey = '';
+            $controller->startTopContainer(true);
+            // as the button in «Vista general» signs, and the suite's own app asks
+            [$token, $key] = Docker::$held;
+            $url = SODIUM_BASE64_VARIANT_URLSAFE_NO_PADDING;
+            $signature = sodium_bin2base64(sodium_crypto_sign((string)time(), sodium_base642bin($key, $url)), $url);
+            $auth = new AIO\Auth\AuthManager($config);
+            echo json_encode([
+                'the button' => $auth->checkSignature($signature),
+                'the token' => $auth->CheckToken($token),
+                'kept' => [$first[0] === $token, $first[1] === $key],
+            ]), "\n";
+        }""",
+    )
+
     def started(self, running=(), refused=None, then=None, stops=None):
-        """What AIO's start of the suite starts, in order, beside the `running` containers, with no image of `refused`;
-        with `then`, a second start follows beside those containers, and last comes whether what Nextcloud holds signs
-        in to AIO; `stops` runs no more once the database starts."""
+        """What AIO's start of the suite stops and starts, in order, beside the `running` containers, with no image of
+        `refused`; with `then`, a second start follows beside those containers, and last comes whether what Nextcloud
+        holds signs in to AIO; `stops` runs no more once the database starts."""
         case = json.dumps(
             {"running": running, "refused": refused, "then": then, "stops": stops}
         )
@@ -1712,6 +1721,242 @@ namespace {
         self.assertEqual(
             [f"{name}=%{name}%" for name in address["secrets"]], address["environment"]
         )
+
+
+class PageDuringAnUpdate(unittest.TestCase):
+    """AIO's page while Nextcloud updates itself: its buttons that stop the suite, over the mastercontainer's own check
+    (suite-back.sh) and a stand-in for Docker."""
+
+    # What the page shows, and each wait, printed; the check is the repo's, in $SUITE_BACK.
+    PHP = r"""
+namespace Psr\Http\Message {
+    interface ServerRequestInterface {}
+    interface ResponseInterface {}
+}
+namespace Slim\Psr7 {
+    class NonBufferedBody {
+        public function write(string $html): void { echo trim(strip_tags($html)), "\n"; }
+    }
+}
+namespace AIO\Controller {
+    function exec(string $command, ?array &$output = null, ?int &$result_code = null): string|false {
+        return \exec(str_replace('/suite-back.sh', getenv('SUITE_BACK'), $command), $output, $result_code);
+    }
+    function sleep(int $seconds): void { echo "wait $seconds\n"; }
+}
+""" + AIO_CONTROLLER.replace(
+        "// act",
+        r"""$request = new class implements Psr\Http\Message\ServerRequestInterface {
+            public function getParsedBody(): array { return ['selected_restore_time' => '']; }
+        };
+        $response = new class implements Psr\Http\Message\ResponseInterface {
+            public object $body;
+            public function withBody(object $body): static { $this->body = $body; return $this; }
+            public function withHeader(string $name, string $value): static { return $this; }
+            public function getBody(): object { return $this->body; }
+        };
+        $controller->{Docker::$case['button']}($request, $response, []);""",
+    )
+    # An update that has run for $UPDATING seconds, none when empty, as pgrep in Nextcloud's container finds it.
+    DOCKER = """#!/bin/sh
+case "$*" in
+  "exec nextcloud-aio-nextcloud pgrep -f /data/update.log|occ (upgrade|app:update)") [ -n "$UPDATING" ] ;;
+  "exec nextcloud-aio-nextcloud pgrep -O "*" -f /data/update.log|occ (upgrade|app:update)")
+    [ "${UPDATING:-0}" -ge "$5" ] ;;
+  *) echo "unexpected: docker $*" >&2; exit 99 ;;
+esac
+"""
+
+    def press(self, button, updating=""):
+        """What the button did, line by line."""
+        case = json.dumps({"running": [], "refused": None, "button": button})
+        with tempfile.TemporaryDirectory() as folder:
+            docker = Path(folder, "docker")
+            docker.write_text(self.DOCKER)
+            docker.chmod(0o755)
+            r = subprocess.run(
+                ["php", "-r", self.PHP, "--", str(REPO), case],
+                capture_output=True,
+                check=False,
+                text=True,
+                env={
+                    "PATH": f"{folder}:{os.environ['PATH']}",
+                    "SUITE_BACK": str(
+                        REPO / "Containers/mastercontainer/suite-back.sh"
+                    ),
+                    "UPDATING": updating,
+                },
+            )
+        self.assertEqual((r.returncode, r.stderr), (0, ""), r.stdout)
+        return [line for line in r.stdout.splitlines() if line]
+
+    def test_the_buttons_that_stop_the_suite_leave_an_update_to_end_for_an_hour(self):
+        for button in (
+            "StopContainer",
+            "StartBackupContainerBackup",
+            "StartBackupContainerRestore",
+        ):
+            with self.subTest(button):
+                said = self.press(button, "3599")
+                self.assertIn("La suite se está actualizando", said[0])
+                self.assertIn("Espera unos minutos", said[0])
+                self.assertEqual(
+                    said[1:],
+                    ["La página se recargará automáticamente en 10 s.", "wait 10"],
+                )
+                for updating in ("", "3600"):
+                    done = self.press(button, updating)
+                    self.assertIn("stop nextcloud-aio-nextcloud", done)
+                    self.assertNotIn("La suite se está actualizando", "".join(done))
+
+
+class AppsAfterACut(unittest.TestCase):
+    """The apps a Nextcloud's update turns off, once somebody stopped it half way: the start of the thin image, which is
+    upstream's entrypoint with the edit of aps/images/nextcloud/Dockerfile, up to where its update ends. occ, the
+    app store, Redis and rsync are stood in."""
+
+    APPS: ClassVar = {
+        "intravox": "yes",
+        "totem": '["Dirección","SOME"]',
+        "deck": "no",
+        "territorio": "yes",
+    }
+    # occ over the server's apps in $STATE; at the call $CUT names, counted from 1 (`app:update 2`), everything is killed.
+    OCC = """#!{python} -IS
+import json, os, signal, sys
+if not sys.argv[1].endswith("/occ"):
+    os.execv({php!r}, ["php", *sys.argv[1:]])
+state = json.load(open(os.environ["STATE"]))
+args = sys.argv[2:]
+state["calls"].append(args[0])
+json.dump(state, open(os.environ["STATE"], "w"))
+if f"{{args[0]}} {{state['calls'].count(args[0])}}" == os.environ["CUT"]:
+    os.killpg(0, signal.SIGKILL)
+apps, code = state["apps"], 0
+if args[0] == "config:app:get":
+    print(apps[args[1]])
+elif args[0] == "app:disable":
+    apps[args[1]] = "no"
+elif args[0] == "app:enable" and args[1] in apps:
+    if args[1] == state["broken"]:
+        code = 1
+    elif apps[args[1]] == "no":
+        apps[args[1]] = "yes"
+elif args[0] == "config:app:set" and args[2] == "enabled":
+    apps[args[1]] = args[3].removeprefix("--value=")
+json.dump(state, open(os.environ["STATE"], "w"))
+sys.exit(code)
+"""
+
+    def setUp(self):
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.html, self.data = self.root / "html", self.root / "ncdata"
+        self.source, tools = self.root / "source", self.root / "bin"
+        for folder in (self.html / "data", self.data, self.source, tools):
+            folder.mkdir(parents=True)
+        for app in self.APPS:
+            (self.html / "custom_apps" / app).mkdir(parents=True)
+        (self.source / "custom_apps").mkdir()
+        self.version(self.html, 5)
+        self.version(self.source, 7)
+        for name, body in (
+            ("php", self.OCC.format(python=sys.executable, php=shutil.which("php"))),
+            ("curl", "#!/bin/sh\necho 200\n"),
+            ("nc", "#!/bin/sh\n"),
+            (  # Nextcloud's code changes last with its version
+                "rsync",
+                f'#!/bin/sh\n[ "$3" != /version.php ] || cp {self.source}/version.php {self.html}/\n',
+            ),
+        ):
+            (tools / name).write_text(body)
+            (tools / name).chmod(0o755)
+        self.state = self.root / "state.json"
+        self.state.write_text(
+            json.dumps({"apps": self.APPS, "calls": [], "broken": ""})
+        )
+        self.entrypoint = self.root / "entrypoint.sh"
+        shutil.copy(REPO / "Containers/nextcloud/entrypoint.sh", self.entrypoint)
+        image = REPO / "aps/images/nextcloud"
+        for run in re.findall(
+            r"^RUN ((?:.*\\\n)*.*\n)", (image / "Dockerfile").read_text(), re.MULTILINE
+        ):
+            if "apps-after-cut.sh" in run:
+                edit = run.replace("/entrypoint.sh", str(self.entrypoint))
+                subprocess.run(["bash", "-c", edit], check=True, capture_output=True)
+        text, rest = self.entrypoint.read_text().split(
+            '\nif [ -z "$OBJECTSTORE_S3_BUCKET" ]', 1
+        )
+        self.assertIn("Applying", rest)
+        text = text.replace("/apps-after-cut.sh", str(self.root / "apps-after-cut.sh"))
+        self.entrypoint.write_text(self.moved(text))
+        if (script := image / "apps-after-cut.sh").exists():
+            (self.root / script.name).write_text(self.moved(script.read_text()))
+
+    def moved(self, text):
+        return text.replace("/var/www/html", str(self.html))
+
+    @staticmethod
+    def version(folder, patch):
+        (folder / "version.php").write_text(f"<?php $OC_Version = [34, 0, {patch}, 1];")
+
+    def start(self, cut=""):
+        """The container's start, killed at that call of occ; its exit code."""
+        state = json.loads(self.state.read_text())
+        self.state.write_text(json.dumps(state | {"calls": []}))
+        return subprocess.run(
+            ["bash", str(self.entrypoint)],
+            capture_output=True,
+            check=False,
+            start_new_session=True,
+            timeout=60,
+            env={
+                "PATH": f"{self.root / 'bin'}:{os.environ['PATH']}",
+                "STATE": str(self.state),
+                "CUT": cut,
+                "NEXTCLOUD_DATA_DIR": str(self.data),
+                "SOURCE_LOCATION": str(self.source),
+                "NEXTCLOUD_SKIP_DATABASE_OPTIMIZATION": "yes",
+            },
+        ).returncode
+
+    def apps(self):
+        return json.loads(self.state.read_text())["apps"]
+
+    def test_an_update_leaves_the_apps_as_they_were_and_no_note(self):
+        self.assertEqual(self.start(), 0)
+        self.assertEqual(self.apps(), self.APPS)
+        self.assertEqual(list(self.data.iterdir()), [])
+
+    def test_the_start_after_a_cut_leaves_the_apps_as_they_were(self):
+        for cut in (
+            "app:disable 2",  # some off and some on
+            "app:update 1",  # every one off, on the old version
+            "app:update 2",  # every one off, on the new version
+            "config:app:set 1",  # some on again
+            "app:update 3",
+        ):
+            with self.subTest(cut):
+                self.setUp()
+                self.assertEqual(self.start(cut), -signal.SIGKILL)
+                self.assertEqual(self.start(), 0)
+                self.assertEqual(self.apps(), self.APPS)
+                self.assertEqual(list(self.data.iterdir()), [])
+                calls = json.loads(self.state.read_text())["calls"]
+                self.assertEqual(
+                    "upgrade" in calls, cut in ("app:disable 2", "app:update 1")
+                )
+
+    def test_an_app_that_cannot_be_turned_on_leaves_the_others_on(self):
+        self.start("app:update 2")
+        state = json.loads(self.state.read_text())
+        self.state.write_text(json.dumps(state | {"broken": "totem"}))
+        self.assertEqual(self.start(), 0)
+        self.assertEqual(self.apps(), self.APPS | {"totem": "no"})
+
+    def test_a_cut_of_the_database_s_update_still_asks_for_a_restore(self):
+        self.start("upgrade 1")
+        self.assertEqual(self.start(), 1)
+        self.assertTrue((self.data / "update.failed").exists())
 
 
 DEIS = GATES.parent / "provisionador" / "deis.py"

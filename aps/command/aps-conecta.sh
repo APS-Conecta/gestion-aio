@@ -19,10 +19,11 @@ PAGE_MINUTES=30
 DISKS_UNREAD="No se pudieron leer los discos de este servidor."
 STALE_HOURS=48 # a night's backup was missed
 UNDER_WAY="Hay una copia de seguridad, una restauración, un reinicio de la suite o la actualización nocturna en curso."
+UPDATING="La suite se está actualizando. Si se detiene ahora, puede quedar con aplicaciones apagadas o sin funcionar."
 TAKEN=75 # alone's exit code while another stops and starts the suite
 INSTALLER="curl -fsSL https://github.com/APS-Conecta/gestion-aio/releases/latest/download/install.sh | sudo bash"
 # shellcheck source=/dev/null
-source /suite-back.sh # GOING_BACK and CRON
+source /suite-back.sh # GOING_BACK, CRON and update_under_way
 # shellcheck source=/dev/null
 source /release-before.sh # HISTORY, ROOM_GB and recorded
 # shellcheck source=/dev/null
@@ -83,6 +84,10 @@ under_way() {
 }
 refuse_if_under_way() {
   ! under_way || refuse "$UNDER_WAY" "Espera a que termine y vuelve a ejecutar: sudo aps-conecta"
+}
+# Before anything that stops the suite, and again after each question about it
+refuse_if_updating() {
+  ! update_under_way || refuse "$UPDATING" "Espera unos minutos y vuelve a ejecutar: sudo aps-conecta"
 }
 
 refuse_unless_installed() {
@@ -170,7 +175,8 @@ restart() {
   local code="$TAKEN"
   yes_to "¿Reiniciar ahora? La suite puede quedar sin servicio unos minutos." || refuse "No se reinició."
   refuse_if_under_way # a night may have started while the question waited
-  trap '' HUP         # a terminal that closes from here on must not leave the suite stopped
+  refuse_if_updating
+  trap '' HUP # a terminal that closes from here on must not leave the suite stopped
   if ! up "$MASTER"; then
     [ "$(state_of "$MASTER")" != missing ] \
       || refuse "El contenedor maestro no existe. Con internet, vuelve a ejecutar el instalador:  $INSTALLER"
@@ -220,6 +226,7 @@ diagnose() {
   if [ -z "$master$down" ] && [ -n "$answered" ]; then
     say "No se cambió nada."
   else
+    refuse_if_updating
     if [ -z "$answered" ] && way_back; then offer_to_go_back; fi
     restart
   fi

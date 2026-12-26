@@ -57,9 +57,6 @@ fi
 
 # APS: each wait for a suite that does not answer ends after an hour, so that the backups go on. While Nextcloud updates
 # itself it ends after six: an update cut halfway leaves the apps off, or a Nextcloud that does not start again
-nextcloud_updates() { # itself, or its apps
-    docker exec nextcloud-aio-nextcloud pgrep -f '/data/update.log|occ (upgrade|app:update)' &>/dev/null
-}
 WAITS=120
 hour_over() { # <container>: whether this wait for it, 30 seconds each, is one too many
     WAITS=$((WAITS - 1))

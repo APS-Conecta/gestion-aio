@@ -37,7 +37,8 @@ import tunnel
 import provisionador
 
 MASTER = "nextcloud-aio-mastercontainer"
-SUITE = ["nextcloud-aio-apache", "nextcloud-aio-nextcloud"]
+NEXTCLOUD = "nextcloud-aio-nextcloud"
+SUITE = ["nextcloud-aio-apache", NEXTCLOUD]
 CRON = "php /var/www/docker-aio/php/src/Cron/"
 
 FAKE = """#!{python} -IS
@@ -179,6 +180,10 @@ elif name == "docker":
         disk = [sys.executable, "-I", "-B", os.environ["DISK_PY"], *args[args.index("sh", -4) + 1 :]]
         done = subprocess.run(disk, stdout=subprocess.PIPE, text=True)
         server, out, code = json.load(open(path)), done.stdout.rstrip("\\n"), done.returncode
+    elif args[0] == "exec" and "pgrep" in args:  # an update that has run for so many seconds, once asked so many times
+        server["asked"] = server.get("asked", 0) + 1
+        since = server.get("updating", -1) if server["asked"] > server.get("updates_after", 0) else -1
+        code = int(since < (int(args[args.index("-O") + 1]) if "-O" in args else 0))
     elif args[0] == "exec" and "/certificate?server_name=cesfam.example" in args[-1]:
         out = server.get("certificate", "")
     elif args[0] == "exec" and args[-1].endswith("daily_backup_time"):
@@ -393,7 +398,9 @@ class Case(unittest.TestCase):
             if c.startswith(
                 ("docker start", "docker restart", "docker exec", "docker run", CRON)
             )
-            and not re.match(rf"docker exec .*{MASTER} (php|bash) ", c)
+            and not re.match(
+                rf"docker exec (.*{MASTER} (php|bash)|{NEXTCLOUD} pgrep) ", c
+            )
         ]
         return r.returncode, r.stdout + r.stderr, changes
 
@@ -437,7 +444,9 @@ class Diagnosis(Case):
         self.assertEqual(
             changes, [f"{CRON}StopContainers.php", f"{CRON}StartContainers.php"]
         )
-        inside = [c for c in self.server["calls"] if c.startswith("docker exec")]
+        inside = [
+            c for c in self.server["calls"] if re.match(f"docker exec .*{MASTER}", c)
+        ]
         self.assertTrue(all("--user www-data" in c for c in inside), inside)
 
     def test_a_terminal_that_closes_during_the_restart_does_not_leave_the_suite_stopped(
@@ -584,8 +593,14 @@ class Refusals(Case):
             self.refused("releases/latest/download/install.sh | sudo bash")
 
     def test_a_night_under_way_is_refused(self):
-        (self.dir / "data" / "daily_backup_running").touch()
+        lock = self.dir / "data" / "daily_backup_running"
+        lock.touch()
         self.refused("en curso")
+        lock.unlink()  # as after a failed backup, while the night starts the suite
+        self.server["containers"][NEXTCLOUD] = "exited "
+        with (self.dir / "suite-back.sh").open() as night:
+            fcntl.flock(night, fcntl.LOCK_EX)
+            self.refused("en curso")
 
     def test_a_backup_restore_or_update_container_is_refused(self):
         for name in ("nextcloud-aio-borgbackup", "nextcloud-aio-watchtower"):
@@ -623,6 +638,37 @@ class Refusals(Case):
         self.server["containers"][MASTER] = "exited "
         code, out, _changes = self.command("s\n")
         self.assertEqual(code, 0, out)
+
+    def updating(self, seconds):
+        """Nextcloud has updated itself for so many seconds, and Apache waits for it."""
+        self.server["containers"]["nextcloud-aio-apache"] = "running unhealthy"
+        self.server["updating"] = seconds
+
+    def test_an_update_of_nextcloud_is_left_to_end_for_an_hour(self):
+        self.updating(3599)
+        self.refused("La suite se está actualizando")
+        code, out, _changes = self.command("s\n")
+        self.assertIn("Espera unos minutos y vuelve a ejecutar: sudo aps-conecta", out)
+        self.assertNotIn("¿Reiniciar ahora?", out)
+        self.updating(3600)
+        code, out, _changes = self.command("s\n")
+        self.assertEqual(code, 0, out)
+        self.assertIn("La suite volvió a responder.", out)
+
+    def test_an_update_that_begins_while_the_question_waits_is_left_to_end(self):
+        self.updating(5)
+        self.server["updates_after"] = 1  # the diagnosis asks once, and finds none
+        code, out, changes = self.command("s\n")
+        self.assertEqual((code, changes), (1, []), out)
+        self.assertLess(
+            out.index("¿Reiniciar ahora?"), out.index("La suite se está actualizando")
+        )
+
+    def test_an_app_that_updates_beside_a_healthy_suite_keeps_the_diagnosis(self):
+        self.server["updating"] = 5
+        code, out, changes = self.command()
+        self.assertEqual((code, changes), (0, []), out)
+        self.assertIn("La suite funciona.", out)
 
     def test_an_unknown_action_is_refused(self):
         code, out, changes = self.command(args=("borrar",))
@@ -896,6 +942,31 @@ class GoBack(Case):
         code, out, _changes = self.command(self.ENTERS)
         self.assertEqual(code, 0, out)
         self.assertNotIn(self.OFFER, out)
+
+    def test_the_update_it_would_go_back_from_is_left_to_end_first(self):
+        self.server["containers"][NEXTCLOUD] = "running starting"
+        self.server["updating"] = 5
+        for asked, offered in ((0, False), (1, True)):  # by then, or after the answer
+            self.server.update(asked=0, updates_after=asked)
+            code, out, _changes = self.command(self.ENTERS)
+            self.assertEqual(code, 1, out)
+            self.assertIn("La suite se está actualizando", out)
+            self.assertEqual(self.OFFER in out, offered, out)
+            self.assert_untouched()
+        self.server["updating"] = 3600
+        self.assert_went_back(*self.command(self.ENTERS)[:2])
+
+    def test_a_cut_return_is_not_finished_over_an_update(self):
+        self.server["cut"] = "StopContainers.php"
+        self.command(self.ENTERS)
+        self.server["containers"][NEXTCLOUD] = "running starting"
+        self.server["updating"] = 5
+        code, out, changes = self.command("s\n")
+        self.assertEqual((code, changes), (1, []), out)
+        self.assertIn("La suite se está actualizando", out)
+        self.assertIn("step=copying\n", self.noted("going-back"))
+        del self.server["updating"]
+        self.assert_went_back(*self.command("s\n")[:2])
 
     def test_what_is_missing_to_go_back_is_said_and_it_is_not_offered(self):
         free = self.server["free"]
