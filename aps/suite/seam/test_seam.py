@@ -89,6 +89,7 @@ MOVED = {
         "estadistica/establishment_type": ("CESFAM", "SAPU"),
         "estadistica/comuna_cut": ("13101", "05201"),
         "recursos_humanos/establishment": ("CESFAM Los Castaños", "Otro"),
+        "farmacia/establishment": ("CESFAM Los Castaños", "Otro"),
     },
 }
 # The same for the steps of the Safety list, which set their settings at every update, whatever a person put there.
@@ -103,6 +104,7 @@ SAFETY = {
 TIMED = {"session_lifetime": 900, "session_keepalive": False}
 SESSIONS_STEP = "0013-sessions"
 FOLDERS_STEP = "0015-team-folder-search"
+FARMACIA_STEP = "0016-farmacia-establishment"
 LIFETIME = 90  # seconds, a test's session_lifetime: an open page asks the server every 60 s at the most often
 MENU_APP = "side_menu"
 MENU_KEYS = ("background-color", "background-color-to")
@@ -555,6 +557,7 @@ class SuiteSeam(Seam):
                 SESSIONS_STEP,
                 "0014-startup-apps",
                 FOLDERS_STEP,
+                FARMACIA_STEP,
                 "0004-first",
                 "0005-second",
             ],
@@ -736,6 +739,24 @@ class SuiteSeam(Seam):
         self.hand_over()
         self.occ("aps_suite:steps")
         self.assertEqual(CENTRE, self.held())
+        self.assert_held({"farmacia/establishment": CENTRE["centre_short_name"]})
+
+    def test_a_server_whose_establishment_step_ran_without_farmacias_name_gets_it_at_its_update(
+        self,
+    ):
+        self.run_steps()
+        for pick, own in ((0, {}), (1, picked(MOVED, 1))):
+            with self.subTest(own=own):
+                # What the release before Farmacia's name left on the server.
+                self.occ("config:app:delete", "farmacia", "establishment")
+                ran = [step for step in self.ran() if step != FARMACIA_STEP]
+                settings = json.loads(self.occ("config:app:get", APP, "set"))
+                settings.pop("farmacia/establishment", None)
+                for key, value in (("steps", ran), ("set", settings)):
+                    self.occ("config:app:set", APP, key, f"--value={json.dumps(value)}")
+                self.put(own)
+                self.release()
+                self.assert_held(picked({"": MOVED["0009-establishment"]}, pick))
 
     def test_an_administrators_establishment_setting_is_kept_when_a_newer_step_sets_it_again(
         self,
@@ -801,6 +822,7 @@ class SuiteSeam(Seam):
                     SESSIONS_STEP,
                     "0014-startup-apps",
                     FOLDERS_STEP,
+                    FARMACIA_STEP,
                     "0099-counted",
                 ],
                 self.ran(),
