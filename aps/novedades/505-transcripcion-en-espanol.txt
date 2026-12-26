@@ -1,1 +1,0 @@
-Novedades: En «Escriba Virtual», el modelo de voz ya no escribe en inglés partes que se dijeron en español.
