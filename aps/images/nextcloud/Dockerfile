@@ -107,10 +107,12 @@ RUN set -eux; \
 
 # «Administración de la suite» (aps/suite) ships in the image as Nextcloud's apps/aps_suite, enabled at every start
 # before browser-texts.php runs, and carries the Suite release's version, which the release build passes as
-# SUITE_VERSION (aps/release/build-image.sh); the build fails without it or if the start does not enable the app.
+# SUITE_VERSION (aps/release/build-image.sh), and the Suite manifest (the named context `provisionador`), whose new
+# Default apps its nightly job installs; the build fails without it or if the start does not enable the app.
 ARG SUITE_VERSION
 COPY --from=suite appinfo /usr/src/nextcloud/apps/aps_suite/appinfo
 COPY --from=suite lib /usr/src/nextcloud/apps/aps_suite/lib
+COPY --from=provisionador apps.json /usr/src/nextcloud/apps/aps_suite/lib/
 COPY --from=suite templates /usr/src/nextcloud/apps/aps_suite/templates
 COPY --from=suite-page /suite/js /usr/src/nextcloud/apps/aps_suite/js
 RUN set -eux; \

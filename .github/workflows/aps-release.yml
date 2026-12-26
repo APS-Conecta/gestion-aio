@@ -150,7 +150,7 @@ jobs:
           aps/release/novedades.sh > aps/images/nextcloud/novedades.md
           aps/release/retry-refused.sh python3 -I aps/release/apps.py aps/pins.json aps/provisionador/apps.pub "$RUNNER_TEMP/apps"
           python3 -I aps/release/theme.py "${TAG#v}" "$RUNNER_TEMP/theme"
-          pinned="$(BUILD_FLAGS="--build-context suite=aps/suite --build-context apps=$RUNNER_TEMP/apps --build-context theme=$RUNNER_TEMP/theme --build-arg SUITE_VERSION=${TAG#v}" \
+          pinned="$(BUILD_FLAGS="--build-context suite=aps/suite --build-context provisionador=aps/provisionador --build-context apps=$RUNNER_TEMP/apps --build-context theme=$RUNNER_TEMP/theme --build-arg SUITE_VERSION=${TAG#v}" \
             aps/release/build-image.sh "$NEXTCLOUD" aps/images/nextcloud/Dockerfile aps/images/nextcloud "$TAG" "$COMMIT")"
           echo "pinned=$pinned" >> "$GITHUB_OUTPUT"
       - name: Build the thin Borg image

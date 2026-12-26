@@ -38,7 +38,8 @@ attach their own screenshots as their evidence.
 The Nextcloud app of this repo (aps/suite), built into our thin Nextcloud image and enabled at every start. Only an
 administrator reaches it; its OCS API reports the Suite release's version. Its admin section is «Administración de la
 suite», where an administrator manages the suite in one place; it records each change made there, and each update of the
-suite, in its **Historial** and in Nextcloud's audit log: who, what and when. A step of it that fails holds back no
+suite and of the store apps, in its **Historial** and in Nextcloud's audit log: who, what and when. The Historial also
+shows what the server noted of its updates, such as each night held back because its backup failed. A step of it that fails holds back no
 other: the wizard names it, Nextcloud's «Vista general» shows it to an administrator, and it runs again at the next
 update or with «Reintentar». «Vista general» also warns an administrator when ClamAV is on by AIO's switch and the
 antivirus app is off or ClamAV does not answer.
@@ -404,10 +405,12 @@ An upstream app kept as an APS-Conecta fork, with our changes as commits.
 **Store app**:
 An unmodified upstream app from the Nextcloud app store. The Suite app updates it every night, once AIO's night started
 the suite again and unless AIO's automatic updates are paused, with the apps the Components bring, and never an own or
-fork app. One that fails stays at its version, and «Vista general» names it until the next night.
+fork app. One that fails stays at its version, and «Vista general» names it until the next night, or says that the store
+did not answer.
 
 **Default app**:
-An app installed on every establishment, without a question.
+An app installed on every establishment, without a question. One that a Suite release adds installs in the night that
+brings the release, once: the Suite app turns on no app the server had before.
 
 **Optional app** (aplicación opcional):
 An app offered in the Provisionador, off by default.
@@ -423,8 +426,8 @@ and fork app against it before unpacking it.
 **Suite manifest**:
 The only list of the apps the suite adds, and of the forks that replace a component's app; the other components' apps
 come with AIO's switches, «IA»'s app with its step, and its connector with the Suite app's or, turned on later, that
-step. The pin file replaces it, and it goes when the last
-Provisionador step that reads it is ported.
+step. Our Nextcloud image carries it too: the Suite app reads there the Default apps a release added. The pin file
+replaces it, and it goes when the last of its readers is ported.
 
 **Pin file** (`aps/pins.json`):
 The App release tag of each own and fork app, by repo, and of «IA»'s app. The release build proves each pinned release
