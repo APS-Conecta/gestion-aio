@@ -176,6 +176,11 @@ jobs:
           cp aps/brand/tokens.css aps/brand/*.woff2 aps/images/caddy/
           pinned="$(aps/release/build-image.sh "$CADDY" aps/images/caddy/Dockerfile aps/images/caddy "$TAG" "$COMMIT")"
           echo "pinned=$pinned" >> "$GITHUB_OUTPUT"
+      - name: QEMU, under which the Speech model and reader images install their arm64 packages
+        run: |
+          aps/release/ubuntu-mirrors.sh
+          sudo apt-get -qq update
+          sudo apt-get -qq install -y qemu-user-static
       - name: Build the Speech model image for amd64 and arm64
         id: speech
         env:
@@ -193,15 +198,12 @@ jobs:
         run: |
           pinned="$(aps/release/build-image.sh "$ADDRESS" aps/images/address/Dockerfile aps/images/address "$TAG" "$COMMIT")"
           echo "pinned=$pinned" >> "$GITHUB_OUTPUT"
-      - name: Build the reader image for amd64 and arm64, whose Tesseract installs under QEMU
+      - name: Build the reader image for amd64 and arm64
         id: reader
         env:
           TAG: ${{ steps.release.outputs.tag }}
           COMMIT: ${{ steps.release.outputs.commit }}
         run: |
-          aps/release/ubuntu-mirrors.sh
-          sudo apt-get -qq update
-          sudo apt-get -qq install -y qemu-user-static
           pinned="$(aps/release/build-image.sh "$READER" aps/images/reader/Dockerfile aps/images/reader "$TAG" "$COMMIT" \
             linux/amd64,linux/arm64)"
           echo "pinned=$pinned" >> "$GITHUB_OUTPUT"
@@ -409,7 +411,7 @@ jobs:
           printf '%s' "$TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
           aps/release/retry-refused.sh docker pull --quiet "$SPEECH_IMAGE"
           [ "$(docker image inspect --format '{{.Architecture}}' "$SPEECH_IMAGE")" = "$ARCH" ]
-      - name: A Chilean Spanish question, WebM and MP4 by their content, a quiet room, the refusals and the threads
+      - name: A Chilean Spanish question, WebM and MP4 by their content, a quiet room, the refusals, the threads, the device and the licences
         run: python3 -I aps/images/speech/test_speech.py
 
   certificate-turn:

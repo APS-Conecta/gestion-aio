@@ -569,7 +569,7 @@ if (in_array($name, $config->aioCommunityContainers, true)) {
         $docker->DeleteContainer($container);
     }
 }
-if ($name === 'ollama') {  // the only one the GPU reaches: the Speech model and the reader run on the CPU alone.
+if ($name === 'ollama') {  // the Speech model, switched after it, gets the GPU by the same switch; the reader never
     // AIO's own code reads this switch while it creates the container, and the value it stores must read back a
     // string ('true' or none), for a boolean breaks the getter's type and AIO's start with it.
     (function (bool $gpu): void {
