@@ -13,7 +13,7 @@ use OCP\IAppConfig;
 use OCP\SetupCheck\ISetupCheck;
 use OCP\SetupCheck\SetupResult;
 
-/** The steps that failed on their last run and the store apps that failed to update last night, on Nextcloud's «Vista general» of the administration settings. */
+/** The steps that failed on their last run and what the last night's job of the store apps left undone (an app that did not update, a store or AIO's settings that did not answer, a new Default app that did not install), on Nextcloud's «Vista general» of the administration settings. */
 class FailedSteps implements ISetupCheck {
 	public function __construct(
 		private IAppConfig $appConfig,

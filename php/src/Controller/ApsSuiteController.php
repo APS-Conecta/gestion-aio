@@ -53,10 +53,10 @@ readonly class ApsSuiteController {
     /**
      * AIO's backup time (UTC, empty when no daily backup is set), its automatic updates and its daily backup, and what
      * keeps the claimed name from holding the server's address (AddressFault), with what the server noted about its
-     * updates: each time it went back to the release before, and since when an update has not ended, in seconds since
-     * 1970. Null when the token is not AIO's.
+     * updates: each time it went back to the release before, each night whose update waited because the backup failed,
+     * and since when an update has not ended, in seconds since 1970. Null when the token is not AIO's.
      *
-     * @return array{address_fault: ?string, daily_backup_time: string, automatic_updates: bool, daily_backup: bool, went_back: list<array{at: int, from: string, to: string}>, unfinished_update: ?int}|null
+     * @return array{address_fault: ?string, daily_backup_time: string, automatic_updates: bool, daily_backup: bool, went_back: list<array{at: int, from: string, to: string}>, held_back: list<int>, unfinished_update: ?int}|null
      */
     public function ReadSettings(string $token) : ?array {
         if (!$this->authManager->CheckToken($token)) {
@@ -69,6 +69,7 @@ readonly class ApsSuiteController {
             'automatic_updates' => $this->configurationManager->areAutomaticUpdatesEnabled(),
             'daily_backup' => $time !== '',
             'went_back' => $this->WentBack(),
+            'held_back' => array_map(intval(...), $this->Lines('held-back')),
             'unfinished_update' => $this->UnfinishedUpdate(),
         ];
     }

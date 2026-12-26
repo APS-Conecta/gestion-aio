@@ -211,6 +211,7 @@ SUITE_DOWN=''
 if [ "$AUTOMATIC_UPDATES" = 1 ] || [ "$START_CONTAINERS" = 1 ]; then
     [ ! -f "$NIGHT_LOCK" ] || echo started >> "$NIGHT_LOCK"
     start_containers
+    [ "$UPDATE_HELD_BACK" != 1 ] || note_held_back # APS
     if ! bring_back; then
         SUITE_DOWN=1
     elif [ "$AUTOMATIC_UPDATES" = 1 ]; then
