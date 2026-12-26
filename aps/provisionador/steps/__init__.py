@@ -19,7 +19,8 @@ All three answer the same way; the suite port, and a step's own helper, raise Un
 the runner turns that into the step's reason too.
 The context holds the suite port (`suite`), the centre (`centre`), its claimed name (`name`), the server's inside
 address (`inside`), the folder the Provisionador keeps its files in (`folder`), whether the run is an upgrade's
-(`upgrade`), whether the wizard restored a copy on this server (`restored`),
+(`upgrade`), whether the wizard restored a copy on this server (`restored`), that copy's
+`Suite.night`, None at an upgrade (`night`),
 the ids of the steps a Provisionador restart cut short (`interrupted`) and of the optional apps the
 operator ticked on «Revisar» (`optional`), whether «IA» is on (`ai`) and the Model its operator picked, by its
 tag, or the restored copy's, or the one in use as an upgrade began, None before any (`model`), whether that pick moved
