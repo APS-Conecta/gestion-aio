@@ -9,11 +9,13 @@ and the newest one's list of files up to its configuration.json, and of the file
 The dates, the sizes and the establishment come from the repository itself. Borg keeps each copy's size in the copy's
 own record, and the newest copy's configuration.json holds the suite's address and, in the credential of that address,
 the DEIS code. AIO's own list has only the dates, and `borg info`, the command that prints sizes, walks every file of
-every copy."""
+every copy. The copy to restore also gives its Nextcloud version, from the code it holds."""
 
 import json
 import re
 import sys
+from pathlib import Path
+from xml.etree import ElementTree
 
 BORG = "borg"  # AIO's repository, in the backup destination's folder
 # Who writes to a repository: Borg's exclusive lock, and the file AIO's backup container obeys (backupscript.sh).
@@ -74,6 +76,14 @@ KEPT_DISK_GONE = (
     "El disco en que empezó la restauración ya no está en el servidor. Vuelve a conectarlo y presiona "
     "«Volver a buscar discos»."
 )
+TOO_OLD = (
+    "Esa copia es de una versión anterior, con Nextcloud {}, y este asistente restaura copias desde Nextcloud {}: "
+    "instala primero una versión de APS Conecta Gestión con el Nextcloud de la copia, restáurala ahí y después actualiza."
+)
+TOO_NEW = (
+    "Esa copia es de una versión más nueva, con Nextcloud {}, y este asistente restaura copias hasta Nextcloud {}: "
+    "instala primero la última versión de APS Conecta Gestión y restáurala ahí."
+)
 NOT_OURS = "Las copias son de {}, una dirección que este asistente no puede entregar. Contacta a APS Conecta."
 FILES_THERE = (
     "Ahí ya hay archivos de otra instalación de APS Conecta Gestión, y restaurar los borraría. Elige otro disco para "
@@ -93,8 +103,9 @@ UNREADABLE = (
 WHY = {52: WRONG_KEY, 73: LOCKED, 11: OTHER, 15: OTHER, 16: OTHER, 42: OTHER}
 
 # In the thin Borg image, with the passphrase in BORG_PASSPHRASE and, for an ssh:// repository, SSH's command in BORG_RSH:
-# the repository $argv[1]'s copies with their sizes and, from the newest one, the suite's address and DEIS code, as JSON.
-# The rest of configuration.json, secrets all of it, stays in the container. It reads that copy's file list up to configuration.json, and one record of every other copy.
+# the repository $argv[1]'s copies with their sizes, from the newest one the suite's address and DEIS code and, from the
+# chosen one, when there is one, its Nextcloud version, as JSON. The rest of configuration.json, secrets all of it, stays
+# in the container. It reads those two copies' file lists up to the file it needs, and one record of every other copy.
 READ = r"""
 import json, re, sys
 from argparse import Namespace
@@ -104,7 +115,13 @@ from borg.logger import setup_logging
 from borg.remote import RemoteRepository
 from borg.repository import Repository
 
-path, name, config, most = sys.argv[1:]
+path, name, config, most, code, chosen = sys.argv[1:]
+
+def text(copy, wanted):
+    for item in copy.iter_items(lambda item: item.path == wanted):
+        return b"".join(copy.pipeline.fetch_many([chunk.id for chunk in item.chunks]))
+    return b"{}"
+
 setup_logging()
 where = Location(path)
 options = Namespace(rsh=None, remote_path=None, debug_topics=[], upload_ratelimit=None, upload_buffer=None)
@@ -119,23 +136,21 @@ try:
                 reverse=True,
             )[: int(most)]
         }
-        held = {}
-        for newest in list(copies.values())[:1]:
-            for item in newest.iter_items(lambda item: item.path == config):
-                chunks = [chunk.id for chunk in item.chunks]
-                held = json.loads(b"".join(newest.pipeline.fetch_many(chunks)))
-                break
+        held = json.loads(text(next(iter(copies.values())), config)) if copies else {}
+        version = chosen in copies and re.search(rb"OC_VersionString = '([0-9]+[.][0-9.]+)'", text(copies[chosen], code))
         print(json.dumps({
             "archives": len(manifest.archives),
             "copies": [[found, copy.metadata.get("size")] for found, copy in copies.items()],
             "address": held.get("domain"),
             "code": held.get("secrets", {}).get("ACMEDNS_USERNAME"),
+            "version": version[1].decode() if version else None,
         }))
 except Error as error:
     print(error.get_message(), file=sys.stderr)
     sys.exit(error.exit_mcode)
 """
 CONFIG = "nextcloud_aio_volumes/nextcloud_aio_mastercontainer/data/configuration.json"
+CODE = "nextcloud_aio_volumes/nextcloud_aio_nextcloud/version.php"
 
 
 class Unopened(Exception):
@@ -147,19 +162,19 @@ def elsewhere(place):
     return isinstance(place, str) and place.startswith("ssh://")
 
 
-def opened(suite, place, folders, key):
-    """The copies the place holds, as `found` gives them, once Borg read them with the key and AIO's own test opened
-    them too; Unopened, or Unreachable when this server could not look. For copies on another computer AIO's test, which
-    downloads every copy's list of files, waits for the restore."""
+def opened(suite, place, folders, key, chosen=""):
+    """The copies the place holds, as `found` gives them, with the version of the `chosen` archive, once Borg read them
+    with the key and AIO's own test opened them too; Unopened, or Unreachable when this server could not look. For copies
+    on another computer AIO's test, which downloads every copy's list of files, waits for the restore."""
     with suite.copies_view(place, folders) as folder:
         if elsewhere(place):
-            return found(*suite.read_copies(folder, key))
+            return found(*suite.read_copies(folder, key, chosen))
         try:
             look(folder)
         except OSError as error:
             print(f"copies: {error}", file=sys.stderr)
             raise Unopened(UNREADABLE) from error
-        read = found(*suite.read_copies(folder, key))
+        read = found(*suite.read_copies(folder, key, chosen))
         suite.test_copies(folder, key)
     return read
 
@@ -202,15 +217,47 @@ def look(folder):
         raise Unopened(LOCKED)
 
 
-def reading(repository):
-    """The command that reads the repository in the thin Borg image."""
-    return ("python3", "-c", READ, repository, NAME.pattern, CONFIG, str(MOST))
+def runs_on():
+    """The first and the last Nextcloud major a copy may bring. AIO starts a restored suite on the copy's own Nextcloud,
+    and this release's Suite app, which goes into it then, runs on the ones its info.xml declares (aps/suite, or suite/
+    in the bundle)."""
+    info = Path(__file__).resolve().parents[1] / "suite/appinfo/info.xml"
+    declared = ElementTree.parse(info).find("dependencies/nextcloud")
+    return int(declared.get("min-version")), int(declared.get("max-version"))
+
+
+def carried_on(version):
+    """Unopened unless this release carries on a copy with that Nextcloud version."""
+    if not version:
+        raise Unopened(UNREADABLE)
+    major = int(version.partition(".")[0])
+    first, last = runs_on()
+    if major < first:
+        raise Unopened(TOO_OLD.format(major, first))
+    if major > last:
+        raise Unopened(TOO_NEW.format(major, last))
+
+
+def reading(repository, chosen=""):
+    """The command that reads the repository in the thin Borg image, and the version of the `chosen` archive."""
+    return (
+        "python3",
+        "-c",
+        READ,
+        repository,
+        NAME.pattern,
+        CONFIG,
+        str(MOST),
+        CODE,
+        chosen,
+    )
 
 
 def found(code, printed):
     """What `reading` found, by its exit code and what it printed: the copies, newest first, each with the archive's
-    name, its time and the bytes it takes restored, and the suite's address and DEIS code; Unopened otherwise. Nothing of
-    it is taken as ours before it looks like ours: any other text or type is another system's."""
+    name, its time and the bytes it takes restored, the suite's address and DEIS code, and the chosen copy's Nextcloud
+    version, None without one; Unopened otherwise. Nothing of it is taken as ours before it looks like ours: any other
+    text or type is another system's."""
     if code:
         raise Unopened(WHY.get(code, UNREADABLE))
     read = json.loads(printed)
@@ -235,4 +282,5 @@ def found(code, printed):
         ],
         "address": address,
         "code": code,
+        "version": read["version"],
     }

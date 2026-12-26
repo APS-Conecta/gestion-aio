@@ -1,0 +1,1 @@
+Administración: Las aplicaciones de la tienda, como el calendario y los contactos, se actualizan cada noche después de la copia de seguridad, salvo que las actualizaciones automáticas estén en pausa. Si una no se puede actualizar, sigue en su versión y lo ves en Configuraciones de administración → Vista general.

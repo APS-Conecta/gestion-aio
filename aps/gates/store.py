@@ -3,14 +3,14 @@
 """Store gate: the store never offers the id of an own or fork app above the release the pin file pins, for the
 Nextcloud version the release's thin image runs.
 
-An own or fork app moves only with an APS's signed App release: the Provisionador's nightly update-apps asks
-Nextcloud to update the manifest's store apps alone (issue #152, the ruling of #200), but AIO's Nextcloud
-entrypoint still runs `occ app:update --all` on Saturdays, and Nextcloud replaces any app whose id the store
+An own or fork app moves only with an APS's signed App release: the suite app's nightly job updates the store's apps
+and leaves ours alone (aps/suite/lib/BackgroundJob/UpdateStoreApps.php), but AIO's Nextcloud entrypoint runs `occ
+app:update --all` when it moves Nextcloud to a newer version, and Nextcloud replaces any app whose id the store
 offers above the version installed, wherever that copy came from. So this gate asks the app store for the id of
 each app the pin file (aps/pins.json) pins — reading a release by the platform's lower bound alone, no nightly,
 no pre-release; the PHP version spec and the release channel are deliberately ignored, erring toward alarm — and
 fails while the store's newest stands above the pinned release, naming both: release the app above it before
-any Saturday update installs the store's copy. It runs on every PR and nightly (aps-gates.yml), for upstream can
+an update of Nextcloud installs the store's copy. It runs on every PR and nightly (aps-gates.yml), for upstream can
 publish at any time.
 """
 

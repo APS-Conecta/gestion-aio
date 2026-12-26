@@ -19,8 +19,8 @@ import notes
 from browser import (
     NIGHT,
     aio_config,
-    aio_file,
     as_person_when_up,
+    backup_archives,
     data_folder,
     files_folder,
     first_password,
@@ -84,12 +84,7 @@ print(
     f"running AIO's backup to {repository}, as its nightly job does, then starting the suite again"
 )
 machine(NIGHT)
-# AIO's archive list, written after each borg run: "<date>_<time>-nextcloud-aio,<when>" per suite archive
-archives = [
-    line.split(",")[0]
-    for line in aio_file("backup_archives.list").splitlines()
-    if "-nextcloud-aio," in line
-]
+archives = backup_archives()
 if not archives:
     sys.exit(f"AIO's backup to {repository} left no archive")
 notes.keep(

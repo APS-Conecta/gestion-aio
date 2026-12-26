@@ -37,10 +37,11 @@ attach their own screenshots as their evidence.
 **Suite app** («Administración de la suite», `aps_suite`):
 The Nextcloud app of this repo (aps/suite), built into our thin Nextcloud image and enabled at every start. Only an
 administrator reaches it; its OCS API reports the Suite release's version. Its admin section is «Administración de la
-suite», where an administrator manages the suite in one place. A step of it that fails holds back no other: the wizard
-names it, Nextcloud's «Vista general» shows it to an administrator, and it runs again at the next update or with
-«Reintentar». «Vista general» also warns an administrator when ClamAV is on by AIO's switch and the antivirus app is off
-or ClamAV does not answer.
+suite», where an administrator manages the suite in one place; it records each change made there, and each update of the
+suite, in its **Historial** and in Nextcloud's audit log: who, what and when. A step of it that fails holds back no
+other: the wizard names it, Nextcloud's «Vista general» shows it to an administrator, and it runs again at the next
+update or with «Reintentar». «Vista general» also warns an administrator when ClamAV is on by AIO's switch and the
+antivirus app is off or ClamAV does not answer.
 
 **Safety list**:
 The settings every run of the Suite app's steps sets again, each named in its own step: the antivirus deletes infected
@@ -50,12 +51,16 @@ setting, for «Registros» in the administration settings to show. Every other s
 
 **Suite answers**:
 What the install wizard hands to the Suite app as its app configuration before the Suite app's pending steps run, one
-key each: `timezone`; the «Centro» answers `centre_code` (the DEIS code), `centre_type` (the register's type),
+key each: `apps`, the Default apps and the Optional apps ticked, and with «IA» on its connector, their names by id as
+JSON; `timezone`; the «Centro» answers `centre_code` (the DEIS code), `centre_type` (the register's type),
 `centre_comuna_cut` (the comuna's CUT) and `centre_short_name`; `address`, the Dirección; `teams`, the teams declared on
 «Equipos», each with its Team group's id, and `components`, the Components turned on by AIO's switch, both as JSON;
 `menu_color`, the brand's dark violet; `theming`, the suite's name, address, motto and colours as Nextcloud's theming
-takes them, as JSON; and, at an upgrade or on a Restored server, `search_index`, `built`: the server has its first
-search index. The establishment step (`0009-establishment`) turns the «Centro» answers into Estadística's `deis_code`,
+takes them, as JSON; at an upgrade or on a Restored server, `search_index`, `built`: the server has its first
+search index; and, at an upgrade alone, `startup_apps`, `remove`: Deck, Notes and Tasks, which AIO's own start added, go
+once (`0014-startup-apps`), while a Restored server keeps those its copy brought.
+The apps step (`0000-apps`) runs first, each time the wizard runs the steps, and enables each app of `apps`
+that is off; a start of the suite leaves off what an administrator turned off. The establishment step (`0009-establishment`) turns the «Centro» answers into Estadística's `deis_code`,
 `establishment_type` and `comuna_cut` and Recursos Humanos' `establishment`, and keeps what an administrator changed
 afterwards. The groups step (`0011-groups`) runs every time: it makes each group that is missing, the fixed ones of
 `aps/suite/lib/groups.json` and the Team groups of `teams`, and keeps a group name an administrator changed. The theme
@@ -75,13 +80,21 @@ each good backup, before anything is replaced, the server records the Suite rele
 that release's images until the next good night, so that going back needs no internet
 (`Containers/mastercontainer/release-before.sh`). A release marked there as failed on this server is skipped: the nights
 make their backup and start the suite as it is, and the administrators' notice says why, until the channel names a newer
-release. When an Upgrade leaves the suite down, the Repair command goes back to the recorded release. AIO's Nextcloud start still updates every app the store offers above the
-installed version, so the store gate (aps/gates/store.py) fails while the store offers the id of any app of ours
+release. When an Upgrade leaves the suite down, the Repair command goes back to the recorded release. AIO's Nextcloud
+start updates every app the store offers above the installed version when it moves Nextcloud to a newer one, so the store
+gate (aps/gates/store.py) fails while the store offers the id of any app of ours
 (own, fork or «IA») above its pin in aps/pins.json. Rerunning the one command with a newer release starts the same
 update at once. An
 Upgrade never deletes files, accounts, the database, volumes or backups, and keeps the settings an administrator changed
-after the install, except the Safety list, which the Suite app sets again after every update. A server that missed
-nights runs each release's steps in turn. ADR 0007 records why.
+after the install, except the Safety list, which the Suite app sets again after every update, and the search of the team
+folders' documents, which one step turns on once, even where it is saved as off. A server that missed nights runs each
+release's steps in turn. ADR 0007 records why.
+
+**Pausa de las actualizaciones** (pause):
+AIO's switch for automatic updates, turned off by an administrator in «Administración de la suite»: no new Suite release
+and no update of a store app, by night or at a start, until an administrator resumes them. The nightly backup keeps
+running, and rerunning the one command keeps the pause.
+_Avoid_: desactivar, apagar las actualizaciones
 
 **Channel** (canal):
 The tag of the master container a server follows: `stable` for establishments, `ci` for the test server. `ci` moves
@@ -181,14 +194,16 @@ What the wizard opens on «Restaurar una copia», before the server has its Dire
 destination, on a connected disk or in a folder, read-only under a layer that takes what Borg writes, or on another
 computer over SSH, which takes AIO's key and is refused once it identifies itself differently. The wizard reads the
 dates, the sizes and the establishment there and has AIO test the copies and restore the one the operator picks. It
-refuses copies in use. On a disk or in a folder it breaks no lock; on another computer, Borg there removes a lock only
+refuses copies in use and, before anything on the server changes, a copy whose Nextcloud the release's Suite app does not
+run on. On a disk or in a folder it breaks no lock; on another computer, Borg there removes a lock only
 when the process of that computer that held it has ended. When the look or the restore ends, or the Provisionador starts
 again after one cut short, nothing of it stays: no mount, no container, no key.
 
 **Restored server** (servidor restaurado):
 A server whose wizard restored a copy before the install. AIO's own restore, repeated where AIO needs it twice, brings
 back the files, the accounts and the settings, onto the disk the operator picked for the staff's files; the centre comes
-from the copy, and its Dirección moves to this server. The install then reconciles what came back, as an upgrade does,
+from the copy, and its Dirección moves to this server. The teams come from the copy too: from the Suite answers or, in a
+copy made before the Suite app, from the group folders. The install then reconciles what came back, as an upgrade does,
 and gives no account a new password. «Instalar» waits for the operator's word that the old server is off, for two
 servers must not write to the same copies. A restore that is cut leaves the copy as it was, and the wizard repeats it
 onto the same disk.
@@ -376,7 +391,9 @@ An app whose code lives in an APS-Conecta repo.
 An upstream app kept as an APS-Conecta fork, with our changes as commits.
 
 **Store app**:
-An unmodified upstream app from the Nextcloud app store.
+An unmodified upstream app from the Nextcloud app store. The Suite app updates it every night, once AIO's night started
+the suite again and unless AIO's automatic updates are paused, with the apps the Components bring, and never an own or
+fork app. One that fails stays at its version, and «Vista general» names it until the next night.
 
 **Default app**:
 An app installed on every establishment, without a question.
@@ -394,7 +411,8 @@ and fork app against it before unpacking it.
 
 **Suite manifest**:
 The only list of the apps the suite adds, and of the forks that replace a component's app; the other components' apps
-come with AIO's switches, and «IA»'s app and connector with its step. The pin file replaces it, and it goes when the last
+come with AIO's switches, «IA»'s app with its step, and its connector with the Suite app's or, turned on later, that
+step. The pin file replaces it, and it goes when the last
 Provisionador step that reads it is ported.
 
 **Pin file** (`aps/pins.json`):

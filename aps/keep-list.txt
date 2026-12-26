@@ -30,7 +30,7 @@ community-containers/reader/ «IA»: the reader, our own image each release pins
 community-containers/caddy/caddy.json the reverse proxy is our thin Caddy image, pinned per release, with the name service's acme-dns credential and the ACME directory; Spanish display name; with it comes the address container, our own image each release pins, which publishes the server's inside address every 10 minutes with that credential, so any list of AIO's with Caddy, an older backup's too, starts it
 Containers/mastercontainer/acme.Caddyfile the suite's token-checked routes are answered 404 on published port 8443 too
 Containers/mastercontainer/Dockerfile the image ships what «sudo aps-conecta» runs (aps/command/), with the Provisionador's rules for disks and its SSH tunnel recipe, and the tool that lists an NTFS disk's files
-Containers/mastercontainer/start.sh a server already set up starts without internet, so the repair command works then; the service lost-card starts with the others
+Containers/mastercontainer/start.sh a server already set up starts without internet, so the repair command works then; the service lost-card starts with the others; AIO's page may read what the night notes of updates
 Containers/mastercontainer/lost-card.sh at boot, a suite whose graphics card is gone starts again without it
 Containers/mastercontainer/dinit.d/lost-card at boot, a suite whose graphics card is gone starts again without it
 Containers/mastercontainer/headers.Caddyfile AIO's page serves its own fonts: its CSP allows fonts from itself
@@ -40,11 +40,11 @@ php/containers.json official images pinned by digest to upstream v14.4.3's set; 
 php/containers-schema.json an image_tag may be a sha256 digest pin; a memory_limit caps a container's memory; an internal_port of none asks for no network
 php/src/Container/Container.php a container carries its memory_limit
 php/src/ContainerDefinitionFetcher.php a container definition's memory_limit is read
-Containers/mastercontainer/daily-backup.sh the night updates only after its own good backup: the mastercontainer update and the image pulls follow it, and a failed one starts the images the suite ran, or pulls the ones the mastercontainer names when that start fails; each wait for a suite that does not answer ends after an hour, or after six while Nextcloud updates itself; a suite that does not come back is restarted once (suite-back.sh), lost-card.sh and the repair command never stop or start it at the same time, no night runs while that command goes back to the release before, and the release before the update is recorded, and one that failed on the server is not installed again (release-before.sh)
+Containers/mastercontainer/daily-backup.sh the night updates only after its own good backup: the mastercontainer update and the image pulls follow it, and a failed one starts the images the suite ran, or pulls the ones the mastercontainer names when that start fails; each wait for a suite that does not answer ends after an hour, or after six while Nextcloud updates itself; a suite that does not come back is restarted once (suite-back.sh), lost-card.sh and the repair command never stop or start it at the same time, no night runs while that command goes back to the release before, the release before the update is recorded, and one that failed on the server is not installed again (release-before.sh), and a night that updates removes the server's timer for the store's apps, which the suite app updates
 Containers/mastercontainer/suite-back.sh after the night the suite is asked until it answers and restarted once when it does not, and the maintenance page is told; the lock that lets only one of the night, lost-card.sh and the repair command stop and start the suite, and that nobody else gets while that command goes back to the release before, after a power cut either; whether Nextcloud updates itself, which the night waits for and AIO's page and that command leave to end for an hour
 Containers/mastercontainer/release-before.sh after each good backup, before the update, the server records the release it ran with that backup and keeps its images; older ones go; it reads the mark of the release that failed on this server; the files with which the repair command goes back to that release (aps/command/go-back.sh)
 php/src/Cron/ChannelDigest.php the night reads the digest of the channel's release before it updates
-Containers/mastercontainer/cron.sh between nights, once the suite answers again, the maintenance page loses its state and an update that left the suite down has ended (release-before.sh)
+Containers/mastercontainer/cron.sh between nights, once the suite answers again, the maintenance page loses its state and an update that left the suite down has ended (release-before.sh); updates paused or resumed in the day are so that night
 php/public/click-handlers.js Spanish «APS Conecta Gestión» text on AIO's page
 php/public/containers-form-submit.js Spanish «APS Conecta Gestión» text on AIO's page
 php/public/forms.js Spanish «APS Conecta Gestión» text on AIO's page
@@ -54,7 +54,7 @@ php/public/log-load.js Spanish «APS Conecta Gestión» text on AIO's page
 php/public/second-tab-warning.js Spanish «APS Conecta Gestión» text on AIO's page
 php/public/style.css the palette and Nunito Sans from the brand token file, and the source-code link, on AIO's page
 php/src/Auth/AuthManager.php Spanish «APS Conecta Gestión» text on AIO's page
-php/src/Controller/ApsSuiteController.php the suite's read-only route to AIO's settings, checked against AIO's token (APS-Conecta/gestion-aio#302)
+php/src/Controller/ApsSuiteController.php the suite's route to AIO's settings and the named changes it may make there, checked against AIO's token (APS-Conecta/gestion-aio#302)
 php/src/Controller/DockerController.php Spanish «APS Conecta Gestión» text on AIO's page; the suite opens without the address container; the buttons that stop the suite leave a Nextcloud that updates itself to end (suite-back.sh); a start that leaves Nextcloud running keeps its token and key pair
 php/src/Controller/LoginController.php Spanish «APS Conecta Gestión» text on AIO's page
 php/src/Cron/BackupNotification.php AIO's notifications in Spanish, naming «APS Conecta Gestión»; the backup's says when, and why, the night's update was held back
