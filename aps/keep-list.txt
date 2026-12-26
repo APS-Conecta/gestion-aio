@@ -49,13 +49,13 @@ php/public/click-handlers.js Spanish «APS Conecta Gestión» text on AIO's page
 php/public/containers-form-submit.js Spanish «APS Conecta Gestión» text on AIO's page
 php/public/forms.js Spanish «APS Conecta Gestión» text on AIO's page
 php/public/img/nextcloud-logo.svg APS Conecta Gestión logo under upstream's file name and symbol ids, coloured from the brand token file
-php/public/index.php the suite's token-checked routes, answered before the session starts
+php/public/index.php the suite's token-checked routes, answered before the session starts; AIO's page is told whether the suite runs without its graphics card
 php/public/log-load.js Spanish «APS Conecta Gestión» text on AIO's page
 php/public/second-tab-warning.js Spanish «APS Conecta Gestión» text on AIO's page
 php/public/style.css the palette and Nunito Sans from the brand token file, and the source-code link, on AIO's page
 php/src/Auth/AuthManager.php Spanish «APS Conecta Gestión» text on AIO's page
 php/src/Controller/ApsSuiteController.php the suite's read-only route to AIO's settings, checked against AIO's token (APS-Conecta/gestion-aio#302)
-php/src/Controller/DockerController.php Spanish «APS Conecta Gestión» text on AIO's page; the suite opens without the address container
+php/src/Controller/DockerController.php Spanish «APS Conecta Gestión» text on AIO's page; the suite opens without the address container; a start that leaves Nextcloud running keeps its token and key pair
 php/src/Controller/LoginController.php Spanish «APS Conecta Gestión» text on AIO's page
 php/src/Cron/BackupNotification.php AIO's notifications in Spanish, naming «APS Conecta Gestión»; the backup's says when, and why, the night's update was held back
 php/src/Cron/CheckFreeDiskSpace.php AIO's notifications in Spanish, naming «APS Conecta Gestión»
@@ -66,7 +66,7 @@ php/src/Docker/DockerActionManager.php an image_tag that is a sha256 digest is r
 php/templates/already-installed.twig Spanish «APS Conecta Gestión» text on AIO's page
 php/templates/components/container-state.twig Spanish «APS Conecta Gestión» text on AIO's page
 php/templates/containers.twig Spanish «APS Conecta Gestión» text on AIO's page; upstream's switch for the unused Nextcloud major upgrade turned off
-php/templates/includes/aio-config.twig Spanish «APS Conecta Gestión» text on AIO's page
+php/templates/includes/aio-config.twig Spanish «APS Conecta Gestión» text on AIO's page; it says when the suite runs without its graphics card
 php/templates/includes/backup-dirs.twig Spanish «APS Conecta Gestión» text on AIO's page
 php/templates/includes/community-containers.twig Spanish «APS Conecta Gestión» text on AIO's page
 php/templates/includes/optional-containers.twig Spanish «APS Conecta Gestión» text on AIO's page

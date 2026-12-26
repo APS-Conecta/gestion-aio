@@ -18,6 +18,7 @@ use http\Env\Response;
 readonly class DockerActionManager {
     private const string API_VERSION = 'v1.44';
     private const int PULL_HEARTBEAT_INTERVAL_SECONDS = 4;
+    private const string WITHOUT_CARD = 'aps.without-card'; // APS: the label of a container made without its graphics card
     private Client $guzzleClient;
 
     public function __construct(
@@ -207,6 +208,12 @@ readonly class DockerActionManager {
         }
         error_log($error . ' Trying without the graphics card.');
         return true;
+    }
+
+    // APS: whether Docker runs a container TryWithoutCard gave its second try; AIO's page says so
+    public function RunsWithoutCard(): bool {
+        $url = $this->BuildApiUrl('containers/json?filters=' . urlencode(json_encode(['label' => [self::WITHOUT_CARD]], JSON_THROW_ON_ERROR)));
+        return json_decode((string)$this->sendHttpRequest('GET', $url)->getBody(), true, 512, JSON_THROW_ON_ERROR) !== [];
     }
 
     public function StartContainer(Container $container, ?\Closure $addToStreamingResponseBody = null, bool $withCard = true): void {
@@ -576,6 +583,9 @@ readonly class DockerActionManager {
         // Also Dockhand should not be auto updating the containers. See https://dockhand.pro/manual/#container-labels-behavior
         // Additionally set a default org.label-schema.vendor and com.docker.compose.project
         $requestBody['Labels'] = ["com.centurylinklabs.watchtower.enable" => "false", "wud.watch" => "false", "diun.enable" => "false", "dockhand.update" => "false", "org.label-schema.vendor" => "Nextcloud", "com.docker.compose.project" => "nextcloud-aio"];
+        if (!$withCard) {
+            $requestBody['Labels'][self::WITHOUT_CARD] = 'true';
+        }
 
         // Containers should have a fixed host name. See https://github.com/nextcloud/all-in-one/discussions/6589
         $requestBody['Hostname'] = $container->identifier;
