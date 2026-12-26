@@ -6,7 +6,7 @@
 # under <tag> only if it carries the release <commit> as its revision and is signed (keyless, by the calling workflow's
 # identity: cosign needs the job's id-token: write). Prints <image>@<digest>.
 # BUILD_FLAGS, when set, adds its words to the docker buildx build command (a build argument, a named context).
-# A request the registry refuses or drops is tried again (retry-refused.sh); a build that fails is not.
+# A request the registry refuses or drops is tried again (retry-refused.sh); a build or a signature that fails is not.
 # Usage: build-image.sh <image> <dockerfile> <context> <tag> <commit> [<platforms>]
 set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
@@ -29,6 +29,13 @@ for _ in 1 2 3 4 5 6 7 8 9 10 11 12; do
   sleep 5
 done
 aps/release/revision.sh "$image@$digest" "$commit" >&2
-cosign sign --yes "$image@$digest" >&2
+# cosign adds a signature each time it signs, so a try signs only an image without one (cosign verify ends with 10): the
+# try before may have signed it and lost the answer.
+# shellcheck disable=SC2016 # the inner shell's variables
+aps/release/retry-refused.sh bash -c '
+  said="$(cosign verify --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+    --certificate-identity-regexp "^https://github.com/$GITHUB_REPOSITORY/" "$1" 2>&1 > /dev/null)" && exit
+  [ $? -eq 10 ] || { echo "$said" >&2; exit 1; }
+  cosign sign --yes "$1"' sign "$image@$digest" >&2
 aps/release/retry-refused.sh docker buildx imagetools create --tag "$image:$tag" "$image@$digest" >&2
 echo "$image@$digest"

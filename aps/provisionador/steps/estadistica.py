@@ -6,10 +6,10 @@ administrator gave another group stays. The app's team folder «REM» is `teams.
 
 from suite import delegated
 
-from steps import apps
-
 NAME = "Estadística para SOME"
-NEEDS = ("suite_steps",)  # SOME's jefatura group holds the delegation
+NEEDS = (
+    "suite_steps",
+)  # the app, and SOME's jefatura group, which holds the delegation
 APP = "estadistica"
 ADMINISTRATION = "OCA\\Estadistica\\Settings\\AdminSettings"
 SOME = "role-jefe-some"
@@ -19,8 +19,6 @@ UNDELEGATED = "SOME no puede configurar Estadística. Presiona «Reintentar»; s
 def run(context):
     if APP not in context.optional:
         return []
-    if failed := apps.ensure(context, APP):
-        return failed
     if not delegated(context.suite, ADMINISTRATION, SOME):  # adding it twice fails
         context.suite.occ("admin-delegation:add", ADMINISTRATION, SOME)
     return check(context)
