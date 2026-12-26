@@ -1,0 +1,1 @@
+Administración: La página «¿Olvidaste tu contraseña?» también dice a quién pedir una contraseña temporal cuando la persona no es de un sector ni de una unidad: al director/a o al subdirector/a.

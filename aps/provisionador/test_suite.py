@@ -250,8 +250,16 @@ class BackupTime(PortTest):
             mock.patch("suite.exec_prefix", return_value=[]),
         ):
             self.assertEqual(self.suite.backup_settings(), ("/srv/copias", None))
-            held.write_text("02:00\nautomaticUpdatesAreNotEnabled\n")
-            self.assertEqual(self.suite.backup_settings(), ("/srv/copias", "02:00"))
+            self.assertIsNone(self.suite.night())
+            for switch, updates in (
+                ("automaticUpdatesAreNotEnabled", False),
+                ("", True),
+            ):
+                held.write_text(f"02:00\n{switch}\n")
+                self.assertEqual(self.suite.backup_settings(), ("/srv/copias", "02:00"))
+                self.assertEqual(
+                    self.suite.night(), {"time": "02:00", "updates": updates}
+                )
 
 
 class Machine:
@@ -312,6 +320,8 @@ class Machine:
         return code, "" if code else "{}", said
 
     def mastercontainer(self, words):
+        if words[0] == "sh" and suite.AIO_BACKUP_TIME in words[-1]:
+            return self.aio.get(suite.AIO_BACKUP_TIME, "")
         if words[0] == "sh":
             return "kept\n" if suite.AIO_CONFIG in self.aio else ""
         if words[0] == "cat":
@@ -451,7 +461,7 @@ class CopiesView(PortTest):
                         "borg_backup_host_location": str(self.view / "copies"),
                     }
                 )
-                aio[suite.AIO_BACKUP_TIME] = "06:00\n"
+                aio[suite.AIO_BACKUP_TIME] = "18:30\nautomaticUpdatesAreNotEnabled\n"
             else:
                 self.machine.containers[suite.BORGBACKUP] = {"key": self.KEY}
                 aio[f"{suite.AIO_DATA}/backup_archives.list"] = "the copies"
@@ -669,6 +679,15 @@ class CopiesView(PortTest):
                 self.assertNotIn("borg_backup_host_location", config)
                 self.assertNotIn(self.THERE, json.dumps(config))
                 self.assertNotIn(suite.AIO_BACKUP_TIME, self.machine.aio)
+
+    def test_the_copy_s_pause_and_hour_are_read_before_aio_forgets_them(self):
+        with mock.patch("copies.found"):
+            restored = copies.restore(
+                self.suite, self.THERE, ("",), self.KEY, self.ARCHIVE, lambda: None
+            )
+        night = {"time": "18:30", "updates": False}
+        self.assertEqual(restored, (["caddy", "ollama", "speech"], night))
+        self.assertNotIn(suite.AIO_BACKUP_TIME, self.machine.aio)
 
     def test_a_restore_that_fails_or_is_cut_leaves_aio_without_a_backup_of_its_own(
         self,
@@ -1190,6 +1209,30 @@ class WhereTheModelRuns(unittest.TestCase):
     def test_a_model_ollama_has_not_loaded_is_unreachable(self):
         with self.assertRaises(suite.Unreachable):
             self.on_gpu("uno:1b", ("otro:1b", 5, 5))
+
+
+class EngineSettings(unittest.TestCase):
+    """What AIO starts «IA»'s engine with: the memory cap and how many models it keeps loaded."""
+
+    def test_each_one_reaches_the_place_the_definition_has_for_it(self):
+        port = suite.Suite.__new__(suite.Suite)
+        with mock.patch.object(suite.Suite, "mastercontainer") as ran:
+            port.switch_ollama({"gpu": None, "memory_gib": 8, "loaded": 2})
+        sent = json.loads(ran.call_args.kwargs["stdin"])["secrets"]
+        self.assertEqual(
+            sent,
+            {"OLLAMA_MEMORY_LIMIT": "8589934592", "OLLAMA_MAX_LOADED_MODELS": "2"},
+        )
+        path = "community-containers/ollama/ollama.json"
+        (engine,) = json.loads(
+            (Path(__file__).resolve().parents[2] / path).read_text(encoding="utf-8")
+        )["aio_services_v1"]
+        self.assertEqual(set(engine["secrets"]), set(sent))
+        self.assertEqual(engine["memory_limit"], "%OLLAMA_MEMORY_LIMIT%")
+        self.assertIn(
+            "OLLAMA_MAX_LOADED_MODELS=%OLLAMA_MAX_LOADED_MODELS%",
+            engine["environment"],
+        )
 
 
 if __name__ == "__main__":

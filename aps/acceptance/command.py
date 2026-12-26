@@ -79,6 +79,23 @@ def until(answers, what):
         time.sleep(10)
 
 
+def until_back():
+    """Waits until the suite answers after AIO's nightly job, before the next check asks for it."""
+    code, out = run(
+        f"timeout 600 sh -c 'until echo n | {COMMAND} > /dev/null; do sleep 10; done'"
+    )
+    if code:
+        sys.exit(f"the suite does not answer 10 minutes after the nightly job: {out}")
+
+
+def copies(folder):
+    """Every file of the backup's copies in the folder on the machine, with its checksum."""
+    code, found = run(f"sudo find {folder}/borg -type f -exec sha256sum {{}} + | sort")
+    if code or not found or "sha256sum:" in found or "find:" in found:
+        sys.exit(f"the copies in {folder} cannot be read")
+    return found
+
+
 def run(command, answer=""):
     """The exit code and the output of one command line on the machine."""
     r = subprocess.run(
