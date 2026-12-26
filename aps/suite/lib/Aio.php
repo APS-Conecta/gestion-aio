@@ -38,8 +38,9 @@ class Aio {
 
 	/**
 	 * What the server noted about its updates, in seconds since 1970: each time it went back to the release before
-	 * ('went_back': 'at', 'from' and 'to'), each night whose update waited because the backup failed ('held_back'), and
-	 * since when an update has not ended ('unfinished_update').
+	 * ('went_back': 'at', 'from' and 'to'), each night whose update waited because the backup failed ('held_back'), since
+	 * when an update has not ended ('unfinished_update'), and the last night: when it 'ended' and what its 'update' left
+	 * ('night'). And whether each of the suite's 'containers' runs, null when Docker does not say.
 	 *
 	 * @throws \Throwable when AIO does not answer it
 	 */

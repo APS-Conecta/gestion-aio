@@ -8,6 +8,7 @@ declare(strict_types=1);
 namespace AIO\Controller;
 
 use AIO\Auth\AuthManager;
+use AIO\Container\Container;
 use AIO\Container\ContainerState;
 use AIO\ContainerDefinitionFetcher;
 use AIO\Docker\DockerActionManager;
@@ -51,12 +52,58 @@ readonly class ApsSuiteController {
     }
 
     /**
+     * The containers AIO would run, the components not chosen left out, from its top one through its dependencies, as it
+     * starts the suite.
+     *
+     * @return array<string, Container> by name
+     */
+    public function SuiteContainers() : array {
+        $containers = [];
+        $queue = ['nextcloud-aio-apache'];
+        while ($queue !== []) {
+            $id = array_shift($queue);
+            if (!isset($containers[$id])) {
+                $containers[$id] = $this->containerDefinitionFetcher->GetContainerById($id);
+                array_push($queue, ...$containers[$id]->dependsOn);
+            }
+        }
+        return $containers;
+    }
+
+    /**
+     * Whether each of the suite's containers runs, and does not start again and again; null when Docker does not say.
+     *
+     * @return ?array<string, bool>
+     */
+    private function Containers() : ?array {
+        try {
+            return array_map(static fn(Container $container): bool => $container->GetRunningState() === ContainerState::Running
+                && $container->GetRestartingState() !== ContainerState::Restarting, $this->SuiteContainers());
+        } catch (\Exception $e) {
+            error_log($e->getMessage());
+            return null;
+        }
+    }
+
+    /**
+     * When the last night ended, in seconds since 1970, and what its update left: 'current', 'behind' a newer release that
+     * was not downloaded, 'unread' when the registry did not answer, or null when it had none. Null before the first.
+     *
+     * @return ?array{ended: int, update: ?string}
+     */
+    private function Night() : ?array {
+        $night = explode(' ', $this->Lines('night')[0] ?? '');
+        return $night[0] === '' ? null : ['ended' => (int)$night[0], 'update' => ($night[1] ?? '') ?: null];
+    }
+
+    /**
      * AIO's backup time (UTC, empty when no daily backup is set), its automatic updates and its daily backup, and what
      * keeps the claimed name from holding the server's address (AddressFault), with what the server noted about its
      * updates: each time it went back to the release before, each night whose update waited because the backup failed,
-     * and since when an update has not ended, in seconds since 1970. Null when the token is not AIO's.
+     * and since when an update has not ended, in seconds since 1970; whether each container runs (Containers); and the
+     * last night (Night). Null when the token is not AIO's.
      *
-     * @return array{address_fault: ?string, daily_backup_time: string, automatic_updates: bool, daily_backup: bool, went_back: list<array{at: int, from: string, to: string}>, held_back: list<int>, unfinished_update: ?int}|null
+     * @return array{containers: ?array<string, bool>, night: ?array{ended: int, update: ?string}, address_fault: ?string, daily_backup_time: string, automatic_updates: bool, daily_backup: bool, went_back: list<array{at: int, from: string, to: string}>, held_back: list<int>, unfinished_update: ?int}|null
      */
     public function ReadSettings(string $token) : ?array {
         if (!$this->authManager->CheckToken($token)) {
@@ -65,6 +112,8 @@ readonly class ApsSuiteController {
         $time = $this->configurationManager->getDailyBackupTime();
         return [
             'address_fault' => $this->AddressFault(),
+            'containers' => $this->Containers(),
+            'night' => $this->Night(),
             'daily_backup_time' => $time,
             'automatic_updates' => $this->configurationManager->areAutomaticUpdatesEnabled(),
             'daily_backup' => $time !== '',
