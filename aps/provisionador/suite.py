@@ -23,8 +23,7 @@ the mount) and start the mastercontainer again through the bundle's start, which
 Every later install step runs occ in the Nextcloud container; «IA» switches its community containers on or
 off through AIO's own code in its mastercontainer, as AIO's start would — Ollama's, the reader's and, on a server with
 memory enough for it, the Speech model's — and asks Ollama, through Nextcloud's container, which models it holds and to
-pull one. The apps step downloads App releases from GitHub, without a token, and unpacks
-the ones it verified into Nextcloud's custom_apps, and has aps/images/nextcloud/browser-texts.php build the browser's
+pull one. Once the suite app's steps installed the apps, aps/images/nextcloud/browser-texts.php builds the browser's
 texts.
 """
 
@@ -1623,9 +1622,8 @@ class Suite:
     def nightly_backup(self, time):
         """AIO's backup daily at the time (UTC), with its success notification and its automatic updates on, unless an
         administrator paused them: AIO's nightly job then stops the suite for the backup, restarts the containers on the
-        pins the release holds and updates the store's apps (own and fork apps stay above the store's versions, and our
-        timer runs them nightly anyway), so security fixes reach the suite between releases. Set through AIO's own code,
-        as `back_up`."""
+        pins the release holds, and the suite app updates the store's apps, so security fixes reach the suite between
+        releases. Set through AIO's own code, as `back_up`."""
         self.mastercontainer(
             "php", "-r", NIGHTLY_BACKUP, stdin=json.dumps({"time": time})
         )
@@ -1848,10 +1846,10 @@ class Suite:
             made += [AIO_CONFIG, f"{AIO_DATA}/backupsecret"]
         self.mastercontainer("rm", "-f", *made)
 
-    def read_copies(self, folder, key):
-        """Borg's own reading of the copies in the folder with their key (copies.READ): its exit code and what it
-        printed. On another computer Borg reads them over SSH with AIO's key; RemoteRefusal says why it does not reach
-        them."""
+    def read_copies(self, folder, key, chosen=""):
+        """Borg's own reading of the copies in the folder with their key (copies.READ), and of the `chosen` one's
+        version: its exit code and what it printed. On another computer Borg reads them over SSH with AIO's key;
+        RemoteRefusal says why it does not reach them."""
         remote = copies.elsewhere(folder)
         env = {"BORG_PASSPHRASE": key}
         if remote:
@@ -1861,7 +1859,7 @@ class Suite:
             repository = f"/copies/{copies.BORG}"
             options = ("--network", "none", "--volume", f"{folder}:/copies")
         run = self._borg_run(
-            copies.reading(repository),
+            copies.reading(repository, chosen),
             ("--name", READER, *options),
             env,
             copies.NOT_OPENED,
@@ -1962,22 +1960,6 @@ class Suite:
             print(f"AIO did not start the suite: {text[-2000:]}", file=sys.stderr)
             raise Unreachable(NOT_STARTED)
 
-    def updates_paused(self):
-        """Whether AIO's automatic updates are off, as its areAutomaticUpdatesEnabled() reads its backup time file: an
-        administrator paused them on line 2, or there is no file, for no daily backup is set."""
-        off = "automaticUpdatesAreNotEnabled"
-        switch = (
-            f"[ -s {AIO_BACKUP_TIME} ] && sed -n 2p {AIO_BACKUP_TIME} || echo {off}"
-        )
-        return self.mastercontainer("sh", "-c", switch).strip() == off
-
-    def update_apps(self, ids):
-        """Nextcloud's own update of these apps, one `occ app:update <id>` each: what it printed, naming each app it
-        updated. The Provisionador passes the manifest's store apps alone, for an own or fork app moves only with an
-        APS's signed App release, never with the store's copy of its id — Nextcloud replaces an app whose id the store
-        offers above the version installed, wherever that copy came from."""
-        return "".join(self.occ("app:update", app) for app in ids).strip()
-
     def stop(self):
         """AIO's stop button, pressed through its own cron script, for its page's login closes while the suite runs:
         every container stops, so the release's start can update them."""
@@ -2072,6 +2054,7 @@ class FakeSuite:
         # (Nextcloud's container) and "steps" (Nextcloud's pending steps of the Suite app).
         self.down = set()
         self.failed_steps = []  # the suite app's sentence for each of its steps that fails
+        self.failed_apps = []  # its sentence for the apps its apps step could not install
         self.limited = False  # the name service refuses claims over its limits
         self.claims = []  # the DEIS codes the name service gave a name
         self.freed = []  # the DEIS codes whose names the machine freed (#214)
@@ -2150,7 +2133,13 @@ class FakeSuite:
         self.copies_folders = {}  # the folder with the copies on each place that has one, by its path or its disk's id
         self.viewed = []  # the places looked at for copies, in turn
         self.copies_key = "clave-de-las-copias"  # what opens them
-        self.copies = {"archives": 0, "copies": [], "address": None, "code": None}
+        self.copies = {
+            "archives": 0,
+            "copies": [],
+            "address": None,
+            "code": None,
+            "version": None,
+        }
         self.borg_code = 0  # how Borg's reading ends with the right key
         self.aio_tested = []  # each folder and key AIO's own test opened
         self.unwritable = set()  # backup destinations a file cannot be written to
@@ -2196,9 +2185,6 @@ class FakeSuite:
                 )
             },
         }
-        self.outdated = (
-            set()
-        )  # apps whose code changed while enabled: Nextcloud waits for their upgrade
         self.indexed = False  # whether full-text search's index was built
         self.delegated = {}  # the groups each administration class is delegated to
         self.commands = []  # every occ command, by its arguments
@@ -2427,7 +2413,7 @@ class FakeSuite:
     def close_copies_view(self):
         self._outage_guard("copies-view")
 
-    def read_copies(self, folder, key):
+    def read_copies(self, folder, key, chosen=""):
         self._outage_guard()
         if copies.elsewhere(folder) and self.remote_answer:
             raise remote_refusal(self.remote_answer, folder)
@@ -2498,15 +2484,6 @@ class FakeSuite:
         self.stopped = True
         self.states = {id_: (name, "stopped") for id_, (name, _) in self.states.items()}
 
-    def updates_paused(self):
-        self._outage_guard()
-        return not self.automatic_updates
-
-    def update_apps(self, ids):
-        """Nextcloud's update of these apps, as occ runs it, one `occ app:update <id>` each."""
-        self._outage_guard("nextcloud")
-        return "".join(self.occ("app:update", app) for app in ids).strip()
-
     def containers(self):
         self._outage_guard()
         return [
@@ -2515,7 +2492,7 @@ class FakeSuite:
         ]
 
     def occ(self, *args, stdin=""):
-        """Nextcloud's command line for the commands the install steps run: settings in, settings out, an app on, the
+        """Nextcloud's command line for the commands the install steps run: settings in, settings out, apps on, the
         teams' groups, folders and welcome page, and the people's accounts."""
         self._outage_guard("nextcloud")
         self.commands.append(args)
@@ -2526,7 +2503,7 @@ class FakeSuite:
         if args == ("config:list",):
             return json.dumps({"system": self.system, "apps": self.apps})
         if args == ("config:app:get", "aps_suite", "failed", "--default-value=[]"):
-            return json.dumps(self.failed_steps)
+            return json.dumps(self.failed_apps + self.failed_steps)
         if args == ("config:app:get", "aps_suite", "teams", "--default-value=null"):
             return self.apps.get("aps_suite", {}).get("teams", "null")
         if args == ("config:import",):
@@ -2541,12 +2518,30 @@ class FakeSuite:
             )
             return ""
         if args == ("aps_suite:steps",):
-            if "steps" in self.down or self.failed_steps:
+            if "steps" in self.down:
                 raise Unreachable(OCC_FAILED.format("aps_suite:steps"))
-            # The suite app's search step builds the index, as the search apps are on.
-            self.indexed = self.apps.get("fulltextsearch", {}).get("enabled") == "yes"
-            # Its groups step makes the groups that are missing.
             answers = self.apps["aps_suite"]
+            # The suite app's apps step enables what is off and names what it could not install.
+            missing = []
+            for app, name in json.loads(answers["apps"]).items():
+                if self._on(app):
+                    continue
+                if app in self.apps or app in self.store:
+                    self.apps.setdefault(app, {})["enabled"] = "yes"
+                else:
+                    missing.append(f"«{name}»")
+            self.failed_apps = (
+                [
+                    f"El paso «0000-apps» falló: Nextcloud no pudo instalar {', '.join(missing)}."
+                ]
+                if missing
+                else []
+            )
+            if self.failed_steps or self.failed_apps:
+                raise Unreachable(OCC_FAILED.format("aps_suite:steps"))
+            # Its search step builds the index, as the search apps are on.
+            self.indexed = self._on("fulltextsearch")
+            # Its groups step makes the groups that are missing.
             fixed = Path(__file__).resolve().parents[1] / "suite/lib/groups.json"
             names = {
                 group: held["name"].replace("{type}", answers["centre_type"])
@@ -2571,41 +2566,11 @@ class FakeSuite:
         if args[0] == "app:enable" and len(args) == 2:
             if args[1] not in self.apps and args[1] not in self.store:
                 raise Unreachable(OCC_FAILED.format(" ".join(args)))
-            if self.apps.setdefault(args[1], {}).get("enabled") != "yes":
-                self.outdated.discard(
-                    args[1]
-                )  # enabling an app runs its upgrade; an enabled one is left as it is
-            self.apps[args[1]]["enabled"] = "yes"
+            self.apps.setdefault(args[1], {})["enabled"] = "yes"
             return ""
         if args[0] == "app:disable" and len(args) == 2:
             if args[1] in self.apps:
                 self.apps[args[1]]["enabled"] = "no"
-            return ""
-        if args == ("app:list", "--output=json"):
-            return json.dumps(
-                {
-                    state: {
-                        app: "1.0.0"
-                        for app, values in self.apps.items()
-                        if (values.get("enabled") == "yes") == (state == "enabled")
-                    }
-                    for state in ("enabled", "disabled")
-                }
-            )
-        if args[0] == "app:remove" and len(args) == 2:
-            if args[1] not in self.apps:
-                raise Unreachable(OCC_FAILED.format(" ".join(args)))
-            del self.apps[args[1]]  # its code, and without --keep-data its data
-            return ""
-        if args[0] == "app:update" and len(args) == 2:
-            if args[1] not in self.apps:
-                raise Unreachable(
-                    OCC_FAILED.format(" ".join(args))
-                )  # occ refuses an app it does not hold, and fails
-            if args[1] in self.store:
-                self.outdated.add(
-                    args[1]
-                )  # the store's copy replaces the app's code as it stays enabled
             return ""
         if args == ("admin-delegation:show", "--output=json"):
             return json.dumps(
@@ -2630,11 +2595,13 @@ class FakeSuite:
             return ""
         raise AssertionError(f"the fake suite runs no occ {args}")
 
+    def _on(self, app):
+        """Whether Nextcloud has the app enabled for anyone: "yes", or the groups it is limited to."""
+        return self.apps.get(app, {}).get("enabled", "no") != "no"
+
     def browser_texts(self):
         self._outage_guard("nextcloud")
-        self.texts_built.append(
-            {app for app, values in self.apps.items() if values.get("enabled") == "yes"}
-        )
+        self.texts_built.append({app for app in self.apps if self._on(app)})
 
     def secrets(self):
         self._outage_guard()
@@ -2651,7 +2618,7 @@ class FakeSuite:
         fail while it is not enabled, as occ does not know them then."""
         failed = Unreachable(OCC_FAILED.format(" ".join((command, *args))))
         app = command.split(":")[0]
-        if app != "group" and self.apps.get(app, {}).get("enabled") != "yes":
+        if app != "group" and not self._on(app):
             raise failed
         mounts = {folder["mount"]: id_ for id_, folder in self.group_folders.items()}
         if (command, args) == ("group:list", ("--info", "--output=json")):
@@ -2693,7 +2660,7 @@ class FakeSuite:
             else:
                 raise failed
         elif (command, args) == ("intravox:setup", ("--skip-demo",)):
-            if self.apps.get("groupfolders", {}).get("enabled") != "yes":
+            if not self._on("groupfolders"):
                 raise failed
             for group in self.INTRAVOX_GRANTS.keys() - {"admin"}:
                 self.groups.setdefault(group, {"name": group, "members": set()})

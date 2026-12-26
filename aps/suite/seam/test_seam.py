@@ -5,6 +5,8 @@ reached only through occ, its OCS API and its pages in Chromium, as an administr
 runs on the machine that runs this test, with Playwright and its Chromium; the container has a memory ceiling and is
 removed when the class ends. Run with `python3 -I -B -m unittest discover -s aps/suite/seam`."""
 
+import base64
+import io
 import json
 import os
 import re
@@ -13,6 +15,7 @@ import shutil
 import socket
 import subprocess
 import sys
+import tarfile
 import tempfile
 import threading
 import time
@@ -101,6 +104,7 @@ SAFETY = {
 # What the suite set until the sessions step, which deletes it.
 TIMED = {"session_lifetime": 900, "session_keepalive": False}
 SESSIONS_STEP = "0013-sessions"
+FOLDERS_STEP = "0015-team-folder-search"
 LIFETIME = 90  # seconds, a test's session_lifetime: an open page asks the server every 60 s at the most often
 MENU_APP = "side_menu"
 MENU_KEYS = ("background-color", "background-color-to")
@@ -130,6 +134,7 @@ FRESH = (
     "/tmp/fresh"  # in the container: the fresh instance's database and configuration
 )
 SEARCH_APP = "fulltextsearch"
+FILES_SEARCH_APP = "files_fulltextsearch"
 SEARCH_STEP = "0010-search.php"
 INDEX_RUNS = "/tmp/fulltextsearch-index-runs"  # in the container: a line for each run of the stand-in's index command
 STAND_IN_INFO = """<?xml version="1.0"?>
@@ -230,6 +235,21 @@ def docker(*args, stdin=None, env=None, check=True):
         text=True,
         check=check,
     ).stdout
+
+
+def app_code(app, version, nextcloud=34):
+    """An app's archive, as the store serves it: its info.xml alone, for that Nextcloud major version."""
+    info = f"""<?xml version="1.0"?>
+<info><id>{app}</id><name>{app.title()}</name><summary>Stand-in</summary><description>Stand-in</description>
+<version>{version}</version><licence>agpl</licence><author>APS Conecta</author><namespace>{app.title()}</namespace>
+<category>tools</category><dependencies><nextcloud min-version="{nextcloud}" max-version="{nextcloud}"/></dependencies>
+</info>""".encode()
+    packed = io.BytesIO()
+    with tarfile.open(fileobj=packed, mode="w:gz") as tar:
+        member = tarfile.TarInfo(f"{app}/appinfo/info.xml")
+        member.size = len(info)
+        tar.addfile(member, io.BytesIO(info))
+    return packed.getvalue()
 
 
 class Seam(unittest.TestCase):
@@ -357,13 +377,15 @@ class Seam(unittest.TestCase):
             f" && cp -a {FRESH}/config.php config/ && cp -a {FRESH}/nextcloud.db* data/",
         )  # fmt: skip
 
-    def put_back(self):
-        """The settings Nextcloud's log says the suite put back, each entry with its time, in name order."""
-        log = docker(
+    def log(self):
+        return docker(
             "exec", self.name, "sh", "-c", "cat data/nextcloud.log 2>/dev/null; true"
         )
+
+    def put_back(self):
+        """The settings Nextcloud's log says the suite put back, each entry with its time, in name order."""
         said = []
-        for entry in map(json.loads, log.splitlines()):
+        for entry in map(json.loads, self.log().splitlines()):
             if found := re.match("La suite volvió a poner «(.*?)»", entry["message"]):
                 self.assertTrue(entry["time"])
                 said.append(found[1])
@@ -372,6 +394,22 @@ class Seam(unittest.TestCase):
     def search_step(self):
         """The suite's own search step joins the app's copy, as the image carries it."""
         shutil.copy(SUITE / "lib/Steps" / SEARCH_STEP, self.app / APP / "lib/Steps")
+
+    def place_code(self, app, folder):
+        """The app's code at 1.0.0 in a folder of the container, as the image's start or an earlier night left it."""
+        subprocess.run(
+            [
+                "docker", "exec", "--interactive", self.name, "sh", "-c",
+                f"mkdir -p {folder} && tar -xz -C {folder} && chown -R www-data {folder}/{app}",
+            ],
+            input=app_code(app, "1.0.0"),
+            check=True,
+        )  # fmt: skip
+
+    def search_apps(self):
+        """The search apps the index needs come on: the engine's and its files provider."""
+        self.place_code(FILES_SEARCH_APP, "custom_apps")
+        self.occ("app:enable", SEARCH_APP, FILES_SEARCH_APP)
 
     def indexed(self):
         """How many times the index command ran."""
@@ -502,7 +540,7 @@ class SuiteSeam(Seam):
 
     def test_an_instance_two_steps_behind_runs_both_pending_steps_in_order(self):
         self.search_step()
-        self.occ("app:enable", SEARCH_APP)
+        self.search_apps()
         self.run_steps()
         self.release("0004-first", "0005-second")
         self.assertEqual("0005-second", self.zone())
@@ -517,6 +555,8 @@ class SuiteSeam(Seam):
                 "0009-establishment",
                 "0010-search",
                 SESSIONS_STEP,
+                "0014-startup-apps",
+                FOLDERS_STEP,
                 "0004-first",
                 "0005-second",
             ],
@@ -761,6 +801,8 @@ class SuiteSeam(Seam):
                 [
                     *sorted({**MOVED, "0007-certificates": {}}),
                     SESSIONS_STEP,
+                    "0014-startup-apps",
+                    FOLDERS_STEP,
                     "0099-counted",
                 ],
                 self.ran(),
@@ -812,16 +854,22 @@ class SuiteSeam(Seam):
             (self.indexed(), "0010-search" in self.ran()),
             "the step waits while the search apps are off",
         )
-        self.occ("app:enable", SEARCH_APP)
+        self.search_apps()
         self.occ("aps_suite:steps")
         self.assertEqual(
             (1, True),
             (self.indexed(), "0010-search" in self.ran()),
         )
 
-    def test_an_update_does_not_build_the_search_index_again(self):
+    def test_the_search_index_waits_for_its_files_provider(self):
         self.search_step()
         self.occ("app:enable", SEARCH_APP)
+        self.occ("aps_suite:steps")
+        self.assertEqual((0, False), (self.indexed(), "0010-search" in self.ran()))
+
+    def test_an_update_does_not_build_the_search_index_again(self):
+        self.search_step()
+        self.search_apps()
         self.occ("aps_suite:steps")
         self.release("0003-newer")
         self.occ("aps_suite:steps")
@@ -833,7 +881,7 @@ class SuiteSeam(Seam):
 
     def test_an_upgraded_server_does_not_build_the_index_its_install_built(self):
         self.search_step()
-        self.occ("app:enable", SEARCH_APP)
+        self.search_apps()
         self.occ("config:app:set", APP, "search_index", "--value=built")
         self.occ("aps_suite:steps")
         self.assertEqual((0, True), (self.indexed(), "0010-search" in self.ran()))
@@ -851,7 +899,7 @@ class SuiteSeam(Seam):
     def test_an_upgrade_leaves_the_search_index_to_the_steps_command(self):
         self.search_step()
         self.occ("aps_suite:steps")
-        self.occ("app:enable", SEARCH_APP)
+        self.search_apps()
         self.release("0003-newer")
         self.assertEqual(
             (0, "0003-newer"),
@@ -1184,7 +1232,7 @@ class AntivirusSeam(Seam):
 
 
 class BrowserSeam(Seam):
-    """A test class whose tests also open the throwaway Nextcloud's pages, in Chromium."""
+    """A test class whose tests also open the instance's pages in Chromium."""
 
     @classmethod
     def setUpClass(cls):
@@ -2015,6 +2063,462 @@ class PlaceSeam(PlacePage):
                 held[0].fulfill(json={"ocs": {"data": []}})
             page.evaluate("new Promise(requestAnimationFrame)")
             self.assertEqual(1, line.count())
+
+
+FILES_PROVIDER = "files_fulltextsearch"  # full-text search's provider of files
+TEAM_FOLDERS = f"{FILES_PROVIDER}/files_group_folders"  # its option, off as it ships
+JOB = "OCA\\ApsSuite\\BackgroundJob\\IndexTeamFolders"
+FAILED = "Error while running background job"  # what Nextcloud's log says of a job that throws
+
+
+class TeamFolderSearchSeam(Seam):
+    """The index of the team folders' documents, with the store's Groupfolders and the stand-in for full-text search."""
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        # Docker made the folder for the apps it mounts, as root.
+        docker("exec", cls.name, "chown", "www-data", "custom_apps")
+        cls.occ("app:install", "groupfolders")
+
+    def setUp(self):
+        """A server as an earlier release left it: a folder that a group works in, and the option saved as off."""
+        super().setUp()
+        docker("exec", self.name, "rm", "-rf", "data/__groupfolders")
+        self.occ("app:enable", SEARCH_APP, "groupfolders")
+        self.occ("config:app:set", FILES_PROVIDER, "installed_version", "--value=1.0.0")
+        self.folders(False)
+        self.occ("group:add", "norte")
+        self.folder = self.occ("groupfolders:create", "Sector Norte").strip()
+        self.occ("groupfolders:group", self.folder, "norte", "read")
+
+    def folders(self, on):
+        app, key = TEAM_FOLDERS.split("/")
+        self.occ(
+            "config:app:set", app, key, "--type=boolean", f"--value={str(on).lower()}"
+        )
+
+    def runs_after_a_tick(self):
+        """How many times the index command ran once the suite app's job, run at once, ended."""
+        jobs = json.loads(self.occ("background-job:list", "--output=json"))
+        for job in jobs:
+            if job["class"] == JOB:
+                self.occ(
+                    "background-job:execute", "--force-execute", job["id"], check=False
+                )
+        return self.indexed()
+
+    def test_an_update_turns_the_team_folders_on_and_a_job_indexes_them_once(self):
+        self.release()
+        self.assert_held({TEAM_FOLDERS: True})
+        self.assertEqual(0, self.indexed(), "the update does not wait for the index")
+        self.assertEqual([1, 1], [self.runs_after_a_tick() for _ in range(2)])
+
+    def test_a_new_version_of_the_files_provider_is_indexed_once(self):
+        self.release()
+        self.runs_after_a_tick()
+        self.occ("config:app:set", FILES_PROVIDER, "installed_version", "--value=1.0.1")
+        self.assertEqual([2, 2], [self.runs_after_a_tick() for _ in range(2)])
+
+    def test_a_group_given_a_folder_or_taken_from_it_is_indexed_once(self):
+        self.release()
+        self.runs_after_a_tick()
+        self.occ("group:add", "sur")
+        self.occ("groupfolders:group", self.folder, "sur", "read")
+        self.assertEqual([2, 2], [self.runs_after_a_tick() for _ in range(2)])
+        self.occ("groupfolders:group", self.folder, "sur", "--delete")
+        self.assertEqual([3, 3], [self.runs_after_a_tick() for _ in range(2)])
+
+    def test_an_index_that_fails_runs_again(self):
+        self.release()
+        # The stand-in cannot write its line in a folder.
+        docker("exec", self.name, "mkdir", INDEX_RUNS)
+        self.runs_after_a_tick()
+        self.assertIn(FAILED, self.log())
+        docker("exec", self.name, "rmdir", INDEX_RUNS)
+        self.assertEqual(1, self.runs_after_a_tick())
+
+    def test_the_job_waits_for_the_search_and_for_groupfolders(self):
+        self.release()
+        for app in (SEARCH_APP, "groupfolders"):
+            self.occ("app:disable", app)
+            self.assertEqual(0, self.runs_after_a_tick(), app)
+            self.assertNotIn(FAILED, self.log(), app)
+            self.occ("app:enable", app)
+        self.assertEqual(1, self.runs_after_a_tick())
+
+    def test_an_administrator_who_turns_the_team_folders_off_keeps_them_off(self):
+        self.release()
+        self.folders(False)
+        self.release()
+        self.assert_held({TEAM_FOLDERS: False})
+
+
+FAILED_STEP_AGAIN = "La suite vuelve a intentarlo en su próxima actualización."
+FAILED_NIGHT_AGAIN = "La suite vuelve a intentarlo la próxima noche."
+STORE_APP = (
+    "agenda"  # an app of the store, on the server and behind the store's version
+)
+OTHER_STORE_APP = "zapatos"
+STARTUP_APPS = (
+    "deck",
+    "notes",
+    "tasks",
+)  # AIO's startup apps up to v1.4.0, which the suite never chose
+OUR_APP = "propia"  # an app of ours, whose id the store offers above its pin
+OUR_APPS_FOLDER = "/usr/src/nextcloud/aps_apps"  # in the container: our apps, as the image carries them
+TEXTS_BUILT = "/tmp/browser-texts-built"  # in the container: a line for each run of the stand-in for browser-texts.php
+UPDATE_JOB = "OCA\\ApsSuite\\BackgroundJob\\UpdateStoreApps"
+CA_CONFIG = """[ca]
+default_ca = ca
+[ca]
+database = index
+default_md = sha256
+default_crl_days = 30
+"""
+
+
+class StoreAppsSeam(Seam):
+    """The apps the install hands over and their nightly update, against a stand-in for Nextcloud's app store that signs
+    what it offers with a code signing authority of its own, which the throwaway Nextcloud trusts."""
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls.authority = Path(tempfile.mkdtemp(prefix="aps-suite-seam-store-"))
+        cls.addClassCleanup(shutil.rmtree, cls.authority)
+        (cls.authority / "index").touch()
+        (cls.authority / "ca.cnf").write_text(CA_CONFIG)
+        cls.openssl(
+            "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", "ca.key", "-out", "ca.crt",
+            "-subj", "/CN=Tienda de prueba", "-days", "2",
+        )  # fmt: skip
+        cls.openssl(
+            "ca", "-gencrl", "-config", "ca.cnf", "-keyfile", "ca.key", "-cert", "ca.crt", "-out", "ca.crl",
+        )  # fmt: skip
+        for file in ("crt", "crl"):
+            docker(
+                "cp", str(cls.authority / f"ca.{file}"),
+                f"{cls.name}:/var/www/html/resources/codesigning/root.{file}",
+            )  # fmt: skip
+        cls.offered, cls.archives, cls.running = [], {}, []
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_GET(self):
+                body = cls.archives.get(self.path)
+                if body is not None:
+                    cls.running.append(docker("top", cls.name, "-eo", "pid,args"))
+                if self.path == "/apps.json":
+                    body = json.dumps(cls.offered).encode()
+                self.send_response(404 if body is None else 200)
+                self.send_header("Content-Length", str(len(body or b"")))
+                self.end_headers()
+                self.wfile.write(body or b"")
+
+            def log_message(self, *args):
+                pass
+
+        server = HTTPServer((bridge_gateway(), 0), Handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        cls.addClassCleanup(server.server_close)
+        cls.addClassCleanup(server.shutdown)
+        cls.store_url = f"http://{HOST}:{server.server_address[1]}"
+        cls.sh(
+            "chown www-data custom_apps"
+            f' && echo \'<?php file_put_contents("{TEXTS_BUILT}", "built\\n", FILE_APPEND);\' > /browser-texts.php'
+        )
+
+    @classmethod
+    def openssl(cls, *args, stdin=None):
+        return subprocess.run(
+            ["openssl", *args],
+            cwd=cls.authority,
+            input=stdin,
+            capture_output=True,
+            check=True,
+        ).stdout
+
+    @classmethod
+    def sh(cls, script):
+        return docker("exec", cls.name, "sh", "-c", script)
+
+    def setUp(self):
+        super().setUp()
+        self.offered.clear()
+        self.sh(
+            f"rm -rf custom_apps/{STORE_APP} custom_apps/{OTHER_STORE_APP} custom_apps/{OUR_APP} {OUR_APPS_FOLDER} {TEXTS_BUILT} data/appdata_*/appstore"
+        )
+        self.occ("config:system:set", "appstoreurl", f"--value={self.store_url}")
+        self.occ(
+            "config:system:set",
+            "allow_local_remote_servers",
+            "--type=boolean",
+            "--value=true",
+        )
+        for app in STARTUP_APPS:
+            self.sh(f"rm -rf custom_apps/{app}")
+        self.place_code(OUR_APP, OUR_APPS_FOLDER)
+        self.place_code(OUR_APP, "custom_apps")
+
+    def offer(self, app, version, nextcloud=34):
+        """The store's newest release of an app, signed for its id. Its list says it runs from Nextcloud 34 on, as a
+        release's lower bound says to Nextcloud, whatever `nextcloud` its own info.xml asks for."""
+        archive = app_code(app, version, nextcloud)
+        self.openssl(
+            "req", "-newkey", "rsa:2048", "-nodes", "-keyout", "app.key", "-out", "app.csr", "-subj", f"/CN={app}",
+        )  # fmt: skip
+        certificate = self.openssl(
+            "x509", "-req", "-in", "app.csr", "-CA", "ca.crt", "-CAkey", "ca.key", "-CAcreateserial", "-days", "2",
+        )  # fmt: skip
+        self.archives[f"/{app}-{version}.tar.gz"] = archive
+        self.offered[:] = [held for held in self.offered if held["id"] != app]
+        self.offered.append(
+            {
+                "id": app,
+                "certificate": certificate.decode(),
+                "releases": [
+                    {
+                        "version": version,
+                        "isNightly": False,
+                        "rawPlatformVersionSpec": ">=34",
+                        "rawPhpVersionSpec": "*",
+                        "download": f"{self.store_url}/{app}-{version}.tar.gz",
+                        "signature": base64.b64encode(
+                            self.openssl(
+                                "dgst", "-sha512", "-sign", "app.key", stdin=archive
+                            )
+                        ).decode(),
+                    }
+                ],
+            }
+        )
+        # Nextcloud keeps the list an hour, by the time it holds beside it.
+        self.sh(
+            'find data -name apps.json -exec sed -i \'s/"timestamp":[0-9]*/"timestamp":0/\' {} +'
+        )
+
+    def cron(self, night="yes"):
+        """A run of AIO's cron in the container the suite's start made; `night`, what AIO told that container."""
+        env = {"UPDATE_NEXTCLOUD_APPS": night, "AIO_TOKEN": self.aio_token}
+        docker(
+            "exec", "--user", "www-data", *(f"--env={key}" for key in env), self.name,
+            "php", "cron.php", UPDATE_JOB, env=env,
+        )  # fmt: skip
+
+    def night(self, settings=SETTINGS):
+        """AIO's night ended: it made the container anew, and cron runs, with AIO's `settings` to read."""
+        self.sh("rm -f /tmp/aps-store-apps-updated")
+        with aio_stand_in(self.aio_address, self.aio_token, [], settings):
+            self.cron()
+
+    def version(self, app):
+        """The version of an app that is on, None of one that is off."""
+        return json.loads(self.occ("app:list", "--output=json"))["enabled"].get(app)
+
+    def versions(self):
+        return self.version(STORE_APP), self.version(OUR_APP)
+
+    def behind(self):
+        """A server whose store app and own app are on at 1.0.0 while the store offers 1.1.0 of both ids."""
+        self.place_code(STORE_APP, "custom_apps")
+        for app in (STORE_APP, OUR_APP):
+            self.occ("app:enable", app)
+            self.offer(app, "1.1.0")
+
+    def texts_built(self):
+        return self.sh(f"cat {TEXTS_BUILT} 2>/dev/null; true").count("built")
+
+    def test_a_night_updates_a_store_app_and_leaves_an_id_of_ours_alone(self):
+        self.behind()
+        self.offer(APP, "99.0.0")
+        self.night()
+        self.assertEqual(("1.1.0", "1.0.0"), self.versions())
+        self.assertEqual(("success", ""), self.warning())
+        self.assertEqual(1, self.texts_built(), "the browser gets the new texts")
+
+    def test_a_paused_server_updates_no_store_app(self):
+        self.behind()
+        self.night({**SETTINGS, "automatic_updates": False})
+        self.assertEqual(("1.0.0", "1.0.0"), self.versions())
+
+    def test_a_start_that_is_not_the_nights_updates_no_store_app(self):
+        self.behind()
+        self.sh("rm -f /tmp/aps-store-apps-updated")
+        with aio_stand_in(self.aio_address, self.aio_token, []):
+            self.cron(night="")
+        self.assertEqual(("1.0.0", "1.0.0"), self.versions())
+
+    def test_store_apps_update_once_a_night(self):
+        self.behind()
+        self.night()
+        self.offer(STORE_APP, "1.2.0")
+        with aio_stand_in(self.aio_address, self.aio_token, []):
+            self.cron()  # a later run of cron, or a reboot of the server, which keeps the container
+        self.assertEqual("1.1.0", self.versions()[0])
+        self.night()
+        self.assertEqual("1.2.0", self.versions()[0])
+        self.night()
+        self.assertEqual(2, self.texts_built(), "a night with no update builds none")
+
+    def test_the_night_s_job_is_an_update_under_way_only_while_an_app_updates(self):
+        """AIO's page and the repair command refuse to stop the suite by this name in the process list. Each app has a
+        process of its own, so the hour after which they refuse no more is each app's."""
+        self.behind()
+        self.place_code(OTHER_STORE_APP, "custom_apps")
+        self.occ("app:enable", OTHER_STORE_APP)
+        self.offer(OTHER_STORE_APP, "1.1.0")
+        script = SUITE.parents[1] / "Containers/mastercontainer/suite-back.sh"
+        name = re.search(r"pgrep .* -f '([^']+)'", script.read_text())[1]
+        self.running.clear()
+        self.night()
+        updates = [
+            [line for line in seen.splitlines() if re.search(name, line)]
+            for seen in [*self.running, docker("top", self.name, "-eo", "pid,args")]
+        ]
+        self.assertEqual([1, 1, 0], [len(lines) for lines in updates], updates)
+        self.assertEqual(
+            {STORE_APP, OTHER_STORE_APP},
+            {lines[0].split()[-1] for lines in updates[:2]},
+        )
+
+    def test_an_update_that_fails_leaves_its_app_on_at_its_version_and_an_administrator_is_told(
+        self,
+    ):
+        self.behind()
+        self.place_code(OTHER_STORE_APP, "custom_apps")
+        self.occ("app:enable", OTHER_STORE_APP)
+        self.offer(OTHER_STORE_APP, "1.1.0")
+        self.offer(STORE_APP, "1.1.0", nextcloud=33)
+        self.night()
+        self.assertEqual(
+            ("1.0.0", "1.1.0"), (self.version(STORE_APP), self.version(OTHER_STORE_APP))
+        )
+        status = json.loads(self.occ("status", "--output=json"))
+        self.assertEqual(
+            (False, False), (status["maintenance"], status["needsDbUpgrade"])
+        )
+        severity, text = self.warning()
+        self.assertEqual("error", severity)
+        self.assertEqual(
+            1, text.count("«Agenda» no se pudo actualizar y sigue en la versión 1.0.0.")
+        )
+        self.assertIn(FAILED_NIGHT_AGAIN, text)
+        self.assertNotIn("en su próxima actualización", text)
+        self.offer(STORE_APP, "1.1.1")
+        self.night()
+        self.assertEqual("1.1.1", self.versions()[0])
+        self.assertEqual(("success", ""), self.warning())
+
+    def test_when_aio_does_not_answer_nothing_updates_until_the_next_night_and_an_administrator_is_told(
+        self,
+    ):
+        self.behind()
+        self.sh("rm -f /tmp/aps-store-apps-updated")
+        self.cron()
+        self.assertEqual(("1.0.0", "1.0.0"), self.versions())
+        severity, text = self.warning()
+        self.assertEqual("error", severity)
+        self.assertIn("No se pudo leer la configuración de AIO", text)
+        self.assertIn(FAILED_NIGHT_AGAIN, text)
+        self.assertNotIn("en su próxima actualización", text)
+        self.assertNotIn(self.aio_token, self.sh("cat data/nextcloud.log"))
+        self.night()
+        self.assertEqual(("1.1.0", "1.0.0"), self.versions())
+        self.assertEqual(("success", ""), self.warning())
+
+    def test_a_failed_step_and_a_failed_night_each_say_when_the_suite_tries_again(self):
+        self.step("0000-broken", "throw new \\Error('Sin arreglo.')")
+        self.occ("aps_suite:steps", check=False)
+        step = f"El paso «0000-broken» falló: Sin arreglo. {FAILED_STEP_AGAIN}"
+        night = f"No se pudo leer la configuración de AIO, así que las aplicaciones de la tienda no se actualizaron. {FAILED_NIGHT_AGAIN}"
+        contact = "Si el aviso sigue, contacta a APS Conecta."
+        self.assertEqual(("error", f"{step} {contact}"), self.warning())
+        self.sh("rm -f /tmp/aps-store-apps-updated")
+        self.cron()  # AIO does not answer
+        self.assertEqual(("error", f"{step} {night} {contact}"), self.warning())
+
+    def test_the_install_enables_every_app_handed_over(self):
+        self.offer(STORE_APP, "1.1.0")
+        self.offer(OUR_APP, "1.1.0")
+        self.hand_over(apps=json.dumps({STORE_APP: "Agenda", OUR_APP: "Propia"}))
+        self.occ("aps_suite:steps")
+        self.assertEqual(
+            ("1.1.0", "1.0.0"),
+            self.versions(),
+            "a store app from the store, ours from the code the image carries",
+        )
+        self.occ("app:disable", STORE_APP)
+        self.release("0003-newer")
+        self.assertIsNone(
+            self.versions()[0], "an app turned off stays off when the suite starts"
+        )
+        self.occ("aps_suite:steps")
+        self.assertEqual("1.1.0", self.versions()[0])
+        self.assertEqual(
+            [], self.put_back(), "no app handed over is of the Safety list"
+        )
+
+    def test_an_app_limited_to_a_group_is_on_and_stays_limited(self):
+        self.occ("group:add", "clinicos")
+        self.occ("app:enable", OUR_APP, "--groups", "clinicos")
+        self.hand_over(apps=json.dumps({OUR_APP: "Propia"}))
+        self.occ("aps_suite:steps")
+        self.assertEqual(
+            '["clinicos"]',
+            self.occ("config:app:get", OUR_APP, "enabled").strip(),
+        )
+
+    def test_an_app_that_does_not_install_is_named_and_the_others_are_enabled(self):
+        self.hand_over(
+            apps=json.dumps(
+                {STORE_APP: "Agenda", OUR_APP: "Propia", OTHER_STORE_APP: "Zapatos"}
+            )
+        )
+        self.offer(OTHER_STORE_APP, "1.1.0")
+        with self.assertRaises(subprocess.CalledProcessError) as red:
+            self.occ("aps_suite:steps")
+        self.assertIn(
+            "El paso «0000-apps» falló: Nextcloud no pudo instalar «Agenda».\n",
+            red.exception.stdout,
+        )
+        self.assertEqual(
+            ("1.0.0", "1.1.0"), (self.version(OUR_APP), self.version(OTHER_STORE_APP))
+        )
+
+    def test_a_server_of_an_earlier_release_loses_aios_deck_notes_and_tasks_once(self):
+        for app in STARTUP_APPS:
+            self.place_code(app, "custom_apps")
+        self.occ("app:enable", "deck", "notes")
+        self.release("0003-newer")
+        self.hand_over(startup_apps="remove")
+        self.occ("aps_suite:steps")
+        self.assertEqual("", self.startup_apps())
+        self.place_code("deck", "custom_apps")
+        self.occ("app:enable", "deck")
+        self.occ("aps_suite:steps")
+        self.assertEqual("1.0.0", self.version("deck"), "an administrator's own stays")
+
+    def test_a_server_not_told_to_remove_deck_notes_and_tasks_keeps_them(self):
+        self.place_code("deck", "custom_apps")
+        self.occ("app:enable", "deck")
+        self.occ("aps_suite:steps")
+        self.assertEqual("1.0.0", self.version("deck"))
+        self.hand_over(startup_apps="remove")
+        self.occ("aps_suite:steps")
+        self.assertEqual("1.0.0", self.version("deck"), "the step ran before")
+
+    def startup_apps(self):
+        """The folders of AIO's startup apps the server holds."""
+        return self.sh(
+            f"cd custom_apps && ls -d {' '.join(STARTUP_APPS)} 2>/dev/null; true"
+        )
+
+    def test_a_restored_server_keeps_the_apps_its_copy_brought(self):
+        """Its copy holds the app at an older version than the store's."""
+        self.behind()
+        self.hand_over(apps=json.dumps({STORE_APP: "Agenda", OUR_APP: "Propia"}))
+        self.occ("aps_suite:steps")
+        self.assertEqual(("1.0.0", "1.0.0"), self.versions())
 
 
 WINDOW = "Hora de tu centro"

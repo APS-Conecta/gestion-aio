@@ -37,11 +37,12 @@ unqueue() { post /unqueue "{\"holder\":\"$1\"}"; } # <holder>: the HTTP status
 # answer, or none, is a no: the turn stays.
 ended() { # <holder>
   local job vm='The one command on a fresh Debian 12 VM' # the whole name in a run of aps-acceptance.yml alone
-  [[ "$1" =~ ^(certificate|acceptance|restore)-([0-9]+)-([0-9]+)$ ]] || return 1
+  [[ "$1" =~ ^(certificate|acceptance|restore|restore-older)-([0-9]+)-([0-9]+)$ ]] || return 1
   case "${BASH_REMATCH[1]}" in
     certificate) job='A staging certificate through the name service, with no open port' ;;
     acceptance) job="Clean-machine acceptance / $vm" ;;
     restore) job="Clean-machine restore from a backup onto a new server / $vm" ;;
+    restore-older) job="Clean-machine restore of an older release's backup onto a new server / $vm" ;;
   esac
   timeout 30 gh api "repos/$GITHUB_REPOSITORY/actions/runs/${BASH_REMATCH[2]}/attempts/${BASH_REMATCH[3]}/jobs?per_page=100" \
     | jq -e --arg job "$job" --arg vm "$vm" \

@@ -28,12 +28,12 @@ import unittest
 import zipfile
 from datetime import datetime
 from pathlib import Path
-from types import SimpleNamespace
 from typing import ClassVar
 from unittest import mock
 from urllib.parse import urlencode, urlsplit
 from xml.etree import ElementTree
 
+import apps
 import copies
 import disks
 import recovery
@@ -43,7 +43,6 @@ import suite
 import teams
 from steps import (
     account_groups,
-    apps,
     cargo_accounts,
     folders,
     local_ai,
@@ -933,7 +932,8 @@ OWN_DEFAULTS = [
 ]
 DEFAULT_APPS = {app["id"] for app in apps.MANIFEST if not app.get("optional")}
 OPTIONAL_APPS = {app["id"] for app in apps.MANIFEST if app.get("optional")}
-APPS_STEP = "Aplicaciones"
+STEPS = "Pasos de la suite"  # the step that installs the apps
+NOT_INSTALLED = "El paso «0000-apps» falló: Nextcloud no pudo instalar {}."
 MODELS = json.loads(
     (HERE / "model.json").read_text(encoding="utf-8")
 )  # the release's Model list
@@ -2029,7 +2029,7 @@ class Instalar(InstallTest):
         self.assertEqual(self.suite.backup, ("/var/backups/aps-conecta", "06:00"))
         self.assertIs(
             self.suite.automatic_updates, True
-        )  # AIO's nightly job updates the store's apps
+        )  # AIO updates the suite each night, and the suite app then the store's apps
         self.assertEqual(self.suite.starts, 1)
         state = self.browser.get("/api/state")[1]
         handed = dict(self.suite.apps["aps_suite"])
@@ -2042,6 +2042,14 @@ class Instalar(InstallTest):
             ],
         )
         self.assertEqual(set(json.loads(handed.pop("components"))), COMPONENTS)
+        self.assertEqual(
+            json.loads(handed.pop("apps")),
+            {
+                app["id"]: app["name"]
+                for app in apps.MANIFEST
+                if not app.get("optional")
+            },
+        )
         self.assertEqual(
             json.loads(handed.pop("theming")),
             {
@@ -2346,6 +2354,21 @@ class Upgrade(UpgradeTest):
     every step but the people's to run again; the restarted Provisionador resumes the install by itself and «Listo»
     follows, as at the first install. The people stay with their Users page."""
 
+    def test_an_app_limited_to_a_group_is_on_and_stays_limited(self):
+        """A Default app, one that later steps work with, and «IA»'s two, as an administrator limits them in «Aplicaciones»."""
+        self.suite.machine = {**self.suite.machine, "cpus": 8, "memory_gib": 32}
+        self.assertEqual(self.browser.request("POST", "/api/ai", {"on": True})[0], 200)
+        self.installed()
+        limited = dict.fromkeys(
+            ("calendar", "groupfolders", local_ai.APP, local_ai.IA), '["cat-clinicos"]'
+        )
+        for app, groups in limited.items():
+            self.suite.apps[app]["enabled"] = groups
+        self.upgraded()
+        self.assertEqual(
+            {app: self.suite.apps[app]["enabled"] for app in limited}, limited
+        )
+
     def test_an_upgrade_keeps_the_group_admins_administrators_added_and_restores_the_declared_ones(
         self,
     ):
@@ -2546,11 +2569,15 @@ class Upgrade(UpgradeTest):
         self.until("done")
         self.assertEqual(self.close()[0], 200)
 
-    def test_an_upgrade_tells_the_suite_app_the_search_index_is_built(self):
+    def test_an_upgrade_alone_tells_the_suite_app_of_the_built_index_and_the_startup_apps_to_remove(
+        self,
+    ):
         self.installed()
         self.assertNotIn("search_index", self.suite.apps["aps_suite"])
+        self.assertNotIn("startup_apps", self.suite.apps["aps_suite"])
         self.upgraded()
         self.assertEqual(self.suite.apps["aps_suite"]["search_index"], "built")
+        self.assertEqual(self.suite.apps["aps_suite"]["startup_apps"], "remove")
 
     def test_an_upgrade_leaves_the_welcome_page_as_staff_left_it(self):
         self.installed()
@@ -2912,92 +2939,10 @@ class Upgrade(UpgradeTest):
         self.assertEqual(self.browser.get("/api/state")[1]["errors"], [])
 
 
-class StoreApps(unittest.TestCase):
-    """The nightly update of the store's apps (the host's timer runs `provisionador.py update-apps` after AIO's backup
-    window): it waits out the suite being down, as it is while AIO's nightly job restarts its containers, and updates
-    each store app of the Suite manifest by its id, through Nextcloud's own update of it. A store app the suite does
-    not hold — a server whose install never finished — fails that update loudly, naming the app. An own or fork app
-    is never updated from the store — it moves only with an APS's signed App release, on install and on an upgrade —
-    for Nextcloud replaces any app whose id the store offers above the version installed, wherever that copy came
-    from, and AIO's Nextcloud entrypoint still updates every app on Saturdays (issue #152, the ruling of #200)."""
-
-    def test_update_apps_updates_each_store_app_of_the_manifest_by_its_id_alone(self):
-        suite = FakeSuite()
-        suite.automatic_updates = True
-        publish(suite)
-        for app in apps.MANIFEST:  # every app of the manifest is installed
-            suite.apps.setdefault(app["id"], {"enabled": "yes"})
-        suite.store |= {
-            app["id"] for app in RELEASED
-        }  # the store offers every own and fork id above its release
-        self.assertEqual(command(suite, "update-apps"), 0)
-        self.assertEqual(
-            [args for args in suite.commands if args[0] == "app:update"],
-            [("app:update", app) for app in apps.STORE],
-            "update-apps asks Nextcloud to update the manifest's store apps alone",
-        )
-        self.assertEqual(
-            suite.outdated,
-            set(apps.STORE),
-            "an own or fork app keeps its App release's code",
-        )
-
-    def test_while_updates_are_paused_no_store_app_is_updated(self):
-        suite = FakeSuite()
-        publish(suite)
-        for app in apps.MANIFEST:
-            suite.apps.setdefault(app["id"], {"enabled": "yes"})
-        for name, switch in (("paused", False), ("no daily backup", None)):
-            with self.subTest(name):
-                suite.automatic_updates = switch
-                self.assertEqual(command(suite, "update-apps"), 0)
-                self.assertEqual(suite.commands, [])
-
-    def test_a_store_app_never_installed_fails_the_update_naming_it(self):
-        # an unfinished server: its install never enabled contacts, a store app of the manifest
-        suite = FakeSuite()
-        suite.automatic_updates = True
-        publish(suite)
-        for app in apps.MANIFEST:  # every app of the manifest is installed but contacts
-            if app["id"] != "contacts":
-                suite.apps.setdefault(app["id"], {"enabled": "yes"})
-        note = io.StringIO()
-        slept = []  # the window passes as the command sleeps
-        with (
-            mock.patch("provisionador.time.sleep", side_effect=slept.append),
-            mock.patch("provisionador.time.monotonic", side_effect=lambda: sum(slept)),
-            mock.patch("sys.stderr", note),  # the note the failed update leaves
-        ):
-            self.assertEqual(command(suite, "update-apps"), 1)
-        self.assertIn("«occ app:update contacts»", note.getvalue())
-
-    def test_it_waits_out_the_backup_window_and_leaves_a_note_when_the_suite_never_answers(
-        self,
-    ):
-        suite = FakeSuite()
-        suite.automatic_updates = True
-        suite.down = {"nextcloud"}
-        slept = []  # the window passes as the command sleeps
-        with (
-            mock.patch("provisionador.time.sleep", side_effect=slept.append),
-            mock.patch("provisionador.time.monotonic", side_effect=lambda: sum(slept)),
-        ):
-            self.assertEqual(command(suite, "update-apps"), 1)
-        self.assertGreaterEqual(
-            len(slept), 2, "it did not wait for the suite to answer"
-        )
-
-
 class Apps(InstallTest):
     """The Suite manifest's apps: every default app and the optional apps ticked on «Revisar». An own or fork app is
     enabled from the code our Nextcloud image carries, with no download; a store app comes from the open app store. One
-    app that fails is named in red while every other app and step goes on, and «Reintentar» installs it."""
-
-    def context(self):
-        """What a step that configures an app gets, as the Provisionador's install gives it."""
-        return SimpleNamespace(
-            suite=self.suite, folder=self.state, optional=frozenset()
-        )
+    app that fails is named in red while every other app installs, and «Reintentar» installs it."""
 
     def test_revisar_lists_the_default_apps_and_offers_the_optional_ones_off(self):
         self.claim()
@@ -3070,12 +3015,11 @@ class Apps(InstallTest):
         self.suite.store.difference_update({app["id"], store["id"]})
         self.claim()
         self.install()
-        reason = self.steps(self.until("failed"))[APPS_STEP][1]
-        for failed in (app, store):
-            self.assertIn(
-                f"«{failed['name']}»: Nextcloud no pudo completar «occ app:enable {failed['id']}»",
-                reason,
-            )
+        reason = self.steps(self.until("failed"))[STEPS][1]
+        named = [a for a in apps.MANIFEST if a["id"] in {app["id"], store["id"]}]
+        self.assertIn(
+            NOT_INSTALLED.format(", ".join(f"«{a['name']}»" for a in named)), reason
+        )
         self.assertLessEqual(DEFAULT_APPS - {app["id"], store["id"]}, self.enabled())
         publish(self.suite)
         self.install()
@@ -3088,41 +3032,12 @@ class Apps(InstallTest):
         self.suite.store.remove("calendar")
         self.claim()
         self.install()
-        self.assertEqual(self.steps(self.until("failed"))[APPS_STEP][0], "failed")
-        self.assertNotIn("calendar", self.suite.texts_built[-1])
+        self.assertEqual(self.steps(self.until("failed"))[STEPS][0], "failed")
+        self.assertEqual([], self.suite.texts_built)
         publish(self.suite)
         self.install()
         self.until("done")
         self.assertIn("calendar", self.suite.texts_built[-1])
-
-    def test_a_step_that_configures_an_app_ensures_it_and_ensuring_it_again_installs_nothing(
-        self,
-    ):
-        app = RELEASED[0]
-        self.assertEqual(apps.ensure(self.context(), app["id"]), [])
-        self.assertIn(app["id"], self.enabled())
-        commands = len(self.suite.commands)
-        self.assertEqual(apps.ensure(self.context(), app["id"]), [])
-        self.assertNotIn(
-            "app:enable", {command[0] for command in self.suite.commands[commands:]}
-        )
-
-    def test_ensure_names_only_its_own_apps_failure_while_the_apps_step_names_every_failure(
-        self,
-    ):
-        ensured, other = [app for app in RELEASED if not app.get("optional")][:2]
-        self.suite.store.difference_update({ensured["id"], other["id"]})
-        reasons = apps.ensure(self.context(), ensured["id"])
-        self.assertEqual(len(reasons), 1)
-        self.assertIn(
-            f"«{ensured['name']}»: Nextcloud no pudo completar «occ app:enable {ensured['id']}»",
-            reasons[0],
-        )
-        self.claim()
-        self.install()
-        reason = self.steps(self.until("failed"))[APPS_STEP][1]
-        for app in (ensured, other):
-            self.assertIn(f"«{app['name']}»: ", reason)
 
     def test_the_end_of_install_check_finds_a_disabled_app_and_reintentar_enables_it_again(
         self,
@@ -3134,7 +3049,7 @@ class Apps(InstallTest):
         self.until_checked("Dirección de la suite")
         self.suite.apps[app["id"]]["enabled"] = "no"
         self.suite.answering = True
-        status, reason = self.steps(self.until("failed"))[APPS_STEP]
+        status, reason = self.steps(self.until("failed"))[STEPS]
         self.assertEqual(status, "failed")
         self.assertIn(app["name"], reason)
         self.install()
@@ -3216,7 +3131,7 @@ class ReleaseApps(unittest.TestCase):
                 {**assets, "SHA256SUMS": two, "SHA256SUMS.minisig": KEY.sign(two)},
                 f"{self.REPO} {tag}: ",
             ),
-            "a tarball that is not there": (without, "::error::"),
+            "a tarball that is not there": (without, "did not answer"),
         }.items():
             with self.subTest(defect):
                 code, out, apps_folder = self.build(release, tag)
@@ -3225,68 +3140,6 @@ class ReleaseApps(unittest.TestCase):
                 if "second" in defect:
                     self.assertIn("name 2 tarballs, not one", out)
                 self.assertFalse((apps_folder / self.APP).exists())
-
-
-class AppsUpgrade(UpgradeTest):
-    """The one command's upgrade removes AIO's Deck, Notes and Tasks once; our image's start moves the own and fork
-    apps."""
-
-    def earlier_release(self):
-        """An installed server as an earlier release left it: AIO's startup apps added Deck, Notes and Tasks, a disabled
-        one among them, and the record names no removal."""
-        self.installed()
-        record = json.loads((self.state / steps.RECORD).read_text(encoding="utf-8"))
-        del record[apps.KIND]
-        (self.state / steps.RECORD).write_text(json.dumps(record), encoding="utf-8")
-        for app in apps.UNCHOSEN:
-            self.suite.apps[app["id"]] = {"enabled": "yes"}
-        self.suite.apps["tasks"]["enabled"] = "no"
-
-    def test_an_upgrade_removes_aios_deck_notes_and_tasks_once_and_an_app_installed_later_stays(
-        self,
-    ):
-        """The upgrade removes AIO's startup Deck, Notes and Tasks with Nextcloud's own removal, data and all, and the
-        record keeps that they went, so a Deck an administrator installs after that «Listo» stays (gestion-aio#296)."""
-        self.earlier_release()
-        self.upgraded()
-        self.assertFalse({app["id"] for app in apps.UNCHOSEN} & set(self.suite.apps))
-        self.assertIn(("app:remove", "deck"), self.suite.commands, "no --keep-data")
-        self.suite.apps["deck"] = {"enabled": "yes"}
-        self.upgraded()
-        self.assertIn("deck", self.enabled())
-
-    def test_an_app_that_fails_to_go_is_named_and_reintentar_removes_it(self):
-        self.earlier_release()
-        occ = self.suite.occ
-        self.suite.occ = lambda *args, **kwargs: (
-            occ("app:remove", "zz")
-            if args == ("app:remove", "notes")
-            else occ(*args, **kwargs)
-        )  # occ fails as it does for an app it cannot remove
-        self.upgrading()
-        reason = self.steps(self.until("failed"))[APPS_STEP][1]
-        self.assertIn(
-            "«Notas»: Nextcloud no pudo completar «occ app:remove zz»", reason
-        )
-        self.assertEqual(
-            {"notes"}, {a["id"] for a in apps.UNCHOSEN} & set(self.suite.apps)
-        )
-        self.suite.occ = occ
-        self.install()
-        self.until("done")
-        self.assertNotIn("notes", self.suite.apps)
-
-    def test_a_new_install_removes_nothing_and_a_deck_an_administrator_installs_later_stays(
-        self,
-    ):
-        self.installed()
-        self.assertFalse(
-            [c for c in self.suite.commands if c[0] == "app:remove"],
-            "nothing to remove",
-        )
-        self.suite.apps["deck"] = {"enabled": "yes"}
-        self.upgraded()
-        self.assertIn("deck", self.enabled())
 
 
 REM_APP = "estadistica"
@@ -3393,22 +3246,13 @@ class EstadisticaForSome(UpgradeTest):
             {ESTADISTICA_SETTINGS: ["role-informatico", "role-jefe-some"]},
         )
 
-    def test_without_the_app_its_settings_are_not_delegated_and_the_step_names_it(self):
-        self.suite.store.discard("estadistica")
-        occ = self.suite.occ
-
-        def occ_without_the_app(*args, **kwargs):
-            # settings written for the app do not install it: Nextcloud has no code to enable
-            if args == ("app:enable", "estadistica"):
-                raise provisionador.Unreachable(args)
-            return occ(*args, **kwargs)
-
-        with mock.patch.object(self.suite, "occ", occ_without_the_app):
-            self.claim()
-            self.install(optional=[REM_APP])
-            status, reason = self.steps(self.until("failed"))[REM_STEP]
-        self.assertEqual(status, "failed")
-        self.assertIn("«Estadística»", reason)
+    def test_without_the_app_its_settings_are_not_delegated(self):
+        self.suite.store.discard(REM_APP)
+        self.claim()
+        self.install(optional=[REM_APP])
+        steps = self.steps(self.until("failed"))
+        self.assertIn(NOT_INSTALLED.format("«Estadística»"), steps[STEPS][1])
+        self.assertEqual(steps[REM_STEP][0], "waiting")
         self.assertEqual(self.delegations(), [])
 
 
@@ -4192,35 +4036,16 @@ class Equipos(InstallTest):
         self.until("done")
         self.assertEqual(self.folders()[HR_FOLDER]["groups"], HR_GRANTS)
 
-    def test_a_failed_optional_app_leaves_the_folders_and_the_welcome_page_green(self):
-        optional = next(app for app in RELEASED if app.get("optional"))
-        self.suite.store.discard(optional["id"])
-        self.claim()
-        self.install(optional=[optional["id"]])
-        steps = self.steps(self.until("failed"))
-        self.assertEqual(steps[APPS_STEP][0], "failed")
-        self.assertIn(f"«{optional['name']}»", steps[APPS_STEP][1])
-        for name in (
-            FOLDERS_STEP,
-            WELCOME_STEP,
-            STEPS,
-            "Cuentas de cargo",
-        ):
-            self.assertEqual(steps[name], ("green", None), name)
-        self.assertIn("Intranet", self.folders())
-
-    def test_without_groupfolders_the_folders_and_the_welcome_page_fail_naming_it(self):
+    def test_without_groupfolders_the_folders_and_the_welcome_page_wait(self):
         self.suite.store.remove("groupfolders")
         self.claim()
         self.install()
         steps = self.steps(self.until("failed"))
+        self.assertIn(NOT_INSTALLED.format("«Carpetas de equipo»"), steps[STEPS][1])
         for name in (FOLDERS_STEP, WELCOME_STEP):
-            self.assertEqual(steps[name][0], "failed", name)
-            self.assertIn("«Carpetas de equipo»", steps[name][1], name)
-        self.assertEqual(
-            (steps[STEPS][0], steps["Cuentas de cargo"][0]),
-            ("green", "green"),
-        )
+            self.assertEqual(
+                steps[name], ("waiting", f"Espera a que se complete: «{STEPS}»."), name
+            )
         self.assertEqual(self.suite.group_folders, {})
 
     def test_a_sector_named_as_an_absent_unidad_keeps_the_plain_jefatura(self):
@@ -5461,11 +5286,11 @@ class CargoHeldBefore(UpgradeTest):
     def test_the_install_reintentar_and_an_upgrade_keep_their_account_and_cargo(self):
         self.claim()
         self.loaded_before()
-        self.suite.store.remove("calendar")  # another step stops the install
+        self.suite.down = {"address"}  # another step stops the install
         self.install()
         self.until("failed")
         self.assertEqual(self.member_of("ana"), self.GROUPS)
-        self.suite.store.add("calendar")
+        self.suite.down = set()
         self.assertEqual(self.install()[0], 202)
         self.until("done")
         self.assertEqual(self.member_of("ana"), self.GROUPS)
@@ -5727,7 +5552,7 @@ class PeopleChanges(PeopleTest):
     def test_moving_the_first_administrator_takes_the_old_one_out_of_admin_and_retiring_them_out_of_every_group(
         self,
     ):
-        self.suite.store.remove("calendar")  # another step stops the install
+        self.suite.down = {"address"}  # another step stops the install
         self.install()
         self.until("failed")
         self.upload(
@@ -5741,7 +5566,7 @@ class PeopleChanges(PeopleTest):
         self.assertNotIn("admin", self.member_of("ana.rojas"))
         self.assertIn("admin", self.member_of("pedro.munoz"))
         self.assertEqual(self.retire("ana.rojas")[0], 200)
-        self.suite.store.add("calendar")
+        self.suite.down = set()
         self.install()
         self.until("done")
         self.assertEqual(
@@ -5858,7 +5683,7 @@ class PeopleChanges(PeopleTest):
         self.assertIn("«pedro.munoz»", errors[0])
 
     def test_reintentar_answers_409_while_the_spreadsheet_has_errors(self):
-        self.suite.store.remove("calendar")  # another step stops the install
+        self.suite.down = {"address"}  # another step stops the install
         self.install()
         self.assertEqual(self.steps(self.until("failed"))[PEOPLE_STEP], ("green", None))
         self.upload(spreadsheet("ana.rojas;Ana;Rojas;;Cardiólogo/a;;sí"))
@@ -5866,7 +5691,7 @@ class PeopleChanges(PeopleTest):
         status, body = self.install()
         self.assertEqual(status, 409)
         self.assertIn("«Equipos»", body["error"])
-        self.suite.store.add("calendar")
+        self.suite.down = set()
         self.upload(CORRECTED)
         self.assertEqual(self.install()[0], 202)
         self.until("done")
@@ -7181,14 +7006,15 @@ class LocalAI(UpgradeTest):
                 "default_stt_model_id": local_ai.SPEECH_MODEL,
             },
         )
-        # «IA» installs after the connector, from the image's code, with the Cargo list in its app
+        # «IA» installs after the connector, which the suite app's steps install, from the image's code, with the Cargo list in its app
         # config, ia#12's contract: the suite's Cargo groups' ids.
-        enabled = [
-            command for command in self.suite.commands if command[:1] == ("app:enable",)
-        ]
+        self.assertEqual(
+            "Conector de la IA",
+            json.loads(self.suite.apps["aps_suite"]["apps"])["integration_openai"],
+        )
         self.assertLess(
-            enabled.index(("app:enable", "integration_openai")),
-            enabled.index(("app:enable", IA_APP)),
+            self.suite.commands.index(("aps_suite:steps",)),
+            self.suite.commands.index(("app:enable", IA_APP)),
         )
         self.assertEqual(self.suite.apps[IA_APP]["enabled"], "yes")
         self.assertEqual(self.suite.apps[IA_APP]["cargos"], sorted(teams.ROLES))
@@ -7317,15 +7143,15 @@ class LocalAI(UpgradeTest):
                 self.stop()
                 self.setUp()
                 self.suite.machine.update(memory_gib=local_ai.MINIMUM_SERVER_GIB)
-                self.suite.store.remove("calendar")  # another step stops the install
                 self.claim()
+                self.suite.down = {"address"}  # another step stops the install
                 self.browser.request("POST", "/api/ai", {"on": True})
                 self.install()
                 self.assertEqual(
                     self.steps(self.until("failed"))["IA"], ("green", None)
                 )
                 self.suite.states[part] = (part, "stopped")
-                self.suite.store.add("calendar")
+                self.suite.down = set()
                 self.install()
                 status, reason = self.steps(self.until("failed"))["IA"]
                 self.assertEqual(status, "failed")
@@ -7479,14 +7305,14 @@ class LocalAI(UpgradeTest):
     ):
         """The Speech model's container, stopped once its step went green, keeps «Listo» away until «Reintentar»."""
         self.suite.machine.update(memory_gib=16)
-        self.suite.store.remove("calendar")  # another step stops the install
         self.claim()
+        self.suite.down = {"address"}  # another step stops the install
         self.browser.request("POST", "/api/ai", {"on": True})
         self.install()
         self.assertEqual(self.steps(self.until("failed"))["IA"], ("green", None))
         self.assertTrue(self.suite.speech)
         self.suite.states.pop(SPEECH)
-        self.suite.store.add("calendar")
+        self.suite.down = set()
         self.install()
         status, reason = self.steps(self.until("failed"))["IA"]
         self.assertEqual(status, "failed")
@@ -7500,14 +7326,14 @@ class LocalAI(UpgradeTest):
     ):
         """The Speech model's container, on below its floor, keeps «Listo» away: it belongs up only there."""
         self.suite.machine.update(memory_gib=local_ai.SPEECH_MEMORY_GIB - 1)
-        self.suite.store.remove("calendar")  # another step stops the install
         self.claim()
+        self.suite.down = {"address"}  # another step stops the install
         self.browser.request("POST", "/api/ai", {"on": True})
         self.install()
         self.assertEqual(self.steps(self.until("failed"))["IA"], ("green", None))
         self.assertFalse(self.suite.speech)
         self.suite.states[SPEECH] = ("IA (modelo de voz)", "running")
-        self.suite.store.add("calendar")
+        self.suite.down = set()
         self.install()
         status, reason = self.steps(self.until("failed"))["IA"]
         self.assertEqual(status, "failed")
@@ -7665,7 +7491,7 @@ class LocalAI(UpgradeTest):
         status, reason = self.steps(self.until("failed"))["IA"]
         self.assertEqual(status, "failed")
         self.assertIn(f"El modelo {PIN['model']}", reason)
-        self.assertNotIn("integration_openai", self.suite.apps)
+        self.assertNotIn(IA_APP, self.enabled())
 
     def test_a_server_below_the_minimum_server_refuses_it_naming_the_minimum_and_switches_nothing_on(
         self,
@@ -7683,7 +7509,7 @@ class LocalAI(UpgradeTest):
         self.assertEqual(status, "failed")
         self.assertIn("12 GiB de memoria y un procesador x86_64 con AVX2", reason)
         self.assertEqual((self.suite.ollama, self.suite.pulls), (None, []))
-        self.assertNotIn("integration_openai", self.suite.apps)
+        self.assertNotIn(IA_APP, self.enabled())
         for below in (
             {"memory_gib": 16, "avx2": False},
             {"memory_gib": 16, "x86_64": False},
@@ -7773,9 +7599,9 @@ class LocalAI(UpgradeTest):
     def test_the_jefaturas_administer_ia_once_after_an_install_a_rerun_and_an_upgrade(
         self,
     ):
-        self.suite.store.remove("calendar")  # another step stops the install
         self.suite.machine.update(memory_gib=16)
         self.claim()
+        self.suite.down = {"address"}  # another step stops the install
         self.browser.request("POST", "/api/ai", {"on": True})
         self.install()
         self.until("failed")
@@ -7784,7 +7610,7 @@ class LocalAI(UpgradeTest):
         self.assertEqual(
             self.suite.delegated, {"OCA\\Ia\\Settings\\Admin": ["cat-jefaturas"]}
         )
-        self.suite.store.add("calendar")
+        self.suite.down = set()
         self.install()
         self.until("done")
         self.assertEqual(self.delegations(), once)
@@ -7805,15 +7631,15 @@ class LocalAI(UpgradeTest):
     def test_a_missing_delegation_turns_the_check_red_and_reintentar_gives_it_again(
         self,
     ):
-        self.suite.store.remove("calendar")  # another step stops the install
         self.suite.machine.update(memory_gib=16)
         self.claim()
+        self.suite.down = {"address"}  # another step stops the install
         self.browser.request("POST", "/api/ai", {"on": True})
         self.install()
         self.assertEqual(self.steps(self.until("failed"))["IA"], ("green", None))
         # Another group's delegation, an administrator's own, stays and does not stand in for the jefaturas'.
         self.suite.delegated = {local_ai.ADMINISTRATION: ["informatica"]}
-        self.suite.store.add("calendar")
+        self.suite.down = set()
         self.install()
         self.assertEqual(
             self.steps(self.until("failed"))["IA"], ("failed", local_ai.UNDELEGATED)
@@ -7829,9 +7655,9 @@ class LocalAI(UpgradeTest):
         self,
     ):
         """The end-of-install check holds each key of «IA»'s app config in step, like the Cargo list."""
-        self.suite.store.remove("calendar")  # another step stops the install
         self.suite.machine.update(memory_gib=16)
         self.claim()
+        self.suite.down = {"address"}  # another step stops the install
         self.browser.request(
             "POST", "/api/teams", {"sectors": ["Norte"], "programs": [], "unidades": []}
         )
@@ -7842,7 +7668,7 @@ class LocalAI(UpgradeTest):
         right = {key: self.suite.apps[IA_APP][key] for key in keys}
         for key in keys:
             self.suite.apps[IA_APP][key] = []
-        self.suite.store.add("calendar")
+        self.suite.down = set()
         self.install()
         status, reason = self.steps(self.until("failed"))["IA"]
         self.assertEqual(status, "failed")
@@ -7857,14 +7683,14 @@ class LocalAI(UpgradeTest):
     ):
         """The end-of-install check holds the Cargo list in step with the suite's Cargo groups, and a rerun writes it
         again."""
-        self.suite.store.remove("calendar")  # another step stops the install
         self.suite.machine.update(memory_gib=16)
         self.claim()
+        self.suite.down = {"address"}  # another step stops the install
         self.browser.request("POST", "/api/ai", {"on": True})
         self.install()
         self.assertEqual(self.steps(self.until("failed"))["IA"], ("green", None))
         self.suite.apps[IA_APP]["cargos"] = ["role-ajena"]
-        self.suite.store.add("calendar")
+        self.suite.down = set()
         self.install()
         status, reason = self.steps(self.until("failed"))["IA"]
         self.assertEqual(status, "failed")
@@ -8233,8 +8059,7 @@ MOTTO = "La salud que compartimos es la que mejora"
 
 
 class CustomMenu(InstallTest):
-    """The install hands the brand's dark violet to the Suite app, whose step paints the custom menu; without the menu's
-    app, the apps step fails naming it, and nothing else waits for it."""
+    """The install hands the brand's dark violet to the Suite app, whose step paints the custom menu."""
 
     def test_the_brand_token_files_dark_violet_is_handed_to_the_suite_app_before_its_steps_run(
         self,
@@ -8253,42 +8078,20 @@ class CustomMenu(InstallTest):
             self.suite.commands.index(("aps_suite:steps",)),
         )
 
-    def test_without_its_app_the_apps_step_fails_naming_it_and_every_other_step_goes_on(
-        self,
-    ):
-        fork = apps.BY_ID["side_menu"]
-        self.suite.store.discard(fork["id"])
-        self.claim()
-        self.install()
-        steps = self.steps(install := self.until("failed"))
-        self.assertEqual(steps[APPS_STEP][0], "failed")
-        self.assertIn(f"«{fork['name']}»: ", steps[APPS_STEP][1])
-        self.assertEqual(self.named(install, "green"), set(steps) - {APPS_STEP})
-        self.assertNotIn(
-            "side_menu", self.suite.apps, "nothing configures an app that is not there"
-        )
-
-
-STEPS = "Pasos de la suite"
-
 
 class Search(InstallTest):
     """Full-text search as AIO sets it up with its switch: the suite app builds the search index in its steps, which the
     install runs, and the files provider is the Suite manifest's fork in place of AIO's store copy. When AIO turned its
     app off, the step fails saying so and every other step goes on."""
 
-    def test_instalar_builds_the_index_and_upgrades_aios_files_provider_to_the_fork(
+    def test_instalar_builds_the_index_with_the_files_provider_on(
         self,
     ):
         self.claim()
         self.install()
         self.until("done")
         self.assertTrue(self.suite.indexed)
-        self.assertEqual(
-            (self.suite.apps["files_fulltextsearch"]["enabled"], self.suite.outdated),
-            ("yes", set()),
-            "no upgrade is pending for the connector",
-        )
+        self.assertEqual("yes", self.suite.apps["files_fulltextsearch"]["enabled"])
 
     def test_an_app_aio_turned_off_fails_its_step_saying_so_and_every_other_step_goes_on(
         self,
@@ -8318,11 +8121,11 @@ class Search(InstallTest):
         self,
     ):
         self.claim()
-        self.suite.store.remove("calendar")  # another step stops the install
+        self.suite.down = {"address"}  # another step stops the install
         self.install()
         self.assertEqual(self.steps(self.until("failed"))[STEPS], ("green", None))
         self.suite.apps["fulltextsearch"]["enabled"] = "no"
-        self.suite.store.add("calendar")
+        self.suite.down = set()
         self.install()
         status, reason = self.steps(self.until("failed"))[STEPS]
         self.assertEqual(status, "failed")
@@ -8578,6 +8381,7 @@ class RestoreACopy(WizardTest):
             "copies": [[name, size] for name, size in zip(self.NIGHTS, (3000, 2000))],
             "address": NAME,
             "code": "999001",
+            "version": None,
         }
         self.folder = self.register.parent / "copias"
         self.folder.mkdir()
@@ -8888,6 +8692,7 @@ class RestoreOntoThisServer(UpgradeTest):
             "copies": [[self.ARCHIVE, self.SIZE]],
             "address": NAME,
             "code": "999001",
+            "version": "34.0.5",
         }
         self.start()
         self.browser = self.operator()
@@ -9029,6 +8834,14 @@ class RestoreOntoThisServer(UpgradeTest):
         self.refused(copies.NO_SIZE)
         self.suite.copies["copies"] = [[self.ARCHIVE, self.SIZE]]
         self.restored()
+
+    def test_what_is_no_copy_s_name_never_reaches_borg(self):
+        with mock.patch.object(
+            self.suite, "read_copies", wraps=self.suite.read_copies
+        ) as read:
+            for archive in (None, 3, "otra", f"{self.ARCHIVE}\0"):
+                self.refused(copies.NOT_LISTED, archive=archive)
+        self.assertEqual({asked.args[2] for asked in read.call_args_list}, {""})
 
     def test_only_a_listed_copy_whose_address_this_wizard_gives_back_is_restored(self):
         self.refused(copies.NOT_LISTED, archive="20200101_050000-nextcloud-aio")
@@ -9240,6 +9053,69 @@ class RestoreOntoThisServer(UpgradeTest):
         status, reason = self.steps(self.until("failed"))["Pasos de la suite"]
         self.assertEqual((status, reason), ("failed", suite_steps.NO_TEAMS))
         self.assertEqual(self.suite.group_folders, {})
+
+    def test_a_copy_from_before_the_suite_app_gives_its_teams_by_their_folders(self):
+        """Beside the folders an administrator made after «Listo», which are no team's, and with a sector whose name is
+        the longest one «Equipos» takes and one whose name repeats the word."""
+        self.suite.found_disks.pop()  # the first server's
+        self.suite.found_disks.pop()
+        self.installed(
+            optional=["recursos_humanos"],
+            teams={
+                "sectors": ["Norte", "A" * 60, "Sector Sector Sur"],
+                "programs": ["Cardiovascular"],
+                "unidades": ["SOME", "Vacunatorio"],
+            },
+        )
+        old = self.suite
+        teams_held = json.loads(old.apps.pop("aps_suite")["teams"])
+        old.apps["groupfolders"]["enabled"] = "yes"
+        extra = (
+            "Unidades/Comité de Calidad y Seguridad del Paciente",
+            "Unidades/vacunatorio",
+            "Unidades/Sector Norte",
+            "Unidades/Vacunatorio/Fotos",
+            "Sectores/Actas",
+            "Programas/Programa Mujer",
+        )
+        for mount in extra:
+            old.occ("groupfolders:create", mount)
+        accounts = set(old.users)
+        self.new_server(old)
+        self.restored()
+        self.finish()
+        now = json.loads(self.suite.apps["aps_suite"]["teams"])
+        self.assertCountEqual(now, teams_held)
+        self.assertEqual(set(self.suite.users), accounts)
+        mounts = {f["mount"] for f in self.suite.group_folders.values()}
+        self.assertLessEqual(set(extra), mounts)
+
+    def test_a_copy_this_release_cannot_carry_on_is_refused_before_anything_changes(
+        self,
+    ):
+        """The Suite app of this release runs on the majors its info.xml declares, and the copy's Nextcloud is the one
+        that runs it first."""
+        with mock.patch.object(copies, "runs_on", lambda: (34, 35)):
+            for version, why in (
+                ("33.0.9", copies.TOO_OLD.format(33, 34)),
+                ("9.1.0", copies.TOO_OLD.format(9, 34)),
+                ("36.0.0", copies.TOO_NEW.format(36, 35)),
+                (None, copies.UNREADABLE),
+            ):
+                self.suite.copies["version"] = version
+                with self.subTest(version):
+                    self.refused(why)
+            for version in ("34.0.0", "35.1.2"):
+                self.suite.copies["version"] = version
+                with self.subTest(version):
+                    self.restored()
+                    self.new_server()
+
+    def test_the_majors_this_release_runs_on_are_the_suite_apps_own(self):
+        image = Path(__file__).resolve().parents[1] / "images/nextcloud/Dockerfile"
+        major = int(re.search(r"NEXTCLOUD_VERSION=(\d+)", image.read_text())[1])
+        low, high = copies.runs_on()
+        self.assertTrue(low <= major <= high, (low, high))
 
 
 class Resume(WizardTest):

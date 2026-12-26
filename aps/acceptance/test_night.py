@@ -8,6 +8,7 @@ server's (SERVER), which the steps of an update change as AIO's do."""
 import fcntl
 import json
 import os
+import re
 import subprocess
 import tempfile
 import time
@@ -16,6 +17,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 MASTER = Path(__file__).resolve().parents[2] / "Containers/mastercontainer"
+MASTER_NAME = "nextcloud-aio-mastercontainer"
 SUITE = ("caddy", "apache", "nextcloud", "database", "redis", "whiteboard")
 FACTS = "domain=cesfam.example\n" + "".join(
     f"container=nextcloud-aio-{name}\n" for name in SUITE
@@ -23,13 +25,14 @@ FACTS = "domain=cesfam.example\n" + "".join(
 # RUNNING names the containers that run, if any; the backup container never does, and ends with BORG_EXIT. Nextcloud
 # updates itself for the first UPDATING waits. Of the suite, until its start number FIXED_AT (BACK_AT when unset), the
 # container STANDS stands still since FINISHED, with ERROR when Docker could not start it, and LOOPS restarts after every
-# wait, up to LOOPS_FOR times. The front's /data is the folder $FRONT_DATA, unless FRONT_GONE.
+# wait, up to LOOPS_FOR times. What it runs on the server itself goes to $ON_HOST. The front's /data is the folder $FRONT_DATA, unless FRONT_GONE.
 DOCKER = """#!/bin/sh
 waits="$(wc -l < "$WAITED")"
 broken() { [ "$(grep -c ^Start "$JOURNAL")" -lt "${FIXED_AT:-$BACK_AT}" ]; }
 case "$*" in
   "ps --all "* | "container inspect "* | "image "* | "tag "* | "create "* | "rm "*)
     [ ! -e "$STATE" ] || exec python3 -IS "$SERVER" "$@" ;;
+  "run "*) echo "$*" >> "$ON_HOST" ;;
   "exec nextcloud-aio-nextcloud pgrep -f /data/update.log|occ (upgrade|app:update)") [ "$waits" -lt "$UPDATING" ] ;;
   exec*) [ -z "$FRONT_GONE" ] || exit 1
     script="$(printf %s "$5" | sed "s|/data/|$FRONT_DATA/|g")"; exec sh -c "$script" sh "$7" ;;
@@ -236,13 +239,20 @@ class Job(unittest.TestCase):
         self.waited = self.root / "waited"
         self.page = self.root / "page"
         self.free = self.root / "free"
+        self.on_host = self.root / "on-host"
         self.start_lock = self.root / "suite-back.sh"
         self.output = self.root / "output"
         (self.root / "server.py").write_text(SERVER)
 
     def night(self, updates=True, script="daily-backup.sh", **env):
         """The steps one run of the job takes, as cron.sh starts it."""
-        for record in (self.journal, self.waited, self.page, self.free):
+        for record in (
+            self.journal,
+            self.waited,
+            self.page,
+            self.free,
+            self.on_host,
+        ):
             record.write_text("")
         with self.output.open("w") as output:
             subprocess.run(
@@ -276,6 +286,7 @@ class Job(unittest.TestCase):
                     "OFFLINE": "",
                     "LOCK": str(self.start_lock),
                     "FREE": str(self.free),
+                    "ON_HOST": str(self.on_host),
                     **(
                         {"AUTOMATIC_UPDATES": "1"}
                         if updates
@@ -291,11 +302,51 @@ class Job(unittest.TestCase):
         self.said = self.output.read_text()
         return self.journal.read_text().splitlines()
 
+    def between_nights(self, **env):
+        """cron.sh's first two looks between nights: at its first wait the page's state appears, unless NO_STATE, and
+        BY_HAND a night's lock file; its second one ends the run."""
+        (self.config / "data/daily_backup_time").write_text("never\n")
+        self.lock.unlink(missing_ok=True)
+        self.state.unlink(missing_ok=True)
+        (self.root / "sleep").write_text(
+            """#!/bin/sh
+[ ! -s "$WAITED" ] || { kill "$PPID"; exit; }
+echo "$1" >> "$WAITED"
+[ -n "$NO_STATE" ] || echo '{"state":"failed","since":1}' > "$FRONT_DATA/aps-night.json"
+[ -z "$BY_HAND" ] || touch "$CONFIG/data/daily_backup_running"
+"""
+        )
+        return self.night(script="cron.sh", **env)
+
     def steps(self, journal):
         return [line.split()[0] for line in journal]
 
 
 class Night(Job):
+    def test_an_update_drops_the_hosts_timer_for_the_store_apps_before_the_suite_starts(
+        self,
+    ):
+        self.night(DIES="StartAndUpdateContainers")
+        self.assertEqual(
+            [
+                "disable --now aps-apps.timer",
+                "stop aps-apps.service",
+                "daemon-reload",
+            ],
+            re.findall(r"systemctl ([^;\n]+)", self.on_host.read_text()),
+        )
+        for unit in ("service", "timer"):
+            self.assertIn(
+                f"/etc/systemd/system/aps-apps.{unit}", self.on_host.read_text()
+            )
+
+    def test_a_night_that_updates_nothing_leaves_the_hosts_timer(self):
+        """The suite it starts may be the one from before the suite app updated the store's apps."""
+        for night in ({"updates": False}, {"BORG_EXIT": "1"}):
+            with self.subTest(night):
+                self.night(**night)
+                self.assertEqual("", self.on_host.read_text())
+
     def test_a_good_backup_comes_before_every_update(self):
         self.assertEqual(
             self.steps(self.night()),
@@ -633,9 +684,24 @@ class Night(Job):
     def test_nobody_else_stops_or_starts_the_suite_until_the_night_brought_it_back(
         self,
     ):
-        steps = self.steps(self.night(STANDS="apache", BACK_AT="2"))
-        self.assertEqual(steps[-4:-1], list(self.RESTART))
-        self.assertEqual(self.free.read_text().split(), ["BackupNotification"])
+        for failed, restart in (
+            ("0", list(self.RESTART)),
+            # without its backup the night starts it with no lock file
+            ("1", ["StartContainers", "StopContainers", "StartContainers"]),
+        ):
+            with self.subTest(failed):
+                steps = self.steps(
+                    self.night(BORG_EXIT=failed, STANDS="apache", BACK_AT="2")
+                )
+                self.assertEqual(steps[-4:-1], restart)
+                self.assertEqual(self.free.read_text().split(), ["BackupNotification"])
+
+    def test_a_night_without_a_backup_cut_in_its_start_holds_nobody(self):
+        steps = self.steps(self.night(BORG_EXIT="1", DIES="StartContainers"))
+        self.assertEqual(steps, ["CreateBackup", "StartContainers"])
+        self.assertFalse(self.lock.exists())
+        with self.start_lock.open() as suite:
+            fcntl.flock(suite, fcntl.LOCK_EX | fcntl.LOCK_NB)
 
     def test_what_nextcloud_needs_to_start_counts_while_it_starts(self):
         for name in ("database", "redis"):
@@ -694,24 +760,13 @@ class Night(Job):
                 self.assertFalse(self.state.exists())
 
     def test_between_nights_the_page_loses_its_state_once_the_suite_answers(self):
-        (self.config / "data/daily_backup_time").write_text("never\n")
-        # cron.sh's first wait is when the state, and by hand a night's lock file, appear; its second one ends the test.
-        (self.root / "sleep").write_text(
-            """#!/bin/sh
-[ ! -s "$WAITED" ] || { kill "$PPID"; exit; }
-echo "$1" >> "$WAITED"
-echo '{"state":"failed","since":1}' > "$FRONT_DATA/aps-night.json"
-[ -z "$BY_HAND" ] || touch "$CONFIG/data/daily_backup_running"
-"""
-        )
         for name, env, kept in (
             ("the suite is still down", {"BACK_AT": "1"}, True),
             ("a night run by hand", {"BACK_AT": "0", "BY_HAND": "1"}, True),
             ("somebody repaired it", {"BACK_AT": "0"}, False),
         ):
             with self.subTest(name):
-                self.lock.unlink(missing_ok=True)
-                self.assertEqual(self.night(script="cron.sh", **env), [])
+                self.assertEqual(self.between_nights(**env), [])
                 self.assertEqual(self.state.exists(), kept)
 
     def test_the_night_follows_the_pause_as_it_stands_when_it_begins(self):
@@ -932,6 +987,31 @@ class ReleaseBefore(Job):
         self.assert_remembers("v2", self.V2, 2)
         self.assert_server_has(self.V3, before=self.V2)
 
+    def test_between_nights_an_update_the_suite_recovered_from_ends(self):
+        self.update("v2", BACK_AT="9")
+        self.assert_remembers("v1", self.V1, 1, updating="yes")
+        unfinished = self.record.read_text()
+        ended = unfinished.replace("updating=yes\n", "")
+        old = json.loads(self.server.read_text())["containers"]
+        for name in set(self.V1) - {MASTER_NAME}:
+            ref, image = self.V1[name]
+            old[name] = {"ref": ref, "id": image, "running": True}
+        for case, server, env, left in (
+            ("the suite does not answer", {}, {"BACK_AT": "1"}, unfinished),
+            ("a night run by hand", {}, {"BY_HAND": "1"}, unfinished),
+            ("it never left the old images", {"containers": old}, {}, unfinished),
+            ("the page has its state", {}, {}, ended),
+            ("the page has no state", {}, {"NO_STATE": "1"}, ended),
+        ):
+            with self.subTest(case):
+                kept = self.server.read_text()
+                self.write_server(**server)
+                self.record.write_text(unfinished)
+                # it answers from the first wait on, when a night run by hand has its lock file
+                self.between_nights(**{"BACK_AT": "0", "SLOW": "1", **env})
+                self.assertEqual(self.record.read_text(), left, self.said)
+                self.server.write_text(kept)
+
     def test_a_record_that_cannot_be_written_leaves_the_one_there_is(self):
         self.update("v2")
         for failure in ({"UNWRITTEN": "1"}, {"UNLISTED": "1"}):
@@ -1013,6 +1093,17 @@ class ReleaseBefore(Job):
                 "BackupNotification unlocked failed=1 held=failed-release",
             ],
         )
+
+    def test_no_night_runs_while_the_command_goes_back_from_the_running_release(self):
+        going = self.config / "release-before/going-back"
+        going.parent.mkdir()
+        going.write_text(f"step=restoring\nfrom={self.V1[MASTER_NAME][1]}\n")
+        self.lock.touch()
+        self.assertEqual(self.night(), [])
+        self.assertIn("The server is going back", self.said)
+        self.assertFalse(self.lock.exists())
+        going.write_text("step=returning\nfrom=sha256:other\n")
+        self.assertIn("CreateBackup", self.steps(self.night()))
 
     def test_a_disk_with_little_room_loses_the_release_before_ahead_of_the_backup(self):
         self.update("v2")

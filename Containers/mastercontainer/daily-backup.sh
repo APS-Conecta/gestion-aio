@@ -57,9 +57,6 @@ fi
 
 # APS: each wait for a suite that does not answer ends after an hour, so that the backups go on. While Nextcloud updates
 # itself it ends after six: an update cut halfway leaves the apps off, or a Nextcloud that does not start again
-nextcloud_updates() { # itself, or its apps
-    docker exec nextcloud-aio-nextcloud pgrep -f '/data/update.log|occ (upgrade|app:update)' &>/dev/null
-}
 WAITS=120
 hour_over() { # <container>: whether this wait for it, 30 seconds each, is one too many
     WAITS=$((WAITS - 1))
@@ -92,8 +89,12 @@ while docker ps --format "{{.Names}}" | grep -q "^nextcloud-aio-borgbackup$"; do
     sleep 30
 done
 # APS: lost-card.sh, after a boot, and the repair command stop and start the suite too: the night goes on when they are
-# done, and they leave the suite to it
-take_suite
+# done, and they leave the suite to it; no night while the command goes back to the release before
+if ! take_suite; then
+    echo "The server is going back to the release before its last update. Exiting..."
+    rm -f "/mnt/docker-aio-config/data/daily_backup_running"
+    exit 0
+fi
 
 # APS: the night that goes on in a new mastercontainer began when the first one said
 if [ "$CHECK_BACKUP" != 1 ] && { [ "$BACKED_UP" != 1 ] || [ ! -f "$NIGHT_STATE" ]; }; then
@@ -113,10 +114,7 @@ fi
 # Execute the backup itself and some related tasks (also stops the containers)
 export BACKUP_FAILED=''
 if [ "$DAILY_BACKUP" = 1 ] && [ "$BACKED_UP" != 1 ]; then
-    # APS: a suite the last update left down, and which answers by now on that update's images, has ended it
-    if [ -n "$(recorded updating)" ] && ! on_recorded_images && read_suite && suite_answers; then
-        update_ended
-    fi
+    end_update_when_back # APS
     make_room # APS
     echo "Creating daily backup..."
     su-exec www-data php /var/www/docker-aio/php/src/Cron/CreateBackup.php || BACKUP_FAILED=1
@@ -185,9 +183,20 @@ if [ "$CHECK_BACKUP" = 1 ]; then
     su-exec www-data php /var/www/docker-aio/php/src/Cron/CheckBackup.php
 fi
 
+# APS: up to v1.4.0 a timer of the server updated the store's apps, which the suite app does in the release this night
+# starts: the timer goes first, with its run that waits for the suite, so no night has two updates or none. The one
+# command (aps/bootstrap/install.sh) removes it as well
+remove_apps_timer() {
+    docker run --rm --pull never --no-healthcheck --network none --privileged --pid host --entrypoint nsenter \
+        "$(docker container inspect --format "{{.Image}}" nextcloud-aio-mastercontainer)" -t 1 -m -- sh -c \
+        'systemctl disable --now aps-apps.timer; systemctl stop aps-apps.service; rm -f /etc/systemd/system/aps-apps.service /etc/systemd/system/aps-apps.timer; systemctl daemon-reload' \
+        &>/dev/null || echo "The server's timer for the store's apps could not be removed."
+}
+
 # Start and/or update containers
 start_containers() {
     if [ "$AUTOMATIC_UPDATES" = 1 ]; then
+        remove_apps_timer # APS
         echo "Starting and updating containers..."
         su-exec www-data php /var/www/docker-aio/php/src/Cron/StartAndUpdateContainers.php
     else

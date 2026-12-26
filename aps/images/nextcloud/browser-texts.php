@@ -7,8 +7,9 @@
 // the first translations file it finds for an app, and a theme's core/<app>/l10n/es.js is the first it looks for
 // (JSResourceLocator). There each theme in Nextcloud's themes folder gets the app's own Spanish, as Nextcloud holds it
 // now, with the theme's overrides on top; an app Nextcloud does not hold gets none, which would hide its own Spanish.
-// The apps install step runs it through the suite port (aps/provisionador/steps/apps.py), and the image's start
-// once upstream's start installed and updated the apps.
+// The Provisionador runs it through the suite port once the suite app's steps installed the apps
+// (aps/provisionador/steps/suite_steps.py), the suite app's nightly job once it updated them
+// (aps/suite/lib/BackgroundJob/UpdateStoreApps.php), and the image's start once upstream's start did both.
 
 set_error_handler(static fn (int $level, string $message) => throw new ErrorException($message, 0, $level));
 

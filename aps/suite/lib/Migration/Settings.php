@@ -140,6 +140,15 @@ class Settings {
 		}
 	}
 
+	/** `occ upgrade` runs the steps in maintenance mode, where a child occ loads no app commands. */
+	public function inMaintenance(): bool {
+		return $this->config->getSystemValueBool('maintenance');
+	}
+
+	/**
+	 * Whether the app is on: enabled for anyone, so one an administrator limited to a group is on, as the wizard counts
+	 * it too (aps/provisionador/apps.py, `enabled`).
+	 */
 	public function appEnabled(string $app): bool {
 		return $this->apps->isEnabledForAnyone($app);
 	}
@@ -168,11 +177,18 @@ class Settings {
 		$enabled = fn () => $this->appConfig->getValueString($app, 'enabled');
 		$this->enforce("$app/enabled", $enabled, function () use ($app, $enabled): void {
 			if ($enabled() !== 'yes') {
-				// What `occ app:enable` does: a shipped app that was never enabled has no installed version until installApp.
-				$this->installer->installApp($app);
-				$this->apps->enableApp($app);
+				$this->installApp($app);
 			}
 		});
+	}
+
+	/** What `occ app:enable` does: a shipped app that was never enabled has no installed version until installApp. */
+	public function installApp(string $app): void {
+		if (!$this->installer->isDownloaded($app)) {
+			$this->installer->downloadApp($app);
+		}
+		$this->installer->installApp($app);
+		$this->apps->enableApp($app);
 	}
 
 	/** An app of the Safety list that Nextcloud ships on: always off. */
