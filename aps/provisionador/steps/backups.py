@@ -5,7 +5,7 @@ server, the aps-conecta/copias folder of the backup disk, which «Almacenamiento
 another computer over SSH. The destination is tested first, so «Listo» never comes with a backup that cannot be made: a
 file written in the folder and removed at once, or the other computer reached with AIO's key and Borg alone. A
 repository of AIO's already there goes on, as the one a restored server's copy came from. After
-«Listo» AIO's page owns the destination and «Administración de la suite» the time: an upgrade keeps the ones AIO holds,
+«Listo» «Administración de la suite» owns the destination and the time: an upgrade keeps the ones AIO holds,
 the destination untested.
 AIO gets the time only once the install is done, as «Listo» comes: its nightly backup stops the suite, so at 06:00 UTC
 during an install it would cut Nextcloud's first install short for good, or stop Nextcloud under the steps then running.
@@ -67,7 +67,7 @@ def remote(ssh):
 
 
 def held_destination(suite, upgrade):
-    """At an upgrade, the backup destination AIO holds, which its page owns since «Listo»; None otherwise, and when AIO
+    """At an upgrade, the backup destination AIO holds, which «Administración de la suite» owns since «Listo»; None otherwise, and when AIO
     holds none."""
     return suite.backup_settings()[0] if upgrade else None
 

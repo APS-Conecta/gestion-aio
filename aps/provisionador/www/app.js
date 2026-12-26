@@ -31,7 +31,7 @@ const SAME_DISK = 'La copia de seguridad queda en el mismo disco que los archivo
  */
 function KEPT_BACKUP(place) {
 	return `La actualización mantiene la copia de seguridad de cada noche en ${place}, donde AIO `
-		+ 'la guarda; su destino se cambia en la página de AIO, como explica el manual.'
+		+ 'la guarda; su destino se cambia en «Administración de la suite».'
 }
 const AI = 'Instala el motor de IA en este servidor con el modelo que se ajuste a este servidor, el modelo de voz '
 	+ 'cuando la memoria lo permite, el conector de Nextcloud y la aplicación «IA», que revisa documentos y escribe '
