@@ -14,7 +14,6 @@ import teams
 
 import steps
 from steps import differences
-from steps.folders import grant, listed, reasons
 from steps.people import ADMINS
 
 NAME = "Página de bienvenida"
@@ -30,6 +29,11 @@ SETTINGS = {
     **IMPORTED,
     "apps": {**IMPORTED["apps"], DASHBOARD: {"enabled": "no"}},
 }  # what Nextcloud holds once done
+MISSING = "Faltan estas carpetas de equipo: {}. Presiona «Reintentar»; si vuelve a ocurrir, contacta a APS Conecta."
+WRONG = (
+    "Estas carpetas de equipo no tienen los permisos declarados: {}. Presiona «Reintentar»; si vuelve a ocurrir, "
+    "contacta a APS Conecta."
+)
 GREETING = "Bienvenida"  # the home page's first heading
 HOME = "page-aps-00000001-0000-4000-8000-000000000001"
 LINKS = (
@@ -47,6 +51,73 @@ SETUP = (
     "intravox:setup",
     "--skip-demo",
 )  # IntraVox's setup as its update hook runs it: folder and groups, no pages
+
+
+def listed(suite):
+    """Each group folder by its mount point: its id and each group's permissions."""
+    found = json.loads(suite.occ("groupfolders:list", "--output=json"))
+    return {
+        f["mountPoint"]: {"id": f["id"], "groups": f.get("groups_list") or {}}
+        for f in (found.values() if isinstance(found, dict) else found)
+    }
+
+
+def wanted(context, kind, held, declared, *, app_groups=()):
+    """Each declared folder's grants once the step is done, by mount point and group: each declared group's
+    permissions, and each other group's that an upgrade keeps (`steps.kept`, the step's record under `kind`) as `held`
+    (as `listed` answers it) has them, never one of `app_groups`, the groups an app grants a folder itself."""
+    kept = steps.kept(
+        context,
+        kind,
+        {
+            mount: [group for group in held[mount]["groups"] if group not in app_groups]
+            for mount in declared
+            if mount in held
+        },
+        declared,
+    )
+    return {
+        mount: {
+            **{group: held[mount]["groups"][group] for group in kept.get(mount, [])},
+            **{group: teams.bits(words) for group, words in grants.items()},
+        }
+        for mount, grants in declared.items()
+    }
+
+
+def grant(context, kind, held, declared, *, app_groups=()):
+    """Give each declared folder's groups, {mount point: {group: permissions}}, their permissions where `held` (as
+    `listed` answers it) has others, and no group the step does not want any (`wanted`)."""
+    target = wanted(context, kind, held, declared, app_groups=app_groups)
+    for mount, grants in declared.items():
+        folder = held[mount]
+        for group, words in grants.items():
+            if folder["groups"].get(group) != teams.bits(words):
+                context.suite.occ(
+                    "groupfolders:group", str(folder["id"]), group, *words
+                )
+        for group in folder["groups"].keys() - target[mount].keys():
+            context.suite.occ(
+                "groupfolders:group", str(folder["id"]), group, "--delete"
+            )
+
+
+def reasons(context, kind, declared, *, app_groups=()):
+    """What differs between the declared folders, by mount point with each group's permissions, and Groupfolders: the
+    missing ones and those with other grants than the step wants (`wanted`), as Spanish reasons."""
+    held = listed(context.suite)
+    target = wanted(context, kind, held, declared, app_groups=app_groups)
+    missing = [mount for mount in declared if mount not in held]
+    wrong = [
+        mount
+        for mount in declared
+        if mount in held and held[mount]["groups"] != target[mount]
+    ]
+    return [
+        reason.format(", ".join(mounts))
+        for reason, mounts in ((MISSING, missing), (WRONG, wrong))
+        if mounts
+    ]
 
 
 def row(*widgets, **style):

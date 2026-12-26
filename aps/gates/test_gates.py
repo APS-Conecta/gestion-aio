@@ -2351,6 +2351,7 @@ class ReleaseBundle(unittest.TestCase):
                 "command/launcher.sh",
                 "suite/appinfo/info.xml",
                 "suite/lib/groups.json",
+                "suite/lib/folders.json",
             },
             set(files),
         )

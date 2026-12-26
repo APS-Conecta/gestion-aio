@@ -1,8 +1,9 @@
 # SPDX-FileCopyrightText: 2026 APS Conecta
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """The answers the wizard hands to the Suite app (`aps_suite`) as its app configuration, and the Suite app's pending
-steps, which install the suite's apps, set its Nextcloud settings and its brand, make its groups and keep what an
-administrator changed later. A step that configures an app needs this one, so it runs once the app is there."""
+steps, which install the suite's apps, set its Nextcloud settings and its brand, make its groups and its team folders and
+keep what an administrator changed later. A step that configures an app needs this one, so it runs once the app is
+there."""
 
 import json
 
@@ -11,7 +12,7 @@ import teams
 from suite import Unreachable
 
 import brand
-from steps import components, folders, local_ai
+from steps import components, local_ai, welcome
 
 NAME = "Pasos de la suite"
 NEEDS = ("start",)
@@ -81,7 +82,7 @@ def run(context):
         if held is None:
             # A copy without Groupfolders has none: the suite app's steps, which bring it, run below.
             on = "groupfolders" in apps.enabled(suite)
-            held = teams.of_folders(folders.listed(suite)) if on else []
+            held = teams.of_folders(welcome.listed(suite)) if on else []
             if not held:
                 return [NO_TEAMS]
         context.adopt(

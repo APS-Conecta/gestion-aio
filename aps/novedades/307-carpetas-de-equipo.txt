@@ -1,0 +1,1 @@
+Administración: Las actualizaciones conservan los permisos que cambias o quitas en «Carpetas de equipo», también los de los grupos que puso la instalación. Si borras una carpeta de la instalación, la próxima actualización la crea de nuevo, vacía.
