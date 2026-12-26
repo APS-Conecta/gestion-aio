@@ -513,18 +513,19 @@ def app_config(context, model):
     """What «IA»'s app config holds, by key: the Cargo list; as ia#160's contract, the teams offered as shared
     destinations and the cargo groups that manage Dirección and Subdirección; and the «IA» contract but its backup
     time, which `finish` writes."""
+    gpu = context.suite.gpu()
     return {
         "engine_url": OLLAMA_URL,
         "reader_url": IA_READER_URL,
         "models": [
             {key: model[key] for key in ("model", "name", "download_gb")}
             | {"settings": model_settings(model)}
-            for model in fitting(
-                context.suite.hardware(), context.suite.gpu(), used=model["model"]
-            )
+            for model in fitting(context.suite.hardware(), gpu, used=model["model"])
         ],
         "preselected_model": E2B["model"],
         "off_list_model": "" if entry(model["model"]) else model["model"],
+        # Without its driver or toolkit the suite does not use an NVIDIA card, so «IA» hears of none.
+        "gpu_vendor": "" if vendor(gpu) in (None, "nvidia-unready") else vendor(gpu),
         CARGOS: cargos(),
         ESCRIBA_TEAMS: teams.escriba_teams(context.teams),
         ESCRIBA_MANAGERS: [role for _, _, role in teams.POSITIONS],

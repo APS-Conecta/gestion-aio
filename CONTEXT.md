@@ -230,6 +230,9 @@ what the «IA» step writes into «IA»'s app config at every run, for «IA»'s 
   tag), `name` (the label), `download_gb` (number, the download size in GB) and `settings` (the connector settings of
   the Model's own, by `integration_openai` key: `llm_extra_params`, a JSON string; no key when the Model needs none, and
   a switch to it then clears the connector's).
+- `gpu_vendor` (string): the vendor of the dedicated graphics card the engine is given, `nvidia`, `amd` or `intel`;
+  empty with none, which integrated graphics and an NVIDIA card without its driver or its Container Toolkit count as.
+  Whether Ollama uses the card is not in it.
 - `preselected_model` (string): the tag of the preselected Model, one of `models`.
 - `off_list_model` (string): the tag of the Model in use when the Model list no longer carries it, which asks the admin
   for another; empty while it does. A switch on «IA»'s page leaves it until the next run: the notice stands only while
