@@ -776,6 +776,15 @@ class PinsGate(unittest.TestCase):
         self.assertIn(moved, out)
         self.assertIn(self.LIST[1]["digest"], out)
 
+    def test_the_embedding_model_of_the_committed_list_is_checked_as_every_model(self):
+        models = json.loads(
+            (REPO / "aps" / "provisionador" / "model.json").read_text(encoding="utf-8")
+        )
+        (tag,) = (model["model"] for model in models if model.get("embedding"))
+        code, out = self.gate(models, moved={tag: "sha256:" + "c" * 64})
+        self.assertEqual(code, 1, out)
+        self.assertIn(f"{tag} moved", out)
+
     def test_a_tag_the_registry_no_longer_serves_fails_naming_the_model(self):
         code, out = self.gate(moved={"gemma4:e4b": None})
         self.assertEqual(code, 1, out)

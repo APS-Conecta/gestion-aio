@@ -51,7 +51,7 @@ from browser import (
     suite_name,
 )
 from playwright.sync_api import Error
-from steps.welcome import APP, DASHBOARD, GREETING
+from steps.welcome import APP, DASHBOARD
 
 import brand
 from brand import HELP, SUITE, THEME
@@ -67,10 +67,10 @@ NOTHING = (
     '""',
 )  # a pseudo-element's content when it shows nothing
 SOURCE = "https://github.com/APS-Conecta/gestion-aio"
-# Each page by its label: its address and what shows once it is ready. «Inicio» is ready once its seeded first heading
-# shows, matched exactly: IntraVox's own Spanish has «bienvenida» in other texts.
+# Each page by its label: its address and what shows once it is ready. «Inicio» is ready once the heading of its last
+# section shows, which IntraVox's site command writes whatever apps are on.
 PAGES = {
-    "inicio": (f"/apps/{APP}/", f'#app-{APP} >> text="{GREETING}"'),
+    "inicio": (f"/apps/{APP}/", f'#app-{APP} >> text="Del establecimiento"'),
     "files": ("/apps/files/", "#app-navigation-vue"),
     "talk": ("/apps/spreed/", "#app-navigation-vue"),
     "settings": ("/settings/user", f'a[href="{SOURCE}"]'),

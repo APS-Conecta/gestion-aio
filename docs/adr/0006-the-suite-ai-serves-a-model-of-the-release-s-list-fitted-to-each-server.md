@@ -5,7 +5,7 @@
 
 # 6. The Suite AI serves a Model of the release's list, fitted to each server
 
-Accepted, 2026-12-12 (spec #228, ticket #235). Supersedes [ADR 0001](0001-the-suite-ai-runs-ollama-in-the-suite-with-one-pinned-model.md) and
+Accepted, 2026-12-12 (spec #228, ticket #235). Amended 2026-12-26 (spec APS-Conecta/ia#208, ticket #375). Supersedes [ADR 0001](0001-the-suite-ai-runs-ollama-in-the-suite-with-one-pinned-model.md) and
 [ADR 0002](0002-the-suite-ai-s-model-is-gemma4-e2b.md); amends [ADR 0005](0005-our-apps-reach-the-model-only-through-nextclouds-ai-layer.md).
 
 ## Context
@@ -40,8 +40,22 @@ ruling of 2026-11-10, ADR 0002): the list is built from each Model's published r
   reader's does not count for the Model in use, so its arrival replaces none: on a server of 13 or 15 GiB, E4B stays
   where it is in use and is not offered elsewhere (#374). Speech is kept whenever memory
   allows it, even if that rules out a bigger Model. CPU-only servers are offered E2B and E4B only.
-- The disk check (`aps/provisionador/disks.py`) adds the chosen Model's download and the engine images to the program
-  floor, so the install does not fail halfway for lack of space.
+- The list also pins the embedding model, bge-m3, which makes the vectors of «Buscar en documentos» in «IA»
+  (APS-Conecta/ia#209 measured it). It is marked as such and never offered: it writes nothing. It takes only what is
+  left, 2 GiB, after the suite, speech, the reader and the Model in use, so it changes no Model offered, preselected or
+  kept. On a CPU-only server that is 16 GiB with E2B and 18 with E4B. On a GPU that Ollama uses, the GPU's memory must
+  hold both, for Ollama unloads one model there to load another that does not fit whole.
+- Where it runs, the engine keeps two models loaded, or each question would push the Model out of memory; elsewhere,
+  one. The engine's cap is the same either way: all that the suite's floor and speech leave, which there holds both.
+  The step decides it once the Model is settled, and downloads it last, while the Model already answers. Without room,
+  or when the download fails or its tag moved, the step stays green, the install log says so and «IA» searches by words.
+- An administrator who switches to a larger Model on «IA»'s page may leave the embedding model without its room. The
+  suite learns of it at the step's next run, which then takes the embedding model out of use: the Model comes first.
+  Until then the engine stays under its cap, and Ollama unloads one of the two when a load runs out of memory, so
+  answers can be slower and a question may be searched by words alone. At a boot that finds no usable GPU, `fit-model`
+  applies the same rule at once.
+- The disk check (`aps/provisionador/disks.py`) adds the chosen Model's download, the embedding model's where it may run
+  and the engine images to the program floor, so the install does not fail halfway for lack of space.
 - On a dedicated GPU a Model also fits when its need fits in the GPU's memory, on a server that reaches «IA»'s minimum
   (#237). NVIDIA's memory is what its driver reports and AMD's what the kernel does; for Intel's the kernel has no
   figure (read at Linux 6.12 and 6.17). A GPU whose memory cannot be read is used all the same, with the Models of a
@@ -79,6 +93,7 @@ ruling of 2026-11-10, ADR 0002): the list is built from each Model's published r
   is gemma4:e2b" (ADR 0002) go: the release may serve several Models, one chosen per server.
 - ADR 0005 gains one exception: «IA»'s admin page manages Models on the engine — pulling a new one, switching and
   deleting — while generation still reaches the Model only through Nextcloud's AI layer.
+- ADR 0005 gains a second one: «IA» asks the engine for vectors, for which Nextcloud 34's AI layer has no task.
 - Adding a Model costs no benchmark run: its published requirements land in the list, the pins gate watches its tag,
   and the fit rule offers it wherever the server holds it.
 - The wizard's disk check, its speech rule and the engine's memory cap now answer the Model list's needs, so a server
