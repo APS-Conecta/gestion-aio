@@ -44,6 +44,13 @@ other: the wizard names it, Nextcloud's «Vista general» shows it to an adminis
 update or with «Reintentar». «Vista general» also warns an administrator when ClamAV is on by AIO's switch and the
 antivirus app is off or ClamAV does not answer.
 
+**Check after the night** (`NightCheck`):
+What the Suite app checks once after each night, with updates paused too: the suite answers, its login page has the APS
+brand, its apps are on and ours at the running release's versions, the chosen components' containers run, the Safety
+list holds, and the night downloaded the release its channel names. Each check that fails is one notification to every
+administrator, which says what to do and goes away once it passes; a healthy night leaves none. A release held back on
+purpose and an app an administrator turned off are no failure. When AIO has not answered for a day, it says so.
+
 **Safety list**:
 The settings every run of the Suite app's steps sets again, each named in its own step: the antivirus deletes infected
 files (`0005-antivirus`), the audit log is on and no «Recordarme» (`0008-security`), and the APS brand (`0012-theme`). It
@@ -323,9 +330,11 @@ repository on another computer over SSH, the establishment's own or a Borg hosti
 a server where no other disk may hold it, one drive being one disk, the backup folder, chosen already when the system
 disk has room for it. The install tests it before handing it to AIO, a test file written in a folder or the other
 computer reached with Borg, and warns when it sits on the files disk's drive. AIO's nightly backup sends nothing to a
-computer that identifies itself differently from the one the install reached. A Restored server's may be the one its
-copy came from, and its copies go on there. After «Listo», an upgrade included, AIO's page owns it, and the Repair
-command moves it to another disk.
+computer that identifies itself differently from the one that test reached. A Restored server's may be the one its copy
+came from, and its copies go on there. After «Listo», an upgrade included, AIO holds it and an administrator changes it
+in «Administración de la suite», which shows it with the last backup's result and time: to the backup folder, to a
+Backup disk the server mounts already or to another computer over SSH, each tested before AIO takes it. The Repair
+command moves it to a new disk. The old copies stay where they are, and go on there when the destination comes back.
 
 **Backup folder** (carpeta de copias de seguridad):
 `/var/backups/aps-conecta` on the server: the backup destination on the system disk.

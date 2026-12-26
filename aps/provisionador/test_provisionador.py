@@ -1690,7 +1690,7 @@ class BackupDestination(InstallTest):
         self.assertEqual(self.suite.backup, (self.COPIES, "06:00"))
         status, body = self.choose(backups=self.FOLDER)
         self.assertEqual(status, 409)
-        self.assertIn("AIO", body["error"])
+        self.assertIn("«Administración de la suite»", body["error"])
 
     def stopped_before_listo(self):
         """An install the Suite app's pending steps stopped red after «Copias de seguridad» went green: before «Listo»."""
@@ -9815,7 +9815,7 @@ class BackupUpgrade(UpgradeTest):
         )
         status, body = self.choose(backups={"folder": True})
         self.assertEqual(status, 409, body)
-        self.assertIn("se cambia en la página de AIO", body["error"])
+        self.assertIn("se cambia en «Administración de la suite»", body["error"])
         self.until("done")
         self.assertEqual(self.suite.backup, ("/mnt/usb/copias-aio", "03:30"))
 

@@ -7,18 +7,20 @@
 <template>
 	<UpdatesSection @changed="$refs.history.load()" />
 	<NightWindowSection @changed="$refs.history.load()" />
+	<BackupSection @changed="$refs.history.load()" />
 	<AppsSection />
 	<HistorySection ref="history" />
 </template>
 
 <script>
 import AppsSection from './AppsSection.vue'
+import BackupSection from './BackupSection.vue'
 import HistorySection from './HistorySection.vue'
 import NightWindowSection from './NightWindowSection.vue'
 import UpdatesSection from './UpdatesSection.vue'
 
 export default {
 	name: 'App',
-	components: { AppsSection, HistorySection, NightWindowSection, UpdatesSection },
+	components: { AppsSection, BackupSection, HistorySection, NightWindowSection, UpdatesSection },
 }
 </script>
