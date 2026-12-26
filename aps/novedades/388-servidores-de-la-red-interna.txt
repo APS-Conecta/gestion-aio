@@ -1,0 +1,1 @@
+Administración: Esta actualización repone una vez el valor de Nextcloud para «allow_local_remote_servers». Si una integración tuya se conecta a otro servidor de tu red interna y deja de funcionar, activa esa opción de nuevo: desde entonces las actualizaciones la mantienen.
