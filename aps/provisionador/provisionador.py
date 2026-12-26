@@ -1231,10 +1231,10 @@ class Provisionador:
         """POST /api/ai {"on": true|false} and/or {"model": tag}, «IA» on «Revisar», off by default: the choice
         and the Model pick are kept. A server below «IA»'s minimum refuses to turn it on, with the reason; turning
         it off always works. A Model the fit rule does not offer this server is refused, with the reason. Once
-        «Instalar» was pressed, a change runs the «IA» step, the account groups' step and every step that is not green
-        again, then the end-of-install check, and «Listo» follows once it is clean: a pick that moves is the Model the
-        step installs; a change of the choice alone keeps the Model the connector holds, while the fit rule allows it.
-        While the install runs, nothing changes."""
+        «Instalar» was pressed, a change runs the «IA» step, the account groups' step, the welcome step and every step
+        that is not green again, then the end-of-install check, and «Listo» follows once it is clean: a pick that moves
+        is the Model the step installs; a change of the choice alone keeps the Model the connector holds, while the fit
+        rule allows it. While the install runs, nothing changes."""
         on, model = body.get("on"), body.get("model")
         if "on" in body and not isinstance(on, bool):
             return 400, {"error": NOT_AI}
@@ -1267,8 +1267,8 @@ class Provisionador:
                 if "model" in body:
                     s["model"] = model
                 if changed:
-                    # «IA» makes its accounts, so their group follows it.
-                    runner.reopen(s["install"], "local_ai", "account_groups")
+                    # «IA» makes its accounts, so their group follows it, and «Inicio» shows it.
+                    runner.reopen(s["install"], "local_ai", "account_groups", "welcome")
                     if moved:  # the step writes the new pick, not the Model the connector holds
                         s["install"]["repick"] = True
                     s["install"]["listo"] = False

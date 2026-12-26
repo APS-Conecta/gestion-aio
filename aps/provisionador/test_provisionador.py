@@ -2589,17 +2589,15 @@ class Upgrade(UpgradeTest):
         self.assertEqual(self.suite.apps["aps_suite"]["search_index"], "built")
         self.assertEqual(self.suite.apps["aps_suite"]["startup_apps"], "remove")
 
-    def test_an_upgrade_leaves_the_welcome_page_as_staff_left_it(self):
-        self.installed()
-        intranet = next(
-            f for f in self.suite.group_folders.values() if f["mount"] == "Intranet"
-        )
-        edited = '{"uniqueId": "page-aps-00000001-0000-4000-8000-000000000001", "title": "Inicio", "layout": {}}\n'
-        intranet["files"]["es/home.json"] = (
-            edited  # staff edited «Inicio» in IntraVox after «Listo»
-        )
+    def test_an_upgrade_runs_the_site_command_again_with_the_facts_of_that_moment(
+        self,
+    ):
+        self.installed(teams={"sectors": ["Norte"]})
+        # After «Listo» an administrator turned on an app of the store.
+        self.suite.apps["forms"] = {"enabled": "yes"}
         self.upgraded()
-        self.assertEqual(intranet["files"]["es/home.json"], edited)
+        first, again = self.suite.sites
+        self.assertEqual(again, {**first, "apps": sorted([*first["apps"], "forms"])})
 
     def test_an_install_still_under_way_is_left_to_resume_not_reconciled(self):
         self.claim()
@@ -3489,7 +3487,7 @@ class Equipos(InstallTest):
         return self.browser.request("POST", "/api/teams", body)
 
     def folders(self):
-        """Each group folder by its mount point: each group's permissions and the files seeded in it."""
+        """Each group folder by its mount point: each group's permissions."""
         return {f["mount"]: f for f in self.suite.group_folders.values()}
 
     def test_each_sector_and_program_becomes_one_team_with_its_folder(self):
@@ -3663,21 +3661,6 @@ class Equipos(InstallTest):
             f"{self.suite.users['jefe.vacunatorio']['password']}\n",
             passwords,
         )
-
-    def test_the_welcome_page_names_the_declared_unidades(self):
-        self.claim()
-        self.teams(sectors=[], programs=[], unidades=["Vacunatorio", "Laboratorio"])
-        self.install()
-        self.until("done")
-        page = json.dumps(
-            json.loads(self.folders()["Intranet"]["files"]["es/home.json"]),
-            ensure_ascii=False,
-        )
-        self.assertIn(
-            "de cada sector, de cada programa y de cada unidad (Vacunatorio y Laboratorio)",
-            page,
-        )
-        self.assertNotIn("Dental", page)
 
     def test_a_name_that_is_not_one_line_of_text_is_refused_and_changes_nothing(self):
         for body in (
@@ -3898,47 +3881,92 @@ class Equipos(InstallTest):
         self.until("done")
         self.assertEqual(self.suite.sub_admins, TEAM_ADMINS)
 
-    def test_every_staff_member_lands_on_the_welcome_page_which_names_the_establishment(
+    def test_every_staff_member_lands_on_the_intranet_which_the_site_command_writes_from_the_declared_facts(
+        self,
+    ):
+        """The step writes no page and no menu itself: of IntraVox it runs its setup and its site command alone."""
+        self.claim()
+        self.teams(
+            sectors=["Norte"], programs=["Salud Mental"], unidades=["Farmacia", "OIRS"]
+        )
+        self.install(optional=["farmacia"])
+        self.until("done")
+        self.assertEqual(self.suite.system["defaultapp"], "intravox")
+        self.assertEqual(self.folders()["Intranet"]["groups"], FOLDERS["Intranet"])
+        self.assertEqual(
+            [c for c in self.suite.commands if c[0].startswith("intravox:")],
+            [("intravox:setup", "--skip-demo"), ("intravox:site", "/dev/stdin")],
+        )
+        [facts] = self.suite.sites
+        apps = set(facts.pop("apps"))
+        self.assertLessEqual({"intravox", "calendar", "contacts", "farmacia"}, apps)
+        self.assertEqual({"dashboard", "estadistica", "ia"} & apps, set())
+        ids = {f["mount"]: str(id_) for id_, f in self.suite.group_folders.items()}
+        self.assertEqual(
+            facts,
+            {
+                "establishment": {
+                    "name": "Centro de Salud Familiar Los Castaños",
+                    "comuna": "Santiago",
+                    "servicio": "Servicio de Salud Metropolitano Central",
+                },
+                "teams": [
+                    {
+                        "id": ids["Sectores/Sector Norte"],
+                        "kind": "sector",
+                        "name": "Sector Norte",
+                        "jefatura": "Jefe/a de Sector Norte",
+                        "folder": "Sectores/Sector Norte",
+                    },
+                    {
+                        "id": ids["Programas/Salud Mental"],
+                        "kind": "programa",
+                        "name": "Programa Salud Mental",
+                        "jefatura": "Jefe/a de Programa Salud Mental",
+                        "folder": "Programas/Salud Mental",
+                    },
+                    {
+                        "id": ids["Unidades/Farmacia"],
+                        "kind": "unidad",
+                        "name": "Farmacia",
+                        "jefatura": "Jefe/a de Farmacia (Director/a Técnico/a)",
+                        "folder": "Unidades/Farmacia",
+                    },
+                    {
+                        "id": ids["Unidades/OIRS"],
+                        "kind": "unidad",
+                        "name": "OIRS",
+                        "jefatura": "Jefe/a de OIRS",
+                        "folder": "Unidades/OIRS",
+                    },
+                ],
+                "directory": {
+                    "categories": [
+                        "cat-clinicos",
+                        "cat-tecnicos",
+                        "cat-administrativos",
+                        "cat-jefaturas",
+                        "cargo-accounts",
+                    ],
+                    "serviceAccounts": "service-accounts",
+                },
+            },
+        )
+
+    def test_a_site_command_that_fails_keeps_listo_away_and_reintentar_runs_it_again(
         self,
     ):
         self.claim()
+        self.suite.down = {"site"}
+        self.install()
+        install = self.until("failed")
+        self.assertEqual(self.named(install, "failed"), {WELCOME_STEP})
+        self.assertIn("intravox:site", self.steps(install)[WELCOME_STEP][1])
+        self.assertEqual(self.close()[0], 409)
+        self.suite.down = set()
         self.install()
         self.until("done")
-        self.assertEqual(self.suite.system["defaultapp"], "intravox")
-        intranet = self.folders()["Intranet"]
-        self.assertEqual(intranet["groups"], FOLDERS["Intranet"])
-        home = json.loads(intranet["files"]["es/home.json"])
-        self.assertEqual(home["title"], "Inicio")
-        links = next(
-            w
-            for row in home["layout"]["rows"]
-            for w in row["widgets"]
-            if w["type"] == "links"
-        )
-        self.assertEqual(
-            links.get("layout"), "tiles"
-        )  # IntraVox shows a link's title above its text only as tiles
-        self.assertEqual(
-            [(link["title"], link["text"], link["url"]) for link in links["items"]],
-            [
-                ("Archivos", "Las carpetas del establecimiento", "/apps/files/"),
-                ("Calendario", "La agenda del equipo", "/apps/calendar/"),
-                ("Contactos", "Teléfonos y correos", "/apps/contacts/"),
-                ("Talk", "Mensajes y videollamadas", "/apps/spreed/"),
-            ],
-        )
-        self.assertIn(
-            "Centro de Salud Familiar Los Castaños",
-            json.dumps(home, ensure_ascii=False),
-        )
-        self.assertIn(
-            "de cada sector, de cada programa y de cada unidad (SOME, Farmacia, Dental, OIRS y Estadística-REM)",
-            json.dumps(home, ensure_ascii=False),
-        )
-        self.assertEqual(
-            json.loads(intranet["files"]["es/navigation.json"])["items"][0]["uniqueId"],
-            home["uniqueId"],
-        )
+        self.assertEqual(len(self.suite.sites), 1)
 
     def test_the_welcome_page_is_the_only_home_and_reintentar_turns_a_dashboard_turned_back_on_off_again(
         self,
@@ -4069,9 +4097,12 @@ class Equipos(InstallTest):
         self.install()
         steps = self.steps(self.until("failed"))
         self.assertIn(NOT_INSTALLED.format("«Carpetas de equipo»"), steps[STEPS][1])
-        for name in (FOLDERS_STEP, WELCOME_STEP):
+        for name, needs in (
+            (FOLDERS_STEP, f"«{STEPS}»"),
+            (WELCOME_STEP, f"«{FOLDERS_STEP}», «IA»"),
+        ):
             self.assertEqual(
-                steps[name], ("waiting", f"Espera a que se complete: «{STEPS}»."), name
+                steps[name], ("waiting", f"Espera a que se complete: {needs}."), name
             )
         self.assertEqual(self.suite.group_folders, {})
 
@@ -7079,6 +7110,24 @@ class LocalAI(UpgradeTest):
         self.install()
         self.until("done")
         self.assertEqual(self.connector_model(), threaded(PIN["model"]))
+
+    def test_inicio_follows_ia_turned_on_after_the_install_once_ia_is_ready(self):
+        self.suite.machine.update(memory_gib=16)
+        self.claim()
+        self.install()
+        self.until("done")
+        self.suite.store.remove(local_ai.IA)
+        self.browser.request("POST", "/api/ai", {"on": True})
+        steps = self.steps(self.until("failed"))
+        self.assertEqual(
+            steps[WELCOME_STEP], ("waiting", "Espera a que se complete: «IA».")
+        )
+        self.suite.store.add(local_ai.IA)
+        self.install()
+        self.until("done")
+        self.assertEqual(
+            [local_ai.IA in facts["apps"] for facts in self.suite.sites], [False, True]
+        )
 
     def boot(self, gpu=None, waits=lambda: None):
         """The server boots with this GPU, or none, and its unit runs to the end; `waits` runs at each of its waits."""
