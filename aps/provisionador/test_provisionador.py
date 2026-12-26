@@ -8859,6 +8859,23 @@ class RestoreACopy(WizardTest):
             len({copies.EMPTY, copies.OTHER, copies.WRONG_KEY}), 3, "three reasons"
         )
 
+    def test_a_look_that_finds_nothing_tells_the_journal_what_it_saw(self):
+        def told():
+            with mock.patch("sys.stderr", io.StringIO()) as journal:
+                self.refused(copies.EMPTY)
+            return journal.getvalue()
+
+        nowhere = "copies: no copy found: no repository in the folder, which holds {}\n"
+        self.assertEqual(told(), nowhere.format("[]"))
+        (self.folder / copies.BORG).mkdir()
+        self.assertEqual(told(), nowhere.format("['borg']"))
+        (self.folder / copies.BORG).rmdir()
+        self.repository()
+        self.suite.copies.update(archives=0, copies=[])
+        self.assertEqual(
+            told(), "copies: no copy found: Borg's repository holds no archive\n"
+        )
+
     def test_what_borg_finds_is_the_suites_only_when_it_looks_like_it(self):
         self.repository()
         found = dict(self.suite.copies)

@@ -116,8 +116,23 @@ with chromium(pinned=[verified(url.hostname, url.port, printed)]) as browser:
     page.goto(link)
     expect(page.locator("#new-install")).to_be_visible()
     page.screenshot(path=evidence / "primera-pregunta.png")
-    page.click("#restore")
+    with page.expect_response("**/api/state"):  # not the one the wait below is for
+        page.click("#restore")
     expect(page.locator(f'#copies-disks input[value="{data_id}"]')).to_be_enabled()
+
+    # The disks' answer, which offers the backup folder, comes when the operator is in the empty field: what they type
+    # is what the field has.
+    folder = page.locator("#copies-folder")
+    expect(folder).to_have_value(BACKUP_FOLDER)
+    page.check('#copies input[value="folder"]')
+    folder.fill("")
+    page.route("**/api/copies", lambda route: (folder.focus(), route.continue_()))
+    with page.expect_response("**/api/state"):  # asked for once the folder was offered
+        page.click("#copies-disks-again")
+    page.unroute("**/api/copies")
+    page.keyboard.insert_text(IN_USE)
+    expect(folder).to_have_value(IN_USE)
+    print("the folder offered is not written into the path being typed")
 
     said = copies_look(page, data_id, KEY)
     page.screenshot(

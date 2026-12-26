@@ -1780,14 +1780,19 @@ class Suite:
             elif os.path.isdir(path):
                 how = ("--bind", "-o", "ro", path)
             else:
-                raise copies.Unopened(copies.EMPTY)
+                # not what was typed after it, which may be the key in the wrong field
+                there = next(part for part in Path(path).parents if os.path.isdir(part))
+                raise copies.nothing(
+                    f"the path asked for exists only up to {str(there)!r}"
+                )
             host("mount", *how, str(source), failed=copies.NOT_OPENED)
             folder = next(
                 (source / part for part in folders if (source / part).is_dir()), None
             )
             if folder is None:
-                held = copies.contents(source)
-                raise copies.Unopened(copies.OTHER if held else copies.EMPTY)
+                if copies.contents(source):
+                    raise copies.Unopened(copies.OTHER)
+                raise copies.nothing(f"none of {folders} in the place, which holds []")
             host(
                 "mount",
                 "-t",

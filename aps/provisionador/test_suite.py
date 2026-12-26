@@ -511,10 +511,15 @@ class CopiesView(PortTest):
     def test_a_folder_that_is_not_there_holds_no_copy(self):
         with (
             self.assertRaisesRegex(copies.Unopened, "no hay ninguna copia"),
-            self.suite.copies_view(str(self.folder / "no-existe")),
+            self.suite.copies_view(f"{self.copies}/no-existe/{self.KEY}"),
         ):
             self.fail("a view of nothing")
         self.assert_nothing_left()
+        # what was typed after the last folder there is may be the key, in the wrong field
+        self.assertEqual(
+            self.stderr.getvalue(),
+            f"copies: no copy found: the path asked for exists only up to '{self.copies}'\n",
+        )
 
     def test_a_disk_without_the_copies_folder_is_empty_or_holds_another_programs_files(
         self,
@@ -530,8 +535,13 @@ class CopiesView(PortTest):
             self.assert_nothing_left()
 
         assert_unopened(other)  # the copies, in a folder nobody named
+        self.assertEqual(self.stderr.getvalue(), "")
         shutil.rmtree(self.place / "aps-conecta")
         assert_unopened(empty)
+        self.assertEqual(
+            self.stderr.getvalue(),
+            "copies: no copy found: none of ('otra',) in the place, which holds []\n",
+        )
         (self.place / "lost+found").mkdir()
         assert_unopened(empty)
         (self.place / "respaldo.tib").touch()

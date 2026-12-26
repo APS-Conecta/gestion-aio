@@ -731,7 +731,9 @@ async function copias() {
 	try {
 		const { disks, folder, files } = await api('GET', '/api/copies')
 		$('copies-disks').replaceChildren(...disks.map((disk) => placeRow('copies', disk.id, diskName(disk), disk, false)))
-		$('copies-folder').value ||= folder
+		if (document.activeElement !== $('copies-folder')) { // it would join the path being typed
+			$('copies-folder').value ||= folder
+		}
 		const { restore } = await api('GET', '/api/state')
 		const kept = restore?.files
 		$('copies-back').hidden = Boolean(kept)
