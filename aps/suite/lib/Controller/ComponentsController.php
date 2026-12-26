@@ -48,14 +48,16 @@ class ComponentsController extends OCSController {
 			return new DataResponse(['message' => 'La suite no tiene ese componente.'], Http::STATUS_BAD_REQUEST);
 		}
 		try {
-			['on' => $on, 'chosen' => $chosen, 'refused' => $refused] = $this->aio->components()[$component];
+			$components = $this->aio->components();
+			['on' => $on, 'chosen' => $chosen, 'refused' => $refused] = $components[$component];
 			if ($enabled && !$on && $refused !== null) {
 				return new DataResponse(['message' => $refused], Http::STATUS_CONFLICT);
 			}
 			if ($enabled !== $chosen) {
 				$this->aio->change($component, $enabled);
 			}
-			$components = $this->shown($this->aio->components());
+			$components[$component]['chosen'] = $enabled;
+			$shown = $this->shown($components);
 		} catch (\Throwable) {
 			return new DataResponse(['message' => 'No se pudo cambiar la configuración de AIO.'], Http::STATUS_BAD_GATEWAY);
 		}
@@ -65,7 +67,7 @@ class ComponentsController extends OCSController {
 				? ($on ? "Canceló apagar $named." : "Canceló encender $named.")
 				: ($enabled ? 'Encendió' : 'Apagó') . " $named a partir de la próxima ventana nocturna.");
 		}
-		return new DataResponse($components);
+		return new DataResponse($shown);
 	}
 
 	/** @return list<array{id: string, name: string, lost: string, on: bool, chosen: bool, refused: ?string}> */

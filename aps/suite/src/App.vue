@@ -6,7 +6,7 @@
   «changed» once the change is recorded, and the history shows it. -->
 <template>
 	<UpdatesSection @changed="$refs.history.load()" />
-	<NightWindowSection @changed="$refs.history.load(), $refs.components.load()" />
+	<NightWindowSection @changed="$refs.history.load(), $refs.components.windowMoved()" />
 	<ComponentsSection ref="components" @changed="$refs.history.load()" />
 	<AppsSection />
 	<HistorySection ref="history" />

@@ -34,12 +34,14 @@ import NcNoteCard from '@nextcloud/vue/components/NcNoteCard'
 import NcSettingsSection from '@nextcloud/vue/components/NcSettingsSection'
 import { ask } from './api.js'
 
+const NOT_READ = 'No se pudieron leer los componentes. Recarga la página en unos minutos.'
+
 export default {
 	name: 'ComponentsSection',
 	components: { NcCheckboxRadioSwitch, NcNoteCard, NcSettingsSection },
 	emits: ['changed'],
 	data() {
-		return { components: [], start: null, saving: false, error: '' }
+		return { components: [], start: null, asked: 0, saving: false, error: '' }
 	},
 
 	mounted() {
@@ -50,11 +52,27 @@ export default {
 		async load() {
 			this.error = ''
 			try {
-				const [components, nightWindow] = await Promise.all([ask('GET', 'components'), ask('GET', 'night-window')])
-				this.components = components
-				this.start = nightWindow.start
+				[this.components] = await Promise.all([ask('GET', 'components'), this.readStart()])
 			} catch {
-				this.error = 'No se pudieron leer los componentes. Recarga la página en unos minutos.'
+				this.error = NOT_READ
+			}
+		},
+
+		async readStart() {
+			const asked = ++this.asked
+			const { start } = await ask('GET', 'night-window')
+			// The window moved meanwhile and the hour was asked again: only the last answer counts.
+			if (asked === this.asked) {
+				this.start = start
+			}
+		},
+
+		/** Reads the hour alone: a choice made meanwhile is newer than the components a reading would bring. */
+		async windowMoved() {
+			try {
+				await this.readStart()
+			} catch {
+				this.error = NOT_READ
 			}
 		},
 

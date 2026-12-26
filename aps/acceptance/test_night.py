@@ -371,17 +371,25 @@ class Night(Job):
         )
 
     def test_a_failed_backup_updates_nothing_and_says_so(self):
-        for failure in ({"BORG_EXIT": "1"}, {"BACKUP_STEP": "255"}):
-            with self.subTest(failure):
-                self.assertEqual(
-                    self.night(**failure),
-                    [
-                        "CreateBackup locked failed= held=",
-                        "ApplyComponents locked failed=1 held=",
-                        "StartContainers unlocked failed=1 held=1",
-                        "BackupNotification unlocked failed=1 held=1",
-                    ],
-                )
+        came_back = [
+            "StartContainers unlocked failed=1 held=1",
+            "BackupNotification unlocked failed=1 held=1",
+        ]
+        self.assertEqual(
+            self.night(BORG_EXIT="1"),
+            [
+                "CreateBackup locked failed= held=",
+                "ApplyComponents locked failed=1 held=",
+                *came_back,
+            ],
+        )
+        self.assertNotIn("they wait for the next night", self.said)
+        # A container may still run: the components chosen wait.
+        self.assertEqual(
+            self.night(BACKUP_STEP="255"),
+            ["CreateBackup locked failed= held=", *came_back],
+        )
+        self.assertIn("they wait for the next night", self.said)
 
     def test_a_component_that_cannot_be_turned_on_or_off_tonight_waits_and_the_suite_starts(
         self,

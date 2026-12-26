@@ -31,7 +31,8 @@ that shares its id. AIO already runs a nightly job: backup, master container upd
   or off. Only an administrator makes these changes, in «Administración de la suite», and the Suite app sends them with
   AIO's token to AIO's route `/api/aps/settings`, on its private Docker network. AIO refuses all of them on a server
   without a daily backup, and refuses to turn a Component on where the server has less than the installer's own least
-  memory or CPU cores, or another architecture. Every other setting of AIO is read only for the Suite app.
+  memory or CPU cores, or another architecture, and full-text search where AIO runs without seccomp. Every other setting
+  of AIO is read only for the Suite app.
 - AIO's configuration alone holds which Components are on, and the choice that waits. The night applies the choice once
   its backup has stopped the suite: a switch turned by day would leave a container that AIO no longer stops. The install
   turns every Component on once; an upgrade, and the wizard on a Restored server, read AIO's switches and keep them.

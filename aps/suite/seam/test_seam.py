@@ -181,12 +181,18 @@ SETTINGS = {
 }
 
 
+def take(answer, change):
+    """AIO takes the change, and its later answers hold it."""
+    answer.update(change)
+    return True
+
+
 @contextmanager
-def aio_stand_in(address, token, seen, answer=SETTINGS, redirect=None):
+def aio_stand_in(address, token, seen, answer=SETTINGS, redirect=None, take=take):
     """What AIO's settings route answers: `answer` (SETTINGS) to the token in the X-APS-Token header, 401 to any other; each
-    request's path and token header go in `seen`, with the change when it is a POST, which later answers hold. Serves plain
-    http on `address`, a (host, port), as AIO's private listener does. With `redirect` it sends every request there
-    instead."""
+    request's path and token header go in `seen`, with the change when it is a POST. `take` applies that change to the
+    answer and says whether AIO takes it: 400 when it does not. Serves plain http on `address`, a (host, port), as AIO's
+    private listener does. With `redirect` it sends every request there instead."""
     answer = dict(answer)
 
     class Handler(BaseHTTPRequestHandler):
@@ -197,14 +203,13 @@ def aio_stand_in(address, token, seen, answer=SETTINGS, redirect=None):
         def do_POST(self):
             change = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
             seen.append((self.path, self.headers.get("X-APS-Token"), change))
-            if self.headers.get("X-APS-Token") == token:
-                answer.update(change)
-            self.reply()
+            right = self.headers.get("X-APS-Token") == token
+            self.reply(200 if not right or take(answer, change) else 400)
 
-        def reply(self):
+        def reply(self, status=200):
             right = self.headers.get("X-APS-Token") == token
             body = json.dumps(answer).encode() if right and not redirect else b""
-            self.send_response(302 if redirect else 200 if right else 401)
+            self.send_response(302 if redirect else status if right else 401)
             if redirect:
                 self.send_header("Location", redirect)
             self.send_header("Content-Length", str(len(body)))

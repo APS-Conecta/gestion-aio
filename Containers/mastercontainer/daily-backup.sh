@@ -117,7 +117,8 @@ if [ "$DAILY_BACKUP" = 1 ] && [ "$BACKED_UP" != 1 ]; then
     end_update_when_back # APS
     make_room # APS
     echo "Creating daily backup..."
-    su-exec www-data php /var/www/docker-aio/php/src/Cron/CreateBackup.php || BACKUP_FAILED=1
+    SUITE_STOPPED=1 # APS
+    su-exec www-data php /var/www/docker-aio/php/src/Cron/CreateBackup.php || { BACKUP_FAILED=1; SUITE_STOPPED=''; }
     if ! docker ps --format "{{.Names}}" | grep -q "^nextcloud-aio-borgbackup$"; then
         echo "Something seems to be wrong: the borg container should be started at this step."
     fi
@@ -132,8 +133,9 @@ if [ "$DAILY_BACKUP" = 1 ] && [ "$BACKED_UP" != 1 ]; then
         note_release || echo "The release before tonight's update could not be noted."
         echo backed-up >> "/mnt/docker-aio-config/data/daily_backup_running"
     fi
-    # APS: the backup stopped the suite, by the switches it ran with; it starts by the ones chosen in its administration
-    su-exec www-data php /var/www/docker-aio/php/src/Cron/ApplyComponents.php \
+    # APS: the backup stopped the suite, by the switches it ran with; it starts by the ones chosen in its administration.
+    # A step that failed may have left a container running, which no later stop would reach with its switch off
+    { [ -n "$SUITE_STOPPED" ] && su-exec www-data php /var/www/docker-aio/php/src/Cron/ApplyComponents.php; } \
         || echo "The components chosen could not be turned on or off tonight: they wait for the next night."
 fi
 

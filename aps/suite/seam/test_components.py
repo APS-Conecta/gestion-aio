@@ -3,14 +3,11 @@
 """Seam 2 of the Components (test_seam.py): an administrator turns Talk, Euro-Office, the antivirus and the search on or
 off in «Administración de la suite», and AIO, here a stand-in, applies it by night."""
 
-import json
 import secrets
-from contextlib import contextmanager
-from http.server import BaseHTTPRequestHandler
 
 import test_seam
 from playwright.sync_api import expect
-from test_seam import SETTINGS, listening
+from test_seam import SETTINGS
 
 NAMES = {
     "talk": "Talk",
@@ -19,6 +16,7 @@ NAMES = {
     "fulltextsearch": "Búsqueda de texto completo",
 }
 OFF, ON = ("{} {} a partir de la próxima ventana nocturna.".format(did, "{}") for did in ("Apagó", "Encendió"))  # fmt: skip
+HOUR = "**/api/v1/night-window*"
 UNCHANGED = "No se pudo cambiar la configuración de AIO."
 TOO_SMALL = "Este servidor tiene 5 GiB de memoria y este componente necesita uno con al menos 6 GiB."
 
@@ -31,39 +29,24 @@ class ComponentsSeam(test_seam.PlacePage):
         self.components = {
             name: {"on": True, "chosen": True, "refused": None} for name in NAMES
         }
-        self.asked = []  # each change AIO was asked for
+        self.aio_seen.clear()
         self.occ("config:system:set", "default_timezone", "--value=UTC")
 
-    @contextmanager
-    def aio(self, **settings):
+    def aio(self, take=None, **settings):
         """AIO's settings route, which keeps a Component's choice for the night (php/src/Data/ApsComponents.php)."""
-        seam, answer = self, {**SETTINGS, **settings, "components": self.components}
+        return test_seam.aio_stand_in(
+            self.aio_address, self.aio_token, self.aio_seen,
+            {**SETTINGS, **settings, "components": self.components}, take=take or self.keep,
+        )  # fmt: skip
 
-        class Handler(BaseHTTPRequestHandler):
-            def do_GET(self):
-                self.reply(200)
-
-            def do_POST(self):
-                length = int(self.headers["Content-Length"])
-                ((name, on),) = json.loads(self.rfile.read(length)).items()
-                seam.asked.append({name: on})
-                if answer["daily_backup"]:
-                    seam.components[name]["chosen"] = on
-                self.reply(200 if answer["daily_backup"] else 400)
-
-            def reply(self, status):
-                right = self.headers.get("X-APS-Token") == seam.aio_token
-                body = json.dumps(answer).encode() if right else b""
-                self.send_response(status if right else 401)
-                self.send_header("Content-Length", str(len(body)))
-                self.end_headers()
-                self.wfile.write(body)
-
-            def log_message(self, *args):
-                pass
-
-        with listening(self.aio_address, Handler):
-            yield
+    def keep(self, answer, change):
+        """A Component's choice waits beside its switch, on a server with a night; AIO makes any other change at once."""
+        ((name, value),) = change.items()
+        if name not in self.components:
+            return test_seam.take(answer, change)
+        if answer["daily_backup"]:
+            self.components[name]["chosen"] = value
+        return answer["daily_backup"]
 
     def night(self):
         """AIO turns its switches to what was chosen, as the night does while the suite is stopped."""
@@ -106,7 +89,7 @@ class ComponentsSeam(test_seam.PlacePage):
             self.assertEqual(
                 {"talk": (False, True)}, self.shown(self.choose("talk", "true", admin))
             )
-        self.assertEqual([{"talk": False}, {"talk": True}], self.asked)
+        self.assertEqual([{"talk": False}, {"talk": True}], self.changes())
         off, on = OFF.format("Talk"), ON.format("Talk")
         self.assertEqual([(name, on), (name, off)], self.history())
         self.assertEqual([(admin, off)], self.audited(off))
@@ -130,6 +113,16 @@ class ComponentsSeam(test_seam.PlacePage):
             [what for _, what in self.history()],
         )
 
+    def test_a_change_aio_took_is_recorded_whatever_aio_answers_afterwards(self):
+        def take_and_forget(answer, change):
+            return answer.pop("components") is not None
+
+        with self.aio(take_and_forget):
+            self.assertEqual(
+                {"talk": (True, False)}, self.shown(self.choose("talk", "false"))
+            )
+        self.assertEqual([OFF.format("Talk")], [what for _, what in self.history()])
+
     def test_a_component_the_server_cannot_run_is_refused_with_the_reason(self):
         self.components["clamav"] = {
             "on": False,
@@ -143,13 +136,13 @@ class ComponentsSeam(test_seam.PlacePage):
             page.get_by_text(TOO_SMALL).wait_for()
             expect(page.get_by_role("switch", name="Antivirus")).to_be_disabled()
             expect(page.get_by_role("switch", name="Talk")).to_be_enabled()
-        self.assertEqual(([], []), (self.asked, self.history()))
+        self.assertEqual(([], []), (self.changes(), self.history()))
 
     def test_what_is_no_component_and_an_aio_that_does_not_answer_change_nothing(self):
         with self.aio():
             for component in ("imaginary", "daily_backup_time", ""):
                 self.assertEqual(400, self.choose(component, "false")[0], component)
-        self.assertEqual([], self.asked)
+        self.assertEqual([], self.changes())
         with self.aio(daily_backup=False, daily_backup_time=""):  # AIO refuses it
             status, data = self.choose("talk", "false")
             self.assertEqual((502, UNCHANGED), (status, data["message"]))
@@ -163,7 +156,7 @@ class ComponentsSeam(test_seam.PlacePage):
         with self.aio():
             self.assertEqual(403, self.place(staff, "components")[0])
             self.assertEqual(403, self.choose("talk", "false", staff)[0])
-        self.assertEqual([], self.asked)
+        self.assertEqual([], self.changes())
 
     def test_an_administrator_turns_each_component_off_and_on_on_the_page(self):
         self.occ("aps_suite:steps")
@@ -184,7 +177,7 @@ class ComponentsSeam(test_seam.PlacePage):
                             "Se apaga en la próxima ventana nocturna, que empieza a las 06:00."
                         ).wait_for()
                         expect(switch).not_to_be_checked()
-                        self.assertEqual({id: False}, self.asked[-1])
+                        self.assertEqual({id: False}, self.changes()[-1])
                         self.night()
                         page.reload()
                         expect(switch).not_to_be_checked()
@@ -204,17 +197,66 @@ class ComponentsSeam(test_seam.PlacePage):
                             size["width"],
                         )
 
+    def move_the_window(self, page, hour):
+        """The ventana nocturna moved on the page."""
+        page.get_by_role("combobox", name=test_seam.WINDOW).focus()
+        page.keyboard.type(hour)
+        page.keyboard.press("Enter")
+
+    def move_and_route_the_reading(self, page, hour, handler):
+        """The same, with the page's reading of the hour that follows the move left to `handler`."""
+        page.route(HOUR, handler, times=1)
+        # The newest route goes first: this one lets the move itself through.
+        page.route(HOUR, lambda route: route.continue_(), times=1)
+        with page.expect_request(
+            lambda asked: asked.method == "GET" and "/night-window" in asked.url
+        ):
+            self.move_the_window(page, hour)
+
     def test_the_page_says_the_new_hour_once_the_window_moves(self):
         self.components["talk"]["chosen"] = False
-        with test_seam.aio_stand_in(
-            self.aio_address, self.aio_token, [], {**SETTINGS, "components": self.components}
-        ):  # fmt: skip
+        with self.aio():
             page = self.open_place()
             page.get_by_text("que empieza a las 06:00.").wait_for()
-            page.get_by_role("combobox", name=test_seam.WINDOW).focus()
-            page.keyboard.type("13")
-            page.keyboard.press("Enter")
+            self.move_the_window(page, "13")
             page.get_by_text("que empieza a las 13:00.").wait_for()
+            held = []
+            self.move_and_route_the_reading(
+                page, "14", lambda route: held.append(route)
+            )
+            self.move_the_window(page, "15")
+            page.get_by_text("que empieza a las 15:00.").wait_for()
+            # The answer to the move before, which comes last.
+            with page.expect_response(HOUR):
+                held[0].fulfill(json={"ocs": {"data": {"start": "14:00"}}})
+            page.evaluate("new Promise(requestAnimationFrame)")
+            self.assertEqual(1, page.get_by_text("que empieza a las 15:00.").count())
+            self.move_and_route_the_reading(page, "16", lambda route: route.abort())
+            page.get_by_text("No se pudieron leer los componentes.").wait_for()
+
+    def test_a_choice_made_while_the_page_reads_the_new_hour_stays(self):
+        with self.aio():
+            page = self.open_place()
+            talk = page.get_by_role("switch", name="Talk")
+            expect(talk).to_be_enabled()
+            read, held = [], []
+            page.on(
+                "request",
+                lambda asked: (
+                    asked.method == "GET"
+                    and "/api/v1/components" in asked.url
+                    and read.append(asked.url)
+                ),
+            )
+            self.move_and_route_the_reading(
+                page, "13", lambda route: held.append(route)
+            )
+            page.get_by_text("Talk", exact=True).click()
+            page.get_by_text("Se apaga en la próxima ventana nocturna").wait_for()
+            held[0].continue_()
+            page.get_by_text("que empieza a las 13:00.").wait_for()
+            expect(talk).not_to_be_checked()
+            self.assertEqual([], read)
 
     def test_the_page_says_that_a_choice_was_not_read_not_saved_or_has_no_night(self):
         page = self.open_place()
