@@ -267,6 +267,8 @@ Wants=network-online.target
 
 [Service]
 ExecStart=/usr/bin/python3 $INSTALL_DIR/provisionador/provisionador.py fit-model
+Restart=on-failure
+RestartSec=60
 
 [Install]
 WantedBy=multi-user.target

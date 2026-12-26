@@ -192,6 +192,7 @@ collect() { # <dir>: every container's log and the Provisionador's journal, with
     blanked "sudo docker logs --timestamps $name" > "$1/$name.log"
   done
   blanked 'sudo journalctl --unit aps-provisionador --no-pager' > "$1/aps-provisionador.log"
+  blanked 'sudo journalctl --unit aps-model --no-pager' > "$1/aps-model.log"
 }
 blanked() { # <command>: what it printed on the machine, without the secrets mask_secrets finds
   local log found
