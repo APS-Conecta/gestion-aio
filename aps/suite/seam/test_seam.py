@@ -2429,6 +2429,14 @@ class TeamFolderSearchSeam(TeamFoldersSeam):
         self.occ("groupfolders:group", self.folder, "sur", "--delete")
         self.assertEqual([3, 3], [self.runs_after_a_tick() for _ in range(2)])
 
+    def test_the_search_turned_on_again_indexes_what_changed_meanwhile(self):
+        self.release()
+        self.assertEqual(1, self.runs_after_a_tick())
+        self.occ("app:disable", SEARCH_APP)
+        self.assertEqual(1, self.runs_after_a_tick())
+        self.occ("app:enable", SEARCH_APP)
+        self.assertEqual([2, 2], [self.runs_after_a_tick() for _ in range(2)])
+
     def test_an_index_that_fails_runs_again(self):
         self.release()
         # The stand-in cannot write its line in a folder.

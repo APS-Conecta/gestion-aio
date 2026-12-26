@@ -2049,7 +2049,6 @@ class Instalar(InstallTest):
                 for team, group in zip(state["teams"], groups, strict=True)
             ],
         )
-        self.assertEqual(set(json.loads(handed.pop("components"))), COMPONENTS)
         self.assertEqual(
             json.loads(handed.pop("apps")),
             {
@@ -2374,6 +2373,52 @@ class Upgrade(UpgradeTest):
         self.assertEqual(
             {app: self.suite.apps[app]["enabled"] for app in limited}, limited
         )
+
+    # The apps Nextcloud's own start turns off with their component, by AIO's switch.
+    COMPONENT_APPS: ClassVar[dict] = {
+        "eurooffice": ["eurooffice"],
+        "fulltextsearch": [
+            "fulltextsearch",
+            "fulltextsearch_elasticsearch",
+            "files_fulltextsearch",
+        ],
+    }
+
+    def turn_off(self, *switches):
+        """An administrator turned these components off in «Administración de la suite», and the night came."""
+        self.suite.switched = self.suite.switched - set(switches)
+        for switch in switches:
+            for app in self.COMPONENT_APPS.get(switch, ()):
+                self.suite.apps[app]["enabled"] = "no"
+
+    def test_an_upgrade_keeps_off_what_an_administrator_turned_off(self):
+        self.installed()
+        self.turn_off("talk", "eurooffice", "clamav", "fulltextsearch")
+        self.upgraded()
+        self.assertEqual({"imaginary"}, self.suite.switched)
+        handed = json.loads(self.suite.apps["aps_suite"]["apps"])
+        for app in itertools.chain(*self.COMPONENT_APPS.values()):
+            self.assertEqual("no", self.suite.apps[app]["enabled"])
+            self.assertNotIn(app, handed)
+
+    def test_an_upgrade_records_talk_calls_by_the_servers_hardware_also_while_talk_is_off(
+        self,
+    ):
+        self.installed()
+        self.turn_off("talk")
+        self.suite.machine = {**self.suite.machine, "cpus": 8, "memory_gib": 32}
+        self.upgraded()
+        self.assertEqual(
+            COMPONENTS - {"talk"} | {"talk-recording"}, self.suite.switched
+        )
+
+    def test_an_upgrade_names_an_app_that_is_off_with_its_component_on(self):
+        self.installed()
+        self.turn_off("eurooffice")
+        self.suite.apps["fulltextsearch"]["enabled"] = "no"
+        self.upgrading()
+        self.assertEqual("failed", self.until("failed")["status"])
+        self.assertIn(suite_steps.OFF, json.dumps(self.progress(), ensure_ascii=False))
 
     def test_an_upgrade_keeps_the_group_admins_administrators_added_and_restores_the_declared_ones(
         self,
@@ -8809,6 +8854,13 @@ class RestoreOntoThisServer(UpgradeTest):
         self.assertEqual(self.suite.published[-1], provisionador.lan_ip())
         self.assertEqual(self.suite.files_at_start, self.FOLDER)
         self.assertTrue(self.progress()["sheet_pending"], "a new sheet for this server")
+
+    def test_a_restored_server_keeps_off_what_the_copys_server_had_off(self):
+        self.restored()
+        self.suite.apps["aps_suite"] = {"teams": "[]"}
+        self.suite.switched = COMPONENTS - {"talk"}  # AIO's configuration is the copy's
+        self.finish()
+        self.assertEqual(COMPONENTS - {"talk"}, self.suite.switched)
 
     def test_a_copy_on_another_computer_goes_onto_any_disk_with_room(self):
         self.suite.copies["copies"] = [[self.ARCHIVE, 10**9]]
