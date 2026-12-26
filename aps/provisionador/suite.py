@@ -283,6 +283,19 @@ def threaded(model):
     return f"{model}-aps"
 
 
+def delegated(suite, administration, group):
+    """Whether the group holds an app's administration, by its settings class, as occ shows it."""
+    for section in json.loads(suite.occ("admin-delegation:show", "--output=json")):
+        for setting in section["settings"]:
+            if setting["className"] == administration:
+                groups = setting["delegatedGroups"]
+                # occ sorts the groups and keeps their keys: PHP writes an object once their order changed.
+                return group in (
+                    groups.values() if isinstance(groups, dict) else groups
+                )
+    return False
+
+
 # The cgroup's own memory limit, as the wizard's process reads it: v2's memory.max, v1's memory.limit_in_bytes.
 CGROUPS = ("/sys/fs/cgroup/memory.max", "/sys/fs/cgroup/memory/memory.limit_in_bytes")
 
