@@ -4,6 +4,7 @@
 stand-in that a night ended and read as an administrator reads it, in their notifications."""
 
 import json
+import subprocess
 import unittest
 
 import test_seam as seam
@@ -64,11 +65,7 @@ class NightCheckSeam(seam.ThemedSeam):
 
     def cron(self, **env):
         """A run of AIO's cron."""
-        env = {"AIO_TOKEN": self.aio_token, **env}
-        seam.docker(
-            "exec", "--user", "www-data", *(f"--env={key}" for key in env), self.name,
-            "php", "cron.php", JOB, env=env,
-        )  # fmt: skip
+        self.run_job(JOB, **env)
 
     def morning(self, update="current", containers=RUN, another=True, **env):
         """What an administrator's notifications say once cron ran after `another` night that AIO says ended."""
@@ -99,6 +96,7 @@ class NightCheckSeam(seam.ThemedSeam):
         for says, (breaks, repairs) in (
             ("no respondió", away("status.php")),
             ("inicio de sesión", away(CSS)),
+            ("inicio de sesión no se abre", away("core/templates/login.php")),
             (
                 "«Nextcloud»",
                 set_to("theming name", "Nextcloud", "APS Conecta Gestión"),
@@ -158,15 +156,11 @@ class NightCheckSeam(seam.ThemedSeam):
     def test_an_app_an_administrator_turned_off_is_healthy_until_it_is_on_again(self):
         path = f"/cloud/apps/{CALENDAR}"
         self.assertEqual(200, self.ocs("admin", path, "--request", "DELETE")[0])
-        self.assertIsNone(self.enabled(CALENDAR))
+        self.assertIsNone(self.version(CALENDAR))
         self.assertEqual([], self.morning())
         self.assertEqual(200, self.ocs("admin", path, "--request", "POST")[0])
         self.occ("app:disable", CALENDAR)  # as an update that was cut leaves it
         self.assert_one("«Calendario» está apagada", self.morning())
-
-    def enabled(self, app):
-        """The version of an app that is on, None of one that is off."""
-        return json.loads(self.occ("app:list", "--output=json"))["enabled"].get(app)
 
     def test_an_app_off_since_before_the_first_check_is_healthy(self):
         self.occ("app:disable", CALENDAR)
@@ -194,11 +188,24 @@ class NightCheckSeam(seam.ThemedSeam):
         self.assertEqual([], self.told("admin", "--request", "DELETE"))
         self.assertEqual([], self.morning("behind", another=False, **yes))
 
+    def test_a_night_whose_checks_were_cut_is_checked_by_the_next_run(self):
+        """A stylesheet that does not fit in the run's memory: an error PHP does not let the job catch."""
+        breaks, repairs = away(CSS)
+        self.shell(f"{breaks} && truncate -s 200M {CSS}")
+        with self.assertRaises(subprocess.CalledProcessError):
+            self.morning("behind", PHP_MEMORY_LIMIT="128M")
+        self.shell(repairs)
+        self.assertEqual([], self.told(), "cut before any notification")
+        self.assert_one(UPDATE, self.morning("behind", another=False))
+
     def test_a_server_without_an_answer_from_aio_for_a_day_says_so(self):
         breaks, repairs = away(CSS)
         self.shell(breaks)
         self.cron()
         self.assertEqual([], self.told(), "AIO may be starting")
+        self.shell("touch -d '23 hours ago' /tmp/aps-aio-answered")
+        self.cron()
+        self.assertEqual([], self.told(), "not a day yet")
         self.shell("touch -d '25 hours ago' /tmp/aps-aio-answered")
         self.cron()
         said = [subject for subject, _ in self.told()]

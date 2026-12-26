@@ -516,6 +516,18 @@ class Seam(unittest.TestCase):
         [id] = [each["id"] for each in jobs if each["class"] == job]
         return id
 
+    def run_job(self, job, **env):
+        """A run of AIO's cron, in its environment and `env`, for a job of the suite app alone."""
+        env = {"AIO_TOKEN": self.aio_token, **env}
+        docker(
+            "exec", "--user", "www-data", *(f"--env={key}" for key in env), self.name,
+            "php", "cron.php", job, env=env,
+        )  # fmt: skip
+
+    def version(self, app):
+        """The version of an app that is on, None of one that is off."""
+        return json.loads(self.occ("app:list", "--output=json"))["enabled"].get(app)
+
     def place_code(self, app, folder):
         """The app's code at 1.0.0 in a folder of the container, as the image's start or an earlier night left it."""
         subprocess.run(
@@ -2706,21 +2718,13 @@ class StoreAppsSeam(Seam):
 
     def cron(self, night="yes"):
         """A run of AIO's cron in the container the suite's start made; `night`, what AIO told that container."""
-        env = {"UPDATE_NEXTCLOUD_APPS": night, "AIO_TOKEN": self.aio_token}
-        docker(
-            "exec", "--user", "www-data", *(f"--env={key}" for key in env), self.name,
-            "php", "cron.php", UPDATE_JOB, env=env,
-        )  # fmt: skip
+        self.run_job(UPDATE_JOB, UPDATE_NEXTCLOUD_APPS=night)
 
     def night(self, settings=SETTINGS):
         """AIO's night ended: it made the container anew, and cron runs, with AIO's `settings` to read."""
         self.sh("rm -f /tmp/aps-store-apps-updated")
         with aio_stand_in(self.aio_address, self.aio_token, [], settings):
             self.cron()
-
-    def version(self, app):
-        """The version of an app that is on, None of one that is off."""
-        return json.loads(self.occ("app:list", "--output=json"))["enabled"].get(app)
 
     def versions(self):
         return self.version(STORE_APP), self.version(OUR_APP)

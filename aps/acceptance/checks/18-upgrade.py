@@ -86,9 +86,8 @@ def community(name):
     return f"{service['image']}@{service['image_tag']}"
 
 
-def notices(subject="", app=""):
-    """The messages of the administrator's notices with that subject, of that app or of any; none while Nextcloud does
-    not answer."""
+def read_notices():
+    """Each of the administrator's notices, None when the notifications API does not answer 200."""
     try:
         code, text = as_person(
             "admin",
@@ -98,13 +97,16 @@ def notices(subject="", app=""):
             headers={"OCS-APIRequest": "true"},
         )
     except OSError:
-        return []
-    if code != 200:
-        return []
+        return None
+    return json.loads(text)["ocs"]["data"] if code == 200 else None
+
+
+def notices(subject):
+    """The messages of the administrator's notices with that subject; none while Nextcloud does not answer."""
     return [
         notice["message"]
-        for notice in json.loads(text)["ocs"]["data"]
-        if subject in notice["subject"] and app in notice["app"]
+        for notice in read_notices() or []
+        if subject in notice["subject"]
     ]
 
 
@@ -120,7 +122,13 @@ def healthy_night():
         if time.monotonic() > deadline:
             sys.exit(f"the night was not checked in {CHECKED_WITHIN} minutes")
         time.sleep(10)
-    if told := notices(app="aps_suite"):
+    while (found := read_notices()) is None:
+        if time.monotonic() > deadline:
+            sys.exit(
+                "the night was checked, but the administrator's notifications could not be read"
+            )
+        time.sleep(10)
+    if told := [each["message"] for each in found if each["app"] == "aps_suite"]:
         sys.exit(f"a healthy night leaves the administrator a notification: {told}")
     print("the suite app checked the night, and the administrator has no notification")
 

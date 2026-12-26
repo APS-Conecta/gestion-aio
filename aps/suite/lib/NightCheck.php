@@ -25,7 +25,7 @@ class NightCheck {
 	private const CSS = '/themes/apsconecta/core/css/server.css';
 	private const SUPPORT = ' Si el aviso sigue, contacta a APS Conecta.';
 	private const UNREAD = 'No se pudo revisar toda la suite: ';
-	/** The apps AIO's start turns off without their component's container, and that container. */
+	/** The apps that are off while their component is not chosen, and that component's container. */
 	private const COMPONENTS = [
 		'eurooffice' => 'nextcloud-aio-eurooffice',
 		'files_fulltextsearch' => 'nextcloud-aio-fulltextsearch',
@@ -112,12 +112,16 @@ class NightCheck {
 		}
 	}
 
-	/** The login page has the suite's theme and does not say «Nextcloud»; the check `answers` tells of one that is down. */
+	/** The login page opens, has the suite's theme and does not say «Nextcloud»; the check `answers` tells of one that is down. */
 	private function login(): ?array {
 		if (!$this->nextcloudAnswers()) {
 			return null;
 		}
-		$page = $this->page('/index.php/login');
+		try {
+			$page = $this->page('/index.php/login');
+		} catch (\Throwable) {
+			return ['wrong' => 'La página de inicio de sesión no se abre.', 'remedy' => ltrim(Antivirus::REMEDY)];
+		}
 		$wrong = match (true) {
 			!$this->hasTheme($page) => 'La página de inicio de sesión no muestra los colores ni la imagen de la suite.',
 			str_contains(strip_tags(preg_replace('~<(script|style)\b.*?</\1>~s', '', $page)), 'Nextcloud') => 'La página de inicio de sesión dice «Nextcloud» en vez del nombre de la suite.',

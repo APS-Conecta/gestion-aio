@@ -57,7 +57,6 @@ class CheckNight extends Job {
 			if (!$this->appConfig->hasKey('aps_suite', self::CHECKED)) {
 				$this->check->takeAppsAsTheyAre();
 			}
-			$this->appConfig->setValueInt('aps_suite', self::CHECKED, $ended);
 		}
 		touch(self::ANSWERED);
 		foreach ($this->check->faults($aio) as $name => $fault) {
@@ -70,6 +69,10 @@ class CheckNight extends Job {
 			foreach ($this->groups->get('admin')->getUsers() as $administrator) {
 				$this->notifications->notify((clone $notification)->setUser($administrator->getUID()));
 			}
+		}
+		// Last: a run that is cut leaves the night unchecked, and who reads this finds the notifications sent
+		if ($aio !== null) {
+			$this->appConfig->setValueInt('aps_suite', self::CHECKED, $ended);
 		}
 	}
 }
