@@ -1,0 +1,1 @@
+Administración: La copia de seguridad de cada noche va solo al computador que «Almacenamiento» aceptó: si otro responde en su lugar, no se envía nada y recibes el aviso de que la copia falló.

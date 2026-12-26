@@ -298,7 +298,8 @@ backup folder, the aps-conecta/copias folder of another disk, USB included, whic
 repository on another computer over SSH, the establishment's own or a Borg hosting service's, which takes AIO's key. On
 a server where no other disk may hold it, one drive being one disk, the backup folder, chosen already when the system
 disk has room for it. The install tests it before handing it to AIO, a test file written in a folder or the other
-computer reached with Borg, and warns when it sits on the files disk's drive. A Restored server's may be the one its
+computer reached with Borg, and warns when it sits on the files disk's drive. AIO's nightly backup sends nothing to a
+computer that identifies itself differently from the one the install reached. A Restored server's may be the one its
 copy came from, and its copies go on there. After «Listo», an upgrade included, AIO's page owns it, and the Repair
 command moves it to another disk.
 

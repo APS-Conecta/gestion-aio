@@ -1611,12 +1611,26 @@ class Suite:
         """AIO's own backup to the destination, a folder on this server or a remote repository. Set through AIO's own
         code in its mastercontainer, the same calls its page makes, so a destination changed once the suite runs, when
         the page's login is closed, reaches AIO too. `kept`: the repository is already in place, AIO's own, which
-        BACK_UP marks as AIO marks one its backup made; without the mark AIO's backup refuses it."""
+        BACK_UP marks as AIO marks one its backup made; without the mark AIO's backup refuses it. Another computer is
+        held to how it identified itself to `reachable`."""
+        if copies.elsewhere(destination):
+            self._hand_over_hosts(SUITE_DOWN)
         self.mastercontainer(
             "php",
             "-r",
             BACK_UP,
             stdin=json.dumps({"destination": destination, "kept": kept}),
+        )
+
+    def _hand_over_hosts(self, failed):
+        """The SSH of AIO's borg container knows each computer as it identified itself to ours, and those alone, or it
+        would take any that answers; Unreachable with `failed`."""
+        self.borg(
+            "sh",
+            "-c",
+            f"install -D -m 600 {BORG_HOSTS} /root/.ssh/known_hosts",
+            failed=failed,
+            volumes=(BORG_HOME,),
         )
 
     def nightly_backup(self, time):
@@ -1871,17 +1885,10 @@ class Suite:
 
     def test_copies(self, folder, key):
         """AIO's own test of a backup's place and key, as its first-run page runs it before a restore: it opens the
-        copies in the folder, or Unreachable. For another computer, AIO's SSH is first told how the computer identified
-        itself to `read_copies`, or it would take any that answers."""
+        copies in the folder, or Unreachable. Another computer is held to how it identified itself to `read_copies`."""
         remote = copies.elsewhere(folder)
         if remote:
-            self.borg(
-                "sh",
-                "-c",
-                f"install -D -m 600 {BORG_HOSTS} /root/.ssh/known_hosts",
-                failed=copies.NOT_OPENED,
-                volumes=(BORG_HOME,),
-            )
+            self._hand_over_hosts(copies.NOT_OPENED)
         kept = self.mastercontainer("sh", "-c", f"[ ! -e {AIO_CONFIG} ] || echo kept")
         (VIEW / TOUCHED).write_text("" if kept.strip() else NEW, encoding="utf-8")
         self.mastercontainer("php", "-r", SET_UP)
