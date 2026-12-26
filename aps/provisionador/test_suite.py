@@ -250,8 +250,13 @@ class BackupTime(PortTest):
             mock.patch("suite.exec_prefix", return_value=[]),
         ):
             self.assertEqual(self.suite.backup_settings(), ("/srv/copias", None))
-            held.write_text("02:00\nautomaticUpdatesAreNotEnabled\n")
-            self.assertEqual(self.suite.backup_settings(), ("/srv/copias", "02:00"))
+            self.assertIsNone(self.suite.night())
+            for switch, updates in (("automaticUpdatesAreNotEnabled", False), ("", True)):
+                held.write_text(f"02:00\n{switch}\n")
+                self.assertEqual(self.suite.backup_settings(), ("/srv/copias", "02:00"))
+                self.assertEqual(
+                    self.suite.night(), {"time": "02:00", "updates": updates}
+                )
 
 
 class Machine:
@@ -312,6 +317,8 @@ class Machine:
         return code, "" if code else "{}", said
 
     def mastercontainer(self, words):
+        if words[0] == "sh" and suite.AIO_BACKUP_TIME in words[-1]:
+            return self.aio.get(suite.AIO_BACKUP_TIME, "")
         if words[0] == "sh":
             return "kept\n" if suite.AIO_CONFIG in self.aio else ""
         if words[0] == "cat":
@@ -451,7 +458,7 @@ class CopiesView(PortTest):
                         "borg_backup_host_location": str(self.view / "copies"),
                     }
                 )
-                aio[suite.AIO_BACKUP_TIME] = "06:00\n"
+                aio[suite.AIO_BACKUP_TIME] = "18:30\nautomaticUpdatesAreNotEnabled\n"
             else:
                 self.machine.containers[suite.BORGBACKUP] = {"key": self.KEY}
                 aio[f"{suite.AIO_DATA}/backup_archives.list"] = "the copies"
@@ -669,6 +676,15 @@ class CopiesView(PortTest):
                 self.assertNotIn("borg_backup_host_location", config)
                 self.assertNotIn(self.THERE, json.dumps(config))
                 self.assertNotIn(suite.AIO_BACKUP_TIME, self.machine.aio)
+
+    def test_the_copy_s_pause_and_hour_are_read_before_aio_forgets_them(self):
+        with mock.patch("copies.found"):
+            restored = copies.restore(
+                self.suite, self.THERE, ("",), self.KEY, self.ARCHIVE, lambda: None
+            )
+        night = {"time": "18:30", "updates": False}
+        self.assertEqual(restored, (["caddy", "ollama", "speech"], night))
+        self.assertNotIn(suite.AIO_BACKUP_TIME, self.machine.aio)
 
     def test_a_restore_that_fails_or_is_cut_leaves_aio_without_a_backup_of_its_own(
         self,
