@@ -27,8 +27,9 @@ namespace AIO\Data {
         public bool $isFulltextsearchEnabled = true;
         public bool $collaboraSeccompDisabled = false;
         public array $apsChosenComponents = [];
-        public string $time = '06:00';
+        public string $time = '06:00', $backupMode = '', $borgBackupHostLocation = '', $borgRemoteRepo = '';
         public function getDailyBackupTime(): string { return $this->time; }
+        public function getLastBackupTime(): string { return ''; }
         public function areAutomaticUpdatesEnabled(): bool { return false; }
         public function startTransaction(): void {}
         public function commitTransaction(): void {}
