@@ -23,7 +23,7 @@
 			</p>
 		</div>
 		<p v-else-if="start === null">
-			La copia de seguridad diaria está apagada. Sin ella no hay ventana nocturna.
+			Sin la copia de seguridad diaria no hay ventana nocturna.
 		</p>
 	</NcSettingsSection>
 </template>

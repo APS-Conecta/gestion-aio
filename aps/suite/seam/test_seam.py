@@ -2136,7 +2136,9 @@ class NightWindowSeam(PlacePage):
                 self.place("admin", "night-window"),
             )
             page = self.open_place()
-            page.get_by_text("Sin ella no hay ventana nocturna.").wait_for()
+            page.get_by_text(
+                "Sin la copia de seguridad diaria no hay ventana nocturna."
+            ).wait_for()
             self.assertEqual(0, page.get_by_role("combobox", name=WINDOW).count())
 
     def test_an_administrator_moves_the_window_on_the_page_with_the_keyboard_alone(
