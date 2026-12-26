@@ -9,8 +9,8 @@
                            run); once the wizard closed at «Listo», the suite's address instead
   provisionador.py publish publish the server's inside address at its claimed name (the host's timer of a
                            release up to v1.4.0, until its upgrade to this one ends)
-  provisionador.py release free this machine's claimed name with the claim's own credential; an
-                           install in progress waits (#214)
+  provisionador.py release free this machine's claimed name with the claim's own credential, once the
+                           person at the terminal says yes; an install in progress waits (#214, #247)
   provisionador.py upgrade stop the suite and set every install step but an owned one to run again
                            (the bootstrap's upgrade of an installed server to this release; the
                            restarted Provisionador then resumes the install by itself)
@@ -1527,11 +1527,25 @@ def publish(suite):
     return 0
 
 
+def says_yes(question):
+    """Whether the person at the terminal answers «s»; None without a terminal. The terminal itself is asked, so what a
+    pipe feeds the one command is never taken for an answer."""
+    try:
+        with (
+            open("/dev/tty", encoding="utf-8", errors="replace") as typed,
+            open("/dev/tty", "w", encoding="utf-8") as shown,
+        ):
+            print(question, end=" ", file=shown, flush=True)
+            return typed.readline().strip() == "s"
+    except OSError:
+        return None
+
+
 def release(state, suite):
-    """Free this machine's claimed name with the claim's own credential (#214): the name service drops the name's
-    records and the claim, and the stored claim goes. The
-    wizard's install, if running, is left alone and the operator is told to wait; what stops working is said
-    before anything is freed, and an outage of the name service keeps the claim."""
+    """Free this machine's claimed name with the claim's own credential (#214), once the person at the terminal says yes
+    to what stops working (#247): the name service drops the name's records and the claim, and the stored claim goes.
+    Nothing skips the question; Suite.free is what frees without asking. The wizard's install, if running, is left alone
+    and the operator is told to wait, and an outage of the name service keeps the claim."""
     install = state.read().get("install")
     if install and runner.unfinished(install):
         print(
@@ -1542,10 +1556,18 @@ def release(state, suite):
     if claim is None:
         print("Esta máquina no tiene un nombre reclamado.")
         return 0
-    print(
-        f"Se liberará el nombre de {claim['name']}: sus registros y la credencial se quitarán."
+    yes = says_yes(
+        f"¿Liberar el nombre {claim['name']}? La dirección dejará de responder y su certificado no se renovará. (s/N)"
     )
-    print("La dirección dejará de responder y su certificado no se renovará.")
+    if yes is None:
+        print(
+            "No se liberó el nombre: hay que confirmarlo en una terminal. Ábrela en el servidor y ejecuta: "
+            "sudo aps-conecta liberar"
+        )
+        return 1
+    if not yes:
+        print("No se liberó el nombre.")
+        return 1
     try:
         suite.free()
     except Unreachable as outage:

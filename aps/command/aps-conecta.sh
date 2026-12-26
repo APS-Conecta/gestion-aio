@@ -368,7 +368,7 @@ open_page() {
 }
 
 say "APS Conecta Gestión ${APS_VERSION:-(versión desconocida)}"
-# The command's actions: a new one is one more line here.
+# The command's actions: a new one is one more line here. «liberar» never gets here: launcher.sh runs it.
 case "${1:-}" in
   "") diagnose ;;
   disco) prepare_disk ;;
@@ -382,6 +382,7 @@ case "${1:-}" in
     say "  sudo aps-conecta abrir    abre la página de AIO por $PAGE_MINUTES minutos"
     say "  sudo aps-conecta cerrar   cierra la página de AIO"
     say "  sudo aps-conecta cuentas  abre la suite para todos después de restaurar una copia, sin revisar las cuentas"
+    say "  sudo aps-conecta liberar  libera el nombre del establecimiento, para usarlo en otro servidor o retirar este"
     exit 2
     ;;
 esac
