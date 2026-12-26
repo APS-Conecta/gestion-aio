@@ -80,8 +80,9 @@ installed version, so the store gate (aps/gates/store.py) fails while the store 
 (own, fork or «IA») above its pin in aps/pins.json. Rerunning the one command with a newer release starts the same
 update at once. An
 Upgrade never deletes files, accounts, the database, volumes or backups, and keeps the settings an administrator changed
-after the install, except the Safety list, which the Suite app sets again after every update. A server that missed
-nights runs each release's steps in turn. ADR 0007 records why.
+after the install, except the Safety list, which the Suite app sets again after every update, and the search of the team
+folders' documents, which one step turns on once, even where it is saved as off. A server that missed nights runs each
+release's steps in turn. ADR 0007 records why.
 
 **Channel** (canal):
 The tag of the master container a server follows: `stable` for establishments, `ci` for the test server. `ci` moves
