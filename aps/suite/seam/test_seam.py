@@ -216,10 +216,11 @@ def aio_stand_in(address, token, seen, answer=SETTINGS, redirect=None):
 class Engine:
     """A stand-in for Elasticsearch with the index of vanilla's app: `terms` holds each document's name as the index
     stores it, whole. Its analyzer «keyword» leaves a name as written until the index's settings redefine it, which
-    Elasticsearch takes only on a closed index; `_update_by_query` stores once more the names its regexp matches, all
-    of them or, with `cut`, the first alone before it fails."""
+    Elasticsearch takes only on a closed index; `_update_by_query` takes the regexp `CAPITALS` alone and stores once
+    more the names it matches, all of them or, with `cut`, the first alone before it fails."""
 
     NAMES = ("Protocolo de prueba.pdf", "sector/ÁREA de salud.odt", "acta.odt")
+    CAPITALS = ".*[A-ZÀ-ÖØ-Þ].*"
 
     def __init__(self):
         self.terms, self.asked = list(self.NAMES), []
@@ -242,9 +243,10 @@ class Engine:
             return 400, {"error": "index_closed_exception"}
         elif action == "_update_by_query":
             lower = "lowercase" in self.analyzers.get("keyword", {}).get("filter", [])
-            wanted = body["query"]["regexp"]["title"]
+            if body["query"] != {"regexp": {"title": self.CAPITALS}}:
+                return 400, {"error": "unknown query"}
             for place, term in enumerate(self.terms):
-                if re.fullmatch(wanted, term):
+                if re.fullmatch(self.CAPITALS, term):
                     self.terms[place] = term.lower() if lower else term
                     if self.cut:
                         return 500, {"error": "cut"}
