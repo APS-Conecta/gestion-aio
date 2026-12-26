@@ -7,8 +7,9 @@
 <template>
 	<AccountsSection v-if="review" @changed="$refs.history.load()" />
 	<UpdatesSection @changed="$refs.history.load()" />
-	<NightWindowSection @changed="$refs.history.load()" />
+	<NightWindowSection @changed="$refs.history.load(), $refs.components.windowMoved()" />
 	<BackupSection @changed="$refs.history.load()" />
+	<ComponentsSection ref="components" @changed="$refs.history.load()" />
 	<AppsSection />
 	<HistorySection ref="history" />
 </template>
@@ -18,13 +19,14 @@ import { loadState } from '@nextcloud/initial-state'
 import AccountsSection from './AccountsSection.vue'
 import AppsSection from './AppsSection.vue'
 import BackupSection from './BackupSection.vue'
+import ComponentsSection from './ComponentsSection.vue'
 import HistorySection from './HistorySection.vue'
 import NightWindowSection from './NightWindowSection.vue'
 import UpdatesSection from './UpdatesSection.vue'
 
 export default {
 	name: 'App',
-	components: { AccountsSection, AppsSection, BackupSection, HistorySection, NightWindowSection, UpdatesSection },
+	components: { AccountsSection, AppsSection, BackupSection, ComponentsSection, HistorySection, NightWindowSection, UpdatesSection },
 	data() {
 		return { review: loadState('aps_suite', 'review') }
 	},

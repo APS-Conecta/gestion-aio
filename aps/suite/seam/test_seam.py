@@ -198,13 +198,19 @@ PLACES = [
 MOVE_ROUTE = "/api/aps/backup-destination"
 
 
+def take(answer, change):
+    """AIO takes the change, and its later answers hold it."""
+    answer.update(change)
+    return True
+
+
 @contextmanager
-def aio_stand_in(address, token, seen, answer=SETTINGS, redirect=None):
+def aio_stand_in(address, token, seen, answer=SETTINGS, redirect=None, take=take):
     """What AIO's settings route answers: `answer` (SETTINGS) to the token in the X-APS-Token header, 401 to any other; each
-    request's path and token header go in `seen`, with the change when it is a POST, which later answers hold. At
-    MOVE_ROUTE it lists PLACES, and a POST moves the backup, or answers the `refusal` that `answer` holds. Serves plain
-    http on `address`, a (host, port), as AIO's private listener does. With `redirect` it sends every request there
-    instead."""
+    request's path and token header go in `seen`, with the change when it is a POST. `take` applies that change to the
+    answer and says whether AIO takes it: 400 when it does not. At MOVE_ROUTE it lists PLACES, and a POST moves the
+    backup, or answers the `refusal` that `answer` holds. Serves plain http on `address`, a (host, port), as AIO's
+    private listener does. With `redirect` it sends every request there instead."""
     answer = dict(answer)
     refusal = answer.pop("refusal", None)
 
@@ -224,18 +230,18 @@ def aio_stand_in(address, token, seen, answer=SETTINGS, redirect=None):
         def do_POST(self):
             change = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
             seen.append((self.path, self.headers.get("X-APS-Token"), change))
-            told = answer
+            told, status = answer, 200
             if self.headers.get("X-APS-Token") == token:
                 if self.path == MOVE_ROUTE:
                     told = move(change)
-                else:
-                    answer.update(change)
-            self.reply(told)
+                elif not take(answer, change):
+                    status = 400
+            self.reply(told, status)
 
-        def reply(self, told):
+        def reply(self, told, status=200):
             right = self.headers.get("X-APS-Token") == token
             body = json.dumps(told).encode() if right and not redirect else b""
-            self.send_response(302 if redirect else 200 if right else 401)
+            self.send_response(302 if redirect else status if right else 401)
             if redirect:
                 self.send_header("Location", redirect)
             self.send_header("Content-Length", str(len(body)))
@@ -2499,6 +2505,14 @@ class TeamFolderSearchSeam(TeamFoldersSeam):
         self.assertEqual([2, 2], [self.runs_after_a_tick() for _ in range(2)])
         self.occ("groupfolders:group", self.folder, "sur", "--delete")
         self.assertEqual([3, 3], [self.runs_after_a_tick() for _ in range(2)])
+
+    def test_the_search_turned_on_again_indexes_what_changed_meanwhile(self):
+        self.release()
+        self.assertEqual(1, self.runs_after_a_tick())
+        self.occ("app:disable", SEARCH_APP)
+        self.assertEqual(1, self.runs_after_a_tick())
+        self.occ("app:enable", SEARCH_APP)
+        self.assertEqual([2, 2], [self.runs_after_a_tick() for _ in range(2)])
 
     def test_an_index_that_fails_runs_again(self):
         self.release()

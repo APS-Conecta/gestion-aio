@@ -15,7 +15,6 @@ from steps import components, folders, local_ai
 
 NAME = "Pasos de la suite"
 NEEDS = ("start",)
-SEARCH_APPS = ("fulltextsearch", "fulltextsearch_elasticsearch", "files_fulltextsearch")
 DISABLED = (
     "Estas aplicaciones no están activadas en Nextcloud: {}. Presiona «Reintentar»; si vuelve a ocurrir, "
     "contacta a APS Conecta."
@@ -35,9 +34,11 @@ def answers(context):
     «Suite answers»)."""
     centre = context.centre
     wanted = apps.chosen(context) + ([local_ai.CONNECTOR] if context.ai else [])
+    stay_off = components.apps_off(context)
     return {
         "apps": json.dumps(
-            {app["id"]: app["name"] for app in wanted}, ensure_ascii=False
+            {app["id"]: app["name"] for app in wanted if app["id"] not in stay_off},
+            ensure_ascii=False,
         ),
         "timezone": centre["timezone"],
         "centre_code": centre["code"],
@@ -49,7 +50,6 @@ def answers(context):
             [{**team, "group": teams.team_group(team)} for team in context.teams],
             ensure_ascii=False,
         ),
-        "components": json.dumps(list(components.chosen(context.suite.hardware()))),
         "menu_color": brand.tokens()["--aps-violet-dark"],
         "theming": json.dumps(
             {
@@ -104,8 +104,8 @@ def run(context):
 
 
 def check(context):
-    on = apps.enabled(context.suite)
+    on = apps.enabled(context.suite) | components.apps_off(context)
     off = [app["name"] for app in apps.chosen(context) if app["id"] not in on]
     return ([DISABLED.format(", ".join(off))] if off else []) + (
-        [OFF] if set(SEARCH_APPS) - on else []
+        [OFF] if set(components.APPS["fulltextsearch"]) - on else []
     )
