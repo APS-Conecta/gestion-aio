@@ -44,6 +44,13 @@ other: the wizard names it, Nextcloud's «Vista general» shows it to an adminis
 update or with «Reintentar». «Vista general» also warns an administrator when ClamAV is on by AIO's switch and the
 antivirus app is off or ClamAV does not answer.
 
+**Check after the night** (`NightCheck`):
+What the Suite app checks once after each night, with updates paused too: the suite answers, its login page has the APS
+brand, its apps are on and ours at the running release's versions, the chosen components' containers run, the Safety
+list holds, and the night downloaded the release its channel names. Each check that fails is one notification to every
+administrator, which says what to do and goes away once it passes; a healthy night leaves none. A release held back on
+purpose and an app an administrator turned off are no failure. When AIO has not answered for a day, it says so.
+
 **Safety list**:
 The settings every run of the Suite app's steps sets again, each named in its own step: the antivirus deletes infected
 files (`0005-antivirus`), the audit log is on and no «Recordarme» (`0008-security`), and the APS brand (`0012-theme`). It
