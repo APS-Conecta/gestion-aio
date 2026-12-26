@@ -199,6 +199,7 @@ elif name == "docker":
             server["aio"] = {{"borg_remote_repo" if remote else "borg_backup_host_location": given["destination"]}}
             server["kept"] = given["kept"]
         server["aio_silent"] = server.get("aio_dies")
+        code = 1 if server.get("aio_fails") else 0
     elif args[0] == "exec" and "BORGBACKUP_PASSWORD" in args[-1]:
         out = "this server's key"
     elif args[0] == "exec" and args[-1].endswith("echo night"):
@@ -207,6 +208,8 @@ elif name == "docker":
     elif args[0] == "exec" and "id_borg" in args[-1]:
         out = "ssh-ed25519 AAAA aio" if args[-1].endswith(".pub") else "held"
     elif args[0] == "run" and "--entrypoint" in args and args[args.index("--entrypoint") + 1] == "borg":
+        if server.get("borg_hangs"):
+            time.sleep(60)
         server["borg_images"] = sorted({{*server.get("borg_images", []), args[args.index("--entrypoint") + 2]}})
         repo, asked = os.environ["BORG_REPO"], set(args)
         if repo == "/copies/borg":  # a folder's copies, whose key is in a file
@@ -1883,6 +1886,25 @@ sys.exit(destination.main("""
     def test_a_change_aio_does_not_keep_is_refused(self):
         self.server["aio_refuses"] = True
         self.stays(self.move(folder=self.folder), "AIO no guardó el destino nuevo.")
+
+    def test_a_change_that_cannot_be_read_back_is_told_as_made(self):
+        self.server["aio_dies"] = True
+        self.assertEqual(self.move(ssh=self.SSH), {"destination": self.REPOSITORY})
+        self.assertEqual(self.server["aio"], {"borg_remote_repo": self.REPOSITORY})
+
+    def test_a_change_that_fails_and_cannot_be_read_back_is_refused(self):
+        self.server |= {"aio_refuses": True, "aio_fails": True, "aio_dies": True}
+        self.stays(self.move(ssh=self.SSH), "No se pudo terminar de probar")
+
+    def test_a_test_that_takes_too_long_is_refused(self):
+        driver = self.dir / "driver.py"
+        runs = "sys.exit(destination.main("
+        driver.write_text(
+            driver.read_text().replace(runs, f"destination.TESTING = 1\n{runs}"),
+            encoding="utf-8",
+        )
+        self.server["borg_hangs"] = True
+        self.stays(self.move(ssh=self.SSH), "No se pudo terminar de probar")
 
     def test_before_the_first_backup_borg_comes_from_the_installs_pins(self):
         self.server["last_backup_image"] = ""

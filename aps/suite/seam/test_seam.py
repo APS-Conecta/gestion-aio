@@ -2015,6 +2015,12 @@ class PlacePage(BrowserSeam):
         page.wait_for_url("**/settings/admin/aps_suite")
         return page
 
+    def assert_fits(self, page):
+        self.assertLessEqual(
+            page.evaluate("document.documentElement.scrollWidth"),
+            page.viewport_size["width"],
+        )
+
     def switch(self, on, user="admin"):
         """The place's switch for automatic updates, as its page asks for it."""
         return self.place(
@@ -2225,10 +2231,7 @@ class PlaceSeam(PlacePage):
                             page.get_by_role("listitem").filter(has_text="· admin").first
                         ).to_contain_text(line)  # fmt: skip
                         self.assertEqual(0, page.get_by_text(NO_HISTORY).count())
-                        self.assertLessEqual(
-                            page.evaluate("document.documentElement.scrollWidth"),
-                            size["width"],
-                        )
+                        self.assert_fits(page)
 
     def test_the_page_links_the_settings_of_each_of_our_apps_that_is_on(self):
         with self.stand_in():
@@ -3078,10 +3081,7 @@ class NightWindowSeam(PlacePage):
                     page.keyboard.type(shown[:2])
                     # The window that ends at that hour is not offered.
                     expect(page.get_by_role("option")).to_have_text([shown])
-                    self.assertLessEqual(
-                        page.evaluate("document.documentElement.scrollWidth"),
-                        size["width"],
-                    )
+                    self.assert_fits(page)
                     page.keyboard.press("Enter")
                     line = page.get_by_role("listitem").filter(
                         has_text=f"a las {start}."
@@ -3207,19 +3207,28 @@ class BackupSeam(PlacePage):
                 self.assertNotIn(self.aio_token, json.dumps(data))
         self.assertEqual([], self.history())
 
-    def assert_fits(self, page):
-        self.assertLessEqual(
-            page.evaluate("document.documentElement.scrollWidth"),
-            page.viewport_size["width"],
-        )
+    def open_backup(self, size):
+        """The place open at that size, and its section of the backup."""
+        page = self.open_place()
+        page.set_viewport_size(size)
+        return page, page.locator("#aps-suite .backup")
+
+    def name_computer(self, section, folder):
+        """Another computer typed as the new destination, with the folder as it is given."""
+        section.get_by_text("Otro computador (SSH)").click()
+        for label, value in (
+            ("Nombre o dirección", SSH["host"]),
+            ("Usuario", SSH["user"]),
+            ("Carpeta", folder),
+        ):
+            section.get_by_label(label, exact=True).fill(value)
 
     def test_an_administrator_changes_the_destination_on_the_page(self):
         self.in_santiago()
-        for size in ({"width": 1280, "height": 900}, {"width": 390, "height": 844}):
+        sizes = ({"width": 1280, "height": 900}, {"width": 390, "height": 844})
+        for changes, size in enumerate(sizes, 1):
             with self.subTest(size["width"]), self.stand_in():
-                page = self.open_place()
-                page.set_viewport_size(size)
-                section = page.locator("#aps-suite .backup")
+                page, section = self.open_backup(size)
                 expect(section).to_contain_text(DISK)
                 expect(section).to_contain_text("26 de diciembre de 2026, 3:00")
                 self.assert_fits(page)
@@ -3230,37 +3239,24 @@ class BackupSeam(PlacePage):
                 expect(section).to_contain_text("(212 GB libres)")
                 expect(section).to_contain_text("(sin espacio suficiente)")
                 expect(section).to_contain_text("sudo aps-conecta disco")
-                section.get_by_text("Otro computador (SSH)").click()
-                for label, value in (
-                    ("Nombre o dirección", SSH["host"]),
-                    ("Usuario", SSH["user"]),
-                    ("Carpeta", f" {SSH['folder']} "),
-                ):
-                    section.get_by_label(label, exact=True).fill(value)
+                self.name_computer(section, f" {SSH['folder']} ")
                 self.assert_fits(page)
                 section.get_by_role("button", name="Probar y guardar").click()
                 expect(section).to_contain_text(f"Las anteriores siguen en {DISK}.")
                 expect(section).to_contain_text(REPOSITORY)
                 self.assertEqual([{"ssh": SSH}], self.changes())
-                page.get_by_role("listitem").filter(
-                    has_text=MOVED_BACKUP.format(REPOSITORY, DISK)
-                ).first.wait_for()
+                line = MOVED_BACKUP.format(REPOSITORY, DISK)
+                expect(
+                    page.get_by_role("listitem").filter(has_text=line)
+                ).to_have_count(changes)
                 self.assert_fits(page)
 
     def test_the_page_says_why_a_destination_is_refused_and_shows_the_key(self):
         for size in ({"width": 1280, "height": 900}, {"width": 390, "height": 844}):
             with self.subTest(size["width"]), self.stand_in(refusal=NO_COMPUTER):
-                page = self.open_place()
-                page.set_viewport_size(size)
-                section = page.locator("#aps-suite .backup")
+                page, section = self.open_backup(size)
                 section.get_by_role("button", name="Cambiar el destino").click()
-                section.get_by_text("Otro computador (SSH)").click()
-                for label, value in (
-                    ("Nombre o dirección", SSH["host"]),
-                    ("Usuario", SSH["user"]),
-                    ("Carpeta", SSH["folder"]),
-                ):
-                    section.get_by_label(label, exact=True).fill(value)
+                self.name_computer(section, SSH["folder"])
                 section.get_by_role("button", name="Probar y guardar").click()
                 section.get_by_text(NO_COMPUTER["refused"]).wait_for()
                 section.get_by_text(NO_COMPUTER["key"]).wait_for()
