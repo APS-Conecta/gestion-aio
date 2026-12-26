@@ -1270,7 +1270,11 @@ OFFICE_TEXTS = (
     "Recientes: Documento de texto",
     "Mis archivos",
     "Elige «Todo» para ver todos los archivos a los que tienes acceso",
+    "No hay archivos en Documento de texto",
 )
+OFFICE_FAILED = "No se pudieron cargar los archivos"
+# The Spanish texts of Nextcloud's own that aps/theme/texts.json replaces on purpose, since they read wrong (#576).
+WRONG_SPANISH = {"apps/office": {"Failed to load files", "No {category} found"}}
 RELEASED = "/tmp/theme"  # in the container: the theme as the image ships it
 RELEASE = "1.2.3"  # the Suite release the theme is built for
 # The theming keys as the install hands them to the suite app, with colours of the test's own.
@@ -1588,7 +1592,20 @@ class ThemeSeam(BrowserSeam):
                 if key in own and "Nextcloud" not in str(own[key])
             ]
             with self.subTest(folder):
-                self.assertEqual([], hidden)
+                self.assertEqual(WRONG_SPANISH.get(folder, set()), set(hidden))
+
+    def test_every_override_is_of_a_text_the_shipped_nextcloud_has(self):
+        """Nextcloud's own apps: their Spanish holds the text, or their code does. A dead one leaves aps/theme/texts.json."""
+        texts = json.loads((SUITE.parent / "theme/texts.json").read_text())
+        for folder in [f for f in texts if f.startswith("apps/")]:
+            own = json.loads(self.shell(f"cat {folder}/l10n/es.json"))["translations"]
+            missing = [key for key in texts[folder] if key not in own]
+            code = missing and self.shell(
+                f"find {folder} -name l10n -prune -o -type f"
+                " \\( -name '*.php' -o -name '*.js' -o -name '*.mjs' \\) -exec cat {} +"
+            )
+            with self.subTest(folder):
+                self.assertEqual([], [key for key in missing if key not in code])
 
     def test_the_new_file_menu_and_the_office_page_read_in_spanish(self):
         self.brand_step()
@@ -1610,6 +1627,10 @@ class ThemeSeam(BrowserSeam):
             shown = page.locator("main").inner_text().splitlines()
             with self.subTest("Oficina", language=language):
                 self.assertEqual([], [t for t in OFFICE_TEXTS if t not in shown], shown)
+            page.route("**/remote.php/dav/**", lambda route: route.fulfill(status=500))
+            page.reload()
+            with self.subTest("Oficina without its list", language=language):
+                expect(page.locator("main")).to_contain_text(OFFICE_FAILED)
 
     def test_everyones_personal_settings_link_the_source_code_and_its_licence(self):
         notice = (
