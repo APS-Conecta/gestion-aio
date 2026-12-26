@@ -6,8 +6,9 @@ a blank one and a Windows one that holds a file. The system disk and the files d
 when named by hand. The blank disk is erased after its name is typed, and AIO's next backup lands on it; from then on it
 is refused as the current backup disk. The Windows disk shows its file: with a wrong name typed the file stays, and with
 its own name the disk is erased and takes the backups, while the blank disk, still mounted, is refused. The copies in the
-Backup destination the Recovery sheet names, and those on the blank disk, are the same files as before. 95-reboot
-makes the next backup, on the disk that was Windows's, and finds it mounted after a reboot."""
+Backup destination the Recovery sheet names, and those on the blank disk, are the same files as before. 94-place-backups
+then changes the destination in the browser and leaves it on the disk that was Windows's, where 95-reboot makes the next
+backup, and finds it mounted after a reboot."""
 
 import os
 import sys
@@ -20,7 +21,7 @@ import recovery
 from browser import NIGHT, SHEET, aio_config, data_folder, machine
 from suite import MOUNTS
 
-from command import COMMAND, MASTER, expect, run, tell_qemu
+from command import COMMAND, MASTER, copies, expect, run, tell_qemu, until_back
 
 DISCO = f"{COMMAND} disco"
 QUESTION = (
@@ -63,14 +64,6 @@ def destination():
     return aio_config()["borg_backup_host_location"]
 
 
-def copies(folder):
-    """Every file of the copies in the folder, with its checksum."""
-    found = machine(f"sudo find {folder}/borg -type f -exec sha256sum {{}} + | sort")
-    if not found:
-        sys.exit(f"{folder} holds no copies")
-    return found
-
-
 def moved():
     """The backups' new folder, on a disk mounted for good."""
     folder = destination()
@@ -107,9 +100,7 @@ second = moved()
 machine(NIGHT)
 kept = copies(second)
 print(f"AIO's backup landed on the disk that was blank, in {second}")
-machine(  # the suite answers again before the next check asks for it
-    f"timeout 600 sh -c 'until echo n | {COMMAND} > /dev/null; do sleep 10; done'"
-)
+until_back()
 refused(blank, "Guarda las copias de seguridad actuales.")
 
 expect(*run(DISCO, f"{windows}\n{blank}\n"), 1, FILE, "No se cambió nada.")

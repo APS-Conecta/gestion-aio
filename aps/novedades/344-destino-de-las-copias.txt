@@ -1,0 +1,1 @@
+Administración: En «Administración de la suite» ves dónde se guardan las copias de seguridad, cuándo se hizo la última y si falló. Ahí mismo cambias el destino a la carpeta de este servidor, a un disco de copias ya preparado o a otro computador por SSH: la suite lo prueba antes de guardarlo, y las copias anteriores quedan donde estaban.
