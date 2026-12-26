@@ -5,6 +5,7 @@
 <!-- «Administración de la suite»: one component per section, in order. A section that changes something emits
   «changed» once the change is recorded, and the history shows it. -->
 <template>
+	<AccountsSection v-if="review" @changed="$refs.history.load()" />
 	<UpdatesSection @changed="$refs.history.load()" />
 	<NightWindowSection @changed="$refs.history.load()" />
 	<BackupSection @changed="$refs.history.load()" />
@@ -13,6 +14,8 @@
 </template>
 
 <script>
+import { loadState } from '@nextcloud/initial-state'
+import AccountsSection from './AccountsSection.vue'
 import AppsSection from './AppsSection.vue'
 import BackupSection from './BackupSection.vue'
 import HistorySection from './HistorySection.vue'
@@ -21,6 +24,9 @@ import UpdatesSection from './UpdatesSection.vue'
 
 export default {
 	name: 'App',
-	components: { AppsSection, BackupSection, HistorySection, NightWindowSection, UpdatesSection },
+	components: { AccountsSection, AppsSection, BackupSection, HistorySection, NightWindowSection, UpdatesSection },
+	data() {
+		return { review: loadState('aps_suite', 'review') }
+	},
 }
 </script>
