@@ -86,7 +86,6 @@ Un pull request que cambia el arranque, el Provisionador, las imágenes o la pá
 ## Documentación
 
 - [gestion-aio](https://aps-conecta.github.io/documentation/desarrollo/gestion-aio.html): la página del repositorio en el sitio.
-- [AIO, para desarrollo](https://aps-conecta.github.io/documentation/desarrollo/aio.html): cómo se mantiene el fork.
 - [Arquitectura](https://aps-conecta.github.io/documentation/administracion/arquitectura.html)
 - [Usuarios y grupos](https://aps-conecta.github.io/documentation/administracion/usuarios-y-grupos/index.html)
 - [Oficina](https://aps-conecta.github.io/documentation/administracion/oficina/index.html)
