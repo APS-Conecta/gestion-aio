@@ -206,10 +206,6 @@ GITHUB_LIMITED = (
     "GitHub limitó las consultas de este servidor al pedir {}. Presiona «Reintentar» en una hora; si "
     "vuelve a ocurrir, contacta a APS Conecta."
 )
-SEED_FAILED = (
-    "Nextcloud no pudo recibir las páginas de la Intranet. Presiona «Reintentar»; si vuelve a ocurrir, "
-    "contacta a APS Conecta."
-)
 GROUP_ADMIN_FAILED = (
     "Nextcloud no pudo revisar ni asignar los administradores de grupo de las cuentas de cargo. "
     "Presiona «Reintentar»; si vuelve a ocurrir, contacta a APS Conecta."
@@ -631,27 +627,6 @@ php /var/www/html/occ --no-ansi user:info "$1" > /dev/null 2>&1 && exit 0
 OC_PASS=$(cat)
 export OC_PASS
 php /var/www/html/occ --no-ansi --no-interaction user:add --password-from-env --display-name="$2" "$1" > /dev/null
-"""
-
-
-# In the Nextcloud container, the group folder $1's missing files, from the JSON object on stdin that holds each file's
-# text by its path in the group folder; whatever the folder holds stays. Groupfolders then scans the folder, so
-# Nextcloud lists what was added.
-SEED = r"""
-set -eu
-files="$(php /var/www/html/occ --no-ansi config:system:get datadirectory)/__groupfolders/$1/files"
-php -r '
-foreach (json_decode(stream_get_contents(STDIN), true, 3, JSON_THROW_ON_ERROR) as $path => $text) {
-    $target = $argv[1] . "/" . $path;
-    $folder = dirname($target);
-    if (in_array("..", explode("/", $path), true) || !(is_dir($folder) || mkdir($folder, 0755, true))) {
-        exit(1);
-    }
-    if (!file_exists($target) && file_put_contents($target, $text) === false) {
-        exit(1);
-    }
-}' -- "$files"
-php /var/www/html/occ --no-ansi groupfolders:scan "$1" > /dev/null
 """
 
 
@@ -1114,16 +1089,6 @@ class Suite:
             self.execute(
                 NEXTCLOUD, ("php", "-r", GROUP_ADMINS), failed=GROUP_ADMIN_FAILED
             )
-        )
-
-    def seed(self, folder, files):
-        """The group folder holds each of the files it does not hold yet: their text by their path in it. What it holds
-        stays as staff left it."""
-        self.execute(
-            NEXTCLOUD,
-            ("sh", "-c", SEED, "sh", str(folder)),
-            json.dumps(files),
-            SEED_FAILED,
         )
 
     def secrets(self):
@@ -2109,7 +2074,7 @@ class FakeSuite:
             "admin": {"name": "admin", "members": {"admin"}}
         }  # each group, by its id: its name and members
         self.sub_admins = {}  # each group admin's groups, by its username: Nextcloud's sub-admins
-        self.group_folders = {}  # by id: each group folder's mount point, its groups' permissions and its seeded files
+        self.group_folders = {}  # by id: each group folder's mount point and its groups' permissions
         self.intravox_provisioned = (
             False  # whether IntraVox's setup ran to the end once
         )
@@ -2658,8 +2623,8 @@ class FakeSuite:
         }
 
     def _teams(self, command, *args, stdin=""):
-        """occ's groups, Groupfolders' folders and IntraVox's setup, as the «Equipos» steps run them. An app's commands
-        fail while it is not enabled, as occ does not know them then."""
+        """occ's groups, Groupfolders' folders and IntraVox's setup and site command, as the «Equipos» steps run them.
+        An app's commands fail while it is not enabled, as occ does not know them then."""
         failed = Unreachable(OCC_FAILED.format(" ".join((command, *args))))
         app = command.split(":")[0]
         if app != "group" and not self._on(app):
@@ -2718,18 +2683,6 @@ class FakeSuite:
             ):  # once provisioned, a folder's groups are the administrator's
                 self.group_folders[mounts[mount]]["groups"].update(self.INTRAVOX_GRANTS)
             self.intravox_provisioned = True
-        elif (command, args) == (
-            "intravox:reindex",
-            (),
-        ):  # as Nextcloud's admin, whom the admin group's grant lets read
-            mount = self.apps[app].get("groupfolder_name", "IntraVox")
-            if (
-                not self.group_folders.get(mounts.get(mount), {})
-                .get("groups", {})
-                .get("admin", 0)
-                & 1
-            ):
-                raise failed
         elif (command, args) == ("intravox:site", ("/dev/stdin",)):
             # as Nextcloud's admin, whom the admin group's grant lets write
             mount = self.apps[app].get("groupfolder_name", "IntraVox")
@@ -2797,7 +2750,7 @@ class FakeSuite:
         id_ = (
             max(self.group_folders, default=0) + 1
         )  # as Groupfolders numbers them: a deleted folder's id stays unused
-        self.group_folders[id_] = {"mount": mount, "groups": groups, "files": {}}
+        self.group_folders[id_] = {"mount": mount, "groups": groups}
         return id_
 
     def add_user(self, user, name, password):
@@ -2817,9 +2770,3 @@ class FakeSuite:
     def group_admins(self):
         self._outage_guard("nextcloud")
         return {user: sorted(groups) for user, groups in self.sub_admins.items()}
-
-    def seed(self, folder, files):
-        self._outage_guard("nextcloud")
-        held = self.group_folders[folder]["files"]
-        for path, text in files.items():
-            held.setdefault(path, text)
