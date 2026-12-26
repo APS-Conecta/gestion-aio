@@ -4,7 +4,7 @@
 # The name's address record holds the server's inside address and follows a change: the address container is
 # running, the host has no address timer, and the claim's credential is in no log of the containers that hold it.
 # Restarted here, the container publishes the new address through the name service at
-# once, and apsconecta.cl's own nameserver answers it. From inside the suite's containers, HTTPS to the name reaches
+# once, and apsconecta.cl's own nameserver answers it. Stopped, «Vista general» warns an administrator. From inside the suite's containers, HTTPS to the name reaches
 # the suite even while the host drops what its containers send it.
 set -euo pipefail
 name="$("$MACHINE" 'sudo docker exec nextcloud-aio-mastercontainer cat /mnt/docker-aio-config/data/configuration.json' | jq -r '.domain // empty')"
@@ -65,6 +65,13 @@ ip address del "$1/24" dev "$dev"
 BACK
 update
 record "$ADDRESS"
+"$MACHINE" 'sudo docker stop nextcloud-aio-address > /dev/null'
+# setupchecks fails when any of Nextcloud's own checks warns
+told="$("$MACHINE" 'sudo docker exec --user www-data nextcloud-aio-nextcloud php occ setupchecks --output=json || true' \
+  | jq -r '.system["OCA\\ApsSuite\\SetupChecks\\Address"] | .severity + ": " + .description')"
+"$MACHINE" 'sudo docker start nextcloud-aio-address > /dev/null'
+[[ "$told" == "warning: "* ]] || { echo "«Vista general» says of a stopped address container: $told" >&2; exit 1; }
+echo "with the address container stopped, «Vista general» gives a $told"
 
 # A test build's certificate verifies against the staging roots, handed to Nextcloud's container here; a release's
 # against the container's own system roots.
