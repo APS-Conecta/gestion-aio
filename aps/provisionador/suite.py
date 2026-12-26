@@ -1643,9 +1643,11 @@ class Suite:
 
     def backup_settings(self):
         """Where AIO's nightly backup goes, a folder or a remote repository, and at what time (UTC), as AIO holds
-        them."""
+        them; no time without a daily backup, which has no file."""
         config = json.loads(self.mastercontainer("cat", AIO_CONFIG))
-        time = self.mastercontainer("cat", AIO_BACKUP_TIME).splitlines()
+        time = self.mastercontainer(
+            "sh", "-c", f"[ ! -e {AIO_BACKUP_TIME} ] || cat {AIO_BACKUP_TIME}"
+        ).splitlines()
         return config.get("borg_backup_host_location") or config.get(
             "borg_remote_repo"
         ), time[0] if time else None

@@ -57,20 +57,25 @@ readonly class ApsSuiteController {
         $change = json_decode($body, true);
         $name = is_array($change) && count($change) === 1 ? array_key_first($change) : null;
         $changed = match ($name) {
-            'automatic_updates' => $this->SetAutomaticUpdates($change[$name]),
+            'automatic_updates' => is_bool($change[$name]) && $this->SetDailyBackup($this->configurationManager->getDailyBackupTime(), $change[$name]),
+            'daily_backup_time' => $this->IsNewTime($change[$name]) && $this->SetDailyBackup($change[$name], $this->configurationManager->areAutomaticUpdatesEnabled()),
             default => false,
         };
         return $changed ? $this->ReadSettings($token) : false;
     }
 
-    /** AIO's switch for automatic updates, kept beside the backup's time: without a daily backup there is none. */
-    private function SetAutomaticUpdates(mixed $on) : bool {
-        $time = $this->configurationManager->getDailyBackupTime();
-        if (!is_bool($on) || $time === '') {
+    /** HH:MM in UTC. None while the night runs: a new time restarts cron.sh, which would begin the night a second time. */
+    private function IsNewTime(mixed $time) : bool {
+        return is_string($time) && preg_match('/^([01]\d|2[0-3]):[0-5]\d$/D', $time) === 1 && !$this->configurationManager->isDailyBackupRunning();
+    }
+
+    /** AIO keeps the backup's time and its switch for automatic updates together: without a daily backup there is neither. */
+    private function SetDailyBackup(string $time, bool $updates) : bool {
+        if ($this->configurationManager->getDailyBackupTime() === '') {
             return false;
         }
         $successNotification = (explode("\n", (string)file_get_contents(DataConst::GetDailyBackupTimeFile()))[2] ?? '') !== 'successNotificationsAreNotEnabled';
-        $this->configurationManager->setDailyBackupTime($time, $on, $successNotification);
+        $this->configurationManager->setDailyBackupTime($time, $updates, $successNotification);
         return true;
     }
 

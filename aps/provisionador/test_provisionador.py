@@ -9224,14 +9224,16 @@ class FilesDiskUpgrade(UpgradeTest):
 
 
 class BackupUpgrade(UpgradeTest):
-    """An upgrade keeps where AIO's nightly backup goes, as AIO holds it now: after «Listo» AIO's page owns the
-    destination, which an administrator may have changed there. The upgrade sets only the time, the success
-    notification and the automatic updates: it neither tests nor mounts that destination, and AIO's repository stays."""
+    """An upgrade keeps where AIO's nightly backup goes and its time, as AIO holds them now: after «Listo» an
+    administrator may have changed the destination on AIO's page and moved the ventana nocturna. The upgrade sets only
+    the success notification and the automatic updates: it neither tests nor mounts that destination, and AIO's
+    repository stays."""
 
     SSH = "ssh://copias@nas.cesfam.local:2222/volume1/aio"
 
     def changed_on_aios_page(self, destination):
-        """After «Listo», an administrator moved the backup on AIO's page, and AIO's backup ran there once."""
+        """After «Listo», an administrator moved the backup on AIO's page and the ventana nocturna to 03:30 UTC, and
+        AIO's backup ran there once."""
         self.suite.backup, self.suite.repository = (destination, "03:30"), destination
 
     def test_a_destination_changed_on_aios_page_to_another_folder_is_kept_untested(
@@ -9245,7 +9247,7 @@ class BackupUpgrade(UpgradeTest):
         self.upgraded()
         self.assertEqual(
             (self.suite.backup, self.suite.repository),
-            (("/mnt/usb/copias-aio", "06:00"), "/mnt/usb/copias-aio"),
+            (("/mnt/usb/copias-aio", "03:30"), "/mnt/usb/copias-aio"),
         )
         self.assertNotIn("/mnt/usb/copias-aio", self.suite.tested)
         self.assertIn(
@@ -9263,7 +9265,7 @@ class BackupUpgrade(UpgradeTest):
         )
         self.upgraded()
         self.assertEqual(
-            (self.suite.backup, self.suite.repository), ((self.SSH, "06:00"), self.SSH)
+            (self.suite.backup, self.suite.repository), ((self.SSH, "03:30"), self.SSH)
         )
         self.assertNotIn(self.SSH, self.suite.tested)
 
@@ -9277,7 +9279,7 @@ class BackupUpgrade(UpgradeTest):
         self.upgraded()
         self.assertEqual(
             (self.suite.mounts, self.suite.backup),
-            ([("usb", "/mnt/aps-conecta/usb")], ("/srv/copias-aio", "06:00")),
+            ([("usb", "/mnt/aps-conecta/usb")], ("/srv/copias-aio", "03:30")),
         )
 
     def reopened(self):
@@ -9304,7 +9306,7 @@ class BackupUpgrade(UpgradeTest):
         self.assertEqual(status, 409, body)
         self.assertIn("se cambia en la página de AIO", body["error"])
         self.until("done")
-        self.assertEqual(self.suite.backup, ("/mnt/usb/copias-aio", "06:00"))
+        self.assertEqual(self.suite.backup, ("/mnt/usb/copias-aio", "03:30"))
 
     def test_a_one_disk_server_s_kept_backup_still_warns_that_it_shares_the_files_disk(
         self,
