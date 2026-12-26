@@ -5,7 +5,7 @@
 wizard to «Listo»: «Equipos» as 17-install fills it, the staff's files on the second disk, the backup on the runner
 over SSH, and every optional app and «IA» left off. AIO keeps the staff's files on the second disk; a staff member saves
 a file in their own files at the suite's name; AIO's backup runs, as its nightly job would, and leaves an archive in the
-runner's repository. What the second server needs stays on the runner (notes.py), its secrets in run.sh."""
+runner's repository. What the later servers need stays on the runner (notes.py), its secrets in run.sh."""
 
 import os
 import sys
@@ -19,8 +19,8 @@ import notes
 from browser import (
     NIGHT,
     aio_config,
-    aio_file,
     as_person_when_up,
+    backup_archives,
     data_folder,
     files_folder,
     first_password,
@@ -84,12 +84,7 @@ print(
     f"running AIO's backup to {repository}, as its nightly job does, then starting the suite again"
 )
 machine(NIGHT)
-# AIO's archive list, written after each borg run: "<date>_<time>-nextcloud-aio,<when>" per suite archive
-archives = [
-    line.split(",")[0]
-    for line in aio_file("backup_archives.list").splitlines()
-    if "-nextcloud-aio," in line
-]
+archives = backup_archives()
 if not archives:
     sys.exit(f"AIO's backup to {repository} left no archive")
 notes.keep(
@@ -103,5 +98,5 @@ notes.keep(
     }
 )
 print(
-    f"AIO's backup left the archive {archives[-1]} in {repository}; the notes for the second server stay on the runner"
+    f"AIO's backup left the archive {archives[-1]} in {repository}; the notes for the later servers stay on the runner"
 )

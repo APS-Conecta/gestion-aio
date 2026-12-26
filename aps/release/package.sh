@@ -12,18 +12,18 @@
 #   gestion-aio-<tag>-install.sh      the same bootstrap under its versioned name
 #   SHA256SUMS                        checksums of the three
 # Usage: package.sh <tag> <mastercontainer image@digest> <nextcloud image@digest> <caddy image@digest>
-#                   <speech image@digest> <borgbackup image@digest> <address image@digest> <out-dir>
+#                   <speech image@digest> <reader image@digest> <borgbackup image@digest> <address image@digest> <out-dir>
 set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
-[ "$#" -eq 8 ] || { echo "usage: $0 <tag> <mastercontainer-ref> <nextcloud-ref> <caddy-ref> <speech-ref> <borgbackup-ref> <address-ref> <out-dir>" >&2; exit 2; }
-tag=$1 mastercontainer=$2 nextcloud=$3 caddy=$4 speech=$5 borgbackup=$6 address=$7 out=$8
+[ "$#" -eq 9 ] || { echo "usage: $0 <tag> <mastercontainer-ref> <nextcloud-ref> <caddy-ref> <speech-ref> <reader-ref> <borgbackup-ref> <address-ref> <out-dir>" >&2; exit 2; }
+tag=$1 mastercontainer=$2 nextcloud=$3 caddy=$4 speech=$5 reader=$6 borgbackup=$7 address=$8 out=$9
 bundle="gestion-aio-$tag.tar.gz"
 
 stage="$(mktemp -d)"
 trap 'rm -rf "$stage"' EXIT
 printf '%s\n' "$tag" > "$stage/VERSION"
 {
-  printf '%s\n' "$mastercontainer" "$nextcloud" "$caddy" "$speech" "$borgbackup" "$address"
+  printf '%s\n' "$mastercontainer" "$nextcloud" "$caddy" "$speech" "$reader" "$borgbackup" "$address"
   jq -r '.aio_services_v1[] | select(.image_tag | startswith("sha256:")) | "\(.image)@\(.image_tag)"' php/containers.json
 } > "$stage/images.lock"
 # The one choice between test builds and releases: a test build claims names under ci.gestion.apsconecta.cl from
@@ -48,7 +48,7 @@ mkdir -p "$out"
 tar --sort=name --owner=0 --group=0 --numeric-owner --mtime=@0 --exclude='test_*.py' -czf "$out/$bundle" \
   -C "$stage" VERSION images.lock services.json "${trusted[@]}" \
   -C "$PWD/aps" bootstrap/install.sh bootstrap/mastercontainer.sh command/launcher.sh provisionador deis brand \
-  suite/lib/groups.json
+  suite/appinfo/info.xml suite/lib/groups.json
 sha="$(sha256sum "$out/$bundle" | cut -d ' ' -f 1)"
 sed -e "s|^RELEASE_TAG=\"\"$|RELEASE_TAG=\"$tag\"|" \
     -e "s|^BUNDLE_SHA256=\"\"$|BUNDLE_SHA256=\"$sha\"|" aps/bootstrap/install.sh > "$out/install.sh"

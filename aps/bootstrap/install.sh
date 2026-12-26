@@ -255,6 +255,26 @@ remove_timers() {
   systemctl daemon-reload
 }
 
+# At each boot, «IA» changes a Model that only a graphics card the server lost could hold. Not started here: the
+# install's own «IA» step chooses the Model.
+enable_model_check() {
+  cat > /etc/systemd/system/aps-model.service <<EOF
+[Unit]
+Description=APS Conecta Gestión: al iniciar el servidor, deja a «IA» con un modelo que puede correr
+After=network-online.target docker.service
+Wants=network-online.target
+
+[Service]
+ExecStart=/usr/bin/python3 $INSTALL_DIR/provisionador/provisionador.py fit-model
+
+[Install]
+WantedBy=multi-user.target
+EOF
+  systemctl daemon-reload
+  systemctl enable aps-model.service >/dev/null 2>&1 \
+    || die "no se pudo activar la revisión del modelo de «IA» al iniciar el servidor. Revisa: systemctl status aps-model"
+}
+
 # «sudo aps-conecta», the repair command: the launcher alone stays on the server; what it runs ships in the
 # mastercontainer's image.
 install_command() {
@@ -299,6 +319,7 @@ main() {
   fi
   start_provisionador
   remove_timers
+  enable_model_check
   install_command
   print_link
 }

@@ -11,7 +11,7 @@ import teams
 from suite import Unreachable
 
 import brand
-from steps import components, local_ai
+from steps import components, folders, local_ai
 
 NAME = "Pasos de la suite"
 NEEDS = ("start",)
@@ -23,6 +23,10 @@ DISABLED = (
 OFF = (
     "AIO desactivó la búsqueda de texto completo porque su contenedor no respondió a tiempo cuando se inició "
     "Nextcloud. Contacta a APS Conecta."
+)
+NO_TEAMS = (
+    "La copia restaurada no dice qué equipos tiene el establecimiento: la hizo una versión que este asistente no "
+    "puede continuar. Contacta a APS Conecta."
 )
 
 
@@ -58,8 +62,9 @@ def answers(context):
             },
             ensure_ascii=False,
         ),
-        # A server reaches «Listo», which an upgrade starts from, only with its first index built.
-        **({"search_index": "built"} if context.upgrade else {}),
+        # A server reaches «Listo», which an upgrade starts from and a copy is made after, only with its first index
+        # built; the copy holds the index.
+        **({"search_index": "built"} if context.upgrade or context.restored else {}),
         # Only an upgraded server holds the apps AIO's own start added; a restored one keeps those its copy brought.
         **({"startup_apps": "remove"} if context.upgrade else {}),
     }
@@ -67,6 +72,25 @@ def answers(context):
 
 def run(context):
     suite = context.suite
+    if context.restored and not context.upgrade:
+        # «Equipos» did not ask for them: the copy brought them, as this step of the old server wrote them, or, from a
+        # release without the Suite app, by their folders alone.
+        held = json.loads(
+            suite.occ("config:app:get", "aps_suite", "teams", "--default-value=null")
+        )
+        if held is None:
+            # A copy without Groupfolders has none: the suite app's steps, which bring it, run below.
+            on = "groupfolders" in apps.enabled(suite)
+            held = teams.of_folders(folders.listed(suite)) if on else []
+            if not held:
+                return [NO_TEAMS]
+        context.adopt(
+            [
+                {key: value for key, value in team.items() if key != "group"}
+                for team in held
+            ],
+            apps.enabled(suite) & apps.OPTIONAL,
+        )
     for key, value in answers(context).items():
         suite.occ("config:app:set", "aps_suite", key, f"--value={value}")
     # The end-of-install check alone names a search AIO switched off: the steps that need the groups do not wait for it.

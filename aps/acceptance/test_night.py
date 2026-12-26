@@ -17,6 +17,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 MASTER = Path(__file__).resolve().parents[2] / "Containers/mastercontainer"
+MASTER_NAME = "nextcloud-aio-mastercontainer"
 SUITE = ("caddy", "apache", "nextcloud", "database", "redis", "whiteboard")
 FACTS = "domain=cesfam.example\n" + "".join(
     f"container=nextcloud-aio-{name}\n" for name in SUITE
@@ -69,6 +70,7 @@ echo "$1" >> "$WAITED"
 """
 # Each PHP step by name, with what the notice is told and whether the night's lock file is there; in $PAGE, with what the
 # maintenance page reads then; in $FREE, each step at which another could take the lock of the suite's stops and starts.
+# The channel's digest is the server's to say, unless OFFLINE.
 # WATCHTOWER=1 ends the script at the mastercontainer's update, as its recreation does, and
 # DIES at the step it names.
 SU_EXEC = """#!/bin/sh
@@ -76,6 +78,7 @@ shift
 [ "$1" = php ] || exec "$@"
 step="$(basename "$2" .php)"
 [ "$step" != facts ] || { printf %s "$FACTS"; exit; }
+[ "$step" != ChannelDigest ] || { [ -z "$OFFLINE" ] || exit 1; exec python3 -IS "$SERVER" channel "$3:$4"; }
 ! flock -n "$LOCK" true || echo "$step" >> "$FREE"
 echo "$step $(sed 's/.*"state":"//; s/".*//' "$FRONT_DATA/aps-night.json" 2> /dev/null)" >> "$PAGE"
 lock=unlocked; [ ! -e "$CONFIG/data/daily_backup_running" ] || lock=locked
@@ -97,6 +100,7 @@ file = Path(os.environ["STATE"])
 state = json.loads(file.read_text())
 containers, images = state["containers"], state["images"]
 args = sys.argv[1:]
+digest = lambda image: image.replace("master", "served")  # the registry's, not the image's id
 option = lambda name: args[args.index(name) + 1] if name in args else ""
 
 
@@ -160,6 +164,9 @@ MASTER = "nextcloud-aio-mastercontainer"
 MASTER_REF = "ghcr.io/ours/mastercontainer:stable"
 if args[0] == "step":
     step(args[1])
+elif args[0] == "channel":
+    ref, image = state["releases"][state["channel"]][MASTER]
+    print(digest(image) if args[1] == ref else sys.exit(f"no such tag: {args[1]}"))
 elif args[0] == "ps":
     wanted = option("--filter").removeprefix("name=")
     for name, each in containers.items():
@@ -170,7 +177,8 @@ elif args[:2] == ["container", "inspect"]:
         print(shown(option("--format"), container(name[name.index("sha256:") + 7 :] if "sha256:" in name else name)))
 elif args[:2] == ["image", "inspect"]:
     label = 'index .Config.Labels "org.opencontainers.image.version"'
-    print(shown(option("--format"), {label: images[args[-1]]["version"]}))
+    digests = f"[{MASTER_REF.rpartition(':')[0]}@{digest(args[-1])}]"
+    print(shown(option("--format"), {label: images[args[-1]]["version"], ".RepoDigests": digests}))
 elif args[:2] == ["image", "ls"]:
     for image, each in images.items():
         if option("--filter") and not each["labelled"]:
@@ -225,6 +233,7 @@ class Job(unittest.TestCase):
                 .replace("/mnt/docker-aio-config", str(self.config))
                 .replace("/mnt/suite-caddy", str(self.front))
                 .replace("source /", f"source {self.root}/")
+                .replace("bash /", f"bash {self.root}/")
             )
         self.journal = self.root / "journal"
         self.waited = self.root / "waited"
@@ -274,6 +283,7 @@ class Job(unittest.TestCase):
                     "ROOM": "50",
                     "UNWRITTEN": "0",
                     "UNLISTED": "",
+                    "OFFLINE": "",
                     "LOCK": str(self.start_lock),
                     "FREE": str(self.free),
                     "ON_HOST": str(self.on_host),
@@ -291,6 +301,22 @@ class Job(unittest.TestCase):
             )
         self.said = self.output.read_text()
         return self.journal.read_text().splitlines()
+
+    def between_nights(self, **env):
+        """cron.sh's first two looks between nights: at its first wait the page's state appears, unless NO_STATE, and
+        BY_HAND a night's lock file; its second one ends the run."""
+        (self.config / "data/daily_backup_time").write_text("never\n")
+        self.lock.unlink(missing_ok=True)
+        self.state.unlink(missing_ok=True)
+        (self.root / "sleep").write_text(
+            """#!/bin/sh
+[ ! -s "$WAITED" ] || { kill "$PPID"; exit; }
+echo "$1" >> "$WAITED"
+[ -n "$NO_STATE" ] || echo '{"state":"failed","since":1}' > "$FRONT_DATA/aps-night.json"
+[ -z "$BY_HAND" ] || touch "$CONFIG/data/daily_backup_running"
+"""
+        )
+        return self.night(script="cron.sh", **env)
 
     def steps(self, journal):
         return [line.split()[0] for line in journal]
@@ -719,25 +745,53 @@ class Night(Job):
                 self.assertFalse(self.state.exists())
 
     def test_between_nights_the_page_loses_its_state_once_the_suite_answers(self):
-        (self.config / "data/daily_backup_time").write_text("never\n")
-        # cron.sh's first wait is when the state, and by hand a night's lock file, appear; its second one ends the test.
-        (self.root / "sleep").write_text(
-            """#!/bin/sh
-[ ! -s "$WAITED" ] || { kill "$PPID"; exit; }
-echo "$1" >> "$WAITED"
-echo '{"state":"failed","since":1}' > "$FRONT_DATA/aps-night.json"
-[ -z "$BY_HAND" ] || touch "$CONFIG/data/daily_backup_running"
-"""
-        )
         for name, env, kept in (
             ("the suite is still down", {"BACK_AT": "1"}, True),
             ("a night run by hand", {"BACK_AT": "0", "BY_HAND": "1"}, True),
             ("somebody repaired it", {"BACK_AT": "0"}, False),
         ):
             with self.subTest(name):
-                self.lock.unlink(missing_ok=True)
-                self.assertEqual(self.night(script="cron.sh", **env), [])
+                self.assertEqual(self.between_nights(**env), [])
                 self.assertEqual(self.state.exists(), kept)
+
+    def test_the_night_follows_the_pause_as_it_stands_when_it_begins(self):
+        """cron.sh waits up to a day for the night: a pause or its end chosen meanwhile counts that same night. With the
+        daily backup turned off meanwhile, which removes AIO's switch, the night still copies and updates nothing."""
+        switch = self.config / "data/daily_backup_time"
+        # cron.sh's first wait is when the administrator changes AIO's switch and the night's hour comes; its last ends
+        # the test.
+        (self.root / "sleep").write_text(
+            """#!/bin/sh
+[ "$1" != 60 ] || { kill "$PPID"; exit; }
+if [ ! -s "$WAITED" ]; then
+  touch "$CONFIG/now"
+  printf 'never\\n%s\\n' "$CHOSEN" > "$CONFIG/data/daily_backup_time"
+  [ "$CHOSEN" != off ] || rm "$CONFIG/data/daily_backup_time"
+fi
+echo "$1" >> "$WAITED"
+"""
+        )
+        (self.root / "date").write_text(
+            """#!/bin/sh
+[ "$*" != "+%H:%M" ] || [ ! -e "$CONFIG/now" ] || { echo never; exit; }
+PATH=/usr/bin:/bin exec date "$@"
+"""
+        )
+        (self.root / "date").chmod(0o755)
+        paused, on = "automaticUpdatesAreNotEnabled", ""
+        for name, before, chosen, updates in (
+            ("paused in the day", on, paused, False),
+            ("resumed in the day", paused, on, True),
+            ("paused, daily backup turned off in the day", paused, "off", False),
+        ):
+            with self.subTest(name):
+                (self.config / "now").unlink(missing_ok=True)
+                switch.write_text(f"never\n{before}\n")
+                steps = self.steps(self.night(script="cron.sh", CHOSEN=chosen))
+                self.assertIn("CreateBackup", steps)
+                self.assertEqual("UpdateMastercontainer" in steps, updates)
+                self.assertEqual("StartAndUpdateContainers" in steps, updates)
+                self.assertEqual("StartContainers" in steps, not updates)
 
 
 def release(number, database=1):
@@ -918,6 +972,31 @@ class ReleaseBefore(Job):
         self.assert_remembers("v2", self.V2, 2)
         self.assert_server_has(self.V3, before=self.V2)
 
+    def test_between_nights_an_update_the_suite_recovered_from_ends(self):
+        self.update("v2", BACK_AT="9")
+        self.assert_remembers("v1", self.V1, 1, updating="yes")
+        unfinished = self.record.read_text()
+        ended = unfinished.replace("updating=yes\n", "")
+        old = json.loads(self.server.read_text())["containers"]
+        for name in set(self.V1) - {MASTER_NAME}:
+            ref, image = self.V1[name]
+            old[name] = {"ref": ref, "id": image, "running": True}
+        for case, server, env, left in (
+            ("the suite does not answer", {}, {"BACK_AT": "1"}, unfinished),
+            ("a night run by hand", {}, {"BY_HAND": "1"}, unfinished),
+            ("it never left the old images", {"containers": old}, {}, unfinished),
+            ("the page has its state", {}, {}, ended),
+            ("the page has no state", {}, {"NO_STATE": "1"}, ended),
+        ):
+            with self.subTest(case):
+                kept = self.server.read_text()
+                self.write_server(**server)
+                self.record.write_text(unfinished)
+                # it answers from the first wait on, when a night run by hand has its lock file
+                self.between_nights(**{"BACK_AT": "0", "SLOW": "1", **env})
+                self.assertEqual(self.record.read_text(), left, self.said)
+                self.server.write_text(kept)
+
     def test_a_record_that_cannot_be_written_leaves_the_one_there_is(self):
         self.update("v2")
         for failure in ({"UNWRITTEN": "1"}, {"UNLISTED": "1"}):
@@ -927,6 +1006,89 @@ class ReleaseBefore(Job):
                 self.assert_server_has(self.V2, before=self.V1)
                 self.assertIn("could not be noted", self.said)
                 self.assertIn("Daily backup script has finished", self.said)
+
+    # The release marked as failed on this server, by its digest in the registry, as the repair command writes it.
+
+    FAILED = f"sha256:{'served2':0<64}"
+    HELD = (
+        "CreateBackup locked failed= held=failed-release",
+        "StartContainers locked failed= held=failed-release",
+        "BackupNotification unlocked failed= held=failed-release",
+    )
+
+    def mark_failed(self):
+        self.mark = self.config / "release-before/failed"
+        self.mark.parent.mkdir()
+        self.mark.write_text(f"{self.FAILED}\n")
+
+    def assert_marked(self):
+        self.assertEqual(self.mark.read_text(), f"{self.FAILED}\n")
+
+    def test_a_release_that_failed_here_is_skipped_until_the_channel_names_another(
+        self,
+    ):
+        self.mark_failed()
+        for night in (1, 2):
+            self.assertEqual(self.night(), list(self.HELD))
+            self.assertIn("failed on this server", self.said)
+            self.assert_marked()
+            self.assert_remembers("v1", self.V1, night)
+            self.assert_server_has(self.V1)
+        self.update("v3")
+        self.assertFalse(self.mark.exists())
+        self.assert_remembers("v1", self.V1, 3)
+        self.assert_server_has(self.V3, before=self.V1)
+
+    def test_a_server_that_starts_again_half_way_still_skips_the_failed_release(self):
+        self.mark_failed()
+        self.night(DIES="StartContainers")
+        self.assertEqual(self.night(), list(self.HELD[1:]))
+        self.assert_marked()
+
+    def test_a_channel_that_cannot_be_read_may_still_name_the_failed_release(self):
+        self.mark_failed()
+        self.write_server(channel="v3")
+        self.assertEqual(self.night(OFFLINE="1"), list(self.HELD))
+        self.assert_marked()
+
+    def test_a_channel_back_on_the_release_the_server_runs_leaves_the_mark(self):
+        self.mark_failed()
+        self.write_server(channel="v1")
+        self.assertEqual(self.night()[-1], "BackupNotification unlocked failed= held=")
+        self.assert_server_has(self.V1)
+        self.assert_marked()
+        self.write_server(channel="v2")
+        self.assertEqual(self.night(), list(self.HELD))
+
+    def test_with_updates_paused_nothing_is_held_and_the_mark_stays(self):
+        self.mark_failed()
+        self.assertEqual(
+            self.night(updates=False)[-1],
+            "BackupNotification unlocked failed= held=",
+        )
+        self.assert_marked()
+
+    def test_a_failed_backup_with_the_failed_release_keeps_the_apps_updates_off(self):
+        self.mark_failed()
+        self.assertEqual(
+            self.night(BORG_EXIT="1"),
+            [
+                "CreateBackup locked failed= held=failed-release",
+                "StartContainers unlocked failed=1 held=failed-release",
+                "BackupNotification unlocked failed=1 held=failed-release",
+            ],
+        )
+
+    def test_no_night_runs_while_the_command_goes_back_from_the_running_release(self):
+        going = self.config / "release-before/going-back"
+        going.parent.mkdir()
+        going.write_text(f"step=restoring\nfrom={self.V1[MASTER_NAME][1]}\n")
+        self.lock.touch()
+        self.assertEqual(self.night(), [])
+        self.assertIn("The server is going back", self.said)
+        self.assertFalse(self.lock.exists())
+        going.write_text("step=returning\nfrom=sha256:other\n")
+        self.assertIn("CreateBackup", self.steps(self.night()))
 
     def test_a_disk_with_little_room_loses_the_release_before_ahead_of_the_backup(self):
         self.update("v2")

@@ -1,0 +1,2 @@
+Novedades: El buscador de arriba encuentra los documentos de las carpetas de tu equipo por lo que dicen por dentro, en PDF, Word y ODT. Solo te muestra los que puedes abrir.
+Administración: Después de esta actualización, la suite revisa una vez todos los documentos para incluir en la búsqueda los de las carpetas de equipo. Lo hace mientras la suite funciona; hasta que termine, algunos documentos todavía no aparecen. También lo hace cuando cambias los grupos de una carpeta.

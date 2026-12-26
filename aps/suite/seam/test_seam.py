@@ -26,7 +26,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
 from playwright.sync_api import TimeoutError as NoAnswer
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import expect, sync_playwright
 
 SUITE = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SUITE.parent / "gates"))
@@ -91,7 +91,7 @@ MOVED = {
         "recursos_humanos/establishment": ("CESFAM Los Castaños", "Otro"),
     },
 }
-# The same for the steps of the safety list, which set their settings whatever a person put there.
+# The same for the steps of the Safety list, which set their settings at every update, whatever a person put there.
 SAFETY = {
     "0005-antivirus": {"files_antivirus/av_infected_action": ("delete", "only_log")},
     "0008-security": {
@@ -102,6 +102,7 @@ SAFETY = {
 # What the suite set until the sessions step, which deletes it.
 TIMED = {"session_lifetime": 900, "session_keepalive": False}
 SESSIONS_STEP = "0013-sessions"
+FOLDERS_STEP = "0015-team-folder-search"
 LIFETIME = 90  # seconds, a test's session_lifetime: an open page asks the server every 60 s at the most often
 MENU_APP = "side_menu"
 MENU_KEYS = ("background-color", "background-color-to")
@@ -176,12 +177,24 @@ SETTINGS = {
 @contextmanager
 def aio_stand_in(address, token, seen, answer=SETTINGS, redirect=None):
     """What AIO's settings route answers: `answer` (SETTINGS) to the token in the X-APS-Token header, 401 to any other; each
-    request's path and token header go in `seen`. Serves plain http on `address`, a (host, port), as AIO's private listener does.
-    With `redirect` it sends every request there instead."""
+    request's path and token header go in `seen`, with the change when it is a POST, which later answers hold. Serves plain
+    http on `address`, a (host, port), as AIO's private listener does. With `redirect` it sends every request there
+    instead."""
+    answer = dict(answer)
 
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):
             seen.append((self.path, self.headers.get("X-APS-Token")))
+            self.reply()
+
+        def do_POST(self):
+            change = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            seen.append((self.path, self.headers.get("X-APS-Token"), change))
+            if self.headers.get("X-APS-Token") == token:
+                answer.update(change)
+            self.reply()
+
+        def reply(self):
             right = self.headers.get("X-APS-Token") == token
             body = json.dumps(answer).encode() if right and not redirect else b""
             self.send_response(302 if redirect else 200 if right else 401)
@@ -247,7 +260,9 @@ class Seam(unittest.TestCase):
         cls.app = Path(tempfile.mkdtemp(prefix="aps-suite-seam-"))
         cls.addClassCleanup(shutil.rmtree, cls.app)
         shutil.copytree(
-            SUITE, cls.app / APP, ignore=shutil.ignore_patterns("seam", SEARCH_STEP)
+            SUITE,
+            cls.app / APP,
+            ignore=shutil.ignore_patterns("seam", "node_modules", SEARCH_STEP),
         )
         # A stand-in for full-text search, whose index command records each run (vanilla's app is not in the image).
         stand_in = cls.app / SEARCH_APP
@@ -334,16 +349,17 @@ class Seam(unittest.TestCase):
             stdin=login,
         )  # fmt: skip
         body, status = out.rsplit("\n", 1)
-        return int(status), json.loads(body)["ocs"]["data"]
+        return int(status), json.loads(body)["ocs"]["data"] if body else None
 
     @classmethod
-    def staff(cls):
-        """A fresh staff account, its password given to occ in its environment alone."""
+    def staff(cls, *options):
+        """A fresh staff account, its password given to occ in its environment alone; `options` are user:add's."""
         user = f"staff-{secrets.token_hex(4)}"
         cls.passwords[user] = secrets.token_hex(16)
         cls.occ(
             "user:add",
             "--password-from-env",
+            *options,
             user,
             env={"OC_PASS": cls.passwords[user]},
         )
@@ -355,15 +371,29 @@ class Seam(unittest.TestCase):
         (self.app / APP / "lib/Steps" / SEARCH_STEP).unlink(missing_ok=True)
         docker(
             "exec", self.name, "sh", "-c",
-            f"rm -rf {INDEX_RUNS} config/config.php data/nextcloud.db* data/files_external"
+            f"rm -rf {INDEX_RUNS} config/config.php data/nextcloud.db* data/files_external data/nextcloud.log"
             f" && cp -a {FRESH}/config.php config/ && cp -a {FRESH}/nextcloud.db* data/",
         )  # fmt: skip
+
+    def log(self):
+        return docker(
+            "exec", self.name, "sh", "-c", "cat data/nextcloud.log 2>/dev/null; true"
+        )
+
+    def put_back(self):
+        """The settings Nextcloud's log says the suite put back, each entry with its time, in name order."""
+        said = []
+        for entry in map(json.loads, self.log().splitlines()):
+            if found := re.match("La suite volvió a poner «(.*?)»", entry["message"]):
+                self.assertTrue(entry["time"])
+                said.append(found[1])
+        return sorted(said)
 
     def search_step(self):
         """The suite's own search step joins the app's copy, as the image carries it."""
         shutil.copy(SUITE / "lib/Steps" / SEARCH_STEP, self.app / APP / "lib/Steps")
 
-    def place(self, app, folder):
+    def place_code(self, app, folder):
         """The app's code at 1.0.0 in a folder of the container, as the image's start or an earlier night left it."""
         subprocess.run(
             [
@@ -376,7 +406,7 @@ class Seam(unittest.TestCase):
 
     def search_apps(self):
         """The search apps the index needs come on: the engine's and its files provider."""
-        self.place(FILES_SEARCH_APP, "custom_apps")
+        self.place_code(FILES_SEARCH_APP, "custom_apps")
         self.occ("app:enable", SEARCH_APP, FILES_SEARCH_APP)
 
     def indexed(self):
@@ -518,14 +548,13 @@ class SuiteSeam(Seam):
                 "0002-jobs",
                 "0003-menu",
                 "0004-office",
-                "0005-antivirus",
                 "0006-locale",
                 "0007-certificates",
-                "0008-security",
                 "0009-establishment",
                 "0010-search",
                 SESSIONS_STEP,
                 "0014-startup-apps",
+                FOLDERS_STEP,
                 "0004-first",
                 "0005-second",
             ],
@@ -603,13 +632,40 @@ class SuiteSeam(Seam):
         self.release("0098-newer", sets=f"[{', '.join(moves)}]")
         self.assert_held(picked(MOVED, 1))
 
-    def test_a_change_a_person_makes_once_the_steps_ran_outlives_an_update(self):
+    def test_an_update_sets_the_safety_list_again_says_so_and_keeps_every_other_change(
+        self,
+    ):
         self.run_steps()
-        changed = {**picked(MOVED, 1), **picked(SAFETY, 1)}
-        self.put(changed)
+        self.assertEqual([], self.put_back(), "an install puts nothing back")
+        self.put({**picked(MOVED, 1), **picked(SAFETY, 1)})
+        held = {**picked(MOVED, 1), **picked(SAFETY, 0)}
+        self.release()
+        self.assert_held(held)
+        self.assertEqual(sorted(picked(SAFETY, 0)), self.put_back())
         self.release()
         self.run_steps()
-        self.assert_held(changed)
+        self.assert_held(held)
+        self.assertEqual(sorted(picked(SAFETY, 0)), self.put_back(), "all was in place")
+
+    def test_a_safety_value_a_newer_release_changes_is_not_said_to_be_put_back(self):
+        self.run_steps()
+        self.release(
+            "0098-newer", sets="$s->enforceSystem('remember_login_cookie_lifetime', 60)"
+        )
+        self.assert_held({"remember_login_cookie_lifetime": 60})
+        self.assertEqual([], self.put_back())
+
+    def test_a_server_whose_safety_steps_ran_once_gets_its_safety_list_back(self):
+        """A build before this list ran its steps once: their ids are kept, and no record of the values they set."""
+        self.run_steps()
+        ran = json.loads(self.occ("config:app:get", APP, "steps"))
+        ran = json.dumps(sorted({*ran, *SAFETY}))
+        self.occ("config:app:set", APP, "steps", f"--value={ran}")
+        self.occ("config:app:delete", APP, "set")
+        self.put(picked(SAFETY, 1))
+        self.release()
+        self.assert_held(picked(SAFETY, 0))
+        self.assertEqual(sorted(picked(SAFETY, 0)), self.put_back())
 
     def test_a_fresh_instance_paints_the_menu_in_the_colour_handed_to_the_suite_app(
         self,
@@ -741,9 +797,10 @@ class SuiteSeam(Seam):
             )
             self.assertEqual(
                 [
-                    *sorted({**MOVED, **SAFETY, "0007-certificates": {}}),
+                    *sorted({**MOVED, "0007-certificates": {}}),
                     SESSIONS_STEP,
                     "0014-startup-apps",
+                    FOLDERS_STEP,
                     "0099-counted",
                 ],
                 self.ran(),
@@ -1172,7 +1229,48 @@ class AntivirusSeam(Seam):
         self.assertEqual(("success", ""), self.antivirus(self.STOPPED, enabled=""))
 
 
+class BrowserSeam(Seam):
+    """A test class whose tests also open the instance's pages in Chromium."""
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        playwright = cls.enterClassContext(sync_playwright())
+        cls.browser = playwright.chromium.launch()
+        cls.addClassCleanup(cls.browser.close)
+        cls.address = docker(
+            "inspect", "--format", "{{.NetworkSettings.Networks.bridge.IPAddress}}", cls.name,
+        ).strip()  # fmt: skip
+
+    def login_page(self):
+        """The login page in a browser of its own, with the configuration as it is at this moment."""
+        self.occ("config:system:set", "trusted_domains", "1", f"--value={self.address}")
+        self.reload_apache()
+        self.addCleanup(self.reload_apache)
+        page = self.browser.new_page()
+        self.addCleanup(page.close)
+        page.goto(f"http://{self.address}/index.php/login")
+        page.wait_for_selector("#password")
+        return page
+
+    def sign_in(self, page, user=None):
+        """`user`, or a fresh staff member, signs in on the login page; their username."""
+        user = user or self.staff()
+        page.fill("#user", user)
+        page.fill("#password", self.passwords[user])
+        page.click("[data-login-form-submit]")
+        page.wait_for_url(lambda url: "/login" not in url)
+        return user
+
+
 THEMES = "/var/www/html/themes"
+BROWSER_TEXTS = SUITE.parent / "images/nextcloud/browser-texts.php"
+# What «Oficina» shows a person with no files, whose only kind of document here is the one of Nextcloud's Text.
+OFFICE_TEXTS = (
+    "Recientes: Documento de texto",
+    "Mis archivos",
+    "Elige «Todo» para ver todos los archivos a los que tienes acceso",
+)
 RELEASED = "/tmp/theme"  # in the container: the theme as the image ships it
 RELEASE = "1.2.3"  # the Suite release the theme is built for
 # The theming keys as the install hands them to the suite app, with colours of the test's own.
@@ -1218,7 +1316,7 @@ IMAGES = {
 }
 
 
-class ThemeSeam(Seam):
+class ThemeSeam(BrowserSeam):
     """The theme step, over the theme folder as the thin image's start places it."""
 
     @classmethod
@@ -1289,6 +1387,7 @@ class ThemeSeam(Seam):
     def test_a_fresh_instance_gets_the_theming_keys_and_the_establishments_name(self):
         self.brand_step()
         self.assert_brand()
+        self.assertEqual([], self.put_back(), "an install puts nothing back")
         self.assertEqual("", self.occ("config:system:get", "skeletondirectory").strip())
         self.assertEqual(
             (
@@ -1332,9 +1431,17 @@ class ThemeSeam(Seam):
         self.put({"skeletondirectory": "/srv/plantilla"})
         self.occ("theming:config", "slogan", "Otro lema")
         self.occ("theming:config", "logo", f"{THEMES}/apsconecta/brand/favicon.svg")
+        self.occ("theming:config", "favicon", "--reset")
         self.release()
         self.assert_brand()
         self.assert_held({"skeletondirectory": "/srv/plantilla"})
+        # The settings under the names the step gives them: theming's own command takes «background».
+        said = {f"theming/{key}" for key in ("slogan", "logo", "favicon", "background")}
+        said = sorted(said | set(BRAND) - {"theming/backgroundMime"})
+        self.assertEqual(said, self.put_back())
+        self.release()
+        self.assert_brand()
+        self.assertEqual(said, self.put_back(), "all was in place")
 
     def test_an_establishment_name_an_administrator_changed_outlives_an_update_and_a_rerun(
         self,
@@ -1385,6 +1492,7 @@ class ThemeSeam(Seam):
         self.brand_step(centre_short_name="CESFAM Los Castaños")
         self.assert_brand()
         self.assertEqual(named, self.named())
+        self.assertEqual([], self.put_back(), "all was in place")
 
     def test_a_theme_folder_without_its_files_fails_the_step_alone(self):
         for missing, reason in (
@@ -1467,6 +1575,42 @@ class ThemeSeam(Seam):
             welcome and welcome[0].startswith("# Bienvenido/a a Talk"), welcome
         )
 
+    def test_an_override_never_hides_a_spanish_text_nextcloud_has_of_its_own(self):
+        """An override replaces a text that names Nextcloud or gives one Nextcloud lacks: once a new Nextcloud translates
+        that one, this names it, and it leaves aps/theme/texts.json. The apps the image lacks (custom_apps) are not read."""
+        texts = json.loads((SUITE.parent / "theme/texts.json").read_text())
+        self.assertIn("apps/office", list(texts))
+        for folder in [f for f in texts if not f.startswith("custom_apps/")]:
+            own = json.loads(self.shell(f"cat {folder}/l10n/es.json"))["translations"]
+            hidden = [
+                key
+                for key in texts[folder]
+                if key in own and "Nextcloud" not in str(own[key])
+            ]
+            with self.subTest(folder):
+                self.assertEqual([], hidden)
+
+    def test_the_new_file_menu_and_the_office_page_read_in_spanish(self):
+        self.brand_step()
+        docker("cp", str(BROWSER_TEXTS), f"{self.name}:/tmp/browser-texts.php")
+        self.shell("php /tmp/browser-texts.php")
+        apps = f"http://{self.address}/index.php/apps"
+        for language in ("es", "es_CL"):
+            page = self.login_page()
+            user = self.sign_in(page)
+            self.occ("user:setting", user, "core", "lang", language)
+            page.goto(f"{apps}/files/")
+            page.get_by_role("button", name="Nuevo", exact=True).click()
+            entries = page.get_by_role("menuitem")
+            entries.first.wait_for()
+            with self.subTest("Nuevo", language=language):
+                self.assertIn("Documento de texto", entries.all_inner_texts())
+            page.goto(f"{apps}/office/")
+            page.locator("#files-section-heading").wait_for()
+            shown = page.locator("main").inner_text().splitlines()
+            with self.subTest("Oficina", language=language):
+                self.assertEqual([], [t for t in OFFICE_TEXTS if t not in shown], shown)
+
     def test_everyones_personal_settings_link_the_source_code_and_its_licence(self):
         notice = (
             self.theme
@@ -1477,42 +1621,12 @@ class ThemeSeam(Seam):
         self.assertNotIn("nextcloud.com", notice)
 
 
-class SecuritySeam(Seam):
+class SecuritySeam(BrowserSeam):
     """What the security and sessions steps leave: the audit log, no «Recordarme» and no session ended by time."""
-
-    @classmethod
-    def setUpClass(cls):
-        super().setUpClass()
-        playwright = cls.enterClassContext(sync_playwright())
-        cls.browser = playwright.chromium.launch()
-        cls.addClassCleanup(cls.browser.close)
-        cls.address = docker(
-            "inspect", "--format", "{{.NetworkSettings.Networks.bridge.IPAddress}}", cls.name,
-        ).strip()  # fmt: skip
 
     def assert_nextclouds_own(self):
         """Neither session setting is in the configuration, so Nextcloud's own default applies to both."""
         self.assert_held(dict.fromkeys(TIMED))
-
-    def login_page(self):
-        """The login page in a browser of its own, with the configuration as it is at this moment."""
-        self.occ("config:system:set", "trusted_domains", "1", f"--value={self.address}")
-        self.reload_apache()
-        self.addCleanup(self.reload_apache)
-        page = self.browser.new_page()
-        self.addCleanup(page.close)
-        page.goto(f"http://{self.address}/index.php/login")
-        page.wait_for_selector("#password")
-        return page
-
-    def sign_in(self, page):
-        """A staff member signs in on the login page; their username."""
-        user = self.staff()
-        page.fill("#user", user)
-        page.fill("#password", self.passwords[user])
-        page.click("[data-login-form-submit]")
-        page.wait_for_url(lambda url: "/login" not in url)
-        return user
 
     def test_a_fresh_instance_gets_the_security_settings_and_nextclouds_own_sessions(
         self,
@@ -1589,6 +1703,436 @@ class SecuritySeam(Seam):
         )
 
 
+PAUSED = "Pausó las actualizaciones automáticas."
+RESUMED = "Reanudó las actualizaciones automáticas."
+SWITCH = "Pausar las actualizaciones automáticas"
+NO_HISTORY = "Todavía no hay actualizaciones ni cambios."
+# Stand-ins for our apps, by id: the name each gives itself and its own PHP. «IA» has a section in Nextcloud's
+# administration settings; the other two hold their settings in their own pages, at a route of theirs.
+OUR_APPS = {
+    "ia": (
+        "IA",
+        "Ia",
+        "<settings><admin-section>OCA\\Ia\\Section</admin-section></settings>",
+        {
+            "lib/Section.php": "namespace OCA\\Ia; class Section implements \\OCP\\Settings\\IIconSection {"
+            " function getID() { return 'ia'; } function getName() { return 'IA'; }"
+            " function getPriority() { return 80; } function getIcon() { return ''; } }"
+        },
+    ),
+    "recursos_humanos": (
+        "Recursos Humanos",
+        "RecursosHumanos",
+        "",
+        {
+            "appinfo/routes.php": "return ['routes' => [['name' => 'page#index', 'url' => '/', 'verb' => 'GET']]];"
+        },
+    ),
+    "totem": (
+        "Totem",
+        "Totem",
+        "",
+        {
+            "appinfo/routes.php": "return ['routes' => [['name' => 'page#admin', 'url' => '/admin', 'verb' => 'GET']]];"
+        },
+    ),
+}
+
+
+class PlaceSeam(BrowserSeam):
+    """«Administración de la suite», the section of Nextcloud's administration settings, and what it asks and records.
+    Its page is the one the thin image carries, built by the same stage of its Dockerfile."""
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        page = f"{cls.name}-page"
+        docker(
+            "build", "--quiet", "--target", "suite-page", "--build-context", f"suite={SUITE}",
+            "--tag", page, str(SUITE.parent / "images/nextcloud"),
+        )  # fmt: skip
+        cls.addClassCleanup(docker, "image", "rm", "--force", page)
+        docker("create", "--name", page, page)
+        cls.addClassCleanup(docker, "rm", page)
+        docker("cp", f"{page}:/suite/js", str(cls.app / APP / "js"))
+
+    def our_apps(self):
+        """The stand-ins of OUR_APPS, on."""
+        for app, (name, namespace, settings, files) in OUR_APPS.items():
+            folder = self.app / "ours" / app
+            info = (
+                f'<?xml version="1.0"?><info><id>{app}</id><name>{name}</name><summary>Stand-in</summary>'
+                "<description>Stand-in</description><version>1.0.0</version><licence>agpl</licence><author>APS Conecta"
+                f"</author><namespace>{namespace}</namespace><category>organization</category><dependencies>"
+                f'<nextcloud min-version="34" max-version="34"/></dependencies>{settings}</info>'
+            )
+            for path, text in {"appinfo/info.xml": info, **files}.items():
+                (folder / path).parent.mkdir(parents=True, exist_ok=True)
+                php = path.endswith(".php")
+                (folder / path).write_text(f"<?php {text}" if php else text)
+            docker("cp", str(folder), f"{self.name}:/var/www/html/custom_apps/")
+            self.addCleanup(
+                docker, "exec", self.name, "rm", "-r", f"/var/www/html/custom_apps/{app}"
+            )  # fmt: skip
+            self.occ("app:enable", app)
+
+    def open_place(self):
+        """The section, as an administrator opens it from the list of Nextcloud's administration settings."""
+        self.occ("app:disable", "firstrunwizard")  # as the theme step does
+        page = self.login_page()
+        page.set_default_timeout(15000)
+        self.sign_in(page, "admin")
+        page.goto(f"http://{self.address}/index.php/settings/admin/overview")
+        page.get_by_role("link", name="Administración de la suite").click()
+        page.wait_for_url("**/settings/admin/aps_suite")
+        return page
+
+    def place(self, user, path, *request):
+        return self.ocs(user, f"/apps/{APP}/api/v1/{path}", *request)
+
+    def switch(self, on, user="admin"):
+        """The place's switch for automatic updates, as its page asks for it."""
+        return self.place(
+            user, "automatic-updates", "--request", "PUT", "--data", f"enabled={on}"
+        )
+
+    def history(self):
+        """Each line of the history, newest first, as (who, what)."""
+        status, lines = self.place("admin", "history")
+        self.assertEqual(200, status)
+        return [(line["who"], line["what"]) for line in lines]
+
+    def audited(self, text):
+        """The audit log's lines that hold `text`, as (user, message)."""
+        log = docker("exec", self.name, "cat", "data/audit.log", check=False)
+        entries = [json.loads(line) for line in log.splitlines()]
+        return [(e["user"], e["message"]) for e in entries if text in e["message"]]
+
+    def stand_in(self, **answer):
+        self.aio_seen.clear()
+        return aio_stand_in(
+            self.aio_address, self.aio_token, self.aio_seen, {**SETTINGS, **answer}
+        )
+
+    def test_each_pause_and_resume_leaves_one_history_line_and_one_audit_line(self):
+        self.occ("aps_suite:steps")
+        # As AIO's Nextcloud start does: the audit log takes what admin_audit says below the log's own level.
+        self.occ(
+            "config:system:set", "log.condition", "apps", "0", "--value=admin_audit"
+        )
+        self.reload_apache()
+        docker("exec", self.name, "rm", "-f", "data/audit.log")
+        name = f"Administradora {secrets.token_hex(4)}"
+        admin = self.staff("--group", "admin", "--display-name", name)
+        with self.stand_in():
+            self.assertEqual([], self.history())
+            status, data = self.switch("false", admin)
+            self.assertEqual((200, False), (status, data["automatic_updates"]))
+            self.assertTrue(data["daily_backup"])
+            self.switch("false")  # paused already: nothing changes, nothing is recorded
+            self.assertEqual([(name, PAUSED)], self.history())
+            self.assertEqual(200, self.switch("true", admin)[0])
+            self.assertEqual([(name, RESUMED), (name, PAUSED)], self.history())
+        changes = [asked for asked in self.aio_seen if len(asked) == 3]
+        self.assertEqual(
+            [
+                ("/api/aps/settings", self.aio_token, {"automatic_updates": on})
+                for on in (False, True)
+            ],
+            changes,
+        )
+        self.assertEqual([(admin, PAUSED)], self.audited(PAUSED))
+        self.assertEqual([(admin, RESUMED)], self.audited(RESUMED))
+
+    def test_the_history_shows_the_servers_own_updates_in_its_time(self):
+        self.occ("aps_suite:steps")
+        self.reload_apache()
+        # Chile's summer time is UTC-3 and its winter time UTC-4: 24 December 02:31 and 15 July 02:05 there.
+        back = {"at": 1798090260, "from": "v1.6.0", "to": "v1.5.0"}
+        with self.stand_in(went_back=[back], unfinished_update=1784095500):
+            status, lines = self.place("admin", "history")
+        self.assertEqual(200, status)
+        self.assertEqual(
+            [
+                {
+                    "when": "24 de diciembre de 2026, 2:31",
+                    "who": "El servidor",
+                    "what": "Falló la actualización a la versión 1.6.0: el servidor volvió a la versión 1.5.0.",
+                },
+                {
+                    "when": "15 de julio de 2026, 2:05",
+                    "who": "El servidor",
+                    "what": "La actualización de esa noche todavía no termina.",
+                },
+            ],
+            lines,
+        )
+
+    def test_an_update_leaves_one_history_line_with_the_version_it_left_and_the_new_one(
+        self,
+    ):
+        self.release()
+        self.occ("maintenance:repair")  # as AIO's start does: it is no update
+        # AIO does not answer here: the place's own lines show without it.
+        self.assertEqual(
+            [
+                (
+                    "El servidor",
+                    "La suite se actualizó de la versión 0.0.0 a la versión 0.0.1.",
+                )
+            ],
+            self.history(),
+        )
+
+    def test_the_history_shows_its_last_fifty_lines(self):
+        shown = {}
+        with self.stand_in():
+            for lines in range(1, 52):
+                self.switch("false" if lines % 2 else "true")
+                if lines > 48:
+                    shown[lines] = self.history()
+        self.assertEqual([49, 50, 50], [len(lines) for lines in shown.values()])
+        self.assertEqual(("admin", PAUSED), shown[51][0])
+
+    def test_a_change_aio_does_not_take_is_a_clear_error_and_leaves_no_line(self):
+        unanswered = "No se pudo cambiar la configuración de AIO."
+        status, data = self.switch("false")
+        self.assertEqual((502, unanswered), (status, data["message"]))
+        self.assertNotIn(self.aio_token, json.dumps(data))
+        with aio_stand_in(self.aio_address, secrets.token_hex(24), []):
+            status, data = self.switch("false")
+        self.assertEqual((502, unanswered), (status, data["message"]))
+        self.assertEqual([], self.history())
+
+    def test_a_change_without_its_value_is_refused_and_asks_aio_nothing(self):
+        with self.stand_in():
+            status, _ = self.place("admin", "automatic-updates", "--request", "PUT")
+            self.assertEqual((400, []), (status, self.aio_seen))
+
+    def test_nobody_but_an_administrator_reaches_the_place(self):
+        """Staff, and a jefatura that administers its group and holds every settings page an administrator may delegate."""
+        jefa = self.staff()
+        self.occ("group:add", "team-norte")
+        self.occ("group:adduser", "team-norte", jefa)
+        self.assertEqual(
+            200,
+            self.ocs(
+                "admin", f"/cloud/users/{jefa}/subadmins", "--data", "groupid=team-norte"
+            )[0],
+        )  # fmt: skip
+        delegated = "OCA\\Theming\\Settings\\Admin"
+        self.occ("admin-delegation:add", delegated, "team-norte")
+        self.occ(
+            "admin-delegation:add",
+            "OCA\\ApsSuite\\Settings\\Admin",
+            "team-norte",
+            check=False,
+        )
+        for user in (self.staff(), jefa):
+            with self.subTest(user), self.stand_in():
+                for path in ("version", "aio-settings", "history"):
+                    self.assertEqual(403, self.place(user, path)[0], path)
+                self.assertEqual(403, self.switch("false", user)[0])
+                self.assertEqual([], self.aio_seen)
+                self.assertEqual(403, self.section_status(user))
+        self.assertEqual(200, self.section_status("admin"))
+        self.assertEqual([], self.history())
+
+    def section_status(self, user):
+        """The status Nextcloud answers `user` with at the section's own address."""
+        return int(
+            docker(
+                "exec", "--interactive", self.name, "curl", "--silent", "--config", "-",
+                "--output", "/dev/null", "--write-out", "%{http_code}",
+                "http://localhost/index.php/settings/admin/aps_suite",
+                stdin=f'user = "{user}:{self.passwords[user]}"\n',
+            )
+        )  # fmt: skip
+
+    def test_an_administrator_pauses_and_resumes_the_updates_on_the_page(self):
+        with self.stand_in():
+            page = self.open_place()
+            page.get_by_text("Versión instalada: 0.0.0").wait_for()
+            page.get_by_text(NO_HISTORY).wait_for()
+            switch = page.get_by_role("switch", name=SWITCH)
+            expect(switch).not_to_be_checked()
+            for size in ({"width": 1280, "height": 900}, {"width": 390, "height": 844}):
+                page.set_viewport_size(size)
+                for paused, line, note in (
+                    (True, PAUSED, "Las actualizaciones están pausadas hasta que"),
+                    (False, RESUMED, "se actualizan de noche"),
+                ):
+                    with self.subTest(size=size["width"], paused=paused):
+                        page.get_by_text(SWITCH).click()
+                        page.get_by_text(note).wait_for()
+                        expect(switch).to_be_checked(checked=paused)
+                        self.assertEqual(
+                            {"automatic_updates": not paused},
+                            [seen[2] for seen in self.aio_seen if len(seen) == 3][-1],
+                        )
+                        # The newest line of the page's history is this change's.
+                        expect(
+                            page.get_by_role("listitem").filter(has_text="· admin").first
+                        ).to_contain_text(line)  # fmt: skip
+                        self.assertEqual(0, page.get_by_text(NO_HISTORY).count())
+                        self.assertLessEqual(
+                            page.evaluate("document.documentElement.scrollWidth"),
+                            size["width"],
+                        )
+
+    def test_the_page_links_the_settings_of_each_of_our_apps_that_is_on(self):
+        with self.stand_in():
+            page = self.open_place()
+            page.get_by_text(NO_HISTORY).wait_for()
+            title = page.get_by_text("Configuración de las aplicaciones")
+            self.assertEqual(0, title.count())
+            self.our_apps()
+            self.reload_apache()
+            page.reload()
+            title.wait_for()
+            for name, path in (
+                ("IA", "/settings/admin/ia"),
+                ("Recursos Humanos", "/apps/recursos_humanos/#ajustes"),
+                ("Totem", "/apps/totem/admin"),
+            ):
+                link = page.locator("#aps-suite").get_by_role("link", name=name)
+                self.assertEqual(path, link.get_attribute("href"))
+            links = page.locator("#aps-suite").get_by_role("link")
+            self.assertEqual(len(OUR_APPS), links.count())
+
+    def test_the_page_says_that_aio_does_not_answer_or_does_not_take_the_change(self):
+        page = self.open_place()
+        page.get_by_text("No se pudo leer si las actualizaciones están").wait_for()
+        self.assertEqual(0, page.get_by_role("switch", name=SWITCH).count())
+        with self.stand_in():
+            page.reload()
+            page.get_by_role("switch", name=SWITCH).wait_for(state="attached")
+        page.get_by_text(SWITCH).click()
+        page.get_by_text("No se pudo guardar el cambio.").wait_for()
+        expect(page.get_by_role("switch", name=SWITCH)).not_to_be_checked()
+        page.get_by_text(NO_HISTORY).wait_for()
+
+    def test_the_page_says_that_without_the_daily_backup_nothing_updates(self):
+        off = {
+            "daily_backup_time": "",
+            "automatic_updates": False,
+            "daily_backup": False,
+        }
+        with self.stand_in(**off):
+            page = self.open_place()
+            page.get_by_text("La copia de seguridad diaria está apagada.").wait_for()
+            expect(page.get_by_role("switch", name=SWITCH)).to_be_disabled()
+
+    def test_the_page_says_that_the_history_was_not_read_and_drops_a_late_answer(self):
+        with self.stand_in():
+            page = self.open_place()
+            page.get_by_text(NO_HISTORY).wait_for()
+            page.route("**/api/v1/history*", lambda route: route.abort())
+            page.reload()
+            page.get_by_text("No se pudo leer el historial.").wait_for()
+            page.unroute("**/api/v1/history*")
+            held = []
+            page.route("**/api/v1/history*", lambda route: held.append(route), times=1)
+            page.reload()
+            page.get_by_text(SWITCH).click()
+            line = page.get_by_role("listitem").filter(has_text=PAUSED)
+            line.wait_for()
+            # The page's first request, answered now with the history before the change.
+            with page.expect_response("**/api/v1/history*"):
+                held[0].fulfill(json={"ocs": {"data": []}})
+            page.evaluate("new Promise(requestAnimationFrame)")
+            self.assertEqual(1, line.count())
+
+
+FILES_PROVIDER = "files_fulltextsearch"  # full-text search's provider of files
+TEAM_FOLDERS = f"{FILES_PROVIDER}/files_group_folders"  # its option, off as it ships
+JOB = "OCA\\ApsSuite\\BackgroundJob\\IndexTeamFolders"
+FAILED = "Error while running background job"  # what Nextcloud's log says of a job that throws
+
+
+class TeamFolderSearchSeam(Seam):
+    """The index of the team folders' documents, with the store's Groupfolders and the stand-in for full-text search."""
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        # Docker made the folder for the apps it mounts, as root.
+        docker("exec", cls.name, "chown", "www-data", "custom_apps")
+        cls.occ("app:install", "groupfolders")
+
+    def setUp(self):
+        """A server as an earlier release left it: a folder that a group works in, and the option saved as off."""
+        super().setUp()
+        docker("exec", self.name, "rm", "-rf", "data/__groupfolders")
+        self.occ("app:enable", SEARCH_APP, "groupfolders")
+        self.occ("config:app:set", FILES_PROVIDER, "installed_version", "--value=1.0.0")
+        self.folders(False)
+        self.occ("group:add", "norte")
+        self.folder = self.occ("groupfolders:create", "Sector Norte").strip()
+        self.occ("groupfolders:group", self.folder, "norte", "read")
+
+    def folders(self, on):
+        app, key = TEAM_FOLDERS.split("/")
+        self.occ(
+            "config:app:set", app, key, "--type=boolean", f"--value={str(on).lower()}"
+        )
+
+    def runs_after_a_tick(self):
+        """How many times the index command ran once the suite app's job, run at once, ended."""
+        jobs = json.loads(self.occ("background-job:list", "--output=json"))
+        for job in jobs:
+            if job["class"] == JOB:
+                self.occ(
+                    "background-job:execute", "--force-execute", job["id"], check=False
+                )
+        return self.indexed()
+
+    def test_an_update_turns_the_team_folders_on_and_a_job_indexes_them_once(self):
+        self.release()
+        self.assert_held({TEAM_FOLDERS: True})
+        self.assertEqual(0, self.indexed(), "the update does not wait for the index")
+        self.assertEqual([1, 1], [self.runs_after_a_tick() for _ in range(2)])
+
+    def test_a_new_version_of_the_files_provider_is_indexed_once(self):
+        self.release()
+        self.runs_after_a_tick()
+        self.occ("config:app:set", FILES_PROVIDER, "installed_version", "--value=1.0.1")
+        self.assertEqual([2, 2], [self.runs_after_a_tick() for _ in range(2)])
+
+    def test_a_group_given_a_folder_or_taken_from_it_is_indexed_once(self):
+        self.release()
+        self.runs_after_a_tick()
+        self.occ("group:add", "sur")
+        self.occ("groupfolders:group", self.folder, "sur", "read")
+        self.assertEqual([2, 2], [self.runs_after_a_tick() for _ in range(2)])
+        self.occ("groupfolders:group", self.folder, "sur", "--delete")
+        self.assertEqual([3, 3], [self.runs_after_a_tick() for _ in range(2)])
+
+    def test_an_index_that_fails_runs_again(self):
+        self.release()
+        # The stand-in cannot write its line in a folder.
+        docker("exec", self.name, "mkdir", INDEX_RUNS)
+        self.runs_after_a_tick()
+        self.assertIn(FAILED, self.log())
+        docker("exec", self.name, "rmdir", INDEX_RUNS)
+        self.assertEqual(1, self.runs_after_a_tick())
+
+    def test_the_job_waits_for_the_search_and_for_groupfolders(self):
+        self.release()
+        for app in (SEARCH_APP, "groupfolders"):
+            self.occ("app:disable", app)
+            self.assertEqual(0, self.runs_after_a_tick(), app)
+            self.assertNotIn(FAILED, self.log(), app)
+            self.occ("app:enable", app)
+        self.assertEqual(1, self.runs_after_a_tick())
+
+    def test_an_administrator_who_turns_the_team_folders_off_keeps_them_off(self):
+        self.release()
+        self.folders(False)
+        self.release()
+        self.assert_held({TEAM_FOLDERS: False})
+
+
 FAILED_STEP_AGAIN = "La suite vuelve a intentarlo en su próxima actualización."
 FAILED_NIGHT_AGAIN = "La suite vuelve a intentarlo la próxima noche."
 STORE_APP = (
@@ -1601,9 +2145,9 @@ STARTUP_APPS = (
     "tasks",
 )  # AIO's startup apps up to v1.4.0, which the suite never chose
 OUR_APP = "propia"  # an app of ours, whose id the store offers above its pin
-OUR_APPS = "/usr/src/nextcloud/aps_apps"  # in the container: our apps, as the image carries them
+OUR_APPS_FOLDER = "/usr/src/nextcloud/aps_apps"  # in the container: our apps, as the image carries them
 TEXTS_BUILT = "/tmp/browser-texts-built"  # in the container: a line for each run of the stand-in for browser-texts.php
-JOB = "OCA\\ApsSuite\\BackgroundJob\\UpdateStoreApps"
+UPDATE_JOB = "OCA\\ApsSuite\\BackgroundJob\\UpdateStoreApps"
 CA_CONFIG = """[ca]
 default_ca = ca
 [ca]
@@ -1679,7 +2223,7 @@ class StoreAppsSeam(Seam):
         super().setUp()
         self.offered.clear()
         self.sh(
-            f"rm -rf custom_apps/{STORE_APP} custom_apps/{OTHER_STORE_APP} custom_apps/{OUR_APP} {OUR_APPS} {TEXTS_BUILT} data/appdata_*/appstore"
+            f"rm -rf custom_apps/{STORE_APP} custom_apps/{OTHER_STORE_APP} custom_apps/{OUR_APP} {OUR_APPS_FOLDER} {TEXTS_BUILT} data/appdata_*/appstore"
         )
         self.occ("config:system:set", "appstoreurl", f"--value={self.store_url}")
         self.occ(
@@ -1690,8 +2234,8 @@ class StoreAppsSeam(Seam):
         )
         for app in STARTUP_APPS:
             self.sh(f"rm -rf custom_apps/{app}")
-        self.place(OUR_APP, OUR_APPS)
-        self.place(OUR_APP, "custom_apps")
+        self.place_code(OUR_APP, OUR_APPS_FOLDER)
+        self.place_code(OUR_APP, "custom_apps")
 
     def offer(self, app, version, nextcloud=34):
         """The store's newest release of an app, signed for its id. Its list says it runs from Nextcloud 34 on, as a
@@ -1735,7 +2279,7 @@ class StoreAppsSeam(Seam):
         env = {"UPDATE_NEXTCLOUD_APPS": night, "AIO_TOKEN": self.aio_token}
         docker(
             "exec", "--user", "www-data", *(f"--env={key}" for key in env), self.name,
-            "php", "cron.php", JOB, env=env,
+            "php", "cron.php", UPDATE_JOB, env=env,
         )  # fmt: skip
 
     def night(self, settings=SETTINGS):
@@ -1753,7 +2297,7 @@ class StoreAppsSeam(Seam):
 
     def behind(self):
         """A server whose store app and own app are on at 1.0.0 while the store offers 1.1.0 of both ids."""
-        self.place(STORE_APP, "custom_apps")
+        self.place_code(STORE_APP, "custom_apps")
         for app in (STORE_APP, OUR_APP):
             self.occ("app:enable", app)
             self.offer(app, "1.1.0")
@@ -1797,7 +2341,7 @@ class StoreAppsSeam(Seam):
         self,
     ):
         self.behind()
-        self.place(OTHER_STORE_APP, "custom_apps")
+        self.place_code(OTHER_STORE_APP, "custom_apps")
         self.occ("app:enable", OTHER_STORE_APP)
         self.offer(OTHER_STORE_APP, "1.1.0")
         self.offer(STORE_APP, "1.1.0", nextcloud=33)
@@ -1866,6 +2410,9 @@ class StoreAppsSeam(Seam):
         )
         self.occ("aps_suite:steps")
         self.assertEqual("1.1.0", self.versions()[0])
+        self.assertEqual(
+            [], self.put_back(), "no app handed over is of the Safety list"
+        )
 
     def test_an_app_that_does_not_install_is_named_and_the_others_are_enabled(self):
         self.hand_over(
@@ -1886,19 +2433,19 @@ class StoreAppsSeam(Seam):
 
     def test_a_server_of_an_earlier_release_loses_aios_deck_notes_and_tasks_once(self):
         for app in STARTUP_APPS:
-            self.place(app, "custom_apps")
+            self.place_code(app, "custom_apps")
         self.occ("app:enable", "deck", "notes")
         self.release("0003-newer")
         self.hand_over(startup_apps="remove")
         self.occ("aps_suite:steps")
         self.assertEqual("", self.startup_apps())
-        self.place("deck", "custom_apps")
+        self.place_code("deck", "custom_apps")
         self.occ("app:enable", "deck")
         self.occ("aps_suite:steps")
         self.assertEqual("1.0.0", self.version("deck"), "an administrator's own stays")
 
     def test_a_server_not_told_to_remove_deck_notes_and_tasks_keeps_them(self):
-        self.place("deck", "custom_apps")
+        self.place_code("deck", "custom_apps")
         self.occ("app:enable", "deck")
         self.occ("aps_suite:steps")
         self.assertEqual("1.0.0", self.version("deck"))

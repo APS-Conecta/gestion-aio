@@ -1,0 +1,21 @@
+{
+  "name": "aps_suite",
+  "version": "0.0.0",
+  "private": true,
+  "license": "AGPL-3.0-or-later",
+  "type": "module",
+  "scripts": {
+    "build": "vite build"
+  },
+  "dependencies": {
+    "@nextcloud/axios": "2.6.0",
+    "@nextcloud/initial-state": "3.0.0",
+    "@nextcloud/router": "3.2.0",
+    "@nextcloud/vue": "9.15.0",
+    "vue": "3.5.48"
+  },
+  "devDependencies": {
+    "@nextcloud/vite-config": "2.5.4",
+    "vite": "7.3.6"
+  }
+}

@@ -20,7 +20,7 @@ return static function (Settings $settings): bool {
 	foreach (json_decode($settings->answer('apps', '{}'), true) as $app => $name) {
 		try {
 			if (!$settings->appEnabled($app)) {
-				$settings->enableApp($app);
+				$settings->installApp($app);
 			}
 		} catch (\Throwable $error) {
 			$failed[] = "«{$name}»";

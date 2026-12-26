@@ -4,9 +4,10 @@
 # What «sudo aps-conecta» runs, inside a container of the mastercontainer's image (launcher.sh): the server's disk is
 # read-only at /host, AIO's configuration volume read-only at /mnt/docker-aio-config, and Docker is the server's. It
 # says whether the suite, its address, its disks and its last backup are well, and offers a restart when something is
-# down. A change to the server goes through the mastercontainer, as AIO's own night makes it; only «disco», which
-# prepares a disk for the backups, reaches the server itself (on_server). «abrir» opens AIO's page to the server's
-# network for a while, from a container of its own.
+# down, or, after an update that broke the suite, the way back to the release before it (go-back.sh). A change to the
+# suite goes through the mastercontainer, as AIO's own night makes it; the way back also replaces its data and the
+# mastercontainer itself, and only «disco», which prepares a disk for the backups, reaches the server itself (on_server).
+# «abrir» opens AIO's page to the server's network for a while, from a container of its own.
 set -euo pipefail
 HOST=/host
 DATA=/mnt/docker-aio-config/data
@@ -16,12 +17,16 @@ DISK=aps-conecta-disk
 PAGE=aps-conecta-page
 PAGE_MINUTES=30
 DISKS_UNREAD="No se pudieron leer los discos de este servidor."
-CRON=/var/www/docker-aio/php/src/Cron
-MIN_FREE_GB=5  # AIO's own low-space threshold (php/src/Cron/CheckFreeDiskSpace.php)
 STALE_HOURS=48 # a night's backup was missed
 UNDER_WAY="Hay una copia de seguridad, una restauración, un reinicio de la suite o la actualización nocturna en curso."
 TAKEN=75 # alone's exit code while another stops and starts the suite
 INSTALLER="curl -fsSL https://github.com/APS-Conecta/gestion-aio/releases/latest/download/install.sh | sudo bash"
+# shellcheck source=/dev/null
+source /suite-back.sh # GOING_BACK and CRON
+# shellcheck source=/dev/null
+source /release-before.sh # HISTORY, ROOM_GB and recorded
+# shellcheck source=/dev/null
+source /aps/go-back.sh
 
 say() { printf '%s\n' "$*"; }
 refuse() { printf '%s\n' "$@" "No se cambió nada."; exit 1; }
@@ -96,8 +101,8 @@ disk() { # <whose, with its preposition> <folder on the server>: its line when t
   free="$(df -Pk "$HOST$2" 2> /dev/null | awk 'NR == 2 {print int($4 / 1048576)}')" || free=""
   if [ -z "$free" ]; then
     say "- No se encuentra el disco $1 ($2)."
-  elif [ "$free" -lt "$MIN_FREE_GB" ]; then
-    say "- Queda menos de $MIN_FREE_GB GB en el disco $1 ($2)."
+  elif [ "$free" -lt "$ROOM_GB" ]; then
+    say "- Queda menos de $ROOM_GB GB en el disco $1 ($2)."
   fi
 }
 report_disks() {
@@ -139,33 +144,15 @@ yes_to() { # <question>
   case "$REPLY" in s | S | si | Si | sí | Sí) ;; *) return 1 ;; esac
 }
 
-restart() {
-  local name code="$TAKEN"
-  yes_to "¿Reiniciar ahora? La suite puede quedar sin servicio unos minutos." || refuse "No se reinició."
-  refuse_if_under_way # a night may have started while the question waited
-  trap '' HUP         # a terminal that closes from here on must not leave the suite stopped
-  if ! up "$MASTER"; then
-    [ "$(state_of "$MASTER")" != missing ] \
-      || refuse "El contenedor maestro no existe. Con internet, vuelve a ejecutar el instalador:  $INSTALLER"
-    say "Iniciando el contenedor maestro..."
-    docker restart "$MASTER" > /dev/null
-    for _ in $(seq 60); do
-      [ "$(state_of "$MASTER")" != "running healthy" ] || break
-      sleep 5
-    done
-  fi
-  if ! suite_well; then
-    # A mastercontainer started over a leftover lock file runs that night's backup at once (cron.sh).
-    if ! under_way; then
-      say "Reiniciando la suite. Puede tardar varios minutos..."
-      code=0
-      alone sh -c "php $CRON/StopContainers.php && php $CRON/StartContainers.php" || code=$?
-    fi
-    if [ "$code" = "$TAKEN" ]; then
-      say "$UNDER_WAY" "La suite queda a cargo de esa tarea: espera a que termine y vuelve a ejecutar: sudo aps-conecta"
-      return 1
-    fi
-  fi
+wait_for_master() {
+  for _ in $(seq 60); do
+    [ "$(state_of "$MASTER")" != "running healthy" ] || break
+    sleep 5
+  done
+}
+restart_suite() { alone sh -c "php $CRON/StopContainers.php && php $CRON/StartContainers.php"; }
+wait_for_suite() {
+  local name
   for _ in $(seq 90); do
     if suite_well && up "$MASTER"; then
       say "La suite volvió a responder."
@@ -179,9 +166,38 @@ restart() {
   return 1
 }
 
+restart() {
+  local code="$TAKEN"
+  yes_to "¿Reiniciar ahora? La suite puede quedar sin servicio unos minutos." || refuse "No se reinició."
+  refuse_if_under_way # a night may have started while the question waited
+  trap '' HUP         # a terminal that closes from here on must not leave the suite stopped
+  if ! up "$MASTER"; then
+    [ "$(state_of "$MASTER")" != missing ] \
+      || refuse "El contenedor maestro no existe. Con internet, vuelve a ejecutar el instalador:  $INSTALLER"
+    say "Iniciando el contenedor maestro..."
+    docker restart "$MASTER" > /dev/null
+    wait_for_master
+  fi
+  if ! suite_well; then
+    # A mastercontainer started over a leftover lock file runs that night's backup at once (cron.sh).
+    if ! under_way; then
+      say "Reiniciando la suite. Puede tardar varios minutos..."
+      code=0
+      restart_suite || code=$?
+    fi
+    if [ "$code" = "$TAKEN" ]; then
+      say "$UNDER_WAY" "La suite queda a cargo de esa tarea: espera a que termine y vuelve a ejecutar: sudo aps-conecta"
+      return 1
+    fi
+  fi
+  wait_for_suite
+}
+
 diagnose() {
   local name down master="" answered=""
-  refuse_unless_free
+  refuse_unless_installed
+  resume_going_back
+  refuse_if_under_way
   read_facts
   domain="$(fact domain)"
   up "$MASTER" || master=down
@@ -200,9 +216,11 @@ diagnose() {
     || say "Aviso: el nombre $domain no se resuelve desde este servidor (sin internet, es esperable)."
   report_disks
   report_backup
+  report_history
   if [ -z "$master$down" ] && [ -n "$answered" ]; then
     say "No se cambió nada."
   else
+    if [ -z "$answered" ] && way_back; then offer_to_go_back; fi
     restart
   fi
 }
@@ -338,7 +356,7 @@ case "${1:-}" in
   cerrar) close_page && say "La página de AIO está cerrada." ;;
   *)
     say "Uso:"
-    say "  sudo aps-conecta          revisa la suite y ofrece reiniciarla"
+    say "  sudo aps-conecta          revisa la suite y ofrece repararla"
     say "  sudo aps-conecta disco    prepara un disco para las copias de seguridad"
     say "  sudo aps-conecta abrir    abre la página de AIO por $PAGE_MINUTES minutos"
     say "  sudo aps-conecta cerrar   cierra la página de AIO"

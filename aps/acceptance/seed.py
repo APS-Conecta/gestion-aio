@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 # SPDX-FileCopyrightText: 2026 APS Conecta
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""What the upgrade's night must keep (run.sh, on the previous release's server just before the night): a staff
-account, a file it saves in its own files at the suite's name and a setting of Nextcloud's. Prints, as JSON, what
-18-upgrade looks for afterwards: the account's name, the file's name and text, the setting and every account the server
+"""What the upgrade's night must keep and going back must restore (run.sh, just before those nights): a staff account, a
+file it saves in its own files at the suite's name and a setting of Nextcloud's. Prints, as JSON, what 18-upgrade and
+18-go-back look for afterwards: the account's name, the file's name and text, the setting and every account the server
 holds. The account's password is the run's TEST_PASSWORD, which run.sh masks."""
 
 import json
