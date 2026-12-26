@@ -36,6 +36,15 @@
 # one MAC address, and the DHCP server ignores the client identifier each VM's new machine-id makes, so each takes the
 # first's lease.
 #
+# `restore <older-release>` restores a copy that release made (#430). The first server is that release's: its one
+# command, then this build's test services in place of the production ones it ships, for a test build takes no
+# production name or certificate, then its own 15-wizard and restore/back-up.py from a worktree at its tag.
+# restore/older.py adds a staff member's data in the apps and has that release's AIO back up again. No server restores
+# over SSH, which the restore of this build's copy proves. Once the copy is restored, the server's mastercontainer is
+# recreated under the run-only channel UPGRADE_CHANNEL, which names this build's, and night.sh runs AIO's nightly job:
+# restore/next-night.py finds its backup, every app at this build's version and the older server's data, and
+# 94-nextcloud this build's Nextcloud.
+#
 # A check is an executable file aps/acceptance/checks/<NN>-<name>.<sh|py>; NN orders it. It runs on the
 # runner, from the repo root, with:
 #   TAG       the pre-release under test: a test build (v0.0.0-ci.*) or a release's candidate
@@ -54,7 +63,7 @@
 #   QMP            the VM's QEMU control socket, host:port on the runner, through which 94-disk connects more disks
 #   KEPT           on the upgrade path only, a JSON file of where the previous release keeps the suite's data
 #                  (browser.py's layout), as it stood before the upgrade: 18-upgrade finds it unchanged after the night
-#   JOB       the workflow's job, acceptance or restore, which names a test build's centre (centre.py)
+#   JOB       the workflow's job, acceptance, restore or restore-older, which names a test build's centre (centre.py)
 #   RESTORE_ENCRYPTION, RESTORE_PASSWORD
 #                  on the restore path only, for the later servers' checks: the first server's backup encryption
 #                  password and the first password of the staff member whose file comes back, held in run.sh alone
@@ -89,14 +98,15 @@
 # VM_MEMORY_GIB, when the caller sets it, sizes the VM bigger instead: the upgrade path from a build with the
 # AI on needs a server above v1.1.0's own floor (#168). hardware.sh samples its hardware use from the one
 # command to the last check; the workflow attaches the peaks, whatever the outcome.
-# Usage: run.sh <tag> [<previous-release> | restore]
+# Usage: run.sh <tag> [<previous-release> | restore [<older-release>]]
 set -euo pipefail
-usage="usage: $0 <tag> [<previous-release> | restore]"
-[[ "${1:-}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]] || { echo "$usage" >&2; exit 2; }
-[[ -z "${2:-}" || "${2:-}" = restore || "${2:-}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]] \
-  || { echo "$usage" >&2; exit 2; }
-previous="" restore=""
-if [ "${2:-}" = restore ]; then restore=yes; else previous="${2:-}"; fi
+usage="usage: $0 <tag> [<previous-release> | restore [<older-release>]]"
+previous="${2:-}" restore="" older=""
+if [ "$previous" = restore ]; then previous="" restore=yes older="${3:-}"; fi
+[ -n "${1:-}" ] || { echo "$usage" >&2; exit 2; }
+for release in "$1" "$previous" "$older"; do
+  [[ -z "$release" || "$release" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]] || { echo "$usage" >&2; exit 2; }
+done
 [[ -z "$restore" || "$1" == v0.0.0-ci.* ]] \
   || { echo "the restore run is a test build's alone: a release's would take another production certificate" >&2; exit 2; }
 [[ "${GITHUB_ACTIONS:-}" = true && -c /dev/kvm ]] || { echo "$0 runs on a disposable GitHub runner with KVM only" >&2; exit 2; }
@@ -113,8 +123,20 @@ one_command() { # <tag>: the one command of that release, as the manual prints i
 }
 [ -n "$restore" ] || export UPGRADE_CHANNEL="${UPGRADE_CHANNEL:?the workflow names the run-only channel}" \
   SEEDED="$work/seeded.json" IMAGES_BEFORE="$work/images-before.json"
+release_tree() { # <release>: its tree in a worktree at $work/previous, whose checks test what that release shipped
+  git fetch --quiet --depth 1 origin "refs/tags/$1:refs/tags/$1"
+  git worktree add --quiet --detach "$work/previous" "$1"
+}
+bundle() { # the bundle of the pre-release under test
+  curl -fsSL --retry 5 "https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/gestion-aio-$TAG.tar.gz"
+}
 master=ghcr.io/aps-conecta/gestion-mastercontainer
-installed="grep -m 1 '^$master@sha256:' /opt/aps-conecta/gestion/images.lock" # on the machine: the release it has
+installed_master() { "$MACHINE" "grep -m 1 '^$master@sha256:' /opt/aps-conecta/gestion/images.lock"; } # the bundle's
+channel_names() { # <master@digest>: the run-only channel names that image under a manifest of its own, so deleting the
+  # channel deletes no release's image
+  docker buildx imagetools create --annotation "index:org.opencontainers.image.description=run-only channel $UPGRADE_CHANNEL" \
+    --tag "$master:$UPGRADE_CHANNEL" "$1"
+}
 TEST_PASSWORD="$(head -c 18 /dev/urandom | base64 | tr '+/' '-_')"
 printf '::add-mask::%s\n' "$TEST_PASSWORD"
 export TEST_PASSWORD
@@ -287,9 +309,21 @@ if [ -n "$restore" ]; then
   within=60
   # The first server, installed to «Listo» and backed up to the runner, then thrown away.
   stage="install the first server and back it up"
-  one_command "$TAG"
+  tree="$PWD"
+  if [ -n "$older" ]; then
+    : "${UPGRADE_CHANNEL:?the workflow names the run-only channel}"
+    release_tree "$older"
+    tree="$work/previous"
+  fi
+  one_command "${older:-$TAG}"
+  if [ -n "$older" ]; then
+    bundle | "$MACHINE" 'sudo tar -xzC /opt/aps-conecta/gestion services.json trusted-cacerts \
+      && sudo bash /opt/aps-conecta/gestion/bootstrap/mastercontainer.sh keep && sudo systemctl restart aps-provisionador'
+    aps/acceptance/one-command.sh "$CONSOLE" 'sudo python3 /opt/aps-conecta/gestion/provisionador/provisionador.py link'
+  fi
   failed=()
-  for check in aps/acceptance/checks/15-wizard.py aps/acceptance/restore/back-up.py; do
+  for check in "$tree/aps/acceptance/checks/15-wizard.py" "$tree/aps/acceptance/restore/back-up.py" \
+    ${older:+aps/acceptance/restore/older.py}; do
     check "$check"
     [ "${#failed[@]}" -eq 0 ] || { echo "failed: ${failed[*]}"; exit 1; }
   done
@@ -301,11 +335,13 @@ if [ -n "$restore" ]; then
   [ -n "$RESTORE_ENCRYPTION" ] && [ -n "$RESTORE_PASSWORD" ] \
     || { echo "the first server's backup encryption password or first password is missing"; exit 1; }
   export RESTORE_ENCRYPTION RESTORE_PASSWORD
-  stage="a fresh VM that restores over SSH"
-  replace serial-over-ssh.log
-  one_command "$TAG"
-  check aps/acceptance/restore/over-ssh.py
-  [ "${#failed[@]}" -eq 0 ] || { echo "failed: ${failed[*]}"; exit 1; }
+  if [ -z "$older" ]; then
+    stage="a fresh VM that restores over SSH"
+    replace serial-over-ssh.log
+    one_command "$TAG"
+    check aps/acceptance/restore/over-ssh.py
+    [ "${#failed[@]}" -eq 0 ] || { echo "failed: ${failed[*]}"; exit 1; }
+  fi
   stage="a fresh VM in the first server's place"
   replace serial-restored.log
 fi
@@ -316,12 +352,10 @@ sampling=yes
 stage="the one command"
 echo "$(date +%s) one-command" > "$work/hardware/stages.txt"
 if [ -n "$previous" ]; then
-  # The previous release's own install on the fresh machine, driven to «Listo» by its own wizard checks: its
-  # tag is fetched into a worktree, whose checks test what that release shipped.
+  # The previous release's own install on the fresh machine, driven to «Listo» by its own wizard checks.
   stage="install the previous release"
   echo "$(date +%s) install-previous" > "$work/hardware/stages.txt"
-  git fetch --quiet --depth 1 origin "refs/tags/$previous:refs/tags/$previous"
-  git worktree add --quiet --detach "$work/previous" "$previous"
+  release_tree "$previous"
   one_command "$previous"
   failed=()
   for check in "$work/previous"/aps/acceptance/checks/15-wizard.py "$work/previous"/aps/acceptance/checks/17-install.py; do
@@ -334,9 +368,8 @@ if [ -n "$previous" ]; then
   echo "$(date +%s) upgrade" >> "$work/hardware/stages.txt"
   export PREVIOUS="$previous" CANDIDATE_LOCK="$work/candidate-images.lock"
   PYTHONPATH=aps/acceptance python3 aps/acceptance/seed.py > "$SEEDED"
-  curl -fsSL --retry 5 "https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/gestion-aio-$TAG.tar.gz" \
-    | tar -xzO images.lock > "$CANDIDATE_LOCK"
-  follow_channel "$("$MACHINE" "$installed")"
+  bundle | tar -xzO images.lock > "$CANDIDATE_LOCK"
+  follow_channel "$(installed_master)"
   candidate="$(grep -m 1 "^$master@sha256:" "$CANDIDATE_LOCK")"
   docker buildx imagetools create --tag "$master:$UPGRADE_CHANNEL" "$candidate"
   # Two nights with a backup destination that cannot be written, the first with updates paused: the suite comes back on
@@ -369,8 +402,7 @@ if [ -n "$previous" ]; then
   aps/acceptance/night.sh
   HELD_IMAGES="$IMAGES_BEFORE" FAILED_MARK="${candidate#*@}" check aps/acceptance/checks/18-upgrade.py
   [ "${#failed[@]}" -eq 0 ] || { echo "failed: ${failed[*]}"; exit 1; }
-  docker buildx imagetools create --annotation "index:org.opencontainers.image.description=run-only channel $UPGRADE_CHANNEL" \
-    --tag "$master:$UPGRADE_CHANNEL" "$candidate"
+  channel_names "$candidate"
   aps/acceptance/night.sh
   check aps/acceptance/checks/18-upgrade.py
   check aps/acceptance/checks/93-server-setting.py
@@ -405,6 +437,17 @@ for check in "${checks[@]}"; do
   [ -z "$restore" ] || [ "${#failed[@]}" -eq 0 ] || break  # each of the restore's checks needs the one before
 done
 [ "${#failed[@]}" -eq 0 ] || { echo "failed: ${failed[*]}"; exit 1; }
+if [ -n "$older" ]; then
+  # A test build's mastercontainer follows `ci`, last night's build of main: the channel names this build's instead.
+  stage="the restored server's next night"
+  channel_names "$(installed_master)"
+  "$MACHINE" "sudo bash /opt/aps-conecta/gestion/bootstrap/mastercontainer.sh keep $UPGRADE_CHANNEL"
+  aps/acceptance/night.sh
+  stage=""
+  check aps/acceptance/restore/next-night.py
+  check aps/acceptance/checks/94-nextcloud.py
+  [ "${#failed[@]}" -eq 0 ] || { echo "failed: ${failed[*]}"; exit 1; }
+fi
 [ -z "$restore" ] || { echo "acceptance: every check passed"; exit 0; }
 
 stage="go back from a release that fails"
@@ -413,7 +456,7 @@ PYTHONPATH=aps/acceptance python3 aps/acceptance/seed.py > "$SEEDED"
 # the mark 92-maintenance leaves would hold the night's update back if the channel could not be read
 PYTHONPATH=aps/acceptance python3 -c 'import browser; browser.machine(
   f"sudo docker exec nextcloud-aio-mastercontainer rm -f {browser.FAILED_RELEASE}")'
-candidate="$("$MACHINE" "$installed")"
+candidate="$(installed_master)"
 follow_channel "$candidate"
 # The candidate made to fail its update: its Nextcloud is Watchtower's image, which the server has and which ends at
 # once without Docker's socket.
