@@ -7,7 +7,7 @@
 set -euo pipefail
 "$MACHINE" sudo bash -s << 'CONTAINER'
 set -euo pipefail
-if systemctl list-unit-files --no-legend 'aps-apps.*' | grep -q .; then
+if [ -n "$(systemctl list-unit-files --no-legend 'aps-apps.*')" ]; then
   echo "the host still has a timer for the store's apps" >&2
   exit 1
 fi
