@@ -142,9 +142,16 @@ def move(port, asked):
         target, kept = on_this_server(port, asked.get("folder"))
     signal.alarm(0)
     not_at_night(port)
+    held = None
     with contextlib.suppress(suite.Unreachable):  # what AIO holds says if it took it
         port.back_up(target, kept)
-    if port.backup_settings()[0] != target:
+        held = target  # AIO said it did, should what it holds not be read
+    try:
+        held = port.backup_settings()[0]
+    except suite.Unreachable:
+        if held is None:
+            raise
+    if held != target:
         raise Refused(NOT_MOVED)
     return {"destination": target}
 
