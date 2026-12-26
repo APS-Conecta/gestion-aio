@@ -16,6 +16,15 @@ body {
 }
 h1, h2, h3 { font-family: var(--aps-font-display); letter-spacing: -0.015em; }
 
+/* A phone gives the page the whole width: Nextcloud says so on :root, and a chosen or enforced theme's own values on
+   body win over it. */
+@media screen and (width < 1024px) {
+  body {
+    --body-container-margin: 0px !important;
+    --body-container-radius: 0px !important;
+  }
+}
+
 /* The logged-in top bar shows the brand's gradient. The guest pages' top area is a bare box, which it would paint as a
    strip, and the main background stays a solid colour, as Nextcloud reads it. */
 #header:not(.header-guest) { background-image: linear-gradient(90deg, var(--aps-violet-dark), var(--aps-violet)); }

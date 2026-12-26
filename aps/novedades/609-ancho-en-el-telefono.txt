@@ -1,0 +1,1 @@
+Novedades: En el teléfono, las páginas usan todo el ancho de la pantalla y los títulos de los paneles laterales se leen completos.

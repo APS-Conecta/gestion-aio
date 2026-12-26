@@ -1545,6 +1545,38 @@ class ThemeSeam(BrowserSeam):
         first, second = asked()[before:]
         self.assertNotEqual(first, second, "each name has an address of its own")
 
+    def test_a_phone_gives_a_page_its_whole_width_and_a_wider_screen_keeps_the_margin(
+        self,
+    ):
+        self.brand_step()
+        for theme in ("light", "none"):
+            if theme == "none":
+                self.occ("config:system:delete", "enforce_theme")
+            page = self.login_page()
+            user = self.sign_in(page)
+            page.request.put(
+                f"http://{self.address}/remote.php/dav/files/{user}/Acta.md",
+                data="Acta",
+                headers={"OCS-APIRequest": "true"},
+            )
+            page.goto(f"http://{self.address}/index.php/apps/files/")
+            page.get_by_role("button", name="Opciones de compartir").click()
+            title = page.locator("#app-sidebar-vue .app-sidebar-header__mainname")
+            title.wait_for()
+            for width, margin in ((390, 0), (1023, 0), (1024, 8)):
+                page.set_viewport_size({"width": width, "height": 800})
+                with self.subTest(theme=theme, width=width):
+                    content = page.locator("#content-vue").bounding_box()
+                    cut = title.bounding_box()["x"] < content["x"]
+                    self.assertEqual(
+                        {"x": margin, "width": width - 2 * margin, "title cut": False},
+                        {
+                            "x": content["x"],
+                            "width": content["width"],
+                            "title cut": cut,
+                        },
+                    )
+
     def test_a_theme_folder_without_its_files_fails_the_step_alone(self):
         for missing, reason in (
             (
