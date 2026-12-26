@@ -35,7 +35,7 @@ from browser import (
 from playwright.sync_api import expect
 
 USER, FILE = "prueba.busqueda", "acta-de-busqueda.docx"
-AUTHOR, READER = "prueba.autora", "prueba.lectora"  # staff, who share a team folder
+AUTHOR, READER = "prueba.autora", "prueba.colega"  # staff, who share a team folder
 JOB = r"OCA\FullTextSearch\Cron\Index"  # vanilla's index job
 PROVIDER = "fulltextsearch"  # full-text search's provider in Nextcloud's search
 HEADING = f"unified-search-result-{PROVIDER}"  # the id of its results' heading in the top bar's search
@@ -148,7 +148,7 @@ suite = f"https://{suite_name()}"
 passwords = {
     USER: person(USER, "Prueba Búsqueda"),
     AUTHOR: person(AUTHOR, "Prueba Autora", teams.STAFF),
-    READER: person(READER, "Prueba Lectora", teams.STAFF),
+    READER: person(READER, "Prueba Colega", teams.STAFF),
 }
 word = new_word()
 upload(
