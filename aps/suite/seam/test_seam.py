@@ -1521,8 +1521,8 @@ IMAGES = {
 }
 
 
-class ThemeSeam(BrowserSeam):
-    """The theme step, over the theme folder as the thin image's start places it."""
+class ThemedSeam(BrowserSeam):
+    """A test class whose instance has the theme folder as the thin image's start places it."""
 
     @classmethod
     def setUpClass(cls):
@@ -1588,6 +1588,10 @@ class ThemeSeam(BrowserSeam):
                     self.file(path).strip(),
                     self.get(f"/index.php/apps/theming/image/{image}").strip(),
                 )
+
+
+class ThemeSeam(ThemedSeam):
+    """The theme step, over that theme folder."""
 
     def test_a_fresh_instance_gets_the_theming_keys_and_the_establishments_name(self):
         self.brand_step()

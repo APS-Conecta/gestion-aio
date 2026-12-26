@@ -1575,6 +1575,10 @@ namespace AIO\Data {
         public function __call(string $name, array $arguments): void {}
     }
 }
+namespace AIO\Controller {
+    // what the night wrote beside AIO's configuration, by file name
+    function file(string $path, int $flags = 0): array|false { return \Docker::$case['files'][basename($path)] ?? false; }
+}
 namespace GuzzleHttp { class Client { public function __construct(array $options) {} } }
 namespace {
     [, $root, $case] = $argv;
@@ -1593,7 +1597,14 @@ namespace {
     readonly class Aio extends AIO\Docker\DockerActionManager {
         public function __construct() {}
         public function StopContainer(AIO\Container\Container $c, bool $force = false): void { echo "stop $c->identifier\n"; }
+        public function GetContainerRestartingState(AIO\Container\Container $c): AIO\Container\ContainerState {
+            return in_array($c->identifier, Docker::$case['restarting'], true)
+                ? AIO\Container\ContainerState::Restarting : AIO\Container\ContainerState::NotRestarting;
+        }
         public function GetContainerRunningState(AIO\Container\Container $c): AIO\Container\ContainerState {
+            if (Docker::$case['silent']) {
+                throw new Exception('Docker does not answer');
+            }
             return in_array($c->identifier, Docker::$case['running'], true)
                 ? AIO\Container\ContainerState::Running : AIO\Container\ContainerState::Stopped;
         }
@@ -1654,10 +1665,10 @@ class AioStart(unittest.TestCase):
             $controller->PullAllContainerImages();
             exit;
         }
-        if (Docker::$case['asked'] === 'fault') {
+        if (in_array(Docker::$case['asked'], ['address_fault', 'containers', 'night'], true)) {
             $config->aioToken = 'token';
             $suite = new AIO\Controller\ApsSuiteController(new AIO\Auth\AuthManager($config), $config, Docker::$aio, $definitions);
-            echo json_encode($suite->ReadSettings('token')['address_fault']), "\n";
+            echo json_encode($suite->ReadSettings('token')[Docker::$case['asked']]), "\n";
             exit;
         }
         $controller->startTopContainer(true);
@@ -1689,11 +1700,16 @@ class AioStart(unittest.TestCase):
         asked="start",
         claim="https://n.test",
         log=(),
+        restarting=(),
+        silent=False,
+        files=None,
     ):
         """What AIO's start of the suite stops and starts, in order, beside the `running` containers, with no image of
         `refused`; with `then`, a second start follows beside those containers, and last comes whether what Nextcloud
         holds signs in to AIO; `stops` runs no more once the database starts. Or, as `asked`, the images AIO downloads
-        early (`pull`), or the fault its settings route tells of (`fault`) with this `claim` and container's `log`."""
+        early (`pull`), or the answer its settings route gives under that name: the `address_fault` with this `claim` and
+        container's `log`, whether the `containers` run, some of them `restarting` or with Docker `silent`, or the `night`
+        with these `files` of its own."""
         case = json.dumps(
             {
                 "running": running,
@@ -1703,6 +1719,9 @@ class AioStart(unittest.TestCase):
                 "asked": asked,
                 "claim": claim,
                 "log": log,
+                "restarting": restarting,
+                "silent": silent,
+                "files": files,
             }
         )
         r = subprocess.run(
@@ -1781,13 +1800,35 @@ class AioStart(unittest.TestCase):
             ("unknown, with the settings answered", [self.ADDRESS], None, None),
         ):
             with self.subTest(case):
-                told = self.started(running=running, asked="fault", log=log)
+                told = self.started(running=running, asked="address_fault", log=log)
                 self.assertEqual([json.dumps(fault)], told)
 
     def test_aio_tells_of_no_fault_without_a_claim(self):
         # AIO makes up a random secret where nobody set one.
-        told = self.started(asked="fault", claim="9f0c" * 12)
+        told = self.started(asked="address_fault", claim="9f0c" * 12)
         self.assertEqual(["null"], told)
+
+    def test_aio_tells_the_suite_app_which_of_its_containers_run(self):
+        everything = [line for line in self.started() if not line.startswith("stop ")]
+        down, loops = "nextcloud-aio-eurooffice", "nextcloud-aio-ollama"
+        running = [name for name in everything if name != down]
+        [told] = self.started(running=running, restarting=[loops], asked="containers")
+        self.assertEqual(
+            {name: name not in (down, loops) for name in everything}, json.loads(told)
+        )
+        self.assertNotIn("nextcloud-aio-clamav", told, "a component not chosen")
+        self.assertEqual(["null"], self.started(silent=True, asked="containers"))
+
+    def test_aio_tells_the_suite_app_when_the_last_night_ended(self):
+        for files, night in (
+            (None, None),
+            ({"night": ["1798000000 behind"]}, [1798000000, "behind"]),
+            ({"night": ["1798000000 "]}, [1798000000, None]),
+        ):
+            with self.subTest(files):
+                [told] = self.started(files=files, asked="night")
+                night = night and dict(zip(("ended", "update"), night, strict=True))
+                self.assertEqual(night, json.loads(told))
 
     def test_the_address_container_holds_the_credential_caddy_holds(self):
         text = (REPO / "community-containers/caddy/caddy.json").read_text()
