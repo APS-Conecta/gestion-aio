@@ -16,12 +16,11 @@ import teams
 
 import steps
 from steps import differences
-from steps.folders import grant, listed, reasons
 from steps.people import ADMINS
 
 NAME = "Página de bienvenida"
 NEEDS = (
-    "folders",
+    "suite_steps",
     "local_ai",
 )  # the teams' folders, and «IA» among the apps that are on
 APP = "intravox"
@@ -35,6 +34,11 @@ SETTINGS = {
     **IMPORTED,
     "apps": {**IMPORTED["apps"], DASHBOARD: {"enabled": "no"}},
 }  # what Nextcloud holds once done
+MISSING = "Faltan estas carpetas de equipo: {}. Presiona «Reintentar»; si vuelve a ocurrir, contacta a APS Conecta."
+WRONG = (
+    "Estas carpetas de equipo no tienen los permisos declarados: {}. Presiona «Reintentar»; si vuelve a ocurrir, "
+    "contacta a APS Conecta."
+)
 GRANTS = {MOUNT: {**teams.SHARED, ADMINS: teams.MANAGE}}
 KIND = "intranet_grants"  # in the record: the groups the step granted permissions in the Intranet
 # IntraVox's own groups, which the suite never uses. IntraVox's first setup grants them the Intranet; the step takes
@@ -55,6 +59,75 @@ CATEGORIES = [
     teams.JEFATURAS,
     teams.CARGO_ACCOUNTS,
 ]  # the groups the Directorio's «Categoría» filter offers
+
+
+def listed(suite):
+    """Each group folder by its mount point: its id and each group's permissions."""
+    found = json.loads(suite.occ("groupfolders:list", "--output=json"))
+    return {
+        f["mountPoint"]: {"id": f["id"], "groups": f.get("groups_list") or {}}
+        for f in (found.values() if isinstance(found, dict) else found)
+    }
+
+
+def wanted(context, held):
+    """The Intranet's grants once the step is done, by mount point and group: each declared group's permissions, and
+    each other group's that an upgrade keeps (`steps.kept`) as `held` (as `listed` answers it) has them, never one of
+    IntraVox's own groups."""
+    kept = steps.kept(
+        context,
+        KIND,
+        {
+            mount: [
+                group for group in held[mount]["groups"] if group not in INTRAVOX_GROUPS
+            ]
+            for mount in GRANTS
+            if mount in held
+        },
+        GRANTS,
+    )
+    return {
+        mount: {
+            **{group: held[mount]["groups"][group] for group in kept.get(mount, [])},
+            **{group: teams.bits(words) for group, words in grants.items()},
+        }
+        for mount, grants in GRANTS.items()
+    }
+
+
+def grant(context, held):
+    """Give the Intranet's declared groups their permissions where `held` (as `listed` answers it) has others, and no
+    group the step does not want any (`wanted`)."""
+    target = wanted(context, held)
+    for mount, grants in GRANTS.items():
+        folder = held[mount]
+        for group, words in grants.items():
+            if folder["groups"].get(group) != teams.bits(words):
+                context.suite.occ(
+                    "groupfolders:group", str(folder["id"]), group, *words
+                )
+        for group in folder["groups"].keys() - target[mount].keys():
+            context.suite.occ(
+                "groupfolders:group", str(folder["id"]), group, "--delete"
+            )
+
+
+def reasons(context):
+    """What differs between the Intranet the step wants and Groupfolders, as Spanish reasons: the folder is missing, or
+    has other grants (`wanted`)."""
+    held = listed(context.suite)
+    target = wanted(context, held)
+    missing = [mount for mount in GRANTS if mount not in held]
+    wrong = [
+        mount
+        for mount in GRANTS
+        if mount in held and held[mount]["groups"] != target[mount]
+    ]
+    return [
+        reason.format(", ".join(mounts))
+        for reason, mounts in ((MISSING, missing), (WRONG, wrong))
+        if mounts
+    ]
 
 
 def facts(context, held):
@@ -95,13 +168,11 @@ def run(context):
     suite.occ(*SETUP)
     held = listed(suite)
     if MOUNT not in held:
-        return reasons(context, KIND, GRANTS, app_groups=INTRAVOX_GROUPS)
-    grant(context, KIND, held, GRANTS, app_groups=INTRAVOX_GROUPS)
+        return reasons(context)
+    grant(context, held)
     suite.occ(*SITE, stdin=json.dumps(facts(context, held)))
     return steps.record(context, KIND, GRANTS, check(context))
 
 
 def check(context):
-    return differences(context.suite, SETTINGS) + reasons(
-        context, KIND, GRANTS, app_groups=INTRAVOX_GROUPS
-    )
+    return differences(context.suite, SETTINGS) + reasons(context)

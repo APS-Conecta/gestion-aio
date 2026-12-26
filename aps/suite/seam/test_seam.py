@@ -169,9 +169,24 @@ class Index extends Command {{
 """
 # The teams as the install hands them to the suite app: a program has no Team group.
 TEAMS = [
-    {"id": "sector-norte", "name": "Sector Norte", "group": "team-norte"},
-    {"id": "prog-cardiovascular", "name": "Programa Cardiovascular", "group": None},
-    {"id": "unidad-some", "name": "SOME", "group": "team-some"},
+    {
+        "id": "sector-norte",
+        "name": "Sector Norte",
+        "folder": "Sectores/Sector Norte",
+        "group": "team-norte",
+    },
+    {
+        "id": "prog-cardiovascular",
+        "name": "Programa Cardiovascular",
+        "folder": "Programas/Cardiovascular",
+        "group": None,
+    },
+    {
+        "id": "unidad-some",
+        "name": "SOME",
+        "folder": "Unidades/SOME",
+        "group": "team-some",
+    },
 ]
 GROUPS = "lib/groups.json"  # in the suite app: its fixed groups
 # AIO's folder of trusted CAs, as it mounts it in Nextcloud, and the variable that says it holds some.
@@ -2397,6 +2412,22 @@ class TeamFoldersSeam(Seam):
         docker("exec", self.name, "rm", "-rf", "data/__groupfolders")
         self.occ("app:enable", "groupfolders")
 
+    def listed_folders(self):
+        """Each folder by its mount point, as occ lists it."""
+        listed = json.loads(self.occ("groupfolders:list", "--output=json"))
+        return {folder["mountPoint"]: folder for folder in listed}
+
+    def grants(self):
+        """Each folder's groups with their permissions, by mount point."""
+        folders = self.listed_folders().items()
+        return {mount: folder["groups_list"] or {} for mount, folder in folders}
+
+    def folder_id(self, mount):
+        return str(self.listed_folders()[mount]["id"])
+
+    def grant(self, mount, group, *words):
+        self.occ("groupfolders:group", self.folder_id(mount), group, *words)
+
 
 class TeamFolderSearchSeam(TeamFoldersSeam):
     """The index of the team folders' documents, with the stand-in for full-text search."""
@@ -2485,25 +2516,12 @@ class HrFolderSeam(TeamFoldersSeam):
         super().setUp()
         for group in (SECRETARY, HR, "cat-jefaturas", "norte"):
             self.occ("group:add", group)
-        self.folders = {
-            mount: self.occ("groupfolders:create", mount).strip()
-            for mount in (HR_FOLDER, DIRECTION)
-        }
-        for mount in self.folders:
-            self.grant(SECRETARY, *EVERY_PERMISSION, mount=mount)
-        self.grant(HR, *EVERY_PERMISSION)
-        self.grant("cat-jefaturas", "read")
-        self.grant("norte", "write")
-
-    def grant(self, group, *words, mount=HR_FOLDER):
-        self.occ("groupfolders:group", self.folders[mount], group, *words)
-
-    def grants(self):
-        """Each folder's groups with their permissions, by mount point."""
-        return {
-            folder["mountPoint"]: folder["groups_list"]
-            for folder in json.loads(self.occ("groupfolders:list", "--output=json"))
-        }
+        for mount in (HR_FOLDER, DIRECTION):
+            self.occ("groupfolders:create", mount)
+            self.grant(mount, SECRETARY, *EVERY_PERMISSION)
+        self.grant(HR_FOLDER, HR, *EVERY_PERMISSION)
+        self.grant(HR_FOLDER, "cat-jefaturas", "read")
+        self.grant(HR_FOLDER, "norte", "write")
 
     def assert_secretary(self, permissions):
         """That cargo holds `permissions` in the folder of «Recursos Humanos», and every other grant is as it was."""
@@ -2543,14 +2561,14 @@ class HrFolderSeam(TeamFoldersSeam):
 
     def test_an_administrator_who_gives_the_folder_back_later_keeps_it_so(self):
         self.release()
-        self.grant(SECRETARY, *EVERY_PERMISSION)
+        self.grant(HR_FOLDER, SECRETARY, *EVERY_PERMISSION)
         self.release()
         self.occ("aps_suite:steps")
         self.assert_secretary(MANAGE)
 
     def test_a_read_only_grant_which_the_install_never_gave_stays(self):
         # As the app leaves a cargo that an administrator picked as an Overview group.
-        self.grant(SECRETARY, "read")
+        self.grant(HR_FOLDER, SECRETARY, "read")
         self.release()
         self.assert_secretary(1)
 
@@ -2562,6 +2580,185 @@ class HrFolderSeam(TeamFoldersSeam):
         self.assert_secretary(MANAGE)
         self.release()
         self.assert_secretary(None)
+
+
+STAFF = {"all-staff": MANAGE}
+DIRECTORATE = {
+    "role-director-cesfam": MANAGE,
+    "role-subdirector-jefe-tecnico": MANAGE,
+    SECRETARY: MANAGE,
+}
+PROTOCOLS, SOME = "Protocolos y normativa", "Unidades/SOME"
+SECTOR = "Sectores/Sector Norte"
+# The folders of an install that declares TEAMS, by mount point, with each group's permissions.
+FOLDERS = {
+    PROTOCOLS: STAFF,
+    DIRECTION: DIRECTORATE,
+    "Unidades/Subdirección": DIRECTORATE,
+    SECTOR: STAFF,
+    "Programas/Cardiovascular": STAFF,
+    SOME: STAFF,
+}
+REM = "REM"
+# The folder of each Optional app that has one, by the app's id.
+APP_FOLDERS = {
+    "recursos_humanos": {
+        HR_FOLDER: {
+            "role-director-cesfam": MANAGE,
+            "role-subdirector-jefe-tecnico": MANAGE,
+            HR: MANAGE,
+        }
+    },
+    "estadistica": {REM: {"all-staff": 1, "role-jefe-some": 1 | 6 | 8}},
+}
+EVERY_FOLDER = {
+    **FOLDERS,
+    **APP_FOLDERS["recursos_humanos"],
+    **APP_FOLDERS["estadistica"],
+}
+AUDIT = "\\OCP\\Log\\Audit\\CriticalActionPerformedEvent"  # what Groupfolders says it did, as it does it
+
+
+class FoldersSeam(TeamFoldersSeam):
+    """The step that makes the declared team folders, each with its groups' permissions as it makes it."""
+
+    def setUp(self):
+        super().setUp()
+        for app in APP_FOLDERS:
+            self.place_code(app, "custom_apps")
+
+    def install(self, *apps):
+        """What the install and the one command do, with TEAMS declared and these Optional apps ticked."""
+        self.hand_over(
+            teams=json.dumps(TEAMS), apps=json.dumps({app: app for app in apps})
+        )
+        self.run_steps()
+
+    def run_steps(self):
+        self.occ("aps_suite:steps")
+
+    def delete(self, mount):
+        self.occ("groupfolders:delete", "--force", self.folder_id(mount))
+
+    def cut(self, message, *about, ends="exit(1)"):
+        """A run that `ends`, by default with its process, as Groupfolders says `message` with the parameters `about`,
+        before the call that did it returns. The step that does it ran, so no later run is cut."""
+        dies = (
+            f"\\OCP\\Server::get(\\OCP\\EventDispatcher\\IEventDispatcher::class)->addListener({AUDIT}::class,"
+            f" fn ($e) => str_contains($e->getLogMessage(), '{message}')"
+            f" && array_slice($e->getParameters(), 0, {len(about)}) === {json.dumps(about, ensure_ascii=False)} && {ends})"
+        )
+        self.step(f"0017-cut-{secrets.token_hex(4)}", dies)
+        with self.assertRaises(subprocess.CalledProcessError):
+            self.run_steps()
+
+    def test_an_install_makes_each_declared_folder_with_its_groups_permissions(self):
+        self.install()
+        self.assertEqual(FOLDERS, self.grants())
+        self.install("estadistica")
+        self.assertEqual({**FOLDERS, **APP_FOLDERS["estadistica"]}, self.grants())
+        self.install(*APP_FOLDERS)
+        self.assertEqual(EVERY_FOLDER, self.grants())
+
+    def test_the_install_that_brings_groupfolders_makes_the_folders(self):
+        self.occ("app:disable", "groupfolders")
+        self.install()
+        self.assertEqual("[]", self.occ("config:app:get", APP, "failed").strip())
+        self.install("groupfolders")
+        self.assertEqual(FOLDERS, self.grants())
+
+    def test_a_server_whose_install_handed_over_no_centro_gets_no_folder(self):
+        self.run_steps()
+        self.release()
+        self.assertEqual({}, self.grants())
+
+    def test_an_update_keeps_the_grants_people_changed_and_makes_a_missing_folder_again(
+        self,
+    ):
+        self.install(*APP_FOLDERS)
+        self.occ("group:add", "norte")
+        self.occ("groupfolders:create", "Comité")
+        self.grant(DIRECTION, "norte", "read")
+        self.grant(PROTOCOLS, "all-staff", "read")
+        self.grant(SOME, "all-staff", "--delete")
+        for group in APP_FOLDERS["recursos_humanos"][HR_FOLDER]:
+            self.grant(HR_FOLDER, group, "--delete")
+        self.grant(HR_FOLDER, "cat-jefaturas", "read")
+        changed = {
+            **EVERY_FOLDER,
+            "Comité": {},
+            DIRECTION: {**DIRECTORATE, "norte": 1},
+            PROTOCOLS: {"all-staff": 1},
+            SOME: {},
+            HR_FOLDER: {"cat-jefaturas": 1},
+        }
+        for update in (self.release, self.run_steps):
+            self.delete(SECTOR)
+            kept = self.listed_folders()
+            update()
+            self.assertEqual(changed, self.grants())
+            now = self.listed_folders()
+            self.assertEqual(kept, {mount: now[mount] for mount in kept})
+
+    def test_a_run_cut_before_a_folder_gets_its_groups_gives_them_on_the_next_one(self):
+        self.install(*APP_FOLDERS)
+        for mount in (HR_FOLDER, REM):
+            with self.subTest(mount):
+                self.delete(mount)
+                self.cut("was created", mount)
+                self.assertEqual({**EVERY_FOLDER, mount: {}}, self.grants())
+                self.release()
+                self.assertEqual(EVERY_FOLDER, self.grants())
+
+    def test_a_run_cut_between_two_groups_gives_both_on_the_next_one(self):
+        self.install(*APP_FOLDERS)
+        for ends in ("exit(1)", "throw new \\RuntimeException('Sin arreglo')"):
+            with self.subTest(ends):
+                self.delete(REM)
+                self.cut("The permissions of group", "role-jefe-some", ends=ends)
+                self.assertEqual({}, self.grants()[REM])
+                self.run_steps()
+                self.assertEqual(EVERY_FOLDER, self.grants())
+
+    def test_a_folder_a_cut_run_left_keeps_the_groups_somebody_gave_it_since(self):
+        self.install(*APP_FOLDERS)
+        self.delete(HR_FOLDER)
+        self.cut("was created", HR_FOLDER)
+        self.grant(HR_FOLDER, "cat-jefaturas", "read")
+        kept = {**EVERY_FOLDER, HR_FOLDER: {"cat-jefaturas": 1}}
+        self.run_steps()
+        self.assertEqual(kept, self.grants())
+        self.grant(HR_FOLDER, "cat-jefaturas", "--delete")
+        self.run_steps()
+        self.assertEqual({**kept, HR_FOLDER: {}}, self.grants())
+
+    def test_an_update_from_v1_4_0_deletes_nothing_and_gives_rem(self):
+        """v1.4.0 made every folder but «REM», and gave the Secretario/a de Dirección the one of «Recursos Humanos»."""
+        left = {**FOLDERS, HR_FOLDER: {**DIRECTORATE, HR: MANAGE}}
+        for group in {group for groups in left.values() for group in groups}:
+            self.occ("group:add", group)
+        for mount, groups in left.items():
+            made = self.occ("groupfolders:create", mount).strip()
+            for group in groups:
+                self.occ("groupfolders:group", made, group, *EVERY_PERMISSION)
+        self.occ("group:add", "norte")
+        self.grant(SOME, "norte", "write")
+        self.occ("groupfolders:create", "Comité")
+        before = self.listed_folders()
+        files = "data/__groupfolders/*/files"
+        docker("exec", "--user", "www-data", self.name, "sh", "-c", f'for d in {files}; do echo acta > "$d/acta.txt"; done')  # fmt: skip
+        self.release()
+        self.install(*APP_FOLDERS)
+        self.assertEqual(
+            {**EVERY_FOLDER, SOME: {**STAFF, "norte": 7}, "Comité": {}}, self.grants()
+        )
+        now = self.listed_folders()
+        self.assertEqual(
+            {mount: folder["id"] for mount, folder in before.items()},
+            {mount: now[mount]["id"] for mount in before},
+        )
+        kept = docker("exec", self.name, "sh", "-c", f"cat {files}/acta.txt")
+        self.assertEqual(["acta"] * len(before), kept.splitlines())
 
 
 INTRAVOX = "http://localhost/index.php/apps/intravox/api"

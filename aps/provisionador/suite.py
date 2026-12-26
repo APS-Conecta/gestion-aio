@@ -2587,6 +2587,11 @@ class FakeSuite:
             }
             for group, name in names.items():
                 self.groups.setdefault(group, {"name": name, "members": set()})
+            # Its folders step makes the folders that are missing; no step here reads their groups.
+            mounts = {folder["mount"] for folder in self.group_folders.values()}
+            for team in json.loads(answers["teams"]):
+                if team["folder"] not in mounts:
+                    self._group_folder(team["folder"], {})
             return ""
         if args[0] == "config:app:set" and args[3].startswith("--type="):
             value = args[4].removeprefix("--value=")

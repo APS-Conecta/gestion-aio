@@ -64,10 +64,13 @@ that is off; a start of the suite leaves off what an administrator turned off. T
 `establishment_type` and `comuna_cut` and the `establishment` of Recursos Humanos and of Farmacia, and keeps what an
 administrator changed afterwards; `0016-farmacia-establishment` runs it once more on a server that ran it before it wrote
 Farmacia's. The groups step (`0011-groups`) runs every time: it makes each group that is missing, the fixed ones of
-`aps/suite/lib/groups.json` and the Team groups of `teams`, and keeps a group name an administrator changed. The theme
+`aps/suite/lib/groups.json` and the Team groups of `teams`, and keeps a group name an administrator changed. The team
+folders step (`0018-team-folders`) runs every time too: it makes each folder that is missing, the fixed ones of
+`aps/suite/lib/folders.json`, one per team of `teams` and one per Optional app of `apps` that has a folder, and gives a
+folder its groups only as it makes it, so it never changes a grant an administrator or an app changed later. The theme
 step (`0012-theme`) runs every time too: it sets the brand again, in the colours of the
 release's brand token file, and writes the establishment's name into the theme from its own setting `establishment_name`, which is `centre_short_name` until an administrator changes it. A server whose
-install handed over no «Centro» or no `theming` keeps the settings, the groups and the look it holds.
+install handed over no «Centro» or no `theming` keeps the settings, the groups, the team folders and the look it holds.
 
 **Release candidate** (candidata):
 A Suite release before its clean-machine acceptance run: a pre-release under its version, never «Latest». It becomes the

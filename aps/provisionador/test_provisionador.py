@@ -44,7 +44,6 @@ import teams
 from steps import (
     account_groups,
     cargo_accounts,
-    folders,
     local_ai,
     people,
     start,
@@ -1036,6 +1035,11 @@ class InstallTest(WizardTest):
         self.suite.answering, self.suite.down = True, set()
         if self.server and self.server.app.worker:
             self.server.app.worker.join(10)
+
+    def handed_folders(self):
+        """The folder of each team the suite app was told, which its folders step makes."""
+        handed = json.loads(self.suite.apps["aps_suite"]["teams"])
+        return [team["folder"] for team in handed]
 
     def claim(self, code="999001"):
         """The centre and its address, with the people spreadsheet «Instalar» needs."""
@@ -2259,7 +2263,6 @@ class StepRunner(InstallTest):
                 "Cuentas del personal",
                 "Estadística para SOME",
                 "IA",
-                FOLDERS_STEP,
                 WELCOME_STEP,
             },
             "the steps that need the groups wait for the suite app's steps",
@@ -2435,40 +2438,6 @@ class Upgrade(UpgradeTest):
             for folder in self.suite.group_folders.values()
         }
 
-    def test_an_upgrade_keeps_the_folder_grants_administrators_added_and_restores_the_declared_ones(
-        self,
-    ):
-        self.installed()
-        grants = (
-            self.grants()
-        )  # in Groupfolders' settings, after «Listo», an administrator
-        grants["Unidades/Dirección"]["role-jefe-some"] = (
-            1  # let the Jefe/a de SOME read Dirección,
-        )
-        grants["Intranet"]["cat-clinicos"] = MANAGE  # gave a category the Intranet
-        del grants["Unidades/SOME"]["all-staff"]  # and took SOME from the staff
-        self.upgraded()
-        self.assertEqual(
-            self.grants(),
-            {
-                **UNITS_AND_INTRANET,
-                "Unidades/Dirección": {**DIRECTORATE, "role-jefe-some": 1},
-                "Intranet": {**FOLDERS["Intranet"], "cat-clinicos": MANAGE},
-            },
-        )
-
-    def test_an_upgrade_leaves_the_recursos_humanos_folders_groups_as_the_app_set_them(
-        self,
-    ):
-        self.installed(optional=[HR_APP])
-        hr = self.grants()[
-            HR_FOLDER
-        ]  # after «Listo», «Recursos Humanos» rewrote the Record sheet
-        hr.clear()
-        hr.update(APP_KEPT)
-        self.upgraded()
-        self.assertEqual(self.grants(), {**UNITS_AND_INTRANET, HR_FOLDER: APP_KEPT})
-
     def test_an_upgrade_never_keeps_the_grants_of_intravoxs_own_groups_whoever_gave_them(
         self,
     ):
@@ -2484,7 +2453,7 @@ class Upgrade(UpgradeTest):
         )
         self.upgraded()
         self.assertEqual(
-            self.grants()["Intranet"], {**FOLDERS["Intranet"], "cat-clinicos": MANAGE}
+            self.grants()["Intranet"], {**INTRANET, "cat-clinicos": MANAGE}
         )
 
     def test_the_first_upgrade_of_a_server_whose_release_kept_no_record_ends_with_exactly_the_declared_set(
@@ -2494,20 +2463,18 @@ class Upgrade(UpgradeTest):
         (
             self.state / steps.RECORD
         ).unlink()  # the release that installed the server kept no record of what it set
-        self.grants()["Unidades/Dirección"]["cat-jefaturas"] = (
+        self.grants()["Intranet"]["cat-jefaturas"] = (
             MANAGE  # as an earlier release declared it
         )
         self.suite.sub_admins["ana"] = {"all-staff"}
         self.upgraded()
-        self.assertEqual(self.grants(), UNITS_AND_INTRANET)
+        self.assertEqual(self.grants()["Intranet"], INTRANET)
         self.assertEqual(self.suite.sub_admins, POSITION_ADMINS)
-        self.grants()["Unidades/Dirección"]["role-jefe-some"] = (
+        self.grants()["Intranet"]["role-jefe-some"] = (
             1  # an administrator's grant after that «Listo»,
         )
         self.upgraded()  # which the next upgrade keeps
-        self.assertEqual(
-            self.grants()["Unidades/Dirección"], {**DIRECTORATE, "role-jefe-some": 1}
-        )
+        self.assertEqual(self.grants()["Intranet"], {**INTRANET, "role-jefe-some": 1})
 
     def test_an_upgrade_withdraws_what_the_record_lists_and_the_release_no_longer_declares(
         self,
@@ -2517,14 +2484,14 @@ class Upgrade(UpgradeTest):
         record = json.loads(
             path.read_text(encoding="utf-8")
         )  # as an earlier release kept it, which also
-        record[folders.KIND]["Unidades/Dirección"].append(
+        record[welcome.KIND]["Intranet"].append(
             "cat-jefaturas"
-        )  # gave the Jefaturas Dirección
+        )  # gave the Jefaturas the Intranet
         record[cargo_accounts.KIND]["jefe.some"].append(
             "all-staff"
         )  # and made jefe.some admin of «Todo el personal»
         path.write_text(json.dumps(record), encoding="utf-8")
-        self.grants()["Unidades/Dirección"].update(
+        self.grants()["Intranet"].update(
             {"cat-jefaturas": MANAGE, "role-jefe-some": 1}
         )  # and, after
         self.suite.sub_admins["jefe.some"] |= {
@@ -2532,9 +2499,7 @@ class Upgrade(UpgradeTest):
             "cat-administrativos",
         }  # «Listo», administrators the latter
         self.upgraded()
-        self.assertEqual(
-            self.grants()["Unidades/Dirección"], {**DIRECTORATE, "role-jefe-some": 1}
-        )
+        self.assertEqual(self.grants()["Intranet"], {**INTRANET, "role-jefe-some": 1})
         self.assertEqual(
             self.suite.sub_admins["jefe.some"],
             {"team-some", "cat-administrativos"},
@@ -2831,14 +2796,6 @@ class Upgrade(UpgradeTest):
         )
         self.assertEqual(declared[2:], STANDARD_UNITS)
         self.assertEqual(
-            self.grants(),
-            {
-                **UNITS_AND_INTRANET,
-                "Sectores/Sector Norte": STAFF,
-                "Programas/Cardiovascular": STAFF,
-            },
-        )
-        self.assertEqual(
             self.suite.sub_admins,
             {
                 **POSITION_ADMINS,
@@ -2878,10 +2835,7 @@ class Upgrade(UpgradeTest):
         self.until("done")
         declared = self.browser.get("/api/state")[1]["teams"]
         self.assertEqual([team["name"] for team in declared], ["Sector Norte"])
-        self.assertEqual(
-            {mount for mount in self.grants() if mount.startswith("Unidades/")},
-            {"Unidades/Dirección", "Unidades/Subdirección"},
-        )
+        self.assertEqual(self.handed_folders(), ["Sectores/Sector Norte"])
 
     def test_a_second_upgrade_does_not_add_the_standard_unidades_again(self):
         self.installed(teams={"sectors": ["Norte"], "programs": [], "unidades": []})
@@ -2902,13 +2856,7 @@ class Upgrade(UpgradeTest):
         self.until("done")
         self.assertEqual(self.browser.get("/api/state")[1]["teams"], before["teams"])
         self.assertEqual(
-            {mount for mount in self.grants() if mount.startswith("Unidades/")},
-            {
-                "Unidades/SOME",
-                "Unidades/Vacunatorio",
-                "Unidades/Dirección",
-                "Unidades/Subdirección",
-            },
+            self.handed_folders(), ["Unidades/SOME", "Unidades/Vacunatorio"]
         )
 
     def test_an_install_under_way_with_no_saved_teams_keeps_declaring_the_standard_unidades(
@@ -3151,71 +3099,43 @@ class ReleaseApps(unittest.TestCase):
 
 
 REM_APP = "estadistica"
-REM_FOLDER = "REM"  # Estadística finds its team folder by this exact mount point
-# All staff read it; SOME reads, writes and deletes in it, and does not share it.
-REM_GRANTS = {"all-staff": 1, "role-jefe-some": 1 | 6 | 8}
 REM_STEP = "Estadística para SOME"
-# As the app rewrote them: who fills the planillas instead of SOME.
-REM_KEPT = {"all-staff": 1, "role-estadistica-rem": 1 | 6 | 8}
 ESTADISTICA_SETTINGS = "OCA\\Estadistica\\Settings\\AdminSettings"
 DELEGATED = ("admin-delegation:add", ESTADISTICA_SETTINGS, "role-jefe-some")
 
 
 class EstadisticaForSome(UpgradeTest):
-    """Ticked, Estadística gets its team folder «REM», whose groups it keeps from then on, and its settings are
-    delegated to SOME's jefatura."""
-
-    def rem(self):
-        """«REM»'s groups, None without the folder."""
-        return next(
-            (
-                folder["groups"]
-                for folder in self.suite.group_folders.values()
-                if folder["mount"] == REM_FOLDER
-            ),
-            None,
-        )
+    """Ticked, Estadística's settings are delegated to SOME's jefatura."""
 
     def delegations(self):
         return [c for c in self.suite.commands if c[0] == "admin-delegation:add"]
 
-    def test_instalar_with_estadistica_makes_the_rem_folder_and_delegates_its_settings_to_some(
+    def test_instalar_with_estadistica_delegates_its_settings_to_some(
         self,
     ):
         self.installed(optional=[REM_APP])
-        self.assertEqual(self.rem(), REM_GRANTS)
         self.assertEqual(self.delegations(), [DELEGATED])
 
-    def test_without_estadistica_there_is_no_rem_folder_and_no_delegation(self):
+    def test_without_estadistica_there_is_no_delegation(self):
         self.installed()
         self.upgraded()
-        self.assertIsNone(self.rem())
         self.assertEqual(self.delegations(), [])
 
-    def test_an_upgrade_of_a_server_without_them_makes_the_folder_and_the_delegation(
+    def test_an_upgrade_of_a_server_without_the_delegation_makes_it(
         self,
     ):
         self.installed(optional=[REM_APP])
         # As an earlier release, or an administrator who took the delegation from SOME, left it.
-        self.suite.group_folders = {
-            id_: folder
-            for id_, folder in self.suite.group_folders.items()
-            if folder["mount"] != REM_FOLDER
-        }
         self.suite.delegated = {}
         self.upgraded()
-        self.assertEqual(self.rem(), REM_GRANTS)
         self.assertEqual(self.delegations(), [DELEGATED, DELEGATED])
 
-    def test_an_upgrade_keeps_the_groups_the_app_set_and_another_groups_delegation(
+    def test_an_upgrade_keeps_another_groups_delegation(
         self,
     ):
         self.installed(optional=[REM_APP])
-        self.rem().clear()
-        self.rem().update(REM_KEPT)  # Estadística rewrote who fills the planillas
         self.suite.delegated[ESTADISTICA_SETTINGS].insert(0, "role-informatico")
         self.upgraded()
-        self.assertEqual(self.rem(), REM_KEPT)
         self.assertEqual(
             self.suite.delegated,
             {ESTADISTICA_SETTINGS: ["role-informatico", "role-jefe-some"]},
@@ -3231,24 +3151,12 @@ class EstadisticaForSome(UpgradeTest):
         self.until_checked("Dirección de la suite")
         # Another group's delegation stays, and does not stand in for SOME's.
         self.suite.delegated = {ESTADISTICA_SETTINGS: ["role-informatico"]}
-        self.rem().clear()
-        self.rem().update(REM_KEPT)  # Estadística rewrote who fills the planillas
-        # A grant lost elsewhere, so that «Reintentar» runs the folders step again.
-        some = next(
-            folder
-            for folder in self.suite.group_folders.values()
-            if folder["mount"] == "Unidades/SOME"
-        )
-        del some["groups"]["all-staff"]
         self.suite.answering = True
-        steps = self.steps(self.until("failed"))
-        self.assertEqual(steps[FOLDERS_STEP][0], "failed")
-        status, reason = steps[REM_STEP]
+        status, reason = self.steps(self.until("failed"))[REM_STEP]
         self.assertEqual(status, "failed")
         self.assertIn("SOME no puede configurar Estadística", reason)
         self.install()
         self.until("done")
-        self.assertEqual(self.rem(), REM_KEPT)
         self.assertEqual(
             self.suite.delegated,
             {ESTADISTICA_SETTINGS: ["role-informatico", "role-jefe-some"]},
@@ -3415,28 +3323,8 @@ RESERVED_CARGOS = (
     "role-jefe-unidad",
 )
 MANAGE = 31  # Groupfolders' permission bits to read, write, delete and share
-STAFF = {"all-staff": MANAGE}
-DIRECTORATE = {
-    "role-director-cesfam": MANAGE,
-    "role-subdirector-jefe-tecnico": MANAGE,
-    "role-secretario-direccion": MANAGE,
-}
-# Every group folder the install makes for TEAMS, by its mount point, with each group's permissions in it.
-FOLDERS = {
-    "Protocolos y normativa": STAFF,
-    "Sectores/Sector Norte": STAFF,
-    "Sectores/Sector Sur": STAFF,
-    "Programas/Atención Domiciliaria": STAFF,
-    "Programas/Salud Mental-Adulto": STAFF,
-    "Unidades/SOME": STAFF,
-    "Unidades/Farmacia": STAFF,
-    "Unidades/Dental": STAFF,
-    "Unidades/OIRS": STAFF,
-    "Unidades/Estadística-REM": STAFF,
-    "Unidades/Dirección": DIRECTORATE,
-    "Unidades/Subdirección": DIRECTORATE,
-    "Intranet": {**STAFF, "admin": MANAGE},
-}  # IntraVox reaches it as Nextcloud's admin
+# The Intranet's groups; IntraVox reaches it as Nextcloud's admin.
+INTRANET = {"all-staff": MANAGE, "admin": MANAGE}
 # The group admins an install without teams makes: the positions' cargo accounts.
 POSITION_ADMINS = {
     "director": {"all-staff"},
@@ -3453,35 +3341,16 @@ TEAM_ADMINS = {
     "jefe.norte": {"team-norte"},
     "jefe.sur": {"team-sur"},
 }
-# The group folders an install without teams makes: FOLDERS but the teams' own.
-UNITS_AND_INTRANET = {
-    mount: groups
-    for mount, groups in FOLDERS.items()
-    if not mount.startswith(("Sectores/", "Programas/"))
-}
-HR_APP = "recursos_humanos"
 IA_APP = "ia"  # «IA»'s app, which its step installs after the connector, off the Suite manifest
-HR_FOLDER = "Unidades/Recursos Humanos"  # «IA» knows «Recursos Humanos»'s folder by this exact mount point
-# The groups the install gives «Recursos Humanos»'s folder, each with every permission: HR's cargo group, the Director/a
-# and the Subdirector/a.
-HR_GRANTS = {
-    "role-director-cesfam": MANAGE,
-    "role-subdirector-jefe-tecnico": MANAGE,
-    "role-recursos-humanos": MANAGE,
-}
-# The groups «Recursos Humanos» keeps on its folder once it rewrites the Record sheet: HR's cargo group with every
-# permission and an Overview group, here the Jefaturas, read-only.
-APP_KEPT = {"role-recursos-humanos": MANAGE, "cat-jefaturas": 1}
-FOLDERS_STEP = "Carpetas de equipo y permisos"
 WELCOME_STEP = "Página de bienvenida"
 
 
 class Equipos(InstallTest):
     """«Equipos»: each sector, program and unidad the operator types becomes a team, with its folder, and each
     sector and unidad a cargo account; the unidades start with the standard five and a name that clashes is
-    refused. «Revisar» follows them until «Instalar». The install creates the groups, the group folders with
-    their permissions, the welcome page every staff member lands on and the cargo accounts, whose first passwords
-    the passwords file lists."""
+    refused. «Revisar» follows them until «Instalar». The install hands the teams to the suite app, which makes their
+    folders and groups, and creates the welcome page every staff member lands on and the cargo accounts, whose first
+    passwords the passwords file lists."""
 
     def teams(self, **body):
         return self.browser.request("POST", "/api/teams", body)
@@ -3604,8 +3473,10 @@ class Equipos(InstallTest):
             ["Sector Norte", "SOME", "Farmacia", "Dental"],
         )
 
-    def test_instalar_makes_each_declared_unidad_s_folder_and_cargo_account(self):
-        """Every declared unidad ends with its folder, open to every staff member, and its jefatura cargo account:
+    def test_instalar_hands_over_each_declared_unidad_s_folder_and_makes_its_cargo_account(
+        self,
+    ):
+        """The suite app is told each declared unidad's folder, and each ends with its jefatura cargo account:
         jefe.<its slug> with the shared «Jefe/a de Unidad» and «Jefe/a de <Unidad>», SOME's and Farmacia's own.
         A removed standard unidad gets neither, and the passwords file lists each account."""
         self.claim()
@@ -3614,19 +3485,15 @@ class Equipos(InstallTest):
         )
         self.install()
         self.until("done")
-        folders = {mount: folder["groups"] for mount, folder in self.folders().items()}
         self.assertEqual(
-            {mount for mount in folders if mount.startswith("Unidades/")},
-            {
+            self.handed_folders(),
+            [
+                "Sectores/Sector Norte",
                 "Unidades/SOME",
                 "Unidades/Farmacia",
                 "Unidades/Vacunatorio",
-                "Unidades/Dirección",
-                "Unidades/Subdirección",
-            },
+            ],
         )
-        for mount in ("Unidades/SOME", "Unidades/Farmacia", "Unidades/Vacunatorio"):
-            self.assertEqual(folders[mount], STAFF, mount)
         self.assertIn("jefe.vacunatorio", self.suite.users)
         self.assertNotIn("jefe.dental", self.suite.users)
         self.assertEqual(
@@ -3709,13 +3576,10 @@ class Equipos(InstallTest):
             [t["name"] for t in self.browser.get("/api/state")[1]["teams"]],
             ["Sector Oriente", *[unit["name"] for unit in STANDARD_UNITS]],
         )
-        self.assertIn("Sectores/Sector Oriente", self.folders())
 
-    def test_instalar_creates_the_team_groups_and_each_folder_grants_exactly_its_groups(
+    def test_instalar_creates_the_team_groups(
         self,
     ):
-        """Every staff member manages the protocols folder, each team's, unit's and the Intranet's; only the directorate's
-        three cargos manage Dirección and Subdirección, so nobody else sees them."""
         self.claim()
         self.teams(**TEAMS)
         self.install()
@@ -3743,10 +3607,6 @@ class Equipos(InstallTest):
             {team["kind"] for team in handed if team["group"] is None},
             {"program"},
             "a program alone has no Team group",
-        )
-        self.assertEqual(
-            {mount: folder["groups"] for mount, folder in self.folders().items()},
-            FOLDERS,
         )
 
     def test_equipos_lists_the_43_cargos_instalar_makes_their_groups_and_a_person_with_a_cargo_joins_its_category(
@@ -3892,7 +3752,7 @@ class Equipos(InstallTest):
         self.install(optional=["farmacia"])
         self.until("done")
         self.assertEqual(self.suite.system["defaultapp"], "intravox")
-        self.assertEqual(self.folders()["Intranet"]["groups"], FOLDERS["Intranet"])
+        self.assertEqual(self.folders()["Intranet"]["groups"], INTRANET)
         self.assertEqual(
             [c for c in self.suite.commands if c[0].startswith("intravox:")],
             [("intravox:setup", "--skip-demo"), ("intravox:site", "/dev/stdin")],
@@ -3990,7 +3850,7 @@ class Equipos(InstallTest):
         self.until("done")
         self.assertEqual(self.suite.apps["dashboard"]["enabled"], "no")
 
-    def test_the_end_of_install_check_finds_a_changed_grant_on_any_folder_and_reintentar_restores_it(
+    def test_the_end_of_install_check_finds_a_changed_grant_on_the_intranet_and_reintentar_restores_it(
         self,
     ):
         self.claim()
@@ -3999,111 +3859,30 @@ class Equipos(InstallTest):
         self.install()
         self.until_checked("Dirección de la suite")
         held = self.folders()
-        held["Sectores/Sector Norte"]["groups"]["all-staff"] = 1
-        held["Unidades/Dirección"]["groups"]["all-staff"] = 1
-        held["Protocolos y normativa"]["groups"]["all-staff"] = 1
         held["Intranet"]["groups"]["all-staff"] = 1
         held["Intranet"]["groups"]["IntraVox Users"] = MANAGE
         first = {user: self.suite.users[user]["password"] for user in CARGO}
         self.suite.answering = True
         steps = self.steps(self.until("failed"))
-        self.assertEqual(
-            (steps[FOLDERS_STEP][0], steps[WELCOME_STEP][0]), ("failed", "failed")
-        )
-        for mount in (
-            "Sectores/Sector Norte",
-            "Unidades/Dirección",
-            "Protocolos y normativa",
-        ):
-            self.assertIn(mount, steps[FOLDERS_STEP][1])
+        self.assertEqual(steps[WELCOME_STEP][0], "failed")
         self.assertIn("Intranet", steps[WELCOME_STEP][1])
         self.install()
         self.until("done")
-        self.assertEqual(
-            {mount: folder["groups"] for mount, folder in self.folders().items()},
-            FOLDERS,
-        )
+        self.assertEqual(self.folders()["Intranet"]["groups"], INTRANET)
         self.assertEqual(
             {user: self.suite.users[user]["password"] for user in CARGO}, first
         )
 
-    def test_instalar_with_recursos_humanos_gives_its_folder_to_hr_the_director_and_the_subdirector_alone(
-        self,
-    ):
-        """Only the Recursos Humanos cargo, the Director/a and the Subdirector/a manage Unidades/Recursos Humanos, so
-        nobody else sees it, the Secretario/a de Dirección included; an install without the app has no such folder
-        (test_instalar_creates_no_team_group_and_each_folder_grants_exactly_its_groups)."""
-        self.claim()
-        self.teams(**TEAMS)
-        rosa = "rosa.diaz;Rosa;Díaz;;Secretario/a de Dirección;;sí"
-        self.assertEqual(
-            self.browser.request("POST", "/api/people", csv_file(spreadsheet(rosa)))[1][
-                "errors"
-            ],
-            [],
-        )
-        self.install(optional=[HR_APP])
-        self.until("done")
-        self.assertEqual(
-            {mount: folder["groups"] for mount, folder in self.folders().items()},
-            {**FOLDERS, HR_FOLDER: HR_GRANTS},
-        )
-        # Rosa holds no group the folder is given to until somebody gives her HR's cargo too.
-        given = self.folders()[HR_FOLDER]["groups"].keys()
-        self.assertIn("role-secretario-direccion", self.member_of("rosa.diaz"))
-        self.assertEqual(self.member_of("rosa.diaz") & given, set())
-        self.suite.occ("group:adduser", "role-recursos-humanos", "rosa.diaz")
-        self.assertEqual(self.member_of("rosa.diaz") & given, {"role-recursos-humanos"})
-
-    def test_the_end_of_install_check_leaves_the_recursos_humanos_folders_groups_to_the_app(
-        self,
-    ):
-        self.claim()
-        self.suite.answering = False
-        self.install(optional=[HR_APP])
-        self.until_checked("Dirección de la suite")
-        self.folders()[HR_FOLDER]["groups"] = dict(
-            APP_KEPT
-        )  # «Recursos Humanos» rewrote the Record sheet
-        self.suite.answering = True
-        self.assertEqual(self.until("done")["status"], "done")
-        self.assertEqual(self.folders()[HR_FOLDER]["groups"], APP_KEPT)
-
-    def test_the_end_of_install_check_finds_the_recursos_humanos_folder_gone_and_reintentar_makes_it_again(
-        self,
-    ):
-        self.claim()
-        self.suite.answering = False
-        self.install(optional=[HR_APP])
-        self.until_checked("Dirección de la suite")
-        del self.suite.group_folders[
-            next(
-                n
-                for n, f in self.suite.group_folders.items()
-                if f["mount"] == HR_FOLDER
-            )
-        ]
-        self.suite.answering = True
-        status, reason = self.steps(self.until("failed"))[FOLDERS_STEP]
-        self.assertEqual(status, "failed")
-        self.assertIn(HR_FOLDER, reason)
-        self.install()
-        self.until("done")
-        self.assertEqual(self.folders()[HR_FOLDER]["groups"], HR_GRANTS)
-
-    def test_without_groupfolders_the_folders_and_the_welcome_page_wait(self):
+    def test_without_groupfolders_the_welcome_page_waits(self):
         self.suite.store.remove("groupfolders")
         self.claim()
         self.install()
         steps = self.steps(self.until("failed"))
         self.assertIn(NOT_INSTALLED.format("«Carpetas de equipo»"), steps[STEPS][1])
-        for name, needs in (
-            (FOLDERS_STEP, f"«{STEPS}»"),
-            (WELCOME_STEP, f"«{FOLDERS_STEP}», «IA»"),
-        ):
-            self.assertEqual(
-                steps[name], ("waiting", f"Espera a que se complete: {needs}."), name
-            )
+        self.assertEqual(
+            steps[WELCOME_STEP],
+            ("waiting", f"Espera a que se complete: «{STEPS}», «IA»."),
+        )
         self.assertEqual(self.suite.group_folders, {})
 
     def test_a_sector_named_as_an_absent_unidad_keeps_the_plain_jefatura(self):
@@ -9461,7 +9240,6 @@ class RestoreOntoThisServer(UpgradeTest):
         old.sub_admins["ana"] = {"cat-clinicos"}
         folders = {f["mount"]: f["groups"] for f in old.group_folders.values()}
         folders["Intranet"]["cat-clinicos"] = MANAGE
-        folders["Unidades/Dirección"]["role-jefe-some"] = 1
         old.apps["deck"] = {"enabled": "yes"}
         teams_held = old.apps["aps_suite"]["teams"]
         before = json.dumps(
