@@ -102,7 +102,7 @@ COPY updates-on.sh /
 RUN set -eux; \
     sed -i 's|^# Notify push$|bash /updates-on.sh \|\| SKIP_UPDATE=1\n&|' /entrypoint.sh; \
     asked="$(grep -n -x 'bash /updates-on.sh || SKIP_UPDATE=1' /entrypoint.sh | cut -d: -f1)"; \
-    first="$(grep -n -F '[ "$SKIP_UPDATE" != 1 ]' /entrypoint.sh | head -n 1 | cut -d: -f1)"; \
+    first="$(grep -n -m 1 -F '[ "$SKIP_UPDATE" != 1 ]' /entrypoint.sh | cut -d: -f1)"; \
     [ "$asked" -lt "$first" ]
 
 # «Administración de la suite» (aps/suite) ships in the image as Nextcloud's apps/aps_suite, enabled at every start
