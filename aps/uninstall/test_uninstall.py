@@ -175,6 +175,17 @@ class Before(PageTest):
             },
         )
 
+    def test_what_goes_and_what_stays_is_what_the_uninstall_does(self):
+        text = self.person().get("/before.html")[1].decode()
+        goes, stays = text.split("<h2>No se toca</h2>")
+        for word in ("Docker", "dirección"):
+            self.assertNotIn(word, goes)
+        self.assertIn("Docker: se queda en este servidor", stays)
+        self.assertIn(
+            "La dirección del centro: queda ocupada hasta que APS Conecta la libere",
+            stays,
+        )
+
     def test_a_suite_that_does_not_answer(self):
         self.write("status", "")
         self.write(
@@ -338,7 +349,10 @@ class Served(PageTest):
         self.assertEqual(status, 200)
         self.assertIn("default-src 'self'", browser.headers["Content-Security-Policy"])
         assets = re.findall(r'(?:src|href)="(/[^"]+)"', shell.decode())
-        for asset in [*assets, "/page.js", "/before.html", "/before.js"]:
+        steps = re.findall(r'data-step="(\w+)"', shell.decode())
+        self.assertEqual(steps, ["before", "keep", "review", "progress", "done"])
+        files = [f"/{step}.{kind}" for step in steps for kind in ("html", "js")]
+        for asset in [*assets, "/page.js", *files]:
             self.assertEqual(browser.get(asset)[0], 200, asset)
         self.assertEqual(browser.get("/uninstall.py")[0], 404)
 
@@ -442,6 +456,11 @@ class Opened(unittest.TestCase):
         self.assertEqual(code, 0, out)
         self.assertNotIn("systemd-run", calls)
         self.assertIn("uninstall.py link", calls)
+        self.assertIn("Todavía no se elimina nada", out)
+        (self.folder / "removing").touch()
+        _code, out, _calls = self.open()
+        self.assertIn("La desinstalación está en curso", out)
+        self.assertNotIn("Todavía no se elimina nada", out)
 
     def test_a_page_that_cannot_start_leaves_nothing(self):
         (self.dir / "refused").touch()
