@@ -155,13 +155,14 @@ def problems(text):
         for c in commands(text, "create")
         if not {"--prerelease", "--latest=false"} <= set(c)
     ]
+    steps = re.split(r"(?m)^(?= {6}- )", text)
     found += [
-        f"{i[1]} is read before the background step that builds it ended"
-        for i in re.finditer(r"\n {8}id: (\S+)\n {8}background: true\n", text)
-        for unwaited in re.split(
-            rf"\n {{6}}- wait(?:-all:|: {i[1]})\n", text[i.end() :]
-        )[:1]
-        if re.search(rf"steps\.({i[1]}|\*)\.outputs", unwaited)
+        f"{i} is read before the background step that builds it ended"
+        for n, step in enumerate(steps)
+        if re.search(r"(?m)^ {6}[- ] background: true$", step)
+        for i in re.findall(r"(?m)^ {6}[- ] id: (\S+)$", step)
+        for gap in re.split(rf"\n {{6}}- wait(?:-all:|: {i})\n", "".join(steps[n:]))[:1]
+        if re.search(rf"steps\.({i}|\*)\.outputs", gap)
     ]
     every = jobs(text)
     publishing = [

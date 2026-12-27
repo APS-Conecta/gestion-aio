@@ -2810,9 +2810,20 @@ class ReleaseWorkflowGate(unittest.TestCase):
 
     def test_a_step_that_reads_an_image_before_its_build_ended_fails_naming_it(self):
         """The builds run in the background: read too early, an image's digest is empty and nothing would say so."""
+        read = "      - run: echo ${{ steps.late.outputs.pinned }}\n      - wait-all:\n"
         for waited, early in (
             ("", ["nextcloud", "caddy", "speech", "reader"]),
             ("      - wait: speech\n", ["nextcloud", "caddy", "reader"]),
+            (
+                "      - name: A late build\n        id: late\n        run: echo\n        background: true\n"
+                + read,
+                ["late"],
+            ),
+            (
+                "      - name: A late build\n        background: true\n        run: echo\n        id: late\n"
+                + read,
+                ["late"],
+            ),
         ):
             code, out = self.gate("      - wait-all:\n", waited)
             self.assertEqual(code, 1, out)
