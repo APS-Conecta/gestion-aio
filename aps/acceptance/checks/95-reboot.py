@@ -26,7 +26,6 @@ before it."""
 import json
 import os
 import posixpath
-import subprocess
 import sys
 import time
 from pathlib import Path
@@ -54,7 +53,7 @@ from browser import (
 from steps.local_ai import APP, E2B, MINIMUM_SERVER_GIB, MODELS, REFITTED
 from suite import OLLAMA_API, threaded
 
-from command import answers_at, boot_id, open_page, rebooted, until
+from command import answers_at, open_page, reboot, until
 
 USER, FILE = "prueba.reinicio", "reinicio.txt"
 BODY = b"Guardado antes de reiniciar el servidor.\n"
@@ -289,16 +288,12 @@ if not answers_at(opened):
     sys.exit("«sudo aps-conecta abrir» left nothing that answers before the reboot")
 if not (mark := failed_mark()):
     sys.exit("92-maintenance left no mark of a release that failed on the server")
-boot = boot_id()
 machine(f"sudo test -f {folder}/{USER}/files/{FILE}")
 print(
     f"{FILE} lies in AIO's data folder {folder}, on {held[0]} mounted at {held[1]}; rebooting"
 )
 
-subprocess.run(
-    [os.environ["MACHINE"], "sudo systemctl reboot"], capture_output=True, check=False
-)
-until(lambda: rebooted(boot), "The machine, rebooted, with Docker,")
+reboot()
 now = data_folder()
 if now != (folder, held):
     sys.exit(

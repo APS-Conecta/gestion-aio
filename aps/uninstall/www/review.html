@@ -3,9 +3,17 @@
   - SPDX-License-Identifier: AGPL-3.0-or-later
 -->
 <h1>Revisar</h1>
-<p class="lead">Esto es lo que pasará. Cuando presiones «Desinstalar», el servidor hace todo solo.</p>
+<p class="lead" id="lead">Esto es lo que pasará. Cuando presiones «Desinstalar», el servidor hace todo solo.</p>
 <dl class="summary" id="summary" aria-live="polite"><dt>Revisando este servidor…</dt></dl>
 <form id="form" hidden>
+  <div id="deletes" hidden>
+    <p class="warning">Es una eliminación normal, no un borrado seguro. Si el disco va a salir del centro, haz que lo
+      destruyan o lo limpien por completo.</p>
+    <label class="word" id="delete-files" hidden>Para eliminar los archivos, escribe: Eliminar
+      <input autocomplete="off" spellcheck="false" placeholder="Eliminar"></label>
+    <label class="word" id="delete-backups" hidden>Para eliminar las copias, escribe: Eliminar
+      <input autocomplete="off" spellcheck="false" placeholder="Eliminar"></label>
+  </div>
   <p class="warning">El personal pierde el acceso a la suite apenas presiones «Desinstalar».</p>
   <label class="word">Para desinstalar la suite, escribe: Desinstalar
     <input id="word" autocomplete="off" spellcheck="false" placeholder="Desinstalar"></label>

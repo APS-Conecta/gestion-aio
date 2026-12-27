@@ -347,7 +347,10 @@ class Removal(PageTest):
                 DOCKER_KEY=self.dir / "apt/keyrings/docker.asc",
             ),
             mock.patch.multiple(
-                machine, MOUNTINFO=self.dir / "mountinfo", SRV=self.dir / "srv"
+                machine,
+                MOUNTINFO=self.dir / "mountinfo",
+                SRV=self.dir / "srv",
+                HOME=self.dir / "root",
             ),
             mock.patch.multiple(
                 keep,
@@ -356,7 +359,9 @@ class Removal(PageTest):
                 disk=lambda folder: "el disco ST4000VN006 (sdb)",
             ),
             mock.patch.object(added.grp, "getgrnam", self.group),
-            mock.patch.object(suite, "MOUNTS", str(self.dir / "mnt")),
+            mock.patch.multiple(
+                suite, MOUNTS=str(self.dir / "mnt"), FSTAB=self.dir / "fstab"
+            ),
             mock.patch.object(suite, "FILES_FOLDER", state / "files-folder"),
             mock.patch("suite.urllib.request.urlopen", self.name_service),
         ):
@@ -552,7 +557,9 @@ class Uninstalls(Removal):
                 "last_backup",
                 "release",
                 "set_aside",
+                "delete",
                 "remove_suite",
+                "release_disks",
                 "remove_services",
                 "remove_added",
                 "look_again",
@@ -567,7 +574,7 @@ class Uninstalls(Removal):
             {step["label"]: step["state"] for step in shown["steps"]},
             {
                 RELEASE: "green",
-                "Apartar los archivos y las copias": "green",
+                "Apartar lo que conservas": "green",
                 "Quitar la suite": "failed",
                 "Quitar los servicios y las carpetas": "green",
                 "Quitar lo que agregó la instalación": "green",
@@ -767,7 +774,7 @@ class Uninstalls(Removal):
             self.assertLess(calls.index(f"systemctl stop {unit}"), export)
         self.assertNotIn("systemctl stop aps-address.service", calls)
 
-    def test_a_server_that_never_had_files_or_backups_is_left_empty(self):
+    def test_a_server_that_never_had_files_or_backups_keeps_the_report_alone(self):
         """An installation that stopped early: Nextcloud's container was never made."""
         for name in ("nextcloud-aio-nextcloud", "nextcloud-aio-database"):
             del self.held["containers"][name]
@@ -779,6 +786,8 @@ class Uninstalls(Removal):
         report = self.report()
         self.assertTrue(report["clean"])
         self.assertIn("empieza de cero", report["file"])
+        [report] = (self.dir / "root/aps-conecta").rglob("*.txt")
+        self.assertEqual(report.name, "informe.txt")
 
     def test_docker_going_silent_half_way_is_told_and_the_rest_goes(self):
         (self.dir / "claim.json").unlink()  # the first removal alone is for good
@@ -1019,7 +1028,7 @@ class Address(Removal):
             shown["steps"][:2],
             [
                 self.step(RELEASE, "failed"),
-                self.step("Apartar los archivos y las copias", ""),
+                self.step("Apartar lo que conservas", ""),
             ],
         )
         self.assertEqual(
@@ -1264,7 +1273,9 @@ class Shown(Removal):
                     {
                         "files": "184 GB en el disco ST4000VN006 (sdb)",
                         "backups": "2 copias en el disco ST4000VN006 (sdb)",
+                        "remote": False,
                         "last": True,
+                        "delete": [],
                     },
                 ),
             )
@@ -1281,7 +1292,7 @@ class Shown(Removal):
             f"{NAME} queda libre: otra instalación podrá usarla.",
         )
         self.assertEqual(rows["Docker"], "Se queda: ya estaba en este servidor.")
-        self.assertIn("ST4000VN006 (sdb) sigue conectado", rows["Disco"])
+        self.assertNotIn("Disco", rows)  # the suite mounted neither
 
     def test_the_size_of_the_files_and_the_disk_of_each_thing(self):
         self.write("disk/aps-conecta/archivos/grande", "x" * 3_000_000)
@@ -1303,7 +1314,9 @@ class Shown(Removal):
             {
                 "files": "3 MB en el disco ST4000VN006 (sdb)",
                 "backups": "2 copias en el disco SAMSUNG (sda)",
+                "remote": False,
                 "last": True,
+                "delete": [],
             },
         )
 

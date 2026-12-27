@@ -18,6 +18,7 @@ import added
 import machine
 import names
 import run
+import test_delete
 import test_removal
 from stages import look_again, remove_added
 
@@ -143,6 +144,20 @@ class Added(test_removal.Removal):
             kept.items(), rows["Lo que sigue en este servidor"].items()
         )
         self.assertNotIn("No se quitó", report["file"])
+
+
+class EverythingGoes(Added, test_delete.Asked):
+    def test_with_the_files_and_the_backups_deleted_docker_goes_too_and_the_report_is_told_of(
+        self,
+    ):
+        self.delete(*test_delete.BOTH)
+        report = self.report()
+        self.assertTrue(report["clean"])
+        self.assertIn("- Docker: Quitado\n", report["file"])
+        self.assertIn("Las copias de seguridad: Eliminadas", report["file"])
+        for path in self.with_docker:
+            self.assertFalse(path.exists(), path)
+        self.assertEqual(self.last(), (WITH_PAGE, {str(self.home() / "informe.txt")}))
 
 
 class DockerGoes(Added):

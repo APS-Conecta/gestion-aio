@@ -1,19 +1,22 @@
 # SPDX-FileCopyrightText: 2026 APS Conecta
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""«Qué conservar»: where the staff's files and the backups are, what they take and where each is set aside. The files
-are where Nextcloud's container has them, a folder on a disk or a volume of Docker's; the backups are AIO's repository,
-where its settings say, and any that the suite left before in a place of its own. Nothing here changes the server."""
+"""«Qué conservar»: where the staff's files and the backups are, what they take, and where each is set aside or that it
+is deleted, as the person says. The files are where Nextcloud's container has them, a folder on a disk or a volume of
+Docker's; the backups are AIO's repository, where its settings say, and any that the suite left before in a place of its
+own. Nothing here changes the server, but for the suite's disks: one that is not mounted is mounted, if it can be."""
 
 from __future__ import annotations
 
 import json
 import os
 import re
+import threading
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 
 import before
+import borg
 import copies
 import machine
 import suite
@@ -28,6 +31,7 @@ UNREAD = (
 )
 GONE = "No se encuentra {}, donde están {}. Revisa que su disco esté conectado."
 OPTIONS = "El volumen {} de Docker usa opciones propias, y así sus archivos no se pueden mover."
+FILES, BACKUPS = "files", "backups"  # what the person may ask to delete
 NO_KEY = "No se encontró la clave de las copias de seguridad, y sin ella no se podrían abrir."
 
 
@@ -52,6 +56,14 @@ class Plan:
     remote: str = ""  # the repository on another computer, which stays there
     database: bool = False  # whether there is one to export
     home: Path | None = None  # the place of the database's copy and the notes
+    gone_files: Path | None = None  # the staff's files, to delete
+    gone_backups: list = field(default_factory=list)  # the repositories to delete
+    gone_remote: str = ""  # the repository on another computer, to delete
+    others: list = field(default_factory=list)  # another server's repositories, left
+
+    def kept(self):
+        """Whether anything is kept."""
+        return bool(self.files or self.database or self.backups or self.remote)
 
 
 def settings():
@@ -81,11 +93,17 @@ def volume_folder(name):
     return str(machine.mountpoint(name))
 
 
-def thing(folder, name, what):
-    """The Thing that a folder of this server is, its path without links."""
+def there(folder, what):
+    """The path of a folder of this server, without links."""
     source = Path(os.path.realpath(folder))
     if not source.is_dir():
         raise machine.Stop(GONE.format(folder, what))
+    return source
+
+
+def thing(folder, name, what):
+    """The Thing that a folder of this server is."""
+    source = there(folder, what)
     return Thing(source, machine.place_for(source), name)
 
 
@@ -122,49 +140,85 @@ def check_there(place, count):
 
 
 def repositories(place):
-    """The folders with a Borg repository: the backup destination's and the suite's own places."""
-    places = [place, BACKUP_FOLDER, *machine.copies_folders()]
-    found = [os.path.realpath(f"{p}/{copies.BORG}") for p in places if p]
+    """The folders with a Borg repository: the backup destination's, always the first, and those in the suite's own
+    places, on each disk that it mounted too."""
+    own = [*machine.numbered(BACKUP_FOLDER), *machine.copies_folders()]
+    places = [place, *own]
+    found = [f"{os.path.realpath(p)}/{copies.BORG}" for p in places if p]
     return [folder for folder in dict.fromkeys(found) if os.path.isdir(folder)]
 
 
-def plan():
-    """What is set aside and where; machine.Stop says why something cannot be, and then nothing is uninstalled."""
+def elsewhere(held):
+    """The repository on another computer, empty without one."""
+    remote = held.get("borg_remote_repo", "")
+    return remote if copies.elsewhere(remote) else ""
+
+
+def set_backups_aside(made, found):
+    """The backups' Things in the plan, those of one disk side by side."""
+    places = []
+    for repository in dict.fromkeys(map(os.path.realpath, found)):
+        backup = thing(repository, "copias/borg", "las copias de seguridad")
+        if backup.place in places:  # another repository on the same disk
+            backup.name = f"copias-{places.count(backup.place) + 1}/borg"
+        places.append(backup.place)
+        made.backups.append(backup)
+
+
+def delete_backups(made, found, place, opened_by):
+    """In the plan, the repositories to delete: AIO's own destination, as its settings say, and those that its key opens.
+    The rest are another server's, and stay."""
+    own = place and f"{os.path.realpath(place)}/{copies.BORG}"
+    for repository in found:
+        machine.nothing_inside(repository)
+        ours = repository == own or borg.opens(repository, opened_by)
+        (made.gone_backups if ours else made.others).append(Path(repository))
+
+
+def plan(delete=()):
+    """What is set aside and where, and what is deleted: `delete`, of FILES and BACKUPS. machine.Stop says why
+    something cannot be, and then nothing is uninstalled."""
     held = settings()
     centre, address = before.named(before.known(before.read, before.WIZARD))
     zone = before.zone(held)
-    slug = re.fullmatch(r"([a-z0-9-]+)\..+", address or "")
-    day = f"{datetime.now(zone):%Y-%m-%d}"
-    made = Plan(
-        centre or "",
-        address or "",
-        zone,
-        "-".join(["conservado", day, *(slug.groups() if slug else ())]),
-    )
+    made = Plan(centre or "", address or "", zone, "")
     folder = files()
-    if folder:
+    if folder and FILES in delete:
+        made.gone_files = there(folder, "los archivos del personal")
+        machine.nothing_inside(made.gone_files)
+    elif folder:
         made.files = thing(folder, "archivos", "los archivos del personal")
     place = destination(held)
-    if copies.elsewhere(held.get("borg_remote_repo", "")):
-        made.remote = held["borg_remote_repo"]
     made.count = listed()
     check_there(place, made.count)
-    places = []
-    for repository in repositories(place):
-        found = thing(repository, "copias/borg", "las copias de seguridad")
-        if found.place in places:  # another repository on the same disk
-            found.name = f"copias-{places.count(found.place) + 1}/borg"
-        places.append(found.place)
-        made.backups.append(found)
-    if (made.backups or made.remote) and not key(held):
-        raise machine.Stop(NO_KEY)
-    made.database = bool(folder) or suite.NEXTCLOUD in machine.containers()
-    if made.files or made.database or made.backups or made.remote:
-        made.home = (
-            made.files.place
-            if made.files
-            else machine.place_for(os.path.realpath(before.aio_data().parent.parent))
-        )
+    found = repositories(place)
+    if BACKUPS in delete:
+        made.gone_remote = elsewhere(held)
+        delete_backups(made, found, place, key(held))
+    else:
+        made.remote = elsewhere(held)
+        set_backups_aside(made, found)
+        if (made.backups or made.remote) and not key(held):
+            raise machine.Stop(NO_KEY)
+    made.database = FILES not in delete and (
+        bool(folder) or suite.NEXTCLOUD in machine.containers()
+    )
+    if made.files:
+        made.home = made.files.place
+    elif made.database:
+        made.home = machine.place_for(os.path.realpath(before.aio_data().parent.parent))
+    elif made.backups:
+        made.home = made.backups[0].place
+    else:
+        made.home = machine.normal(machine.HOME / machine.KEPT)
+    slug = re.fullmatch(r"([a-z0-9-]+)\..+", address or "")
+    made.folder = "-".join(
+        [
+            machine.SET_ASIDE if made.kept() else "desinstalacion",
+            f"{datetime.now(zone):%Y-%m-%d}",
+            *(slug.groups() if slug else ()),
+        ]
+    )
     return made
 
 
@@ -202,11 +256,21 @@ def counted(number):
 
 
 class Kept:
-    """What the page tells of what is kept, and what the person answered; the sizes and the disks are asked once."""
+    """What the page tells of what is there, and what the person answered; the sizes and the disks are asked once."""
 
     def __init__(self):
         self.sizes, self.disks = {}, {}
         self.last = None  # whether to make a last backup, once the person said
+        self.delete = ()  # what the person asked to delete, of FILES and BACKUPS
+        self.connecting, self.connected = threading.Lock(), False
+
+    def connect_disks(self):
+        """Before the first look at what is there, and never after it: a disk's copies get the answer that the page
+        told."""
+        with self.connecting:
+            if not self.connected:
+                machine.connect_disks()
+                self.connected = True
 
     def size(self, folder):
         if folder not in self.sizes:
@@ -219,6 +283,30 @@ class Kept:
             self.disks[folder] = before.known(disk, folder) or str(folder)
         return self.disks[folder]
 
+    def suite_disks(self):
+        """The disks that the suite mounted, each with its name."""
+        return [
+            (
+                disk,
+                self.on(disk.folder)
+                if disk.mounted
+                else f"el disco con identificador {disk.id}",
+            )
+            for disk in machine.suite_disks()
+        ]
+
+    def files(self, folder):
+        """The staff's files, by what they take and their disk."""
+        return f"{self.size(folder) or 'Están'} en {self.on(folder)}"
+
+    def backups(self, count, remote, repositories):
+        """The backups, by their number and where they are; empty without any."""
+        here = " y en ".join(dict.fromkeys(self.on(folder) for folder in repositories))
+        if remote:
+            also = f"; también hay copias en {here}" if here else ""
+            return f"{counted(count)} en otro computador, {remote}{also}"
+        return f"{counted(count)} en {here}" if here else ""
+
     def offers_last(self):
         """Whether a last backup can be made: AIO has where to put it, and the suite works."""
         held = settings()
@@ -226,24 +314,33 @@ class Kept:
         place = destination(held) or held.get("borg_remote_repo")
         return bool(place) and before.works(address)
 
-    def choose(self, last):
-        self.last = last is True if before.known(self.offers_last) else None
+    def choose(self, last, delete):
+        """The person's answers; anything but a list of what may be deleted deletes nothing."""
+        given = delete if isinstance(delete, list) else []
+        self.delete = tuple(what for what in (FILES, BACKUPS) if what in given)
+        offered = BACKUPS not in self.delete and before.known(self.offers_last)
+        self.last = last is True if offered else None
         return {"ok": True}
 
     def facts(self):
-        """«Qué conservar»: what there is of each, and what keeps it from being set aside."""
+        """«Qué conservar»: what there is of each, and what keeps the page from telling it."""
+        self.connect_disks()
         try:
-            made = plan()
+            held, folder = settings(), files()
+            if folder:
+                folder = there(folder, "los archivos del personal")
+            place, count = destination(held), listed()
+            check_there(place, count)
+            remote = elsewhere(held)
+            backups = self.backups(count, remote, repositories(place))
+            # whether it is offered while the backups are kept, for the page to show it as the person chooses
             last = self.last is not False if self.offers_last() else None
         except (machine.Stop, suite.Unreachable) as error:
             return {"refused": str(error)}
-        files, backups = "No hay archivos", "No hay ninguna copia"
-        if made.files:
-            files = f"{self.size(made.files.source) or 'Están'} en {self.on(made.files.source)}"
-        here = self.on(made.backups[0].source) if made.backups else ""
-        if made.remote:
-            backups = f"{counted(made.count)} en otro computador, {made.remote}"
-            backups += f"; también hay copias en {here}" if here else ""
-        elif here:
-            backups = f"{counted(made.count)} en {here}"
-        return {"files": files, "backups": backups, "last": last}
+        return {
+            "files": self.files(folder) if folder else "No hay archivos",
+            "backups": backups or "No hay ninguna copia",
+            "remote": bool(remote),
+            "last": last,
+            "delete": self.delete,
+        }
