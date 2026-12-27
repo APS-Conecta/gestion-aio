@@ -4697,15 +4697,16 @@ class BootstrapRefusals(unittest.TestCase):
                 self.assertEqual(mode & 0o777, 0o600)
 
     def test_a_cut_install_run_again_keeps_what_the_first_run_recorded(self):
-        """The cut comes with the package on the server and its apt-get still running."""
+        """The cut comes while apt-get runs, before or after it put the package on the server."""
         ours = {self.INSPECT: (0, f"{self.IMAGE}:{self.CHANNEL}")}
         everything = "docker=added\nopenssl=added\nqrencode=added\n"
-        for package, first, rerun in (
-            (self.DOCKER, "docker=added\n", {}),
-            ("openssl", "docker=added\nopenssl=added\n", ours),
+        for package, done, first, rerun in (
+            (self.DOCKER, "", "docker=added\n", {}),
+            (self.DOCKER, "ADD", "docker=added\n", {}),
+            ("openssl", "ADD", "docker=added\nopenssl=added\n", ours),
         ):
-            with self.subTest(package=package):
-                cut = {package: f"ADD {self.CUT}"}
+            with self.subTest(package=package, done=done):
+                cut = {package: f"{done} {self.CUT}"}
                 self.server_lacking("docker", "openssl", "qrencode", apt=cut)
                 code, out, held = self.install()
                 self.assertEqual((code, held), (-signal.SIGKILL, first), out)
@@ -4734,7 +4735,15 @@ class BootstrapRefusals(unittest.TestCase):
         ours = {self.INSPECT: (0, f"{self.IMAGE}:{self.CHANNEL}")}
         for answers in (ours, {}):
             with self.subTest(answers=answers):
-                self.server_lacking("qrencode", holds={"gestion/VERSION": "v1.0.0\n"})
+                self.server_lacking(
+                    "qrencode",
+                    apt={"qrencode": "exit 1"},
+                    holds={"gestion/VERSION": "v1.0.0\n"},
+                )
+                _code, out, held = self.install(answers)
+                self.assertIn("no se pudo instalar qrencode con apt-get", out)
+                self.assertIsNone(held, out)
+                self.apt_get({})
                 _code, out, held = self.install(answers)
                 self.assertTrue((self.server / "bin/qrencode").exists(), out)
                 self.assertIsNone(held, out)
