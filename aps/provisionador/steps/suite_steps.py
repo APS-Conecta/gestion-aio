@@ -3,7 +3,7 @@
 """The answers the wizard hands to the Suite app (`aps_suite`) as its app configuration, and the Suite app's pending
 steps, which install the suite's apps, set its Nextcloud settings and its brand, make its groups and its team folders and
 keep what an administrator changed later. A step that configures an app needs this one, so it runs once the app is
-there. The step suite_steps_again runs them once more, for the welcome step."""
+there. The step suite_steps_again runs them once more, for the welcome step and the weekly digest's."""
 
 import json
 

@@ -82,7 +82,9 @@ folder its groups only as it makes it, so it never changes a grant an administra
 step (`0019-welcome`) waits for `efemerides` and then runs every time, after an update from a job once the suite is up:
 IntraVox writes «Inicio» from the answers and the apps that are on, the Intranet gets its declared grants and its
 advanced permissions again and keeps those an administrator gave other groups, and «Inicio» is the home and Nextcloud's
-Dashboard is off until an administrator changes it. The theme step (`0012-theme`) runs every time too: it sets the brand
+Dashboard is off until an administrator changes it. The weekly digest's step (`0020-weekly-digest`) runs once, right
+after it, on a server with «IA»: «IA» makes its preset Bulletin, «Resumen del establecimiento», which the Jefaturas edit
+and may delete for good. The theme step (`0012-theme`) runs every time too: it sets the brand
 again, in the colours of the release's brand token file, and writes the establishment's name into the theme from its own
 setting `establishment_name`, which is `centre_short_name` until an administrator changes it. A server whose install
 handed over no «Centro» or no `theming` keeps the settings, the groups, the team folders and the look it holds.
