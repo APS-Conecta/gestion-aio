@@ -467,9 +467,9 @@ test('a turn is {"holder": "<name>", "minutes": <n>} and giving it back is {"hol
 	assert.equal((await names.post('/queue', { holder: 'a-run', minutes: 1440 }, as)).status, 200, 'a whole day is the longest turn')
 })
 
-test('five CI turns are held at once, one per job of a run, and one more waits for the first to end', async () => {
+test('five CI turns are held at once, and one more waits for the first to end', async () => {
 	const names = deployment()
-	const holders = ['a-1.1', 'b-2.1', 'c-3.1', 'd-4.1', 'e-5.1'] // as many as one run of the release workflow has jobs
+	const holders = ['a-1.1', 'b-2.1', 'c-3.1', 'd-4.1', 'e-5.1']
 	for (const holder of holders) {
 		assert.equal((await names.queue(holder, 30, TOKEN, 'main')).status, 200, `${holder} holds a turn beside the others`)
 	}
