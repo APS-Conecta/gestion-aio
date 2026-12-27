@@ -61,11 +61,12 @@ case "$1" in
     packages nginx
     rm -f /etc/nginx/sites-enabled/default
     if [ -f /etc/redhat-release ]; then
-      setenforce 0 || true # Nginx reads the trial's own folder; Docker's containers run as before
+      chcon -R -t httpd_sys_rw_content_t "$T" # SELinux stays on: Nginx reads and logs in the trial's own folder
       sed -i '/^    server {/,/^    }/d' /etc/nginx/nginx.conf
     fi
     site > /etc/nginx/conf.d/other.conf
     touch "$T/other.log"; chmod 666 "$T/other.log"
+    [ ! -f /etc/redhat-release ] || { chcon -t httpd_sys_rw_content_t "$T/other.log"; echo "SELinux: $(getenforce)"; }
     systemctl enable nginx > /dev/null 2>&1; systemctl restart nginx; nginx -v ;;
   other-h3-host) # nginx.org's Nginx, with HTTP/3
     certificates
@@ -133,6 +134,7 @@ CADDY
       firewalld)
         command -v firewall-cmd > /dev/null || packages firewalld
         systemctl enable --now firewalld > /dev/null 2>&1
+        systemctl restart docker # Docker puts its networks in a zone of firewalld's own when it starts
         firewall-cmd -q --permanent --add-service=http --add-service=https; firewall-cmd -q --reload
         firewall-cmd --version; firewall-cmd --list-all | grep -E 'services|target' ;;
       nftables) # one table of the machine's own, as written by hand: what other programs use is allowed, by its number

@@ -93,9 +93,10 @@ if not check("aps/acceptance/uninstall/install.py", 60):
     print(machine("sudo docker ps -a --format '{{.Names}} {{.Status}}'; sudo docker logs --tail 30 nextcloud-aio-caddy 2>&1; sudo docker logs --tail 30 nextcloud-aio-entrance 2>&1", check=False))
     end()
 print(machine("sudo docker ps --format '{{.Names}} {{.Status}} {{.Ports}}'; sudo docker exec nextcloud-aio-entrance nft list table inet aps_entrance; sudo ss -Hltnup | awk '{print $1, $5, $7}'"))
+print(sorted({answer for _, _, answer in front.asked})[:12])
 first = min((began for began, _, answer in front.asked if "installed" in answer), default=None)
 late = [(time.strftime("%T", time.gmtime(b)), a) for b, a in front.bad() if first and b > first]
-result(not late, "since the suite first answered, a backup with its stop included, its name never reached the other program", f"{late[:3]}" if late else f"{len(front.asked)} questions")
+result(bool(first) and not late, "since the suite first answered, a backup with its stop included, its name never reached the other program", f"{late[:3]}" if late else f"{len(front.asked)} questions")
 check("aps/acceptance/checks/25-certificate.py")
 check("aps/acceptance/checks/75-office.py")
 check("aps/acceptance/checks/70-talk.py")
@@ -106,7 +107,7 @@ def addresses():
     for n, (server, source) in enumerate(((V4, "192.168.77.1"), (V4, "192.168.77.2"), (V6, "fd77::1"), (V6, "fd77::2"))):
         got = curl("-u", f"visita{n}:equivocada", "-o", "/dev/null", "-w", "%{http_code}", f"https://{NAME}/remote.php/dav/files/", source=source, server=server).stdout
         attempt("other.test", server, source)
-        log = machine(f"sudo docker exec --user www-data nextcloud-aio-nextcloud sh -c 'cat $(php occ log:file | sed -n \"s/^Log file: //p\")' | grep 'visita{n}' | tail -n 1", check=False)
+        log = machine(f"sudo docker exec nextcloud-aio-nextcloud grep 'visita{n}' /var/www/html/data/nextcloud.log | tail -n 1", check=False)
         seen = json.loads(log or "{}").get("remoteAddr")
         result(seen == source, f"Nextcloud's log, a visitor from {source}", f"HTTP {got}, remoteAddr {seen}")
     log = machine("sudo cut -d ' ' -f 1 /srv/trial/other.log | sort | uniq -c")

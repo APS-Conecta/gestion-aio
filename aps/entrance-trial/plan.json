@@ -1,1 +1,1 @@
-{"standin": [{"system": "debian-12", "docker": "theirs", "parts": "names new_version removed"}], "suite": [{"variant": "host", "job": "acceptance"}]}
+{"standin": [{"system": "debian-12", "docker": "theirs", "parts": "names crashes freezes busy speed firewalls"}, {"system": "debian-13", "docker": "debian", "parts": ""}, {"system": "ubuntu-24.04", "docker": "theirs", "parts": ""}, {"system": "almalinux-9", "docker": "theirs", "parts": ""}], "suite": [{"variant": "host", "job": "acceptance"}, {"variant": "h3", "job": "nights"}]}

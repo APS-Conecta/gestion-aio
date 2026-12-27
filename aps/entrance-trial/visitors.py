@@ -50,6 +50,8 @@ def get(name, server=V4, source=None, port=443, path="/", timeout=5, secure=None
     status = head.split(b"\r\n")[0].decode()
     if b" 30" in head[:13]:
         return status + " " + next(h for h in head.decode().split("\r\n") if h.lower().startswith("location"))
+    if b"transfer-encoding: chunked" in head.lower():
+        body = body.partition(b"\r\n")[2]  # the first chunk is enough for the first line
     return body.decode(errors="replace").strip().split("\n")[0][:200] or status
 
 
@@ -96,12 +98,16 @@ class Unpaused:
     def slowest(self):
         return max((done - began for began, done, answer in self.asked if self.wanted(answer)), default=0)
 
+    def slow(self):
+        """When the right answers that took a second or more were asked for."""
+        return [f"{time.strftime('%T', time.gmtime(began))} {done - began:.1f} s" for began, done, answer in sorted(self.asked) if self.wanted(answer) and done - began >= 1]
+
     def told(self):
         bad = self.bad()
         kinds = {}
         for _, answer in bad:
             kinds[answer] = kinds.get(answer, 0) + 1
-        return f"{len(self.asked)} questions, {len(bad)} without the right answer {kinds or ''}, slowest {self.slowest():.2f} s"
+        return f"{len(self.asked)} questions, {len(bad)} without the right answer {kinds or ''}, slowest {self.slowest():.2f} s, a second or more: {self.slow()[:8]}"
 
 
 def other(answer):
