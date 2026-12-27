@@ -2420,6 +2420,7 @@ class Launcher(Case):
             ("=/opt/aps-conecta/gestion/", f"={self.dir}/gestion/"),
             (" /run/aps-conecta.", f" {self.dir}/copy."),
             (" -C /aps ", f" -C {self.dir}/aps "),
+            ("PAGE=/run/aps-uninstall ", f"PAGE={self.dir}/page "),
         )
         return self.run_script(self.script("launcher.sh", replaced), args=args)
 
@@ -2453,6 +2454,16 @@ class Launcher(Case):
         for rule in ("--pull never", "--network none", "--log-driver none"):
             self.assertIn(rule, copied)
         self.assertIn(" sha256:running -C ", copied)
+
+    def test_while_the_suite_is_removed_every_action_gives_a_link_to_the_page(self):
+        page = self.dir / "page/uninstall"
+        page.mkdir(parents=True)
+        (page / "open.sh").write_text('echo "opened from $0"\n')
+        (self.dir / "page/removing").touch()
+        for action in ((), ("desinstalar",), ("liberar",)):
+            code, out, changes = self.launch(*action)
+            self.assertEqual((code, changes), (0, []), out)
+            self.assertEqual(out, f"opened from {page}/open.sh\n")
 
     def test_desinstalar_without_a_terminal_is_refused(self):
         self.ship(self.TEST_BUILD)

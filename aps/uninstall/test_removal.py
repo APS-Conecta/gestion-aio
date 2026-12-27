@@ -1,0 +1,679 @@
+# SPDX-FileCopyrightText: 2026 APS Conecta
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""The uninstall itself, through the page's HTTP API (seam 4): over a fake Docker that keeps what a server's keeps, a fake
+systemctl and folders of the test's own. Another program's container, volume, network and image are there all along."""
+
+import json
+import os
+import subprocess
+import threading
+import time
+from pathlib import Path
+from unittest import mock
+
+import keep
+import machine
+import names
+import run
+import suite
+import test_uninstall  # puts the uninstall's and the Provisionador's folders on the path
+from test_uninstall import NAME, Noon, PageTest
+
+import uninstall
+
+MASTER = "nextcloud-aio-mastercontainer"
+KEY = "la-clave-de-las-copias"
+OLLAMA = names.PINNED_IMAGES["ollama/ollama"][0]
+FOLDER = "aps-conecta/conservado-2026-12-27-cesfam-los-aromos"
+OURS = "ghcr.io/aps-conecta/gestion-"
+# Docker, as far as the uninstall asks it, over `docker.json`; every call is recorded, and `stuck` names what it refuses
+# to remove. `docker exec` runs the mastercontainer's script for real, over the repo's suite-back.sh.
+DOCKER = r"""#!/usr/bin/env python3
+import json, os, sys
+here, args = "@HERE@", sys.argv[1:]
+with open(f"{here}/calls", "a") as calls:
+    calls.write("docker " + " ".join(args) + "\n")
+if os.path.exists(f"{here}/silent"):
+    sys.exit(1)
+with open(f"{here}/docker.json") as file:
+    held = json.load(file)
+stuck = held["stuck"]
+def refuse(why):
+    sys.exit(f"Error response from daemon: {why}")
+def remove(kind, name):
+    if name in stuck:
+        refuse(f"{name} is in use")
+    del held[kind][name]
+verb = " ".join(args[:2]) if args[0] in ("volume", "network", "image") else args[0]
+last = args[-1]
+if verb == "ps":
+    for name, (image, state) in held["containers"].items():
+        if "--all" in args or state == "running":
+            shown = last if "--format" in args else "{{.Names}}"
+            for field, value in (("Names", name), ("Image", image), ("State", state), ("Status", "Up")):
+                shown = shown.replace("{{.%s}}" % field, value)
+            print(shown)
+elif verb == "inspect":
+    if last == "nextcloud-aio-nextcloud":
+        print(held["files"])
+    else:
+        print(0)
+elif verb in ("stop", "start"):
+    for name in args[1:]:
+        if name in held["containers"]:
+            held["containers"][name][1] = "exited" if verb == "stop" else "running"
+elif verb == "rm":
+    remove("containers", last)
+elif verb == "volume ls":
+    print("\n".join(held["volumes"]))
+elif verb == "volume inspect":
+    if last not in held["volumes"]:
+        refuse("no such volume")
+    print(json.dumps(held["volumes"][last]) if "{{json .Options}}" in args else f"{here}/docker/volumes/{last}/_data")
+elif verb == "volume rm":
+    remove("volumes", last)
+    os.system(f"rm -r '{here}/docker/volumes/{last}'")
+elif verb == "network ls":
+    print("\n".join(held["networks"]))
+elif verb == "network rm":
+    remove("networks", last)
+elif verb == "image ls":
+    for ref, (image, digest) in held["images"].items():
+        repository, _, tag = ref.partition(":")
+        if "--quiet" in args:
+            if last in (ref, f"{repository}@{digest}"):
+                print(image)
+        else:
+            print(repository, tag or "<none>", digest or "<none>", f"sha256:{image}")
+elif verb == "image rm":
+    found = [ref for ref, (_, digest) in held["images"].items() if last in (ref, f"{ref.split(':')[0]}@{digest}")]
+    if not found or last in stuck:
+        refuse(f"{last} is in use")
+    del held["images"][found[0]]
+elif verb == "exec":
+    if "nextcloud-aio-database" in args:
+        if held["containers"]["nextcloud-aio-database"][1] != "running":
+            refuse("the container is not running")
+        print(held["dump"])
+    else:
+        script = last.replace("/mnt/docker-aio-config", f"{here}/volume").replace("/suite-back.sh", f"{here}/suite-back.sh")
+        os.execvp("bash", ["bash", "-c", script])
+else:
+    sys.exit(f"fake: {args}")
+if verb in ("stop", "start", "rm", "volume rm", "network rm", "image rm"):
+    with open(f"{here}/docker.new", "w") as file:
+        json.dump(held, file)
+    os.replace(f"{here}/docker.new", f"{here}/docker.json")
+"""
+SYSTEMCTL = r"""#!/bin/bash
+echo "systemctl $*" >> "@HERE@/calls"
+[ "$1" != is-active ] || [ -e "@HERE@/units/$2" ]
+"""
+
+
+def tree(folder):
+    """Every path under the folder, with what each file holds."""
+    return {
+        str(path.relative_to(folder)): path.read_bytes() if path.is_file() else None
+        for path in Path(folder).rglob("*")
+    }
+
+
+class Removal(PageTest):
+    """A server whose staff's files are on a disk of their own and whose backups are on the system's."""
+
+    def setUp(self):
+        super().setUp()
+        for name, text in (("docker", DOCKER), ("systemctl", SYSTEMCTL)):
+            fake = self.dir / "bin" / name
+            fake.write_text(text.replace("@HERE@", str(self.dir)))
+            fake.chmod(0o755)
+        self.disk = self.dir / "disk"
+        self.files = self.disk / "aps-conecta/archivos"
+        self.backups = self.dir / "backups/aps-conecta"
+        self.held = {
+            "containers": {
+                MASTER: [f"{OURS}mastercontainer:ci", "running"],
+                "nextcloud-aio-caddy": [f"{OURS}caddy", "running"],
+                "nextcloud-aio-database": ["ghcr.io/x/aio-postgresql", "running"],
+                "nextcloud-aio-nextcloud": [f"{OURS}nextcloud", "running"],
+                "nextcloud-aio-ollama": ["ollama/ollama", "running"],
+                "nextcloud-aio-borgbackup": [f"{OURS}borgbackup", "exited"],
+                "inventario": ["registro/inventario:1", "running"],
+            },
+            "volumes": {
+                "nextcloud_aio_mastercontainer": None,
+                "nextcloud_aio_database": None,
+                "nextcloud_aio_nextcloud": None,
+                "inventario_datos": None,
+            },
+            "networks": {"bridge": 1, "nextcloud-aio": 1, "inventario": 1},
+            "images": {
+                f"{OURS}mastercontainer:ci": ["a1" * 32, "sha256:01"],
+                f"{OURS}nextcloud": ["a2" * 32, "sha256:02"],
+                "ollama/ollama": ["a3" * 32, OLLAMA],
+                f"ollama/ollama:release-before-{'a4' * 6}": ["a4" * 32, ""],
+                "registro/inventario:1": ["b1" * 32, "sha256:09"],
+                "ollama/ollama:latest": ["b2" * 32, "sha256:08"],
+            },
+            "files": str(self.files),
+            "dump": "-- Name: oc_appconfig; Type: TABLE; Schema: public; Owner: oc_nextcloud",
+            "stuck": [],
+        }
+        for path, text in (
+            ("disk/aps-conecta/archivos/.ncdata", ""),
+            ("disk/aps-conecta/archivos/rosa/files/turnos.odt", "turnos"),
+            ("backups/aps-conecta/borg/config", "[repository]"),
+            ("docker/volumes/nextcloud_aio_database/_data/pg", "tablas"),
+            ("docker/volumes/nextcloud_aio_nextcloud/_data/version.php", "34"),
+            ("docker/volumes/inventario_datos/_data/libro", "ajeno"),
+            ("opt/aps-conecta/gestion/VERSION", "v0.0.0-ci.1"),
+            ("lib/aps-conecta/installed", "docker=present\nqrencode=added\n"),
+            ("lib/aps-conecta/provisionador/contrasenas.txt", "Clave1234"),
+            ("sbin/aps-conecta", "launcher"),
+            ("units/aps-model.service", "[Service]"),
+            ("units/inventario.service", "[Service]"),
+            ("srv/otra-cosa", "ajeno"),
+        ):
+            (self.dir / path).parent.mkdir(parents=True, exist_ok=True)
+            self.write(path, text)
+        self.files.chmod(0o755)
+        # the mastercontainer's volume, where the page's own tests keep it
+        (self.dir / "docker/volumes/nextcloud_aio_mastercontainer").mkdir()
+        (self.dir / "docker/volumes/nextcloud_aio_mastercontainer/_data").symlink_to(
+            self.dir / "volume"
+        )
+        self.configure()
+        self.mount("/", self.disk)
+        self.write("calls", "")
+        self.save()
+        state = self.dir / "lib/aps-conecta"
+        for patch in (
+            mock.patch.multiple(
+                names,
+                UNITS_FOLDER=self.dir / "units",
+                STATE=state,
+                SECRETS=(
+                    state / "provisionador/contrasenas.txt",
+                    self.dir / "claim.json",
+                ),
+                FILES=(self.dir / "sbin/aps-conecta",),
+                FOLDERS=(self.dir / "opt/aps-conecta", state),
+                EMPTIED=(self.backups,),
+            ),
+            mock.patch.multiple(
+                machine, MOUNTINFO=self.dir / "mountinfo", SRV=self.dir / "srv"
+            ),
+            mock.patch.multiple(
+                keep,
+                BACKUP_FOLDER=str(self.backups),
+                datetime=Noon,
+                disk=lambda folder: "el disco ST4000VN006 (sdb)",
+            ),
+            mock.patch.object(suite, "MOUNTS", str(self.dir / "mnt")),
+            mock.patch.object(suite, "FILES_FOLDER", state / "files-folder"),
+        ):
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def configure(self, **changes):
+        settings = {
+            "timezone": "America/Santiago",
+            "borg_backup_host_location": str(self.backups),
+            "secrets": {"BORGBACKUP_PASSWORD": KEY},
+            **changes,
+        }
+        self.write("volume/data/configuration.json", json.dumps(settings))
+
+    def mount(self, *points):
+        self.write("mountinfo", "".join(f"1 1 8:1 / {p} rw - x x\n" for p in points))
+
+    def save(self):
+        self.write("docker.json", json.dumps(self.held))
+
+    def docker(self):
+        return json.loads((self.dir / "docker.json").read_text(encoding="utf-8"))
+
+    def calls(self):
+        return (self.dir / "calls").read_text(encoding="utf-8").splitlines()
+
+    def begin(self, word="Desinstalar"):
+        self.browser = self.person()
+        return self.browser.request("POST", "/api/uninstall", {"word": word})
+
+    def ended(self, status="done"):
+        """What the page shows once the uninstall ended, as expected."""
+        until = time.monotonic() + 60
+        while time.monotonic() < until:
+            shown = self.browser.get("/api/progress")[1]
+            if shown["status"] != "running":
+                self.assertEqual(shown["status"], status, shown)
+                return shown
+            time.sleep(0.05)
+        self.fail("the uninstall did not end")
+
+    def remove(self):
+        self.assertEqual(self.begin(), (200, {"ok": True}))
+        return self.ended()
+
+    def report(self):
+        status, report = self.browser.get("/api/report")
+        self.assertEqual(status, 200)
+        return report
+
+    def assert_nothing_changed(self, before):
+        self.assertEqual(self.docker(), self.held)
+        self.assertEqual(self.everything(), before)
+        self.assertFalse([c for c in self.calls() if " rm " in c or "disable" in c])
+
+    def everything(self):
+        ours = ("disk", "backups", "docker", "opt", "lib", "sbin", "units", "srv")
+        return {folder: tree(self.dir / folder) for folder in ours}
+
+
+class Uninstalls(Removal):
+    def test_the_button_waits_for_the_word(self):
+        before = self.everything()
+        for word in ("", "Eliminar", "Desinstala", None, ["Desinstalar"]):
+            status, answer = self.begin(word)
+            self.assertEqual((status, answer["error"][-11:]), (409, "Desinstalar"))
+        self.assertEqual(self.browser.get("/api/progress")[0], 409)
+        self.assert_nothing_changed(before)
+        self.assertEqual(self.begin("  desinSTALAR ")[0], 200)
+        self.ended()
+
+    def test_what_the_person_keeps_is_set_aside_and_nothing_else_of_the_suite_is_left(
+        self,
+    ):
+        others = {"inventario", "inventario_datos", "registro/inventario:1"}
+        shown = self.remove()
+        self.assertEqual({step["state"] for step in shown["steps"]}, {"green"})
+        kept = self.disk / FOLDER
+        self.assertEqual(
+            tree(kept / "archivos"),
+            {
+                ".ncdata": b"",
+                "rosa": None,
+                "rosa/files": None,
+                "rosa/files/turnos.odt": b"turnos",
+            },
+        )
+        self.assertIn("oc_appconfig", (kept / "base-de-datos.sql").read_text())
+        system = self.dir / "srv" / FOLDER
+        self.assertEqual(
+            tree(system / "copias"), {"borg": None, "borg/config": b"[repository]"}
+        )
+        self.assertEqual((system / "clave-de-las-copias.txt").read_text(), f"{KEY}\n")
+        for closed in (kept / "base-de-datos.sql", system / "clave-de-las-copias.txt"):
+            self.assertEqual(closed.stat().st_mode & 0o777, 0o600, closed)
+        self.assertEqual((kept / "archivos").stat().st_mode & 0o007, 0)
+        for folder in (kept, system):
+            self.assertEqual(folder.stat().st_mode & 0o777, 0o755)
+            self.assertIn(
+                "Lo que no se pudo quitar: Nada", (folder / "informe.txt").read_text()
+            )
+            self.assertIn(
+                "archivos: los archivos" if folder == kept else "copias: las copias",
+                (folder / "LEEME.txt").read_text(),
+            )
+        left = self.docker()
+        self.assertEqual(set(left["containers"]), {"inventario"})
+        self.assertEqual(set(left["volumes"]), {"inventario_datos"})
+        self.assertEqual(set(left["networks"]), {"bridge", "inventario"})
+        self.assertEqual(
+            set(left["images"]), {"registro/inventario:1", "ollama/ollama:latest"}
+        )
+        for name in others:
+            self.assertFalse([c for c in self.calls() if c.endswith(f" {name}")])
+        for gone in (
+            "opt/aps-conecta",
+            "lib/aps-conecta",
+            "sbin/aps-conecta",
+            "claim.json",
+            "backups/aps-conecta",
+            "units/aps-model.service",
+        ):
+            self.assertFalse((self.dir / gone).exists(), gone)
+        self.assertTrue((self.dir / "units/inventario.service").exists())
+        self.assertTrue((self.dir / "srv/otra-cosa").exists())
+        self.assertFalse((self.dir / "removing").exists())
+
+    def test_the_steps_run_in_the_order_of_the_spec(self):
+        self.remove()
+        marks = (
+            "docker stop",
+            "docker exec nextcloud-aio-database",
+            f"docker rm --force --volumes {MASTER}",
+            "docker network rm nextcloud-aio",
+            "docker volume rm nextcloud_aio_database",
+            "docker image rm",
+            "systemctl disable --now aps-model.service",
+        )
+        calls = self.calls()
+        at = [next(i for i, c in enumerate(calls) if c.startswith(m)) for m in marks]
+        self.assertEqual(at, sorted(at), dict(zip(marks, at)))
+        # the mastercontainer keeps the suite's turn, and the database answers, until all that is kept is safe
+        self.assertNotIn(MASTER, calls[at[0]])
+        self.assertNotIn("nextcloud-aio-database", calls[at[0]])
+        self.assertEqual(
+            [step.__name__.split(".")[1] for step in run.ORDER],
+            ["close", "set_aside", "remove_suite", "remove_services", "look_again"],
+        )
+
+    def test_a_part_that_cannot_be_removed_is_in_the_report_and_the_rest_goes_on(self):
+        self.held["stuck"] = ["nextcloud-aio", "nextcloud_aio_nextcloud"]
+        self.save()
+        shown = self.remove()
+        self.assertEqual(
+            {step["label"]: step["state"] for step in shown["steps"]},
+            {
+                "Apartar los archivos y las copias": "green",
+                "Quitar la suite": "failed",
+                "Quitar los servicios y las carpetas": "green",
+                "Revisar que no quede nada": "green",
+            },
+        )
+        report = self.report()
+        self.assertFalse(report["clean"])
+        for thing in ("La red nextcloud-aio", "El volumen nextcloud_aio_nextcloud"):
+            self.assertIn(f"{thing}: No se quitó\n  Docker no dejó", report["file"])
+        self.assertEqual(set(self.docker()["containers"]), {"inventario"})
+        self.assertFalse((self.dir / "opt/aps-conecta").exists())
+
+    def test_what_has_the_suites_kind_of_name_and_is_in_no_list_stays_and_is_named(
+        self,
+    ):
+        self.held["containers"]["nextcloud-aio-propio"] = ["otra/cosa", "running"]
+        self.held["containers"]["nextcloud-aio-gitea"] = [
+            "ghcr.io/go-gitea/gitea:1",
+            "exited",
+        ]
+        self.held["images"]["ghcr.io/go-gitea/gitea:1"] = ["c1" * 32, "sha256:07"]
+        self.held["volumes"] |= {
+            "nextcloud_aio_propio": None,
+            "nextcloud_aio_gitea": None,
+        }
+        (self.dir / "docker/volumes/nextcloud_aio_gitea/_data").mkdir(parents=True)
+        self.write("docker/volumes/nextcloud_aio_gitea/_data/repo", "código")
+        self.save()
+        self.remove()
+        left, report = self.docker(), self.report()["file"]
+        self.assertIn("nextcloud-aio-propio", left["containers"])
+        self.assertNotIn("nextcloud-aio-gitea", left["containers"])
+        for thing in (
+            "El contenedor nextcloud-aio-propio",
+            "El volumen nextcloud_aio_propio",
+            "El volumen nextcloud_aio_gitea",
+            "La imagen ghcr.io/go-gitea/gitea:1",
+        ):
+            self.assertIn(f"{thing}: No se quitó", report)
+
+    def test_a_folder_that_is_a_link_or_has_a_disk_inside_stays(self):
+        outside = self.dir / "fuera"
+        outside.mkdir()
+        (outside / "ajeno").touch()
+        opt = self.dir / "opt/aps-conecta"
+        subprocess.run(["rm", "-r", opt], check=True)
+        opt.symlink_to(outside)
+        self.mount("/", self.disk, self.dir / "lib/aps-conecta/copies-view/from")
+        self.remove()
+        self.assertTrue((outside / "ajeno").exists())
+        report = self.report()["file"]
+        self.assertIn(f"La carpeta {opt}: No se quitó\n  Es un enlace", report)
+        self.assertIn("lib/aps-conecta: No se quitó\n  Tiene un disco montado", report)
+        # the passwords go first, so they go even then
+        self.assertFalse(
+            (self.dir / "lib/aps-conecta/provisionador/contrasenas.txt").exists()
+        )
+
+    def test_files_in_a_volume_and_backups_on_the_same_disk_share_one_folder(self):
+        volume = "nextcloud_aio_nextcloud_data"
+        data = self.dir / "docker/volumes" / volume / "_data"
+        data.mkdir(parents=True)
+        (data / ".ncdata").touch()
+        self.held["volumes"][volume] = None
+        self.held["files"] = str(data)
+        self.save()
+        (self.dir / "srv" / FOLDER).mkdir(
+            parents=True
+        )  # an uninstall earlier the same day
+        self.remove()
+        kept = self.dir / "srv" / f"{FOLDER}-2"
+        self.assertEqual(
+            {path.name for path in kept.iterdir()},
+            {
+                "archivos",
+                "base-de-datos.sql",
+                "copias",
+                "clave-de-las-copias.txt",
+                "LEEME.txt",
+                "informe.txt",
+            },
+        )
+        self.assertNotIn(volume, self.docker()["volumes"])
+        self.assertEqual(list((self.dir / "srv" / FOLDER).iterdir()), [])
+
+    def test_backups_on_another_computer_stay_there_and_leave_their_key(self):
+        self.configure(
+            borg_backup_host_location="",
+            borg_remote_repo="ssh://aps@10.0.0.9:22/copias",
+        )
+        subprocess.run(["rm", "-r", self.backups / "borg"], check=True)
+        self.remove()
+        kept = self.disk / FOLDER
+        self.assertEqual((kept / "clave-de-las-copias.txt").read_text(), f"{KEY}\n")
+        self.assertIn("ssh://aps@10.0.0.9:22/copias", (kept / "LEEME.txt").read_text())
+
+    def test_a_server_that_never_had_files_or_backups_is_left_empty(self):
+        """An installation that stopped early: Nextcloud's container was never made."""
+        for name in ("nextcloud-aio-nextcloud", "nextcloud-aio-database"):
+            del self.held["containers"][name]
+        self.save()
+        subprocess.run(["rm", "-r", self.backups / "borg"], check=True)
+        self.archives()
+        self.remove()
+        self.assertFalse((self.dir / "srv/aps-conecta").exists())
+        report = self.report()
+        self.assertTrue(report["clean"])
+        self.assertIn("empieza de cero", report["file"])
+
+    def test_docker_going_silent_half_way_is_told_and_the_rest_goes(self):
+        real = machine.docker
+
+        def docker(*command, **named):
+            if command[:2] == ("volume", "ls") and self.app.work.removing:
+                self.write("silent", "")
+            return real(*command, **named)
+
+        with mock.patch.object(machine, "docker", docker):
+            self.remove()
+        self.assertIn("en Docker: No se quitó", self.report()["file"])
+        self.assertFalse((self.dir / "opt/aps-conecta").exists())
+
+    def test_a_release_without_the_turn_has_its_mastercontainer_stopped(self):
+        (self.dir / "suite-back.sh").unlink()  # v1.4.0's image has none
+        self.remove()
+        stop = next(c for c in self.calls() if c.startswith("docker stop"))
+        self.assertIn(MASTER, stop)
+
+    def test_neither_the_log_nor_the_note_nor_the_report_tells_a_key_or_a_password(
+        self,
+    ):
+        with mock.patch("sys.stdout") as out, mock.patch("sys.stderr") as err:
+            shown = json.dumps(self.remove())
+        told = [
+            shown,
+            json.dumps(self.report()),
+            repr(out.mock_calls),
+            repr(err.mock_calls),
+        ]
+        for folder in (self.disk / FOLDER, self.dir / "srv" / FOLDER):
+            told += [
+                (folder / name).read_text() for name in ("LEEME.txt", "informe.txt")
+            ]
+        for text in told:
+            for secret in (KEY, "Clave1234", "SECRET"):
+                self.assertNotIn(secret, text)
+
+
+class NothingIsRemoved(Removal):
+    """What stops the uninstall before its first removal leaves the server as it was."""
+
+    def assert_stops(self, why):
+        before = self.everything()
+        self.assertEqual(self.begin()[0], 200)
+        shown = self.ended("stopped")
+        self.assertIn(why, shown["why"])
+        self.assertIn("vuelve a quedar como estaba", shown["why"])
+        self.assert_nothing_changed(before)
+        self.assertEqual(self.browser.get("/api/state")[1]["step"], "progress")
+        # the turn was given back
+        free = ["flock", "-n", self.dir / "suite-back.sh", "true"]
+        self.assertEqual(subprocess.run(free, check=False).returncode, 0)
+
+    def test_a_database_that_does_not_answer(self):
+        self.held["dump"] = "pg_dump: error"
+        self.save()
+        self.assert_stops("La base de datos no responde")
+        self.assertTrue([c for c in self.calls() if c.startswith("docker start")])
+
+    def test_a_move_that_fails_half_way(self):
+        real, moved = os.rename, []
+
+        def rename(source, target):
+            if moved:
+                moved.append(target)
+                if len(moved) == 2:
+                    raise OSError(18, "Invalid cross-device link")
+            moved.append(target)
+            return real(source, target)
+
+        with mock.patch.object(os, "rename", rename):
+            self.assert_stops("Invalid cross-device link")
+
+    def test_files_that_no_move_can_take(self):
+        for inside in (self.files, self.files / "rosa"):
+            self.mount("/", self.disk, inside)
+            refused = self.person().get("/api/review")[1]["refused"]
+            self.assertIn("montado", refused)
+            self.assert_stops("montado")
+
+    def test_backups_whose_key_or_whose_disk_is_missing(self):
+        self.configure(secrets={})
+        self.assert_stops("No se encontró la clave")
+        self.configure(borg_backup_host_location=str(self.dir / "ido"))
+        self.assert_stops("Revisa que su disco esté conectado")
+
+    def test_a_volume_with_options_of_its_own(self):
+        self.held["volumes"]["nextcloud_aio_nextcloud_data"] = {"device": "/otra"}
+        self.held["files"] = (
+            f"{self.dir}/docker/volumes/nextcloud_aio_nextcloud_data/_data"
+        )
+        self.save()
+        self.assert_stops("opciones propias")
+
+    def test_a_link_where_the_folder_would_go(self):
+        (self.dir / "srv/aps-conecta").symlink_to(self.dir / "opt")
+        self.assert_stops("no es una carpeta normal")
+
+    def test_the_suite_in_somebody_elses_hands(self):
+        self.write("volume/data/suite-holder", "la reparación")
+        with subprocess.Popen(
+            ["flock", self.dir / "suite-back.sh", "sh", "-c", "echo held; read line"],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+        ) as holder:
+            holder.stdout.readline()
+            self.begin()
+            self.assertIn("la reparación", self.ended("stopped")["why"])
+            holder.communicate(b"\n")
+        self.assertEqual(self.docker(), self.held)
+        self.assertFalse([c for c in self.calls() if c.startswith("docker stop")])
+
+
+class Shown(Removal):
+    """The page's four steps after «Antes de empezar»."""
+
+    def test_what_is_kept_and_where(self):
+        with mock.patch.object(keep, "size", lambda folder: "184 GB"):
+            browser = self.person()
+            self.assertEqual(
+                browser.get("/api/keep"),
+                (
+                    200,
+                    {
+                        "files": "184 GB en el disco ST4000VN006 (sdb)",
+                        "backups": "2 copias en el disco ST4000VN006 (sdb)",
+                    },
+                ),
+            )
+            answer = browser.get("/api/review")[1]
+        rows = {row["label"]: row["value"] for row in answer["rows"]}
+        self.assertIn(
+            f"carpeta {self.disk}/{FOLDER}/archivos", rows["Archivos del personal"]
+        )
+        self.assertIn(
+            f"carpeta {self.dir}/srv/{FOLDER}/copias", rows["Copias de seguridad"]
+        )
+        self.assertIn(f"{NAME} quedará ocupada", rows["Dirección"])
+        self.assertEqual(rows["Docker"], "Se queda: ya estaba en este servidor.")
+        self.assertIn("ST4000VN006 (sdb) sigue conectado", rows["Disco"])
+
+    def test_the_size_of_the_files_is_counted(self):
+        self.write("disk/aps-conecta/archivos/grande", "x" * 3_000_000)
+        self.assertEqual(keep.size(self.files), "3 MB")
+
+    def test_the_report_says_that_docker_and_the_address_stay(self):
+        self.remove()
+        report = self.report()
+        self.assertTrue(report["clean"])
+        for text in (
+            "- Docker: Se queda: ya estaba en este servidor.",
+            "- Otros programas: Se quedan: qrencode.",
+            f"- La dirección {NAME}: No se liberó: quedará ocupada y ninguna instalación podrá usarla",
+            f"Carpeta {self.disk}/{FOLDER}, en el disco ST4000VN006 (sdb)",
+        ):
+            self.assertIn(text, report["file"])
+
+    def test_a_new_link_opens_the_step_where_it_is(self):
+        go, inside = threading.Event(), threading.Event()
+
+        def wait(work):
+            inside.set()
+            go.wait(60)
+
+        step = mock.Mock(NAME="Quitar la suite", run=wait, __name__="stages.slow")
+        with mock.patch.object(run, "ORDER", (step,)):
+            self.assertEqual(self.person().get("/api/state")[1]["step"], "before")
+            self.begin()
+            inside.wait(60)
+            another = self.person()
+            self.assertEqual(another.get("/api/state")[1]["step"], "progress")
+            self.assertTrue((self.dir / "removing").exists())
+            self.assertEqual(another.request("POST", "/api/leave", {})[0], 409)
+            again = another.request("POST", "/api/uninstall", {"word": "Desinstalar"})
+            self.assertEqual(again[0], 409)
+            self.assertEqual(another.get("/api/report")[0], 409)
+            go.set()
+            self.ended()
+        self.assertEqual(another.get("/api/state")[1]["step"], "done")
+
+    def test_the_half_hour_never_ends_a_removal_and_ends_the_page_after_it(self):
+        go = threading.Event()
+        step = mock.Mock(NAME="", run=lambda work: go.wait(60), __name__="stages.slow")
+        with (
+            mock.patch.object(uninstall, "IDLE", 1),
+            mock.patch.object(run, "ORDER", (step,)),
+        ):
+            self.start()
+            self.begin()
+            self.thread.join(4)  # nobody asks for four times the page's idle time
+            self.assertTrue(self.thread.is_alive())
+            go.set()
+            self.thread.join(20)
+        self.assertFalse(self.thread.is_alive())
+        self.assertEqual(self.app.work.status, run.DONE)
+
+
+if __name__ == "__main__":
+    test_uninstall.unittest.main()
