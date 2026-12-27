@@ -1,0 +1,1 @@
+Administración: La página de AIO y el instalador ya no detienen ni inician la suite mientras otra tarea lo hace: te dicen cuál es y te piden esperar. Si la copia nocturna queda atascada, ejecuta «sudo aps-conecta destrabar» en el servidor.

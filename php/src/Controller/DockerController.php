@@ -117,13 +117,25 @@ readonly class DockerController {
     // and its time limit are the repair command's too (suite-back.sh). Null when no update is under way
     private function RefuseDuringUpdate(Response $response) : ?Response {
         exec('timeout 30 bash -c "source /suite-back.sh && update_under_way"', result_code: $code);
-        if ($code !== 0) {
-            return null;
-        }
+        return $code !== 0 ? null : $this->Refuse($response, "La suite se está actualizando. Si se detiene ahora, puede quedar con aplicaciones apagadas o sin funcionar. Espera unos minutos y vuelve a intentarlo.");
+    }
 
+    // APS: the page stops and starts the suite, its backups and the mastercontainer only while nobody else does: it has
+    // the lock of suite-back.sh until the caller drops what this returns, or its process ends. A response, which names
+    // who has the suite, when somebody does; nothing here waits for them to end
+    private function TakeSuite(Response $response) : array|Response {
+        $take = "source /suite-back.sh && take_suite now 'la página de AIO' && echo held && exec cat";
+        $holder = proc_open(['bash', '-c', $take], [['pipe', 'r'], ['pipe', 'w'], ['file', '/dev/null', 'w']], $pipes);
+        $said = trim((string)fgets($pipes[1]));
+        return $said === 'held' ? [$pipes, $holder] : $this->Refuse($response, "$said Espera a que termine y vuelve a intentarlo.");
+    }
+
+    // APS: 409, by which the wizard knows the page did nothing (aps/provisionador/suite.py)
+    private function Refuse(Response $response, string $reason) : Response {
+        http_response_code(409);
         $nonbufResp = $this->startStreamingResponse($response);
         $addToStreamingResponseBody = $this->getAddToStreamingResponseBody($nonbufResp);
-        $addToStreamingResponseBody("La suite se está actualizando. Si se detiene ahora, puede quedar con aplicaciones apagadas o sin funcionar. Espera unos minutos y vuelve a intentarlo.");
+        $addToStreamingResponseBody($reason);
 
         // The page reloads once the response ends: as below, time to read it
         $addToStreamingResponseBody("La página se recargará automáticamente en 10 s.");
@@ -136,6 +148,10 @@ readonly class DockerController {
     public function StartBackupContainerBackup(Request $request, Response $response, array $args) : Response {
         if ($refusal = $this->RefuseDuringUpdate($response)) {
             return $refusal;
+        }
+
+        if (($turn = $this->TakeSuite($response)) instanceof Response) { // APS
+            return $turn;
         }
 
         // Get streaming response start and closure
@@ -161,6 +177,10 @@ readonly class DockerController {
     }
 
     public function StartBackupContainerCheck(Request $request, Response $response, array $args) : Response {
+        if (($turn = $this->TakeSuite($response)) instanceof Response) { // APS
+            return $turn;
+        }
+
         // Get streaming response start and closure
         $nonbufResp = $this->startStreamingResponse($response);
         $addToStreamingResponseBody = $this->getAddToStreamingResponseBody($nonbufResp);
@@ -173,6 +193,10 @@ readonly class DockerController {
     }
 
     public function StartBackupContainerList(Request $request, Response $response, array $args) : Response {
+        if (($turn = $this->TakeSuite($response)) instanceof Response) { // APS
+            return $turn;
+        }
+
         // Get streaming response start and closure
         $nonbufResp = $this->startStreamingResponse($response);
         $addToStreamingResponseBody = $this->getAddToStreamingResponseBody($nonbufResp);
@@ -203,6 +227,10 @@ readonly class DockerController {
             return $refusal;
         }
 
+        if (($turn = $this->TakeSuite($response)) instanceof Response) { // APS
+            return $turn;
+        }
+
         $this->configurationManager->startTransaction();
         $this->configurationManager->backupMode = 'restore';
         $this->configurationManager->selectedRestoreTime = $request->getParsedBody()['selected_restore_time'] ?? '';
@@ -226,6 +254,10 @@ readonly class DockerController {
     }
 
     public function StartBackupContainerCheckRepair(Request $request, Response $response, array $args) : Response {
+        if (($turn = $this->TakeSuite($response)) instanceof Response) { // APS
+            return $turn;
+        }
+
         $this->configurationManager->backupMode = 'check-repair';
 
         // Get streaming response start and closure
@@ -244,6 +276,10 @@ readonly class DockerController {
     }
 
     public function StartBackupContainerTest(Request $request, Response $response, array $args) : Response {
+        if (($turn = $this->TakeSuite($response)) instanceof Response) { // APS
+            return $turn;
+        }
+
         $this->configurationManager->startTransaction();
         $this->configurationManager->backupMode = 'test';
         $this->configurationManager->instanceRestoreAttempt = false;
@@ -266,6 +302,10 @@ readonly class DockerController {
 
     public function StartContainer(Request $request, Response $response, array $args) : Response
     {
+        if (($turn = $this->TakeSuite($response)) instanceof Response) { // APS
+            return $turn;
+        }
+
         $uri = $request->getUri();
         $host = $uri->getHost();
         $port = $uri->getPort();
@@ -325,6 +365,10 @@ readonly class DockerController {
     }
 
     public function StartWatchtowerContainer(Request $request, Response $response, array $args) : Response {
+        if (($turn = $this->TakeSuite($response)) instanceof Response) { // APS
+            return $turn;
+        }
+
         // Get streaming response start and closure
         $nonbufResp = $this->startStreamingResponse($response);
         $addToStreamingResponseBody = $this->getAddToStreamingResponseBody($nonbufResp);
@@ -373,6 +417,10 @@ readonly class DockerController {
     {
         if ($refusal = $this->RefuseDuringUpdate($response)) {
             return $refusal;
+        }
+
+        if (($turn = $this->TakeSuite($response)) instanceof Response) { // APS
+            return $turn;
         }
 
         // Get streaming response start and closure

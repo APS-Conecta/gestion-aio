@@ -39,6 +39,7 @@ import provisionador
 
 MASTER = "nextcloud-aio-mastercontainer"
 NEXTCLOUD = "nextcloud-aio-nextcloud"
+NIGHT = "la copia de seguridad y la actualización nocturnas"  # as whoever asks for the suite reads it
 SUITE = ["nextcloud-aio-apache", NEXTCLOUD]
 CRON = "php /var/www/docker-aio/php/src/Cron/"
 
@@ -172,7 +173,12 @@ elif name == "docker":
         else:
             out = str(server.get("exit_code", 0)) if "ExitCode" in args[2] else containers[args[-1]]
     elif args[0] in ("start", "restart"):
-        containers[args[-1]] = "running healthy"
+        code = 1 if server.get("start_fails") else 0
+        if not code:
+            containers[args[-1]] = "running healthy"
+    elif args[0] == "stop":
+        for c in {{*args}} & {{*containers}}:
+            containers[c] = "exited "
     elif args[0] == "run" and "aps-conecta-disk" in args:
         asked = args[args.index("-c") + 4 :]  # after on-server.sh's own script and the name of the one it runs
         containers.update(server.get("starts_with", {{}}).get(asked[0], {{}}))
@@ -668,6 +674,87 @@ class AccountsReview(Case):
         self.assertIn("está detenido", out)
 
 
+class HungNight(Case):
+    """«sudo aps-conecta destrabar», which AIO's page and the command name for a night that hangs."""
+
+    ASKED = ("destrabar",)
+
+    def setUp(self):
+        super().setUp()
+        self.lock = self.dir / "data" / "daily_backup_running"
+        self.lock.touch()
+        self.server["containers"]["nextcloud-aio-borgbackup"] = "running "
+
+    def test_after_a_yes_the_night_ends_and_the_page_and_the_command_are_free(self):
+        code, out, changes = self.command("s\n", self.ASKED)
+        self.assertEqual(code, 0, out)
+        self.assertFalse(self.lock.exists())
+        stop, *_, start = [c for c in self.server["calls"] if re.match("docker st", c)]
+        self.assertEqual(
+            stop, f"docker stop {MASTER}"
+        )  # or it would go on once Borg ends
+        self.assertEqual(start, f"docker start {MASTER}")
+        self.assertEqual(
+            changes[-1], start
+        )  # its cron.sh would run a night over the lock file
+        containers = self.server["containers"]
+        self.assertEqual(containers[MASTER], "running healthy")
+        self.assertEqual(containers["nextcloud-aio-borgbackup"], "exited ")
+        code, out, _changes = self.command()
+        self.assertEqual(code, 0, out)
+        self.assertIn("La suite funciona.", out)
+
+    def test_a_night_without_its_lock_file_ends_too(self):
+        """As after a failed backup, while it starts the suite."""
+        self.lock.unlink()
+        del self.server["containers"]["nextcloud-aio-borgbackup"]
+        (self.dir / "data/suite-holder").write_text(f"{NIGHT}\n")
+        with (self.dir / "suite-back.sh").open() as night:
+            fcntl.flock(night, fcntl.LOCK_EX)
+            code, out, _changes = self.command("s\n", self.ASKED)
+        self.assertEqual(code, 0, out)
+        self.assertIn(f"docker stop {MASTER}", self.server["calls"])
+
+    def test_without_a_yes_the_night_goes_on(self):
+        code, out, changes = self.command("\n", self.ASKED)
+        self.assertEqual((code, changes), (1, []), out)
+        self.assertIn("No se cambió nada.", out)
+        self.assertTrue(self.lock.exists())
+        self.assertNotIn(f"docker stop {MASTER}", self.server["calls"])
+
+    def test_with_no_night_under_way_nothing_is_cut(self):
+        self.lock.unlink()
+        for others in ("running ", "exited "):  # a restore of the page's, or nothing
+            with self.subTest(others):
+                self.server["containers"]["nextcloud-aio-borgbackup"] = others
+                code, out, changes = self.command("s\n", self.ASKED)
+                self.assertEqual((code, changes), (1, []), out)
+                self.assertIn("No hay una copia nocturna en curso.", out)
+                self.assertNotIn(f"docker stop {MASTER}", self.server["calls"])
+
+    def test_a_night_that_ends_while_the_question_waits_is_not_cut(self):
+        """Nor the restore the page began after it, whose container the night's backup also uses."""
+        asked = '\n  read -r REPLY || REPLY=""\n'
+        code, out, changes = self.command(
+            "s\n", self.ASKED, [(asked, f"\n  rm '{self.lock}'{asked}")]
+        )
+        self.assertEqual((code, changes), (1, []), out)
+        self.assertIn("¿Cortarla ahora?", out)
+        self.assertIn("No hay una copia nocturna en curso.", out)
+        self.assertFalse(
+            [c for c in self.server["calls"] if c.startswith("docker stop")]
+        )
+        self.assertEqual(
+            self.server["containers"]["nextcloud-aio-borgbackup"], "running "
+        )
+
+    def test_a_mastercontainer_that_does_not_start_again_is_said(self):
+        self.server["start_fails"] = True
+        code, out, _changes = self.command("s\n", self.ASKED)
+        self.assertEqual(code, 1, out)
+        self.assertIn("No se pudo destrabar", out)
+
+
 class Refusals(Case):
     def refused(self, said):
         code, out, changes = self.command("s\n")
@@ -689,6 +776,22 @@ class Refusals(Case):
         with (self.dir / "suite-back.sh").open() as night:
             fcntl.flock(night, fcntl.LOCK_EX)
             self.refused("en curso")
+
+    HUNG = "Si la copia nocturna quedó atascada, ejecuta «sudo aps-conecta destrabar» en el servidor"
+
+    def test_whoever_has_the_suite_is_named(self):
+        self.server["containers"][NEXTCLOUD] = "exited "
+        with (self.dir / "suite-back.sh").open() as held:
+            fcntl.flock(held, fcntl.LOCK_EX)
+            for who, hung in (("la página de AIO", False), (NIGHT, True)):
+                with self.subTest(who):
+                    (self.dir / "data/suite-holder").write_text(f"{who}\n")
+                    self.refused(f"Hay otra tarea en curso: {who}.")
+                    self.assertEqual(self.HUNG in self.command("s\n")[1], hung)
+
+    def test_the_night_s_lock_file_alone_names_it_and_says_what_frees_a_hung_one(self):
+        (self.dir / "data" / "daily_backup_running").touch()
+        self.refused(f"Hay otra tarea en curso: {NIGHT}. {self.HUNG}")
 
     def test_a_backup_restore_or_update_container_is_refused(self):
         for name in ("nextcloud-aio-borgbackup", "nextcloud-aio-watchtower"):
@@ -828,7 +931,7 @@ until [ -e {self.dir}/go ]; do /bin/sleep 0.01; done""",
         service = self.boot()
         code, out, changes = self.command("s\n")
         self.assertEqual((code, changes), (1, []), out)
-        self.assertIn("un reinicio de la suite", out)
+        self.assertIn("Hay otra tarea en curso: el arranque del servidor.", out)
         self.assertIn("vuelve a ejecutar: sudo aps-conecta", out)
         (self.dir / "go").touch()
         self.assertEqual(service.wait(30), 0)
