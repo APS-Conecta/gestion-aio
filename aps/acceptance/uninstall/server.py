@@ -3,6 +3,8 @@
 """What is on the machine, seen from outside the uninstall: its own lists are never asked. The checks of run.sh's
 uninstall path compare it before the suite came and after it went."""
 
+import json
+import os
 import sys
 from pathlib import Path
 
@@ -54,3 +56,21 @@ def look():
         what: sorted(set(machine(command).splitlines()))
         for what, command in LOOKS.items()
     }
+
+
+def as_before(kept_on=None):
+    """Fails the check unless the machine is as it was before the suite but for the Docker that the one command brought
+    and the lines that `kept_on` allows for what is kept: a look's name to what says whether a line is of that."""
+    before = json.loads(Path(os.environ["MACHINE_BEFORE"]).read_text(encoding="utf-8"))
+    for what, found in look().items():
+        allowed = (kept_on or {}).get(what, lambda line: False)
+        now = {line for line in found if line.strip() and not allowed(line)}
+        wanted = {line for line in before[what] if line.strip()}
+        if not before["docker"]:
+            wanted |= DOCKER.get(what, set())
+        if now != wanted:
+            sys.exit(
+                f"the machine's {what} are not as before the suite.\n"
+                f"Gone: {wanted - now}\nNew: {now - wanted}"
+            )
+    print("the machine is as it was before the suite")

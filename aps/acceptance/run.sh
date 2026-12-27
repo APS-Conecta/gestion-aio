@@ -58,6 +58,8 @@
 # what was kept; again.py runs the one command once more, the wizard starts from nothing, and the centre's name, which
 # the uninstall released, is claimed again. On Ubuntu 15-wizard and install.py then take that second installation to
 # «Listo» too, under another centre's name, for again.py has the first one again: the workflow releases both.
+# earlier-disk.py leaves old copies on a disk before Debian's uninstall and Ubuntu's second one; kept-after-reboot.py finds
+# what Debian's kept after a reboot, and delete-all.py deletes all on Ubuntu, the copies on the runner too (#648).
 #
 # A check is an executable file aps/acceptance/checks/<NN>-<name>.<sh|py>; NN orders it. It runs on the
 # runner, from the repo root, with:
@@ -366,7 +368,9 @@ if [ -n "$uninstall" ]; then
   one_command "$TAG"
   stage=""
   failed=()
-  for check in aps/acceptance/checks/15-wizard.py aps/acceptance/uninstall/{install,cancel,remove,again}.py; do
+  checks=(aps/acceptance/uninstall/{install,cancel,remove,again}.py)
+  [ "$uninstall" != debian ] || checks=(aps/acceptance/uninstall/{install,earlier-disk,cancel,remove,kept-after-reboot,again}.py)
+  for check in aps/acceptance/checks/15-wizard.py "${checks[@]}"; do
     check "$check"
     [ "${#failed[@]}" -eq 0 ] || { echo "failed: ${failed[*]}"; exit 1; }
   done
@@ -376,7 +380,7 @@ if [ -n "$uninstall" ]; then
     stage="a link to the second installation's wizard" # again.py's own replaced the one that the one command printed
     aps/acceptance/one-command.sh "$CONSOLE" 'sudo python3 /opt/aps-conecta/gestion/provisionador/provisionador.py link'
     stage=""
-    for check in aps/acceptance/checks/15-wizard.py aps/acceptance/uninstall/install.py; do
+    for check in aps/acceptance/checks/15-wizard.py aps/acceptance/uninstall/{install,earlier-disk,delete-all}.py; do
       check "$check"
       [ "${#failed[@]}" -eq 0 ] || { echo "failed: ${failed[*]}"; exit 1; }
     done

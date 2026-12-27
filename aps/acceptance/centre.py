@@ -5,9 +5,13 @@ each run claims others, and the run's jobs stand an eighth of the list apart, so
 run at once. Should two runs meet at one centre, the name service refuses the second claim: a name has one holder.
 Run as `centre.py <job>`, it prints the job's code for the run of $GITHUB_RUN_ID and $GITHUB_RUN_ATTEMPT."""
 
+import json
 import os
+import subprocess
 import sys
 from pathlib import Path
+
+APS = Path(__file__).resolve().parents[1]
 
 # A test build's jobs that claim a name, and uninstall-again, the name of uninstall-ubuntu's second installation.
 # restore-older installs an older release first, whose own 15-wizard picks the centre; up to v1.4.0 it picks the one half
@@ -47,9 +51,30 @@ def release_at_the_end(code):
     return lambda: output.write_text(before, encoding="utf-8")
 
 
-if __name__ == "__main__":
-    APS = Path(__file__).resolve().parents[1]
+def code_of(job):
+    """The job's DEIS code of the newest register."""
     sys.path.insert(0, str(APS / "provisionador"))
     import deis
 
-    print(of_this_run(deis.Register(deis.newest(APS / "deis")), sys.argv[1]))
+    return of_this_run(deis.Register(deis.newest(APS / "deis")), job)
+
+
+def claim_again(job):
+    """The name of the job's centre, which an uninstall released, claimed as any server would, without APS's token: it was
+    free, and the workflow's last step has a name to release."""
+    claim = subprocess.run(
+        [APS / "name-service/names.sh", "ci", "claim", code_of(job)],
+        capture_output=True,
+        check=False,
+        text=True,
+    )
+    answer = json.loads(claim.stdout or "{}")  # with the credential: never printed
+    if claim.returncode or not answer.get("name"):
+        sys.exit(
+            f"the centre's name cannot be claimed again: {answer.get('error') or claim.stderr}"
+        )
+    print(f"{answer['name']} was free and is claimed again")
+
+
+if __name__ == "__main__":
+    print(code_of(sys.argv[1]))

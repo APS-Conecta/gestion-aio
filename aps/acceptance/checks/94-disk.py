@@ -10,9 +10,7 @@ Backup destination the Recovery sheet names, and those on the blank disk, are th
 then changes the destination in the browser and leaves it on the disk that was Windows's, where 95-reboot makes the next
 backup, and finds it mounted after a reboot."""
 
-import os
 import sys
-import time
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[3]
@@ -21,35 +19,12 @@ import recovery
 from browser import NIGHT, SHEET, aio_config, data_folder, machine
 from suite import MOUNTS
 
-from command import COMMAND, MASTER, copies, expect, run, tell_qemu, until_back
+from command import DISCO, MASTER, connect, copies, expect, run, until_back
 
-DISCO = f"{COMMAND} disco"
 QUESTION = (
     "Escribe el nombre del disco"  # what is printed before it is the list of free disks
 )
 FILE = "informe.docx"  # the file on the Windows disk
-SIZE = 20 * 10**9  # bytes of each disk, sparse on the runner
-SEEN_WITHIN = 60  # seconds for the machine to list a disk just connected
-
-
-def connect(serial):
-    """A blank disk with that serial number connected to the running machine: its name there."""
-    image = Path(os.environ["RUNNER_TEMP"], f"{serial}.img")
-    with image.open("wb") as disk:
-        disk.truncate(SIZE)
-    file = {"driver": "file", "filename": str(image)}
-    drive = {"driver": "raw", "node-name": serial, "file": file}
-    device = {"driver": "virtio-blk-pci", "drive": serial, "serial": serial}
-    tell_qemu(("blockdev-add", drive), ("device_add", device))
-    deadline = time.monotonic() + SEEN_WITHIN
-    while time.monotonic() < deadline:
-        for line in machine(
-            "lsblk --nodeps --noheadings --output NAME,SERIAL"
-        ).splitlines():
-            if line.split()[1:] == [serial]:
-                return line.split()[0]
-        time.sleep(2)
-    sys.exit(f"the machine does not list the disk {serial}")
 
 
 def refused(name, why):

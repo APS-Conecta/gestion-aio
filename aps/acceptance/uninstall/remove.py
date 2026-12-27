@@ -8,7 +8,6 @@ Docker that the one command brought, which stays, and what is kept: the staff me
 which the key beside them opens and nobody but root reads, the note and the report. The page ends and leaves nothing of
 itself."""
 
-import json
 import os
 import sys
 from pathlib import Path
@@ -22,7 +21,7 @@ from browser import (
     suite_name,
 )
 from playwright.sync_api import expect
-from server import DOCKER, LATER, PERSON, SAVED, TEXT, look
+from server import LATER, PERSON, SAVED, TEXT, as_before
 from suite import MOUNTS
 from uninstall_page import at_page, gone
 from wizard import data_disk
@@ -33,13 +32,8 @@ REMOVED_WITHIN = 40  # minutes for the last backup and the uninstall to end
 evidence = Path(os.environ["EVIDENCE"])
 
 
-def differs(what, wanted, found):
-    sys.exit(
-        f"{what} are not as before the suite.\nGone: {wanted - found}\nNew: {found - wanted}"
-    )
-
-
 data_id = data_disk()
+disks = machine(f"ls {MOUNTS}").split()  # an earlier backup disk too, on Debian
 name = suite_name()
 archives = backup_archives()
 key = aio_config()["secrets"]["BORGBACKUP_PASSWORD"]  # run.sh masked it in the log
@@ -57,6 +51,8 @@ with at_page() as page:
     button = page.get_by_role("button", name="Desinstalar", exact=True)
     expect(page.locator("#summary")).to_contain_text(f"{name} queda libre")
     expect(page.locator("#summary")).to_contain_text("Se hace primero")
+    stays = page.locator("#summary").get_by_text("sigue conectado, porque guarda")
+    expect(stays).to_have_count(len(disks))
     page.fill("#word", "Eliminar")
     expect(button).to_be_disabled()
     page.fill("#word", " desinstalar ")
@@ -85,23 +81,13 @@ with at_page() as page:
     page.evaluate("import('/page.js').then(({ api }) => api('POST', '/api/leave', {}))")
 gone()
 
-# The machine, but for the disk and the folders of what is kept.
-kept_on = {
-    "boot mounts": lambda line: line.startswith(f"UUID={data_id} "),
-    "mounts": lambda line: line.startswith(f"{MOUNTS}/{data_id} "),
-    "folders": lambda line: line in ("/srv/aps-conecta", MOUNTS),
-}
-before = json.loads(Path(os.environ["MACHINE_BEFORE"]).read_text(encoding="utf-8"))
-for what, found in look().items():
-    allowed = kept_on.get(what, lambda line: False)
-    now = {line for line in found if line.strip() and not allowed(line)}
-    wanted = {line for line in before[what] if line.strip()}
-    if not before["docker"]:
-        wanted |= DOCKER.get(what, set())
-    if now != wanted:
-        differs(f"the machine's {what}", wanted, now)
-print(
-    "the machine is as it was before the suite, with any other program running since then"
+# The machine, but for the disks and the folders of what is kept.
+as_before(
+    {
+        "boot mounts": lambda line: line.split()[0].removeprefix("UUID=") in disks,
+        "mounts": lambda line: line.split()[0].removeprefix(f"{MOUNTS}/") in disks,
+        "folders": lambda line: line in ("/srv/aps-conecta", MOUNTS),
+    }
 )
 
 files, system = (
