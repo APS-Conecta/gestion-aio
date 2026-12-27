@@ -692,8 +692,10 @@ async function copias() {
 		status('copies-status', '')
 	}
 	try {
-		const { disks, folder, files } = await api('GET', '/api/copies')
+		const { kept: onServer, disks, folder, files } = await api('GET', '/api/copies')
+		$('copies-kept').replaceChildren(...onServer.map(keptRow))
 		$('copies-disks').replaceChildren(...disks.map((disk) => placeRow('copies', disk.id, diskName(disk), disk, false)))
+		copiesPlace()
 		if (document.activeElement !== $('copies-folder')) { // it would join the path being typed
 			$('copies-folder').value ||= folder
 		}
@@ -709,6 +711,17 @@ async function copias() {
 	}
 }
 
+// What an uninstall kept on this server, with the centre and the date; its key is beside it, so nobody types one.
+/**
+ *
+ * @param kept
+ */
+function keptRow(kept) {
+	const node = placeRow('copies', kept.folder, `Conservadas al desinstalar: ${kept.of}`, null, false)
+	node.querySelector('p').textContent = `${kept.folder} · No necesitas escribir la clave: está junto a las copias.`
+	return node
+}
+
 // The place picked for the copies, with the fields it asks for shown.
 /**
  *
@@ -717,7 +730,15 @@ function copiesPlace() {
 	const chosen = $('copies').querySelector('input[name=copies]:checked')?.value
 	$('copies-folder-field').hidden = chosen !== 'folder'
 	$('storage-ssh').hidden = chosen !== 'ssh'
+	$('copies-key-field').hidden = keptChosen()
 	return chosen
+}
+
+/**
+ *
+ */
+function keptChosen() {
+	return Boolean($('copies-kept').querySelector('input:checked'))
 }
 
 /**
@@ -727,10 +748,12 @@ function copiesPlace() {
 async function lookForCopies(event) {
 	event.preventDefault()
 	const chosen = copiesPlace()
-	const place = chosen === 'folder'
-		? { folder: $('copies-folder').value.trim() }
-		: chosen === 'ssh' ? { ssh: remote() } : { disk: chosen }
-	looked = { place, key: $('copies-key').value }
+	const place = keptChosen()
+		? { kept: chosen }
+		: chosen === 'folder'
+			? { folder: $('copies-folder').value.trim() }
+			: chosen === 'ssh' ? { ssh: remote() } : { disk: chosen }
+	looked = { place, key: place.kept ? '' : $('copies-key').value }
 	$('copies-look').disabled = true
 	$('copies-found').hidden = true
 	status('copies-status', 'Abriendo las copias… La primera vez puede tardar varios minutos.')
@@ -794,6 +817,8 @@ function pick(copy) {
 	$('restore-download').textContent = `Esta copia está en otro computador${size}. Al restaurarla se puede descargar completa dos veces,${twice} `
 		+ 'y eso puede tardar horas. Deja encendidos este servidor y el otro computador.'
 	$('restore-loses').textContent = `Entiendo que se pierde todo lo guardado después del ${moment(copy.time)}: archivos, cuentas y datos de las aplicaciones.`
+	$('restore-kept').hidden = !looked.place.kept
+	$('old-server').hidden = Boolean(looked.place.kept) // the suite of this server, which is gone
 	$('restore-lost').checked = false
 	status('restore-status', '')
 	$('restore-copy').hidden = false
