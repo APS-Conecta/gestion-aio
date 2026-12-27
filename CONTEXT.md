@@ -150,8 +150,10 @@ The person who runs the install.
 
 **Repair command** (comando de reparación, `sudo aps-conecta`):
 The one command the installer leaves on the server: it says whether the suite, its address, its disks and its last
-backup are well, and offers a restart, unless the night or the start without the server's graphics card has the suite
-already, or Nextcloud updates itself: AIO's page and this command leave that update to end for an hour. After an
+backup are well, and offers a restart, unless another task has the suite already, or Nextcloud updates itself: AIO's
+page and this command leave that update to end for an hour. The night, the start without the server's graphics card,
+this command, AIO's page and the installer's Upgrade have the suite one at a time, and whoever finds it taken is told by
+whom. With `destrabar` it cuts a night that hangs, which frees AIO's page and this command. After an
 Upgrade that left the suite down it first offers to go back: the whole data of the backup made just before it, together
 with the images of the release that made it, for whoever types the centre's name. It makes a Safety copy first, marks
 the release that failed, and a power cut on the way leaves what the same command ends. With `disco` it prepares a new

@@ -3,33 +3,42 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Who may stop and start the suite, how the night brings it back and what the maintenance page
 # (aps/images/caddy/maintenance.html) says meanwhile. daily-backup.sh, cron.sh, lost-card.sh, the repair command
-# (aps/command/aps-conecta.sh) and AIO's page (php/src/Controller/DockerController.php) source it. The maintenance page
-# reads the state from the Caddy front's volume, which only the front writes; a front that is old, missing or restarting
-# loses the page its state, never the night its way.
+# (aps/command/aps-conecta.sh), AIO's page (php/src/Controller/DockerController.php) and the installer's upgrade
+# (aps/bootstrap/install.sh, aps/provisionador/suite.py) source it. The maintenance page reads the state from the Caddy
+# front's volume, which only the front writes; a front that is old, missing or restarting loses the page its state,
+# never the night its way.
 CRON=/var/www/docker-aio/php/src/Cron
 NIGHT_LOCK=/mnt/docker-aio-config/data/daily_backup_running
 NIGHT_STATE=/mnt/suite-caddy/aps-night.json
 FRONT=nextcloud-aio-caddy
 GOING_BACK=/mnt/docker-aio-config/release-before/going-back # the command's way back, half way (aps/command/go-back.sh)
+TAKEN_BY=/mnt/docker-aio-config/data/suite-holder # the name of who took the suite last, who has it while the lock is held
+NIGHTLY="la copia de seguridad y la actualización nocturnas"
+HUNG="Si la copia nocturna quedó atascada, ejecuta «sudo aps-conecta destrabar» en el servidor"
 
-# Only one of the night, lost-card.sh and the repair command stops and starts the suite at a time: the one that holds
-# this file's lock, on descriptor 8. The kernel drops the lock when its holder ends, a crash or a reboot included. The
-# night's lock file cannot serve: one left behind makes the next boot run a night (cron.sh).
-# While the command goes back to the release before, nobody else gets the lock from the failed release's mastercontainer:
-# a power cut frees it with the data half replaced.
-take_suite() { # [now]: waits for another holder to end; with «now», fails
+# Only one of the night, lost-card.sh, the repair command, AIO's page and the installer's upgrade stops and starts the
+# suite at a time: the one that holds this file's lock, on descriptor 8. The kernel drops the lock when its holder ends,
+# a crash or a reboot included. The night's lock file cannot serve: one left behind makes the next boot run a night
+# (cron.sh). While the command goes back to the release before, nobody else gets the lock from the failed release's
+# mastercontainer: a power cut frees it with the data half replaced.
+take_suite() { # <now | wait> <its name, in Spanish>: waits for another holder to end; with «now», fails and says who it is
   exec 8< "${BASH_SOURCE[0]}"
   if ! flock -n 8; then
-    [ "${1:-}" != now ] || return 1
+    [ "${1:-}" != now ] || { busy_with "$(grep -s . "$TAKEN_BY" || echo "otro inicio de la suite")"; return 1; }
     echo "Waiting for the suite's other start to end"
     flock 8
   fi
-  [ -n "${COMMAND_GOES_BACK:-}" ] || ! going_back
+  rm -f "$TAKEN_BY" # another user's, maybe
+  echo "${2:-}" > "$TAKEN_BY"
+  [ -z "${COMMAND_GOES_BACK:-}" ] && going_back || return 0
+  [ "${1:-}" != now ] || echo "El servidor está volviendo a la versión anterior. Si eso se cortó, ejecuta «sudo aps-conecta» en el servidor."
+  return 1
 }
+busy_with() { echo "Hay otra tarea en curso: $1.$([ "$1" != "$NIGHTLY" ] || echo " $HUNG.")"; } # <the name of who has the suite>
 going_back() { # from this mastercontainer's release
   [ -f "$GOING_BACK" ] || return 1
   local image
-  image="$(docker container inspect --format '{{.Image}}' nextcloud-aio-mastercontainer)" || return 0
+  image="$(timeout 10 docker container inspect --format '{{.Image}}' nextcloud-aio-mastercontainer)" || return 0
   grep -qxF "from=$image" "$GOING_BACK"
 }
 

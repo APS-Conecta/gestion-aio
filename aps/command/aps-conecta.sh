@@ -7,6 +7,7 @@
 # down, or, after an update that broke the suite, the way back to the release before it (go-back.sh). A change to the
 # suite goes through the mastercontainer, as AIO's own night makes it; the way back also replaces its data and the
 # mastercontainer itself, and only «disco», which prepares a disk for the backups, reaches the server itself (on-server.sh).
+# «destrabar» ends a night that hangs.
 # «abrir» opens AIO's page to the server's network for a while, from a container of its own; «cuentas» opens the suite to
 # everyone after a restore, for when no administrator can review the accounts on its page.
 set -euo pipefail
@@ -22,10 +23,11 @@ DISKS_UNREAD="No se pudieron leer los discos de este servidor."
 STALE_HOURS=48 # a night's backup was missed
 UNDER_WAY="Hay una copia de seguridad, una restauración, un reinicio de la suite o la actualización nocturna en curso."
 UPDATING="La suite se está actualizando. Si se detiene ahora, puede quedar con aplicaciones apagadas o sin funcionar."
-TAKEN=75 # alone's exit code while another stops and starts the suite
+TAKEN=75 # alone's exit code while another stops and starts the suite, whom UNDER_WAY then names
+ITSELF="el comando «sudo aps-conecta»"
 INSTALLER="curl -fsSL https://github.com/APS-Conecta/gestion-aio/releases/latest/download/install.sh | sudo bash"
 # shellcheck source=/dev/null
-source /suite-back.sh # GOING_BACK, CRON and update_under_way
+source /suite-back.sh # GOING_BACK, CRON, NIGHT_LOCK, NIGHTLY, HUNG, busy_with and update_under_way
 # shellcheck source=/dev/null
 source /release-before.sh # HISTORY, ROOM_GB and recorded
 # shellcheck source=/dev/null
@@ -69,8 +71,12 @@ suite_well() { [ -z "$(down_containers)" ] && answers; }
 
 # Runs in the mastercontainer as the only one that stops and starts the suite (suite-back.sh), or not at all.
 alone() { # <command> [<its arguments>]
-  docker exec --user www-data "$MASTER" \
-    bash -c "source /suite-back.sh && { take_suite now || exit $TAKEN; } && \"\$@\"" bash "$@" > /dev/null 2>&1
+  local said code=0
+  said="$(docker exec --user www-data "$MASTER" bash -c \
+    "source /suite-back.sh && { take_suite now '$ITSELF' || exit $TAKEN; } && \"\$@\" > /dev/null" bash "$@" 2> /dev/null)" \
+    || code=$?
+  [ "$code" != "$TAKEN" ] || UNDER_WAY="$said"
+  return "$code"
 }
 
 # A night, a backup, a restore, an update or another start of the suite. The lock file is the one daily-backup.sh reads;
@@ -78,9 +84,12 @@ alone() { # <command> [<its arguments>]
 under_way() {
   local names code=0
   names="$(docker ps --format '{{.Names}}')" || exit 1
+  if [ -f "$DATA/daily_backup_running" ] && grep -qx "$MASTER" <<< "$names"; then
+    UNDER_WAY="$(busy_with "$NIGHTLY")"
+    return 0
+  fi
   ! grep -qxE 'nextcloud-aio-(borgbackup|watchtower)' <<< "$names" || return 0
   grep -qx "$MASTER" <<< "$names" || return 1
-  [ ! -f "$DATA/daily_backup_running" ] || return 0
   alone true || code=$?
   [ "$code" = "$TAKEN" ]
 }
@@ -171,6 +180,29 @@ wait_for_suite() {
   for name in $(down_containers); do say "- $name $(fault "nextcloud-aio-$name")."; done
   say "Anota este mensaje y pide ayuda a APS Conecta."
   return 1
+}
+
+night_under_way() { # and not a backup container alone, which may be the page's restore
+  local UNDER_WAY="" # what under_way says this time
+  under_way && [[ "$UNDER_WAY" == *"$HUNG"* ]]
+}
+free_night() { # one that hangs: whatever it waits for ends, and the mastercontainer starts again without its lock file
+  refuse_unless_installed
+  night_under_way || refuse "No hay una copia nocturna en curso."
+  say "Esto corta la copia de seguridad o la actualización de esta noche. Hazlo solo si lleva muchas horas."
+  yes_to "¿Cortarla ahora?" || refuse "La copia nocturna sigue en curso."
+  night_under_way || refuse "No hay una copia nocturna en curso." # it may have ended while the question waited
+  trap '' HUP
+  # the mastercontainer first, or the night goes on once its backup ends; the other two may not exist
+  if docker stop "$MASTER" > /dev/null \
+    && { docker stop -t 60 nextcloud-aio-borgbackup nextcloud-aio-watchtower > /dev/null 2>&1 || true; } \
+    && on_volume "rm -f \"\$NIGHT_LOCK\"" && docker start "$MASTER" > /dev/null; then
+    wait_for_master
+    say "La copia nocturna se cortó. Revisa la suite con: sudo aps-conecta"
+  else
+    say "No se pudo destrabar la copia nocturna. Revisa la suite con: sudo aps-conecta"
+    exit 1
+  fi
 }
 
 review_pending() { # a restored copy whose accounts no administrator reviewed yet: nobody else enters (aps/suite/lib/Door.php)
@@ -375,6 +407,7 @@ case "${1:-}" in
   abrir) open_page ;;
   cerrar) close_page && say "La página de AIO está cerrada." ;;
   cuentas) open_to_everyone ;;
+  destrabar) free_night ;;
   *)
     say "Uso:"
     say "  sudo aps-conecta          revisa la suite y ofrece repararla"
@@ -382,6 +415,7 @@ case "${1:-}" in
     say "  sudo aps-conecta abrir    abre la página de AIO por $PAGE_MINUTES minutos"
     say "  sudo aps-conecta cerrar   cierra la página de AIO"
     say "  sudo aps-conecta cuentas  abre la suite para todos después de restaurar una copia, sin revisar las cuentas"
+    say "  sudo aps-conecta destrabar  corta una copia nocturna que quedó atascada"
     say "  sudo aps-conecta liberar  libera el nombre del establecimiento, para usarlo en otro servidor o retirar este"
     exit 2
     ;;
