@@ -4098,14 +4098,14 @@ class TestEstablishmentsGate(unittest.TestCase):
 class TunnelRecipeGate(unittest.TestCase):
     """aps/gates/tunnel-recipe.py: the console that prints the One-time link prints the SSH tunnel recipe."""
 
-    PROVISIONADOR = "aps/provisionador/provisionador.py"
+    PAGE = "aps/provisionador/page.py"
     BOOTSTRAP = "aps/bootstrap/install.sh"
 
     def gate(self, rel=None, old=None, new=None):
         """The gate on the committed files, `old` in `rel` planted as `new`."""
         texts = {
             name: (REPO / name).read_text(encoding="utf-8")
-            for name in (self.PROVISIONADOR, self.BOOTSTRAP)
+            for name in (self.PAGE, self.BOOTSTRAP)
         }
         if rel is not None:
             self.assertEqual(texts[rel].count(old), 1, f"{rel} holds {old!r} once")
@@ -4122,7 +4122,7 @@ class TunnelRecipeGate(unittest.TestCase):
 
     def test_a_link_printed_without_the_recipe_fails(self):
         code, out = self.gate(
-            self.PROVISIONADOR,
+            self.PAGE,
             'print(tunnel.recipe(server["port"], f"/#{code}"))',
             "pass",
         )

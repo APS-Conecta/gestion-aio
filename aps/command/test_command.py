@@ -33,9 +33,8 @@ PROVISIONADOR = COMMAND.parent / "provisionador"
 REPO = COMMAND.parents[1]
 MASTERCONTAINER = REPO / "Containers/mastercontainer"
 sys.path[:0] = [str(PROVISIONADOR)]
+import page as one_time_page
 import tunnel
-
-import provisionador
 
 MASTER = "nextcloud-aio-mastercontainer"
 NEXTCLOUD = "nextcloud-aio-nextcloud"
@@ -2220,7 +2219,7 @@ class Page(Case):
         self.assertIn("30 minutos", out)
         (address,) = links.keys() - {"cesfam.example", "localhost"}
         served = ssl.get_server_certificate((address, link.port))
-        self.assertIn(provisionador.fingerprint(served), out)
+        self.assertIn(one_time_page.fingerprint(served), out)
 
     def test_it_opens_with_the_suite_stopped_and_during_a_night_and_touches_neither(
         self,

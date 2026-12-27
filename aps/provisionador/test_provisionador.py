@@ -578,7 +578,7 @@ class PublishCommand(unittest.TestCase):
 # `provisionador.py release` in a session of its own, whose terminal is the one named, or none, over the fake suite port:
 # it prints what the port holds afterwards. Nothing may run on the host.
 AT_A_TERMINAL = """
-import json, os, sys
+import json, os, subprocess, sys
 paths, state, claim, terminal, outage = json.loads(sys.argv[1])
 sys.path[:0] = paths
 import provisionador
@@ -591,7 +591,7 @@ def unreachable():
     raise Unreachable
 if outage:
     suite.free = unreachable
-provisionador.subprocess.run = None
+subprocess.run = None
 provisionador.Suite = lambda services: suite
 code = provisionador.main(["release", "--state", state])
 print(json.dumps([suite.credential, suite.freed]))
@@ -619,7 +619,7 @@ class ReleaseCommand(unittest.TestCase):
         self.suite = FakeSuite()
 
     def stop(self):
-        return mock.patch("provisionador.subprocess.run")
+        return mock.patch("subprocess.run")
 
     def test_refuses_while_an_install_runs(self):
         self.suite.credential = self.CLAIM
