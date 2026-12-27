@@ -4,6 +4,7 @@
 systemctl, a name service that answers what each test says and folders of the test's own. Another program's container,
 volume, network and image are there all along."""
 
+import functools
 import json
 import os
 import subprocess
@@ -43,6 +44,9 @@ CANCEL = "Cancelar y volver a abrir la suite"
 OURS = "ghcr.io/aps-conecta/gestion-"
 # Docker, as far as the uninstall asks it, over `docker.json`; every call is recorded, and `stuck` names what it refuses
 # to remove, or `start`; `tables` is what the database answers of its tables alone. `docker exec` runs the mastercontainer's script for real, over the repo's suite-back.sh.
+# `docker run` is AIO's CreateBackup.php, which stops the suite and makes another backup container: `borg` is the one there
+# is and how it ended, and `next` how the next one ends and what it does (None: there is no next one), as
+# Containers/borgbackup/start.sh leaves it.
 DOCKER = r"""#!/usr/bin/env python3
 import json, os, sys
 here, args = "@HERE@", sys.argv[1:]
@@ -52,7 +56,7 @@ if os.path.exists(f"{here}/silent"):
     sys.exit(1)
 with open(f"{here}/docker.json") as file:
     held = json.load(file)
-stuck = held["stuck"]
+stuck, BORG = held["stuck"], "nextcloud-aio-borgbackup"
 def refuse(why):
     sys.exit(f"Error response from daemon: {why}")
 def remove(kind, name):
@@ -65,14 +69,44 @@ if verb == "ps":
     for name, (image, state) in held["containers"].items():
         if "--all" in args or state == "running":
             shown = last if "--format" in args else "{{.Names}}"
-            for field, value in (("Names", name), ("Image", image), ("State", state), ("Status", "Up")):
+            for field, value in (("Names", name), ("Image", image), ("State", state), ("Status", "Up"),
+                    ("ID", held["borg"][0] if name == BORG else name)):
                 shown = shown.replace("{{.%s}}" % field, value)
             print(shown)
 elif verb == "inspect":
     if last == "nextcloud-aio-nextcloud":
         print(held["files"])
+    elif "{{.State.Status}} {{.State.ExitCode}}" in args:
+        print(held["borg"][1] if last == held["borg"][0] else "")
+    elif "{{.Image}}" in args:
+        print(held["containers"][last][0])
     else:
         print(0)
+elif verb == "run":
+    if "/var/www/docker-aio/php/src/Cron/CreateBackup.php" not in args:
+        refuse("no such script")
+    if verb in stuck:
+        refuse("no such image")
+    for name in held["containers"]:
+        if name.startswith("nextcloud-aio-") and name != "nextcloud-aio-mastercontainer":
+            held["containers"][name][1] = "exited"
+    if held["next"]:
+        held["borg"] = [held["borg"][0] + "+", held["next"]["ends"]]
+        held["containers"][BORG][1] = "running"
+        if held["next"]["ends"] == "exited 0":
+            with open(f"{here}/volume/data/backup_archives.list", "a") as archives:
+                archives.write("ultima-nextcloud-aio,2026-12-27 15:00:00\n")
+        else:
+            for path in held["next"]["leaves"]:
+                open(f"{here}/{path}", "w").close()
+            with open(f"{here}/volume/data/backup_archives.list", "w") as archives:
+                archives.write("\n")
+elif verb == "wait":
+    if last != held["borg"][0]:
+        refuse("no such container")
+    held["containers"][BORG][1] = "exited"
+elif verb == "logs":
+    print(held["next"]["log"], file=sys.stderr)
 elif verb in ("stop", "start"):
     if verb in stuck:
         refuse(f"cannot {verb}")
@@ -113,13 +147,16 @@ elif verb == "exec":
     if "nextcloud-aio-database" in args:
         if held["containers"]["nextcloud-aio-database"][1] != "running":
             refuse("the container is not running")
+        if "pg_isready" in args and os.path.exists(f"{here}/slow"):
+            os.unlink(f"{here}/slow")
+            refuse("no response")
         print(held["tables" if "--schema-only" in last else "dump"])
     else:
         script = last.replace("/mnt/docker-aio-config", f"{here}/volume").replace("/suite-back.sh", f"{here}/suite-back.sh")
         os.execvp("bash", ["bash", "-c", script])
 else:
     sys.exit(f"fake: {args}")
-if verb in ("stop", "start", "rm", "volume rm", "network rm", "image rm"):
+if verb in ("stop", "start", "run", "wait", "rm", "volume rm", "network rm", "image rm"):
     with open(f"{here}/docker.new", "w") as file:
         json.dump(held, file)
     os.replace(f"{here}/docker.new", f"{here}/docker.json")
@@ -184,6 +221,8 @@ class Removal(PageTest):
             "tables": TABLES,
             "dump": TABLES,
             "stuck": [],
+            "borg": ["noche", "exited 0"],
+            "next": {"ends": "exited 0", "log": "", "leaves": []},
         }
         for path, text in (
             ("disk/aps-conecta/archivos/.ncdata", ""),
@@ -279,6 +318,16 @@ class Removal(PageTest):
 
     def docker(self):
         return json.loads((self.dir / "docker.json").read_text(encoding="utf-8"))
+
+    def docker_through(self, hook):
+        """While it lasts, `hook` stands for `machine.docker`: it gets the real function with the call in it, and the call's
+        words, so that it can act before it, after it or raise in its place."""
+        real = machine.docker
+
+        def docker(*command, **named):
+            return hook(functools.partial(real, *command, **named), *command)
+
+        return mock.patch.object(machine, "docker", docker)
 
     def calls(self):
         return (self.dir / "calls").read_text(encoding="utf-8").splitlines()
@@ -411,6 +460,7 @@ class Uninstalls(Removal):
             [step.__name__.split(".")[1] for step in run.ORDER],
             [
                 "close",
+                "last_backup",
                 "release",
                 "set_aside",
                 "remove_suite",
@@ -1123,6 +1173,7 @@ class Shown(Removal):
                     {
                         "files": "184 GB en el disco ST4000VN006 (sdb)",
                         "backups": "2 copias en el disco ST4000VN006 (sdb)",
+                        "last": True,
                     },
                 ),
             )
@@ -1161,6 +1212,7 @@ class Shown(Removal):
             {
                 "files": "3 MB en el disco ST4000VN006 (sdb)",
                 "backups": "2 copias en el disco SAMSUNG (sda)",
+                "last": True,
             },
         )
 
