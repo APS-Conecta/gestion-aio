@@ -211,7 +211,8 @@ FILES = (Path("/usr/local/sbin/aps-conecta"), Path("/etc/fstab.aps-conecta"))
 FOLDERS = (Path("/opt/aps-conecta"), STATE)
 # What came with Docker, for a server where the one command installed it (added.py): its packages, the folders that they
 # and the program make, their source and its key.
-DOCKER_PACKAGES = ("docker-ce", "docker-ce-cli", "containerd.io")
+CONTAINERD = "containerd.io"
+DOCKER_PACKAGES = ("docker-ce", "docker-ce-cli", CONTAINERD)
 DOCKER_FOLDERS = (Path("/var/lib/docker"), Path("/etc/docker"))
 CONTAINERD_FOLDERS = (Path("/var/lib/containerd"), Path("/opt/containerd"))
 APT = Path("/etc/apt")

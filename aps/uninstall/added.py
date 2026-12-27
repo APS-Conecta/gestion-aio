@@ -153,7 +153,7 @@ def why_docker_stays(record, alone=False):
             return ELSEWHERE
         if found := another(alone):
             return USED.format(found)
-        if "containerd.io" in wanted:
+        if names.CONTAINERD in wanted:
             spaces = suite.host(
                 "ctr", "namespaces", "ls", "--quiet", failed="containerd no responde."
             )
@@ -204,7 +204,7 @@ def with_docker(record):
     """What each thing here is called and what removes it, the source before the key that it names. containerd's folders
     are another program's when containerd was here before Docker."""
     folders = names.DOCKER_FOLDERS
-    if record.get("containerd.io") == "added":
+    if record.get(names.CONTAINERD) == "added":
         folders += names.CONTAINERD_FOLDERS
     found = {
         f"La carpeta {path}": functools.partial(machine.remove_folder, str(path))
