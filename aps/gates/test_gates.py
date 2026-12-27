@@ -16,6 +16,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import textwrap
 import threading
 import unittest
 from pathlib import Path
@@ -2043,7 +2044,7 @@ namespace AIO\Controller {
         };
         $controller->{Docker::$case['button']}($request, $response, []);
         echo 'status ', http_response_code() ?: 200, "\n";
-        passthru('flock -n "$SUITE_BACK" echo the suite is free');""",
+        passthru('flock -w 1 "$SUITE_BACK" echo the suite is free'); // its holder ends a moment after the button""",
     ).replace(
         '{ echo "stop $c->identifier\\n"; }',
         '{ echo "stop $c->identifier\\n"; passthru(\'flock -n "$SUITE_BACK" echo without its turn\'); }',
@@ -2808,6 +2809,28 @@ class ReleaseWorkflowGate(unittest.TestCase):
         self.assertEqual(code, 1, out)
         self.assertIn("pushes an image without build-image.sh", out)
 
+    def test_a_step_that_reads_an_image_before_its_build_ended_fails_naming_it(self):
+        """The builds run in the background: read too early, an image's digest is empty and nothing would say so."""
+        read = "      - run: echo ${{ steps.late.outputs.pinned }}\n      - wait-all:\n"
+        for waited, early in (
+            ("", ["nextcloud", "caddy", "speech", "reader"]),
+            ("      - wait: speech\n", ["nextcloud", "caddy", "reader"]),
+            (
+                "      - name: A late build\n        id: late\n        run: echo\n        background: true\n"
+                + read,
+                ["late"],
+            ),
+            (
+                "      - name: A late build\n        background: true\n        run: echo\n        id: late\n"
+                + read,
+                ["late"],
+            ),
+        ):
+            code, out = self.gate("      - wait-all:\n", waited)
+            self.assertEqual(code, 1, out)
+            said = r"(?m)^(\w+) is read before the background step that builds it ended"
+            self.assertEqual(re.findall(said, out), early)
+
     def test_latest_before_the_acceptance_run_passed_fails_naming_it(self):
         code, out = self.gate(
             self.PUBLISH, self.PUBLISH.replace(", acceptance-upgrade]", "]")
@@ -3097,6 +3120,21 @@ class ReleaseWorkflowGate(unittest.TestCase):
             acceptance,
         )
         self.assertIn("      half: ${{ matrix.half }}\n", acceptance)
+
+    def test_a_test_build_uninstalls_the_suite_on_debian_and_on_ubuntu(self):
+        """Each on a machine of its own, and one that fails must not cancel the other (#650)."""
+        gate = runpy.run_path(str(GATES / "release.py"))
+        uninstall = gate["jobs"](gate["read"](self.WORKFLOW))["acceptance-uninstall"]
+        self.assertIn(
+            """    strategy:
+      fail-fast: false
+      matrix:
+        system: [debian, ubuntu]
+""",
+            uninstall["text"],
+        )
+        self.assertIn("      uninstall: ${{ matrix.system }}\n", uninstall["text"])
+        self.assertEqual(uninstall["if"], "inputs.version == ''")
 
     MOVE_CI = "  move-ci:\n"
     MOVE_CI_NEEDS = (
@@ -3513,6 +3551,138 @@ class AppDownloads(unittest.TestCase):
                 self.assertEqual(waits, ["120"])
 
 
+class TestsSideBySide(unittest.TestCase):
+    """aps/gates/part.py and its two callers, aps/gates/run.sh and the «Suite app seam» of aps-gates.yml: a folder's
+    tests shared among processes or machines are together the folder's tests, and one that fails is seen."""
+
+    CASE = "class {}(unittest.TestCase):\n"
+    TEST = "    def test_{}(self):\n        self.assertTrue({})\n"
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.dir = Path(folder.name)
+
+    def folder(self, folder, classes, fails=None):
+        """A file of tests in `folder`: each class of `classes` with that many tests, the one named `fails` red."""
+        write(
+            self.dir,
+            {
+                f"{folder}/test_{'_'.join(classes).lower()}.py": "import unittest\n"
+                + "".join(
+                    self.CASE.format(name)
+                    + "".join(
+                        self.TEST.format(n, f"{name}.{n}" != fails)
+                        for n in range(count)
+                    )
+                    for name, count in classes.items()
+                )
+            },
+        )
+
+    def part(self, *args):
+        r = subprocess.run(
+            [sys.executable, "-I", "-B", str(GATES / "part.py"), *map(str, args)],
+            capture_output=True,
+            check=False,
+            text=True,
+        )
+        return r.returncode, r.stdout + r.stderr
+
+    def shared(self):
+        """The lines of run.sh that share the unit tests among processes, and the folders they name."""
+        run = (GATES / "run.sh").read_text(encoding="utf-8")
+        [lines] = re.findall(r"(?ms)^printf .*?' part$", run)
+        return lines, re.findall(r"aps/[\w/-]+(?=[,}])", lines)
+
+    def ran(self, out):
+        """Each test the output says ran, as Class.test."""
+        return re.findall(r"(?m)^test_\d+ \(\w+\.(\w+\.test_\d+)\)", out)
+
+    def test_the_parts_run_each_test_once_and_a_class_whole_in_one_part(self):
+        sizes = {"A": 7, "B": 3, "C": 2, "D": 2, "E": 1}
+        self.folder("t", {"A": 7, "C": 2})
+        self.folder("t", {"B": 3, "D": 2, "E": 1})
+        ran = []
+        for part in range(3):
+            code, out = self.part(self.dir / "t", part, 3)
+            self.assertEqual(code, 0, out)
+            ran.append(self.ran(out))
+        self.assertEqual(
+            sorted(test for part in ran for test in part),
+            sorted(f"{name}.test_{n}" for name, many in sizes.items() for n in range(many)),
+        )  # fmt: skip
+        self.assertEqual(sorted(map(len, ran)), [4, 4, 7])
+        for name in sizes:
+            self.assertEqual(sum(f"{name}.test_0" in part for part in ran), 1, name)
+
+    def test_a_test_that_fails_and_a_file_that_cannot_be_read_each_turn_a_part_red(
+        self,
+    ):
+        self.folder("t", {"A": 2, "B": 1}, fails="A.1")
+        write(self.dir, {"t/test_broken.py": "import no_such_module\n"})
+        code, out = zip(*(self.part(self.dir / "t", part, 3) for part in range(3)))
+        self.assertEqual(sorted(code), [0, 1, 1])
+        self.assertIn("FAIL: test_1 (test_a_b.A.test_1)", "".join(out))
+        self.assertIn("No module named 'no_such_module'", "".join(out))
+
+    def test_a_folder_without_tests_is_red(self):
+        (self.dir / "t").mkdir()
+        self.assertEqual(self.part(self.dir / "t", 0, 1)[0], 1)
+
+    def test_the_static_gates_run_every_folder_and_name_the_test_that_fails(self):
+        """The lines of run.sh that run the unit tests, on folders of the same names with two tests each."""
+        lines, folders = self.shared()
+        self.assertIn("aps/provisionador", folders)
+        write(self.dir, {"aps/gates/part.py": (GATES / "part.py").read_text()})
+        for folder in folders:
+            self.folder(folder, {"A": 2})
+        for fails in (None, "A.1"):
+            self.folder(folders[1], {"A": 2}, fails)
+            r = subprocess.run(
+                ["bash", "-euo", "pipefail", "-c", lines],
+                capture_output=True,
+                check=False,
+                cwd=self.dir,
+                text=True,
+            )
+            self.assertEqual(r.returncode == 0, fails is None, r.stdout)
+            self.assertEqual("FAIL: test_1" in r.stdout, fails is not None, r.stdout)
+            self.assertEqual(len(self.ran(r.stdout)), 2 * len(folders), r.stdout)
+
+    def test_every_file_of_tests_is_run_by_the_gates_or_a_workflow(self):
+        """Its folder is one whose tests are shared, or it is named itself."""
+        callers = [GATES / "run.sh", *(REPO / ".github/workflows").glob("aps-*.yml")]
+        text = "".join(file.read_text(encoding="utf-8") for file in callers)
+        shared = {*self.shared()[1], *re.findall(r"part\.py (aps/\S+)", text)}
+        files = git(REPO, "ls-files", "aps/**/test_*.py", "aps/**/*.test.mjs")
+        left_out = [
+            file
+            for file in files.splitlines()
+            if str(Path(file).parent) not in shared and file not in text
+        ]
+        self.assertIn("aps/suite/seam/test_seam.py", files)
+        self.assertEqual(left_out, [])
+
+    def test_the_seams_check_is_green_only_when_each_of_its_parts_is(self):
+        workflow = (REPO / ".github/workflows/aps-gates.yml").read_text(encoding="utf-8")  # fmt: skip
+        jobs = runpy.run_path(str(GATES / "release.py"))["jobs"](workflow)
+        parts, seam = jobs["suite-seam-parts"]["text"], jobs["suite-seam"]
+        self.assertIn(
+            "part.py aps/suite/seam ${{ strategy.job-index }} ${{ strategy.job-total }}",
+            parts,
+        )
+        self.assertEqual(seam["needs"], ["suite-seam-parts"])
+        self.assertRegex(seam["if"], r"^always\(\) && ")
+        self.assertRegex(seam["text"], r"\n    name: Suite app seam\$\{\{")
+        [check] = re.findall(r"(?m)^ +- run: '(.+)'$", seam["text"])
+        self.assertIn("${{ needs.suite-seam-parts.result }}", check)
+        for result in ("success", "failure", "cancelled", "skipped", ""):
+            said = check.replace("${{ needs.suite-seam-parts.result }}", result)
+            r = subprocess.run(["bash", "-ec", said], check=False)
+            self.assertEqual(r.returncode == 0, result == "success", result)
+
+
 class CiQueueGate(unittest.TestCase):
     """aps/gates/ci-queue.py: the jobs that deploy the CI name service — the release workflow's certificate
     proof and the acceptance run — take the CI queue's turn before the deploy and give it back, always, once
@@ -3561,7 +3731,7 @@ class CiQueueGate(unittest.TestCase):
             {
                 ".github/workflows/aps-acceptance.yml": (
                     (
-                        "format('aps-acceptance-{0}-{1}', github.run_id, inputs.restore && (inputs.previous != '' && 'restore-older' || 'restore') || inputs.uninstall && 'uninstall' || inputs.half == 'nights' && 'nights' || 'acceptance')",
+                        "format('aps-acceptance-{0}-{1}', github.run_id, inputs.restore && (inputs.previous != '' && 'restore-older' || 'restore') || inputs.uninstall == 'ubuntu' && 'uninstall-ubuntu' || inputs.uninstall && 'uninstall' || inputs.half == 'nights' && 'nights' || 'acceptance')",
                         "'aps-name-service-ci'",
                     ),
                 )
@@ -3577,7 +3747,7 @@ class CiQueueGate(unittest.TestCase):
             out,
         )
 
-    def test_the_restores_and_both_halves_of_one_run_wait_and_hold_turns_under_names_of_their_own(
+    def test_the_restores_the_uninstalls_and_both_halves_of_one_run_wait_and_hold_turns_under_names_of_their_own(
         self,
     ):
         """They run at once (#475): in one concurrency group the second would wait for the first, and under one
@@ -3586,11 +3756,15 @@ class CiQueueGate(unittest.TestCase):
         workflow = (REPO / ".github" / "workflows" / "aps-acceptance.yml").read_text(
             encoding="utf-8"
         )
-        job = "inputs.restore && (inputs.previous != '' && 'restore-older' || 'restore') || inputs.uninstall && 'uninstall' || inputs.half == 'nights' && 'nights' || 'acceptance'"
+        job = "inputs.restore && (inputs.previous != '' && 'restore-older' || 'restore') || inputs.uninstall == 'ubuntu' && 'uninstall-ubuntu' || inputs.uninstall && 'uninstall' || inputs.half == 'nights' && 'nights' || 'acceptance'"
         self.assertIn(
             f"format('aps-acceptance-{{0}}-{{1}}', github.run_id, {job})", workflow
         )
         self.assertIn(f"JOB: ${{{{ {job} }}}}", workflow)
+        self.assertRegex(
+            workflow,
+            r"ARTIFACTS: .* inputs\.uninstall == 'ubuntu' && '-uninstall-ubuntu' \|\| inputs\.uninstall && '-uninstall' \|\|",
+        )
         self.assertIn(
             "UPGRADE_CHANNEL: upgrade-${{ github.run_id }}-${{ github.run_attempt }}${{ inputs.restore && '-restore' || inputs.uninstall && '-uninstall' || inputs.half == 'nights' && '-nights' || '' }}\n",
             workflow,
@@ -3603,6 +3777,35 @@ class CiQueueGate(unittest.TestCase):
                 'queue.sh give "$JOB"',
             ],
         )
+
+    def test_each_name_of_a_run_is_released_also_after_one_that_is_not(self):
+        """The machine that installs the suite twice holds two (#650)."""
+        jobs = runpy.run_path(str(GATES / "release.py"))["jobs"]
+        workflow = REPO / ".github" / "workflows" / "aps-acceptance.yml"
+        steps = jobs(workflow.read_text(encoding="utf-8"))["clean-machine"]["text"]
+        [step] = [
+            s for s in steps.split("\n      - ") if "names.sh" in s and "CODES" in s
+        ]
+        run = textwrap.dedent(step.split("run: |\n", 1)[1])
+        with tempfile.TemporaryDirectory() as tree:
+            write(
+                Path(tree),
+                {"aps/name-service/names.sh": '#!/bin/sh\necho "$*"\n[ "$3" != 1 ]\n'},
+            )
+            Path(tree, "aps/name-service/names.sh").chmod(0o755)
+            for codes, status in (("2", 0), ("2 3", 0), ("1 2", 1)):
+                r = subprocess.run(
+                    ["bash", "-eo", "pipefail", "-c", run],
+                    cwd=tree,
+                    env={**os.environ, "CODES": codes, "DEPLOYMENT": "ci"},
+                    capture_output=True,
+                    check=False,
+                    text=True,
+                )
+                self.assertEqual(
+                    (r.returncode, r.stdout.splitlines()),
+                    (status, [f"ci release {code}" for code in codes.split()]),
+                )
 
     def test_a_job_waits_for_its_turn_in_rounds_outside_its_own_time_limit(self):
         """GitHub cancels a job at its time limit, 360 minutes at most (#435): the wait is a job of its own, whose

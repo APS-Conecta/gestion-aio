@@ -20,6 +20,7 @@ KEPT = (
 )
 SILENT = "Docker no responde."
 HELD = "Docker no dejó quitarlo: puede que otro programa de este servidor lo use."
+UNSAFE = "Se dejó, porque lo que se conserva no quedó a salvo."
 FULL = "Todavía tiene datos, así que se dejó."
 LINKED = "Es un enlace a otra carpeta, así que se dejó."
 MOUNTED = "Tiene un disco montado dentro, así que se dejó."
