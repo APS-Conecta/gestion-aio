@@ -637,6 +637,7 @@ class Uninstalls(Removal):
         self.assertIn("empieza de cero", report["file"])
 
     def test_docker_going_silent_half_way_is_told_and_the_rest_goes(self):
+        (self.dir / "claim.json").unlink()  # the first removal alone is for good
         real = machine.docker
 
         def docker(*command, **named):
@@ -1100,6 +1101,7 @@ class Address(Removal):
         self.assertIn("no volvió a su lugar", report["file"])
         self.assertIn(f"Carpeta {self.disk / FOLDER}", report["file"])
         self.assertIn("- Archivos del personal", report["file"])
+        self.assertNotIn("Copia de la base de datos", report["file"])
         self.assertTrue((self.disk / FOLDER / "archivos/.ncdata").exists())
         self.assertTrue((self.disk / FOLDER / "informe.txt").exists())
         self.assertFalse([c for c in self.calls() if " rm " in c or "disable" in c])
