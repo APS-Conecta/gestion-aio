@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="es-CL">
+<head>
+<meta charset="utf-8">
+<title>3 · El comando en el servidor</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:wght@600;700&amp;family=Nunito+Sans:wght@400;600;700&amp;display=swap">
+<style>
+body{margin:0}
+a{color:#5315a8}a:hover{color:#7f21fe}
+</style>
+</helmet>
+<div style="min-height: 100vh; box-sizing: border-box; padding: 28px 36px; background: #1a0638; color: #f4f0fb; font: 15px/1.6 ui-monospace, Menlo, Consolas, monospace">
+<h1 style="position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); margin: 0">El comando en el servidor</h1>
+<p style="margin: 0; overflow-wrap: anywhere"><span style="color: #d4bfff">admin@servidor:~$</span> curl -fsSL https://github.com/APS-Conecta/gestion-aio/releases/latest/download/install.sh | sudo bash</p>
+<p style="margin: 18px 0 0">APS Conecta Gestión v1.5.0 está instalada en este servidor.</p>
+<p style="margin: 14px 0 0 24px">1  Actualizar<br>2  Desinstalar<br>3  Salir</p>
+<p style="margin: 14px 0 0">Elige una opción [1]: <strong style="color: #d4bfff">2</strong></p>
+<p style="margin: 22px 0 0">Todavía no se elimina nada: las preguntas se responden en el navegador.</p>
+<p style="margin: 14px 0 0">Abre este enlace en un computador o teléfono conectado a la red del establecimiento:</p>
+<p style="margin: 14px 0 0 24px"><a href="Antes.dc.html" style="color: #d4bfff; overflow-wrap: anywhere">https://192.168.1.50:8081/#ejemplo-de-enlace-de-un-solo-uso</a></p>
+<div role="img" aria-label="Código QR del enlace" style="display: grid; place-items: center; width: 150px; height: 150px; margin: 18px 0 0 24px; background: #fff; color: #101828; text-align: center">Código QR<br>del enlace</div>
+<p style="margin: 18px 0 0">El navegador advertirá que la conexión no es privada: el Provisionador usa un certificado propio y temporal. Continúa solo si la huella SHA-256 del certificado es:</p>
+<p style="margin: 14px 0 0 24px; overflow-wrap: anywhere">4F:9A:1C:E2:07:B3:58:D1:6E:90:2B:C4:7F:35:A8:0D:91:EE:42:6B:F0:13:9C:77:58:AD:04:E6:2F:B9:81:3C</p>
+<p style="margin: 14px 0 0">El enlace sirve una sola vez. Para obtener uno nuevo, vuelve a ejecutar el comando.</p>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview": {"width": 1280, "height": 678}}'>
+class Component extends DCLogic {
+state = {};
+renderVals() {
+return {}
+}
+}
+</script>
+</body>
+</html>
