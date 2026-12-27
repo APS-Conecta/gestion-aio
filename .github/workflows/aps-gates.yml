@@ -46,7 +46,7 @@ jobs:
   suite-seam-parts:
     name: Suite app seam, part ${{ matrix.part }}
     if: *unless-text-edit
-    strategy: { fail-fast: false, matrix: { part: [1, 2, 3, 4] } }
+    strategy: { fail-fast: false, matrix: { part: [1, 2, 3, 4, 5] } }
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
