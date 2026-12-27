@@ -2,8 +2,6 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Python 3.9, Debian 11's, which the bootstrap accepts and whose /usr/bin/python3 runs the Provisionador.
 target-version = "py39"
-# The uninstall's mock-up is kept as it was approved.
-extend-exclude = ["uninstall/mockup"]
 # Ruff's defaults plus its isort rules, I (rule 13 of «Estándares de código»).
 [lint]
 extend-select = ["I"]

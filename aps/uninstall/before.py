@@ -38,6 +38,7 @@ HELPERS = {  # AIO runs them for a while: stopped is how they are
     "nextcloud-aio-watchtower": "Hay una actualización en curso.",
     "nextcloud-aio-domaincheck": "",
 }
+NIGHT = "Están en curso la copia de seguridad y la actualización nocturnas."
 # Whether another task has the suite (Containers/mastercontainer/suite-back.sh): «free», once its turn was taken and, as
 # this ends, given back, or who has it. The night's lock file is there before the night takes its turn.
 TURN = f"""source /suite-back.sh
@@ -98,20 +99,37 @@ def why_down():
     return "No se encontró la causa" if states else "Faltan sus contenedores"
 
 
+def aio_data():
+    """AIO's own files on this server, which need neither its containers nor Docker."""
+    inspect = ("docker", "volume", "inspect", "-f", "{{.Mountpoint}}", VOLUME)
+    place = (known(said, *inspect) or f"{DOCKER_VOLUMES}/{VOLUME}/_data").strip()
+    return Path(place, "data")
+
+
+def ask_turn():
+    """What TURN prints; empty from a release without /suite-back.sh, such as v1.4.0."""
+    ask = ("bash", "-c", TURN)
+    return suite.Suite.execute(suite.MASTERCONTAINER, ask, timeout=SECONDS).strip()
+
+
 def task(wizard):
-    """The task that has the suite now, in a sentence; empty without one."""
+    """The task that has the suite now, in a sentence; empty without one, None when nothing tells."""
     steps = (wizard or {}).get("install", {}).get("steps", {}).values()
     if any(step["status"] == "running" for step in steps) and known(
         said, "systemctl", "is-active", "aps-provisionador.service"
     ):
         return "La instalación está en curso."
     running = said("docker", "ps", "--format", "{{.Names}}").split()
+    nothing = ""
     if suite.MASTERCONTAINER in running:  # without it nobody can have the suite
-        ask = ("bash", "-c", TURN)
-        turn = suite.Suite.execute(suite.MASTERCONTAINER, ask, timeout=SECONDS).strip()
-        if turn != "free":
-            return turn or None  # a release without the turn cannot tell
-    return next((HELPERS[name] for name in running if HELPERS.get(name)), "")
+        turn = known(ask_turn) or ""
+        if turn and turn != "free":
+            return turn
+        if not turn:
+            if (aio_data() / "daily_backup_running").exists():
+                return NIGHT
+            nothing = None
+    return next((HELPERS[name] for name in running if HELPERS.get(name)), nothing)
 
 
 def moment(at, now):
@@ -124,10 +142,8 @@ def moment(at, now):
 
 def last_backup():
     """When the last good backup was made, in words, empty without one, and whether the last try failed, None when
-    nothing tells; read from AIO's own files, which need neither its containers nor Docker."""
-    inspect = ("docker", "volume", "inspect", "-f", "{{.Mountpoint}}", VOLUME)
-    place = (known(said, *inspect) or f"{DOCKER_VOLUMES}/{VOLUME}/_data").strip()
-    data = Path(place, "data")
+    nothing tells."""
+    data = aio_data()
     settings = read(data / "configuration.json")
     listed = data / "backup_archives.list"
     lines = listed.read_text(encoding="utf-8").split() if listed.exists() else []

@@ -303,6 +303,31 @@ class Before(PageTest):
         self.write("active", "")
         self.assertIn("instalación", self.facts()[0]["Tareas en curso"][2])
 
+    def test_a_release_without_the_turn_still_tells_a_backup_from_a_broken_suite(self):
+        (self.dir / "suite-back.sh").unlink()  # v1.4.0's image has none
+        self.write("status", "")
+        stopped = WORKING.replace("database running Up", "database exited Exited (1)")
+        self.write("containers", stopped)
+        rows, broken = self.facts()
+        self.assertTrue(broken)
+        self.assertEqual(rows["Tareas en curso"], ("No se sabe", "", ""))
+        self.write("volume/data/daily_backup_running", "")
+        rows, broken = self.facts()
+        self.assertFalse(broken)
+        self.assertIn("nocturnas", rows["Tareas en curso"][2])
+        (self.data / "daily_backup_running").unlink()
+        self.write("containers", stopped.replace("exited Exited (0)", "running Up"))
+        rows, broken = self.facts()
+        self.assertFalse(broken)
+        self.assertEqual(
+            rows["Tareas en curso"],
+            (
+                "Hay una",
+                "warn",
+                "Hay una copia de seguridad o una restauración en curso.",
+            ),
+        )
+
 
 class Served(PageTest):
     """The page is the wizard's way of serving one: its link, its session, its refusals."""
