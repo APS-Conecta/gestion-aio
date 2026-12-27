@@ -29,12 +29,14 @@ export default async function keep({ failed, show }) {
 		}
 	})
 	try {
-		const { files, backups, last, delete: asked, refused } = await api('GET', '/api/keep')
+		const { files, backups, remote, last, delete: asked, refused } = await api('GET', '/api/keep')
 		$('choices').hidden = Boolean(refused)
 		$('refused').hidden = !refused
 		$('refused').textContent = `No se puede desinstalar todavía: ${refused} No se cambió nada.`
 		$('files').textContent = files
 		$('backups').textContent = backups
+		$('beside').hidden = remote
+		$('apart').hidden = !remote
 		for (const what of asked ?? []) {
 			document.querySelector(`[name="${what}"][value="delete"]`).checked = true
 		}

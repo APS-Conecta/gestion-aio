@@ -248,6 +248,12 @@ BORG_RSH = (
     f"-o ConnectTimeout=20 -i {BORG_KEY}"
 )
 BORG_HOME = "nextcloud_aio_backup_cache:/root"  # the home of AIO's borg container, and with it what its SSH knows
+BORG_HOME_HOSTS = "/root/.ssh/known_hosts"  # there
+# The same for a computer known already, to ours or to AIO's: any other is refused. SSH takes each option's first value.
+BORG_RSH_KNOWN = (
+    f'ssh -o StrictHostKeyChecking=yes -o "UserKnownHostsFile={BORG_HOSTS} {BORG_HOME_HOSTS}"'
+    + BORG_RSH.removeprefix("ssh")
+)
 IMAGES = (
     Path(__file__).resolve().parent.parent / "images.lock"
 )  # the bundle's pins, the thin Borg image among them
@@ -1700,7 +1706,7 @@ class Suite:
         self.borg(
             "sh",
             "-c",
-            f"install -D -m 600 {BORG_HOSTS} /root/.ssh/known_hosts",
+            f"install -D -m 600 {BORG_HOSTS} {BORG_HOME_HOSTS}",
             failed=failed,
             volumes=(BORG_HOME,),
         )

@@ -91,6 +91,7 @@ class Work:
         self.skipped = set()  # the steps that the person went on without
         self.taken = False  # the address is not released: the person went on without it
         self.plan, self.folders, self.things = None, [], []  # what is kept, and where
+        self.gone_there = False  # whether the backups on another computer are deleted
         self.foreign = []  # images that are not the suite's to remove
         self.stayed = {}  # what a step could not remove, and why
         self.left = {}  # what is on the server at the end, and why

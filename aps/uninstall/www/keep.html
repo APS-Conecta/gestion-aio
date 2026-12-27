@@ -18,8 +18,10 @@
     <legend>Copias de seguridad</legend>
     <p class="muted" id="backups" aria-live="polite">Revisando cuántas hay…</p>
     <label><input type="radio" name="backups" value="keep" checked><span><strong>Conservar las copias</strong><br>Con ellas puedes
-      volver a instalar la suite con todos sus datos. Su clave queda al lado, en un archivo que solo lee la
-      administración del servidor: quien se lleve el disco podrá abrirlas.</span></label>
+      volver a instalar la suite con todos sus datos. <span id="beside">Su clave queda al lado, en un archivo que solo lee
+      la administración del servidor: quien se lleve el disco podrá abrirlas.</span><span id="apart" hidden>Siguen en ese
+      computador, donde no se escribe nada. Su clave queda en este servidor, junto al informe, en un archivo que solo lee
+      la administración.</span></span></label>
     <label><input type="radio" name="backups" value="delete"><span><strong>Eliminar las copias</strong><br>Tiene su propia
       confirmación en el paso siguiente.</span></label>
     <p class="muted">Las grabaciones de «IA» no están en las copias: solo en los archivos.</p>

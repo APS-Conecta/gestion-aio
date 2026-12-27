@@ -1179,6 +1179,7 @@ class Shown(Removal):
                     {
                         "files": "184 GB en el disco ST4000VN006 (sdb)",
                         "backups": "2 copias en el disco ST4000VN006 (sdb)",
+                        "remote": False,
                         "last": True,
                         "delete": [],
                     },
@@ -1219,6 +1220,7 @@ class Shown(Removal):
             {
                 "files": "3 MB en el disco ST4000VN006 (sdb)",
                 "backups": "2 copias en el disco SAMSUNG (sda)",
+                "remote": False,
                 "last": True,
                 "delete": [],
             },

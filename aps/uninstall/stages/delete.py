@@ -1,14 +1,16 @@
 # SPDX-FileCopyrightText: 2026 APS Conecta
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""Deletes the staff's files or the backups, those that the person asked for with «Eliminar», once what is kept is safe.
-It is an ordinary deletion, not a secure wipe. Each thing is one that the plan found, and is looked at again just before
-it goes (machine.remove_data)."""
+"""Deletes the staff's files or the backups, those that the person asked for with «Eliminar», once what is kept is safe:
+first the backups on another computer, while the keys that reach them are here. It is an ordinary deletion, not a secure
+wipe. Each thing is one that the plan found, and is looked at again just before it goes (machine.remove_data,
+borg.delete_there)."""
 
 import os
 from dataclasses import dataclass
 from functools import partial
 from typing import Callable
 
+import borg
 import keep
 import machine
 import suite
@@ -34,10 +36,25 @@ def holds(folder):
     )
 
 
-def asked(plan):
+def asked(work):
     """What the plan deletes, in the order it goes."""
+    plan = work.plan
     if plan is None:
         return []
+
+    def there():
+        borg.delete_there(plan.gone_remote, keep.key(keep.settings()))
+        work.gone_there = True
+
+    remote = [
+        Gone(
+            keep.BACKUPS,
+            f"Las copias de seguridad en {plan.gone_remote}",
+            there,
+            lambda: not work.gone_there,
+        )
+        for _ in range(bool(plan.gone_remote))
+    ]
     backups = [
         Gone(
             keep.BACKUPS,
@@ -57,7 +74,7 @@ def asked(plan):
         for folder in (plan.gone_files,)
         if folder
     ]
-    return backups + files
+    return remote + backups + files
 
 
 def left(work):
@@ -66,12 +83,12 @@ def left(work):
         gone.title: work.stayed.get(
             gone.title, STAYED if work.safe else machine.UNSAFE
         )
-        for gone in asked(work.plan)
+        for gone in asked(work)
         if gone.there()
     }
 
 
 def run(work):
-    for gone in asked(work.plan):
+    for gone in asked(work):
         work.say(f"Eliminando: {gone.title[0].lower()}{gone.title[1:]}.")
         work.attempt(gone.title, gone.remove)

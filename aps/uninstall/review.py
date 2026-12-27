@@ -52,8 +52,7 @@ def files(plan, kept):
 def backups(plan, kept):
     """The row of the backups."""
     told, look = [], ""
-    if plan.gone_backups:
-        gone = kept.backups(plan.count, "", plan.gone_backups)
+    if gone := kept.backups(plan.count, plan.gone_remote, plan.gone_backups):
         told, look = [f"Se eliminan: {gone}.", last_backup.last_good()], "failed"
     if plan.remote:
         told = [

@@ -7,6 +7,7 @@ too."""
 import errno
 import json
 import os
+import shlex
 import shutil
 import sys
 import unittest
@@ -18,7 +19,8 @@ sys.path[:0] = [str(HERE), str(HERE.parent / "provisionador")]
 import borg
 import keep
 import machine
-from test_removal import DOCKER, FOLDER, KEY, Removal, tree
+import suite
+from test_removal import DOCKER, FOLDER, KEY, REMOTE, Removal, tree
 
 FILES, BACKUPS = "files", "backups"
 BOTH = (FILES, BACKUPS)
@@ -408,6 +410,185 @@ class Deletes(Asked):
             shown = json.dumps(self.delete(*BOTH))
         told = f"{shown} {self.report()} {out.mock_calls} {err.mock_calls}"
         self.assertNotIn(KEY, told + "".join(self.calls()))
+
+
+class AnotherComputer(Asked):
+    """The backups are on another computer alone."""
+
+    TITLE = f"Las copias de seguridad en {REMOTE}"
+    REMINDER = (
+        "La clave SSH de este servidor sigue autorizada en 10.0.0.9. En ese computador, quita su línea del archivo "
+        "authorized_keys del usuario aps."
+    )
+
+    def setUp(self):
+        super().setUp()
+        self.configure(borg_backup_host_location="", borg_remote_repo=REMOTE)
+        shutil.rmtree(self.backups)
+        self.there = self.dir / "there"
+        (self.there / "copias").mkdir(parents=True)
+        (self.there / "copias/config").write_text("[repository]")
+        (self.there / "de-otro.txt").write_text("de otro")
+
+    def test_the_page_says_which_computer_has_them(self):
+        self.choose()
+        shown = self.browser.get("/api/keep")[1]
+        self.assertEqual(shown["backups"], f"2 copias en otro computador, {REMOTE}")
+        self.assertTrue(shown["remote"])
+        self.repository(self.backups, "[repository]")
+        self.configure()
+        self.assertFalse(self.browser.get("/api/keep")[1]["remote"])
+
+    def test_kept_there_nothing_is_asked_of_it_and_the_key_stays_here(self):
+        """Also when nothing else is kept on this server."""
+        before = tree(self.there)
+        self.choose(FILES)
+        self.assertEqual(
+            self.rows()["Copias de seguridad"],
+            (
+                f"Siguen en otro computador, {REMOTE}. Su clave queda en "
+                f"{self.dir}/root/{FOLDER}.",
+                "",
+            ),
+        )
+        self.press(files="Eliminar")
+        self.ended()
+        self.assertEqual(tree(self.there), before)
+        self.assertFalse((self.dir / "rsh").exists())
+        home = self.home()
+        self.assertEqual(
+            {path.name for path in home.iterdir()},
+            {"clave-de-las-copias.txt", "LEEME.txt", "informe.txt"},
+        )
+        key = home / "clave-de-las-copias.txt"
+        self.assertEqual(key.read_text(), f"{KEY}\n")
+        self.assertEqual(key.stat().st_mode & 0o777, 0o600)
+        report = self.report()["file"]
+        self.assertIn(f"Siguen en {REMOTE}", report)
+        self.assertIn(self.REMINDER, report)
+
+    def test_deleted_only_the_suites_repository_there_goes(self):
+        self.choose(BACKUPS)
+        self.assertEqual(
+            self.rows()["Copias de seguridad"],
+            (
+                f"Se eliminan: 2 copias en otro computador, {REMOTE}. Última copia: hoy a las 02:24.",
+                "failed",
+            ),
+        )
+        self.press(backups="Eliminar")
+        self.ended()
+        self.assertEqual(tree(self.there), {"de-otro.txt": b"de otro"})
+        self.assertFalse([*self.dir.rglob("clave-de-las-copias.txt")])
+        report = self.report()
+        self.assertTrue(report["clean"])
+        self.assertIn("- Las copias de seguridad: Eliminadas", report["file"])
+        self.assertIn(self.REMINDER, report["file"])
+        self.assertNotIn("Restaurar una copia", report["file"])
+
+    def test_they_go_before_the_keys_that_reach_them(self):
+        self.delete(*BOTH)
+        calls = self.calls()
+        deleted = next(i for i, c in enumerate(calls) if c.endswith(" delete"))
+        volume = calls.index("docker volume rm nextcloud_aio_mastercontainer")
+        self.assertLess(deleted, volume)
+        self.assertNotIn(KEY, "".join(calls))
+
+    def test_only_a_computer_that_identifies_itself_as_before_is_asked(self):
+        self.delete(BACKUPS)
+        for rsh in (self.dir / "rsh").read_text().splitlines():
+            words = shlex.split(rsh)
+            given = [words[i + 1] for i, word in enumerate(words) if word == "-o"]
+            # SSH takes the first value of each option
+            first = dict(reversed([option.split("=", 1) for option in given]))
+            self.assertEqual(first["StrictHostKeyChecking"], "yes")
+            self.assertEqual(
+                first["UserKnownHostsFile"].split(),
+                [suite.BORG_HOSTS, suite.BORG_HOME_HOSTS],
+            )
+        for call in self.calls():
+            if "--entrypoint borg" in call:
+                self.assertIn(f"--volume {suite.BORG_HOME}", call)
+
+    def assert_they_stay(self, why):
+        shown = self.delete(*BOTH)
+        states = {step["label"]: step["state"] for step in shown["steps"]}
+        self.assertEqual(states["Eliminar lo que pediste"], "failed")
+        self.assertEqual(states["Quitar la suite"], "green")
+        self.assertTrue((self.there / "copias/config").exists())
+        self.assertFalse(self.files.exists())
+        self.assertEqual(set(self.docker()["containers"]), {"inventario"})
+        report = self.report()
+        self.assertFalse(report["clean"])
+        self.assertIn(f"- {self.TITLE}: No se quitó\n  {why}", report["file"])
+        self.assertIn(borg.BY_HAND, report["file"])
+        self.assertIn(self.REMINDER, report["file"])
+        self.assertNotIn("Eliminadas", report["file"])
+
+    def test_a_computer_that_does_not_answer_stops_nothing(self):
+        (self.there / "answers").write_text(
+            "ssh: connect to host 10.0.0.9 port 22: Connection refused"
+        )
+        self.assert_they_stay("El otro computador no responde por SSH en 10.0.0.9")
+
+    def test_a_computer_with_another_identity_stops_nothing(self):
+        (self.there / "answers").write_text("Host key verification failed.")
+        self.assert_they_stay(
+            "El computador que responde en 10.0.0.9 no se identifica como antes"
+        )
+
+    def test_a_repository_that_is_still_there_after_its_deletion_is_told(self):
+        (self.there / "keeps").touch()
+        self.assert_they_stay(borg.STILL_THERE)
+
+    def test_a_borg_that_cannot_run_is_told(self):
+        down = suite.Unreachable(suite.SUITE_DOWN)
+        with mock.patch.object(borg.Borg, "borg", side_effect=down):
+            self.assert_they_stay(borg.NOT_RUN)
+
+    def test_a_repository_that_the_key_does_not_open_stays(self):
+        self.configure(
+            borg_backup_host_location="", borg_remote_repo=REMOTE, secrets={}
+        )
+        self.assert_they_stay(f"{borg.REFUSED} {borg.BY_HAND}")
+
+    def test_a_folder_there_without_backups_is_told_as_it_is(self):
+        shutil.rmtree(self.there / "copias")
+        self.delete(BACKUPS)
+        report = self.report()["file"]
+        self.assertIn(
+            f"{self.TITLE}: No se quitó\n  El otro computador responde, pero en su carpeta /copias no hay copias",
+            report,
+        )
+        self.assertNotIn(borg.BY_HAND, report)
+
+    def test_a_repository_without_a_user_in_its_address_gets_its_report(self):
+        self.configure(
+            borg_backup_host_location="", borg_remote_repo="ssh://otro/copias"
+        )
+        self.delete(FILES)
+        self.assertIn("sigue autorizada en otro.", self.report()["file"])
+
+    def test_a_server_that_never_made_a_backup_uses_the_image_of_its_release(self):
+        del self.held["containers"][suite.BORGBACKUP]
+        self.save()
+        image = "ghcr.io/aps-conecta/gestion-borgbackup@sha256:05"
+        self.write("images.lock", f"otra@sha256:01\n{image}\n")
+        self.delete(BACKUPS)
+        self.assertFalse((self.there / "copias").exists())
+        self.assertTrue([c for c in self.calls() if f"borg {image} delete" in c])
+
+    def test_backups_of_before_on_this_server_go_with_them(self):
+        self.repository(self.backups, "[repository]")
+        self.choose(BACKUPS)
+        self.assertIn(
+            f"2 copias en otro computador, {REMOTE}; también hay copias en {ON_DISK}.",
+            self.rows()["Copias de seguridad"][0],
+        )
+        self.press(backups="Eliminar")
+        self.ended()
+        self.assertFalse(self.backups.exists())
+        self.assertFalse((self.there / "copias").exists())
 
 
 if __name__ == "__main__":

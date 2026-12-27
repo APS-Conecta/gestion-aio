@@ -4,6 +4,7 @@
 the page shows too. Neither tells the backups' key nor any password."""
 
 from datetime import datetime
+from urllib.parse import urlsplit
 
 import before
 import keep
@@ -30,6 +31,10 @@ DELETED = {
     ),
     keep.BACKUPS: ("Las copias de seguridad", "Eliminadas"),
 }
+AUTHORIZED = (
+    "La clave SSH de este servidor sigue autorizada en {host}. En ese computador, quita su línea del archivo "
+    "authorized_keys del usuario {user}."
+)
 OTHERS = "Se quedan en {}: la clave de este servidor no las abre."
 PACKAGES = ("python3", "openssl", "qrencode")
 RETURN = "Ejecuta el comando de instalación, elige «Restaurar una copia» e indica la carpeta de las copias y su clave."
@@ -108,11 +113,21 @@ def disks(told):
     ]
 
 
+def there(plan):
+    """The section of the backups on another computer: whether they stay, and this server's key, which stays there."""
+    there = urlsplit(plan.remote or plan.gone_remote)
+    stay = f"Siguen en {plan.remote}. " if plan.remote else ""
+    key = AUTHORIZED.format(
+        host=there.hostname, user=there.username or "con que entra la suite"
+    )
+    return section("Copias en otro computador", text=stay + key)
+
+
 def deleted(work):
     """A row for each kind of data that was deleted whole."""
     left = delete.left(work)
-    gone = {thing.kind: [] for thing in delete.asked(work.plan)}
-    for thing in delete.asked(work.plan):
+    gone = {thing.kind: [] for thing in delete.asked(work)}
+    for thing in delete.asked(work):
         gone[thing.kind].append(thing.title in left)
     return [
         before.row(*DELETED[kind], "green")
@@ -168,10 +183,8 @@ def report(work):
         for folder in work.folders
         if any(thing["path"].parent == folder for thing in work.things)
     ]
-    if work.plan and work.plan.remote:
-        kept.append(
-            section("Copias en otro computador", text=f"Siguen en {work.plan.remote}")
-        )
+    if work.plan and (work.plan.remote or work.plan.gone_remote):
+        kept.append(there(work.plan))
     if not work.safe:
         kept.insert(0, section("Lo que falta", text=f"{work.why} {RUN_AGAIN}"))
     left = [

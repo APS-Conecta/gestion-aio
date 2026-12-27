@@ -57,6 +57,7 @@ class Plan:
     home: Path | None = None  # the place of the database's copy and the notes
     gone_files: Path | None = None  # the staff's files, to delete
     gone_backups: list = field(default_factory=list)  # the repositories to delete
+    gone_remote: str = ""  # the repository on another computer, to delete
     others: list = field(default_factory=list)  # another server's repositories, left
 
     def kept(self):
@@ -189,6 +190,7 @@ def plan(delete=()):
     check_there(place, made.count)
     found = repositories(place)
     if BACKUPS in delete:
+        made.gone_remote = elsewhere(held)
         delete_backups(made, found, place, key(held))
     else:
         made.remote = elsewhere(held)
@@ -304,7 +306,8 @@ class Kept:
                 folder = there(folder, "los archivos del personal")
             place, count = destination(held), listed()
             check_there(place, count)
-            backups = self.backups(count, elsewhere(held), repositories(place))
+            remote = elsewhere(held)
+            backups = self.backups(count, remote, repositories(place))
             # whether it is offered while the backups are kept, for the page to show it as the person chooses
             last = self.last is not False if self.offers_last() else None
         except (machine.Stop, suite.Unreachable) as error:
@@ -312,6 +315,7 @@ class Kept:
         return {
             "files": self.files(folder) if folder else "No hay archivos",
             "backups": backups or "No hay ninguna copia",
+            "remote": bool(remote),
             "last": last,
             "delete": self.delete,
         }
