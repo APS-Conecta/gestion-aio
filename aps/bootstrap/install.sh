@@ -65,17 +65,39 @@ MIN_BACKUP_GB=5
 REPO_URL=https://github.com/APS-Conecta/gestion-aio
 INSTALL_DIR=/opt/aps-conecta/gestion
 UPGRADING="$INSTALL_DIR/upgrading"  # there from an upgrade's unpacked bundle until its last step is done
+RECORD=/var/lib/aps-conecta/installed  # what this installer added to the server (CONTEXT.md, «Installed record»)
 MASTERCONTAINER=ghcr.io/aps-conecta/gestion-mastercontainer
 WORK_DIR=""
 
 die() { printf '\nError: %s\n' "$*" >&2; exit 1; }
 say() { printf '%s\n' "$*"; }
 
-apt_install() {
+# Puts <name>=<added|present> in the record, whole or not at all if the power fails. Docker's line starts a record: with
+# none, an earlier release installed this server, and nobody can know what it added.
+record() {
+  local name="${1%%=*}"
+  [ "$name" = docker ] || [ -e "$RECORD" ] || return 0
+  mkdir -p "${RECORD%/*}" \
+    && ( umask 077; { grep -vs "^$name=" "$RECORD" || true; echo "$1"; } > "$RECORD.new" ) \
+    && sync "$RECORD.new" && mv "$RECORD.new" "$RECORD"
+}
+
+# Adds a command the server lacks. It is recorded before apt-get brings it, or a rerun after a power cut would find it and
+# take it for the server's own; a failed apt-get that did not bring it takes the line back.
+apt_install() { # <command> <package>...
+  local name=$1
+  shift
   export DEBIAN_FRONTEND=noninteractive
   { apt-get -qq -o DPkg::Lock::Timeout=300 update \
-      && apt-get -qq -o DPkg::Lock::Timeout=300 install -y --no-install-recommends "$@"; } >/dev/null \
-    || die "no se pudo instalar $* con apt-get. Revisa el mensaje anterior y vuelve a ejecutar el instalador."
+      && record "$name=added" \
+      && apt-get -qq -o DPkg::Lock::Timeout=300 install -y --no-install-recommends "$@"; } >/dev/null && return 0
+  command -v "$name" >/dev/null 2>&1 || [ ! -e "$RECORD" ] || sed -i "/^$name=/d" "$RECORD"
+  die "no se pudo instalar $* con apt-get. Revisa el mensaje anterior y vuelve a ejecutar el instalador."
+}
+
+# Whether a release of ours was installed here, or began to be: its bundle or its wizard's state is there.
+held_a_release() {
+  [ -f "$INSTALL_DIR/VERSION" ] || [ -f /var/lib/aps-conecta/provisionador/state.json ]
 }
 
 check_host() {
@@ -170,7 +192,7 @@ install_docker() {
   chmod a+r /etc/apt/keyrings/docker.asc
   printf 'Types: deb\nURIs: https://download.docker.com/linux/%s\nSuites: %s\nComponents: stable\nSigned-By: /etc/apt/keyrings/docker.asc\n' \
     "$distribution" "$suite" > /etc/apt/sources.list.d/docker.sources
-  apt_install docker-ce docker-ce-cli containerd.io
+  apt_install docker docker-ce docker-ce-cli containerd.io
 }
 
 unpack() { # [<a file the bundle's folder carries from the moment it is in place>]
@@ -189,12 +211,34 @@ start_mastercontainer() {
   say "APS Conecta Gestión $RELEASE_TAG está en marcha."
 }
 
+# The upgrade replaces the mastercontainer and stops the suite, so it begins only while nobody else stops or starts it,
+# and nobody else can (Containers/mastercontainer/suite-back.sh) until this script ends or that mastercontainer goes. A
+# release before that lock (up to v1.4.0) has only the night's lock file. A server on its way back to the release before
+# stays out of an upgrade whole, whichever mastercontainer a cut left it.
+take_suite() {
+  local volume said again="vuelve a ejecutar el instalador. No se modificó nada."
+  volume="$(docker volume inspect -f '{{.Mountpoint}}' nextcloud_aio_mastercontainer 2>/dev/null || true)"
+  [ ! -f "$volume/release-before/going-back" ] \
+    || die "este servidor está volviendo a la versión anterior. Termina primero con «sudo aps-conecta». Después, $again"
+  [ -z "$(docker ps -q --filter 'name=^nextcloud-aio-(borgbackup|watchtower)$' 2>/dev/null || true)" ] \
+    || die "hay una copia de seguridad, una restauración o una actualización en curso. Espera a que termine y $again"
+  coproc TURN { docker exec --interactive --user www-data nextcloud-aio-mastercontainer bash -c \
+    '[ ! -f /mnt/docker-aio-config/data/daily_backup_running ] \
+      || { echo "Hay otra tarea en curso: la copia de seguridad y la actualización nocturnas."; exit; }
+    source /suite-back.sh && take_suite now "el instalador" && echo held && exec cat' 2>/dev/null || true
+    echo held  # no mastercontainer that runs, or one without the lock
+    cat >/dev/null; }
+  read -r said <&"${TURN[0]}"
+  [ "$said" = held ] || die "$said Espera a que termine y $again"
+}
+
 # The one command's upgrade of an installed server to this release: the bundle and the mastercontainer move to it,
 # the suite stops and every install step but the people's is set to run again, and the restarted Provisionador
 # resumes the wizard by itself (provisionador.py upgrade). With no tag, an upgrade or install the bootstrap cut
 # short — its bundle unpacked, but $UPGRADING still there or its mastercontainer gone — is retaken where it stood.
 upgrade_server() {
   local installed="${1:-}"
+  take_suite
   if [ -n "$installed" ]; then
     say "Actualizando APS Conecta Gestión de $installed a $RELEASE_TAG..."
   else
@@ -222,7 +266,7 @@ need_provisionador_tools() {
   if [ "${#missing[@]}" -gt 0 ]; then
     command -v apt-get >/dev/null 2>&1 \
       || die "instala ${missing[*]} con el gestor de paquetes de este sistema y vuelve a ejecutar el instalador."
-    apt_install "${missing[@]}"
+    for c in "${missing[@]}"; do apt_install "$c" "$c"; done
   fi
 }
 
@@ -308,7 +352,7 @@ No se modificó nada."
   fi
   if command -v docker >/dev/null 2>&1; then
     image="$(docker container inspect -f '{{.Config.Image}}' nextcloud-aio-mastercontainer 2>/dev/null || true)"
-    if [ -z "$image" ] && { [ -f "$INSTALL_DIR/VERSION" ] || [ -f /var/lib/aps-conecta/provisionador/state.json ]; } \
+    if [ -z "$image" ] && held_a_release \
         && docker volume inspect nextcloud_aio_mastercontainer >/dev/null 2>&1; then volume=yes; fi
   fi
   if [ -n "$image" ]; then
@@ -325,7 +369,11 @@ No se modificó nada."
   else
     check_host
     fetch_and_verify
-    command -v docker >/dev/null 2>&1 || install_docker
+    if ! command -v docker >/dev/null 2>&1; then
+      install_docker
+    elif ! grep -qs '^docker=' "$RECORD" && ! held_a_release; then
+      record docker=present
+    fi
     unpack
     start_mastercontainer fresh
   fi

@@ -193,6 +193,10 @@ NEXTCLOUD_DOWN = (
     "Conecta."
 )
 OCC_FAILED = "Nextcloud no pudo completar «occ {}». Presiona «Reintentar»; si vuelve a ocurrir, contacta a APS Conecta."
+SUBFOLDERS_FAILED = (
+    "No se pudieron leer las carpetas de «{}» en Nextcloud. Presiona «Reintentar»; si vuelve a ocurrir, contacta a "
+    "APS Conecta."
+)
 DOWNLOAD_RETRIES = (
     5,
     15,
@@ -597,6 +601,11 @@ foreach ([...$fetcher->GetContainerById($id)->dependsOn, $id] as $part) {
 """
 
 
+# AIO's own stop, for whoever has the suite (Containers/mastercontainer/suite-back.sh), or a line that says who has it.
+STOP = """source /suite-back.sh && { take_suite now 'el instalador' || exit 0; } \\
+  && php /var/www/docker-aio/php/src/Cron/StopContainers.php > /dev/null"""
+
+
 # The containers AIO's page lists (all but its own helpers), with AIO's reading of their state: stopped, starting
 # (its port does not answer yet) or running.
 CONTAINERS = r"""
@@ -617,6 +626,9 @@ echo json_encode($listed, JSON_THROW_ON_ERROR);
 # waiting for it.
 OCC = """input=$(mktemp) && cat > "$input" && php /var/www/html/occ --no-ansi --no-interaction "$@" < "$input"
 status=$?; rm -f "$input"; exit $status"""
+# The names of the folders in the folder $2 of the group folder with the id $1, a line each, hidden ones aside.
+SUBFOLDERS = """cd "$(php /var/www/html/occ config:system:get datadirectory)/__groupfolders/$1/files/$2" || exit 1
+for folder in */; do printf '%s\\n' "${folder%/}"; done"""
 
 
 # In the Nextcloud container, the account $1 named $2, unless it exists, with the first password on stdin, which occ
@@ -838,6 +850,9 @@ class AioPage:
 
     def post(self, path, form, expected=201, timeout=60, each=None):
         status, text = self.request("POST", path, form, timeout, each)
+        if status == 409:  # AIO's page did nothing, and says why (DockerController.php)
+            reason = re.search(r"<div>(.*?)</div>", text)
+            raise Unreachable(html.unescape(reason[1]) if reason else SUITE_DOWN)
         if status != expected:
             print(f"AIO {path}: {status} {text[-2000:]}", file=sys.stderr)
             raise Unreachable(SUITE_REFUSED.format(code=status))
@@ -1030,6 +1045,14 @@ class Suite:
             stdin,
             OCC_FAILED.format(" ".join(args)),
         )
+
+    def subfolders(self, group_folder, path):
+        """The names of the folders in a group folder's folder, hidden ones aside."""
+        return self.execute(
+            NEXTCLOUD,
+            ("sh", "-c", SUBFOLDERS, "sh", str(group_folder), path),
+            failed=SUBFOLDERS_FAILED.format(path),
+        ).splitlines()
 
     def notify(self, subject, message):
         """A notification for each administrator, through AIO's own script; one with the same subject takes its place."""
@@ -1996,10 +2019,10 @@ class Suite:
 
     def stop(self):
         """AIO's stop button, pressed through its own cron script, for its page's login closes while the suite runs:
-        every container stops, so the release's start can update them."""
-        self.mastercontainer(
-            "php", "/var/www/docker-aio/php/src/Cron/StopContainers.php"
-        )
+        every container stops, so the release's start can update them. Unreachable, with who has the suite, while
+        another task stops and starts it."""
+        if refused := self.mastercontainer("bash", "-c", STOP).strip():
+            raise Unreachable(f"{refused} Espera a que termine y vuelve a intentarlo.")
 
     def containers(self):
         """Each container AIO's page lists, by its id and AIO's name, with its state: stopped, starting or running."""
@@ -2060,6 +2083,13 @@ class FakeSuite:
         "delete": 8,
         "share": 16,
     }  # Groupfolders' words for its permission bits
+    RULE_BITS: ClassVar[dict] = {
+        "read": 1,
+        "write": 2,
+        "create": 4,
+        "delete": 8,
+        "share": 16,
+    }  # and its advanced permissions' words
     INTRAVOX_GRANTS: ClassVar[dict] = {
         "admin": 31,
         "IntraVox Admins": 31,
@@ -2106,7 +2136,7 @@ class FakeSuite:
             "admin": {"name": "admin", "members": {"admin"}}
         }  # each group, by its id: its name and members
         self.sub_admins = {}  # each group admin's groups, by its username: Nextcloud's sub-admins
-        self.group_folders = {}  # by id: each group folder's mount point and its groups' permissions
+        self.group_folders = {}  # by id: each group folder, as `_group_folder` makes it
         self.intravox_provisioned = (
             False  # whether IntraVox's setup ran to the end once
         )
@@ -2699,6 +2729,7 @@ class FakeSuite:
                         "id": id_,
                         "mountPoint": folder["mount"],
                         "groups_list": folder["groups"] or [],
+                        "acl": folder["acl"],
                     }
                     for id_, folder in self.group_folders.items()
                 ]
@@ -2716,6 +2747,37 @@ class FakeSuite:
                 granted[group] = 1 | sum(self.PERMISSIONS[word] for word in words)
             else:
                 raise failed
+        elif command == "groupfolders:permissions" and args[1:] == ("--enable",):
+            self.group_folders[int(args[0])]["acl"] = True
+        elif command == "groupfolders:permissions":
+            folder, *words = args
+            folder = self.group_folders[int(folder)]
+            if not folder["acl"]:
+                raise failed
+            if words == ["--output=json"]:
+                return json.dumps(
+                    {
+                        path: [
+                            {
+                                "mapping": {"type": "group", "id": group},
+                                "mask": mask,
+                                "permissions": allowed,
+                            }
+                            for group, (mask, allowed) in rules.items()
+                        ]
+                        for path, rules in folder["rules"].items()
+                    }
+                    or []
+                )
+            group, _, path, *words = words
+            if path not in {"es", *(f"es/{page}" for page in folder["pages"])}:
+                raise failed
+            folder["rules"].setdefault(path, {})[group.removeprefix("--group=")] = (
+                tuple(
+                    sum(self.RULE_BITS[word[1:]] for word in words if word[0] in signs)
+                    for signs in ("+-", "+")
+                )
+            )
         elif (command, args) == ("intravox:setup", ("--skip-demo",)):
             if not self._on("groupfolders"):
                 raise failed
@@ -2741,6 +2803,14 @@ class FakeSuite:
             ):
                 raise failed
             self.sites.append(json.loads(stdin))
+            self.group_folders[mounts[mount]]["pages"] |= {
+                "_templates",
+                "inicio",
+                "Avisos",
+                "Avisos/Establecimiento",
+                "Ayuda",
+                *(f"page-equipo-{team['id']}" for team in self.sites[-1]["teams"]),
+            }
         else:
             raise AssertionError(f"the fake suite runs no occ {(command, *args)}")
         return ""
@@ -2798,8 +2868,20 @@ class FakeSuite:
         id_ = (
             max(self.group_folders, default=0) + 1
         )  # as Groupfolders numbers them: a deleted folder's id stays unused
-        self.group_folders[id_] = {"mount": mount, "groups": groups}
+        self.group_folders[id_] = {
+            "mount": mount,
+            "groups": groups,
+            "acl": False,  # whether its advanced permissions are on
+            "rules": {},  # those, by path and group: the bits a rule sets and the ones it allows
+            "pages": set(),  # the folders IntraVox and people made in the Intranet's «es»
+        }
         return id_
+
+    def subfolders(self, group_folder, path):
+        self._outage_guard("nextcloud")
+        assert path == "es"
+        pages = self.group_folders[group_folder]["pages"]
+        return sorted(page for page in pages if "/" not in page)
 
     def add_user(self, user, name, password):
         self._outage_guard("nextcloud")
