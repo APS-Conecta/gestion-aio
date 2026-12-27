@@ -172,7 +172,7 @@ def why_docker_stays(record, alone=False):
 def remove_source(path):
     makers = packages("${Maintainer} ${db:Status-Status}").values()
     if any(made.endswith("@docker.com> installed") for made in makers):
-        raise machine.Stays(SOURCE_USED)
+        raise machine.Spared(SOURCE_USED)
     os.unlink(path)
 
 
@@ -183,7 +183,7 @@ def remove_key(path):
         for source in sources
         if source.is_file()
     ):
-        raise machine.Stays(KEY_USED)
+        raise machine.Spared(KEY_USED)
     os.unlink(path)
 
 
@@ -196,7 +196,7 @@ def group():
 
 def remove_group():
     if group().gr_mem:
-        raise machine.Stays(MEMBERS)
+        raise machine.Spared(MEMBERS)
     suite.host("groupdel", names.DOCKER_GROUP, failed=NOT_GONE)
 
 
@@ -232,5 +232,6 @@ def left(work):
     if work.going & here(work.installed):
         found[PACKAGES] = NOT_REMOVED
     if not work.docker:
-        found |= dict.fromkeys(with_docker(work.installed), NOT_GONE)
+        there = with_docker(work.installed)
+        found |= {thing: NOT_GONE for thing in there if thing not in work.spared}
     return found

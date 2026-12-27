@@ -326,9 +326,11 @@ need_provisionador_tools() {
   fi
 }
 
+# An uninstall's page left open has the wizard's port, and takes with it the packages that it runs on (uninstall/open.sh).
+end_uninstalls_page() { systemctl stop aps-uninstall.service >/dev/null 2>&1 || true; }
+
 start_provisionador() {
-  # an uninstall's page left open has the wizard's port, and takes with it the tools that it brought (uninstall/open.sh)
-  systemctl stop aps-uninstall.service >/dev/null 2>&1 || true
+  end_uninstalls_page
   need_provisionador_tools
   cat > /etc/systemd/system/aps-provisionador.service <<EOF
 [Unit]
@@ -434,6 +436,7 @@ No se modificó nada."
   else
     check_host
     fetch_and_verify
+    end_uninstalls_page  # before Docker's packages are recorded, for it may share some with them
     if ! command -v docker >/dev/null 2>&1; then
       install_docker
     elif ! grep -qs '^docker=' "$RECORD" && ! held_a_release; then

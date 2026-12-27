@@ -116,6 +116,7 @@ def went(work):
 def staying(work):
     """What the uninstall leaves on the server on purpose."""
     rows = [docker(work.docker)] if work.docker else []
+    rows += [before.row(thing, why) for thing, why in work.spared.items()]
     if work.needed:
         told = []
         for name, who in sorted(work.needed.items()):

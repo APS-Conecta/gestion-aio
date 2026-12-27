@@ -91,6 +91,7 @@ class Work:
         self.docker, self.unused = "Se queda en este servidor.", False
         self.going, self.last, self.needed = None, set(), {}
         self.stayed = {}  # what a step could not remove, and why
+        self.spared = {}  # what a step left on purpose, as somebody else needs it, and why
         self.left = {}  # what is on the server at the end, and why
         self.report = None
 
@@ -115,8 +116,11 @@ class Work:
             raise machine.Stop(machine.UNSAFE)
         self.final = True
         self.stayed.pop(thing, None)
+        self.spared.pop(thing, None)
         try:
             action(*given, **named)
+        except machine.Spared as error:
+            self.spared[thing] = str(error)
         except Exception as error:  # noqa: BLE001 the rest goes on
             print(f"{thing}: {error!r}", file=sys.stderr)
             self.stayed[thing] = why(error)

@@ -127,8 +127,27 @@ class Added(test_removal.Removal):
             self.assertTrue(path.exists(), path)
         self.assertFalse([c for c in self.calls() if c.startswith("groupdel")])
 
+    def assert_whole_but_for(self, kept):
+        """Nothing failed: each of these things, with why, is told among what goes on in the server, and there alone."""
+        self.assertEqual(self.steps[STEP], "green")
+        report = self.report()
+        self.assertTrue(report["clean"])
+        rows = {
+            section["title"]: {row["label"]: row["value"] for row in section["rows"]}
+            for section in report["sections"]
+        }
+        gone = rows["Lo que se quitó"]
+        self.assertEqual(gone["La suite, sus aplicaciones y sus servicios"], "Quitados")
+        self.assertEqual(gone["Lo que no se pudo quitar"], "Nada")
+        self.assertLessEqual(
+            kept.items(), rows["Lo que sigue en este servidor"].items()
+        )
+        self.assertNotIn("No se quitó", report["file"])
+
 
 class DockerGoes(Added):
+    KEY_USED = "Otra lista de paquetes de este servidor la usa, así que se dejó."
+
     def test_docker_goes_with_all_it_brought_and_the_page_keeps_what_it_runs_on(self):
         said, others = self.review()
         self.assertEqual(said, GOES)
@@ -183,9 +202,11 @@ class DockerGoes(Added):
             self.assertTrue(path.exists(), path)
         for path in names.DOCKER_FOLDERS:
             self.assertFalse(path.exists(), path)
-        self.assertIn(
-            f"- El archivo {names.DOCKER_SOURCE}: No se quitó\n  Hay otros paquetes de Docker",
-            report,
+        self.assert_whole_but_for(
+            {
+                f"El archivo {names.DOCKER_SOURCE}": "Hay otros paquetes de Docker en este servidor, así que se dejó.",
+                f"El archivo {names.DOCKER_KEY}": self.KEY_USED,
+            }
         )
 
     def test_a_record_without_the_packages_removes_only_what_it_names(self):
@@ -202,12 +223,16 @@ class DockerGoes(Added):
         )
         self.packages["members"] = ["ana"]
         self.save_packages()
-        report = self.removed()
+        self.removed()
         self.assertFalse(names.DOCKER_SOURCE.exists())
         self.assertTrue(names.DOCKER_KEY.exists())
         self.assertNotIn("groupdel docker", self.calls())
-        self.assertIn(f"{names.DOCKER_KEY}: No se quitó\n  Otra lista", report)
-        self.assertIn("El grupo docker: No se quitó\n  Alguien le agregó", report)
+        self.assert_whole_but_for(
+            {
+                f"El archivo {names.DOCKER_KEY}": self.KEY_USED,
+                "El grupo docker": "Alguien le agregó cuentas, así que se dejó.",
+            }
+        )
 
     def test_the_step_run_again_does_what_is_left(self):
         real, tried = machine.remove_folder, []

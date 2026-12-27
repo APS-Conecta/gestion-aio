@@ -5336,6 +5336,20 @@ Conf docker-ce (5:29.10.2-1 Docker CE:resolute [amd64])"""
         _code, out, held = self.install(leaves)
         self.assertEqual(held, "docker=added\nqrencode=added\n", out)
 
+    def test_an_uninstalls_page_ends_before_docker_is_looked_for(self):
+        """A package that the page and Docker share goes with the page, so Docker brings it once more."""
+        self.server_lacking("docker")
+        netbase = self.server / "netbase"
+        netbase.touch()
+        self.brings = {
+            self.DOCKER: f"$([ -e '{netbase}' ] || echo 'Inst netbase (6.5 x [all])')\n"
+            "Inst docker-ce (5 x [amd64])"
+        }
+        self.apt_get({})
+        leaves = {"systemctl stop aps-uninstall.service": (f"$(rm '{netbase}')", "")}
+        _code, out, held = self.install(leaves)
+        self.assertEqual(held, "docker=added\nnetbase=added\ndocker-ce=added\n", out)
+
     def test_a_docker_install_that_failed_is_recorded_only_if_it_left_docker(self):
         """The operator then installs Docker, where it is not there, and runs the one command again."""
         for left, first, then in (

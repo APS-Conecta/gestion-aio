@@ -35,6 +35,10 @@ class Stays(Exception):
     """Why a thing is not removed, for the person."""
 
 
+class Spared(Exception):
+    """Why a thing is left on purpose, as somebody else needs it, for the person."""
+
+
 def docker(*command, failed=SILENT, timeout=120):
     return suite.host("docker", *command, failed=failed, timeout=timeout)
 
