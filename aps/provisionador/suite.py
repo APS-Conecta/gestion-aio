@@ -409,6 +409,7 @@ VIEW = Path("/var/lib/aps-conecta/copies-view")
 # `testing`, while AIO starts either, which it finishes even when nobody waits for it any more.
 TOUCHED, TESTING, NEW = "touched", "testing", "new"
 READER = "aps-conecta-copies"  # the container that reads them
+SRV = Path("/srv")  # where an uninstall keeps what was on the system's own disk
 MOUNTS = "/mnt/aps-conecta"  # where a disk the port mounts for good is mounted, under its filesystem's UUID
 FSTAB = Path("/etc/fstab")  # what the server mounts at boot
 # How AIO's start answer ends once every container started (DockerController::getStreamingResponseHtmlEnd); when one
@@ -1838,6 +1839,50 @@ class Suite:
         )
         raise Unreachable(failed)
 
+    @staticmethod
+    def kept_copies():
+        """The folders with copies that an uninstall kept on the disks this server has mounted, the last uninstall first,
+        each with the centre and the date its note tells or, without a note, the name of its folder, which has both."""
+        # a network folder whose server is gone would never answer
+        local = (
+            "--real",
+            "--types",
+            "nonfs,nfs4,cifs,smb3,fuse.sshfs",
+            "--output",
+            "TARGET",
+        )
+        listed = host("findmnt", "--json", "--list", *local, failed=copies.NOT_OPENED)
+        places = [SRV, *(at["target"] for at in json.loads(listed)["filesystems"])]
+        found = set()
+        for place in places:
+            try:
+                for config in Path(place).glob(copies.KEPT):
+                    found.add(Path(os.path.realpath(config)).parents[1])
+            except OSError as error:  # a dead disk hides none of the others
+                print(f"kept copies in {place}: {error}", file=sys.stderr)
+
+        def of(folder):
+            try:
+                note = (folder.parent / copies.KEPT_NOTE).read_text(encoding="utf-8")
+                return note.splitlines()[1]
+            except (OSError, ValueError, IndexError):
+                return folder.parent.name
+
+        return [
+            {"folder": str(folder), "of": of(folder)}
+            for folder in sorted(found, key=lambda f: f.parts[-2:], reverse=True)
+        ]
+
+    @staticmethod
+    def kept_key(folder):
+        """The key beside the copies that `kept_copies` found in the folder; empty when nobody can read one there."""
+        try:
+            return (
+                (Path(folder).parent / copies.KEPT_KEY_FILE).read_text("utf-8").strip()
+            )
+        except (OSError, ValueError):
+            return ""
+
     @contextlib.contextmanager
     def copies_view(self, place, folders=("",)):
         """The folder with the copies, as Borg and AIO may open it while nothing on its disk is written: over its
@@ -2230,6 +2275,7 @@ class FakeSuite:
         )
         self.backup = None  # AIO's nightly backup: (destination, time), the time None until one is set
         self.copies_folders = {}  # the folder with the copies on each place that has one, by its path or its disk's id
+        self.kept = {}  # what an uninstall kept, each folder with copies: (the centre and the date, their key)
         self.viewed = []  # the places looked at for copies, in turn
         self.copies_key = "clave-de-las-copias"  # what opens them
         self.copied_night = {"time": "06:00", "updates": True}  # `night` as they had it
@@ -2510,6 +2556,12 @@ class FakeSuite:
     def backup_settings(self):
         self._outage_guard()
         return self.backup or (None, None)
+
+    def kept_copies(self):
+        return [{"folder": folder, "of": of} for folder, (of, _) in self.kept.items()]
+
+    def kept_key(self, folder):
+        return self.kept[folder][1].strip()
 
     @contextlib.contextmanager
     def copies_view(self, place, folders=("",)):
