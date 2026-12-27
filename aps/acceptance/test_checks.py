@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """The checks each machine of the acceptance runs (run.sh's half_of, #591): the two halves together are the whole run."""
 
+import os
 import re
 import subprocess
 import unittest
@@ -79,3 +80,37 @@ class Halves(unittest.TestCase):
     def test_another_half_is_refused(self):
         run = half_of("night")
         self.assertEqual((run.returncode, run.stdout), (2, ""))
+
+
+class Uninstall(unittest.TestCase):
+    """The system of the machine that run.sh removes the suite from (#650)."""
+
+    def refused(self, *given):
+        """Why run.sh refuses, before it touches anything: it runs on a GitHub runner alone."""
+        run = subprocess.run(
+            [HERE / "run.sh", *given],
+            env={"PATH": os.environ["PATH"]},
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual((run.returncode, run.stdout), (2, ""))
+        return run.stderr
+
+    def test_it_is_debian_or_ubuntu_and_has_no_default(self):
+        for system in ("debian", "ubuntu"):
+            self.assertIn(
+                "runs on a disposable GitHub runner",
+                self.refused("v0.0.0-ci.1", "uninstall", system),
+            )
+        for given in ([], ["fedora"]):
+            self.assertIn(
+                "usage: ", self.refused("v0.0.0-ci.1", "uninstall", *given), given
+            )
+
+    def test_a_release_uninstalls_on_neither(self):
+        for system in ("debian", "ubuntu"):
+            self.assertIn(
+                "no release offers the uninstall yet",
+                self.refused("v1.5.0", "uninstall", system),
+            )

@@ -3098,6 +3098,21 @@ class ReleaseWorkflowGate(unittest.TestCase):
         )
         self.assertIn("      half: ${{ matrix.half }}\n", acceptance)
 
+    def test_a_test_build_uninstalls_the_suite_on_debian_and_on_ubuntu(self):
+        """Each on a machine of its own, and one that fails must not cancel the other (#650)."""
+        gate = runpy.run_path(str(GATES / "release.py"))
+        uninstall = gate["jobs"](gate["read"](self.WORKFLOW))["acceptance-uninstall"]
+        self.assertIn(
+            """    strategy:
+      fail-fast: false
+      matrix:
+        system: [debian, ubuntu]
+""",
+            uninstall["text"],
+        )
+        self.assertIn("      uninstall: ${{ matrix.system }}\n", uninstall["text"])
+        self.assertEqual(uninstall["if"], "inputs.version == ''")
+
     MOVE_CI = "  move-ci:\n"
     MOVE_CI_NEEDS = (
         "    needs: [images, release, bootstrap, host-checks, speech, reader, certificate, acceptance, acceptance-restore, acceptance-restore-older, acceptance-uninstall]\n"
@@ -3561,7 +3576,7 @@ class CiQueueGate(unittest.TestCase):
             {
                 ".github/workflows/aps-acceptance.yml": (
                     (
-                        "format('aps-acceptance-{0}-{1}', github.run_id, inputs.restore && (inputs.previous != '' && 'restore-older' || 'restore') || inputs.uninstall && 'uninstall' || inputs.half == 'nights' && 'nights' || 'acceptance')",
+                        "format('aps-acceptance-{0}-{1}', github.run_id, inputs.restore && (inputs.previous != '' && 'restore-older' || 'restore') || inputs.uninstall == 'ubuntu' && 'uninstall-ubuntu' || inputs.uninstall && 'uninstall' || inputs.half == 'nights' && 'nights' || 'acceptance')",
                         "'aps-name-service-ci'",
                     ),
                 )
@@ -3577,7 +3592,7 @@ class CiQueueGate(unittest.TestCase):
             out,
         )
 
-    def test_the_restores_and_both_halves_of_one_run_wait_and_hold_turns_under_names_of_their_own(
+    def test_the_restores_the_uninstalls_and_both_halves_of_one_run_wait_and_hold_turns_under_names_of_their_own(
         self,
     ):
         """They run at once (#475): in one concurrency group the second would wait for the first, and under one
@@ -3586,11 +3601,15 @@ class CiQueueGate(unittest.TestCase):
         workflow = (REPO / ".github" / "workflows" / "aps-acceptance.yml").read_text(
             encoding="utf-8"
         )
-        job = "inputs.restore && (inputs.previous != '' && 'restore-older' || 'restore') || inputs.uninstall && 'uninstall' || inputs.half == 'nights' && 'nights' || 'acceptance'"
+        job = "inputs.restore && (inputs.previous != '' && 'restore-older' || 'restore') || inputs.uninstall == 'ubuntu' && 'uninstall-ubuntu' || inputs.uninstall && 'uninstall' || inputs.half == 'nights' && 'nights' || 'acceptance'"
         self.assertIn(
             f"format('aps-acceptance-{{0}}-{{1}}', github.run_id, {job})", workflow
         )
         self.assertIn(f"JOB: ${{{{ {job} }}}}", workflow)
+        self.assertRegex(
+            workflow,
+            r"ARTIFACTS: .* inputs\.uninstall == 'ubuntu' && '-uninstall-ubuntu' \|\| inputs\.uninstall && '-uninstall' \|\|",
+        )
         self.assertIn(
             "UPGRADE_CHANNEL: upgrade-${{ github.run_id }}-${{ github.run_attempt }}${{ inputs.restore && '-restore' || inputs.uninstall && '-uninstall' || inputs.half == 'nights' && '-nights' || '' }}\n",
             workflow,
