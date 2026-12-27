@@ -118,7 +118,7 @@ class Uninstall(unittest.TestCase):
     def run_on(self, system):
         """What the loop over the uninstall's checks does there, in its order, with run.sh's functions only named."""
         script = (HERE / "run.sh").read_text(encoding="utf-8")
-        [loop] = re.findall(r"(?ms)^  last=again\n.*?^  done$", script)
+        [loop] = re.findall(r"""(?ms)^  case "\$uninstall" in\n.*?^  done$""", script)
         named = 'check() { basename "$1" .py; }; secret() { echo "$1"; }; new_secrets() { echo new_secrets; }'
         start = "RESTORE_PASSWORD= failed=() uninstall=$1"
         run = subprocess.run(
@@ -143,7 +143,8 @@ class Uninstall(unittest.TestCase):
             self.run_on("restore"),
             "15-wizard install cancel RESTORE_PASSWORD closed new_secrets restore_kept",
         )
-        for system in ("debian", "ubuntu"):
-            self.assertEqual(
-                self.run_on(system), "15-wizard install cancel closed again"
-            )
+        self.assertEqual(self.run_on("ubuntu"), "15-wizard install cancel closed again")
+        self.assertEqual(
+            self.run_on("debian"),
+            "15-wizard install earlier-disk cancel closed kept-after-reboot again",
+        )

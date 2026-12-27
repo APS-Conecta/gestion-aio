@@ -62,6 +62,9 @@
 # closed.py runs remove.py and reads meanwhile what the suite's address says to the staff (#655).
 # `uninstall restore` is the Debian one, but for its end: restore_kept.py, in again.py's place, restores what was kept (#657),
 # with the staff member's first password in RESTORE_PASSWORD.
+# earlier-disk.py leaves old copies on a disk before Debian's uninstall, not the restore's, and Ubuntu's second one;
+# kept-after-reboot.py finds what Debian's kept after a reboot, and delete-all.py deletes all on Ubuntu, the copies on the
+# runner too (#648).
 #
 # A check is an executable file aps/acceptance/checks/<NN>-<name>.<sh|py>; NN orders it. It runs on the
 # runner, from the repo root, with:
@@ -371,9 +374,12 @@ if [ -n "$uninstall" ]; then
   one_command "$TAG"
   stage=""
   failed=()
-  last=again
-  [ "$uninstall" != restore ] || last=restore_kept
-  for check in aps/acceptance/checks/15-wizard.py aps/acceptance/uninstall/{install,cancel,closed,"$last"}.py; do
+  case "$uninstall" in
+    debian) checks=(aps/acceptance/uninstall/{install,earlier-disk,cancel,closed,kept-after-reboot,again}.py) ;;
+    ubuntu) checks=(aps/acceptance/uninstall/{install,cancel,closed,again}.py) ;;
+    restore) checks=(aps/acceptance/uninstall/{install,cancel,closed,restore_kept}.py) ;;
+  esac
+  for check in aps/acceptance/checks/15-wizard.py "${checks[@]}"; do
     case "$uninstall $check" in
       restore*/closed.py) # the file goes with the suite; the restore brings back the account of server.py's PERSON
         secret RESTORE_PASSWORD 'sudo cat /var/lib/aps-conecta/provisionador/first-passwords.json' '.["ana.rojas"].password'
@@ -389,7 +395,7 @@ if [ -n "$uninstall" ]; then
     stage="a link to the second installation's wizard" # again.py's own replaced the one that the one command printed
     aps/acceptance/one-command.sh "$CONSOLE" 'sudo python3 /opt/aps-conecta/gestion/provisionador/provisionador.py link'
     stage=""
-    for check in aps/acceptance/checks/15-wizard.py aps/acceptance/uninstall/install.py; do
+    for check in aps/acceptance/checks/15-wizard.py aps/acceptance/uninstall/{install,earlier-disk,delete-all}.py; do
       check "$check"
       [ "${#failed[@]}" -eq 0 ] || { echo "failed: ${failed[*]}"; exit 1; }
     done

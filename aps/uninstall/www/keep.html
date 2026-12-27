@@ -3,20 +3,26 @@
   - SPDX-License-Identifier: AGPL-3.0-or-later
 -->
 <h1>Qué conservar</h1>
-<p class="lead" id="lead">Se conserva todo. Nada cambia hasta que presiones «Desinstalar» en el paso siguiente.</p>
+<p class="lead">Si no cambias nada, se conserva todo. Puedes corregir tus respuestas hasta que presiones «Desinstalar».</p>
 <div id="choices">
   <fieldset class="choice">
     <legend>Archivos del personal</legend>
     <p class="muted" id="files" aria-live="polite">Revisando cuánto ocupan…</p>
-    <label><input type="radio" name="files" checked><span><strong>Conservar los archivos</strong><br>Quedan en una
+    <label><input type="radio" name="files" value="keep" checked><span><strong>Conservar los archivos</strong><br>Quedan en una
       carpeta normal, que se abre sin la suite, junto con una copia de la base de datos.</span></label>
+    <label><input type="radio" name="files" value="delete"><span><strong>Eliminar los archivos</strong><br>Con ellos se
+      eliminan la base de datos y las grabaciones de «IA». No se podrán recuperar. En el paso siguiente te pediremos
+      escribir «Eliminar».</span></label>
   </fieldset>
   <fieldset class="choice">
     <legend>Copias de seguridad</legend>
     <p class="muted" id="backups" aria-live="polite">Revisando cuántas hay…</p>
-    <label><input type="radio" name="backups" checked><span><strong>Conservar las copias</strong><br>Con ellas puedes
-      volver a instalar la suite con todos sus datos. Su clave queda al lado, en un archivo que solo lee la
-      administración del servidor: quien se lleve el disco podrá abrirlas.</span></label>
+    <label><input type="radio" name="backups" value="keep" checked><span><strong>Conservar las copias</strong><br>Con ellas puedes
+      volver a instalar la suite con todos sus datos. <span id="beside">Su clave queda al lado, en un archivo que solo lee
+      la administración del servidor: quien se lleve el disco podrá abrirlas.</span><span id="apart" hidden>Siguen en ese
+      computador. Su clave queda en este servidor, junto al informe, en un archivo que solo lee la administración.</span></span></label>
+    <label><input type="radio" name="backups" value="delete"><span><strong>Eliminar las copias</strong><br>Tiene su propia
+      confirmación en el paso siguiente.</span></label>
     <p class="muted">Las grabaciones de «IA» no están en las copias: solo en los archivos.</p>
   </fieldset>
   <fieldset class="choice" id="last-choice" hidden>
@@ -24,6 +30,8 @@
     <label><input type="checkbox" id="last"><span><strong>Hacer una última copia antes de desinstalar</strong><br>Guarda
       lo que el personal hizo hoy. La suite se cierra mientras se hace, y puede tardar horas.</span></label>
   </fieldset>
+  <p class="message error" id="nothing" role="status" hidden><strong>Vas a eliminar los archivos y las copias. No quedará
+    nada del centro en este servidor y no habrá forma de recuperarlo.</strong></p>
 </div>
 <p class="message error" id="refused" role="alert" hidden></p>
 <div class="actions">

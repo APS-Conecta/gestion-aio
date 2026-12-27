@@ -7,6 +7,8 @@ import machine
 import notes
 import suite
 
+from . import delete, release_disks
+
 NAME = "Revisar que no quede nada"
 UNLOOKED = "Docker no respondió, así que no se pudo revisar."
 
@@ -28,7 +30,8 @@ def run(work):
         left.update(added.left(work))
     except suite.Unreachable:
         left[added.PACKAGES] = added.SILENT
-    work.left = {thing: work.stayed.get(thing, why) for thing, why in left.items()}
+    work.left = delete.left(work) | release_disks.left(work)
+    work.left |= {thing: work.stayed.get(thing, why) for thing, why in left.items()}
     work.report = notes.report(work)
     for folder in work.folders:
         file = folder / notes.REPORT
