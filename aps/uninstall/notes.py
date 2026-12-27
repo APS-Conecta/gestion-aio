@@ -8,7 +8,8 @@ from urllib.parse import urlsplit
 
 import before
 import keep
-from stages import delete
+import machine
+from stages import delete, release_disks
 
 DATABASE = "base-de-datos.sql"
 KEY = "clave-de-las-copias.txt"
@@ -36,6 +37,19 @@ AUTHORIZED = (
     "authorized_keys del usuario {user}."
 )
 OTHERS = "Se quedan en {}: la clave de este servidor no las abre."
+# What happens to a disk that the suite mounted.
+HOLDS = "sigue conectado, porque guarda lo que conservas."
+HOLDS_EARLIER = (
+    "sigue conectado, porque guarda lo que se conservó en una desinstalación anterior."
+)
+LET_GO = "se desconecta. No se formatea."
+WENT = "se desconectó. No se formateó: lo demás sigue en él."
+STUCK = "sigue conectado, porque no se pudo eliminar todo lo que tenía."
+STILL = "sigue conectado."
+AWAY = (
+    "no está conectado o no se pudo montar: lo que tenga, también copias de la suite, sigue en él. Este servidor deja "
+    "de buscarlo."
+)
 PACKAGES = ("python3", "openssl", "qrencode")
 RETURN = "Ejecuta el comando de instalación, elige «Restaurar una copia» e indica la carpeta de las copias y su clave."
 FROM_NOTHING = "Ejecuta el comando de instalación: empieza de cero."
@@ -102,15 +116,34 @@ def section(title, *rows, text=""):
     return {"title": title, "text": text, "rows": list(rows)}
 
 
-def disks(told):
-    """A row for each disk that holds what is kept."""
-    return [
-        before.row(
-            "Disco",
-            f"{disk[0].upper()}{disk[1:]} sigue conectado, porque guarda lo que conservas.",
-        )
-        for disk in dict.fromkeys(told)
-    ]
+def disks(told, places, otherwise):
+    """A row for each disk that the suite mounted, `told` with its name: it stays connected if one of the `places` of
+    what is kept is on it, or what an earlier uninstall kept; `otherwise` says what happens to one that does not."""
+    rows = []
+    for disk, name in told:
+        if not disk.mounted:
+            what = AWAY
+        elif any(machine.within(place, disk.folder) for place in places):
+            what = HOLDS
+        elif machine.kept_before(disk):
+            what = HOLDS_EARLIER
+        else:
+            what = otherwise
+        rows.append(before.row("Disco", f"{release_disks.title(name)} {what}"))
+    return rows
+
+
+def disks_after(work):
+    """Those rows once the uninstall ended: one that did not go is among what could not be removed."""
+    stuck = release_disks.stuck(work)
+    still = {disk.point for disk in machine.suite_disks()}
+    rows = []
+    for disk, name in work.disks:
+        otherwise = STILL if disk.point in still else WENT
+        if any(machine.within(folder, disk.folder) for folder in stuck):
+            otherwise = STUCK
+        rows += disks([(disk, name)], work.folders, otherwise)
+    return rows
 
 
 def there(plan):
@@ -153,7 +186,7 @@ def staying(work):
                 f"Se quedan: {', '.join(added)}. Los agregó el comando de instalación.",
             )
         )
-    rows += disks(work.kept.on(folder) for folder in work.folders)
+    rows += disks_after(work)
     others = work.plan.others if work.plan else []
     if others:
         where = " y en ".join(map(str, others))

@@ -17,7 +17,9 @@ export default async function done({ failed }) {
 		$('partly').hidden = clean
 		$('saved').hidden = !saved
 		$('file').textContent = saved
-		document.querySelectorAll('.kept').forEach((said) => { said.hidden = !kept })
+		for (const said of document.querySelectorAll('.kept')) {
+			said.hidden = !kept
+		}
 		$('report').replaceChildren(...sections.flatMap(section))
 		$('download').href = URL.createObjectURL(new Blob([file], { type: 'text/plain;charset=utf-8' }))
 	} catch (e) {

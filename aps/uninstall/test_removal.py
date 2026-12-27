@@ -281,7 +281,9 @@ class Removal(PageTest):
                 datetime=Noon,
                 disk=lambda folder: "el disco ST4000VN006 (sdb)",
             ),
-            mock.patch.object(suite, "MOUNTS", str(self.dir / "mnt")),
+            mock.patch.multiple(
+                suite, MOUNTS=str(self.dir / "mnt"), FSTAB=self.dir / "fstab"
+            ),
             mock.patch.object(suite, "FILES_FOLDER", state / "files-folder"),
             mock.patch("suite.urllib.request.urlopen", self.name_service),
         ):
@@ -468,6 +470,7 @@ class Uninstalls(Removal):
                 "set_aside",
                 "delete",
                 "remove_suite",
+                "release_disks",
                 "remove_services",
                 "look_again",
             ],
@@ -1198,7 +1201,7 @@ class Shown(Removal):
             f"{NAME} queda libre: otra instalación podrá usarla.",
         )
         self.assertEqual(rows["Docker"], "Se queda: ya estaba en este servidor.")
-        self.assertIn("ST4000VN006 (sdb) sigue conectado", rows["Disco"])
+        self.assertNotIn("Disco", rows)  # the suite mounted neither
 
     def test_the_size_of_the_files_and_the_disk_of_each_thing(self):
         self.write("disk/aps-conecta/archivos/grande", "x" * 3_000_000)

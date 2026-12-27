@@ -51,7 +51,9 @@ export default async function review({ failed, show }) {
 			$('lead').textContent = `Pediste eliminar ${deletes.map((what) => called[what]).join(' y ')}. Después de presionar «Desinstalar» no hay vuelta atrás.`
 		}
 		$('deletes').hidden = !deletes.length
-		deletes.forEach((what) => { $(`delete-${what}`).hidden = false })
+		for (const what of deletes) {
+			$(`delete-${what}`).hidden = false
+		}
 		$('summary').replaceChildren(...rows.flatMap((row) => {
 			const value = element('dd', row.value)
 			value.dataset.state = row.look

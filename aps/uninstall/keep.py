@@ -139,8 +139,10 @@ def check_there(place, count):
 
 
 def repositories(place):
-    """The folders with a Borg repository: the backup destination's, always the first, and the suite's own places'."""
-    places = [place, BACKUP_FOLDER, *machine.copies_folders()]
+    """The folders with a Borg repository: the backup destination's, always the first, and those in the suite's own
+    places, on each disk that it mounted too."""
+    own = [*machine.numbered(BACKUP_FOLDER), *machine.copies_folders()]
+    places = [place, *own]
     found = [f"{os.path.realpath(p)}/{copies.BORG}" for p in places if p]
     return [folder for folder in dict.fromkeys(found) if os.path.isdir(folder)]
 
@@ -270,6 +272,18 @@ class Kept:
         if folder not in self.disks:
             self.disks[folder] = before.known(disk, folder) or str(folder)
         return self.disks[folder]
+
+    def suite_disks(self):
+        """The disks that the suite mounted, each with its name."""
+        return [
+            (
+                disk,
+                self.on(disk.folder)
+                if disk.mounted
+                else f"el disco con identificador {disk.id}",
+            )
+            for disk in machine.suite_disks()
+        ]
 
     def files(self, folder):
         """The staff's files, by what they take and their disk."""

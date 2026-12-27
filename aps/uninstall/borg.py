@@ -13,13 +13,13 @@ import suite
 
 DELETING = 3600  # seconds that deleting a repository on another computer may take
 
-UNOPENED = (
-    "No se pudo comprobar si las copias de {} son de este servidor. Vuelve a intentarlo o conserva las copias."
-)
+UNOPENED = "No se pudo comprobar si las copias de {} son de este servidor. Vuelve a intentarlo o conserva las copias."
 
 NOT_RUN = "No se pudo usar Borg en este servidor para eliminarlas."
 REFUSED = "El otro computador no dejó eliminarlas."
-STILL_THERE = "El otro computador las conservó: puede que su cuenta no permita eliminar."
+STILL_THERE = (
+    "El otro computador las conservó: puede que su cuenta no permita eliminar."
+)
 BY_HAND = (
     "Siguen en ese computador, y su clave se eliminó con la suite: nadie podrá abrirlas. Pide a quien lo administra que "
     "elimine la carpeta."

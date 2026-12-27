@@ -212,7 +212,9 @@ class Deletes(Asked):
             {path.name for path in kept.iterdir()},
             {"archivos", "base-de-datos.sql", "LEEME.txt", "informe.txt"},
         )
-        self.assertEqual((kept / "archivos/rosa/files/turnos.odt").read_text(), "turnos")
+        self.assertEqual(
+            (kept / "archivos/rosa/files/turnos.odt").read_text(), "turnos"
+        )
         self.assertFalse(self.backups.exists())
         self.assertFalse((self.dir / "srv/aps-conecta").exists())
         report = self.report()
@@ -391,7 +393,9 @@ class Deletes(Asked):
         self.ended()
         self.assertEqual((self.backups / "borg/config").read_text(), "de otro")
         self.assertFalse((copies / "borg").exists())
-        self.assertTrue(copies.exists())  # nor does a folder that the suite did not make
+        self.assertTrue(
+            copies.exists()
+        )  # nor does a folder that the suite did not make
         self.assertIn(
             f"- Copias de otro servidor: Se quedan en {self.backups}/borg",
             self.report()["file"],
@@ -441,15 +445,11 @@ class AnotherComputer(Asked):
 
     def test_kept_there_nothing_is_asked_of_it_and_the_key_stays_here(self):
         """Also when nothing else is kept on this server."""
-        before = tree(self.there)
+        before, home = tree(self.there), f"{self.dir}/root/{FOLDER}"
         self.choose(FILES)
         self.assertEqual(
             self.rows()["Copias de seguridad"],
-            (
-                f"Siguen en otro computador, {REMOTE}. Su clave queda en "
-                f"{self.dir}/root/{FOLDER}.",
-                "",
-            ),
+            (f"Siguen en otro computador, {REMOTE}. Su clave queda en {home}.", ""),
         )
         self.press(files="Eliminar")
         self.ended()

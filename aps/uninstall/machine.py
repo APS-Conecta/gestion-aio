@@ -9,11 +9,13 @@ import os
 import re
 import shutil
 import sys
+from dataclasses import dataclass
 from pathlib import Path
 
 import names
 import suite
 from steps.backups import COPIES
+from steps.storage import FOLDER as FILES
 
 MOUNTINFO = Path("/proc/self/mountinfo")
 SRV = Path("/srv")  # where data of the system's own filesystem is set aside
@@ -29,7 +31,10 @@ LINKED = "Es un enlace a otra carpeta, así que se dejó."
 MOUNTED = "Tiene un disco montado dentro, así que se dejó."
 OTHERS = "No está vacía, así que se dejó."
 UNKNOWN_DATA = "No tiene la marca de los datos de la suite, así que se dejó."
-PART = "Una parte no se pudo eliminar. Revisa el registro con: journalctl -u aps-uninstall"
+HELD_DISK = "No se pudo desconectar."
+PART = (
+    "Una parte no se pudo eliminar. Revisa el registro con: journalctl -u aps-uninstall"
+)
 INSIDE = "{} tiene otro disco montado dentro, en {}."
 
 
@@ -259,17 +264,34 @@ def remove_data(folder, marks):
                 own.rmdir()
 
 
+def numbered(folder):
+    """A folder for the backups and those the suite made beside it, with a number, for it held another server's
+    (aps/command/disk.py, aps/command/destination.py)."""
+    above, name = os.path.split(folder)
+    beside = os.listdir(above) if os.path.isdir(above) else []
+    numbers = [re.fullmatch(rf"{re.escape(name)}-([0-9]+)", one) for one in beside]
+    return [folder, *(f"{folder}-{n}" for n in sorted(int(m[1]) for m in numbers if m))]
+
+
 def copies_folders():
     """Where the suite puts the backups on each disk mounted under suite.MOUNTS, whether the folder is there or not."""
-    points = [point for point in mounts() if within(point, suite.MOUNTS)]
-    return [f"{point}/{COPIES}" for point in dict.fromkeys(points)]
+    points = [p for p in mounts() if within(p, os.path.realpath(suite.MOUNTS))]
+    return [
+        folder
+        for point in dict.fromkeys(points)
+        for folder in numbered(f"{point}/{COPIES}")
+    ]
 
 
 def emptied():
     """The folders where what is kept was, which are still there; a disk's own stays with the disk."""
     return [
         str(folder)
-        for folder in (*copies_folders(), *names.EMPTIED)
+        for folder in (
+            *copies_folders(),
+            *numbered(str(names.EMPTIED[0])),  # the backups folder
+            *names.EMPTIED[1:],
+        )
         if os.path.lexists(folder)
         and not any(within(point, os.path.realpath(folder)) for point in mounts())
     ]
@@ -284,6 +306,54 @@ def remove_empty(path):
         os.rmdir(path)
     except OSError as error:
         raise Stays(OTHERS) from error
+
+
+# --- The disks that the suite mounted
+
+
+@dataclass(frozen=True)
+class Disk:
+    id: str  # its filesystem's UUID
+    filesystem: str
+    point: str  # its mount point, under suite.MOUNTS, as /etc/fstab has it
+    folder: str  # the same without links, as the kernel has it
+    mounted: bool
+
+
+def suite_disks():
+    """The disks with a line of the suite's in /etc/fstab, which tells its own by the disk and the mount point
+    (suite.Suite.mount): somebody may have changed its options."""
+    if not suite.FSTAB.exists():
+        return []
+    there = mounts()
+    found = {}
+    for line in suite.FSTAB.read_text(encoding="utf-8", errors="replace").splitlines():
+        source, point, filesystem, *_ = [*line.split(), "", "", ""]
+        disk = source.removeprefix("UUID=")
+        if disk != source and point == f"{suite.MOUNTS}/{disk}":
+            folder = os.path.realpath(point)
+            found[point] = Disk(disk, filesystem, point, folder, folder in there)
+    return list(found.values())
+
+
+def kept_before(disk):
+    """Whether the disk holds what an earlier uninstall kept."""
+    folder = Path(disk.folder, KEPT)
+    return folder.is_dir() and any(
+        one.name.startswith("conservado-") for one in folder.iterdir()
+    )
+
+
+def release_disk(disk, name):
+    """Lets go of a disk (suite.Suite.unmount), once the suite's own folders on it are gone if they are empty."""
+    if disk.mounted:
+        own = [f"{disk.folder}/{FILES}", *numbered(f"{disk.folder}/{COPIES}")]
+        for folder in (*own, f"{disk.folder}/{KEPT}"):
+            if os.path.realpath(folder) == folder:
+                with contextlib.suppress(OSError):  # one with something in it stays
+                    os.rmdir(folder)
+    held = {"id": disk.id, "device": name.removeprefix("el disco ")}
+    suite.Suite.unmount(held, disk.point)
 
 
 # Each kind of thing: how the report calls one, which are there, and what removes one.

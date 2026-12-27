@@ -28,6 +28,7 @@ class Gone:
     title: str  # as the report calls it
     remove: Callable
     there: Callable  # whether it is still there
+    folder: object = None  # where it is, on this server
 
 
 def holds(folder):
@@ -53,7 +54,6 @@ def asked(work):
             there,
             lambda: not work.gone_there,
         )
-        for _ in range(bool(plan.gone_remote))
     ]
     backups = [
         Gone(
@@ -61,6 +61,7 @@ def asked(work):
             f"Las copias de seguridad en {folder}",
             partial(machine.remove_data, folder, CONFIG),
             partial(holds, folder),
+            folder,
         )
         for folder in plan.gone_backups
     ]
@@ -70,19 +71,18 @@ def asked(work):
             f"Los archivos del personal en {folder}",
             partial(machine.remove_data, folder, suite.DATA_MARKS),
             partial(holds, folder),
+            folder,
         )
         for folder in (plan.gone_files,)
         if folder
     ]
-    return remote + backups + files
+    return (remote if plan.gone_remote else []) + backups + files
 
 
 def left(work):
     """What was asked to be deleted and is still there, with why."""
     return {
-        gone.title: work.stayed.get(
-            gone.title, STAYED if work.safe else machine.UNSAFE
-        )
+        gone.title: work.stayed.get(gone.title, STAYED if work.safe else machine.UNSAFE)
         for gone in asked(work)
         if gone.there()
     }

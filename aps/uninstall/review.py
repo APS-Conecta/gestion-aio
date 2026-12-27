@@ -87,13 +87,13 @@ def facts(kept):
     data = [files(plan, kept), backups(plan, kept)]
     # what is deleted is read first
     rows = data + rows if kept.delete else rows + data
-    sources = [thing.source for thing in (plan.files, *plan.backups) if thing]
+    places = [thing.place for thing in (plan.files, *plan.backups) if thing]
     rows += [
         before.row(
             "Suite",
             "Se quitan las aplicaciones, las cuentas, los modelos de «IA» y sus servicios.",
         ),
-        *notes.disks(kept.on(source) for source in sources),
+        *notes.disks(kept.suite_disks(), places, notes.LET_GO),
         notes.docker(before.known(machine.installed)),
     ]
     return {"refused": "", "rows": rows, "delete": kept.delete}

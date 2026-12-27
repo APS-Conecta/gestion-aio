@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """Sets aside what is kept: it exports the database, moves the staff's files and the backups to the uninstall's folder
 on the disk that holds each, and leaves the backups' key and a note beside them. Nothing is copied and nothing is
-deleted. When nothing is kept on this server, its folder is in root's home, for the report. The step before it, which cannot be taken back, first asks `check` whether it can be done."""
+deleted. When nothing is kept on this server, its folder is in root's home, for the report. The step before it, which
+cannot be taken back, first asks `check` whether it can be done."""
 
 import os
 import stat

@@ -1416,22 +1416,24 @@ class Suite:
 
     @staticmethod
     def unmount(disk, point):
-        """Undo `mount` of a disk that had no boot entry: unmounted, its entry gone, and its empty mount point too."""
+        """Undo `mount` of a disk that had no boot entry: unmounted, its entry gone, whatever its options are now, and its
+        empty mount point too. No other line of /etc/fstab changes."""
         failed = UNMOUNT_FAILED.format(disk["device"], point)
         if os.path.ismount(point):
             host("umount", point, failed=failed)
         entries = FSTAB.with_name("fstab.aps-conecta")
         try:
             shutil.copy2(FSTAB, entries)
-            entries.write_text(
-                FSTAB.read_text(encoding="utf-8").replace(boot_entry(disk, point), ""),
-                encoding="utf-8",
-            )
+            own = [f"UUID={disk['id']}".encode(), os.fsencode(point)]
+            lines = FSTAB.read_bytes().splitlines(keepends=True)
+            entries.write_bytes(b"".join(x for x in lines if x.split()[:2] != own))
             os.replace(entries, FSTAB)
         except OSError as error:
             print(f"unmount {point}: {error}", file=sys.stderr)
             raise Unreachable(failed) from error
         host("systemctl", "daemon-reload", failed=failed)
+        if not os.path.isdir(point):
+            return
         host("chattr", "-i", point, failed=failed)
         with contextlib.suppress(OSError):
             os.rmdir(point)

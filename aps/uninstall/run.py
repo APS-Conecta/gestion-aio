@@ -21,6 +21,7 @@ from stages import (
     last_backup,
     look_again,
     release,
+    release_disks,
     remove_services,
     remove_suite,
     set_aside,
@@ -34,6 +35,7 @@ ORDER = (
     set_aside,
     delete,
     remove_suite,
+    release_disks,
     remove_services,
     look_again,
 )
@@ -74,7 +76,13 @@ class Work:
         self.installed = before.known(machine.installed)
         self.status, self.why, self.ended = RUNNING, "", None
         self.delete = kept.delete  # what the person asked to delete as it started
-        skipped = {last_backup: not kept.last, delete: not self.delete}
+        # as it started: a disk's name goes with its mount
+        self.disks = kept.suite_disks()
+        skipped = {
+            last_backup: not kept.last,
+            delete: not self.delete,
+            release_disks: not self.disks,
+        }
         self.order = [step for step in ORDER if not skipped.get(step)]
         # nothing is set aside when both go: the step only makes the report's folder
         hidden = set_aside if len(self.delete) == 2 else None
