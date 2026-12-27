@@ -1,0 +1,1 @@
+Administración: Con «sudo aps-conecta liberar» liberas el nombre del establecimiento, para usarlo en otro servidor o retirar este. El comando te pregunta antes: si respondes «s», la dirección deja de responder y su certificado no se renueva.

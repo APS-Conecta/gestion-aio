@@ -79,7 +79,7 @@
                     <p>Todo el proceso puede tardar un rato, ya que se actualizarán tus contenedores.</p>
                 {% endif %}
                 <p><a href="" class="button reload">Recargar ↻</a></p>
-                <p>Si la copia de seguridad diaria queda atascada, puedes destrabarla ejecutando <strong>sudo docker exec nextcloud-aio-mastercontainer rm /mnt/docker-aio-config/data/daily_backup_running</strong> y luego recargando esta interfaz.</p>
+                <p>Si la copia de seguridad diaria queda atascada, ejecuta en el servidor <strong>sudo aps-conecta destrabar</strong> y luego recarga esta interfaz.</p>
             {% elseif isWatchtowerRunning == true %}
                 <p><span class="status running"></span> Actualización del mastercontainer en curso. Cuando termine, el mastercontainer se reiniciará y no estará disponible por un momento. Espera a que finalice. (<a href="log?id=nextcloud-aio-watchtower" target="_blank">Registros</a>)</p>
                 <p><a href="" class="button reload">Recargar ↻</a></p>
