@@ -201,7 +201,7 @@ jobs:
             exit 1
           fi
       - name: Log in to ghcr.io, where the run moves its run-only channel (not a restore of this build's own copy)
-        if: ${{ !inputs.restore || inputs.previous != '' }}
+        if: ${{ !inputs.uninstall && (!inputs.restore || inputs.previous != '') }}
         env:
           TOKEN: ${{ github.token }}
         run: printf '%s' "$TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
@@ -224,7 +224,7 @@ jobs:
             aps/acceptance/run.sh "$TAG" "$PREVIOUS"
           fi
       - name: Delete the run-only channel, the package version that holds it alone (not a restore of this build's own copy)
-        if: always() && (!inputs.restore || inputs.previous != '')
+        if: always() && !inputs.uninstall && (!inputs.restore || inputs.previous != '')
         env:
           GH_TOKEN: ${{ github.token }}
           VERSIONS: /orgs/${{ github.repository_owner }}/packages/container/gestion-mastercontainer/versions
