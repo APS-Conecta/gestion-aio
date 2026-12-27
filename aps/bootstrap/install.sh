@@ -20,6 +20,10 @@
 # but its last step not done or its mastercontainer gone, is retaken where it stood.
 # With `liberar` (… | sudo bash -s -- liberar) it only runs the installed server's `sudo aps-conecta liberar`, which frees
 # the centre's name.
+# At a terminal, on a server with the suite, a build that offers the uninstall asks first «Actualizar / Desinstalar /
+# Salir»; with `desinstalar` (… | sudo bash -s -- desinstalar) it goes straight there. Either way the uninstall's page
+# (aps/uninstall) comes from this release's bundle and the installed suite stays as it is until somebody types the word
+# there. While that page removes the suite, this command only gives another link to it.
 # Everything runs inside main, so a truncated download never runs half a script.
 # GESTION_DOWNLOAD_URL is the tamper test's seam: it serves the release assets from elsewhere, under the
 # same verification.
@@ -27,6 +31,7 @@ set -euo pipefail
 
 RELEASE_TAG=""
 BUNDLE_SHA256=""
+UNINSTALL=""  # «yes» in a build that offers the uninstall (aps/uninstall/offered.sh)
 
 # The hardware minimum, set here alone: each floor is the suite's peak use in the clean-machine acceptance run, every
 # component on, plus 25%, rounded up to a whole GiB, core or GB (peaks.txt in the run's acceptance-hardware artifact):
@@ -66,6 +71,7 @@ REPO_URL=https://github.com/APS-Conecta/gestion-aio
 INSTALL_DIR=/opt/aps-conecta/gestion
 UPGRADING="$INSTALL_DIR/upgrading"  # there from an upgrade's unpacked bundle until its last step is done
 RECORD=/var/lib/aps-conecta/installed  # what this installer added to the server (CONTEXT.md, «Installed record»)
+PAGE=/run/aps-uninstall  # the uninstall's page, while it is open (aps/uninstall/open.sh)
 MASTERCONTAINER=ghcr.io/aps-conecta/gestion-mastercontainer
 WORK_DIR=""
 
@@ -98,6 +104,44 @@ apt_install() { # <command> <package>...
 # Whether a release of ours was installed here, or began to be: its bundle or its wizard's state is there.
 held_a_release() {
   [ -f "$INSTALL_DIR/VERSION" ] || [ -f /var/lib/aps-conecta/provisionador/state.json ]
+}
+
+has_terminal() { { : < /dev/tty > /dev/tty; } 2>/dev/null; }
+
+# At the terminal, as the script itself comes on the standard input: it returns to update, and leaves on «Salir» and when
+# the terminal goes.
+menu() { # <the mastercontainer's image, or empty>
+  local installed answer
+  installed="$(cat "$INSTALL_DIR/VERSION" 2>/dev/null || true)"
+  printf '\n%s\n\n' "APS Conecta Gestión ${installed:+$installed }está instalada en este servidor." \
+    > /dev/tty
+  printf '  %s\n' "1  Actualizar" "2  Desinstalar" "3  Salir" > /dev/tty
+  while :; do
+    printf '\nElige una opción [1]: ' > /dev/tty
+    read -r answer < /dev/tty || answer=3
+    case "$answer" in
+      "" | 1) return 0 ;;
+      2) uninstall "$1" ;;
+      3) say "No se cambió nada."; exit 0 ;;
+      *) say "Escribe 1, 2 o 3." > /dev/tty ;;
+    esac
+  done
+}
+
+# Opens the uninstall's page and leaves: the questions are answered there.
+uninstall() { # <the mastercontainer's image, or empty>
+  [ "$UNINSTALL" = yes ] || die "esta versión todavía no desinstala APS Conecta Gestión. No se modificó nada."
+  case "$1" in
+    "$MASTERCONTAINER":*) ;;
+    "") held_a_release || die "no hay nada que desinstalar: este servidor no tiene APS Conecta Gestión. No se modificó nada." ;;
+    *) die "este servidor tiene otra instalación de Nextcloud All-in-One (imagen $1), que este comando no toca. No se modificó nada." ;;
+  esac
+  has_terminal || die "la desinstalación se pide en un terminal del servidor. No se modificó nada."
+  fetch_and_verify
+  mkdir "$WORK_DIR/bundle"
+  tar -xzf "$WORK_DIR/gestion-aio-$RELEASE_TAG.tar.gz" -C "$WORK_DIR/bundle"
+  bash "$WORK_DIR/bundle/uninstall/open.sh"
+  exit
 }
 
 check_host() {
@@ -272,6 +316,7 @@ need_provisionador_tools() {
 
 start_provisionador() {
   need_provisionador_tools
+  systemctl stop aps-uninstall.service >/dev/null 2>&1 || true  # an uninstall's page left open has the wizard's port
   cat > /etc/systemd/system/aps-provisionador.service <<EOF
 [Unit]
 Description=APS Conecta Gestión: Provisionador
@@ -343,6 +388,10 @@ main() {
   if [ -z "$RELEASE_TAG" ] || [ -z "$BUNDLE_SHA256" ]; then
     die "este archivo es la copia del repositorio y no trae la suma del paquete. Usa el instalador publicado en $REPO_URL/releases"
   fi
+  # an uninstall under way goes on, whatever is asked, and its open page gives another link: also with the suite gone
+  if [ -e "$PAGE/removing" ] || { [ "${1:-}" = desinstalar ] && [ -e "$PAGE/uninstall/open.sh" ]; }; then
+    exec bash "$PAGE/uninstall/open.sh"
+  fi
   if [ "${1:-}" = liberar ]; then
     [ -f "$INSTALL_DIR/command/launcher.sh" ] \
       || die "este servidor no tiene APS Conecta Gestión, o tiene una versión que todavía no libera su nombre. Si la tiene, actualízala primero:
@@ -355,6 +404,9 @@ No se modificó nada."
     if [ -z "$image" ] && held_a_release \
         && docker volume inspect nextcloud_aio_mastercontainer >/dev/null 2>&1; then volume=yes; fi
   fi
+  if [ "${1:-}" = desinstalar ]; then uninstall "$image"; fi
+  if [ "$UNINSTALL" = yes ] && { [[ "$image" == "$MASTERCONTAINER":* ]] || { [ -z "$image" ] && held_a_release; }; } \
+      && has_terminal; then menu "$image"; fi
   if [ -n "$image" ]; then
     handle_mastercontainer "$image"
     if [ ! -f "$INSTALL_DIR/provisionador/provisionador.py" ]; then

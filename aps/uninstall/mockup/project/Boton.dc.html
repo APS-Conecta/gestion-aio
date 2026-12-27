@@ -1,0 +1,66 @@
+<!doctype html>
+<!-- SPDX-FileCopyrightText: 2026 APS Conecta -->
+<!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
+<html lang="es-CL">
+<head>
+<meta charset="utf-8">
+<title>2 · Los pasos, al presionar el botón</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:wght@600;700&amp;family=Nunito+Sans:wght@400;600;700&amp;display=swap">
+<style>
+body{margin:0}
+a{color:#5315a8}a:hover{color:#7f21fe}
+</style>
+</helmet>
+<div style="font: 15px/1.5 'Nunito Sans', system-ui, -apple-system, sans-serif; color: #101828; background: #5315a8; min-height: 100vh; position: relative">
+<div aria-hidden="true">
+<header style="display: flex; align-items: center; gap: 12px; height: 50px; padding: 0 16px; color: #ffffff; background: linear-gradient(90deg, #5315a8, #7f21fe)">
+<svg viewBox="8 5 48 48" width="34" height="34" aria-hidden="true"><path d="M32 12 L45 23 M32 12 L19 23 M45 23 L38 39 M19 23 L26 39 M38 39 L26 39 M38 39 L45 51 M26 39 L19 51" fill="none" stroke="#fff" stroke-width="1.6" stroke-linecap="round" opacity=".5"></path><path d="M11 33 Q23 27 32 33 T53 30" fill="none" stroke="#f28f36" stroke-width="2" stroke-linecap="round"></path><circle cx="45" cy="23" r="2.5" fill="#fff"></circle><circle cx="19" cy="23" r="2.5" fill="#fff"></circle><circle cx="38" cy="39" r="2.3" fill="#fff"></circle><circle cx="26" cy="39" r="2.3" fill="#fff"></circle><circle cx="45" cy="51" r="2.1" fill="#fff"></circle><circle cx="19" cy="51" r="2.1" fill="#fff"></circle><path d="M32 7.2 L33.25 10.75 L36.8 12 L33.25 13.25 L32 16.8 L30.75 13.25 L27.2 12 L30.75 10.75 Z" fill="#f28f36"></path></svg><span style="flex: 1; min-width: 0; font: 700 18px/1.25 Fraunces, Georgia, serif; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">Centro de Salud Familiar Prueba APS Conecta</span>
+<span aria-label="Cuenta: admin" role="img" style="display: grid; place-items: center; width: 32px; height: 32px; border-radius: 50%; background: #ece6ff; color: #5315a8; font-weight: 700">A</span>
+</header>
+<div style="display: flex; flex-wrap: wrap; margin: 0 8px 8px; border-radius: 12px; overflow: hidden; background: #ffffff">
+<nav aria-label="Administración" style="flex: 1 0 270px; box-sizing: border-box; padding: 16px 12px; border-right: 1px solid #e2e5e9">
+<p style="margin: 0 0 6px; padding: 0 14px; font-weight: 700">Administración</p>
+<ul style="list-style: none; margin: 0; padding: 0"><li style="padding: 9px 14px; border-radius: 8px; ">Vista general</li><li style="padding: 9px 14px; border-radius: 8px; background: #ece6ff; color: #5315a8; font-weight: 700">Administración de la suite</li><li style="padding: 9px 14px; border-radius: 8px; ">Configuración básica</li><li style="padding: 9px 14px; border-radius: 8px; ">Compartir</li><li style="padding: 9px 14px; border-radius: 8px; ">Seguridad</li><li style="padding: 9px 14px; border-radius: 8px; ">Registro</li></ul>
+</nav>
+<main style="flex: 999 1 560px; min-width: 0">
+<section style="border-bottom: 1px solid #e2e5e9; padding: 26px 30px"><h2 style="font: 600 20px/1.3 Fraunces, Georgia, serif; letter-spacing: -.015em; margin: 0 0 6px">Actualizaciones</h2><p style="margin: 0 0 14px; max-width: 56rem; color: #485363">Versión instalada: v1.5.0</p><label style="display: flex; align-items: center; gap: 10px"><input type="checkbox" style="width: 18px; height: 18px; accent-color: #7f21fe">Pausar las actualizaciones automáticas</label></section>
+<section style="border-bottom: 1px solid #e2e5e9; padding: 26px 30px"><h2 style="font: 600 20px/1.3 Fraunces, Georgia, serif; letter-spacing: -.015em; margin: 0 0 6px">Ventana nocturna</h2><p style="margin: 0 0 14px; max-width: 56rem; color: #485363">Una vez al día la suite hace la copia de seguridad, se actualiza y se reinicia. Durante esa hora la suite se cierra y nadie puede usarla: elige una en que nadie trabaje.</p><label style="font-weight: 600">Hora de tu centro<br><select style="font: inherit; margin-top: 4px; padding: 6px 10px; border: 1px solid #8b93a1; border-radius: 8px; background: #ffffff"><option>02:00–03:00</option></select></label></section>
+<section style="border-bottom: 1px solid #e2e5e9; padding: 26px 30px"><h2 style="font: 600 20px/1.3 Fraunces, Georgia, serif; letter-spacing: -.015em; margin: 0 0 6px">Configuración de las aplicaciones</h2><p style="margin: 0 0 14px; max-width: 56rem; color: #485363">Cada aplicación se configura en su propia página.</p><div style="display: flex; flex-wrap: wrap; gap: 8px"><span style="display: inline-block; font: 600 15px 'Nunito Sans', system-ui, -apple-system, sans-serif; padding: 6px 16px; border-radius: 8px; border: 0; text-decoration: none; cursor: pointer; background: #ece6ff; color: #5315a8">Estadística</span><span style="display: inline-block; font: 600 15px 'Nunito Sans', system-ui, -apple-system, sans-serif; padding: 6px 16px; border-radius: 8px; border: 0; text-decoration: none; cursor: pointer; background: #ece6ff; color: #5315a8">IA</span><span style="display: inline-block; font: 600 15px 'Nunito Sans', system-ui, -apple-system, sans-serif; padding: 6px 16px; border-radius: 8px; border: 0; text-decoration: none; cursor: pointer; background: #ece6ff; color: #5315a8">Recursos Humanos</span><span style="display: inline-block; font: 600 15px 'Nunito Sans', system-ui, -apple-system, sans-serif; padding: 6px 16px; border-radius: 8px; border: 0; text-decoration: none; cursor: pointer; background: #ece6ff; color: #5315a8">Territorio</span><span style="display: inline-block; font: 600 15px 'Nunito Sans', system-ui, -apple-system, sans-serif; padding: 6px 16px; border-radius: 8px; border: 0; text-decoration: none; cursor: pointer; background: #ece6ff; color: #5315a8">Tótem</span></div></section>
+<section style="border-bottom: 1px solid #e2e5e9; padding: 26px 30px"><h2 style="font: 600 20px/1.3 Fraunces, Georgia, serif; letter-spacing: -.015em; margin: 0 0 6px">Historial</h2><p style="margin: 0 0 14px; max-width: 56rem; color: #485363">Las actualizaciones de la suite y los últimos cambios hechos en esta página.</p><ul style="list-style: none; margin: 0; padding: 0"><li style="padding: 8px 0; border-bottom: 1px solid #e2e5e9">La suite se actualizó a v1.5.0.<div style="color: #485363">Hoy, 02:41 · Sistema</div></li><li style="padding: 8px 0; border-bottom: 1px solid #e2e5e9">La ventana nocturna empieza a las 02:00.<div style="color: #485363">18 de diciembre, 09:12 · admin</div></li></ul></section>
+<section style="padding: 26px 30px"><h2 style="font: 600 20px/1.3 Fraunces, Georgia, serif; letter-spacing: -.015em; margin: 0 0 6px">Desinstalar la suite</h2><p style="margin: 0 0 14px; max-width: 56rem; color: #485363">Quita APS Conecta Gestión de este servidor. Se hace en el servidor mismo: el botón muestra los pasos y no elimina nada.</p><span style="display: inline-block; font: 600 15px 'Nunito Sans', system-ui, -apple-system, sans-serif; padding: 6px 16px; border-radius: 8px; border: 0; text-decoration: none; cursor: pointer; background: #ece6ff; color: #5315a8">Desinstalar la suite</span></section>
+</main>
+</div>
+</div>
+<div style="position: absolute; inset: 0; box-sizing: border-box; padding: 90px 16px 16px; background: rgba(0, 0, 0, .5)">
+<div role="dialog" aria-labelledby="dialogo" style="box-sizing: border-box; max-width: 660px; margin: 0 auto; padding: 26px 30px; border-radius: 12px; background: #ffffff; box-shadow: 0 8px 40px rgba(0, 0, 0, .3)">
+<h2 id="dialogo" style="font: 600 22px/1.3 Fraunces, Georgia, serif; letter-spacing: -.015em; margin: 0 0 6px">Desinstalar la suite</h2>
+<p style="margin: 0 0 18px; color: #485363">Se hace en el servidor, con una cuenta que pueda usar sudo. Aquí no se elimina nada.</p>
+<ol style="list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 16px">
+<li style="display: flex; gap: 12px"><span style="flex: none; display: grid; place-items: center; width: 26px; height: 26px; border-radius: 50%; background: #ece6ff; color: #5315a8; font-weight: 700">1</span><div style="flex: 1; min-width: 0"><strong>Avisa al personal.</strong> La suite se cierra para todos apenas empieza la desinstalación, y la dirección del centro deja de existir.</div></li>
+<li style="display: flex; gap: 12px"><span style="flex: none; display: grid; place-items: center; width: 26px; height: 26px; border-radius: 50%; background: #ece6ff; color: #5315a8; font-weight: 700">2</span><div style="flex: 1; min-width: 0"><strong>Ejecuta este comando en el servidor:</strong><code style="display: block; margin-top: 8px; padding: 12px 14px; border-radius: 8px; background: #f1f2f4; font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 14px; overflow-wrap: anywhere">sudo aps-conecta desinstalar</code></div></li>
+<li style="display: flex; gap: 12px"><span style="flex: none; display: grid; place-items: center; width: 26px; height: 26px; border-radius: 50%; background: #ece6ff; color: #5315a8; font-weight: 700">3</span><div style="flex: 1; min-width: 0"><strong>Abre el enlace que aparece.</strong> Una página te pregunta qué conservar, te pide confirmar y muestra el avance.</div></li>
+</ol>
+<p style="margin: 20px 0 0; padding: 12px 14px; border-radius: 8px; background: #faf8fe; border: 1px solid #e2e5e9">Última copia de seguridad: hoy a las 02:24, sin errores.<br>Ten a mano la hoja de recuperación si piensas volver a instalar la suite con sus datos.</p>
+<div style="display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 22px">
+<a href="Main.dc.html" style="display: inline-block; font: 600 15px 'Nunito Sans', system-ui, -apple-system, sans-serif; padding: 6px 16px; border-radius: 8px; border: 0; text-decoration: none; cursor: pointer; background: #ece6ff; color: #5315a8">Cerrar</a>
+<button type="button" onClick="{{ copy }}" style="display: inline-block; font: 600 15px 'Nunito Sans', system-ui, -apple-system, sans-serif; padding: 6px 16px; border-radius: 8px; border: 0; text-decoration: none; cursor: pointer; background: #7f21fe; color: #ffffff">{{ label }}</button>
+</div>
+</div>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview": {"width": 1280, "height": 962}}'>
+class Component extends DCLogic {
+state = {"copied": false};
+renderVals() {
+return { label: this.state.copied ? 'Comando copiado' : 'Copiar el comando', copy: () => this.setState({ copied: true }) };
+}
+}
+</script>
+</body>
+</html>

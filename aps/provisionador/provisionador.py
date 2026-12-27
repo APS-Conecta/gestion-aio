@@ -27,22 +27,12 @@ then the passwords file, and closes: the link and every session stop working, an
 import argparse
 import base64
 import contextlib
-import fcntl
-import hashlib
-import hmac
-import http.cookies
-import json
 import math
 import os
-import shutil
-import socket
-import ssl
-import subprocess
 import sys
 import threading
 import time
 import traceback
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from types import SimpleNamespace
 from typing import ClassVar
@@ -51,11 +41,12 @@ from urllib.parse import parse_qs
 import apps
 import copies
 import disks
+import page
 import recovery
 import runner
 import spreadsheet
 import teams
-import tunnel
+from page import PORT, State, lan_ip
 from steps import backups as steps_backups
 from steps import components, local_ai, passwords, people, start, storage
 from suite import RemoteRefusal, Restored, Suite, Taken, Unreachable
@@ -64,43 +55,18 @@ import brand
 import deis
 
 HERE = Path(__file__).resolve().parent
-CONTENT_TYPES = {
-    ".html": "text/html; charset=utf-8",
-    ".css": "text/css; charset=utf-8",
-    ".js": "text/javascript; charset=utf-8",
-    ".woff2": "font/woff2",
-}
-# The page and what it loads, by name, with the brand token file and its fonts: no request path is ever joined to a
-# directory.
-STATIC = {
-    f"/{p.name}": p
-    for d in (HERE / "www", brand.FOLDER)
-    for p in d.iterdir()
-    if p.suffix in CONTENT_TYPES
-}
-STATIC["/"] = HERE / "www" / "index.html"
 # connect-src: the browser-side check that this computer opens the suite at its name.
 CSP = (
     "default-src 'self'; img-src 'self' data: https://tile.openstreetmap.org; "
     "connect-src 'self' https://*.gestion.apsconecta.cl; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
 )
+COOKIE = "__Host-session"
 STATE_DIR = Path("/var/lib/aps-conecta/provisionador")
 SERVICES = (
     HERE.parent / "services.json"
 )  # the release's name service and ACME directory
 VERSION = HERE.parent / "VERSION"  # the release's tag
-PORT = (
-    8081  # clear of AIO's 80, 8080 and 8443 and the suite's 443 (Talk's TURN included)
-)
-COOKIE = "__Host-session"
-MAX_BODY = 1024 * 1024 * 4 // 3  # a people spreadsheet of about 8,000 people, in base64
 
-NOT_JSON = "La solicitud no es JSON válido."
-NO_SESSION = "Abre el enlace que mostró el comando de instalación."
-LINK_REFUSED = (
-    "Este enlace ya se usó o fue reemplazado. Para obtener uno nuevo, vuelve a ejecutar el "
-    "comando de instalación en el servidor."
-)
 NO_CENTRE = "Elige primero el centro en «Centro»."
 NO_TEAMS = (
     "Guarda primero los equipos en «Equipos»: la planilla trae sus cuentas de cargo."
@@ -242,110 +208,6 @@ def reopen(s, before):
         runner.set_status(s["install"], "people", "failed", [people.CHANGED])
 
 
-def digest(value):
-    return hashlib.sha256(value.encode()).hexdigest()
-
-
-def json_object(data):
-    """`data` as a JSON object, or None when it is not one."""
-    try:
-        body = json.loads(data)
-    except (ValueError, RecursionError):
-        return None
-    return body if isinstance(body, dict) else None
-
-
-def known(session, hashes):
-    return bool(session) and any(
-        hmac.compare_digest(digest(session), h) for h in hashes
-    )
-
-
-def random_code():
-    """256 random bits, URL-safe: the link's secret and the session cookie."""
-    return base64.urlsafe_b64encode(os.urandom(32)).rstrip(b"=").decode()
-
-
-def fingerprint(pem):
-    """A certificate's SHA-256 fingerprint, AA:BB:…, as browsers show it."""
-    h = hashlib.sha256(ssl.PEM_cert_to_DER_cert(pem)).hexdigest().upper()
-    return ":".join(h[i : i + 2] for i in range(0, len(h), 2))
-
-
-def lan_ip():
-    """The address other machines on the network reach this server by: the default route's source."""
-    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
-        try:
-            s.connect(("192.0.2.1", 9))  # TEST-NET-1: a route lookup, no packet is sent
-            return s.getsockname()[0]
-        except OSError:
-            return "127.0.0.1"
-
-
-class State:
-    """The wizard's state: one JSON file, replaced whole under a lock that `serve` and `link` share."""
-
-    def __init__(self, directory):
-        self.dir = Path(directory)
-        self.dir.mkdir(mode=0o700, parents=True, exist_ok=True)
-        os.chmod(self.dir, 0o700)
-        self.path = self.dir / "state.json"
-
-    def read(self):
-        try:
-            return json.loads(self.path.read_text(encoding="utf-8"))
-        except FileNotFoundError:
-            return {}
-
-    @contextlib.contextmanager
-    def change(self):
-        with open(self.dir / "state.lock", "w", encoding="utf-8") as lock:
-            fcntl.flock(lock, fcntl.LOCK_EX)
-            data = self.read()
-            yield data
-            tmp = self.path.with_suffix(".tmp")
-            tmp.write_text(
-                json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8"
-            )
-            os.replace(tmp, self.path)
-
-
-def certificate(directory, host):
-    """The wizard's temporary self-signed certificate, naming the address the link uses. It is made on
-    the first start and kept, so a browser that accepted it still trusts the wizard after a restart.
-    Returns the server's TLS context and the certificate's fingerprint."""
-    crt, key = directory / "tls.crt", directory / "tls.key"
-    if not (crt.exists() and key.exists()):
-        names = dict.fromkeys(["127.0.0.1", lan_ip() if host == "0.0.0.0" else host])
-        subprocess.run(
-            [
-                "openssl",
-                "req",
-                "-x509",
-                "-newkey",
-                "ec",
-                "-pkeyopt",
-                "ec_paramgen_curve:P-256",
-                "-nodes",
-                "-days",
-                "365",
-                "-subj",
-                "/O=APS Conecta/CN=APS Conecta Gestion",
-                "-addext",
-                "subjectAltName=" + ",".join(f"IP:{n}" for n in names),
-                "-keyout",
-                str(key),
-                "-out",
-                str(crt),
-            ],
-            check=True,
-            capture_output=True,
-        )
-    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-    context.load_cert_chain(crt, key)
-    return context, fingerprint(crt.read_text(encoding="ascii"))
-
-
 def stored_files(state):
     """The files disk the operator chose on «Almacenamiento», by its id, or None."""
     return state.get("storage", {}).get("files")
@@ -388,27 +250,34 @@ def sheet_pending(state):
     return state.get("sheet_pending", False)
 
 
-class Provisionador:
+class Provisionador(page.Page):
+    # The page and what it loads, by name, with the brand token file and its fonts.
+    STATIC: ClassVar[dict] = {
+        **page.static(HERE / "www", brand.FOLDER),
+        "/": HERE / "www" / "index.html",
+    }
+    CSP = CSP
+    COOKIE = COOKIE
+    NO_SESSION = "Abre el enlace que mostró el comando de instalación."
+    LINK_REFUSED = (
+        "Este enlace ya se usó o fue reemplazado. Para obtener uno nuevo, vuelve a ejecutar el "
+        "comando de instalación en el servidor."
+    )
+
     def __init__(self, state_dir, register, suite):
-        self.state = State(state_dir)
+        super().__init__(state_dir)
         self.register = deis.Register(register)
         self.slugs = deis.slugs(self.register.every)
         self.suite = suite
-        self.fingerprint = None
         self.install_lock = threading.Lock()
         # held while the wizard looks at copies or restores one
         self.copies_lock = threading.Lock()
         self.worker = None  # the install running in the background, if any
-        self.closed = False  # set by the answer that closes the wizard
 
     def server(self, address=("0.0.0.0", PORT)):
-        """Bind the wizard, make its certificate and record where it answers, for `link`."""
-        httpd = Server(address, Handler)
-        httpd.app = self
-        host, port = httpd.server_address[:2]
-        httpd.tls, self.fingerprint = certificate(self.state.dir, host)
+        """Bind the wizard and go on with what an earlier run of it left."""
+        httpd = self.bind(address)
         with self.state.change() as s:
-            s["server"] = {"host": host, "port": port, "fingerprint": self.fingerprint}
             if install := s.get("install"):
                 runner.match_steps(install)
             if s.get("restore", {}).get("status") == "running":
@@ -427,30 +296,6 @@ class Provisionador:
                 }
             )
         return httpd
-
-    def has_session(self, session):
-        return known(session, self.state.read().get("sessions", []))
-
-    def open_session(self, session, body):
-        """POST /api/session {"link": <the link's secret>}: a link that matches is spent, whoever opens
-        it. A browser that already has a session keeps it; otherwise the link opens a new one. Returns
-        the new session, if any."""
-        code = body.get("link")
-        with self.state.change() as s:
-            matches = (
-                isinstance(code, str)
-                and s.get("link")
-                and hmac.compare_digest(digest(code), s["link"])
-            )
-            if matches:
-                s["link"] = None
-            if known(session, s.get("sessions", [])):
-                return 200, {"ok": True}, None
-            if not matches:
-                return 401, {"error": LINK_REFUSED}, None
-            new_session = random_code()
-            s["sessions"] = s.get("sessions", []) + [digest(new_session)]
-        return 200, {"ok": True}, new_session
 
     def name(self, code):
         """The establishment's name: its slug from the slug table under the name service's suffix."""
@@ -1346,140 +1191,6 @@ class Provisionador:
             return 503, {"error": str(outage)}
 
 
-class Server(ThreadingHTTPServer):
-    daemon_threads = True
-    app = None
-    tls = None
-
-    def finish_request(self, request, client_address):
-        request.settimeout(30)
-        try:
-            with self.tls.wrap_socket(request, server_side=True) as conn:
-                super().finish_request(conn, client_address)
-        except OSError:
-            pass  # a refused certificate or a dropped connection: nothing for the operator
-
-
-class Handler(BaseHTTPRequestHandler):
-    protocol_version = "HTTP/1.1"
-    timeout = 30
-    server_version = "Provisionador"
-    sys_version = ""
-
-    def log_message(self, format, *args):
-        pass  # no request lines: the journal carries no link and no session
-
-    def do_GET(self):
-        self.dispatch("GET")
-
-    def do_POST(self):
-        self.dispatch("POST")
-
-    def dispatch(self, method):
-        app = self.server.app
-        path, _, query = self.path.partition("?")
-        if method == "GET" and not path.startswith("/api/"):
-            return self.send_static(path)
-        body = {}
-        if method == "POST":
-            try:
-                data = self.read_body()
-            except ValueError:
-                self.close_connection = (
-                    True  # an unread body must not be taken for the next request
-                )
-                return self.send_json(400, {"error": NOT_JSON})
-            if self.headers.get_content_type() != "application/json":
-                # Only JSON: another origin (AIO's pages on this host share the cookie) would need a
-                # preflight, and none is ever approved.
-                return self.send_json(
-                    415, {"error": "La solicitud debe enviarse en formato JSON."}
-                )
-            body = json_object(data)
-            if body is None:
-                return self.send_json(400, {"error": NOT_JSON})
-        session, new_session = self.session(), None
-        if (method, path) == ("POST", "/api/session"):
-            status, answer, new_session = app.open_session(session, body)
-        elif not app.has_session(session):
-            status, answer = 401, {"error": NO_SESSION}
-        else:
-            status, answer = app.call(method, path, query, body)
-        cookie = (
-            f"{COOKIE}={new_session}; Path=/; Secure; HttpOnly; SameSite=Strict"
-            if new_session
-            else None
-        )
-        self.send_json(status, answer, cookie)
-        if app.closed:
-            threading.Thread(
-                target=self.server.shutdown, daemon=True
-            ).start()  # the closing answer is sent
-
-    def session(self):
-        try:
-            cookie = http.cookies.SimpleCookie(self.headers.get("Cookie", ""))
-        except http.cookies.CookieError:
-            return None
-        return cookie[COOKIE].value if COOKIE in cookie else None
-
-    def read_body(self):
-        """The whole body, so a refused request leaves the connection in step for the next one."""
-        length = int(self.headers.get("Content-Length") or 0)
-        if not 0 < length <= MAX_BODY:
-            raise ValueError("body size")
-        return self.rfile.read(length)
-
-    def send_static(self, path):
-        file = STATIC.get(path)
-        if file is None:
-            return self.send_json(404, {"error": "No encontrado."})
-        self.send(
-            200,
-            CONTENT_TYPES[file.suffix],
-            file.read_bytes(),
-            {"Content-Security-Policy": CSP},
-        )
-
-    def send_json(self, status, answer, cookie=None):
-        data = (json.dumps(answer, ensure_ascii=False) + "\n").encode()
-        headers = {"Cache-Control": "no-store"}
-        if cookie:
-            headers["Set-Cookie"] = cookie
-        self.send(status, "application/json; charset=utf-8", data, headers)
-
-    def send(self, status, content_type, data, headers):
-        self.send_response(status)
-        self.send_header("Content-Type", content_type)
-        self.send_header("Content-Length", str(len(data)))
-        self.send_header("X-Content-Type-Options", "nosniff")
-        for name, value in headers.items():
-            self.send_header(name, value)
-        self.end_headers()
-        self.wfile.write(data)
-
-
-def running_server(state, timeout=60):
-    """The record of the wizard that answers now, waiting for it to start."""
-    deadline = time.monotonic() + timeout
-    while True:
-        server = state.read().get("server")
-        if server:
-            host = "127.0.0.1" if server["host"] == "0.0.0.0" else server["host"]
-            try:
-                ssl.get_server_certificate((host, server["port"]), timeout=5)
-                return state.read()[
-                    "server"
-                ]  # read again: the record of the server that answered
-            except OSError:
-                pass
-        if time.monotonic() > deadline:
-            raise SystemExit(
-                "El Provisionador no responde. Revisa su registro con: journalctl -u aps-provisionador"
-            )
-        time.sleep(0.5)
-
-
 def closed(state):
     """Once the wizard closed at «Listo», what the console says instead of a link."""
     data = state.read()
@@ -1493,29 +1204,11 @@ def print_link(state_dir):
     if done := closed(state):
         print(done)
         return
-    server = running_server(state)
-    code = random_code()
-    with state.change() as s:
-        s["link"] = digest(code)
-    host = lan_ip() if server["host"] == "0.0.0.0" else server["host"]
-    url = f"https://{host}:{server['port']}/#{code}"
-    print(
-        "Abre este enlace en un computador o teléfono conectado a la red del establecimiento:\n"
-    )
-    print(f"    {url}\n", flush=True)
-    if shutil.which("qrencode"):
-        subprocess.run(
-            ["qrencode", "-t", "ANSIUTF8", "-m", "2"], input=url.encode(), check=False
-        )
-    print()
-    print(tunnel.recipe(server["port"], f"/#{code}"))
-    print(
-        "El navegador advertirá que la conexión no es privada: el Provisionador usa un certificado propio"
-    )
-    print("y temporal. Continúa solo si la huella SHA-256 del certificado es:\n")
-    print(f"    {server['fingerprint']}\n")
-    print(
-        "El enlace sirve una sola vez. Para obtener uno nuevo, vuelve a ejecutar el comando de instalación."
+    page.print_link(
+        state,
+        "el Provisionador",
+        "el comando de instalación",
+        "El Provisionador no responde. Revisa su registro con: journalctl -u aps-provisionador",
     )
 
 

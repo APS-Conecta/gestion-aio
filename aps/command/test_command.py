@@ -11,6 +11,7 @@ import contextlib
 import fcntl
 import http.client
 import http.server
+import inspect
 import json
 import os
 import re
@@ -32,10 +33,10 @@ COMMAND = Path(__file__).resolve().parent
 PROVISIONADOR = COMMAND.parent / "provisionador"
 REPO = COMMAND.parents[1]
 MASTERCONTAINER = REPO / "Containers/mastercontainer"
-sys.path[:0] = [str(PROVISIONADOR)]
+sys.path[:0] = [str(PROVISIONADOR), str(REPO / "aps/gates")]
+import page as one_time_page
 import tunnel
-
-import provisionador
+from terminal import run_at_terminal
 
 MASTER = "nextcloud-aio-mastercontainer"
 NEXTCLOUD = "nextcloud-aio-nextcloud"
@@ -43,8 +44,19 @@ NIGHT = "la copia de seguridad y la actualización nocturnas"  # as whoever asks
 SUITE = ["nextcloud-aio-apache", NEXTCLOUD]
 CRON = "php /var/www/docker-aio/php/src/Cron/"
 
+
+def write_server(path, server):
+    """The server's file, whole at every moment for whoever reads it meanwhile. The fakes carry this function's text."""
+    new = f"{path}.{os.getpid()}"
+    with open(new, "w") as file:
+        json.dump(server, file)
+    os.replace(new, path)
+
+
+WRITE_SERVER = inspect.getsource(write_server)
 FAKE = """#!{python} -IS
 import fcntl, json, os, signal, subprocess, sys, time
+{write_server}
 path = os.environ["SERVER"]
 name, args = os.path.basename(sys.argv[0]), sys.argv[1:]
 real = os.environ["PATH"].split(":", 1)[1]
@@ -54,7 +66,7 @@ if name == "php" and not args[0].endswith(("facts.php", "Containers.php")):  # b
 server = json.load(open(path))
 call = " ".join([name, *args])
 def power_cut():
-    json.dump(server | {{"cut": None}}, open(path, "w"))
+    write_server(path, server | {{"cut": None}})
     os.killpg(0, signal.SIGKILL)
 server["calls"].append(call)
 out, code = "", 0
@@ -81,7 +93,7 @@ elif name == "curl" and "--unix-socket" in args:  # Docker makes the container t
     containers[args[-1].split("name=")[1]] = "created "
     server["returning"] = server["tags"][made["Image"]]
 elif "page" in server and (name == "curl" or name == "docker" and "aps-conecta-page" in " ".join(args)):
-    json.dump(server, open(path, "w"))
+    write_server(path, server)
     os.environ["PATH"] = real
     args = [a.replace("aps-conecta-page", server["page"]["name"]) for a in args]
     if args[0] == "create":  # the image's Caddy and its configuration, without the rest of the image
@@ -130,7 +142,7 @@ elif name == "docker":
                 server["data"] = server["copies"][wanted]
     elif args[0] == "run" and "nextcloud_aio_mastercontainer:/mnt/docker-aio-config" in args:
         os.environ["PATH"] = real
-        json.dump(server, open(path, "w"))
+        write_server(path, server)
         script = args[args.index("-c") + 1].replace("/suite-back.sh", os.environ["SUITE_BACK"])
         script = script.replace("/release-before.sh", os.environ["RELEASE_BEFORE"])
         sys.exit(subprocess.run(["bash", "-c", script, *args[args.index("-c") + 2 :]]).returncode)
@@ -145,7 +157,7 @@ elif name == "docker":
     elif args[0] == "rename":
         containers[args[2]], server["master_image"] = containers.pop(args[1]), server["returning"]
     elif args[0] == "exec" and "--interactive" in args and "take_suite" in args[-1]:  # who holds the suite's lock
-        json.dump(server, open(path, "w"))
+        write_server(path, server)
         inside = args[args.index("nextcloud-aio-mastercontainer") + 1 :]
         os.execvp(inside[0], [a.replace("/suite-back.sh", os.environ["SUITE_BACK"]) for a in inside])
     elif args[0] == "ps":
@@ -182,7 +194,7 @@ elif name == "docker":
     elif args[0] == "run" and "aps-conecta-disk" in args:
         asked = args[args.index("-c") + 4 :]  # after on-server.sh's own script and the name of the one it runs
         containers.update(server.get("starts_with", {{}}).get(asked[0], {{}}))
-        json.dump(server, open(path, "w"))
+        write_server(path, server)
         if server.get("run_fails") == asked[0]:
             sys.exit(125)
         disk = [sys.executable, "-I", "-B", os.environ["DISK_PY"], *asked]
@@ -252,10 +264,17 @@ elif name == "docker":
         if "StopContainers.php" in args[-1] and server.get("others_start"):
             others = open(os.environ["SUITE_BACK"])
             fcntl.flock(others, fcntl.LOCK_EX)
-        json.dump(server, open(path, "w"))
+        write_server(path, server)
         inside = [a.replace("/suite-back.sh", os.environ["SUITE_BACK"]) for a in args[args.index("nextcloud-aio-mastercontainer") + 1 :]]
         code = subprocess.run(inside).returncode
         server = json.load(open(path))
+    elif args[0] == "container" and args[3] == "{{{{.Config.Image}}}}":
+        ours = "ghcr.io/aps-conecta/gestion-mastercontainer:stable"
+        out, code = (server.get("runs", ours), 0) if MASTER in containers else ("", 1)
+    elif args[0] == "run" and args[args.index("--entrypoint") + 1] == "tar":  # what the image ships in /aps
+        write_server(path, server)
+        os.environ["PATH"] = real
+        os.execvp("tar", ["tar", *args[args.index("-C") :]])
     elif args[0] == "container":
         out, code = (server["master_image"], 0) if MASTER in containers else ("", 1)
     elif args[:2] == ["image", "ls"]:
@@ -265,10 +284,10 @@ elif name == "docker":
     elif args[:2] == ["image", "inspect"] and args[2] != "-f":
         code = 1 if server.get("image_gone") in args else 0
     elif args[:2] == ["image", "inspect"]:
-        out = "v1.2.3"
+        out = server.get("version", "v1.2.3")
     elif args[0] != "run":
         out, code = f"fake: unexpected call: {{args}}", 99
-json.dump(server, open(path, "w"))
+write_server(path, server)
 if out:
     print(out)
 sys.exit(code)
@@ -278,6 +297,7 @@ sys.exit(code)
 # A mounted filesystem's files are copied to where it is mounted, and gone once it is unmounted.
 FAKE_DISKS = """#!{python} -IS
 import json, os, shutil, sys
+{write_server}
 path = os.environ["SERVER"]
 server = json.load(open(path))
 name, args = os.path.basename(sys.argv[0]), sys.argv[1:]
@@ -329,7 +349,7 @@ elif name == "umount":
     for one in held.values():
         if one["mountpoint"] == args[0]:
             one["mountpoint"] = None
-json.dump(server, open(path, "w"))
+write_server(path, server)
 if out:
     print(out)
 sys.exit(code)
@@ -374,7 +394,9 @@ class Case(unittest.TestCase):
         self.dir = Path(self.enterContext(tempfile.TemporaryDirectory()))
         (self.dir / "bin").mkdir()
         for name in ("docker", "php", "curl", "df", "getent", "id"):
-            (self.dir / "bin" / name).write_text(FAKE.format(python=sys.executable))
+            (self.dir / "bin" / name).write_text(
+                FAKE.format(python=sys.executable, write_server=WRITE_SERVER)
+            )
             (self.dir / "bin" / name).chmod(0o755)
         (self.dir / "bin" / "sleep").write_text("#!/bin/sh\n")
         (self.dir / "bin" / "sleep").chmod(0o755)
@@ -418,28 +440,31 @@ class Case(unittest.TestCase):
         path.write_text(text, encoding="utf-8")
         return path
 
+    typed = None  # what somebody types at the server's terminal; None without one
+
     def run_script(self, path, answer="", args=()):
         """The exit code, the output, and what changed or started on the fake server."""
         self.server["calls"] = []
-        (self.dir / "server.json").write_text(json.dumps(self.server))
-        r = subprocess.run(
-            [shutil.which("bash"), str(path), *args],
-            input=answer,
-            capture_output=True,
-            check=False,
-            encoding="utf-8",
-            start_new_session=True,  # a power cut ends it all, and not the tests
-            env={
-                "PATH": f"{self.dir / 'bin'}:{os.environ['PATH']}",
-                "SERVER": str(self.dir / "server.json"),
-                "APS_VERSION": "v1.2.3",
-                "DISK_PY": str(self.dir / "driver.py"),
-                "SUITE_BACK": str(self.dir / "suite-back.sh"),
-                "RELEASE_BEFORE": str(self.dir / "release-before.sh"),
-                "CONFIG": str(self.dir),
-                "BOOT_LOG": str(self.dir / "boot.log"),
-                "PYTHONIOENCODING": "utf-8",
-            },
+        write_server(self.dir / "server.json", self.server)
+        r, self.shown = (
+            run_at_terminal(  # and a power cut ends its session, not the tests
+                self.typed,
+                [shutil.which("bash"), str(path), *args],
+                input=answer,
+                capture_output=True,
+                encoding="utf-8",
+                env={
+                    "PATH": f"{self.dir / 'bin'}:{os.environ['PATH']}",
+                    "SERVER": str(self.dir / "server.json"),
+                    "APS_VERSION": self.server.get("version", "v1.2.3"),
+                    "DISK_PY": str(self.dir / "driver.py"),
+                    "SUITE_BACK": str(self.dir / "suite-back.sh"),
+                    "RELEASE_BEFORE": str(self.dir / "release-before.sh"),
+                    "CONFIG": str(self.dir),
+                    "BOOT_LOG": str(self.dir / "boot.log"),
+                    "PYTHONIOENCODING": "utf-8",
+                },
+            )
         )
         self.server = json.loads((self.dir / "server.json").read_text())
         changes = [
@@ -468,6 +493,7 @@ class Case(unittest.TestCase):
                 ),
                 ("\nsource /aps/go-back.sh\n", f"\nsource {COMMAND}/go-back.sh\n"),
                 (" /aps/on-server.sh ", f" {COMMAND}/on-server.sh "),
+                (" /aps/uninstall/", f" {COMMAND.parent}/uninstall/"),
                 *replaced,
             ),
         )
@@ -1386,7 +1412,7 @@ class Disks(Case):
         super().setUp()
         for tool in DISK_TOOLS:
             (self.dir / "bin" / tool).write_text(
-                FAKE_DISKS.format(python=sys.executable)
+                FAKE_DISKS.format(python=sys.executable, write_server=WRITE_SERVER)
             )
             (self.dir / "bin" / tool).chmod(0o755)
         folders = {
@@ -1631,11 +1657,12 @@ class Disk(Disks):
         self.driver = getattr(self, "driver", (self.dir / "driver.py").read_text())
         (self.dir / "driver.py").write_text(
             f"""import json, os, sys
+{WRITE_SERVER}
 server = json.load(open(os.environ["SERVER"]))
 if sys.argv[1] == {command!r}:
     disk = server["disks"][-1]
     {change}
-    json.dump(server, open(os.environ["SERVER"], "w"))
+    write_server(os.environ["SERVER"], server)
 {self.driver}"""
         )
 
@@ -1803,13 +1830,17 @@ if sys.argv[1] == {command!r}:
             listed=False,
         )
 
-    def test_the_image_carries_every_file_the_disks_part_needs(self):
+    def test_the_image_carries_every_file_that_runs_on_the_server_needs(self):
         dockerfile = MASTERCONTAINER / "Dockerfile"
         for copied in re.findall(
-            r"^COPY (?:--\S+ )?(aps/.+)$", dockerfile.read_text(), re.MULTILINE
+            r"^COPY (?:--\S+ )*(aps/.+)$", dockerfile.read_text(), re.MULTILINE
         ):
             *files, folder = copied.split()
             for file in files:
+                if (REPO / file).is_dir():  # what is in it goes
+                    into = self.dir / "image" / folder.strip("/")
+                    shutil.copytree(REPO / file, into, dirs_exist_ok=True)
+                    continue
                 target = self.dir / "image" / folder.strip("/") / Path(file).name
                 target.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy(REPO / file, target)
@@ -1819,8 +1850,12 @@ if sys.argv[1] == {command!r}:
             self.assertTrue((self.dir / "image" / used.strip("/")).is_file(), used)
         self.assertTrue((self.dir / "image/aps/on-server.sh").is_file())
         scripts = [
-            str(self.dir / "image/aps/command" / script)
-            for script in ("disk.py", "destination.py")
+            str(self.dir / "image/aps" / script)
+            for script in (
+                "command/disk.py",
+                "command/destination.py",
+                "uninstall/uninstall.py",
+            )
         ]
         load = f"import runpy; [runpy.run_path(script) for script in {scripts!r}]"
         loaded = subprocess.run(
@@ -2220,7 +2255,7 @@ class Page(Case):
         self.assertIn("30 minutos", out)
         (address,) = links.keys() - {"cesfam.example", "localhost"}
         served = ssl.get_server_certificate((address, link.port))
-        self.assertIn(provisionador.fingerprint(served), out)
+        self.assertIn(one_time_page.fingerprint(served), out)
 
     def test_it_opens_with_the_suite_stopped_and_during_a_night_and_touches_neither(
         self,
@@ -2397,8 +2432,110 @@ class Launcher(Case):
         python = self.dir / "bin/python3"
         python.write_text('#!/bin/sh\necho "python3 $*"\n')
         python.chmod(0o755)
-        installed = (("=/opt/aps-conecta/gestion/", f"={self.dir}/gestion/"),)
-        return self.run_script(self.script("launcher.sh", installed), args=args)
+        replaced = (
+            ("=/opt/aps-conecta/gestion/", f"={self.dir}/gestion/"),
+            (" /run/aps-conecta.", f" {self.dir}/copy."),
+            (" -C /aps ", f" -C {self.dir}/aps "),
+            ("PAGE=/run/aps-uninstall ", f"PAGE={self.dir}/page "),
+        )
+        return self.run_script(self.script("launcher.sh", replaced), args=args)
+
+    TEST_BUILD = "v0.0.0-ci.1"
+
+    def ship(self, version):
+        """The server's image is this build, with the uninstall, and somebody is at the terminal."""
+        self.server["version"], self.typed = version, ""
+        for folder in ("brand", "provisionador", "uninstall"):
+            (self.dir / "aps" / folder).mkdir(parents=True)
+        offered = COMMAND.parent / "uninstall/offered.sh"
+        shutil.copy(offered, self.dir / "aps/uninstall")
+        opens = self.dir / "aps/uninstall/open.sh"
+        opens.write_text('echo "opened from $0"\n')
+
+    def assert_nothing_opened(self, out):
+        self.assertNotIn("opened from", out)
+        self.assertEqual(list(self.dir.glob("copy.*")), [])
+
+    def test_desinstalar_opens_the_page_from_a_copy_of_what_the_servers_image_ships(
+        self,
+    ):
+        self.ship(self.TEST_BUILD)
+        self.server["containers"][MASTER] = "exited "
+        code, out, (copied,) = self.launch("desinstalar")
+        self.assertEqual(code, 0, out)
+        self.assertRegex(
+            out, rf"^opened from {self.dir}/copy\.\w+/uninstall/open\.sh\n$"
+        )
+        self.assertEqual(list(self.dir.glob("copy.*")), [])
+        for rule in ("--pull never", "--network none", "--log-driver none"):
+            self.assertIn(rule, copied)
+        self.assertIn(" sha256:running -C ", copied)
+
+    def test_while_the_suite_is_removed_every_action_gives_a_link_to_the_page(self):
+        page = self.dir / "page/uninstall"
+        page.mkdir(parents=True)
+        (page / "open.sh").write_text('echo "opened from $0"\n')
+        (self.dir / "page/removing").touch()
+        for action in ((), ("desinstalar",), ("liberar",)):
+            code, out, changes = self.launch(*action)
+            self.assertEqual((code, changes), (0, []), out)
+            self.assertEqual(out, f"opened from {page}/open.sh\n")
+
+    def test_desinstalar_without_a_terminal_is_refused(self):
+        self.ship(self.TEST_BUILD)
+        self.typed = None
+        code, out, _changes = self.launch("desinstalar")
+        self.assertEqual(code, 1, out)
+        self.assertIn("se pide en un terminal del servidor", out)
+        self.assertIn("No se cambió nada.", out)
+        self.assert_nothing_opened(out)
+
+    def test_desinstalar_leaves_another_aio_alone(self):
+        self.ship(self.TEST_BUILD)
+        self.server["runs"] = "nextcloud/all-in-one:latest"
+        code, out, changes = self.launch("desinstalar")
+        self.assertEqual((code, changes), (1, []), out)
+        self.assertIn("(imagen nextcloud/all-in-one:latest)", out)
+        self.assertIn("No se cambió nada.", out)
+        self.assert_nothing_opened(out)
+
+    def test_a_release_s_image_or_one_without_the_uninstall_answers_with_its_own_command(
+        self,
+    ):
+        for version, shipped in (("v1.5.0", True), (self.TEST_BUILD, False)):
+            with self.subTest(version=version):
+                self.ship(version)
+                if not shipped:
+                    shutil.rmtree(self.dir / "aps/uninstall")
+                code, out, (_copied, run) = self.launch("desinstalar")
+                self.assertEqual(code, 0, out)
+                self.assertTrue(run.endswith(" sha256:running desinstalar"), run)
+                self.assert_nothing_opened(out)
+                shutil.rmtree(self.dir / "aps")
+
+    def test_with_an_earlier_releases_launcher_desinstalar_says_which_command_to_run(
+        self,
+    ):
+        """That launcher hands the word to the image's command, as it does with any other."""
+        self.server["version"] = self.TEST_BUILD
+        code, out, changes = self.command(args=("desinstalar",))
+        self.assertEqual((code, changes), (1, []), out)
+        self.assertIn(
+            "curl -fsSL https://github.com/APS-Conecta/gestion-aio/releases/latest/download/install.sh"
+            " | sudo bash -s -- desinstalar\nNo se cambió nada.",
+            out,
+        )
+
+    def test_only_a_test_build_names_desinstalar(self):
+        for version, offers in (("v1.5.0", False), (self.TEST_BUILD, True)):
+            self.server["version"] = version
+            code, out, changes = self.command(args=("ayuda",))
+            self.assertEqual((code, changes), (2, []), out)
+            self.assertEqual("sudo aps-conecta desinstalar" in out, offers)
+        self.server["version"] = "v1.5.0"
+        code, out, changes = self.command(args=("desinstalar",))
+        self.assertEqual((code, changes), (2, []), out)
+        self.assertNotIn("desinstalar", out)
 
     def test_liberar_is_the_installed_provisionadors_release_without_docker(self):
         self.server["no_docker"] = True

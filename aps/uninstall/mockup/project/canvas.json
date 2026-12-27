@@ -1,0 +1,255 @@
+{
+ "v": 3,
+ "createdOnFiles": {
+  "v": 1,
+  "at": "2026-12-26T16:37:19Z"
+ },
+ "title": "Desinstalar la suite: mock-up",
+ "launch": {
+  "view": "canvas"
+ },
+ "pages": [],
+ "boards": {
+  "Main.dc.html": {
+   "x": 0,
+   "y": 0,
+   "w": 1280,
+   "h": 962,
+   "title": "1 · El botón en la suite",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "Boton.dc.html": {
+   "x": 1360,
+   "y": 0,
+   "w": 1280,
+   "h": 962,
+   "title": "2 · Los pasos, al presionar el botón",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "Terminal.dc.html": {
+   "x": 2720,
+   "y": 0,
+   "w": 1280,
+   "h": 678,
+   "title": "3 · El comando en el servidor",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "Antes.dc.html": {
+   "x": 0,
+   "y": 1890,
+   "w": 1280,
+   "h": 859,
+   "title": "4 · Antes de empezar",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "Conservar.dc.html": {
+   "x": 1360,
+   "y": 1890,
+   "w": 1280,
+   "h": 816,
+   "title": "5 · Qué conservar",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "Revisar.dc.html": {
+   "x": 2720,
+   "y": 1890,
+   "w": 1280,
+   "h": 658,
+   "title": "6 · Revisar",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "Desinstalando.dc.html": {
+   "x": 4080,
+   "y": 1890,
+   "w": 1280,
+   "h": 666,
+   "title": "7 · Desinstalar",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "Listo.dc.html": {
+   "x": 5440,
+   "y": 1890,
+   "w": 1280,
+   "h": 871,
+   "title": "8 · Listo",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "RevisarBorrar.dc.html": {
+   "x": 0,
+   "y": 3689,
+   "w": 1280,
+   "h": 839,
+   "title": "9 · Revisar, si pediste eliminar todo",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "SuiteDanada.dc.html": {
+   "x": 1360,
+   "y": 3689,
+   "w": 1280,
+   "h": 671,
+   "title": "10 · Si la suite está dañada",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "SinDireccion.dc.html": {
+   "x": 2720,
+   "y": 3689,
+   "w": 1280,
+   "h": 658,
+   "title": "11 · Si la dirección no se puede liberar",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "Personal.dc.html": {
+   "x": 4080,
+   "y": 3689,
+   "w": 1280,
+   "h": 640,
+   "title": "12 · Lo que ve el personal",
+   "expand": "fill"
+  }
+ },
+ "order": [
+  "Main.dc.html",
+  "Boton.dc.html",
+  "Terminal.dc.html",
+  "Antes.dc.html",
+  "Conservar.dc.html",
+  "Revisar.dc.html",
+  "Desinstalando.dc.html",
+  "Listo.dc.html",
+  "RevisarBorrar.dc.html",
+  "SuiteDanada.dc.html",
+  "SinDireccion.dc.html",
+  "Personal.dc.html"
+ ],
+ "notes": {
+  "t1": {
+   "x": 0,
+   "y": -240,
+   "text": "1. Start: the button and the command",
+   "kind": "title1",
+   "maxW": 4000
+  },
+  "n-Main": {
+   "x": 0,
+   "y": 1010,
+   "w": 620,
+   "text": "Who: an administrator of the suite.\n\nA new section, last on the real page. The button only opens the steps. It deletes nothing, so a stolen account can't erase a centre.\n\nDecided: Q17.",
+   "size": "l",
+   "fill": "purple"
+  },
+  "n-Boton": {
+   "x": 1360,
+   "y": 1010,
+   "w": 620,
+   "text": "Three steps: tell the staff, run the command, open the link.\n\n«sudo aps-conecta desinstalar» uses the copy already on the server, so it works without internet.",
+   "size": "l",
+   "fill": "purple"
+  },
+  "n-Terminal": {
+   "x": 2720,
+   "y": 726,
+   "w": 620,
+   "text": "Who: whoever has root access on the server.\n\nThe same command that installs. Enter still updates, as today. Option 2 prints a one-time link, as the installer does.\n\nTry it: press the link.",
+   "size": "l",
+   "fill": "purple"
+  },
+  "t2": {
+   "x": 0,
+   "y": 1650,
+   "text": "2. The guided page: five steps, same design as the installer",
+   "kind": "title1",
+   "maxW": 6720
+  },
+  "n-Antes": {
+   "x": 0,
+   "y": 2797,
+   "w": 620,
+   "text": "The server checks itself first: suite, last backup, running tasks, address service.\n\nThe page runs outside Docker, so it is still there when the suite is gone.\n\nThe questions are asked here, not in the terminal. Decided: Q18.",
+   "size": "l",
+   "fill": "purple"
+  },
+  "n-Conservar": {
+   "x": 1360,
+   "y": 2754,
+   "w": 620,
+   "text": "Everything is kept unless the person changes it. Files and backups are separate questions (Q1, Q2).\n\nTry it: choose «Eliminar» in one or both.",
+   "size": "l",
+   "fill": "purple"
+  },
+  "n-Revisar": {
+   "x": 2720,
+   "y": 2596,
+   "w": 620,
+   "text": "One summary and one last yes. The red button works only after typing «Desinstalar».\n\nThis is the last moment to leave with nothing changed.",
+   "size": "l",
+   "fill": "purple"
+  },
+  "n-Desinstalando": {
+   "x": 4080,
+   "y": 2604,
+   "w": 620,
+   "text": "It runs alone. Closing the page or a power cut doesn't lose it: the same command continues it.\n\nTry it: press «Listo» on the left to see the end.",
+   "size": "l",
+   "fill": "purple"
+  },
+  "n-Listo": {
+   "x": 5440,
+   "y": 2809,
+   "w": 620,
+   "text": "What was kept and where, what was removed, and what could not be removed (Q11).\n\nThe page removes itself last.",
+   "size": "l",
+   "fill": "purple"
+  },
+  "t3": {
+   "x": 0,
+   "y": 3449,
+   "text": "3. When something is different",
+   "kind": "title1",
+   "maxW": 5360
+  },
+  "n-RevisarBorrar": {
+   "x": 0,
+   "y": 4576,
+   "w": 620,
+   "text": "Shown when both are deleted. Each box appears only for what the person chose to delete.\n\nTyped words: «Eliminar» for each thing deleted, «Desinstalar» for the uninstall.",
+   "size": "l",
+   "fill": "purple"
+  },
+  "n-SuiteDanada": {
+   "x": 1360,
+   "y": 4408,
+   "w": 620,
+   "text": "A broken suite can still be uninstalled (Q7). It says what is lost and offers the repair first.",
+   "size": "l",
+   "fill": "purple"
+  },
+  "n-SinDireccion": {
+   "x": 2720,
+   "y": 4395,
+   "w": 620,
+   "text": "If the address can't be released, it stops before deleting anything (Q4). The person can retry, go on or go back.",
+   "size": "l",
+   "fill": "purple"
+  },
+  "n-Personal": {
+   "x": 4080,
+   "y": 4377,
+   "w": 620,
+   "text": "What staff see if they open the suite during the uninstall. Today's page would promise a return time, which would be false.\n\nOnce the address is released, the browser just can't find it.",
+   "size": "l",
+   "fill": "purple"
+  }
+ },
+ "designSystems": []
+}
