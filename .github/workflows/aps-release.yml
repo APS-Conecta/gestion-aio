@@ -141,9 +141,10 @@ jobs:
           TOKEN: ${{ github.token }}
         run: |
           printf '%s' "$TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
-          docker buildx create --use
+          aps/release/retry-refused.sh docker buildx create --use --bootstrap # up before the builds, which run at once
       - name: Build the thin Nextcloud image
         id: nextcloud
+        background: true
         env:
           TAG: ${{ steps.release.outputs.tag }}
           COMMIT: ${{ steps.release.outputs.commit }}
@@ -164,6 +165,7 @@ jobs:
           pinned="$(aps/release/build-image.sh "$BORGBACKUP" aps/images/borgbackup/Dockerfile aps/images/borgbackup "$TAG" "$COMMIT")"
           echo "pinned=$pinned" >> "$GITHUB_OUTPUT"
       - name: A restore with the thin Borg image keeps what the backup skips
+        background: true
         env:
           BORG_IMAGE: ${{ steps.borgbackup.outputs.pinned }}
         run: |
@@ -171,6 +173,7 @@ jobs:
           python3 -I aps/images/borgbackup/test_restore.py
       - name: Build the thin Caddy image
         id: caddy
+        background: true
         env:
           TAG: ${{ steps.release.outputs.tag }}
           COMMIT: ${{ steps.release.outputs.commit }}
@@ -185,6 +188,7 @@ jobs:
           sudo apt-get -qq install -y qemu-user-static
       - name: Build the Speech model image for amd64 and arm64
         id: speech
+        background: true
         env:
           TAG: ${{ steps.release.outputs.tag }}
           COMMIT: ${{ steps.release.outputs.commit }}
@@ -202,6 +206,7 @@ jobs:
           echo "pinned=$pinned" >> "$GITHUB_OUTPUT"
       - name: Build the reader image for amd64 and arm64
         id: reader
+        background: true
         env:
           TAG: ${{ steps.release.outputs.tag }}
           COMMIT: ${{ steps.release.outputs.commit }}
@@ -209,6 +214,7 @@ jobs:
           pinned="$(aps/release/build-image.sh "$READER" aps/images/reader/Dockerfile aps/images/reader "$TAG" "$COMMIT" \
             linux/amd64,linux/arm64)"
           echo "pinned=$pinned" >> "$GITHUB_OUTPUT"
+      - wait-all:
       - name: Build the mastercontainer with our Nextcloud, Borg, Caddy, Speech model, reader and address images pinned, and the brand on AIO's page
         id: mastercontainer
         env:
