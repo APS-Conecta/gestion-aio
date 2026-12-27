@@ -47,6 +47,10 @@ class Stays(Exception):
     """Why a thing is not removed, for the person."""
 
 
+class Spared(Exception):
+    """Why a thing is left on purpose, as somebody else needs it, for the person."""
+
+
 def docker(*command, failed=SILENT, timeout=120):
     return suite.host("docker", *command, failed=failed, timeout=timeout)
 
@@ -155,10 +159,9 @@ def networks():
     return only(names.NETWORKS, listed("network", "ls", "--format", "{{.Name}}"))
 
 
-def images():
-    """What Docker calls each image of the suite: its tag or, without one, its digest."""
+def seen_images():
+    """What Docker calls each image, its tag or, without one, its digest, and whether it is the suite's."""
     fields = "{{.Repository}} {{.Tag}} {{.Digest}} {{.ID}}"
-    found = []
     for line in listed("image", "ls", "--digests", "--no-trunc", "--format", fields):
         repository, tag, digest, image = line.split(" ")
         ours = (
@@ -172,15 +175,18 @@ def images():
                 )
             )
         )
-        if not ours:
-            continue
-        if repository in names.PINNED_IMAGES and digest != "<none>":
-            found.append(f"{repository}@{digest}")
+        if ours and repository in names.PINNED_IMAGES and digest != "<none>":
+            yield f"{repository}@{digest}", ours
         elif tag != "<none>":
-            found.append(f"{repository}:{tag}")
+            yield f"{repository}:{tag}", ours
         elif digest != "<none>":
-            found.append(f"{repository}@{digest}")
-    return list(dict.fromkeys(found))
+            yield f"{repository}@{digest}", ours
+        elif not ours:
+            yield image, ours
+
+
+def images():
+    return list(dict.fromkeys(name for name, ours in seen_images() if ours))
 
 
 def mountpoint(volume):
@@ -217,7 +223,8 @@ def folders():
 
 def remove_folder(path):
     """A folder of the suite's with all it holds: never through a link, nor into another filesystem."""
-    if path not in map(str, names.FOLDERS):
+    ours = names.FOLDERS + names.DOCKER_FOLDERS + names.CONTAINERD_FOLDERS
+    if path not in map(str, ours):
         raise ValueError(path)
     if os.path.islink(path):
         raise Stays(LINKED)
@@ -389,6 +396,7 @@ KINDS = {
     "folders": ("La carpeta {}", folders, remove_folder),
     "emptied": ("La carpeta {}", emptied, remove_empty),
 }
+IN_DOCKER = ("containers", "networks", "volumes", "images")
 
 
 # --- What is on the server and in no list: it stays, and the report names it

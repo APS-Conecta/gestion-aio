@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 APS Conecta
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """The register's centre each job of a test build's run claims a CI name for. The run's id and attempt move the pick, so
-each run claims others, and the run's jobs stand an eighth of the list apart, so they claim different names and may
+each run claims others, and the run's jobs stand a ninth of the list apart, so they claim different names and may
 run at once. Should two runs meet at one centre, the name service refuses the second claim: a name has one holder.
 Run as `centre.py <job>`, it prints the job's code for the run of $GITHUB_RUN_ID and $GITHUB_RUN_ATTEMPT."""
 
@@ -15,7 +15,7 @@ APS = Path(__file__).resolve().parents[1]
 
 # A test build's jobs that claim a name, and uninstall-again, the name of uninstall-ubuntu's second installation.
 # restore-older installs an older release first, whose own 15-wizard picks the centre; up to v1.4.0 it picks the one half
-# the list on, the place restore-older has here.
+# the list on, between two places here.
 JOBS = (
     "certificate",
     "acceptance",
@@ -25,6 +25,7 @@ JOBS = (
     "restore",
     "uninstall",
     "uninstall-again",
+    "uninstall-restore",
 )
 
 

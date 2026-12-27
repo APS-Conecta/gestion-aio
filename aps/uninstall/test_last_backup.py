@@ -34,7 +34,9 @@ WITHOUT = (
 )
 
 
-class LastBackup(test_removal.Removal):
+class Backed(test_removal.Removal):
+    """A server whose AIO makes the last backup."""
+
     def setUp(self):
         super().setUp()
         self.held["volumes"]["nextcloud_aio_database_dump"] = None
@@ -68,6 +70,8 @@ class LastBackup(test_removal.Removal):
         self.start_with()
         return self.ended("paused")
 
+
+class LastBackup(Backed):
     def went(self, start):
         """Where the first call that starts so is, among all."""
         return next(i for i, call in enumerate(self.calls()) if call.startswith(start))

@@ -6,9 +6,11 @@ the page shows too. Neither tells the backups' key nor any password."""
 from datetime import datetime
 from urllib.parse import urlsplit
 
+import added
 import before
 import keep
 import machine
+import names
 from stages import delete, release_disks
 
 DATABASE = "base-de-datos.sql"
@@ -21,10 +23,6 @@ TAKEN = (
     "quedará ocupada y ninguna instalación podrá usarla, tampoco una nueva de este centro, hasta que APS Conecta la "
     "libere."
 )
-DOCKER = {
-    "added": "Se queda: lo instaló la suite.",
-    "present": "Se queda: ya estaba en este servidor.",
-}
 DELETED = {
     keep.FILES: (
         "Los archivos del personal y las grabaciones de «IA»",
@@ -50,7 +48,8 @@ AWAY = (
     "no está conectado o no se pudo montar: lo que tenga, también copias de la suite, sigue en él. Este servidor deja "
     "de buscarlo."
 )
-PACKAGES = ("python3", "openssl", "qrencode")
+PACKAGES = "Otros programas que agregó la instalación"
+RESTART = "Al reiniciar el servidor se va también lo que Docker dejó en la red."
 RETURN = "Ejecuta el comando de instalación, elige «Restaurar una copia» e indica la carpeta de las copias y su clave."
 FROM_NOTHING = "Ejecuta el comando de instalación: empieza de cero."
 RUN_AGAIN = "Esta página se cierra sola en 30 minutos. Después, vuelve a ejecutar el comando de desinstalación para terminar."
@@ -169,10 +168,20 @@ def deleted(work):
     ]
 
 
-def docker(installed):
-    """Docker's row, from the installed record or None."""
-    who = (installed or {}).get("docker")
-    return before.row("Docker", DOCKER.get(who, "Se queda en este servidor."))
+def docker(why):
+    """Docker's row: why it stays or, without a reason, that it goes."""
+    return before.row("Docker", why or added.GOES)
+
+
+def went(work):
+    """What was removed of what the one command added besides the suite."""
+    rows = []
+    if not work.docker:
+        rows.append(before.row("Docker", added.GONE, "green", RESTART))
+    others = sorted((work.going or set()) - {*names.DOCKER_PACKAGES})
+    if others and added.PACKAGES not in work.left:
+        rows.append(before.row(PACKAGES, f"Quitados: {', '.join(others)}", "green"))
+    return rows
 
 
 def place(work, repository):
@@ -186,15 +195,17 @@ def place(work, repository):
 
 def staying(work):
     """What the uninstall leaves on the server on purpose."""
-    rows = [docker(work.installed)]
-    added = [name for name in PACKAGES if (work.installed or {}).get(name)]
-    if added:
-        rows.append(
-            before.row(
-                "Otros programas",
-                f"Se quedan: {', '.join(added)}. Los agregó el comando de instalación.",
-            )
-        )
+    rows = [docker(work.docker)] if work.docker else []
+    rows += [before.row(thing, why) for thing, why in work.spared.items()]
+    if work.needed:
+        told = []
+        for name, who in sorted(work.needed.items()):
+            why = f"lo necesita {', '.join(who)}" if who else "alguien lo pidió"
+            told.append(f"{name} ({why})")
+        rows.append(before.row(PACKAGES, f"Se quedan: {'; '.join(told)}."))
+    if work.last:
+        last = f"Se quita al cerrarse la página: {', '.join(sorted(work.last))}."
+        rows.append(before.row("Lo que usa la página de desinstalación", last))
     rows += disks_after(work)
     others = work.plan.others if work.plan else []
     if others:
@@ -235,7 +246,7 @@ def report(work):
     ]
     data = delete.left(work)
     partly = any(thing not in data for thing in work.left)
-    went = "Quitados en parte" if work.safe else "No se quitaron"
+    told = "Quitados en parte" if work.safe else "No se quitaron"
     free = work.address and not work.taken
     return {
         "centre": work.centre,
@@ -249,7 +260,7 @@ def report(work):
                 "Lo que se quitó",
                 before.row(
                     "La suite, sus aplicaciones y sus servicios",
-                    went if partly else "Quitados",
+                    told if partly else "Quitados",
                     "warn" if partly else "green",
                 ),
                 *deleted(work),
@@ -258,6 +269,7 @@ def report(work):
                     if free
                     else []
                 ),
+                *went(work),
                 *(left or [before.row("Lo que no se pudo quitar", "Nada", "green")]),
             ),
             section("Lo que sigue en este servidor", *staying(work)),

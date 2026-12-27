@@ -8968,9 +8968,8 @@ class RestoreACopy(WizardTest):
         self.assertEqual(self.suite.claims, [])
 
 
-class RestoreOntoThisServer(UpgradeTest):
-    """«Restaurar esta copia»: a server that ran to «Listo» is lost, and the wizard of a new one, with a system disk, a
-    data disk and the disk with the copies, restores the last copy and goes on to «Listo» without «Equipos»."""
+class RestoreTest(UpgradeTest):
+    """The wizard of a new server, with a system disk, a data disk and the disk with the copies of one that is lost."""
 
     KEY = "clave-inventada-de-las-copias"
     ARCHIVE = "20261103_050000-nextcloud-aio"
@@ -9071,6 +9070,10 @@ class RestoreOntoThisServer(UpgradeTest):
         self.assertEqual(self.choose(backups={"disk": "copias"})[0], 200)
         self.assertEqual(self.install(**body)[0], 202)
         self.until("done")
+
+
+class RestoreOntoThisServer(RestoreTest):
+    """«Restaurar esta copia»: the wizard restores the last copy and goes on to «Listo» without «Equipos»."""
 
     def test_the_copy_goes_onto_the_chosen_disk_and_the_wizard_goes_on_to_listo(self):
         done = self.restored()

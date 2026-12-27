@@ -5,8 +5,8 @@
      token file and fonts the image carries beside it, and the state the server's night leaves beside them
      (Containers/mastercontainer/suite-back.sh): night, restarting or failed, since a time of the server's clock. It
      counts with that clock alone, which the answer's Date header gives, and writes the hour in the browser's time zone.
-     With no state, or one of a night long over, the suite is down for
-     another reason. -->
+     While the uninstall runs (aps/uninstall/front.py), the front answers with its state instead: closed. With no state, or
+     one of a night long over, the suite is down for another reason. -->
 <html lang="es-CL">
 <head>
   <meta charset="utf-8">
@@ -45,6 +45,11 @@
       repararla: <code>sudo aps-conecta</code></p>
     <p><strong>Si no la administras</strong>, avísale a quien lo hace: la suite no volverá sola.</p>
   </main>
+  <main id="closed" hidden>
+    <h1>Esta suite se cerró</h1>
+    <p>APS Conecta Gestión se está quitando de este centro.</p>
+    <p class="muted">Si necesitas un archivo, pídeselo a quien administra el servidor.</p>
+  </main>
   <main id="down" hidden>
     <h1>La suite no está disponible</h1>
     <p>No responde en este momento. Si se está iniciando, volverá en unos minutos y esta página se actualizará sola.</p>
@@ -55,6 +60,7 @@
   <script>
     const WINDOW = 45 * 60 * 1000; // a night's usual length
     const OVER = 6 * 60 * 60 * 1000; // a night that never said how it ended is no longer news
+    const WHOLE = ["failed", "closed"]; // the states with a text of their own
     const show = (shown, ids) => ids.forEach((id) => { document.getElementById(id).hidden = id !== shown; });
     let night = null; // the state, kept through a failed request
     const look = async () => {
@@ -62,7 +68,7 @@
       // The suite is back when the address answers with something other than this page and its files.
       if (answer && !answer.headers.has("x-aps-maintenance")) return location.reload();
       if (answer) night = await answer.json().catch(() => null);
-      if (night && answer) {
+      if (night && night.state !== "closed" && answer) {
         const since = night.since * 1000;
         const back = since + WINDOW;
         const now = Date.parse(answer.headers.get("date"));
@@ -71,7 +77,7 @@
         show(night.state === "night" ? now >= back ? "late" : "on-time" : "restarting", ["on-time", "late", "restarting"]);
         if (night.state !== "failed" && now - since >= OVER) night = null;
       }
-      show(!night ? "down" : night.state === "failed" ? "failed" : "night", ["night", "failed", "down"]);
+      show(!night ? "down" : WHOLE.includes(night.state) ? night.state : "night", ["night", ...WHOLE, "down"]);
     };
     look();
     setInterval(look, 15000);

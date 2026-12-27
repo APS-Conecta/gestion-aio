@@ -7,7 +7,7 @@ uninstall kept is taken away first, as a centre would, and each disk gets a file
 folder of the runner that holds the suite's repository.
 
 The page offers no last backup, warns that nothing can be recovered, and waits for one «Eliminar» for each deletion and
-its own word. Then the machine, looked at from outside, is as it was before the suite but for Docker, and no staff file,
+its own word. Then the machine, looked at from outside, is as it was before the suite, without Docker, and no staff file,
 database, backup or key is left on any disk. The report is in root's home and says to take this server's key from the
 other computer, where the suite's repository is gone and the other file stays. The centre's name is free: it is claimed
 again, and the workflow's last step releases it. The machine boots, and each disk has its format and that file alone."""

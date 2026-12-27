@@ -21,13 +21,16 @@ left where the suite kept it would be taken up by the next installation, or refu
 - Each deletion names one thing. No pattern, prefix or label chooses what goes, and no `prune` runs: an image that only
   looks like the suite's stays. A folder is removed only if it is a real folder at its own path with no other disk
   mounted inside it.
+- Docker and the packages that came with the suite go by the Installed record alone, and without one they stay. Docker
+  goes when it holds nothing else, and a package when apt's own simulation takes no other that the record does not name.
+  They are purged by name: never `autoremove`.
 - What the lists do not hold, or cannot be removed, stays, and the report names it. A volume where people may have put
   something of their own goes only when it is empty, and so does the `aps-conecta/copias` folder on each disk mounted
   under `/mnt/aps-conecta`, worked out from the mounts and not listed, with those that `disco` numbers beside it.
 - What is kept is moved, never copied, before the first deletion, to `aps-conecta/conservado-<date>-<centre>` at the
-  root of the filesystem that holds it, or under `/srv` when that is the system's own. The wizard, the backup and the
-  suite's disks use none of those paths. If the move is not possible, or the database gives no copy, nothing is
-  deleted and what was changed goes back; only a centre's name that was released stays so, which is why the move and the
+  root of the filesystem that holds it, or under `/srv` when that is the system's own. The backup and the suite's
+  disks use none of those paths, and the wizard only reads the backups there, to restore one. If the move is not possible, or the
+  database gives no copy, nothing is deleted and what was changed goes back; only a centre's name that was released stays so, which is why the move and the
   database are checked before it is.
 - The staff's files and the backups are deleted only if the person asks for it, with a word for each that the server
   checks, and once what is kept is safe. The files go from the folder that Nextcloud has them in, and their mark goes

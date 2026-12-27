@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """«Revisar»: what will happen, before the word that starts it."""
 
+import added
 import before
 import keep
 import machine
@@ -13,6 +14,7 @@ WORD, DELETE = "Desinstalar", "Eliminar"
 NOT_THE_WORD = f"Para desinstalar la suite, escribe: {WORD}"
 WHAT = {keep.FILES: "los archivos", keep.BACKUPS: "las copias"}
 OTHERS = "Las que hay en {} no se abren con la clave de este servidor: son de otro, y se dejan."
+LAST = "Al final se quitan los que nadie más necesita: {}."
 
 
 def said(typed, word):
@@ -95,6 +97,9 @@ def facts(kept):
             "Se quitan las aplicaciones, las cuentas, los modelos de «IA» y sus servicios.",
         ),
         *notes.disks(kept.suite_disks(), places, notes.LET_GO),
-        notes.docker(before.known(machine.installed)),
     ]
+    record = before.known(machine.installed)
+    rows.append(notes.docker(added.why_docker_stays(record)))
+    if page := sorted(added.PAGE & (record or {}).keys()):
+        rows.append(before.row(notes.PACKAGES, LAST.format(", ".join(page))))
     return {"refused": "", "rows": rows, "delete": kept.delete}

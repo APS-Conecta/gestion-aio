@@ -88,13 +88,15 @@ def boot_id():
 
 
 def rebooted(before):
-    """Whether the machine runs a new boot, not the one `before`, and its Docker answers."""
-    code, out = run(f"cat {BOOT_ID} && sudo docker info > /dev/null")
+    """Whether the machine runs a new boot, not the one `before`, and its Docker, if it has one, answers."""
+    code, out = run(
+        f"cat {BOOT_ID} && {{ ! command -v docker > /dev/null || sudo docker info > /dev/null; }}"
+    )
     return code == 0 and out.strip() != before
 
 
 def reboot():
-    """The machine rebooted, and its Docker answers."""
+    """The machine rebooted, and its Docker, if it has one, answers."""
     before = boot_id()
     run("sudo systemctl reboot")
     until(lambda: rebooted(before), "The machine, rebooted, with Docker,")
