@@ -20,7 +20,7 @@ from typing import ClassVar
 
 HERE = Path(__file__).resolve().parent
 PROVISIONADOR = HERE.parent / "provisionador"
-sys.path[:0] = [str(PROVISIONADOR)]
+sys.path[:0] = [str(HERE), str(PROVISIONADOR)]
 
 import before
 import page

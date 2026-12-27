@@ -1814,13 +1814,17 @@ if sys.argv[1] == {command!r}:
             listed=False,
         )
 
-    def test_the_image_carries_every_file_the_disks_part_needs(self):
+    def test_the_image_carries_every_file_that_runs_on_the_server_needs(self):
         dockerfile = MASTERCONTAINER / "Dockerfile"
         for copied in re.findall(
-            r"^COPY (?:--\S+ )?(aps/.+)$", dockerfile.read_text(), re.MULTILINE
+            r"^COPY (?:--\S+ )*(aps/.+)$", dockerfile.read_text(), re.MULTILINE
         ):
             *files, folder = copied.split()
             for file in files:
+                if (REPO / file).is_dir():  # what is in it goes
+                    into = self.dir / "image" / folder.strip("/")
+                    shutil.copytree(REPO / file, into, dirs_exist_ok=True)
+                    continue
                 target = self.dir / "image" / folder.strip("/") / Path(file).name
                 target.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy(REPO / file, target)
@@ -1830,8 +1834,12 @@ if sys.argv[1] == {command!r}:
             self.assertTrue((self.dir / "image" / used.strip("/")).is_file(), used)
         self.assertTrue((self.dir / "image/aps/on-server.sh").is_file())
         scripts = [
-            str(self.dir / "image/aps/command" / script)
-            for script in ("disk.py", "destination.py")
+            str(self.dir / "image/aps" / script)
+            for script in (
+                "command/disk.py",
+                "command/destination.py",
+                "uninstall/uninstall.py",
+            )
         ]
         load = f"import runpy; [runpy.run_path(script) for script in {scripts!r}]"
         loaded = subprocess.run(
