@@ -175,6 +175,17 @@ class Before(PageTest):
             },
         )
 
+    def test_what_goes_and_what_stays_is_what_the_uninstall_does(self):
+        text = self.person().get("/before.html")[1].decode()
+        goes, stays = text.split("<h2>No se toca</h2>")
+        for word in ("Docker", "dirección"):
+            self.assertNotIn(word, goes)
+        self.assertIn("Docker: se queda en este servidor", stays)
+        self.assertIn(
+            "La dirección del centro: queda ocupada hasta que APS Conecta la libere",
+            stays,
+        )
+
     def test_a_suite_that_does_not_answer(self):
         self.write("status", "")
         self.write(

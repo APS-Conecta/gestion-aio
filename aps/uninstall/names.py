@@ -1,8 +1,9 @@
 # SPDX-FileCopyrightText: 2026 APS Conecta
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""All that the suite makes on a server, each thing by its exact name: the uninstall removes what is written here and
-nothing else. test_names.py keeps the lists equal to what makes them, today's code and every release's: what a later
-release makes is added here, and what it no longer makes stays."""
+"""All that the suite makes on a server, each thing by its exact name: the uninstall removes what is written here and,
+once it is empty, the backups folder on each of the suite's disks (machine.copies_folders). test_names.py keeps the
+lists equal to what makes them, today's code and every release's: what a later release makes is added here, and what it
+no longer makes stays."""
 
 from pathlib import Path
 

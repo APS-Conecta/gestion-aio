@@ -37,11 +37,14 @@ def facts(kept):
             f"{folder(plan.files.place)}/archivos, junto con una copia de la base de datos."
         )
     backups = "No hay ninguna copia."
+    if plan.backups:
+        first = plan.backups[0]
+        here = f"con su clave en {kept.on(first.source)}, carpeta {folder(first.place)}/copias."
+        backups = f"Se conservan {here}"
     if plan.remote:
         backups = f"Siguen en otro computador, {plan.remote}. Su clave queda en {folder(plan.home)}."
-    elif plan.backups:
-        first = plan.backups[0]
-        backups = f"Se conservan con su clave en {kept.on(first.source)}, carpeta {folder(first.place)}/copias."
+        if plan.backups:
+            backups += f" Las que hay en este servidor se conservan {here}"
     sources = [thing.source for thing in (plan.files, *plan.backups) if thing]
     rows += [
         before.row("Archivos del personal", files),
@@ -52,8 +55,5 @@ def facts(kept):
         ),
         *notes.disks(kept.on(source) for source in sources),
     ]
-    docker = (before.known(machine.installed) or {}).get("docker")
-    rows.append(
-        before.row("Docker", notes.DOCKER.get(docker, "Se queda en este servidor."))
-    )
+    rows.append(notes.docker(before.known(machine.installed)))
     return {"refused": "", "rows": rows}

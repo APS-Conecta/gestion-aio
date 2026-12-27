@@ -22,7 +22,8 @@ left where the suite kept it would be taken up by the next installation, or refu
   looks like the suite's stays. A folder is removed only if it is a real folder at its own path with no other disk
   mounted inside it.
 - What the lists do not hold, or cannot be removed, stays, and the report names it. A volume where people may have put
-  something of their own goes only when it is empty.
+  something of their own goes only when it is empty, and so does the `aps-conecta/copias` folder on each disk mounted
+  under `/mnt/aps-conecta`, the one path that is worked out from the mounts and not listed.
 - What is kept is moved, never copied, before the first deletion, to `aps-conecta/conservado-<date>-<centre>` at the
   root of the filesystem that holds it, or under `/srv` when that is the system's own. The wizard, the backup and the
   suite's disks use none of those paths. If the move is not possible, or the database gives no copy, nothing is

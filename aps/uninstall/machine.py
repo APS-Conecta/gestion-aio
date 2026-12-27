@@ -11,6 +11,7 @@ from pathlib import Path
 
 import names
 import suite
+from steps.backups import COPIES
 
 MOUNTINFO = Path("/proc/self/mountinfo")
 SRV = Path("/srv")  # where data of the system's own filesystem is set aside
@@ -202,18 +203,26 @@ def remove_folder(path):
     shutil.rmtree(path)
 
 
+def copies_folders():
+    """Where the suite puts the backups on each disk mounted under suite.MOUNTS, whether the folder is there or not."""
+    points = [point for point in mounts() if within(point, suite.MOUNTS)]
+    return [f"{point}/{COPIES}" for point in dict.fromkeys(points)]
+
+
 def emptied():
-    """The folders of what was kept that hold something still; a disk's stays with the disk."""
+    """The folders where what is kept was, which are still there; a disk's own stays with the disk."""
     return [
         str(folder)
-        for folder in names.EMPTIED
+        for folder in (*copies_folders(), *names.EMPTIED)
         if os.path.lexists(folder)
         and not any(within(point, os.path.realpath(folder)) for point in mounts())
     ]
 
 
 def remove_empty(path):
-    if os.path.islink(path):
+    # on a disk, neither through a link on the way
+    behind = path in copies_folders() and os.path.realpath(path) != path
+    if os.path.islink(path) or behind:
         raise Stays(LINKED)
     try:
         os.rmdir(path)

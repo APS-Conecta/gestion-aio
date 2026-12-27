@@ -96,12 +96,15 @@ def disks(told):
     ]
 
 
+def docker(installed):
+    """Docker's row, from the installed record or None."""
+    who = (installed or {}).get("docker")
+    return before.row("Docker", DOCKER.get(who, "Se queda en este servidor."))
+
+
 def staying(work):
     """What the uninstall leaves on the server on purpose."""
-    docker = DOCKER.get(
-        (work.installed or {}).get("docker"), "Se queda en este servidor."
-    )
-    rows = [before.row("Docker", docker)]
+    rows = [docker(work.installed)]
     added = [name for name in PACKAGES if (work.installed or {}).get(name)]
     if added:
         rows.append(

@@ -17,7 +17,7 @@ import before
 import copies
 import machine
 import suite
-from steps.backups import BACKUP_FOLDER, COPIES
+from steps.backups import BACKUP_FOLDER
 
 DU_SECONDS = 60  # what counting the staff's files may take
 FILES_VOLUME = "nextcloud_aio_nextcloud_data"
@@ -101,8 +101,7 @@ def files():
 
 def repositories(place):
     """The folders with a Borg repository: the backup destination's and the suite's own places."""
-    points = [p for p in machine.mounts() if machine.within(p, suite.MOUNTS)]
-    places = [place, BACKUP_FOLDER, *(f"{point}/{COPIES}" for point in points)]
+    places = [place, BACKUP_FOLDER, *machine.copies_folders()]
     found = [os.path.realpath(f"{p}/{copies.BORG}") for p in places if p]
     return [folder for folder in dict.fromkeys(found) if os.path.isdir(folder)]
 
@@ -212,8 +211,10 @@ class Kept:
         files, backups = "No hay archivos", "No hay ninguna copia"
         if made.files:
             files = f"{self.size(made.files.source) or 'Están'} en {self.on(made.files.source)}"
+        here = self.on(made.backups[0].source) if made.backups else ""
         if made.remote:
             backups = f"{counted(made.count)} en otro computador, {made.remote}"
-        elif made.backups:
-            backups = f"{counted(made.count)} en {self.on(made.backups[0].source)}"
+            backups += f"; también hay copias en {here}" if here else ""
+        elif here:
+            backups = f"{counted(made.count)} en {here}"
         return {"files": files, "backups": backups}

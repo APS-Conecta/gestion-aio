@@ -38,12 +38,14 @@ def take_turn(work):
     return said == "held"
 
 
-def active(unit):
-    try:
-        suite.host("systemctl", "is-active", unit, failed="", timeout=before.SECONDS)
-    except suite.Unreachable:
-        return False
-    return True
+def runs(unit):
+    """Whether it runs or is about to: `systemctl is-active` fails for one that is starting or waits to start again."""
+    state = suite.host(
+        *("systemctl", "show", "--property=ActiveState", "--value", unit),
+        failed=f"No se pudo saber si {unit} está en marcha.",
+        timeout=before.SECONDS,
+    )
+    return state.strip() in ("active", "activating", "reloading")
 
 
 def run(work):
@@ -56,8 +58,10 @@ def run(work):
     if suite.MASTERCONTAINER in running and take_turn(work):
         keeps.add(suite.MASTERCONTAINER)
     for unit in names.UNITS:
-        if active(unit):
-            work.undo(suite.host, "systemctl", "start", unit, failed=unit)
+        if runs(unit):
+            # without waiting: a oneshot's start ends only when its work does
+            start = ("systemctl", "start", "--no-block", unit)
+            work.undo(suite.host, *start, failed=unit)
             suite.host("systemctl", "stop", unit, failed="No se pudo detener " + unit)
     stopped = [name for name in running if name not in keeps]
     if stopped:

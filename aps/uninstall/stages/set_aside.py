@@ -96,11 +96,13 @@ def run(work):
         work.keep(folder(plan.home) / notes.DATABASE, "Copia de la base de datos")
     for number, thing in enumerate(plan.backups):
         moved = move(work, thing, folder(thing.place))
-        count = "" if number else str(plan.count)
-        name = "Otras copias de seguridad" if number else "Copias de seguridad"
+        others = number or plan.remote  # AIO's list counts the other computer's
+        count = "" if others else str(plan.count)
+        name = "Otras copias de seguridad" if others else "Copias de seguridad"
         work.keep(moved.parent, name, count)
-    keyed = [thing.place for thing in plan.backups] or [plan.home]
-    for place in dict.fromkeys(keyed) if plan.backups or plan.remote else ():
+    keyed = [thing.place for thing in plan.backups]
+    keyed += [plan.home] if plan.remote else []
+    for place in dict.fromkeys(keyed):
         file = folder(place) / notes.KEY
         write(work, file, f"{keep.key(keep.settings())}\n")
         work.keep(file, "Clave de las copias")

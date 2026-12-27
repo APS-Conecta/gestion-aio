@@ -80,6 +80,16 @@ class Lists(unittest.TestCase):
                     elif image not in names.IMAGES:
                         self.assertIn(service["image_tag"], names.PINNED_IMAGES[image])
 
+    def test_the_network_that_aio_makes(self):
+        for release in self.releases:
+            manager = git("show", f"{release}:php/src/Docker/DockerActionManager.php")
+            network = re.search(
+                r"function ConnectContainerIdToNetwork\([^)]*\bstring \$network = '([^']+)'",
+                manager,
+            )
+            self.assertIsNotNone(network, release)
+            self.assertIn(network[1], names.NETWORKS, release)
+
     def test_every_image_of_ours_that_is_built(self):
         for release in self.releases:
             built = git("show", f"{release}:.github/workflows/aps-release.yml")

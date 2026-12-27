@@ -20,14 +20,17 @@ from stages import close, look_again, remove_services, remove_suite, set_aside
 ORDER = (close, set_aside, remove_suite, remove_services, look_again)
 
 RUNNING, STOPPED, DONE = "running", "stopped", "done"
-UNEXPECTED = "El servidor no pudo hacerlo ({})."
+UNEXPECTED = (
+    "El servidor no pudo hacerlo. Revisa el registro con: journalctl -u aps-uninstall."
+)
 BACK = "La suite vuelve a quedar como estaba."
 NOT_BACK = "Una parte no pudo volver a como estaba. Ejecuta «sudo aps-conecta» en el servidor y avisa a APS Conecta."
 
 
 def why(error):
+    """What the person is told: an error that no code here wrote for a person goes to the journal alone."""
     told = isinstance(error, (machine.Stop, machine.Stays, suite.Unreachable))
-    return str(error) if told and str(error) else UNEXPECTED.format(error)
+    return str(error) if told and str(error) else UNEXPECTED
 
 
 class Work:

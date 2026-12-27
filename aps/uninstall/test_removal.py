@@ -30,9 +30,11 @@ MASTER = "nextcloud-aio-mastercontainer"
 KEY = "la-clave-de-las-copias"
 OLLAMA = names.PINNED_IMAGES["ollama/ollama"][0]
 FOLDER = "aps-conecta/conservado-2026-12-27-cesfam-los-aromos"
+REMOTE = "ssh://aps@10.0.0.9:22/copias"
+DISK = keep.disk  # the real one, which setUp replaces
 OURS = "ghcr.io/aps-conecta/gestion-"
 # Docker, as far as the uninstall asks it, over `docker.json`; every call is recorded, and `stuck` names what it refuses
-# to remove. `docker exec` runs the mastercontainer's script for real, over the repo's suite-back.sh.
+# to remove, or `start`. `docker exec` runs the mastercontainer's script for real, over the repo's suite-back.sh.
 DOCKER = r"""#!/usr/bin/env python3
 import json, os, sys
 here, args = "@HERE@", sys.argv[1:]
@@ -64,6 +66,8 @@ elif verb == "inspect":
     else:
         print(0)
 elif verb in ("stop", "start"):
+    if verb in stuck:
+        refuse(f"cannot {verb}")
     for name in args[1:]:
         if name in held["containers"]:
             held["containers"][name][1] = "exited" if verb == "stop" else "running"
@@ -114,7 +118,12 @@ if verb in ("stop", "start", "rm", "volume rm", "network rm", "image rm"):
 """
 SYSTEMCTL = r"""#!/bin/bash
 echo "systemctl $*" >> "@HERE@/calls"
-[ "$1" != is-active ] || [ -e "@HERE@/units/$2" ]
+[[ "$1" = show || "$1" = is-active ]] || exit 0
+unit="${!#}" state=inactive
+[ ! -e "@HERE@/units/$unit" ] || state=active
+[ ! -e "@HERE@/state-$unit" ] || state="$(cat "@HERE@/state-$unit")" || exit 1
+echo "$state"
+[[ "$1" = show || "$state" = active ]]
 """
 
 
@@ -234,6 +243,16 @@ class Removal(PageTest):
 
     def mount(self, *points):
         self.write("mountinfo", "".join(f"1 1 8:1 / {p} rw - x x\n" for p in points))
+
+    def staffs_disk(self):
+        """A disk that the suite mounted for the staff's files or the backups."""
+        disk = self.dir / "mnt/x"
+        self.mount("/", self.disk, disk)
+        return disk
+
+    def repository(self, folder, config):
+        (folder / "borg").mkdir(parents=True)
+        (folder / "borg/config").write_text(config)
 
     def save(self):
         self.write("docker.json", json.dumps(self.held))
@@ -473,13 +492,105 @@ class Uninstalls(Removal):
     def test_backups_on_another_computer_stay_there_and_leave_their_key(self):
         self.configure(
             borg_backup_host_location="",
-            borg_remote_repo="ssh://aps@10.0.0.9:22/copias",
+            borg_remote_repo=REMOTE,
         )
         subprocess.run(["rm", "-r", self.backups / "borg"], check=True)
         self.remove()
         kept = self.disk / FOLDER
         self.assertEqual((kept / "clave-de-las-copias.txt").read_text(), f"{KEY}\n")
-        self.assertIn("ssh://aps@10.0.0.9:22/copias", (kept / "LEEME.txt").read_text())
+        self.assertIn(REMOTE, (kept / "LEEME.txt").read_text())
+
+    def test_backups_here_and_on_another_computer_each_have_their_key(self):
+        self.configure(borg_backup_host_location="", borg_remote_repo=REMOTE)
+        browser = self.person()
+        disk = "el disco ST4000VN006 (sdb)"
+        self.assertEqual(
+            browser.get("/api/keep")[1]["backups"],
+            f"2 copias en otro computador, {REMOTE}; también hay copias en {disk}",
+        )
+        rows = browser.get("/api/review")[1]["rows"]
+        kept, system = self.disk / FOLDER, self.dir / "srv" / FOLDER
+        self.assertIn(
+            f"Siguen en otro computador, {REMOTE}. Su clave queda en {kept}. Las que hay en este servidor se conservan "
+            f"con su clave en {disk}, carpeta {system}/copias.",
+            [row["value"] for row in rows],
+        )
+        self.remove()
+        for folder in (kept, system):
+            key = folder / "clave-de-las-copias.txt"
+            self.assertEqual(key.read_text(), f"{KEY}\n")
+            self.assertEqual(key.stat().st_mode & 0o777, 0o600)
+        self.assertEqual((system / "copias/borg/config").read_text(), "[repository]")
+        report = self.report()["file"]
+        self.assertIn("- Otras copias de seguridad: copias\n", report)
+        self.assertNotIn("- Copias de seguridad", report)
+        self.assertIn(f"Siguen en {REMOTE}", report)
+
+    def test_two_repositories_on_one_disk_are_both_kept(self):
+        disk = self.staffs_disk()
+        self.repository(disk / "otras", "la configurada")
+        self.repository(disk / "aps-conecta/copias", "la anterior")
+        subprocess.run(["rm", "-r", self.backups / "borg"], check=True)
+        self.configure(borg_backup_host_location=str(disk / "otras"))
+        self.remove()
+        kept = disk / FOLDER
+        for name, config in (("copias", "la configurada"), ("copias-2", "la anterior")):
+            self.assertEqual((kept / name / "borg/config").read_text(), config)
+        self.assertEqual(
+            [key.name for key in kept.glob("clave*")], ["clave-de-las-copias.txt"]
+        )
+        report = self.report()["file"]
+        self.assertIn("- Copias de seguridad, 2: copias\n", report)
+        self.assertIn("- Otras copias de seguridad: copias-2\n", report)
+
+    def test_the_backups_folder_that_the_move_empties_on_a_disk_goes(self):
+        disk = self.staffs_disk()
+        copies = disk / "aps-conecta/copias"
+        self.repository(copies, "[repository]")
+        self.configure(borg_backup_host_location=str(copies))
+        self.remove()
+        self.assertFalse(copies.exists())
+        self.assertTrue((disk / FOLDER / "copias/borg/config").exists())
+        self.assertTrue(self.report()["clean"])
+
+    def test_a_backups_folder_with_somebody_elses_file_stays(self):
+        copies = self.staffs_disk() / "aps-conecta/copias"
+        self.repository(copies, "[repository]")
+        self.configure(borg_backup_host_location=str(copies))
+        for folder in (copies, self.backups):
+            (folder / "ajeno").write_text("de otro")
+        self.remove()
+        report = self.report()["file"]
+        for folder in (copies, self.backups):
+            self.assertEqual((folder / "ajeno").read_text(), "de otro")
+            self.assertIn(
+                f"La carpeta {folder}: No se quitó\n  No está vacía, así que se dejó.",
+                report,
+            )
+
+    def test_an_empty_folder_behind_a_link_on_a_disk_stays(self):
+        disk, outside = self.staffs_disk(), self.dir / "fuera"
+        (outside / "copias").mkdir(parents=True)
+        disk.mkdir(parents=True)
+        (disk / "aps-conecta").symlink_to(outside)
+        self.remove()
+        self.assertTrue((outside / "copias").is_dir())
+        self.assertIn(
+            f"{disk}/aps-conecta/copias: No se quitó\n  Es un enlace",
+            self.report()["file"],
+        )
+
+    def test_a_service_that_is_starting_is_stopped_before_the_export(self):
+        self.write("state-aps-model.service", "activating")
+        self.write("state-aps-apps.service", "reloading")
+        self.remove()
+        calls = self.calls()
+        export = next(
+            i for i, c in enumerate(calls) if "exec nextcloud-aio-database" in c
+        )
+        for unit in ("aps-model.service", "aps-apps.service"):
+            self.assertLess(calls.index(f"systemctl stop {unit}"), export)
+        self.assertNotIn("systemctl stop aps-address.service", calls)
 
     def test_a_server_that_never_had_files_or_backups_is_left_empty(self):
         """An installation that stopped early: Nextcloud's container was never made."""
@@ -544,7 +655,10 @@ class NothingIsRemoved(Removal):
         self.assertIn("vuelve a quedar como estaba", shown["why"])
         self.assert_nothing_changed(before)
         self.assertEqual(self.browser.get("/api/state")[1]["step"], "progress")
-        # the turn was given back
+        self.assert_the_turn_is_free()
+        return shown
+
+    def assert_the_turn_is_free(self):
         free = ["flock", "-n", self.dir / "suite-back.sh", "true"]
         self.assertEqual(subprocess.run(free, check=False).returncode, 0)
 
@@ -553,6 +667,29 @@ class NothingIsRemoved(Removal):
         self.save()
         self.assert_stops("La base de datos no responde")
         self.assertTrue([c for c in self.calls() if c.startswith("docker start")])
+
+    def test_a_service_that_was_starting_starts_again_without_waiting_for_it(self):
+        self.write("state-aps-model.service", "activating")
+        self.held["dump"] = "pg_dump: error"
+        self.save()
+        self.assertIn(run.BACK, self.assert_stops("La base de datos no")["why"])
+        self.assertIn("systemctl start --no-block aps-model.service", self.calls())
+
+    def test_a_service_whose_state_is_not_known(self):
+        (self.dir / "state-aps-model.service").mkdir()  # reading it fails
+        self.assert_stops("No se pudo saber si aps-model.service está en marcha.")
+
+    def test_a_change_that_cannot_be_taken_back_is_told_and_the_rest_goes_back(self):
+        self.held |= {"dump": "pg_dump: error", "stuck": ["start"]}
+        self.save()
+        self.begin()
+        why = self.ended("stopped")["why"]
+        self.assertIn(run.NOT_BACK, why)
+        self.assertNotIn(run.BACK, why)
+        self.assertIn("systemctl start --no-block aps-model.service", self.calls())
+        self.assertFalse((self.disk / FOLDER).exists())
+        self.assert_the_turn_is_free()
+        self.assertFalse([c for c in self.calls() if " rm " in c])
 
     def test_a_move_that_fails_half_way(self):
         real, moved = os.rename, []
@@ -566,7 +703,10 @@ class NothingIsRemoved(Removal):
             return real(source, target)
 
         with mock.patch.object(os, "rename", rename):
-            self.assert_stops("Invalid cross-device link")
+            shown = self.assert_stops(
+                "El servidor no pudo hacerlo. Revisa el registro con: journalctl -u aps-uninstall."
+            )
+        self.assertNotIn("Invalid cross-device link", json.dumps(shown))
 
     def test_files_that_no_move_can_take(self):
         for inside, why in (
@@ -671,9 +811,28 @@ class Shown(Removal):
         self.assertEqual(rows["Docker"], "Se queda: ya estaba en este servidor.")
         self.assertIn("ST4000VN006 (sdb) sigue conectado", rows["Disco"])
 
-    def test_the_size_of_the_files_is_counted(self):
+    def test_the_size_of_the_files_and_the_disk_of_each_thing(self):
         self.write("disk/aps-conecta/archivos/grande", "x" * 3_000_000)
-        self.assertEqual(keep.size(self.files), "3 MB")
+        disks = [
+            {"mounted": "/", "model": "SAMSUNG", "drive": "/dev/sda"},
+            {
+                "mounted": str(self.disk),
+                "model": "ST4000VN006",
+                "drive": "/dev/sdb",
+            },
+        ]
+        with (
+            mock.patch.object(keep, "disk", DISK),
+            mock.patch.object(suite.Suite, "disks", lambda: disks),
+        ):
+            shown = self.person().get("/api/keep")[1]
+        self.assertEqual(
+            shown,
+            {
+                "files": "3 MB en el disco ST4000VN006 (sdb)",
+                "backups": "2 copias en el disco SAMSUNG (sda)",
+            },
+        )
 
     def test_the_report_says_that_docker_and_the_address_stay(self):
         self.remove()
