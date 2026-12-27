@@ -9,8 +9,9 @@ import { $, api, element } from './page.js'
  * @param {object} page What every step can do.
  * @param {Function} page.leave Closes the page with nothing uninstalled.
  * @param {Function} page.failed Says that a request failed.
+ * @param {Function} page.show Shows another step.
  */
-export default function before({ leave, failed }) {
+export default function before({ leave, failed, show }) {
 	const look = async () => {
 		$('again').disabled = true
 		$('facts').replaceChildren(element('li', 'Revisando este servidor…'))
@@ -21,22 +22,23 @@ export default function before({ leave, failed }) {
 			for (const id of ['broken', 'repair', 'again']) {
 				$(id).hidden = !broken
 			}
+			$('again').disabled = false
 		} catch (e) {
 			failed(e)
 		}
-		$('again').disabled = false
 	}
 	$('again').addEventListener('click', look)
 	$('leave').addEventListener('click', leave)
+	$('next').addEventListener('click', () => show('keep'))
 	look()
 }
 
 /**
- * A fact's row.
+ * A fact's row, on this step and on «Listo».
  *
  * @param {object} row As aps/uninstall/before.py makes it.
  */
-function fact(row) {
+export function fact(row) {
 	const line = element('li', '')
 	line.dataset.state = row.look
 	line.append(element('span', row.label), element('span', row.value))

@@ -11,6 +11,7 @@ import contextlib
 import fcntl
 import http.client
 import http.server
+import inspect
 import json
 import os
 import re
@@ -43,8 +44,19 @@ NIGHT = "la copia de seguridad y la actualización nocturnas"  # as whoever asks
 SUITE = ["nextcloud-aio-apache", NEXTCLOUD]
 CRON = "php /var/www/docker-aio/php/src/Cron/"
 
+
+def write_server(path, server):
+    """The server's file, whole at every moment for whoever reads it meanwhile. The fakes carry this function's text."""
+    new = f"{path}.{os.getpid()}"
+    with open(new, "w") as file:
+        json.dump(server, file)
+    os.replace(new, path)
+
+
+WRITE_SERVER = inspect.getsource(write_server)
 FAKE = """#!{python} -IS
 import fcntl, json, os, signal, subprocess, sys, time
+{write_server}
 path = os.environ["SERVER"]
 name, args = os.path.basename(sys.argv[0]), sys.argv[1:]
 real = os.environ["PATH"].split(":", 1)[1]
@@ -54,7 +66,7 @@ if name == "php" and not args[0].endswith(("facts.php", "Containers.php")):  # b
 server = json.load(open(path))
 call = " ".join([name, *args])
 def power_cut():
-    json.dump(server | {{"cut": None}}, open(path, "w"))
+    write_server(path, server | {{"cut": None}})
     os.killpg(0, signal.SIGKILL)
 server["calls"].append(call)
 out, code = "", 0
@@ -81,7 +93,7 @@ elif name == "curl" and "--unix-socket" in args:  # Docker makes the container t
     containers[args[-1].split("name=")[1]] = "created "
     server["returning"] = server["tags"][made["Image"]]
 elif "page" in server and (name == "curl" or name == "docker" and "aps-conecta-page" in " ".join(args)):
-    json.dump(server, open(path, "w"))
+    write_server(path, server)
     os.environ["PATH"] = real
     args = [a.replace("aps-conecta-page", server["page"]["name"]) for a in args]
     if args[0] == "create":  # the image's Caddy and its configuration, without the rest of the image
@@ -130,7 +142,7 @@ elif name == "docker":
                 server["data"] = server["copies"][wanted]
     elif args[0] == "run" and "nextcloud_aio_mastercontainer:/mnt/docker-aio-config" in args:
         os.environ["PATH"] = real
-        json.dump(server, open(path, "w"))
+        write_server(path, server)
         script = args[args.index("-c") + 1].replace("/suite-back.sh", os.environ["SUITE_BACK"])
         script = script.replace("/release-before.sh", os.environ["RELEASE_BEFORE"])
         sys.exit(subprocess.run(["bash", "-c", script, *args[args.index("-c") + 2 :]]).returncode)
@@ -145,7 +157,7 @@ elif name == "docker":
     elif args[0] == "rename":
         containers[args[2]], server["master_image"] = containers.pop(args[1]), server["returning"]
     elif args[0] == "exec" and "--interactive" in args and "take_suite" in args[-1]:  # who holds the suite's lock
-        json.dump(server, open(path, "w"))
+        write_server(path, server)
         inside = args[args.index("nextcloud-aio-mastercontainer") + 1 :]
         os.execvp(inside[0], [a.replace("/suite-back.sh", os.environ["SUITE_BACK"]) for a in inside])
     elif args[0] == "ps":
@@ -182,7 +194,7 @@ elif name == "docker":
     elif args[0] == "run" and "aps-conecta-disk" in args:
         asked = args[args.index("-c") + 4 :]  # after on-server.sh's own script and the name of the one it runs
         containers.update(server.get("starts_with", {{}}).get(asked[0], {{}}))
-        json.dump(server, open(path, "w"))
+        write_server(path, server)
         if server.get("run_fails") == asked[0]:
             sys.exit(125)
         disk = [sys.executable, "-I", "-B", os.environ["DISK_PY"], *asked]
@@ -252,7 +264,7 @@ elif name == "docker":
         if "StopContainers.php" in args[-1] and server.get("others_start"):
             others = open(os.environ["SUITE_BACK"])
             fcntl.flock(others, fcntl.LOCK_EX)
-        json.dump(server, open(path, "w"))
+        write_server(path, server)
         inside = [a.replace("/suite-back.sh", os.environ["SUITE_BACK"]) for a in args[args.index("nextcloud-aio-mastercontainer") + 1 :]]
         code = subprocess.run(inside).returncode
         server = json.load(open(path))
@@ -260,7 +272,7 @@ elif name == "docker":
         ours = "ghcr.io/aps-conecta/gestion-mastercontainer:stable"
         out, code = (server.get("runs", ours), 0) if MASTER in containers else ("", 1)
     elif args[0] == "run" and args[args.index("--entrypoint") + 1] == "tar":  # what the image ships in /aps
-        json.dump(server, open(path, "w"))
+        write_server(path, server)
         os.environ["PATH"] = real
         os.execvp("tar", ["tar", *args[args.index("-C") :]])
     elif args[0] == "container":
@@ -275,7 +287,7 @@ elif name == "docker":
         out = server.get("version", "v1.2.3")
     elif args[0] != "run":
         out, code = f"fake: unexpected call: {{args}}", 99
-json.dump(server, open(path, "w"))
+write_server(path, server)
 if out:
     print(out)
 sys.exit(code)
@@ -285,6 +297,7 @@ sys.exit(code)
 # A mounted filesystem's files are copied to where it is mounted, and gone once it is unmounted.
 FAKE_DISKS = """#!{python} -IS
 import json, os, shutil, sys
+{write_server}
 path = os.environ["SERVER"]
 server = json.load(open(path))
 name, args = os.path.basename(sys.argv[0]), sys.argv[1:]
@@ -336,7 +349,7 @@ elif name == "umount":
     for one in held.values():
         if one["mountpoint"] == args[0]:
             one["mountpoint"] = None
-json.dump(server, open(path, "w"))
+write_server(path, server)
 if out:
     print(out)
 sys.exit(code)
@@ -381,7 +394,9 @@ class Case(unittest.TestCase):
         self.dir = Path(self.enterContext(tempfile.TemporaryDirectory()))
         (self.dir / "bin").mkdir()
         for name in ("docker", "php", "curl", "df", "getent", "id"):
-            (self.dir / "bin" / name).write_text(FAKE.format(python=sys.executable))
+            (self.dir / "bin" / name).write_text(
+                FAKE.format(python=sys.executable, write_server=WRITE_SERVER)
+            )
             (self.dir / "bin" / name).chmod(0o755)
         (self.dir / "bin" / "sleep").write_text("#!/bin/sh\n")
         (self.dir / "bin" / "sleep").chmod(0o755)
@@ -430,7 +445,7 @@ class Case(unittest.TestCase):
     def run_script(self, path, answer="", args=()):
         """The exit code, the output, and what changed or started on the fake server."""
         self.server["calls"] = []
-        (self.dir / "server.json").write_text(json.dumps(self.server))
+        write_server(self.dir / "server.json", self.server)
         r, self.shown = (
             run_at_terminal(  # and a power cut ends its session, not the tests
                 self.typed,
@@ -1397,7 +1412,7 @@ class Disks(Case):
         super().setUp()
         for tool in DISK_TOOLS:
             (self.dir / "bin" / tool).write_text(
-                FAKE_DISKS.format(python=sys.executable)
+                FAKE_DISKS.format(python=sys.executable, write_server=WRITE_SERVER)
             )
             (self.dir / "bin" / tool).chmod(0o755)
         folders = {
@@ -1642,11 +1657,12 @@ class Disk(Disks):
         self.driver = getattr(self, "driver", (self.dir / "driver.py").read_text())
         (self.dir / "driver.py").write_text(
             f"""import json, os, sys
+{WRITE_SERVER}
 server = json.load(open(os.environ["SERVER"]))
 if sys.argv[1] == {command!r}:
     disk = server["disks"][-1]
     {change}
-    json.dump(server, open(os.environ["SERVER"], "w"))
+    write_server(os.environ["SERVER"], server)
 {self.driver}"""
         )
 
@@ -2420,6 +2436,7 @@ class Launcher(Case):
             ("=/opt/aps-conecta/gestion/", f"={self.dir}/gestion/"),
             (" /run/aps-conecta.", f" {self.dir}/copy."),
             (" -C /aps ", f" -C {self.dir}/aps "),
+            ("PAGE=/run/aps-uninstall ", f"PAGE={self.dir}/page "),
         )
         return self.run_script(self.script("launcher.sh", replaced), args=args)
 
@@ -2453,6 +2470,16 @@ class Launcher(Case):
         for rule in ("--pull never", "--network none", "--log-driver none"):
             self.assertIn(rule, copied)
         self.assertIn(" sha256:running -C ", copied)
+
+    def test_while_the_suite_is_removed_every_action_gives_a_link_to_the_page(self):
+        page = self.dir / "page/uninstall"
+        page.mkdir(parents=True)
+        (page / "open.sh").write_text('echo "opened from $0"\n')
+        (self.dir / "page/removing").touch()
+        for action in ((), ("desinstalar",), ("liberar",)):
+            code, out, changes = self.launch(*action)
+            self.assertEqual((code, changes), (0, []), out)
+            self.assertEqual(out, f"opened from {page}/open.sh\n")
 
     def test_desinstalar_without_a_terminal_is_refused(self):
         self.ship(self.TEST_BUILD)

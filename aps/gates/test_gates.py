@@ -3100,7 +3100,7 @@ class ReleaseWorkflowGate(unittest.TestCase):
 
     MOVE_CI = "  move-ci:\n"
     MOVE_CI_NEEDS = (
-        "    needs: [images, release, bootstrap, host-checks, speech, reader, certificate, acceptance, acceptance-restore, acceptance-restore-older]\n"
+        "    needs: [images, release, bootstrap, host-checks, speech, reader, certificate, acceptance, acceptance-restore, acceptance-restore-older, acceptance-uninstall]\n"
         "    if: github.event_name == 'schedule'\n"
     )
 
@@ -3111,7 +3111,11 @@ class ReleaseWorkflowGate(unittest.TestCase):
         self.assertEqual(text.count(':ci"'), job.count(':ci"'))
 
     def test_the_nightly_job_moving_ci_before_a_check_passed_fails_naming_it(self):
-        for check in ("acceptance-restore", "acceptance-restore-older"):
+        for check in (
+            "acceptance-restore",
+            "acceptance-restore-older",
+            "acceptance-uninstall",
+        ):
             with self.subTest(check=check):
                 code, out = self.gate(
                     self.MOVE_CI_NEEDS,
@@ -3150,6 +3154,7 @@ class ReleaseWorkflowGate(unittest.TestCase):
             "certificate",
             "acceptance-restore",
             "acceptance-restore-older",
+            "acceptance-uninstall",
         ):
             with self.subTest(check=check):
                 job = f"\n  {check}:\n"
@@ -3556,7 +3561,7 @@ class CiQueueGate(unittest.TestCase):
             {
                 ".github/workflows/aps-acceptance.yml": (
                     (
-                        "format('aps-acceptance-{0}-{1}', github.run_id, inputs.restore && (inputs.previous != '' && 'restore-older' || 'restore') || inputs.half == 'nights' && 'nights' || 'acceptance')",
+                        "format('aps-acceptance-{0}-{1}', github.run_id, inputs.restore && (inputs.previous != '' && 'restore-older' || 'restore') || inputs.uninstall && 'uninstall' || inputs.half == 'nights' && 'nights' || 'acceptance')",
                         "'aps-name-service-ci'",
                     ),
                 )
@@ -3581,13 +3586,13 @@ class CiQueueGate(unittest.TestCase):
         workflow = (REPO / ".github" / "workflows" / "aps-acceptance.yml").read_text(
             encoding="utf-8"
         )
-        job = "inputs.restore && (inputs.previous != '' && 'restore-older' || 'restore') || inputs.half == 'nights' && 'nights' || 'acceptance'"
+        job = "inputs.restore && (inputs.previous != '' && 'restore-older' || 'restore') || inputs.uninstall && 'uninstall' || inputs.half == 'nights' && 'nights' || 'acceptance'"
         self.assertIn(
             f"format('aps-acceptance-{{0}}-{{1}}', github.run_id, {job})", workflow
         )
         self.assertIn(f"JOB: ${{{{ {job} }}}}", workflow)
         self.assertIn(
-            "UPGRADE_CHANNEL: upgrade-${{ github.run_id }}-${{ github.run_attempt }}${{ inputs.restore && '-restore' || inputs.half == 'nights' && '-nights' || '' }}\n",
+            "UPGRADE_CHANNEL: upgrade-${{ github.run_id }}-${{ github.run_attempt }}${{ inputs.restore && '-restore' || inputs.uninstall && '-uninstall' || inputs.half == 'nights' && '-nights' || '' }}\n",
             workflow,
         )
         self.assertEqual(
@@ -4302,6 +4307,7 @@ class BootstrapRefusals(unittest.TestCase):
                         "\nRECORD=/var/lib/aps-conecta/installed ",
                         f"\nRECORD={tmp}/record/installed ",
                     ),
+                    ("\nPAGE=/run/aps-uninstall ", f"\nPAGE={tmp}/page "),
                 ),
             ),
             (
@@ -4396,6 +4402,7 @@ class BootstrapRefusals(unittest.TestCase):
             {p.name for p in tmp.iterdir()}
             - {"install.sh", "bin", "calls", "gestion", "dri", "files-folder"}
             - {"units", "release", "suite-back.sh", "volume", "host", "keys", "apt"}
+            - {"page"}
         )
         return (
             r.returncode,
@@ -4615,6 +4622,21 @@ class BootstrapRefusals(unittest.TestCase):
         self.assertIn(said, out)
         self.assertIn("No se modificó nada.", out)
         self.assertNotIn("Descargando", out)
+
+    def test_a_page_that_is_open_gives_another_link_and_a_removal_goes_on(self):
+        """Also with the suite gone already, and whatever is asked while it is being removed."""
+        answers = self.offering("")
+        opens = 'echo "opened from $0"\n'
+        write(self.server / "page", {"uninstall/open.sh": opens})
+        said = f"opened from {self.server}/page/uninstall/open.sh\n"
+        code, out, calls, _made = self.run_again(answers, self.WORD)
+        self.assertEqual((code, out), (0, said))
+        self.assertNotIn(self.INSPECT, calls)
+        write(self.server / "page", {"removing": ""})
+        for word in ((), ("desinstalar",), ("liberar",)):
+            code, out, calls, _made = self.run_again(answers, ("install.sh", *word))
+            self.assertEqual((code, out), (0, said))
+            self.assertNotIn(self.INSPECT, calls)
 
     def test_without_a_terminal_the_word_is_refused_and_the_plain_command_updates(self):
         answers = self.offering(None)
@@ -5113,6 +5135,28 @@ class BootstrapRefusals(unittest.TestCase):
             " volver a ejecutar el instalador\n",
             out,
         )
+
+
+class UninstallsByName(unittest.TestCase):
+    """The uninstall runs as root on servers with other programs: its code names each thing it removes."""
+
+    def test_no_code_of_the_uninstall_prunes_docker_or_removes_by_a_pattern(self):
+        folder = REPO / "aps/uninstall"
+        files = [
+            file
+            for file in folder.rglob("*")
+            if file.suffix in (".py", ".sh", ".js")
+            and not file.name.startswith("test_")
+            and "mockup" not in file.parts
+        ]
+        self.assertGreater(len(files), 10)
+        for file in files:
+            code = file.read_text(encoding="utf-8")
+            for wide in ("prune", "glob(", "rm -rf /", "shell=True"):
+                self.assertFalse(wide in code, f"{file}: {wide}")
+        # one place removes a folder with all it holds, after its checks (machine.remove_folder)
+        removing = [f.name for f in files if "rmtree(" in f.read_text("utf-8")]
+        self.assertEqual(removing, ["machine.py"])
 
 
 class FakeRegistry:

@@ -1,0 +1,17 @@
+<!--
+  - SPDX-FileCopyrightText: 2026 APS Conecta
+  - SPDX-License-Identifier: AGPL-3.0-or-later
+-->
+<h1>Revisar</h1>
+<p class="lead">Esto es lo que pasará. Cuando presiones «Desinstalar», el servidor hace todo solo.</p>
+<dl class="summary" id="summary" aria-live="polite"><dt>Revisando este servidor…</dt></dl>
+<form id="form" hidden>
+  <p class="warning">El personal pierde el acceso a la suite apenas presiones «Desinstalar».</p>
+  <label class="word">Para desinstalar la suite, escribe: Desinstalar
+    <input id="word" autocomplete="off" spellcheck="false" placeholder="Desinstalar"></label>
+</form>
+<p class="message error" id="refused" role="alert" hidden></p>
+<div class="actions">
+  <button type="submit" form="form" class="primary" id="uninstall" disabled>Desinstalar</button>
+  <button type="button" id="back">Volver</button>
+</div>
