@@ -239,8 +239,8 @@ establishment = provisionador_state()["centre"]["short_name"]
 core = json.loads(machine(f"{NEXTCLOUD} cat /var/www/html/core/l10n/es.json"))[
     "translations"
 ]
-# Staff, as the people step makes them: «Inicio» is theirs to edit.
-password = person(PERSON, "Persona de prueba", teams.STAFF)
+# A jefatura, who may edit «Inicio» and so sees its edit button.
+password = person(PERSON, "Persona de prueba", teams.STAFF, teams.JEFATURAS)
 
 
 def shows(page, label):
@@ -622,7 +622,7 @@ def inicio_is_the_only_home(page):
 
 
 def inicio_in_spanish(page):
-    """«Inicio» speaks IntraVox's own Spanish: the edit button a staff member sees says «Editar página», and no
+    """«Inicio» speaks IntraVox's own Spanish: the edit button a jefatura sees says «Editar página», and no
     «Edit page» shows."""
     try:
         page.get_by_text("Editar página", exact=True).first.wait_for(
