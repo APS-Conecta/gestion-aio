@@ -47,9 +47,9 @@ def at_page():
 
 
 def gone():
-    """The page's service ended and left nothing of itself."""
+    """The page's service ended and left nothing of itself; the packages that it alone needed go meanwhile."""
     code, out = run(
-        "timeout 30 sh -c 'while systemctl is-active aps-uninstall || test -e /run/aps-uninstall; do sleep 1; done'"
+        "timeout 600 sh -c 'while systemctl is-active aps-uninstall || test -e /run/aps-uninstall; do sleep 1; done'"
     )
     if code:
         sys.exit(f"the page did not end:\n{out}")
