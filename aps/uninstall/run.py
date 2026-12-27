@@ -15,17 +15,33 @@ import keep
 import machine
 import notes
 import suite
-from stages import close, look_again, release, remove_services, remove_suite, set_aside
+from stages import (
+    close,
+    last_backup,
+    look_again,
+    release,
+    remove_services,
+    remove_suite,
+    set_aside,
+)
 
 # The steps in the one order they run: what is kept is safe before anything goes.
-ORDER = (close, release, set_aside, remove_suite, remove_services, look_again)
+ORDER = (
+    close,
+    last_backup,
+    release,
+    set_aside,
+    remove_suite,
+    remove_services,
+    look_again,
+)
 
 RUNNING, STOPPED, DONE = "running", "stopped", "done"
 # What the page shows of one that runs: it waits for an answer, or it opens the suite again.
 PAUSED, RETURNING = "paused", "returning"
 RETRY, CANCEL = "Reintentar", "Cancelar y volver a abrir la suite"
 CANCELLED = "Cancelaste la desinstalación."
-REOPENED = "Docker se reinició durante la pausa, así que la suite pudo volver a abrirse. Empieza la desinstalación de nuevo."
+REOPENED = "Docker se reinició mientras tanto, así que la suite pudo volver a abrirse. Empieza la desinstalación de nuevo."
 UNEXPECTED = (
     "El servidor no pudo hacerlo. Revisa el registro con: journalctl -u aps-uninstall."
 )
@@ -55,7 +71,8 @@ class Work:
         )
         self.installed = before.known(machine.installed)
         self.status, self.why, self.ended = RUNNING, "", None
-        self.steps = {step.NAME: "" for step in ORDER if step.NAME}
+        self.order = [step for step in ORDER if step is not last_backup or kept.last]
+        self.steps = {step.NAME: "" for step in self.order if step.NAME}
         self.log = []
         self.turn = None  # the process that holds the suite's turn
         self.back = []  # what takes each change back
@@ -123,12 +140,16 @@ class Work:
         given = self.answers.get()
         if given == CANCEL:
             raise machine.Stop(CANCELLED)
-        if self.turn and self.turn.poll() is not None:
-            raise machine.Stop(REOPENED)
+        self.still_closed()
         self.look(step, RUNNING)
         if given == go_on:
             self.skipped.add(step)
         return given == go_on
+
+    def still_closed(self):
+        """After a wait: without the suite's turn, somebody or something may have opened it."""
+        if self.turn and self.turn.poll() is not None:
+            raise machine.Stop(REOPENED)
 
     def give_turn(self):
         if self.turn:
@@ -142,7 +163,7 @@ class Work:
         threading.Thread(target=self.run).start()  # the page's process waits for it
 
     def run(self):
-        whole = all(self.finish(step) for step in ORDER)
+        whole = all(self.finish(step) for step in self.order)
         self.give_turn()
         if whole and self.report is None:  # the last look failed
             self.left = {**self.stayed, "La revisión final": "No se completó."}

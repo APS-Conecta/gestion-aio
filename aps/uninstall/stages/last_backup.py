@@ -1,0 +1,168 @@
+# SPDX-FileCopyrightText: 2026 APS Conecta
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""Makes one last backup, when the person asked for it, with the suite closed and before anything else. AIO's own
+CreateBackup.php makes it, in a container of its own from the mastercontainer's image: the mastercontainer has the suite's
+turn or, from a release without one, is stopped, so that its night does not start. When it fails, the uninstall waits for
+the person."""
+
+import contextlib
+import os
+import re
+import time
+from pathlib import Path
+
+import before
+import keep
+import machine
+import suite
+
+from .close import DATABASE, SECONDS
+
+NAME = "Hacer la última copia"
+GO_ON = "Seguir sin la última copia"
+CREATE = "/var/www/docker-aio/php/src/Cron/CreateBackup.php"
+SOCKET = "/var/run/docker.sock"
+ANSWERS = 300  # seconds the database may take to answer once it starts again
+LOOK = 2  # seconds between two questions to it
+NEVER_RAN = (
+    "La copia no llegó a empezar. Revisa el registro con: journalctl -u aps-uninstall"
+)
+FAILED = f"La copia terminó con un error. Revisa su registro en el servidor con: sudo docker logs {suite.BORGBACKUP}"
+FULL = "No hay espacio suficiente para la copia. Libera espacio donde se guardan las copias."
+UNWRITABLE = "No se pudo escribir en {}, donde se guardan las copias. Revisa su disco y sus permisos."
+ELSEWHERE = "El otro computador que guarda las copias, {}, no responde o no deja escribir en su carpeta."
+# What Borg says when there is no room and when the destination, as its container sees it, takes no file.
+NO_ROOM = re.compile(
+    r"insufficient free space|no space left on device|quota.* exceeded", re.IGNORECASE
+)
+NOT_WRITTEN = re.compile(
+    r"(not permitted|permission denied|read-only file system|input/output error): '/mnt/borgbackup",
+    re.IGNORECASE,
+)
+
+
+def last_good():
+    """The last good backup, in a sentence; empty when nothing tells."""
+    when = (before.known(before.last_backup) or (None,))[0]
+    if when is None:
+        return ""
+    if not when:
+        return "Todavía no hay ninguna copia."
+    return f"Última copia: {when[0].lower()}{when[1:]}."
+
+
+def borg():
+    """The id of AIO's backup container, empty without one. Each run makes another, so it tells one run from the next."""
+    shown = machine.listed(
+        "ps", "--all", "--no-trunc", "--format", "{{.Names}} {{.ID}}"
+    )
+    return dict(line.split(" ", 1) for line in shown).get(suite.BORGBACKUP, "")
+
+
+def create():
+    """AIO stops the database, which leaves its export for the backup, and starts the backup container. Within the
+    container `timeout` ends a download that hangs."""
+    image = machine.docker(
+        "inspect", "--format", "{{.Image}}", suite.MASTERCONTAINER
+    ).strip()
+    group = str(os.stat(SOCKET).st_gid)  # AIO's web user reaches Docker through it
+    machine.docker(
+        *("run", "--rm", "--pull", "never", "--no-healthcheck"),
+        *("--volumes-from", suite.MASTERCONTAINER),
+        *("--user", "www-data", "--group-add", group),
+        *("--entrypoint", "timeout", image, str(2 * SECONDS), "php", CREATE),
+        timeout=None,
+    )
+
+
+def missing(place, remote):
+    """Docker would make a missing folder, on whatever disk is there."""
+    if not remote and not os.path.isdir(place):
+        raise machine.Stop(keep.GONE.format(place, "las copias de seguridad"))
+
+
+def why(ran, place, remote):
+    """Why that run of Borg failed, in our own words: its log is read here and goes nowhere."""
+    log = suite.host(
+        *("sh", "-c", 'docker logs --tail 500 "$1" 2>&1', "sh", ran), failed=FAILED
+    )
+    if NO_ROOM.search(log):
+        return FULL
+    if remote:
+        elsewhere = suite.remote_failure(log) != "folder"
+        return ELSEWHERE.format(remote) if elsewhere else FAILED
+    return UNWRITABLE.format(place) if NOT_WRITTEN.search(log) else FAILED
+
+
+def marks():
+    """Takes back what a run that failed leaves besides stopped containers: the mark that keeps the database waiting for
+    it, the one that keeps Nextcloud from updating, and AIO's list of backups, which it empties when it cannot read
+    them and which tells the uninstall that there are some."""
+    listed = before.aio_data() / "backup_archives.list"
+    archives = listed.read_bytes() if listed.exists() else b""
+    skip = Path(keep.files(), "skip.update")
+    skipped = skip.exists()
+
+    def take_back():
+        if archives and not listed.read_bytes().strip():
+            listed.write_bytes(archives)
+        if not skipped:
+            skip.unlink(missing_ok=True)
+        dump = machine.mountpoint(suite.DUMP_VOLUME)
+        (dump / "backup-is-running").unlink(missing_ok=True)
+
+    return take_back
+
+
+def open_database():
+    """The database again: what is kept is exported from it. The step that needs it tells if it stays silent."""
+    machine.docker("start", DATABASE)
+    until = time.monotonic() + ANSWERS
+    while time.monotonic() < until:
+        with contextlib.suppress(suite.Unreachable):
+            return machine.docker("exec", DATABASE, "pg_isready", "--quiet")
+        time.sleep(LOOK)
+
+
+def back_up(work):
+    """It counts when a backup container that was not there before ran and ended well, whatever AIO's script says."""
+    held = keep.settings()
+    place, remote = keep.destination(held), held.get("borg_remote_repo", "")
+    missing(place, remote)
+    work.say("Haciendo la última copia de seguridad.")
+    take_back, earlier = marks(), borg()
+    try:
+        with contextlib.suppress(suite.Unreachable):  # the journal has what it said
+            create()
+        ran = borg()
+        if ran in ("", earlier):
+            raise machine.Stop(NEVER_RAN)
+        machine.docker("wait", ran, timeout=None)  # hours, with many files
+        state = "{{.State.Status}} {{.State.ExitCode}}"
+        ended = machine.docker("inspect", "--format", state, ran).strip()
+        if ended.startswith("created"):
+            raise machine.Stop(NEVER_RAN)
+        if ended != "exited 0":
+            missing(place, remote)
+            raise machine.Stop(why(ran, place, remote))
+    except Exception:
+        take_back()
+        raise
+    finally:
+        open_database()
+    work.say("La última copia terminó sin errores.")
+
+
+def run(work):
+    work.undo(machine.docker, "start", DATABASE)
+    while True:
+        try:
+            back_up(work)
+            break
+        except Exception as error:  # noqa: BLE001 whatever fails, the person decides
+            text = f"{last_good()} Lo que no está en las copias queda solo en los archivos y en la copia de la base de datos."
+            if work.pause(
+                NAME, error, "Si sigues sin la última copia", text.strip(), GO_ON
+            ):
+                return
+    work.still_closed()

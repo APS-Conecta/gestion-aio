@@ -68,6 +68,12 @@ def key(held):
     return held.get("secrets", {}).get("BORGBACKUP_PASSWORD", "")
 
 
+def destination(held):
+    """The folder of this server where AIO keeps its backups, empty without one."""
+    place = held.get("borg_backup_host_location", "")
+    return volume_folder(place) if place and not place.startswith("/") else place
+
+
 def volume_folder(name):
     options = machine.docker("volume", "inspect", "--format", "{{json .Options}}", name)
     if json.loads(options):
@@ -122,9 +128,7 @@ def plan():
     folder = files()
     if folder:
         made.files = thing(folder, "archivos", "los archivos del personal")
-    place = held.get("borg_backup_host_location", "")
-    if place and not place.startswith("/"):
-        place = volume_folder(place)
+    place = destination(held)
     if copies.elsewhere(held.get("borg_remote_repo", "")):
         made.remote = held["borg_remote_repo"]
     listed = before.aio_data() / "backup_archives.list"
@@ -186,10 +190,11 @@ def counted(number):
 
 
 class Kept:
-    """What the page tells of what is kept; the sizes and the disks are asked once."""
+    """What the page tells of what is kept, and what the person answered; the sizes and the disks are asked once."""
 
     def __init__(self):
         self.sizes, self.disks = {}, {}
+        self.last = None  # whether to make a last backup, once the person said
 
     def size(self, folder):
         if folder not in self.sizes:
@@ -202,10 +207,22 @@ class Kept:
             self.disks[folder] = before.known(disk, folder) or str(folder)
         return self.disks[folder]
 
+    def offers_last(self):
+        """Whether a last backup can be made: AIO has where to put it, and the suite works."""
+        held = settings()
+        address = before.named(before.known(before.read, before.WIZARD))[1]
+        place = destination(held) or held.get("borg_remote_repo")
+        return bool(place) and before.works(address)
+
+    def choose(self, last):
+        self.last = last is True if before.known(self.offers_last) else None
+        return {"ok": True}
+
     def facts(self):
         """«Qué conservar»: what there is of each, and what keeps it from being set aside."""
         try:
             made = plan()
+            last = self.last is not False if self.offers_last() else None
         except (machine.Stop, suite.Unreachable) as error:
             return {"refused": str(error)}
         files, backups = "No hay archivos", "No hay ninguna copia"
@@ -217,4 +234,4 @@ class Kept:
             backups += f"; también hay copias en {here}" if here else ""
         elif here:
             backups = f"{counted(made.count)} en {here}"
-        return {"files": files, "backups": backups}
+        return {"files": files, "backups": backups, "last": last}
