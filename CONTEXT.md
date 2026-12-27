@@ -185,7 +185,11 @@ report. The last backup counts only when that very run of AIO's backup container
 name service does not release the name, the uninstall is paused, with the suite closed, until the person tries again,
 cancels or goes on without it; without the release, the Dirección stays claimed until APS Conecta frees it. A stop before the name is released, or before the first removal when it is not, puts
 everything back; from then on what fails is named in the report and the rest goes on, but nothing is removed unless the
-Kept data is safe. Once started it goes on with the page closed, and the same command gives another link to where it is.
+Kept data is safe. The staff's files, with their database, and the backups are kept unless the person deletes either, in
+«Qué conservar» and then by typing «Eliminar» in «Revisar», once for each; it is an ordinary deletion, not a secure wipe,
+and backups on another computer are deleted there. Each disk that the suite mounted stays connected if it holds Kept data;
+otherwise its mount and its line in `/etc/fstab` go, and it is not formatted. Once started it goes on with the page
+closed, and the same command gives another link to where it is.
 Docker stays. ADR 0009 records why.
 _Avoid_: reset, clean-up.
 
@@ -193,7 +197,9 @@ _Avoid_: reset, clean-up.
 What the Uninstall leaves for the centre in `aps-conecta/conservado-<date>-<centre>`, at the root of the disk that holds
 it, or in `/srv` when that is the system's: the staff's files, a copy of the database, the backups, their key in a file
 only root reads, LEEME.txt, which says what each thing is, and the report, informe.txt. It is moved there, never copied,
-and files and backups on different disks get a folder on each. No installation looks there.
+and files and backups on different disks get a folder on each. Backups on another computer stay there, and only their key
+is kept here. When there are no files, database or backups to keep on this server, the folder is in root's home, and when
+everything is deleted it is `desinstalacion-<date>-<centre>` there, with the report alone. No installation looks there.
 _Avoid_: backup, for only what is in `copias` is one.
 
 **Installed record** (registro de lo instalado):
