@@ -28,6 +28,7 @@ JEFATURAS = "cat-jefaturas"
 # other as «Cargos».
 SERVICE_ACCOUNTS = "service-accounts"
 CARGO_ACCOUNTS = "cargo-accounts"
+INTRANET = "Intranet"  # IntraVox's group folder, by its mount point
 CALENDAR_USER = "efemerides-salud"  # the owner of the calendar «Efemérides Salud»
 # The accounts no person holds, where the server has them: «IA»'s own and its Recordings account, both made by «IA», and
 # the calendar's owner.
