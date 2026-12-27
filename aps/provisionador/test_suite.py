@@ -6,6 +6,7 @@ where Ollama says a Model runs; and what it does on the server to look at copies
 stand-in for the server."""
 
 import contextlib
+import fcntl
 import io
 import json
 import os
@@ -260,6 +261,74 @@ class BackupTime(PortTest):
                 self.assertEqual(
                     self.suite.night(), {"time": "02:00", "updates": updates}
                 )
+
+
+class SuiteTurn(PortTest):
+    """The upgrade's stop, over the mastercontainer's own lock (suite-back.sh), and AIO's page once another has it."""
+
+    def setUp(self):
+        super().setUp()
+        (self.folder / "data").mkdir()
+        self.suite_back = self.folder / "suite-back.sh"
+        shared = Path(__file__).parents[2] / "Containers/mastercontainer/suite-back.sh"
+        self.suite_back.write_text(
+            shared.read_text(encoding="utf-8").replace(
+                "/mnt/docker-aio-config", str(self.folder)
+            ),
+            encoding="utf-8",
+        )
+        self.ran = self.folder / "ran"
+        php = self.folder / "php"  # AIO's stop, which says who has the suite then
+        php.write_text(
+            f"#!/bin/sh\necho stopped\nflock -n {self.suite_back} true || cat {self.folder}/data/suite-holder > {self.ran}\n"
+        )
+        php.chmod(0o755)
+        self.enterContext(
+            mock.patch.dict("os.environ", PATH=f"{self.folder}:{os.environ['PATH']}")
+        )
+        run = subprocess.run
+
+        def inside(command, **kwargs):
+            here = str(self.suite_back)
+            return run([w.replace("/suite-back.sh", here) for w in command], **kwargs)
+
+        self.enterContext(mock.patch("suite.exec_prefix", return_value=[]))
+        self.enterContext(mock.patch("suite.subprocess.run", inside))
+
+    def test_the_stop_has_the_suite_while_it_runs(self):
+        self.suite.stop()
+        self.assertEqual(self.ran.read_text(), "el instalador\n")
+
+    def test_the_stop_is_refused_while_another_has_the_suite_and_says_who(self):
+        with self.suite_back.open() as held:
+            fcntl.flock(held, fcntl.LOCK_EX)
+            (self.folder / "data/suite-holder").write_text("la página de AIO\n")
+            with self.assertRaises(suite.Unreachable) as refused:
+                self.suite.stop()
+        self.assertEqual(
+            str(refused.exception),
+            "Hay otra tarea en curso: la página de AIO. Espera a que termine y vuelve a intentarlo.",
+        )
+        self.assertFalse(self.ran.exists())
+
+    def test_aios_page_that_refuses_gives_its_reason_and_starts_nothing(self):
+        page = suite.AioPage(None, "127.0.0.1")
+        shown = "<html><div>Hay otra tarea en curso: &quot;X&quot;. Espera.</div><div>La página</div></body>\n</html>"
+        for form in (
+            lambda: self.suite.start(lambda container: None),
+            lambda: self.suite._run_borg(page, "/api/docker/restore", {}, "no", 1),
+        ):
+            with (
+                mock.patch.object(page, "request", return_value=(409, shown)),
+                mock.patch.object(self.suite, "_signed_in", return_value=page),
+                mock.patch.object(self.suite, "containers", return_value=[]),
+                mock.patch("suite.VIEW", self.folder),
+                self.assertRaises(suite.Unreachable) as refused,
+            ):
+                form()
+            self.assertEqual(
+                str(refused.exception), 'Hay otra tarea en curso: "X". Espera.'
+            )
 
 
 class Machine:

@@ -772,6 +772,13 @@ class Night(Job):
         with self.start_lock.open() as suite:
             fcntl.flock(suite, fcntl.LOCK_EX | fcntl.LOCK_NB)
 
+    def test_whoever_asks_for_the_suite_reads_that_the_night_has_it(self):
+        self.night()
+        self.assertEqual(
+            (self.config / "data/suite-holder").read_text(),
+            "la copia de seguridad y la actualización nocturnas\n",
+        )
+
     def test_what_nextcloud_needs_to_start_counts_while_it_starts(self):
         for name in ("database", "redis"):
             with self.subTest(name):
