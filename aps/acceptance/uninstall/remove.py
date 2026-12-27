@@ -3,9 +3,10 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """The suite removed from a server that had another program, or nothing. On the uninstall's page the button waits for the
 word; the browser is closed once the removal is under way, and the one command gives another link to it; «Listo» finds
-nothing left. The machine, looked at from outside, is as it was before the suite but for the Docker that the one command
-brought, which stays, and what is kept: the staff member's file, the database, the backups, which the key beside them
-opens and nobody but root reads, the note and the report. The page ends and leaves nothing of itself."""
+nothing left and the centre's address free. The machine, looked at from outside, is as it was before the suite but for the
+Docker that the one command brought, which stays, and what is kept: the staff member's file, the database, the backups,
+which the key beside them opens and nobody but root reads, the note and the report. The page ends and leaves nothing of
+itself."""
 
 import json
 import os
@@ -86,7 +87,7 @@ with chromium(pinned=trusted) as browser:
     page.screenshot(path=evidence / "que-conservar.png", full_page=True)
     page.get_by_role("button", name="Continuar").click()
     button = page.get_by_role("button", name="Desinstalar", exact=True)
-    expect(page.locator("#summary")).to_contain_text(f"{name} quedará ocupada")
+    expect(page.locator("#summary")).to_contain_text(f"{name} queda libre")
     page.fill("#word", "Eliminar")
     expect(button).to_be_disabled()
     page.fill("#word", " desinstalar ")
@@ -113,6 +114,8 @@ with chromium(pinned=trusted) as browser:
     print(told)
     left = page.get_by_role("listitem").filter(has_text="Lo que no se pudo quitar")
     expect(left).to_contain_text("Nada")
+    address = page.get_by_role("listitem").filter(has_text=f"La dirección {name}")
+    expect(address).to_contain_text("Libre")
     if found:
         sys.exit(f"the page's faults: {found}")
     # as «Salir» would; nobody waits here for its half hour, which the unit tests do

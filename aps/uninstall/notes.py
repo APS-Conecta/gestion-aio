@@ -12,6 +12,7 @@ KEY = "clave-de-las-copias.txt"
 NOTE = "LEEME.txt"
 REPORT = "informe.txt"
 
+FREE = "queda libre: otra instalación podrá usarla."
 TAKEN = (
     "quedará ocupada y ninguna instalación podrá usarla, tampoco una nueva de este centro, hasta que APS Conecta la "
     "libere."
@@ -23,6 +24,7 @@ DOCKER = {
 PACKAGES = ("python3", "openssl", "qrencode")
 RETURN = "Ejecuta el comando de instalación, elige «Restaurar una copia» e indica la carpeta de las copias y su clave."
 FROM_NOTHING = "Ejecuta el comando de instalación: empieza de cero."
+RUN_AGAIN = "Esta página se cierra sola en 30 minutos. Después, vuelve a ejecutar el comando de desinstalación para terminar."
 FREE_FIRST = "Antes, pide a APS Conecta que libere la dirección."
 PRIVATE = (
     "Son datos del centro y pueden incluir datos de pacientes. Para leerlos hace falta entrar a este servidor como "
@@ -47,7 +49,7 @@ def how(work):
     """How to have the suite here once more."""
     copies = work.plan and (work.plan.backups or work.plan.remote)
     return " ".join(
-        [*([FREE_FIRST] if work.address else []), RETURN if copies else FROM_NOTHING]
+        [*([FREE_FIRST] if work.taken else []), RETURN if copies else FROM_NOTHING]
     )
 
 
@@ -114,7 +116,7 @@ def staying(work):
             )
         )
     rows += disks(work.kept.on(folder) for folder in work.folders)
-    if work.address:
+    if work.taken:
         rows.append(
             before.row(f"La dirección {work.address}", f"No se liberó: {TAKEN}")
         )
@@ -142,29 +144,40 @@ def report(work):
         kept.append(
             section("Copias en otro computador", text=f"Siguen en {work.plan.remote}")
         )
+    if not work.safe:
+        kept.insert(0, section("Lo que falta", text=f"{work.why} {RUN_AGAIN}"))
     left = [
         before.row(thing, "No se quitó", "failed", why)
         for thing, why in work.left.items()
     ]
+    went = "Quitados en parte" if work.safe else "No se quitaron"
+    free = work.address and not work.taken
     return {
         "centre": work.centre,
         "when": day(datetime.now(work.zone)),
         "clean": not left,
+        "saved": bool(work.folders),
         "sections": [
             *kept,
             section(
                 "Lo que se quitó",
                 before.row(
                     "La suite, sus aplicaciones y sus servicios",
-                    "Quitados" if not left else "Quitados en parte",
+                    went if left else "Quitados",
                     "warn" if left else "green",
+                ),
+                *(
+                    [before.row(f"La dirección {work.address}", "Libre", "green")]
+                    if free
+                    else []
                 ),
                 *(left or [before.row("Lo que no se pudo quitar", "Nada", "green")]),
             ),
             section("Lo que sigue en este servidor", *staying(work)),
-            section(
-                "Si quieres volver a usar la suite",
-                text=how(work),
+            *(
+                [section("Si quieres volver a usar la suite", text=how(work))]
+                if work.safe
+                else []
             ),
         ],
     }

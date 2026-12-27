@@ -58,7 +58,7 @@ class Uninstall(page.Page):
         self.asked = time.time()
         self.kept = keep.Kept()
         self.work = None  # the uninstall, once somebody started it (run.py)
-        self.starting = threading.Lock()
+        self.starting = threading.Lock()  # one start and one answer at a time
 
     def server(self, address=("0.0.0.0", page.PORT)):
         """The page, bound to the wizard's port or, while a wizard has it, to a free one."""
@@ -115,6 +115,13 @@ class Uninstall(page.Page):
             self.work.start()
         return {"ok": True}
 
+    def answer(self, body):
+        """What the person says to the pause."""
+        with self.starting:
+            if not self.work or not self.work.answer(body.get("answer")):
+                raise Refused("La desinstalación ya no espera esa respuesta.")
+        return {"ok": True}
+
     def progress(self):
         if not self.work:
             raise Refused("La desinstalación no ha empezado.")
@@ -131,6 +138,7 @@ class Uninstall(page.Page):
         ("GET", "/api/keep"): lambda self, _: self.kept.facts(),
         ("GET", "/api/review"): lambda self, _: review.facts(self.kept),
         ("POST", "/api/uninstall"): start,
+        ("POST", "/api/answer"): answer,
         ("GET", "/api/progress"): lambda self, _: self.progress(),
         ("GET", "/api/report"): lambda self, _: self.report(),
         ("POST", "/api/leave"): lambda self, _: self.leave(),

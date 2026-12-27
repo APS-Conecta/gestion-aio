@@ -54,9 +54,10 @@
 # machine has nothing, and the one command brings Docker (#650). server.py notes all that is on the machine; after the
 # one command, install.py walks the wizard to «Listo», the staff's files on the second disk and the backup on the
 # system's, saves a staff member's file and has AIO back up; remove.py removes the suite on the uninstall's page,
-# compares the machine with the notes and opens what was kept; again.py runs the one command once more, and the wizard
-# starts from nothing. On Ubuntu 15-wizard and install.py then take that second installation to «Listo» too, under
-# another centre's name, for the uninstall leaves the first one taken: the workflow releases both.
+# compares the machine with the notes and opens what was kept; again.py runs the one command once more, the wizard
+# starts from nothing, and the centre's name, which the uninstall released, is claimed again. On Ubuntu 15-wizard and
+# install.py then take that second installation to «Listo» too, under another centre's name, for again.py has the first
+# one again: the workflow releases both.
 #
 # A check is an executable file aps/acceptance/checks/<NN>-<name>.<sh|py>; NN orders it. It runs on the
 # runner, from the repo root, with:
