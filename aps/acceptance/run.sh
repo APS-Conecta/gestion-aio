@@ -48,6 +48,13 @@
 # restore/next-night.py finds its backup, every app at this build's version and the older server's data, and
 # 94-nextcloud this build's Nextcloud.
 #
+# With `uninstall` instead, the run removes the suite from a server that has another program (#645), a test build's alone,
+# for no release offers it yet. another-program.py, from aps/acceptance/uninstall/, puts Docker and another program's
+# container, volume, network and image on the machine and notes all that is on it; after the one command, install.py walks the
+# wizard to «Listo», the staff's files on the second disk and the backup on the system's, saves a staff member's file
+# and has AIO back up; remove.py removes the suite on the uninstall's page, compares the machine with the notes and opens
+# what was kept; again.py runs the one command once more, and the wizard starts from nothing.
+#
 # A check is an executable file aps/acceptance/checks/<NN>-<name>.<sh|py>; NN orders it. It runs on the
 # runner, from the repo root, with:
 #   TAG       the pre-release under test: a test build (v0.0.0-ci.*) or a release's candidate
@@ -66,11 +73,12 @@
 #   QMP            the VM's QEMU control socket, host:port on the runner, through which 94-disk connects more disks
 #   KEPT           on the upgrade path only, a JSON file of where the previous release keeps the suite's data
 #                  (browser.py's layout), as it stood before the upgrade: 18-upgrade finds it unchanged after the night
-#   JOB       the workflow's job (acceptance, nights, restore, restore-older), which names a test build's centre (centre.py)
+#   JOB       the workflow's job (acceptance, nights, restore, restore-older, uninstall), which names a test build's centre (centre.py)
 #   RESTORE_ENCRYPTION, RESTORE_PASSWORD, RESTORE_STAFF, RESTORE_STAFF_PASSWORD
 #                  on the restore path only, for the later servers' checks: the first server's backup encryption
 #                  password, the first password of the person whose file comes back, who is the centre's first
 #                  administrator, and a staff member who administers nothing, with theirs; held in run.sh alone
+#   MACHINE_BEFORE on the uninstall path only: another-program.py's JSON of what was on the machine before the suite
 #   UPGRADE_CHANNEL, SEEDED, IMAGES_BEFORE
 #                  for the two 18-* only: the run-only channel (the workflow names it, and deletes it at the end),
 #                  seed.py's JSON of what must be there afterwards, and the image each container ran before AIO's nights
@@ -102,17 +110,19 @@
 # VM_MEMORY_GIB, when the caller sets it, sizes the VM bigger instead: the upgrade path from a build with the
 # AI on needs a server above v1.1.0's own floor (#168). hardware.sh samples its hardware use from the one
 # command to the last check; the workflow attaches the peaks, whatever the outcome.
-# Usage: run.sh <tag> [<previous-release> | restore [<older-release>]]
+# Usage: run.sh <tag> [<previous-release> | restore [<older-release>] | uninstall]
 set -euo pipefail
-usage="usage: $0 <tag> [<previous-release> | restore [<older-release>]]"
-previous="${2:-}" restore="" older=""
+usage="usage: $0 <tag> [<previous-release> | restore [<older-release>] | uninstall]"
+previous="${2:-}" restore="" older="" uninstall=""
 if [ "$previous" = restore ]; then previous="" restore=yes older="${3:-}"; fi
+if [ "$previous" = uninstall ]; then previous="" uninstall=yes; fi
 [ -n "${1:-}" ] || { echo "$usage" >&2; exit 2; }
 for release in "$1" "$previous" "$older"; do
   [[ -z "$release" || "$release" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]] || { echo "$usage" >&2; exit 2; }
 done
 [[ -z "$restore" || "$1" == v0.0.0-ci.* ]] \
   || { echo "the restore run is a test build's alone: a release's would take another production certificate" >&2; exit 2; }
+[[ -z "$uninstall" || "$1" == v0.0.0-ci.* ]] || { echo "no release offers the uninstall yet" >&2; exit 2; }
 [[ "${GITHUB_ACTIONS:-}" = true && -c /dev/kvm ]] || { echo "$0 runs on a disposable GitHub runner with KVM only" >&2; exit 2; }
 cd "$(git rev-parse --show-toplevel)"
 work="$RUNNER_TEMP/acceptance"
@@ -134,7 +144,7 @@ one_command() { # <tag>: the one command of that release, as the manual prints i
   echo "$COMMAND"
   aps/acceptance/one-command.sh "$CONSOLE"
 }
-[ -n "$restore" ] || export UPGRADE_CHANNEL="${UPGRADE_CHANNEL:?the workflow names the run-only channel}" \
+[ -n "$restore$uninstall" ] || export UPGRADE_CHANNEL="${UPGRADE_CHANNEL:?the workflow names the run-only channel}" \
   SEEDED="$work/seeded.json" IMAGES_BEFORE="$work/images-before.json"
 release_tree() { # <release>: its tree in a worktree at $work/previous, whose checks test what that release shipped
   git fetch --quiet --depth 1 origin "refs/tags/$1:refs/tags/$1"
@@ -196,6 +206,7 @@ collect() { # <dir>: every container's log and the Provisionador's journal, with
   done
   blanked 'sudo journalctl --unit aps-provisionador --no-pager' > "$1/aps-provisionador.log"
   blanked 'sudo journalctl --unit aps-model --no-pager' > "$1/aps-model.log"
+  blanked 'sudo journalctl --unit aps-uninstall --no-pager' > "$1/aps-uninstall.log"
 }
 blanked() { # <command>: what it printed on the machine, without the secrets mask_secrets finds
   local log found
@@ -323,6 +334,23 @@ replace() { # <serial log>: the VM stops and a fresh one takes its address, with
   boot "$1"
 }
 boot serial.log
+
+if [ -n "$uninstall" ]; then
+  within=60
+  stage="put another program on the machine"
+  export MACHINE_BEFORE="$work/machine-before.json"
+  aps/acceptance/uninstall/another-program.py
+  stage="the one command beside another program"
+  one_command "$TAG"
+  stage=""
+  failed=()
+  for check in aps/acceptance/checks/15-wizard.py aps/acceptance/uninstall/{install,remove,again}.py; do
+    check "$check"
+    [ "${#failed[@]}" -eq 0 ] || { echo "failed: ${failed[*]}"; exit 1; }
+  done
+  echo "acceptance: the suite was removed, what was kept opens and the other program is as it was"
+  exit 0
+fi
 
 if [ -n "$restore" ]; then
   within=60
