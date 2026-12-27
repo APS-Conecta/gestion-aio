@@ -25,6 +25,7 @@ RUNNING, STOPPED, DONE = "running", "stopped", "done"
 PAUSED, RETURNING = "paused", "returning"
 RETRY, CANCEL = "Reintentar", "Cancelar y volver a abrir la suite"
 CANCELLED = "Cancelaste la desinstalación."
+REOPENED = "Docker se reinició durante la pausa, así que la suite pudo volver a abrirse. Empieza la desinstalación de nuevo."
 UNEXPECTED = (
     "El servidor no pudo hacerlo. Revisa el registro con: journalctl -u aps-uninstall."
 )
@@ -122,6 +123,8 @@ class Work:
         given = self.answers.get()
         if given == CANCEL:
             raise machine.Stop(CANCELLED)
+        if self.turn and self.turn.poll() is not None:
+            raise machine.Stop(REOPENED)
         self.look(step, RUNNING)
         if given == go_on:
             self.skipped.add(step)

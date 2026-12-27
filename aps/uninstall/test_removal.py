@@ -976,6 +976,23 @@ class Address(Removal):
         self.assertEqual(self.everything(), self.before)
         self.assertTrue((self.dir / "claim.json").exists())
 
+    def test_a_suite_that_nothing_kept_closed_during_the_pause_is_not_uninstalled(self):
+        for given in (RETRY, GO_ON):
+            self.pause()
+            self.app.work.turn.kill()  # as when Docker starts again
+            self.app.work.turn.wait(30)
+            self.answer(given)
+            why = self.ended("stopped")["why"]
+            self.assertEqual(why, f"{run.REOPENED} {run.BACK}")
+            self.assert_nothing_changed(self.before)
+
+    def test_a_release_without_the_turn_waits_and_goes_on_too(self):
+        (self.dir / "suite-back.sh").unlink()  # v1.4.0's image has none
+        self.pause()
+        self.names = lambda: None
+        self.answer(RETRY)
+        self.ended()
+
     def test_only_an_answer_of_the_question_is_taken_and_only_once(self):
         self.browser = self.person()
         self.assertEqual(self.answer(RETRY), 409)
