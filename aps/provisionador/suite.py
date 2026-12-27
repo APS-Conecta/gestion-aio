@@ -1853,11 +1853,13 @@ class Suite:
         )
         listed = host("findmnt", "--json", "--list", *local, failed=copies.NOT_OPENED)
         places = [SRV, *(at["target"] for at in json.loads(listed)["filesystems"])]
-        found = {
-            Path(os.path.realpath(config)).parents[1]
-            for place in places
-            for config in Path(place).glob(copies.KEPT)
-        }
+        found = set()
+        for place in places:
+            try:
+                for config in Path(place).glob(copies.KEPT):
+                    found.add(Path(os.path.realpath(config)).parents[1])
+            except OSError as error:  # a dead disk hides none of the others
+                print(f"kept copies in {place}: {error}", file=sys.stderr)
 
         def of(folder):
             try:

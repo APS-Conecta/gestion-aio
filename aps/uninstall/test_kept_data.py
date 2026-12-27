@@ -74,6 +74,18 @@ class TheNextInstallation(Removal):
         self.mounted_now(self.dir)
         self.assertEqual(len(self.found()), 1)
 
+    def test_a_disk_that_cannot_be_read_does_not_hide_the_others(self):
+        self.remove()
+        first = self.dir / "srv" / FOLDER
+        later = self.disk / machine.KEPT / "conservado-2027-02-01-cesfam-los-aromos"
+        shutil.copytree(first, later)
+        # a name too long for the system: looking there is an OSError
+        self.mounted_now(self.dir / ("x" * 300), self.disk)
+        self.assertEqual(
+            [Path(kept["folder"]) for kept in self.found()],
+            [later / "copias", first / "copias"],
+        )
+
     def test_a_folder_without_copies_is_not_offered_and_looking_changes_nothing(self):
         self.remove()
         before = self.everything()
