@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """The uninstall itself, through the page's HTTP API (seam 4): over a fake Docker that keeps what a server's keeps, a fake
 systemctl, a name service that answers what each test says and folders of the test's own. Another program's container,
-volume, network and image are there all along."""
+volume, network and image are there all along. No command of the host's own that changes it is ever reached: apt, dpkg,
+containerd and the groups are fakes too."""
 
 import functools
 import json
@@ -18,6 +19,7 @@ from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE), str(HERE.parent / "provisionador")]
+import added
 import before
 import keep
 import machine
@@ -46,9 +48,11 @@ OURS = "ghcr.io/aps-conecta/gestion-"
 # to remove, or `start`; `tables` is what the database answers of its tables alone. `docker exec` runs the mastercontainer's script for real, over the repo's suite-back.sh.
 # `docker run` is AIO's CreateBackup.php, which stops the suite and makes another backup container: `borg` is the one there
 # is and how it ended, and `next` how the next one ends and what it does (None: there is no next one), as
-# Containers/borgbackup/start.sh leaves it.
+# Containers/borgbackup/start.sh leaves it. It stops the front too, as AIO does when the front's image has a newer one. The
+# front runs its script over `maintenance`, which test_front.py makes, a stop empties its memory, `shm`, and with `mute` it
+# never answers.
 DOCKER = r"""#!/usr/bin/env python3
-import json, os, sys
+import json, os, signal, sys
 here, args = "@HERE@", sys.argv[1:]
 with open(f"{here}/calls", "a") as calls:
     calls.write("docker " + " ".join(args) + "\n")
@@ -56,7 +60,7 @@ if os.path.exists(f"{here}/silent"):
     sys.exit(1)
 with open(f"{here}/docker.json") as file:
     held = json.load(file)
-stuck, BORG = held["stuck"], "nextcloud-aio-borgbackup"
+stuck, BORG, FRONT = held["stuck"], "nextcloud-aio-borgbackup", "nextcloud-aio-caddy"
 def refuse(why):
     sys.exit(f"Error response from daemon: {why}")
 def remove(kind, name):
@@ -66,7 +70,10 @@ def remove(kind, name):
 verb = " ".join(args[:2]) if args[0] in ("volume", "network", "image") else args[0]
 last = args[-1]
 if verb == "ps":
+    asked = [arg[7:] for arg in args if arg.startswith("volume=")]  # those that have that volume alone
     for name, (image, state) in held["containers"].items():
+        if asked and name not in held["anonymous"].get(asked[0], []):
+            continue
         if "--all" in args or state == "running":
             shown = last if "--format" in args else "{{.Names}}"
             for field, value in (("Names", name), ("Image", image), ("State", state), ("Status", "Up"),
@@ -127,7 +134,10 @@ elif verb == "volume rm":
     remove("volumes", last)
     os.system(f"rm -r '{here}/docker/volumes/{last}'")
 elif verb == "network ls":
-    print("\n".join(held["networks"]))
+    own = {"bridge"} if "type=custom" in args else set()  # Docker's own
+    print("\n".join(name for name in held["networks"] if name not in own))
+elif verb == "info":
+    print(held.get("root", f"{here}/docker"))
 elif verb == "network rm":
     remove("networks", last)
 elif verb == "image ls":
@@ -144,6 +154,10 @@ elif verb == "image rm":
         refuse(f"{last} is in use")
     del held["images"][found[0]]
 elif verb == "exec":
+    if FRONT in args and held["containers"][FRONT][1] != "running":
+        refuse("the container is not running")
+    if FRONT in args and os.path.exists(f"{here}/mute"):
+        signal.pause()
     if "nextcloud-aio-database" in args:
         if held["containers"]["nextcloud-aio-database"][1] != "running":
             refuse("the container is not running")
@@ -153,10 +167,13 @@ elif verb == "exec":
         print(held["tables" if "--schema-only" in last else "dump"])
     else:
         script = last.replace("/mnt/docker-aio-config", f"{here}/volume").replace("/suite-back.sh", f"{here}/suite-back.sh")
+        script = script.replace("/maintenance/", f"{here}/maintenance/")
         os.execvp("bash", ["bash", "-c", script])
 else:
     sys.exit(f"fake: {args}")
 if verb in ("stop", "start", "run", "wait", "rm", "volume rm", "network rm", "image rm"):
+    if held["containers"].get(FRONT, ["", ""])[1] != "running":
+        os.system(f"rm -f '{here}/shm/'*")
     with open(f"{here}/docker.new", "w") as file:
         json.dump(held, file)
     os.replace(f"{here}/docker.new", f"{here}/docker.json")
@@ -169,6 +186,49 @@ unit="${!#}" state=inactive
 [ ! -e "@HERE@/state-$unit" ] || state="$(cat "@HERE@/state-$unit")" || exit 1
 echo "$state"
 [[ "$1" = show || "$state" = active ]]
+"""
+# The server's packages, over `packages.json`: each with what it `needs` and who made it, whether somebody `asked` apt for
+# it, and the names that apt fails to remove (`stuck`). Without docker-ce-cli no `docker` answers. `ctr` tells `spaces`.
+PACKAGES = r"""#!/usr/bin/env python3
+import json, os, sys
+here, name, args = "@HERE@", os.path.basename(sys.argv[0]), sys.argv[1:]
+with open(f"{here}/calls", "a") as calls:
+    calls.write(" ".join([name, *args]) + "\n")
+with open(f"{here}/packages.json") as file:
+    held = json.load(file)
+there = held["packages"]
+if name in held["silent"]:
+    sys.exit(100)
+if name == "dpkg-query":
+    for package, about in there.items():
+        fields = {"${Package}": package, "${Maintainer}": about["maker"], "${db:Status-Status}": "installed"}
+        shown = args[-1]
+        for field, value in fields.items():
+            shown = shown.replace(field, value)
+        print(shown, end="")
+elif name == "apt-mark":
+    print("\n".join(package for package, about in there.items() if about["asked"]))
+elif name == "ctr":
+    print("\n".join(held["spaces"]))
+elif name == "groupdel":
+    held["members"] = None
+elif name == "apt-get" and "purge" in args:
+    going = {*args[args.index("purge") + 1:]} & {*there}
+    while more := {p for p, about in there.items() if {*about["needs"]} & going} - going:
+        going |= more
+    if "-s" in args:
+        print("\n".join(f"Purg {package} [1.0]" for package in sorted(going)))
+        sys.exit()
+    if going & {*held["stuck"]}:
+        sys.exit("dpkg: error processing package")
+    held["packages"] = {package: about for package, about in there.items() if package not in going}
+    if "docker-ce-cli" in going:
+        with open(f"{here}/bin/docker", "w") as docker:
+            docker.write(f"#!/bin/sh\necho \"docker $*\" >> {here}/calls\nexit 127\n")
+else:
+    sys.exit(f"fake: {name} {args}")
+with open(f"{here}/packages.json", "w") as file:
+    json.dump(held, file)
 """
 
 
@@ -185,7 +245,12 @@ class Removal(PageTest):
 
     def setUp(self):
         super().setUp()
-        for name, text in (("docker", DOCKER), ("systemctl", SYSTEMCTL)):
+        host = ("apt-get", "apt-mark", "dpkg-query", "ctr", "groupdel")
+        for name, text in (
+            ("docker", DOCKER),
+            ("systemctl", SYSTEMCTL),
+            *((name, PACKAGES) for name in host),
+        ):
             fake = self.dir / "bin" / name
             fake.write_text(text.replace("@HERE@", str(self.dir)))
             fake.chmod(0o755)
@@ -221,6 +286,7 @@ class Removal(PageTest):
             "tables": TABLES,
             "dump": TABLES,
             "stuck": [],
+            "anonymous": {},  # the containers that have each volume without a name
             "borg": ["noche", "exited 0"],
             "next": {"ends": "exited 0", "log": "", "leaves": []},
         }
@@ -255,6 +321,9 @@ class Removal(PageTest):
         self.mount("/", self.disk)
         self.write("calls", "")
         self.save()
+        self.packages = {"packages": {}, "spaces": ["moby"], "silent": [], "stuck": []}
+        self.packages["members"] = None  # of the group docker, when there is one
+        self.save_packages()
         state = self.dir / "lib/aps-conecta"
         for patch in (
             mock.patch.multiple(
@@ -268,9 +337,20 @@ class Removal(PageTest):
                 FILES=(self.dir / "sbin/aps-conecta",),
                 FOLDERS=(self.dir / "opt/aps-conecta", state),
                 EMPTIED=(self.backups,),
+                DOCKER_FOLDERS=(self.dir / "docker", self.dir / "etc/docker"),
+                CONTAINERD_FOLDERS=(
+                    self.dir / "containerd",
+                    self.dir / "opt/containerd",
+                ),
+                APT=self.dir / "apt",
+                DOCKER_SOURCE=self.dir / "apt/sources.list.d/docker.sources",
+                DOCKER_KEY=self.dir / "apt/keyrings/docker.asc",
             ),
             mock.patch.multiple(
-                machine, MOUNTINFO=self.dir / "mountinfo", SRV=self.dir / "srv"
+                machine,
+                MOUNTINFO=self.dir / "mountinfo",
+                SRV=self.dir / "srv",
+                HOME=self.dir / "root",
             ),
             mock.patch.multiple(
                 keep,
@@ -278,7 +358,10 @@ class Removal(PageTest):
                 datetime=Noon,
                 disk=lambda folder: "el disco ST4000VN006 (sdb)",
             ),
-            mock.patch.object(suite, "MOUNTS", str(self.dir / "mnt")),
+            mock.patch.object(added.grp, "getgrnam", self.group),
+            mock.patch.multiple(
+                suite, MOUNTS=str(self.dir / "mnt"), FSTAB=self.dir / "fstab"
+            ),
             mock.patch.object(suite, "FILES_FOLDER", state / "files-folder"),
             mock.patch("suite.urllib.request.urlopen", self.name_service),
         ):
@@ -315,6 +398,16 @@ class Removal(PageTest):
 
     def save(self):
         self.write("docker.json", json.dumps(self.held))
+
+    def save_packages(self):
+        self.write("packages.json", json.dumps(self.packages))
+
+    def group(self, name):
+        """What the server's `getgrnam` answers of the group docker."""
+        held = json.loads((self.dir / "packages.json").read_text(encoding="utf-8"))
+        if name != "docker" or held["members"] is None:
+            raise KeyError(name)
+        return mock.Mock(gr_mem=held["members"])
 
     def docker(self):
         return json.loads((self.dir / "docker.json").read_text(encoding="utf-8"))
@@ -365,7 +458,8 @@ class Removal(PageTest):
         self.assert_nothing_removed()
 
     def assert_nothing_removed(self):
-        self.assertFalse([c for c in self.calls() if " rm " in c or "disable" in c])
+        goes = (" rm ", "disable", "apt-get", "groupdel")
+        self.assertFalse([c for c in self.calls() if any(word in c for word in goes)])
 
     def everything(self):
         ours = ("disk", "backups", "docker", "opt", "lib", "sbin", "units", "srv")
@@ -463,8 +557,11 @@ class Uninstalls(Removal):
                 "last_backup",
                 "release",
                 "set_aside",
+                "delete",
                 "remove_suite",
+                "release_disks",
                 "remove_services",
+                "remove_added",
                 "look_again",
             ],
         )
@@ -477,9 +574,10 @@ class Uninstalls(Removal):
             {step["label"]: step["state"] for step in shown["steps"]},
             {
                 RELEASE: "green",
-                "Apartar los archivos y las copias": "green",
+                "Apartar lo que conservas": "green",
                 "Quitar la suite": "failed",
                 "Quitar los servicios y las carpetas": "green",
+                "Quitar lo que agregó la instalación": "green",
                 "Revisar que no quede nada": "green",
             },
         )
@@ -676,7 +774,7 @@ class Uninstalls(Removal):
             self.assertLess(calls.index(f"systemctl stop {unit}"), export)
         self.assertNotIn("systemctl stop aps-address.service", calls)
 
-    def test_a_server_that_never_had_files_or_backups_is_left_empty(self):
+    def test_a_server_that_never_had_files_or_backups_keeps_the_report_alone(self):
         """An installation that stopped early: Nextcloud's container was never made."""
         for name in ("nextcloud-aio-nextcloud", "nextcloud-aio-database"):
             del self.held["containers"][name]
@@ -688,6 +786,8 @@ class Uninstalls(Removal):
         report = self.report()
         self.assertTrue(report["clean"])
         self.assertIn("empieza de cero", report["file"])
+        [report] = (self.dir / "root/aps-conecta").rglob("*.txt")
+        self.assertEqual(report.name, "informe.txt")
 
     def test_docker_going_silent_half_way_is_told_and_the_rest_goes(self):
         (self.dir / "claim.json").unlink()  # the first removal alone is for good
@@ -928,7 +1028,7 @@ class Address(Removal):
             shown["steps"][:2],
             [
                 self.step(RELEASE, "failed"),
-                self.step("Apartar los archivos y las copias", ""),
+                self.step("Apartar lo que conservas", ""),
             ],
         )
         self.assertEqual(
@@ -1110,7 +1210,7 @@ class Address(Removal):
             shown = self.remove()
         self.assertEqual(
             [step["state"] for step in shown["steps"]],
-            ["green", "failed", "failed", "failed", "green"],
+            ["green", "failed", "failed", "failed", "failed", "green"],
         )
         self.assertEqual(self.everything(), before)
         self.assertFalse((self.dir / "claim.json").exists())
@@ -1173,7 +1273,9 @@ class Shown(Removal):
                     {
                         "files": "184 GB en el disco ST4000VN006 (sdb)",
                         "backups": "2 copias en el disco ST4000VN006 (sdb)",
+                        "remote": False,
                         "last": True,
+                        "delete": [],
                     },
                 ),
             )
@@ -1190,7 +1292,7 @@ class Shown(Removal):
             f"{NAME} queda libre: otra instalación podrá usarla.",
         )
         self.assertEqual(rows["Docker"], "Se queda: ya estaba en este servidor.")
-        self.assertIn("ST4000VN006 (sdb) sigue conectado", rows["Disco"])
+        self.assertNotIn("Disco", rows)  # the suite mounted neither
 
     def test_the_size_of_the_files_and_the_disk_of_each_thing(self):
         self.write("disk/aps-conecta/archivos/grande", "x" * 3_000_000)
@@ -1212,7 +1314,9 @@ class Shown(Removal):
             {
                 "files": "3 MB en el disco ST4000VN006 (sdb)",
                 "backups": "2 copias en el disco SAMSUNG (sda)",
+                "remote": False,
                 "last": True,
+                "delete": [],
             },
         )
 
@@ -1222,7 +1326,6 @@ class Shown(Removal):
         self.assertTrue(report["clean"])
         for text in (
             "- Docker: Se queda: ya estaba en este servidor.",
-            "- Otros programas: Se quedan: qrencode.",
             f"- La dirección {NAME}: Libre",
             f"Carpeta {self.disk}/{FOLDER}, en el disco ST4000VN006 (sdb)",
         ):

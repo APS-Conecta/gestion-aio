@@ -11,15 +11,19 @@ import time
 from datetime import datetime
 
 import before
+import front
 import keep
 import machine
 import notes
 import suite
 from stages import (
     close,
+    delete,
     last_backup,
     look_again,
     release,
+    release_disks,
+    remove_added,
     remove_services,
     remove_suite,
     set_aside,
@@ -31,8 +35,11 @@ ORDER = (
     last_backup,
     release,
     set_aside,
+    delete,
     remove_suite,
+    release_disks,
     remove_services,
+    remove_added,
     look_again,
 )
 
@@ -71,10 +78,24 @@ class Work:
         )
         self.installed = before.known(machine.installed)
         self.status, self.why, self.ended = RUNNING, "", None
-        self.order = [step for step in ORDER if step is not last_backup or kept.last]
-        self.steps = {step.NAME: "" for step in self.order if step.NAME}
+        self.delete = kept.delete  # what the person asked to delete as it started
+        kept.connect_disks()
+        # as it started: a disk's name goes with its mount
+        self.disks = kept.suite_disks()
+        skipped = {
+            last_backup: not kept.last,
+            delete: not self.delete,
+            release_disks: not self.disks,
+        }
+        self.order = [step for step in ORDER if not skipped.get(step)]
+        # nothing is set aside when both go: the step only makes the report's folder
+        hidden = set_aside if len(self.delete) == 2 else None
+        self.steps = {
+            step.NAME: "" for step in self.order if step.NAME and step is not hidden
+        }
         self.log = []
         self.turn = None  # the process that holds the suite's turn
+        self.front = None  # the one that has the suite's front say that it was closed
         self.back = []  # what takes each change back
         self.final = False  # the suite cannot be as it was: its address is released or something is removed
         self.safe = False  # what is kept is where the report says: nothing is removed until then
@@ -83,8 +104,14 @@ class Work:
         self.skipped = set()  # the steps that the person went on without
         self.taken = False  # the address is not released: the person went on without it
         self.plan, self.folders, self.things = None, [], []  # what is kept, and where
+        self.gone_there = False  # whether the backups on another computer are deleted
         self.foreign = []  # images that are not the suite's to remove
+        # what the installed record names: why Docker stays, empty once it is gone, and whether nobody else used it; the
+        # packages that went, those that go with the page and those that something else needs (added.plan)
+        self.docker, self.unused = "Se queda en este servidor.", False
+        self.going, self.last, self.needed = None, set(), {}
         self.stayed = {}  # what a step could not remove, and why
+        self.spared = {}  # what a step left on purpose, as somebody else needs it, and why
         self.left = {}  # what is on the server at the end, and why
         self.report = None
 
@@ -109,8 +136,11 @@ class Work:
             raise machine.Stop(machine.UNSAFE)
         self.final = True
         self.stayed.pop(thing, None)
+        self.spared.pop(thing, None)
         try:
             action(*given, **named)
+        except machine.Spared as error:
+            self.spared[thing] = str(error)
         except Exception as error:  # noqa: BLE001 the rest goes on
             print(f"{thing}: {error!r}", file=sys.stderr)
             self.stayed[thing] = why(error)
@@ -164,10 +194,15 @@ class Work:
 
     def run(self):
         whole = all(self.finish(step) for step in self.order)
+        front.let_go(self)
         self.give_turn()
         if whole and self.report is None:  # the last look failed
             self.left = {**self.stayed, "La revisión final": "No se completó."}
             self.report = notes.report(self)
+        if whole and self.last:  # for packages.sh, once this process ends
+            reports = [str(folder / notes.REPORT) for folder in self.folders]
+            lines = "\n".join([*sorted(self.last), *reports, ""])
+            self.marker.with_name("last").write_text(lines, encoding="utf-8")
         self.ended = time.time()
         self.status = DONE if whole else STOPPED
         self.marker.unlink(missing_ok=True)
@@ -199,7 +234,7 @@ class Work:
         return True
 
     def look(self, name, state):
-        if name:
+        if name in self.steps:
             self.steps[name] = state
 
     def take_back(self, first):

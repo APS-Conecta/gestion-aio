@@ -5,7 +5,8 @@ waiter cancels the older one — no job may wait for the CI deployment in a shar
 deploy it, the release workflow's certificate proof and the acceptance run, instead wait for the queue's
 turn on the name service itself: aps/name-service/queue.sh takes the turn before the deploy and gives it
 back, always, once the run's name is released. The acceptance run queues for a test build alone; a
-release's claim of the cut establishment's production name keeps its own one-at-a-time group.
+release's claim of the cut establishment's production name keeps its own one-at-a-time group. The name service gives as
+many turns at once as one test build has jobs that take one, so no job of a run waits for another of the same run (#698).
 
 It reads the workflows' jobs as written: each job's steps.
 """
@@ -15,11 +16,15 @@ import re
 import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).parent))
+import release
+
 WORKFLOWS = (
     ".github/workflows/aps-release.yml",
     ".github/workflows/aps-acceptance.yml",
 )
 QUEUE = "aps/name-service/queue.sh"
+NAMES = "aps/name-service/names.mjs"
 GROUP = "aps-name-service-ci"
 PRODUCTION = "aps-acceptance-production-name"
 
@@ -32,6 +37,21 @@ def jobs(text):
         if head:
             found[head[1]] = re.split(r"(?m)^      - ", block)[1:]
     return found
+
+
+def turn_takers(text):
+    """How many jobs of a test build use the CI name service at once: each machine of a matrix is one."""
+    count = 0
+    for job in release.jobs(text).values():
+        machine = "uses: ./.github/workflows/aps-acceptance.yml" in job["text"]
+        if job["if"] != "inputs.version != ''" and (
+            machine or "deploy.sh ci" in job["text"]
+        ):
+            matrix = re.search(
+                r"\n      matrix:\n        \w+: [^\[\n]*\[(.*?)\]", job["text"]
+            )
+            count += len(matrix[1].split(",")) if matrix else 1
+    return count
 
 
 def problems(repo):
@@ -51,6 +71,14 @@ def problems(repo):
                 " pending job per group and a newer waiter cancels the older one — the CI queue cancels no waiter,"
                 " and jobs that deploy different name services never overlap in it"
             )
+    takers = turn_takers((repo / WORKFLOWS[0]).read_text(encoding="utf-8"))
+    names = (repo / NAMES).read_text(encoding="utf-8")
+    turns = int(re.search(r"(?m)^const TURNS = (\d+)", names)[1])
+    if takers > turns:
+        found.append(
+            f"a test build has {takers} jobs that take the CI queue's turn, and the name service gives {turns} at once"
+            f" ({NAMES}, TURNS): some would wait for others of the same run"
+        )
     for rel in WORKFLOWS:
         try:
             text = (repo / rel).read_text(encoding="utf-8")

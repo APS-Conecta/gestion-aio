@@ -86,6 +86,18 @@ test('no state, which the front answers with the page itself, promises nothing',
 	assert.deepEqual((await open(html)).shown(), ['down'])
 })
 
+test('the uninstall: the suite was closed, whom to ask for a file, and neither an hour nor a return', async () => {
+	const page = await open(JSON.stringify({ state: 'closed' }))
+	assert.deepEqual(page.shown(), ['closed'])
+	assert.equal(page.back(), undefined)
+	const said = html.match(/<main id="closed".+?<\/main>/s)[0]
+	assert.match(said, /<h1>Esta suite se cerró<\/h1>/)
+	assert.match(said, /pídeselo a quien administra el servidor/)
+	assert.doesNotMatch(said, /volver|disponible|minutos|<code>/i)
+	await page.look(html) // the uninstall was cancelled: the front has the state no more
+	assert.deepEqual(page.shown(), ['down'])
+})
+
 test('a request that fails keeps what the page says', async () => {
 	const page = await open(night('failed', 1))
 	await page.look(null)

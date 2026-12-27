@@ -19,6 +19,7 @@ import tempfile
 import textwrap
 import threading
 import unittest
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import ClassVar
 from unittest import mock
@@ -2902,7 +2903,7 @@ class ReleaseWorkflowGate(unittest.TestCase):
         )
         for old, new, message in (
             (stable, "          #" + stable, "«Latest» without moving stable"),
-            (ci, "          #" + ci, "no job moves ci"),
+            (ci, "          #" + ci, "move-ci does not move ci"),
             (
                 '          gh release edit "$TAG"',
                 '          # gh release edit "$TAG"',
@@ -2954,8 +2955,8 @@ class ReleaseWorkflowGate(unittest.TestCase):
             ),
             (self.PUBLISH, self.PUBLISH[:-1] + " # never always()\n"),
             (
-                "    if: github.event_name == 'schedule'\n",
-                "    if: github.event_name == 'schedule' # the nightly run\n",
+                self.MOVE_CI_NEEDS,
+                self.MOVE_CI_NEEDS[:-1] + " # the nightly run\n",
             ),
             (
                 "  cancel-in-progress: ${{ inputs.version == '' }}\n",
@@ -3104,24 +3105,26 @@ class ReleaseWorkflowGate(unittest.TestCase):
         self.assertEqual(code, 1, out)
         self.assertIn("publish moves the ci channel", out)
 
-    def test_a_test_build_runs_each_half_on_a_machine_and_a_release_runs_both_on_one(
+    def test_a_test_build_runs_each_share_on_a_machine_and_a_release_runs_all_on_one(
         self,
     ):
         """A release's second machine would take one more production name and certificate than its two cut
-        establishments give (#218). One half that fails must not cancel the other (#591)."""
+        establishments give (#218). A share that fails must not cancel the others (#591)."""
         gate = runpy.run_path(str(GATES / "release.py"))
         acceptance = gate["jobs"](gate["read"](self.WORKFLOW))["acceptance"]["text"]
         self.assertIn(
             """    strategy:
       fail-fast: false
       matrix:
-        half: ${{ fromJSON(inputs.version == '' && '["suite", "nights"]' || '[""]') }}
+        share: ${{ fromJSON(inputs.version == '' && '["acceptance", "nights", "disks", "way-back"]' || '[""]') }}
 """,
             acceptance,
         )
-        self.assertIn("      half: ${{ matrix.half }}\n", acceptance)
+        self.assertIn("      share: ${{ matrix.share }}\n", acceptance)
 
-    def test_a_test_build_uninstalls_the_suite_on_debian_and_on_ubuntu(self):
+    def test_a_test_build_uninstalls_the_suite_on_debian_and_on_ubuntu_and_restores_it(
+        self,
+    ):
         """Each on a machine of its own, and one that fails must not cancel the other (#650)."""
         gate = runpy.run_path(str(GATES / "release.py"))
         uninstall = gate["jobs"](gate["read"](self.WORKFLOW))["acceptance-uninstall"]
@@ -3129,26 +3132,39 @@ class ReleaseWorkflowGate(unittest.TestCase):
             """    strategy:
       fail-fast: false
       matrix:
-        system: [debian, ubuntu]
+        system: [debian, ubuntu, restore]
 """,
             uninstall["text"],
         )
         self.assertIn("      uninstall: ${{ matrix.system }}\n", uninstall["text"])
         self.assertEqual(uninstall["if"], "inputs.version == ''")
 
+    EVERY_CHECK_NEEDS = (
+        "    needs: [bootstrap, host-checks, speech, reader, certificate, acceptance, acceptance-restore, acceptance-restore-older, acceptance-uninstall]\n"
+        "    if: inputs.version == ''\n"
+    )
     MOVE_CI = "  move-ci:\n"
     MOVE_CI_NEEDS = (
-        "    needs: [images, release, bootstrap, host-checks, speech, reader, certificate, acceptance, acceptance-restore, acceptance-restore-older, acceptance-uninstall]\n"
-        "    if: github.event_name == 'schedule'\n"
+        "    needs: [images, every-check]\n    if: github.event_name == 'schedule'\n"
     )
 
-    def test_the_nightly_job_moves_ci_and_no_other_job_does(self):
+    def test_the_nightly_jobs_move_ci_and_no_other_job_does(self):
         text = self.WORKFLOW.read_text(encoding="utf-8")
         job = text.split(self.MOVE_CI)[1].split("\n  withdraw:\n")[0]
         self.assertIn(":ci", job)
         self.assertEqual(text.count(':ci"'), job.count(':ci"'))
 
-    def test_the_nightly_job_moving_ci_before_a_check_passed_fails_naming_it(self):
+    def test_the_nightly_job_moving_ci_before_every_check_passed_fails(self):
+        code, out = self.gate(
+            self.MOVE_CI_NEEDS, self.MOVE_CI_NEEDS.replace(", every-check", "")
+        )
+        self.assertEqual(code, 1, out)
+        self.assertIn(
+            "move-ci moves the ci channel without waiting for every-check", out
+        )
+
+    def test_a_build_that_counts_as_passed_without_a_check_fails_naming_it(self):
+        """A later nightly run tests nothing on its word, and move-ci moves the channel (#698)."""
         for check in (
             "acceptance-restore",
             "acceptance-restore-older",
@@ -3156,12 +3172,75 @@ class ReleaseWorkflowGate(unittest.TestCase):
         ):
             with self.subTest(check=check):
                 code, out = self.gate(
-                    self.MOVE_CI_NEEDS,
-                    re.sub(rf", {check}(?=[],])", "", self.MOVE_CI_NEEDS),
+                    self.EVERY_CHECK_NEEDS,
+                    re.sub(rf", {check}(?=[],])", "", self.EVERY_CHECK_NEEDS),
                 )
                 self.assertEqual(code, 1, out)
+                self.assertIn(f"every-check passes without waiting for {check}\n", out)
+        code, out = self.gate(
+            self.EVERY_CHECK_NEEDS,
+            self.EVERY_CHECK_NEEDS.replace("if: ", "if: always() && "),
+        )
+        self.assertEqual(code, 1, out)
+        self.assertIn("every-check passes even when a check failed", out)
+
+    NIGHT_ALONE = "        id: passed\n        if: github.event_name == 'schedule'\n"
+
+    def test_a_run_other_than_the_nightly_one_that_can_test_nothing_fails(self):
+        code, out = self.gate(self.NIGHT_ALONE, "        id: passed\n")
+        self.assertEqual(code, 1, out)
+        self.assertIn("a run other than the nightly one can test nothing", out)
+
+    def test_a_night_that_tests_nothing_moves_ci_to_the_build_that_passed_alone(self):
+        for old, new in (
+            ("    if: needs.already-passed.outputs.tag != ''\n", ""),
+            (
+                "PASSED: ${{ needs.already-passed.outputs.tag }}",
+                "PASSED: ${{ github.sha }}",
+            ),
+        ):
+            with self.subTest(old=old):
+                code, out = self.gate(old, new)
+                self.assertEqual(code, 1, out)
                 self.assertIn(
-                    f"move-ci moves the ci channel without waiting for {check}\n", out
+                    "move-ci-passed moves the ci channel to a build that did not pass",
+                    out,
+                )
+
+    def test_a_night_that_tests_nothing_never_moves_ci_back(self):
+        jobs = runpy.run_path(str(GATES / "release.py"))["jobs"]
+        text = jobs(self.WORKFLOW.read_text(encoding="utf-8"))["move-ci-passed"]["text"]
+        run = textwrap.dedent(text.split("run: |\n", 1)[1])
+        docker = """#!/bin/sh
+case "$*" in
+  *" inspect "*) echo "{\\"config\\":{\\"Labels\\":{\\"org.opencontainers.image.version\\":\\"$NAMED\\"}}}" ;;
+  *" create "*) echo "$*" ;;
+esac
+"""
+        move = "buildx imagetools create --tag master:ci master:v0.0.0-ci.785"
+        with tempfile.TemporaryDirectory() as tools:
+            write(Path(tools), {"docker": docker})
+            Path(tools, "docker").chmod(0o755)
+            for named, moves in (
+                ("v0.0.0-ci.99", [move]),
+                ("v0.0.0-ci.1000", []),
+            ):
+                r = subprocess.run(
+                    ["bash", "-eo", "pipefail", "-c", run],
+                    env={
+                        "PATH": f"{tools}:{os.environ['PATH']}",
+                        "MASTERCONTAINER": "master",
+                        "PASSED": "v0.0.0-ci.785",
+                        "NAMED": named,
+                        "TOKEN": "",
+                        "GITHUB_ACTOR": "",
+                    },
+                    capture_output=True,
+                    check=True,
+                    text=True,
+                )
+                self.assertEqual(
+                    [l for l in r.stdout.splitlines() if "create" in l], moves, named
                 )
 
     def test_the_nightly_job_moving_ci_whatever_the_checks_did_fails(self):
@@ -3180,7 +3259,10 @@ class ReleaseWorkflowGate(unittest.TestCase):
         ):
             with self.subTest(replacement=replacement):
                 code, out = self.gate(
-                    "if: github.event_name == 'schedule'\n", replacement
+                    self.MOVE_CI_NEEDS,
+                    self.MOVE_CI_NEEDS.replace(
+                        "if: github.event_name == 'schedule'\n", replacement
+                    ),
                 )
                 self.assertEqual(code, 1, out)
                 self.assertIn(
@@ -3215,14 +3297,15 @@ class ReleaseWorkflowGate(unittest.TestCase):
                 self.assertIn("a newer run of main does not cancel an older one", out)
 
     def test_a_workflow_that_never_moves_ci_fails(self):
-        move = next(
+        moves = [
             l
             for l in self.WORKFLOW.read_text(encoding="utf-8").splitlines()
-            if ":ci" in l and "imagetools" in l
-        )
-        code, out = self.gate(move + "\n", "")
-        self.assertEqual(code, 1, out)
-        self.assertIn("no job moves ci", out)
+            if ":ci" in l and "imagetools create" in l
+        ]
+        for job, move in zip(("move-ci", "move-ci-passed"), moves, strict=True):
+            code, out = self.gate(move + "\n", "")
+            self.assertEqual(code, 1, out)
+            self.assertIn(f"{job} does not move ci\n", out)
 
     def test_latest_without_moving_stable_fails(self):
         text = self.WORKFLOW.read_text(encoding="utf-8")
@@ -3249,6 +3332,122 @@ class ReleaseWorkflowGate(unittest.TestCase):
             + "\n  publish:\n",
         )
         self.assertEqual(code, 0, out)
+
+
+class AlreadyPassed(unittest.TestCase):
+    """aps/gates/passed.py: the nightly run tests nothing on a tree whose build passed every check in the last seven days
+    (#698), and tests on any doubt. GitHub's answers are fakes."""
+
+    RUNS = "actions/workflows/aps-release.yml/runs"
+    EVERY = "Every check of a test build passed"
+
+    def setUp(self):
+        self.repo = Repo({"a.txt": "one tree\n"})
+        self.addCleanup(self.repo.close)
+        self.tree = git(self.repo.path, "rev-parse", "HEAD^{tree}")
+        self.answers = {
+            "git/matching-refs/tags/v0.0.0-ci.": [
+                {"ref": f"refs/tags/v0.0.0-ci.{n}"} for n in (7, 8)
+            ],
+            self.RUNS: {"workflow_runs": [self.run_of(8), self.run_of(7)]},
+            "commits/v0.0.0-ci.8": self.commit_of("another tree"),
+            "commits/v0.0.0-ci.7": self.commit_of(self.tree),
+            "actions/runs/107/jobs": {"jobs": [self.job("success")]},
+        }
+
+    def run_of(self, number, days=1, conclusion="success"):
+        created = datetime.now(timezone.utc) - timedelta(days=days)
+        return {
+            "id": 100 + number,
+            "run_number": number,
+            "conclusion": conclusion,
+            "created_at": f"{created:%Y-%m-%dT%H:%M:%SZ}",
+            "html_url": f"https://github.com/o/r/actions/runs/{100 + number}",
+        }
+
+    def commit_of(self, tree):
+        return {"commit": {"tree": {"sha": tree}}}
+
+    def job(self, conclusion, name=EVERY):
+        return {"name": name, "conclusion": conclusion}
+
+    def passed(self):
+        """What the step gives the workflow, and what it says."""
+        gh = """#!/usr/bin/env python3
+import json, sys
+answers = json.loads(ANSWERS)
+path = sys.argv[-1].removeprefix("repos/o/r/").split("?")[0]
+if path not in answers:
+    sys.exit("gh: HTTP 502")
+answer = answers[path]
+print(answer if isinstance(answer, str) else json.dumps([answer]))
+""".replace("ANSWERS", repr(json.dumps(self.answers)))
+        with tempfile.TemporaryDirectory() as tools:
+            write(Path(tools), {"gh": gh, "output": ""})
+            Path(tools, "gh").chmod(0o755)
+            r = subprocess.run(
+                [sys.executable, "-I", str(GATES / "passed.py")],
+                cwd=self.repo.path,
+                env={
+                    "PATH": f"{tools}:{os.environ['PATH']}",
+                    "GITHUB_REPOSITORY": "o/r",
+                    "GITHUB_OUTPUT": f"{tools}/output",
+                },
+                capture_output=True,
+                check=False,
+                text=True,
+            )
+            self.assertEqual(r.returncode, 0, r.stderr)
+            return Path(tools, "output").read_text(encoding="utf-8"), r.stdout
+
+    def test_a_tree_that_passed_is_not_tested_and_the_run_is_named(self):
+        output, said = self.passed()
+        self.assertEqual(output, "tag=v0.0.0-ci.7\n")
+        self.assertIn("https://github.com/o/r/actions/runs/107", said)
+
+    def test_of_two_builds_that_passed_the_newest_counts(self):
+        self.answers["commits/v0.0.0-ci.8"] = self.commit_of(self.tree)
+        self.answers["actions/runs/108/jobs"] = {"jobs": [self.job("success")]}
+        self.assertEqual(self.passed()[0], "tag=v0.0.0-ci.8\n")
+
+    def test_it_tests_after_seven_days(self):
+        minute = 1 / 24 / 60
+        for days, output in ((7 - minute, "tag=v0.0.0-ci.7\n"), (7, "")):
+            self.answers[self.RUNS] = {"workflow_runs": [self.run_of(7, days)]}
+            self.assertEqual(self.passed()[0], output, days)
+
+    def test_any_doubt_tests(self):
+        jobs, tags = "actions/runs/107/jobs", "git/matching-refs/tags/v0.0.0-ci."
+        for doubt, path, answer in (
+            ("another tree", "commits/v0.0.0-ci.7", self.commit_of("another tree")),
+            ("a check skipped", jobs, {"jobs": [self.job("skipped")]}),
+            ("a check failed", jobs, {"jobs": [self.job("success", "Another job")]}),
+            ("no job", jobs, {"jobs": []}),
+            ("no build", tags, []),
+            ("no run", self.RUNS, {"workflow_runs": []}),
+            (
+                "a run cut short",
+                self.RUNS,
+                {"workflow_runs": [self.run_of(7, conclusion="cancelled")]},
+            ),
+            ("not JSON", jobs, "<html>"),
+            ("another shape", self.RUNS, {"message": "Not Found"}),
+            *((f"no answer at {path}", path, None) for path in self.answers),
+        ):
+            with self.subTest(doubt=doubt):
+                kept = self.answers.pop(path)
+                if answer is not None:
+                    self.answers[path] = answer
+                output, said = self.passed()
+                self.answers[path] = kept
+                self.assertEqual(output, "")
+                self.assertIn("this run tests", said)
+
+    def test_it_looks_for_the_job_that_waits_for_every_check(self):
+        jobs = runpy.run_path(str(GATES / "release.py"))["jobs"]
+        workflow = REPO / ".github" / "workflows" / "aps-release.yml"
+        job = jobs(workflow.read_text(encoding="utf-8"))["every-check"]["text"]
+        self.assertIn(f"    name: {self.EVERY}\n", job)
 
 
 class ImageBuild(unittest.TestCase):
@@ -3700,6 +3899,7 @@ class CiQueueGate(unittest.TestCase):
                 REPO / ".github" / "workflows" / "aps-acceptance.yml"
             ).read_text(encoding="utf-8"),
         }
+        texts[self.NAMES] = (REPO / self.NAMES).read_text(encoding="utf-8")
         if script:
             texts["aps/name-service/queue.sh"] = "#!/usr/bin/env bash\n"
         for rel, pairs in (edits or {}).items():
@@ -3722,6 +3922,35 @@ class CiQueueGate(unittest.TestCase):
         )
         return r.returncode, r.stdout + r.stderr
 
+    NAMES = "aps/name-service/names.mjs"
+
+    def test_a_run_with_more_jobs_that_take_a_turn_than_the_turns_fails(self):
+        """Some of its jobs would wait for others of the same run (#698)."""
+        release = ".github/workflows/aps-release.yml"
+        for edits, jobs, turns in (
+            ({self.NAMES: [("const TURNS = 10", "const TURNS = 9")]}, 10, 9),
+            ({release: [('"way-back"]', '"way-back", "crashes"]')]}, 11, 10),
+            (
+                {
+                    release: [
+                        (
+                            "system: [debian, ubuntu, restore]",
+                            "system: [debian, ubuntu, restore, mint]",
+                        )
+                    ]
+                },
+                11,
+                10,
+            ),
+        ):
+            with self.subTest(edits=edits):
+                code, out = self.gate(edits)
+                self.assertEqual(code, 1, out)
+                self.assertIn(
+                    f"a test build has {jobs} jobs that take the CI queue's turn, and the name service gives {turns}",
+                    out,
+                )
+
     def test_the_committed_workflows_pass(self):
         code, out = self.committed()
         self.assertEqual(code, 0, out)
@@ -3731,7 +3960,7 @@ class CiQueueGate(unittest.TestCase):
             {
                 ".github/workflows/aps-acceptance.yml": (
                     (
-                        "format('aps-acceptance-{0}-{1}', github.run_id, inputs.restore && (inputs.previous != '' && 'restore-older' || 'restore') || inputs.uninstall == 'ubuntu' && 'uninstall-ubuntu' || inputs.uninstall && 'uninstall' || inputs.half == 'nights' && 'nights' || 'acceptance')",
+                        "format('aps-acceptance-{0}-{1}', github.run_id, inputs.restore && (inputs.previous != '' && 'restore-older' || 'restore') || inputs.uninstall == 'ubuntu' && 'uninstall-ubuntu' || inputs.uninstall == 'restore' && 'uninstall-restore' || inputs.uninstall && 'uninstall' || inputs.share || 'acceptance')",
                         "'aps-name-service-ci'",
                     ),
                 )
@@ -3747,7 +3976,7 @@ class CiQueueGate(unittest.TestCase):
             out,
         )
 
-    def test_the_restores_the_uninstalls_and_both_halves_of_one_run_wait_and_hold_turns_under_names_of_their_own(
+    def test_the_restores_the_uninstalls_and_each_share_of_one_run_wait_and_hold_turns_under_names_of_their_own(
         self,
     ):
         """They run at once (#475): in one concurrency group the second would wait for the first, and under one
@@ -3756,17 +3985,17 @@ class CiQueueGate(unittest.TestCase):
         workflow = (REPO / ".github" / "workflows" / "aps-acceptance.yml").read_text(
             encoding="utf-8"
         )
-        job = "inputs.restore && (inputs.previous != '' && 'restore-older' || 'restore') || inputs.uninstall == 'ubuntu' && 'uninstall-ubuntu' || inputs.uninstall && 'uninstall' || inputs.half == 'nights' && 'nights' || 'acceptance'"
+        job = "inputs.restore && (inputs.previous != '' && 'restore-older' || 'restore') || inputs.uninstall == 'ubuntu' && 'uninstall-ubuntu' || inputs.uninstall == 'restore' && 'uninstall-restore' || inputs.uninstall && 'uninstall' || inputs.share || 'acceptance'"
         self.assertIn(
             f"format('aps-acceptance-{{0}}-{{1}}', github.run_id, {job})", workflow
         )
         self.assertIn(f"JOB: ${{{{ {job} }}}}", workflow)
         self.assertRegex(
             workflow,
-            r"ARTIFACTS: .* inputs\.uninstall == 'ubuntu' && '-uninstall-ubuntu' \|\| inputs\.uninstall && '-uninstall' \|\|",
+            r"ARTIFACTS: .* inputs\.uninstall == 'ubuntu' && '-uninstall-ubuntu' \|\| inputs\.uninstall == 'restore' && '-uninstall-restore' \|\| inputs\.uninstall && '-uninstall' \|\|",
         )
         self.assertIn(
-            "UPGRADE_CHANNEL: upgrade-${{ github.run_id }}-${{ github.run_attempt }}${{ inputs.restore && '-restore' || inputs.uninstall && '-uninstall' || inputs.half == 'nights' && '-nights' || '' }}\n",
+            "UPGRADE_CHANNEL: upgrade-${{ github.run_id }}-${{ github.run_attempt }}${{ inputs.restore && '-restore' || inputs.uninstall && '-uninstall' || inputs.share && format('-{0}', inputs.share) || '' }}\n",
             workflow,
         )
         self.assertEqual(
@@ -3881,9 +4110,12 @@ class CiQueueGate(unittest.TestCase):
                     if "queue.sh take" in step
                 ]
                 calls = "uses: ./.github/workflows/aps-acceptance.yml" in parts["text"]
+                looks = (
+                    "aps/gates/passed.py" in parts["text"]
+                )  # for the run that passed
                 self.assertEqual(
                     re.findall(r"(?m)^      actions: (\w+)", parts["text"]),
-                    ["read"] if takes or calls else [],
+                    ["read"] if takes or calls or looks else [],
                     f"{name}: {job}",
                 )
                 for step in takes:
@@ -4453,6 +4685,7 @@ class BootstrapRefusals(unittest.TestCase):
     on any other, and every call is recorded. A `@DIR@` in a call's name stands for the test's own directory."""
 
     missing = ()  # the commands the server lacks until its apt-get brings them
+    brings: ClassVar[dict] = {}  # what apt-get's simulation says of each package
     offers = "no"  # whether this build offers the uninstall
     typed = None  # what somebody types at the server's terminal; None without one
     TAG = "v1.0.1"
@@ -5227,8 +5460,12 @@ class BootstrapRefusals(unittest.TestCase):
         return f'cp "{self.server}/bin/id" "{self.server}/bin/{name}"\n'
 
     def apt_get(self, instead):
-        """The server's apt-get, with `instead` as `server_lacking`'s `apt`, where `ADD` is what adds the package."""
+        """The server's apt-get, with `instead` as `server_lacking`'s `apt`, where `ADD` is what adds the package. Its
+        simulation says what `brings` has for the package it is asked for."""
         cases = ""
+        for package, lines in self.brings.items():
+            cases += f'  *" -s "*" {package}") echo "{lines}" ;;\n'
+        cases += '  *" -s "*) ;;\n'
         for package in (self.DOCKER, "python3", "openssl", "qrencode"):
             added = self.adds("docker" if package == self.DOCKER else package)
             lines = instead.get(package, "ADD").replace("ADD", added)
@@ -5290,6 +5527,60 @@ class BootstrapRefusals(unittest.TestCase):
                 for answers in (rerun, ours):
                     _code, out, held = self.install(answers)
                     self.assertEqual(held, everything, out)
+
+    # Docker's simulation on a server that had containerd.io, a version behind
+    SIMULATED = """Inst containerd.io [2.1.5-1] (2.4.3-1 Docker CE:resolute [amd64])
+Inst docker-ce-cli (5:29.10.2-1 Docker CE:resolute [amd64])
+Inst libnftables1 (1.1.6-1 Ubuntu:26.04/resolute [amd64])
+Inst docker-ce (5:29.10.2-1 Docker CE:resolute [amd64])
+Conf containerd.io (2.4.3-1 Docker CE:resolute [amd64])
+Conf docker-ce (5:29.10.2-1 Docker CE:resolute [amd64])"""
+
+    def test_the_record_names_each_package_that_comes_and_none_that_was_there(self):
+        self.brings = {
+            self.DOCKER: self.SIMULATED,
+            "qrencode": "Inst libqrencode4 (4.1.1-2 Ubuntu:26.04 [amd64])\nInst qrencode (4.1.1-2 Ubuntu:26.04 [amd64])",
+        }
+        self.server_lacking("docker", "qrencode")
+        _code, out, held = self.install()
+        brought = ("docker", "docker-ce-cli", "libnftables1", "docker-ce")
+        brought += ("libqrencode4", "qrencode")
+        self.assertEqual(held, "".join(f"{name}=added\n" for name in brought), out)
+
+    def test_a_failed_install_takes_back_each_package_that_did_not_come(self):
+        self.brings = {self.DOCKER: self.SIMULATED}
+        self.server_lacking("docker", apt={self.DOCKER: "exit 1"})
+        dpkg = self.server / "bin/dpkg-query"
+        dpkg.write_text(
+            '#!/bin/sh\ncase "$*" in\n  *" libnftables1") printf half-installed ;;\n'
+            '  *" docker-ce-cli") printf config-files ;;\n  *) exit 1 ;;\nesac\n'
+        )
+        dpkg.chmod(0o755)
+        code, out, held = self.install()
+        self.assertEqual((code, held), (1, "libnftables1=added\n"), out)
+
+    def test_an_uninstalls_page_ends_before_its_tools_are_looked_for(self):
+        """It takes those that the one command brought with it (aps/uninstall/open.sh)."""
+        self.server_lacking("docker", "qrencode")
+        tool = self.server / "bin/qrencode"
+        shutil.copy(self.server / "bin/id", tool)
+        leaves = {"systemctl stop aps-uninstall.service": (f"$(rm '{tool}')", "")}
+        _code, out, held = self.install(leaves)
+        self.assertEqual(held, "docker=added\nqrencode=added\n", out)
+
+    def test_an_uninstalls_page_ends_before_docker_is_looked_for(self):
+        """A package that the page and Docker share goes with the page, so Docker brings it once more."""
+        self.server_lacking("docker")
+        netbase = self.server / "netbase"
+        netbase.touch()
+        self.brings = {
+            self.DOCKER: f"$([ -e '{netbase}' ] || echo 'Inst netbase (6.5 x [all])')\n"
+            "Inst docker-ce (5 x [amd64])"
+        }
+        self.apt_get({})
+        leaves = {"systemctl stop aps-uninstall.service": (f"$(rm '{netbase}')", "")}
+        _code, out, held = self.install(leaves)
+        self.assertEqual(held, "docker=added\nnetbase=added\ndocker-ce=added\n", out)
 
     def test_a_docker_install_that_failed_is_recorded_only_if_it_left_docker(self):
         """The operator then installs Docker, where it is not there, and runs the one command again."""

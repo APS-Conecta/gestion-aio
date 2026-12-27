@@ -12,6 +12,7 @@ import time
 from pathlib import Path
 
 import before
+import front
 import keep
 import machine
 import suite
@@ -138,6 +139,7 @@ def back_up(work):
     try:
         with contextlib.suppress(suite.Unreachable):  # the journal has what it said
             create()
+        front.stay(work)
         ran = borg()
         if ran in ("", earlier):
             raise machine.Stop(NEVER_RAN)
