@@ -53,7 +53,8 @@
 # container, volume, network and image on the machine and notes all that is on it; after the one command, install.py walks the
 # wizard to «Listo», the staff's files on the second disk and the backup on the system's, saves a staff member's file
 # and has AIO back up; remove.py removes the suite on the uninstall's page, compares the machine with the notes and opens
-# what was kept; again.py runs the one command once more, and the wizard starts from nothing.
+# what was kept; again.py runs the one command once more, the wizard starts from nothing, and the centre's name, which the
+# uninstall released, is claimed again.
 #
 # A check is an executable file aps/acceptance/checks/<NN>-<name>.<sh|py>; NN orders it. It runs on the
 # runner, from the repo root, with:

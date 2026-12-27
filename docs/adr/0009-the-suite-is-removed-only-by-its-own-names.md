@@ -27,7 +27,8 @@ left where the suite kept it would be taken up by the next installation, or refu
 - What is kept is moved, never copied, before the first deletion, to `aps-conecta/conservado-<date>-<centre>` at the
   root of the filesystem that holds it, or under `/srv` when that is the system's own. The wizard, the backup and the
   suite's disks use none of those paths. If the move is not possible, or the database gives no copy, nothing is
-  deleted and what was changed goes back.
+  deleted and what was changed goes back; only a centre's name that was released stays so, which is why the move and the
+  database are checked before it is.
 - The steps are one list, `ORDER` in `aps/uninstall/run.py`, each in a file of its own.
 
 ## Considered Options

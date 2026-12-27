@@ -35,6 +35,8 @@ def take_turn(work):
     said = holder.stdout.readline().strip()
     if said and said != "held":
         raise machine.Stop(said)
+    if not said:
+        work.give_turn()  # none to hold
     return said == "held"
 
 

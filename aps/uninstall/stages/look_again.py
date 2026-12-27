@@ -12,9 +12,10 @@ UNLOOKED = "Docker no respondió, así que no se pudo revisar."
 
 def run(work):
     left = {}
+    held = machine.HELD if work.safe else machine.UNSAFE
     for title, there, _ in machine.KINDS.values():
         try:
-            left.update({title.format(name): machine.HELD for name in there()})
+            left.update({title.format(name): held for name in there()})
         except suite.Unreachable:
             left["Lo que la suite tenía en Docker"] = UNLOOKED
     if UNLOOKED not in left.values():
