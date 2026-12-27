@@ -24,6 +24,8 @@ from unittest import mock
 
 GATES = Path(__file__).resolve().parent
 REPO = GATES.parents[1]
+sys.path[:0] = [str(GATES)]
+from terminal import run_at_terminal
 
 
 def git(repo, *args):
@@ -436,6 +438,8 @@ class BrandGate(unittest.TestCase):
                 "php/templates/page.twig": '<p style="color: rgba(18, 58, 188, .5)">\n',
                 "aps/brand/favicon.svg": '<svg><rect fill="#ff2288"/></svg>\n',
                 "php/templates/alpha.twig": '<i style="color: #123abc80">\n<b style="color: #F288">\n',
+                "aps/uninstall/www/index.html": '<b style="color: #123abc">\n',
+                "aps/uninstall/mockup/build.py": 'V = "#123abc"\n',
             }
         )
         self.repo.commit()
@@ -447,8 +451,10 @@ class BrandGate(unittest.TestCase):
             "aps/brand/favicon.svg:1",
             "php/templates/alpha.twig:1",
             "php/templates/alpha.twig:2",
+            "aps/uninstall/www/index.html:1",
         ):
             self.assertIn(where, out)
+        self.assertNotIn("mockup", out)
 
     def test_a_colour_literal_in_our_own_stylesheets_fails_and_upstreams_are_left_alone(
         self,
@@ -458,6 +464,7 @@ class BrandGate(unittest.TestCase):
                 "aps/provisionador/www/app.css": ".pin { border: 4px solid #fff; }\n"
                 ".map { color: color(srgb 0.1 0.2 0.3); }\n",
                 "aps/theme/core/css/server.css": "body { --blur: rgba(255, 255, 255, .9); }\n",
+                "aps/uninstall/www/uninstall.css": "h2 { color: black; background: #eee; }\n",
             }
         )
         self.repo.commit()
@@ -466,6 +473,7 @@ class BrandGate(unittest.TestCase):
         self.assertIn("aps/provisionador/www/app.css:1", out)
         self.assertIn("aps/provisionador/www/app.css:2", out)
         self.assertIn("aps/theme/core/css/server.css:1", out)
+        self.assertIn("aps/uninstall/www/uninstall.css:1", out)
         self.assertNotIn("php/public/style.css", out)
 
     def test_a_tree_without_the_brand_token_file_fails(self):
@@ -2577,12 +2585,20 @@ class ReleaseBundle(unittest.TestCase):
             check=True,
             capture_output=True,
         )
+        self.installer = (Path(out.name) / "install.sh").read_text(encoding="utf-8")
         with tarfile.open(Path(out.name) / f"gestion-aio-{tag}.tar.gz") as tar:
             return {
                 m.name: tar.extractfile(m).read()
                 for m in tar.getmembers()
                 if m.isfile()
             }
+
+    def test_the_one_command_of_a_test_build_offers_the_uninstall_and_a_releases_does_not(
+        self,
+    ):
+        for tag, offers in (("v0.0.0-ci.1", "yes"), ("v1.5.0", "no")):
+            self.bundle(tag)
+            self.assertIn(f'\nUNINSTALL="{offers}"', self.installer, tag)
 
     WORKFLOW = REPO / ".github" / "workflows" / "aps-release.yml"
 
@@ -2652,8 +2668,10 @@ class ReleaseBundle(unittest.TestCase):
                 "deis",
                 "brand",
                 "suite",
+                "uninstall",
             },
         )
+        self.assertFalse([name for name in files if "mockup" in name])
         self.assertLessEqual(
             {
                 "bootstrap/install.sh",
@@ -2662,6 +2680,10 @@ class ReleaseBundle(unittest.TestCase):
                 "suite/appinfo/info.xml",
                 "suite/lib/groups.json",
                 "suite/lib/folders.json",
+                "uninstall/offered.sh",
+                "uninstall/open.sh",
+                "uninstall/uninstall.py",
+                "uninstall/www/index.html",
             },
             set(files),
         )
@@ -4098,14 +4120,14 @@ class TestEstablishmentsGate(unittest.TestCase):
 class TunnelRecipeGate(unittest.TestCase):
     """aps/gates/tunnel-recipe.py: the console that prints the One-time link prints the SSH tunnel recipe."""
 
-    PROVISIONADOR = "aps/provisionador/provisionador.py"
+    PAGE = "aps/provisionador/page.py"
     BOOTSTRAP = "aps/bootstrap/install.sh"
 
     def gate(self, rel=None, old=None, new=None):
         """The gate on the committed files, `old` in `rel` planted as `new`."""
         texts = {
             name: (REPO / name).read_text(encoding="utf-8")
-            for name in (self.PROVISIONADOR, self.BOOTSTRAP)
+            for name in (self.PAGE, self.BOOTSTRAP)
         }
         if rel is not None:
             self.assertEqual(texts[rel].count(old), 1, f"{rel} holds {old!r} once")
@@ -4122,7 +4144,7 @@ class TunnelRecipeGate(unittest.TestCase):
 
     def test_a_link_printed_without_the_recipe_fails(self):
         code, out = self.gate(
-            self.PROVISIONADOR,
+            self.PAGE,
             'print(tunnel.recipe(server["port"], f"/#{code}"))',
             "pass",
         )
@@ -4223,6 +4245,8 @@ class BootstrapRefusals(unittest.TestCase):
     on any other, and every call is recorded. A `@DIR@` in a call's name stands for the test's own directory."""
 
     missing = ()  # the commands the server lacks until its apt-get brings them
+    offers = "no"  # whether this build offers the uninstall
+    typed = None  # what somebody types at the server's terminal; None without one
     TAG = "v1.0.1"
     CHANNEL = "stable"  # where a release's mastercontainer runs, whatever the release
     IMAGE = "ghcr.io/aps-conecta/gestion-mastercontainer"
@@ -4269,6 +4293,7 @@ class BootstrapRefusals(unittest.TestCase):
                 (
                     ('\nRELEASE_TAG=""\n', f'\nRELEASE_TAG="{self.TAG}"\n'),
                     ('\nBUNDLE_SHA256=""\n', f'\nBUNDLE_SHA256="{"0" * 64}"\n'),
+                    ('\nUNINSTALL=""  #', f'\nUNINSTALL="{self.offers}"  #'),
                     (
                         "\nINSTALL_DIR=/opt/aps-conecta/gestion\n",
                         f"\nINSTALL_DIR={tmp}/gestion\n",
@@ -4305,6 +4330,7 @@ class BootstrapRefusals(unittest.TestCase):
                 "VERSION": f"{self.TAG}\n",
                 "images.lock": f"{self.DIGEST}\n",
                 "provisionador/provisionador.py": "",
+                "uninstall/open.sh": 'echo "opened from $0"\n',
             }
             write(tmp / "gestion", bundled)
             (tmp / "release").mkdir()
@@ -4355,10 +4381,10 @@ class BootstrapRefusals(unittest.TestCase):
             (tmp / "bin" / name).write_text("\n".join(fake), encoding="utf-8")
             (tmp / "bin" / name).chmod(0o755)
         (tmp / "calls").write_text("", encoding="utf-8")
-        r = subprocess.run(
+        r, self.shown = run_at_terminal(
+            self.typed,
             [shutil.which("bash"), str(tmp / command[0]), *command[1:]],
             capture_output=True,
-            check=False,
             encoding="utf-8",
             env={
                 "PATH": f"{tmp / 'bin'}:{tmp / 'host' if self.missing else os.environ['PATH']}",
@@ -4530,6 +4556,92 @@ class BootstrapRefusals(unittest.TestCase):
             **self.upgrade_answers(self.RUN, (0, "")),
         }
 
+    def offering(self, typed):
+        """A server with an older release of ours, and this release's command, which offers the uninstall, at a terminal
+        where somebody types this. It returns the answers to the calls of an upgrade that ends well."""
+        self.offers, self.typed = "yes", typed
+        return self.installed()
+
+    def assert_opened(self, out, calls):
+        """The uninstall's page was opened from the bundle just downloaded, which then went, and nothing changed."""
+        opened = re.search(r"(?m)^opened from (\S+)/uninstall/open\.sh$", out)
+        self.assertTrue(opened, out)
+        self.assertFalse(Path(opened[1]).exists())
+        self.assertNotEqual(Path(opened[1]), self.server / "gestion")
+        self.assertEqual([c for c in calls if c != self.FREE], ["id -u", self.INSPECT])
+        version = (self.server / "gestion/VERSION").read_text(encoding="utf-8")
+        self.assertEqual(version, "v1.0.0\n")
+
+    def test_the_menu_updates_on_enter_and_on_1(self):
+        for typed in ("\n", "1\n", "x\n1\n"):
+            with self.subTest(typed=typed):
+                _code, out, calls, _made = self.run_again(self.offering(typed))
+                self.assertIn("APS Conecta Gestión v1.0.0 está instalada", self.shown)
+                for option in ("1  Actualizar", "2  Desinstalar", "3  Salir"):
+                    self.assertIn(option, self.shown)
+                self.assertEqual("Escribe 1, 2 o 3." in self.shown, "x" in typed)
+                self.assertIn("Actualizando APS Conecta Gestión de v1.0.0", out)
+                self.assertIn("docker rm -f nextcloud-aio-mastercontainer", calls)
+                self.assertNotIn("opened from", out)
+
+    def test_the_menus_2_opens_the_uninstalls_page_and_updates_nothing(self):
+        code, out, calls, made = self.run_again(self.offering("2\n"))
+        self.assertEqual((code, made), (0, []), out)
+        self.assert_opened(out, calls)
+
+    def test_the_menus_3_and_a_closed_terminal_leave_with_nothing_changed(self):
+        for typed in ("3\n", "\x04"):
+            with self.subTest(typed=typed):
+                code, out, calls, made = self.run_again(self.offering(typed))
+                self.assertEqual((code, made), (0, []), out)
+                self.assertEqual(
+                    [c for c in calls if c != self.FREE], ["id -u", self.INSPECT]
+                )
+                self.assertIn("No se cambió nada.", out)
+                self.assertNotIn("Descargando", out)
+
+    def test_the_word_goes_straight_to_the_uninstalls_page(self):
+        code, out, calls, made = self.run_again(self.offering(""), self.WORD)
+        self.assertEqual((code, made), (0, []), out)
+        self.assertNotIn("Elige una opción", self.shown)
+        self.assert_opened(out, calls)
+
+    WORD = ("install.sh", "desinstalar")
+
+    def assert_refused(self, answers, said, command=WORD):
+        code, out, calls, made = self.run_again(answers, command)
+        self.assertEqual((code, made), (1, []), out)
+        self.assertEqual([c for c in calls if c != self.FREE], ["id -u", self.INSPECT])
+        self.assertIn(said, out)
+        self.assertIn("No se modificó nada.", out)
+        self.assertNotIn("Descargando", out)
+
+    def test_without_a_terminal_the_word_is_refused_and_the_plain_command_updates(self):
+        answers = self.offering(None)
+        self.assert_refused(answers, "se pide en un terminal del servidor")
+        _code, out, _calls, _made = self.run_again(answers)
+        self.assertIn("Actualizando APS Conecta Gestión de v1.0.0", out)
+
+    def test_the_word_is_refused_where_there_is_no_suite_of_ours(self):
+        answers = self.offering("")
+        self.assert_refused(
+            {**answers, self.INSPECT: (0, "nextcloud/all-in-one:latest")},
+            "otra instalación de Nextcloud All-in-One (imagen nextcloud/all-in-one:latest)",
+        )
+        (self.server / "gestion/VERSION").unlink()
+        self.assert_refused(
+            {**answers, self.INSPECT: (1, "")}, "no hay nada que desinstalar"
+        )
+
+    def test_a_release_offers_neither_the_menu_nor_the_word(self):
+        self.typed = "2\n"
+        answers = self.installed()
+        _code, out, _calls, _made = self.run_again(answers)
+        self.assertEqual(self.shown.replace("2\r\n", ""), "")
+        self.assertIn("Actualizando APS Conecta Gestión de v1.0.0", out)
+        answers = self.installed()
+        self.assert_refused(answers, "esta versión todavía no desinstala")
+
     BACKUPS = "docker ps -q --filter name=^nextcloud-aio-(borgbackup|watchtower)$"
     FREE = "nobody has the suite"  # a call made while the lock was free
 
@@ -4684,7 +4796,10 @@ class BootstrapRefusals(unittest.TestCase):
                 self.assertIn(f"La suite se actualiza a {self.TAG}.", out)
                 _code, out, calls, _made = self.run_again(answers)
                 self.assertEqual(
-                    calls, ["id -u", self.INSPECT, "systemctl daemon-reload"], out
+                    calls,
+                    ["id -u", self.INSPECT, "systemctl stop aps-uninstall.service"]
+                    + ["systemctl daemon-reload"],
+                    out,
                 )
 
     def test_an_earlier_release_s_timers_go_only_once_the_upgrade_ends(

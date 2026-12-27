@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<!--
+  - SPDX-FileCopyrightText: 2026 APS Conecta
+  - SPDX-License-Identifier: AGPL-3.0-or-later
+-->
+<html lang="es-CL">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Desinstalación · APS Conecta Gestión</title>
+<link rel="stylesheet" href="/tokens.css">
+<link rel="stylesheet" href="/app.css">
+<link rel="stylesheet" href="/uninstall.css">
+<script src="/uninstall.js" type="module"></script>
+</head>
+<body>
+<header class="header">
+  <span class="brand">APS Conecta Gestión</span>
+  <span class="header-subtitle">Desinstalación</span>
+  <span class="header-motto" id="motto"></span>
+</header>
+<div class="content">
+  <nav class="navigation" aria-label="Pasos de la desinstalación">
+    <ol>
+      <li aria-current="step"><span class="step">1</span>Antes de empezar</li>
+      <li><span class="step">2</span>Qué conservar</li>
+      <li><span class="step">3</span>Revisar</li>
+      <li><span class="step">4</span>Desinstalar</li>
+      <li><span class="step">5</span>Listo</li>
+    </ol>
+    <p class="fingerprint" id="fingerprint" hidden>Huella SHA-256 del certificado<code></code></p>
+  </nav>
+  <main class="app-content" id="step"></main>
+</div>
+</body>
+</html>

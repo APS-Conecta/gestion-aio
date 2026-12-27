@@ -1,0 +1,49 @@
+<!--
+  - SPDX-FileCopyrightText: 2026 APS Conecta
+  - SPDX-License-Identifier: AGPL-3.0-or-later
+-->
+<h1>Antes de empezar</h1>
+<p class="lead"><span id="working">Vas a quitar APS Conecta Gestión de este servidor.</span><span id="broken" hidden>La
+  suite no funciona, pero se puede desinstalar igual.</span> Nada cambia hasta que presiones «Desinstalar» en el paso
+  3.</p>
+<ul class="progress" id="facts" aria-label="Estado de este servidor" aria-live="polite"></ul>
+<div id="repair" hidden>
+  <h2>Qué puedes hacer</h2>
+  <ul class="points">
+    <li><strong>Repararla primero.</strong> Ejecuta <code>sudo aps-conecta</code> en el servidor y vuelve a esta página.
+      Así alcanzas a hacer la última copia.</li>
+    <li><strong>Seguir sin última copia.</strong> Los archivos se conservan. Si quieres eliminarlos, te pediremos escribir
+      «Eliminar».</li>
+  </ul>
+</div>
+<div class="boxes">
+  <div>
+    <h2>Se quita</h2>
+    <ul class="points">
+      <li>La suite, sus aplicaciones y las cuentas del personal</li>
+      <li>La dirección del centro, que queda libre</li>
+      <li>Los modelos de «IA»</li>
+      <li>Docker, solo si lo instaló la suite y nadie más lo usa</li>
+    </ul>
+  </div>
+  <div>
+    <h2>No se toca</h2>
+    <ul class="points">
+      <li>Los otros programas de este servidor</li>
+      <li>Los discos: ninguno se formatea</li>
+      <li>Los archivos y las copias, salvo que pidas eliminarlos</li>
+    </ul>
+  </div>
+</div>
+<h2>Haz esto primero</h2>
+<ol class="points">
+  <li>Avisa al personal: perderá el acceso apenas empiece la desinstalación.</li>
+  <li>Revisa qué debe guardar el centro por ley, y por cuánto tiempo.</li>
+  <li>Descarga los registros que el centro deba guardar y que solo se leen dentro de la suite, como los de Recursos
+    Humanos y Estadística.</li>
+  <li>Detén los tótems y las pantallas de sala: dejarán de funcionar.</li>
+</ol>
+<div class="actions">
+  <button type="button" class="primary" id="again" hidden>Revisar de nuevo</button>
+  <button type="button" id="leave">Salir sin desinstalar</button>
+</div>

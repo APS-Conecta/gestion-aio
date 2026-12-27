@@ -161,7 +161,11 @@ Backup disk. With `abrir` it opens AIO's page to the server's network for 30 min
 whoever has the link it prints; `cerrar` closes it before. With `cuentas` it opens the suite to everyone without the
 Accounts review, for when no administrator can make it. With `liberar` it frees the centre's name, to move the
 suite to another server or retire this one, once the person at the terminal says yes; the installed Provisionador does
-that one. The server keeps only its launcher; what the rest runs ships in the mastercontainer's image.
+that one. With `desinstalar`, the one action that runs on the server itself, it prints a One-time link to the page that
+removes the suite, from a copy of what the mastercontainer's image ships, so it needs no internet; the page is a
+service of the server's memory, and once somebody leaves it, or nobody has it open for half an hour, only its lines in
+the server's journal stay, and its name as the last one that had the suite. Test builds alone offer it so far. The
+server keeps only its launcher; what the rest runs ships in the mastercontainer's image.
 
 **Installed record** (registro de lo instalado):
 What the one command added to the server and whether Docker was there, for whoever removes the suite. It is
@@ -182,7 +186,8 @@ The single web wizard that runs the install, opened through the one-time link. I
 «Restaurar una copia».
 
 **One-time link**:
-The link the bootstrap prints. Its secret opens a Provisionador session until the wizard closes.
+The link the bootstrap prints. Its secret opens a Provisionador session until the wizard closes. The link that opens the
+uninstall's page is one too, whether the bootstrap or `sudo aps-conecta desinstalar` prints it.
 
 **Suite port**:
 The one adapter through which the Provisionador talks to AIO, the name service and Nextcloud's command
