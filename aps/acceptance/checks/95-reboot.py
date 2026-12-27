@@ -10,8 +10,8 @@ archive holds that file and AIO's database dump but nothing of the home of «IA�
 Recording and Transcript were placed before the backup (APS-Conecta/ia ADR 0005), while it holds the same Piece placed
 in a home whose name only begins like it. The graphics card run.sh stands in for goes with the reboot: Nextcloud's
 container had it, and the suite and AIO's page come back without it; the page «sudo aps-conecta abrir» opened before the
-reboot stays closed after it. The mark 92-maintenance left of a release that failed on the server is still there. With
-«IA» on (17-install ticks it), an Edition is
+reboot stays closed after it. The mark of a release that failed on the server, which 92-maintenance or, on a machine
+without it, run.sh left, is still there. With «IA» on (17-install ticks it), an Edition is
 written when the machine reboots: the check opens a daily Bulletin's Edition in a test Off hours window, lets its first
 Readings finish, then ends the window so the Run stops between two steps with no task in flight (a task running at the
 reboot would wait out its stuck time), and the reboot interrupts it there; once the suite answers again the Model
@@ -288,7 +288,9 @@ opened = open_page()["localhost"].port
 if not answers_at(opened):
     sys.exit("«sudo aps-conecta abrir» left nothing that answers before the reboot")
 if not (mark := failed_mark()):
-    sys.exit("92-maintenance left no mark of a release that failed on the server")
+    sys.exit(
+        "the server has no mark of a release that failed, which 92-maintenance or run.sh leaves"
+    )
 boot = boot_id()
 machine(f"sudo test -f {folder}/{USER}/files/{FILE}")
 print(
