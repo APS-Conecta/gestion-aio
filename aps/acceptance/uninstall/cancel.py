@@ -16,7 +16,7 @@ REPO = Path(__file__).resolve().parents[3]
 sys.path[:0] = [str(REPO / "aps" / "acceptance"), str(REPO / "aps" / "provisionador")]
 from browser import (
     aio_config,
-    as_person_when_up,
+    as_person_once_served,
     backup_archives,
     first_password,
     machine,
@@ -75,15 +75,12 @@ gone()
 def ask(method, file, body, wanted):
     """What the staff member's own client gets, once Nextcloud answers behind the suite's front."""
     until = time.monotonic() + ANSWERS_WITHIN * 60
-    while True:
-        status, answer = as_person_when_up(
-            PERSON, password, method, f"{folder}/{quote(file)}", body, until
-        )
-        if status in wanted:
-            return answer.decode()
-        if time.monotonic() > until:
-            sys.exit(f"after the cancelling, {method} {file} answers HTTP {status}")
-        time.sleep(10)
+    status, answer = as_person_once_served(
+        PERSON, password, method, f"{folder}/{quote(file)}", body, until
+    )
+    if status not in wanted:
+        sys.exit(f"after the cancelling, {method} {file} answers HTTP {status}")
+    return answer.decode()
 
 
 if ask("GET", SAVED, None, (200,)) != TEXT:

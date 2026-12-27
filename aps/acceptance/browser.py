@@ -403,6 +403,16 @@ def as_person_when_up(user, password, method, url, body, deadline, waiting=None)
             time.sleep(10)
 
 
+def as_person_once_served(user, password, method, url, body, deadline):
+    """What `as_person_when_up` answers once Nextcloud answers behind the suite's front: a 5xx, as while its containers
+    start, is asked again every 10 seconds, and is what this returns after `deadline` (time.monotonic())."""
+    while True:
+        status, answer = as_person_when_up(user, password, method, url, body, deadline)
+        if status < 500 or time.monotonic() > deadline:
+            return status, answer
+        time.sleep(10)
+
+
 def node_id(user, password, url):
     """The id of a file or folder at `url` in the person's Files, as their client reads it with PROPFIND, Depth 0;
     «IA»'s Review and a Bulletin's Source name one by it."""

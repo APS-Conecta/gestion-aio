@@ -105,6 +105,22 @@ def files():
     return folder
 
 
+def listed():
+    """How many backups AIO lists."""
+    archives = before.aio_data() / "backup_archives.list"
+    if not archives.exists():
+        return 0
+    lines = archives.read_text(encoding="utf-8").splitlines()
+    return sum(1 for line in lines if line)
+
+
+def check_there(place, count):
+    """Raises when `count` backups are listed and the destination on this server has no repository: a disk that is
+    disconnected can leave its mount point, an empty folder that takes files."""
+    if place and count and not os.path.isfile(f"{place}/{copies.BORG}/config"):
+        raise machine.Stop(GONE.format(place, "las copias de seguridad"))
+
+
 def repositories(place):
     """The folders with a Borg repository: the backup destination's and the suite's own places."""
     places = [place, BACKUP_FOLDER, *machine.copies_folders()]
@@ -131,12 +147,8 @@ def plan():
     place = destination(held)
     if copies.elsewhere(held.get("borg_remote_repo", "")):
         made.remote = held["borg_remote_repo"]
-    listed = before.aio_data() / "backup_archives.list"
-    if listed.exists():
-        lines = listed.read_text(encoding="utf-8").splitlines()
-        made.count = sum(1 for line in lines if line)
-    if place and made.count and not os.path.isdir(f"{place}/{copies.BORG}"):
-        raise machine.Stop(GONE.format(place, "las copias de seguridad"))
+    made.count = listed()
+    check_there(place, made.count)
     places = []
     for repository in repositories(place):
         found = thing(repository, "copias/borg", "las copias de seguridad")

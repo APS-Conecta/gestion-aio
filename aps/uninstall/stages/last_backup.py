@@ -30,7 +30,6 @@ NEVER_RAN = (
 FAILED = f"La copia terminó con un error. Revisa su registro en el servidor con: sudo docker logs {suite.BORGBACKUP}"
 FULL = "No hay espacio suficiente para la copia. Libera espacio donde se guardan las copias."
 UNWRITABLE = "No se pudo escribir en {}, donde se guardan las copias. Revisa su disco y sus permisos."
-ELSEWHERE = "El otro computador que guarda las copias, {}, no responde o no deja escribir en su carpeta."
 # What Borg says when there is no room and when the destination, as its container sees it, takes no file.
 NO_ROOM = re.compile(
     r"insufficient free space|no space left on device|quota.* exceeded", re.IGNORECASE
@@ -75,10 +74,12 @@ def create():
     )
 
 
-def missing(place, remote):
-    """Docker would make a missing folder, on whatever disk is there."""
+def missing(place, remote, count):
+    """Docker would make a missing folder, on whatever disk is there. `count` is how many backups AIO listed before the
+    run, for one that fails empties the list."""
     if not remote and not os.path.isdir(place):
         raise machine.Stop(keep.GONE.format(place, "las copias de seguridad"))
+    keep.check_there(place, count)
 
 
 def why(ran, place, remote):
@@ -89,8 +90,10 @@ def why(ran, place, remote):
     if NO_ROOM.search(log):
         return FULL
     if remote:
-        elsewhere = suite.remote_failure(log) != "folder"
-        return ELSEWHERE.format(remote) if elsewhere else FAILED
+        reason = suite.remote_failure(log)
+        return (
+            FAILED if reason == "folder" else str(suite.remote_refusal(reason, remote))
+        )
     return UNWRITABLE.format(place) if NOT_WRITTEN.search(log) else FAILED
 
 
@@ -128,7 +131,8 @@ def back_up(work):
     """It counts when a backup container that was not there before ran and ended well, whatever AIO's script says."""
     held = keep.settings()
     place, remote = keep.destination(held), held.get("borg_remote_repo", "")
-    missing(place, remote)
+    count = keep.listed()
+    missing(place, remote, count)
     work.say("Haciendo la última copia de seguridad.")
     take_back, earlier = marks(), borg()
     try:
@@ -143,7 +147,7 @@ def back_up(work):
         if ended.startswith("created"):
             raise machine.Stop(NEVER_RAN)
         if ended != "exited 0":
-            missing(place, remote)
+            missing(place, remote, count)
             raise machine.Stop(why(ran, place, remote))
     except Exception:
         take_back()
