@@ -34,7 +34,7 @@ use OCP\Server;
 class Intranet {
 	private const MOUNT = 'Intranet';
 	private const STAFF = 'all-staff';
-	private const JEFATURAS = 'cat-jefaturas';
+	public const JEFATURAS = 'cat-jefaturas';
 	private const ADMINS = 'admin';
 	private const GRANTED = [self::STAFF, self::ADMINS];
 	/** IntraVox's setup grants them the folder; the suite never uses them, so their grants are nobody's choice. */
@@ -43,6 +43,8 @@ class Intranet {
 	private const RECORD = 'intranet_granted';
 	/** The folder of the pages and the menu, as IntraVox's site command names it. */
 	private const ROOT = 'es';
+	/** The folder of the avisos, as a member of STAFF sees it in their Files. */
+	public const AVISOS = self::MOUNT . '/' . self::ROOT . '/Avisos';
 	/** The folders whose content only the Jefaturas and the administrators, who adopt a new «Inicio», change. */
 	private const RESTRICTED = [self::ROOT, self::ROOT . '/inicio', self::ROOT . '/Avisos/Establecimiento'];
 	/** What the suite's advanced permissions set: to write, create and delete. */
@@ -54,6 +56,11 @@ class Intranet {
 		private IAppManager $apps,
 		private ITempManager $files,
 	) {
+	}
+
+	/** Whether setUp has what it needs: the install's last answer, that calendar's link, and both apps. */
+	public function ready(): bool {
+		return $this->settings->answer('efemerides', '') !== '' && $this->settings->appEnabled('intravox') && $this->settings->appEnabled('groupfolders');
 	}
 
 	public function setUp(): void {
