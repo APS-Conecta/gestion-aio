@@ -208,6 +208,13 @@ class Settings {
 		$this->apps->enableApp($app);
 	}
 
+	/** An app that Nextcloud ships on, turned off once: one an administrator turns on later stays on. */
+	public function turnOffApp(string $app): void {
+		$id = "$app/enabled";
+		$current = isset($this->recorded()[$id]) ? $this->appConfig->getValueString($app, 'enabled') : null;
+		$this->keep($id, $current, 'no', fn () => $this->apps->disableApp($app));
+	}
+
 	/** An app of the Safety list that Nextcloud ships on: always off. */
 	public function disableApp(string $app): void {
 		$this->enforce("$app/enabled", fn () => $this->appConfig->getValueString($app, 'enabled'), function () use ($app): void {

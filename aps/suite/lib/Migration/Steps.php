@@ -48,8 +48,7 @@ class Steps implements IRepairStep {
 	 * @return list<string>
 	 */
 	public function pending(): array {
-		$failed = [];
-		$this->appConfig->setValueArray('aps_suite', self::FAILED, $failed);
+		$this->appConfig->setValueArray('aps_suite', self::FAILED, []);
 		$this->appConfig->deleteKey('aps_suite', Settings::ENFORCED);
 		$done = json_decode($this->appConfig->getValueString('aps_suite', 'steps', '[]'), true);
 		$done = array_values(array_diff($done, self::RAN_ONCE));
@@ -57,22 +56,23 @@ class Steps implements IRepairStep {
 		sort($files);
 		foreach ($files as $file) {
 			$id = basename($file, '.php');
-			if (in_array($id, $done, true)) {
-				continue;
+			if (!in_array($id, $done, true) && $this->runStep($id)) {
+				$done[] = $id;
+				$this->appConfig->setValueString('aps_suite', 'steps', json_encode($done));
 			}
-			try {
-				if ((require $file)($this->settings) === false) {
-					continue;
-				}
-			} catch (\Throwable $error) {
-				$failed[] = "El paso «{$id}» falló: " . rtrim($error->getMessage() ?: $error::class, '.') . '.';
-				$this->appConfig->setValueArray('aps_suite', self::FAILED, $failed);
-				$this->logger->error(end($failed), ['app' => 'aps_suite', 'exception' => $error]);
-				continue;
-			}
-			$done[] = $id;
-			$this->appConfig->setValueString('aps_suite', 'steps', json_encode($done));
 		}
-		return $failed;
+		return $this->appConfig->getValueArray('aps_suite', self::FAILED);
+	}
+
+	/** Runs one step and keeps its failure beside the others'; whether it is done, so it need not run again. */
+	public function runStep(string $id): bool {
+		try {
+			return (require __DIR__ . "/../Steps/$id.php")($this->settings) !== false;
+		} catch (\Throwable $error) {
+			$failure = "El paso «{$id}» falló: " . rtrim($error->getMessage() ?: $error::class, '.') . '.';
+			$this->appConfig->setValueArray('aps_suite', self::FAILED, [...$this->appConfig->getValueArray('aps_suite', self::FAILED), $failure]);
+			$this->logger->error($failure, ['app' => 'aps_suite', 'exception' => $error]);
+			return false;
+		}
 	}
 }

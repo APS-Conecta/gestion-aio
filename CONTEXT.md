@@ -61,11 +61,14 @@ setting, for «Registros» in the administration settings to show. Every other s
 What the install wizard hands to the Suite app as its app configuration before the Suite app's pending steps run, one
 key each: `apps`, the Default apps and the Optional apps ticked, and with «IA» on its connector, their names by id as
 JSON; `timezone`; the «Centro» answers `centre_code` (the DEIS code), `centre_type` (the register's type),
-`centre_comuna_cut` (the comuna's CUT) and `centre_short_name`; `address`, the Dirección; `teams`, the teams declared on
-«Equipos», each with its Team group's id, as JSON;
-`menu_color`, the brand's dark violet; `theming`, the suite's name, address and motto as Nextcloud's theming takes them,
-as JSON; at an upgrade or on a Restored server, `search_index`, `built`: the server has its first search index; and, at an upgrade alone, `startup_apps`, `remove`: Deck, Notes and Tasks, which AIO's own start added, go
-once (`0014-startup-apps`), while a Restored server keeps those its copy brought.
+`centre_comuna_cut` (the comuna's CUT), `centre_short_name`, `centre_name`, `centre_comuna` and `centre_health_service`;
+`address`, the Dirección; `teams`, the teams declared on «Equipos», each with its Team group's id and its jefatura's
+name, as JSON; `menu_color`, the brand's dark violet; `theming`, the suite's name, address and motto as Nextcloud's
+theming takes them, as JSON; at an upgrade or on a Restored server, `search_index`, `built`: the server has its first
+search index; and, at an upgrade alone, `startup_apps`, `remove`: Deck, Notes and Tasks, which AIO's own start added, go
+once (`0014-startup-apps`), while a Restored server keeps those its copy brought. The wizard runs the steps twice, and
+hands over the last two answers once «IA» and the calendar are there: `efemerides`, the public link of «Efemérides
+Salud», and `intranet_grants`, the groups an earlier release's record says it gave the Intranet, as JSON.
 The apps step (`0000-apps`) runs first, each time the wizard runs the steps, and enables each app of `apps`
 that is off; a start of the suite leaves off what an administrator turned off. The establishment step (`0009-establishment`) turns the «Centro» answers into Estadística's `deis_code`,
 `establishment_type` and `comuna_cut` and the `establishment` of Recursos Humanos and of Farmacia, and keeps what an
@@ -74,10 +77,14 @@ Farmacia's. The groups step (`0011-groups`) runs every time: it makes each group
 `aps/suite/lib/groups.json` and the Team groups of `teams`, and keeps a group name an administrator changed. The team
 folders step (`0018-team-folders`) runs every time too: it makes each folder that is missing, the fixed ones of
 `aps/suite/lib/folders.json`, one per team of `teams` and one per Optional app of `apps` that has a folder, and gives a
-folder its groups only as it makes it, so it never changes a grant an administrator or an app changed later. The theme
-step (`0012-theme`) runs every time too: it sets the brand again, in the colours of the
-release's brand token file, and writes the establishment's name into the theme from its own setting `establishment_name`, which is `centre_short_name` until an administrator changes it. A server whose
-install handed over no «Centro» or no `theming` keeps the settings, the groups, the team folders and the look it holds.
+folder its groups only as it makes it, so it never changes a grant an administrator or an app changed later. The welcome
+step (`0019-welcome`) waits for `efemerides` and then runs every time, after an update from a job once the suite is up:
+IntraVox writes «Inicio» from the answers and the apps that are on, the Intranet gets its declared grants and its
+advanced permissions again and keeps those an administrator gave other groups, and «Inicio» is the home and Nextcloud's
+Dashboard is off until an administrator changes it. The theme step (`0012-theme`) runs every time too: it sets the brand
+again, in the colours of the release's brand token file, and writes the establishment's name into the theme from its own
+setting `establishment_name`, which is `centre_short_name` until an administrator changes it. A server whose install
+handed over no «Centro» or no `theming` keeps the settings, the groups, the team folders and the look it holds.
 
 **Release candidate** (candidata):
 A Suite release before its clean-machine acceptance run: a pre-release under its version, never «Latest». It becomes the
@@ -97,8 +104,9 @@ gate (aps/gates/store.py) fails while the store offers the id of any app of ours
 (own, fork or «IA») above its pin in aps/pins.json. Rerunning the one command with a newer release starts the same
 update at once. An
 Upgrade never deletes files, accounts, the database, volumes or backups, and keeps the settings an administrator changed
-after the install, except the Safety list, which the Suite app sets again after every update, and the search of the team
-folders' documents, which one step turns on once, even where it is saved as off. A server that missed nights runs each
+after the install, except the Safety list, which the Suite app sets again after every update, the Intranet's declared
+grants and advanced permissions, which it gives back then too, and the search of the team folders' documents, which one
+step turns on once, even where it is saved as off. A server that missed nights runs each
 release's steps in turn. ADR 0007 records why.
 
 **Pausa de las actualizaciones** (pause):

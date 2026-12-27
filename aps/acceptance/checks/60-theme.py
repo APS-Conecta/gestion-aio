@@ -39,6 +39,7 @@ REPO = Path(__file__).resolve().parents[3]
 sys.path[:0] = [str(REPO / "aps" / "acceptance"), str(REPO / "aps" / "provisionador")]
 import teams
 from browser import (
+    HOME_APP,
     NEXTCLOUD,
     chromium,
     faults,
@@ -51,12 +52,12 @@ from browser import (
     suite_name,
 )
 from playwright.sync_api import Error
-from steps.welcome import APP, DASHBOARD
 
 import brand
 from brand import HELP, SUITE, THEME
 
 PERSON = "tema-prueba"
+DASHBOARD = "dashboard"  # Nextcloud's own home, which the suite turns off
 PLACED = f"/var/www/html/themes/{THEME}"
 WINDOW = {"viewport": {"width": 1280, "height": 900}, "locale": "es-CL"}
 NAMED_FROM = 601  # px: the narrowest window whose top bar names the establishment
@@ -70,7 +71,7 @@ SOURCE = "https://github.com/APS-Conecta/gestion-aio"
 # Each page by its label: its address and what shows once it is ready. «Inicio» is ready once the heading of its last
 # section shows, which IntraVox's site command writes whatever apps are on.
 PAGES = {
-    "inicio": (f"/apps/{APP}/", f'#app-{APP} >> text="Del establecimiento"'),
+    "inicio": (f"/apps/{HOME_APP}/", f'#app-{HOME_APP} >> text="Del establecimiento"'),
     "files": ("/apps/files/", "#app-navigation-vue"),
     "talk": ("/apps/spreed/", "#app-navigation-vue"),
     "settings": ("/settings/user", f'a[href="{SOURCE}"]'),
@@ -613,7 +614,7 @@ def inicio_is_the_only_home(page):
     return (
         (
             [f"login lands on {landed}, not «Inicio»"]
-            if f"/apps/{APP}/" not in landed
+            if f"/apps/{HOME_APP}/" not in landed
             else []
         )
         + ([] if DASHBOARD in disabled else ["Nextcloud's Dashboard is on"])

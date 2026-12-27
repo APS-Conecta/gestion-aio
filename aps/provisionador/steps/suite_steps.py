@@ -3,7 +3,7 @@
 """The answers the wizard hands to the Suite app (`aps_suite`) as its app configuration, and the Suite app's pending
 steps, which install the suite's apps, set its Nextcloud settings and its brand, make its groups and its team folders and
 keep what an administrator changed later. A step that configures an app needs this one, so it runs once the app is
-there."""
+there. The step suite_steps_again runs them once more, for the welcome step."""
 
 import json
 
@@ -12,7 +12,7 @@ import teams
 from suite import Unreachable
 
 import brand
-from steps import components, local_ai, welcome
+from steps import components, local_ai
 
 NAME = "Pasos de la suite"
 NEEDS = ("start",)
@@ -33,7 +33,7 @@ NO_TEAMS = (
 def answers(context):
     """The wizard's answers and the brand's menu colour and theming, by the Suite app's configuration key (CONTEXT.md,
     «Suite answers»)."""
-    centre = context.centre
+    centre, jefaturas = context.centre, teams.jefaturas(context.teams)
     wanted = apps.chosen(context) + ([local_ai.CONNECTOR] if context.ai else [])
     stay_off = components.apps_off(context)
     return {
@@ -46,9 +46,19 @@ def answers(context):
         "centre_type": centre["type"],
         "centre_comuna_cut": centre["comuna_code"],
         "centre_short_name": centre["short_name"],
+        "centre_name": centre["name"],
+        "centre_comuna": centre["comuna"],
+        "centre_health_service": centre["health_service"],
         "address": context.name,
         "teams": json.dumps(
-            [{**team, "group": teams.team_group(team)} for team in context.teams],
+            [
+                {
+                    **team,
+                    "group": teams.team_group(team),
+                    "jefatura": jefaturas[team["id"]][1],
+                }
+                for team in context.teams
+            ],
             ensure_ascii=False,
         ),
         "menu_color": brand.tokens()["--aps-violet-dark"],
@@ -80,17 +90,25 @@ def run(context):
         if held is None:
             # A copy without Groupfolders has none: the suite app's steps, which bring it, run below.
             on = "groupfolders" in apps.enabled(suite)
-            held = teams.of_folders(welcome.listed(suite)) if on else []
+            found = suite.occ("groupfolders:list", "--output=json") if on else "[]"
+            held = teams.of_folders(f["mountPoint"] for f in json.loads(found))
             if not held:
                 return [NO_TEAMS]
         context.adopt(
             [
-                {key: value for key, value in team.items() if key != "group"}
+                {key: team[key] for key in ("id", "kind", "name", "folder")}
                 for team in held
             ],
             apps.enabled(suite) & apps.OPTIONAL,
         )
-    for key, value in answers(context).items():
+    return hand_over(context)
+
+
+def hand_over(context, **more):
+    """Hand the answers over, and `more` of them, and run the Suite app's pending steps; what failed, as Spanish
+    reasons."""
+    suite = context.suite
+    for key, value in {**answers(context), **more}.items():
         suite.occ("config:app:set", "aps_suite", key, f"--value={value}")
     # The end-of-install check alone names a search AIO switched off: the steps that need the groups do not wait for it.
     try:
