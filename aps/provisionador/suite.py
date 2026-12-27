@@ -193,6 +193,10 @@ NEXTCLOUD_DOWN = (
     "Conecta."
 )
 OCC_FAILED = "Nextcloud no pudo completar «occ {}». Presiona «Reintentar»; si vuelve a ocurrir, contacta a APS Conecta."
+SUBFOLDERS_FAILED = (
+    "No se pudieron leer las carpetas de «{}» en Nextcloud. Presiona «Reintentar»; si vuelve a ocurrir, contacta a "
+    "APS Conecta."
+)
 DOWNLOAD_RETRIES = (
     5,
     15,
@@ -218,6 +222,7 @@ TEXTS_FAILED = (
     "No se pudieron preparar los textos de APS Conecta Gestión en el servidor de aplicaciones. Presiona "
     "«Reintentar»; si vuelve a ocurrir, contacta a APS Conecta."
 )
+CALENDAR_FAILED = "Nextcloud no pudo preparar el calendario «{}». Presiona «Reintentar»; si vuelve a ocurrir, contacta a APS Conecta."
 NO_BACKUP_PASSWORD = (
     "El contenedor maestro de la suite aún no tiene la contraseña de cifrado de las copias de "
     "seguridad, que el archivo de contraseñas debe incluir. Presiona «Reintentar»; si vuelve a "
@@ -622,6 +627,9 @@ echo json_encode($listed, JSON_THROW_ON_ERROR);
 # waiting for it.
 OCC = """input=$(mktemp) && cat > "$input" && php /var/www/html/occ --no-ansi --no-interaction "$@" < "$input"
 status=$?; rm -f "$input"; exit $status"""
+# The names of the folders in the folder $2 of the group folder with the id $1, a line each, hidden ones aside.
+SUBFOLDERS = """cd "$(php /var/www/html/occ config:system:get datadirectory)/__groupfolders/$1/files/$2" || exit 1
+for folder in */; do printf '%s\\n' "${folder%/}"; done"""
 
 
 # In the Nextcloud container, the account $1 named $2, unless it exists, with the first password on stdin, which occ
@@ -675,6 +683,63 @@ foreach ($groups->search('') as $group) {
     }
 }
 echo json_encode((object) $admins, JSON_THROW_ON_ERROR);
+"""
+
+
+# In the Nextcloud container, through its CalDAV backend, as occ neither shares nor publishes a calendar: the calendar $name
+# of the account $owner, which the group $group edits, with a public read-only link. With days on stdin it makes what is
+# missing: the calendar with every day in one transaction, so a run cut short leaves none and a calendar that is there
+# gets no day; the share; and the link. It prints whether the group edits it and its link, '' without one.
+CALENDAR = r"""
+require '/var/www/html/lib/base.php';
+\OCP\Server::get(\OCP\App\IAppManager::class)->loadApp('dav');
+[, $owner, $name, $group] = $argv;
+$days = json_decode(stream_get_contents(STDIN), true);
+$principal = "principals/users/$owner";
+$dav = \OCP\Server::get(\OCA\DAV\CalDAV\CalDavBackend::class);
+if ($days && !$dav->getCalendarByUri($principal, $owner)) {
+    $db = \OCP\Server::get(\OCP\IDBConnection::class);
+    $db->beginTransaction();
+    $id = $dav->createCalendar($principal, $owner, ['{DAV:}displayname' => $name]);
+    foreach ($days as $day) {
+        $file = new \Sabre\VObject\Component\VCalendar();
+        $event = $file->add('VEVENT', [
+            'UID' => $day['id'],
+            'SUMMARY' => $day['name'],
+            'RRULE' => $day['rrule'],
+            'DESCRIPTION' => "Fuente: {$day['source']}",
+            'URL' => $day['source'],
+            'TRANSP' => 'TRANSPARENT',  // the day leaves a jefatura free
+        ]);
+        foreach (['DTSTART' => $day['start'], 'DTEND' => $day['end']] as $property => $date) {
+            $event->add($property, str_replace('-', '', $date), ['VALUE' => 'DATE']);
+        }
+        $dav->createCalendarObject($id, "{$day['id']}.ics", $file->serialize());
+    }
+    $db->commit();
+}
+$row = $dav->getCalendarByUri($principal, $owner);
+if (!$row) {
+    exit('{"shared": false, "link": ""}');
+}
+$calendar = new \OCA\DAV\CalDAV\Calendar(
+    $dav,
+    $row,
+    \OCP\Server::get(\OCP\L10N\IFactory::class)->get('dav'),
+    \OCP\Server::get(\OCP\IConfig::class),
+    \OCP\Server::get(\Psr\Log\LoggerInterface::class),
+);
+$editors = "principal:principals/groups/$group";
+$shared = fn() => in_array([$editors, false], array_map(fn($s) => [$s['href'], $s['readOnly']], $calendar->getShares()));
+if ($days && !$shared()) {
+    $dav->updateShares($calendar, [['href' => $editors, 'readOnly' => false]], []);
+}
+$token = $dav->getPublishStatus($calendar) ?: ($days ? $dav->setPublishStatus(true, $calendar) : '');
+$urls = \OCP\Server::get(\OCP\IURLGenerator::class);
+echo json_encode([
+    'shared' => $shared(),
+    'link' => $token ? $urls->getAbsoluteURL("/remote.php/dav/public-calendars/$token?export") : '',
+], JSON_THROW_ON_ERROR);
 """
 
 
@@ -1039,6 +1104,14 @@ class Suite:
             OCC_FAILED.format(" ".join(args)),
         )
 
+    def subfolders(self, group_folder, path):
+        """The names of the folders in a group folder's folder, hidden ones aside."""
+        return self.execute(
+            NEXTCLOUD,
+            ("sh", "-c", SUBFOLDERS, "sh", str(group_folder), path),
+            failed=SUBFOLDERS_FAILED.format(path),
+        ).splitlines()
+
     def notify(self, subject, message):
         """A notification for each administrator, through AIO's own script; one with the same subject takes its place."""
         self.execute(
@@ -1096,6 +1169,19 @@ class Suite:
         return json.loads(
             self.execute(
                 NEXTCLOUD, ("php", "-r", GROUP_ADMINS), failed=GROUP_ADMIN_FAILED
+            )
+        )
+
+    def calendar(self, owner, name, group, days=()):
+        """Whether the group edits the account's calendar (`shared`) and its public `link`, '' without one. With `days`,
+        each its id, name, rrule, start, end and source, what is missing is made first; a calendar that is there keeps
+        its days."""
+        return json.loads(
+            self.execute(
+                NEXTCLOUD,
+                ("php", "-r", CALENDAR, "--", owner, name, group),
+                json.dumps(days) if days else "",
+                CALENDAR_FAILED.format(name),
             )
         )
 
@@ -2068,6 +2154,13 @@ class FakeSuite:
         "delete": 8,
         "share": 16,
     }  # Groupfolders' words for its permission bits
+    RULE_BITS: ClassVar[dict] = {
+        "read": 1,
+        "write": 2,
+        "create": 4,
+        "delete": 8,
+        "share": 16,
+    }  # and its advanced permissions' words
     INTRAVOX_GRANTS: ClassVar[dict] = {
         "admin": 31,
         "IntraVox Admins": 31,
@@ -2114,7 +2207,7 @@ class FakeSuite:
             "admin": {"name": "admin", "members": {"admin"}}
         }  # each group, by its id: its name and members
         self.sub_admins = {}  # each group admin's groups, by its username: Nextcloud's sub-admins
-        self.group_folders = {}  # by id: each group folder's mount point and its groups' permissions
+        self.group_folders = {}  # by id: each group folder, as `_group_folder` makes it
         self.intravox_provisioned = (
             False  # whether IntraVox's setup ran to the end once
         )
@@ -2232,6 +2325,7 @@ class FakeSuite:
         }
         self.indexed = False  # whether full-text search's index was built
         self.delegated = {}  # the groups each administration class is delegated to
+        self.calendars = {}  # by its owner: name, days by id, the group that edits it and its public link
         self.commands = []  # every occ command, by its arguments
         self.notified = []  # what the administrators were told: each subject and message
         self.store = set()  # the ids of the apps the open app store offers
@@ -2707,6 +2801,7 @@ class FakeSuite:
                         "id": id_,
                         "mountPoint": folder["mount"],
                         "groups_list": folder["groups"] or [],
+                        "acl": folder["acl"],
                     }
                     for id_, folder in self.group_folders.items()
                 ]
@@ -2724,6 +2819,37 @@ class FakeSuite:
                 granted[group] = 1 | sum(self.PERMISSIONS[word] for word in words)
             else:
                 raise failed
+        elif command == "groupfolders:permissions" and args[1:] == ("--enable",):
+            self.group_folders[int(args[0])]["acl"] = True
+        elif command == "groupfolders:permissions":
+            folder, *words = args
+            folder = self.group_folders[int(folder)]
+            if not folder["acl"]:
+                raise failed
+            if words == ["--output=json"]:
+                return json.dumps(
+                    {
+                        path: [
+                            {
+                                "mapping": {"type": "group", "id": group},
+                                "mask": mask,
+                                "permissions": allowed,
+                            }
+                            for group, (mask, allowed) in rules.items()
+                        ]
+                        for path, rules in folder["rules"].items()
+                    }
+                    or []
+                )
+            group, _, path, *words = words
+            if path not in {"es", *(f"es/{page}" for page in folder["pages"])}:
+                raise failed
+            folder["rules"].setdefault(path, {})[group.removeprefix("--group=")] = (
+                tuple(
+                    sum(self.RULE_BITS[word[1:]] for word in words if word[0] in signs)
+                    for signs in ("+-", "+")
+                )
+            )
         elif (command, args) == ("intravox:setup", ("--skip-demo",)):
             if not self._on("groupfolders"):
                 raise failed
@@ -2749,6 +2875,14 @@ class FakeSuite:
             ):
                 raise failed
             self.sites.append(json.loads(stdin))
+            self.group_folders[mounts[mount]]["pages"] |= {
+                "_templates",
+                "inicio",
+                "Avisos",
+                "Avisos/Establecimiento",
+                "Ayuda",
+                *(f"page-equipo-{team['id']}" for team in self.sites[-1]["teams"]),
+            }
         else:
             raise AssertionError(f"the fake suite runs no occ {(command, *args)}")
         return ""
@@ -2806,8 +2940,20 @@ class FakeSuite:
         id_ = (
             max(self.group_folders, default=0) + 1
         )  # as Groupfolders numbers them: a deleted folder's id stays unused
-        self.group_folders[id_] = {"mount": mount, "groups": groups}
+        self.group_folders[id_] = {
+            "mount": mount,
+            "groups": groups,
+            "acl": False,  # whether its advanced permissions are on
+            "rules": {},  # those, by path and group: the bits a rule sets and the ones it allows
+            "pages": set(),  # the folders IntraVox and people made in the Intranet's «es»
+        }
         return id_
+
+    def subfolders(self, group_folder, path):
+        self._outage_guard("nextcloud")
+        assert path == "es"
+        pages = self.group_folders[group_folder]["pages"]
+        return sorted(page for page in pages if "/" not in page)
 
     def add_user(self, user, name, password):
         self._outage_guard("nextcloud")
@@ -2826,3 +2972,19 @@ class FakeSuite:
     def group_admins(self):
         self._outage_guard("nextcloud")
         return {user: sorted(groups) for user, groups in self.sub_admins.items()}
+
+    def calendar(self, owner, name, group, days=()):
+        self._outage_guard("nextcloud")
+        if days:
+            if owner not in self.users or group not in self.groups:
+                raise Unreachable(CALENDAR_FAILED.format(name))
+            made = {"name": name, "days": {day["id"]: dict(day) for day in days}}
+            calendar = self.calendars.setdefault(
+                owner, {**made, "editors": "", "link": ""}
+            )
+            calendar["editors"] = group
+            calendar["link"] = (
+                calendar["link"] or f"https://fake/{os.urandom(8).hex()}?export"
+            )
+        calendar = self.calendars.get(owner, {"editors": "", "link": ""})
+        return {"shared": calendar["editors"] == group, "link": calendar["link"]}
