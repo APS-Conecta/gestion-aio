@@ -1,0 +1,26 @@
+<!--
+  - SPDX-FileCopyrightText: 2026 APS Conecta
+  - SPDX-License-Identifier: AGPL-3.0-or-later
+-->
+<h1>Qué conservar</h1>
+<p class="lead" id="lead">Se conserva todo. Nada cambia hasta que presiones «Desinstalar» en el paso siguiente.</p>
+<div id="choices">
+  <fieldset class="choice">
+    <legend>Archivos del personal</legend>
+    <p class="muted" id="files" aria-live="polite">Revisando cuánto ocupan…</p>
+    <label><input type="radio" name="files" checked><span><strong>Conservar los archivos</strong><br>Quedan en una
+      carpeta normal, que se abre sin la suite, junto con una copia de la base de datos.</span></label>
+  </fieldset>
+  <fieldset class="choice">
+    <legend>Copias de seguridad</legend>
+    <p class="muted" id="backups" aria-live="polite">Revisando cuántas hay…</p>
+    <label><input type="radio" name="backups" checked><span><strong>Conservar las copias</strong><br>Con ellas puedes
+      volver a instalar la suite con todos sus datos. Su clave queda al lado, en un archivo que solo lee la
+      administración del servidor: quien se lleve el disco podrá abrirlas.</span></label>
+  </fieldset>
+</div>
+<p class="message error" id="refused" role="alert" hidden></p>
+<div class="actions">
+  <button type="button" class="primary" id="next" disabled>Continuar</button>
+  <button type="button" id="back">Volver</button>
+</div>
