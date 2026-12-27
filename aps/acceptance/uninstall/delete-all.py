@@ -47,9 +47,7 @@ def on_the_runner(*command, stdin=""):
 disks = machine(f"ls {MOUNTS}").split()
 if len(disks) != 2 or data_disk() not in disks:
     sys.exit(f"the suite's disks are not that of the files and an earlier one: {disks}")
-machine(
-    f"sudo sh -c 'rm -r /srv/aps-conecta/conservado-* {MOUNTS}/*/aps-conecta/conservado-*'"
-)
+machine(f"sudo sh -c 'rm -r /srv/aps-conecta {MOUNTS}/*/aps-conecta/conservado-*'")
 for disk in disks:
     machine(f"sudo tee {MOUNTS}/{disk}/{OTHERS} > /dev/null", stdin=TEXT)
 on_the_runner("tee", NEIGHBOUR, stdin=TEXT).check_returncode()

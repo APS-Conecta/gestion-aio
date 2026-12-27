@@ -26,6 +26,14 @@ mkdir -p "@HERE@/unplugged/$(basename "$1")"
 find "$1" -mindepth 1 -maxdepth 1 -exec mv -t "@HERE@/unplugged/$(basename "$1")" {} +
 grep -v " $1 " "@HERE@/mountinfo" > "@HERE@/mountinfo.new"; mv "@HERE@/mountinfo.new" "@HERE@/mountinfo"
 """
+# What mounts one: its files come from `unplugged`, and without them there the disk is not connected.
+MOUNT = r"""#!/bin/bash
+echo "mount $*" >> "@HERE@/calls"
+from="@HERE@/unplugged/$(basename "$1")"
+[ -d "$from" ] || { echo "mount: $1: can't find UUID." >&2; exit 32; }
+find "$from" -mindepth 1 -maxdepth 1 -exec mv -t "$1" {} +
+echo "1 1 8:1 / $1 rw - x x" >> "@HERE@/mountinfo"
+"""
 CHATTR = '#!/bin/bash\necho "chattr $*" >> "@HERE@/calls"\n'
 OPTIONS = (
     "defaults,nofail,x-systemd.device-timeout=10s,x-systemd.before=docker.service 0 2"
@@ -35,7 +43,8 @@ OPTIONS = (
 class Disks(Asked):
     def setUp(self):
         super().setUp()
-        for name, text in (("umount", UMOUNT), ("chattr", CHATTR)):
+        fakes = {"mount": MOUNT, "umount": UMOUNT, "chattr": CHATTR}
+        for name, text in fakes.items():
             fake = self.dir / "bin" / name
             fake.write_text(text.replace("@HERE@", str(self.dir)), encoding="utf-8")
             fake.chmod(0o755)
@@ -120,6 +129,26 @@ class WithKeptData(Disks):
         self.assertFalse([c for c in self.calls() if c.startswith("umount")])
         self.assert_told(*said)
         self.assertTrue(self.report()["clean"])
+
+    def test_a_connected_disk_that_was_not_mounted_is_mounted_and_keeps_its_copies(
+        self,
+    ):
+        (self.dir / "unplugged").mkdir()
+        self.old.rename(self.dir / "unplugged/dos")
+        self.old.mkdir()
+        self.mount("/", self.first)
+        self.choose()
+        said = self.KEEPS.format(f"E{OLD_DISK[1:]}")
+        self.assertEqual(self.disks()[1], said)
+        self.press()
+        self.ended()
+        kept = self.old / FOLDER / "copias/borg/config"
+        self.assertEqual(kept.read_text(), "[repository]")
+        self.assert_boots(self.line(self.first), self.line(self.old))
+        self.assertIn(said, self.report()["file"])
+        self.assertEqual(
+            [c for c in self.calls() if c.startswith("mount ")], [f"mount {self.old}"]
+        )
 
     def test_disks_mounted_behind_a_link_keep_what_is_on_them(self):
         """The kernel tells a mount by its path without links, and /etc/fstab as it was written."""
@@ -226,6 +255,7 @@ class Released(Disks):
         self.assert_boots(self.line(self.first))
         self.assertFalse(self.old.exists())
         self.assertNotIn(f"umount {self.old}", self.calls())
+        self.assertEqual(self.calls().count(f"mount {self.old}"), 1)
         self.assertIn(said, self.report()["file"])
 
     def test_a_disk_and_a_mount_point_that_are_both_gone_leave_no_line(self):
@@ -272,6 +302,19 @@ class Released(Disks):
         self.assert_released(self.old)
         held = self.dir / "unplugged/dos/aps-conecta/copias/borg/config"
         self.assertEqual(held.read_text(), "de otro")
+        [told] = [
+            line
+            for line in self.report()["file"].splitlines()
+            if line.startswith("- Copias de otro servidor: ")
+        ]
+        self.assertIn("WD Elements (sdc), carpeta aps-conecta/copias/borg:", told)
+        self.assertNotIn(str(self.old), told)
+
+    def test_another_servers_copies_on_a_disk_that_stays_keep_their_path(self):
+        (self.copies / "borg/config").write_text("de otro")
+        (self.dir / "busy").touch()
+        self.delete(*BOTH)
+        self.assertIn(f"Se quedan en {self.copies}/borg:", self.report()["file"])
 
     def test_a_folder_behind_a_link_on_a_disk_is_not_touched(self):
         outside = self.dir / "fuera"

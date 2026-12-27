@@ -71,6 +71,7 @@ def backups(plan, kept):
 
 
 def facts(kept):
+    kept.connect_disks()
     try:
         plan = keep.plan(kept.delete)
     except (machine.Stop, suite.Unreachable) as error:

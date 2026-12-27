@@ -76,6 +76,7 @@ class Work:
         self.installed = before.known(machine.installed)
         self.status, self.why, self.ended = RUNNING, "", None
         self.delete = kept.delete  # what the person asked to delete as it started
+        kept.connect_disks()
         # as it started: a disk's name goes with its mount
         self.disks = kept.suite_disks()
         skipped = {

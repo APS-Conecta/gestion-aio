@@ -3,13 +3,14 @@
 """«Qué conservar»: where the staff's files and the backups are, what they take, and where each is set aside or that it
 is deleted, as the person says. The files are where Nextcloud's container has them, a folder on a disk or a volume of
 Docker's; the backups are AIO's repository, where its settings say, and any that the suite left before in a place of its
-own. Nothing here changes the server."""
+own. Nothing here changes the server, but for the suite's disks: one that is not mounted is mounted, if it can be."""
 
 from __future__ import annotations
 
 import json
 import os
 import re
+import threading
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -213,7 +214,7 @@ def plan(delete=()):
     slug = re.fullmatch(r"([a-z0-9-]+)\..+", address or "")
     made.folder = "-".join(
         [
-            "conservado" if made.kept() else "desinstalacion",
+            machine.SET_ASIDE if made.kept() else "desinstalacion",
             f"{datetime.now(zone):%Y-%m-%d}",
             *(slug.groups() if slug else ()),
         ]
@@ -261,6 +262,15 @@ class Kept:
         self.sizes, self.disks = {}, {}
         self.last = None  # whether to make a last backup, once the person said
         self.delete = ()  # what the person asked to delete, of FILES and BACKUPS
+        self.connecting, self.connected = threading.Lock(), False
+
+    def connect_disks(self):
+        """Before the first look at what is there, and never after it: a disk's copies get the answer that the page
+        told."""
+        with self.connecting:
+            if not self.connected:
+                machine.connect_disks()
+                self.connected = True
 
     def size(self, folder):
         if folder not in self.sizes:
@@ -314,6 +324,7 @@ class Kept:
 
     def facts(self):
         """«Qué conservar»: what there is of each, and what keeps the page from telling it."""
+        self.connect_disks()
         try:
             held, folder = settings(), files()
             if folder:

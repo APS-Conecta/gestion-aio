@@ -23,6 +23,7 @@ HOME = Path.home()  # root's, for the report when nothing is kept on this server
 KEPT = (
     "aps-conecta"  # the folder that holds each uninstall's, at the root of a filesystem
 )
+SET_ASIDE = "conservado"  # how the name of one with something kept starts
 SILENT = "Docker no responde."
 HELD = "Docker no dejó quitarlo: puede que otro programa de este servidor lo use."
 UNSAFE = "Se dejó, porque lo que se conserva no quedó a salvo."
@@ -250,7 +251,8 @@ def remove_data(folder, marks):
             else:
                 os.unlink(entry.path)
         except OSError as error:
-            print(f"{entry.path}: {error!r}", file=sys.stderr)
+            # not the entry, which is the name of an account; an error's repr has no path
+            print(f"{path}: {error!r}", file=sys.stderr)
             failed = error
     if failed:
         raise Stays(PART) from failed
@@ -336,11 +338,19 @@ def suite_disks():
     return list(found.values())
 
 
+def connect_disks():
+    """Tries to mount each disk of the suite's that is not mounted; one that cannot be stays as it is."""
+    for disk in suite_disks():
+        if not disk.mounted:
+            with contextlib.suppress(suite.Unreachable):  # the journal has why
+                suite.host("mount", disk.point, failed="")
+
+
 def kept_before(disk):
     """Whether the disk holds what an earlier uninstall kept."""
     folder = Path(disk.folder, KEPT)
     return folder.is_dir() and any(
-        one.name.startswith("conservado-") for one in folder.iterdir()
+        one.name.startswith(f"{SET_ASIDE}-") for one in folder.iterdir()
     )
 
 

@@ -5,18 +5,36 @@ whose a repository on this server is, and deletes the suite's on another compute
 environment and is in no command line and no log."""
 
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import before
 import copies
 import machine
 import suite
 
-DELETING = 3600  # seconds that deleting a repository on another computer may take
+LOOKING = 600  # seconds that looking at a repository on another computer may take
+DELETING = 3600  # and that deleting it may
+# Borg under its time limit, in a shell: the image's `timeout` turns into Borg, and the container's first process, which
+# Borg would be without the shell, ignores a KILL. Only that KILL, or a server out of memory, ends it with 137.
+UNFINISHED = "aps: over the time limit"
+LIMITED = (
+    f'timeout -s KILL "$0" "$@" || {{ [ $? != 137 ] || echo "{UNFINISHED}"; exit 1; }}'
+)
 
 UNOPENED = "No se pudo comprobar si las copias de {} son de este servidor. Vuelve a intentarlo o conserva las copias."
 
 NOT_RUN = "No se pudo usar Borg en este servidor para eliminarlas."
 REFUSED = "El otro computador no dejó eliminarlas."
+# Why the other computer did not do it, by what suite.remote_failure calls it.
+REASONS = {
+    "unreachable": "El otro computador, {}, no responde por SSH.",
+    "key": "El otro computador, {}, no acepta la clave SSH de este servidor.",
+    "changed": "El computador que responde en {} no se identifica como antes, así que no se le pidió nada.",
+    "borg": "El otro computador, {}, responde, pero no pudo usar Borg.",
+    "folder": REFUSED,  # Borg's other reasons, such as a key that does not open them
+    "empty": "El otro computador, {}, responde, pero en su carpeta no hay copias que este servidor pueda abrir.",
+}
+LATE = "El otro computador no terminó a tiempo: puede que queden copias en él."
 STILL_THERE = (
     "El otro computador las conservó: puede que su cuenta no permita eliminar."
 )
@@ -70,22 +88,25 @@ def delete_there(repository, key):
         "BORG_DELETE_I_KNOW_WHAT_I_AM_DOING": "YES",
     }
 
-    def ask(*command, timeout=600):
-        """What Borg answers, None when it did it."""
-        given = {"env": env, "timeout": timeout, "volumes": (suite.BORG_HOME,)}
-        return Borg(before.INSTALLED).borg("borg", *command, **given)
+    def ask(seconds, *command):
+        """What Borg answers, None when it did it. The limit is the container's, for one that is left running holds the
+        volumes with the keys; Docker's command gets a minute more."""
+        given = {"env": env, "timeout": seconds + 60, "volumes": (suite.BORG_HOME,)}
+        limited = ("sh", "-c", LIMITED, str(seconds), "borg", *command)
+        answer = Borg(before.INSTALLED).borg(*limited, **given)
+        if answer and UNFINISHED in answer:
+            raise machine.Stays(f"{LATE} {BY_HAND}")
+        return answer
 
     try:
-        answer = ask("list", "--short") or ask("delete", timeout=DELETING)
-        left = None if answer else ask("list", "--short")
+        answer = ask(LOOKING, "list", "--short") or ask(DELETING, "delete")
+        left = None if answer else ask(LOOKING, "list", "--short")
     except (OSError, ValueError, StopIteration, suite.Unreachable) as error:
         raise machine.Stays(f"{NOT_RUN} {BY_HAND}") from error
     if answer:
         why = suite.remote_failure(answer)
-        told = str(suite.remote_refusal(why, repository))
-        if why == "empty":  # there are none that this server could delete
-            raise machine.Stays(told)
-        # Borg's other reasons, such as a key that does not open them
-        raise machine.Stays(f"{REFUSED if why == 'folder' else told} {BY_HAND}")
+        told = REASONS[why].format(urlsplit(repository).hostname)
+        # with "empty" there are none that this server could delete
+        raise machine.Stays(told if why == "empty" else f"{told} {BY_HAND}")
     if left is None or suite.remote_failure(left) != "empty":
         raise machine.Stays(f"{STILL_THERE} {BY_HAND}")

@@ -175,6 +175,15 @@ def docker(installed):
     return before.row("Docker", DOCKER.get(who, "Se queda en este servidor."))
 
 
+def place(work, repository):
+    """Where a repository that stays is: its path or, on a disk that was disconnected, its folder on that disk."""
+    still = {disk.point for disk in machine.suite_disks()}
+    for disk, name in work.disks:
+        if disk.point not in still and machine.within(repository, disk.folder):
+            return f"{name}, carpeta {repository.relative_to(disk.folder)}"
+    return str(repository)
+
+
 def staying(work):
     """What the uninstall leaves on the server on purpose."""
     rows = [docker(work.installed)]
@@ -189,7 +198,7 @@ def staying(work):
     rows += disks_after(work)
     others = work.plan.others if work.plan else []
     if others:
-        where = " y en ".join(map(str, others))
+        where = " y en ".join(place(work, repository) for repository in others)
         rows.append(before.row("Copias de otro servidor", OTHERS.format(where)))
     if work.taken:
         rows.append(

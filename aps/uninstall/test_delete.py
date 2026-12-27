@@ -5,8 +5,10 @@ test_removal.py: the staff's files or the backups, each only with its own «Elim
 too."""
 
 import errno
+import io
 import json
 import os
+import re
 import shlex
 import shutil
 import sys
@@ -25,24 +27,12 @@ from test_removal import DOCKER, FOLDER, KEY, REMOTE, Removal, tree
 FILES, BACKUPS = "files", "backups"
 BOTH = (FILES, BACKUPS)
 ON_DISK = "el disco ST4000VN006 (sdb)"
-# Borg in its thin image, as the uninstall starts it: a repository opens with KEY unless its config says «de otro». The
-# folder `there` is the other computer: `answers` is what SSH or Borg says in its place, and with `keeps` in it the
-# repository stays after its deletion, as on an append-only account.
-BORG = r"""if verb == "run" and "borg" in args:
-    borg = args[args.index("borg") + 2:]
-    if os.environ["BORG_REPO"].startswith("ssh://"):
-        with open(f"{here}/rsh", "a") as rsh:
-            rsh.write(os.environ["BORG_RSH"] + "\n")
-        if os.path.exists(f"{here}/there/answers"):
-            sys.exit(open(f"{here}/there/answers").read())
-        if not os.path.exists(f"{here}/there/copias/config"):
-            sys.exit("Repository ssh://aps@10.0.0.9:22/copias does not exist.")
-        if os.environ["BORG_PASSPHRASE"] != "@KEY@":
-            sys.exit("passphrase supplied in BORG_PASSPHRASE is incorrect.")
-        if borg[0] == "delete" and os.environ["BORG_DELETE_I_KNOW_WHAT_I_AM_DOING"] == "YES":
-            if not os.path.exists(f"{here}/there/keeps"):
-                os.system(f"rm -r '{here}/there/copias'")
-        sys.exit(0)
+# Borg in its thin image, as the uninstall starts it: a repository opens with KEY unless its config says «de otro». What
+# runs in the image's shell runs in this server's for real, with the Borg below, `image/borg`.
+BORG = r"""if verb == "run" and "sh" in args:
+    os.environ["PATH"] = f"{here}/image:{os.environ['PATH']}"
+    os.execvp("sh", ["sh", *args[args.index("sh") + 2:]])
+if verb == "run" and "borg" in args:
     [folder] = [a.split(":")[0] for a in args if a.endswith(":/copies:ro")]
     if os.path.exists(f"{here}/no-borg"):
         sys.exit("Cannot connect to the image's registry")
@@ -51,17 +41,37 @@ BORG = r"""if verb == "run" and "borg" in args:
             sys.exit("passphrase supplied in BORG_PASSPHRASE is incorrect.")
     sys.exit(0)
 if verb == "ps":"""
+# Borg over SSH. The folder `there` is the other computer: `answers` is what SSH or Borg says in its place, with `keeps`
+# in it the repository stays after its deletion, as on an append-only account, and with `hangs` that never ends.
+BORG_THERE = r"""#!/usr/bin/env python3
+import os, signal, sys
+here = "@HERE@"
+with open(f"{here}/rsh", "a") as rsh:
+    rsh.write(os.environ["BORG_RSH"] + "\n")
+if os.path.exists(f"{here}/there/answers"):
+    sys.exit(open(f"{here}/there/answers").read())
+if not os.path.exists(f"{here}/there/copias/config"):
+    sys.exit("Repository ssh://aps@10.0.0.9:22/copias does not exist.")
+if os.environ["BORG_PASSPHRASE"] != "@KEY@":
+    sys.exit("passphrase supplied in BORG_PASSPHRASE is incorrect.")
+if sys.argv[1] == "delete" and os.environ["BORG_DELETE_I_KNOW_WHAT_I_AM_DOING"] == "YES":
+    if os.path.exists(f"{here}/there/hangs"):
+        signal.pause()
+    if not os.path.exists(f"{here}/there/keeps"):
+        os.system(f"rm -r '{here}/there/copias'")
+"""
 
 
 class Asked(Removal):
     def setUp(self):
         super().setUp()
-        fake = self.dir / "bin/docker"
+        (self.dir / "image").mkdir()
         script = DOCKER.replace('if verb == "ps":', BORG, 1)
-        fake.write_text(
-            script.replace("@HERE@", str(self.dir)).replace("@KEY@", KEY),
-            encoding="utf-8",
-        )
+        for name, text in (("bin/docker", script), ("image/borg", BORG_THERE)):
+            fake = self.dir / name
+            text = text.replace("@HERE@", str(self.dir)).replace("@KEY@", KEY)
+            fake.write_text(text, encoding="utf-8")
+            fake.chmod(0o755)
 
     def choose(self, *delete, last=False):
         self.browser = self.person()
@@ -363,11 +373,17 @@ class Deletes(Asked):
 
         def rmtree(path, *given, **named):
             if str(path).endswith("/ana"):
-                raise PermissionError(1, "Operation not permitted")
+                raise PermissionError(1, "Operation not permitted", str(path))
             return real(path, *given, **named)
 
-        with mock.patch.object(shutil, "rmtree", rmtree):
+        with (
+            mock.patch.object(shutil, "rmtree", rmtree),
+            mock.patch("sys.stderr", io.StringIO()) as journal,
+        ):
             self.delete(FILES)
+        # an entry's name is that of an account
+        self.assertIn(f"{self.files}: PermissionError", journal.getvalue())
+        self.assertNotIn("/ana", journal.getvalue())
         self.assertEqual(
             {path.name for path in self.files.iterdir()}, {"ana", ".ncdata"}
         )
@@ -506,9 +522,29 @@ class AnotherComputer(Asked):
                 first["UserKnownHostsFile"].split(),
                 [suite.BORG_HOSTS, suite.BORG_HOME_HOSTS],
             )
-        for call in self.calls():
-            if "--entrypoint borg" in call:
-                self.assertIn(f"--volume {suite.BORG_HOME}", call)
+        for call in self.asked_there():
+            self.assertIn(f"--volume {suite.BORG_HOME}", call)
+
+    def asked_there(self):
+        """Each run of Borg over SSH."""
+        ran = [call for call in self.calls() if "--env BORG_RSH" in call]
+        self.assertEqual(len(ran), 3, ran)  # it looks, deletes and looks again
+        return ran
+
+    def test_the_container_itself_has_the_time_limit(self):
+        self.delete(BACKUPS)
+        said = [
+            re.search(r"timeout -s KILL .* ([0-9]+) borg (\w+)", call).groups()
+            for call in self.asked_there()
+        ]
+        self.assertEqual(said, [("600", "list"), ("3600", "delete"), ("600", "list")])
+
+    def test_a_deletion_that_does_not_end_in_time_is_told_and_the_rest_goes(self):
+        (self.there / "hangs").touch()
+        with mock.patch.object(borg, "DELETING", 1):
+            self.assert_they_stay(
+                "El otro computador no terminó a tiempo: puede que queden copias en él."
+            )
 
     def assert_they_stay(self, why):
         shown = self.delete(*BOTH)
@@ -524,17 +560,47 @@ class AnotherComputer(Asked):
         self.assertIn(borg.BY_HAND, report["file"])
         self.assertIn(self.REMINDER, report["file"])
         self.assertNotIn("Eliminadas", report["file"])
+        self.assertNotIn("vuelve a probar", report["file"])
 
     def test_a_computer_that_does_not_answer_stops_nothing(self):
         (self.there / "answers").write_text(
             "ssh: connect to host 10.0.0.9 port 22: Connection refused"
         )
-        self.assert_they_stay("El otro computador no responde por SSH en 10.0.0.9")
+        self.assert_they_stay("El otro computador, 10.0.0.9, no responde por SSH.")
+
+    def test_a_computer_that_does_not_take_this_servers_key_stops_nothing(self):
+        (self.there / "answers").write_text(
+            "aps@10.0.0.9: Permission denied (publickey)."
+        )
+        self.assert_they_stay(
+            "El otro computador, 10.0.0.9, no acepta la clave SSH de este servidor."
+        )
+
+    def test_a_computer_without_borg_stops_nothing(self):
+        (self.there / "answers").write_text("bash: borg: command not found")
+        self.assert_they_stay(
+            "El otro computador, 10.0.0.9, responde, pero no pudo usar Borg."
+        )
+
+    def test_an_address_without_a_user_nor_a_port_gets_its_reason_too(self):
+        self.configure(
+            borg_backup_host_location="", borg_remote_repo="ssh://otro/copias"
+        )
+        (self.there / "answers").write_text(
+            "ssh: connect to host otro port 22: Connection refused"
+        )
+        self.delete(BACKUPS)
+        report = self.report()["file"]
+        self.assertIn(
+            f"No se quitó\n  El otro computador, otro, no responde por SSH. {borg.BY_HAND}",
+            report,
+        )
+        self.assertNotIn("vuelve a probar", report)
 
     def test_a_computer_with_another_identity_stops_nothing(self):
         (self.there / "answers").write_text("Host key verification failed.")
         self.assert_they_stay(
-            "El computador que responde en 10.0.0.9 no se identifica como antes"
+            "El computador que responde en 10.0.0.9 no se identifica como antes, así que no se le pidió nada."
         )
 
     def test_a_repository_that_is_still_there_after_its_deletion_is_told(self):
@@ -557,7 +623,8 @@ class AnotherComputer(Asked):
         self.delete(BACKUPS)
         report = self.report()["file"]
         self.assertIn(
-            f"{self.TITLE}: No se quitó\n  El otro computador responde, pero en su carpeta /copias no hay copias",
+            f"{self.TITLE}: No se quitó\n  El otro computador, 10.0.0.9, responde, pero en su carpeta no hay copias que este servidor "
+            "pueda abrir.\n",
             report,
         )
         self.assertNotIn(borg.BY_HAND, report)
@@ -576,7 +643,9 @@ class AnotherComputer(Asked):
         self.write("images.lock", f"otra@sha256:01\n{image}\n")
         self.delete(BACKUPS)
         self.assertFalse((self.there / "copias").exists())
-        self.assertTrue([c for c in self.calls() if f"borg {image} delete" in c])
+        self.assertTrue(
+            [c for c in self.calls() if image in c and c.endswith(" borg delete")]
+        )
 
     def test_backups_of_before_on_this_server_go_with_them(self):
         self.repository(self.backups, "[repository]")
