@@ -15,6 +15,7 @@ import threading
 import time
 
 import visitors
+from standin_tools import h3, reboot, until
 from visitors import V4, V4B, V6, Unpaused, attempt, context, get, machine, other, result, suite
 
 system, docker, *only = sys.argv[1:]
@@ -32,15 +33,6 @@ def part(function):
         result(False, function.__name__, f"stopped: {type(error).__name__} {error}"[:900])
         print(machine("sudo docker logs --tail 40 entrance 2>&1; sudo nft list table inet aps_entrance 2>&1 | head -60", check=False))
     print("::endgroup::", flush=True)
-
-
-def until(true, seconds):
-    end = time.time() + seconds
-    while not true():
-        if time.time() > end:
-            return False
-        time.sleep(0.2)
-    return True
 
 
 def entrance_up(name="entrance", flags=""):
@@ -241,8 +233,7 @@ def container_and_h3():
     until(lambda: other(attempt("other.test")), 30)
     who("the other program in a container: names on 443 and 80", v6_other_sees_visitor=False)
     print(attempt("other.test", V6, "fd77::1"))
-    http3 = subprocess.run([sys.executable, os.path.join(os.path.dirname(__file__), "h3.py"), V4, "other.test"], capture_output=True, text=True)
-    result("other " in http3.stdout, "HTTP/3 of the other program beside the Entrance", (http3.stdout or http3.stderr)[-200:].strip())
+    h3("beside the Entrance")
     machine("sudo docker rm -f other")
     result(suite(attempt("suite.test")), "with 443 and 80 of nobody else, the suite answers", attempt("other.test"))
     machine("sudo systemctl enable --now nginx")
@@ -287,10 +278,7 @@ def reloads():
     program.stop()
     result(back, "Docker restarted: the suite's name answers again")
     result(None, "Docker restarted: the other program meanwhile", f"{program.told()}")
-    boot = machine("cat /proc/sys/kernel/random/boot_id")
-    machine("sudo systemctl reboot", check=False)
-    until(lambda: machine("cat /proc/sys/kernel/random/boot_id", check=False) not in ("", boot), 240)
-    machine("sudo ip -6 address add fd77::10/64 dev $(cat /tmp/card || ip -o -4 route show default | sed 's/.* dev \\([^ ]*\\).*/\\1/') nodad; sudo ip address add 192.168.77.11/24 dev $(ip -o -4 route show default | head -n 1 | sed 's/.* dev \\([^ ]*\\).*/\\1/')", check=False)
+    reboot()
     until(lambda: suite(attempt("suite.test")), 90)
     who("the machine restarted: both came back by themselves")
 

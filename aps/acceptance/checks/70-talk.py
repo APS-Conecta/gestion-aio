@@ -32,7 +32,7 @@ from playwright.sync_api import Error, expect
 from steps.components import RECORDING, chosen
 
 STAFF = ("llamada.uno", "llamada.dos")
-TURN_PORT = 443  # Talk's port, as the community Caddy sets it (community-containers/caddy/caddy.json: talk_port)
+TURN_PORT = 3478  # the trial: Talk on Nextcloud's own port
 # Before Talk loads: every peer connection Talk opens, with the ICE servers it got.
 OBSERVE = """window.talkPeers = [];
 window.RTCPeerConnection = new Proxy(window.RTCPeerConnection, {

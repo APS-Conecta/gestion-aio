@@ -88,9 +88,81 @@ jobs:
           read -ra parts <<< "$PARTS"
           "$RUNNER_TEMP/python/bin/python" -u aps/entrance-trial/standin.py "$SYSTEM" "$DOCKER" "${parts[@]}"
 
+  suite:
+    name: The one command on a fresh Debian 12 VM
+    needs: images
+    if: needs.images.outputs.suite != '[]'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.images.outputs.suite) }}
+    permissions:
+      contents: read
+      actions: read # whether the job that holds the CI queue's turn has ended
+    env:
+      JOB: ${{ matrix.job }} # its turn in the CI queue and its centre (centre.py's JOBS)
+      TAG: v0.0.0-ci.801
+      BUNDLE: ${{ github.workspace }}/../bundle
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: bundle
+          path: ${{ env.BUNDLE }}
+      - name: Room on the runner, and the VM's and the checks' tools
+        run: |
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache /usr/share/swift
+          aps/release/ubuntu-mirrors.sh
+          sudo apt-get -qq update
+          sudo apt-get -qq install -y qemu-system-x86 qemu-utils cloud-image-utils dnsmasq-base python3-venv bind9-dnsutils \
+            libnss3-tools > /dev/null
+          python3 -m venv "$RUNNER_TEMP/browser"
+          "$RUNNER_TEMP/browser/bin/pip" install --quiet playwright==1.64.1 aioquic==1.10.0
+          "$RUNNER_TEMP/browser/bin/playwright" install --with-deps chromium > /dev/null
+          echo "$RUNNER_TEMP/browser/bin" >> "$GITHUB_PATH"
+      - name: Take the CI queue's turn
+        timeout-minutes: 150
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
+        run: aps/name-service/queue.sh take "$JOB" 170
+      - name: Deploy the name service's CI deployment from this commit
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: aps/name-service/deploy.sh ci
+      - run: aps/entrance-trial/vm.sh debian-12 12
+      - name: The real suite beside another web server
+        id: run
+        timeout-minutes: 150
+        env:
+          VARIANT: ${{ matrix.variant }}
+        run: python3 -u aps/entrance-trial/suite.py "$VARIANT"
+      - name: Release the name the run claimed
+        if: always() && steps.run.outputs.code != ''
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CODE: ${{ steps.run.outputs.code }}
+        run: aps/name-service/names.sh ci release "$CODE"
+      - name: Give the CI queue's turn back
+        if: always()
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: aps/name-service/queue.sh give "$JOB"
+      - name: The checks' screenshots
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: screenshots-${{ matrix.variant }}
+          path: ${{ runner.temp }}/acceptance/evidence/**/*.png
+          if-no-files-found: ignore
+
   clean-up:
     name: The run's images go
-    needs: [images, standin]
+    needs: [images, standin, suite]
     if: always()
     runs-on: ubuntu-24.04
     permissions:
