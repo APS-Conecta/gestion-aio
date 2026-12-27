@@ -41,6 +41,7 @@ on:
       - aps/release/**
       - aps/suite/**
       - aps/theme/**
+      - aps/uninstall/**
       - community-containers/**
       - community-containers/caddy/**
       - community-containers/reader/**

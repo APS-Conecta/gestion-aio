@@ -1,7 +1,8 @@
 # SPDX-FileCopyrightText: 2026 APS Conecta
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """«Cuentas de servicio» holds the service accounts the server has, and «Cargos» the cargo accounts, each group exactly
-those (teams.py). It runs after «IA», whose app makes its accounts."""
+those (teams.py). It runs after «IA», whose app makes its accounts, and after the calendar «Efemérides Salud», whose
+step makes its owner."""
 
 import teams
 
@@ -9,7 +10,7 @@ from steps import people
 from steps.cargo_accounts import members
 
 NAME = "Cuentas de servicio y de cargo"
-NEEDS = ("cargo_accounts", "local_ai")
+NEEDS = ("cargo_accounts", "local_ai", "efemerides")
 WRONG = (
     "Estos grupos no tienen exactamente sus cuentas: {}. Presiona «Reintentar»; si vuelve a ocurrir, contacta a "
     "APS Conecta."

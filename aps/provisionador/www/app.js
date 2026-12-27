@@ -3,12 +3,11 @@
 // The Provisionador's page: it exchanges the link's secret (the URL fragment, never sent in a request
 // line) for a session, then drives «Centro», «Dirección», «Equipos», «Almacenamiento», «Revisar» and «Listo» through
 // the HTTP API. Before them it asks whether this is a new installation or a copy to restore.
-'use strict'
+import { $, api, element, openLink, showHeader } from './page.js'
 
 // Leaflet's global: index.html loads leaflet.js before this script.
 /* global L */
 
-const $ = (id) => document.getElementById(id)
 const CHILE = [-35.7, -71.5]
 const STEPS = ['centro', 'direccion', 'equipos', 'almacenamiento', 'revisar', 'listo']
 const STATES = { stopped: 'En espera', starting: 'Iniciando', running: 'En ejecución' }
@@ -49,31 +48,6 @@ let looked = null // where the copies listed are and their key, as they were loo
 let restored = false // the wizard restored a copy, which brought the centre and what «Equipos» asks
 let following = true // the install's log keeps its newest line in view, unless the operator scrolled up to read
 
-/**
- *
- * @param method
- * @param path
- * @param body
- */
-async function api(method, path, body) {
-	let response
-	let answer
-	try {
-		response = await fetch(path, {
-			method,
-			headers: body ? { 'Content-Type': 'application/json' } : {},
-			body: body ? JSON.stringify(body) : undefined,
-		})
-		answer = await response.json()
-	} catch {
-		throw new Error('No se pudo comunicar con el Provisionador. Revisa la conexión e intenta nuevamente.')
-	}
-	if (!response.ok) {
-		throw Object.assign(new Error(answer.error || 'Ocurrió un error inesperado. Intenta nuevamente.'), { answer })
-	}
-	return answer
-}
-
 // The screens in order; the navigation opens every one up to the furthest reached. The install's log shows on «Revisar»
 // and «Listo» only.
 /**
@@ -103,17 +77,6 @@ function show(step) {
 	if (step === 'centro') {
 		map.invalidateSize()
 	}
-}
-
-/**
- *
- * @param tag
- * @param text
- */
-function element(tag, text) {
-	const node = document.createElement(tag)
-	node.textContent = text
-	return node
 }
 
 /**
@@ -1199,25 +1162,15 @@ function startMap() {
  *
  */
 async function start() {
-	const code = location.hash.slice(1)
-	if (code) {
-		history.replaceState(null, '', location.pathname)
-		try {
-			await api('POST', '/api/session', { link: code })
-		} catch (e) {
-			return locked(e.message)
-		}
-	}
 	let state
 	try {
+		await openLink()
 		state = await api('GET', '/api/state')
 		register = await api('GET', '/api/register')
 	} catch (e) {
 		return locked(e.message)
 	}
-	$('motto').textContent = state.motto
-	$('fingerprint').querySelector('code').textContent = state.fingerprint
-	$('fingerprint').hidden = false
+	showHeader(state)
 	$('register-date').textContent = ` del ${register.date.split('-').reverse().join('-')}`
 	fillFilters()
 	startMap()

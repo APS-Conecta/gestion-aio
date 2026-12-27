@@ -1,0 +1,2 @@
+Novedades: «Inicio» muestra las próximas efemérides de salud. Las jefaturas las tienen en «Calendario», en «Efemérides Salud», y pueden cambiarlas o borrarlas.
+Administración: En «Cuentas» hay una cuenta de servicio nueva, «Efemérides Salud», que es dueña de ese calendario. No la borres: el calendario se iría con ella. Las actualizaciones conservan lo que las jefaturas cambian en él.

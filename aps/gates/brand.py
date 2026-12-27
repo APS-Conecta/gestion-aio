@@ -4,7 +4,8 @@
 
 The brand colours are the hex colours the token file (aps/brand/tokens.css) declares. A tracked file that writes one,
 in hex of any case or length, with or without alpha, or in rgb() notation, fails. Our own stylesheets, whose palette
-comes from the token file only, fail on any hex or functional colour literal.
+comes from the token file only, fail on any hex or functional colour literal. The uninstall's mock-up, which no build
+carries, is a drawing with its colours written in.
 """
 
 import argparse
@@ -14,7 +15,12 @@ import sys
 from pathlib import Path
 
 TOKENS = "aps/brand/tokens.css"
-OWN_STYLESHEETS = ("aps/provisionador/www/app.css", "aps/theme/")
+OWN_STYLESHEETS = (
+    "aps/provisionador/www/app.css",
+    "aps/theme/",
+    "aps/uninstall/www/",
+)
+MOCKUP = "aps/uninstall/mockup/"
 HEX = re.compile(
     r"#([0-9a-f]{8}|[0-9a-f]{6}|[0-9a-f]{4}|[0-9a-f]{3})(?![0-9a-z_-])", re.IGNORECASE
 )
@@ -56,7 +62,7 @@ def main():
     )
     found = []
     for path in tracked.stdout.split("\0"):
-        if not path or path == TOKENS:
+        if not path or path == TOKENS or path.startswith(MOCKUP):
             continue
         try:
             lines = (repo / path).read_text(encoding="utf-8").splitlines()
