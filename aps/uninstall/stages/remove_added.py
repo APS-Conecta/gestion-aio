@@ -1,0 +1,41 @@
+# SPDX-FileCopyrightText: 2026 APS Conecta
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""Removes what the one command added to the server besides the suite (added.py): Docker, when nobody else uses it, with
+its source, its folders and its group, and each package that nothing else needs. Those the page runs on go once it ended
+(packages.sh)."""
+
+import added
+import machine
+import names
+
+NAME = "Quitar lo que agregó la instalación"
+
+
+def run(work):
+    if not work.safe:
+        raise machine.Stop(machine.UNSAFE)
+    record = work.installed
+
+    def why_docker_stays():
+        # removed by an earlier run of this step, when it had nothing left, Docker can no longer be asked
+        if work.unused and "docker-ce" not in added.here(record):
+            return ""
+        return added.why_docker_stays(record, alone=True)
+
+    stays = why_docker_stays()
+    work.docker = stays or added.STUCK
+    going = added.plan(record, not stays)
+    if not stays and (stays := why_docker_stays()):  # it came while apt was asked
+        work.docker = stays
+        going = added.plan(record, False)
+    now, work.last, work.needed = going
+    work.going = (work.going or set()) | now
+    work.unused = not stays
+    if now:
+        work.say(f"Quitando {', '.join(sorted(now))}.")
+        work.attempt(added.PACKAGES, added.purge, now)
+    if not stays and not added.here(record) & {*names.DOCKER_PACKAGES}:
+        work.docker = ""
+        for thing, remove in added.with_docker(record).items():
+            work.attempt(thing, remove)
+    work.say(f"Docker: {work.docker or added.GONE}")

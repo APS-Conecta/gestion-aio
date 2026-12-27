@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """«Revisar»: what will happen, before the word that starts it."""
 
+import added
 import before
 import keep
 import machine
@@ -11,6 +12,7 @@ from stages import last_backup
 
 WORD = "desinstalar"
 NOT_THE_WORD = "Para desinstalar la suite, escribe: Desinstalar"
+LAST = "Al final se quitan los que nadie más necesita: {}."
 
 
 def said(word):
@@ -59,5 +61,8 @@ def facts(kept):
         ),
         *notes.disks(kept.on(source) for source in sources),
     ]
-    rows.append(notes.docker(before.known(machine.installed)))
+    record = before.known(machine.installed)
+    rows.append(notes.docker(added.why_docker_stays(record)))
+    if page := sorted(added.PAGE & (record or {}).keys()):
+        rows.append(before.row(notes.PACKAGES, LAST.format(", ".join(page))))
     return {"refused": "", "rows": rows}
