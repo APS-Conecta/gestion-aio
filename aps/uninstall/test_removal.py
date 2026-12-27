@@ -4,6 +4,7 @@
 systemctl, a name service that answers what each test says and folders of the test's own. Another program's container,
 volume, network and image are there all along."""
 
+import functools
 import json
 import os
 import subprocess
@@ -317,6 +318,16 @@ class Removal(PageTest):
 
     def docker(self):
         return json.loads((self.dir / "docker.json").read_text(encoding="utf-8"))
+
+    def docker_through(self, hook):
+        """While it lasts, `hook` stands for `machine.docker`: it gets the real function with the call in it, and the call's
+        words, so that it can act before it, after it or raise in its place."""
+        real = machine.docker
+
+        def docker(*command, **named):
+            return hook(functools.partial(real, *command, **named), *command)
+
+        return mock.patch.object(machine, "docker", docker)
 
     def calls(self):
         return (self.dir / "calls").read_text(encoding="utf-8").splitlines()

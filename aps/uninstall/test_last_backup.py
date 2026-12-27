@@ -11,7 +11,6 @@ from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE), str(HERE.parent / "provisionador")]
-import machine
 import run
 import suite
 import test_removal
@@ -240,13 +239,32 @@ class LastBackup(test_removal.Removal):
         for log, why in (
             (
                 "ssh: connect to host 10.0.0.9: Connection refused",
-                f"El otro computador que guarda las copias, {REMOTE}, no responde o no deja escribir en su carpeta.",
+                (
+                    "El otro computador no responde por SSH en 10.0.0.9, puerto 22. Revisa su nombre o dirección, su puerto "
+                    "y que esté encendido y conectado, y vuelve a probar."
+                ),
+            ),
+            (
+                "Host key verification failed.",
+                (
+                    "El computador que responde en 10.0.0.9 no se identifica como antes, y la conexión se detuvo: podría ser "
+                    "otro en su lugar. Pregunta a quien lo administra si lo cambió o lo reinstaló, y contacta a APS Conecta."
+                ),
+            ),
+            (
+                "borg: command not found",
+                (
+                    "El otro computador responde, pero no tiene Borg instalado para el usuario aps. Instala Borg en él y "
+                    "vuelve a probar."
+                ),
             ),
             ("Data integrity error", ERROR),
         ):
-            self.assertEqual(self.pause(log=log)["question"]["why"], why)
-            self.answer(CANCEL)
-            self.ended("stopped")
+            with self.subTest(log=log):
+                told = self.pause(log=log)["question"]["why"]
+                self.answer(CANCEL)
+                self.ended("stopped")
+                self.assertEqual(told, why)
 
     def test_a_destination_that_is_gone_is_told_before_anything_is_run(self):
         self.archives()  # with a backup in the list the page would refuse before
@@ -259,16 +277,60 @@ class LastBackup(test_removal.Removal):
         self.assertFalse(self.backups.exists())
 
     def test_a_destination_that_goes_during_the_backup_is_told(self):
-        real = machine.docker
-
-        def docker(*command, **named):
-            if command[0] == "wait":
+        def docker(real, verb, *_):
+            if verb == "wait":
                 self.backups.rename(self.dir / "desconectado")
-            return real(*command, **named)
+            return real()
 
-        with mock.patch.object(machine, "docker", docker):
+        with self.docker_through(docker):
             why = self.pause()["question"]["why"]
         self.assertIn(f"No se encuentra {self.backups}", why)
+
+    def assert_a_disk_that_goes_is_told_and_nothing_is_lost(
+        self, during, leaves, **ends
+    ):
+        """The disk with the backups goes at that call, and its mount point stays as a folder, with `leaves` in it."""
+        gone = f"No se encuentra {self.backups}, donde están las copias de seguridad. Revisa que su disco esté conectado."
+
+        def docker(real, verb, *_):
+            if verb == during:
+                self.backups.rename(self.dir / "desconectado")
+                (self.backups / leaves).mkdir(parents=True)
+            return real()
+
+        with self.docker_through(docker):
+            why = self.pause(**ends)["question"]["why"]
+        self.answer(GO_ON)
+        self.assertIn(gone, self.ended("stopped")["why"])
+        self.assertEqual(why, gone)
+        self.assertEqual(self.asked, [])
+        self.assert_nothing_removed()
+
+    def test_a_disk_that_goes_while_the_suite_closes_leaves_its_folder(self):
+        self.assert_a_disk_that_goes_is_told_and_nothing_is_lost("stop", "")
+        self.assertFalse([c for c in self.calls() if c.startswith("docker run")])
+
+    def test_a_disk_that_goes_during_the_backup_leaves_its_folder(self):
+        self.assert_a_disk_that_goes_is_told_and_nothing_is_lost(
+            "wait",
+            "borg",  # backupscript.sh makes it
+            log="/mnt/borgbackup/borg is not a valid repository. Check repo config.",
+        )
+
+    def test_a_first_backup_goes_to_an_empty_folder(self):
+        self.archives()
+        shutil.rmtree(self.backups / "borg")
+
+        def docker(real, verb, *_):
+            if verb == "wait":
+                self.repository(self.backups, "[repository]")
+            return real()
+
+        with self.docker_through(docker):
+            self.start_with()
+            shown = self.ended()
+        self.assertEqual(shown["steps"][0], {"label": STEP, "state": "green"})
+        self.assertIn("- Copias de seguridad, 1: copias", self.report()["file"])
 
     def test_one_that_never_ran_is_not_taken_for_an_old_one_that_ended_well(self):
         self.assertEqual(self.docker()["borg"], ["noche", "exited 0"])
@@ -288,11 +350,9 @@ class LastBackup(test_removal.Removal):
                 self.ended("stopped")
 
     def test_one_whose_container_aio_removed_and_did_not_make_again_never_ran(self):
-        real = machine.docker
-
-        def docker(*command, **named):
-            made = real(*command, **named)
-            if command[0] == "run":
+        def docker(real, verb, *_):
+            made = real()
+            if verb == "run":
                 held = self.docker()
                 del held["containers"]["nextcloud-aio-borgbackup"]
                 self.write("docker.json", json.dumps(held))
@@ -300,7 +360,7 @@ class LastBackup(test_removal.Removal):
 
         self.held["next"] = None
         self.save()
-        with mock.patch.object(machine, "docker", docker):
+        with self.docker_through(docker):
             self.start_with()
             why = self.ended("paused")["question"]["why"]
         self.assertIn("La copia no llegó a empezar.", why)
@@ -360,14 +420,14 @@ class LastBackup(test_removal.Removal):
         self.assert_the_turn_is_free()
 
     def test_cancelling_starts_a_database_that_did_not_start_after_the_backup(self):
-        real, refusals = machine.docker, [suite.Unreachable("no arranca")]
+        refusals = [suite.Unreachable("no arranca")]
 
-        def docker(*command, **named):
+        def docker(real, *command):
             if command == ("start", DATABASE) and refusals:
                 raise refusals.pop()
-            return real(*command, **named)
+            return real()
 
-        with mock.patch.object(machine, "docker", docker):
+        with self.docker_through(docker):
             self.start_with()
             self.assertEqual(self.ended("paused")["question"]["why"], "no arranca")
             self.assertEqual(self.docker()["containers"][DATABASE][1], "exited")
