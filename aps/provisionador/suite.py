@@ -602,6 +602,11 @@ foreach ([...$fetcher->GetContainerById($id)->dependsOn, $id] as $part) {
 """
 
 
+# AIO's own stop, for whoever has the suite (Containers/mastercontainer/suite-back.sh), or a line that says who has it.
+STOP = """source /suite-back.sh && { take_suite now 'el instalador' || exit 0; } \\
+  && php /var/www/docker-aio/php/src/Cron/StopContainers.php > /dev/null"""
+
+
 # The containers AIO's page lists (all but its own helpers), with AIO's reading of their state: stopped, starting
 # (its port does not answer yet) or running.
 CONTAINERS = r"""
@@ -903,6 +908,9 @@ class AioPage:
 
     def post(self, path, form, expected=201, timeout=60, each=None):
         status, text = self.request("POST", path, form, timeout, each)
+        if status == 409:  # AIO's page did nothing, and says why (DockerController.php)
+            reason = re.search(r"<div>(.*?)</div>", text)
+            raise Unreachable(html.unescape(reason[1]) if reason else SUITE_DOWN)
         if status != expected:
             print(f"AIO {path}: {status} {text[-2000:]}", file=sys.stderr)
             raise Unreachable(SUITE_REFUSED.format(code=status))
@@ -2082,10 +2090,10 @@ class Suite:
 
     def stop(self):
         """AIO's stop button, pressed through its own cron script, for its page's login closes while the suite runs:
-        every container stops, so the release's start can update them."""
-        self.mastercontainer(
-            "php", "/var/www/docker-aio/php/src/Cron/StopContainers.php"
-        )
+        every container stops, so the release's start can update them. Unreachable, with who has the suite, while
+        another task stops and starts it."""
+        if refused := self.mastercontainer("bash", "-c", STOP).strip():
+            raise Unreachable(f"{refused} Espera a que termine y vuelve a intentarlo.")
 
     def containers(self):
         """Each container AIO's page lists, by its id and AIO's name, with its state: stopped, starting or running."""
