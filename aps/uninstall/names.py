@@ -209,5 +209,14 @@ SECRETS = (
 )
 FILES = (Path("/usr/local/sbin/aps-conecta"), Path("/etc/fstab.aps-conecta"))
 FOLDERS = (Path("/opt/aps-conecta"), STATE)
+# What came with Docker, for a server where the one command installed it (added.py): its packages, the folders that they
+# and the program make, their source and its key.
+DOCKER_PACKAGES = ("docker-ce", "docker-ce-cli", "containerd.io")
+DOCKER_FOLDERS = (Path("/var/lib/docker"), Path("/etc/docker"))
+CONTAINERD_FOLDERS = (Path("/var/lib/containerd"), Path("/opt/containerd"))
+APT = Path("/etc/apt")
+DOCKER_SOURCE = APT / "sources.list.d/docker.sources"
+DOCKER_KEY = APT / "keyrings/docker.asc"
+DOCKER_GROUP = "docker"
 # The folders of what is kept, which go only once they are empty.
 EMPTIED = (Path(BACKUP_FOLDER), Path(suite.MOUNTS))

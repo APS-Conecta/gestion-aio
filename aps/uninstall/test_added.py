@@ -1,0 +1,463 @@
+# SPDX-FileCopyrightText: 2026 APS Conecta
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""What the one command added to the server besides the suite, Docker first of all, through the page's HTTP API (seam 4),
+over test_removal.py's fake server; and what takes the page's own packages once it ended (seam 3)."""
+
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+HERE = Path(__file__).resolve().parent
+sys.path[:0] = [str(HERE), str(HERE.parent / "provisionador")]
+import added
+import machine
+import names
+import run
+import test_removal
+from stages import look_again, remove_added
+
+STEP = "Quitar lo que agregó la instalación"
+DOCKER = "Docker <support@docker.com>"
+# What the one command brought, each with what it needs; netbase came with Docker, and Python needs it too.
+BROUGHT = {
+    "docker-ce": ["docker-ce-cli", "containerd.io", "iptables"],
+    "docker-ce-cli": [],
+    "containerd.io": [],
+    "iptables": ["libxtables12", "netbase"],
+    "libxtables12": [],
+    "netbase": [],
+    "python3": ["netbase"],
+    "openssl": [],
+    "qrencode": ["libqrencode4"],
+    "libqrencode4": [],
+}
+WITH_PAGE = {"python3", "netbase", "openssl", "qrencode", "libqrencode4"}
+GOES = "Se quita: lo instaló la suite y ningún otro programa lo usa."
+OTHERS = "Otros programas que agregó la instalación"
+
+
+class Added(test_removal.Removal):
+    """A server where the one command brought Docker, and where nothing else uses it."""
+
+    def setUp(self):
+        super().setUp()
+        for kind, name in (
+            ("containers", "inventario"),
+            ("volumes", "inventario_datos"),
+            ("networks", "inventario"),
+            ("images", "registro/inventario:1"),
+            ("images", "ollama/ollama:latest"),
+        ):
+            del self.held[kind][name]
+        self.save()
+        self.packages["members"] = []
+        self.packages["spaces"] = ["moby", "moby_history", "plugins.moby"]
+        for name, needs in BROUGHT.items():
+            self.package(name, *needs, asked=name in names.DOCKER_PACKAGES)
+        for name in ("python3", "openssl", "qrencode"):
+            self.packages["packages"][name]["asked"] = True
+        self.package("bash", asked=True)
+        self.record("docker", *BROUGHT)
+        self.source = "Signed-By: " + str(names.DOCKER_KEY)
+        for path, text in (
+            ("apt/sources.list.d/docker.sources", self.source),
+            ("apt/sources.list.d/otra.list", "deb https://otra.example x main"),
+            ("apt/keyrings/docker.asc", "clave"),
+            ("etc/docker/daemon.json", "{}"),
+            ("containerd/meta.db", ""),
+            ("opt/containerd/bin/runc", ""),
+        ):
+            (self.dir / path).parent.mkdir(parents=True, exist_ok=True)
+            self.write(path, text)
+        self.with_docker = (
+            *names.DOCKER_FOLDERS,
+            *names.CONTAINERD_FOLDERS,
+            names.DOCKER_SOURCE,
+            names.DOCKER_KEY,
+        )
+
+    def package(self, name, *needs, asked=False):
+        maker = DOCKER if name in names.DOCKER_PACKAGES else "Alguien <a@example.org>"
+        about = {"needs": needs, "maker": maker, "asked": asked}
+        self.packages["packages"][name] = about
+        self.save_packages()
+
+    def record(self, *added_names):
+        lines = "".join(f"{name}=added\n" for name in added_names)
+        self.write("lib/aps-conecta/installed", lines)
+
+    def there(self):
+        held = json.loads((self.dir / "packages.json").read_text(encoding="utf-8"))
+        return set(held["packages"])
+
+    def last(self):
+        """What packages.sh is left to purge, and the reports it is told of."""
+        file = self.dir / "last"
+        lines = file.read_text(encoding="utf-8").splitlines() if file.exists() else []
+        return (
+            {line for line in lines if line[0] != "/"},
+            {line for line in lines if line[0] == "/"},
+        )
+
+    def review(self):
+        """What «Revisar» says of Docker and of the other packages."""
+        rows = self.person().get("/api/review")[1]["rows"]
+        said = {row["label"]: row["value"] for row in rows}
+        return said["Docker"], said.get(OTHERS)
+
+    def removed(self):
+        """Uninstalls; the report. Whatever the record does not name is there yet."""
+        others = {*self.packages["packages"]} - {*BROUGHT}
+        shown = self.remove()
+        self.assertLessEqual(others, self.there())
+        self.steps = {step["label"]: step["state"] for step in shown["steps"]}
+        return self.report()["file"]
+
+    def assert_docker_stays(self, why, later=""):
+        """«Revisar» says why beforehand, or something `later` changes that, and the report says it too."""
+        self.assertEqual(self.review()[0], later or why)
+        self.assertIn(f"- Docker: {why}\n", self.removed())
+        self.assertIn("docker-ce", self.there())
+        for path in self.with_docker:
+            self.assertTrue(path.exists(), path)
+        self.assertFalse([c for c in self.calls() if c.startswith("groupdel")])
+
+
+class DockerGoes(Added):
+    def test_docker_goes_with_all_it_brought_and_the_page_keeps_what_it_runs_on(self):
+        said, others = self.review()
+        self.assertEqual(said, GOES)
+        self.assertEqual(
+            others,
+            "Al final se quitan los que nadie más necesita: openssl, python3, qrencode.",
+        )
+        report = self.removed()
+        self.assertEqual(self.steps[STEP], "green")
+        self.assertTrue(self.report()["clean"])
+        self.assertEqual(self.there(), {"bash", *WITH_PAGE})
+        for path in self.with_docker:
+            self.assertFalse(path.exists(), path)
+        self.assertTrue((names.APT / "sources.list.d/otra.list").exists())
+        self.assertIn("groupdel docker", self.calls())
+        for line in (
+            "- Docker: Quitado\n  Al reiniciar el servidor",
+            f"- {OTHERS}: Quitados: iptables, libxtables12",
+            "Se quita al cerrarse la página: libqrencode4, netbase, openssl, python3, qrencode.",
+        ):
+            self.assertIn(line, report)
+        reports = {
+            str(folder / test_removal.FOLDER / "informe.txt")
+            for folder in (self.disk, self.dir / "srv")
+        }
+        self.assertEqual(self.last(), (WITH_PAGE, reports))
+
+    def test_docker_is_asked_nothing_once_it_is_gone(self):
+        self.removed()
+        calls = self.calls()
+        purge = next(i for i, c in enumerate(calls) if " -s " not in c and "purge" in c)
+        self.assertFalse([c for c in calls[purge:] if c.startswith("docker")])
+
+    def test_a_volume_without_a_name_that_the_suite_has_goes_with_it(self):
+        volume = "ab" * 32
+        self.held["volumes"][volume] = None
+        self.held["anonymous"][volume] = ["nextcloud-aio-nextcloud"]
+        self.save()
+        self.assertEqual(self.review()[0], GOES)
+        self.held["anonymous"][volume] = []
+        self.save()
+        self.assertIn(volume, self.review()[0])
+
+    def test_containerd_that_was_there_before_docker_stays_with_its_folders(self):
+        self.record("docker", *{*BROUGHT} - {"containerd.io"})
+        self.packages["spaces"].append("k8s.io")
+        self.save_packages()
+        report = self.removed()
+        self.assertIn("- Docker: Quitado\n", report)
+        self.assertIn("containerd.io", self.there())
+        for path in (*names.CONTAINERD_FOLDERS, names.DOCKER_SOURCE, names.DOCKER_KEY):
+            self.assertTrue(path.exists(), path)
+        for path in names.DOCKER_FOLDERS:
+            self.assertFalse(path.exists(), path)
+        self.assertIn(
+            f"- El archivo {names.DOCKER_SOURCE}: No se quitó\n  Hay otros paquetes de Docker",
+            report,
+        )
+
+    def test_a_record_without_the_packages_removes_only_what_it_names(self):
+        self.record("docker", "qrencode")
+        self.assertEqual(self.review()[0], GOES)
+        self.removed()
+        gone = {"docker-ce", "docker-ce-cli"}
+        self.assertEqual(self.there(), {"bash", *BROUGHT} - gone)
+        self.assertEqual(self.last()[0], {"qrencode"})
+
+    def test_a_key_that_another_list_uses_and_a_group_with_members_stay(self):
+        self.write(
+            "apt/sources.list.d/otra.list", f"deb [signed-by={names.DOCKER_KEY}]"
+        )
+        self.packages["members"] = ["ana"]
+        self.save_packages()
+        report = self.removed()
+        self.assertFalse(names.DOCKER_SOURCE.exists())
+        self.assertTrue(names.DOCKER_KEY.exists())
+        self.assertNotIn("groupdel docker", self.calls())
+        self.assertIn(f"{names.DOCKER_KEY}: No se quitó\n  Otra lista", report)
+        self.assertIn("El grupo docker: No se quitó\n  Alguien le agregó", report)
+
+    def test_the_step_run_again_does_what_is_left(self):
+        real, tried = machine.remove_folder, []
+
+        def remove(path):
+            tried.append(path)
+            if tried == [str(names.DOCKER_FOLDERS[0])]:
+                raise machine.Stays(machine.MOUNTED)
+            real(path)
+
+        order = [step for step in run.ORDER if step is not look_again]
+        with (
+            mock.patch.object(run, "ORDER", (*order, remove_added, look_again)),
+            mock.patch.object(machine, "remove_folder", remove),
+        ):
+            self.removed()
+        self.assertEqual(tried.count(str(names.DOCKER_FOLDERS[0])), 2)
+        self.assertTrue(self.report()["clean"])
+        self.assertEqual(self.last()[0], WITH_PAGE)
+
+
+class DockerStays(Added):
+    def test_it_was_there(self):
+        self.write("lib/aps-conecta/installed", "docker=present\nqrencode=added\n")
+        self.assert_docker_stays("Se queda: ya estaba en este servidor.")
+        self.assertEqual(self.there(), {"bash", *BROUGHT})
+        self.assertEqual(self.last()[0], {"qrencode"})
+
+    def test_nobody_wrote_down_who_brought_it(self):
+        (self.dir / "lib/aps-conecta/installed").unlink()
+        self.assertEqual(self.review()[1], None)
+        self.assert_docker_stays("Se queda: no hay un registro de quién lo instaló.")
+        self.assertEqual(self.there(), {"bash", *BROUGHT})
+        self.assertEqual(self.last(), (set(), set()))
+
+    def test_somebody_put_another_in_its_place(self):
+        del self.packages["packages"]["docker-ce"]
+        self.package("docker.io", "docker-ce-cli")
+        self.review()
+        report = self.removed()
+        self.assertIn("- Docker: Se queda: ya no es el que instaló la suite.", report)
+        self.assertTrue(names.DOCKER_FOLDERS[0].exists())
+        self.assertIn("docker-ce-cli", self.there())
+
+    def stays_with(self, kind, name, held, called):
+        self.held[kind][name] = held
+        self.save()
+        self.assert_docker_stays(f"Se queda, porque tiene algo más: {called} {name}.")
+        self.assertIn(name, self.docker()[kind])
+
+    def test_another_container(self):
+        image = f"{test_removal.OURS}caddy"
+        self.stays_with("containers", "inventario", [image, "exited"], "el contenedor")
+
+    def test_another_volume(self):
+        self.stays_with("volumes", "inventario_datos", None, "el volumen")
+
+    def test_another_network(self):
+        self.stays_with("networks", "inventario", 1, "la red")
+
+    def test_another_image(self):
+        image = ["b1" * 32, "sha256:09"]
+        self.stays_with("images", "registro/inventario:1", image, "la imagen")
+
+    def test_containerd_has_something_that_docker_does_not_list(self):
+        self.packages["spaces"].append("k8s.io")
+        self.save_packages()
+        self.assert_docker_stays(
+            "Se queda, porque tiene algo más: «k8s.io», en containerd."
+        )
+
+    def test_containerd_does_not_answer(self):
+        self.packages["silent"] = ["ctr"]
+        self.save_packages()
+        self.assert_docker_stays(
+            "Se queda: no se pudo saber si otro programa lo usa. containerd no responde."
+        )
+
+    ELSEWHERE = "Se queda: alguien puso sus datos en otra carpeta o en otro disco."
+
+    def test_its_data_is_in_another_folder(self):
+        self.held["root"] = "/datos/docker"
+        self.save()
+        self.assert_docker_stays(self.ELSEWHERE)
+
+    def test_its_data_is_on_a_disk_of_its_own(self):
+        self.mount("/", self.disk, names.DOCKER_FOLDERS[0])
+        self.assert_docker_stays(self.ELSEWHERE)
+
+    def test_another_program_needs_it(self):
+        self.package("kubeadm", "containerd.io", asked=True)
+        self.assert_docker_stays("Se queda: lo necesitan otros programas: kubeadm.")
+
+    def test_something_that_came_while_apt_was_asked(self):
+        real, asked = added.plan, []
+
+        def plan(*given):
+            if not asked:
+                held = self.docker()
+                held["volumes"]["nuevo"] = None
+                self.write("docker.json", json.dumps(held))
+            asked.append(given)
+            return real(*given)
+
+        why = "Se queda, porque tiene algo más: el volumen nuevo."
+        with mock.patch.object(added, "plan", plan):
+            self.assert_docker_stays(why, later=GOES)
+        self.assertIn("nuevo", self.docker()["volumes"])
+
+    def suites_own_stays(self, stuck, called):
+        self.held["stuck"] = [stuck]
+        self.save()
+        why = f"Se queda, porque tiene algo más: {called} {stuck}."
+        self.assert_docker_stays(why, later=GOES)
+
+    def test_a_volume_of_the_suite_that_does_not_go(self):
+        self.suites_own_stays("nextcloud_aio_nextcloud", "el volumen")
+
+    def test_an_image_of_the_suite_that_does_not_go(self):
+        self.suites_own_stays(f"{test_removal.OURS}nextcloud@sha256:02", "la imagen")
+
+    def test_a_volume_of_an_application_that_the_suite_never_installs(self):
+        folder = self.dir / "docker/volumes/nextcloud_aio_gitea/_data"
+        folder.mkdir(parents=True)
+        (folder / "repo").write_text("código")
+        self.stays_with("volumes", "nextcloud_aio_gitea", None, "el volumen")
+
+    def test_apt_that_cannot_remove_it(self):
+        self.packages["stuck"] = ["containerd.io"]
+        self.save_packages()
+        self.assert_docker_stays("Se queda: apt no pudo quitarlo.", later=GOES)
+        report = self.report()
+        self.assertFalse(report["clean"])
+        self.assertIn(f"{added.PACKAGES}: No se quitó\n  apt no pudo", report["file"])
+        self.assertEqual(self.steps[STEP], "failed")
+
+    def test_apt_that_does_not_answer(self):
+        self.packages["silent"] = ["dpkg-query"]
+        self.save_packages()
+        why = "Se queda: no se pudo saber si otro programa lo usa. apt no responde."
+        self.assertEqual(self.review()[0], why)
+        report = self.removed()
+        self.assertIn(f"- Docker: {why}", report)
+        self.assertIn(f"{added.PACKAGES}: No se quitó\n  apt no responde.", report)
+
+    def test_what_is_kept_is_not_safe(self):
+        real, moved = os.rename, []
+
+        def rename(source, target):
+            moved.append(target)
+            if len(moved) == 2:
+                raise OSError(28, "No space left on device")
+            return real(source, target)
+
+        with mock.patch.object(os, "rename", rename):
+            report = self.removed()
+        self.assert_nothing_removed()
+        self.assertIn(f"{added.PACKAGES}: No se quitó\n  {machine.UNSAFE}", report)
+        self.assertEqual(self.last(), (set(), set()))
+
+
+class PackagesStay(Added):
+    def test_one_that_another_program_needs_and_nothing_else(self):
+        self.package("ufw", "iptables", asked=True)
+        report = self.removed()
+        self.assertIn("- Docker: Quitado\n", report)
+        self.assertEqual(
+            self.there(), {"bash", "ufw", "iptables", "libxtables12", *WITH_PAGE}
+        )
+        self.assertIn(
+            f"- {OTHERS}: Se quedan: iptables (lo necesita ufw); libxtables12 (lo necesita ufw); "
+            "netbase (lo necesita ufw).\n",
+            report,
+        )
+        self.assertEqual(self.last()[0], WITH_PAGE - {"netbase"})
+
+    def test_one_that_somebody_asked_apt_for_since(self):
+        self.packages["packages"]["iptables"]["asked"] = True
+        self.save_packages()
+        report = self.removed()
+        self.assertIn("- Docker: Quitado\n", report)
+        self.assertIn("iptables", self.there())
+        self.assertIn("iptables (alguien lo pidió)", report)
+
+
+class Last(unittest.TestCase):
+    """packages.sh last, once the page's process ended."""
+
+    def last(
+        self,
+        simulated,
+        listed="python3\n@HERE@/informe de Ana.txt\n",
+        state="running",
+        purge=0,
+    ):
+        """What it said in the report, and whether apt purged."""
+        with tempfile.TemporaryDirectory() as tmp:
+            here = Path(tmp)
+            (here / "bin").mkdir()
+            for name, does in (
+                ("systemctl", f"echo {state}"),
+                (
+                    "apt-get",
+                    f'case "$*" in *" -s "*) printf "{simulated}" ;; *) touch {tmp}/purged; exit {purge} ;; esac',
+                ),
+            ):
+                (here / "bin" / name).write_text(f"#!/bin/bash\n{does}\n")
+                (here / "bin" / name).chmod(0o755)
+            report = here / "informe de Ana.txt"
+            report.write_text("Listo\n", encoding="utf-8")
+            if listed is not None:
+                (here / "last").write_text(listed.replace("@HERE@", tmp))
+            env = {"PATH": f"{tmp}/bin:{os.environ['PATH']}"}
+            script = ["bash", HERE / "packages.sh", "last", here / "last"]
+            r = subprocess.run(script, check=False, env=env, capture_output=True)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            return report.read_text(encoding="utf-8"), (here / "purged").exists()
+
+    STAYED = "Listo\n\nAl cerrarse la página no se pudieron quitar: python3. Se quedan en este servidor.\n"
+
+    def test_they_go(self):
+        self.assertEqual(self.last(r"Purg python3 [3.14]\n"), ("Listo\n", True))
+
+    def test_they_stay_when_apt_would_touch_another(self):
+        for line in ("Purg nuevo [1]", "Remv nuevo [1]", "Inst nuevo (1)"):
+            with self.subTest(line=line):
+                said = self.last(rf"Purg python3 [3.14]\n{line}\n")
+                self.assertEqual(said, (self.STAYED, False))
+
+    def test_they_stay_when_apt_fails_or_the_server_is_shutting_down(self):
+        gone = r"Purg python3 [3.14]\n"
+        self.assertEqual(self.last(gone, purge=100), (self.STAYED, True))
+        self.assertEqual(self.last(gone, state="stopping"), (self.STAYED, False))
+
+    def test_a_page_that_ended_before_the_uninstall_did_takes_nothing(self):
+        self.assertEqual(self.last("", listed=None), ("Listo\n", False))
+
+
+class Names(unittest.TestCase):
+    def test_what_comes_with_docker_is_what_the_one_command_makes(self):
+        install = (HERE.parent / "bootstrap/install.sh").read_text(encoding="utf-8")
+        self.assertIn(f"> {names.DOCKER_SOURCE}\n", install)
+        self.assertIn(f"-o {names.DOCKER_KEY} ", install)
+        self.assertIn(
+            f"apt_install docker {' '.join(names.DOCKER_PACKAGES)}\n", install
+        )
+        tools = "for c in python3 openssl qrencode; do command -v"
+        self.assertIn(tools, install)
+        self.assertEqual(added.PAGE, {"python3", "openssl", "qrencode"})
+
+
+if __name__ == "__main__":
+    unittest.main()
