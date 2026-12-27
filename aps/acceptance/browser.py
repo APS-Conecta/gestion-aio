@@ -52,6 +52,7 @@ AIO_DATA = "/mnt/docker-aio-config/data"  # in AIO's mastercontainer: its config
 NIGHT = "sudo docker exec --env DAILY_BACKUP=1 --env START_CONTAINERS=1 nextcloud-aio-mastercontainer /daily-backup.sh"
 LABEL = "org.opencontainers.image.vendor=Nextcloud"  # which AIO's image prune and the night find the suite's images by
 NEXTCLOUD = "sudo docker exec --interactive --user www-data nextcloud-aio-nextcloud"  # runs in Nextcloud's container
+HOME_APP = "intravox"  # IntraVox, whose «Inicio» every login lands on
 PROVISIONADOR_DATA = "/var/lib/aps-conecta/provisionador"  # on the machine: the Provisionador's state and its files
 STORED = "Antes de retirarse.txt"  # 17-install has the retired person store it first, the username as its text
 # The people 17-install uploads on «Equipos», each with a cargo and some in a sector or

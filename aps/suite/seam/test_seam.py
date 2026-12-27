@@ -38,7 +38,7 @@ import store
 
 sys.path.insert(0, str(SUITE.parent / "provisionador"))
 import teams
-from steps import efemerides, welcome
+from steps import efemerides, suite_steps
 from suite import Suite
 
 import brand
@@ -2491,6 +2491,9 @@ class TeamFoldersSeam(Seam):
     def grant(self, mount, group, *words):
         self.occ("groupfolders:group", self.folder_id(mount), group, *words)
 
+    def run_steps(self):
+        self.occ("aps_suite:steps")
+
 
 class TeamFolderSearchSeam(TeamFoldersSeam):
     """The index of the team folders' documents, with the stand-in for full-text search."""
@@ -2705,9 +2708,6 @@ class FoldersSeam(TeamFoldersSeam):
         )
         self.run_steps()
 
-    def run_steps(self):
-        self.occ("aps_suite:steps")
-
     def delete(self, mount):
         self.occ("groupfolders:delete", "--force", self.folder_id(mount))
 
@@ -2872,14 +2872,19 @@ OLD_PAGES = {
 }
 
 
+INTRANET_GRANTS = {"all-staff": MANAGE, "admin": MANAGE}
+WELCOME_JOB = "OCA\\ApsSuite\\BackgroundJob\\SetUpWelcome"
+WELCOME_FAILED = (
+    "El paso «0019-welcome» falló: Nextcloud no pudo completar «occ intravox:site»."
+)
 # What a staff member edits in the intranet, and what a jefatura does.
 STAFF_EDITS = {"Ayuda", "a Team page", "an aviso in SOME"}
 EDITS = {*STAFF_EDITS, "Inicio", "the menu", "an aviso in Establecimiento"}
 
 
 class WelcomeSeam(TeamFoldersSeam):
-    """The install's welcome step against the IntraVox release aps/pins.json pins: what its site command makes of the
-    facts the step hands it, on a new server and on one v1.4.0 installed."""
+    """The welcome step against the IntraVox release aps/pins.json pins: what its site command makes of the facts the
+    step hands it, on a new server and on one v1.4.0 installed, and who may do what in the Intranet."""
 
     @classmethod
     def setUpClass(cls):
@@ -2901,28 +2906,33 @@ class WelcomeSeam(TeamFoldersSeam):
         docker("exec", cls.name, "chown", "-R", "www-data", "custom_apps/intravox")
 
     def setUp(self):
-        """What the steps before the welcome step leave: the groups it grants, each declared team's folder and the
-        apps."""
+        """An install up to the calendar: the wizard handed over what it knows, and the steps before the welcome step
+        made the groups and each declared team's folder."""
         super().setUp()
-        self.put(LOCALE)
-        self.occ("group:add", teams.STAFF)
-        self.occ("group:add", teams.JEFATURAS)
         self.occ("app:enable", "intravox")
-        declared = teams.declare(["Norte"], ["Cardiovascular"], ["SOME", "Farmacia"])
-        for team in declared:
-            self.occ("groupfolders:create", team["folder"])
         self.context = SimpleNamespace(
             suite=self.port(),
+            name="los-castanos.example",
             centre={
+                "code": "999001",
+                "type": "CESFAM",
                 "name": "Centro de Salud Familiar Los Castaños",
+                "short_name": "CESFAM Los Castaños",
                 "comuna": "Santiago",
+                "comuna_code": "13101",
                 "health_service": "Servicio de Salud Metropolitano Central",
+                "timezone": "America/Santiago",
             },
-            teams=declared,
-            folder=Path(self.enterContext(tempfile.TemporaryDirectory())),
+            teams=teams.declare(["Norte"], ["Cardiovascular"], ["SOME", "Farmacia"]),
+            optional=(),
+            ai=False,
             upgrade=False,
             restored=False,
         )
+        # As the wizard hands them over, but for the apps, which would come from the store.
+        answers = suite_steps.answers(self.context)
+        self.hand_over(**{key: answers[key] for key in answers if key == "teams" or key.startswith("centre_")})  # fmt: skip
+        self.run_steps()
         # The home the last test's account left: the fresh database does not know the account, and occ refuses its name.
         docker("exec", self.name, "rm", "-rf", f"data/{efemerides.OWNER}")
         self.assertEqual([], efemerides.run(self.context))
@@ -2936,8 +2946,22 @@ class WelcomeSeam(TeamFoldersSeam):
         )  # fmt: skip
         return port
 
-    def welcome(self):
-        self.assertEqual([], welcome.run(self.context))
+    def welcome(self, **answers):
+        """The wizard's last run of the steps, which hands over the calendar's link and `answers`."""
+        link = efemerides.held(self.context.suite)["link"]
+        for key, value in {"efemerides": link, **answers}.items():
+            self.occ("config:app:set", APP, key, f"--value={value}")
+        self.run_steps()
+
+    def welcome_jobs(self):
+        jobs = json.loads(self.occ("background-job:list", "--output=json"))
+        return [job["class"] for job in jobs if job["class"] == WELCOME_JOB]
+
+    def update(self):
+        """A night's update, with no wizard: Nextcloud's upgrade, then the cron run that finds the suite up."""
+        self.release()
+        self.tick(WELCOME_JOB)
+        self.assertEqual([], self.welcome_jobs())
 
     def as_v1_4_0(self):
         """The server as v1.4.0 left it, with its two pages in the Intranet."""
@@ -2977,17 +3001,12 @@ class WelcomeSeam(TeamFoldersSeam):
     def edits(self, person):
         """What `person` may change in the intranet, by trying each: save the menu and each page as it is, and post an
         aviso in each folder."""
-        [some] = [
-            page
-            for page, title in self.pages().items()
-            if title == "SOME" and page.startswith("page-equipo-")
-        ]
         tries = {
             "the menu": ("navigation", self.intranet("navigation")["navigation"], "POST"),
             **{
                 name: (f"pages/{page}", self.intranet(f"pages/{page}"), "PUT")
                 for name, page in (
-                    ("Inicio", "page-inicio"), ("Ayuda", "page-ayuda"), ("a Team page", some),
+                    ("Inicio", "page-inicio"), ("Ayuda", "page-ayuda"), ("a Team page", self.some_page()),
                 )
             },
             **{
@@ -3018,6 +3037,15 @@ class WelcomeSeam(TeamFoldersSeam):
     def pages(self):
         """Each page's title by its id."""
         return {page["uniqueId"]: page["title"] for page in self.intranet("pages")}
+
+    def some_page(self):
+        """The id of SOME's Team page; its page of avisos has the same title."""
+        [page] = [
+            page
+            for page, title in self.pages().items()
+            if title == "SOME" and page.startswith("page-equipo-")
+        ]
+        return page
 
     def site_menu(self):
         """The menu as nested titles, each with the page it opens."""
@@ -3065,6 +3093,35 @@ class WelcomeSeam(TeamFoldersSeam):
         self.assertEqual("Inicio", self.pages()["page-inicio"])
         self.assertIn("Del establecimiento", self.headings("page-inicio"))
         self.assert_teams_in(self.site_menu())
+        self.assertEqual(
+            {
+                "name": "Centro de Salud Familiar Los Castaños",
+                "line": "Santiago · Servicio de Salud Metropolitano Central",
+            },
+            json.loads(self.occ("config:app:get", "intravox", "site_header")),
+        )
+        some = self.some_page()
+        [files] = self.widgets(some, "file-story")
+        self.assertEqual("Unidades/SOME", files["config"]["folderPath"])
+        [jefatura] = self.widgets(some, "people")
+        [role] = jefatura["filters"]
+        self.assertEqual(("role", "Jefe/a de SOME"), (role["fieldName"], role["value"]))
+        [directory] = self.widgets("page-directorio", "people")
+        [categories] = directory["viewerFilters"]["facets"]
+        self.assertEqual(
+            [
+                "cat-clinicos",
+                "cat-tecnicos",
+                "cat-administrativos",
+                "cat-jefaturas",
+                "cargo-accounts",
+            ],
+            categories["values"],
+        )
+        [left_out] = directory["filters"]
+        self.assertEqual(
+            ("not_in", ["service-accounts"]), (left_out["operator"], left_out["values"])
+        )
 
     def test_only_a_jefatura_or_an_administrator_edits_inicio_the_menu_and_the_establishments_avisos(
         self,
@@ -3076,30 +3133,170 @@ class WelcomeSeam(TeamFoldersSeam):
                 person = self.staff(f"--group={teams.STAFF}", f"--group={group}")
                 self.assertEqual(EDITS, self.edits(person))
 
-    def test_the_check_names_the_folders_whose_permissions_changed_and_the_step_restores_them(
+    def test_the_welcome_page_waits_for_the_wizards_last_run(self):
+        self.release()
+        self.assertEqual([], self.welcome_jobs())
+        self.assertNotIn("Intranet", self.grants())
+        self.assertIsNotNone(self.version("dashboard"))
+
+    def test_the_wizards_run_after_an_update_leaves_no_job_to_repeat_it(self):
+        self.welcome()
+        self.release()
+        self.assertEqual([WELCOME_JOB], self.welcome_jobs())
+        self.welcome()
+        self.assertEqual([], self.welcome_jobs())
+
+    def test_the_welcome_page_needs_intravox_and_groupfolders(self):
+        for app in ("intravox", "groupfolders"):
+            with self.subTest(app):
+                self.occ("app:disable", app)
+                self.welcome()
+                self.release()
+                self.assertEqual([], self.welcome_jobs())
+                self.assertIsNotNone(self.version("dashboard"))
+                self.occ("app:enable", app)
+
+    def test_staff_land_on_inicio_the_only_home_until_an_administrator_chooses_another(
         self,
     ):
+        def home():
+            landing = self.occ("config:system:get", "defaultapp").strip()
+            return landing, self.version("dashboard") is not None
+
+        self.welcome()
+        self.assertEqual(("intravox", False), home())
+        self.occ("app:enable", "dashboard")
+        self.put({"defaultapp": "files"})
+        for run in (self.update, self.welcome):
+            run()
+            self.assertEqual(("files", True), home())
+
+    def test_inicio_follows_the_apps_that_are_on(self):
+        def linked():
+            tiles = [tile for block in self.widgets("page-inicio", "links") for tile in block["items"]]  # fmt: skip
+            return "IA" in [tile["text"] for tile in tiles]
+
+        self.welcome()
+        self.assertFalse(linked())
+        self.place_code("ia", "custom_apps")
+        self.occ("app:enable", "ia")
+        self.welcome()
+        self.assertTrue(linked())
+        self.occ("app:disable", "ia")
+        self.update()
+        self.assertFalse(linked())
+
+    def test_an_update_gives_the_intranets_permissions_back(self):
         self.welcome()
         self.permit("es/inicio", teams.STAFF, "+write", "+create", "+delete")
         self.permit("es/Avisos", teams.STAFF, "clear")
-        [wrong] = welcome.check(self.context)
-        self.assertIn(": es/Avisos, es/inicio.", wrong)
-        self.welcome()
+        intranet = self.folder_id("Intranet")
+        files = f"data/__groupfolders/{intranet}/files/es"
+        docker("exec", "--user", "www-data", self.name, "mkdir", "-p", f"{files}/images", f"{files}/_resources")  # fmt: skip
+        self.occ("groupfolders:scan", intranet)
+        self.update()
+        rules = json.loads(
+            self.occ("groupfolders:permissions", intranet, "--output=json")
+        )
+        staffed = {
+            path
+            for path, given in rules.items()
+            if teams.STAFF in [rule["mapping"]["id"] for rule in given]
+        }
+        self.assertIn("es/Ayuda", staffed)
+        for folder in ("es/images", "es/_resources"):  # they hold no page
+            self.assertNotIn(folder, staffed)
         self.assertEqual(STAFF_EDITS, self.edits(self.person))
         self.occ(
-            "groupfolders:permissions", self.folder_id("Intranet"), "--disable"
+            "groupfolders:permissions", intranet, "--disable"
         )  # an administrator turned the advanced permissions off
         self.assertEqual(EDITS, self.edits(self.person))
-        self.assertNotEqual([], welcome.check(self.context))
-        self.welcome()
+        self.update()
         self.assertEqual(STAFF_EDITS, self.edits(self.person))
 
-    def test_an_upgrade_keeps_a_page_an_administrator_closed_to_the_staff_closed(self):
+    def test_an_update_keeps_a_page_an_administrator_closed_and_another_groups_permission(
+        self,
+    ):
         self.welcome()
         self.permit("es/Ayuda", teams.STAFF, "-read")
-        self.context.upgrade = True
-        self.welcome()
+        self.permit("es/inicio", "cat-clinicos", "+write")
+        self.update()
         self.assertNotIn("page-ayuda", self.pages())
+        clinician = self.staff(f"--group={teams.STAFF}", "--group=cat-clinicos")
+        inicio = ("pages/page-inicio", self.intranet("pages/page-inicio"))
+        self.assertEqual(200, self.answer(clinician, *inicio)[0])
+        self.assertEqual(403, self.answer(self.person, *inicio)[0])
+
+    def test_an_update_keeps_an_administrators_grant_and_adds_a_missing_page(self):
+        self.welcome()
+        self.assertEqual(INTRANET_GRANTS, self.grants()["Intranet"])
+        ours = self.intranet("pages/page-ayuda")
+        ours["layout"]["rows"] = [{"columns": 1, "widgets": [HEADING]}]
+        self.intranet("pages/page-ayuda", ours)
+        self.grant("Intranet", "cat-clinicos", "read")
+        self.grant("Intranet", teams.STAFF, "read")
+        self.grant("Intranet", "IntraVox Users", "read")
+        self.occ("groupfolders:permissions", self.folder_id("Intranet"), "--disable")
+        some = self.some_page()
+        status, answer = self.answer("admin", f"pages/{some}", {}, "DELETE")
+        self.assertEqual(200, status, answer)
+        self.assertNotIn(some, self.pages())
+        self.update()
+        self.assertEqual(
+            {**INTRANET_GRANTS, "cat-clinicos": 1}, self.grants()["Intranet"]
+        )
+        self.assertIn(some, self.pages())
+        self.assertEqual(["Bienvenida"], self.headings("page-ayuda"))
+
+    def test_the_first_run_after_the_move_takes_back_the_installs_grants_alone(self):
+        """The Provisionador's record tells the grants an earlier release gave from an administrator's."""
+        self.as_v1_4_0()
+        self.grant("Intranet", teams.JEFATURAS, *teams.MANAGE)
+        self.grant("Intranet", "cat-clinicos", "read")
+        record = json.dumps(["admin", teams.STAFF, teams.JEFATURAS])
+        self.welcome(intranet_grants=record)
+        kept = {**INTRANET_GRANTS, "cat-clinicos": 1}
+        self.assertEqual(kept, self.grants()["Intranet"])
+        self.grant(
+            "Intranet", teams.JEFATURAS, "read"
+        )  # an administrator's, from here on
+        self.welcome(intranet_grants=record)
+        self.assertEqual({**kept, teams.JEFATURAS: 1}, self.grants()["Intranet"])
+
+    def test_a_server_whose_release_kept_no_record_ends_with_the_declared_grants(self):
+        self.as_v1_4_0()
+        self.grant("Intranet", teams.JEFATURAS, *teams.MANAGE)
+        self.welcome(intranet_grants="null")
+        self.assertEqual(INTRANET_GRANTS, self.grants()["Intranet"])
+
+    def test_a_team_without_its_folder_is_named_and_gets_no_page(self):
+        self.welcome()
+        self.release()
+        self.occ("groupfolders:delete", "--force", self.folder_id("Unidades/SOME"))
+        self.tick(WELCOME_JOB)
+        self.assertIn(
+            "El paso «0019-welcome» falló: Falta la carpeta de equipo «Unidades/SOME».",
+            self.warning()[1],
+        )
+        self.update()
+        self.assertEqual("success", self.warning()[0])
+
+    def test_an_inicio_that_cannot_be_set_up_is_named_to_who_installs_and_to_an_administrator(
+        self,
+    ):
+        self.as_v1_4_0()
+        pages = f"data/__groupfolders/{self.folder_id('Intranet')}/files/es"
+        self.shell(f"chmod 500 {pages}")  # IntraVox cannot write «Inicio»
+        with self.assertRaises(subprocess.CalledProcessError):
+            self.welcome()
+        self.assertEqual(
+            [WELCOME_FAILED], json.loads(self.occ("config:app:get", APP, "failed"))
+        )
+        self.update()
+        self.assertIn(WELCOME_FAILED, self.warning()[1])
+        self.shell(f"chmod 700 {pages}")
+        self.update()
+        self.assertEqual("success", self.warning()[0])
 
     def test_an_upgrade_replaces_an_untouched_inicio_and_keeps_a_persons_page_and_menu_entry(
         self,
@@ -3113,10 +3310,9 @@ class WelcomeSeam(TeamFoldersSeam):
         entry = {"id": "nav_manos", "title": "Lavado de manos", "uniqueId": own, "children": []}  # fmt: skip
         self.intranet("navigation", {**menu, "items": [*menu["items"], entry]}, "POST")
         page = self.content(own)
-        self.context.upgrade = True
-        for run in ("the upgrade", "the next one"):
-            with self.subTest(run):
-                self.welcome()
+        for run in (self.welcome, self.update):
+            with self.subTest(run.__name__):
+                run()
                 pages, menu = self.pages(), self.site_menu()
                 self.assertNotIn(OLD_HOME, pages)
                 self.assertIn("Del establecimiento", self.headings("page-inicio"))
@@ -3136,10 +3332,9 @@ class WelcomeSeam(TeamFoldersSeam):
         home = self.intranet(f"pages/{OLD_HOME}")
         home["layout"]["rows"][0]["widgets"][0]["content"] = "Nuestro Inicio"
         self.intranet(f"pages/{OLD_HOME}", home)
-        self.context.upgrade = True
-        for run in ("the upgrade", "the next one"):
-            with self.subTest(run):
-                self.welcome()
+        for run in (self.welcome, self.update):
+            with self.subTest(run.__name__):
+                run()
                 self.assertEqual(["Nuestro Inicio"], self.headings("page-inicio"))
                 self.assert_teams_in(self.site_menu())
         status, told = self.ocs("admin", "/apps/notifications/api/v2/notifications")
@@ -3216,7 +3411,6 @@ class WelcomeSeam(TeamFoldersSeam):
             204,
             self.health_calendar(jefa, f"{shared}/dia-mundial-sin-tabaco.ics", "--request", "DELETE")[0],
         )  # fmt: skip
-        self.context.upgrade = True
         self.assertEqual([], efemerides.run(self.context))
         self.welcome()
         self.assertEqual(link, self.health_link())

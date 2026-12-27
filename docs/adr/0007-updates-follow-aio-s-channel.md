@@ -5,7 +5,8 @@
 
 # 7. Updates follow AIO's channel
 
-Accepted, 2026-12-23 (spec #302, ticket #338). Amended 2026-12-25 (spec #408, ticket #422): the one way back.
+Accepted, 2026-12-23 (spec #302, ticket #338). Amended 2026-12-25 (spec #408, ticket #422): the one way back. Amended
+2026-12-27 (ticket #308): the Intranet's permissions.
 
 ## Context
 
@@ -23,9 +24,11 @@ that shares its id. AIO already runs a nightly job: backup, master container upd
 - The Suite app owns the suite's Nextcloud settings in versioned steps. A step changes a setting only while it holds the
   value the suite set before; a repair step after every update sets the short [Safety list](../../CONTEXT.md) again
   (antivirus, audit log, no «Recordarme», the APS brand). AIO's nightly backup is not on it: the Suite app cannot turn
-  that backup on or off. One step is an exception: `0015-team-folder-search` turns on the search of the team folders'
-  documents once, even where it is saved as off, because the provider's settings page saves every option with the one
-  changed. An administrator who turns it off afterwards keeps it off.
+  that backup on or off. Two steps are exceptions. `0019-welcome` gives back the permissions the suite declares in the
+  Intranet at every update, for IntraVox reaches its pages and staff edit them through those, and keeps the ones an
+  administrator gave other groups. `0015-team-folder-search` turns on the search of the team folders' documents once,
+  even where it is saved as off, because the provider's settings page saves every option with the one changed. An
+  administrator who turns it off afterwards keeps it off.
 - The Suite app may change these of AIO's settings: `automatic_updates` (the pause), `daily_backup_time` (the start of
   the ventana nocturna) and four [Components](../../CONTEXT.md), `talk`, `eurooffice`, `clamav` and `fulltextsearch`, on
   or off. Only an administrator makes these changes, in «Administración de la suite», and the Suite app sends them with
