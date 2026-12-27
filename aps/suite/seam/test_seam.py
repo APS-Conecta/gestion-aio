@@ -915,6 +915,17 @@ class SuiteSeam(Seam):
         self.release("0006-office", sets="$s->app('eurooffice', 'sameTab', 'true')")
         self.assertEqual("false", self.eurooffice("sameTab"))
 
+    def test_an_office_key_its_app_stored_with_a_type_goes_back_to_the_suites_value(
+        self,
+    ):
+        """Euro-Office's own page stores each of its settings with a type, whichever the administrator changed."""
+        self.occ("aps_suite:steps")
+        self.occ("config:app:delete", "eurooffice", "sameTab")
+        self.occ("config:app:set", "eurooffice", "sameTab", "--type=boolean", "--value=false")  # fmt: skip
+        self.release("0006-office", sets="$s->app('eurooffice', 'sameTab', 'true')")
+        self.assertEqual("true", self.eurooffice("sameTab"))
+        self.assertEqual("success", self.warning()[0])
+
     def test_an_untouched_office_key_moves_to_a_newer_step_value(self):
         self.occ("aps_suite:steps")
         self.release("0007-office", sets="$s->app('eurooffice', 'sameTab', 'moved')")
