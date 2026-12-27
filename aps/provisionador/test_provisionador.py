@@ -41,7 +41,6 @@ import recovery
 import runner
 import steps
 import suite
-import teams
 from steps import (
     account_groups,
     cargo_accounts,
@@ -5778,7 +5777,7 @@ class Recording(InstallTest):
             )
 
 
-class LocalAI(UpgradeTest):
+class LocalAI(InstallTest):
     """«IA», the optional install step, off by default and changeable once «Instalar» was pressed, the one row
     «Revisar» offers: one choice installs every piece — our «ollama»
     community container with the GPU the suite port found, one request at a time under a memory cap derived from the
@@ -5952,11 +5951,7 @@ class LocalAI(UpgradeTest):
         ):
             with self.subTest(placed):
                 self.suite.placed = placed
-                install = (
-                    self.closed_and_upgraded()
-                    if self.suite.pulls
-                    else self.on(memory_gib=16)
-                )
+                install = self.again() if self.suite.pulls else self.on(memory_gib=16)
                 self.assertEqual(self.steps(install)["IA"], ("green", None))
                 places = [
                     text
@@ -5991,13 +5986,13 @@ class LocalAI(UpgradeTest):
         self.assertEqual(self.suite.pulls, [GPU_ONLY["model"]])
 
     def test_a_server_that_gains_an_amd_gpu_keeps_one_engine_and_its_models(self):
-        """The upgrade runs the step again on the server it finds: the engine is given the card, there is one engine
+        """Another run finds the server as it is: the engine is given the card, there is one engine
         before and after, and what Ollama holds is not pulled again."""
         self.on(memory_gib=16)
         ollama = [("nextcloud-aio-ollama", "IA (Ollama)", "running")]
         self.assertEqual(self.suite.ollama["gpu"], None)
         self.suite.found_gpu = amd(4)
-        install = self.closed_and_upgraded()
+        install = self.again()
         self.assertEqual(self.steps(install)["IA"], ("green", None))
         self.assertEqual(self.suite.ollama["gpu"], "amd")
         engines = [
@@ -6122,7 +6117,6 @@ class LocalAI(UpgradeTest):
         self.assertEqual(
             self.suite.pulled["gemma4:e4b"], self.suite.registry["gemma4:e4b"]
         )
-        self.assertEqual(self.suite.derives, [("gemma4:e4b", 2)])
         self.assertEqual(
             self.suite.apps["integration_openai"]["default_completion_model_id"],
             threaded("gemma4:e4b"),
@@ -6187,9 +6181,9 @@ class LocalAI(UpgradeTest):
 
     def test_a_server_with_room_serves_the_embedding_model_beside_the_model(self):
         """At its pinned digest and under its plain tag, with the engine set to keep both loaded, and never as a Model
-        that writes; an upgrade keeps it, with no second download."""
+        that writes; another run keeps it, with no second download."""
         install = self.on(memory_gib=16)
-        for run in ("install", "upgrade"):
+        for run in ("install", "again"):
             with self.subTest(run):
                 self.assertEqual(self.steps(install)["IA"], ("green", None))
                 self.assertServesVectors()
@@ -6199,21 +6193,19 @@ class LocalAI(UpgradeTest):
                     {PIN["model"], threaded(PIN["model"]), VECTORS["model"]},
                 )
                 self.assertEqual(self.words_only(install), [])
-                for offered in (
-                    self.suite.apps[IA_APP]["models"],
-                    self.browser.get("/api/state")[1]["ai"]["models"],
-                ):
-                    self.assertEqual(
-                        [model["model"] for model in offered],
-                        [PIN["model"], E4B["model"]],
-                    )
+                offered = self.browser.get("/api/state")[1]["ai"]["models"]
+                self.assertEqual(
+                    [model["model"] for model in offered],
+                    [PIN["model"], E4B["model"]],
+                )
             if run == "install":
                 starts = self.suite.switch_ollama
                 with mock.patch.object(
                     self.suite, "switch_ollama", side_effect=starts
                 ) as started:
-                    install = self.closed_and_upgraded()
-                self.assertEqual(started.call_count, 1)  # nothing cuts the Model twice
+                    install = self.again()
+                started_on = [call for call in started.call_args_list if call.args[0]]
+                self.assertEqual(len(started_on), 1)  # nothing cuts the Model twice
 
     def assertServesVectors(self, serves=True):
         """Whether the engine keeps the embedding model loaded beside the Model, and «IA» holds where to ask it."""
@@ -6343,7 +6335,7 @@ class LocalAI(UpgradeTest):
                 )
                 self.suite.pull = pull
                 self.suite.registry[VECTORS["model"]] = pin
-                self.closed_and_upgraded()
+                self.again()
                 self.assertServesVectors()
 
     def test_the_model_and_ias_page_do_not_wait_for_the_embedding_models_download(self):
@@ -6390,32 +6382,10 @@ class LocalAI(UpgradeTest):
         self.assertServesVectors()
         self.suite.pull(E4B["model"], lambda held: None)
         self.admin_picks(E4B["model"])
-        install = self.closed_and_upgraded()
+        install = self.again()
         self.assertEqual(self.connector_model(), threaded(E4B["model"]))
         self.assertServesVectors(False)
         self.assertEqual(self.words_only(install), [local_ai.NO_VECTORS])
-
-    def test_a_boot_without_the_card_keeps_the_embedding_model_only_where_the_memory_holds_it(
-        self,
-    ):
-        for memory_gib, card, kept in (
-            (12, None, False),
-            (12, {"vendor": "nvidia-unready", "memory_gib": 0}, False),
-            (16, None, True),
-            (12, nvidia(8), True),
-        ):
-            with self.subTest((memory_gib, card)):
-                self.stop()
-                self.setUp()
-                self.suite.found_gpu = nvidia(8)
-                self.on(memory_gib=memory_gib)
-                served = self.suite.apps[IA_APP]["embeddings"]
-                self.assertTrue(served)
-                self.boot(card)
-                self.assertEqual(
-                    self.suite.apps[IA_APP]["embeddings"], served if kept else []
-                )
-                self.assertEqual(self.connector_model(), threaded(PIN["model"]))
 
     def test_an_embedding_model_out_of_step_turns_the_check_red_and_reintentar_serves_it_again(
         self,
@@ -6470,12 +6440,106 @@ class LocalAI(UpgradeTest):
                 return free
         return self.fail("no free space is enough")
 
-    def closed_and_upgraded(self):
-        """The wizard closed, then the one command's upgrade, through to «Listo»."""
-        self.assertEqual(self.close()[0], 200)
-        self.stop()
-        self.upgrading()
-        return self.until("done")
+    def again(self):
+        """Another run of the step on the server as it is by then: «IA» turned off and on."""
+        for on in (False, True):
+            self.browser.request("POST", "/api/ai", {"on": on})
+            install = self.until("done")
+        return install
+
+    def handed(self):
+        """Each choice the step handed to the suite app, which sets the connector and «IA»'s contract from it."""
+        return [
+            json.loads(args[3].removeprefix("--value="))
+            for args in self.suite.commands
+            if args[:3] == ("config:app:set", "aps_suite", "ia")
+            and args[3] != "--value="
+        ]
+
+    def test_the_step_hands_the_server_and_the_pick_to_the_suite_app(self):
+        """A Model has the memory that the suite, speech and the reader leave, and the one in use the reader's too; the
+        pick goes with the first choice alone."""
+        unready = {"vendor": "nvidia-unready", "memory_gib": 0}
+        for memory_gib, card, room, gpu_room, vendor, speech in (
+            (16, None, 7, 0, "", True),
+            (13, None, 6, 0, "", False),
+            (32, amd(8), 23, 8, "amd", True),
+            (32, unready, 23, 0, "", True),
+        ):
+            with self.subTest((memory_gib, card)):
+                self.stop()
+                self.setUp()
+                self.suite.found_gpu = card
+                self.on(memory_gib=memory_gib)
+                handed = self.handed()
+                self.assertEqual(handed[0]["model"], PIN["model"])
+                self.assertEqual(
+                    [last["model"] for last in handed[1:]], [""] * (len(handed) - 1)
+                )
+                for key, value in {
+                    "cpus": 2,
+                    "room": room,
+                    "room_in_use": room + 1,
+                    "gpu_room": gpu_room,
+                    "gpu_vendor": vendor,
+                    "speech": speech,
+                    "embeddings": memory_gib > 13,
+                }.items():
+                    self.assertEqual(handed[-1][key], value, key)
+
+    def test_the_contract_has_aios_backup_time_once_aio_holds_it(self):
+        with mock.patch("steps.backups.BACKUP_TIME", "04:30"):
+            install = self.on(memory_gib=16)
+        self.assertEqual(self.steps(install)["IA"], ("green", None))
+        self.assertEqual(self.suite.apps[IA_APP]["backup_time"], "04:30")
+
+    def test_the_log_names_the_model_that_gave_way_and_the_one_in_its_place(self):
+        self.on(memory_gib=16, model=E4B["model"])
+        # At the Speech model's floor E4B no longer fits beside the Speech model's cap.
+        self.suite.machine.update(memory_gib=local_ai.SPEECH_MEMORY_GIB)
+        install = self.again()
+        self.assertEqual(self.connector_model(), threaded(PIN["model"]))
+        self.assertEqual(
+            self.given_way(install),
+            [local_ai.GIVEN_WAY.format(E4B["model"], PIN["model"])],
+        )
+
+    def test_the_log_says_that_a_pick_for_a_card_ollama_does_not_use_was_left(self):
+        self.suite.found_gpu, self.suite.placed = nvidia(8), "none"
+        install = self.on(memory_gib=16, model=GPU_ONLY["model"])
+        self.assertEqual(self.steps(install)["IA"], ("green", None))
+        self.assertEqual(self.connector_model(), threaded(PIN["model"]))
+        self.assertIn(
+            local_ai.UNUSED_GPU.format(GPU_ONLY["name"], PIN["name"])
+            + local_ai.USE_THE_GPU,
+            self.texts(install),
+        )
+
+    def boot(self, waits=lambda: None):
+        """The server boots and its unit runs to the end; `waits` runs at each of its waits."""
+        with (
+            mock.patch("provisionador.time.sleep", side_effect=lambda _: waits()),
+            mock.patch("sys.stderr", io.StringIO()),
+        ):
+            self.assertEqual(command(self.suite, "fit-model"), 0)
+
+    def test_a_boot_hands_the_server_over_again_once_the_suite_answers(self):
+        self.suite.found_gpu = nvidia(8)
+        self.on(memory_gib=16, model=GPU_ONLY["model"])
+        before = self.handed()[-1]
+        self.suite.found_gpu, self.suite.down = None, {"nextcloud"}
+        self.boot(waits=lambda: setattr(self.suite, "down", set()))
+        self.assertEqual(
+            self.handed()[-1], before | {"model": "", "gpu_room": 0, "gpu_vendor": ""}
+        )
+        self.assertEqual(self.connector_model(), threaded(PIN["model"]))
+
+    def test_a_boot_does_nothing_with_ia_off(self):
+        self.claim()
+        self.install()
+        self.until("done")
+        self.boot()
+        self.assertEqual(self.handed(), [])
 
     def admin_picks(self, model):
         """A Nextcloud admin points the connector at another Model, as «IA»'s admin page does after «Listo»."""
@@ -6490,81 +6554,6 @@ class LocalAI(UpgradeTest):
         """The log's lines saying a Model gave way to another."""
         return [line for line in self.texts(install) if "pasa a usar" in line]
 
-    def test_the_install_writes_into_ia_the_contract_it_switches_the_model_with(self):
-        # AIO holds a time of its own, not one «IA» could have guessed: the step reads it from AIO.
-        with mock.patch("steps.backups.BACKUP_TIME", "04:30"):
-            install = self.on(memory_gib=16)
-        self.assertEqual(self.steps(install)["IA"], ("green", None))
-        held = self.suite.apps[IA_APP]
-        off = {"llm_extra_params": '{"reasoning_effort": "none"}'}
-        self.assertEqual(
-            {
-                key: held[key]
-                for key in (
-                    "engine_url",
-                    "models",
-                    "preselected_model",
-                    "gpu_vendor",
-                    "backup_time",
-                )
-            },
-            {
-                "engine_url": "http://nextcloud-aio-ollama:11434/",
-                "models": [
-                    {
-                        "model": "gemma4:e2b",
-                        "name": "Gemma 4 E2B",
-                        "download_gb": 4.6,
-                        "settings": off,
-                    },
-                    {
-                        "model": "gemma4:e4b",
-                        "name": "Gemma 4 E4B",
-                        "download_gb": 6.6,
-                        "settings": off,
-                    },
-                ],
-                "preselected_model": "gemma4:e2b",
-                "gpu_vendor": "",
-                "backup_time": "04:30",
-            },
-        )
-
-    def test_each_run_tells_ia_which_graphics_card_the_server_has(self):
-        self.suite.found_gpu = amd()
-        self.on(memory_gib=16)
-        self.assertEqual(self.suite.apps[IA_APP]["gpu_vendor"], "amd")
-        for gpu, vendor in (
-            (nvidia(), "nvidia"),
-            ({"vendor": "nvidia-unready", "memory_gib": 0}, ""),  # it lost its driver
-            (intel(), "intel"),
-            (None, ""),  # it lost the card
-        ):
-            with self.subTest(gpu):
-                self.suite.found_gpu = gpu
-                install = self.closed_and_upgraded()
-                self.assertEqual(self.steps(install)["IA"], ("green", None))
-                self.assertEqual(self.suite.apps[IA_APP]["gpu_vendor"], vendor)
-
-    def test_an_upgrade_keeps_the_fitting_model_the_admin_chose(self):
-        self.on(memory_gib=16)
-        # A pick moved on «Revisar» is written once: the upgrade after it does not write it over the admin's.
-        self.assertEqual(
-            self.browser.request("POST", "/api/ai", {"model": E4B["model"]})[0], 200
-        )
-        self.until("done")
-        self.assertEqual(
-            self.browser.request("POST", "/api/ai", {"model": PIN["model"]})[0], 200
-        )
-        self.until("done")
-        # The admin's page points at the Model's own tag; the step serves it under the one it builds.
-        self.admin_picks(E4B["model"])
-        install = self.closed_and_upgraded()
-        self.assertEqual(self.steps(install)["IA"], ("green", None))
-        self.assertEqual(self.connector_model(), threaded(E4B["model"]))
-        self.assertIn(local_ai.READY.format(E4B["model"]), self.texts(install))
-        self.assertEqual(self.given_way(install), [])
-
     def pick(self, model):
         """Another Model picked on «Revisar» once «Instalar» was pressed, through to the run's end."""
         self.assertEqual(
@@ -6572,52 +6561,13 @@ class LocalAI(UpgradeTest):
         )
         return self.until("done")
 
-    def test_at_an_upgrade_revisar_marks_the_model_in_use_and_picking_another_changes_it(
-        self,
-    ):
-        """While the upgrade runs too, from before the suite stopped: a larger one on a card, chosen on «IA»'s page,
-        so the wizard holds no pick of it."""
-        self.suite.found_gpu = nvidia(8)
-        self.on(memory_gib=16)
-        self.admin_picks(GPU_ONLY["model"])
-        reached, go, start = threading.Event(), threading.Event(), local_ai.start
-
-        def held(*args):
-            reached.set()
-            go.wait(10)
-            start(*args)
-
-        self.assertEqual(self.close()[0], 200)
-        self.stop()
-        with mock.patch.object(local_ai, "start", held):
-            self.upgrading()
-            self.assertTrue(reached.wait(10))
-            during = self.marked()
-            go.set()
-            self.until("done")
-        self.assertEqual(during, [GPU_ONLY["model"]])
-        self.assertEqual(self.marked(), [GPU_ONLY["model"]])
-        pulls = list(self.suite.pulls)
-        self.pick(GPU_ONLY["model"])  # the marked one: nothing to change
-        self.assertEqual(self.suite.pulls, pulls)
-        self.assertEqual(self.connector_model(), threaded(GPU_ONLY["model"]))
-        self.pick(PIN["model"])
-        self.assertEqual(self.connector_model(), threaded(PIN["model"]))
-        self.assertEqual(self.marked(), [PIN["model"]])
-
     def test_revisar_marks_the_model_an_admin_switched_to_on_ias_page(self):
         self.on(memory_gib=16)
         self.admin_picks(E4B["model"])
         self.assertEqual(self.marked(), [E4B["model"]])
-        self.assertEqual(self.close()[0], 200)
-        self.stop()
-        self.suite.down = {"nextcloud"}
-        self.upgrading()  # it reads nothing: the last pick known stays
-        self.until("failed")
+        self.suite.down = {"nextcloud"}  # it reads nothing: the last pick known stays
         self.assertEqual(self.marked(), [PIN["model"]])
         self.suite.down = set()
-        self.install()
-        self.until("done")
         self.assertEqual(self.marked(), [E4B["model"]])
         self.pick(PIN["model"])
         self.assertEqual(self.connector_model(), threaded(PIN["model"]))
@@ -6627,7 +6577,7 @@ class LocalAI(UpgradeTest):
     ):
         self.on(memory_gib=16, model=E4B["model"])
         with self.without(E4B):
-            self.closed_and_upgraded()
+            self.again()
             models = self.browser.get("/api/state")[1]["ai"]["models"]
             self.assertEqual(
                 [(m["model"], m["download_gb"], m["picked"]) for m in models],
@@ -6652,38 +6602,6 @@ class LocalAI(UpgradeTest):
         self.install()
         self.until("done")
         self.assertEqual(self.connector_model(), threaded(E4B["model"]))
-
-    def test_a_model_off_the_list_stays_when_the_pick_needs_a_gpu_that_ollama_does_not_use(
-        self,
-    ):
-        """While the processor can run it: beside it, the server's memory has no room for a bigger one."""
-        for need, left in ((E4B["memory_gib"], E4B["model"]), (9, PIN["model"])):
-            with self.subTest(need):
-                self.stop()
-                self.setUp()
-                self.suite.found_gpu = nvidia(9)
-                self.on(memory_gib=16, model=E4B["model"])
-                self.suite.model_needs[E4B["model"]] = need
-                with self.without(E4B):
-                    self.closed_and_upgraded()
-                    self.suite.placed = "none"
-                    install = self.pick("qwen3.5:9b")  # for a GPU alone, too
-                self.assertEqual(self.steps(install)["IA"], ("green", None))
-                self.assertEqual(self.connector_model(), threaded(left))
-                self.assertEqual(
-                    set(self.suite.pulled) - {VECTORS["model"]}, {left, threaded(left)}
-                )
-                self.assertEqual(
-                    self.suite.apps[IA_APP]["off_list_model"],
-                    left if left == E4B["model"] else "",
-                )
-                self.assertIn(
-                    local_ai.UNUSED_GPU.format(
-                        "Qwen 3.5 9B", left if left == E4B["model"] else PIN["name"]
-                    )
-                    + local_ai.USE_THE_GPU,
-                    self.texts(install),
-                )
 
     def test_turning_it_off_and_on_again_keeps_the_model_the_admin_chose(self):
         self.on(memory_gib=16)
@@ -6718,272 +6636,10 @@ class LocalAI(UpgradeTest):
         self.assertEqual(self.steps(install)["IA"], ("green", None))
         self.assertNotIn("backup_time", self.suite.apps[IA_APP])
 
-    def test_a_model_that_no_longer_fits_gives_way_to_the_preselected_one_and_the_log_says_so(
-        self,
-    ):
-        self.on(memory_gib=16, model=E4B["model"])
-        # At the Speech model's floor E4B no longer fits beside the Speech model's cap.
-        self.suite.machine.update(memory_gib=local_ai.SPEECH_MEMORY_GIB)
-        install = self.closed_and_upgraded()
-        self.assertEqual(self.steps(install)["IA"], ("green", None))
-        self.assertEqual(self.connector_model(), threaded(PIN["model"]))
-        self.assertIn(
-            local_ai.GIVEN_WAY.format(E4B["model"], PIN["model"]), self.texts(install)
-        )
-
-    def test_a_model_in_use_that_the_reader_leaves_without_room_stays(self):
-        """E4B in use where the reader's memory leaves it none, 13 and 15 GiB: the upgrade keeps it, listed or not and
-        beside a card Ollama does not use, with its room under the engine's cap. «Revisar» and «IA» offer it still,
-        until another one is in use."""
-        for memory_gib, gpu, listed in (
-            (13, None, True),
-            (13, nvidia(8), True),
-            (15, None, False),
-            (15, None, True),
-        ):
-            with self.subTest((memory_gib, gpu, listed)):
-                self.stop()
-                self.setUp()
-                self.suite.found_gpu, self.suite.placed = gpu, "none"
-                with mock.patch.object(local_ai, "READER_CAP_GIB", 0):  # before it
-                    self.on(memory_gib=memory_gib, model=E4B["model"])
-                with contextlib.nullcontext() if listed else self.without(E4B):
-                    install = self.closed_and_upgraded()
-                    self.assertEqual(self.marked(), [E4B["model"]])
-                self.assertEqual(self.steps(install)["IA"], ("green", None))
-                self.assertEqual(self.connector_model(), threaded(E4B["model"]))
-                self.assertEqual(self.suite.pulls, [E4B["model"]])
-                self.assertEqual(self.given_way(install), [])
-                self.assertNotIn("necesita la tarjeta", "\n".join(self.texts(install)))
-                self.assertGreaterEqual(
-                    self.suite.ollama["memory_gib"], E4B["memory_gib"]
-                )
-                self.assertReads()
-                contract = self.suite.apps[IA_APP]
-                offered = [m["model"] for m in contract["models"]]
-                self.assertEqual(
-                    (contract["off_list_model"], E4B["model"] in offered),
-                    ("", True) if listed else (E4B["model"], False),
-                )
-        self.pick(E4B["model"])  # the marked one: nothing to change
-        self.assertEqual(self.connector_model(), threaded(E4B["model"]))
-        self.pick(PIN["model"])
-        self.assertEqual(self.connector_model(), threaded(PIN["model"]))
-        self.assertEqual(
-            self.browser.request("POST", "/api/ai", {"model": E4B["model"]})[0], 400
-        )
-
-    def test_a_model_the_card_no_longer_holds_gives_way_to_e2b_not_to_the_next_biggest(
-        self,
-    ):
-        self.suite.found_gpu = nvidia(8)
-        self.on(memory_gib=16, model=GPU_ONLY["model"])
-        self.suite.found_gpu = nvidia(7)  # it holds Qwen 3.5 9B
-        self.closed_and_upgraded()
-        self.assertEqual(self.connector_model(), threaded(PIN["model"]))
-
-    def test_an_upgrade_keeps_the_model_in_use_after_it_left_the_list_and_tells_ia(
-        self,
-    ):
-        self.on(memory_gib=16, model=E4B["model"])
-        self.assertEqual(self.suite.apps[IA_APP]["off_list_model"], "")
-        connector = dict(self.suite.apps["integration_openai"])
-        with self.without(E4B):
-            install = self.closed_and_upgraded()
-        self.assertEqual(self.steps(install)["IA"], ("green", None))
-        self.assertEqual(self.suite.apps["integration_openai"], connector)
-        self.assertEqual(self.suite.pulls, [E4B["model"]])
-        self.assertEqual(self.given_way(install), [])
-        contract = self.suite.apps[IA_APP]
-        self.assertEqual(contract["off_list_model"], E4B["model"])
-        self.assertEqual([m["model"] for m in contract["models"]], [PIN["model"]])
-
     def test_a_gpu_does_not_make_up_for_a_server_below_the_minimum(self):
         """It holds the suite and nothing more: E2B, which an upgrade keeps there, is what the disk check counts."""
         below = {**self.suite.hardware(), "memory_gib": local_ai.MINIMUM_SERVER_GIB - 1}
         self.assertEqual(local_ai.chosen(below, nvidia(24), None), PIN)
-
-    def test_a_model_off_the_list_stays_while_the_gpu_holds_it(self):
-        """The server's own memory would not hold it: only the GPU's counts for it, as for one on the list."""
-        biggest = MODELS[-1]
-        self.suite.found_gpu = nvidia(biggest["memory_gib"])
-        self.on(memory_gib=local_ai.SPEECH_MEMORY_GIB, model=biggest["model"])
-        with self.without(biggest):
-            install = self.closed_and_upgraded()
-        self.assertEqual(self.steps(install)["IA"], ("green", None))
-        self.assertEqual(self.connector_model(), threaded(biggest["model"]))
-        self.assertEqual(self.given_way(install), [])
-        self.assertEqual(self.suite.apps[IA_APP]["off_list_model"], biggest["model"])
-
-    def test_a_gpu_that_ollama_does_not_use_leaves_ia_on_a_model_of_the_processors_list(
-        self,
-    ):
-        """Or one it does not answer with. The Model made for the card goes before the other's download, for the disk was
-        counted for one, and the log says what the card lacks."""
-        for placed, mute in (("none", ()), ("all", {threaded(GPU_ONLY["model"])})):
-            with self.subTest(placed):
-                self.stop()
-                self.setUp()
-                self.suite.found_gpu = nvidia(8)
-                self.suite.placed, self.suite.mute = placed, set(mute)
-                held = self.held_at_each_pull()
-                install = self.on(memory_gib=12, model=GPU_ONLY["model"])
-                self.assertEqual(held[:2], [set(), set()])
-                self.assertEqual(self.steps(install)["IA"], ("green", None))
-                self.assertEqual(
-                    self.suite.pulls[:2], [GPU_ONLY["model"], PIN["model"]]
-                )
-                self.assertEqual(self.connector_model(), threaded(PIN["model"]))
-                self.assertEqual(
-                    set(self.suite.pulled) - {VECTORS["model"]},
-                    {PIN["model"], threaded(PIN["model"])},
-                )
-                self.assertIn(self.unused_gpu(PIN), self.texts(install))
-
-    def test_a_pick_that_only_an_unused_gpu_holds_leaves_the_model_in_use(self):
-        self.suite.found_gpu = nvidia(8)
-        self.on(memory_gib=16, model=E4B["model"])
-        self.suite.placed = "none"
-        self.assertEqual(
-            self.browser.request("POST", "/api/ai", {"model": GPU_ONLY["model"]})[0],
-            200,
-        )
-        install = self.until("done")
-        self.assertEqual(self.steps(install)["IA"], ("green", None))
-        self.assertEqual(self.connector_model(), threaded(E4B["model"]))
-        self.assertEqual(set(self.suite.pulled), {E4B["model"], threaded(E4B["model"])})
-        self.assertIn(self.unused_gpu(E4B), self.texts(install))
-
-    def test_a_model_in_use_gives_way_at_an_upgrade_once_ollama_leaves_the_gpu(self):
-        self.suite.found_gpu = nvidia(8)
-        self.on(memory_gib=16, model=GPU_ONLY["model"])
-        self.assertEqual(self.connector_model(), threaded(GPU_ONLY["model"]))
-        self.suite.placed = "none"
-        held = self.held_at_each_pull()
-        install = self.closed_and_upgraded()
-        # the Model in use stays until the other one is there
-        self.assertEqual(held[0], {GPU_ONLY["model"], threaded(GPU_ONLY["model"])})
-        self.assertEqual(self.connector_model(), threaded(PIN["model"]))
-        self.assertEqual(
-            set(self.suite.pulled),
-            {PIN["model"], threaded(PIN["model"]), VECTORS["model"]},
-        )
-        self.assertIn(self.unused_gpu(PIN), self.texts(install))
-        self.assertEqual(len(self.given_way(install)), 1)
-
-    def test_a_model_off_the_list_that_only_the_gpu_holds_gives_way_once_ollama_leaves_it(
-        self,
-    ):
-        """The log does not send anyone to pick it in «IA», which no longer offers it."""
-        self.suite.found_gpu = nvidia(8)
-        self.on(memory_gib=12, model=GPU_ONLY["model"])
-        self.assertEqual(self.connector_model(), threaded(GPU_ONLY["model"]))
-        self.suite.placed = "none"
-        self.suite.mute = {threaded(GPU_ONLY["model"])}
-        with self.without(GPU_ONLY):
-            install = self.closed_and_upgraded()
-        self.assertEqual(self.steps(install)["IA"], ("green", None))
-        self.assertEqual(self.connector_model(), threaded(PIN["model"]))
-        self.assertEqual(self.suite.apps[IA_APP]["off_list_model"], "")
-        self.assertEqual(len(self.given_way(install)), 1)
-        self.assertEqual(set(self.suite.pulled), {PIN["model"], threaded(PIN["model"])})
-        log = "\n".join(self.texts(install))
-        self.assertIn(
-            "«IA»: el modelo gemma4:12b necesita la tarjeta gráfica y el motor no logra usarla: queda el modelo "
-            "Gemma 4 E2B.",
-            log,
-        )
-        self.assertNotIn("elígelo en la administración", log)
-
-    def test_one_lost_answer_at_an_upgrade_does_not_cost_the_model_in_use(self):
-        self.suite.found_gpu = nvidia(8)
-        self.on(memory_gib=16, model=GPU_ONLY["model"])
-        answer, lost = self.suite.answer, iter(["un tropiezo"])
-
-        def once_lost(model):
-            if reason := next(lost, None):
-                raise suite.Unreachable(reason)
-            answer(model)
-
-        self.suite.answer = once_lost
-        install = self.closed_and_upgraded()
-        self.assertEqual(self.connector_model(), threaded(GPU_ONLY["model"]))
-        self.assertEqual(self.suite.pulls, [GPU_ONLY["model"]])
-        self.assertNotIn(self.unused_gpu(PIN), self.texts(install))
-
-    def test_a_model_the_gpu_holds_in_part_or_the_processor_can_run_stays(self):
-        for placed, model in (("part", GPU_ONLY), ("none", E4B)):
-            with self.subTest(placed):
-                self.stop()
-                self.setUp()
-                self.suite.found_gpu, self.suite.placed = nvidia(8), placed
-                install = self.on(memory_gib=16, model=model["model"])
-                self.assertEqual(self.connector_model(), threaded(model["model"]))
-                self.assertEqual(self.suite.pulls, [model["model"]])
-                self.assertNotIn(self.unused_gpu(PIN), self.texts(install))
-
-    def held_at_each_pull(self):
-        """The Models Ollama holds as each download from here on begins."""
-        held, pull = [], self.suite.pull
-
-        def recorded(model, progress):
-            held.append(set(self.suite.pulled))
-            pull(model, progress)
-
-        self.suite.pull = recorded
-        return held
-
-    @staticmethod
-    def unused_gpu(left):
-        """The log's line once the Model that only the GPU holds gives way to `left`."""
-        return (
-            local_ai.UNUSED_GPU.format(GPU_ONLY["name"], left["name"])
-            + local_ai.USE_THE_GPU
-        )
-
-    def test_a_model_off_the_list_gives_way_once_the_server_cannot_hold_it(self):
-        self.on(memory_gib=16, model=E4B["model"])
-        self.suite.machine.update(memory_gib=local_ai.SPEECH_MEMORY_GIB)
-        with self.without(E4B):
-            install = self.closed_and_upgraded()
-        self.assertEqual(self.connector_model(), threaded(PIN["model"]))
-        self.assertEqual(self.suite.apps[IA_APP]["off_list_model"], "")
-        self.assertEqual(len(self.given_way(install)), 1)
-
-    def test_the_model_in_use_stays_until_the_one_that_replaces_it_answers(self):
-        self.on(memory_gib=16, model=E4B["model"])
-        old = {E4B["model"], threaded(E4B["model"])}
-        self.suite.machine.update(memory_gib=local_ai.SPEECH_MEMORY_GIB)
-        self.suite.mute = {threaded(PIN["model"])}
-        self.assertEqual(self.close()[0], 200)
-        self.stop()
-        self.upgrading()
-        status, reason = self.steps(self.until("failed"))["IA"]
-        self.assertEqual(status, "failed")
-        self.assertIn(threaded(PIN["model"]), reason)
-        self.assertEqual(self.connector_model(), threaded(E4B["model"]))
-        self.assertLessEqual(old, set(self.suite.pulled))
-        self.suite.mute = set()
-        self.install()
-        install = self.until("done")
-        self.assertEqual(self.connector_model(), threaded(PIN["model"]))
-        self.assertEqual(old & set(self.suite.pulled), set())
-        self.assertIn(PIN["model"], self.suite.pulled)
-        self.assertEqual(len(self.given_way(install)), 1)
-
-    def test_an_old_model_that_could_not_be_removed_goes_with_reintentar(self):
-        self.on(memory_gib=16, model=E4B["model"])
-        self.suite.machine.update(memory_gib=local_ai.SPEECH_MEMORY_GIB)
-        self.assertEqual(self.close()[0], 200)
-        self.stop()
-        with mock.patch.object(
-            self.suite, "remove_model", side_effect=provisionador.Unreachable("no")
-        ):
-            self.upgrading()
-            self.assertEqual(self.steps(self.until("failed"))["IA"], ("failed", "no"))
-        self.install()
-        self.until("done")
-        self.assertEqual(set(self.suite.pulled), {PIN["model"], threaded(PIN["model"])})
 
     def test_reintentar_after_another_steps_failure_keeps_the_model_the_admin_chose(
         self,
@@ -7019,177 +6675,7 @@ class LocalAI(UpgradeTest):
         self.until("done")
         self.assertNotIn(local_ai.IA, self.suite.sites[-1]["apps"])
 
-    def boot(self, gpu=None, waits=lambda: None):
-        """The server boots with this GPU, or none, and its unit runs to the end; `waits` runs at each of its waits."""
-        self.suite.found_gpu = gpu
-        with (
-            mock.patch("provisionador.time.sleep", side_effect=lambda _: waits()),
-            mock.patch("sys.stderr", io.StringIO()),
-        ):
-            self.assertEqual(command(self.suite, "fit-model"), 0)
-
-    def on_the_card(self, **holds):
-        """«IA» on, with a Model that only the server's card runs; `holds`, what else Ollama has."""
-        self.suite.found_gpu = nvidia(8)
-        self.on(memory_gib=16, model=GPU_ONLY["model"])
-        self.suite.pulled |= holds
-        self.suite.pulls.clear()
-
-    def test_a_boot_without_the_card_leaves_ia_a_model_the_processor_runs_and_tells_the_administrators_once(
-        self,
-    ):
-        for name, gpu, holds in (
-            ("no card, nothing to download", None, {PIN["model"]: PIN["digest"]}),
-            ("no driver", {"vendor": "nvidia-unready", "memory_gib": 0}, {}),
-        ):
-            with self.subTest(name):
-                self.stop()
-                self.setUp()
-                self.on_the_card(**holds)
-                connector = self.suite.apps["integration_openai"]
-                connector["request_timeout"] = "1200"  # an administrator's own
-                before = dict(connector)
-                self.boot(gpu)
-                self.assertEqual(
-                    connector,
-                    before | {"default_completion_model_id": threaded(PIN["model"])},
-                )
-                self.assertEqual(self.suite.pulls, [] if holds else [PIN["model"]])
-                # what a run asked before the change is still answered
-                self.assertIn(threaded(GPU_ONLY["model"]), self.suite.pulled)
-                ((_, message),) = self.suite.notified
-                self.assertIn(f"pasa a usar {PIN['name']}", message)
-                self.assertIn(GPU_ONLY["name"], message)
-                self.assertEqual("descargar" in message, not holds, message)
-                self.boot(gpu)
-                self.boot(nvidia(8))  # the card came back
-                self.assertEqual(self.connector_model(), threaded(PIN["model"]))
-                self.assertEqual(len(self.suite.notified), 1)
-                self.closed_and_upgraded()  # the step's next run
-                self.assertEqual(self.connector_model(), threaded(PIN["model"]))
-                self.assertEqual(
-                    set(self.suite.pulled),
-                    {PIN["model"], threaded(PIN["model"]), VECTORS["model"]},
-                )
-
-    def test_without_internet_the_old_model_stays_until_the_other_one_is_there_and_answers(
-        self,
-    ):
-        self.on_the_card()
-        self.suite.down = {"nextcloud"}  # the suite is still starting
-        self.suite.pull_failures = 2 * local_ai.PULL_TRIES
-        self.suite.mute = {threaded(PIN["model"])}
-        seen = []
-
-        def waits():
-            seen.append((self.connector_model(), len(self.suite.notified)))
-            if len(seen) == 3:
-                self.suite.down = set()
-            if self.suite.pulls and not self.suite.pull_failures:
-                self.suite.mute = set()
-
-        self.boot(waits=waits)
-        self.assertEqual({model for model, _ in seen}, {threaded(GPU_ONLY["model"])})
-        self.assertEqual([told for _, told in seen[:4]], [0, 0, 0, 1])
-        self.assertGreater(len(seen), 2 * local_ai.PULL_TRIES)
-        self.assertEqual(
-            self.suite.mute, set(), "it did not wait for the new one's answer"
-        )
-        self.assertEqual(self.connector_model(), threaded(PIN["model"]))
-        self.assertEqual(len(self.suite.notified), 1)
-
-    def test_a_notice_nextcloud_refuses_does_not_keep_ia_on_the_lost_card(self):
-        self.on_the_card()
-        with mock.patch.object(
-            self.suite, "notify", side_effect=provisionador.Unreachable("no")
-        ):
-            self.boot()
-        self.assertEqual(self.connector_model(), threaded(PIN["model"]))
-
-    def test_a_connector_an_admin_changes_during_the_download_stays_as_they_left_it(
-        self,
-    ):
-        for name, change in (
-            ("another Model", {"default_completion_model_id": threaded(E4B["model"])}),
-            ("another server's same tag", {"url": "https://otra.example/v1"}),
-            (
-                "another server",
-                {
-                    "url": "https://otra.example/v1",
-                    "default_completion_model_id": "otro",
-                },
-            ),
-        ):
-            with self.subTest(name):
-                self.stop()
-                self.setUp()
-                self.on_the_card()
-                connector = self.suite.apps["integration_openai"]
-                left, pull = connector | change, self.suite.pull
-
-                def changed(*args, pull=pull, connector=connector, change=change):
-                    pull(*args)
-                    connector.update(change)
-
-                self.suite.pull = changed
-                self.boot()
-                self.assertEqual(self.suite.pulls, [PIN["model"]])
-                self.assertEqual(connector, left)
-
-    def test_a_suite_that_goes_down_at_the_notice_tells_the_administrators_once_it_is_back(
-        self,
-    ):
-        self.on_the_card()
-        notify = self.suite.notify
-
-        def goes_down(*args):
-            self.suite.notify = notify
-            self.suite.down = {"nextcloud"}
-            notify(*args)
-
-        self.suite.notify = goes_down
-        self.boot(waits=lambda: self.suite.down.clear())
-        self.assertEqual(self.connector_model(), threaded(PIN["model"]))
-        ((_, message),) = self.suite.notified
-        self.assertNotIn("descargar", message)  # it is there by then
-
-    def test_a_boot_changes_no_model_but_one_that_only_a_lost_card_held(self):
-        def elsewhere():
-            self.suite.apps["integration_openai"]["url"] = "https://otra.example/v1"
-
-        def no_model():
-            self.admin_picks("")
-
-        def turned_off():
-            self.suite.switch_ollama(None)
-
-        def off_the_list():
-            self.admin_picks(threaded("otro:7b"))
-            self.suite.pulled["otro:7b"] = "sha256:" + "7" * 64
-            self.suite.model_needs["otro:7b"] = 7
-
-        for name, model, gpu, change in (
-            ("the processor runs it", E4B, None, lambda: None),
-            ("the processor runs it, off the list", E4B, None, off_the_list),
-            ("the card is there", GPU_ONLY, nvidia(8), lambda: None),
-            ("the connector is not on this server", GPU_ONLY, None, elsewhere),
-            ("the connector names no Model", GPU_ONLY, None, no_model),
-            ("«IA» is off", GPU_ONLY, None, turned_off),
-        ):
-            with self.subTest(name):
-                self.stop()
-                self.setUp()
-                self.suite.found_gpu = nvidia(8)
-                self.on(memory_gib=16, model=model["model"])
-                change()
-                before, held = json.dumps(self.suite.apps), dict(self.suite.pulled)
-                self.boot(gpu)
-                self.assertEqual(json.dumps(self.suite.apps), before)
-                self.assertEqual(self.suite.pulled, held)
-                self.assertEqual(self.suite.notified, [])
-
     def test_an_engine_that_does_not_answer_the_end_check_is_said_so(self):
-        self.on(memory_gib=16)
         check = local_ai.check
 
         def silent(context):
@@ -7198,10 +6684,11 @@ class LocalAI(UpgradeTest):
             ):
                 return check(context)
 
-        self.assertEqual(self.close()[0], 200)
-        self.stop()
+        self.suite.machine.update(memory_gib=16)
+        self.claim()
+        self.browser.request("POST", "/api/ai", {"on": True})
         with mock.patch.object(local_ai, "check", silent):
-            self.upgrading()
+            self.install()
             reason = self.steps(self.until("failed"))["IA"][1]
         self.assertEqual(reason, local_ai.SILENT)
 
@@ -7219,7 +6706,7 @@ class LocalAI(UpgradeTest):
     ):
         self.on(memory_gib=16, model=E4B["model"])
         self.admin_picks("otro:1b")
-        install = self.closed_and_upgraded()
+        install = self.again()
         self.assertEqual(self.connector_model(), threaded(PIN["model"]))
         self.assertIn(
             local_ai.GIVEN_WAY.format("otro:1b", PIN["model"]), self.texts(install)
@@ -7263,30 +6750,12 @@ class LocalAI(UpgradeTest):
         running = {(c["id"], c["state"]) for c in self.suite.containers()}
         self.assertIn(("nextcloud-aio-ollama", "running"), running)
         # A GPU server preselects E2B too: the pin pulled, then the model built from it with the CPUs the suite may
-        # run on as its thread count, which the connector points at: the engine's runner counts every CPU it can see
-        # unless the model says how many.
-        self.assertEqual(
-            (self.suite.pulls, self.suite.derives),
-            ([PIN["model"], VECTORS["model"]], [(PIN["model"], 2)]),
-        )
+        # run on as its thread count, which the connector points at.
+        self.assertEqual(self.suite.pulls, [PIN["model"], VECTORS["model"]])
         self.assertEqual(self.suite.pulled[PIN["model"]], PIN["digest"])
         self.assertIn(threaded(PIN["model"]), self.suite.pulled)
-        self.assertEqual(
-            self.suite.apps["integration_openai"],
-            {
-                "enabled": "yes",
-                "url": "http://nextcloud-aio-ollama:11434/v1",
-                "default_completion_model_id": threaded(PIN["model"]),
-                "chat_endpoint_enabled": "1",
-                "request_timeout": "900",
-                "max_tokens": "1000",
-                "llm_extra_params": '{"reasoning_effort": "none"}',
-                "stt_url": f"http://{SPEECH}:8000/v1",
-                "default_stt_model_id": local_ai.SPEECH_MODEL,
-            },
-        )
-        # «IA» installs after the connector, which the suite app's steps install, from the image's code, with the Cargo list in its app
-        # config, ia#12's contract: the suite's Cargo groups' ids.
+        self.assertEqual(self.connector_model(), threaded(PIN["model"]))
+        # «IA» installs after the connector, which the suite app's steps install, from the image's code.
         self.assertEqual(
             "Conector de la IA",
             json.loads(self.suite.apps["aps_suite"]["apps"])["integration_openai"],
@@ -7296,19 +6765,6 @@ class LocalAI(UpgradeTest):
             self.suite.commands.index(("app:enable", IA_APP)),
         )
         self.assertEqual(self.suite.apps[IA_APP]["enabled"], "yes")
-        self.assertEqual(self.suite.apps[IA_APP]["cargos"], sorted(teams.ROLES))
-        self.assertEqual(self.suite.apps[IA_APP]["preselected_model"], PIN["model"])
-        self.assertIn("role-jefe-farmacia", self.suite.apps[IA_APP]["cargos"])
-        self.assertIn(
-            (
-                "config:app:set",
-                IA_APP,
-                "cargos",
-                "--type=array",
-                f"--value={json.dumps(sorted(teams.ROLES))}",
-            ),
-            self.suite.commands,
-        )
         # The log the install closes «IA»'s part with names the Model and that speech runs.
         self.assertIn(local_ai.READY.format(PIN["model"]), self.texts(install))
         self.assertTrue(self.browser.get("/api/state")[1]["ai"]["chosen"])
@@ -7332,7 +6788,7 @@ class LocalAI(UpgradeTest):
             },
         )
         self.assertEqual(self.suite.speech, {"memory_gib": local_ai.SPEECH_CAP_GIB})
-        self.assertEqual(self.suite.derives, [(PIN["model"], 6)])
+        self.assertEqual(self.handed()[-1]["cpus"], 6)
         self.assertEqual(
             self.suite.apps["integration_openai"]["default_completion_model_id"],
             threaded(PIN["model"]),
@@ -7348,21 +6804,7 @@ class LocalAI(UpgradeTest):
             (SPEECH, "running"),
             {(c["id"], c["state"]) for c in self.suite.containers()},
         )
-        # The connector's speech address, its audio-to-text provider's own, and the model's name.
-        self.assertEqual(
-            self.suite.apps["integration_openai"],
-            {
-                "enabled": "yes",
-                "url": "http://nextcloud-aio-ollama:11434/v1",
-                "default_completion_model_id": threaded(PIN["model"]),
-                "chat_endpoint_enabled": "1",
-                "request_timeout": "900",
-                "max_tokens": "1000",
-                "llm_extra_params": '{"reasoning_effort": "none"}',
-                "stt_url": f"http://{SPEECH}:8000/v1",
-                "default_stt_model_id": local_ai.SPEECH_MODEL,
-            },
-        )
+        self.assertEqual(self.connector_model(), threaded(PIN["model"]))
 
     def test_below_the_speech_models_floor_it_is_skipped_with_the_reason_and_the_connector_has_no_speech_address(
         self,
@@ -7371,19 +6813,8 @@ class LocalAI(UpgradeTest):
         self.assertEqual(self.steps(install)["IA"], ("green", None))
         self.assertFalse(self.suite.speech)
         self.assertNotIn(SPEECH, {c["id"] for c in self.suite.containers()})
-        # The AI still works: Ollama and the connector are on, without the speech address.
-        self.assertEqual(
-            self.suite.apps["integration_openai"],
-            {
-                "enabled": "yes",
-                "url": "http://nextcloud-aio-ollama:11434/v1",
-                "default_completion_model_id": threaded(PIN["model"]),
-                "chat_endpoint_enabled": "1",
-                "request_timeout": "900",
-                "max_tokens": "1000",
-                "llm_extra_params": '{"reasoning_effort": "none"}',
-            },
-        )
+        # The AI still works: Ollama and the connector are on.
+        self.assertEqual(self.connector_model(), threaded(PIN["model"]))
         self.assertIn(
             local_ai.NO_SPEECH.format(
                 local_ai.SPEECH_MEMORY_GIB - 1, local_ai.SPEECH_MEMORY_GIB
@@ -7400,11 +6831,8 @@ class LocalAI(UpgradeTest):
         }
 
     def assertReads(self):
-        """Both of the reader's containers run and «IA» holds the address of the one that answers."""
+        """Both of the reader's containers run."""
         self.assertEqual(self.reader(), {READER: "running", READER_PARSER: "running"})
-        self.assertEqual(
-            self.suite.apps[IA_APP]["reader_url"], f"http://{READER}:8000/"
-        )
 
     def test_the_reader_runs_wherever_ia_does_and_leaves_with_it(self):
         self.on(memory_gib=local_ai.MINIMUM_SERVER_GIB)
@@ -7509,7 +6937,7 @@ class LocalAI(UpgradeTest):
         self,
     ):
         self.on(memory_gib=16)
-        cargos = self.suite.apps[IA_APP]["cargos"]
+        held = self.suite.apps[IA_APP]["engine_url"]
         status, body = self.browser.request("POST", "/api/ai", {"on": False})
         self.assertEqual((status, body["ai"]["chosen"]), (200, False), body)
         install = self.until("done")
@@ -7517,7 +6945,8 @@ class LocalAI(UpgradeTest):
         self.assertEqual(self.suite.apps["integration_openai"]["enabled"], "no")
         # The app is disabled, its data kept.
         self.assertEqual(self.suite.apps[IA_APP]["enabled"], "no")
-        self.assertEqual(self.suite.apps[IA_APP]["cargos"], cargos)
+        self.assertEqual(self.suite.apps[IA_APP]["engine_url"], held)
+        self.assertEqual(self.suite.apps["aps_suite"]["ia"], "")
         self.assertIsNone(self.suite.ollama)
         self.assertFalse(self.suite.speech)
         listed = {c["id"] for c in self.suite.containers()}
@@ -7532,72 +6961,6 @@ class LocalAI(UpgradeTest):
             "the model in the kept volume was pulled again",
         )
         self.assertTrue(self.suite.speech)
-
-    def test_an_upgrade_runs_it_again_idempotently_and_keeps_the_pins_the_settings_and_the_cargo_list(
-        self,
-    ):
-        self.suite.found_gpu = amd(4)
-        self.on(memory_gib=12)
-        before = len(self.suite.commands)
-        install = self.closed_and_upgraded()
-        self.assertEqual(self.steps(install)["IA"], ("green", None))
-        self.assertNotIn(
-            ("app:enable", "integration_openai"),
-            self.suite.commands[before:],
-            "the upgrade enabled the connector Nextcloud kept enabled again",
-        )
-        self.assertNotIn(
-            ("app:enable", IA_APP),
-            self.suite.commands[before:],
-            "an upgrade leaves «IA», already enabled, as it is",
-        )
-        self.assertEqual(
-            self.suite.ollama,
-            {
-                "gpu": "amd",
-                "memory_gib": 12 - bootstrap_floors()["memory_gib"],
-                "loaded": 1,
-            },
-        )
-        self.assertReads()
-        self.assertEqual(
-            (self.suite.pulled[PIN["model"]], self.suite.pulls),
-            (PIN["digest"], [PIN["model"]]),
-        )
-        self.assertIn(
-            threaded(PIN["model"]),
-            self.suite.pulled,
-            "the upgrade rebuilt the model with this server's CPUs as its thread count",
-        )
-        self.assertEqual(
-            (
-                self.suite.apps["integration_openai"]["default_completion_model_id"],
-                self.suite.apps["integration_openai"]["request_timeout"],
-                self.suite.apps[IA_APP]["cargos"],
-            ),
-            (threaded(PIN["model"]), "900", sorted(teams.ROLES)),
-        )
-        # The upgrade applies the Speech model's rule again: skipped below its floor, with the reason.
-        self.assertFalse(self.suite.speech)
-        self.assertIn(
-            local_ai.NO_SPEECH.format(12, local_ai.SPEECH_MEMORY_GIB),
-            self.texts(install),
-        )
-        # The row is the record: the choice the operator made is the wizard's state, which the upgrade keeps.
-        self.assertTrue(self.browser.get("/api/state")[1]["ai"]["chosen"])
-
-    def test_an_upgrade_runs_the_speech_model_again_under_the_same_rule(self):
-        self.on(memory_gib=16)
-        install = self.closed_and_upgraded()
-        self.assertEqual(self.steps(install)["IA"], ("green", None))
-        self.assertTrue(self.suite.speech)
-        self.assertIn(
-            (SPEECH, "running"),
-            {(c["id"], c["state"]) for c in self.suite.containers()},
-        )
-        self.assertEqual(
-            self.suite.apps["integration_openai"]["stt_url"], f"http://{SPEECH}:8000/v1"
-        )
 
     def test_the_end_of_install_check_finds_the_speech_model_stopped_and_reintentar_starts_it_again(
         self,
@@ -7645,144 +7008,6 @@ class LocalAI(UpgradeTest):
         self.until("done")
         self.assertFalse(self.suite.speech)
 
-    def test_an_upgrade_at_the_minimum_installs_ia_from_a_v1_1_0_server_and_records_the_choice(
-        self,
-    ):
-        """A v1.1.0 server with the AI on, at «IA»'s minimum server, as run.sh's upgrade path installs it: the
-        upgrade's step installs «IA»'s app — at its App release, with the connector's tuning and the Cargo list —
-        under the choice the wizard's state already holds: v1.1.0 offered no row to tick, and the row the upgrade
-        runs with is the operator's own, so every installed app stays a default or a chosen one."""
-        self.suite.found_gpu = amd(4)
-        self.on(memory_gib=local_ai.MINIMUM_SERVER_GIB)
-        self.assertEqual(self.close()[0], 200)
-        self.stop()
-        # v1.1.0 left the server with the AI on and none of what this release's «IA» adds — the app, the tuning,
-        # the Cargo list were not there to keep — so the fake suite is set to what v1.1.0 left, as the ruling's
-        # server stands at the upgrade, this time at the minimum.
-        del self.suite.apps[local_ai.IA]
-        for key in ("request_timeout", "max_tokens", "llm_extra_params"):
-            self.suite.apps[local_ai.APP].pop(key)
-        self.assertEqual(self.upgrade(), 0)
-        self.start()
-        self.browser = self.operator()
-        install = self.until("done")
-        self.assertEqual(self.steps(install)["IA"], ("green", None))
-        self.assertIn(IA_APP, self.enabled())
-        self.assertEqual(
-            self.suite.apps[local_ai.APP],
-            {
-                "enabled": "yes",
-                "url": "http://nextcloud-aio-ollama:11434/v1",
-                "default_completion_model_id": threaded(PIN["model"]),
-                "chat_endpoint_enabled": "1",
-                "request_timeout": "900",
-                "max_tokens": "1000",
-                "llm_extra_params": '{"reasoning_effort": "none"}',
-            },
-        )
-        self.assertEqual(self.suite.apps[IA_APP]["cargos"], sorted(teams.ROLES))
-        # The row is the record: the choice the operator made is the wizard's state, which the upgrade keeps.
-        self.assertTrue(self.browser.get("/api/state")[1]["ai"]["chosen"])
-
-    def test_an_upgrade_below_the_minimum_server_keeps_the_engine_as_v1_1_0_left_it_and_says_why(
-        self,
-    ):
-        """The owner's ruling of 2026-11-19: a server v1.1.0 left with the AI on, below the minimum server «IA»
-        needs, keeps the engine through the upgrade exactly as v1.1.0 ran it — the suite's own floor and cap, the
-        pinned model, the connector — installs no «IA» piece, and the summary the operator reads says why, naming
-        the minimum."""
-        self.suite.found_gpu = amd(4)
-        self.on(memory_gib=local_ai.MINIMUM_SERVER_GIB)
-        self.assertEqual(self.close()[0], 200)
-        self.stop()
-        # v1.1.0 left the server with the AI on and none of what this release's «IA» adds — the app, the tuning,
-        # the Cargo list were not there to keep — so the fake suite is set to what v1.1.0 left, and the memory cut
-        # below the minimum, as the ruling's server stands at the upgrade.
-        del self.suite.apps[local_ai.IA]
-        for key in ("request_timeout", "max_tokens", "llm_extra_params"):
-            self.suite.apps[local_ai.APP].pop(key)
-        self.suite.machine.update(memory_gib=10)
-        # A GPU that holds the biggest Model changes nothing below the minimum: E2B stays.
-        self.suite.found_gpu = nvidia(24)
-        self.assertEqual(self.upgrade(), 0)
-        self.start()
-        self.browser = self.operator()
-        install = self.until("done")
-        self.assertEqual(self.steps(install)["IA"], ("green", None))
-        self.assertEqual(
-            self.suite.ollama,
-            {
-                "gpu": "nvidia",
-                "memory_gib": 10 - bootstrap_floors()["memory_gib"],
-                "loaded": 1,
-            },
-        )
-        self.assertEqual(
-            (self.suite.pulled[PIN["model"]], self.suite.pulls),
-            (PIN["digest"], [PIN["model"]]),
-        )
-        self.assertEqual(
-            self.suite.apps["integration_openai"],
-            {
-                "enabled": "yes",
-                "url": "http://nextcloud-aio-ollama:11434/v1",
-                "default_completion_model_id": PIN["model"],
-                "chat_endpoint_enabled": "1",
-            },
-        )
-        self.assertNotIn("ia", self.suite.apps)
-        # The row stays ticked — the engine the upgrade kept is the previous release's — while the app is not
-        # installed: the v1.1.0-keep is the one state where the choice is on without the app.
-        self.assertTrue(self.browser.get("/api/state")[1]["ai"]["chosen"])
-        note = (
-            "El servidor tiene 10 GiB de memoria y «IA» necesita al menos 12 GiB: la actualización mantiene el motor "
-            "tal como la versión anterior lo dejó y no instala la aplicación «IA»."
-        )
-        self.assertEqual(self.browser.get("/api/state")[1]["ai"]["note"], note)
-        self.assertIn(note, self.texts(install))
-
-    def test_an_upgrade_below_the_suite_s_own_floor_refuses_as_v1_1_0_did_and_shows_no_note(
-        self,
-    ):
-        """A v1.1.0 server whose memory was cut to the suite's own floor after the AI went green: the upgrade's
-        step refuses there, as v1.1.0's own refusal below its floor, with the step's below-minimum reason, and the
-        summary under the choice carries no note, for the owner's ruling covers servers between the floor and the
-        minimum alone."""
-        floor = bootstrap_floors()["memory_gib"]
-        self.suite.found_gpu = amd(4)
-        self.on(memory_gib=local_ai.MINIMUM_SERVER_GIB)
-        self.assertEqual(self.close()[0], 200)
-        self.stop()
-        self.suite.machine.update(memory_gib=floor)
-        self.assertEqual(self.upgrade(), 0)
-        self.start()
-        self.browser = self.operator()
-        status, reason = self.steps(self.until("failed"))["IA"]
-        self.assertEqual(status, "failed")
-        self.assertEqual(reason, local_ai.BELOW_MINIMUM)
-        self.assertNotIn("note", self.browser.get("/api/state")[1]["ai"])
-
-    def test_an_upgrade_of_a_server_that_left_the_ai_off_installs_no_ai_piece(self):
-        """A v1.1.0 server with the AI off, below the minimum or above it, gets no AI piece from the upgrade: no
-        container, no volume, no model pull, no connector, no «IA»."""
-        self.claim()
-        self.install()
-        self.until("done")
-        self.assertEqual(self.close()[0], 200)
-        self.stop()
-        self.assertEqual(self.upgrade(), 0)
-        self.start()
-        self.browser = self.operator()
-        install = self.until("done")
-        self.assertEqual(self.steps(install)["IA"], ("green", None))
-        self.assertEqual(
-            (self.suite.ollama, self.suite.pulls, self.suite.volumes), (None, [], set())
-        )
-        self.assertNotIn("ia", self.suite.apps)
-        self.assertNotEqual(
-            self.suite.apps.get("integration_openai", {}).get("enabled"), "yes"
-        )
-
     def test_a_tag_the_registry_moved_off_the_pinned_digest_is_refused_and_no_provider_points_at_it(
         self,
     ):
@@ -7827,10 +7052,10 @@ class LocalAI(UpgradeTest):
         self.install()
         self.assertEqual(self.steps(self.until("done"))["IA"], ("green", None))
 
-    def test_ia_without_its_app_in_the_image_names_it_in_red_and_sets_no_cargo_list(
+    def test_ia_without_its_app_in_the_image_names_it_in_red_and_hands_no_choice_over(
         self,
     ):
-        """A server whose image lacks «IA»'s app: the step names it in red and writes no Cargo list, while the connector
+        """A server whose image lacks «IA»'s app: the step names it in red and hands no choice over, while the engine
         and the Model answer."""
         self.suite.store.discard(local_ai.IA)
         self.suite.machine.update(memory_gib=16)
@@ -7845,12 +7070,12 @@ class LocalAI(UpgradeTest):
             {(c["id"], c["state"]) for c in self.suite.containers()},
         )
         self.assertEqual(self.suite.apps["integration_openai"]["enabled"], "yes")
-        self.assertNotIn("cargos", self.suite.apps.get(IA_APP, {}))
+        self.assertEqual(self.handed(), [])
 
     def test_the_install_gives_ia_its_teams_and_the_cargos_that_manage_dirección_and_subdirección(
         self,
     ):
-        """«IA»'s app config lists each declared team with its folder and jefatura, plus Dirección and Subdirección
+        """The choice handed over lists each declared team with its folder and jefatura, plus Dirección and Subdirección
         once each as equipos, and the two cargo groups that manage them."""
         self.claim()
         self.browser.request(
@@ -7884,14 +7109,14 @@ class LocalAI(UpgradeTest):
             ),
         ]
         self.assertEqual(
-            self.suite.apps[IA_APP]["escriba_teams"],
+            self.handed()[-1]["escriba_teams"],
             [
                 dict(zip(("id", "kind", "name", "folder", "jefatura"), row))
                 for row in listed
             ],
         )
         self.assertEqual(
-            self.suite.apps[IA_APP]["escriba_managers"],
+            self.handed()[-1]["escriba_managers"],
             ["role-director-cesfam", "role-subdirector-jefe-tecnico"],
         )
 
@@ -7899,7 +7124,7 @@ class LocalAI(UpgradeTest):
         """The commands that delegated «IA»'s administration, in the order the suite ran them."""
         return [c for c in self.suite.commands if c[0] == "admin-delegation:add"]
 
-    def test_the_jefaturas_administer_ia_once_after_an_install_a_rerun_and_an_upgrade(
+    def test_the_jefaturas_administer_ia_once_after_an_install_and_a_rerun(
         self,
     ):
         self.suite.machine.update(memory_gib=16)
@@ -7916,19 +7141,6 @@ class LocalAI(UpgradeTest):
         self.suite.down = set()
         self.install()
         self.until("done")
-        self.assertEqual(self.delegations(), once)
-        # «Listo» closes once its sheet was downloaded (#411)
-        self.browser.request("POST", "/api/sheet", {})
-        self.assertEqual(self.browser.request("POST", "/api/close", {})[0], 200)
-        self.stop()
-        checked = len(self.suite.commands)
-        self.assertEqual(self.upgrade(), 0)
-        self.start()  # the Provisionador resumes the install by itself
-        self.browser = self.operator()
-        self.until("done")
-        self.assertIn(
-            ("admin-delegation:show", "--output=json"), self.suite.commands[checked:]
-        )
         self.assertEqual(self.delegations(), once)
 
     def test_a_missing_delegation_turns_the_check_red_and_reintentar_gives_it_again(
@@ -7953,54 +7165,6 @@ class LocalAI(UpgradeTest):
             self.suite.delegated,
             {local_ai.ADMINISTRATION: ["informatica", "cat-jefaturas"]},
         )
-
-    def test_a_teams_list_out_of_step_turns_the_check_red_and_reintentar_writes_it_again(
-        self,
-    ):
-        """The end-of-install check holds each key of «IA»'s app config in step, like the Cargo list."""
-        self.suite.machine.update(memory_gib=16)
-        self.claim()
-        self.suite.down = {"address"}  # another step stops the install
-        self.browser.request(
-            "POST", "/api/teams", {"sectors": ["Norte"], "programs": [], "unidades": []}
-        )
-        self.browser.request("POST", "/api/ai", {"on": True})
-        self.install()
-        self.assertEqual(self.steps(self.until("failed"))["IA"], ("green", None))
-        keys = ("escriba_teams", "escriba_managers", "gpu_vendor")
-        right = {key: self.suite.apps[IA_APP][key] for key in keys}
-        for key in keys:
-            self.suite.apps[IA_APP][key] = []
-        self.suite.down = set()
-        self.install()
-        status, reason = self.steps(self.until("failed"))["IA"]
-        self.assertEqual(status, "failed")
-        for key in keys:
-            self.assertIn(f"{IA_APP}.{key}", reason)
-        self.install()
-        self.until("done")
-        self.assertEqual({key: self.suite.apps[IA_APP][key] for key in keys}, right)
-
-    def test_a_cargo_list_out_of_step_turns_the_check_red_and_reintentar_writes_it_again(
-        self,
-    ):
-        """The end-of-install check holds the Cargo list in step with the suite's Cargo groups, and a rerun writes it
-        again."""
-        self.suite.machine.update(memory_gib=16)
-        self.claim()
-        self.suite.down = {"address"}  # another step stops the install
-        self.browser.request("POST", "/api/ai", {"on": True})
-        self.install()
-        self.assertEqual(self.steps(self.until("failed"))["IA"], ("green", None))
-        self.suite.apps[IA_APP]["cargos"] = ["role-ajena"]
-        self.suite.down = set()
-        self.install()
-        status, reason = self.steps(self.until("failed"))["IA"]
-        self.assertEqual(status, "failed")
-        self.assertIn(f"{IA_APP}.{'cargos'}", reason)
-        self.install()
-        self.until("done")
-        self.assertEqual(self.suite.apps[IA_APP]["cargos"], sorted(teams.ROLES))
 
     def test_a_choice_that_is_not_on_or_off_or_one_made_while_installing_is_refused_and_changes_nothing(
         self,

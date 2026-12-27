@@ -355,9 +355,7 @@ class Provisionador(page.Page):
         it, whether the Speech model will run and why, all before «Instalar» — and the Models the fit rule allows,
         each with its name and download size and, with a GPU, every one but E2B with the note that it is untested on
         one, and the Model in use when it is none of them, with no download size:
-        the one `marked` answers is marked, so the Operator can pick another fitting one; while an upgrade runs on a
-        server between the suite's own floor and the minimum «IA» needs, why the upgrade keeps the engine as it is and
-        installs no app — the summary's line under the choice."""
+        the one `marked` answers is marked, so the Operator can pick another fitting one."""
         hardware = self.suite.hardware()
         gpu = self.suite.gpu()
         shown = {
@@ -401,16 +399,6 @@ class Provisionador(page.Page):
                 )
         else:
             shown["reason"] = local_ai.TOO_SMALL
-        if (
-            shown["chosen"]
-            and upgrading(state)
-            and local_ai.SUITE_MEMORY_GIB
-            < hardware["memory_gib"]
-            < local_ai.MINIMUM_SERVER_GIB
-        ):
-            shown["note"] = local_ai.BELOW.format(
-                hardware["memory_gib"], local_ai.MINIMUM_SERVER_GIB
-            )
         return shown
 
     def get_state(self, query, body):
@@ -1290,12 +1278,9 @@ def release(state, suite):
 def fit_model(suite, retry=60):
     """At the server's boot, «IA» is left with a Model this server can run (steps/local_ai.py): asked again every
     `retry` seconds, with no limit, while the suite starts, is down or has no internet for a download."""
-    context = SimpleNamespace(
-        suite=suite, log=lambda text: print(text, flush=True), told=False
-    )
     while True:
         try:
-            local_ai.fit_model(context)
+            local_ai.fit_model(suite)
             return 0
         except Unreachable as outage:
             print(outage, file=sys.stderr)

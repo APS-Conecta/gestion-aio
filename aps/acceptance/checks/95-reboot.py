@@ -50,11 +50,14 @@ from browser import (
     provisionador_state,
     suite_name,
 )
-from steps.local_ai import APP, E2B, MINIMUM_SERVER_GIB, MODELS, REFITTED
+from steps.local_ai import APP, E2B, MINIMUM_SERVER_GIB, MODELS
 from suite import OLLAMA_API, threaded
 
 from command import answers_at, open_page, reboot, until
 
+REFITTED = (
+    "«IA» cambia de modelo"  # the notification's subject (aps/suite/lib/LocalAi.php)
+)
 USER, FILE = "prueba.reinicio", "reinicio.txt"
 BODY = b"Guardado antes de reiniciar el servidor.\n"
 RECORDINGS = "ia-grabaciones"  # «IA»'s Recordings account, whose home the backup skips

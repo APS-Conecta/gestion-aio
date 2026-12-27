@@ -112,7 +112,7 @@ RUN set -eux; \
 ARG SUITE_VERSION
 COPY --from=suite appinfo /usr/src/nextcloud/apps/aps_suite/appinfo
 COPY --from=suite lib /usr/src/nextcloud/apps/aps_suite/lib
-COPY --from=provisionador apps.json /usr/src/nextcloud/apps/aps_suite/lib/
+COPY --from=provisionador apps.json model.json /usr/src/nextcloud/apps/aps_suite/lib/
 COPY --from=suite templates /usr/src/nextcloud/apps/aps_suite/templates
 COPY --from=suite-page /suite/js /usr/src/nextcloud/apps/aps_suite/js
 RUN set -eux; \

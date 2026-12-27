@@ -86,7 +86,9 @@ Dashboard is off until an administrator changes it. The weekly digest's step (`0
 after it, on a server with «IA»: «IA» makes its preset Bulletin, «Resumen del establecimiento», which the Jefaturas edit
 and may delete for good. The theme step (`0012-theme`) runs every time too: it sets the brand
 again, in the colours of the release's brand token file, and writes the establishment's name into the theme from its own
-setting `establishment_name`, which is `centre_short_name` until an administrator changes it. A server whose install
+setting `establishment_name`, which is `centre_short_name` until an administrator changes it. «IA»'s step (`0021-ia`)
+runs every time, after an update from a job once the suite is up: it sets the connector to the engine and writes the
+«IA» contract, and changes the Model only when the server can no longer run it. A server whose install
 handed over no «Centro» or no `theming` keeps the settings, the groups, the team folders and the look it holds.
 
 **Release candidate** (candidata):
@@ -327,9 +329,9 @@ chosen, and shows it also when it is none of those.
 the language model the admin chose from the Model list — on «IA»'s admin page after «Listo», and before it the
 operator's pick on «Revisar», or the restored copy's; the preselected one while there is neither. The
 engine serves it under a tag the suite builds from the Model's pin on the server, with the CPUs the suite may run on as its
-thread count. A rerun or an upgrade keeps the Model the connector holds while the server can run it, also once the Model
+thread count. An upgrade keeps the Model the connector holds while the server can run it, also once the Model
 list no longer carries it. Only when the server cannot, or the engine no longer holds one that left the list, does the
-preselected one take its place, which the install log says: the old Model answers until the new one is downloaded and
+preselected one take its place, which the administrators are told: the old Model answers until the new one is downloaded and
 answers, and is deleted then. One fitted to the GPU alone also gives way when Ollama does not use the GPU, or it does
 not answer: to the Model in use when the processor can run it, also one off the Model list, and otherwise to E2B. At each
 boot the server applies the same rule to the Model in use: when only a graphics card it lost could hold it, E2B takes its
@@ -337,7 +339,7 @@ place, once downloaded and answering, and the administrators get one notificatio
 nothing: an admin picks the Model again on «IA»'s page.
 
 **«IA» contract** (contrato de «IA»):
-what the «IA» step writes into «IA»'s app config at every run, for «IA»'s admin page and Off-hours runs:
+what the Suite app's step (`0021-ia`) writes into «IA»'s app config at every run, for «IA»'s admin page and Off-hours runs:
 
 - `engine_url` (string): the engine's base address, `http://nextcloud-aio-ollama:11434/`; Ollama's API is under `api/`.
 - `reader_url` (string): the reader's base address, `http://nextcloud-aio-reader:8000/`.
@@ -355,8 +357,8 @@ what the «IA» step writes into «IA»'s app config at every run, for «IA»'s 
 - `off_list_model` (string): the tag of the Model in use when the Model list no longer carries it, which asks the admin
   for another; empty while it does. A switch on «IA»'s page leaves it until the next run: the notice stands only while
   the connector still holds that tag.
-- `backup_time` (string): the time of AIO's nightly backup, `HH:MM` UTC, as AIO holds it: written once the install
-  is done and, by the Suite app, each time an administrator moves the ventana nocturna.
+- `backup_time` (string): the time of AIO's nightly backup, `HH:MM` UTC, as AIO holds it: written at
+  every run and each time an administrator moves the ventana nocturna.
 
 The connector's `default_completion_model_id` holds the Model in use: its tag, or its tag with `-aps`, the one the suite
 builds with this server's CPUs as its thread count.

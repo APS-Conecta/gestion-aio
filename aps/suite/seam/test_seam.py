@@ -742,7 +742,6 @@ class SuiteSeam(Seam):
                 "0001-timezone",
                 "0002-jobs",
                 "0003-menu",
-                "0004-office",
                 "0006-locale",
                 "0007-certificates",
                 "0009-establishment",
@@ -922,7 +921,7 @@ class SuiteSeam(Seam):
         self.occ("aps_suite:steps")
         self.occ("config:app:delete", "eurooffice", "sameTab")
         self.occ("config:app:set", "eurooffice", "sameTab", "--type=boolean", "--value=false")  # fmt: skip
-        self.release("0006-office", sets="$s->app('eurooffice', 'sameTab', 'true')")
+        self.release()
         self.assertEqual("true", self.eurooffice("sameTab"))
         self.assertEqual("success", self.warning()[0])
 
@@ -1018,7 +1017,7 @@ class SuiteSeam(Seam):
             )
             self.assertEqual(
                 [
-                    *sorted({**MOVED, "0007-certificates": {}}),
+                    *sorted({*MOVED, "0007-certificates"} - {"0004-office"}),
                     SESSIONS_STEP,
                     "0014-startup-apps",
                     FOLDERS_STEP,

@@ -54,9 +54,16 @@ class Settings {
 		$this->keep($key, $this->config->getSystemValue($key), $value, fn () => $this->config->setSystemValue($key, $value));
 	}
 
-	/** An app's setting (Nextcloud's own are the app «core»). */
+	/**
+	 * An app's setting (Nextcloud's own are the app «core»). One the app stored with a type of its own goes back to
+	 * $value: an app's page stores all of its settings so, and Nextcloud neither reads nor writes them as text.
+	 */
 	public function app(string $app, string $key, string $value): void {
-		$this->keep("$app/$key", $this->appConfig->getValueString($app, $key), $value, fn () => $this->appConfig->setValueString($app, $key, $value));
+		$typed = $this->appConfig->hasKey($app, $key, null) && !in_array($this->appConfig->getValueType($app, $key), [IAppConfig::VALUE_MIXED, IAppConfig::VALUE_STRING], true);
+		if ($typed) {
+			$this->appConfig->deleteKey($app, $key);
+		}
+		$this->keep("$app/$key", $typed ? null : $this->appConfig->getValueString($app, $key, lazy: true), $value, fn () => $this->appConfig->setValueString($app, $key, $value));
 	}
 
 	/** The group $id, made when it is missing, and its display name. */

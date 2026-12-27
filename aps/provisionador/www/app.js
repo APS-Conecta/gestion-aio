@@ -918,9 +918,6 @@ async function revisar() {
 		if (state.ai.speech) {
 			ai.append(element('p', state.ai.speech.reason))
 		} // whether the Speech model will run, and why, before «Instalar»
-		if (state.ai.note) {
-			ai.append(element('p', state.ai.note))
-		} // an upgrade on a server below «IA»'s minimum
 		$('ai').replaceChildren(ai)
 		follow(state, false)
 		const storage = await api('GET', '/api/storage')

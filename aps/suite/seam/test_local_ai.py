@@ -38,7 +38,7 @@ class Ollama:
     changes something, or loads a model, as (what, model). `card` is how much of a loaded model a card holds."""
 
     def __init__(self):
-        self.models, self.asked, self.loaded, self.card = {}, [], None, 0
+        self.models, self.asked, self.loaded, self.card = {}, [], None, 1
         self.registry = {m["model"]: m for m in (E2B, E4B, QWEN, G12B, VECTORS)}
         self.refuses, self.meanwhile = (), None
 
@@ -255,7 +255,7 @@ class LocalAiSeam(test_seam.Seam):
         self.assert_uses(E2B)
         self.assertIn(old, self.engine.models)
         self.assertEqual(1, len(self.told()))
-        self.assertIn(old, self.told()[0])
+        self.assertIn(G12B["name"], self.told()[0])
         self.engine.asked.clear()
         self.assertEqual("", self.an_update())
         self.assertIn(old, self.engine.models)
@@ -312,6 +312,7 @@ class LocalAiSeam(test_seam.Seam):
         the preselected one. What the card holds in part stays."""
         self.installed(E4B, gpu_room=8, gpu_vendor="nvidia")
         self.engine.hold(QWEN)
+        self.engine.card = 0
         card = {"gpu_room": 8, "gpu_vendor": "nvidia"}
         self.assertEqual("", self.steps(model=QWEN["model"], **card))
         self.assert_uses(E4B)
