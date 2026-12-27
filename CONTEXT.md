@@ -183,6 +183,14 @@ only root reads, LEEME.txt, which says what each thing is, and the report, infor
 and files and backups on different disks get a folder on each. No installation looks there.
 _Avoid_: backup, for only what is in `copias` is one.
 
+**Installed record** (registro de lo instalado):
+What the one command added to the server and whether Docker was there, for whoever removes the suite. It is
+`/var/lib/aps-conecta/installed`, which only root reads, with one `<name>=<state>` per line. `docker=added`: the one
+command installed Docker, from Docker's own packages; `docker=present`: Docker was there. `python3=added`,
+`openssl=added` and `qrencode=added` name each other package it added; one that was there has no line. Each line is
+written just before its package is installed, and taken back if that fails; an Upgrade and a rerun keep it. A server
+without the file was installed by a release that kept no record, and nobody can know what that one added.
+
 **Safety copy** (copia hecha antes de volver):
 What the Repair command saves of the suite's data as a failed Upgrade left it, just before it goes back, beside the
 nights' backups and under a name of its own (`…-before-going-back`), so neither AIO nor the wizard offers it. The server
