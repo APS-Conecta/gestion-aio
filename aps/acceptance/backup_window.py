@@ -17,7 +17,9 @@ from steps.backups import BACKUP_TIME, BACKUP_WINDOW_END
 # December 2026, before 94-disk, whose one more night takes 3 to 5, and 92-maintenance's two nights without Nextcloud,
 # about 20: 80. Then 18-go-back, with the night that fails and the night after, 45 at most by estimate (#422).
 SPAN_MINUTES = 125
-PART_MINUTES = 75  # one half of the checks or a restore, a machine each: 56 at most by run 51886366698's times (#591)
+# One share of the checks, a restore or an uninstall, a machine each: 45 at most by estimate, from the times of the
+# checks in runs 52066233191, 52074348334, 52083257035 and 52089234228 (#698).
+PART_MINUTES = 55
 DAY = 24 * 60
 
 

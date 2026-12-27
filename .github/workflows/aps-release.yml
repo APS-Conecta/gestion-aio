@@ -16,12 +16,13 @@
 #   curl -fsSL https://github.com/APS-Conecta/gestion-aio/releases/latest/download/install.sh | sudo bash
 # The same job then moves the mastercontainer's stable channel to the release, and AIO's nightly job moves every server
 # that follows it; no other job moves stable. Only the nightly test build's move-ci job moves ci, once every check of that
-# build passed. A candidate that did not pass is withdrawn with its tag.
+# build passed. A night whose tree a build of the last seven days already passed on tests nothing and names that run; its
+# move-ci-passed job moves ci to that build. A candidate that did not pass is withdrawn with its tag.
 # Any other pull request runs the quick checks alone, the images' build and the Speech model and reader images': it publishes no
 # pre-release and takes no turn on the name service's CI deployment. Reviewed pull requests are tested as a group: a
 # branch group/<n> with the reviewed heads merged in order, one pull request for it and, once it is green, each member
 # merged in the same order and the group's pull request closed without merging.
-# A test build's clean-machine acceptance is two machines, with half of the checks each; a release's is one machine with both halves.
+# A test build's clean-machine acceptance is a machine for each share of the checks (aps/acceptance/run.sh, SHARES); a release's is one machine with them all.
 # aps/gates/release.py holds this workflow to these rules.
 name: APS release
 
@@ -79,8 +80,31 @@ env:
   READER: ghcr.io/aps-conecta/gestion-reader
 
 jobs:
+  already-passed:
+    name: Whether a build of this tree already passed every check
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      actions: read # the runs of the last days
+    outputs:
+      tag: ${{ steps.passed.outputs.tag }}
+    steps: # the nightly run's alone: any other finds nothing here, and tests
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: github.event_name == 'schedule'
+        with:
+          persist-credentials: false
+      - name: Look for a build of this tree that passed every check in the last seven days
+        id: passed
+        if: github.event_name == 'schedule'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I aps/gates/passed.py
+
   images:
     name: Build our images from the release commit
+    needs: already-passed
+    # each job but move-ci-passed is skipped with it
+    if: needs.already-passed.outputs.tag == ''
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -542,12 +566,12 @@ jobs:
         run: aps/name-service/queue.sh give certificate
 
   acceptance:
-    name: Clean-machine acceptance${{ matrix.half == 'nights' && ' of the nights' || '' }}
-    # A test build has two machines at once. A release runs both halves on one: a second would take one more certificate.
+    name: Clean-machine acceptance${{ matrix.share != '' && matrix.share != 'acceptance' && format(' of the {0}', matrix.share) || '' }}
+    # A test build has a machine for each share at once. A release runs them all on one: a second would take one more certificate.
     strategy:
       fail-fast: false
       matrix:
-        half: ${{ fromJSON(inputs.version == '' && '["suite", "nights"]' || '[""]') }}
+        share: ${{ fromJSON(inputs.version == '' && '["acceptance", "nights", "disks", "way-back"]' || '[""]') }}
     needs: [images, release]
     permissions:
       contents: read
@@ -556,7 +580,7 @@ jobs:
     uses: ./.github/workflows/aps-acceptance.yml
     with:
       tag: ${{ needs.images.outputs.tag }}
-      half: ${{ matrix.half }}
+      share: ${{ matrix.share }}
     secrets:
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
 
@@ -734,9 +758,17 @@ jobs:
           printf '%s' "$TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
           docker buildx imagetools create --tag "$MASTERCONTAINER:stable" "$PINNED"
 
+  every-check:
+    name: Every check of a test build passed
+    needs: [bootstrap, host-checks, speech, reader, certificate, acceptance, acceptance-restore, acceptance-restore-older, acceptance-uninstall]
+    if: inputs.version == ''
+    runs-on: ubuntu-24.04
+    steps:
+      - run: echo "Every check passed."
+
   move-ci:
     name: A green nightly build of main becomes the ci channel, which the test server takes in its own night
-    needs: [images, release, bootstrap, host-checks, speech, reader, certificate, acceptance, acceptance-restore, acceptance-restore-older, acceptance-uninstall]
+    needs: [images, every-check]
     if: github.event_name == 'schedule'
     runs-on: ubuntu-24.04
     permissions:
@@ -749,6 +781,28 @@ jobs:
         run: |
           printf '%s' "$TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
           docker buildx imagetools create --tag "$MASTERCONTAINER:ci" "$PINNED"
+
+  move-ci-passed:
+    name: On a night that tests nothing, the build that passed becomes the ci channel, unless ci names a newer one
+    needs: already-passed
+    if: needs.already-passed.outputs.tag != ''
+    runs-on: ubuntu-24.04
+    permissions:
+      packages: write
+    steps:
+      - name: The build that passed becomes the ci channel, which never goes back
+        env:
+          TOKEN: ${{ github.token }}
+          PASSED: ${{ needs.already-passed.outputs.tag }}
+        run: |
+          printf '%s' "$TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          named="$(docker buildx imagetools inspect "$MASTERCONTAINER:ci" --format '{{json .Image}}' \
+            | jq -er '.config.Labels["org.opencontainers.image.version"]')"
+          if [ "$(printf '%s\n' "$named" "$PASSED" | sort -V | tail -n 1)" = "$named" ]; then
+            echo "The ci channel stays on $named, and the build that passed is $PASSED."
+            exit 0
+          fi
+          docker buildx imagetools create --tag "$MASTERCONTAINER:ci" "$MASTERCONTAINER:$PASSED"
 
   withdraw:
     name: A candidate that did not pass is withdrawn with its tag, so the version can be cut again
