@@ -58,6 +58,7 @@
 # what was kept; again.py runs the one command once more, the wizard starts from nothing, and the centre's name, which
 # the uninstall released, is claimed again. On Ubuntu 15-wizard and install.py then take that second installation to
 # «Listo» too, under another centre's name, for again.py has the first one again: the workflow releases both.
+# closed.py runs remove.py and reads meanwhile what the suite's address says to the staff (#655).
 # `uninstall restore` is the Debian one, but for its end: restore_kept.py, in again.py's place, restores what was kept (#657),
 # with the staff member's first password in RESTORE_PASSWORD.
 #
@@ -371,9 +372,9 @@ if [ -n "$uninstall" ]; then
   failed=()
   last=again
   [ "$uninstall" != restore ] || last=restore_kept
-  for check in aps/acceptance/checks/15-wizard.py aps/acceptance/uninstall/{install,cancel,remove,"$last"}.py; do
+  for check in aps/acceptance/checks/15-wizard.py aps/acceptance/uninstall/{install,cancel,closed,"$last"}.py; do
     case "$uninstall $check" in
-      restore*/remove.py) # the file goes with the suite; the restore brings back the account of server.py's PERSON
+      restore*/closed.py) # the file goes with the suite; the restore brings back the account of server.py's PERSON
         secret RESTORE_PASSWORD 'sudo cat /var/lib/aps-conecta/provisionador/first-passwords.json' '.["ana.rojas"].password'
         export RESTORE_PASSWORD ;;
       *restore_kept.py) new_secrets ;;
