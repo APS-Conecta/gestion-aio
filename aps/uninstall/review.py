@@ -28,7 +28,7 @@ def facts(kept):
 
     rows = []
     if plan.address:
-        rows.append(before.row("Dirección", f"{plan.address} {notes.TAKEN}"))
+        rows.append(before.row("Dirección", f"{plan.address} {notes.FREE}"))
     files = "No hay archivos."
     if plan.files:
         size = kept.size(plan.files.source)

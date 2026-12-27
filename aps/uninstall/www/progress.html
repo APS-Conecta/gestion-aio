@@ -3,12 +3,22 @@
   - SPDX-License-Identifier: AGPL-3.0-or-later
 -->
 <h1 id="title">Desinstalando</h1>
-<p class="lead" id="lead">No apagues el servidor. Puedes cerrar esta página: la desinstalación sigue sola, y el mismo
+<p class="lead" id="running">No apagues el servidor. Puedes cerrar esta página: la desinstalación sigue sola, y el mismo
   comando te da un enlace nuevo para volver.</p>
+<p class="lead" id="paused" hidden>No se ha eliminado nada. La suite está cerrada mientras decides.</p>
+<p class="lead" id="returning" hidden>No se eliminó nada. La suite se está abriendo de nuevo: puede tardar unos minutos. No
+  apagues el servidor.</p>
 <p class="message error" id="stopped" role="alert" hidden></p>
 <ul class="progress" id="steps" aria-label="Avance de la desinstalación" aria-live="polite"></ul>
-<h2 id="log-title">Registro de la desinstalación</h2>
-<ol class="log" id="log" aria-labelledby="log-title" tabindex="0"></ol>
+<div id="question" aria-live="polite" hidden>
+  <h2 id="question-title"></h2>
+  <p id="question-text"></p>
+  <div class="actions" id="answers"></div>
+</div>
+<div id="record">
+  <h2 id="log-title">Registro de la desinstalación</h2>
+  <ol class="log" id="log" aria-labelledby="log-title" tabindex="0"></ol>
+</div>
 <div class="actions" id="after" hidden>
   <button type="button" class="primary" id="back">Volver a «Revisar»</button>
   <button type="button" id="leave">Salir sin desinstalar</button>
