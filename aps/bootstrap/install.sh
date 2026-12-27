@@ -88,16 +88,28 @@ record() {
     && sync "$RECORD.new" && mv "$RECORD.new" "$RECORD"
 }
 
-# Adds a command the server lacks. It is recorded before apt-get brings it, or a rerun after a power cut would find it and
-# take it for the server's own; a failed apt-get that did not bring it takes the line back.
+forget() { [ ! -e "$RECORD" ] || sed -i "/^$1=/d" "$RECORD"; }
+
+# Adds a command the server lacks. It is recorded before apt-get brings it, with each package that apt-get's own simulation
+# says the server lacks too, or a rerun after a power cut would find them and take them for the server's own; a failed
+# apt-get takes back the line of each thing that it did not bring.
 apt_install() { # <command> <package>...
-  local name=$1
+  local name=$1 simulated package brought=""
   shift
   export DEBIAN_FRONTEND=noninteractive
+  # in the simulation, a package that is only upgraded has its present version in brackets
   { apt-get -qq -o DPkg::Lock::Timeout=300 update \
+      && simulated="$(apt-get -qq -s install -y --no-install-recommends "$@")" \
+      && brought="$(awk '$1 == "Inst" && $3 !~ /^\[/ {print $2}' <<< "$simulated")" \
       && record "$name=added" \
+      && for package in $brought; do record "$package=added"; done \
       && apt-get -qq -o DPkg::Lock::Timeout=300 install -y --no-install-recommends "$@"; } >/dev/null && return 0
-  command -v "$name" >/dev/null 2>&1 || [ ! -e "$RECORD" ] || sed -i "/^$name=/d" "$RECORD"
+  for package in $brought; do
+    case "$(dpkg-query -W -f '${db:Status-Status}' "$package" 2>/dev/null || true)" in
+      "" | not-installed | config-files) forget "$package" ;;
+    esac
+  done
+  command -v "$name" >/dev/null 2>&1 || forget "$name"
   die "no se pudo instalar $* con apt-get. Revisa el mensaje anterior y vuelve a ejecutar el instalador."
 }
 
@@ -314,9 +326,12 @@ need_provisionador_tools() {
   fi
 }
 
+# An uninstall's page left open has the wizard's port, and takes with it the packages that it runs on (uninstall/open.sh).
+end_uninstalls_page() { systemctl stop aps-uninstall.service >/dev/null 2>&1 || true; }
+
 start_provisionador() {
+  end_uninstalls_page
   need_provisionador_tools
-  systemctl stop aps-uninstall.service >/dev/null 2>&1 || true  # an uninstall's page left open has the wizard's port
   cat > /etc/systemd/system/aps-provisionador.service <<EOF
 [Unit]
 Description=APS Conecta Gestión: Provisionador
@@ -421,6 +436,7 @@ No se modificó nada."
   else
     check_host
     fetch_and_verify
+    end_uninstalls_page  # before Docker's packages are recorded, for it may share some with them
     if ! command -v docker >/dev/null 2>&1; then
       install_docker
     elif ! grep -qs '^docker=' "$RECORD" && ! held_a_release; then

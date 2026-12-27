@@ -35,17 +35,13 @@ LOOKS = {
     "folders": "sudo find /opt /srv /mnt -mindepth 1 -maxdepth 1; "
     "sudo find /etc /run /usr/local /var/backups /var/lib -maxdepth 2 -name '*aps*' "
     "-not -path '/var/lib/containerd/*'",  # its «snapshotter» folders
+    # what the one command may bring besides the suite, Docker's folders, source, key and group among it
+    "what comes with Docker": "sudo sh -c 'ls -d /var/lib/docker /var/lib/containerd /etc/docker /etc/containerd "
+    "2> /dev/null; find /etc/apt/sources.list.d /etc/apt/keyrings'",
+    "groups": "cut -d : -f 1 /etc/group",
+    # but the kernels, which the system updates by itself
+    "packages": "dpkg-query -W -f '${db:Status-Status} ${Package}\\n' | grep '^installed ' | grep -v ' linux-'",
     "ports": "sudo ss --no-header --listening --numeric --tcp --udp | awk '{print $1, $5}'",
-}
-# What Docker's packages add to those looks, on a machine that had no Docker.
-DOCKER = {
-    "docker": {"/usr/bin/docker"},
-    "services": {
-        f"{UNITS}/multi-user.target.wants/containerd.service",
-        f"{UNITS}/multi-user.target.wants/docker.service",
-        f"{UNITS}/sockets.target.wants/docker.socket",
-    },
-    "folders": {"/opt/containerd"},
 }
 
 
