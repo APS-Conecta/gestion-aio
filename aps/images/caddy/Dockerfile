@@ -26,7 +26,8 @@ COPY --from=builder /usr/bin/caddy /usr/local/bin/caddy
 # The maintenance page and the brand it reads: the release workflow copies aps/brand's token file and fonts beside
 # this Dockerfile first. maintenance.sed gives the suite's block in /Caddyfile its handle_errors.
 # The page reads the night's state, which the mastercontainer leaves in /data (Containers/mastercontainer/suite-back.sh);
-# waiting.sh answers with the page while upstream's /start.sh waits for Nextcloud.
+# waiting.sh answers with the page while upstream's /start.sh waits for Nextcloud. The uninstall's state
+# (aps/uninstall/front.py) is in the container's memory, which no backup holds and any restart empties.
 COPY dns-provider.sed maintenance.sed waiting.sed /tmp/
 COPY waiting.sh /waiting.sh
 COPY --chown=33:33 maintenance.html /maintenance/index.html
@@ -40,6 +41,7 @@ RUN set -eux; \
     sed -i -f /tmp/maintenance.sed /Caddyfile; \
     grep -q 'handle_errors' /Caddyfile; \
     ln -s /data/aps-night.json /maintenance/aps-night.json; \
+    ln -s /dev/shm/aps-closed.json /maintenance/aps-closed.json; \
     sed -f /tmp/waiting.sed /Caddyfile > /waiting.Caddyfile; \
     grep -qF 'tls {$CERTIFICATE}.crt {$CERTIFICATE}.key' /waiting.Caddyfile; \
     grep -qxF '    error 502' /waiting.Caddyfile; \

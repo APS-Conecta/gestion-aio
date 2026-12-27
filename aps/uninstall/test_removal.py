@@ -46,9 +46,11 @@ OURS = "ghcr.io/aps-conecta/gestion-"
 # to remove, or `start`; `tables` is what the database answers of its tables alone. `docker exec` runs the mastercontainer's script for real, over the repo's suite-back.sh.
 # `docker run` is AIO's CreateBackup.php, which stops the suite and makes another backup container: `borg` is the one there
 # is and how it ended, and `next` how the next one ends and what it does (None: there is no next one), as
-# Containers/borgbackup/start.sh leaves it.
+# Containers/borgbackup/start.sh leaves it. It stops the front too, as AIO does when the front's image has a newer one. The
+# front runs its script over `maintenance`, which test_front.py makes, a stop empties its memory, `shm`, and with `mute` it
+# never answers.
 DOCKER = r"""#!/usr/bin/env python3
-import json, os, sys
+import json, os, signal, sys
 here, args = "@HERE@", sys.argv[1:]
 with open(f"{here}/calls", "a") as calls:
     calls.write("docker " + " ".join(args) + "\n")
@@ -56,7 +58,7 @@ if os.path.exists(f"{here}/silent"):
     sys.exit(1)
 with open(f"{here}/docker.json") as file:
     held = json.load(file)
-stuck, BORG = held["stuck"], "nextcloud-aio-borgbackup"
+stuck, BORG, FRONT = held["stuck"], "nextcloud-aio-borgbackup", "nextcloud-aio-caddy"
 def refuse(why):
     sys.exit(f"Error response from daemon: {why}")
 def remove(kind, name):
@@ -144,6 +146,10 @@ elif verb == "image rm":
         refuse(f"{last} is in use")
     del held["images"][found[0]]
 elif verb == "exec":
+    if FRONT in args and held["containers"][FRONT][1] != "running":
+        refuse("the container is not running")
+    if FRONT in args and os.path.exists(f"{here}/mute"):
+        signal.pause()
     if "nextcloud-aio-database" in args:
         if held["containers"]["nextcloud-aio-database"][1] != "running":
             refuse("the container is not running")
@@ -153,10 +159,13 @@ elif verb == "exec":
         print(held["tables" if "--schema-only" in last else "dump"])
     else:
         script = last.replace("/mnt/docker-aio-config", f"{here}/volume").replace("/suite-back.sh", f"{here}/suite-back.sh")
+        script = script.replace("/maintenance/", f"{here}/maintenance/")
         os.execvp("bash", ["bash", "-c", script])
 else:
     sys.exit(f"fake: {args}")
 if verb in ("stop", "start", "run", "wait", "rm", "volume rm", "network rm", "image rm"):
+    if held["containers"].get(FRONT, ["", ""])[1] != "running":
+        os.system(f"rm -f '{here}/shm/'*")
     with open(f"{here}/docker.new", "w") as file:
         json.dump(held, file)
     os.replace(f"{here}/docker.new", f"{here}/docker.json")
