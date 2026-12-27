@@ -9,7 +9,10 @@ run leaves nothing
 that the one command (releases/latest/download/install.sh) installs. That job also waits for each job that
 attaches files to the release (`gh release upload`), so «Latest» carries them all, and it moves the
 mastercontainer's `stable` channel, which AIO's nightly job moves each server to. No other job moves `stable`. Only the
-nightly test build's `move-ci` moves `ci`, once every check of that test build passed: the rule covers every file of
+nightly run moves `ci`, to a build whose every check passed, each waited for by its job `every-check`: `move-ci` to its own
+build; or, on a night that tests nothing because a build of the same tree passed in the last days (`already-passed`,
+aps/gates/passed.py, #698), `move-ci-passed` to that build, unless `ci` names a newer one, where it stays. No other run can
+test nothing. The rule on the channels covers every file of
 .github/workflows/. A newer run of main cancels an older one, so the older cannot end last and move `ci` back. No
 step reads an image a background step builds before the job waited for it. Each
 image is signed (keyless, by the workflow's
@@ -40,6 +43,7 @@ CHECKS = (
 HOLDS = {
     "",
     "inputs.version != ''",
+    "needs.already-passed.outputs.tag == ''",  # a tag the nightly run alone can have
     "github.event_name != 'pull_request' || startsWith(github.head_ref, 'group/')",
 }  # the `if`s that hold on a release's dispatch
 STATUS = re.compile(
@@ -76,7 +80,7 @@ PUSHES = re.compile(
 )  # a push the builder does not own
 MOVERS = {
     "stable": {(RELEASE, "publish")},
-    "ci": {(RELEASE, "move-ci")},
+    "ci": {(RELEASE, "move-ci"), (RELEASE, "move-ci-passed")},
 }  # each channel: the (workflow file, job) pairs that may move it
 COMMENT = re.compile(
     r"""('[^'\n]*'|"(?:\\.|[^"\\\n])*")|[ \t]*(?<!\S)#.*"""
@@ -190,21 +194,42 @@ def problems(text):
             for job in attaching
             if job not in every[name]["needs"]
         ]
-    movers = [n for n, j in every.items() if "ci" in MOVES.findall(j["text"])]
-    if not movers:
-        found.append("no job moves ci")
+    found += [
+        f"{name} does not move ci"
+        for _, name in sorted(MOVERS["ci"])
+        if name not in every or "ci" not in MOVES.findall(every[name]["text"])
+    ]
+    found += [
+        "a run other than the nightly one can test nothing"
+        for step in steps
+        if "aps/gates/passed.py" in step
+        and "\n        if: github.event_name == 'schedule'\n" not in step
+    ]
     if NEWEST not in text:
         found.append("a newer run of main does not cancel an older one")
-    for name in movers:
-        found += [
-            f"{name} moves the ci channel without waiting for {check}"
-            for check in TEST_CHECKS
-            if check not in every[name]["needs"]
-        ]
-        if STATUS.search(every[name]["if"]):
-            found.append(f"{name} moves the ci channel even when a check failed")
-        if every[name]["if"].strip() != "github.event_name == 'schedule'":
-            found.append(f"{name} moves the ci channel outside the nightly run")
+    nothing = {"needs": [], "if": "", "text": ""}
+    whole = every.get("every-check", nothing)
+    found += [
+        f"every-check passes without waiting for {check}"
+        for check in TEST_CHECKS
+        if check not in whole["needs"]
+    ]
+    if STATUS.search(whole["if"]):
+        found.append("every-check passes even when a check failed")
+    mover = every.get("move-ci", nothing)
+    if "every-check" not in mover["needs"]:
+        found.append("move-ci moves the ci channel without waiting for every-check")
+    if STATUS.search(mover["if"]):
+        found.append("move-ci moves the ci channel even when a check failed")
+    if mover["if"] != "github.event_name == 'schedule'":
+        found.append("move-ci moves the ci channel outside the nightly run")
+    mover = every.get("move-ci-passed", nothing)
+    if (
+        mover["if"] != "needs.already-passed.outputs.tag != ''"
+        or "PASSED: ${{ needs.already-passed.outputs.tag }}\n" not in mover["text"]
+        or '"$MASTERCONTAINER:$PASSED"\n' not in mover["text"]
+    ):
+        found.append("move-ci-passed moves the ci channel to a build that did not pass")
     found += [
         f"{name} can skip a check of a release: if: {every[name]['if']}"
         for name in sorted(needed(every, CHECKS))
