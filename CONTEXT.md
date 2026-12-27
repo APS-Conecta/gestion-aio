@@ -172,11 +172,11 @@ What takes the suite off a server, on a page of its own that a One-time link ope
 «Revisar», where the person types «Desinstalar», «Desinstalar» and «Listo». It has the suite as the Repair command does,
 closes it to the staff, releases the centre's name, sets aside the Kept data and only then removes the suite's things,
 each by its whole name, and looks at the server again for the report. When the name service does not release the name,
-it is paused, with the suite closed, for as long as the person takes to try again, to go on without it, and then the
-Dirección stays claimed until APS Conecta frees it, or to cancel. A stop before the name is released, or before the first
-removal when it is not, puts everything back; from then on what fails is named in the report and the rest goes on, but
-nothing is removed unless the Kept data is safe. Once started it goes on with the page closed, and the same command gives
-another link to where it is. Docker stays. ADR 0009 records why.
+it is paused, with the suite closed, until the person tries again, cancels or goes on without it; then the Dirección stays
+claimed until APS Conecta frees it. A stop before the name is released, or before the first removal when it is not, puts
+everything back; from then on what fails is named in the report and the rest goes on, but nothing is removed unless the
+Kept data is safe. Once started it goes on with the page closed, and the same command gives another link to where it is.
+Docker stays. ADR 0009 records why.
 _Avoid_: reset, clean-up.
 
 **Kept data** (lo conservado):
