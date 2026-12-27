@@ -12,6 +12,7 @@ from browser import machine
 PROGRAM = "inventario"  # the other program: its container, volume, network and image have this name
 PERSON = "ana.rojas"  # the staff member whose file is kept
 SAVED = "Antes de desinstalar.txt"
+LATER = "Después de la copia.txt"  # which the last backup alone has
 TEXT = f"{PERSON} guardó este archivo en la suite.\n"
 UNITS = "/etc/systemd/system"
 WITH_DOCKER = "command -v docker > /dev/null || exit 0; "  # else there is none of it

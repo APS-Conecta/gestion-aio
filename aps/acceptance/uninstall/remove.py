@@ -10,56 +10,27 @@ itself."""
 
 import json
 import os
-import subprocess
 import sys
-import tempfile
 from pathlib import Path
-from urllib.parse import urlsplit
 
 REPO = Path(__file__).resolve().parents[3]
 sys.path[:0] = [str(REPO / "aps" / "acceptance"), str(REPO / "aps" / "provisionador")]
 from browser import (
-    SHOT_VIEWPORT,
     aio_config,
     backup_archives,
-    chromium,
-    faults,
     machine,
     suite_name,
-    verified,
-    wizard_link,
 )
 from playwright.sync_api import expect
-from server import DOCKER, PERSON, SAVED, TEXT, look
+from server import DOCKER, LATER, PERSON, SAVED, TEXT, look
 from suite import MOUNTS
+from uninstall_page import at_page, gone
 from wizard import data_disk
 
 from command import run
 
-REMOVED_WITHIN = 30  # minutes for the uninstall to end
-WORD = f"{os.environ['COMMAND']} -s -- desinstalar"
+REMOVED_WITHIN = 40  # minutes for the last backup and the uninstall to end
 evidence = Path(os.environ["EVIDENCE"])
-
-
-def link():
-    """The link that the one command prints for the uninstall's page, at a terminal of its own; one-command.sh masks it."""
-    with tempfile.NamedTemporaryFile() as console:
-        subprocess.run(
-            [
-                REPO / "aps/acceptance/one-command.sh",
-                console.name,
-                f"script --quiet --return --command '{WORD}' /dev/null",
-            ],
-            check=True,
-        )
-        return wizard_link(Path(console.name).read_text(encoding="utf-8"))
-
-
-def at_page(browser, url):
-    page = browser.new_page(viewport=SHOT_VIEWPORT)
-    found = faults(page)
-    page.goto(url)
-    return page, found
 
 
 def differs(what, wanted, found):
@@ -73,21 +44,19 @@ name = suite_name()
 archives = backup_archives()
 key = aio_config()["secrets"]["BORGBACKUP_PASSWORD"]  # run.sh masked it in the log
 
-first, fingerprint = link()
-url = urlsplit(first)
-trusted = [verified(url.hostname, url.port, fingerprint)]
-with chromium(pinned=trusted) as browser:
-    page, found = at_page(browser, first)
+with at_page() as page:
     page.get_by_role("list", name="Estado de este servidor").get_by_text(
         "Funciona"
     ).wait_for()
     page.get_by_role("button", name="Continuar").click()
     expect(page.locator("#files")).to_contain_text(" en el disco ")
     expect(page.locator("#backups")).to_contain_text(f"{len(archives)} copia")
+    expect(page.locator("#last")).to_be_checked(timeout=60_000)
     page.screenshot(path=evidence / "que-conservar.png", full_page=True)
     page.get_by_role("button", name="Continuar").click()
     button = page.get_by_role("button", name="Desinstalar", exact=True)
     expect(page.locator("#summary")).to_contain_text(f"{name} queda libre")
+    expect(page.locator("#summary")).to_contain_text("Se hace primero")
     page.fill("#word", "Eliminar")
     expect(button).to_be_disabled()
     page.fill("#word", " desinstalar ")
@@ -97,12 +66,8 @@ with chromium(pinned=trusted) as browser:
         page.get_by_role("list", name="Registro de la desinstalación")
     ).to_contain_text("La suite se cerró para el personal.", timeout=600_000)
     page.screenshot(path=evidence / "desinstalando.png", full_page=True)
-    if found:
-        sys.exit(f"the page's faults: {found}")
 # the browser is closed: the removal goes on, and the same command gives another link to it
-second, _ = link()
-with chromium(pinned=trusted) as browser:
-    page, found = at_page(browser, second)
+with at_page() as page:
     page.get_by_role("heading", name="Listo", exact=True).wait_for(
         timeout=REMOVED_WITHIN * 60_000
     )
@@ -116,15 +81,9 @@ with chromium(pinned=trusted) as browser:
     expect(left).to_contain_text("Nada")
     address = page.get_by_role("listitem").filter(has_text=f"La dirección {name}")
     expect(address).to_contain_text("Libre")
-    if found:
-        sys.exit(f"the page's faults: {found}")
     # as «Salir» would; nobody waits here for its half hour, which the unit tests do
     page.evaluate("import('/page.js').then(({ api }) => api('POST', '/api/leave', {}))")
-code, out = run(
-    "timeout 30 sh -c 'while systemctl is-active aps-uninstall || test -e /run/aps-uninstall; do sleep 1; done'"
-)
-if code:
-    sys.exit(f"the page did not end:\n{out}")
+gone()
 
 # The machine, but for the disk and the folders of what is kept.
 kept_on = {
@@ -155,8 +114,9 @@ if len(files) != 1 or len(system) != 1:
 slug = name.split(".", 1)[0]
 if not files.endswith(slug) or not system.endswith(slug):
     sys.exit(f"{files} and {system} do not name the centre, {slug}")
-if machine(f"sudo cat '{files}/archivos/{PERSON}/files/{SAVED}'") != TEXT:
-    sys.exit(f"{SAVED} is not as {PERSON} saved it")
+for file in (SAVED, LATER):
+    if machine(f"sudo cat '{files}/archivos/{PERSON}/files/{file}'") != TEXT:
+        sys.exit(f"{file} is not as {PERSON} saved it")
 machine(f"sudo grep -q '^COPY public.oc_accounts ' '{files}/base-de-datos.sql'")
 machine(f"sudo grep -q {PERSON} '{files}/base-de-datos.sql'")
 for folder in (files, system):
@@ -179,12 +139,19 @@ if key in machine("sudo journalctl --no-pager --output cat"):
 machine(
     "sudo DEBIAN_FRONTEND=noninteractive apt-get -qq install -y borgbackup > /dev/null"
 )
-opened = machine(
+borg = (
     f'sudo env BORG_PASSCOMMAND="cat {key_file}" BORG_BASE_DIR=/root/borg-de-prueba '
-    f"BORG_RELOCATED_REPO_ACCESS_IS_OK=yes borg list --short '{system}/copias/borg'"
-).split()
+    "BORG_RELOCATED_REPO_ACCESS_IS_OK=yes borg"
+)
+repository = f"{system}/copias/borg"
+opened = machine(f"{borg} list --short '{repository}'").split()
 if archives[-1] not in opened:
     sys.exit(f"the key opens the backups, but {archives[-1]} is not among {opened}")
+if opened[-1] in archives:
+    sys.exit(f"the uninstall made no last backup: there are only {opened}")
+saved = f"nextcloud_aio_volumes/nextcloud_aio_nextcloud_data/{PERSON}/files/{LATER}"
+if machine(f"{borg} extract --stdout '{repository}::{opened[-1]}' '{saved}'") != TEXT:
+    sys.exit(f"{LATER} is not in the last backup, {opened[-1]}")
 print(
     f"what is kept is in {files} and {system}, and its key opens the backups {opened}"
 )
