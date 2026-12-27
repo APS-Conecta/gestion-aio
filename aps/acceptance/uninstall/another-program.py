@@ -3,13 +3,9 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """Before the one command: Docker, from Docker's own packages, and another program on the machine, a container that runs
 on a network of its own and keeps a file in a volume of its own, from an image made here of the machine's own `sleep` and
-`cat`. Then what is on the machine, for remove.py."""
+`cat`."""
 
-import json
-import os
-from pathlib import Path
-
-from server import PROGRAM, look, machine
+from server import PROGRAM, machine
 
 machine(
     "sudo install -m 0755 -d /etc/apt/keyrings "
@@ -26,6 +22,3 @@ machine(
     f"&& echo 'lo que ya estaba' | sudo tee \"$(sudo docker volume inspect --format '{{{{.Mountpoint}}}}' {PROGRAM})/libro\" "
     f"&& sudo docker run --detach --restart always --name {PROGRAM} --network {PROGRAM} --volume {PROGRAM}:/datos {PROGRAM}:1"
 )
-before = look()
-Path(os.environ["MACHINE_BEFORE"]).write_text(json.dumps(before), encoding="utf-8")
-print(json.dumps(before, indent=1))

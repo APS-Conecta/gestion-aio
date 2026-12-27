@@ -16,6 +16,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import textwrap
 import threading
 import unittest
 from pathlib import Path
@@ -3098,6 +3099,21 @@ class ReleaseWorkflowGate(unittest.TestCase):
         )
         self.assertIn("      half: ${{ matrix.half }}\n", acceptance)
 
+    def test_a_test_build_uninstalls_the_suite_on_debian_and_on_ubuntu(self):
+        """Each on a machine of its own, and one that fails must not cancel the other (#650)."""
+        gate = runpy.run_path(str(GATES / "release.py"))
+        uninstall = gate["jobs"](gate["read"](self.WORKFLOW))["acceptance-uninstall"]
+        self.assertIn(
+            """    strategy:
+      fail-fast: false
+      matrix:
+        system: [debian, ubuntu]
+""",
+            uninstall["text"],
+        )
+        self.assertIn("      uninstall: ${{ matrix.system }}\n", uninstall["text"])
+        self.assertEqual(uninstall["if"], "inputs.version == ''")
+
     MOVE_CI = "  move-ci:\n"
     MOVE_CI_NEEDS = (
         "    needs: [images, release, bootstrap, host-checks, speech, reader, certificate, acceptance, acceptance-restore, acceptance-restore-older, acceptance-uninstall]\n"
@@ -3561,7 +3577,7 @@ class CiQueueGate(unittest.TestCase):
             {
                 ".github/workflows/aps-acceptance.yml": (
                     (
-                        "format('aps-acceptance-{0}-{1}', github.run_id, inputs.restore && (inputs.previous != '' && 'restore-older' || 'restore') || inputs.uninstall && 'uninstall' || inputs.half == 'nights' && 'nights' || 'acceptance')",
+                        "format('aps-acceptance-{0}-{1}', github.run_id, inputs.restore && (inputs.previous != '' && 'restore-older' || 'restore') || inputs.uninstall == 'ubuntu' && 'uninstall-ubuntu' || inputs.uninstall && 'uninstall' || inputs.half == 'nights' && 'nights' || 'acceptance')",
                         "'aps-name-service-ci'",
                     ),
                 )
@@ -3577,7 +3593,7 @@ class CiQueueGate(unittest.TestCase):
             out,
         )
 
-    def test_the_restores_and_both_halves_of_one_run_wait_and_hold_turns_under_names_of_their_own(
+    def test_the_restores_the_uninstalls_and_both_halves_of_one_run_wait_and_hold_turns_under_names_of_their_own(
         self,
     ):
         """They run at once (#475): in one concurrency group the second would wait for the first, and under one
@@ -3586,11 +3602,15 @@ class CiQueueGate(unittest.TestCase):
         workflow = (REPO / ".github" / "workflows" / "aps-acceptance.yml").read_text(
             encoding="utf-8"
         )
-        job = "inputs.restore && (inputs.previous != '' && 'restore-older' || 'restore') || inputs.uninstall && 'uninstall' || inputs.half == 'nights' && 'nights' || 'acceptance'"
+        job = "inputs.restore && (inputs.previous != '' && 'restore-older' || 'restore') || inputs.uninstall == 'ubuntu' && 'uninstall-ubuntu' || inputs.uninstall && 'uninstall' || inputs.half == 'nights' && 'nights' || 'acceptance'"
         self.assertIn(
             f"format('aps-acceptance-{{0}}-{{1}}', github.run_id, {job})", workflow
         )
         self.assertIn(f"JOB: ${{{{ {job} }}}}", workflow)
+        self.assertRegex(
+            workflow,
+            r"ARTIFACTS: .* inputs\.uninstall == 'ubuntu' && '-uninstall-ubuntu' \|\| inputs\.uninstall && '-uninstall' \|\|",
+        )
         self.assertIn(
             "UPGRADE_CHANNEL: upgrade-${{ github.run_id }}-${{ github.run_attempt }}${{ inputs.restore && '-restore' || inputs.uninstall && '-uninstall' || inputs.half == 'nights' && '-nights' || '' }}\n",
             workflow,
@@ -3603,6 +3623,35 @@ class CiQueueGate(unittest.TestCase):
                 'queue.sh give "$JOB"',
             ],
         )
+
+    def test_each_name_of_a_run_is_released_also_after_one_that_is_not(self):
+        """The machine that installs the suite twice holds two (#650)."""
+        jobs = runpy.run_path(str(GATES / "release.py"))["jobs"]
+        workflow = REPO / ".github" / "workflows" / "aps-acceptance.yml"
+        steps = jobs(workflow.read_text(encoding="utf-8"))["clean-machine"]["text"]
+        [step] = [
+            s for s in steps.split("\n      - ") if "names.sh" in s and "CODES" in s
+        ]
+        run = textwrap.dedent(step.split("run: |\n", 1)[1])
+        with tempfile.TemporaryDirectory() as tree:
+            write(
+                Path(tree),
+                {"aps/name-service/names.sh": '#!/bin/sh\necho "$*"\n[ "$3" != 1 ]\n'},
+            )
+            Path(tree, "aps/name-service/names.sh").chmod(0o755)
+            for codes, status in (("2", 0), ("2 3", 0), ("1 2", 1)):
+                r = subprocess.run(
+                    ["bash", "-eo", "pipefail", "-c", run],
+                    cwd=tree,
+                    env={**os.environ, "CODES": codes, "DEPLOYMENT": "ci"},
+                    capture_output=True,
+                    check=False,
+                    text=True,
+                )
+                self.assertEqual(
+                    (r.returncode, r.stdout.splitlines()),
+                    (status, [f"ci release {code}" for code in codes.split()]),
+                )
 
     def test_a_job_waits_for_its_turn_in_rounds_outside_its_own_time_limit(self):
         """GitHub cancels a job at its time limit, 360 minutes at most (#435): the wait is a job of its own, whose
