@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: 2026 APS Conecta
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""The centre each job of a test build's run claims a CI name for (#475): over the register's own list, eight
+"""The centre each job of a test build's run claims a CI name for (#475): over the register's own list, nine
 different ones whatever the run, and hardly ever the ones of another run."""
 
 import os
@@ -25,10 +25,10 @@ CODES = sorted(
 
 class Centre(unittest.TestCase):
     def picked(self, run, attempt=1):
-        """The centres the eight turns of a run claim."""
+        """The centres the nine turns of a run claim."""
         return {centre.centre(CODES, job, run, attempt) for job in centre.JOBS}
 
-    def test_the_eight_turns_of_any_run_claim_eight_different_centres(self):
+    def test_the_nine_turns_of_any_run_claim_nine_different_centres(self):
         self.assertEqual(
             centre.JOBS,
             (
@@ -40,11 +40,12 @@ class Centre(unittest.TestCase):
                 "restore",
                 "uninstall",
                 "uninstall-again",
+                "uninstall-restore",
             ),
         )
         for run in range(len(CODES)):
-            self.assertEqual(len(self.picked(run)), 8, run)
-        self.assertEqual(len(self.picked(51698654589, attempt=2)), 8)
+            self.assertEqual(len(self.picked(run)), 9, run)
+        self.assertEqual(len(self.picked(51698654589, attempt=2)), 9)
 
     def test_the_centre_a_release_without_this_module_picks_is_no_other_job_s(self):
         """The restore of an older release's copy runs that release's own 15-wizard, which up to v1.4.0 claims the
@@ -58,11 +59,11 @@ class Centre(unittest.TestCase):
             }
             self.assertNotIn(older, others, run)
 
-    def test_two_runs_share_a_centre_at_no_more_than_fourteen_distances_of_the_whole_list(
+    def test_two_runs_share_a_centre_at_no_more_than_sixteen_distances_of_the_whole_list(
         self,
     ):
         shared = [d for d in range(1, len(CODES)) if self.picked(0) & self.picked(d)]
-        self.assertLessEqual(len(shared), 14, shared)
+        self.assertLessEqual(len(shared), 16, shared)
 
     def test_a_job_picks_the_same_centre_again_in_the_same_attempt_and_the_next_in_a_new_one(
         self,

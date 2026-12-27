@@ -114,3 +114,36 @@ class Uninstall(unittest.TestCase):
                 "no release offers the uninstall yet",
                 self.refused("v1.5.0", "uninstall", system),
             )
+
+    def run_on(self, system):
+        """What the loop over the uninstall's checks does there, in its order, with run.sh's functions only named."""
+        script = (HERE / "run.sh").read_text(encoding="utf-8")
+        [loop] = re.findall(r"(?ms)^  last=again\n.*?^  done$", script)
+        named = 'check() { basename "$1" .py; }; secret() { echo "$1"; }; new_secrets() { echo new_secrets; }'
+        start = "RESTORE_PASSWORD= failed=() uninstall=$1"
+        run = subprocess.run(
+            [
+                "bash",
+                "-euo",
+                "pipefail",
+                "-c",
+                f"{named}\n{start}\n{loop}",
+                "run.sh",
+                system,
+            ],
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        return " ".join(run.stdout.split())
+
+    def test_the_restore_has_the_password_that_was_read_before_the_suite_went(self):
+        """closed.py removes the suite, and that password's file with it (#655, #657)."""
+        self.assertEqual(
+            self.run_on("restore"),
+            "15-wizard install cancel RESTORE_PASSWORD closed new_secrets restore_kept",
+        )
+        for system in ("debian", "ubuntu"):
+            self.assertEqual(
+                self.run_on(system), "15-wizard install cancel closed again"
+            )
