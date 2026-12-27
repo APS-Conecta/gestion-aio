@@ -29,6 +29,7 @@ from browser import (
     chromium,
     failed_mark,
     fonts,
+    front_says,
     images,
     machine,
     mark_failed,
@@ -36,7 +37,6 @@ from browser import (
     suite_name,
     tls,
 )
-from playwright.sync_api import Error
 
 evidence = Path(os.environ["EVIDENCE"])
 suite = f"https://{suite_name()}"
@@ -83,33 +83,17 @@ def wait_for_the_suite(minutes):
 
 
 def page_says(browser, hours=0, shot=None):
-    """What a person who opens the address reads on the front's page, their browser's clock `hours` ahead of ours; ""
-    when the suite answers."""
-    context = browser.new_context(
-        locale="es-CL",
-        timezone_id="America/Santiago",
-        viewport={"width": 1280, "height": 900},
-    )
-    try:
-        page = context.new_page()
-        page.clock.install(time=datetime.now() + timedelta(hours=hours))
-        if "x-aps-maintenance" not in page.goto(suite).headers:
-            return ""
-        page.wait_for_selector("main:visible")
-        text = page.inner_text("body")
+    """What `front_says` reads `hours` ahead of ours, in a page that wears the brand's fonts and never says «Nextcloud»."""
+
+    def look(page, text):
         if "nextcloud" in text.lower():
             problems.append(f"the page says «Nextcloud»: {text}")
-        if shot:
-            page.screenshot(path=evidence / f"{shot}.png")
-            if not {"Fraunces", "Nunito Sans"} <= set(fonts(page)):
-                problems.append(f"the page «{shot}» does not wear the brand's fonts")
-        return text
-    except (
-        Error
-    ):  # the suite came back while the page opened, or the front started again
-        return ""
-    finally:
-        context.close()
+        if shot and not {"Fraunces", "Nunito Sans"} <= set(fonts(page)):
+            problems.append(f"the page «{shot}» does not wear the brand's fonts")
+
+    return front_says(
+        browser, suite, shot and evidence / f"{shot}.png", hours, look=look
+    )
 
 
 def night(browser, name, repaired, command=NIGHT):

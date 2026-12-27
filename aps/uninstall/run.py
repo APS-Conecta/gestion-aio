@@ -11,6 +11,7 @@ import time
 from datetime import datetime
 
 import before
+import front
 import keep
 import machine
 import notes
@@ -75,6 +76,7 @@ class Work:
         self.steps = {step.NAME: "" for step in self.order if step.NAME}
         self.log = []
         self.turn = None  # the process that holds the suite's turn
+        self.front = None  # the one that has the suite's front say that it was closed
         self.back = []  # what takes each change back
         self.final = False  # the suite cannot be as it was: its address is released or something is removed
         self.safe = False  # what is kept is where the report says: nothing is removed until then
@@ -164,6 +166,7 @@ class Work:
 
     def run(self):
         whole = all(self.finish(step) for step in self.order)
+        front.let_go(self)
         self.give_turn()
         if whole and self.report is None:  # the last look failed
             self.left = {**self.stayed, "La revisión final": "No se completó."}

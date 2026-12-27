@@ -12,9 +12,9 @@ Checks import it after `sys.path.insert(0, <aps/acceptance>)`.
 It also gives what checks read on the machine (AIO's configuration, the suite's name, the Provisionador's state and
 files, and the first password the passwords file lists for an account), makes staff accounts, signs a person in at the
 suite's login page and sends a staff member's own requests to Nextcloud, trusting the suite's roots alone. It hears a
-page's console errors, uncaught exceptions and content-security-policy violations, reads the fonts a page loaded, opens
-the custom menu. On «Equipos» it fills the people workbook
-the wizard offers and uploads a people spreadsheet, as the operator does.
+page's console errors, uncaught exceptions and content-security-policy violations, reads the fonts a page loaded, reads
+what the front's page says while the suite is down (`front_says`), opens the custom menu. On «Equipos» it fills the
+people workbook the wizard offers and uploads a people spreadsheet, as the operator does.
 """
 
 import base64
@@ -36,11 +36,12 @@ import urllib.error
 import urllib.request
 import wave
 import zipfile
+from datetime import datetime, timedelta
 from pathlib import Path
 from urllib.parse import urlsplit
 from xml.etree import ElementTree
 
-from playwright.sync_api import expect, sync_playwright
+from playwright.sync_api import Error, expect, sync_playwright
 
 STAGING_ROOTS = Path(__file__).with_name("letsencrypt-staging-roots.pem")
 # A test build (v0.0.0-ci.*, aps/release/package.sh) uses the name service's CI deployment and Let's Encrypt's staging
@@ -538,6 +539,31 @@ def faults(page):
 def fonts(page):
     """The font families the page loaded, once its fonts are ready."""
     return page.evaluate(FONTS)
+
+
+def front_says(browser, suite, shot=None, hours=0, timeout=None, look=None):
+    """What a person who opens the suite's address reads on the front's page, their browser's clock `hours` ahead of
+    ours; "" when the suite answers, or the page does not open within `timeout` ms. `look` gets the open page and its
+    text, and `shot` is the file of its screenshot."""
+    context = browser.new_context(
+        locale="es-CL", timezone_id="America/Santiago", viewport=SHOT_VIEWPORT
+    )
+    try:
+        page = context.new_page()
+        page.clock.install(time=datetime.now() + timedelta(hours=hours))
+        if "x-aps-maintenance" not in page.goto(suite, timeout=timeout).headers:
+            return ""
+        page.wait_for_selector("main:visible")
+        text = page.inner_text("body")
+        if look:
+            look(page, text)
+        if shot:
+            page.screenshot(path=shot)
+        return text
+    except Error:  # the suite came back while the page opened, or the front stopped or started again
+        return ""
+    finally:
+        context.close()
 
 
 def log_in(page, suite, user, password):

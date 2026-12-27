@@ -1,11 +1,13 @@
 # SPDX-FileCopyrightText: 2026 APS Conecta
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """Closes the suite: it takes the suite's turn, so that no backup, update nor repair starts meanwhile, and stops the
-suite's services and containers but the database, which is exported yet, and the mastercontainer, which has the turn."""
+suite's services and containers but the database, which is exported yet, the mastercontainer, which has the turn, and the
+front, once it tells the staff that the suite was closed."""
 
 import subprocess
 
 import before
+import front
 import machine
 import names
 import suite
@@ -59,6 +61,8 @@ def run(work):
     keeps = {DATABASE}
     if suite.MASTERCONTAINER in running and take_turn(work):
         keeps.add(suite.MASTERCONTAINER)
+    if front.CONTAINER in running and front.tell(work):
+        keeps.add(front.CONTAINER)
     for unit in names.UNITS:
         if runs(unit):
             # without waiting: a oneshot's start ends only when its work does
