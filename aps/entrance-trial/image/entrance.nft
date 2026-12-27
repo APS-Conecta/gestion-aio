@@ -1,0 +1,39 @@
+# The rule that brings visitors here holds only while the Entrance renews alive_@TLS@: the kernel lets it expire.
+# The sets carry this instance's port in their names, so an instance whose sets are gone knows another took over.
+add table inet aps_entrance
+delete table inet aps_entrance
+table inet aps_entrance {
+  set alive_@TLS@ { type inet_service; flags timeout; elements = { 443 timeout @LEASE@ms, 80 timeout @LEASE@ms } }
+  set inside_@TLS@ { type ifname; @INSIDE@ }
+  chain nat_pre {
+    type nat hook prerouting priority dstnat - 10;
+    ct mark 0x4151 return
+    iifname @inside_@TLS@ ip daddr != 127.0.0.0/8 tcp dport @alive_@TLS@ fib daddr type local redirect to :tcp dport map { 443 : @TLS_INSIDE@, 80 : @WEB_INSIDE@ }
+    iifname @inside_@TLS@ ip6 daddr != ::1 tcp dport @alive_@TLS@ fib daddr type local redirect to :tcp dport map { 443 : @TLS_INSIDE@, 80 : @WEB_INSIDE@ }
+    ip daddr != 127.0.0.0/8 tcp dport @alive_@TLS@ fib daddr type local redirect to :tcp dport map { 443 : @TLS@, 80 : @WEB@ }
+    ip6 daddr != ::1 tcp dport @alive_@TLS@ fib daddr type local redirect to :tcp dport map { 443 : @TLS@, 80 : @WEB@ }
+  }
+  chain nat_out {
+    type nat hook output priority -110;
+    meta mark 0x4151 return
+    ip daddr != 127.0.0.0/8 tcp dport @alive_@TLS@ fib daddr type local redirect to :tcp dport map { 443 : @TLS_INSIDE@, 80 : @WEB_INSIDE@ }
+    ip6 daddr != ::1 tcp dport @alive_@TLS@ fib daddr type local redirect to :tcp dport map { 443 : @TLS_INSIDE@, 80 : @WEB_INSIDE@ }
+  }
+  # The other program's answers to what was opened in a visitor's name come back here.
+  chain pre {
+    type filter hook prerouting priority mangle - 5; policy accept;
+    ct mark 0x4151 ct direction reply meta mark set 0x4150
+  }
+  chain out {
+    type route hook output priority mangle - 5; policy accept;
+    meta mark 0x4151 ct mark set 0x4151
+    ct mark 0x4151 ct direction reply meta mark set 0x4150
+  }
+  # The private ports answer only what the rules above brought.
+  chain private {
+    type filter hook input priority filter - 5; policy accept;
+    iifname "lo" accept
+    tcp dport { @TLS@, @WEB@, @TLS_INSIDE@, @WEB_INSIDE@ } ct status dnat accept
+    tcp dport { @TLS@, @WEB@, @TLS_INSIDE@, @WEB_INSIDE@ } drop
+  }
+}

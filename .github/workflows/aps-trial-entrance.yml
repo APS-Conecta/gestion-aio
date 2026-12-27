@@ -1,0 +1,107 @@
+# SPDX-FileCopyrightText: 2026 APS Conecta
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# The trial of the Entrance (gestion-aio#684), on its own branch alone, which is never merged: aps/entrance-trial/plan.json
+# says which parts a push runs.
+name: APS trial of the Entrance
+
+on:
+  push:
+    branches: [trial/684-entrance]
+
+permissions: {}
+
+defaults:
+  run:
+    shell: bash # -eo pipefail
+
+concurrency:
+  group: aps-trial-entrance
+  cancel-in-progress: false
+
+env:
+  BUILD: v0.0.0-ci.801 # the test build of main's tree at 45bc0af9
+
+jobs:
+  images:
+    name: The trial's images and bundle
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      entrance: ${{ steps.build.outputs.entrance }}
+      caddy: ${{ steps.build.outputs.caddy }}
+      standin: ${{ steps.plan.outputs.standin }}
+      suite: ${{ steps.plan.outputs.suite }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: plan
+        run: jq -r '"standin=\(.standin | tojson)", "suite=\(.suite | tojson)"' aps/entrance-trial/plan.json >> "$GITHUB_OUTPUT"
+      - id: build
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          printf '%s' "$TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          aps/entrance-trial/build.sh "$BUILD" "$RUNNER_TEMP/out"
+          cat "$RUNNER_TEMP/out/images.env" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: bundle
+          path: ${{ runner.temp }}/out
+
+  standin:
+    name: Stand-in, ${{ matrix.system }}, Docker ${{ matrix.docker }} ${{ matrix.parts }}
+    needs: images
+    if: needs.images.outputs.standin != '[]'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.images.outputs.standin) }}
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: The VM's tools
+        run: |
+          aps/release/ubuntu-mirrors.sh
+          sudo apt-get -qq update
+          sudo apt-get -qq install -y qemu-system-x86 qemu-utils cloud-image-utils dnsmasq-base python3-venv > /dev/null
+          python3 -m venv "$RUNNER_TEMP/python"
+          "$RUNNER_TEMP/python/bin/pip" install --quiet aioquic==1.10.0
+      - run: aps/entrance-trial/vm.sh "$SYSTEM" 6
+        env:
+          SYSTEM: ${{ matrix.system }}
+      - name: The trial
+        env:
+          ENTRANCE: ${{ needs.images.outputs.entrance }}
+          CADDY: ${{ needs.images.outputs.caddy }}
+          SYSTEM: ${{ matrix.system }}
+          DOCKER: ${{ matrix.docker }}
+          PARTS: ${{ matrix.parts }}
+        run: |
+          read -ra parts <<< "$PARTS"
+          "$RUNNER_TEMP/python/bin/python" -u aps/entrance-trial/standin.py "$SYSTEM" "$DOCKER" "${parts[@]}"
+
+  clean-up:
+    name: The run's images go
+    needs: [images, standin]
+    if: always()
+    runs-on: ubuntu-24.04
+    permissions:
+      packages: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: trial-684-${{ github.run_id }}-${{ github.run_attempt }}-
+        run: |
+          for package in gestion-caddy gestion-mastercontainer; do
+            versions="/orgs/$GITHUB_REPOSITORY_OWNER/packages/container/$package/versions"
+            gh api --paginate "$versions" --jq ".[] | select((.metadata.container.tags | length > 0) and (.metadata.container.tags | all(startswith(\"$TAG\")))) | .id" \
+              | while read -r id; do gh api -X DELETE "$versions/$id"; echo "deleted a version of $package"; done
+          done

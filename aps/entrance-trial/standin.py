@@ -1,0 +1,341 @@
+#!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2026 APS Conecta
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""The Entrance on a machine with a small stand-in for the suite and a real Nginx as the other program: who answers, whose
+address each one sees, crashes, freezes, a new version, firewalls, reloads, a restart and the speed.
+Usage: standin.py <system> <theirs | debian> [<part>...]"""
+
+import hashlib
+import os
+import socket
+import statistics
+import subprocess
+import sys
+import threading
+import time
+
+import visitors
+from visitors import V4, V4B, V6, Unpaused, attempt, context, get, machine, other, result, suite
+
+system, docker, *only = sys.argv[1:]
+ENTRANCE, CADDY = os.environ["ENTRANCE"], os.environ["CADDY"]
+do = lambda command: machine(f"sudo bash /srv/machine.sh {command}")
+
+
+def part(function):
+    if only and function.__name__ not in only:
+        return
+    print(f"::group::{function.__name__}", flush=True)
+    try:
+        function()
+    except Exception as error:  # noqa: BLE001 the other parts still tell something
+        result(False, function.__name__, f"stopped: {type(error).__name__} {error}"[:900])
+        print(machine("sudo docker logs --tail 40 entrance 2>&1; sudo nft list table inet aps_entrance 2>&1 | head -60", check=False))
+    print("::endgroup::", flush=True)
+
+
+def until(true, seconds):
+    end = time.time() + seconds
+    while not true():
+        if time.time() > end:
+            return False
+        time.sleep(0.2)
+    return True
+
+
+def entrance_up(name="entrance", flags=""):
+    do(f"entrance {ENTRANCE} {name} {flags}")
+    if not until(lambda: "holding 443" in machine(f"sudo docker logs {name} 2>&1"), 30):
+        raise RuntimeError(f"the Entrance does not hold: {machine(f'sudo docker logs {name} 2>&1')[-1200:]}")
+
+
+def who(what, v6_other_sees_visitor=True):
+    """Each name on 443 and 80, from two visitors, over IPv4 and IPv6 and at the machine's second address."""
+    wrong = []
+    for server, source in ((V4, "192.168.77.1"), (V4, "192.168.77.2"), (V4B, "192.168.77.2"), (V6, "fd77::1"), (V6, "fd77::2")):
+        seen = source if v6_other_sees_visitor or ":" not in source else None
+        for name, port, wanted in (("suite.test", 443, f"suite {source}"), ("other.test", 443, f"other {seen or ''}"),
+                                   ("suite.test", 80, "301"), ("other.test", 80, f"other {seen or ''}")):
+            got = attempt(name, server, source, port)
+            right = "Location: https://suite.test/".lower() in got.lower() if wanted == "301" else got.startswith(wanted)
+            if not right:
+                wrong.append(f"{name}:{port} at {server} from {source}: {got}")
+    return result(not wrong, what, "; ".join(wrong) or "each name reached its program, and both saw the visitor's own address")
+
+
+def names():
+    before = attempt("other.test"), attempt("other.test", port=80)
+    result(all(map(other, before)), "before the Entrance, the other program answers", str(before))
+    entrance_up()
+    print(machine("sudo docker logs entrance 2>&1 | tail -3; sudo nft list table inet aps_entrance"))
+    who("names on 443 and 80, IPv4 and IPv6")
+    log = machine("sudo tail -n 400 /srv/trial/other.log | cut -d ' ' -f 1 | sort | uniq -c")
+    result(all(a in log for a in ("192.168.77.1", "192.168.77.2", "fd77::1", "fd77::2")), "the other program's log", " ".join(log.split()))
+
+
+def inside_the_server():
+    ask = "curl -sk --max-time 8 --resolve {0}.test:443:{1} https://{0}.test/ || echo nothing"
+    for place, run in (("the server itself", "{}"), ("a container", "sudo docker run --rm curlimages/curl:8.17.0 sh -c '{}'")):
+        for name in ("suite", "other"):
+            got = machine(run.format(ask.format(name, V4)), check=False)
+            result(got.startswith(name), f"{name}'s name asked from {place}", got)
+    for name in ("suite", "other"):
+        got = machine(ask.format(name, "127.0.0.1"), check=False)
+        result(None, f"{name}'s name asked at 127.0.0.1", got)
+
+
+def odd_visitors():
+    import ssl
+
+    def hello(name):
+        i, o = ssl.MemoryBIO(), ssl.MemoryBIO()
+        c = context.wrap_bio(i, o, server_hostname=name)
+        try:
+            c.do_handshake()
+        except ssl.SSLWantReadError:
+            pass
+        return o.read()
+
+    for name in ("suite.test", "other.test"):
+        h, s = hello(name), socket.create_connection((V4, 443), 8)
+        s.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        for piece in (h[:3], h[3:120], h[120:]):
+            s.sendall(piece)
+            time.sleep(0.4)
+        got = s.recv(9000)
+        result(got[:1] == b"\x16", f"a greeting in three pieces for {name}", f"{len(got)} bytes")
+    with socket.create_connection((V4, 443), 8) as raw, context.wrap_socket(raw) as s:
+        s.sendall(b"GET / HTTP/1.0\r\n\r\n")
+        result(b"other " in s.recv(9000) + s.recv(9000), "no name given on 443: the other program")
+    with socket.create_connection((V4, 443), 8) as s:
+        s.sendall(b"GET / HTTP/1.0\r\n\r\n")
+        result(b"400" in s.recv(200), "not encrypted on 443: the other program's own refusal")
+    began = time.time()
+    with socket.create_connection((V4, 443), 12) as s:
+        machine("true")
+        s.settimeout(12)
+        try:
+            s.recv(1)
+        except OSError:
+            pass
+    result(None, "a visitor that says nothing on 443", f"ended after {time.time() - began:.1f} s")
+
+
+def suite_down():
+    machine("sudo docker stop -t 2 suite")
+    got = [attempt("suite.test") for _ in range(20)]
+    result(not any(map(other, got)), "with the suite down its name never reaches the other program", str(set(got)))
+    result(other(attempt("other.test")), "with the suite down the other program answers")
+    result("holding" in machine("sudo docker logs entrance 2>&1") and "let 443" not in machine("sudo docker logs entrance 2>&1"),
+           "with the suite down the Entrance stays")
+    machine("sudo docker start suite")
+    result(until(lambda: suite(attempt("suite.test")), 20), "the suite answers again on its socket after a stop and a start")
+    machine("sudo docker kill suite; sudo docker start suite")
+    result(until(lambda: suite(attempt("suite.test")), 20), "and after a kill, which leaves the old socket's file")
+
+
+def ten_times(what, strike, mend, wait=9):
+    times, suites = [], []
+    program, front = Unpaused("other.test", other), Unpaused("suite.test", suite)
+    time.sleep(2)
+    for _ in range(10):
+        began = time.time()
+        machine(strike)
+        time.sleep(wait)
+        times.append(program.without_answer(began - 0.5, time.time()))
+        if mend:
+            machine(mend)
+        back = until(lambda: suite(attempt("suite.test", timeout=2)), 40)
+        suites.append(time.time() - began if back else 999)
+        time.sleep(3)
+    program.stop()
+    front.stop()
+    result(max(times) <= 3, f"{what}, ten times: the other program's longest time without an answer",
+           f"{max(times):.2f} s (each: {', '.join(f'{t:.2f}' for t in times)}); {program.told()}")
+    result(max(suites) < 60, f"{what}: the suite's name after it", f"answered again after at most {max(suites):.0f} s")
+    wrongly = [a for _, a in front.bad() if other(a)]
+    result(None, f"{what}: the suite's name meanwhile", f"{len(wrongly)} of {len(front.asked)} answers were the other program's")
+
+
+PIDS = "$(sudo docker inspect -f '{{.State.Pid}}' entrance)"
+
+
+def crashes():
+    ten_times("the container's process killed", f"sudo kill -9 {PIDS}", None)
+    ten_times("HAProxy alone killed", f"sudo pkill -9 -P {PIDS} haproxy", None, wait=6)
+
+
+def freezes():
+    ten_times("the whole container frozen", "sudo docker pause entrance", "sudo docker unpause entrance")
+    ten_times("HAProxy alone frozen", f"sudo pkill -STOP -P {PIDS} haproxy", None)
+
+
+def busy():
+    machine("sudo docker logs entrance > /tmp/before 2>&1")
+    program = Unpaused("other.test", other)
+    time.sleep(1)
+    began = time.time()
+    machine("for n in $(seq 16); do timeout 60 sh -c 'while :; do :; done' & done; timeout 60 dd if=/dev/zero of=/tmp/fill bs=1M count=8000 oflag=direct 2> /dev/null; wait; rm -f /tmp/fill", check=False)
+    gap = program.without_answer(began, time.time())
+    program.stop()
+    log = machine("sudo docker logs entrance 2>&1 | tail -n +$(($(wc -l < /tmp/before) + 1)) | grep -c -E 'failed check' || true")
+    gone = machine("sudo docker logs entrance 2>&1 | tail -n +$(($(wc -l < /tmp/before) + 1)) | grep -c 'let 443' || true")
+    result(gone == "0", "a minute with four times more work than processors", f"{log} failed checks, let go {gone} times; longest without an answer {gap:.2f} s; {program.told()}")
+
+
+class Slow(threading.Thread):
+    """One open connection that takes about half a minute, and the sum of what came."""
+
+    def __init__(self, name, path="/slow"):
+        super().__init__(daemon=True)
+        self.name_, self.path, self.sum, self.seconds = name, path, None, 0
+        self.start()
+
+    def run(self):
+        began = time.time()
+        done = subprocess.run(["curl", "-sSk", "--max-time", "120", "--resolve", f"{self.name_}:443:{V4}", f"https://{self.name_}{self.path}"], capture_output=True)
+        self.seconds = time.time() - began
+        self.sum = hashlib.sha256(done.stdout).hexdigest() if done.returncode == 0 else done.stderr.decode()
+
+
+def new_version():
+    truth = machine("sudo sha256sum /srv/trial/www/slow").split()[0]
+    program, front = Unpaused("other.test", other), Unpaused("suite.test", suite)
+    web = Unpaused("other.test", other, port=80)
+    opened = Slow("other.test")
+    time.sleep(5)
+    machine("sudo docker rename entrance entrance-old")
+    entrance_up()
+    machine("sudo docker update --restart no entrance-old")
+    time.sleep(3)
+    state = machine("sudo docker inspect -f '{{.State.Status}}' entrance-old")
+    result(state == "running", "a new version beside the old one: the old one stays for its open connection", state)
+    result(suite(attempt("suite.test")) and other(attempt("other.test")), "the new one has the new visitors")
+    opened.join()
+    result(opened.sum == truth, "a download open since before the change ended whole", f"{opened.seconds:.0f} s, {opened.sum[:12]}")
+    result(until(lambda: machine("sudo docker inspect -f '{{.State.Status}} {{.State.ExitCode}}' entrance-old") == "exited 0", 40), "then the old one ended by itself")
+    for asked in (program, front, web):
+        asked.stop()
+        result(not asked.bad(), f"no visitor of {asked.name} on {asked.options.get('port', 443)} noticed", asked.told())
+    machine("sudo docker rm entrance-old")
+
+
+def removed():
+    truth = machine("sudo sha256sum /srv/trial/www/slow").split()[0]
+    program = Unpaused("other.test", other)
+    opened = Slow("other.test")
+    time.sleep(3)
+    machine("sudo docker stop -t 60 entrance >/dev/null && sudo docker rm entrance >/dev/null")
+    left = do("left")
+    result(not left, "stopped and removed: nothing left on the machine", left or "no rule, route or port")
+    opened.join()
+    result(None, "a download open when the Entrance was told to stop", f"{'whole' if opened.sum == truth else 'cut: ' + opened.sum[:90]} after {opened.seconds:.0f} s (8 s to end)")
+    entrance_up()
+    program.stop()
+    result(not program.bad(), "no visitor of the other program noticed the removal and the arrival", program.told())
+
+
+def container_and_h3():
+    """The other program in a container that Docker publishes, with HTTP/3 on 443 UDP."""
+    do("other-container")
+    until(lambda: other(attempt("other.test")), 30)
+    who("the other program in a container: names on 443 and 80", v6_other_sees_visitor=False)
+    print(attempt("other.test", V6, "fd77::1"))
+    http3 = subprocess.run([sys.executable, os.path.join(os.path.dirname(__file__), "h3.py"), V4, "other.test"], capture_output=True, text=True)
+    result("other " in http3.stdout, "HTTP/3 of the other program beside the Entrance", (http3.stdout or http3.stderr)[-200:].strip())
+    machine("sudo docker rm -f other")
+    result(suite(attempt("suite.test")), "with 443 and 80 of nobody else, the suite answers", attempt("other.test"))
+    machine("sudo systemctl enable --now nginx")
+
+
+def firewalls():
+    kinds = {"debian-12": ("ufw", "ufw-open", "nftables"), "debian-13": ("ufw", "ufw-open", "nftables"),
+             "ubuntu-24.04": ("ufw", "ufw-open", "nftables"), "almalinux-9": ("firewalld", "nftables")}[system]
+    for kind in kinds:
+        machine("sudo docker rm -f -v entrance >/dev/null; sleep 3", check=False)
+        print(do(f"firewall {kind}"))
+        blocked = attempt("other.test", timeout=3), attempt("suite.test", timeout=3)
+        result(None, f"{kind}, without the Entrance", f"the other program's name: {blocked[0]}; the suite's: {blocked[1]}")
+        entrance_up()
+        got = [attempt(name, server, timeout=4) for name in ("suite.test", "other.test") for server in (V4, V6)]
+        right = all(map(suite, got[:2])) and all(map(other, got[2:]))
+        result(right if kind != "nftables" else None, f"{kind}, with the Entrance: both names over IPv4 and IPv6", str(got))
+        inner = machine("sudo docker run --rm curlimages/curl:8.17.0 -sk --max-time 4 --resolve suite.test:443:192.168.77.10 https://suite.test/ || echo nothing", check=False)
+        result(None, f"{kind}: a container of this server as the visitor sees the same", inner)
+        if kind.startswith("ufw"):
+            machine("sudo ufw reload")
+        if kind == "firewalld":
+            machine("sudo firewall-cmd -q --reload")
+        if kind != "nftables":
+            time.sleep(2)
+            got = attempt("suite.test"), attempt("other.test")
+            result(suite(got[0]) and other(got[1]), f"{kind}, reloaded", str(got))
+        do("firewall off")
+        if kind == "firewalld":
+            machine("sudo systemctl disable --now firewalld; sudo systemctl restart docker", check=False)
+            time.sleep(8)
+
+
+def reloads():
+    machine("sudo nft flush ruleset")
+    time.sleep(2)
+    got = attempt("suite.test"), attempt("other.test")
+    result(other(got[1]) and suite(got[0]), "every rule of the machine wiped (nft flush ruleset)", str(got))
+    program = Unpaused("other.test", other)
+    machine("sudo systemctl restart docker")
+    back = until(lambda: suite(attempt("suite.test")), 60)
+    program.stop()
+    result(back, "Docker restarted: the suite's name answers again")
+    result(None, "Docker restarted: the other program meanwhile", f"{program.told()}")
+    boot = machine("cat /proc/sys/kernel/random/boot_id")
+    machine("sudo systemctl reboot", check=False)
+    until(lambda: machine("cat /proc/sys/kernel/random/boot_id", check=False) not in ("", boot), 240)
+    machine("sudo ip -6 address add fd77::10/64 dev $(cat /tmp/card || ip -o -4 route show default | sed 's/.* dev \\([^ ]*\\).*/\\1/') nodad; sudo ip address add 192.168.77.11/24 dev $(ip -o -4 route show default | head -n 1 | sed 's/.* dev \\([^ ]*\\).*/\\1/')", check=False)
+    until(lambda: suite(attempt("suite.test")), 90)
+    who("the machine restarted: both came back by themselves")
+
+
+def cpu():
+    first = machine("head -n 1 /proc/stat; cat /sys/fs/cgroup/system.slice/docker-$(sudo docker inspect -f '{{.Id}}' entrance).scope/cpu.stat 2>/dev/null | head -n 1 || true")
+    lines = first.split("\n")
+    ticks = [int(n) for n in lines[0].split()[1:]]
+    return sum(ticks) - ticks[3] - ticks[4], int(lines[1].split()[1]) / 1e6 if len(lines) > 1 else 0
+
+
+def speed():
+    """1 GB from each program through the Entrance and without it, three times in turn."""
+    figures = {}
+    client = machine("sudo docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' suite")
+    machine(f"sudo iptables -t nat -I PREROUTING -p tcp --dport 4443 -j DNAT --to-destination {client}:443; sudo iptables -I FORWARD -d {client} -p tcp --dport 443 -j ACCEPT")
+    for _ in range(3):
+        for way in ("other through", "other without", "suite through", "suite without"):
+            name = f"{way.split()[0]}.test"
+            port = 4443 if way == "suite without" else 443
+            if way == "other without":
+                machine("sudo docker stop -t 5 entrance")
+            busy, own = cpu()
+            began = time.time()
+            done = subprocess.run(["curl", "-sSk", "--max-time", "300", "-o", "/dev/null", "-w", "%{size_download} %{time_total}", "--resolve", f"{name}:{port}:{V4}", f"https://{name}:{port}/big"], capture_output=True, text=True)
+            size, seconds = done.stdout.split()
+            after, mine = cpu()
+            if way == "other without":
+                machine("sudo docker start entrance")
+                until(lambda: suite(attempt("suite.test")), 30)
+            if int(float(size)) != 1 << 30:
+                raise RuntimeError(f"{way}: {size} bytes {done.stderr}")
+            figures.setdefault(way, []).append((float(seconds), (after - busy) / 100, max(0, mine - own)))
+    for way, runs in figures.items():
+        middle = [statistics.median(column) for column in zip(*runs)]
+        result(None, f"1 GiB, {way} the Entrance", f"{middle[0]:.2f} s, {8.59 / middle[0]:.1f} Gbit/s, processor time of the whole machine {middle[1]:.2f} s, of the Entrance {middle[2]:.2f} s")
+
+
+machine("sudo tee /srv/machine.sh > /dev/null", open(os.path.join(os.path.dirname(__file__), "machine.sh")).read())
+print(do(f"docker {docker}"))
+do("other-host")
+do(f"suite {CADDY}")
+time.sleep(3)
+for one in (names, inside_the_server, odd_visitors, suite_down, new_version, removed, crashes, freezes, busy, container_and_h3, reloads, speed, firewalls):
+    part(one)
+version = machine("docker --version; uname -r; nft --version; sudo iptables --version", check=False).replace("\n", "; ")
+result(None, "versions", version)
+visitors.finish(f"Stand-in on {system}, Docker {docker}")
