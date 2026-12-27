@@ -11,7 +11,7 @@ use OCA\ApsSuite\Migration\Steps;
 use OCP\AppFramework\Utility\ITimeFactory;
 use OCP\BackgroundJob\QueuedJob;
 
-/** Runs the welcome step, once, after an update without the wizard. */
+/** Runs the welcome step, and the weekly digest's, which reads its Intranet, once after an update without the wizard. */
 class SetUpWelcome extends QueuedJob {
 	public function __construct(
 		ITimeFactory $time,
@@ -22,5 +22,6 @@ class SetUpWelcome extends QueuedJob {
 
 	protected function run($argument): void {
 		$this->steps->runStep('0019-welcome');
+		$this->steps->runStep('0020-weekly-digest');
 	}
 }

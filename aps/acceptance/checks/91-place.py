@@ -152,6 +152,9 @@ with chromium() as browser:
         role, name = SETTINGS[app]
         try:
             page.goto(f"{suite}{href}")
+            if app == "ia":
+                # since v0.4.0 its page is only the way to its own «Configuración»
+                page.get_by_role("link", name="Ir a «Configuración»").click()
             page.get_by_role(role, name=name, exact=True).first.wait_for(timeout=60_000)
         except Error as failure:
             wrong.append(f"{app}'s link, {href}, does not open its settings: {failure}")
