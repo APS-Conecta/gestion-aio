@@ -52,7 +52,7 @@
 # for no release offers it yet. another-program.py, from aps/acceptance/uninstall/, puts Docker and another program's
 # container, volume, network and image on the machine and notes all that is on it; after the one command, install.py walks the
 # wizard to «Listo», the staff's files on the second disk and the backup on the system's, saves a staff member's file
-# and has AIO back up; remove.py removes the suite on the uninstall's page, compares the machine with the notes and opens
+# and has AIO back up; cancel.py cancels an uninstall whose last backup cannot be written (#647); remove.py removes the suite on the uninstall's page, compares the machine with the notes and opens
 # what was kept; again.py runs the one command once more, the wizard starts from nothing, and the centre's name, which the
 # uninstall released, is claimed again.
 #
@@ -345,7 +345,7 @@ if [ -n "$uninstall" ]; then
   one_command "$TAG"
   stage=""
   failed=()
-  for check in aps/acceptance/checks/15-wizard.py aps/acceptance/uninstall/{install,remove,again}.py; do
+  for check in aps/acceptance/checks/15-wizard.py aps/acceptance/uninstall/{install,cancel,remove,again}.py; do
     check "$check"
     [ "${#failed[@]}" -eq 0 ] || { echo "failed: ${failed[*]}"; exit 1; }
   done

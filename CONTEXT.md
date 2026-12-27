@@ -179,10 +179,11 @@ server keeps only its launcher; what the rest runs ships in the mastercontainer'
 **Uninstall** (desinstalación):
 What takes the suite off a server, on a page of its own that a One-time link opens: «Antes de empezar», «Qué conservar»,
 «Revisar», where the person types «Desinstalar», «Desinstalar» and «Listo». It has the suite as the Repair command does,
-closes it to the staff, releases the centre's name, sets aside the Kept data and only then removes the suite's things,
-each by its whole name, and looks at the server again for the report. When the name service does not release the name,
-it is paused, with the suite closed, until the person tries again, cancels or goes on without it; then the Dirección stays
-claimed until APS Conecta frees it. A stop before the name is released, or before the first removal when it is not, puts
+closes it to the staff, has AIO make one last backup if the person left it chosen, releases the centre's name, sets aside
+the Kept data and only then removes the suite's things, each by its whole name, and looks at the server again for the
+report. The last backup counts only when that very run of AIO's backup container ended well. When it does not, or when the
+name service does not release the name, the uninstall is paused, with the suite closed, until the person tries again,
+cancels or goes on without it; without the release, the Dirección stays claimed until APS Conecta frees it. A stop before the name is released, or before the first removal when it is not, puts
 everything back; from then on what fails is named in the report and the rest goes on, but nothing is removed unless the
 Kept data is safe. Once started it goes on with the page closed, and the same command gives another link to where it is.
 Docker stays. ADR 0009 records why.

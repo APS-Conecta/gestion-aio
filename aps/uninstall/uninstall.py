@@ -136,6 +136,7 @@ class Uninstall(page.Page):
         ("GET", "/api/state"): lambda self, _: self.get_state(),
         ("GET", "/api/before"): lambda self, _: before.facts(),
         ("GET", "/api/keep"): lambda self, _: self.kept.facts(),
+        ("POST", "/api/keep"): lambda self, body: self.kept.choose(body.get("last")),
         ("GET", "/api/review"): lambda self, _: review.facts(self.kept),
         ("POST", "/api/uninstall"): start,
         ("POST", "/api/answer"): answer,
