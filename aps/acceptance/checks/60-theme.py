@@ -239,7 +239,6 @@ establishment = provisionador_state()["centre"]["short_name"]
 core = json.loads(machine(f"{NEXTCLOUD} cat /var/www/html/core/l10n/es.json"))[
     "translations"
 ]
-# Staff, as the people step makes them: «Inicio» is theirs to edit.
 # A jefatura, who may edit «Inicio» and so sees its edit button.
 password = person(PERSON, "Persona de prueba", teams.STAFF, teams.JEFATURAS)
 
