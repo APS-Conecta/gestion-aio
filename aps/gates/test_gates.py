@@ -75,6 +75,32 @@ class Repo:
         self._tmp.cleanup()
 
 
+def write_suite_back(path, volume):
+    """The suite's lock and checks (suite-back.sh) at `path`, with the folder `volume` as AIO's configuration volume."""
+    text = (REPO / "Containers/mastercontainer/suite-back.sh").read_text(
+        encoding="utf-8"
+    )
+    path.write_text(
+        text.replace("/mnt/docker-aio-config", str(volume)), encoding="utf-8"
+    )
+
+
+def hold_suite(test, suite_back, who):
+    """A process that has the suite as the task `who`, until it is killed or its input ends."""
+    holder = subprocess.Popen(
+        [
+            "bash",
+            "-c",
+            f"source {suite_back} && take_suite wait '{who}' && echo held && exec cat",
+        ],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        text=True,
+    )
+    test.assertEqual(holder.stdout.readline(), "held\n")
+    return holder
+
+
 def run_gate(name, repo, *extra):
     r = subprocess.run(
         [sys.executable, "-I", str(GATES / name), "--repo", str(repo.path), *extra],
@@ -2048,25 +2074,12 @@ esac
         (self.folder / "data").mkdir()
         (self.folder / "release-before").mkdir()
         self.suite_back = self.folder / "suite-back.sh"
-        text = (REPO / "Containers/mastercontainer/suite-back.sh").read_text()
-        self.suite_back.write_text(
-            text.replace("/mnt/docker-aio-config", str(self.folder))
-        )
+        write_suite_back(self.suite_back, self.folder)
 
     @contextlib.contextmanager
     def held(self, who):
         """The suite, held by the task of that name until the block ends, when it is killed."""
-        with subprocess.Popen(
-            [
-                "bash",
-                "-c",
-                f"source {self.suite_back} && take_suite wait '{who}' && echo held && exec cat",
-            ],
-            stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE,
-            text=True,
-        ) as holder:
-            self.assertEqual(holder.stdout.readline(), "held\n")
+        with hold_suite(self, self.suite_back, who) as holder:
             yield
             holder.kill()
 
@@ -4495,24 +4508,9 @@ class BootstrapRefusals(unittest.TestCase):
         volume = self.server / "volume"
         write(volume, {"data/kept": "", **files})
         suite_back = self.server / "suite-back.sh"
-        suite_back.write_text(
-            (REPO / "Containers/mastercontainer/suite-back.sh")
-            .read_text(encoding="utf-8")
-            .replace("/mnt/docker-aio-config", str(volume)),
-            encoding="utf-8",
-        )
+        write_suite_back(suite_back, volume)
         if held:
-            holder = subprocess.Popen(
-                [
-                    "bash",
-                    "-c",
-                    f"source {suite_back} && take_suite wait '{held}' && echo held && exec cat",
-                ],
-                stdin=subprocess.PIPE,
-                stdout=subprocess.PIPE,
-            )
-            self.addCleanup(holder.communicate)
-            self.assertEqual(holder.stdout.readline(), b"held\n")
+            self.addCleanup(hold_suite(self, suite_back, held).communicate)
         return {
             self.INSPECT: (0, f"{self.IMAGE}:{self.CHANNEL}"),
             "docker volume inspect -f {{.Mountpoint}} nextcloud_aio_mastercontainer": (

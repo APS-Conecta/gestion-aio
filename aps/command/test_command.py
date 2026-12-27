@@ -732,6 +732,22 @@ class HungNight(Case):
                 self.assertIn("No hay una copia nocturna en curso.", out)
                 self.assertNotIn(f"docker stop {MASTER}", self.server["calls"])
 
+    def test_a_night_that_ends_while_the_question_waits_is_not_cut(self):
+        """Nor the restore the page began after it, whose container the night's backup also uses."""
+        asked = '\n  read -r REPLY || REPLY=""\n'
+        code, out, changes = self.command(
+            "s\n", self.ASKED, [(asked, f"\n  rm '{self.lock}'{asked}")]
+        )
+        self.assertEqual((code, changes), (1, []), out)
+        self.assertIn("¿Cortarla ahora?", out)
+        self.assertIn("No hay una copia nocturna en curso.", out)
+        self.assertFalse(
+            [c for c in self.server["calls"] if c.startswith("docker stop")]
+        )
+        self.assertEqual(
+            self.server["containers"]["nextcloud-aio-borgbackup"], "running "
+        )
+
     def test_a_mastercontainer_that_does_not_start_again_is_said(self):
         self.server["start_fails"] = True
         code, out, _changes = self.command("s\n", self.ASKED)

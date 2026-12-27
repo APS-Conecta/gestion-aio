@@ -5,6 +5,7 @@ curl, nc, su-exec and sleep stood in: each PHP step it would run is written to a
 night did, in order, and what the maintenance page said at each step. Docker's containers and images are a made-up
 server's (SERVER), which the steps of an update change as AIO's do."""
 
+import contextlib
 import fcntl
 import json
 import os
@@ -22,7 +23,8 @@ SUITE = ("caddy", "apache", "nextcloud", "database", "redis", "whiteboard")
 FACTS = "domain=cesfam.example\n" + "".join(
     f"container=nextcloud-aio-{name}\n" for name in SUITE
 )
-# RUNNING names the containers that run, if any; the backup container never does, and ends with BORG_EXIT. Nextcloud
+# RUNNING names the containers that run, if any, and the file $ALSO_RUNNING more of them, which a test changes while the
+# night runs. The night's own backup container never runs, and ends with BORG_EXIT. Nextcloud
 # updates itself for the first UPDATING waits. Of the suite, until its start number FIXED_AT (BACK_AT when unset), the
 # container STANDS stands still since FINISHED, with ERROR when Docker could not start it, and LOOPS restarts after every
 # wait, up to LOOPS_FOR times. What it runs on the server itself goes to $ON_HOST. The front's /data is the folder $FRONT_DATA, unless FRONT_GONE.
@@ -41,7 +43,7 @@ case "$*" in
     broken && echo "running $((waits < LOOPS_FOR ? waits : LOOPS_FOR)) 0001 " || echo "running 0 0001 " ;;
   *"{{.State.Error}} "*) echo "running 7 0001 " ;;
   *nextcloud-aio-borgbackup*ExitCode*) echo "$BORG_EXIT" ;;
-  "ps --format {{.Names}}") echo "$RUNNING" ;;
+  "ps --format {{.Names}}") echo "$RUNNING"; cat "$ALSO_RUNNING" ;;
   *nextcloud-aio-apache*Env*) echo "[APACHE_PORT=11000 PATH=/bin]" ;;
 esac
 """
@@ -248,6 +250,8 @@ class Job(unittest.TestCase):
         self.on_host = self.root / "on-host"
         self.start_lock = self.root / "suite-back.sh"
         self.output = self.root / "output"
+        self.also_running = self.root / "also-running"
+        self.also_running.write_text("")
         (self.root / "server.py").write_text(SERVER)
 
     def night(self, updates=True, script="daily-backup.sh", **env):
@@ -272,6 +276,7 @@ class Job(unittest.TestCase):
                     "BORG_EXIT": "0",
                     "WATCHTOWER": "0",
                     "RUNNING": "",
+                    "ALSO_RUNNING": str(self.also_running),
                     "SILENT": "0",
                     "UPDATING": "0",
                     "WAITED": str(self.waited),
@@ -734,21 +739,47 @@ class Night(Job):
         )
         self.assert_one_restart("")
 
-    def test_the_night_waits_for_whoever_stops_and_starts_the_suite(self):
-        """The boot service or the repair command, which hold the same lock while they do."""
-        steps = self.night()
+    def until_it_says(self, night, said):
+        deadline = time.monotonic() + 30
+        while said not in self.output.read_text():
+            if night.done() or time.monotonic() > deadline:
+                self.fail(f"the night did not wait: {self.journal.read_text()}")
+            time.sleep(0.01)
+
+    @contextlib.contextmanager
+    def waiting_night(self):
+        """A night that waits for whoever has the suite: its steps to come, and the held lock, to free."""
         self.output.write_text("")
         with self.start_lock.open() as held, ThreadPoolExecutor() as pool:
             fcntl.flock(held, fcntl.LOCK_EX)
             night = pool.submit(self.night)
-            deadline = time.monotonic() + 30
-            while "Waiting for the suite's other start" not in self.output.read_text():
-                if night.done() or time.monotonic() > deadline:
-                    self.fail(f"the night did not wait: {self.journal.read_text()}")
-                time.sleep(0.01)
+            self.until_it_says(night, "Waiting for the suite's other start")
+            yield night, held
+
+    def test_the_night_waits_for_whoever_stops_and_starts_the_suite(self):
+        """The boot service or the repair command, which hold the same lock while they do."""
+        steps = self.night()
+        with self.waiting_night() as (night, held):
             self.assertEqual(self.journal.read_text(), "")
             fcntl.flock(held, fcntl.LOCK_UN)
             self.assertEqual(night.result(), steps)
+
+    def test_a_night_that_waited_for_the_page_waits_for_the_container_the_page_started(
+        self,
+    ):
+        """The page's button frees the suite once its container has started: a backup, a restore or an update."""
+        steps = self.night()
+        self.assertEqual(steps[0].split()[0], "CreateBackup")
+        for name in ("borgbackup", "watchtower"):
+            with self.subTest(name), self.waiting_night() as (night, held):
+                self.also_running.write_text(f"nextcloud-aio-{name}\n")
+                try:
+                    fcntl.flock(held, fcntl.LOCK_UN)
+                    self.until_it_says(night, f"Waiting for {name} to stop")
+                    self.assertEqual(self.journal.read_text(), "")
+                finally:  # or the night never ends
+                    self.also_running.write_text("")
+                self.assertEqual(night.result(), steps)
 
     def test_nobody_else_stops_or_starts_the_suite_until_the_night_brought_it_back(
         self,

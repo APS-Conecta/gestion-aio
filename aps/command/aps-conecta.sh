@@ -182,11 +182,16 @@ wait_for_suite() {
   return 1
 }
 
+night_under_way() { # and not a backup container alone, which may be the page's restore
+  local UNDER_WAY="" # what under_way says this time
+  under_way && [[ "$UNDER_WAY" == *"$HUNG"* ]]
+}
 free_night() { # one that hangs: whatever it waits for ends, and the mastercontainer starts again without its lock file
   refuse_unless_installed
-  { under_way && [[ "$UNDER_WAY" == *"$HUNG"* ]]; } || refuse "No hay una copia nocturna en curso."
+  night_under_way || refuse "No hay una copia nocturna en curso."
   say "Esto corta la copia de seguridad o la actualización de esta noche. Hazlo solo si lleva muchas horas."
   yes_to "¿Cortarla ahora?" || refuse "La copia nocturna sigue en curso."
+  night_under_way || refuse "No hay una copia nocturna en curso." # it may have ended while the question waited
   trap '' HUP
   # the mastercontainer first, or the night goes on once its backup ends; the other two may not exist
   if docker stop "$MASTER" > /dev/null \
