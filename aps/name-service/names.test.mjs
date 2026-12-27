@@ -634,7 +634,7 @@ const ACCEPTANCE = `${jobName('aps-release', 'acceptance').replace(/\$\{\{.*/, '
 const NIGHTS = `Clean-machine acceptance${jobName('aps-release', 'acceptance').match(/'( of the .*?)'/)?.[1]} / ${VM}`
 const RESTORE = `${jobName('aps-release', 'acceptance-restore')} / ${VM}`
 const OLDER = `${jobName('aps-release', 'acceptance-restore-older')} / ${VM}`
-const [UBUNTU, UNINSTALL] = [...jobName('aps-release', 'acceptance-uninstall').matchAll(/'(\w+ .*?)'/g)].map(([, how]) => `Clean-machine uninstall ${how} / ${VM}`)
+const [UBUNTU, KEPT, UNINSTALL] = [...jobName('aps-release', 'acceptance-uninstall').matchAll(/'(\w+ .*?)'/g)].map(([, how]) => `Clean-machine uninstall ${how} / ${VM}`)
 /**
  * @param run
  * @param attempt
@@ -721,6 +721,7 @@ test('a waiter gives back the turn of a job that GitHub says has ended, and gets
 		['restore-older', says([RESTORE, 'in_progress'], [OLDER, 'completed'])],
 		['uninstall', says([UBUNTU, 'in_progress'], [UNINSTALL, 'completed'])],
 		['uninstall-ubuntu', says([UNINSTALL, 'in_progress'], [UBUNTU, 'completed'])],
+		['uninstall-restore', says([UNINSTALL, 'in_progress'], [KEPT, 'completed'])],
 		['restore', says([VM, 'completed'])], // a run dispatched on its own
 		['restore', says([ACCEPTANCE, 'completed'], [RESTORE, 'completed'])], // the whole attempt ended
 	]) {
