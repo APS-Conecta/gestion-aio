@@ -9,8 +9,11 @@
 # the channel moves to a release made here from the candidate, whose Nextcloud never starts, and night.sh installs it;
 # 18-go-back has the repair command go back from it to the candidate, with its power cut on the way, and after one more
 # night 18-upgrade finds that release left out and the administrator without a notification of a healthy night (#334).
-# With HALF, the machine runs one half of the checks, and a test build has a machine for each at once (#591): `suite`, those
-# of a working suite and then the way back above; `nights`, those that stop it, change its disks or reboot it.
+# With SHARE, the machine runs one share of the checks, and a test build has a machine for each share at once (#591, #698),
+# as aps-release.yml's matrix names them: `way-back`, the way back above; `nights` and `disks`, the long checks that stop
+# the suite, change its disks or reboot it (SHARES below); `acceptance`, every other check, a new one too. A check that
+# reads what another left is on that one's machine. A new machine takes a line in SHARES, its name in the matrix, a centre
+# (centre.py's JOBS), its job's name in queue.sh and a turn (names.mjs's TURNS): the static gates fail without any of them.
 #
 # With a <previous-release> argument, the run is the upgrade through AIO's own night (#321): the previous release
 # is installed first, driven by its own wizard-driving checks (15-wizard and 17-install) from a worktree at
@@ -84,7 +87,7 @@
 #   QMP            the VM's QEMU control socket, host:port on the runner, through which 94-disk connects more disks
 #   KEPT           on the upgrade path only, a JSON file of where the previous release keeps the suite's data
 #                  (browser.py's layout), as it stood before the upgrade: 18-upgrade finds it unchanged after the night
-#   JOB       the workflow's job (acceptance, nights, restore, restore-older, uninstall, uninstall-ubuntu,
+#   JOB       the workflow's job (a share, restore, restore-older, uninstall, uninstall-ubuntu,
 #             uninstall-restore), which names a test build's centre (centre.py); uninstall-again for the second
 #             installation on Ubuntu
 #   RESTORE_ENCRYPTION, RESTORE_PASSWORD, RESTORE_STAFF, RESTORE_STAFF_PASSWORD
@@ -143,13 +146,18 @@ mkdir -p "$work/evidence" "$work/hardware"
 export TAG="$1" ADDRESS=192.168.77.10 MACHINE="$work/machine" CONSOLE="$work/console.txt" DATA_LABEL=datos \
   QMP=127.0.0.1:4444
 export COMMAND="curl -fsSL https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/install.sh | sudo bash"
-NIGHTS='/(92-components|92-maintenance|93-command|93-open-page|93-uninstall|94-disk|94-place-backups|95-reboot|96-lost-card)\.' # each may read what one before left
-half_of() { # <suite | nights | "">: that half's checks, after the install's own, or all; the 18-* need a night that updates
+declare -A SHARES=( # the checks of each machine but `acceptance`, whose own are the rest
+  [nights]='92-maintenance|93-command'
+  [disks]='92-components|93-open-page|93-uninstall|94-disk|94-place-backups|95-reboot|96-lost-card'
+  [way-back]='18-go-back|18-upgrade'
+)
+share_of() { # <share | "">: that share's checks, after the install's own, or all; the 18-* need a night that updates
+  local others
+  others="$(IFS='|'; echo "${SHARES[*]}")"
   printf '%s\n' aps/acceptance/checks/* | grep -v /18- | case "$1" in
-    suite) grep -vE "$NIGHTS" ;;
-    nights) grep -E "/1[057]-|$NIGHTS" ;;
     '') cat ;;
-    *) return 2 ;;
+    acceptance) grep -vE "/($others)\." ;;
+    *) grep -E "/1[057]-|/(${SHARES[$1]:?no machine has the share $1})\." ;;
   esac
 }
 one_command() { # <tag>: the one command of that release, as the manual prints it
@@ -518,14 +526,14 @@ if [ -n "$previous" ]; then
 else
   # A stand-in for an AMD or Intel graphics card, which the suite gives its containers; the VM's kernel has no driver to
   # make one, so 95-reboot's reboot takes it away.
-  [[ -n "$restore" || "${HALF:-}" = suite ]] || "$MACHINE" 'sudo mkdir /dev/dri && sudo mknod --mode=660 /dev/dri/renderD128 c 1 3 \
+  [[ -n "$restore" || "${SHARE:-}" =~ ^(acceptance|way-back)$ ]] || "$MACHINE" 'sudo mkdir /dev/dri && sudo mknod --mode=660 /dev/dri/renderD128 c 1 3 \
     && sudo chgrp render /dev/dri/renderD128'
   one_command "$TAG"
 fi
 
 stage=""
 failed=()
-list="$(half_of "${HALF:-}")"
+list="$(share_of "${SHARE:-}")"
 mapfile -t checks <<< "$list"
 [ -z "$restore" ] \
   || checks=(aps/acceptance/restore/open-copies.py aps/acceptance/restore/restore-copy.py
@@ -534,6 +542,9 @@ for check in "${checks[@]}"; do
   name="$(basename "${check%.*}")"
   limit="$within"
   [ "$name" != 92-maintenance ] || limit=40
+  # the mark of a release that failed, which 95-reboot finds and 92-maintenance leaves where both run
+  [[ "$name ${SHARE:-}" != "95-reboot disks" ]] || PYTHONPATH=aps/acceptance python3 -c \
+    'import browser; browser.mark_failed("sha256:" + "0" * 64)'
   within="$limit" check "$check"
   [ -z "$restore" ] || [ "${#failed[@]}" -eq 0 ] || break  # each of the restore's checks needs the one before
 done
@@ -550,7 +561,7 @@ if [ -n "$older" ]; then
   check aps/acceptance/checks/94-nextcloud.py
   [ "${#failed[@]}" -eq 0 ] || { echo "failed: ${failed[*]}"; exit 1; }
 fi
-[[ -z "$restore" && "${HALF:-}" != nights ]] || { echo "acceptance: every check passed"; exit 0; }
+[[ -z "$restore" && "${SHARE:-}" =~ ^(|way-back)$ ]] || { echo "acceptance: every check passed"; exit 0; }
 
 stage="go back from a release that fails"
 "$MACHINE" 'sudo aps-conecta cerrar' # AIO's page, which 96-lost-card left open: no container of the suite's below

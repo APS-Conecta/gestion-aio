@@ -37,11 +37,11 @@ unqueue() { post /unqueue "{\"holder\":\"$1\"}"; } # <holder>: the HTTP status
 # answer, or none, is a no: the turn stays.
 ended() { # <holder>
   local job vm='The one command on a fresh VM' # the whole name in a run of aps-acceptance.yml alone
-  [[ "$1" =~ ^(certificate|acceptance|nights|restore|restore-older|uninstall|uninstall-ubuntu|uninstall-restore)-([0-9]+)-([0-9]+)$ ]] || return 1
+  [[ "$1" =~ ^(certificate|acceptance|nights|disks|way-back|restore|restore-older|uninstall|uninstall-ubuntu|uninstall-restore)-([0-9]+)-([0-9]+)$ ]] || return 1
   case "${BASH_REMATCH[1]}" in
     certificate) job='A staging certificate through the name service, with no open port' ;;
     acceptance) job="Clean-machine acceptance / $vm" ;;
-    nights) job="Clean-machine acceptance of the nights / $vm" ;;
+    nights | disks | way-back) job="Clean-machine acceptance of the ${BASH_REMATCH[1]} / $vm" ;;
     restore) job="Clean-machine restore from a backup onto a new server / $vm" ;;
     restore-older) job="Clean-machine restore of an older release's backup onto a new server / $vm" ;;
     uninstall) job="Clean-machine uninstall beside another program / $vm" ;;
