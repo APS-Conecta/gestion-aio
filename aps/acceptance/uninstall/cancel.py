@@ -66,7 +66,7 @@ try:
         )
         page.screenshot(path=evidence / "cancelada.png", full_page=True)
         page.get_by_role("button", name="Salir sin desinstalar").click()
-        page.get_by_role("heading", name="No se desinstaló nada").wait_for()
+        page.get_by_text("La página se cerró en el servidor").wait_for()
 finally:
     machine(f"sudo chattr -i '{place}/borg'")
 gone()
