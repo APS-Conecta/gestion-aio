@@ -234,6 +234,12 @@ class Before(PageTest):
         rows, _ = self.facts()
         self.assertEqual(rows["Centro"][0], "Todavía no se elige")
         self.assertEqual(rows["Dirección"][0], "Todavía no tiene")
+        self.assertEqual(rows["La suite"][0], "No responde")
+
+    def test_a_page_of_the_network_in_the_name_services_place_is_no_answer_of_its(self):
+        self.write("names", "<html>Inicia sesión en la red</html>")
+        rows, _ = self.facts()
+        self.assertEqual(rows["Servicio de nombres"], ("No responde", "warn", ""))
 
     def test_the_last_backup_as_aio_left_it(self):
         for times, code, expected in (
