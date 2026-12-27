@@ -3001,17 +3001,12 @@ class WelcomeSeam(TeamFoldersSeam):
     def edits(self, person):
         """What `person` may change in the intranet, by trying each: save the menu and each page as it is, and post an
         aviso in each folder."""
-        [some] = [
-            page
-            for page, title in self.pages().items()
-            if title == "SOME" and page.startswith("page-equipo-")
-        ]
         tries = {
             "the menu": ("navigation", self.intranet("navigation")["navigation"], "POST"),
             **{
                 name: (f"pages/{page}", self.intranet(f"pages/{page}"), "PUT")
                 for name, page in (
-                    ("Inicio", "page-inicio"), ("Ayuda", "page-ayuda"), ("a Team page", some),
+                    ("Inicio", "page-inicio"), ("Ayuda", "page-ayuda"), ("a Team page", self.some_page()),
                 )
             },
             **{
@@ -3042,6 +3037,15 @@ class WelcomeSeam(TeamFoldersSeam):
     def pages(self):
         """Each page's title by its id."""
         return {page["uniqueId"]: page["title"] for page in self.intranet("pages")}
+
+    def some_page(self):
+        """The id of SOME's Team page; its page of avisos has the same title."""
+        [page] = [
+            page
+            for page, title in self.pages().items()
+            if title == "SOME" and page.startswith("page-equipo-")
+        ]
+        return page
 
     def site_menu(self):
         """The menu as nested titles, each with the page it opens."""
@@ -3089,6 +3093,35 @@ class WelcomeSeam(TeamFoldersSeam):
         self.assertEqual("Inicio", self.pages()["page-inicio"])
         self.assertIn("Del establecimiento", self.headings("page-inicio"))
         self.assert_teams_in(self.site_menu())
+        self.assertEqual(
+            {
+                "name": "Centro de Salud Familiar Los Castaños",
+                "line": "Santiago · Servicio de Salud Metropolitano Central",
+            },
+            json.loads(self.occ("config:app:get", "intravox", "site_header")),
+        )
+        some = self.some_page()
+        [files] = self.widgets(some, "file-story")
+        self.assertEqual("Unidades/SOME", files["config"]["folderPath"])
+        [jefatura] = self.widgets(some, "people")
+        [role] = jefatura["filters"]
+        self.assertEqual(("role", "Jefe/a de SOME"), (role["fieldName"], role["value"]))
+        [directory] = self.widgets("page-directorio", "people")
+        [categories] = directory["viewerFilters"]["facets"]
+        self.assertEqual(
+            [
+                "cat-clinicos",
+                "cat-tecnicos",
+                "cat-administrativos",
+                "cat-jefaturas",
+                "cargo-accounts",
+            ],
+            categories["values"],
+        )
+        [left_out] = directory["filters"]
+        self.assertEqual(
+            ("not_in", ["service-accounts"]), (left_out["operator"], left_out["values"])
+        )
 
     def test_only_a_jefatura_or_an_administrator_edits_inicio_the_menu_and_the_establishments_avisos(
         self,
@@ -3157,10 +3190,25 @@ class WelcomeSeam(TeamFoldersSeam):
         self.welcome()
         self.permit("es/inicio", teams.STAFF, "+write", "+create", "+delete")
         self.permit("es/Avisos", teams.STAFF, "clear")
+        intranet = self.folder_id("Intranet")
+        files = f"data/__groupfolders/{intranet}/files/es"
+        docker("exec", "--user", "www-data", self.name, "mkdir", "-p", f"{files}/images", f"{files}/_resources")  # fmt: skip
+        self.occ("groupfolders:scan", intranet)
         self.update()
+        rules = json.loads(
+            self.occ("groupfolders:permissions", intranet, "--output=json")
+        )
+        staffed = {
+            path
+            for path, given in rules.items()
+            if teams.STAFF in [rule["mapping"]["id"] for rule in given]
+        }
+        self.assertIn("es/Ayuda", staffed)
+        for folder in ("es/images", "es/_resources"):  # they hold no page
+            self.assertNotIn(folder, staffed)
         self.assertEqual(STAFF_EDITS, self.edits(self.person))
         self.occ(
-            "groupfolders:permissions", self.folder_id("Intranet"), "--disable"
+            "groupfolders:permissions", intranet, "--disable"
         )  # an administrator turned the advanced permissions off
         self.assertEqual(EDITS, self.edits(self.person))
         self.update()
@@ -3189,7 +3237,7 @@ class WelcomeSeam(TeamFoldersSeam):
         self.grant("Intranet", teams.STAFF, "read")
         self.grant("Intranet", "IntraVox Users", "read")
         self.occ("groupfolders:permissions", self.folder_id("Intranet"), "--disable")
-        [some] = [page for page, title in self.pages().items() if title == "SOME" and page.startswith("page-equipo-")]  # fmt: skip
+        some = self.some_page()
         status, answer = self.answer("admin", f"pages/{some}", {}, "DELETE")
         self.assertEqual(200, status, answer)
         self.assertNotIn(some, self.pages())

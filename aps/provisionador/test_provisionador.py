@@ -2667,6 +2667,22 @@ class Upgrade(UpgradeTest):
         first, *_, again = self.suite.sites
         self.assertEqual(again, {**first, "apps": sorted([*first["apps"], "forms"])})
 
+    def test_an_upgrade_whose_inicio_fails_names_it_on_the_welcome_line_alone(self):
+        self.installed()
+        self.suite.down = {"site"}
+        self.upgrading()
+        install = self.until("failed")
+        self.assertEqual(self.named(install, "failed"), {WELCOME_STEP})
+        self.assertEqual(self.named(install, "waiting"), set())
+        self.assertIn(
+            "El paso «0019-welcome» falló: Nextcloud no pudo completar «occ intravox:site».",
+            self.steps(install)[WELCOME_STEP][1],
+        )
+        self.suite.down = set()
+        self.install()
+        self.until("done")
+        self.assertEqual(len(self.suite.sites), 2)
+
     def test_an_install_still_under_way_is_left_to_resume_not_reconciled(self):
         self.claim()
         self.suite.release.clear()  # the install never reaches «Listo»

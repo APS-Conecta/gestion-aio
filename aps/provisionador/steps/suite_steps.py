@@ -101,7 +101,9 @@ def run(context):
             ],
             apps.enabled(suite) & apps.OPTIONAL,
         )
-    return hand_over(context)
+    # Empty, for an upgraded or a restored server already holds the calendar's link: the welcome step then waits for
+    # suite_steps_again, whose line in the wizard says why «Inicio» failed.
+    return hand_over(context, efemerides="")
 
 
 def hand_over(context, **more):

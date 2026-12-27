@@ -24,6 +24,8 @@ use Symfony\Component\Console\Output\NullOutput;
  * What a step may read and set. A setting changes only while it still holds the value the suite set before:
  * the suite records each value it sets, so one the administrator changed is kept. On a server where the install set it
  * before its step moved here there is no record: a value other than the step's is the administrator's, and is kept too.
+ * Without a record turnOffApp turns the app off once whatever it holds: Nextcloud ships it on, and an administrator's
+ * choice cannot be told from that.
  * The Safety list's settings (enforce…, enableApp, disableApp) are set whatever the administrator put there, and
  * Nextcloud's log says which of the administrator's changes that undid.
  */

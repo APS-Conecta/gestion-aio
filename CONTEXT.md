@@ -68,7 +68,8 @@ theming takes them, as JSON; at an upgrade or on a Restored server, `search_inde
 search index; and, at an upgrade alone, `startup_apps`, `remove`: Deck, Notes and Tasks, which AIO's own start added, go
 once (`0014-startup-apps`), while a Restored server keeps those its copy brought. The wizard runs the steps twice, and
 hands over the last two answers once «IA» and the calendar are there: `efemerides`, the public link of «Efemérides
-Salud», and `intranet_grants`, the groups an earlier release's record says it gave the Intranet, as JSON.
+Salud», and `intranet_grants`, the groups an earlier release's record says it gave the Intranet, as JSON. The first of
+the two runs hands `efemerides` over empty, so the welcome step (`0019-welcome`) waits for the second.
 The apps step (`0000-apps`) runs first, each time the wizard runs the steps, and enables each app of `apps`
 that is off; a start of the suite leaves off what an administrator turned off. The establishment step (`0009-establishment`) turns the «Centro» answers into Estadística's `deis_code`,
 `establishment_type` and `comuna_cut` and the `establishment` of Recursos Humanos and of Farmacia, and keeps what an
