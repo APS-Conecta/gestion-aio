@@ -42,7 +42,7 @@
     <section id="inicio" hidden>
       <h1>¿Qué harás en este servidor?</h1>
       <p class="lead">Elige «Restaurar una copia» si este servidor reemplaza a otro que ya tenía APS Conecta Gestión y
-        tienes su hoja de recuperación.</p>
+        tienes su hoja de recuperación, o si aquí se desinstaló la suite y se conservaron sus copias.</p>
       <div class="actions">
         <button type="button" class="primary" id="new-install">Instalación nueva</button>
         <button type="button" id="restore">Restaurar una copia</button>
@@ -56,6 +56,7 @@
       <form id="copies" method="post" autocomplete="off">
         <fieldset class="remote">
           <legend>Dónde están las copias</legend>
+          <ul class="progress" id="copies-kept" aria-label="Copias conservadas al desinstalar la suite"></ul>
           <ul class="progress" id="copies-disks" aria-label="Discos conectados a este servidor"></ul>
           <ul class="progress">
             <li><label><input type="radio" name="copies" value="folder"><strong>Una carpeta de este servidor</strong></label></li>
@@ -79,8 +80,10 @@
           <h2>Disco para los archivos del personal</h2>
           <ul class="progress" id="restore-files" aria-label="Discos para los archivos del personal"></ul>
           <p id="restore-download" hidden></p>
+          <p id="restore-kept" hidden>La carpeta de estas copias queda como está. Las copias nuevas empiezan de cero en el lugar que
+            elijas en «Almacenamiento»: guarda esta carpeta mientras quieras poder volver a sus fechas.</p>
           <ul class="choices confirm"><li><label><input type="checkbox" id="restore-lost"><strong id="restore-loses"></strong></label></li>
-            <li><label><input type="checkbox" id="old-server-off"><strong>El servidor anterior está apagado y no se volverá
+            <li id="old-server"><label><input type="checkbox" id="old-server-off"><strong>El servidor anterior está apagado y no se volverá
               a encender: dos servidores no pueden guardar en las mismas copias.</strong></label></li></ul>
           <div class="actions"><button type="submit" class="primary" id="restore-start">Restaurar esta copia</button></div>
           <p class="message" id="restore-status" role="status"></p>

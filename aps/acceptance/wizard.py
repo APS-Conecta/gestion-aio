@@ -235,15 +235,20 @@ def restored_files(disk, user, key):
     if config.get("borg_backup_host_location") or config.get("borg_remote_repo"):
         sys.exit("AIO holds a backup destination before «Instalar»")
     machine(f"sudo docker exec {MASTERCONTAINER} test ! -e {AIO_BACKUP_TIME}")
+    key_nowhere(key)
+    print(
+        f"the files are in {folder}, and AIO has nowhere to back up to and no time for it"
+    )
+
+
+def key_nowhere(key):
+    """The copies' key, before «Instalar», is in no journal nor file of the wizard's."""
     if key in machine("sudo journalctl --no-pager --output cat"):
         sys.exit("the copies' key is in the journal")
     if holding := machine(
         "sudo grep -rslF -f - /var/lib/aps-conecta || true", stdin=key
     ).strip():
         sys.exit(f"the copies' key is in {holding}")
-    print(
-        f"the files are in {folder}, and AIO has nowhere to back up to and no time for it"
-    )
 
 
 def recovery_sheet(page):

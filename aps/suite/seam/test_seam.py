@@ -634,6 +634,10 @@ class Seam(unittest.TestCase):
         for key, value in {**CENTRE, **answers}.items():
             self.occ("config:app:set", APP, key, f"--value={value}")
 
+    def ran(self):
+        """The ids of the steps that ran."""
+        return json.loads(self.occ("config:app:get", APP, "steps"))
+
     def put(self, settings):
         for name, value in settings.items():
             app, _, key = name.rpartition("/")
@@ -978,10 +982,6 @@ class SuiteSeam(Seam):
         self.assertNotIn(
             "0009-establishment", json.loads(self.occ("config:app:get", APP, "steps"))
         )
-
-    def ran(self):
-        """The ids of the steps that ran."""
-        return json.loads(self.occ("config:app:get", APP, "steps"))
 
     def test_a_step_that_fails_holds_back_no_later_step_and_alone_runs_again(self):
         self.step(
@@ -2877,6 +2877,9 @@ WELCOME_JOB = "OCA\\ApsSuite\\BackgroundJob\\SetUpWelcome"
 WELCOME_FAILED = (
     "El paso «0019-welcome» falló: Nextcloud no pudo completar «occ intravox:site»."
 )
+BULLETINS = "/apps/ia/api/v1/bulletins"
+DIGEST_STEP = "0020-weekly-digest"
+DIGEST_FAILED = f"El paso «{DIGEST_STEP}» falló: Nextcloud no pudo completar «occ ia:bulletin:preset»."
 # What a staff member edits in the intranet, and what a jefatura does.
 STAFF_EDITS = {"Ayuda", "a Team page", "an aviso in SOME"}
 EDITS = {*STAFF_EDITS, "Inicio", "the menu", "an aviso in Establecimiento"}
@@ -2884,15 +2887,18 @@ EDITS = {*STAFF_EDITS, "Inicio", "the menu", "an aviso in Establecimiento"}
 
 class WelcomeSeam(TeamFoldersSeam):
     """The welcome step against the IntraVox release aps/pins.json pins: what its site command makes of the facts the
-    step hands it, on a new server and on one v1.4.0 installed, and who may do what in the Intranet."""
+    step hands it, on a new server and on one v1.4.0 installed, and who may do what in the Intranet. And the weekly
+    digest, the preset Bulletin of the «IA» release pinned there, which reads the Intranet's avisos."""
 
     @classmethod
     def setUpClass(cls):
         super().setUpClass()
-        aps, pin = SUITE.parent, "APS-Conecta/IntraVox"
+        aps, repos = SUITE.parent, ("APS-Conecta/IntraVox", "APS-Conecta/ia")
         released = Path(cls.enterClassContext(tempfile.TemporaryDirectory()))
-        tag = json.loads((aps / "pins.json").read_text())[pin]
-        (released / "pins.json").write_text(json.dumps({pin: tag}))
+        pins = json.loads((aps / "pins.json").read_text())
+        (released / "pins.json").write_text(
+            json.dumps({repo: pins[repo] for repo in repos})
+        )
         subprocess.run(
             [
                 aps / "release/retry-refused.sh", sys.executable, "-I", aps / "release/apps.py",
@@ -2900,10 +2906,9 @@ class WelcomeSeam(TeamFoldersSeam):
             ],
             check=True,
         )  # fmt: skip
-        docker(
-            "cp", str(released / "intravox"), f"{cls.name}:/var/www/html/custom_apps/"
-        )
-        docker("exec", cls.name, "chown", "-R", "www-data", "custom_apps/intravox")
+        for app in ("intravox", "ia"):
+            docker("cp", str(released / app), f"{cls.name}:/var/www/html/custom_apps/")
+            docker("exec", cls.name, "chown", "-R", "www-data", f"custom_apps/{app}")
 
     def setUp(self):
         """An install up to the calendar: the wizard handed over what it knows, and the steps before the welcome step
@@ -2933,8 +2938,8 @@ class WelcomeSeam(TeamFoldersSeam):
         answers = suite_steps.answers(self.context)
         self.hand_over(**{key: answers[key] for key in answers if key == "teams" or key.startswith("centre_")})  # fmt: skip
         self.run_steps()
-        # The home the last test's account left: the fresh database does not know the account, and occ refuses its name.
-        docker("exec", self.name, "rm", "-rf", f"data/{efemerides.OWNER}")
+        # The homes the last test's accounts left: the fresh database does not know them, and Nextcloud refuses their names.
+        docker("exec", self.name, "rm", "-rf", *(f"data/{user}" for user in teams.SERVICE_USERS))  # fmt: skip
         self.assertEqual([], efemerides.run(self.context))
         self.person = self.staff(f"--group={teams.STAFF}")
 
@@ -3178,13 +3183,90 @@ class WelcomeSeam(TeamFoldersSeam):
 
         self.welcome()
         self.assertFalse(linked())
-        self.place_code("ia", "custom_apps")
         self.occ("app:enable", "ia")
         self.welcome()
         self.assertTrue(linked())
         self.occ("app:disable", "ia")
         self.update()
         self.assertFalse(linked())
+
+    def bulletins(self, person):
+        """The Bulletins «IA» answers `person`, each with what an Editor sees of it."""
+        status, listed = self.ocs(person, BULLETINS)
+        self.assertEqual(200, status)
+        return [
+            self.ocs(person, f"{BULLETINS}/{each['id']}")[1]["bulletin"]
+            for each in listed["bulletins"]
+        ]
+
+    def jefatura(self):
+        return self.staff(f"--group={teams.STAFF}", f"--group={teams.JEFATURAS}")
+
+    def test_the_install_with_ia_makes_the_weekly_digest_and_one_its_editors_deleted_stays_gone(
+        self,
+    ):
+        self.occ("app:enable", "ia")
+        self.welcome()
+        jefatura = self.jefatura()
+        [digest] = self.bulletins(jefatura)
+        self.assertEqual(
+            {
+                "name": "Resumen del establecimiento",
+                "role": "editor",
+                "editorGroup": teams.JEFATURAS,
+                "sources": ["Protocolos y normativa", "Avisos"],
+                "readers": [teams.STAFF],
+                "readsAsIa": True,
+                "schedule": {"kind": "weekly", "day": 1},
+            },
+            {
+                **{key: digest[key] for key in ("name", "role", "readsAsIa", "schedule")},
+                "editorGroup": digest["editorGroup"]["id"],
+                "sources": [source["name"] for source in digest["sources"]],
+                "readers": [group["id"] for group in digest["readers"]],
+            },
+        )  # fmt: skip
+        [read] = self.bulletins(self.person)
+        self.assertEqual((digest["id"], "reader"), (read["id"], read["role"]))
+        status, _ = self.ocs(jefatura, f"{BULLETINS}/{digest['id']}", "--request", "DELETE")  # fmt: skip
+        self.assertEqual(200, status)
+        for run in (self.update, self.welcome):
+            with self.subTest(run.__name__):
+                run()
+                self.assertEqual([], self.bulletins(jefatura))
+
+    def test_a_server_that_gets_ia_later_gets_the_digest_once_with_nobody_at_the_wizard(
+        self,
+    ):
+        self.welcome()
+        self.assertNotIn(DIGEST_STEP, self.ran())
+        self.occ("app:enable", "ia")
+        self.release()
+        jefatura = self.jefatura()
+        self.assertEqual([], self.bulletins(jefatura))
+        self.assertEqual("success", self.warning()[0])
+        self.tick(WELCOME_JOB)
+        [digest] = self.bulletins(jefatura)
+        self.assertIn(DIGEST_STEP, self.ran())
+        self.update()
+        self.assertEqual([digest], self.bulletins(jefatura))
+
+    def test_a_source_of_the_digest_that_ia_cannot_open_is_named_until_it_can(self):
+        self.occ("app:enable", "ia")
+        self.run_steps()  # before the calendar there is no Intranet yet, which is no failure
+        account = teams.SERVICE_USERS[0]
+        self.occ("group:removeuser", teams.STAFF, account)
+        with self.assertRaises(subprocess.CalledProcessError):
+            self.welcome()
+        self.assertEqual(
+            [DIGEST_FAILED], json.loads(self.occ("config:app:get", APP, "failed"))
+        )
+        self.update()
+        self.assertIn(DIGEST_FAILED, self.warning()[1])
+        self.occ("group:adduser", teams.STAFF, account)
+        self.update()
+        self.assertEqual("success", self.warning()[0])
+        self.assertEqual(1, len(self.bulletins(self.person)))
 
     def test_an_update_gives_the_intranets_permissions_back(self):
         self.welcome()

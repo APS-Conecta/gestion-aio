@@ -82,7 +82,9 @@ folder its groups only as it makes it, so it never changes a grant an administra
 step (`0019-welcome`) waits for `efemerides` and then runs every time, after an update from a job once the suite is up:
 IntraVox writes «Inicio» from the answers and the apps that are on, the Intranet gets its declared grants and its
 advanced permissions again and keeps those an administrator gave other groups, and «Inicio» is the home and Nextcloud's
-Dashboard is off until an administrator changes it. The theme step (`0012-theme`) runs every time too: it sets the brand
+Dashboard is off until an administrator changes it. The weekly digest's step (`0020-weekly-digest`) runs once, right
+after it, on a server with «IA»: «IA» makes its preset Bulletin, «Resumen del establecimiento», which the Jefaturas edit
+and may delete for good. The theme step (`0012-theme`) runs every time too: it sets the brand
 again, in the colours of the release's brand token file, and writes the establishment's name into the theme from its own
 setting `establishment_name`, which is `centre_short_name` until an administrator changes it. A server whose install
 handed over no «Centro» or no `theming` keeps the settings, the groups, the team folders and the look it holds.
@@ -133,7 +135,9 @@ hour.
 The branded page our Caddy front shows while the suite is stopped. It follows the state the server's night leaves it: in
 the ventana nocturna, the expected return time; while the night restarts a suite that did not come back, which it does
 once, that it is restarting; after that, «La suite no pudo volver a iniciar» with the Repair command for whoever
-administers it. With the suite down for another reason it promises no hour.
+administers it. While the Uninstall runs it says «Esta suite se cerró» and whom to ask for a file, with no hour and no
+return; the front has that state only as long as the uninstall holds it, so a suite that is opened again never shows it.
+With the suite down for another reason it promises no hour.
 
 **Mi equipo**:
 The Suite app's page where a jefatura manages only their own team, without being a Nextcloud administrator.
@@ -194,7 +198,8 @@ _Avoid_: reset, clean-up.
 What the Uninstall leaves for the centre in `aps-conecta/conservado-<date>-<centre>`, at the root of the disk that holds
 it, or in `/srv` when that is the system's: the staff's files, a copy of the database, the backups, their key in a file
 only root reads, LEEME.txt, which says what each thing is, and the report, informe.txt. It is moved there, never copied,
-and files and backups on different disks get a folder on each. No installation looks there.
+and files and backups on different disks get a folder on each. No installation writes there: a new one on the server only
+reads its backups, when the operator restores one.
 _Avoid_: backup, for only what is in `copias` is one.
 
 **Installed record** (registro de lo instalado):
@@ -260,8 +265,9 @@ computer over SSH, which takes AIO's key and is refused once it identifies itsel
 dates, the sizes and the establishment there and has AIO test the copies and restore the one the operator picks. It
 refuses copies in use and, before anything on the server changes, a copy whose Nextcloud the release's Suite app does not
 run on. On a disk or in a folder it breaks no lock; on another computer, Borg there removes a lock only
-when the process of that computer that held it has ended. When the look or the restore ends, or the Provisionador starts
-again after one cut short, nothing of it stays: no mount, no container, no key.
+when the process of that computer that held it has ended. The backups in Kept data on this server are offered with their
+centre and date, open with the key beside them, and may come back onto the disk that holds them. When the look or the
+restore ends, or the Provisionador starts again after one cut short, nothing of it stays: no mount, no container, no key.
 
 **Restored server** (servidor restaurado):
 A server whose wizard restored a copy before the install. AIO's own restore, repeated where AIO needs it twice, brings
