@@ -21,6 +21,9 @@ left where the suite kept it would be taken up by the next installation, or refu
 - Each deletion names one thing. No pattern, prefix or label chooses what goes, and no `prune` runs: an image that only
   looks like the suite's stays. A folder is removed only if it is a real folder at its own path with no other disk
   mounted inside it.
+- Docker and the packages that came with the suite go by the Installed record alone, and without one they stay. Docker
+  goes when it holds nothing else, and a package when apt's own simulation takes no other that the record does not name.
+  They are purged by name: never `autoremove`.
 - What the lists do not hold, or cannot be removed, stays, and the report names it. A volume where people may have put
   something of their own goes only when it is empty, and so does the `aps-conecta/copias` folder on each disk mounted
   under `/mnt/aps-conecta`, the one path that is worked out from the mounts and not listed.

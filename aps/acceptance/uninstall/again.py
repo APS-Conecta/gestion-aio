@@ -2,7 +2,7 @@
 # SPDX-FileCopyrightText: 2026 APS Conecta
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """The one command again, on the server the suite was removed from: a new installation, whose wizard asks its first
-question and holds nothing of the old one, while what was kept stays where it was. The centre's name, which the uninstall
+question and holds nothing of the old one, on the Docker that it brought again where the uninstall took it, while what was kept stays where it was. The centre's name, which the uninstall
 released, is claimed again as any server would, without APS's token; the workflow's last step releases it."""
 
 import json
@@ -30,6 +30,7 @@ with at_fresh_link() as page:
         page.get_by_role("heading", name="¿Qué harás en este servidor?")
     ).to_be_visible()
     page.screenshot(path=Path(os.environ["EVIDENCE"]) / "asistente.png")
+machine("sudo docker container inspect nextcloud-aio-mastercontainer > /dev/null")
 held = provisionador_state()
 if old := {"centre", "address", "install"} & {k for k, v in held.items() if v}:
     sys.exit(f"the wizard starts with {old} of the old installation")

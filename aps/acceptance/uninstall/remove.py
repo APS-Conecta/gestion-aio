@@ -3,8 +3,9 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """The suite removed from a server that had another program, or nothing. On the uninstall's page the button waits for the
 word; the browser is closed once the removal is under way, and the one command gives another link to it; «Listo» finds
-nothing left and the centre's address free. The machine, looked at from outside, is as it was before the suite but for the
-Docker that the one command brought, which stays, and what is kept: the staff member's file, the database, the backups,
+nothing left and the centre's address free. The machine, looked at from outside, is as it was before the suite, with the
+Docker that it had or, when the one command brought it, without any, nor the packages that came with it (#651), but for
+what is kept: the staff member's file, the database, the backups,
 which the key beside them opens and nobody but root reads, the note and the report. The page ends and leaves nothing of
 itself."""
 
@@ -22,7 +23,7 @@ from browser import (
     suite_name,
 )
 from playwright.sync_api import expect
-from server import DOCKER, LATER, PERSON, SAVED, TEXT, look
+from server import LATER, PERSON, SAVED, TEXT, look
 from suite import MOUNTS
 from uninstall_page import at_page, gone
 from wizard import data_disk
@@ -39,6 +40,8 @@ def differs(what, wanted, found):
     )
 
 
+before = json.loads(Path(os.environ["MACHINE_BEFORE"]).read_text(encoding="utf-8"))
+had_docker = bool(before["docker"])
 data_id = data_disk()
 name = suite_name()
 archives = backup_archives()
@@ -57,6 +60,11 @@ with at_page() as page:
     button = page.get_by_role("button", name="Desinstalar", exact=True)
     expect(page.locator("#summary")).to_contain_text(f"{name} queda libre")
     expect(page.locator("#summary")).to_contain_text("Se hace primero")
+    expect(page.locator("#summary")).to_contain_text(
+        "Se queda: ya estaba en este servidor."
+        if had_docker
+        else "Se quita: lo instaló la suite y ningún otro programa lo usa."
+    )
     page.fill("#word", "Eliminar")
     expect(button).to_be_disabled()
     page.fill("#word", " desinstalar ")
@@ -81,6 +89,8 @@ with at_page() as page:
     expect(left).to_contain_text("Nada")
     address = page.get_by_role("listitem").filter(has_text=f"La dirección {name}")
     expect(address).to_contain_text("Libre")
+    docker = page.get_by_role("listitem").filter(has_text="Docker").first
+    expect(docker).to_contain_text("ya estaba" if had_docker else "Quitado")
     # as «Salir» would; nobody waits here for its half hour, which the unit tests do
     page.evaluate("import('/page.js').then(({ api }) => api('POST', '/api/leave', {}))")
 gone()
@@ -91,13 +101,10 @@ kept_on = {
     "mounts": lambda line: line.startswith(f"{MOUNTS}/{data_id} "),
     "folders": lambda line: line in ("/srv/aps-conecta", MOUNTS),
 }
-before = json.loads(Path(os.environ["MACHINE_BEFORE"]).read_text(encoding="utf-8"))
 for what, found in look().items():
     allowed = kept_on.get(what, lambda line: False)
     now = {line for line in found if line.strip() and not allowed(line)}
     wanted = {line for line in before[what] if line.strip()}
-    if not before["docker"]:
-        wanted |= DOCKER.get(what, set())
     if now != wanted:
         differs(f"the machine's {what}", wanted, now)
 print(
@@ -125,6 +132,8 @@ for folder in (files, system):
             said := machine(f"cat '{folder}/{note}'")
         ):  # whoever enters the server reads them
             sys.exit(f"{folder}/{note} tells the backups' key")
+        if "no se pudieron quitar" in said:
+            sys.exit(f"{folder}/{note} tells that packages stayed:\n{said}")
         if folder == system:
             print(f"--- {note}\n{said}")
 key_file = f"{system}/clave-de-las-copias.txt"

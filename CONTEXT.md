@@ -186,7 +186,8 @@ name service does not release the name, the uninstall is paused, with the suite 
 cancels or goes on without it; without the release, the Dirección stays claimed until APS Conecta frees it. A stop before the name is released, or before the first removal when it is not, puts
 everything back; from then on what fails is named in the report and the rest goes on, but nothing is removed unless the
 Kept data is safe. Once started it goes on with the page closed, and the same command gives another link to where it is.
-Docker stays. ADR 0009 records why.
+What the one command added goes too, as the Installed record says: Docker, if no other container, volume, network or image
+is in it, and each package that nothing else needs; the page's own go last, once it ended. ADR 0009 records why.
 _Avoid_: reset, clean-up.
 
 **Kept data** (lo conservado):
@@ -200,7 +201,8 @@ _Avoid_: backup, for only what is in `copias` is one.
 What the one command added to the server and whether Docker was there, for whoever removes the suite. It is
 `/var/lib/aps-conecta/installed`, which only root reads, with one `<name>=<state>` per line. `docker=added`: the one
 command installed Docker, from Docker's own packages; `docker=present`: Docker was there. `python3=added`,
-`openssl=added` and `qrencode=added` name each other package it added; one that was there has no line. Each line is
+`openssl=added` and `qrencode=added` name each other command it added, and `<package>=added` each package that apt brought
+with any of them, by its own simulation; what was there has no line. Each line is
 written just before its package is installed, and taken back if that fails; an Upgrade and a rerun keep it. A server
 without the file was installed by a release that kept no record, and nobody can know what that one added.
 
