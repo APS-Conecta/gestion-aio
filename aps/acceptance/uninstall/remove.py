@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 # SPDX-FileCopyrightText: 2026 APS Conecta
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""The suite removed from a server that has another program. On the uninstall's page the button waits for the word; the
-browser is closed once the removal is under way, and the one command gives another link to it; «Listo» finds nothing left.
-The machine, looked at from outside, is as it was before the suite but for what is kept: the staff member's file, the
-database, the backups, which the key beside them opens and nobody but root reads, the note and the report. The page ends
-and leaves nothing of itself."""
+"""The suite removed from a server that had another program, or nothing. On the uninstall's page the button waits for the
+word; the browser is closed once the removal is under way, and the one command gives another link to it; «Listo» finds
+nothing left. The machine, looked at from outside, is as it was before the suite but for the Docker that the one command
+brought, which stays, and what is kept: the staff member's file, the database, the backups, which the key beside them
+opens and nobody but root reads, the note and the report. The page ends and leaves nothing of itself."""
 
 import json
 import os
@@ -29,7 +29,7 @@ from browser import (
     wizard_link,
 )
 from playwright.sync_api import expect
-from server import PERSON, SAVED, TEXT, look
+from server import DOCKER, PERSON, SAVED, TEXT, look
 from suite import MOUNTS
 from wizard import data_disk
 
@@ -134,9 +134,13 @@ for what, found in look().items():
     allowed = kept_on.get(what, lambda line: False)
     now = {line for line in found if line.strip() and not allowed(line)}
     wanted = {line for line in before[what] if line.strip()}
+    if not before["docker"]:
+        wanted |= DOCKER.get(what, set())
     if now != wanted:
         differs(f"the machine's {what}", wanted, now)
-print("the machine is as it was before the suite, the other program running since then")
+print(
+    "the machine is as it was before the suite, with any other program running since then"
+)
 
 files, system = (
     machine(f"sudo sh -c 'ls -d {place}/aps-conecta/conservado-*'").split()
