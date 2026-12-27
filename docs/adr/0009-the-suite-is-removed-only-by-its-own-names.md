@@ -1,0 +1,46 @@
+<!--
+  - SPDX-FileCopyrightText: 2026 APS Conecta
+  - SPDX-License-Identifier: AGPL-3.0-or-later
+-->
+
+# 9. The suite is removed only by its own names, and what is kept is set aside where no installation looks
+
+Accepted, 2026-12-27 (spec #642, ticket #645).
+
+## Context
+
+The uninstall deletes as root on servers that APS Conecta does not own. They may run other programs, in Docker too, and
+their disks hold the staff's files and the backups. A deletion that is one name too wide cannot be taken back. A folder
+left where the suite kept it would be taken up by the next installation, or refused by it.
+
+## Decision
+
+- `aps/uninstall/names.py` lists each container, volume, network, image, service, file and folder of the suite by its
+  whole name, those of every release since v1.0.0 included. `test_names.py` compares the lists with the code that makes
+  each thing, so one added to the suite and not to the lists fails the build.
+- Each deletion names one thing. No pattern, prefix or label chooses what goes, and no `prune` runs: an image that only
+  looks like the suite's stays. A folder is removed only if it is a real folder at its own path with no other disk
+  mounted inside it.
+- What the lists do not hold, or cannot be removed, stays, and the report names it. A volume where people may have put
+  something of their own goes only when it is empty.
+- What is kept is moved, never copied, before the first deletion, to `aps-conecta/conservado-<date>-<centre>` at the
+  root of the filesystem that holds it, or under `/srv` when that is the system's own. The wizard, the backup and the
+  suite's disks use none of those paths. If the move is not possible, or the database gives no copy, nothing is
+  deleted and what was changed goes back.
+- The steps are one list, `ORDER` in `aps/uninstall/run.py`, each in a file of its own.
+
+## Considered Options
+
+- Remove whatever starts with `nextcloud-aio-`, or has the suite's label: shorter, and it would take another AIO's
+  things, or a container that somebody made beside the suite.
+- `docker system prune`: it removes any stopped container and unused image of the server's other programs.
+- Leave the files and the backups where they are: the next installation finds the old folder on the disk.
+- Copy them: it needs as much free space again, and takes hours for what a move does at once.
+
+## Consequences
+
+- A container, volume, image or service added to the suite is added to `names.py` in the same change, and a name the suite
+  stops using stays there while a server may still have it.
+- Files and backups on different disks are kept in one folder on each.
+- A disk with something kept stays mounted, with its line in `/etc/fstab`.
+- The backups' key is beside them, in a file only root reads: whoever takes the disk can open them. The page says so.
