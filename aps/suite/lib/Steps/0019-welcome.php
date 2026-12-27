@@ -17,7 +17,8 @@ use OCP\Server;
 // answers false: every run gives IntraVox the facts as they are and the Intranet its permissions. `occ upgrade` runs
 // the steps in maintenance mode, where IntraVox's commands are not there, so a job runs this one once the suite is up.
 return static function (Settings $settings): bool {
-	if ($settings->answer('efemerides', '') === '' || !$settings->appEnabled('intravox') || !$settings->appEnabled('groupfolders')) {
+	$intranet = Server::get(Intranet::class);
+	if (!$intranet->ready()) {
 		return false;
 	}
 	$jobs = Server::get(IJobList::class);
@@ -28,6 +29,6 @@ return static function (Settings $settings): bool {
 	$jobs->remove(SetUpWelcome::class);
 	$settings->system('defaultapp', 'intravox');
 	$settings->turnOffApp('dashboard');
-	Server::get(Intranet::class)->setUp();
+	$intranet->setUp();
 	return false;
 };

@@ -1,0 +1,4 @@
+Novedades: Si tu suite tiene «IA», cada lunes encuentras en «Boletines» el «Resumen del establecimiento», con lo nuevo de los avisos y de «Protocolos y normativa». Lo lee todo el personal.
+Novedades: En «Buscar en documentos», dentro de «IA», escribes una pregunta y ves qué documentos la responden, con la cita de cada uno. Encuentras solo lo que puedes abrir.
+Administración: Las jefaturas editan el «Resumen del establecimiento». Si lo eliminan, las actualizaciones no lo vuelven a crear.
+Administración: Desde la primera noche, «IA» lee los documentos de toda la suite, también los personales, para «Buscar en documentos», y puede tardar varias noches. Nunca lee la carpeta «Recursos Humanos». En «Configuración», dentro de «IA», apagas esa sección, la limitas a algunos grupos o cambias el modelo.
