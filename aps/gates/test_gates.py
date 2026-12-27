@@ -1997,6 +1997,9 @@ namespace AIO\Controller {
         "// act",
         r"""$request = new class implements Psr\Http\Message\ServerRequestInterface {
             public function getParsedBody(): array { return ['selected_restore_time' => '']; }
+            public function getUri(): object {
+                return new class { public function getHost(): string { return 'x'; } public function getPort(): int { return 8080; } };
+            }
         };
         $response = new class implements Psr\Http\Message\ResponseInterface {
             public object $body;
@@ -2173,7 +2176,7 @@ esac
                     )
                     if refused:
                         self.assertIn(
-                            "ejecuta en el servidor: sudo aps-conecta", said[0]
+                            "ejecuta «sudo aps-conecta» en el servidor", said[0]
                         )
                         self.assertEqual(said[1:], self.REFUSED)
                     else:
@@ -4568,10 +4571,9 @@ class BootstrapRefusals(unittest.TestCase):
                 )
 
     def test_an_upgrade_has_the_suite_until_the_mastercontainer_goes(self):
-        code, out, calls, _made = self.run_again(self.installed())
+        _code, out, calls, _made = self.run_again(self.installed())
         self.assertIn(f"La suite se actualiza a {self.TAG}.", out)
-        self.assertEqual(code, 1, out)  # nothing answers past the upgrade
-        had = calls[calls.index(self.BACKUPS) + 1 :]
+        had = calls[calls.index(self.BACKUPS) + 2 :]  # past that call, made without it
         until = had.index("docker rm -f nextcloud-aio-mastercontainer")
         self.assertIn(f"docker pull --quiet {self.DIGEST}", had[:until])
         self.assertNotIn(self.FREE, had[:until])

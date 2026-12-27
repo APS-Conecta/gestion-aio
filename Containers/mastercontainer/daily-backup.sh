@@ -88,9 +88,10 @@ while docker ps --format "{{.Names}}" | grep -q "^nextcloud-aio-borgbackup$"; do
     echo "Waiting for borgbackup to stop"
     sleep 30
 done
-# APS: lost-card.sh, after a boot, and the repair command stop and start the suite too: the night goes on when they are
-# done, and they leave the suite to it; no night while the command goes back to the release before
-if ! take_suite; then
+# APS: lost-card.sh, after a boot, the repair command, AIO's page and the installer stop and start the suite too: the
+# night goes on when they are done, and they leave the suite to it; no night while the command goes back to the release
+# before
+if ! take_suite wait "$NIGHTLY"; then
     echo "The server is going back to the release before its last update. Exiting..."
     rm -f "/mnt/docker-aio-config/data/daily_backup_running"
     exit 0

@@ -152,7 +152,7 @@ hold_suite() { # [now]
   trap '' HUP INT TERM # a terminal that closes from here on must not leave the server half way
   up "$MASTER" && [ "$(docker inspect -f '{{.Image}}' "$MASTER")" = "$from" ] || return 0
   coproc HOLDER { docker exec --interactive --user www-data "$MASTER" \
-    bash -c "source /suite-back.sh && COMMAND_GOES_BACK=1 take_suite ${1:-} && echo held && exec cat" 2> /dev/null; }
+    bash -c "source /suite-back.sh && COMMAND_GOES_BACK=1 take_suite ${1:-wait} '$ITSELF' && echo held && exec cat" 2> /dev/null; }
   while read -r line <&"${HOLDER[0]}"; do [ "$line" != held ] || return 0; done
   return 1
 }

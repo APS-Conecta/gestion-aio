@@ -761,7 +761,7 @@ class Refusals(Case):
             fcntl.flock(night, fcntl.LOCK_EX)
             self.refused("en curso")
 
-    HUNG = "Si la copia nocturna quedó atascada, ejecuta en el servidor: sudo aps-conecta destrabar"
+    HUNG = "Si la copia nocturna quedó atascada, ejecuta «sudo aps-conecta destrabar» en el servidor"
 
     def test_whoever_has_the_suite_is_named(self):
         self.server["containers"][NEXTCLOUD] = "exited "
@@ -915,7 +915,7 @@ until [ -e {self.dir}/go ]; do /bin/sleep 0.01; done""",
         service = self.boot()
         code, out, changes = self.command("s\n")
         self.assertEqual((code, changes), (1, []), out)
-        self.assertIn("un reinicio de la suite", out)
+        self.assertIn("Hay otra tarea en curso: el arranque del servidor.", out)
         self.assertIn("vuelve a ejecutar: sudo aps-conecta", out)
         (self.dir / "go").touch()
         self.assertEqual(service.wait(30), 0)
