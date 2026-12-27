@@ -11,6 +11,7 @@ import os
 import re
 import shlex
 import shutil
+import subprocess
 import sys
 import unittest
 from pathlib import Path
@@ -538,6 +539,20 @@ class AnotherComputer(Asked):
             for call in self.asked_there()
         ]
         self.assertEqual(said, [("600", "list"), ("3600", "delete"), ("600", "list")])
+
+    def test_both_ends_that_a_timeout_gives_a_kill_are_told(self):
+        """137 in BusyBox and GNU, 124 in Ubuntu 26.04's; 2 is Borg's own failure."""
+        for code, told in ((137, True), (124, True), (2, False)):
+            with self.subTest(code=code):
+                ended = ("sh", "-c", f"exit {code}")
+                run = subprocess.run(
+                    ["sh", "-c", borg.LIMITED, "9", *ended],
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+                self.assertEqual(run.returncode, 1)
+                self.assertEqual(borg.UNFINISHED in run.stdout, told)
 
     def test_a_deletion_that_does_not_end_in_time_is_told_and_the_rest_goes(self):
         (self.there / "hangs").touch()

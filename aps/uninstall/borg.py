@@ -15,10 +15,12 @@ import suite
 LOOKING = 600  # seconds that looking at a repository on another computer may take
 DELETING = 3600  # and that deleting it may
 # Borg under its time limit, in a shell: the image's `timeout` turns into Borg, and the container's first process, which
-# Borg would be without the shell, ignores a KILL. Only that KILL, or a server out of memory, ends it with 137.
+# Borg would be without the shell, ignores a KILL. Only that KILL, or a server out of memory, ends it with 137, or with
+# 124 where `timeout` is not BusyBox's or GNU's.
 UNFINISHED = "aps: over the time limit"
 LIMITED = (
-    f'timeout -s KILL "$0" "$@" || {{ [ $? != 137 ] || echo "{UNFINISHED}"; exit 1; }}'
+    'timeout -s KILL "$0" "$@" || '
+    f'{{ case $? in 124|137) echo "{UNFINISHED}";; esac; exit 1; }}'
 )
 
 UNOPENED = "No se pudo comprobar si las copias de {} son de este servidor. Vuelve a intentarlo o conserva las copias."
