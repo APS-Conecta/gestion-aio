@@ -2043,7 +2043,7 @@ namespace AIO\Controller {
         };
         $controller->{Docker::$case['button']}($request, $response, []);
         echo 'status ', http_response_code() ?: 200, "\n";
-        passthru('flock -n "$SUITE_BACK" echo the suite is free');""",
+        passthru('flock -w 1 "$SUITE_BACK" echo the suite is free'); // its holder ends a moment after the button""",
     ).replace(
         '{ echo "stop $c->identifier\\n"; }',
         '{ echo "stop $c->identifier\\n"; passthru(\'flock -n "$SUITE_BACK" echo without its turn\'); }',
