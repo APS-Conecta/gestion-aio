@@ -8,6 +8,7 @@ mints links with the real `link` command, as the bootstrap does. No browser, no 
 
 import base64
 import contextlib
+import copy
 import hashlib
 import http.client
 import io
@@ -2331,6 +2332,7 @@ class StepRunner(InstallTest):
                 "Cuentas del personal",
                 "Estadística para SOME",
                 "IA",
+                CALENDAR_STEP,
                 WELCOME_STEP,
             },
             "the steps that need the groups wait for the suite app's steps",
@@ -2569,6 +2571,22 @@ class Upgrade(UpgradeTest):
         self.assertEqual(
             self.grants()["Intranet"], {**INTRANET, "cat-clinicos": MANAGE}
         )
+
+    def test_an_upgrade_opens_the_pages_people_added_and_keeps_an_administrators_permissions(
+        self,
+    ):
+        self.installed()
+        [intranet] = [f for f in self.suite.group_folders.values() if f["mount"] == "Intranet"]  # fmt: skip
+        intranet["pages"] |= {"lavado-de-manos", "sumario", "_resources", "images"}
+        rules = intranet["rules"]
+        rules["es/sumario"] = {"all-staff": (1, 0)}  # a page closed to the staff
+        rules["es/Ayuda"]["cat-clinicos"] = READS  # another group's permission
+        expected = {
+            **copy.deepcopy(rules),
+            "es/lavado-de-manos": {"all-staff": CHANGES},
+        }
+        self.upgraded()
+        self.assertEqual(rules, expected)
 
     def test_the_first_upgrade_of_a_server_whose_release_kept_no_record_ends_with_exactly_the_declared_set(
         self,
@@ -3439,6 +3457,17 @@ RESERVED_CARGOS = (
 MANAGE = 31  # Groupfolders' permission bits to read, write, delete and share
 # The Intranet's groups; IntraVox reaches it as Nextcloud's admin.
 INTRANET = {"all-staff": MANAGE, "admin": MANAGE}
+# Its advanced permissions, as Groupfolders keeps them: the bits a rule sets, here to write, create and delete, and
+# those of them it allows.
+CHANGES, READS = (14, 14), (14, 0)
+RESTRICTED = {"all-staff": READS, "cat-jefaturas": CHANGES, "admin": CHANGES}
+INTRANET_RULES = {
+    "es": RESTRICTED,
+    "es/inicio": RESTRICTED,
+    "es/Avisos/Establecimiento": RESTRICTED,
+    "es/Avisos": {"all-staff": CHANGES},
+    "es/Ayuda": {"all-staff": CHANGES},
+}
 # The group admins an install without teams makes: the positions' cargo accounts.
 POSITION_ADMINS = {
     "director": {"all-staff"},
@@ -3457,6 +3486,8 @@ TEAM_ADMINS = {
 }
 IA_APP = "ia"  # «IA»'s app, which its step installs after the connector, off the Suite manifest
 WELCOME_STEP = "Página de bienvenida"
+CALENDAR_STEP = "Efemérides Salud"
+CALENDAR_OWNER = "efemerides-salud"  # the service account that owns the calendar
 
 
 class Equipos(InstallTest):
@@ -3924,8 +3955,63 @@ class Equipos(InstallTest):
                     ],
                     "serviceAccounts": "service-accounts",
                 },
+                "efemerides": self.suite.calendars[CALENDAR_OWNER]["link"],
             },
         )
+
+    def test_only_the_jefaturas_edit_inicio_the_establishments_avisos_and_the_menu(
+        self,
+    ):
+        """Every staff member keeps each other page, a team's among them, and the templates are the jefaturas'."""
+        self.claim()
+        self.teams(sectors=["Norte"], programs=[], unidades=[])
+        self.install()
+        self.until("done")
+        folders = self.folders()
+        [team] = [id_ for id_, f in self.suite.group_folders.items() if f["mount"] == "Sectores/Sector Norte"]  # fmt: skip
+        self.assertTrue(folders["Intranet"]["acl"])
+        self.assertEqual(
+            folders["Intranet"]["rules"],
+            {**INTRANET_RULES, f"es/page-equipo-{team}": {"all-staff": CHANGES}},
+        )
+        self.assertFalse(folders["Sectores/Sector Norte"]["acl"])
+
+    def test_the_end_of_install_check_finds_changed_permissions_in_the_intranet_and_reintentar_restores_them(
+        self,
+    ):
+        self.claim()
+        self.suite.answering = False
+        self.install()
+        self.until_checked("Dirección de la suite")
+        held = self.folders()["Intranet"]
+        declared = copy.deepcopy(held["rules"])
+        held["rules"]["es/inicio"]["all-staff"] = CHANGES
+        del held["rules"]["es/Avisos"]
+        self.suite.answering = True
+        status, reason = self.steps(self.until("failed"))[WELCOME_STEP]
+        self.assertEqual(status, "failed")
+        self.assertIn(": es/Avisos, es/inicio.", reason)
+        self.install()
+        self.until("done")
+        self.assertEqual(held["rules"], declared)
+
+    def test_the_end_of_install_check_finds_the_intranet_deleted_and_reintentar_makes_it_again(
+        self,
+    ):
+        self.claim()
+        self.suite.answering = False
+        self.install()
+        self.until_checked("Dirección de la suite")
+        folders = self.suite.group_folders
+        [intranet] = [id_ for id_, f in folders.items() if f["mount"] == "Intranet"]
+        rules = folders.pop(intranet)["rules"]
+        self.suite.answering = True
+        status, reason = self.steps(self.until("failed"))[WELCOME_STEP]
+        self.assertEqual(status, "failed")
+        self.assertIn("Faltan estas carpetas de equipo: Intranet.", reason)
+        self.install()
+        self.until("done")
+        self.assertEqual(self.folders()["Intranet"]["rules"], rules)
 
     def test_a_site_command_that_fails_keeps_listo_away_and_reintentar_runs_it_again(
         self,
@@ -3995,7 +4081,10 @@ class Equipos(InstallTest):
         self.assertIn(NOT_INSTALLED.format("«Carpetas de equipo»"), steps[STEPS][1])
         self.assertEqual(
             steps[WELCOME_STEP],
-            ("waiting", f"Espera a que se complete: «{STEPS}», «IA»."),
+            (
+                "waiting",
+                f"Espera a que se complete: «{STEPS}», «IA», «{CALENDAR_STEP}».",
+            ),
         )
         self.assertEqual(self.suite.group_folders, {})
 
@@ -4104,7 +4193,8 @@ ACCOUNTS_STEP = "Cuentas de servicio y de cargo"
 
 
 class AccountGroups(UpgradeTest):
-    """«Cuentas de servicio» holds «IA»'s accounts, when the server has them, and «Cargos» the cargo accounts."""
+    """«Cuentas de servicio» holds the owner of «Efemérides Salud» and «IA»'s accounts, when the server has them, and
+    «Cargos» the cargo accounts."""
 
     def with_ia(self):
         """«IA» turned on: enabling its app makes its accounts, as its repair step does."""
@@ -4143,7 +4233,7 @@ class AccountGroups(UpgradeTest):
         self.suite.answering = False
         self.install()
         self.until_checked("Dirección de la suite")
-        self.assert_groups(CARGO, IA_ACCOUNTS)
+        self.assert_groups(CARGO, {CALENDAR_OWNER, *IA_ACCOUNTS})
         for gid, gone in (
             ("cargo-accounts", "director"),
             ("service-accounts", "ia-lectura"),
@@ -4156,17 +4246,17 @@ class AccountGroups(UpgradeTest):
         self.assertIn("Cargos, Cuentas de servicio", reason)
         self.install()
         self.until("done")
-        self.assert_groups(CARGO, IA_ACCOUNTS)
+        self.assert_groups(CARGO, {CALENDAR_OWNER, *IA_ACCOUNTS})
 
     def test_turning_ia_on_after_listo_puts_its_accounts_in_the_service_group(self):
         self.claim()
         self.teams(**TEAMS)
         self.install()
         self.until("done")
-        self.assert_groups(CARGO, ())
+        self.assert_groups(CARGO, {CALENDAR_OWNER})
         self.with_ia()
         self.until("done")
-        self.assert_groups(CARGO, IA_ACCOUNTS)
+        self.assert_groups(CARGO, {CALENDAR_OWNER, *IA_ACCOUNTS})
 
     def test_an_upgrade_gives_an_installed_server_both_groups(self):
         self.installed(teams=TEAMS)
@@ -4174,9 +4264,96 @@ class AccountGroups(UpgradeTest):
             del self.suite.groups[gid]
         self.upgrading()
         self.until("done")
-        self.assert_groups(CARGO, ())
+        self.assert_groups(CARGO, {CALENDAR_OWNER})
 
     teams = Equipos.teams
+
+
+class HealthDays(UpgradeTest):
+    """The calendar «Efemérides Salud»: the health days, each repeating every year with its source, which the Jefaturas
+    edit and «Inicio» reads at a public link."""
+
+    def test_instalar_makes_the_calendar_with_its_days_its_owner_its_editors_and_its_public_link(
+        self,
+    ):
+        self.claim()
+        self.install()
+        self.until("done")
+        [(owner, calendar)] = self.suite.calendars.items()
+        self.assertEqual(owner, CALENDAR_OWNER)
+        self.assertEqual(self.suite.users[owner]["name"], "Efemérides Salud")
+        self.assertEqual(
+            {g for g, group in self.suite.groups.items() if owner in group["members"]},
+            {"service-accounts"},
+        )
+        self.assertEqual(calendar["name"], "Efemérides Salud")
+        self.assertEqual(calendar["editors"], "cat-jefaturas")
+        self.assertEqual(self.suite.sites[-1]["efemerides"], calendar["link"])
+        days = {day["name"]: day for day in calendar["days"].values()}
+        self.assertEqual(len(days), 199)
+        for name, day in days.items():
+            with self.subTest(name):
+                self.assertRegex(day["rrule"], r"^FREQ=YEARLY;BYMONTH=\d+;BY")
+                self.assertRegex(day["source"], r"^https?://\S+$")
+        # As WHO and WABA set them: World Health Day, and the week from 1 to 7 August, which ends as the 8th begins.
+        self.assertLessEqual(
+            {
+                "rrule": "FREQ=YEARLY;BYMONTH=4;BYMONTHDAY=7",
+                "start": "2027-04-07",
+                "end": "2027-04-08",
+            }.items(),
+            days["Día Mundial de la Salud"].items(),
+        )
+        self.assertLessEqual(
+            {
+                "rrule": "FREQ=YEARLY;BYMONTH=8;BYMONTHDAY=1",
+                "start": "2027-08-01",
+                "end": "2027-08-08",
+            }.items(),
+            days["Semana Mundial de la Lactancia Materna"].items(),
+        )
+
+    def test_an_upgrade_keeps_the_calendar_its_link_and_what_the_jefaturas_edited_or_erased(
+        self,
+    ):
+        self.installed()
+        [calendar] = self.suite.calendars.values()
+        erased, edited, *_ = calendar["days"]
+        del calendar["days"][erased]
+        calendar["days"][edited]["name"] = "Nuestro día"
+        kept = copy.deepcopy(self.suite.calendars)
+        self.upgraded()
+        self.assertEqual(self.suite.calendars, kept)
+        self.assertEqual(self.suite.sites[-1]["efemerides"], calendar["link"])
+
+    def assert_put_back(self, key):
+        """The end-of-install check finds the calendar without `key`, and «Reintentar» gives it back, whole."""
+        self.claim()
+        self.suite.answering = False
+        self.install()
+        self.until_checked("Dirección de la suite")
+        [calendar] = self.suite.calendars.values()
+        days, had = copy.deepcopy(calendar["days"]), calendar[key]
+        calendar[key] = ""
+        self.suite.answering = True
+        status, reason = self.steps(self.until("failed"))[CALENDAR_STEP]
+        self.assertEqual(status, "failed")
+        self.assertIn("«Efemérides Salud»", reason)
+        self.install()
+        self.until("done")
+        self.assertTrue(calendar[key])
+        self.assertEqual(calendar["days"], days)
+        return had, calendar[key]
+
+    def test_the_end_of_install_check_finds_the_calendar_not_shared_and_reintentar_shares_it(
+        self,
+    ):
+        self.assertEqual(*self.assert_put_back("editors"))
+
+    def test_the_end_of_install_check_finds_the_calendar_without_its_link_and_reintentar_publishes_it(
+        self,
+    ):
+        self.assert_put_back("link")
 
 
 class OpenedWorkbook:
