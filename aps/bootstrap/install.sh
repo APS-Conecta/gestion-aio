@@ -65,6 +65,7 @@ MIN_BACKUP_GB=5
 REPO_URL=https://github.com/APS-Conecta/gestion-aio
 INSTALL_DIR=/opt/aps-conecta/gestion
 UPGRADING="$INSTALL_DIR/upgrading"  # there from an upgrade's unpacked bundle until its last step is done
+RECORD=/var/lib/aps-conecta/installed  # what this installer added to the server (CONTEXT.md, «Installed record»)
 MASTERCONTAINER=ghcr.io/aps-conecta/gestion-mastercontainer
 WORK_DIR=""
 

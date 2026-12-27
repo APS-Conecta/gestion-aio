@@ -4075,10 +4075,11 @@ class SettingsAtTheStart(unittest.TestCase):
 class BootstrapRefusals(unittest.TestCase):
     """aps/bootstrap/install.sh, as a release fills it in, as root on a server with Docker: another installation, or
     the configuration one left, is refused before anything changes; an older release of ours is upgraded, and an
-    upgrade the bootstrap cut short is retaken. `docker`, `id`, `curl`, `python3`, `systemctl` and `qrencode` are fakes
-    first on PATH, and so is `df` when the case answers it; each answers only the calls the case names and fails loudly
+    upgrade the bootstrap cut short is retaken. `docker`, `id`, `curl`, `python3`, `systemctl`, `openssl` and `qrencode`
+    are fakes first on PATH, and so is `df` when the case answers it; each answers only the calls the case names and fails loudly
     on any other, and every call is recorded. A `@DIR@` in a call's name stands for the test's own directory."""
 
+    missing = ()  # the commands the server lacks until its apt-get brings them
     TAG = "v1.0.1"
     CHANNEL = "stable"  # where a release's mastercontainer runs, whatever the release
     IMAGE = "ghcr.io/aps-conecta/gestion-mastercontainer"
@@ -4129,6 +4130,10 @@ class BootstrapRefusals(unittest.TestCase):
                         "\nINSTALL_DIR=/opt/aps-conecta/gestion\n",
                         f"\nINSTALL_DIR={tmp}/gestion\n",
                     ),
+                    (
+                        "\nRECORD=/var/lib/aps-conecta/installed ",
+                        f"\nRECORD={tmp}/record/installed ",
+                    ),
                 ),
             ),
             (
@@ -4148,6 +4153,8 @@ class BootstrapRefusals(unittest.TestCase):
                 self.assertEqual(text.count(old), 1, old)
                 text = text.replace(old, new)
             text = text.replace("/etc/systemd/system/", f"{tmp}/units/")
+            text = text.replace("/etc/apt/", f"{tmp}/apt/")
+            text = text.replace("https://download.docker.com/", f"file://{tmp}/keys/")
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_text(text, encoding="utf-8")
         if served:
@@ -4190,11 +4197,13 @@ class BootstrapRefusals(unittest.TestCase):
         (tmp / "bin").mkdir(exist_ok=True)
         served = (tmp / "release").exists()
         faked = (
-            ("docker", "id", "python3", "systemctl", "qrencode")
+            ("docker", "id", "python3", "systemctl", "openssl", "qrencode")
             + (() if served else ("curl",))  # the host's own, for a served bundle
             + (("df",) if any(call.startswith("df ") for call in answers) else ())
         )  # the host's own df, unless the case answers it
         for name in faked:
+            if name in self.missing and not (tmp / "bin" / name).exists():
+                continue
             (tmp / "bin" / name).write_text("\n".join(fake), encoding="utf-8")
             (tmp / "bin" / name).chmod(0o755)
         (tmp / "calls").write_text("", encoding="utf-8")
@@ -4204,7 +4213,7 @@ class BootstrapRefusals(unittest.TestCase):
             check=False,
             encoding="utf-8",
             env={
-                "PATH": f"{tmp / 'bin'}:{os.environ['PATH']}",
+                "PATH": f"{tmp / 'bin'}:{tmp / 'host' if self.missing else os.environ['PATH']}",
                 "CALLS": str(tmp / "calls"),
                 **({"GESTION_DOWNLOAD_URL": f"file://{tmp}/release"} if served else {}),
             },
@@ -4212,7 +4221,7 @@ class BootstrapRefusals(unittest.TestCase):
         made = sorted(
             {p.name for p in tmp.iterdir()}
             - {"install.sh", "bin", "calls", "gestion", "dri", "files-folder"}
-            - {"units", "release"}
+            - {"units", "release", "host", "keys", "apt"}
         )
         return (
             r.returncode,
@@ -4613,6 +4622,122 @@ class BootstrapRefusals(unittest.TestCase):
             self.assertNotIn("GB libres", self.checked(free), free)
         self.assertIn(f"tiene {floor - 1} GB libres en ", self.checked(floor - 1))
         self.assertIn(f"se requieren al menos {floor} GB", self.checked(floor - 1))
+
+    DOCKER = "docker-ce docker-ce-cli containerd.io"  # what Docker is to apt-get
+    CUT = """
+      kill -9 $PPID
+    """
+
+    def server_lacking(self, *missing, apt=None, holds=()):
+        """A server without the commands `missing`, where no release was installed, that holds the files `holds`. Its
+        apt-get adds each package it is asked for, except where `apt` gives other shell lines for its name."""
+        self.missing = ()
+        self.bootstrap({self.INSPECT: (0, "another/image")}, served=True)  # refused
+        shutil.rmtree(self.server / "gestion")
+        keys = {f"keys/linux/{system}/gpg": "" for system in ("ubuntu", "debian")}
+        write(self.server, {**keys, "apt/sources.list.d/other.list": "", **dict(holds)})
+        self.missing = missing
+        for name in missing:
+            (self.server / "bin" / name).unlink()
+        (self.server / "host").mkdir()
+        for folder in os.get_exec_path():
+            for tool in Path(folder).glob("*"):
+                link = self.server / "host" / tool.name
+                if tool.name not in missing and not link.is_symlink():
+                    link.symlink_to(tool)
+        self.apt_get(apt or {})
+
+    def adds(self, name):
+        return f'cp "{self.server}/bin/id" "{self.server}/bin/{name}"\n'
+
+    def apt_get(self, instead):
+        """The server's apt-get, with `instead` as `server_lacking`'s `apt`, where `ADD` is what adds the package."""
+        cases = ""
+        for package in (self.DOCKER, "python3", "openssl", "qrencode"):
+            added = self.adds("docker" if package == self.DOCKER else package)
+            lines = instead.get(package, "ADD").replace("ADD", added)
+            cases += f'  *" {package}") {lines} ;;\n'
+        apt = self.server / "bin" / "apt-get"
+        apt.write_text(
+            f'#!/bin/sh\ncase "$*" in\n  *" update") ;;\n{cases}  *) exit 99 ;;\nesac\n',
+            encoding="utf-8",
+        )
+        apt.chmod(0o755)
+
+    def install(self, answers=None):
+        """The one command on that server, whose mastercontainer is still to start unless `answers` says otherwise: its
+        exit code, its output and the record it leaves, or None. Nothing answers past the Provisionador's start, so a
+        run that nothing stops ends there."""
+        room = (0, f"Avail\n{10**12}\n")
+        code, out, _calls, _made = self.run_again(
+            {
+                self.INSPECT: (1, ""),
+                self.VOLUME: (1, ""),
+                "df --output=avail -B 1 /var/lib/docker": room,
+                "df --output=avail -B 1 /var/lib": room,
+                **self.upgrade_answers(self.RUN, (0, "")),
+                "systemctl daemon-reload": (0, ""),
+                "systemctl enable --now aps-provisionador.service": (0, ""),
+                **(answers or {}),
+            }
+        )
+        record = self.server / "record" / "installed"
+        return code, out, record.read_text("utf-8") if record.exists() else None
+
+    def test_the_record_names_what_the_installer_added_and_nothing_that_was_there(self):
+        for missing, record in (
+            (("docker", "qrencode"), "docker=added\nqrencode=added\n"),
+            (("python3", "openssl"), "docker=present\npython3=added\nopenssl=added\n"),
+        ):
+            with self.subTest(missing=missing):
+                self.server_lacking(*missing)
+                _code, out, held = self.install()
+                self.assertEqual(held, record, out)
+                mode = (self.server / "record" / "installed").stat().st_mode
+                self.assertEqual(mode & 0o777, 0o600)
+
+    def test_a_cut_install_run_again_keeps_what_the_first_run_recorded(self):
+        """The cut comes with the package on the server and its apt-get still running."""
+        ours = {self.INSPECT: (0, f"{self.IMAGE}:{self.CHANNEL}")}
+        everything = "docker=added\nopenssl=added\nqrencode=added\n"
+        for package, first, rerun in (
+            (self.DOCKER, "docker=added\n", {}),
+            ("openssl", "docker=added\nopenssl=added\n", ours),
+        ):
+            with self.subTest(package=package):
+                cut = {package: f"ADD {self.CUT}"}
+                self.server_lacking("docker", "openssl", "qrencode", apt=cut)
+                code, out, held = self.install()
+                self.assertEqual((code, held), (-signal.SIGKILL, first), out)
+                self.apt_get({})
+                for answers in (rerun, ours):
+                    _code, out, held = self.install(answers)
+                    self.assertEqual(held, everything, out)
+
+    def test_a_docker_install_that_failed_is_recorded_only_if_it_left_docker(self):
+        """The operator then installs Docker, where it is not there, and runs the one command again."""
+        for left, first, then in (
+            ("exit 1", "", "docker=present\n"),
+            ("ADD exit 1", "docker=added\n", "docker=added\n"),
+        ):
+            with self.subTest(left=left):
+                self.server_lacking("docker", apt={self.DOCKER: left})
+                code, out, held = self.install()
+                self.assertEqual((code, held), (1, first), out)
+                self.assertIn(f"no se pudo instalar {self.DOCKER} con apt-get", out)
+                shutil.copy(self.server / "bin/id", self.server / "bin/docker")
+                _code, out, held = self.install()
+                self.assertEqual(held, then, out)
+
+    def test_a_server_installed_before_the_record_gets_none(self):
+        """Neither its upgrade, which adds a package it lacks, nor the rerun of an install an earlier release began."""
+        ours = {self.INSPECT: (0, f"{self.IMAGE}:{self.CHANNEL}")}
+        for answers in (ours, {}):
+            with self.subTest(answers=answers):
+                self.server_lacking("qrencode", holds={"gestion/VERSION": "v1.0.0\n"})
+                _code, out, held = self.install(answers)
+                self.assertTrue((self.server / "bin/qrencode").exists(), out)
+                self.assertIsNone(held, out)
 
     def test_a_volume_another_installation_left_is_refused_on_a_fresh_install(self):
         code, out, calls, made = self.bootstrap(
