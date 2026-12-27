@@ -429,9 +429,15 @@ program's administers no group.
 The group «Cargos» holds exactly the cargo accounts.
 
 **Service account** (cuenta de servicio):
-An account no person holds: «IA»'s own (`ia-lectura`) and its Recordings account (`ia-grabaciones`), where «IA» made
-them. The group «Cuentas de servicio» holds exactly the service accounts the server has. Neither it nor «Cargos»
-grants a folder, an app or a role.
+An account no person holds: the owner of «Efemérides Salud» (`efemerides-salud`), and «IA»'s own (`ia-lectura`) and its
+Recordings account (`ia-grabaciones`), where «IA» made them. The group «Cuentas de servicio» holds exactly the service
+accounts the server has. Neither it nor «Cargos» grants a folder, an app or a role.
+
+**Efemérides Salud**:
+The calendar of health days, each repeating every year with its source (`aps/provisionador/efemerides.csv`). A service
+account owns it, the group Jefaturas edits it, and «Inicio» reads its next days at its public read-only link, so the
+Jefaturas alone have it in their Calendario. The install writes the days once: an upgrade keeps what the Jefaturas
+changed or erased.
 
 **Jefe/a de Unidad**:
 The cargo of every declared unidad's jefatura but SOME's and Farmacia's, held by its cargo account (`jefe.dental`,
