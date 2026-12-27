@@ -105,10 +105,10 @@ class Uninstall(page.Page):
         return {"ok": True}
 
     def start(self, body):
-        """Starts the uninstall for whoever typed the word."""
-        if not review.said(body.get("word")):
-            raise Refused(review.NOT_THE_WORD)
+        """Starts the uninstall for whoever typed its word and that of each deletion."""
         with self.starting:
+            if missing := review.missing(self.kept.delete, body):
+                raise Refused(missing)
             if self.work and self.work.status != run.STOPPED:
                 raise Refused("La desinstalación ya empezó.")
             self.work = run.Work(self.kept, self.state.dir.parent / "removing")
@@ -136,7 +136,9 @@ class Uninstall(page.Page):
         ("GET", "/api/state"): lambda self, _: self.get_state(),
         ("GET", "/api/before"): lambda self, _: before.facts(),
         ("GET", "/api/keep"): lambda self, _: self.kept.facts(),
-        ("POST", "/api/keep"): lambda self, body: self.kept.choose(body.get("last")),
+        ("POST", "/api/keep"): lambda self, body: self.kept.choose(
+            body.get("last"), body.get("delete")
+        ),
         ("GET", "/api/review"): lambda self, _: review.facts(self.kept),
         ("POST", "/api/uninstall"): start,
         ("POST", "/api/answer"): answer,

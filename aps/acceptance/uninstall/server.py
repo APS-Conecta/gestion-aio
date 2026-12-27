@@ -3,6 +3,8 @@
 """What is on the machine, seen from outside the uninstall: its own lists are never asked. The checks of run.sh's
 uninstall path compare it before the suite came and after it went."""
 
+import json
+import os
 import sys
 from pathlib import Path
 
@@ -35,17 +37,13 @@ LOOKS = {
     "folders": "sudo find /opt /srv /mnt -mindepth 1 -maxdepth 1; "
     "sudo find /etc /run /usr/local /var/backups /var/lib -maxdepth 2 -name '*aps*' "
     "-not -path '/var/lib/containerd/*'",  # its «snapshotter» folders
+    # what the one command may bring besides the suite, Docker's folders, source, key and group among it
+    "what comes with Docker": "sudo sh -c 'ls -d /var/lib/docker /var/lib/containerd /etc/docker /etc/containerd "
+    "2> /dev/null; find /etc/apt/sources.list.d /etc/apt/keyrings'",
+    "groups": "cut -d : -f 1 /etc/group",
+    # but the kernels, which the system updates by itself
+    "packages": "dpkg-query -W -f '${db:Status-Status} ${Package}\\n' | grep '^installed ' | grep -v ' linux-'",
     "ports": "sudo ss --no-header --listening --numeric --tcp --udp | awk '{print $1, $5}'",
-}
-# What Docker's packages add to those looks, on a machine that had no Docker.
-DOCKER = {
-    "docker": {"/usr/bin/docker"},
-    "services": {
-        f"{UNITS}/multi-user.target.wants/containerd.service",
-        f"{UNITS}/multi-user.target.wants/docker.service",
-        f"{UNITS}/sockets.target.wants/docker.socket",
-    },
-    "folders": {"/opt/containerd"},
 }
 
 
@@ -54,3 +52,26 @@ def look():
         what: sorted(set(machine(command).splitlines()))
         for what, command in LOOKS.items()
     }
+
+
+def machine_before():
+    """What `look` saw before the suite came."""
+    return json.loads(Path(os.environ["MACHINE_BEFORE"]).read_text(encoding="utf-8"))
+
+
+def as_before(kept_on=None):
+    """Fails the check unless the machine is as it was before the suite, Docker included, but for the lines that `kept_on`
+    allows for what is kept: a look's name to what says whether a line is of that."""
+    before = machine_before()
+    for what, found in look().items():
+        allowed = (kept_on or {}).get(what, lambda line: False)
+        now = {line for line in found if line.strip() and not allowed(line)}
+        wanted = {line for line in before[what] if line.strip()}
+        if now != wanted:
+            sys.exit(
+                f"the machine's {what} are not as before the suite.\n"
+                f"Gone: {wanted - now}\nNew: {now - wanted}"
+            )
+    print(
+        "the machine is as it was before the suite, with any other program running since then"
+    )

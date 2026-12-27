@@ -26,11 +26,23 @@ NAME = re.compile(
 )  # in UTC
 ADDRESS = re.compile(r"[a-z0-9.-]{1,253}")
 MOST = 366  # copies listed, newest first: more than AIO's retention keeps
+# What an uninstall leaves on this server (CONTEXT.md, «Kept data»): each folder with copies, at the root of a disk or in
+# /srv, and beside it their key and the note, whose second line says the centre and the date.
+KEPT, KEPT_KEY_FILE, KEPT_NOTE = (
+    f"aps-conecta/conservado-*/copias*/{BORG}/config",
+    "clave-de-las-copias.txt",
+    "LEEME.txt",
+)
 
 NO_PLACE = "Elige dónde están las copias: un disco, una carpeta de este servidor, escrita desde «/», u otro computador."
 DISK_GONE = "Ese disco ya no está en el servidor. Conéctalo y presiona «Volver a buscar discos»."
 UNFIT = "Ese disco no se puede leer aquí: {}."
 NO_KEY = "Escribe la clave de las copias, que está en la hoja de recuperación."
+KEPT_GONE = "Esas copias ya no están en este servidor. Conecta su disco y presiona «Volver a buscar discos»."
+KEPT_KEY = (
+    "La clave guardada junto a estas copias falta o no las abre. Elige «Una carpeta de este servidor», escribe {} y la "
+    "clave que está en la hoja de recuperación."
+)
 BUSY = "El asistente está abriendo unas copias. Espera a que termine."
 STARTED = "Este servidor ya tiene su dirección: las copias se abren y se restauran antes, en un servidor sin instalar."
 EMPTY = (

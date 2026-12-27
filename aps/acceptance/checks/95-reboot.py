@@ -10,8 +10,8 @@ archive holds that file and AIO's database dump but nothing of the home of «IA�
 Recording and Transcript were placed before the backup (APS-Conecta/ia ADR 0005), while it holds the same Piece placed
 in a home whose name only begins like it. The graphics card run.sh stands in for goes with the reboot: Nextcloud's
 container had it, and the suite and AIO's page come back without it; the page «sudo aps-conecta abrir» opened before the
-reboot stays closed after it. The mark 92-maintenance left of a release that failed on the server is still there. With
-«IA» on (17-install ticks it), an Edition is
+reboot stays closed after it. The mark of a release that failed on the server, which 92-maintenance or, on a machine
+without it, run.sh left, is still there. With «IA» on (17-install ticks it), an Edition is
 written when the machine reboots: the check opens a daily Bulletin's Edition in a test Off hours window, lets its first
 Readings finish, then ends the window so the Run stops between two steps with no task in flight (a task running at the
 reboot would wait out its stuck time), and the reboot interrupts it there; once the suite answers again the Model
@@ -26,7 +26,6 @@ before it."""
 import json
 import os
 import posixpath
-import subprocess
 import sys
 import time
 from pathlib import Path
@@ -54,7 +53,7 @@ from browser import (
 from steps.local_ai import APP, E2B, MINIMUM_SERVER_GIB, MODELS, REFITTED
 from suite import OLLAMA_API, threaded
 
-from command import answers_at, boot_id, open_page, rebooted, until
+from command import answers_at, open_page, reboot, until
 
 USER, FILE = "prueba.reinicio", "reinicio.txt"
 BODY = b"Guardado antes de reiniciar el servidor.\n"
@@ -288,17 +287,15 @@ opened = open_page()["localhost"].port
 if not answers_at(opened):
     sys.exit("«sudo aps-conecta abrir» left nothing that answers before the reboot")
 if not (mark := failed_mark()):
-    sys.exit("92-maintenance left no mark of a release that failed on the server")
-boot = boot_id()
+    sys.exit(
+        "the server has no mark of a release that failed, which 92-maintenance or run.sh leaves"
+    )
 machine(f"sudo test -f {folder}/{USER}/files/{FILE}")
 print(
     f"{FILE} lies in AIO's data folder {folder}, on {held[0]} mounted at {held[1]}; rebooting"
 )
 
-subprocess.run(
-    [os.environ["MACHINE"], "sudo systemctl reboot"], capture_output=True, check=False
-)
-until(lambda: rebooted(boot), "The machine, rebooted, with Docker,")
+reboot()
 now = data_folder()
 if now != (folder, held):
     sys.exit(

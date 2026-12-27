@@ -1,26 +1,34 @@
 # SPDX-FileCopyrightText: 2026 APS Conecta
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""The checks each machine of the acceptance runs (run.sh's half_of, #591): the two halves together are the whole run."""
+"""The checks each machine of the acceptance runs (run.sh's share_of, #698): a test build's machines together, those that
+aps-release.yml's matrix names, are the whole run."""
 
+import json
 import os
 import re
 import subprocess
 import unittest
 from pathlib import Path
 
+import centre
+
 HERE = Path(__file__).resolve().parent
 # What each machine needs before any other check: the suite installed through the wizard.
 INSTALL = ["10-mastercontainer", "15-wizard", "17-install"]
-# run.sh runs them after the suite's half and on the upgrade path: they need a night that updates.
+# run.sh runs them on the way back and on the upgrade path: they need a night that updates.
 NIGHT_THAT_UPDATES = {"18-go-back", "18-upgrade"}
+RUN = (HERE / "run.sh").read_text(encoding="utf-8")
+[SHARES] = re.findall(
+    r"share: .*inputs\.version == '' && '(\[.*?\])'",
+    (HERE.parents[1] / ".github/workflows/aps-release.yml").read_text(encoding="utf-8"),
+)
+SHARES = json.loads(SHARES)  # one machine each
 
 
-def half_of(half):
-    """run.sh's own function, run as run.sh runs it: under its options, from the repo's root."""
-    script = (HERE / "run.sh").read_text(encoding="utf-8")
-    [function] = re.findall(r"(?ms)^NIGHTS=.*?^}$", script)
+def bash(script, share):
+    """A piece of run.sh with $1 the share, run as run.sh runs it: under its options, from the repo's root."""
     return subprocess.run(
-        ["bash", "-euo", "pipefail", "-c", f'{function}\nhalf_of "$1"', "run.sh", half],
+        ["bash", "-euo", "pipefail", "-c", script, "run.sh", share],
         cwd=HERE.parents[1],
         capture_output=True,
         text=True,
@@ -28,9 +36,14 @@ def half_of(half):
     )
 
 
-def checks(half=""):
-    """The names of the checks of that half in their order, each of an executable file."""
-    run = half_of(half)
+def share_of(share):
+    [function] = re.findall(r"(?ms)^declare -A SHARES=.*?^}$", RUN)
+    return bash(f'{function}\nshare_of "$1"', share)
+
+
+def checks(share=""):
+    """The names of the checks of that share in their order, each of an executable file."""
+    run = share_of(share)
     assert run.returncode == 0, run.stderr
     printed = run.stdout.splitlines()
     for path in printed:
@@ -38,48 +51,93 @@ def checks(half=""):
     return [Path(path).stem for path in printed]
 
 
-class Halves(unittest.TestCase):
-    def test_every_check_belongs_to_exactly_one_machine_after_the_install_of_each(self):
-        suite, nights = checks("suite"), checks("nights")
-        self.assertEqual((suite[:3], nights[:3]), (INSTALL, INSTALL))
+class Shares(unittest.TestCase):
+    def test_every_check_is_on_exactly_one_machine_after_the_install_of_each(self):
+        given = [checks(share) for share in SHARES]
+        for share, its in zip(SHARES, given):
+            self.assertEqual(its[:3], INSTALL, share)
         files = {f.stem for f in (HERE / "checks").iterdir() if f.is_file()}
         self.assertEqual(
-            sorted(suite[3:] + nights[3:]),
+            sorted(name for its in given for name in its[3:]),
             sorted(files - set(INSTALL) - NIGHT_THAT_UPDATES),
         )
-        # Those two are the suite's: the nights' machine ends between the loop over its checks and the way back.
-        run = (HERE / "run.sh").read_text(encoding="utf-8")
-        _, rest = run.split('\nfor check in "${checks[@]}"; do\n')
-        end, way_back = rest.split('\nstage="go back from a release that fails"\n')
-        self.assertRegex(end, r'"\$\{HALF:-\}" != nights \]\] \|\| \{ .*exit 0; \}\n')
+
+    def test_the_way_back_is_on_one_machine_after_the_loop_over_its_checks(self):
+        _, rest = RUN.split('\nfor check in "${checks[@]}"; do\n')
+        before, way_back = rest.split('\nstage="go back from a release that fails"\n')
         for name in NIGHT_THAT_UPDATES:
             self.assertIn(f"check aps/acceptance/checks/{name}.py", way_back)
+        [end] = re.findall(r"(?m)^\[\[ .*\$\{SHARE:-\}.*exit 0; \}$", before)
+        goes_back = [
+            share
+            for share in ["", *SHARES]
+            if not bash(f'restore="" SHARE="$1"\n{end}', share).stdout
+        ]
+        self.assertEqual(goes_back, ["", "way-back"])
 
     def test_one_machine_alone_runs_them_all_in_name_order(self):
         """A release's candidate (aps-release.yml), whose second machine would take one more certificate."""
         whole = checks()
         self.assertEqual(whole, sorted(whole))
-        self.assertEqual(set(whole), set(checks("suite") + checks("nights")))
+        self.assertEqual(
+            set(whole), {name for share in SHARES for name in checks(share)}
+        )
 
     def test_a_check_that_reads_what_another_left_runs_after_it_on_its_machine(self):
-        nights = checks("nights")
+        machine = {name: checks(share) for share in SHARES for name in checks(share)}
         for reads, left in (
-            ("92-maintenance", "92-components"),  # it leaves the last night's record
-            ("94-disk", "92-maintenance"),  # the copies of its nights
+            ("82-antivirus", "60-theme"),
+            ("94-disk", "92-components"),  # the copies of its nights
             ("94-place-backups", "94-disk"),  # the empty disk the backups go to
             ("95-reboot", "94-place-backups"),  # that disk, where the backups go back
-            ("95-reboot", "92-maintenance"),  # the mark of a release that failed
             ("95-reboot", "94-disk"),  # the disk the backups moved to
             ("96-lost-card", "95-reboot"),  # the graphics card gone with the reboot
         ):
-            self.assertLess(nights.index(left), nights.index(reads))
-        self.assertLess(nights.index("93-open-page"), nights.index("95-reboot"))
-        suite = checks("suite")
-        self.assertLess(suite.index("60-theme"), suite.index("82-antivirus"))
+            self.assertIn(left, machine[reads])
+            self.assertLess(machine[reads].index(left), machine[reads].index(reads))
+        for card in checks("disks"), checks():  # which 93-open-page needs
+            self.assertLess(card.index("93-open-page"), card.index("95-reboot"))
 
-    def test_another_half_is_refused(self):
-        run = half_of("night")
-        self.assertEqual((run.returncode, run.stdout), (2, ""))
+    def test_95_reboot_finds_the_mark_of_a_failed_release_on_either_machine(self):
+        """92-maintenance leaves it; on the machine without that check, run.sh does."""
+        [loop] = re.findall(
+            r'(?ms)^for check in "\$\{checks\[@\]\}"; do$.*?^done$', RUN
+        )
+        stubs = """check() { basename "$1"; }
+python3() { [[ "$2" == *browser.mark_failed* ]] && echo mark; }
+restore="" SHARE="$1" within=25 failed=()
+checks=(checks/92-maintenance.py checks/95-reboot.py checks/96-lost-card.py)
+"""
+        for share, mark in (("", []), ("disks", ["mark"])):
+            run = bash(stubs + loop, share)
+            self.assertEqual(run.returncode, 0, run.stderr)
+            self.assertEqual(
+                run.stdout.split(),
+                ["92-maintenance.py", *mark, "95-reboot.py", "96-lost-card.py"],
+            )
+
+    def test_the_machines_whose_checks_read_the_graphics_card_have_one(self):
+        [card] = re.findall(r"(?m)^ *(\[\[ .*)\"\$MACHINE\" 'sudo mkdir /dev/dri", RUN)
+        have = {
+            share
+            for share in SHARES
+            if bash(f'restore="" SHARE="$1"\n{card}echo card', share).stdout
+        }
+        read = {
+            share
+            for share in SHARES
+            if {"93-open-page", "95-reboot"} & set(checks(share))
+        }
+        self.assertLessEqual(read, have)
+        self.assertNotIn("acceptance", have)
+
+    def test_each_machine_claims_a_centre_of_its_own(self):
+        self.assertLessEqual(set(SHARES), set(centre.JOBS))
+
+    def test_another_share_is_refused(self):
+        run = share_of("night")
+        self.assertNotEqual(run.returncode, 0)
+        self.assertEqual(run.stdout, "")
 
 
 class Uninstall(unittest.TestCase):
@@ -114,3 +172,37 @@ class Uninstall(unittest.TestCase):
                 "no release offers the uninstall yet",
                 self.refused("v1.5.0", "uninstall", system),
             )
+
+    def run_on(self, system):
+        """What the loop over the uninstall's checks does there, in its order, with run.sh's functions only named."""
+        script = (HERE / "run.sh").read_text(encoding="utf-8")
+        [loop] = re.findall(r"""(?ms)^  case "\$uninstall" in\n.*?^  done$""", script)
+        named = 'check() { basename "$1" .py; }; secret() { echo "$1"; }; new_secrets() { echo new_secrets; }'
+        start = "RESTORE_PASSWORD= failed=() uninstall=$1"
+        run = subprocess.run(
+            [
+                "bash",
+                "-euo",
+                "pipefail",
+                "-c",
+                f"{named}\n{start}\n{loop}",
+                "run.sh",
+                system,
+            ],
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        return " ".join(run.stdout.split())
+
+    def test_the_restore_has_the_password_that_was_read_before_the_suite_went(self):
+        """closed.py removes the suite, and that password's file with it (#655, #657)."""
+        self.assertEqual(
+            self.run_on("restore"),
+            "15-wizard install cancel RESTORE_PASSWORD closed new_secrets restore_kept",
+        )
+        self.assertEqual(self.run_on("ubuntu"), "15-wizard install cancel closed again")
+        self.assertEqual(
+            self.run_on("debian"),
+            "15-wizard install earlier-disk cancel closed kept-after-reboot again",
+        )

@@ -9,8 +9,11 @@
 # the channel moves to a release made here from the candidate, whose Nextcloud never starts, and night.sh installs it;
 # 18-go-back has the repair command go back from it to the candidate, with its power cut on the way, and after one more
 # night 18-upgrade finds that release left out and the administrator without a notification of a healthy night (#334).
-# With HALF, the machine runs one half of the checks, and a test build has a machine for each at once (#591): `suite`, those
-# of a working suite and then the way back above; `nights`, those that stop it, change its disks or reboot it.
+# With SHARE, the machine runs one share of the checks, and a test build has a machine for each share at once (#591, #698),
+# as aps-release.yml's matrix names them: `way-back`, the way back above; `nights` and `disks`, the long checks that stop
+# the suite, change its disks or reboot it (SHARES below); `acceptance`, every other check, a new one too. A check that
+# reads what another left is on that one's machine. A new machine takes a line in SHARES, its name in the matrix, a centre
+# (centre.py's JOBS), its job's name in queue.sh and a turn (names.mjs's TURNS): the static gates fail without any of them.
 #
 # With a <previous-release> argument, the run is the upgrade through AIO's own night (#321): the previous release
 # is installed first, driven by its own wizard-driving checks (15-wizard and 17-install) from a worktree at
@@ -55,9 +58,16 @@
 # one command, install.py walks the wizard to «Listo», the staff's files on the second disk and the backup on the
 # system's, saves a staff member's file and has AIO back up; cancel.py cancels an uninstall whose last backup cannot be
 # written (#647); remove.py removes the suite on the uninstall's page, compares the machine with the notes and opens
-# what was kept; again.py runs the one command once more, the wizard starts from nothing, and the centre's name, which
+# what was kept: on Ubuntu Docker goes too, with the packages that came with it (#651);
+# again.py runs the one command once more, the wizard starts from nothing, and the centre's name, which
 # the uninstall released, is claimed again. On Ubuntu 15-wizard and install.py then take that second installation to
 # «Listo» too, under another centre's name, for again.py has the first one again: the workflow releases both.
+# closed.py runs remove.py and reads meanwhile what the suite's address says to the staff (#655).
+# `uninstall restore` is the Debian one, but for its end: restore_kept.py, in again.py's place, restores what was kept (#657),
+# with the staff member's first password in RESTORE_PASSWORD.
+# earlier-disk.py leaves old copies on a disk before Debian's uninstall, not the restore's, and Ubuntu's second one;
+# kept-after-reboot.py finds what Debian's kept after a reboot, and delete-all.py deletes all on Ubuntu, the copies on the
+# runner too (#648).
 #
 # A check is an executable file aps/acceptance/checks/<NN>-<name>.<sh|py>; NN orders it. It runs on the
 # runner, from the repo root, with:
@@ -77,8 +87,9 @@
 #   QMP            the VM's QEMU control socket, host:port on the runner, through which 94-disk connects more disks
 #   KEPT           on the upgrade path only, a JSON file of where the previous release keeps the suite's data
 #                  (browser.py's layout), as it stood before the upgrade: 18-upgrade finds it unchanged after the night
-#   JOB       the workflow's job (acceptance, nights, restore, restore-older, uninstall, uninstall-ubuntu), which names a
-#             test build's centre (centre.py); uninstall-again for the second installation on Ubuntu
+#   JOB       the workflow's job (a share, restore, restore-older, uninstall, uninstall-ubuntu,
+#             uninstall-restore), which names a test build's centre (centre.py); uninstall-again for the second
+#             installation on Ubuntu
 #   RESTORE_ENCRYPTION, RESTORE_PASSWORD, RESTORE_STAFF, RESTORE_STAFF_PASSWORD
 #                  on the restore path only, for the later servers' checks: the first server's backup encryption
 #                  password, the first password of the person whose file comes back, who is the centre's first
@@ -115,13 +126,13 @@
 # VM_MEMORY_GIB, when the caller sets it, sizes the VM bigger instead: the upgrade path from a build with the
 # AI on needs a server above v1.1.0's own floor (#168). hardware.sh samples its hardware use from the one
 # command to the last check; the workflow attaches the peaks, whatever the outcome.
-# Usage: run.sh <tag> [<previous-release> | restore [<older-release>] | uninstall <debian | ubuntu>]
+# Usage: run.sh <tag> [<previous-release> | restore [<older-release>] | uninstall <debian | ubuntu | restore>]
 set -euo pipefail
-usage="usage: $0 <tag> [<previous-release> | restore [<older-release>] | uninstall <debian | ubuntu>]"
+usage="usage: $0 <tag> [<previous-release> | restore [<older-release>] | uninstall <debian | ubuntu | restore>]"
 previous="${2:-}" restore="" older="" uninstall=""
 if [ "$previous" = restore ]; then previous="" restore=yes older="${3:-}"; fi
 if [ "$previous" = uninstall ]; then previous="" uninstall="${3:-none}"; fi
-[[ -n "${1:-}" && "$uninstall" =~ ^(|debian|ubuntu)$ ]] || { echo "$usage" >&2; exit 2; }
+[[ -n "${1:-}" && "$uninstall" =~ ^(|debian|ubuntu|restore)$ ]] || { echo "$usage" >&2; exit 2; }
 for release in "$1" "$previous" "$older"; do
   [[ -z "$release" || "$release" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]] || { echo "$usage" >&2; exit 2; }
 done
@@ -135,13 +146,18 @@ mkdir -p "$work/evidence" "$work/hardware"
 export TAG="$1" ADDRESS=192.168.77.10 MACHINE="$work/machine" CONSOLE="$work/console.txt" DATA_LABEL=datos \
   QMP=127.0.0.1:4444
 export COMMAND="curl -fsSL https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/install.sh | sudo bash"
-NIGHTS='/(92-components|92-maintenance|93-command|93-open-page|93-uninstall|94-disk|94-place-backups|95-reboot|96-lost-card)\.' # each may read what one before left
-half_of() { # <suite | nights | "">: that half's checks, after the install's own, or all; the 18-* need a night that updates
+declare -A SHARES=( # the checks of each machine but `acceptance`, whose own are the rest
+  [nights]='92-maintenance|93-command'
+  [disks]='92-components|93-open-page|93-uninstall|94-disk|94-place-backups|95-reboot|96-lost-card'
+  [way-back]='18-go-back|18-upgrade'
+)
+share_of() { # <share | "">: that share's checks, after the install's own, or all; the 18-* need a night that updates
+  local others
+  others="$(IFS='|'; echo "${SHARES[*]}")"
   printf '%s\n' aps/acceptance/checks/* | grep -v /18- | case "$1" in
-    suite) grep -vE "$NIGHTS" ;;
-    nights) grep -E "/1[057]-|$NIGHTS" ;;
     '') cat ;;
-    *) return 2 ;;
+    acceptance) grep -vE "/($others)\." ;;
+    *) grep -E "/1[057]-|/(${SHARES[$1]:?no machine has the share $1})\." ;;
   esac
 }
 one_command() { # <tag>: the one command of that release, as the manual prints it
@@ -354,7 +370,7 @@ boot serial.log
 
 if [ -n "$uninstall" ]; then
   within=60
-  if [ "$uninstall" = debian ]; then
+  if [ "$uninstall" != ubuntu ]; then
     stage="put another program on the machine"
     aps/acceptance/uninstall/another-program.py
   fi
@@ -366,7 +382,18 @@ if [ -n "$uninstall" ]; then
   one_command "$TAG"
   stage=""
   failed=()
-  for check in aps/acceptance/checks/15-wizard.py aps/acceptance/uninstall/{install,cancel,remove,again}.py; do
+  case "$uninstall" in
+    debian) checks=(aps/acceptance/uninstall/{install,earlier-disk,cancel,closed,kept-after-reboot,again}.py) ;;
+    ubuntu) checks=(aps/acceptance/uninstall/{install,cancel,closed,again}.py) ;;
+    restore) checks=(aps/acceptance/uninstall/{install,cancel,closed,restore_kept}.py) ;;
+  esac
+  for check in aps/acceptance/checks/15-wizard.py "${checks[@]}"; do
+    case "$uninstall $check" in
+      restore*/closed.py) # the file goes with the suite; the restore brings back the account of server.py's PERSON
+        secret RESTORE_PASSWORD 'sudo cat /var/lib/aps-conecta/provisionador/first-passwords.json' '.["ana.rojas"].password'
+        export RESTORE_PASSWORD ;;
+      *restore_kept.py) new_secrets ;;
+    esac
     check "$check"
     [ "${#failed[@]}" -eq 0 ] || { echo "failed: ${failed[*]}"; exit 1; }
   done
@@ -376,7 +403,7 @@ if [ -n "$uninstall" ]; then
     stage="a link to the second installation's wizard" # again.py's own replaced the one that the one command printed
     aps/acceptance/one-command.sh "$CONSOLE" 'sudo python3 /opt/aps-conecta/gestion/provisionador/provisionador.py link'
     stage=""
-    for check in aps/acceptance/checks/15-wizard.py aps/acceptance/uninstall/install.py; do
+    for check in aps/acceptance/checks/15-wizard.py aps/acceptance/uninstall/{install,earlier-disk,delete-all}.py; do
       check "$check"
       [ "${#failed[@]}" -eq 0 ] || { echo "failed: ${failed[*]}"; exit 1; }
     done
@@ -499,14 +526,14 @@ if [ -n "$previous" ]; then
 else
   # A stand-in for an AMD or Intel graphics card, which the suite gives its containers; the VM's kernel has no driver to
   # make one, so 95-reboot's reboot takes it away.
-  [[ -n "$restore" || "${HALF:-}" = suite ]] || "$MACHINE" 'sudo mkdir /dev/dri && sudo mknod --mode=660 /dev/dri/renderD128 c 1 3 \
+  [[ -n "$restore" || "${SHARE:-}" =~ ^(acceptance|way-back)$ ]] || "$MACHINE" 'sudo mkdir /dev/dri && sudo mknod --mode=660 /dev/dri/renderD128 c 1 3 \
     && sudo chgrp render /dev/dri/renderD128'
   one_command "$TAG"
 fi
 
 stage=""
 failed=()
-list="$(half_of "${HALF:-}")"
+list="$(share_of "${SHARE:-}")"
 mapfile -t checks <<< "$list"
 [ -z "$restore" ] \
   || checks=(aps/acceptance/restore/open-copies.py aps/acceptance/restore/restore-copy.py
@@ -515,6 +542,9 @@ for check in "${checks[@]}"; do
   name="$(basename "${check%.*}")"
   limit="$within"
   [ "$name" != 92-maintenance ] || limit=40
+  # the mark of a release that failed, which 95-reboot finds and 92-maintenance leaves where both run
+  [[ "$name ${SHARE:-}" != "95-reboot disks" ]] || PYTHONPATH=aps/acceptance python3 -c \
+    'import browser; browser.mark_failed("sha256:" + "0" * 64)'
   within="$limit" check "$check"
   [ -z "$restore" ] || [ "${#failed[@]}" -eq 0 ] || break  # each of the restore's checks needs the one before
 done
@@ -531,7 +561,7 @@ if [ -n "$older" ]; then
   check aps/acceptance/checks/94-nextcloud.py
   [ "${#failed[@]}" -eq 0 ] || { echo "failed: ${failed[*]}"; exit 1; }
 fi
-[[ -z "$restore" && "${HALF:-}" != nights ]] || { echo "acceptance: every check passed"; exit 0; }
+[[ -z "$restore" && "${SHARE:-}" =~ ^(|way-back)$ ]] || { echo "acceptance: every check passed"; exit 0; }
 
 stage="go back from a release that fails"
 "$MACHINE" 'sudo aps-conecta cerrar' # AIO's page, which 96-lost-card left open: no container of the suite's below
