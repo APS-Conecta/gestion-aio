@@ -502,10 +502,11 @@ class Provisionador(page.Page):
 
     def get_copies(self, query, body):
         """GET /api/copies, «Restaurar una copia»: where the copies may be, each disk of the server besides the system
-        disk, with why it cannot be read when it cannot, and the backup folder of a server like this one; and `files`,
-        each disk with why it may not hold the staff's files."""
+        disk, with why it cannot be read when it cannot, the backup folder of a server like this one and `kept`, what an
+        uninstall kept on this server; and `files`, each disk with why it may not hold the staff's files."""
         listed = self.suite.disks()
         return 200, {
+            "kept": self.suite.kept_copies(),
             "disks": [
                 {**disk, "reasons": {"copies": disks.reasons(disk)["backups"]}}
                 for disk in listed
@@ -524,7 +525,8 @@ class Provisionador(page.Page):
         they are of: its address and, when the register has its DEIS code, its establishment. The copies' key is kept
         nowhere: it goes to Borg and to AIO's own test, and AIO forgets it before the answer. Another computer is
         reached with AIO's own key, which is made first when AIO has none; its refusal carries that key's public half,
-        as POST /api/storage's does."""
+        as POST /api/storage's does. The place may also be {"kept": folder}, one that GET names, whose key is beside it:
+        no key is sent for it."""
 
         def look(place, key):
             opened = copies.opened(self.suite, *place, key)
@@ -543,6 +545,7 @@ class Provisionador(page.Page):
             {"disk"},
             {"folder"},
             {"ssh"},
+            {"kept"},
         ):
             return 400, {"error": copies.NO_PLACE}
         [(kind, where)] = place.items()
@@ -553,7 +556,7 @@ class Provisionador(page.Page):
                 return 400, {"error": str(refused)}
         if not isinstance(where, str) or kind == "folder" and not where.startswith("/"):
             return 400, {"error": copies.NO_PLACE}
-        if not (isinstance(key, str) and key.strip()):
+        if kind != "kept" and not (isinstance(key, str) and key.strip()):
             return 400, {"error": copies.NO_KEY}
         if not self.copies_lock.acquire(blocking=False):
             return 409, {"error": copies.BUSY}
@@ -574,9 +577,16 @@ class Provisionador(page.Page):
                 folders = (steps_backups.COPIES, steps_backups.BACKUP_FOLDER[1:])
             elif kind == "ssh":
                 public = self.suite.ssh_key()
+            elif kind == "kept":
+                if where not in [kept["folder"] for kept in self.suite.kept_copies()]:
+                    return 400, {"error": copies.KEPT_GONE}
+                if not (key := self.suite.kept_key(where)):
+                    raise copies.Unopened(copies.WRONG_KEY)
             status, answer = act((where, folders), key.strip())
             return status, answer
         except copies.Unopened as why:
+            if kind == "kept" and str(why) == copies.WRONG_KEY:  # nobody typed it
+                return 400, {"error": copies.KEPT_KEY.format(where)}
             return 400, {"error": str(why)}
         except RemoteRefusal as why:
             return 400, {"error": str(why), "key": public}
@@ -606,12 +616,15 @@ class Provisionador(page.Page):
         disk's id, "lost": true, the operator's word that everything after the copy goes, "old_server_off": true, their
         word that the old server is off, whose nightly backup writes to the same copies}: AIO restores the copy in the
         background, and GET /api/state follows it. Nothing begins unless the files disk is the server's, may hold the
-        files, has room for the copy and is not on the drive that holds the copies; nor for copies whose address this
+        files, has room for the copy and is not on the drive that holds the copies, but for what an uninstall kept, whose
+        server may have one disk and no older one to switch off; nor for copies whose address this
         wizard's name service would not give back, or a copy whose Nextcloud this release cannot carry on or that a newer
         release made. A restore that was cut is asked again the same way, on the disk it began to write."""
         if body.get("lost") is not True:
             return 400, {"error": copies.CONFIRM_LOST}
-        if body.get("old_server_off") is not True:
+        place = body.get("place")
+        kept_here = isinstance(place, dict) and "kept" in place
+        if not kept_here and body.get("old_server_off") is not True:
             return 400, {"error": OLD_SERVER}
         archive, chosen = body.get("archive"), body.get("files")
 
@@ -630,13 +643,15 @@ class Provisionador(page.Page):
             if reason := disks.reasons(files)["files"]:
                 raise copies.Unopened(NOT_FOR_FILES.format(reason))
             where, _ = place
-            held = (
-                where["drive"]
-                if isinstance(where, dict)
-                else None
-                if copies.elsewhere(where)
-                else disks.holder(listed, os.path.realpath(where))
-            )
+            if isinstance(where, dict):
+                held = where["drive"]
+            elif copies.elsewhere(where):
+                held = None
+            else:
+                folder = os.path.realpath(where)
+                kept = [kept["folder"] for kept in self.suite.kept_copies()]
+                # no installation writes in what an uninstall kept
+                held = None if folder in kept else disks.holder(listed, folder)
             if held == files["drive"]:
                 raise copies.Unopened(copies.SAME_DRIVE)
             if begun and before["files"] != chosen:

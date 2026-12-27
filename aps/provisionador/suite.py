@@ -248,6 +248,12 @@ BORG_RSH = (
     f"-o ConnectTimeout=20 -i {BORG_KEY}"
 )
 BORG_HOME = "nextcloud_aio_backup_cache:/root"  # the home of AIO's borg container, and with it what its SSH knows
+BORG_HOME_HOSTS = "/root/.ssh/known_hosts"  # there
+# The same for a computer known already, to ours or to AIO's: any other is refused. SSH takes each option's first value.
+BORG_RSH_KNOWN = (
+    f'ssh -o StrictHostKeyChecking=yes -o "UserKnownHostsFile={BORG_HOSTS} {BORG_HOME_HOSTS}"'
+    + BORG_RSH.removeprefix("ssh")
+)
 IMAGES = (
     Path(__file__).resolve().parent.parent / "images.lock"
 )  # the bundle's pins, the thin Borg image among them
@@ -409,6 +415,7 @@ VIEW = Path("/var/lib/aps-conecta/copies-view")
 # `testing`, while AIO starts either, which it finishes even when nobody waits for it any more.
 TOUCHED, TESTING, NEW = "touched", "testing", "new"
 READER = "aps-conecta-copies"  # the container that reads them
+SRV = Path("/srv")  # where an uninstall keeps what was on the system's own disk
 MOUNTS = "/mnt/aps-conecta"  # where a disk the port mounts for good is mounted, under its filesystem's UUID
 FSTAB = Path("/etc/fstab")  # what the server mounts at boot
 # How AIO's start answer ends once every container started (DockerController::getStreamingResponseHtmlEnd); when one
@@ -1410,22 +1417,24 @@ class Suite:
 
     @staticmethod
     def unmount(disk, point):
-        """Undo `mount` of a disk that had no boot entry: unmounted, its entry gone, and its empty mount point too."""
+        """Undo `mount` of a disk that had no boot entry: unmounted, its entry gone, whatever its options are now, and its
+        empty mount point too. No other line of /etc/fstab changes."""
         failed = UNMOUNT_FAILED.format(disk["device"], point)
         if os.path.ismount(point):
             host("umount", point, failed=failed)
         entries = FSTAB.with_name("fstab.aps-conecta")
         try:
             shutil.copy2(FSTAB, entries)
-            entries.write_text(
-                FSTAB.read_text(encoding="utf-8").replace(boot_entry(disk, point), ""),
-                encoding="utf-8",
-            )
+            own = [f"UUID={disk['id']}".encode(), os.fsencode(point)]
+            lines = FSTAB.read_bytes().splitlines(keepends=True)
+            entries.write_bytes(b"".join(x for x in lines if x.split()[:2] != own))
             os.replace(entries, FSTAB)
         except OSError as error:
             print(f"unmount {point}: {error}", file=sys.stderr)
             raise Unreachable(failed) from error
         host("systemctl", "daemon-reload", failed=failed)
+        if not os.path.isdir(point):
+            return
         host("chattr", "-i", point, failed=failed)
         with contextlib.suppress(OSError):
             os.rmdir(point)
@@ -1700,7 +1709,7 @@ class Suite:
         self.borg(
             "sh",
             "-c",
-            f"install -D -m 600 {BORG_HOSTS} /root/.ssh/known_hosts",
+            f"install -D -m 600 {BORG_HOSTS} {BORG_HOME_HOSTS}",
             failed=failed,
             volumes=(BORG_HOME,),
         )
@@ -1837,6 +1846,50 @@ class Suite:
             f"{command[0]} in AIO's borg image: {run.stderr[-2000:]}", file=sys.stderr
         )
         raise Unreachable(failed)
+
+    @staticmethod
+    def kept_copies():
+        """The folders with copies that an uninstall kept on the disks this server has mounted, the last uninstall first,
+        each with the centre and the date its note tells or, without a note, the name of its folder, which has both."""
+        # a network folder whose server is gone would never answer
+        local = (
+            "--real",
+            "--types",
+            "nonfs,nfs4,cifs,smb3,fuse.sshfs",
+            "--output",
+            "TARGET",
+        )
+        listed = host("findmnt", "--json", "--list", *local, failed=copies.NOT_OPENED)
+        places = [SRV, *(at["target"] for at in json.loads(listed)["filesystems"])]
+        found = set()
+        for place in places:
+            try:
+                for config in Path(place).glob(copies.KEPT):
+                    found.add(Path(os.path.realpath(config)).parents[1])
+            except OSError as error:  # a dead disk hides none of the others
+                print(f"kept copies in {place}: {error}", file=sys.stderr)
+
+        def of(folder):
+            try:
+                note = (folder.parent / copies.KEPT_NOTE).read_text(encoding="utf-8")
+                return note.splitlines()[1]
+            except (OSError, ValueError, IndexError):
+                return folder.parent.name
+
+        return [
+            {"folder": str(folder), "of": of(folder)}
+            for folder in sorted(found, key=lambda f: f.parts[-2:], reverse=True)
+        ]
+
+    @staticmethod
+    def kept_key(folder):
+        """The key beside the copies that `kept_copies` found in the folder; empty when nobody can read one there."""
+        try:
+            return (
+                (Path(folder).parent / copies.KEPT_KEY_FILE).read_text("utf-8").strip()
+            )
+        except (OSError, ValueError):
+            return ""
 
     @contextlib.contextmanager
     def copies_view(self, place, folders=("",)):
@@ -2230,6 +2283,7 @@ class FakeSuite:
         )
         self.backup = None  # AIO's nightly backup: (destination, time), the time None until one is set
         self.copies_folders = {}  # the folder with the copies on each place that has one, by its path or its disk's id
+        self.kept = {}  # what an uninstall kept, each folder with copies: (the centre and the date, their key)
         self.viewed = []  # the places looked at for copies, in turn
         self.copies_key = "clave-de-las-copias"  # what opens them
         self.copied_night = {"time": "06:00", "updates": True}  # `night` as they had it
@@ -2510,6 +2564,12 @@ class FakeSuite:
     def backup_settings(self):
         self._outage_guard()
         return self.backup or (None, None)
+
+    def kept_copies(self):
+        return [{"folder": folder, "of": of} for folder, (of, _) in self.kept.items()]
+
+    def kept_key(self, folder):
+        return self.kept[folder][1].strip()
 
     @contextlib.contextmanager
     def copies_view(self, place, folders=("",)):

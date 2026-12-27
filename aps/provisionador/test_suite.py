@@ -957,6 +957,53 @@ class FilesFolder(PortTest):
         self.assertTrue(self.suite.writable(str(self.folder)))
 
 
+class LettingGoOfADisk(unittest.TestCase):
+    """`unmount`, over a stand-in for the server's /etc/fstab and its tools."""
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.dir = Path(folder.name)
+        self.fstab = self.dir / "fstab"
+        self.point = self.dir / "mnt" / "uno"
+        self.point.mkdir(parents=True)
+        self.ran = []
+        for patch in (
+            mock.patch.object(suite, "FSTAB", self.fstab),
+            mock.patch.object(suite, "host", lambda *a, failed: self.ran.append(a)),
+        ):
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def unmount(self, *lines):
+        """What is left of an /etc/fstab with those lines."""
+        self.fstab.write_bytes(b"".join(lines))
+        suite.Suite.unmount({"id": "uno", "device": "sdb"}, str(self.point))
+        return self.fstab.read_bytes()
+
+    def line(self, options=b"defaults,nofail 0 2\n"):
+        return b"UUID=uno %s ext4 %s" % (os.fsencode(self.point), options)
+
+    def test_its_line_goes_with_the_options_somebody_gave_it_and_no_other_changes(self):
+        others = (
+            b"# caf\xe9, written by hand\r\n",
+            b"UUID=raiz / ext4 defaults 0 1\n",
+            b"#" + self.line(),
+            b"UUID=uno /otro ext4 defaults 0 2\n",
+        )
+        self.assertEqual(
+            self.unmount(*others[:3], self.line(b"noatime 0 0\n"), others[3]),
+            b"".join(others),
+        )
+        self.assertFalse(self.point.exists())
+        self.assertIn(("chattr", "-i", str(self.point)), self.ran)
+
+    def test_a_mount_point_that_is_not_there_does_not_stop_it(self):
+        self.point.rmdir()
+        self.assertEqual(self.unmount(self.line()), b"")
+        self.assertEqual(self.ran, [("systemctl", "daemon-reload")])
+
+
 class BorgsReading(unittest.TestCase):
     """The command the reader container runs, with a stand-in for the parts of Borg it imports."""
 

@@ -3122,7 +3122,9 @@ class ReleaseWorkflowGate(unittest.TestCase):
         )
         self.assertIn("      share: ${{ matrix.share }}\n", acceptance)
 
-    def test_a_test_build_uninstalls_the_suite_on_debian_and_on_ubuntu(self):
+    def test_a_test_build_uninstalls_the_suite_on_debian_and_on_ubuntu_and_restores_it(
+        self,
+    ):
         """Each on a machine of its own, and one that fails must not cancel the other (#650)."""
         gate = runpy.run_path(str(GATES / "release.py"))
         uninstall = gate["jobs"](gate["read"](self.WORKFLOW))["acceptance-uninstall"]
@@ -3130,7 +3132,7 @@ class ReleaseWorkflowGate(unittest.TestCase):
             """    strategy:
       fail-fast: false
       matrix:
-        system: [debian, ubuntu]
+        system: [debian, ubuntu, restore]
 """,
             uninstall["text"],
         )
@@ -3926,16 +3928,19 @@ class CiQueueGate(unittest.TestCase):
         """Some of its jobs would wait for others of the same run (#698)."""
         release = ".github/workflows/aps-release.yml"
         for edits, jobs, turns in (
-            ({self.NAMES: [("const TURNS = 9", "const TURNS = 8")]}, 9, 8),
-            ({release: [('"way-back"]', '"way-back", "crashes"]')]}, 10, 9),
+            ({self.NAMES: [("const TURNS = 10", "const TURNS = 9")]}, 10, 9),
+            ({release: [('"way-back"]', '"way-back", "crashes"]')]}, 11, 10),
             (
                 {
                     release: [
-                        ("system: [debian, ubuntu]", "system: [debian, ubuntu, mint]")
+                        (
+                            "system: [debian, ubuntu, restore]",
+                            "system: [debian, ubuntu, restore, mint]",
+                        )
                     ]
                 },
+                11,
                 10,
-                9,
             ),
         ):
             with self.subTest(edits=edits):
@@ -3955,7 +3960,7 @@ class CiQueueGate(unittest.TestCase):
             {
                 ".github/workflows/aps-acceptance.yml": (
                     (
-                        "format('aps-acceptance-{0}-{1}', github.run_id, inputs.restore && (inputs.previous != '' && 'restore-older' || 'restore') || inputs.uninstall == 'ubuntu' && 'uninstall-ubuntu' || inputs.uninstall && 'uninstall' || inputs.share || 'acceptance')",
+                        "format('aps-acceptance-{0}-{1}', github.run_id, inputs.restore && (inputs.previous != '' && 'restore-older' || 'restore') || inputs.uninstall == 'ubuntu' && 'uninstall-ubuntu' || inputs.uninstall == 'restore' && 'uninstall-restore' || inputs.uninstall && 'uninstall' || inputs.share || 'acceptance')",
                         "'aps-name-service-ci'",
                     ),
                 )
@@ -3980,14 +3985,14 @@ class CiQueueGate(unittest.TestCase):
         workflow = (REPO / ".github" / "workflows" / "aps-acceptance.yml").read_text(
             encoding="utf-8"
         )
-        job = "inputs.restore && (inputs.previous != '' && 'restore-older' || 'restore') || inputs.uninstall == 'ubuntu' && 'uninstall-ubuntu' || inputs.uninstall && 'uninstall' || inputs.share || 'acceptance'"
+        job = "inputs.restore && (inputs.previous != '' && 'restore-older' || 'restore') || inputs.uninstall == 'ubuntu' && 'uninstall-ubuntu' || inputs.uninstall == 'restore' && 'uninstall-restore' || inputs.uninstall && 'uninstall' || inputs.share || 'acceptance'"
         self.assertIn(
             f"format('aps-acceptance-{{0}}-{{1}}', github.run_id, {job})", workflow
         )
         self.assertIn(f"JOB: ${{{{ {job} }}}}", workflow)
         self.assertRegex(
             workflow,
-            r"ARTIFACTS: .* inputs\.uninstall == 'ubuntu' && '-uninstall-ubuntu' \|\| inputs\.uninstall && '-uninstall' \|\|",
+            r"ARTIFACTS: .* inputs\.uninstall == 'ubuntu' && '-uninstall-ubuntu' \|\| inputs\.uninstall == 'restore' && '-uninstall-restore' \|\| inputs\.uninstall && '-uninstall' \|\|",
         )
         self.assertIn(
             "UPGRADE_CHANNEL: upgrade-${{ github.run_id }}-${{ github.run_attempt }}${{ inputs.restore && '-restore' || inputs.uninstall && '-uninstall' || inputs.share && format('-{0}', inputs.share) || '' }}\n",
@@ -4680,6 +4685,7 @@ class BootstrapRefusals(unittest.TestCase):
     on any other, and every call is recorded. A `@DIR@` in a call's name stands for the test's own directory."""
 
     missing = ()  # the commands the server lacks until its apt-get brings them
+    brings: ClassVar[dict] = {}  # what apt-get's simulation says of each package
     offers = "no"  # whether this build offers the uninstall
     typed = None  # what somebody types at the server's terminal; None without one
     TAG = "v1.0.1"
@@ -5454,8 +5460,12 @@ class BootstrapRefusals(unittest.TestCase):
         return f'cp "{self.server}/bin/id" "{self.server}/bin/{name}"\n'
 
     def apt_get(self, instead):
-        """The server's apt-get, with `instead` as `server_lacking`'s `apt`, where `ADD` is what adds the package."""
+        """The server's apt-get, with `instead` as `server_lacking`'s `apt`, where `ADD` is what adds the package. Its
+        simulation says what `brings` has for the package it is asked for."""
         cases = ""
+        for package, lines in self.brings.items():
+            cases += f'  *" -s "*" {package}") echo "{lines}" ;;\n'
+        cases += '  *" -s "*) ;;\n'
         for package in (self.DOCKER, "python3", "openssl", "qrencode"):
             added = self.adds("docker" if package == self.DOCKER else package)
             lines = instead.get(package, "ADD").replace("ADD", added)
@@ -5517,6 +5527,60 @@ class BootstrapRefusals(unittest.TestCase):
                 for answers in (rerun, ours):
                     _code, out, held = self.install(answers)
                     self.assertEqual(held, everything, out)
+
+    # Docker's simulation on a server that had containerd.io, a version behind
+    SIMULATED = """Inst containerd.io [2.1.5-1] (2.4.3-1 Docker CE:resolute [amd64])
+Inst docker-ce-cli (5:29.10.2-1 Docker CE:resolute [amd64])
+Inst libnftables1 (1.1.6-1 Ubuntu:26.04/resolute [amd64])
+Inst docker-ce (5:29.10.2-1 Docker CE:resolute [amd64])
+Conf containerd.io (2.4.3-1 Docker CE:resolute [amd64])
+Conf docker-ce (5:29.10.2-1 Docker CE:resolute [amd64])"""
+
+    def test_the_record_names_each_package_that_comes_and_none_that_was_there(self):
+        self.brings = {
+            self.DOCKER: self.SIMULATED,
+            "qrencode": "Inst libqrencode4 (4.1.1-2 Ubuntu:26.04 [amd64])\nInst qrencode (4.1.1-2 Ubuntu:26.04 [amd64])",
+        }
+        self.server_lacking("docker", "qrencode")
+        _code, out, held = self.install()
+        brought = ("docker", "docker-ce-cli", "libnftables1", "docker-ce")
+        brought += ("libqrencode4", "qrencode")
+        self.assertEqual(held, "".join(f"{name}=added\n" for name in brought), out)
+
+    def test_a_failed_install_takes_back_each_package_that_did_not_come(self):
+        self.brings = {self.DOCKER: self.SIMULATED}
+        self.server_lacking("docker", apt={self.DOCKER: "exit 1"})
+        dpkg = self.server / "bin/dpkg-query"
+        dpkg.write_text(
+            '#!/bin/sh\ncase "$*" in\n  *" libnftables1") printf half-installed ;;\n'
+            '  *" docker-ce-cli") printf config-files ;;\n  *) exit 1 ;;\nesac\n'
+        )
+        dpkg.chmod(0o755)
+        code, out, held = self.install()
+        self.assertEqual((code, held), (1, "libnftables1=added\n"), out)
+
+    def test_an_uninstalls_page_ends_before_its_tools_are_looked_for(self):
+        """It takes those that the one command brought with it (aps/uninstall/open.sh)."""
+        self.server_lacking("docker", "qrencode")
+        tool = self.server / "bin/qrencode"
+        shutil.copy(self.server / "bin/id", tool)
+        leaves = {"systemctl stop aps-uninstall.service": (f"$(rm '{tool}')", "")}
+        _code, out, held = self.install(leaves)
+        self.assertEqual(held, "docker=added\nqrencode=added\n", out)
+
+    def test_an_uninstalls_page_ends_before_docker_is_looked_for(self):
+        """A package that the page and Docker share goes with the page, so Docker brings it once more."""
+        self.server_lacking("docker")
+        netbase = self.server / "netbase"
+        netbase.touch()
+        self.brings = {
+            self.DOCKER: f"$([ -e '{netbase}' ] || echo 'Inst netbase (6.5 x [all])')\n"
+            "Inst docker-ce (5 x [amd64])"
+        }
+        self.apt_get({})
+        leaves = {"systemctl stop aps-uninstall.service": (f"$(rm '{netbase}')", "")}
+        _code, out, held = self.install(leaves)
+        self.assertEqual(held, "docker=added\nnetbase=added\ndocker-ce=added\n", out)
 
     def test_a_docker_install_that_failed_is_recorded_only_if_it_left_docker(self):
         """The operator then installs Docker, where it is not there, and runs the one command again."""

@@ -133,7 +133,9 @@ hour.
 The branded page our Caddy front shows while the suite is stopped. It follows the state the server's night leaves it: in
 the ventana nocturna, the expected return time; while the night restarts a suite that did not come back, which it does
 once, that it is restarting; after that, «La suite no pudo volver a iniciar» with the Repair command for whoever
-administers it. With the suite down for another reason it promises no hour.
+administers it. While the Uninstall runs it says «Esta suite se cerró» and whom to ask for a file, with no hour and no
+return; the front has that state only as long as the uninstall holds it, so a suite that is opened again never shows it.
+With the suite down for another reason it promises no hour.
 
 **Mi equipo**:
 The Suite app's page where a jefatura manages only their own team, without being a Nextcloud administrator.
@@ -185,22 +187,31 @@ report. The last backup counts only when that very run of AIO's backup container
 name service does not release the name, the uninstall is paused, with the suite closed, until the person tries again,
 cancels or goes on without it; without the release, the Dirección stays claimed until APS Conecta frees it. A stop before the name is released, or before the first removal when it is not, puts
 everything back; from then on what fails is named in the report and the rest goes on, but nothing is removed unless the
-Kept data is safe. Once started it goes on with the page closed, and the same command gives another link to where it is.
-Docker stays. ADR 0009 records why.
+Kept data is safe. The staff's files, with their database, and the backups are kept unless the person deletes either, in
+«Qué conservar» and then by typing «Eliminar» in «Revisar», once for each; it is an ordinary deletion, not a secure wipe,
+and backups on another computer are deleted there. Each disk that the suite mounted stays connected if it holds Kept data;
+otherwise its mount and its line in `/etc/fstab` go, and it is not formatted. Once started it goes on with the page
+closed, and the same command gives another link to where it is.
+What the one command added goes too, as the Installed record says: Docker, if no other container, volume, network or image
+is in it, and each package that nothing else needs; the page's own go last, once it ended. ADR 0009 records why.
 _Avoid_: reset, clean-up.
 
 **Kept data** (lo conservado):
 What the Uninstall leaves for the centre in `aps-conecta/conservado-<date>-<centre>`, at the root of the disk that holds
 it, or in `/srv` when that is the system's: the staff's files, a copy of the database, the backups, their key in a file
 only root reads, LEEME.txt, which says what each thing is, and the report, informe.txt. It is moved there, never copied,
-and files and backups on different disks get a folder on each. No installation looks there.
+and files and backups on different disks get a folder on each. Backups on another computer stay there, and only their key
+is kept here. When there are no files, database or backups to keep on this server, the folder is in root's home, and when
+everything is deleted it is `desinstalacion-<date>-<centre>` there, with the report alone. No installation writes there: a
+new one on the server only reads its backups, when the operator restores one.
 _Avoid_: backup, for only what is in `copias` is one.
 
 **Installed record** (registro de lo instalado):
 What the one command added to the server and whether Docker was there, for whoever removes the suite. It is
 `/var/lib/aps-conecta/installed`, which only root reads, with one `<name>=<state>` per line. `docker=added`: the one
 command installed Docker, from Docker's own packages; `docker=present`: Docker was there. `python3=added`,
-`openssl=added` and `qrencode=added` name each other package it added; one that was there has no line. Each line is
+`openssl=added` and `qrencode=added` name each other command it added, and `<package>=added` each package that apt brought
+with any of them, by its own simulation; what was there has no line. Each line is
 written just before its package is installed, and taken back if that fails; an Upgrade and a rerun keep it. A server
 without the file was installed by a release that kept no record, and nobody can know what that one added.
 
@@ -258,8 +269,9 @@ computer over SSH, which takes AIO's key and is refused once it identifies itsel
 dates, the sizes and the establishment there and has AIO test the copies and restore the one the operator picks. It
 refuses copies in use and, before anything on the server changes, a copy whose Nextcloud the release's Suite app does not
 run on. On a disk or in a folder it breaks no lock; on another computer, Borg there removes a lock only
-when the process of that computer that held it has ended. When the look or the restore ends, or the Provisionador starts
-again after one cut short, nothing of it stays: no mount, no container, no key.
+when the process of that computer that held it has ended. The backups in Kept data on this server are offered with their
+centre and date, open with the key beside them, and may come back onto the disk that holds them. When the look or the
+restore ends, or the Provisionador starts again after one cut short, nothing of it stays: no mount, no container, no key.
 
 **Restored server** (servidor restaurado):
 A server whose wizard restored a copy before the install. AIO's own restore, repeated where AIO needs it twice, brings
