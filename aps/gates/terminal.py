@@ -22,6 +22,7 @@ def run_at_terminal(typed, command, **options):
             command,
             check=False,
             start_new_session=True,
+            timeout=60,  # a question nobody answers
             # a session's first terminal becomes its own
             preexec_fn=lambda: os.close(os.open(name, os.O_RDWR)),
             **options,
