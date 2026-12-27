@@ -1,0 +1,114 @@
+# SPDX-FileCopyrightText: 2026 APS Conecta
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""Sets aside what is kept: it exports the database, moves the staff's files and the backups to the uninstall's folder
+on the disk that holds each, and leaves the backups' key and a note beside them. Nothing is copied and nothing is
+deleted."""
+
+import os
+import stat
+import subprocess
+
+import keep
+import machine
+import notes
+import suite
+
+from .close import DATABASE, SECONDS
+
+NAME = "Apartar los archivos y las copias"
+DUMP = 'pg_dump --username "$POSTGRES_USER" "$POSTGRES_DB"'
+# A row of a Nextcloud's database, which AIO looks for in its own export (Containers/postgresql/start.sh).
+MARK = b"Name: oc_appconfig; Type: TABLE; Schema: public; Owner:"
+SILENT = (
+    "La base de datos no responde, y sin una copia de ella no se quita nada. Repara la suite con «sudo aps-conecta» y "
+    "vuelve a intentarlo."
+)
+NOT_PRIVATE = "{} no quedó cerrado para los otros usuarios del servidor."
+
+
+def export(work, file):
+    """The database's copy, as pg_dump writes it, in a file that only root reads."""
+    work.undo(file.unlink, missing_ok=True)
+    with open(os.open(file, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as copy:
+        run = subprocess.run(
+            ["docker", "exec", DATABASE, "bash", "-c", DUMP],
+            stdout=copy,
+            stderr=subprocess.PIPE,
+            check=False,
+        )
+    with open(file, "rb") as copy:
+        whole = run.returncode == 0 and any(MARK in line for line in copy)
+    if not whole:
+        print(f"pg_dump: {run.stderr[-2000:]!r}")
+        raise machine.Stop(SILENT)
+
+
+def move(work, thing, folder):
+    """One move, never a copy: across filesystems the kernel refuses it. An empty folder takes the place of a volume's,
+    which Docker needs to remove the volume or to start the suite again."""
+    target = folder / thing.name
+    if target.parent != folder:
+        target.parent.mkdir(mode=0o700)
+        work.undo(target.parent.rmdir)
+    mode = stat.S_IMODE(os.stat(thing.source).st_mode)
+    os.rename(thing.source, target)
+    work.undo(os.rename, target, thing.source)
+    if thing.source.name == "_data":
+        thing.source.mkdir()
+        work.undo(thing.source.rmdir)
+    # its folder closed it to the server's other users
+    os.chmod(target, mode & 0o770)
+    work.undo(os.chmod, target, mode)
+    return target
+
+
+def write(work, file, text):
+    work.undo(file.unlink, missing_ok=True)
+    suite.write_root_only(file, text)
+    held = file.stat()
+    if held.st_mode & 0o077 or held.st_uid != os.geteuid():
+        raise machine.Stop(NOT_PRIVATE.format(file))
+
+
+def run(work):
+    plan = work.plan = keep.plan()
+    folders = {}
+
+    def folder(place):
+        if place not in folders:
+            if not place.exists():
+                work.undo(place.rmdir)
+            folders[place] = made = machine.new_folder(place, plan.folder)
+            work.undo(made.rmdir)
+            work.folders.append(made)
+        return folders[place]
+
+    if plan.database:
+        work.say("Haciendo una copia de la base de datos.")
+        export(work, folder(plan.home) / notes.DATABASE)
+        work.undo(machine.docker, "start", DATABASE)
+        machine.docker(*("stop", "--time", str(SECONDS), DATABASE), timeout=2 * SECONDS)
+    if plan.files:
+        size = work.kept.size(plan.files.source)
+        moved = move(work, plan.files, folder(plan.files.place))
+        work.keep(moved, "Archivos del personal", size)
+    if plan.database:
+        work.keep(folder(plan.home) / notes.DATABASE, "Copia de la base de datos")
+    for number, thing in enumerate(plan.backups):
+        moved = move(work, thing, folder(thing.place))
+        count = "" if number else str(plan.count)
+        name = "Otras copias de seguridad" if number else "Copias de seguridad"
+        work.keep(moved.parent, name, count)
+    keyed = [thing.place for thing in plan.backups] or [plan.home]
+    for place in dict.fromkeys(keyed) if plan.backups or plan.remote else ():
+        file = folder(place) / notes.KEY
+        write(work, file, f"{keep.key(keep.settings())}\n")
+        work.keep(file, "Clave de las copias")
+    for made in folders.values():
+        write(work, made / notes.NOTE, notes.note(work, made))
+        work.keep(made / notes.NOTE, "Qué es cada cosa")
+        made.chmod(0o755)
+        (made / notes.NOTE).chmod(0o644)
+    os.sync()
+    for made in folders.values():
+        work.say(f"Lo que se conserva quedó en {made}.")

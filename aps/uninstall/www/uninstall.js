@@ -5,9 +5,13 @@
 import { $, api, element, openLink, showHeader } from './page.js'
 
 const MINUTE = 60_000 // the page ends once nobody asks for half an hour (aps/uninstall/uninstall.py, IDLE)
-const GONE = 'No se pudo comunicar con el servidor: la página se cerró o falló la conexión. No se desinstaló nada. Para '
-	+ 'volver, ejecuta de nuevo el comando en el servidor.'
+const GONE = 'No se pudo comunicar con el servidor: la página se cerró o falló la conexión. '
+const AGAIN = 'Para volver, ejecuta de nuevo el comando en el servidor.'
+const NOTHING = 'No se desinstaló nada. '
+const GOES_ON = 'Si la desinstalación ya empezó, sigue sola. '
+const REPORTED = 'El informe quedó en el servidor, en la carpeta de lo que conservaste.'
 let asking = null
+let current = 'before'
 
 /**
  * The page's last words, in place of the step.
@@ -26,7 +30,8 @@ function end(title, text) {
  * @param {Error} error As `api` throws it.
  */
 function failed(error) {
-	end('La página no responde', error.answer ? error.message : GONE)
+	const told = { progress: GOES_ON + AGAIN, done: REPORTED }[current] ?? NOTHING + AGAIN
+	end('La página no responde', error.answer ? error.message : GONE + told)
 }
 
 /** Closes the page with nothing uninstalled. */
@@ -46,19 +51,29 @@ async function leave() {
  * @param {string} step Its name, that of its files.
  */
 async function show(step) {
+	current = step
 	const [text, { default: fill }] = await Promise.all([
 		fetch(`/${step}.html`).then((answer) => answer.text()),
 		import(`/${step}.js`),
 	])
+	for (const item of document.querySelectorAll('[data-step]')) {
+		item.removeAttribute('aria-current')
+	}
+	const item = document.querySelector(`[data-step="${step}"]`)
+	item.setAttribute('aria-current', 'step')
+	item.scrollIntoView({ block: 'nearest', inline: 'center' }) // a phone shows two steps at a time
 	$('step').innerHTML = text
-	fill({ leave, failed })
+	$('step').scrollTop = 0
+	// a step the person left says nothing more
+	fill({ leave, show, failed: (error) => current === step && failed(error) })
 }
 
 try {
 	await openLink()
-	showHeader(await api('GET', '/api/state'))
+	const state = await api('GET', '/api/state')
+	showHeader(state)
 	asking = setInterval(() => api('GET', '/api/state').catch(failed), MINUTE)
-	await show('before')
+	await show(state.step)
 } catch (e) {
-	end('Abre el enlace del comando', e.answer ? e.message : GONE)
+	end('Abre el enlace del comando', e.answer ? e.message : GONE + GOES_ON + AGAIN)
 }

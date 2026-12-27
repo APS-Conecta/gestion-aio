@@ -1,0 +1,59 @@
+# SPDX-FileCopyrightText: 2026 APS Conecta
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""«Revisar»: what will happen, before the word that starts it."""
+
+import before
+import keep
+import machine
+import notes
+import suite
+
+WORD = "desinstalar"
+NOT_THE_WORD = "Para desinstalar la suite, escribe: Desinstalar"
+
+
+def said(word):
+    """Whether the person typed the word, whatever its case and the spaces around it."""
+    return isinstance(word, str) and word.strip().lower() == WORD
+
+
+def facts(kept):
+    try:
+        plan = keep.plan()
+    except (machine.Stop, suite.Unreachable) as error:
+        return {"refused": str(error), "rows": []}
+
+    def folder(place):
+        return next(machine.free_names(place, plan.folder))
+
+    rows = []
+    if plan.address:
+        rows.append(before.row("Dirección", f"{plan.address} {notes.TAKEN}"))
+    files = "No hay archivos."
+    if plan.files:
+        size = kept.size(plan.files.source)
+        files = (
+            f"Se conservan{f': {size}' if size else ''} en {kept.on(plan.files.source)}, carpeta "
+            f"{folder(plan.files.place)}/archivos, junto con una copia de la base de datos."
+        )
+    backups = "No hay ninguna copia."
+    if plan.remote:
+        backups = f"Siguen en otro computador, {plan.remote}. Su clave queda en {folder(plan.home)}."
+    elif plan.backups:
+        first = plan.backups[0]
+        backups = f"Se conservan con su clave en {kept.on(first.source)}, carpeta {folder(first.place)}/copias."
+    sources = [thing.source for thing in (plan.files, *plan.backups) if thing]
+    rows += [
+        before.row("Archivos del personal", files),
+        before.row("Copias de seguridad", backups),
+        before.row(
+            "Suite",
+            "Se quitan las aplicaciones, las cuentas, los modelos de «IA» y sus servicios.",
+        ),
+        *notes.disks(kept.on(source) for source in sources),
+    ]
+    docker = (before.known(machine.installed) or {}).get("docker")
+    rows.append(
+        before.row("Docker", notes.DOCKER.get(docker, "Se queda en este servidor."))
+    )
+    return {"refused": "", "rows": rows}
