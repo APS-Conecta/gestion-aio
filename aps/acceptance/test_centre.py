@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 APS Conecta
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""The centre each job of a test build's run claims a CI name for (#475): over the register's own list, six different
-ones whatever the run, and hardly ever the ones of another run."""
+"""The centre each job of a test build's run claims a CI name for (#475): over the register's own list, eight
+different ones whatever the run, and hardly ever the ones of another run."""
 
 import os
 import subprocess
@@ -25,24 +25,26 @@ CODES = sorted(
 
 class Centre(unittest.TestCase):
     def picked(self, run, attempt=1):
-        """The centres the six jobs of a run claim."""
+        """The centres the eight turns of a run claim."""
         return {centre.centre(CODES, job, run, attempt) for job in centre.JOBS}
 
-    def test_the_six_jobs_of_any_run_claim_six_different_centres(self):
+    def test_the_eight_turns_of_any_run_claim_eight_different_centres(self):
         self.assertEqual(
             centre.JOBS,
             (
                 "certificate",
                 "acceptance",
                 "nights",
+                "uninstall-ubuntu",
                 "restore-older",
                 "restore",
                 "uninstall",
+                "uninstall-again",
             ),
         )
         for run in range(len(CODES)):
-            self.assertEqual(len(self.picked(run)), 6, run)
-        self.assertEqual(len(self.picked(51698654589, attempt=2)), 6)
+            self.assertEqual(len(self.picked(run)), 8, run)
+        self.assertEqual(len(self.picked(51698654589, attempt=2)), 8)
 
     def test_the_centre_a_release_without_this_module_picks_is_no_other_job_s(self):
         """The restore of an older release's copy runs that release's own 15-wizard, which up to v1.4.0 claims the
@@ -56,11 +58,11 @@ class Centre(unittest.TestCase):
             }
             self.assertNotIn(older, others, run)
 
-    def test_two_runs_share_a_centre_at_no_more_than_ten_distances_of_the_whole_list(
+    def test_two_runs_share_a_centre_at_no_more_than_fourteen_distances_of_the_whole_list(
         self,
     ):
         shared = [d for d in range(1, len(CODES)) if self.picked(0) & self.picked(d)]
-        self.assertLessEqual(len(shared), 10, shared)
+        self.assertLessEqual(len(shared), 14, shared)
 
     def test_a_job_picks_the_same_centre_again_in_the_same_attempt_and_the_next_in_a_new_one(
         self,
@@ -91,7 +93,7 @@ class Centre(unittest.TestCase):
 
 
 class Release(unittest.TestCase):
-    """The code the workflow's last step releases: the last `code=` of the step's output, or none (#479)."""
+    """The codes the workflow's last step releases: the last `code=` of the step's output, or none (#479)."""
 
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
@@ -113,6 +115,11 @@ class Release(unittest.TestCase):
     def test_a_name_another_run_holds_is_not_released(self):
         centre.release_at_the_end("999001")()
         self.assertIsNone(self.released())
+
+    def test_the_names_of_both_installations_of_a_machine_are_released(self):
+        centre.release_at_the_end("999001")
+        centre.release_at_the_end("999002")
+        self.assertEqual(self.released(), "999001 999002")
 
     def test_what_the_output_held_before_stays_when_a_claim_is_refused(self):
         centre.release_at_the_end("999001")

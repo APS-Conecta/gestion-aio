@@ -10,7 +10,8 @@ that the one command (releases/latest/download/install.sh) installs. That job al
 attaches files to the release (`gh release upload`), so «Latest» carries them all, and it moves the
 mastercontainer's `stable` channel, which AIO's nightly job moves each server to. No other job moves `stable`. Only the
 nightly test build's `move-ci` moves `ci`, once every check of that test build passed: the rule covers every file of
-.github/workflows/. A newer run of main cancels an older one, so the older cannot end last and move `ci` back. Each
+.github/workflows/. A newer run of main cancels an older one, so the older cannot end last and move `ci` back. No
+step reads an image a background step builds before the job waited for it. Each
 image is signed (keyless, by the workflow's
 identity) before it is tagged: the builder signs the digest it pushed, the job that runs it can sign, and no step
 pushes an image around it.
@@ -153,6 +154,15 @@ def problems(text):
         f"{' '.join(c[:4])}: a release is not created as a pre-release kept from «Latest»"
         for c in commands(text, "create")
         if not {"--prerelease", "--latest=false"} <= set(c)
+    ]
+    steps = re.split(r"(?m)^(?= {6}- )", text)
+    found += [
+        f"{i} is read before the background step that builds it ended"
+        for n, step in enumerate(steps)
+        if re.search(r"(?m)^ {6}[- ] background: true$", step)
+        for i in re.findall(r"(?m)^ {6}[- ] id: (\S+)$", step)
+        for gap in re.split(rf"\n {{6}}- wait(?:-all:|: {i})\n", "".join(steps[n:]))[:1]
+        if re.search(rf"steps\.({i}|\*)\.outputs", gap)
     ]
     every = jobs(text)
     publishing = [

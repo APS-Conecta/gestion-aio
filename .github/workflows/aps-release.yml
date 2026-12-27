@@ -5,7 +5,8 @@
 # bootstrap is run from that pre-release on fresh runners and in the clean-machine acceptance run, which then restores
 # a backup onto a new server in a run of its own, and in another a backup that the release before «Latest» made (a test
 # build's alone, for a release's would take another production certificate), and in one more removes the suite from a
-# server that has another program (a test build's alone, for no release offers the uninstall yet), the thin Caddy
+# server that has another program and in one more from an Ubuntu, where it then installs the suite again (test builds'
+# alone, for no release offers the uninstall yet), the thin Caddy
 # image gets a staging certificate through the name service's CI deployment, and the Speech model and reader images
 # are checked through their HTTP APIs on amd64 and on arm64. A release, dispatched from main with a new version (gh workflow run aps-release.yml --ref main -f version=v1.0.0),
 # needs no other step. Its candidate, built the same way for production's name service and Let's Encrypt with no
@@ -141,9 +142,10 @@ jobs:
           TOKEN: ${{ github.token }}
         run: |
           printf '%s' "$TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
-          docker buildx create --use
+          aps/release/retry-refused.sh docker buildx create --use --bootstrap # up before the builds, which run at once
       - name: Build the thin Nextcloud image
         id: nextcloud
+        background: true
         env:
           TAG: ${{ steps.release.outputs.tag }}
           COMMIT: ${{ steps.release.outputs.commit }}
@@ -164,6 +166,7 @@ jobs:
           pinned="$(aps/release/build-image.sh "$BORGBACKUP" aps/images/borgbackup/Dockerfile aps/images/borgbackup "$TAG" "$COMMIT")"
           echo "pinned=$pinned" >> "$GITHUB_OUTPUT"
       - name: A restore with the thin Borg image keeps what the backup skips
+        background: true
         env:
           BORG_IMAGE: ${{ steps.borgbackup.outputs.pinned }}
         run: |
@@ -171,6 +174,7 @@ jobs:
           python3 -I aps/images/borgbackup/test_restore.py
       - name: Build the thin Caddy image
         id: caddy
+        background: true
         env:
           TAG: ${{ steps.release.outputs.tag }}
           COMMIT: ${{ steps.release.outputs.commit }}
@@ -185,6 +189,7 @@ jobs:
           sudo apt-get -qq install -y qemu-user-static
       - name: Build the Speech model image for amd64 and arm64
         id: speech
+        background: true
         env:
           TAG: ${{ steps.release.outputs.tag }}
           COMMIT: ${{ steps.release.outputs.commit }}
@@ -202,6 +207,7 @@ jobs:
           echo "pinned=$pinned" >> "$GITHUB_OUTPUT"
       - name: Build the reader image for amd64 and arm64
         id: reader
+        background: true
         env:
           TAG: ${{ steps.release.outputs.tag }}
           COMMIT: ${{ steps.release.outputs.commit }}
@@ -209,6 +215,7 @@ jobs:
           pinned="$(aps/release/build-image.sh "$READER" aps/images/reader/Dockerfile aps/images/reader "$TAG" "$COMMIT" \
             linux/amd64,linux/arm64)"
           echo "pinned=$pinned" >> "$GITHUB_OUTPUT"
+      - wait-all:
       - name: Build the mastercontainer with our Nextcloud, Borg, Caddy, Speech model, reader and address images pinned, and the brand on AIO's page
         id: mastercontainer
         env:
@@ -600,7 +607,11 @@ jobs:
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
 
   acceptance-uninstall:
-    name: Clean-machine uninstall beside another program
+    name: Clean-machine uninstall ${{ matrix.system == 'ubuntu' && 'on Ubuntu' || 'beside another program' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        system: [debian, ubuntu]
     needs: [images, release]
     if: inputs.version == ''
     permissions:
@@ -610,7 +621,7 @@ jobs:
     uses: ./.github/workflows/aps-acceptance.yml
     with:
       tag: ${{ needs.images.outputs.tag }}
-      uninstall: true
+      uninstall: ${{ matrix.system }}
     secrets:
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
 

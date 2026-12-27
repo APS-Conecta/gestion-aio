@@ -7,6 +7,7 @@ import keep
 import machine
 import notes
 import suite
+from stages import last_backup
 
 WORD = "desinstalar"
 NOT_THE_WORD = "Para desinstalar la suite, escribe: Desinstalar"
@@ -26,9 +27,12 @@ def facts(kept):
     def folder(place):
         return next(machine.free_names(place, plan.folder))
 
-    rows = []
+    last = f"No se hace. {last_backup.last_good()}".strip()
+    if kept.last:
+        last = "Se hace primero, antes de quitar nada."
+    rows = [before.row("Última copia", last)]
     if plan.address:
-        rows.append(before.row("Dirección", f"{plan.address} {notes.TAKEN}"))
+        rows.append(before.row("Dirección", f"{plan.address} {notes.FREE}"))
     files = "No hay archivos."
     if plan.files:
         size = kept.size(plan.files.source)

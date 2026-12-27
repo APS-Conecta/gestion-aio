@@ -4,6 +4,7 @@
 ended console stops, and holds what the page shows of it. Its log, which is the journal's too, tells no key and no
 password."""
 
+import queue
 import sys
 import threading
 import time
@@ -14,17 +15,42 @@ import keep
 import machine
 import notes
 import suite
-from stages import close, look_again, remove_services, remove_suite, set_aside
+from stages import (
+    close,
+    last_backup,
+    look_again,
+    release,
+    remove_services,
+    remove_suite,
+    set_aside,
+)
 
 # The steps in the one order they run: what is kept is safe before anything goes.
-ORDER = (close, set_aside, remove_suite, remove_services, look_again)
+ORDER = (
+    close,
+    last_backup,
+    release,
+    set_aside,
+    remove_suite,
+    remove_services,
+    look_again,
+)
 
 RUNNING, STOPPED, DONE = "running", "stopped", "done"
+# What the page shows of one that runs: it waits for an answer, or it opens the suite again.
+PAUSED, RETURNING = "paused", "returning"
+RETRY, CANCEL = "Reintentar", "Cancelar y volver a abrir la suite"
+CANCELLED = "Cancelaste la desinstalación."
+REOPENED = "Docker se reinició mientras tanto, así que la suite pudo volver a abrirse. Empieza la desinstalación de nuevo."
 UNEXPECTED = (
     "El servidor no pudo hacerlo. Revisa el registro con: journalctl -u aps-uninstall."
 )
 BACK = "La suite vuelve a quedar como estaba."
 NOT_BACK = "Una parte no pudo volver a como estaba. Ejecuta «sudo aps-conecta» en el servidor y avisa a APS Conecta."
+IN_PLACE = (
+    "Los archivos y las copias siguen donde estaban, y no se quitó nada de la suite."
+)
+OUT_OF_PLACE = "Una parte de los archivos o las copias no volvió a su lugar, y no se quitó nada de la suite. Avisa a APS Conecta."
 
 
 def why(error):
@@ -45,11 +71,17 @@ class Work:
         )
         self.installed = before.known(machine.installed)
         self.status, self.why, self.ended = RUNNING, "", None
-        self.steps = {step.NAME: "" for step in ORDER if step.NAME}
+        self.order = [step for step in ORDER if step is not last_backup or kept.last]
+        self.steps = {step.NAME: "" for step in self.order if step.NAME}
         self.log = []
         self.turn = None  # the process that holds the suite's turn
-        self.back = []  # what takes each change back, until something is removed
-        self.removing = False
+        self.back = []  # what takes each change back
+        self.final = False  # the suite cannot be as it was: its address is released or something is removed
+        self.safe = False  # what is kept is where the report says: nothing is removed until then
+        self.returning = False
+        self.question, self.answers = None, queue.SimpleQueue()  # what a pause asks
+        self.skipped = set()  # the steps that the person went on without
+        self.taken = False  # the address is not released: the person went on without it
         self.plan, self.folders, self.things = None, [], []  # what is kept, and where
         self.foreign = []  # images that are not the suite's to remove
         self.stayed = {}  # what a step could not remove, and why
@@ -73,7 +105,9 @@ class Work:
 
     def attempt(self, thing, action, *given, **named):
         """Removes one thing; one that stays is told and keeps nothing else from going."""
-        self.removing = True
+        if not self.safe:
+            raise machine.Stop(machine.UNSAFE)
+        self.final = True
         self.stayed.pop(thing, None)
         try:
             action(*given, **named)
@@ -89,6 +123,34 @@ class Work:
             self.attempt(title.format(name), remove, name)
             self.say(f"Quitando {called}: {number} de {len(found)}.", number > 1)
 
+    def pause(self, step, error, title, text, go_on):
+        """Waits, for as long as it takes, for what the person says of a step that failed while the suite can still be as
+        it was: whether the uninstall goes on without it, the button `go_on`, or it is tried again. `title` and `text`
+        tell what going on means. To cancel stops the uninstall here."""
+        self.look(step, "failed")
+        self.say(f"La desinstalación está en pausa: {why(error)}")
+        self.marker.write_text("pausa", encoding="utf-8")  # as open.sh reads it
+        self.question = {
+            "step": step,
+            "why": why(error),
+            "title": title,
+            "text": text,
+            "answers": [RETRY, go_on, CANCEL],
+        }
+        given = self.answers.get()
+        if given == CANCEL:
+            raise machine.Stop(CANCELLED)
+        self.still_closed()
+        self.look(step, RUNNING)
+        if given == go_on:
+            self.skipped.add(step)
+        return given == go_on
+
+    def still_closed(self):
+        """After a wait: without the suite's turn, somebody or something may have opened it."""
+        if self.turn and self.turn.poll() is not None:
+            raise machine.Stop(REOPENED)
+
     def give_turn(self):
         if self.turn:
             self.turn.communicate()
@@ -101,7 +163,7 @@ class Work:
         threading.Thread(target=self.run).start()  # the page's process waits for it
 
     def run(self):
-        whole = all(self.finish(step) for step in ORDER)
+        whole = all(self.finish(step) for step in self.order)
         self.give_turn()
         if whole and self.report is None:  # the last look failed
             self.left = {**self.stayed, "La revisión final": "No se completó."}
@@ -112,40 +174,68 @@ class Work:
 
     def finish(self, step):
         """Runs the step; whether the uninstall goes on after it."""
-        stayed = set(self.stayed)
-        self.look(step, RUNNING)
+        stayed, changes = set(self.stayed), len(self.back)
+        self.look(step.NAME, RUNNING)
         failed = None
         try:
             step.run(self)
         except Exception as error:  # noqa: BLE001 whatever fails, what is kept is safe
             print(f"{step.__name__}: {error!r}", file=sys.stderr)
             failed = why(error)
-        self.look(step, "failed" if failed or set(self.stayed) - stayed else "green")
-        if failed and not self.removing:
-            self.take_back(failed)
+        short = failed or set(self.stayed) - stayed or step.NAME in self.skipped
+        self.look(step.NAME, "failed" if short else "green")
+        if failed and not self.final:
+            self.returning = True
+            self.say(f"No se desinstaló nada: {failed}")
+            told = BACK if self.take_back(0) else NOT_BACK
+            self.why = f"{failed} {told}"
+            self.say(told)
             return False
+        if failed and not self.safe and not self.why:
+            place = IN_PLACE if self.take_back(changes) else OUT_OF_PLACE
+            self.why = failed = f"{failed} {place}"
         if failed:
             self.say(f"No se completó un paso: {failed}")
         return True
 
-    def look(self, step, state):
-        if step.NAME:
-            self.steps[step.NAME] = state
+    def look(self, name, state):
+        if name:
+            self.steps[name] = state
 
-    def take_back(self, reason):
-        self.say(f"No se desinstaló nada: {reason}")
+    def take_back(self, first):
+        """Takes back every change from that one on, the last one first; whether all of them went back."""
         whole = True
-        for action, given, named in reversed(self.back):
+        while len(self.back) > first:
+            action, given, named = self.back.pop()
             try:
                 action(*given, **named)
             except Exception as error:  # noqa: BLE001 the rest is taken back too
                 print(f"taking back {action} {given}: {error!r}", file=sys.stderr)
                 whole = False
-        self.why = f"{reason} {BACK if whole else NOT_BACK}"
-        self.say(BACK if whole else NOT_BACK)
+        self.folders = [folder for folder in self.folders if folder.exists()]
+        self.things = [thing for thing in self.things if thing["path"].exists()]
+        return whole
 
     # --- What the page asks
 
     def progress(self):
+        status, question = self.status, self.question
+        if status == RUNNING and (question or self.returning):
+            status = PAUSED if question else RETURNING
         steps = [{"label": name, "state": state} for name, state in self.steps.items()]
-        return {"status": self.status, "why": self.why, "steps": steps, "log": self.log}
+        return {
+            "status": status,
+            "why": self.why,
+            "steps": steps,
+            "question": question,
+            "log": self.log,
+        }
+
+    def answer(self, given):
+        """Whether the pause takes the answer: one of its buttons, by its text, and only once."""
+        if not self.question or given not in self.question["answers"]:
+            return False
+        self.question = None
+        self.marker.write_text("", encoding="utf-8")
+        self.answers.put(given)
+        return True
