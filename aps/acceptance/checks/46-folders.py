@@ -34,7 +34,6 @@ from browser import (
 )
 from browser import person as new_account
 from steps.passwords import FILE
-from steps.welcome import MOUNT
 
 NOTE = "Prueba de carpetas.txt"
 SECRETARY = "role-secretario-direccion"
@@ -127,7 +126,7 @@ wrong += [
     for folder in (
         *shared,
         *(f"Unidades/{unit}" for unit in unit_names),
-        MOUNT,
+        teams.INTRANET,
     )
     if not writes(person, folder)
 ]
@@ -176,7 +175,7 @@ if rem in ticked:
 if wrong:
     sys.exit("\n".join(wrong))
 print(
-    f"{person} writes in a sector, a program, the declared unidades and the {MOUNT} and does not see "
+    f"{person} writes in a sector, a program, the declared unidades and the {teams.INTRANET} and does not see "
     f"{' or '.join(sorted(restricted))}; {secretary} sees and writes in "
     f"{' and '.join(teams.PRIVATE)} alone of them"
     + (
