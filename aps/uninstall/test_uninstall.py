@@ -185,8 +185,8 @@ class Before(PageTest):
     def test_what_goes_and_what_stays_is_what_the_uninstall_does(self):
         text = self.person().get("/before.html")[1].decode()
         goes, stays = text.split("<h2>No se toca</h2>")
-        self.assertNotIn("Docker", goes)
-        self.assertIn("Docker: se queda en este servidor", stays)
+        self.assertIn("Docker, solo si lo instaló la suite y nadie más lo usa", goes)
+        self.assertNotIn("Docker", stays)
         self.assertIn("La dirección del centro, que queda libre", goes)
         self.assertNotIn("dirección", stays)
 
@@ -450,7 +450,9 @@ class Opened(unittest.TestCase):
         self.assertIn("Todavía no se elimina nada", out)
         self.assertTrue((self.folder / "uninstall/open.sh").exists())
         self.assertEqual(self.folder.stat().st_mode & 0o777, 0o700)
-        self.assertIn(f"ExecStopPost=/bin/rm -rf {self.folder} ", calls)
+        last = f"ExecStopPost=-/bin/bash {self.folder}/uninstall/packages.sh last {self.folder}/last "
+        self.assertIn(last, calls)
+        self.assertIn(f"ExecStopPost=/bin/rm -rf {self.folder} ", calls.split(last)[1])
         self.assertIn(f"python3 -B {self.folder}/uninstall/uninstall.py link", calls)
 
     def test_a_page_that_is_open_gives_another_link(self):
