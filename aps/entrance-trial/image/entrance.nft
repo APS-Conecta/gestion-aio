@@ -5,13 +5,15 @@ delete table inet aps_entrance
 table inet aps_entrance {
   set alive_@TLS@ { type inet_service; flags timeout; elements = { 443 timeout @LEASE@ms, 80 timeout @LEASE@ms } }
   set inside_@TLS@ { type ifname; @INSIDE@ }
+  counter brought { }
+  counter arrived { }
   chain nat_pre {
     type nat hook prerouting priority dstnat - 10;
     ct mark 0x4151 return
-    iifname @inside_@TLS@ ip daddr != 127.0.0.0/8 tcp dport @alive_@TLS@ fib daddr type local redirect to :tcp dport map { 443 : @TLS_INSIDE@, 80 : @WEB_INSIDE@ }
-    iifname @inside_@TLS@ ip6 daddr != ::1 tcp dport @alive_@TLS@ fib daddr type local redirect to :tcp dport map { 443 : @TLS_INSIDE@, 80 : @WEB_INSIDE@ }
-    ip daddr != 127.0.0.0/8 tcp dport @alive_@TLS@ fib daddr type local redirect to :tcp dport map { 443 : @TLS@, 80 : @WEB@ }
-    ip6 daddr != ::1 tcp dport @alive_@TLS@ fib daddr type local redirect to :tcp dport map { 443 : @TLS@, 80 : @WEB@ }
+    iifname @inside_@TLS@ ip daddr != 127.0.0.0/8 tcp dport @alive_@TLS@ fib daddr type local counter name brought redirect to :tcp dport map { 443 : @TLS_INSIDE@, 80 : @WEB_INSIDE@ }
+    iifname @inside_@TLS@ ip6 daddr != ::1 tcp dport @alive_@TLS@ fib daddr type local counter name brought redirect to :tcp dport map { 443 : @TLS_INSIDE@, 80 : @WEB_INSIDE@ }
+    ip daddr != 127.0.0.0/8 tcp dport @alive_@TLS@ fib daddr type local counter name brought redirect to :tcp dport map { 443 : @TLS@, 80 : @WEB@ }
+    ip6 daddr != ::1 tcp dport @alive_@TLS@ fib daddr type local counter name brought redirect to :tcp dport map { 443 : @TLS@, 80 : @WEB@ }
   }
   chain nat_out {
     type nat hook output priority -110;
@@ -35,5 +37,10 @@ table inet aps_entrance {
     iifname "lo" accept
     tcp dport { @TLS@, @WEB@, @TLS_INSIDE@, @WEB_INSIDE@ } ct status dnat accept
     tcp dport { @TLS@, @WEB@, @TLS_INSIDE@, @WEB_INSIDE@ } drop
+  }
+  # After every firewall of the machine: a visitor that was brought and is not counted here was dropped by one.
+  chain last {
+    type filter hook input priority 300; policy accept;
+    iifname != "lo" tcp dport { @TLS@, @WEB@, @TLS_INSIDE@, @WEB_INSIDE@ } ct state new counter name arrived
   }
 }

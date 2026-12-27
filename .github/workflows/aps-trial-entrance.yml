@@ -89,7 +89,7 @@ jobs:
           "$RUNNER_TEMP/python/bin/python" -u aps/entrance-trial/standin.py "$SYSTEM" "$DOCKER" "${parts[@]}"
 
   suite:
-    name: The one command on a fresh Debian 12 VM
+    name: ${{ matrix.variant && 'The one command on a fresh VM' }} # its name in queue.sh, which a waiter asks for
     needs: images
     if: needs.images.outputs.suite != '[]'
     runs-on: ubuntu-24.04

@@ -1,1 +1,1 @@
-{"standin": [{"system": "debian-12", "docker": "theirs", "parts": "names container_and_h3 reloads"}], "suite": [{"variant": "host", "job": "acceptance"}]}
+{"standin": [{"system": "debian-12", "docker": "theirs", "parts": "names new_version removed"}], "suite": [{"variant": "host", "job": "acceptance"}]}

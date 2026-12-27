@@ -261,6 +261,12 @@ def firewalls():
             time.sleep(2)
             got = attempt("suite.test"), attempt("other.test")
             result(suite(got[0]) and other(got[1]), f"{kind}, reloaded", str(got))
+        else:
+            steady = Unpaused("other.test", other, timeout=8)
+            time.sleep(12)
+            steady.stop()
+            result(None, "nftables by hand: the other program with visitors without pause", steady.told())
+            print(machine("sudo docker logs entrance 2>&1 | grep -v ' to ' | tail -5"))
         do("firewall off")
         if kind == "firewalld":
             machine("sudo systemctl disable --now firewalld; sudo systemctl restart docker", check=False)

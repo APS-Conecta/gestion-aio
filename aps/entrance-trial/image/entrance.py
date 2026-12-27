@@ -141,6 +141,13 @@ def renew():
     return ok("nft", "-f", "-", text=text)
 
 
+def counted():
+    """How many visitors the rules brought, and how many of them no firewall of the machine dropped."""
+    found = json.loads(run("nft", "-j", "list", "counters", "table", "inet", "aps_entrance").stdout or "{}").get("nftables", [])
+    packets = {one["counter"]["name"]: one["counter"]["packets"] for one in found if "counter" in one}
+    return packets.get("brought", 0), packets.get("arrived", 0)
+
+
 def let_go():
     ok("nft", "flush", "set", "inet", "aps_entrance", f"alive_{TLS}")
 
@@ -173,7 +180,20 @@ raise_rules(bridges)
 clear_firewall(lambda port: not listens(port))
 say(f"holding 443 and 80 on {ports}; inside: {bridges}")
 held, failed, last_good, looked = True, 0, time.monotonic(), time.monotonic()
+seen, blocked_until = counted(), 0
 while not stop:
+    if held:
+        now = counted()
+        if now[0] - seen[0] >= 2 and now[1] == seen[1]:
+            let_go()
+            held, blocked_until = False, time.monotonic() + 60
+            say("a firewall of this machine drops the visitors brought here: let 443 and 80 go, for a minute")
+        if now[1] != seen[1] or now[0] < seen[0]:
+            seen = now
+    if time.monotonic() < blocked_until:
+        firewall()
+        time.sleep(PERIOD)
+        continue
     if good():
         failed, last_good = 0, time.monotonic()
         if not renew():
@@ -184,8 +204,10 @@ while not stop:
                 say("ended")
                 sys.exit(0)
             raise_rules(bridges)
+            seen = counted()
             say("the rules were gone: put back")
         if not held:
+            seen = counted()
             say("holding 443 and 80")
         held = True
     else:

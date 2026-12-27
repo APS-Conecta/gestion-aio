@@ -467,9 +467,9 @@ test('a turn is {"holder": "<name>", "minutes": <n>} and giving it back is {"hol
 	assert.equal((await names.post('/queue', { holder: 'a-run', minutes: 1440 }, as)).status, 200, 'a whole day is the longest turn')
 })
 
-test('five CI turns are held at once, one per job of a run, and one more waits for the first to end', async () => {
+test('five CI turns are held at once, and one more waits for the first to end', async () => {
 	const names = deployment()
-	const holders = ['a-1.1', 'b-2.1', 'c-3.1', 'd-4.1', 'e-5.1'] // as many as one run of the release workflow has jobs
+	const holders = ['a-1.1', 'b-2.1', 'c-3.1', 'd-4.1', 'e-5.1']
 	for (const holder of holders) {
 		assert.equal((await names.queue(holder, 30, TOKEN, 'main')).status, 200, `${holder} holds a turn beside the others`)
 	}
@@ -634,7 +634,7 @@ const ACCEPTANCE = `${jobName('aps-release', 'acceptance').replace(/\$\{\{.*/, '
 const NIGHTS = `Clean-machine acceptance${jobName('aps-release', 'acceptance').match(/'( of the .*?)'/)?.[1]} / ${VM}`
 const RESTORE = `${jobName('aps-release', 'acceptance-restore')} / ${VM}`
 const OLDER = `${jobName('aps-release', 'acceptance-restore-older')} / ${VM}`
-const UNINSTALL = `${jobName('aps-release', 'acceptance-uninstall')} / ${VM}`
+const [UBUNTU, UNINSTALL] = [...jobName('aps-release', 'acceptance-uninstall').matchAll(/'(\w+ .*?)'/g)].map(([, how]) => `Clean-machine uninstall ${how} / ${VM}`)
 /**
  * @param run
  * @param attempt
@@ -719,7 +719,8 @@ test('a waiter gives back the turn of a job that GitHub says has ended, and gets
 		['nights', says([ACCEPTANCE, 'in_progress'], [NIGHTS, 'completed'])],
 		['restore', LOST],
 		['restore-older', says([RESTORE, 'in_progress'], [OLDER, 'completed'])],
-		['uninstall', says([RESTORE, 'in_progress'], [UNINSTALL, 'completed'])],
+		['uninstall', says([UBUNTU, 'in_progress'], [UNINSTALL, 'completed'])],
+		['uninstall-ubuntu', says([UNINSTALL, 'in_progress'], [UBUNTU, 'completed'])],
 		['restore', says([VM, 'completed'])], // a run dispatched on its own
 		['restore', says([ACCEPTANCE, 'completed'], [RESTORE, 'completed'])], // the whole attempt ended
 	]) {
