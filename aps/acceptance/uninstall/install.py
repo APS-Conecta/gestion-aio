@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 # SPDX-FileCopyrightText: 2026 APS Conecta
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""The suite that remove.py removes: from «Dirección», which 15-wizard reached, the operator walks the wizard to «Listo»
-with the staff's files on the second disk and the backup in the backup folder, a staff member saves a file and AIO backs
-up, as its nightly job would."""
+"""The suite that remove.py removes and, on Ubuntu, the one installed after it: from «Dirección», which 15-wizard
+reached, the operator walks the wizard to «Listo» with the staff's files on the second disk and the backup in the backup
+folder, a staff member saves a file and AIO backs up, as its nightly job would."""
 
 import os
 import sys

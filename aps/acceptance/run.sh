@@ -2,8 +2,8 @@
 # SPDX-FileCopyrightText: 2026 APS Conecta
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # The clean-machine acceptance run (Seam 1), for a disposable GitHub runner with KVM only: boot a fresh
-# Debian 12 VM on a network it shares with the runner, as a laptop shares the clinic's; run the one
-# command in it as an operator would; then run every check in aps/acceptance/checks/ in name order, but the two 18-*.
+# Debian 12 VM, or for one uninstall an Ubuntu 26.04 one, on a network it shares with the runner, as a laptop shares the
+# clinic's; run the one command in it as an operator would; then run every check in aps/acceptance/checks/ in name order, but the two 18-*.
 # After them, the server goes back from a release that fails (#422): seed.py leaves the data that must come back; the
 # mastercontainer starts again under the run-only channel UPGRADE_CHANNEL, which first names the candidate's own digest;
 # the channel moves to a release made here from the candidate, whose Nextcloud never starts, and night.sh installs it;
@@ -48,13 +48,16 @@
 # restore/next-night.py finds its backup, every app at this build's version and the older server's data, and
 # 94-nextcloud this build's Nextcloud.
 #
-# With `uninstall` instead, the run removes the suite from a server that has another program (#645), a test build's alone,
-# for no release offers it yet. another-program.py, from aps/acceptance/uninstall/, puts Docker and another program's
-# container, volume, network and image on the machine and notes all that is on it; after the one command, install.py walks the
-# wizard to «Listo», the staff's files on the second disk and the backup on the system's, saves a staff member's file
-# and has AIO back up; cancel.py cancels an uninstall whose last backup cannot be written (#647); remove.py removes the suite on the uninstall's page, compares the machine with the notes and opens
-# what was kept; again.py runs the one command once more, the wizard starts from nothing, and the centre's name, which the
-# uninstall released, is claimed again.
+# With `uninstall <debian | ubuntu>` instead, the run removes the suite from a machine of that system, a test build's alone,
+# for no release offers it yet. On Debian the server has another program (#645): another-program.py, from
+# aps/acceptance/uninstall/, puts Docker and another program's container, volume, network and image on it. On Ubuntu the
+# machine has nothing, and the one command brings Docker (#650). server.py notes all that is on the machine; after the
+# one command, install.py walks the wizard to «Listo», the staff's files on the second disk and the backup on the
+# system's, saves a staff member's file and has AIO back up; cancel.py cancels an uninstall whose last backup cannot be
+# written (#647); remove.py removes the suite on the uninstall's page, compares the machine with the notes and opens
+# what was kept; again.py runs the one command once more, the wizard starts from nothing, and the centre's name, which
+# the uninstall released, is claimed again. On Ubuntu 15-wizard and install.py then take that second installation to
+# «Listo» too, under another centre's name, for again.py has the first one again: the workflow releases both.
 #
 # A check is an executable file aps/acceptance/checks/<NN>-<name>.<sh|py>; NN orders it. It runs on the
 # runner, from the repo root, with:
@@ -74,12 +77,13 @@
 #   QMP            the VM's QEMU control socket, host:port on the runner, through which 94-disk connects more disks
 #   KEPT           on the upgrade path only, a JSON file of where the previous release keeps the suite's data
 #                  (browser.py's layout), as it stood before the upgrade: 18-upgrade finds it unchanged after the night
-#   JOB       the workflow's job (acceptance, nights, restore, restore-older, uninstall), which names a test build's centre (centre.py)
+#   JOB       the workflow's job (acceptance, nights, restore, restore-older, uninstall, uninstall-ubuntu), which names a
+#             test build's centre (centre.py); uninstall-again for the second installation on Ubuntu
 #   RESTORE_ENCRYPTION, RESTORE_PASSWORD, RESTORE_STAFF, RESTORE_STAFF_PASSWORD
 #                  on the restore path only, for the later servers' checks: the first server's backup encryption
 #                  password, the first password of the person whose file comes back, who is the centre's first
 #                  administrator, and a staff member who administers nothing, with theirs; held in run.sh alone
-#   MACHINE_BEFORE on the uninstall path only: another-program.py's JSON of what was on the machine before the suite
+#   MACHINE_BEFORE on the uninstall path only: server.py's JSON of what was on the machine before the suite
 #   UPGRADE_CHANNEL, SEEDED, IMAGES_BEFORE
 #                  for the two 18-* only: the run-only channel (the workflow names it, and deletes it at the end),
 #                  seed.py's JSON of what must be there afterwards, and the image each container ran before AIO's nights
@@ -111,13 +115,13 @@
 # VM_MEMORY_GIB, when the caller sets it, sizes the VM bigger instead: the upgrade path from a build with the
 # AI on needs a server above v1.1.0's own floor (#168). hardware.sh samples its hardware use from the one
 # command to the last check; the workflow attaches the peaks, whatever the outcome.
-# Usage: run.sh <tag> [<previous-release> | restore [<older-release>] | uninstall]
+# Usage: run.sh <tag> [<previous-release> | restore [<older-release>] | uninstall <debian | ubuntu>]
 set -euo pipefail
-usage="usage: $0 <tag> [<previous-release> | restore [<older-release>] | uninstall]"
+usage="usage: $0 <tag> [<previous-release> | restore [<older-release>] | uninstall <debian | ubuntu>]"
 previous="${2:-}" restore="" older="" uninstall=""
 if [ "$previous" = restore ]; then previous="" restore=yes older="${3:-}"; fi
-if [ "$previous" = uninstall ]; then previous="" uninstall=yes; fi
-[ -n "${1:-}" ] || { echo "$usage" >&2; exit 2; }
+if [ "$previous" = uninstall ]; then previous="" uninstall="${3:-none}"; fi
+[[ -n "${1:-}" && "$uninstall" =~ ^(|debian|ubuntu)$ ]] || { echo "$usage" >&2; exit 2; }
 for release in "$1" "$previous" "$older"; do
   [[ -z "$release" || "$release" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]] || { echo "$usage" >&2; exit 2; }
 done
@@ -254,13 +258,22 @@ on_exit() { # a failure outside the checks names its stage and collects the same
     || echo "::warning title=No hardware peaks::hardware.sh report failed; samples.txt holds what was sampled"
   [ "$rc" -eq 0 ] || [ -z "$stage" ] || { echo "::error title=Acceptance run failed::$stage"; collect "$work/evidence/run"; }
 }
-stage="boot a fresh Debian 12 VM"
+# The machine's system: its cloud image, whose first user has the system's name, and the sum its publisher gives of it.
+if [ "$uninstall" = ubuntu ]; then # the newest long-term release, which Docker has packages for (install.sh's docker_repo)
+  system="Ubuntu 26.04" sums=sha256sum
+  image=https://cloud-images.ubuntu.com/releases/resolute/release-20261212/ubuntu-26.04-server-cloudimg-amd64.img
+  sum=3deac6366b7ab3a2f0c60e96292362ec707ea245c8a5d3cbdff02f5afaa6f1c0
+else
+  system="Debian 12" sums=sha512sum
+  image=https://cloud.debian.org/images/cloud/bookworm/20261026-2643/debian-12-genericcloud-amd64-20261026-2643.qcow2
+  sum=0464b5d4ae3aa4f658468d88da83af7857b71548b30d46dcb6282770955a747fb95a983476db90d25afd0653af607224c7ebd05122ab71faa106fd712aaad652
+fi
+os="${system,,}" # as /etc/os-release has its ID and VERSION_ID
+stage="boot a fresh $system VM"
 trap on_exit EXIT
 
-image=debian-12-genericcloud-amd64-20261026-2643.qcow2
-curl -fsSL --retry 5 -o "$work/debian.qcow2" "https://cloud.debian.org/images/cloud/bookworm/20261026-2643/$image"
-echo "0464b5d4ae3aa4f658468d88da83af7857b71548b30d46dcb6282770955a747fb95a983476db90d25afd0653af607224c7ebd05122ab71faa106fd712aaad652  $work/debian.qcow2" \
-  | sha512sum --check --quiet
+curl -fsSL --retry 5 -o "$work/system.qcow2" "$image"
+echo "$sum  $work/system.qcow2" | "$sums" --check --quiet
 
 # The shared network: a tap device, DHCP and DNS from dnsmasq, NAT to the internet. For a test build its DNS has no
 # answer for Let's Encrypt's production service: the suite gets its certificate from the staging one; a release's
@@ -293,7 +306,7 @@ memory="${VM_MEMORY_GIB:-12}" # the Model's minimum server, as the header names 
 cat > "$work/ssh_config" << SSH
 Host machine
   HostName $ADDRESS
-  User debian
+  User ${os% *}
   IdentityFile $work/key
   UserKnownHostsFile $work/known_hosts
   StrictHostKeyChecking accept-new
@@ -305,10 +318,10 @@ SSH
 printf '#!/bin/sh\nexec ssh -F "%s" machine "$@"\n' "$work/ssh_config" > "$MACHINE"
 chmod +x "$MACHINE"
 
-boot() { # <serial log>: a fresh Debian 12 VM at $ADDRESS, from a new system disk on the cloud image and a new second
+boot() { # <serial log>: a fresh VM at $ADDRESS, from a new system disk on the cloud image and a new second
   # disk, its serial console logged to that file of the evidence
   rm -f "$work/disk.qcow2" "$work/data.img" "$work/known_hosts"
-  qemu-img create -q -f qcow2 -F qcow2 -b "$work/debian.qcow2" "$work/disk.qcow2" 60G
+  qemu-img create -q -f qcow2 -F qcow2 -b "$work/system.qcow2" "$work/disk.qcow2" 60G
   # A server's second disk, as many establishments have one: «Almacenamiento» offers it and puts the staff's files on it,
   # for it has the most free space. Sparse, and its inode tables and journal left for the guest to zero when it mounts it.
   truncate -s 80G "$work/data.img"
@@ -322,26 +335,34 @@ boot() { # <serial log>: a fresh Debian 12 VM at $ADDRESS, from a new system dis
   for _ in $(seq 60); do "$MACHINE" true 2> /dev/null && break; sleep 5; done
   "$MACHINE" 'sudo cloud-init status --wait' > /dev/null
   # shellcheck disable=SC2016 # expands on the VM
-  "$MACHINE" '. /etc/os-release; echo "$PRETTY_NAME, $(uname -m)"; [ "$ID $VERSION_ID" = "debian 12" ]'
+  "$MACHINE" '. /etc/os-release; echo "$PRETTY_NAME, $(uname -m)"; [ "$ID $VERSION_ID" = "'"$os"'" ]'
 }
-replace() { # <serial log>: the VM stops and a fresh one takes its address, with secrets of its own; the old one's stay
-  # masked
-  local vm found
+new_secrets() { # another installation has secrets of its own; the old one's stay masked
+  local found
+  for found in "$password" "$passphrase"; do [ -z "$found" ] || masked+=("$found"); done
+  password="" passphrase=""
+}
+replace() { # <serial log>: the VM stops and a fresh one takes its address
+  local vm
   vm="$(sudo cat "$work/vm.pid")"
   sudo kill "$vm"
   while sudo kill -0 "$vm" 2> /dev/null; do sleep 1; done
-  for found in "$password" "$passphrase"; do [ -z "$found" ] || masked+=("$found"); done
-  password="" passphrase=""
+  new_secrets
   boot "$1"
 }
 boot serial.log
 
 if [ -n "$uninstall" ]; then
   within=60
-  stage="put another program on the machine"
+  if [ "$uninstall" = debian ]; then
+    stage="put another program on the machine"
+    aps/acceptance/uninstall/another-program.py
+  fi
+  stage="note what is on the machine"
   export MACHINE_BEFORE="$work/machine-before.json"
-  aps/acceptance/uninstall/another-program.py
-  stage="the one command beside another program"
+  PYTHONPATH=aps/acceptance/uninstall python3 -c 'import json, server; print(json.dumps(server.look(), indent=1))' \
+    | tee "$MACHINE_BEFORE"
+  stage="the one command"
   one_command "$TAG"
   stage=""
   failed=()
@@ -349,7 +370,18 @@ if [ -n "$uninstall" ]; then
     check "$check"
     [ "${#failed[@]}" -eq 0 ] || { echo "failed: ${failed[*]}"; exit 1; }
   done
-  echo "acceptance: the suite was removed, what was kept opens and the other program is as it was"
+  if [ "$uninstall" = ubuntu ]; then
+    export JOB=uninstall-again
+    new_secrets
+    stage="a link to the second installation's wizard" # again.py's own replaced the one that the one command printed
+    aps/acceptance/one-command.sh "$CONSOLE" 'sudo python3 /opt/aps-conecta/gestion/provisionador/provisionador.py link'
+    stage=""
+    for check in aps/acceptance/checks/15-wizard.py aps/acceptance/uninstall/install.py; do
+      check "$check"
+      [ "${#failed[@]}" -eq 0 ] || { echo "failed: ${failed[*]}"; exit 1; }
+    done
+  fi
+  echo "acceptance: the suite was removed, what was kept opens and the machine is as it was before it"
   exit 0
 fi
 
