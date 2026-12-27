@@ -70,6 +70,7 @@ MIN_BACKUP_GB=5
 REPO_URL=https://github.com/APS-Conecta/gestion-aio
 INSTALL_DIR=/opt/aps-conecta/gestion
 UPGRADING="$INSTALL_DIR/upgrading"  # there from an upgrade's unpacked bundle until its last step is done
+STATE=/var/lib/aps-conecta/provisionador/state.json  # the wizard's state
 RECORD=/var/lib/aps-conecta/installed  # what this installer added to the server (CONTEXT.md, «Installed record»)
 PAGE=/run/aps-uninstall  # the uninstall's page, while it is open (aps/uninstall/open.sh)
 MASTERCONTAINER=ghcr.io/aps-conecta/gestion-mastercontainer
@@ -115,7 +116,7 @@ apt_install() { # <command> <package>...
 
 # Whether a release of ours was installed here, or began to be: its bundle or its wizard's state is there.
 held_a_release() {
-  [ -f "$INSTALL_DIR/VERSION" ] || [ -f /var/lib/aps-conecta/provisionador/state.json ]
+  [ -f "$INSTALL_DIR/VERSION" ] || [ -f "$STATE" ]
 }
 
 has_terminal() { { : < /dev/tty > /dev/tty; } 2>/dev/null; }
