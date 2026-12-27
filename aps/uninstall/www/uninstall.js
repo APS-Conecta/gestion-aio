@@ -9,7 +9,7 @@ const GONE = 'No se pudo comunicar con el servidor: la página se cerró o fall�
 const AGAIN = 'Para volver, ejecuta de nuevo el comando en el servidor.'
 const NOTHING = 'No se desinstaló nada. '
 const GOES_ON = 'Si la desinstalación ya empezó, sigue sola o espera tu respuesta. '
-const REPORTED = 'El informe quedó en el servidor, en la carpeta de lo que conservaste.'
+const REPORTED = 'El informe quedó en el servidor, en la carpeta de lo que conservaste o, si no conservaste nada, en la de root.'
 let asking = null
 let current = 'before'
 

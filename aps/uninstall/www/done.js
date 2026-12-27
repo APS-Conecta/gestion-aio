@@ -12,10 +12,12 @@ import { $, api, element } from './page.js'
  */
 export default async function done({ failed }) {
 	try {
-		const { clean, saved, sections, file } = await api('GET', '/api/report')
+		const { clean, saved, kept, sections, file } = await api('GET', '/api/report')
 		$('clean').hidden = !clean
 		$('partly').hidden = clean
 		$('saved').hidden = !saved
+		$('file').textContent = saved
+		document.querySelectorAll('.kept').forEach((said) => { said.hidden = !kept })
 		$('report').replaceChildren(...sections.flatMap(section))
 		$('download').href = URL.createObjectURL(new Blob([file], { type: 'text/plain;charset=utf-8' }))
 	} catch (e) {

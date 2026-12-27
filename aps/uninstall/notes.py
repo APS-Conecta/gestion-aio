@@ -6,6 +6,8 @@ the page shows too. Neither tells the backups' key nor any password."""
 from datetime import datetime
 
 import before
+import keep
+from stages import delete
 
 DATABASE = "base-de-datos.sql"
 KEY = "clave-de-las-copias.txt"
@@ -21,6 +23,14 @@ DOCKER = {
     "added": "Se queda: lo instaló la suite.",
     "present": "Se queda: ya estaba en este servidor.",
 }
+DELETED = {
+    keep.FILES: (
+        "Los archivos del personal y las grabaciones de «IA»",
+        "Eliminados",
+    ),
+    keep.BACKUPS: ("Las copias de seguridad", "Eliminadas"),
+}
+OTHERS = "Se quedan en {}: la clave de este servidor no las abre."
 PACKAGES = ("python3", "openssl", "qrencode")
 RETURN = "Ejecuta el comando de instalación, elige «Restaurar una copia» e indica la carpeta de las copias y su clave."
 FROM_NOTHING = "Ejecuta el comando de instalación: empieza de cero."
@@ -98,6 +108,19 @@ def disks(told):
     ]
 
 
+def deleted(work):
+    """A row for each kind of data that was deleted whole."""
+    left = delete.left(work)
+    gone = {thing.kind: [] for thing in delete.asked(work.plan)}
+    for thing in delete.asked(work.plan):
+        gone[thing.kind].append(thing.title in left)
+    return [
+        before.row(*DELETED[kind], "green")
+        for kind, stayed in gone.items()
+        if not any(stayed)
+    ]
+
+
 def docker(installed):
     """Docker's row, from the installed record or None."""
     who = (installed or {}).get("docker")
@@ -116,6 +139,10 @@ def staying(work):
             )
         )
     rows += disks(work.kept.on(folder) for folder in work.folders)
+    others = work.plan.others if work.plan else []
+    if others:
+        where = " y en ".join(map(str, others))
+        rows.append(before.row("Copias de otro servidor", OTHERS.format(where)))
     if work.taken:
         rows.append(
             before.row(f"La dirección {work.address}", f"No se liberó: {TAKEN}")
@@ -139,6 +166,7 @@ def report(work):
             text=f"Carpeta {folder}, en {work.kept.on(folder)}",
         )
         for folder in work.folders
+        if any(thing["path"].parent == folder for thing in work.things)
     ]
     if work.plan and work.plan.remote:
         kept.append(
@@ -150,22 +178,26 @@ def report(work):
         before.row(thing, "No se quitó", "failed", why)
         for thing, why in work.left.items()
     ]
+    data = delete.left(work)
+    partly = any(thing not in data for thing in work.left)
     went = "Quitados en parte" if work.safe else "No se quitaron"
     free = work.address and not work.taken
     return {
         "centre": work.centre,
         "when": day(datetime.now(work.zone)),
         "clean": not left,
-        "saved": bool(work.folders),
+        "saved": str(work.folders[0] / REPORT) if work.folders else "",
+        "kept": bool(work.safe and work.things),
         "sections": [
             *kept,
             section(
                 "Lo que se quitó",
                 before.row(
                     "La suite, sus aplicaciones y sus servicios",
-                    went if left else "Quitados",
-                    "warn" if left else "green",
+                    went if partly else "Quitados",
+                    "warn" if partly else "green",
                 ),
+                *deleted(work),
                 *(
                     [before.row(f"La dirección {work.address}", "Libre", "green")]
                     if free

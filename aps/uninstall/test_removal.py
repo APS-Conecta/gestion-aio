@@ -270,7 +270,10 @@ class Removal(PageTest):
                 EMPTIED=(self.backups,),
             ),
             mock.patch.multiple(
-                machine, MOUNTINFO=self.dir / "mountinfo", SRV=self.dir / "srv"
+                machine,
+                MOUNTINFO=self.dir / "mountinfo",
+                SRV=self.dir / "srv",
+                HOME=self.dir / "root",
             ),
             mock.patch.multiple(
                 keep,
@@ -463,6 +466,7 @@ class Uninstalls(Removal):
                 "last_backup",
                 "release",
                 "set_aside",
+                "delete",
                 "remove_suite",
                 "remove_services",
                 "look_again",
@@ -477,7 +481,7 @@ class Uninstalls(Removal):
             {step["label"]: step["state"] for step in shown["steps"]},
             {
                 RELEASE: "green",
-                "Apartar los archivos y las copias": "green",
+                "Apartar lo que conservas": "green",
                 "Quitar la suite": "failed",
                 "Quitar los servicios y las carpetas": "green",
                 "Revisar que no quede nada": "green",
@@ -676,7 +680,7 @@ class Uninstalls(Removal):
             self.assertLess(calls.index(f"systemctl stop {unit}"), export)
         self.assertNotIn("systemctl stop aps-address.service", calls)
 
-    def test_a_server_that_never_had_files_or_backups_is_left_empty(self):
+    def test_a_server_that_never_had_files_or_backups_keeps_the_report_alone(self):
         """An installation that stopped early: Nextcloud's container was never made."""
         for name in ("nextcloud-aio-nextcloud", "nextcloud-aio-database"):
             del self.held["containers"][name]
@@ -688,6 +692,8 @@ class Uninstalls(Removal):
         report = self.report()
         self.assertTrue(report["clean"])
         self.assertIn("empieza de cero", report["file"])
+        [report] = (self.dir / "root/aps-conecta").rglob("*.txt")
+        self.assertEqual(report.name, "informe.txt")
 
     def test_docker_going_silent_half_way_is_told_and_the_rest_goes(self):
         (self.dir / "claim.json").unlink()  # the first removal alone is for good
@@ -928,7 +934,7 @@ class Address(Removal):
             shown["steps"][:2],
             [
                 self.step(RELEASE, "failed"),
-                self.step("Apartar los archivos y las copias", ""),
+                self.step("Apartar lo que conservas", ""),
             ],
         )
         self.assertEqual(
@@ -1174,6 +1180,7 @@ class Shown(Removal):
                         "files": "184 GB en el disco ST4000VN006 (sdb)",
                         "backups": "2 copias en el disco ST4000VN006 (sdb)",
                         "last": True,
+                        "delete": [],
                     },
                 ),
             )
@@ -1213,6 +1220,7 @@ class Shown(Removal):
                 "files": "3 MB en el disco ST4000VN006 (sdb)",
                 "backups": "2 copias en el disco SAMSUNG (sda)",
                 "last": True,
+                "delete": [],
             },
         )
 

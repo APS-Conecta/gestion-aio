@@ -3,10 +3,12 @@
 """What the uninstall does to this server, as root: it moves what is kept, within one filesystem, and removes one thing
 at a time, by its exact name (names.py). A thing that cannot go raises why, in Spanish, and stays."""
 
+import contextlib
 import itertools
 import os
 import re
 import shutil
+import sys
 from pathlib import Path
 
 import names
@@ -15,6 +17,7 @@ from steps.backups import COPIES
 
 MOUNTINFO = Path("/proc/self/mountinfo")
 SRV = Path("/srv")  # where data of the system's own filesystem is set aside
+HOME = Path.home()  # root's, for the report when nothing is kept on this server
 KEPT = (
     "aps-conecta"  # the folder that holds each uninstall's, at the root of a filesystem
 )
@@ -25,6 +28,9 @@ FULL = "Todavía tiene datos, así que se dejó."
 LINKED = "Es un enlace a otra carpeta, así que se dejó."
 MOUNTED = "Tiene un disco montado dentro, así que se dejó."
 OTHERS = "No está vacía, así que se dejó."
+UNKNOWN_DATA = "No tiene la marca de los datos de la suite, así que se dejó."
+PART = "Una parte no se pudo eliminar. Revisa el registro con: journalctl -u aps-uninstall"
+INSIDE = "{} tiene otro disco montado dentro, en {}."
 
 
 class Stop(Exception):
@@ -67,25 +73,35 @@ def mount_of(path):
     return max((point for point in mounts() if within(path, point)), key=len)
 
 
+def nothing_inside(folder):
+    """Raises Stop when another disk is mounted inside the folder."""
+    for point in mounts():
+        if within(point, folder) and point != str(folder):
+            raise Stop(INSIDE.format(folder, point))
+
+
+def normal(place):
+    """The place where the uninstall makes its folder, unless something that is no folder of root's is there."""
+    if place.is_symlink() or (place.exists() and not place.is_dir()):
+        raise Stop(f"{place} no es una carpeta normal.")
+    if place.exists() and place.stat().st_uid != os.geteuid():
+        raise Stop(f"{place} es de otro usuario de este servidor.")
+    return place
+
+
 def place_for(source):
     """The folder where what is at `source` can be set aside with a move: KEPT, at the root of its filesystem or, on
     the system's own, under SRV. It raises Stop when no move can take it there. Nothing is made."""
     source = str(source)
-    inside = [point for point in mounts() if within(point, source)]
-    if source in inside:
+    if source in mounts():
         raise Stop(f"{source} es un disco montado ahí mismo, y así no se puede mover.")
-    if inside:
-        raise Stop(f"{source} tiene otro disco montado dentro, en {inside[0]}.")
+    nothing_inside(source)
     root = mount_of(source)
     srv = os.path.realpath(SRV)
     if root == "/" and mount_of(srv) == "/":
         root = srv
-    place = Path(root, KEPT)
-    if place.is_symlink() or (place.exists() and not place.is_dir()):
-        raise Stop(f"{place} no es una carpeta normal.")
+    place = normal(Path(root, KEPT))
     there = next(folder for folder in (place, *place.parents) if folder.exists())
-    if place.exists() and there.stat().st_uid != os.geteuid():
-        raise Stop(f"{place} es de otro usuario de este servidor.")
     if there.stat().st_dev != os.stat(source).st_dev:
         raise Stop(f"{source} y {place} están en discos distintos.")
     return place
@@ -202,6 +218,45 @@ def remove_folder(path):
     if any(within(point, os.path.realpath(path)) for point in mounts()):
         raise Stays(MOUNTED)
     shutil.rmtree(path)
+
+
+def remove_data(folder, marks):
+    """The staff's files or a repository of the backups, a folder that the suite filled, known by one of its marks. They
+    go last, so what a deletion that was cut leaves is still known. The folder of a volume or of a disk's own stays, empty;
+    the suite's folders over the others go once they are empty."""
+    path = str(folder)
+    if not os.path.lexists(path):
+        return
+    if os.path.realpath(path) != path:
+        raise Stays(LINKED)
+    points = mounts()
+    if any(within(point, path) and point != path for point in points):
+        raise Stays(MOUNTED)
+    held = sorted(os.scandir(path), key=lambda entry: entry.name in marks)
+    if held and held[-1].name not in marks:
+        raise Stays(UNKNOWN_DATA)
+    failed = None
+    for entry in held:
+        if failed and entry.name in marks:
+            break
+        try:
+            if entry.is_dir(follow_symlinks=False):
+                shutil.rmtree(entry.path)
+            else:
+                os.unlink(entry.path)
+        except OSError as error:
+            print(f"{entry.path}: {error!r}", file=sys.stderr)
+            failed = error
+    if failed:
+        raise Stays(PART) from failed
+    if folder.name == "_data" or path in points:
+        return
+    folder.rmdir()
+    above = list(folder.parents)[: 1 if folder.parent.name == KEPT else 2]
+    if above[-1].name == KEPT:
+        with contextlib.suppress(OSError):  # one with something else in it stays
+            for own in above:
+                own.rmdir()
 
 
 def copies_folders():

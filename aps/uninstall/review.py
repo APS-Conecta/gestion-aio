@@ -9,55 +9,92 @@ import notes
 import suite
 from stages import last_backup
 
-WORD = "desinstalar"
-NOT_THE_WORD = "Para desinstalar la suite, escribe: Desinstalar"
+WORD, DELETE = "Desinstalar", "Eliminar"
+NOT_THE_WORD = f"Para desinstalar la suite, escribe: {WORD}"
+WHAT = {keep.FILES: "los archivos", keep.BACKUPS: "las copias"}
+OTHERS = "Las que hay en {} no se abren con la clave de este servidor: son de otro, y se dejan."
 
 
-def said(word):
+def said(typed, word):
     """Whether the person typed the word, whatever its case and the spaces around it."""
-    return isinstance(word, str) and word.strip().lower() == WORD
+    return isinstance(typed, str) and typed.strip().lower() == word.lower()
+
+
+def missing(delete, body):
+    """What the person did not type yet of what the uninstall needs: the word for each deletion, then its own; empty
+    when nothing is missing."""
+    typed = body.get("delete")
+    typed = typed if isinstance(typed, dict) else {}
+    for what in delete:
+        if not said(typed.get(what), DELETE):
+            return f"Para eliminar {WHAT[what]}, escribe: {DELETE}"
+    return "" if said(body.get("word"), WORD) else NOT_THE_WORD
+
+
+def folder(plan, place):
+    return next(machine.free_names(place, plan.folder))
+
+
+def files(plan, kept):
+    """The row of the staff's files."""
+    told, look = "No hay archivos.", ""
+    if plan.gone_files:
+        told, look = f"Se eliminan: {kept.files(plan.gone_files)}.", "failed"
+    elif plan.files:
+        size = kept.size(plan.files.source)
+        told = (
+            f"Se conservan{f': {size}' if size else ''} en {kept.on(plan.files.source)}, carpeta "
+            f"{folder(plan, plan.files.place)}/archivos, junto con una copia de la base de datos."
+        )
+    return before.row("Archivos del personal", told, look)
+
+
+def backups(plan, kept):
+    """The row of the backups."""
+    told, look = [], ""
+    if plan.gone_backups:
+        gone = kept.backups(plan.count, "", plan.gone_backups)
+        told, look = [f"Se eliminan: {gone}.", last_backup.last_good()], "failed"
+    if plan.remote:
+        told = [
+            f"Siguen en otro computador, {plan.remote}.",
+            f"Su clave queda en {folder(plan, plan.home)}.",
+        ]
+    if plan.backups:
+        first = plan.backups[0]
+        which = "Las que hay en este servidor se" if plan.remote else "Se"
+        told.append(
+            f"{which} conservan con su clave en {kept.on(first.source)}, carpeta {folder(plan, first.place)}/copias."
+        )
+    told += [OTHERS.format(repository) for repository in plan.others]
+    told = " ".join(part for part in told if part) or "No hay ninguna copia."
+    return before.row("Copias de seguridad", told, look)
 
 
 def facts(kept):
     try:
-        plan = keep.plan()
+        plan = keep.plan(kept.delete)
     except (machine.Stop, suite.Unreachable) as error:
-        return {"refused": str(error), "rows": []}
+        return {"refused": str(error), "rows": [], "delete": kept.delete}
 
-    def folder(place):
-        return next(machine.free_names(place, plan.folder))
-
-    last = f"No se hace. {last_backup.last_good()}".strip()
-    if kept.last:
-        last = "Se hace primero, antes de quitar nada."
-    rows = [before.row("Última copia", last)]
+    rows = []
+    if keep.BACKUPS not in kept.delete:
+        last = f"No se hace. {last_backup.last_good()}".strip()
+        if kept.last:
+            last = "Se hace primero, antes de quitar nada."
+        rows.append(before.row("Última copia", last))
     if plan.address:
         rows.append(before.row("Dirección", f"{plan.address} {notes.FREE}"))
-    files = "No hay archivos."
-    if plan.files:
-        size = kept.size(plan.files.source)
-        files = (
-            f"Se conservan{f': {size}' if size else ''} en {kept.on(plan.files.source)}, carpeta "
-            f"{folder(plan.files.place)}/archivos, junto con una copia de la base de datos."
-        )
-    backups = "No hay ninguna copia."
-    if plan.backups:
-        first = plan.backups[0]
-        here = f"con su clave en {kept.on(first.source)}, carpeta {folder(first.place)}/copias."
-        backups = f"Se conservan {here}"
-    if plan.remote:
-        backups = f"Siguen en otro computador, {plan.remote}. Su clave queda en {folder(plan.home)}."
-        if plan.backups:
-            backups += f" Las que hay en este servidor se conservan {here}"
+    data = [files(plan, kept), backups(plan, kept)]
+    # what is deleted is read first
+    rows = data + rows if kept.delete else rows + data
     sources = [thing.source for thing in (plan.files, *plan.backups) if thing]
     rows += [
-        before.row("Archivos del personal", files),
-        before.row("Copias de seguridad", backups),
         before.row(
             "Suite",
             "Se quitan las aplicaciones, las cuentas, los modelos de «IA» y sus servicios.",
         ),
         *notes.disks(kept.on(source) for source in sources),
+        notes.docker(before.known(machine.installed)),
     ]
-    rows.append(notes.docker(before.known(machine.installed)))
-    return {"refused": "", "rows": rows}
+    return {"refused": "", "rows": rows, "delete": kept.delete}

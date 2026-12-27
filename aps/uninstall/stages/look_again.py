@@ -6,6 +6,8 @@ import machine
 import notes
 import suite
 
+from . import delete
+
 NAME = "Revisar que no quede nada"
 UNLOOKED = "Docker no respondió, así que no se pudo revisar."
 
@@ -20,7 +22,8 @@ def run(work):
             left["Lo que la suite tenía en Docker"] = UNLOOKED
     if UNLOOKED not in left.values():
         left.update(machine.unlisted(work.foreign))
-    work.left = {thing: work.stayed.get(thing, why) for thing, why in left.items()}
+    work.left = delete.left(work)
+    work.left |= {thing: work.stayed.get(thing, why) for thing, why in left.items()}
     work.report = notes.report(work)
     for folder in work.folders:
         file = folder / notes.REPORT
