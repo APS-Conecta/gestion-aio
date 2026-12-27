@@ -1,0 +1,1 @@
+Administración: Cada actualización pone al día «Inicio» con las aplicaciones activas. Si eliges otra página de inicio o activas el «Dashboard» de Nextcloud, las actualizaciones lo conservan.
