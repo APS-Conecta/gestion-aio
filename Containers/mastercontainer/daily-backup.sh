@@ -80,6 +80,15 @@ else
         sleep 30
     done
 fi
+# APS: lost-card.sh, after a boot, the repair command, AIO's page and the installer stop and start the suite too: the
+# night goes on when they are done, and they leave the suite to it; no night while the command goes back to the release
+# before. Ahead of the next two waits: the page leaves the suite once its container has started, and the night waits for
+# that one too
+if ! take_suite wait "$NIGHTLY"; then
+    echo "The server is going back to the release before its last update. Exiting..."
+    rm -f "/mnt/docker-aio-config/data/daily_backup_running"
+    exit 0
+fi
 while docker ps --format "{{.Names}}" | grep -q "^nextcloud-aio-watchtower$"; do
     echo "Waiting for watchtower to stop"
     sleep 30
@@ -88,13 +97,6 @@ while docker ps --format "{{.Names}}" | grep -q "^nextcloud-aio-borgbackup$"; do
     echo "Waiting for borgbackup to stop"
     sleep 30
 done
-# APS: lost-card.sh, after a boot, and the repair command stop and start the suite too: the night goes on when they are
-# done, and they leave the suite to it; no night while the command goes back to the release before
-if ! take_suite; then
-    echo "The server is going back to the release before its last update. Exiting..."
-    rm -f "/mnt/docker-aio-config/data/daily_backup_running"
-    exit 0
-fi
 
 # APS: the night that goes on in a new mastercontainer began when the first one said
 if [ "$CHECK_BACKUP" != 1 ] && { [ "$BACKED_UP" != 1 ] || [ ! -f "$NIGHT_STATE" ]; }; then

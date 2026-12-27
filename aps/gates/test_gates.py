@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """Behaviour of the static gates and the release bundle, driven through their command lines."""
 
+import contextlib
 import hashlib
 import http.server
 import json
@@ -72,6 +73,32 @@ class Repo:
 
     def close(self):
         self._tmp.cleanup()
+
+
+def write_suite_back(path, volume):
+    """The suite's lock and checks (suite-back.sh) at `path`, with the folder `volume` as AIO's configuration volume."""
+    text = (REPO / "Containers/mastercontainer/suite-back.sh").read_text(
+        encoding="utf-8"
+    )
+    path.write_text(
+        text.replace("/mnt/docker-aio-config", str(volume)), encoding="utf-8"
+    )
+
+
+def hold_suite(test, suite_back, who):
+    """A process that has the suite as the task `who`, until it is killed or its input ends."""
+    holder = subprocess.Popen(
+        [
+            "bash",
+            "-c",
+            f"source {suite_back} && take_suite wait '{who}' && echo held && exec cat",
+        ],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        text=True,
+    )
+    test.assertEqual(holder.stdout.readline(), "held\n")
+    return holder
 
 
 def run_gate(name, repo, *extra):
@@ -1473,6 +1500,7 @@ namespace {
             )
             for path, there in (
                 ("/mnt/docker-aio-config/data/daily_backup_running", night),
+                ("/mnt/docker-aio-config/data/suite-holder", False),
                 ("/made", made),
                 ("/suite-back.sh", True),
             ):
@@ -1966,11 +1994,12 @@ namespace AIO\Controller {
         )
 
 
-class PageDuringAnUpdate(unittest.TestCase):
-    """AIO's page while Nextcloud updates itself: its buttons that stop the suite, over the mastercontainer's own check
-    (suite-back.sh) and a stand-in for Docker."""
+class PageTakesItsTurn(unittest.TestCase):
+    """AIO's page while Nextcloud updates itself, or while another task has the suite: its buttons, over the
+    mastercontainer's own lock and checks (suite-back.sh) and a stand-in for Docker."""
 
-    # What the page shows, and each wait, printed; the check is the repo's, in $SUITE_BACK.
+    # What the page shows, each wait and, once the button is done, its HTTP status, printed; a container that starts or
+    # stops while nobody holds the suite's lock says so. The lock and the checks are a copy of the repo's, in $SUITE_BACK.
     PHP = r"""
 namespace Psr\Http\Message {
     interface ServerRequestInterface {}
@@ -1985,12 +2014,18 @@ namespace AIO\Controller {
     function exec(string $command, ?array &$output = null, ?int &$result_code = null): string|false {
         return \exec(str_replace('/suite-back.sh', getenv('SUITE_BACK'), $command), $output, $result_code);
     }
+    function proc_open(array $command, array $spec, ?array &$pipes): mixed {
+        return \proc_open(str_replace('/suite-back.sh', getenv('SUITE_BACK'), $command), $spec, $pipes);
+    }
     function sleep(int $seconds): void { echo "wait $seconds\n"; }
 }
 """ + AIO_CONTROLLER.replace(
         "// act",
         r"""$request = new class implements Psr\Http\Message\ServerRequestInterface {
             public function getParsedBody(): array { return ['selected_restore_time' => '']; }
+            public function getUri(): object {
+                return new class { public function getHost(): string { return 'x'; } public function getPort(): int { return 8080; } };
+            }
         };
         $response = new class implements Psr\Http\Message\ResponseInterface {
             public object $body;
@@ -1998,7 +2033,16 @@ namespace AIO\Controller {
             public function withHeader(string $name, string $value): static { return $this; }
             public function getBody(): object { return $this->body; }
         };
-        $controller->{Docker::$case['button']}($request, $response, []);""",
+        $controller->{Docker::$case['button']}($request, $response, []);
+        echo 'status ', http_response_code() ?: 200, "\n";
+        passthru('flock -n "$SUITE_BACK" echo the suite is free');""",
+    ).replace(
+        '{ echo "stop $c->identifier\\n"; }',
+        '{ echo "stop $c->identifier\\n"; passthru(\'flock -n "$SUITE_BACK" echo without its turn\'); }',
+    )
+    PHP = PHP.replace(
+        'echo $c->identifier, "\\n";',
+        """echo $c->identifier, "\\n"; passthru('flock -n "$SUITE_BACK" echo without its turn');""",
     )
     # An update that has run for $UPDATING seconds, none when empty, as pgrep in Nextcloud's container finds it.
     DOCKER = """#!/bin/sh
@@ -2006,17 +2050,57 @@ case "$*" in
   "exec nextcloud-aio-nextcloud pgrep -f /data/update.log|occ (upgrade|app:update)") [ -n "$UPDATING" ] ;;
   "exec nextcloud-aio-nextcloud pgrep -O "*" -f /data/update.log|occ (upgrade|app:update)")
     [ "${UPDATING:-0}" -ge "$5" ] ;;
+  "container inspect --format {{.Image}} nextcloud-aio-mastercontainer") [ -z "$HANGS" ] || sleep 60; echo sha256:failed ;;
   *) echo "unexpected: docker $*" >&2; exit 99 ;;
 esac
 """
+    NIGHT = "la copia de seguridad y la actualización nocturnas"
+    HUNG = "sudo aps-conecta destrabar"
+    # Every button that starts or stops the suite, its backup container or the mastercontainer.
+    BUTTONS = (
+        "StartContainer",
+        "StopContainer",
+        "StartWatchtowerContainer",
+        "StartBackupContainerBackup",
+        "StartBackupContainerRestore",
+        "StartBackupContainerTest",
+        "StartBackupContainerCheck",
+        "StartBackupContainerCheckRepair",
+        "StartBackupContainerList",
+    )
 
-    def press(self, button, updating=""):
+    def setUp(self):
+        self.folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        (self.folder / "data").mkdir()
+        (self.folder / "release-before").mkdir()
+        self.suite_back = self.folder / "suite-back.sh"
+        write_suite_back(self.suite_back, self.folder)
+
+    @contextlib.contextmanager
+    def held(self, who):
+        """The suite, held by the task of that name until the block ends, when it is killed."""
+        with hold_suite(self, self.suite_back, who) as holder:
+            yield
+            holder.kill()
+
+    def press(self, button, updating="", hangs=""):
         """What the button did, line by line."""
-        case = json.dumps({"running": [], "refused": None, "button": button})
+        case = json.dumps(
+            {"running": [], "silent": False, "refused": None, "button": button}
+        )
         with tempfile.TemporaryDirectory() as folder:
-            docker = Path(folder, "docker")
-            docker.write_text(self.DOCKER)
-            docker.chmod(0o755)
+            for name, text in (
+                ("docker", self.DOCKER),
+                # each limit, a hundredth of what it is
+                (
+                    "timeout",
+                    f'#!/bin/sh\nlimit="$1"\nshift\nexec {shutil.which("timeout")} "$(printf "0.%02d" "$limit")" "$@"\n',
+                )
+                if hangs
+                else ("unused", ""),
+            ):
+                Path(folder, name).write_text(text)
+                Path(folder, name).chmod(0o755)
             r = subprocess.run(
                 ["php", "-r", self.PHP, "--", str(REPO), case],
                 capture_output=True,
@@ -2024,11 +2108,11 @@ esac
                 text=True,
                 env={
                     "PATH": f"{folder}:{os.environ['PATH']}",
-                    "SUITE_BACK": str(
-                        REPO / "Containers/mastercontainer/suite-back.sh"
-                    ),
+                    "SUITE_BACK": str(self.suite_back),
                     "UPDATING": updating,
+                    "HANGS": hangs,
                 },
+                timeout=30,
             )
         self.assertEqual((r.returncode, r.stderr), (0, ""), r.stdout)
         return [line for line in r.stdout.splitlines() if line]
@@ -2043,14 +2127,73 @@ esac
                 said = self.press(button, "3599")
                 self.assertIn("La suite se está actualizando", said[0])
                 self.assertIn("Espera unos minutos", said[0])
-                self.assertEqual(
-                    said[1:],
-                    ["La página se recargará automáticamente en 10 s.", "wait 10"],
-                )
+                self.assertEqual(said[1:], self.REFUSED)
                 for updating in ("", "3600"):
                     done = self.press(button, updating)
                     self.assertIn("stop nextcloud-aio-nextcloud", done)
                     self.assertNotIn("La suite se está actualizando", "".join(done))
+
+    # After the reason: time to read it, a status the wizard tells from an answer, and nothing started or stopped.
+    REFUSED: ClassVar = [
+        "La página se recargará automáticamente en 10 s.",
+        "wait 10",
+        "status 409",
+        "the suite is free",
+    ]
+
+    def test_a_button_has_the_suite_until_it_is_done(self):
+        for button in self.BUTTONS:
+            with self.subTest(button):
+                done = self.press(button)
+                self.assertEqual(done[-2:], ["status 200", "the suite is free"])
+                self.assertTrue(any("nextcloud-aio-" in line for line in done), done)
+                self.assertNotIn("without its turn", done)
+
+    def test_a_button_is_refused_while_another_has_the_suite_and_says_who(self):
+        for button in self.BUTTONS:
+            with self.subTest(button), self.held("el comando sudo aps-conecta"):
+                self.assertEqual(
+                    self.press(button),
+                    [
+                        "Hay otra tarea en curso: el comando sudo aps-conecta. Espera a que termine y vuelve a intentarlo.",
+                        *self.REFUSED[:-1],
+                    ],
+                )
+
+    def test_a_task_that_died_holds_nobody_though_its_name_stays(self):
+        with self.held(self.NIGHT):
+            pass
+        self.assertEqual(
+            (self.folder / "data/suite-holder").read_text(), f"{self.NIGHT}\n"
+        )
+        self.assertIn("stop nextcloud-aio-apache", self.press("StopContainer"))
+
+    def test_after_a_hung_night_the_page_gives_the_command_s_instruction(self):
+        with self.held(self.NIGHT):
+            said = self.press("StartContainer")[0]
+        self.assertIn(self.NIGHT, said)
+        self.assertIn(self.HUNG, said)
+        page = (REPO / "php/templates/containers.twig").read_text(encoding="utf-8")
+        self.assertIn(f"<strong>{self.HUNG}</strong>", page)
+        self.assertNotIn("rm /mnt/docker-aio-config", page)
+
+    def test_a_button_is_refused_while_the_server_goes_back_even_after_a_cut(self):
+        going = self.folder / "release-before/going-back"
+        for hangs in ("", "yes"):  # a Docker that does not answer keeps nobody waiting
+            for image, refused in (("failed", True), ("before", bool(hangs))):
+                with self.subTest(image=image, hangs=hangs):
+                    going.write_text(f"step=restoring\nfrom=sha256:{image}\n")
+                    said = self.press("StartContainer", hangs=hangs)
+                    self.assertEqual(
+                        "volviendo a la versión anterior" in said[0], refused
+                    )
+                    if refused:
+                        self.assertIn(
+                            "ejecuta «sudo aps-conecta» en el servidor", said[0]
+                        )
+                        self.assertEqual(said[1:], self.REFUSED)
+                    else:
+                        self.assertIn("nextcloud-aio-apache", said)
 
 
 class AppsAfterACut(unittest.TestCase):
@@ -4175,7 +4318,12 @@ class BootstrapRefusals(unittest.TestCase):
         }
         fake = [
             "#!/bin/sh",
+            # in the mastercontainer, whose suite-back.sh `installed` leaves
+            f'if [ "$1 $2" = "exec --interactive" ] && cd {tmp}/volume; then',
+            f'  exec bash -c "$(printf %s "$8" | sed "s,/suite-back.sh,{tmp}&,; s,/mnt/docker-aio-config,{tmp}/volume,")"',
+            "fi",
             'printf "%s\\n" "${0##*/} $*" >> "$CALLS"',
+            f'[ ! -s {tmp}/suite-back.sh ] || flock -n {tmp}/suite-back.sh echo {shlex.quote(self.FREE)} >> "$CALLS"',
             'case "${0##*/} $*" in',
         ]
         fake += [
@@ -4212,7 +4360,7 @@ class BootstrapRefusals(unittest.TestCase):
         made = sorted(
             {p.name for p in tmp.iterdir()}
             - {"install.sh", "bin", "calls", "gestion", "dri", "files-folder"}
-            - {"units", "release"}
+            - {"units", "release", "suite-back.sh", "volume"}
         )
         return (
             r.returncode,
@@ -4348,6 +4496,94 @@ class BootstrapRefusals(unittest.TestCase):
             "systemctl stop aps-provisionador.service": (0, ""),
             "python3 @DIR@/gestion/provisionador/provisionador.py upgrade": answer,
         }
+
+    def installed(self, held="", **files):
+        """A server with an older release of ours whose suite `held`, if given, has: that task's name. `files` are in
+        AIO's configuration volume. It returns the answers to the calls of the upgrade that ends well."""
+        self.bootstrap(
+            {self.INSPECT: (0, "nextcloud/all-in-one:latest")},
+            holds=(("VERSION", "v1.0.0\n"),),
+            served=True,
+        )  # refused: it only makes the server
+        volume = self.server / "volume"
+        write(volume, {"data/kept": "", **files})
+        suite_back = self.server / "suite-back.sh"
+        write_suite_back(suite_back, volume)
+        if held:
+            self.addCleanup(hold_suite(self, suite_back, held).communicate)
+        return {
+            self.INSPECT: (0, f"{self.IMAGE}:{self.CHANNEL}"),
+            "docker volume inspect -f {{.Mountpoint}} nextcloud_aio_mastercontainer": (
+                0,
+                str(volume),
+            ),
+            self.BACKUPS: (0, ""),
+            **self.upgrade_answers(self.RUN, (0, "")),
+        }
+
+    BACKUPS = "docker ps -q --filter name=^nextcloud-aio-(borgbackup|watchtower)$"
+    FREE = "nobody has the suite"  # a call made while the lock was free
+
+    def assert_not_upgraded(self, answers, said):
+        code, out, calls, _made = self.run_again(answers)
+        self.assertEqual(code, 1, out)
+        self.assertIn(said, out)
+        self.assertIn("No se modificó nada.", out)
+        self.assertIn("vuelve a ejecutar el instalador", out)
+        self.assertFalse(
+            [c for c in calls if c.startswith(("docker rm", "docker pull", "python3"))],
+            calls,
+        )
+        self.assertEqual(
+            (self.server / "gestion/VERSION").read_text(encoding="utf-8"), "v1.0.0\n"
+        )
+
+    def test_an_upgrade_is_refused_while_another_has_the_suite_and_says_who(self):
+        who = "el comando sudo aps-conecta"
+        self.assert_not_upgraded(
+            self.installed(held=who), f"Hay otra tarea en curso: {who}."
+        )
+
+    def test_an_upgrade_is_refused_while_a_night_a_backup_or_a_restore_runs(self):
+        """The night's lock file alone, too: it is there before the night has the suite, and an older release's night
+        has nothing else."""
+        self.assert_not_upgraded(
+            self.installed(**{"data/daily_backup_running": ""}),
+            "Hay otra tarea en curso: la copia de seguridad y la actualización nocturnas.",
+        )
+        self.assert_not_upgraded(
+            self.installed() | {self.BACKUPS: (0, "0123456789ab")}, "en curso"
+        )
+
+    def test_an_upgrade_is_refused_while_the_server_goes_back_even_after_a_cut(self):
+        going = {"release-before/going-back": "step=restoring\nfrom=sha256:failed\n"}
+        answers = self.installed(**going)
+        for image in (
+            answers[self.INSPECT],
+            (1, ""),
+        ):  # a cut may leave no mastercontainer
+            with self.subTest(image=image):
+                self.assert_not_upgraded(
+                    answers | {self.INSPECT: image, self.VOLUME: (0, "[]")},
+                    "sudo aps-conecta",
+                )
+
+    def test_an_upgrade_has_the_suite_until_the_mastercontainer_goes(self):
+        _code, out, calls, _made = self.run_again(self.installed())
+        self.assertIn(f"La suite se actualiza a {self.TAG}.", out)
+        had = calls[calls.index(self.BACKUPS) + 2 :]  # past that call, made without it
+        until = had.index("docker rm -f nextcloud-aio-mastercontainer")
+        self.assertIn(f"docker pull --quiet {self.DIGEST}", had[:until])
+        self.assertNotIn(self.FREE, had[:until])
+        self.assertEqual(
+            (self.server / "volume/data/suite-holder").read_text(), "el instalador\n"
+        )
+
+    def test_a_release_without_the_lock_is_upgraded(self):
+        answers = self.installed()
+        (self.server / "suite-back.sh").write_text("", encoding="utf-8")
+        _code, out, _calls, _made = self.run_again(answers)
+        self.assertIn(f"La suite se actualiza a {self.TAG}.", out)
 
     def test_a_server_with_render_devices_mounts_their_folder_in_the_mastercontainer(
         self,
