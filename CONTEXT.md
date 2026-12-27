@@ -167,6 +167,22 @@ service of the server's memory, and once somebody leaves it, or nobody has it op
 the server's journal stay, and its name as the last one that had the suite. Test builds alone offer it so far. The
 server keeps only its launcher; what the rest runs ships in the mastercontainer's image.
 
+**Uninstall** (desinstalación):
+What takes the suite off a server, on a page of its own that a One-time link opens: «Antes de empezar», «Qué conservar»,
+«Revisar», where the person types «Desinstalar», «Desinstalar» and «Listo». It has the suite as the Repair command does,
+closes it to the staff, sets aside the Kept data and only then removes the suite's things, each by its whole name, and
+looks at the server again for the report. A stop before the first removal puts everything back; after it, what cannot be
+removed is named in the report and the rest goes on. Once started it goes on with the page closed, and the same command
+gives another link to where it is. Docker stays. The Dirección stays claimed. ADR 0009 records why.
+_Avoid_: reset, clean-up.
+
+**Kept data** (lo conservado):
+What the Uninstall leaves for the centre in `aps-conecta/conservado-<date>-<centre>`, at the root of the disk that holds
+it, or in `/srv` when that is the system's: the staff's files, a copy of the database, the backups, their key in a file
+only root reads, LEEME.txt, which says what each thing is, and the report, informe.txt. It is moved there, never copied,
+and files and backups on different disks get a folder on each. No installation looks there.
+_Avoid_: backup, for only what is in `copias` is one.
+
 **Installed record** (registro de lo instalado):
 What the one command added to the server and whether Docker was there, for whoever removes the suite. It is
 `/var/lib/aps-conecta/installed`, which only root reads, with one `<name>=<state>` per line. `docker=added`: the one
@@ -429,9 +445,15 @@ program's administers no group.
 The group «Cargos» holds exactly the cargo accounts.
 
 **Service account** (cuenta de servicio):
-An account no person holds: «IA»'s own (`ia-lectura`) and its Recordings account (`ia-grabaciones`), where «IA» made
-them. The group «Cuentas de servicio» holds exactly the service accounts the server has. Neither it nor «Cargos»
-grants a folder, an app or a role.
+An account no person holds: the owner of «Efemérides Salud» (`efemerides-salud`), and «IA»'s own (`ia-lectura`) and its
+Recordings account (`ia-grabaciones`), where «IA» made them. The group «Cuentas de servicio» holds exactly the service
+accounts the server has. Neither it nor «Cargos» grants a folder, an app or a role.
+
+**Efemérides Salud**:
+The calendar of health days, each repeating every year with its source (`aps/provisionador/efemerides.csv`). A service
+account owns it, the group Jefaturas edits it, and «Inicio» reads its next days at its public read-only link, so the
+Jefaturas alone have it in their Calendario. The install writes the days once: an upgrade keeps what the Jefaturas
+changed or erased.
 
 **Jefe/a de Unidad**:
 The cargo of every declared unidad's jefatura but SOME's and Farmacia's, held by its cargo account (`jefe.dental`,

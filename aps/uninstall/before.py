@@ -39,12 +39,6 @@ HELPERS = {  # AIO runs them for a while: stopped is how they are
     "nextcloud-aio-domaincheck": "",
 }
 NIGHT = "Están en curso la copia de seguridad y la actualización nocturnas."
-# Whether another task has the suite (Containers/mastercontainer/suite-back.sh): «free», once its turn was taken and, as
-# this ends, given back, or who has it. The night's lock file is there before the night takes its turn.
-TURN = f"""source /suite-back.sh
-[ ! -f {suite.AIO_DATA}/daily_backup_running ] || {{ busy_with "$NIGHTLY"; exit 0; }}
-take_suite now 'la página de desinstalación' || exit 0
-echo free"""
 
 
 def said(*command):
@@ -106,9 +100,19 @@ def aio_data():
     return Path(place, "data")
 
 
+def turn(who, then):
+    """The mastercontainer's script that takes the suite's turn (Containers/mastercontainer/suite-back.sh) as `who`, does
+    `then` and, as it ends, gives it back; or prints who has it. The night's lock file is there before the night takes
+    its turn."""
+    return f"""source /suite-back.sh
+[ ! -f {suite.AIO_DATA}/daily_backup_running ] || {{ busy_with "$NIGHTLY"; exit 0; }}
+take_suite now '{who}' || exit 0
+{then}"""
+
+
 def ask_turn():
-    """What TURN prints; empty from a release without /suite-back.sh, such as v1.4.0."""
-    ask = ("bash", "-c", TURN)
+    """«free», or who has the suite; empty from a release without /suite-back.sh, such as v1.4.0."""
+    ask = ("bash", "-c", turn("la página de desinstalación", "echo free"))
     return suite.Suite.execute(suite.MASTERCONTAINER, ask, timeout=SECONDS).strip()
 
 
@@ -153,12 +157,12 @@ def last_backup():
     at = datetime.strptime(f"{day} {hour}", "%Y-%m-%d %H:%M:%S").replace(
         tzinfo=timezone.utc
     )
-    zone = known(ZoneInfo, settings.get("timezone") or "America/Santiago")
+    here = zone(settings)
     failed = None
     if settings.get("backup-mode") == "backup":
         code = ("docker", "inspect", "-f", "{{.State.ExitCode}}", suite.BORGBACKUP)
         failed = {"0": False, "": None}.get((known(said, *code) or "").strip(), True)
-    return moment(at.astimezone(zone), datetime.now(zone)), failed
+    return moment(at.astimezone(here), datetime.now(here)), failed
 
 
 def name_service():
@@ -178,12 +182,22 @@ def row(label, value, look="", *notes):
     return {"label": label, "value": value, "look": look, "note": notes}
 
 
+def named(wizard):
+    """The centre's name and its address, None while the wizard has none."""
+    held = wizard or {}
+    claim = known(read, suite.CREDENTIAL) or held.get("address") or {}
+    return (held.get("centre") or {}).get("name"), claim.get("name")
+
+
+def zone(settings):
+    """The centre's own time zone, as AIO holds it."""
+    return known(ZoneInfo, settings.get("timezone") or "America/Santiago")
+
+
 def facts():
     """The page's rows and whether the suite is broken: it does not answer, and no task explains it."""
     wizard = known(read, WIZARD)
-    held = wizard or {}
-    claim = known(read, suite.CREDENTIAL) or held.get("address") or {}
-    name = claim.get("name")
+    centre, name = named(wizard)
     with ThreadPoolExecutor() as pool:
         asked = [
             pool.submit(known, *question)
@@ -228,7 +242,6 @@ def facts():
         False: ("No responde", "warn"),
     }
     unread = UNKNOWN if wizard is None else ""
-    centre = (held.get("centre") or {}).get("name")
     return {
         "broken": broken,
         "rows": [

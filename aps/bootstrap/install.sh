@@ -22,7 +22,8 @@
 # the centre's name.
 # At a terminal, on a server with the suite, a build that offers the uninstall asks first «Actualizar / Desinstalar /
 # Salir»; with `desinstalar` (… | sudo bash -s -- desinstalar) it goes straight there. Either way the uninstall's page
-# (aps/uninstall) comes from this release's bundle and the installed suite stays as it is.
+# (aps/uninstall) comes from this release's bundle and the installed suite stays as it is until somebody types the word
+# there. While that page removes the suite, this command only gives another link to it.
 # Everything runs inside main, so a truncated download never runs half a script.
 # GESTION_DOWNLOAD_URL is the tamper test's seam: it serves the release assets from elsewhere, under the
 # same verification.
@@ -70,6 +71,7 @@ REPO_URL=https://github.com/APS-Conecta/gestion-aio
 INSTALL_DIR=/opt/aps-conecta/gestion
 UPGRADING="$INSTALL_DIR/upgrading"  # there from an upgrade's unpacked bundle until its last step is done
 RECORD=/var/lib/aps-conecta/installed  # what this installer added to the server (CONTEXT.md, «Installed record»)
+PAGE=/run/aps-uninstall  # the uninstall's page, while it is open (aps/uninstall/open.sh)
 MASTERCONTAINER=ghcr.io/aps-conecta/gestion-mastercontainer
 WORK_DIR=""
 
@@ -385,6 +387,10 @@ main() {
     || die "ejecuta el instalador como administrador: curl -fsSL $REPO_URL/releases/latest/download/install.sh | sudo bash"
   if [ -z "$RELEASE_TAG" ] || [ -z "$BUNDLE_SHA256" ]; then
     die "este archivo es la copia del repositorio y no trae la suma del paquete. Usa el instalador publicado en $REPO_URL/releases"
+  fi
+  # an uninstall under way goes on, whatever is asked, and its open page gives another link: also with the suite gone
+  if [ -e "$PAGE/removing" ] || { [ "${1:-}" = desinstalar ] && [ -e "$PAGE/uninstall/open.sh" ]; }; then
+    exec bash "$PAGE/uninstall/open.sh"
   fi
   if [ "${1:-}" = liberar ]; then
     [ -f "$INSTALL_DIR/command/launcher.sh" ] \

@@ -12,7 +12,8 @@ passwords file lists each. A sector's jefatura, as a staff member
 who never logged in, sees «Inicio», where every login lands, with every declared team in its menu (46-folders
 checks what staff do in the folders). A staff member who is no jefatura can change neither «Inicio» nor the menu, and
 saves a team's page and posts an aviso in its folder, which the check deletes; the sector's jefatura can change «Inicio»,
-whose file gets its own bytes again, so the next upgrade finds the page as IntraVox wrote it."""
+whose file gets its own bytes again, so the next upgrade finds the page as IntraVox wrote it. «Inicio» shows a health day,
+which IntraVox reads from inside the server at the public link of «Efemérides Salud»."""
 
 import json
 import sys
@@ -157,6 +158,17 @@ wrong += [
     for team in declared
     if team["name"] not in menu
 ]
+[efemerides] = [
+    widget["externalIcsUrls"]
+    for row in intranet("pages/page-inicio")["layout"]["rows"]
+    for widget in row["widgets"]
+    if widget["type"] == "calendar"
+]
+asked = quote(json.dumps(efemerides))
+health_days = intranet(f"calendar/events?externalIcsUrls={asked}")["events"]
+print(f"«Inicio» shows these health days: {[day['summary'] for day in health_days]}")
+if not health_days:
+    wrong.append("«Inicio» shows no health day of the next 30 days")
 
 person = next(
     user

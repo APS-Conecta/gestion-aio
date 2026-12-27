@@ -11,10 +11,13 @@ set -euo pipefail
 MASTER=nextcloud-aio-mastercontainer
 IMAGE=ghcr.io/aps-conecta/gestion-mastercontainer
 PROVISIONADOR=/opt/aps-conecta/gestion/provisionador/provisionador.py
+PAGE=/run/aps-uninstall  # the uninstall's page, while it is open (aps/uninstall/open.sh)
 
 die() { printf '%s\n' "$@" "No se cambió nada." >&2; exit 1; }
 
 [ "$(id -u)" -eq 0 ] || die "Ejecuta este comando como administrador: sudo aps-conecta"
+# while the suite is removed nothing else can be done with it, and Docker may have none of its images already
+[ ! -e "$PAGE/removing" ] || exec bash "$PAGE/uninstall/open.sh"
 if [ "${1:-}" = liberar ]; then
   [ -f "$PROVISIONADOR" ] || die "No se encuentra la instalación de APS Conecta Gestión. Vuelve a ejecutar el instalador."
   exec python3 "$PROVISIONADOR" release
