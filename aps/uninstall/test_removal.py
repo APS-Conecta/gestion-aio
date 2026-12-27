@@ -6,17 +6,22 @@ systemctl and folders of the test's own. Another program's container, volume, ne
 import json
 import os
 import subprocess
+import sys
+import tempfile
 import threading
 import time
 from pathlib import Path
 from unittest import mock
 
+HERE = Path(__file__).resolve().parent
+sys.path[:0] = [str(HERE), str(HERE.parent / "provisionador")]
+import before
 import keep
 import machine
 import names
 import run
 import suite
-import test_uninstall  # puts the uninstall's and the Provisionador's folders on the path
+import test_uninstall
 from test_uninstall import NAME, Noon, PageTest
 
 import uninstall
@@ -71,6 +76,8 @@ elif verb == "volume inspect":
         refuse("no such volume")
     print(json.dumps(held["volumes"][last]) if "{{json .Options}}" in args else f"{here}/docker/volumes/{last}/_data")
 elif verb == "volume rm":
+    if not os.path.isdir(f"{here}/docker/volumes/{last}/_data"):
+        refuse(f"{last} has no folder")
     remove("volumes", last)
     os.system(f"rm -r '{here}/docker/volumes/{last}'")
 elif verb == "network ls":
@@ -426,6 +433,16 @@ class Uninstalls(Removal):
             (self.dir / "lib/aps-conecta/provisionador/contrasenas.txt").exists()
         )
 
+    def test_a_link_in_the_place_of_the_backups_folder_stays(self):
+        outside = self.dir / "fuera"
+        self.backups.rename(outside)
+        self.backups.symlink_to(outside)
+        self.remove()
+        self.assertTrue(outside.is_dir())
+        self.assertIn(
+            f"{self.backups}: No se quitó\n  Es un enlace", self.report()["file"]
+        )
+
     def test_files_in_a_volume_and_backups_on_the_same_disk_share_one_folder(self):
         volume = "nextcloud_aio_nextcloud_data"
         data = self.dir / "docker/volumes" / volume / "_data"
@@ -552,11 +569,42 @@ class NothingIsRemoved(Removal):
             self.assert_stops("Invalid cross-device link")
 
     def test_files_that_no_move_can_take(self):
-        for inside in (self.files, self.files / "rosa"):
+        for inside, why in (
+            (self.files, "es un disco montado ahí mismo"),
+            (self.files / "rosa", "tiene otro disco montado dentro"),
+        ):
             self.mount("/", self.disk, inside)
             refused = self.person().get("/api/review")[1]["refused"]
-            self.assertIn("montado", refused)
-            self.assert_stops("montado")
+            self.assertIn(why, refused)
+            self.assert_stops(why)
+
+    def test_files_on_another_disk_than_the_mounts_tell(self):
+        with tempfile.TemporaryDirectory(dir="/dev/shm") as folder:
+            (Path(folder) / ".ncdata").touch()
+            self.held["files"] = folder
+            self.save()
+            self.assert_stops("están en discos distintos")
+
+    def test_a_folder_of_another_user_where_the_kept_data_would_go(self):
+        with mock.patch.object(os, "geteuid", return_value=os.geteuid() + 1):
+            self.assert_stops("es de otro usuario")
+
+    def test_a_key_that_others_could_read(self):
+        def write(file, text):
+            file.write_text(text)
+            file.chmod(0o644)
+
+        with mock.patch.object(suite, "write_root_only", write):
+            self.assert_stops("no quedó cerrado para los otros usuarios")
+
+    def test_something_kept_that_is_gone_before_the_first_removal(self):
+        copy = self.disk / FOLDER / "base-de-datos.sql"
+        with mock.patch.object(os, "sync", copy.unlink):
+            self.assert_stops(f"{copy} no está donde se dejó")
+
+    def test_a_task_of_the_suite_in_course(self):
+        with mock.patch.object(before, "task", return_value="Se hace una copia."):
+            self.assert_stops("Se hace una copia.")
 
     def test_backups_whose_key_or_whose_disk_is_missing(self):
         self.configure(secrets={})
@@ -586,6 +634,10 @@ class NothingIsRemoved(Removal):
             holder.stdout.readline()
             self.begin()
             self.assertIn("la reparación", self.ended("stopped")["why"])
+            # taken between the question and the taking
+            with mock.patch.object(before, "task", return_value=""):
+                self.begin()
+                self.assertIn("la reparación", self.ended("stopped")["why"])
             holder.communicate(b"\n")
         self.assertEqual(self.docker(), self.held)
         self.assertFalse([c for c in self.calls() if c.startswith("docker stop")])
