@@ -5,13 +5,12 @@ service account owns it, the Jefaturas edit it, and «Inicio» reads the days at
 step), so the Jefaturas alone have it in their Calendario. The step writes the days once, with the calendar: a later run
 keeps what the Jefaturas changed or erased."""
 
-import csv
 import secrets
 from pathlib import Path
 
 import teams
 
-from deis import hyphenated
+from deis import csv_rows, hyphenated
 
 NAME = "Efemérides Salud"
 NEEDS = ("suite_steps",)  # the Jefaturas' group
@@ -30,8 +29,7 @@ def held(suite, days=()):
 
 
 def run(context):
-    with DAYS.open(encoding="utf-8", newline="") as file:
-        days = [{"id": hyphenated(day["name"]), **day} for day in csv.DictReader(file)]
+    days = [{"id": hyphenated(day["name"]), **day} for day in csv_rows(DAYS)]
     # Nobody signs in with it: its password is told to no one.
     context.suite.add_user(OWNER, NAME, secrets.token_urlsafe(48))
     held(context.suite, days)

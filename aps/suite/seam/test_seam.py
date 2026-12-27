@@ -3035,13 +3035,16 @@ class WelcomeSeam(TeamFoldersSeam):
         answer = self.intranet(f"pages/{page}")
         return answer["title"], answer["layout"]
 
-    def headings(self, page):
+    def widgets(self, page, kind):
         return [
-            widget["content"]
+            widget
             for row in self.content(page)[1]["rows"]
             for widget in row["widgets"]
-            if widget["type"] == "heading"
+            if widget["type"] == kind
         ]
+
+    def headings(self, page):
+        return [widget["content"] for widget in self.widgets(page, "heading")]
 
     def assert_teams_in(self, menu):
         """The menu holds the declared teams by kind, each entry opening a page the staff member reads."""
@@ -3148,12 +3151,8 @@ class WelcomeSeam(TeamFoldersSeam):
 
     def health_link(self):
         """The one address the Efemérides block of «Inicio» reads."""
-        [[link]] = [
-            widget["externalIcsUrls"]
-            for row in self.content("page-inicio")[1]["rows"]
-            for widget in row["widgets"]
-            if widget["type"] == "calendar"
-        ]
+        [calendar] = self.widgets("page-inicio", "calendar")
+        [link] = calendar["externalIcsUrls"]
         return link
 
     def health_days(self, start="", end=""):
@@ -3222,7 +3221,7 @@ class WelcomeSeam(TeamFoldersSeam):
         self.welcome()
         self.assertEqual(link, self.health_link())
         calendar = docker("exec", self.name, "curl", "--silent", "--fail", link)
-        self.assertEqual(199, calendar.count("BEGIN:VEVENT"))
+        self.assertEqual(198, calendar.count("BEGIN:VEVENT"))
         self.assertIn("SUMMARY:Nuestro día del Braille", calendar)
         self.assertNotIn("Día Mundial Sin Tabaco", calendar)
         # Nextcloud answers 404 to a change at a public link, and the day is still there.

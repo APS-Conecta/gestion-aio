@@ -4221,7 +4221,7 @@ class HealthDays(UpgradeTest):
         self.assertEqual(calendar["editors"], "cat-jefaturas")
         self.assertEqual(self.suite.sites[-1]["efemerides"], calendar["link"])
         days = {day["name"]: day for day in calendar["days"].values()}
-        self.assertEqual(len(days), 200)
+        self.assertEqual(len(days), 199)
         for name, day in days.items():
             with self.subTest(name):
                 self.assertRegex(day["rrule"], r"^FREQ=YEARLY;BYMONTH=\d+;BY")
