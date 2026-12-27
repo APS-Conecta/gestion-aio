@@ -193,7 +193,8 @@ _Avoid_: reset, clean-up.
 What the Uninstall leaves for the centre in `aps-conecta/conservado-<date>-<centre>`, at the root of the disk that holds
 it, or in `/srv` when that is the system's: the staff's files, a copy of the database, the backups, their key in a file
 only root reads, LEEME.txt, which says what each thing is, and the report, informe.txt. It is moved there, never copied,
-and files and backups on different disks get a folder on each. No installation looks there.
+and files and backups on different disks get a folder on each. No installation writes there: a new one on the server only
+reads its backups, when the operator restores one.
 _Avoid_: backup, for only what is in `copias` is one.
 
 **Installed record** (registro de lo instalado):
@@ -258,8 +259,9 @@ computer over SSH, which takes AIO's key and is refused once it identifies itsel
 dates, the sizes and the establishment there and has AIO test the copies and restore the one the operator picks. It
 refuses copies in use and, before anything on the server changes, a copy whose Nextcloud the release's Suite app does not
 run on. On a disk or in a folder it breaks no lock; on another computer, Borg there removes a lock only
-when the process of that computer that held it has ended. When the look or the restore ends, or the Provisionador starts
-again after one cut short, nothing of it stays: no mount, no container, no key.
+when the process of that computer that held it has ended. The backups in Kept data on this server are offered with their
+centre and date, open with the key beside them, and may come back onto the disk that holds them. When the look or the
+restore ends, or the Provisionador starts again after one cut short, nothing of it stays: no mount, no container, no key.
 
 **Restored server** (servidor restaurado):
 A server whose wizard restored a copy before the install. AIO's own restore, repeated where AIO needs it twice, brings

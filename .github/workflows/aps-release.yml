@@ -607,11 +607,11 @@ jobs:
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
 
   acceptance-uninstall:
-    name: Clean-machine uninstall ${{ matrix.system == 'ubuntu' && 'on Ubuntu' || 'beside another program' }}
+    name: Clean-machine uninstall ${{ matrix.system == 'ubuntu' && 'on Ubuntu' || matrix.system == 'restore' && 'and restore of what it kept' || 'beside another program' }}
     strategy:
       fail-fast: false
       matrix:
-        system: [debian, ubuntu]
+        system: [debian, ubuntu, restore]
     needs: [images, release]
     if: inputs.version == ''
     permissions:
