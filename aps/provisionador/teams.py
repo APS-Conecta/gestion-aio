@@ -28,8 +28,10 @@ JEFATURAS = "cat-jefaturas"
 # other as «Cargos».
 SERVICE_ACCOUNTS = "service-accounts"
 CARGO_ACCOUNTS = "cargo-accounts"
-# The accounts no person holds, where the server has them: «IA»'s own and its Recordings account, both made by «IA».
-SERVICE_USERS = ("ia-lectura", "ia-grabaciones")
+CALENDAR_USER = "efemerides-salud"  # the owner of the calendar «Efemérides Salud»
+# The accounts no person holds, where the server has them: «IA»'s own and its Recordings account, both made by «IA», and
+# the calendar's owner.
+SERVICE_USERS = ("ia-lectura", "ia-grabaciones", CALENDAR_USER)
 # The groups every establishment has, by id: each one's name, {type} the centre's DEIS type, and a cargo's category,
 # whose group its holders also join. The Suite app, whose groups step makes them (0011-groups), carries the file.
 CARRIED = (

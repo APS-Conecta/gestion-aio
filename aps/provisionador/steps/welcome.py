@@ -16,14 +16,15 @@ import apps
 import teams
 
 import steps
-from steps import differences
+from steps import differences, efemerides
 from steps.people import ADMINS
 
 NAME = "Página de bienvenida"
 NEEDS = (
     "suite_steps",
     "local_ai",
-)  # the teams' folders, and «IA» among the apps that are on
+    "efemerides",
+)  # the teams' folders, «IA» among the apps that are on, and the health days' link
 APP = "intravox"
 MOUNT = "Intranet"  # the group folder's name, as staff see it in Files
 DASHBOARD = "dashboard"  # Nextcloud's Dashboard app, which the step turns off
@@ -228,8 +229,8 @@ def reasons(context):
 
 def facts(context, held):
     """What IntraVox's site command takes (its lib/Command/SiteCommand.php): the establishment, the declared teams, each
-    by its group folder's id, which outlives a new name, the apps that are on and the Directorio's groups. `held` is
-    the group folders, as `listed` answers them."""
+    by its group folder's id, which outlives a new name, the apps that are on, the Directorio's groups and the public
+    link of the calendar «Efemérides Salud». `held` is the group folders, as `listed` answers them."""
     centre, jefaturas = context.centre, teams.jefaturas(context.teams)
     return {
         "establishment": {
@@ -252,6 +253,7 @@ def facts(context, held):
             "categories": CATEGORIES,
             "serviceAccounts": teams.SERVICE_ACCOUNTS,
         },
+        "efemerides": efemerides.held(context.suite)["link"],
     }
 
 

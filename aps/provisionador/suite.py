@@ -222,6 +222,7 @@ TEXTS_FAILED = (
     "No se pudieron preparar los textos de APS Conecta Gestión en el servidor de aplicaciones. Presiona "
     "«Reintentar»; si vuelve a ocurrir, contacta a APS Conecta."
 )
+CALENDAR_FAILED = "Nextcloud no pudo preparar el calendario «{}». Presiona «Reintentar»; si vuelve a ocurrir, contacta a APS Conecta."
 NO_BACKUP_PASSWORD = (
     "El contenedor maestro de la suite aún no tiene la contraseña de cifrado de las copias de "
     "seguridad, que el archivo de contraseñas debe incluir. Presiona «Reintentar»; si vuelve a "
@@ -680,6 +681,63 @@ echo json_encode((object) $admins, JSON_THROW_ON_ERROR);
 """
 
 
+# In the Nextcloud container, through its CalDAV backend, as occ neither shares nor publishes a calendar: the calendar $name
+# of the account $owner, which the group $group edits, with a public read-only link. With days on stdin it makes what is
+# missing: the calendar with every day in one transaction, so a run cut short leaves none and a calendar that is there
+# gets no day; the share; and the link. It prints whether the group edits it and its link, '' without one.
+CALENDAR = r"""
+require '/var/www/html/lib/base.php';
+\OCP\Server::get(\OCP\App\IAppManager::class)->loadApp('dav');
+[, $owner, $name, $group] = $argv;
+$days = json_decode(stream_get_contents(STDIN), true);
+$principal = "principals/users/$owner";
+$dav = \OCP\Server::get(\OCA\DAV\CalDAV\CalDavBackend::class);
+if ($days && !$dav->getCalendarByUri($principal, $owner)) {
+    $db = \OCP\Server::get(\OCP\IDBConnection::class);
+    $db->beginTransaction();
+    $id = $dav->createCalendar($principal, $owner, ['{DAV:}displayname' => $name]);
+    foreach ($days as $day) {
+        $file = new \Sabre\VObject\Component\VCalendar();
+        $event = $file->add('VEVENT', [
+            'UID' => $day['id'],
+            'SUMMARY' => $day['name'],
+            'RRULE' => $day['rrule'],
+            'DESCRIPTION' => "Fuente: {$day['source']}",
+            'URL' => $day['source'],
+            'TRANSP' => 'TRANSPARENT',  // the day leaves a jefatura free
+        ]);
+        foreach (['DTSTART' => $day['start'], 'DTEND' => $day['end']] as $property => $date) {
+            $event->add($property, str_replace('-', '', $date), ['VALUE' => 'DATE']);
+        }
+        $dav->createCalendarObject($id, "{$day['id']}.ics", $file->serialize());
+    }
+    $db->commit();
+}
+$row = $dav->getCalendarByUri($principal, $owner);
+if (!$row) {
+    exit('{"shared": false, "link": ""}');
+}
+$calendar = new \OCA\DAV\CalDAV\Calendar(
+    $dav,
+    $row,
+    \OCP\Server::get(\OCP\L10N\IFactory::class)->get('dav'),
+    \OCP\Server::get(\OCP\IConfig::class),
+    \OCP\Server::get(\Psr\Log\LoggerInterface::class),
+);
+$editors = "principal:principals/groups/$group";
+$shared = fn() => in_array([$editors, false], array_map(fn($s) => [$s['href'], $s['readOnly']], $calendar->getShares()));
+if ($days && !$shared()) {
+    $dav->updateShares($calendar, [['href' => $editors, 'readOnly' => false]], []);
+}
+$token = $dav->getPublishStatus($calendar) ?: ($days ? $dav->setPublishStatus(true, $calendar) : '');
+$urls = \OCP\Server::get(\OCP\IURLGenerator::class);
+echo json_encode([
+    'shared' => $shared(),
+    'link' => $token ? $urls->getAbsoluteURL("/remote.php/dav/public-calendars/$token?export") : '',
+], JSON_THROW_ON_ERROR);
+"""
+
+
 # In the Nextcloud container, the app $1's tarball, in base64 on stdin, in place of any copy in custom_apps.
 UNPACK = """set -eu
 rm -rf "/var/www/html/custom_apps/${1:?}"
@@ -1103,6 +1161,19 @@ class Suite:
         return json.loads(
             self.execute(
                 NEXTCLOUD, ("php", "-r", GROUP_ADMINS), failed=GROUP_ADMIN_FAILED
+            )
+        )
+
+    def calendar(self, owner, name, group, days=()):
+        """Whether the group edits the account's calendar (`shared`) and its public `link`, '' without one. With `days`,
+        each its id, name, rrule, start, end and source, what is missing is made first; a calendar that is there keeps
+        its days."""
+        return json.loads(
+            self.execute(
+                NEXTCLOUD,
+                ("php", "-r", CALENDAR, "--", owner, name, group),
+                json.dumps(days) if days else "",
+                CALENDAR_FAILED.format(name),
             )
         )
 
@@ -2246,6 +2317,7 @@ class FakeSuite:
         }
         self.indexed = False  # whether full-text search's index was built
         self.delegated = {}  # the groups each administration class is delegated to
+        self.calendars = {}  # by its owner: name, days by id, the group that edits it and its public link
         self.commands = []  # every occ command, by its arguments
         self.notified = []  # what the administrators were told: each subject and message
         self.store = set()  # the ids of the apps the open app store offers
@@ -2892,3 +2964,19 @@ class FakeSuite:
     def group_admins(self):
         self._outage_guard("nextcloud")
         return {user: sorted(groups) for user, groups in self.sub_admins.items()}
+
+    def calendar(self, owner, name, group, days=()):
+        self._outage_guard("nextcloud")
+        if days:
+            if owner not in self.users or group not in self.groups:
+                raise Unreachable(CALENDAR_FAILED.format(name))
+            made = {"name": name, "days": {day["id"]: dict(day) for day in days}}
+            calendar = self.calendars.setdefault(
+                owner, {**made, "editors": "", "link": ""}
+            )
+            calendar["editors"] = group
+            calendar["link"] = (
+                calendar["link"] or f"https://fake/{os.urandom(8).hex()}?export"
+            )
+        calendar = self.calendars.get(owner, {"editors": "", "link": ""})
+        return {"shared": calendar["editors"] == group, "link": calendar["link"]}

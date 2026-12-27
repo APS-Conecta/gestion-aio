@@ -4012,7 +4012,10 @@ class Equipos(InstallTest):
         self.assertIn(NOT_INSTALLED.format("«Carpetas de equipo»"), steps[STEPS][1])
         self.assertEqual(
             steps[WELCOME_STEP],
-            ("waiting", f"Espera a que se complete: «{STEPS}», «IA», «{CALENDAR_STEP}»."),
+            (
+                "waiting",
+                f"Espera a que se complete: «{STEPS}», «IA», «{CALENDAR_STEP}».",
+            ),
         )
         self.assertEqual(self.suite.group_folders, {})
 

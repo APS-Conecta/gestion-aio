@@ -1,0 +1,201 @@
+name,rrule,start,end,source
+Día Mundial del Braille,FREQ=YEARLY;BYMONTH=1;BYMONTHDAY=4,2027-01-04,2027-01-05,https://www.un.org/es/observances/list-days-weeks
+Día Mundial de las Enfermedades Tropicales Desatendidas,FREQ=YEARLY;BYMONTH=1;BYMONTHDAY=30,2027-01-30,2027-01-31,https://www.who.int/campaigns/world-ntd-day
+Día Mundial contra la Lepra,FREQ=YEARLY;BYMONTH=1;BYDAY=-1SU,2027-01-31,2027-02-01,https://www.raoul-follereau.org/
+Día Mundial contra el Cáncer,FREQ=YEARLY;BYMONTH=2;BYMONTHDAY=4,2027-02-04,2027-02-05,https://www.worldcancerday.org/
+Día Internacional de Tolerancia Cero con la Mutilación Genital Femenina,FREQ=YEARLY;BYMONTH=2;BYMONTHDAY=6,2027-02-06,2027-02-07,https://www.un.org/es/observances/list-days-weeks
+Día Nacional por la No Violencia en el Pololeo,FREQ=YEARLY;BYMONTH=2;BYMONTHDAY=7,2027-02-07,2027-02-08,https://www.bcn.cl/leychile/navegar?idNorma=1168583
+Día Internacional de la Epilepsia,FREQ=YEARLY;BYMONTH=2;BYDAY=2MO,2027-02-08,2027-02-09,https://www.ibe-epilepsy.org/initiatives/international-epilepsy-day/
+Jornada Mundial del Enfermo,FREQ=YEARLY;BYMONTH=2;BYMONTHDAY=11,2027-02-11,2027-02-12,https://www.vatican.va/content/leo-xiv/es/messages/sick.index.html
+Día Internacional contra el Cáncer Infantil,FREQ=YEARLY;BYMONTH=2;BYMONTHDAY=15,2027-02-15,2027-02-16,https://www.childhoodcancerinternational.org/
+"Día Nacional de la Educación y Concientización de las Enfermedades Raras, Poco Frecuentes o Huérfanas",FREQ=YEARLY;BYMONTH=2;BYMONTHDAY=-1,2027-02-28,2027-03-01,https://www.bcn.cl/leychile/navegar?idNorma=1153724
+Día de las Enfermedades Raras,FREQ=YEARLY;BYMONTH=2;BYMONTHDAY=-1,2027-02-28,2027-03-01,https://www.rarediseaseday.org/
+Día de la Cero Discriminación,FREQ=YEARLY;BYMONTH=3;BYMONTHDAY=1,2027-03-01,2027-03-02,https://www.un.org/es/observances/list-days-weeks
+Día de la Inclusión Social y la No Discriminación,FREQ=YEARLY;BYMONTH=3;BYMONTHDAY=1,2027-03-01,2027-03-02,https://www.bcn.cl/leychile/navegar?idNorma=1175763
+Día Mundial de la Audición,FREQ=YEARLY;BYMONTH=3;BYMONTHDAY=3,2027-03-03,2027-03-04,https://www.who.int/campaigns/world-hearing-day
+Día Mundial de los Defectos Congénitos,FREQ=YEARLY;BYMONTH=3;BYMONTHDAY=3,2027-03-03,2027-03-04,https://www.worldbirthdefectsday.org/
+Día Mundial de la Obesidad,FREQ=YEARLY;BYMONTH=3;BYMONTHDAY=4,2027-03-04,2027-03-05,https://www.worldobesityday.org/
+Semana Mundial del Glaucoma,"FREQ=YEARLY;BYMONTH=3;BYDAY=SU;BYMONTHDAY=6,7,8,9,10,11,12",2027-03-07,2027-03-14,https://www.worldglaucomaweek.org/
+Día Internacional de la Mujer,FREQ=YEARLY;BYMONTH=3;BYMONTHDAY=8,2027-03-08,2027-03-09,https://www.un.org/es/observances/list-days-weeks
+Día Mundial del Riñón,FREQ=YEARLY;BYMONTH=3;BYDAY=2TH,2027-03-11,2027-03-12,https://www.worldkidneyday.org/
+Día Mundial del Trabajo Social,FREQ=YEARLY;BYMONTH=3;BYDAY=3TU,2027-03-16,2027-03-17,https://www.ifsw.org/social-work-action/world-social-work-day/
+Día Mundial del Sueño,"FREQ=YEARLY;BYMONTH=3;BYDAY=FR;BYMONTHDAY=13,14,15,16,17,18,19",2027-03-19,2027-03-20,https://worldsleepday.org/
+Día del Auxiliar de Servicio (sector salud),FREQ=YEARLY;BYMONTH=3;BYMONTHDAY=19,2027-03-19,2027-03-20,https://obtienearchivo.bcn.cl/obtienearchivo?id=repositorio%2F10221%2F35744%2F1%2FDias_nacionales_en_Chile_ordenadas_por_tipo.pdf
+Día Mundial de la Salud Bucodental,FREQ=YEARLY;BYMONTH=3;BYMONTHDAY=20,2027-03-20,2027-03-21,https://www.worldoralhealthday.org/
+Día Mundial del Síndrome de Down,FREQ=YEARLY;BYMONTH=3;BYMONTHDAY=21,2027-03-21,2027-03-22,https://www.un.org/es/observances/list-days-weeks
+Día Nacional para la Conmemoración de las Personas Fallecidas producto de la Pandemia por COVID-19,FREQ=YEARLY;BYMONTH=3;BYMONTHDAY=21,2027-03-21,2027-03-22,https://www.bcn.cl/leychile/navegar?idNorma=1178923
+Día Mundial del Agua,FREQ=YEARLY;BYMONTH=3;BYMONTHDAY=22,2027-03-22,2027-03-23,https://www.un.org/es/observances/list-days-weeks
+Día Mundial de la Tuberculosis,FREQ=YEARLY;BYMONTH=3;BYMONTHDAY=24,2027-03-24,2027-03-25,https://www.who.int/campaigns/world-tb-day
+Día del que Está por Nacer y de la Adopción,FREQ=YEARLY;BYMONTH=3;BYMONTHDAY=25,2027-03-25,2027-03-26,https://www.bcn.cl/leychile/navegar?idNorma=1055625
+Día del Técnico en Enfermería de Nivel Superior (Día del TENS),FREQ=YEARLY;BYMONTH=3;BYMONTHDAY=26,2027-03-26,2027-03-27,https://x.com/ministeriosalud/status/978341391167311872
+Día Mundial del Trastorno Bipolar,FREQ=YEARLY;BYMONTH=3;BYMONTHDAY=30,2027-03-30,2027-03-31,https://www.isbd.org/World-Bipolar-Day
+Semana Mundial del Personal de Salud,FREQ=YEARLY;BYMONTH=4;BYMONTHDAY=1,2027-04-01,2027-04-08,https://www.frontlinehealthworkers.org/
+Día Mundial de Concienciación sobre el Autismo,FREQ=YEARLY;BYMONTH=4;BYMONTHDAY=2,2027-04-02,2027-04-03,https://www.un.org/es/observances/list-days-weeks
+Día Nacional de la Concienciación del Autismo y del Asperger,FREQ=YEARLY;BYMONTH=4;BYMONTHDAY=2,2027-04-02,2027-04-03,https://www.bcn.cl/leychile/navegar?idNorma=1096791
+Día Nacional del Terapeuta Ocupacional,FREQ=YEARLY;BYMONTH=4;BYMONTHDAY=5,2027-04-05,2027-04-06,https://uchile.cl/noticias/239632/terapia-ocupacional-en-chile-eje-de-autonomia-e-inclusion-
+Día Mundial de la Actividad Física,FREQ=YEARLY;BYMONTH=4;BYMONTHDAY=6,2027-04-06,2027-04-07,https://apps.who.int/gb/archive/pdf_files/WHA55/ewha5523.pdf
+Día Mundial de la Salud,FREQ=YEARLY;BYMONTH=4;BYMONTHDAY=7,2027-04-07,2027-04-08,https://www.who.int/campaigns/world-health-day
+Día Mundial del Párkinson,FREQ=YEARLY;BYMONTH=4;BYMONTHDAY=11,2027-04-11,2027-04-12,https://www.parkinsonseurope.org/
+Día Mundial de la Enfermedad de Chagas,FREQ=YEARLY;BYMONTH=4;BYMONTHDAY=14,2027-04-14,2027-04-15,https://www.who.int/campaigns/world-chagas-disease-day
+Día Internacional del Bienestar,FREQ=YEARLY;BYMONTH=4;BYMONTHDAY=15,2027-04-15,2027-04-16,https://www.un.org/en/observances/wellness-day
+Día Mundial de la Hemofilia,FREQ=YEARLY;BYMONTH=4;BYMONTHDAY=17,2027-04-17,2027-04-18,https://wfh.org/world-hemophilia-day/
+Semana Mundial de la Inmunización,FREQ=YEARLY;BYMONTH=4;BYMONTHDAY=24,2027-04-24,2027-05-01,https://www.who.int/campaigns/world-immunization-week
+Semana de Vacunación en las Américas,FREQ=YEARLY;BYMONTH=4;BYDAY=-1SA,2027-04-24,2027-05-02,https://www.paho.org/es/sva
+Día Mundial de la Malaria,FREQ=YEARLY;BYMONTH=4;BYMONTHDAY=25,2027-04-25,2027-04-26,https://www.who.int/campaigns/world-malaria-day
+Día Mundial de la Seguridad y Salud en el Trabajo,FREQ=YEARLY;BYMONTH=4;BYMONTHDAY=28,2027-04-28,2027-04-29,https://www.un.org/en/observances/work-safety-day
+Día Nacional de los Trabajadores y las Trabajadoras del Sistema de Salud Chileno,FREQ=YEARLY;BYMONTH=4;BYMONTHDAY=29,2027-04-29,2027-04-30,https://www.bcn.cl/leychile/navegar?idNorma=1180963
+Semana de Acción contra los Mosquitos,FREQ=YEARLY;BYMONTH=5;BYDAY=1MO,2027-05-03,2027-05-08,https://www.paho.org/sites/default/files/2026/01/2026-paho-press-calendar-es.pdf
+Día Mundial del Asma,FREQ=YEARLY;BYMONTH=5;BYDAY=1TU,2027-05-04,2027-05-05,https://ginasthma.org/
+Día Internacional de la Matrona / Partera,FREQ=YEARLY;BYMONTH=5;BYMONTHDAY=5,2027-05-05,2027-05-06,https://internationalmidwives.org/
+Día Mundial de la Higiene de Manos,FREQ=YEARLY;BYMONTH=5;BYMONTHDAY=5,2027-05-05,2027-05-06,https://www.who.int/campaigns/world-hand-hygiene-day
+Día Nacional del Laboratorista Dental,FREQ=YEARLY;BYMONTH=5;BYMONTHDAY=6,2027-05-06,2027-05-07,https://obtienearchivo.bcn.cl/obtienearchivo?id=repositorio%2F10221%2F35744%2F1%2FDias_nacionales_en_Chile_ordenadas_por_tipo.pdf
+Día del Kinesiólogo y la Kinesióloga,FREQ=YEARLY;BYMONTH=5;BYMONTHDAY=6,2027-05-06,2027-05-07,https://www.bcn.cl/leychile/navegar?idNorma=127224
+Día del Nutricionista,FREQ=YEARLY;BYMONTH=5;BYMONTHDAY=6,2027-05-06,2027-05-07,https://uv.cl/archivo-noticias-uv/25652-nutricionistas-celebran-su-dia-con-activa-participacion-de-estudiantes-y-titulados
+Día Internacional de la Talasemia,FREQ=YEARLY;BYMONTH=5;BYMONTHDAY=8,2027-05-08,2027-05-09,https://thalassaemia.org.cy/
+Día Mundial del Cáncer de Ovario,FREQ=YEARLY;BYMONTH=5;BYMONTHDAY=8,2027-05-08,2027-05-09,https://worldovariancancercoalition.org/
+Día Mundial del Lupus,FREQ=YEARLY;BYMONTH=5;BYMONTHDAY=10,2027-05-10,2027-05-11,https://www.worldlupusday.org/
+Día Internacional de la Enfermería,FREQ=YEARLY;BYMONTH=5;BYMONTHDAY=12,2027-05-12,2027-05-13,https://www.icn.ch/
+Día Internacional de la Fibromialgia y la Encefalomielitis Miálgica/Síndrome de Fatiga Crónica,FREQ=YEARLY;BYMONTH=5;BYMONTHDAY=12,2027-05-12,2027-05-13,https://www.nih.gov/research-training/medical-research-initiatives/advancing-mecfs-research/announcements/may-12-mecfs-fibromyalgia-international-awareness-day
+Día de la Enfermera y el Enfermero,FREQ=YEARLY;BYMONTH=5;BYMONTHDAY=12,2027-05-12,2027-05-13,https://colegiodeenfermeras.cl/mensaje-a-los-y-las-enfermeras-en-su-dia-internacional-de-la-presidenta-del-colegio-de-la-orden-maria-angelica-baeza/
+Día Nacional de la Concientización sobre el Diagnóstico de Apraxia del Habla Infantil,FREQ=YEARLY;BYMONTH=5;BYMONTHDAY=14,2027-05-14,2027-05-15,https://www.bcn.cl/leychile/navegar?idNorma=1203458
+Día Nacional de la Concientización sobre la Vasculitis,FREQ=YEARLY;BYMONTH=5;BYMONTHDAY=15,2027-05-15,2027-05-16,https://www.bcn.cl/leychile/navegar?idNorma=1206986
+Día Mundial de la Hipertensión,FREQ=YEARLY;BYMONTH=5;BYMONTHDAY=17,2027-05-17,2027-05-18,https://whleague.org/about-us/world-hypertension-day
+Día Mundial de la Enfermedad Inflamatoria Intestinal,FREQ=YEARLY;BYMONTH=5;BYMONTHDAY=19,2027-05-19,2027-05-20,https://worldibdday.org/
+Día Mundial del Médico de Familia,FREQ=YEARLY;BYMONTH=5;BYMONTHDAY=19,2027-05-19,2027-05-20,https://www.globalfamilydoctor.com/member/ForMemberOrganizations/WorldFamilyDoctorDay
+Día Nacional de las Enfermedades Inflamatorias Intestinales,FREQ=YEARLY;BYMONTH=5;BYMONTHDAY=19,2027-05-19,2027-05-20,https://www.bcn.cl/leychile/navegar?idNorma=1191652
+Día Internacional de los Ensayos Clínicos,FREQ=YEARLY;BYMONTH=5;BYMONTHDAY=20,2027-05-20,2027-05-21,https://ecrin.org/ictd
+Día Mundial de la Protección de la Lactancia Materna,FREQ=YEARLY;BYMONTH=5;BYMONTHDAY=21,2027-05-21,2027-05-22,https://www.paho.org/sites/default/files/2026/01/2026-paho-press-calendar-es.pdf
+Día Internacional para la Erradicación de la Fístula Obstétrica,FREQ=YEARLY;BYMONTH=5;BYMONTHDAY=23,2027-05-23,2027-05-24,https://www.un.org/es/observances/list-days-weeks
+Día Mundial de la Tiroides,FREQ=YEARLY;BYMONTH=5;BYMONTHDAY=25,2027-05-25,2027-05-26,https://www.eurothyroid.com/
+Día Internacional de Acción por la Salud de la Mujer,FREQ=YEARLY;BYMONTH=5;BYMONTHDAY=28,2027-05-28,2027-05-29,https://may28.org/
+Día de la Higiene Menstrual,FREQ=YEARLY;BYMONTH=5;BYMONTHDAY=28,2027-05-28,2027-05-29,https://menstrualhygieneday.org/
+Día Mundial de la Salud Digestiva,FREQ=YEARLY;BYMONTH=5;BYMONTHDAY=29,2027-05-29,2027-05-30,https://wdhd.worldgastroenterology.org/
+Día Mundial de la Esclerosis Múltiple,FREQ=YEARLY;BYMONTH=5;BYMONTHDAY=30,2027-05-30,2027-05-31,https://worldmsday.org/
+Día del Patrimonio Cultural de la Salud,FREQ=YEARLY;BYMONTH=5;BYDAY=-1SU,2027-05-30,2027-05-31,https://www.bcn.cl/leychile/navegar?idNorma=261895
+Día Mundial Sin Tabaco,FREQ=YEARLY;BYMONTH=5;BYMONTHDAY=31,2027-05-31,2027-06-01,https://www.who.int/campaigns/world-no-tobacco-day
+Día Mundial de Acción por los Trastornos de la Conducta Alimentaria,FREQ=YEARLY;BYMONTH=6;BYMONTHDAY=2,2027-06-02,2027-06-03,https://www.worldeatingdisordersday.org/
+Día Mundial del Medio Ambiente,FREQ=YEARLY;BYMONTH=6;BYMONTHDAY=5,2027-06-05,2027-06-06,https://www.un.org/es/observances/list-days-weeks
+Día Mundial de la Inocuidad de los Alimentos,FREQ=YEARLY;BYMONTH=6;BYMONTHDAY=7,2027-06-07,2027-06-08,https://www.who.int/campaigns/world-food-safety-day
+Día Nacional de la Concienciación del Síndrome de Tourette,FREQ=YEARLY;BYMONTH=6;BYMONTHDAY=7,2027-06-07,2027-06-08,https://www.bcn.cl/leychile/navegar?idNorma=1120605
+Día Mundial del Hígado Graso (Esteatosis Hepática),FREQ=YEARLY;BYMONTH=6;BYDAY=2TH,2027-06-10,2027-06-11,https://globalliver.org/global-fatty-liver-day/
+Día Internacional de Sensibilización sobre el Albinismo,FREQ=YEARLY;BYMONTH=6;BYMONTHDAY=13,2027-06-13,2027-06-14,https://www.un.org/es/observances/list-days-weeks
+Día Mundial del Donante de Sangre,FREQ=YEARLY;BYMONTH=6;BYMONTHDAY=14,2027-06-14,2027-06-15,https://www.who.int/campaigns/world-blood-donor-day
+Día Mundial de Toma de Conciencia del Abuso y Maltrato en la Vejez,FREQ=YEARLY;BYMONTH=6;BYMONTHDAY=15,2027-06-15,2027-06-16,https://www.un.org/es/observances/list-days-weeks
+Día Mundial del Cáncer de Riñón,FREQ=YEARLY;BYMONTH=6;BYDAY=3TH,2027-06-17,2027-06-18,https://www.worldkidneycancerday.org/
+Día Mundial de la Drepanocitosis,FREQ=YEARLY;BYMONTH=6;BYMONTHDAY=19,2027-06-19,2027-06-20,https://digitallibrary.un.org/record/644334
+Día Mundial de la ELA,FREQ=YEARLY;BYMONTH=6;BYMONTHDAY=21,2027-06-21,2027-06-22,https://www.alsmndalliance.org/global-day
+Día Mundial del Vitíligo,FREQ=YEARLY;BYMONTH=6;BYMONTHDAY=25,2027-06-25,2027-06-26,https://vrfoundation.org/
+Día Internacional de la Lucha contra el Uso Indebido y el Tráfico Ilícito de Drogas,FREQ=YEARLY;BYMONTH=6;BYMONTHDAY=26,2027-06-26,2027-06-27,https://www.un.org/es/observances/list-days-weeks
+"Día Nacional de la Concientización de la Esclerosis Múltiple, de la Esclerosis Lateral Amiotrófica y de otras Enfermedades Desmielinizantes",FREQ=YEARLY;BYMONTH=6;BYMONTHDAY=26,2027-06-26,2027-06-27,https://www.bcn.cl/leychile/navegar?idNorma=1188164
+Día Internacional de la Sordoceguera,FREQ=YEARLY;BYMONTH=6;BYMONTHDAY=27,2027-06-27,2027-06-28,https://www.un.org/en/observances/deafblindness-day
+Día por la Defensa de la Salud Digna,FREQ=YEARLY;BYMONTH=7;BYMONTHDAY=4,2027-07-04,2027-07-05,https://www.bcn.cl/leychile/navegar?idNorma=1206985
+Día Mundial de la Zoonosis,FREQ=YEARLY;BYMONTH=7;BYMONTHDAY=6,2027-07-06,2027-07-07,https://www.paho.org/sites/default/files/2026/01/2026-paho-press-calendar-es.pdf
+Día Mundial de la Población,FREQ=YEARLY;BYMONTH=7;BYMONTHDAY=11,2027-07-11,2027-07-12,https://www.un.org/es/observances/list-days-weeks
+Día Internacional del Autocuidado,FREQ=YEARLY;BYMONTH=7;BYMONTHDAY=24,2027-07-24,2027-07-25,https://www.isfglobal.org/
+Día Mundial para la Prevención de los Ahogamientos,FREQ=YEARLY;BYMONTH=7;BYMONTHDAY=25,2027-07-25,2027-07-26,https://www.who.int/campaigns/world-drowning-prevention-day
+Día Mundial del Cáncer de Cabeza y Cuello,FREQ=YEARLY;BYMONTH=7;BYMONTHDAY=27,2027-07-27,2027-07-28,https://www.ifhnos.org/
+Día Mundial contra la Hepatitis,FREQ=YEARLY;BYMONTH=7;BYMONTHDAY=28,2027-07-28,2027-07-29,https://www.who.int/campaigns/world-hepatitis-day
+Día Mundial del Cáncer de Pulmón,FREQ=YEARLY;BYMONTH=8;BYMONTHDAY=1,2027-08-01,2027-08-02,https://www.firsnet.org/
+Mes del Corazón,FREQ=YEARLY;BYMONTH=8;BYMONTHDAY=1,2027-08-01,2027-09-01,https://www.minsal.cl/ministro-de-salud-participo-del-lanzamiento-del-mes-del-corazon/
+Semana Mundial de la Lactancia Materna,FREQ=YEARLY;BYMONTH=8;BYMONTHDAY=1,2027-08-01,2027-08-08,https://worldbreastfeedingweek.org/
+Aniversario del Sistema Nacional de Servicios de Salud,FREQ=YEARLY;BYMONTH=8;BYMONTHDAY=3,2027-08-03,2027-08-04,https://obtienearchivo.bcn.cl/obtienearchivo?id=repositorio%2F10221%2F35744%2F1%2FDias_nacionales_en_Chile_ordenadas_por_tipo.pdf
+Día Internacional de la Juventud,FREQ=YEARLY;BYMONTH=8;BYMONTHDAY=12,2027-08-12,2027-08-13,https://www.un.org/es/observances/list-days-weeks
+Día Interamericano de la Calidad del Aire,FREQ=YEARLY;BYMONTH=8;BYDAY=2FR,2027-08-13,2027-08-14,https://www.paho.org/sites/default/files/2026/01/2026-paho-press-calendar-es.pdf
+Día Internacional de Concienciación sobre la Sobredosis,FREQ=YEARLY;BYMONTH=8;BYMONTHDAY=31,2027-08-31,2027-09-01,https://www.overdoseday.com/
+Día de la Matrona y el Matrón (Día de la Matronería),FREQ=YEARLY;BYMONTH=8;BYMONTHDAY=31,2027-08-31,2027-09-01,https://colegiodematronas.cl/el-comat/
+Mes Mundial del Alzheimer,FREQ=YEARLY;BYMONTH=9;BYMONTHDAY=1,2027-09-01,2027-10-01,https://www.alzint.org/
+Mes de Concientización sobre el Cáncer Infantil (Septiembre Dorado),FREQ=YEARLY;BYMONTH=9;BYMONTHDAY=1,2027-09-01,2027-10-01,https://www.childhoodcancerinternational.org/
+Día Mundial de la Salud Sexual,FREQ=YEARLY;BYMONTH=9;BYMONTHDAY=4,2027-09-04,2027-09-05,https://www.worldsexualhealth.net/about-world-sexual-health-day
+Día de la Atención Primaria de Salud,FREQ=YEARLY;BYMONTH=9;BYMONTHDAY=6,2027-09-06,2027-09-07,https://www.bcn.cl/leychile/navegar?idNorma=1216451
+Día Internacional del Aire Limpio por un Cielo Azul,FREQ=YEARLY;BYMONTH=9;BYMONTHDAY=7,2027-09-07,2027-09-08,https://www.un.org/es/observances/list-days-weeks
+Día Mundial de Concienciación sobre la Distrofia de Duchenne,FREQ=YEARLY;BYMONTH=9;BYMONTHDAY=7,2027-09-07,2027-09-08,https://www.un.org/es/observances/list-days-weeks
+Día Nacional de la Concientización de Distrofia Muscular de Duchenne,FREQ=YEARLY;BYMONTH=9;BYMONTHDAY=7,2027-09-07,2027-09-08,https://www.bcn.cl/leychile/navegar?idNorma=1206463
+Día Mundial de la Fisioterapia,FREQ=YEARLY;BYMONTH=9;BYMONTHDAY=8,2027-09-08,2027-09-09,https://world.physio/wptday
+Día del Funcionario SAMU,FREQ=YEARLY;BYMONTH=9;BYMONTHDAY=8,2027-09-08,2027-09-09,https://www.minsal.cl/reconocen-compromiso-y-dedicacion-de-funcionarios-samu-en-su-dia/
+Día Mundial para la Prevención del Suicidio,FREQ=YEARLY;BYMONTH=9;BYMONTHDAY=10,2027-09-10,2027-09-11,https://www.iasp.info/wspd/
+Día Mundial de los Primeros Auxilios,FREQ=YEARLY;BYMONTH=9;BYDAY=2SA,2027-09-11,2027-09-12,https://www.ifrc.org/
+Día del Bienestar en el Caribe,FREQ=YEARLY;BYMONTH=9;BYDAY=2SA,2027-09-11,2027-09-12,https://www.paho.org/sites/default/files/2026/01/2026-paho-press-calendar-es.pdf
+Semana del Bienestar en las Américas,FREQ=YEARLY;BYMONTH=9;BYDAY=2SA,2027-09-11,2027-09-18,https://www.paho.org/es/campanas/semana-bienestar-2026
+Día Mundial de la Sepsis,FREQ=YEARLY;BYMONTH=9;BYMONTHDAY=13,2027-09-13,2027-09-14,https://www.worldsepsisday.org/
+Día Mundial del Linfoma,FREQ=YEARLY;BYMONTH=9;BYMONTHDAY=15,2027-09-15,2027-09-16,https://lymphomacoalition.org/
+Día Internacional de la Cardiología Intervencionista,FREQ=YEARLY;BYMONTH=9;BYMONTHDAY=16,2027-09-16,2027-09-17,https://www.un.org/es/observances/list-days-weeks
+Día Mundial de la Seguridad del Paciente,FREQ=YEARLY;BYMONTH=9;BYMONTHDAY=17,2027-09-17,2027-09-18,https://www.who.int/campaigns/world-patient-safety-day
+Día Interamericano de la Limpieza y la Ciudadanía,FREQ=YEARLY;BYMONTH=9;BYDAY=3SA,2027-09-18,2027-09-19,https://www.paho.org/es/eventos/dia-interamericano-limpieza-ciudadania-2026-valorizacion-residuos-solidos-para-ciudades
+Día Internacional de Concienciación sobre la Mordedura de Serpiente,FREQ=YEARLY;BYMONTH=9;BYMONTHDAY=19,2027-09-19,2027-09-20,https://haiweb.org/
+Semana de Prevención del Embarazo Adolescente en América Latina,"FREQ=YEARLY;BYMONTH=9;BYDAY=MO;BYMONTHDAY=14,15,16,17,18,19,20",2027-09-20,2027-09-27,https://www.paho.org/es/campanas/semana-prevencion-embarazo-adolescente-2026
+Día Mundial del Alzheimer,FREQ=YEARLY;BYMONTH=9;BYMONTHDAY=21,2027-09-21,2027-09-22,https://www.alzint.org/
+Día Internacional de las Lenguas de Señas,FREQ=YEARLY;BYMONTH=9;BYMONTHDAY=23,2027-09-23,2027-09-24,https://www.un.org/es/observances/list-days-weeks
+Día Mundial del Farmacéutico,FREQ=YEARLY;BYMONTH=9;BYMONTHDAY=25,2027-09-25,2027-09-26,https://www.fip.org/world-pharmacists-day
+Día Mundial del Pulmón,FREQ=YEARLY;BYMONTH=9;BYMONTHDAY=25,2027-09-25,2027-09-26,https://www.firsnet.org/
+Día Mundial de la Anticoncepción,FREQ=YEARLY;BYMONTH=9;BYMONTHDAY=26,2027-09-26,2027-09-27,https://www.your-life.com/
+Día Nacional de la Odontología (Día del Cirujano Dentista),FREQ=YEARLY;BYMONTH=9;BYMONTHDAY=27,2027-09-27,2027-09-28,https://www.bcn.cl/leychile/navegar?idNorma=23879
+Día Nacional del Donante de Órganos y Tejidos del Cuerpo Humano,FREQ=YEARLY;BYMONTH=9;BYMONTHDAY=27,2027-09-27,2027-09-28,https://www.bcn.cl/leychile/navegar?idNorma=14925
+Día Mundial contra la Rabia,FREQ=YEARLY;BYMONTH=9;BYMONTHDAY=28,2027-09-28,2027-09-29,https://rabiesalliance.org/world-rabies-day
+Día Mundial del Corazón,FREQ=YEARLY;BYMONTH=9;BYMONTHDAY=29,2027-09-29,2027-09-30,https://world-heart-federation.org/world-heart-day/
+Día Internacional de las Personas de Edad,FREQ=YEARLY;BYMONTH=10;BYMONTHDAY=1,2027-10-01,2027-10-02,https://www.un.org/es/observances/list-days-weeks
+Día Nacional del Adulto Mayor (Día del Adulto Mayor),FREQ=YEARLY;BYMONTH=10;BYMONTHDAY=1,2027-10-01,2027-10-02,https://www.bcn.cl/leychile/navegar?idNorma=1066391
+Mes de Concientización sobre el Cáncer de Mama (Octubre Rosa),FREQ=YEARLY;BYMONTH=10;BYMONTHDAY=1,2027-10-01,2027-11-01,https://www.paho.org/sites/default/files/2026/01/2026-paho-press-calendar-es.pdf
+Mes de la Salud Bucal,FREQ=YEARLY;BYMONTH=10;BYMONTHDAY=1,2027-10-01,2027-11-01,https://diprece.minsal.cl/arica-dio-inicio-al-mes-de-la-salud-bucal-con-enfasis-en-jovenes/
+Mes de la Salud Mental,FREQ=YEARLY;BYMONTH=10;BYMONTHDAY=1,2027-10-01,2027-11-01,https://www.minsal.cl/gobierno-impulsa-primera-campana-nacional-de-salud-mental-en-la-historia-sanitaria-en-chile/
+Día Interamericano del Agua,FREQ=YEARLY;BYMONTH=10;BYDAY=1SA,2027-10-02,2027-10-03,https://www.paho.org/es/eventos/dia-interamericano-agua-2022-30-anos-articulando-alianzas-para-desarrollo-sostenible
+Día Mundial del Ostomizado,FREQ=YEARLY;BYMONTH=10;BYDAY=1SA,2027-10-02,2027-10-03,https://www.ostomy.org/world-ostomy-day/
+Día del Tecnólogo Médico,FREQ=YEARLY;BYMONTH=10;BYMONTHDAY=2,2027-10-02,2027-10-03,https://www.minsal.cl/dia-del-tecnologo-medico-71-anos-de-contribucion-en-el-apoyo-clinico-y-diagnostico-de-la-salud-publica/
+Día del Hospital,FREQ=YEARLY;BYMONTH=10;BYMONTHDAY=3,2027-10-03,2027-10-04,https://www.minsal.cl/dia-del-hospital-fue-conmemorado-por-los-13-establecimientos-que-componen-la-red-salud-del-maule/
+Día Mundial de la Parálisis Cerebral,FREQ=YEARLY;BYMONTH=10;BYMONTHDAY=6,2027-10-06,2027-10-07,https://worldcpday.org/
+Día Mundial de los Cuidados Paliativos,FREQ=YEARLY;BYMONTH=10;BYDAY=2SA,2027-10-09,2027-10-10,https://thewhpca.org/
+Día Mundial de la Salud Mental,FREQ=YEARLY;BYMONTH=10;BYMONTHDAY=10,2027-10-10,2027-10-11,https://wfmh.global/
+Día Mundial de la Artritis,FREQ=YEARLY;BYMONTH=10;BYMONTHDAY=12,2027-10-12,2027-10-13,https://www.eular.org/worldarthritisday
+Día Internacional para la Reducción del Riesgo de Desastres,FREQ=YEARLY;BYMONTH=10;BYMONTHDAY=13,2027-10-13,2027-10-14,https://www.un.org/es/observances/list-days-weeks
+Día Mundial de la Trombosis,FREQ=YEARLY;BYMONTH=10;BYMONTHDAY=13,2027-10-13,2027-10-14,https://www.worldthrombosisday.org/
+Día Mundial de la Visión,FREQ=YEARLY;BYMONTH=10;BYDAY=2TH,2027-10-14,2027-10-15,https://www.iapb.org/world-sight-day/
+Día de Conmemoración del Ministerio de Salud,FREQ=YEARLY;BYMONTH=10;BYMONTHDAY=14,2027-10-14,2027-10-15,https://www.bcn.cl/leychile/navegar?idNorma=242419
+Día Mundial del Lavado de Manos,FREQ=YEARLY;BYMONTH=10;BYMONTHDAY=15,2027-10-15,2027-10-16,https://globalhandwashing.org/global-handwashing-day/about-ghd/
+Día Nacional del Anciano y del Abuelo,FREQ=YEARLY;BYMONTH=10;BYMONTHDAY=15,2027-10-15,2027-10-16,https://www.bcn.cl/leychile/navegar?idNorma=261626
+Día Mundial de la Alimentación,FREQ=YEARLY;BYMONTH=10;BYMONTHDAY=16,2027-10-16,2027-10-17,https://www.un.org/es/observances/list-days-weeks
+Día Mundial de la Anestesia,FREQ=YEARLY;BYMONTH=10;BYMONTHDAY=16,2027-10-16,2027-10-17,https://wfsahq.org/world-anaesthesia-day
+Día Mundial de la Columna Vertebral,FREQ=YEARLY;BYMONTH=10;BYMONTHDAY=16,2027-10-16,2027-10-17,https://www.worldspineday.org/
+Día Mundial de la Osteoporosis,FREQ=YEARLY;BYMONTH=10;BYMONTHDAY=20,2027-10-20,2027-10-21,https://www.worldosteoporosisday.org/
+Día Mundial de la Polio,FREQ=YEARLY;BYMONTH=10;BYMONTHDAY=24,2027-10-24,2027-10-25,https://www.endpolio.org/world-polio-day
+Semana Internacional de Prevención de la Intoxicación por Plomo,"FREQ=YEARLY;BYMONTH=10;BYDAY=SU;BYMONTHDAY=18,19,20,21,22,23,24",2027-10-24,2027-10-31,https://www.who.int/campaigns/international-lead-poisoning-prevention-week
+Día Mundial de la Terapia Ocupacional,FREQ=YEARLY;BYMONTH=10;BYMONTHDAY=27,2027-10-27,2027-10-28,https://wfot.org/
+Día Internacional de los Cuidados y el Apoyo,FREQ=YEARLY;BYMONTH=10;BYMONTHDAY=29,2027-10-29,2027-10-30,https://www.un.org/es/observances/list-days-weeks
+Día Mundial de la Psoriasis,FREQ=YEARLY;BYMONTH=10;BYMONTHDAY=29,2027-10-29,2027-10-30,https://www.ifpa-pso.com/global-actions-overview/world-psoriasis-day
+Día Mundial del Accidente Cerebrovascular (ACV),FREQ=YEARLY;BYMONTH=10;BYMONTHDAY=29,2027-10-29,2027-10-30,https://www.world-stroke.org/world-stroke-day-campaign
+Día Nacional de la Prevención del Accidente Cerebrovascular,FREQ=YEARLY;BYMONTH=10;BYMONTHDAY=29,2027-10-29,2027-10-30,https://www.bcn.cl/leychile/navegar?idNorma=1195782
+Movember (Mes de la Salud Masculina),FREQ=YEARLY;BYMONTH=11;BYMONTHDAY=1,2027-11-01,2027-12-01,https://movember.com/
+Día Internacional de Una Salud,FREQ=YEARLY;BYMONTH=11;BYMONTHDAY=3,2027-11-03,2027-11-04,https://www.onehealthcommission.org/en/events_since_2001/one_health_day/
+Día Nacional de la Cuidadora y del Cuidador Informal,FREQ=YEARLY;BYMONTH=11;BYMONTHDAY=5,2027-11-05,2027-11-06,https://www.bcn.cl/leychile/navegar?idNorma=1168743
+Día Nacional de la Teletón,"FREQ=YEARLY;BYMONTH=11;BYDAY=SA;BYMONTHDAY=4,5,6,7,8,9,10",2027-11-06,2027-11-07,https://www.bcn.cl/leychile/navegar?idNorma=1229798
+Día de la Malaria en las Américas,FREQ=YEARLY;BYMONTH=11;BYMONTHDAY=6,2027-11-06,2027-11-07,https://www.paho.org/en/malaria-day-americas
+Día Internacional de la Radiología,FREQ=YEARLY;BYMONTH=11;BYMONTHDAY=8,2027-11-08,2027-11-09,https://www.internationaldayofradiology.com/
+Día Mundial de la Radiografía,FREQ=YEARLY;BYMONTH=11;BYMONTHDAY=8,2027-11-08,2027-11-09,https://www.isrrt.org/
+Día del Trabajador y la Trabajadora Social,FREQ=YEARLY;BYMONTH=11;BYMONTHDAY=11,2027-11-11,2027-11-12,https://www.ucentral.cl/noticias/facso/colegio-de-trabajadores-y-asistentes-sociales-de-chile-celebra-el-dia
+Día Mundial de la Neumonía,FREQ=YEARLY;BYMONTH=11;BYMONTHDAY=12,2027-11-12,2027-11-13,https://stoppneumonia.org/latest/world-pneumonia-day/
+Día Mundial de la Diabetes,FREQ=YEARLY;BYMONTH=11;BYMONTHDAY=14,2027-11-14,2027-11-15,https://worlddiabetesday.org/
+Día Mundial de la Prematuridad,FREQ=YEARLY;BYMONTH=11;BYMONTHDAY=15,2027-11-15,2027-11-16,https://www.who.int/campaigns/world-prematurity-day
+Día de la Cruz Roja Chilena,FREQ=YEARLY;BYMONTH=11;BYMONTHDAY=15,2027-11-15,2027-11-16,https://obtienearchivo.bcn.cl/obtienearchivo?id=repositorio%2F10221%2F35744%2F1%2FDias_nacionales_en_Chile_ordenadas_por_tipo.pdf
+Día Mundial de la EPOC,FREQ=YEARLY;BYMONTH=11;BYDAY=3WE,2027-11-17,2027-11-18,https://goldcopd.org/world-copd-day/
+Día Mundial de la Eliminación del Cáncer Cervicouterino,FREQ=YEARLY;BYMONTH=11;BYMONTHDAY=17,2027-11-17,2027-11-18,https://www.who.int/campaigns/world-cervical-cancer-elimination-day
+Día Mundial del Cáncer de Páncreas,FREQ=YEARLY;BYMONTH=11;BYDAY=3TH,2027-11-18,2027-11-19,https://www.worldpancreaticcancercoalition.org/
+Semana Mundial de Concientización sobre la Resistencia a los Antimicrobianos,FREQ=YEARLY;BYMONTH=11;BYMONTHDAY=18,2027-11-18,2027-11-25,https://www.who.int/campaigns/world-amr-awareness-week
+Día Interamericano del Saneamiento,FREQ=YEARLY;BYMONTH=11;BYMONTHDAY=19,2027-11-19,2027-11-20,https://www.paho.org/sites/default/files/2026/01/2026-paho-press-calendar-es.pdf
+Día Mundial del Retrete,FREQ=YEARLY;BYMONTH=11;BYMONTHDAY=19,2027-11-19,2027-11-20,https://www.un.org/es/observances/list-days-weeks
+Día Mundial en Recuerdo de las Víctimas de Accidentes de Tráfico,FREQ=YEARLY;BYMONTH=11;BYDAY=3SU,2027-11-21,2027-11-22,https://www.un.org/en/observances/road-traffic-victims-day
+Día Nacional en Recuerdo de las Víctimas de Siniestros de Tránsito,FREQ=YEARLY;BYMONTH=11;BYDAY=3SU,2027-11-21,2027-11-22,https://www.bcn.cl/leychile/navegar?idNorma=1153857
+Día Nacional del Trasplante de Órganos,FREQ=YEARLY;BYMONTH=11;BYMONTHDAY=22,2027-11-22,2027-11-23,https://www.bcn.cl/leychile/navegar?idNorma=1033185
+Día del Fonoaudiólogo y la Fonoaudióloga,FREQ=YEARLY;BYMONTH=11;BYMONTHDAY=22,2027-11-22,2027-11-23,https://medicina.uchile.cl/noticias/149651/se-celebraron-46-anos-de-fonoaudiologia-en-chile
+Día Mundial de los Gemelos Unidos,FREQ=YEARLY;BYMONTH=11;BYMONTHDAY=24,2027-11-24,2027-11-25,https://www.un.org/es/observances/list-days-weeks
+16 Días de Activismo contra la Violencia de Género,FREQ=YEARLY;BYMONTH=11;BYMONTHDAY=25,2027-11-25,2027-12-11,https://www.who.int/campaigns/16-days-of-activism-against-gender-based-violence
+Día Internacional de la Eliminación de la Violencia contra la Mujer,FREQ=YEARLY;BYMONTH=11;BYMONTHDAY=25,2027-11-25,2027-11-26,https://www.un.org/es/observances/list-days-weeks
+Día Nacional para la Eliminación de la Violencia contra la Mujer,FREQ=YEARLY;BYMONTH=11;BYMONTHDAY=25,2027-11-25,2027-11-26,https://www.bcn.cl/leychile/navegar?idNorma=245885
+Día Nacional del Niño y Niña Prematuros,FREQ=YEARLY;BYMONTH=11;BYMONTHDAY=29,2027-11-29,2027-11-30,https://www.bcn.cl/leychile/navegar?idNorma=1035925
+Día Mundial del Sida,FREQ=YEARLY;BYMONTH=12;BYMONTHDAY=1,2027-12-01,2027-12-02,https://www.who.int/campaigns/world-aids-day
+Día Panamericano del Químico Farmacéutico (y Bioquímico),FREQ=YEARLY;BYMONTH=12;BYMONTHDAY=1,2027-12-01,2027-12-02,https://colegiofarmaceutico.cl/ceremonia-del-dia-panamericano-del-quimico-farmaceutico/
+Aniversario de la Organización Panamericana de la Salud,FREQ=YEARLY;BYMONTH=12;BYMONTHDAY=2,2027-12-02,2027-12-03,https://www.paho.org/sites/default/files/2026/01/2026-paho-press-calendar-es.pdf
+Día Internacional de las Personas con Discapacidad,FREQ=YEARLY;BYMONTH=12;BYMONTHDAY=3,2027-12-03,2027-12-04,https://www.un.org/es/observances/list-days-weeks
+Día Nacional de la Discapacidad,FREQ=YEARLY;BYMONTH=12;BYMONTHDAY=3,2027-12-03,2027-12-04,https://www.bcn.cl/leychile/navegar?idNorma=245884
+Día del Médico,FREQ=YEARLY;BYMONTH=12;BYMONTHDAY=3,2027-12-03,2027-12-04,https://www.cnnchile.com/pais/jamas-bajaron-la-guardia-mensaje-izkia-siches-dia-medico_20201203/
+Día del Psicólogo y la Psicóloga,FREQ=YEARLY;BYMONTH=12;BYMONTHDAY=9,2027-12-09,2027-12-10,http://colegiopsicologos.cl/2017/11/09/sobre-el-dia-del-psicologo/
+Día Internacional de la Cobertura Sanitaria Universal,FREQ=YEARLY;BYMONTH=12;BYMONTHDAY=12,2027-12-12,2027-12-13,https://www.un.org/es/observances/list-days-weeks
+Día Nacional contra el Femicidio,FREQ=YEARLY;BYMONTH=12;BYMONTHDAY=19,2027-12-19,2027-12-20,https://www.bcn.cl/leychile/navegar?idNorma=1151443
+Día Internacional de la Preparación ante las Epidemias,FREQ=YEARLY;BYMONTH=12;BYMONTHDAY=27,2027-12-27,2027-12-28,https://www.un.org/es/observances/list-days-weeks

@@ -2923,13 +2923,15 @@ class WelcomeSeam(TeamFoldersSeam):
             upgrade=False,
             restored=False,
         )
+        # The home the last test's account left: the fresh database does not know the account, and occ refuses its name.
+        docker("exec", self.name, "rm", "-rf", f"data/{efemerides.OWNER}")
         self.assertEqual([], efemerides.run(self.context))
         self.person = self.staff(f"--group={teams.STAFF}")
 
     def port(self):
         """The Provisionador's own port, whose commands run in the throwaway Nextcloud."""
         port = Suite.__new__(Suite)
-        port.execute = lambda _, command, stdin="", **__: docker(
+        port.execute = lambda _, command, stdin="", *__, **___: docker(
             "exec", "--interactive", "--user", "www-data", self.name, *command, stdin=stdin,
         )  # fmt: skip
         return port
@@ -3144,17 +3146,21 @@ class WelcomeSeam(TeamFoldersSeam):
             [each["subject"] for each in told if each["app"] == "intravox"],
         )
 
-    def health_days(self, start="", end=""):
-        """What the Efemérides block of «Inicio» shows the staff member, or would between two dates: each day's name with
-        its date."""
-        [block] = [
-            widget
+    def health_link(self):
+        """The one address the Efemérides block of «Inicio» reads."""
+        [[link]] = [
+            widget["externalIcsUrls"]
             for row in self.content("page-inicio")[1]["rows"]
             for widget in row["widgets"]
             if widget["type"] == "calendar"
         ]
+        return link
+
+    def health_days(self, start="", end=""):
+        """What the Efemérides block of «Inicio» shows the staff member, or would between two dates: each day's name with
+        its date."""
         asked = {
-            "externalIcsUrls": json.dumps(block["externalIcsUrls"]),
+            "externalIcsUrls": json.dumps([self.health_link()]),
             "rangeStart": start,
             "rangeEnd": end,
             "limit": 20,
@@ -3196,9 +3202,7 @@ class WelcomeSeam(TeamFoldersSeam):
         self,
     ):
         self.welcome()
-        link = welcome.facts(self.context, welcome.listed(self.context.suite))[
-            "efemerides"
-        ]
+        link = self.health_link()
         jefa = self.staff(f"--group={teams.STAFF}", f"--group={teams.JEFATURAS}")
         shared = f"{efemerides.OWNER}_shared_by_{efemerides.OWNER}"
         braille = f"{shared}/dia-mundial-del-braille.ics"
@@ -3216,22 +3220,31 @@ class WelcomeSeam(TeamFoldersSeam):
         self.context.upgrade = True
         self.assertEqual([], efemerides.run(self.context))
         self.welcome()
-        [again] = [
-            widget["externalIcsUrls"]
-            for row in self.content("page-inicio")[1]["rows"]
-            for widget in row["widgets"]
-            if widget["type"] == "calendar"
-        ]
-        self.assertEqual([link], again)
+        self.assertEqual(link, self.health_link())
         calendar = docker("exec", self.name, "curl", "--silent", "--fail", link)
         self.assertEqual(199, calendar.count("BEGIN:VEVENT"))
         self.assertIn("SUMMARY:Nuestro día del Braille", calendar)
         self.assertNotIn("Día Mundial Sin Tabaco", calendar)
-        refused = docker(
-            "exec", self.name, "curl", "--silent", "--output", "/dev/null", "--write-out", "%{http_code}",
-            "--request", "DELETE", link.replace("?export", "/dia-mundial-del-braille.ics"),
-        )  # fmt: skip
-        self.assertIn(refused, ("401", "403"))
+        # Nextcloud answers 404 to a change at a public link, and the day is still there.
+        for verb, expected in (("DELETE", "404"), ("GET", "200")):
+            answered = docker(
+                "exec", self.name, "curl", "--silent", "--output", "/dev/null", "--write-out", "%{http_code}",
+                "--request", verb, link.replace("?export", "/dia-mundial-del-braille.ics"),
+            )  # fmt: skip
+            self.assertEqual(expected, answered, verb)
+
+    def test_a_run_cut_short_leaves_no_calendar_so_the_next_one_makes_it_whole(self):
+        day = {
+            "id": "dia", "name": "Día", "rrule": "FREQ=YEARLY", "start": "2027-01-04", "end": "2027-01-05",
+            "source": "https://example.org/",
+        }  # fmt: skip
+        calendar = (self.person, "Prueba", teams.JEFATURAS)
+        with self.assertRaises(subprocess.CalledProcessError):
+            self.context.suite.calendar(*calendar, [day, day])  # its second is refused
+        self.assertEqual(
+            {"shared": False, "link": ""}, self.context.suite.calendar(*calendar)
+        )
+        self.assertTrue(self.context.suite.calendar(*calendar, [day])["shared"])
 
 
 FAILED_STEP_AGAIN = "La suite vuelve a intentarlo en su próxima actualización."
