@@ -5,7 +5,8 @@
 # release's bundle, and by «sudo aps-conecta desinstalar», from the mastercontainer's image, each from a copy of its own
 # that it then removes. The page runs from another copy, in the server's memory, as a systemd service that nothing starts
 # again: when it ends, however it ends, its copy goes too. With the page open already, this only prints another link, to the
-# step where it is: an uninstall under way (run.py keeps `removing` meanwhile) goes on by itself.
+# step where it is: an uninstall under way (run.py keeps `removing` meanwhile) goes on by itself or, with something written
+# in that file, waits for an answer.
 set -euo pipefail
 UNIT=aps-uninstall
 FOLDER=/run/$UNIT
@@ -21,7 +22,9 @@ if ! systemctl is-active --quiet "$UNIT.service"; then
     fail "no se pudo abrir la página de desinstalación. No se desinstaló nada."
   fi
 fi
-if [ -e "$FOLDER/removing" ]; then
+if [ -s "$FOLDER/removing" ]; then
+  printf '\n%s\n\n' "La desinstalación está en pausa y espera tu respuesta en el navegador. No apagues el servidor."
+elif [ -e "$FOLDER/removing" ]; then
   printf '\n%s\n\n' "La desinstalación está en curso y sigue sola. No apagues el servidor."
 else
   printf '\n%s\n\n' "Todavía no se elimina nada: las preguntas se responden en el navegador."
