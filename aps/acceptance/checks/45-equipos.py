@@ -26,6 +26,7 @@ sys.path[:0] = [
 ]
 import teams
 from browser import (
+    HOME_APP,
     as_person,
     first_password,
     occ,
@@ -35,9 +36,10 @@ from browser import (
 )
 from steps.passwords import FILE
 from steps.people import ADMINS
-from steps.welcome import APP, GRANTS, MOUNT, SETUP
 
 from deis import fold
+
+INTRANET_GRANTS = {teams.STAFF: teams.MANAGE, ADMINS: teams.MANAGE}
 
 
 def folder_grants():
@@ -76,7 +78,11 @@ wrong += [
 
 held = folder_grants()
 ticked = teams.app_folders(state.get("optional", []))
-for mount, grants in {**teams.folders(declared), **ticked, **GRANTS}.items():
+for mount, grants in {
+    **teams.folders(declared),
+    **ticked,
+    teams.INTRANET: INTRANET_GRANTS,
+}.items():
     wanted = {group: teams.bits(words) for group, words in grants.items()}
     print(f"{mount}: {held.get(mount)}")
     if held.get(mount) != wanted:
@@ -86,11 +92,11 @@ wrong += [
     for mount, _ in teams.APP_FOLDERS.values()
     if mount in held and mount not in ticked
 ]
-occ(" ".join(SETUP))
-again = folder_grants().get(MOUNT)
-print(f"{MOUNT} after IntraVox's setup ran again: {again}")
-if again != held.get(MOUNT):
-    wrong.append(f"IntraVox's setup changed the {MOUNT} grants to {again}")
+occ("intravox:setup --skip-demo")
+again = folder_grants().get(teams.INTRANET)
+print(f"{teams.INTRANET} after IntraVox's setup ran again: {again}")
+if again != held.get(teams.INTRANET):
+    wrong.append(f"IntraVox's setup changed the {teams.INTRANET} grants to {again}")
 
 passwords = provisionador_file(FILE)  # never printed
 accounts = teams.cargo_accounts(declared, centre_type)
@@ -113,7 +119,7 @@ for removed in teams.declare(
     if held_users.get(teams.unit_position(removed)[0]):
         wrong.append(f"the removed unidad {removed['name']} kept its account")
 
-API = f"index.php/apps/{APP}/api"
+API = f"index.php/apps/{HOME_APP}/api"
 jefe = next(
     account["user"]
     for account in accounts
@@ -199,15 +205,15 @@ for what, (method, path, change, expected) in asked.items():
         page = json.loads(body)["uniqueId"]
         if (deleted := ask(person, "DELETE", f"{API}/pages/{page}")[0]) != 200:
             wrong.append(f"{person} deleting the aviso was answered {deleted}, not 200")
-home_file = f"remote.php/dav/files/{jefe}/{quote(MOUNT)}/es/inicio/inicio.json"
+home_file = f"remote.php/dav/files/{jefe}/{quote(teams.INTRANET)}/es/inicio/inicio.json"
 status, content = ask(jefe, "GET", home_file)
 if status == 200:
     status, _ = ask(jefe, "PUT", home_file, content)
 print(f"{jefe} changes «Inicio»: HTTP {status}")
 if status != 204:
     wrong.append(f"{jefe} changing «Inicio» was answered {status}, not 204")
-if occ("config:system:get defaultapp").strip() != APP:
-    wrong.append(f"logins do not land on {APP}")
+if occ("config:system:get defaultapp").strip() != HOME_APP:
+    wrong.append(f"logins do not land on {HOME_APP}")
 if wrong:
     sys.exit("\n".join(wrong))
 print(
