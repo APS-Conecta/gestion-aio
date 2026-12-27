@@ -65,17 +65,39 @@ MIN_BACKUP_GB=5
 REPO_URL=https://github.com/APS-Conecta/gestion-aio
 INSTALL_DIR=/opt/aps-conecta/gestion
 UPGRADING="$INSTALL_DIR/upgrading"  # there from an upgrade's unpacked bundle until its last step is done
+RECORD=/var/lib/aps-conecta/installed  # what this installer added to the server (CONTEXT.md, «Installed record»)
 MASTERCONTAINER=ghcr.io/aps-conecta/gestion-mastercontainer
 WORK_DIR=""
 
 die() { printf '\nError: %s\n' "$*" >&2; exit 1; }
 say() { printf '%s\n' "$*"; }
 
-apt_install() {
+# Puts <name>=<added|present> in the record, whole or not at all if the power fails. Docker's line starts a record: with
+# none, an earlier release installed this server, and nobody can know what it added.
+record() {
+  local name="${1%%=*}"
+  [ "$name" = docker ] || [ -e "$RECORD" ] || return 0
+  mkdir -p "${RECORD%/*}" \
+    && ( umask 077; { grep -vs "^$name=" "$RECORD" || true; echo "$1"; } > "$RECORD.new" ) \
+    && sync "$RECORD.new" && mv "$RECORD.new" "$RECORD"
+}
+
+# Adds a command the server lacks. It is recorded before apt-get brings it, or a rerun after a power cut would find it and
+# take it for the server's own; a failed apt-get that did not bring it takes the line back.
+apt_install() { # <command> <package>...
+  local name=$1
+  shift
   export DEBIAN_FRONTEND=noninteractive
   { apt-get -qq -o DPkg::Lock::Timeout=300 update \
-      && apt-get -qq -o DPkg::Lock::Timeout=300 install -y --no-install-recommends "$@"; } >/dev/null \
-    || die "no se pudo instalar $* con apt-get. Revisa el mensaje anterior y vuelve a ejecutar el instalador."
+      && record "$name=added" \
+      && apt-get -qq -o DPkg::Lock::Timeout=300 install -y --no-install-recommends "$@"; } >/dev/null && return 0
+  command -v "$name" >/dev/null 2>&1 || [ ! -e "$RECORD" ] || sed -i "/^$name=/d" "$RECORD"
+  die "no se pudo instalar $* con apt-get. Revisa el mensaje anterior y vuelve a ejecutar el instalador."
+}
+
+# Whether a release of ours was installed here, or began to be: its bundle or its wizard's state is there.
+held_a_release() {
+  [ -f "$INSTALL_DIR/VERSION" ] || [ -f /var/lib/aps-conecta/provisionador/state.json ]
 }
 
 check_host() {
@@ -170,7 +192,7 @@ install_docker() {
   chmod a+r /etc/apt/keyrings/docker.asc
   printf 'Types: deb\nURIs: https://download.docker.com/linux/%s\nSuites: %s\nComponents: stable\nSigned-By: /etc/apt/keyrings/docker.asc\n' \
     "$distribution" "$suite" > /etc/apt/sources.list.d/docker.sources
-  apt_install docker-ce docker-ce-cli containerd.io
+  apt_install docker docker-ce docker-ce-cli containerd.io
 }
 
 unpack() { # [<a file the bundle's folder carries from the moment it is in place>]
@@ -244,7 +266,7 @@ need_provisionador_tools() {
   if [ "${#missing[@]}" -gt 0 ]; then
     command -v apt-get >/dev/null 2>&1 \
       || die "instala ${missing[*]} con el gestor de paquetes de este sistema y vuelve a ejecutar el instalador."
-    apt_install "${missing[@]}"
+    for c in "${missing[@]}"; do apt_install "$c" "$c"; done
   fi
 }
 
@@ -330,7 +352,7 @@ No se modificó nada."
   fi
   if command -v docker >/dev/null 2>&1; then
     image="$(docker container inspect -f '{{.Config.Image}}' nextcloud-aio-mastercontainer 2>/dev/null || true)"
-    if [ -z "$image" ] && { [ -f "$INSTALL_DIR/VERSION" ] || [ -f /var/lib/aps-conecta/provisionador/state.json ]; } \
+    if [ -z "$image" ] && held_a_release \
         && docker volume inspect nextcloud_aio_mastercontainer >/dev/null 2>&1; then volume=yes; fi
   fi
   if [ -n "$image" ]; then
@@ -347,7 +369,11 @@ No se modificó nada."
   else
     check_host
     fetch_and_verify
-    command -v docker >/dev/null 2>&1 || install_docker
+    if ! command -v docker >/dev/null 2>&1; then
+      install_docker
+    elif ! grep -qs '^docker=' "$RECORD" && ! held_a_release; then
+      record docker=present
+    fi
     unpack
     start_mastercontainer fresh
   fi
