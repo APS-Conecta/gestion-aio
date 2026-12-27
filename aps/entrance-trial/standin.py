@@ -31,7 +31,7 @@ def part(function):
         function()
     except Exception as error:  # noqa: BLE001 the other parts still tell something
         result(False, function.__name__, f"stopped: {type(error).__name__} {error}"[:900])
-        print(machine("sudo docker logs --tail 40 entrance 2>&1; sudo nft list table inet aps_entrance 2>&1 | head -60", check=False))
+        print(machine("sudo docker logs --tail 40 entrance 2>&1; sudo docker exec entrance nft list table inet aps_entrance 2>&1 | head -60", check=False))
     print("::endgroup::", flush=True)
 
 
@@ -59,7 +59,7 @@ def names():
     before = attempt("other.test"), attempt("other.test", port=80)
     result(all(map(other, before)), "before the Entrance, the other program answers", str(before))
     entrance_up()
-    print(machine("sudo docker logs entrance 2>&1 | tail -3; sudo nft list table inet aps_entrance"))
+    print(machine("sudo docker logs entrance 2>&1 | tail -3; sudo docker exec entrance nft list table inet aps_entrance"))
     who("names on 443 and 80, IPv4 and IPv6")
     log = machine("sudo tail -n 400 /srv/trial/other.log | cut -d ' ' -f 1 | sort | uniq -c")
     result(all(a in log for a in ("192.168.77.1", "192.168.77.2", "fd77::1", "fd77::2")), "the other program's log", " ".join(log.split()))
@@ -218,7 +218,7 @@ def removed():
     opened = Slow("other.test")
     time.sleep(3)
     machine("sudo docker stop -t 60 entrance >/dev/null && sudo docker rm entrance >/dev/null")
-    left = do("left")
+    left = do(f"left {ENTRANCE}")
     result(not left, "stopped and removed: nothing left on the machine", left or "no rule, route or port")
     opened.join()
     result(None, "a download open when the Entrance was told to stop", f"{'whole' if opened.sum == truth else 'cut: ' + opened.sum[:90]} after {opened.seconds:.0f} s (8 s to end)")
@@ -268,7 +268,7 @@ def firewalls():
 
 
 def reloads():
-    machine("sudo nft flush ruleset")
+    machine("sudo docker exec entrance nft flush ruleset")
     time.sleep(2)
     got = attempt("suite.test"), attempt("other.test")
     result(other(got[1]) and suite(got[0]), "every rule of the machine wiped (nft flush ruleset)", str(got))
@@ -324,6 +324,6 @@ do(f"suite {CADDY}")
 time.sleep(3)
 for one in (names, inside_the_server, odd_visitors, suite_down, new_version, removed, crashes, freezes, busy, container_and_h3, reloads, speed, firewalls):
     part(one)
-version = machine("docker --version; uname -r; nft --version; sudo iptables --version", check=False).replace("\n", "; ")
+version = machine("docker --version; uname -r; sudo iptables --version", check=False).replace("\n", "; ")
 result(None, "versions", version)
 visitors.finish(f"Stand-in on {system}, Docker {docker}")

@@ -92,7 +92,7 @@ front = Unpaused(NAME, lambda answer: not other(answer), 0.5, path="/status.php"
 if not check("aps/acceptance/uninstall/install.py", 60):
     print(machine("sudo docker ps -a --format '{{.Names}} {{.Status}}'; sudo docker logs --tail 30 nextcloud-aio-caddy 2>&1; sudo docker logs --tail 30 nextcloud-aio-entrance 2>&1", check=False))
     end()
-print(machine("sudo docker ps --format '{{.Names}} {{.Status}} {{.Ports}}'; sudo nft list table inet aps_entrance; sudo ss -Hltnup | awk '{print $1, $5, $7}'"))
+print(machine("sudo docker ps --format '{{.Names}} {{.Status}} {{.Ports}}'; sudo docker exec nextcloud-aio-entrance nft list table inet aps_entrance; sudo ss -Hltnup | awk '{print $1, $5, $7}'"))
 first = min((began for began, _, answer in front.asked if "installed" in answer), default=None)
 late = [(time.strftime("%T", time.gmtime(b)), a) for b, a in front.bad() if first and b > first]
 result(not late, "since the suite first answered, a backup with its stop included, its name never reached the other program", f"{late[:3]}" if late else f"{len(front.asked)} questions")

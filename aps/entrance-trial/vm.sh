@@ -14,8 +14,8 @@ case "$1" in
   almalinux-9) url=https://repo.almalinux.org/almalinux/9/cloud/x86_64/images file=AlmaLinux-9-GenericCloud-latest.x86_64.qcow2 sums=CHECKSUM tool=sha256sum ;;
   *) exit 2 ;;
 esac
-curl -fsSL --retry 5 -o "$work/$file" "$url/$file"
-(cd "$work" && curl -fsSL --retry 5 "$url/$sums" | grep -E "[ *]$file\$" | "$tool" --check --quiet)
+curl -fsSL --retry 5 --retry-all-errors -o "$work/$file" "$url/$file"
+(cd "$work" && curl -fsSL --retry 5 --retry-all-errors "$url/$sums" | grep -E "[ *]$file\$" | "$tool" --check --quiet)
 sudo ip tuntap add dev aps0 mode tap
 sudo ip address add 192.168.77.1/24 dev aps0
 sudo ip address add 192.168.77.2/24 dev aps0

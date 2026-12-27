@@ -7,8 +7,8 @@ set -euo pipefail
 cd "$(git rev-parse --show-toplevel)/aps/entrance-trial"
 build="$1" out="$2" base="https://github.com/$GITHUB_REPOSITORY/releases/download/$1" run="trial-684-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
 mkdir -p "$out/bundle"
-curl -fsSL --retry 5 "$base/gestion-aio-$build.tar.gz" | tar -xzC "$out/bundle"
-curl -fsSL --retry 5 -o "$out/install.sh" "$base/install.sh"
+curl -fsSL --retry 5 --retry-all-errors "$base/gestion-aio-$build.tar.gz" | tar -xzC "$out/bundle"
+curl -fsSL --retry 5 --retry-all-errors -o "$out/install.sh" "$base/install.sh"
 pinned() { grep -m 1 "^ghcr.io/aps-conecta/gestion-$1@" "$out/bundle/images.lock"; }
 push() { # <name> <folder> [<build flags>]: the image's digest
   local tag="ghcr.io/aps-conecta/gestion-$1:$run-$2"
