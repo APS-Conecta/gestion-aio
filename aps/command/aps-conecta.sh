@@ -34,6 +34,7 @@ source /release-before.sh # HISTORY, ROOM_GB and recorded
 source /aps/go-back.sh
 
 say() { printf '%s\n' "$*"; }
+offers_uninstall() { bash /aps/uninstall/offered.sh "${APS_VERSION:-}"; }
 refuse() { printf '%s\n' "$@" "No se cambió nada."; exit 1; }
 
 state_of() { # <container>: "<status> <health>", or "missing"
@@ -409,6 +410,11 @@ case "${1:-}" in
   cuentas) open_to_everyone ;;
   destrabar) free_night ;;
   *)
+    # launcher.sh takes it to the server itself; the one an earlier release left hands it to this container
+    if [ "${1:-}" = desinstalar ] && offers_uninstall; then
+      refuse "Este servidor tiene el comando de una versión anterior, que no desinstala. Para desinstalar, ejecuta:" \
+        "  $INSTALLER -s -- desinstalar"
+    fi
     say "Uso:"
     say "  sudo aps-conecta          revisa la suite y ofrece repararla"
     say "  sudo aps-conecta disco    prepara un disco para las copias de seguridad"
@@ -417,6 +423,7 @@ case "${1:-}" in
     say "  sudo aps-conecta cuentas  abre la suite para todos después de restaurar una copia, sin revisar las cuentas"
     say "  sudo aps-conecta destrabar  corta una copia nocturna que quedó atascada"
     say "  sudo aps-conecta liberar  libera el nombre del establecimiento, para usarlo en otro servidor o retirar este"
+    if offers_uninstall; then say "  sudo aps-conecta desinstalar  quita APS Conecta Gestión de este servidor"; fi
     exit 2
     ;;
 esac

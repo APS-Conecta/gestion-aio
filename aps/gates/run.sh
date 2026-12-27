@@ -27,5 +27,6 @@ python3 -I -B -m unittest discover -s aps/provisionador
 python3 -I -B -m unittest discover -s aps/images/address
 python3 -I -B -m unittest discover -s aps/acceptance
 python3 -I -B -m unittest discover -s aps/command
+python3 -I -B -m unittest discover -s aps/uninstall
 node --test aps/name-service/names.test.mjs aps/images/caddy/maintenance.test.mjs
 echo "gates: green"
