@@ -467,17 +467,17 @@ test('a turn is {"holder": "<name>", "minutes": <n>} and giving it back is {"hol
 	assert.equal((await names.post('/queue', { holder: 'a-run', minutes: 1440 }, as)).status, 200, 'a whole day is the longest turn')
 })
 
-test('five CI turns are held at once, and one more waits for the first to end', async () => {
+test('nine CI turns are held at once, and one more waits for the first to end', async () => {
 	const names = deployment()
-	const holders = ['a-1.1', 'b-2.1', 'c-3.1', 'd-4.1', 'e-5.1']
+	const holders = ['a-1.1', 'b-2.1', ...Array.from({ length: 7 }, (_, n) => `c-${n + 3}.1`)]
 	for (const holder of holders) {
 		assert.equal((await names.queue(holder, 30, TOKEN, 'main')).status, 200, `${holder} holds a turn beside the others`)
 	}
-	const { status, body } = await names.queue('f-6.1', 30, TOKEN, 'main')
-	assert.equal(status, 409, 'the sixth waits')
+	const { status, body } = await names.queue('f-10.1', 30, TOKEN, 'main')
+	assert.equal(status, 409, 'the tenth waits')
 	assert.deepEqual(body, { holder: 'a-1.1', until: 30 * 60_000 }, 'for the turn that ends first')
 	assert.equal((await names.unqueue('b-2.1')).status, 200)
-	assert.equal((await names.queue('f-6.1', 30, TOKEN, 'main')).status, 200, 'a turn given back is the waiter\'s')
+	assert.equal((await names.queue('f-10.1', 30, TOKEN, 'main')).status, 200, 'a turn given back is the waiter\'s')
 	assert.equal((await names.queue('a-1.1', 30, TOKEN, 'main')).status, 200, 'a holder renews its own turn when all are held')
 })
 
@@ -630,8 +630,10 @@ function jobName(workflow, job) {
 
 const VM = jobName('aps-acceptance', 'clean-machine')
 const CERTIFICATE = jobName('aps-release', 'certificate')
-const ACCEPTANCE = `${jobName('aps-release', 'acceptance').replace(/\$\{\{.*/, '')} / ${VM}` // the suite's half, or both
-const NIGHTS = `Clean-machine acceptance${jobName('aps-release', 'acceptance').match(/'( of the .*?)'/)?.[1]} / ${VM}`
+const ACCEPTANCE = `${jobName('aps-release', 'acceptance').replace(/\$\{\{.*/, '')} / ${VM}` // the share with the same name, or all
+const OF_THE = jobName('aps-release', 'acceptance').match(/format\('(.*?)'/)[1]
+const SHARES = JSON.parse(readFileSync(new URL('.github/workflows/aps-release.yml', REPO), 'utf8').match(/share: .*?'(\["acceptance".*?\])'/)[1]).slice(1)
+const shareName = (share) => `Clean-machine acceptance${OF_THE.replace('{0}', share)} / ${VM}`
 const RESTORE = `${jobName('aps-release', 'acceptance-restore')} / ${VM}`
 const OLDER = `${jobName('aps-release', 'acceptance-restore-older')} / ${VM}`
 const [UBUNTU, UNINSTALL] = [...jobName('aps-release', 'acceptance-uninstall').matchAll(/'(\w+ .*?)'/g)].map(([, how]) => `Clean-machine uninstall ${how} / ${VM}`)
@@ -716,7 +718,7 @@ test('a waiter gives back the turn of a job that GitHub says has ended, and gets
 	for (const [name, answer] of [
 		['certificate', says([ACCEPTANCE, 'in_progress'], [CERTIFICATE, 'completed'])],
 		['acceptance', says([RESTORE, 'in_progress'], [ACCEPTANCE, 'completed'])],
-		['nights', says([ACCEPTANCE, 'in_progress'], [NIGHTS, 'completed'])],
+		...SHARES.map((share) => [share, says([ACCEPTANCE, 'in_progress'], [shareName(share), 'completed'])]),
 		['restore', LOST],
 		['restore-older', says([RESTORE, 'in_progress'], [OLDER, 'completed'])],
 		['uninstall', says([UBUNTU, 'in_progress'], [UNINSTALL, 'completed'])],
