@@ -58,6 +58,7 @@
 # what was kept; again.py runs the one command once more, the wizard starts from nothing, and the centre's name, which
 # the uninstall released, is claimed again. On Ubuntu 15-wizard and install.py then take that second installation to
 # «Listo» too, under another centre's name, for again.py has the first one again: the workflow releases both.
+# closed.py runs remove.py and reads meanwhile what the suite's address says to the staff (#655).
 #
 # A check is an executable file aps/acceptance/checks/<NN>-<name>.<sh|py>; NN orders it. It runs on the
 # runner, from the repo root, with:
@@ -366,7 +367,7 @@ if [ -n "$uninstall" ]; then
   one_command "$TAG"
   stage=""
   failed=()
-  for check in aps/acceptance/checks/15-wizard.py aps/acceptance/uninstall/{install,cancel,remove,again}.py; do
+  for check in aps/acceptance/checks/15-wizard.py aps/acceptance/uninstall/{install,cancel,closed,again}.py; do
     check "$check"
     [ "${#failed[@]}" -eq 0 ] || { echo "failed: ${failed[*]}"; exit 1; }
   done
