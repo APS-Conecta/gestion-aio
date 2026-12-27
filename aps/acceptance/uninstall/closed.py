@@ -13,8 +13,7 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(REPO / "aps" / "acceptance"))
-from browser import SHOT_VIEWPORT, chromium, machine, suite_name
-from playwright.sync_api import Error
+from browser import chromium, front_says, machine, suite_name
 
 from command import run
 
@@ -32,22 +31,6 @@ def backing_up():
     return BACKUP in run("sudo docker ps --format '{{.Names}}'")[1].split()
 
 
-def read(browser):
-    """What the front's page says; "" when the suite answers, or nobody does."""
-    context = browser.new_context(locale="es-CL", viewport=SHOT_VIEWPORT)
-    try:
-        page = context.new_page()
-        if "x-aps-maintenance" not in page.goto(suite, timeout=20_000).headers:
-            return ""
-        page.wait_for_selector("main:visible")
-        page.screenshot(path=evidence / "la-suite-se-cerro.png")
-        return page.inner_text("main:visible")
-    except Error:
-        return ""
-    finally:
-        context.close()
-
-
 machine(
     f"sudo docker exec nextcloud-aio-caddy sh -c 'test -L {STATE} && test ! -e {STATE}'"
 )
@@ -58,7 +41,9 @@ with (
 ):
     before = backing_up()
     while removal.poll() is None:
-        text = read(browser)
+        text = front_says(
+            browser, suite, evidence / "la-suite-se-cerro.png", timeout=20_000
+        )
         if (after := backing_up()) and before:
             said.append(text)
         before = after
