@@ -5,10 +5,11 @@
 #   gestion-aio-<tag>.tar.gz          the bundle: VERSION, images.lock (every image the release runs, by digest),
 #                                     services.json, the mastercontainer's start, the bootstrap's committed copy (the
 #                                     Provisionador reads the disk floors there and won't start without it), the
-#                                     Provisionador, the fixed groups it reads (the Suite app's), the DEIS register and
-#                                     the brand;
+#                                     Provisionador, the fixed groups it reads (the Suite app's), the DEIS register, the
+#                                     brand and the uninstall;
 #                                     a test build's also trusted-cacerts/, Let's Encrypt's staging roots, one per file
-#   install.sh                        the stable-name bootstrap, with the tag and bundle checksum filled in
+#   install.sh                        the stable-name bootstrap, with the tag and bundle checksum filled in, and whether it
+#                                     offers the uninstall
 #   gestion-aio-<tag>-install.sh      the same bootstrap under its versioned name
 #   SHA256SUMS                        checksums of the three
 # Usage: package.sh <tag> <mastercontainer image@digest> <nextcloud image@digest> <caddy image@digest>
@@ -45,14 +46,16 @@ esac
 jq -n --arg url "$url" --arg suffix "$suffix" --arg acme_ca "$acme_ca" --argjson test_build "$build" '{$url, $suffix, $acme_ca, $test_build}' > "$stage/services.json"
 
 mkdir -p "$out"
-tar --sort=name --owner=0 --group=0 --numeric-owner --mtime=@0 --exclude='test_*.py' -czf "$out/$bundle" \
+tar --sort=name --owner=0 --group=0 --numeric-owner --mtime=@0 --exclude='test_*.py' --exclude=uninstall/mockup -czf "$out/$bundle" \
   -C "$stage" VERSION images.lock services.json "${trusted[@]}" \
-  -C "$PWD/aps" bootstrap/install.sh bootstrap/mastercontainer.sh command/launcher.sh provisionador deis brand \
+  -C "$PWD/aps" bootstrap/install.sh bootstrap/mastercontainer.sh command/launcher.sh provisionador deis brand uninstall \
   suite/appinfo/info.xml suite/lib/groups.json suite/lib/folders.json
 sha="$(sha256sum "$out/$bundle" | cut -d ' ' -f 1)"
+if aps/uninstall/offered.sh "$tag"; then uninstall=yes; else uninstall=no; fi
 sed -e "s|^RELEASE_TAG=\"\"$|RELEASE_TAG=\"$tag\"|" \
-    -e "s|^BUNDLE_SHA256=\"\"$|BUNDLE_SHA256=\"$sha\"|" aps/bootstrap/install.sh > "$out/install.sh"
-[ "$(grep -cE '^(RELEASE_TAG|BUNDLE_SHA256)="[^"]+"$' "$out/install.sh")" -eq 2 ] \
+    -e "s|^BUNDLE_SHA256=\"\"$|BUNDLE_SHA256=\"$sha\"|" \
+    -e "s|^UNINSTALL=\"\"|UNINSTALL=\"$uninstall\"|" aps/bootstrap/install.sh > "$out/install.sh"
+[ "$(grep -cE '^(RELEASE_TAG|BUNDLE_SHA256|UNINSTALL)="[^"]+"' "$out/install.sh")" -eq 3 ] \
   || { echo "package: install.sh was not filled in" >&2; exit 1; }
 cp "$out/install.sh" "$out/gestion-aio-$tag-install.sh"
 (cd "$out" && sha256sum "$bundle" install.sh "gestion-aio-$tag-install.sh" > SHA256SUMS)
