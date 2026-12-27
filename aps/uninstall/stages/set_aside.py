@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """Sets aside what is kept: it exports the database, moves the staff's files and the backups to the uninstall's folder
 on the disk that holds each, and leaves the backups' key and a note beside them. Nothing is copied and nothing is
-deleted. The step before it, which cannot be taken back, first asks `check` whether it can be done."""
+deleted. When nothing is kept on this server, its folder is in root's home, for the report. The step before it, which
+cannot be taken back, first asks `check` whether it can be done."""
 
 import os
 import stat
@@ -15,7 +16,7 @@ import suite
 
 from .close import DATABASE, SECONDS
 
-NAME = "Apartar los archivos y las copias"
+NAME = "Apartar lo que conservas"
 DUMP = 'pg_dump {} --username "$POSTGRES_USER" "$POSTGRES_DB"'
 # A row of a Nextcloud's database, which AIO looks for in its own export (Containers/postgresql/start.sh).
 MARK = b"Name: oc_appconfig; Type: TABLE; Schema: public; Owner:"
@@ -29,7 +30,7 @@ MISSING = "{} no está donde se dejó, así que no se quitó nada."
 
 def check(work):
     """What is kept and where, in `work.plan`; it raises why something cannot be set aside, a silent database too."""
-    work.plan = keep.plan()
+    work.plan = keep.plan(work.delete)
     if work.plan.database:
         dump = ("bash", "-c", DUMP.format("--schema-only"))
         tables = machine.docker("exec", DATABASE, *dump, failed=SILENT)
@@ -94,6 +95,7 @@ def run(work):
             work.folders.append(made)
         return folders[place]
 
+    folder(plan.home)  # the report's, whatever is kept
     if plan.database:
         work.say("Haciendo una copia de la base de datos.")
         export(work, folder(plan.home) / notes.DATABASE)
@@ -117,7 +119,7 @@ def run(work):
         file = folder(place) / notes.KEY
         write(work, file, f"{keep.key(keep.settings())}\n")
         work.keep(file, "Clave de las copias")
-    for made in folders.values():
+    for made in folders.values() if plan.kept() else ():
         write(work, made / notes.NOTE, notes.note(work, made))
         work.keep(made / notes.NOTE, "Qué es cada cosa")
         made.chmod(0o755)
@@ -127,5 +129,5 @@ def run(work):
         if not kept["path"].exists():
             raise machine.Stop(MISSING.format(kept["path"]))
     work.safe = True
-    for made in folders.values():
+    for made in folders.values() if plan.kept() else ():
         work.say(f"Lo que se conserva quedó en {made}.")

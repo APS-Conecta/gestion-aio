@@ -248,6 +248,12 @@ BORG_RSH = (
     f"-o ConnectTimeout=20 -i {BORG_KEY}"
 )
 BORG_HOME = "nextcloud_aio_backup_cache:/root"  # the home of AIO's borg container, and with it what its SSH knows
+BORG_HOME_HOSTS = "/root/.ssh/known_hosts"  # there
+# The same for a computer known already, to ours or to AIO's: any other is refused. SSH takes each option's first value.
+BORG_RSH_KNOWN = (
+    f'ssh -o StrictHostKeyChecking=yes -o "UserKnownHostsFile={BORG_HOSTS} {BORG_HOME_HOSTS}"'
+    + BORG_RSH.removeprefix("ssh")
+)
 IMAGES = (
     Path(__file__).resolve().parent.parent / "images.lock"
 )  # the bundle's pins, the thin Borg image among them
@@ -1411,22 +1417,24 @@ class Suite:
 
     @staticmethod
     def unmount(disk, point):
-        """Undo `mount` of a disk that had no boot entry: unmounted, its entry gone, and its empty mount point too."""
+        """Undo `mount` of a disk that had no boot entry: unmounted, its entry gone, whatever its options are now, and its
+        empty mount point too. No other line of /etc/fstab changes."""
         failed = UNMOUNT_FAILED.format(disk["device"], point)
         if os.path.ismount(point):
             host("umount", point, failed=failed)
         entries = FSTAB.with_name("fstab.aps-conecta")
         try:
             shutil.copy2(FSTAB, entries)
-            entries.write_text(
-                FSTAB.read_text(encoding="utf-8").replace(boot_entry(disk, point), ""),
-                encoding="utf-8",
-            )
+            own = [f"UUID={disk['id']}".encode(), os.fsencode(point)]
+            lines = FSTAB.read_bytes().splitlines(keepends=True)
+            entries.write_bytes(b"".join(x for x in lines if x.split()[:2] != own))
             os.replace(entries, FSTAB)
         except OSError as error:
             print(f"unmount {point}: {error}", file=sys.stderr)
             raise Unreachable(failed) from error
         host("systemctl", "daemon-reload", failed=failed)
+        if not os.path.isdir(point):
+            return
         host("chattr", "-i", point, failed=failed)
         with contextlib.suppress(OSError):
             os.rmdir(point)
@@ -1701,7 +1709,7 @@ class Suite:
         self.borg(
             "sh",
             "-c",
-            f"install -D -m 600 {BORG_HOSTS} /root/.ssh/known_hosts",
+            f"install -D -m 600 {BORG_HOSTS} {BORG_HOME_HOSTS}",
             failed=failed,
             volumes=(BORG_HOME,),
         )

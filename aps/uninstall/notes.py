@@ -4,10 +4,14 @@
 the page shows too. Neither tells the backups' key nor any password."""
 
 from datetime import datetime
+from urllib.parse import urlsplit
 
 import added
 import before
+import keep
+import machine
 import names
+from stages import delete, release_disks
 
 DATABASE = "base-de-datos.sql"
 KEY = "clave-de-las-copias.txt"
@@ -18,6 +22,31 @@ FREE = "queda libre: otra instalación podrá usarla."
 TAKEN = (
     "quedará ocupada y ninguna instalación podrá usarla, tampoco una nueva de este centro, hasta que APS Conecta la "
     "libere."
+)
+DELETED = {
+    keep.FILES: (
+        "Los archivos del personal y las grabaciones de «IA»",
+        "Eliminados",
+    ),
+    keep.BACKUPS: ("Las copias de seguridad", "Eliminadas"),
+}
+AUTHORIZED = (
+    "La clave SSH de este servidor sigue autorizada en {host}. En ese computador, quita su línea del archivo "
+    "authorized_keys del usuario {user}."
+)
+OTHERS = "Se quedan en {}: la clave de este servidor no las abre."
+# What happens to a disk that the suite mounted.
+HOLDS = "sigue conectado, porque guarda lo que conservas."
+HOLDS_EARLIER = (
+    "sigue conectado, porque guarda lo que se conservó en una desinstalación anterior."
+)
+LET_GO = "se desconecta. No se formatea."
+WENT = "se desconectó. No se formateó: lo demás sigue en él."
+STUCK = "sigue conectado, porque no se pudo eliminar todo lo que tenía."
+STILL = "sigue conectado."
+AWAY = (
+    "no está conectado o no se pudo montar: lo que tenga, también copias de la suite, sigue en él. Este servidor deja "
+    "de buscarlo."
 )
 PACKAGES = "Otros programas que agregó la instalación"
 RESTART = "Al reiniciar el servidor se va también lo que Docker dejó en la red."
@@ -86,14 +115,56 @@ def section(title, *rows, text=""):
     return {"title": title, "text": text, "rows": list(rows)}
 
 
-def disks(told):
-    """A row for each disk that holds what is kept."""
+def disks(told, places, otherwise):
+    """A row for each disk that the suite mounted, `told` with its name: it stays connected if one of the `places` of
+    what is kept is on it, or what an earlier uninstall kept; `otherwise` says what happens to one that does not."""
+    rows = []
+    for disk, name in told:
+        if not disk.mounted:
+            what = AWAY
+        elif any(machine.within(place, disk.folder) for place in places):
+            what = HOLDS
+        elif machine.kept_before(disk):
+            what = HOLDS_EARLIER
+        else:
+            what = otherwise
+        rows.append(before.row("Disco", f"{release_disks.title(name)} {what}"))
+    return rows
+
+
+def disks_after(work):
+    """Those rows once the uninstall ended: one that did not go is among what could not be removed."""
+    stuck = release_disks.stuck(work)
+    still = {disk.point for disk in machine.suite_disks()}
+    rows = []
+    for disk, name in work.disks:
+        otherwise = STILL if disk.point in still else WENT
+        if any(machine.within(folder, disk.folder) for folder in stuck):
+            otherwise = STUCK
+        rows += disks([(disk, name)], work.folders, otherwise)
+    return rows
+
+
+def there(plan):
+    """The section of the backups on another computer: whether they stay, and this server's key, which stays there."""
+    there = urlsplit(plan.remote or plan.gone_remote)
+    stay = f"Siguen en {plan.remote}. " if plan.remote else ""
+    key = AUTHORIZED.format(
+        host=there.hostname, user=there.username or "con que entra la suite"
+    )
+    return section("Copias en otro computador", text=stay + key)
+
+
+def deleted(work):
+    """A row for each kind of data that was deleted whole."""
+    left = delete.left(work)
+    gone = {thing.kind: [] for thing in delete.asked(work)}
+    for thing in delete.asked(work):
+        gone[thing.kind].append(thing.title in left)
     return [
-        before.row(
-            "Disco",
-            f"{disk[0].upper()}{disk[1:]} sigue conectado, porque guarda lo que conservas.",
-        )
-        for disk in dict.fromkeys(told)
+        before.row(*DELETED[kind], "green")
+        for kind, stayed in gone.items()
+        if not any(stayed)
     ]
 
 
@@ -113,6 +184,15 @@ def went(work):
     return rows
 
 
+def place(work, repository):
+    """Where a repository that stays is: its path or, on a disk that was disconnected, its folder on that disk."""
+    still = {disk.point for disk in machine.suite_disks()}
+    for disk, name in work.disks:
+        if disk.point not in still and machine.within(repository, disk.folder):
+            return f"{name}, carpeta {repository.relative_to(disk.folder)}"
+    return str(repository)
+
+
 def staying(work):
     """What the uninstall leaves on the server on purpose."""
     rows = [docker(work.docker)] if work.docker else []
@@ -126,7 +206,11 @@ def staying(work):
     if work.last:
         last = f"Se quita al cerrarse la página: {', '.join(sorted(work.last))}."
         rows.append(before.row("Lo que usa la página de desinstalación", last))
-    rows += disks(work.kept.on(folder) for folder in work.folders)
+    rows += disks_after(work)
+    others = work.plan.others if work.plan else []
+    if others:
+        where = " y en ".join(place(work, repository) for repository in others)
+        rows.append(before.row("Copias de otro servidor", OTHERS.format(where)))
     if work.taken:
         rows.append(
             before.row(f"La dirección {work.address}", f"No se liberó: {TAKEN}")
@@ -150,33 +234,36 @@ def report(work):
             text=f"Carpeta {folder}, en {work.kept.on(folder)}",
         )
         for folder in work.folders
+        if any(thing["path"].parent == folder for thing in work.things)
     ]
-    if work.plan and work.plan.remote:
-        kept.append(
-            section("Copias en otro computador", text=f"Siguen en {work.plan.remote}")
-        )
+    if work.plan and (work.plan.remote or work.plan.gone_remote):
+        kept.append(there(work.plan))
     if not work.safe:
         kept.insert(0, section("Lo que falta", text=f"{work.why} {RUN_AGAIN}"))
     left = [
         before.row(thing, "No se quitó", "failed", why)
         for thing, why in work.left.items()
     ]
-    partly = "Quitados en parte" if work.safe else "No se quitaron"
+    data = delete.left(work)
+    partly = any(thing not in data for thing in work.left)
+    told = "Quitados en parte" if work.safe else "No se quitaron"
     free = work.address and not work.taken
     return {
         "centre": work.centre,
         "when": day(datetime.now(work.zone)),
         "clean": not left,
-        "saved": bool(work.folders),
+        "saved": str(work.folders[0] / REPORT) if work.folders else "",
+        "kept": bool(work.safe and work.things),
         "sections": [
             *kept,
             section(
                 "Lo que se quitó",
                 before.row(
                     "La suite, sus aplicaciones y sus servicios",
-                    partly if left else "Quitados",
-                    "warn" if left else "green",
+                    told if partly else "Quitados",
+                    "warn" if partly else "green",
                 ),
+                *deleted(work),
                 *(
                     [before.row(f"La dirección {work.address}", "Libre", "green")]
                     if free

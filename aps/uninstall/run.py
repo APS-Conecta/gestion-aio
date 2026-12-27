@@ -18,9 +18,11 @@ import notes
 import suite
 from stages import (
     close,
+    delete,
     last_backup,
     look_again,
     release,
+    release_disks,
     remove_added,
     remove_services,
     remove_suite,
@@ -33,7 +35,9 @@ ORDER = (
     last_backup,
     release,
     set_aside,
+    delete,
     remove_suite,
+    release_disks,
     remove_services,
     remove_added,
     look_again,
@@ -74,8 +78,21 @@ class Work:
         )
         self.installed = before.known(machine.installed)
         self.status, self.why, self.ended = RUNNING, "", None
-        self.order = [step for step in ORDER if step is not last_backup or kept.last]
-        self.steps = {step.NAME: "" for step in self.order if step.NAME}
+        self.delete = kept.delete  # what the person asked to delete as it started
+        kept.connect_disks()
+        # as it started: a disk's name goes with its mount
+        self.disks = kept.suite_disks()
+        skipped = {
+            last_backup: not kept.last,
+            delete: not self.delete,
+            release_disks: not self.disks,
+        }
+        self.order = [step for step in ORDER if not skipped.get(step)]
+        # nothing is set aside when both go: the step only makes the report's folder
+        hidden = set_aside if len(self.delete) == 2 else None
+        self.steps = {
+            step.NAME: "" for step in self.order if step.NAME and step is not hidden
+        }
         self.log = []
         self.turn = None  # the process that holds the suite's turn
         self.front = None  # the one that has the suite's front say that it was closed
@@ -87,6 +104,7 @@ class Work:
         self.skipped = set()  # the steps that the person went on without
         self.taken = False  # the address is not released: the person went on without it
         self.plan, self.folders, self.things = None, [], []  # what is kept, and where
+        self.gone_there = False  # whether the backups on another computer are deleted
         self.foreign = []  # images that are not the suite's to remove
         # what the installed record names: why Docker stays, empty once it is gone, and whether nobody else used it; the
         # packages that went, those that go with the page and those that something else needs (added.plan)
@@ -216,7 +234,7 @@ class Work:
         return True
 
     def look(self, name, state):
-        if name:
+        if name in self.steps:
             self.steps[name] = state
 
     def take_back(self, first):
