@@ -1,0 +1,2 @@
+Novedades: «Inicio», los avisos del establecimiento y el menú de la intranet los editan solo las jefaturas. Las demás páginas y los avisos de cada equipo los sigue editando todo el personal.
+Administración: La carpeta «Intranet» usa los permisos avanzados de «Carpetas de equipo». Cada actualización repone los permisos de la suite en sus páginas y conserva los que das a otros grupos y las páginas que cierras al personal. Una página nueva junto a «Inicio» la editan solo las jefaturas y los administradores hasta la próxima actualización.

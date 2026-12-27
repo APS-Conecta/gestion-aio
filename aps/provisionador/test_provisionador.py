@@ -8,6 +8,7 @@ mints links with the real `link` command, as the bootstrap does. No browser, no 
 
 import base64
 import contextlib
+import copy
 import hashlib
 import http.client
 import io
@@ -2570,6 +2571,22 @@ class Upgrade(UpgradeTest):
             self.grants()["Intranet"], {**INTRANET, "cat-clinicos": MANAGE}
         )
 
+    def test_an_upgrade_opens_the_pages_people_added_and_keeps_an_administrators_permissions(
+        self,
+    ):
+        self.installed()
+        [intranet] = [f for f in self.suite.group_folders.values() if f["mount"] == "Intranet"]  # fmt: skip
+        intranet["pages"] |= {"lavado-de-manos", "sumario", "_resources", "images"}
+        rules = intranet["rules"]
+        rules["es/sumario"] = {"all-staff": (1, 0)}  # a page closed to the staff
+        rules["es/Ayuda"]["cat-clinicos"] = READS  # another group's permission
+        expected = {
+            **copy.deepcopy(rules),
+            "es/lavado-de-manos": {"all-staff": CHANGES},
+        }
+        self.upgraded()
+        self.assertEqual(rules, expected)
+
     def test_the_first_upgrade_of_a_server_whose_release_kept_no_record_ends_with_exactly_the_declared_set(
         self,
     ):
@@ -3439,6 +3456,17 @@ RESERVED_CARGOS = (
 MANAGE = 31  # Groupfolders' permission bits to read, write, delete and share
 # The Intranet's groups; IntraVox reaches it as Nextcloud's admin.
 INTRANET = {"all-staff": MANAGE, "admin": MANAGE}
+# Its advanced permissions, as Groupfolders keeps them: the bits a rule sets, here to write, create and delete, and
+# those of them it allows.
+CHANGES, READS = (14, 14), (14, 0)
+RESTRICTED = {"all-staff": READS, "cat-jefaturas": CHANGES, "admin": CHANGES}
+INTRANET_RULES = {
+    "es": RESTRICTED,
+    "es/inicio": RESTRICTED,
+    "es/Avisos/Establecimiento": RESTRICTED,
+    "es/Avisos": {"all-staff": CHANGES},
+    "es/Ayuda": {"all-staff": CHANGES},
+}
 # The group admins an install without teams makes: the positions' cargo accounts.
 POSITION_ADMINS = {
     "director": {"all-staff"},
@@ -3926,6 +3954,60 @@ class Equipos(InstallTest):
                 },
             },
         )
+
+    def test_only_the_jefaturas_edit_inicio_the_establishments_avisos_and_the_menu(
+        self,
+    ):
+        """Every staff member keeps each other page, a team's among them, and the templates are the jefaturas'."""
+        self.claim()
+        self.teams(sectors=["Norte"], programs=[], unidades=[])
+        self.install()
+        self.until("done")
+        folders = self.folders()
+        [team] = [id_ for id_, f in self.suite.group_folders.items() if f["mount"] == "Sectores/Sector Norte"]  # fmt: skip
+        self.assertTrue(folders["Intranet"]["acl"])
+        self.assertEqual(
+            folders["Intranet"]["rules"],
+            {**INTRANET_RULES, f"es/page-equipo-{team}": {"all-staff": CHANGES}},
+        )
+        self.assertFalse(folders["Sectores/Sector Norte"]["acl"])
+
+    def test_the_end_of_install_check_finds_changed_permissions_in_the_intranet_and_reintentar_restores_them(
+        self,
+    ):
+        self.claim()
+        self.suite.answering = False
+        self.install()
+        self.until_checked("Dirección de la suite")
+        held = self.folders()["Intranet"]
+        declared = copy.deepcopy(held["rules"])
+        held["rules"]["es/inicio"]["all-staff"] = CHANGES
+        del held["rules"]["es/Avisos"]
+        self.suite.answering = True
+        status, reason = self.steps(self.until("failed"))[WELCOME_STEP]
+        self.assertEqual(status, "failed")
+        self.assertIn(": es/Avisos, es/inicio.", reason)
+        self.install()
+        self.until("done")
+        self.assertEqual(held["rules"], declared)
+
+    def test_the_end_of_install_check_finds_the_intranet_deleted_and_reintentar_makes_it_again(
+        self,
+    ):
+        self.claim()
+        self.suite.answering = False
+        self.install()
+        self.until_checked("Dirección de la suite")
+        folders = self.suite.group_folders
+        [intranet] = [id_ for id_, f in folders.items() if f["mount"] == "Intranet"]
+        rules = folders.pop(intranet)["rules"]
+        self.suite.answering = True
+        status, reason = self.steps(self.until("failed"))[WELCOME_STEP]
+        self.assertEqual(status, "failed")
+        self.assertIn("Faltan estas carpetas de equipo: Intranet.", reason)
+        self.install()
+        self.until("done")
+        self.assertEqual(self.folders()["Intranet"]["rules"], rules)
 
     def test_a_site_command_that_fails_keeps_listo_away_and_reintentar_runs_it_again(
         self,

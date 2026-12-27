@@ -39,7 +39,7 @@ import store
 sys.path.insert(0, str(SUITE.parent / "provisionador"))
 import teams
 from steps import welcome
-from suite import OCC
+from suite import OCC, SUBFOLDERS
 
 import brand
 
@@ -2872,6 +2872,11 @@ OLD_PAGES = {
 }
 
 
+# What a staff member edits in the intranet, and what a jefatura does.
+STAFF_EDITS = {"Ayuda", "a Team page", "an aviso in SOME"}
+EDITS = {*STAFF_EDITS, "Inicio", "the menu", "an aviso in Establecimiento"}
+
+
 class WelcomeSeam(TeamFoldersSeam):
     """The install's welcome step against the IntraVox release aps/pins.json pins: what its site command makes of the
     facts the step hands it, on a new server and on one v1.4.0 installed."""
@@ -2896,16 +2901,23 @@ class WelcomeSeam(TeamFoldersSeam):
         docker("exec", cls.name, "chown", "-R", "www-data", "custom_apps/intravox")
 
     def setUp(self):
-        """What the steps before the welcome step leave: the staff's group, each declared team's folder and the apps."""
+        """What the steps before the welcome step leave: the groups it grants, each declared team's folder and the
+        apps."""
         super().setUp()
         self.put(LOCALE)
         self.occ("group:add", teams.STAFF)
+        self.occ("group:add", teams.JEFATURAS)
         self.occ("app:enable", "intravox")
         declared = teams.declare(["Norte"], ["Cardiovascular"], ["SOME", "Farmacia"])
         for team in declared:
             self.occ("groupfolders:create", team["folder"])
         self.context = SimpleNamespace(
-            suite=SimpleNamespace(occ=self.occ_with_input),
+            suite=SimpleNamespace(
+                occ=self.occ_with_input,
+                subfolders=lambda *args: self.sh(
+                    SUBFOLDERS, *map(str, args)
+                ).splitlines(),
+            ),
             centre={
                 "name": "Centro de Salud Familiar Los Castaños",
                 "comuna": "Santiago",
@@ -2920,9 +2932,13 @@ class WelcomeSeam(TeamFoldersSeam):
 
     def occ_with_input(self, *args, stdin=""):
         """occ as the Provisionador's port runs it (its `OCC`)."""
+        return self.sh(OCC, *args, stdin=stdin)
+
+    def sh(self, script, *args, stdin=""):
+        """What a script of the Provisionador's port prints, run as the port runs it."""
         return docker(
             "exec", "--interactive", "--user", "www-data", self.name,
-            "sh", "-c", OCC, "sh", *args, stdin=stdin,
+            "sh", "-c", script, "sh", *args, stdin=stdin,
         )  # fmt: skip
 
     def welcome(self):
@@ -2948,16 +2964,61 @@ class WelcomeSeam(TeamFoldersSeam):
         self.occ("groupfolders:scan", intranet)
         self.occ("intravox:reindex")
 
-    def intranet(self, path, body=None, verb="PUT"):
-        """What IntraVox answers the staff member at `path`, to a change when `body` is given."""
+    def answer(self, person, path, body=None, verb="PUT"):
+        """The status and body IntraVox answers `person` at `path`, to a change when `body` is given."""
         change = () if body is None else (
             "--request", verb, "--header", "Content-Type: application/json", "--data", json.dumps(body),
         )  # fmt: skip
-        status, answer = self.curl(
-            self.person, f"{INTRAVOX}/{path}", "--header", "OCS-APIRequest: true", *change,
+        return self.curl(
+            person, f"{INTRAVOX}/{path}", "--header", "OCS-APIRequest: true", *change,
         )  # fmt: skip
+
+    def intranet(self, path, body=None, verb="PUT"):
+        """What IntraVox answers the staff member, who may do what they ask."""
+        status, answer = self.answer(self.person, path, body, verb)
         self.assertIn(status, (200, 201), answer)
         return json.loads(answer)
+
+    def edits(self, person):
+        """What `person` may change in the intranet, by trying each: save the menu and each page as it is, and post an
+        aviso in each folder."""
+        [some] = [
+            page
+            for page, title in self.pages().items()
+            if title == "SOME" and page.startswith("page-equipo-")
+        ]
+        tries = {
+            "the menu": ("navigation", self.intranet("navigation")["navigation"], "POST"),
+            **{
+                name: (f"pages/{page}", self.intranet(f"pages/{page}"), "PUT")
+                for name, page in (
+                    ("Inicio", "page-inicio"), ("Ayuda", "page-ayuda"), ("a Team page", some),
+                )
+            },
+            **{
+                f"an aviso in {folder}": (
+                    "pages",
+                    {
+                        "id": f"aviso-{secrets.token_hex(4)}",
+                        "title": "Aviso de prueba",
+                        "layout": {"columns": 1, "rows": [{"columns": 1, "widgets": [HEADING]}]},
+                        "parentPath": f"es/Avisos/{folder}",
+                    },
+                    "POST",
+                )
+                for folder in ("SOME", "Establecimiento")
+            },
+        }  # fmt: skip
+        found = {name: self.answer(person, *asked) for name, asked in tries.items()}
+        for name, (status, answer) in found.items():
+            self.assertIn(status, (200, 201, 403), f"{name}: {answer}")
+        return {name for name, (status, _) in found.items() if status != 403}
+
+    def permit(self, path, group, *words):
+        """An administrator's change in the Intranet's advanced permissions."""
+        self.occ(
+            "groupfolders:permissions", self.folder_id("Intranet"), f"--group={group}", "--", path, *words,
+        )  # fmt: skip
 
     def pages(self):
         """Each page's title by its id."""
@@ -3007,6 +3068,41 @@ class WelcomeSeam(TeamFoldersSeam):
         self.assertIn("Del establecimiento", self.headings("page-inicio"))
         self.assert_teams_in(self.site_menu())
 
+    def test_only_a_jefatura_or_an_administrator_edits_inicio_the_menu_and_the_establishments_avisos(
+        self,
+    ):
+        self.welcome()
+        self.assertEqual(STAFF_EDITS, self.edits(self.person))
+        for group in (teams.JEFATURAS, "admin"):
+            with self.subTest(group):
+                person = self.staff(f"--group={teams.STAFF}", f"--group={group}")
+                self.assertEqual(EDITS, self.edits(person))
+
+    def test_the_check_names_the_folders_whose_permissions_changed_and_the_step_restores_them(
+        self,
+    ):
+        self.welcome()
+        self.permit("es/inicio", teams.STAFF, "+write", "+create", "+delete")
+        self.permit("es/Avisos", teams.STAFF, "clear")
+        [wrong] = welcome.check(self.context)
+        self.assertIn(": es/Avisos, es/inicio.", wrong)
+        self.welcome()
+        self.assertEqual(STAFF_EDITS, self.edits(self.person))
+        self.occ(
+            "groupfolders:permissions", self.folder_id("Intranet"), "--disable"
+        )  # an administrator turned the advanced permissions off
+        self.assertEqual(EDITS, self.edits(self.person))
+        self.assertNotEqual([], welcome.check(self.context))
+        self.welcome()
+        self.assertEqual(STAFF_EDITS, self.edits(self.person))
+
+    def test_an_upgrade_keeps_a_page_an_administrator_closed_to_the_staff_closed(self):
+        self.welcome()
+        self.permit("es/Ayuda", teams.STAFF, "-read")
+        self.context.upgrade = True
+        self.welcome()
+        self.assertNotIn("page-ayuda", self.pages())
+
     def test_an_upgrade_replaces_an_untouched_inicio_and_keeps_a_persons_page_and_menu_entry(
         self,
     ):
@@ -3033,6 +3129,7 @@ class WelcomeSeam(TeamFoldersSeam):
                     menu[:2],
                 )
                 self.assert_teams_in(menu)
+                self.intranet(f"pages/{own}", self.intranet(f"pages/{own}"))
 
     def test_an_upgrade_keeps_an_inicio_a_person_edited_and_tells_the_administrators(
         self,

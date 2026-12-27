@@ -6,8 +6,9 @@ changed in them; the step writes no page itself. Nextcloud's Dashboard, a second
 and voice, is off, so «Inicio» is the only one; without IntraVox, Nextcloud lands on Files. IntraVox keeps its pages in
 the group folder Intranet, which grants every staff member what teams.SHARED declares, and no other group but
 Nextcloud's administrators, as whom IntraVox's setup and occ reach the folder, and what an upgrade keeps of the grants
-administrators added after «Listo» (`steps.kept`), but for IntraVox's own groups; IntraVox follows those grants, so
-every staff member edits the pages."""
+administrators added after «Listo» (`steps.kept`), but for IntraVox's own groups. Groupfolders' advanced permissions
+narrow those grants, and IntraVox follows both: the menu, «Inicio» and the establishment's avisos are the Jefaturas' and
+the administrators' to edit, and every staff member edits the other pages (`rules_wanted`)."""
 
 import json
 
@@ -39,7 +40,22 @@ WRONG = (
     "Estas carpetas de equipo no tienen los permisos declarados: {}. Presiona «Reintentar»; si vuelve a ocurrir, "
     "contacta a APS Conecta."
 )
+LOOSE = (
+    "Estas carpetas de la intranet no tienen los permisos avanzados declarados: {}. Presiona «Reintentar»; si vuelve a "
+    "ocurrir, contacta a APS Conecta."
+)
 GRANTS = {MOUNT: {**teams.SHARED, ADMINS: teams.MANAGE}}
+SITE_ROOT = "es"  # the Intranet's folder with the pages and the menu, as IntraVox's site command names it
+# Its folders whose content only the Jefaturas and the administrators, who adopt a new «Inicio», change.
+RESTRICTED = (SITE_ROOT, f"{SITE_ROOT}/inicio", f"{SITE_ROOT}/Avisos/Establecimiento")
+READ = teams.bits(("read",))
+CHANGE = teams.bits(("write", "delete"))  # to write, create and delete
+# The two advanced permissions the step sets, as Groupfolders lists one: the bits it sets and those of them it allows.
+ALLOW, DENY = (CHANGE, CHANGE), (CHANGE, 0)
+WORDS = {
+    ALLOW: ("+write", "+create", "+delete"),
+    DENY: ("-write", "-create", "-delete"),
+}  # each as occ takes it
 KIND = "intranet_grants"  # in the record: the groups the step granted permissions in the Intranet
 # IntraVox's own groups, which the suite never uses. IntraVox's first setup grants them the Intranet; the step takes
 # back their grants whoever gave them, so an upgrade never keeps them as an administrator's.
@@ -62,10 +78,14 @@ CATEGORIES = [
 
 
 def listed(suite):
-    """Each group folder by its mount point: its id and each group's permissions."""
+    """Each group folder by its mount point: its id, each group's permissions and whether it has advanced ones."""
     found = json.loads(suite.occ("groupfolders:list", "--output=json"))
     return {
-        f["mountPoint"]: {"id": f["id"], "groups": f.get("groups_list") or {}}
+        f["mountPoint"]: {
+            "id": f["id"],
+            "groups": f.get("groups_list") or {},
+            "acl": f["acl"],
+        }
         for f in (found.values() if isinstance(found, dict) else found)
     }
 
@@ -112,9 +132,80 @@ def grant(context, held):
             )
 
 
+def rules_held(suite, folder):
+    """Each group's advanced permissions in the Intranet, `folder` as `listed` answers it, by path; none while they are
+    off."""
+    if not folder["acl"]:
+        return {}
+    found = json.loads(
+        suite.occ("groupfolders:permissions", str(folder["id"]), "--output=json")
+    )
+    return {
+        path: {
+            rule["mapping"]["id"]: (rule["mask"], rule["permissions"])
+            for rule in rules
+            if rule["mapping"]["type"] == "group"
+        }
+        for path, rules in (found.items() if isinstance(found, dict) else ())
+    }
+
+
+def rules_wanted(suite, folder, held):
+    """The advanced permissions the step wants in the Intranet, by path and group: every staff member changes each page
+    folder right below SITE_ROOT, and only the Jefaturas and the administrators the RESTRICTED ones. IntraVox's own
+    folders there, which hold no page, stay as SITE_ROOT; so does a page of `held` (as `rules_held` answers it) that an
+    administrator closed to the staff, who would read it again."""
+    pages = [
+        f"{SITE_ROOT}/{name}"
+        for name in suite.subfolders(folder["id"], SITE_ROOT)
+        if name not in ("images", "files") and not name.startswith("_")
+    ]
+    closed = {
+        path
+        for path, rules in held.items()
+        for sets, allows in [rules.get(teams.STAFF, ALLOW)]
+        if sets & ~allows & READ
+    }
+    return {
+        **{path: {teams.STAFF: ALLOW} for path in pages if path not in closed},
+        **{
+            path: {teams.STAFF: DENY, teams.JEFATURAS: ALLOW, ADMINS: ALLOW}
+            for path in RESTRICTED
+        },
+    }
+
+
+def rules_missing(suite, folder):
+    """Each advanced permission the step wants (`rules_wanted`) and the Intranet does not have, as (path, group, rule).
+    The pages' come first, so no staff member loses one while SITE_ROOT closes."""
+    held = rules_held(suite, folder)
+    return [
+        (path, group, rule)
+        for path, rules in rules_wanted(suite, folder, held).items()
+        for group, rule in rules.items()
+        if held.get(path, {}).get(group) != rule
+    ]
+
+
+def restrict(suite, folder):
+    """Give the Intranet the advanced permissions it misses; those an administrator gave any other group stay."""
+    if not folder["acl"]:
+        suite.occ("groupfolders:permissions", str(folder["id"]), "--enable")
+        folder = {**folder, "acl": True}
+    for path, group, rule in rules_missing(suite, folder):
+        suite.occ(
+            "groupfolders:permissions",
+            str(folder["id"]),
+            f"--group={group}",
+            "--",
+            path,
+            *WORDS[rule],
+        )
+
+
 def reasons(context):
     """What differs between the Intranet the step wants and Groupfolders, as Spanish reasons: the folder is missing, or
-    has other grants (`wanted`)."""
+    has other grants (`wanted`) or advanced permissions (`rules_missing`)."""
     held = listed(context.suite)
     target = wanted(context, held)
     missing = [mount for mount in GRANTS if mount not in held]
@@ -123,10 +214,15 @@ def reasons(context):
         for mount in GRANTS
         if mount in held and held[mount]["groups"] != target[mount]
     ]
+    loose = sorted(
+        {path for path, *_ in rules_missing(context.suite, held[MOUNT])}
+        if MOUNT in held
+        else ()
+    )
     return [
-        reason.format(", ".join(mounts))
-        for reason, mounts in ((MISSING, missing), (WRONG, wrong))
-        if mounts
+        reason.format(", ".join(folders))
+        for reason, folders in ((MISSING, missing), (WRONG, wrong), (LOOSE, loose))
+        if folders
     ]
 
 
@@ -171,6 +267,7 @@ def run(context):
         return reasons(context)
     grant(context, held)
     suite.occ(*SITE, stdin=json.dumps(facts(context, held)))
+    restrict(suite, held[MOUNT])
     return steps.record(context, KIND, GRANTS, check(context))
 
 
