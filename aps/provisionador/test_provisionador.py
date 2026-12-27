@@ -575,9 +575,34 @@ class PublishCommand(unittest.TestCase):
                 self.assertEqual(provisionador.main(["publish"]), 1)
 
 
+# `provisionador.py release` in a session of its own, whose terminal is the one named, or none, over the fake suite port:
+# it prints what the port holds afterwards. Nothing may run on the host.
+AT_A_TERMINAL = """
+import json, os, sys
+paths, state, claim, terminal, outage = json.loads(sys.argv[1])
+sys.path[:0] = paths
+import provisionador
+from suite import FakeSuite, Unreachable
+if terminal:
+    os.open(terminal, os.O_RDWR)  # a session's first terminal becomes its own
+suite = FakeSuite()
+suite.credential = claim
+def unreachable():
+    raise Unreachable
+if outage:
+    suite.free = unreachable
+provisionador.subprocess.run = None
+provisionador.Suite = lambda services: suite
+code = provisionador.main(["release", "--state", state])
+print(json.dumps([suite.credential, suite.freed]))
+sys.exit(code)
+"""
+
+
 class ReleaseCommand(unittest.TestCase):
-    """provisionador.py release: the machine's own name, freed by its claim's credential (#214) — refused while
-    an install runs, plain when no claim is held, and running nothing on the host once freed."""
+    """provisionador.py release: the machine's own name, freed by its claim's credential (#214) once the person at the
+    terminal says so (#247) — refused while an install runs or without a terminal, plain when no claim is held, and
+    running nothing on the host once freed."""
 
     CLAIM: ClassVar[dict] = {
         "name": "cesfam-prueba.gestion.apsconecta.cl",
@@ -614,26 +639,70 @@ class ReleaseCommand(unittest.TestCase):
             any("no tiene un nombre reclamado" in str(c) for c in said.call_args_list)
         )
 
-    def test_frees_the_name_and_runs_nothing_on_the_host(self):
-        self.suite.credential = self.CLAIM
-        with self.stop() as run, mock.patch("provisionador.print") as said:
-            self.assertEqual(provisionador.release(self.state, self.suite), 0)
-        run.assert_not_called()
-        self.assertIsNone(self.suite.credential)
-        self.assertEqual(self.suite.freed, ["999009"])
-        self.assertTrue(any("Se liberó" in str(c) for c in said.call_args_list))
+    def release(self, typed, outage=False):
+        """The exit code, what the terminal showed, what was printed, and the claim and the freed codes afterwards, on an
+        installed server whose person `typed` this, or that has no terminal (None)."""
+        with self.state.change() as s:
+            s.update(closed=True, install={"listo": True, "steps": {}})
+        terminal = shown = ""
+        if typed is not None:
+            person, held = os.openpty()
+            self.addCleanup(os.close, person)
+            terminal = os.ttyname(held)
+            os.write(person, typed.encode())
+        given = [sys.path, str(self.state.dir), self.CLAIM, terminal, outage]
+        r = subprocess.run(
+            [sys.executable, "-I", "-B", "-c", AT_A_TERMINAL, json.dumps(given)],
+            input="s\n",  # what a pipe feeds it is no answer
+            capture_output=True,
+            check=False,
+            encoding="utf-8",
+            env={"PYTHONIOENCODING": "utf-8"},
+            start_new_session=True,
+            timeout=60,
+        )
+        if typed is not None:
+            os.close(held)
+            with contextlib.suppress(OSError):  # the end of a terminal nobody holds
+                while part := os.read(person, 4096):
+                    shown += part.decode()
+        *said, after = r.stdout.splitlines() or [r.stderr]
+        return r.returncode, shown, "\n".join([*said, r.stderr]), *json.loads(after)
+
+    def test_a_yes_at_the_terminal_frees_the_name_and_runs_nothing_on_the_host(self):
+        code, shown, said, claim, freed = self.release("s\n")
+        self.assertEqual((code, claim, freed), (0, None, ["999009"]), said)
+        self.assertIn(
+            "¿Liberar el nombre cesfam-prueba.gestion.apsconecta.cl? La dirección dejará de responder y su "
+            "certificado no se renovará. (s/N)",
+            shown,
+        )
+        self.assertIn("Se liberó el nombre de cesfam-prueba", said)
+
+    def test_anything_but_a_yes_frees_nothing(self):
+        for typed in (
+            "\n",
+            "n\n",
+            "no\n",
+            "sin\n",
+            "x\n",
+            "\x04",
+        ):  # the last one closes it
+            with self.subTest(typed=typed):
+                code, shown, said, claim, freed = self.release(typed)
+                self.assertEqual((code, claim, freed), (1, self.CLAIM, []), said)
+                self.assertIn("¿Liberar el nombre", shown)
+                self.assertIn("No se liberó el nombre.", said)
+
+    def test_without_a_terminal_it_refuses_and_frees_nothing(self):
+        code, _shown, said, claim, freed = self.release(None)
+        self.assertEqual((code, claim, freed), (1, self.CLAIM, []), said)
+        self.assertIn("No se liberó el nombre: hay que confirmarlo", said)
 
     def test_an_outage_of_the_name_service_is_reported_and_keeps_the_claim(self):
-        self.suite.credential = self.CLAIM
-        with (
-            mock.patch.object(
-                self.suite, "free", side_effect=provisionador.Unreachable
-            ),
-            self.stop() as run,
-        ):
-            self.assertEqual(provisionador.release(self.state, self.suite), 1)
-        run.assert_not_called()
-        self.assertEqual(self.suite.credential, self.CLAIM)
+        code, _shown, said, claim, _freed = self.release("s\n", outage=True)
+        self.assertEqual((code, claim), (1, self.CLAIM), said)
+        self.assertIn(suite.UNREACHABLE, said)
 
 
 NAME = "cesfam-los-castanos.gestion.apsconecta.cl"
