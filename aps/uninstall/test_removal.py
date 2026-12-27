@@ -1,7 +1,8 @@
 # SPDX-FileCopyrightText: 2026 APS Conecta
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """The uninstall itself, through the page's HTTP API (seam 4): over a fake Docker that keeps what a server's keeps, a fake
-systemctl and folders of the test's own. Another program's container, volume, network and image are there all along."""
+systemctl, a name service that answers what each test says and folders of the test's own. Another program's container,
+volume, network and image are there all along."""
 
 import json
 import os
@@ -10,6 +11,7 @@ import sys
 import tempfile
 import threading
 import time
+import urllib.error
 from pathlib import Path
 from unittest import mock
 
@@ -22,6 +24,8 @@ import names
 import run
 import suite
 import test_uninstall
+from stages import set_aside
+from test_suite import Answer, refusal
 from test_uninstall import NAME, Noon, PageTest
 
 import uninstall
@@ -32,9 +36,13 @@ OLLAMA = names.PINNED_IMAGES["ollama/ollama"][0]
 FOLDER = "aps-conecta/conservado-2026-12-27-cesfam-los-aromos"
 REMOTE = "ssh://aps@10.0.0.9:22/copias"
 DISK = keep.disk  # the real one, which setUp replaces
+TABLES = "-- Name: oc_appconfig; Type: TABLE; Schema: public; Owner: oc_nextcloud"
+RELEASE = "Liberar la dirección"
+RETRY, GO_ON = "Reintentar", "Seguir sin liberarla"
+CANCEL = "Cancelar y volver a abrir la suite"
 OURS = "ghcr.io/aps-conecta/gestion-"
 # Docker, as far as the uninstall asks it, over `docker.json`; every call is recorded, and `stuck` names what it refuses
-# to remove, or `start`. `docker exec` runs the mastercontainer's script for real, over the repo's suite-back.sh.
+# to remove, or `start`; `tables` is what the database answers of its tables alone. `docker exec` runs the mastercontainer's script for real, over the repo's suite-back.sh.
 DOCKER = r"""#!/usr/bin/env python3
 import json, os, sys
 here, args = "@HERE@", sys.argv[1:]
@@ -105,7 +113,7 @@ elif verb == "exec":
     if "nextcloud-aio-database" in args:
         if held["containers"]["nextcloud-aio-database"][1] != "running":
             refuse("the container is not running")
-        print(held["dump"])
+        print(held["tables" if "--schema-only" in last else "dump"])
     else:
         script = last.replace("/mnt/docker-aio-config", f"{here}/volume").replace("/suite-back.sh", f"{here}/suite-back.sh")
         os.execvp("bash", ["bash", "-c", script])
@@ -173,7 +181,8 @@ class Removal(PageTest):
                 "ollama/ollama:latest": ["b2" * 32, "sha256:08"],
             },
             "files": str(self.files),
-            "dump": "-- Name: oc_appconfig; Type: TABLE; Schema: public; Owner: oc_nextcloud",
+            "tables": TABLES,
+            "dump": TABLES,
             "stuck": [],
         }
         for path, text in (
@@ -199,6 +208,10 @@ class Removal(PageTest):
         (self.dir / "docker/volumes/nextcloud_aio_mastercontainer/_data").symlink_to(
             self.dir / "volume"
         )
+        claim = {"name": NAME, "username": "999009", "password": "SECRET"}
+        self.write("claim.json", json.dumps(claim))
+        self.names = lambda: None  # why the name service does not release the name
+        self.asked = []  # what it was asked
         self.configure()
         self.mount("/", self.disk)
         self.write("calls", "")
@@ -228,9 +241,16 @@ class Removal(PageTest):
             ),
             mock.patch.object(suite, "MOUNTS", str(self.dir / "mnt")),
             mock.patch.object(suite, "FILES_FOLDER", state / "files-folder"),
+            mock.patch("suite.urllib.request.urlopen", self.name_service),
         ):
             patch.start()
             self.addCleanup(patch.stop)
+
+    def name_service(self, request, **_):
+        self.asked.append(request)
+        if refused := self.names():
+            raise refused
+        return Answer({"name": NAME})
 
     def configure(self, **changes):
         settings = {
@@ -272,7 +292,7 @@ class Removal(PageTest):
         until = time.monotonic() + 60
         while time.monotonic() < until:
             shown = self.browser.get("/api/progress")[1]
-            if shown["status"] != "running":
+            if shown["status"] not in ("running", "returning"):
                 self.assertEqual(shown["status"], status, shown)
                 return shown
             time.sleep(0.05)
@@ -281,6 +301,9 @@ class Removal(PageTest):
     def remove(self):
         self.assertEqual(self.begin(), (200, {"ok": True}))
         return self.ended()
+
+    def answer(self, given):
+        return self.browser.request("POST", "/api/answer", {"answer": given})[0]
 
     def report(self):
         status, report = self.browser.get("/api/report")
@@ -383,7 +406,14 @@ class Uninstalls(Removal):
         self.assertNotIn("nextcloud-aio-database", calls[at[0]])
         self.assertEqual(
             [step.__name__.split(".")[1] for step in run.ORDER],
-            ["close", "set_aside", "remove_suite", "remove_services", "look_again"],
+            [
+                "close",
+                "release",
+                "set_aside",
+                "remove_suite",
+                "remove_services",
+                "look_again",
+            ],
         )
 
     def test_a_part_that_cannot_be_removed_is_in_the_report_and_the_rest_goes_on(self):
@@ -393,6 +423,7 @@ class Uninstalls(Removal):
         self.assertEqual(
             {step["label"]: step["state"] for step in shown["steps"]},
             {
+                RELEASE: "green",
                 "Apartar los archivos y las copias": "green",
                 "Quitar la suite": "failed",
                 "Quitar los servicios y las carpetas": "green",
@@ -609,7 +640,7 @@ class Uninstalls(Removal):
         real = machine.docker
 
         def docker(*command, **named):
-            if command[:2] == ("volume", "ls") and self.app.work.removing:
+            if command[:2] == ("volume", "ls") and self.app.work.final:
                 self.write("silent", "")
             return real(*command, **named)
 
@@ -654,23 +685,29 @@ class NothingIsRemoved(Removal):
         self.assertIn(why, shown["why"])
         self.assertIn("vuelve a quedar como estaba", shown["why"])
         self.assert_nothing_changed(before)
+        self.assertEqual(self.asked, [])  # nor was the address released
         self.assertEqual(self.browser.get("/api/state")[1]["step"], "progress")
         self.assert_the_turn_is_free()
         return shown
+
+    def without_a_name(self):
+        """The server's name was released before, so nothing of the uninstall is for good until it removes something."""
+        (self.dir / "claim.json").unlink()
+        self.write("wizard.json", json.dumps({"address": {"name": NAME}}))
 
     def assert_the_turn_is_free(self):
         free = ["flock", "-n", self.dir / "suite-back.sh", "true"]
         self.assertEqual(subprocess.run(free, check=False).returncode, 0)
 
     def test_a_database_that_does_not_answer(self):
-        self.held["dump"] = "pg_dump: error"
+        self.held["tables"] = "pg_dump: error"
         self.save()
         self.assert_stops("La base de datos no responde")
         self.assertTrue([c for c in self.calls() if c.startswith("docker start")])
 
     def test_a_service_that_was_starting_starts_again_without_waiting_for_it(self):
         self.write("state-aps-model.service", "activating")
-        self.held["dump"] = "pg_dump: error"
+        self.held["tables"] = "pg_dump: error"
         self.save()
         self.assertIn(run.BACK, self.assert_stops("La base de datos no")["why"])
         self.assertIn("systemctl start --no-block aps-model.service", self.calls())
@@ -680,7 +717,7 @@ class NothingIsRemoved(Removal):
         self.assert_stops("No se pudo saber si aps-model.service está en marcha.")
 
     def test_a_change_that_cannot_be_taken_back_is_told_and_the_rest_goes_back(self):
-        self.held |= {"dump": "pg_dump: error", "stuck": ["start"]}
+        self.held |= {"tables": "pg_dump: error", "stuck": ["start"]}
         self.save()
         self.begin()
         why = self.ended("stopped")["why"]
@@ -702,6 +739,7 @@ class NothingIsRemoved(Removal):
             moved.append(target)
             return real(source, target)
 
+        self.without_a_name()
         with mock.patch.object(os, "rename", rename):
             shown = self.assert_stops(
                 "El servidor no pudo hacerlo. Revisa el registro con: journalctl -u aps-uninstall."
@@ -734,10 +772,12 @@ class NothingIsRemoved(Removal):
             file.write_text(text)
             file.chmod(0o644)
 
+        self.without_a_name()
         with mock.patch.object(suite, "write_root_only", write):
             self.assert_stops("no quedó cerrado para los otros usuarios")
 
     def test_something_kept_that_is_gone_before_the_first_removal(self):
+        self.without_a_name()
         copy = self.disk / FOLDER / "base-de-datos.sql"
         with mock.patch.object(os, "sync", copy.unlink):
             self.assert_stops(f"{copy} no está donde se dejó")
@@ -783,6 +823,276 @@ class NothingIsRemoved(Removal):
         self.assertFalse([c for c in self.calls() if c.startswith("docker stop")])
 
 
+class Address(Removal):
+    """The centre's name is released once the suite is closed, before anything is moved."""
+
+    DOWN = staticmethod(lambda: urllib.error.URLError("no route"))
+
+    def pause(self):
+        """An uninstall that waits because the name service does not answer."""
+        self.names = self.DOWN
+        self.before = self.everything()
+        self.assertEqual(self.begin()[0], 200)
+        return self.ended("paused")
+
+    def step(self, label, state):
+        return {"label": label, "state": state}
+
+    def test_it_is_released_with_its_credential_before_anything_is_moved(self):
+        seen = []
+        self.names = lambda: seen.append((self.everything(), self.docker()))
+        before = self.everything()
+        shown = self.remove()
+        [request], [(files, docker)] = self.asked, seen
+        self.assertEqual(request.full_url, "https://nombres.example/release")
+        self.assertEqual(json.loads(request.data), {"code": "999009"})
+        self.assertEqual(request.get_header("X-api-key"), "SECRET")
+        self.assertEqual(files, before)
+        self.assertEqual(docker["containers"]["nextcloud-aio-caddy"][1], "exited")
+        self.assertEqual(docker["volumes"], self.held["volumes"])
+        self.assertIn(
+            "Se liberó el nombre de CESFAM Los Aromos.",
+            [line["text"] for line in shown["log"]],
+        )
+        report = self.report()["file"]
+        self.assertIn(f"- La dirección {NAME}: Libre", report)
+        for text in (report, (self.disk / FOLDER / "LEEME.txt").read_text()):
+            self.assertNotIn("pide a APS Conecta", text)
+
+    def test_a_credential_that_the_name_service_does_not_know_goes_on(self):
+        self.names = lambda: refusal(401)
+        self.assertEqual(self.remove()["steps"][0], self.step(RELEASE, "green"))
+        self.assertEqual(len(self.asked), 1)
+        self.assertIn(f"- La dirección {NAME}: Libre", self.report()["file"])
+        self.assertFalse((self.dir / "claim.json").exists())
+
+    def test_a_server_without_a_name_goes_on(self):
+        (self.dir / "claim.json").unlink()
+        self.assertEqual(self.remove()["steps"][0], self.step(RELEASE, "green"))
+        self.assertEqual(self.asked, [])
+        self.assertNotIn("La dirección", self.report()["file"])
+
+    def test_with_the_name_service_down_it_waits_with_nothing_moved(self):
+        shown = self.pause()
+        self.assertEqual(
+            shown["steps"][:2],
+            [
+                self.step(RELEASE, "failed"),
+                self.step("Apartar los archivos y las copias", ""),
+            ],
+        )
+        self.assertEqual(
+            shown["question"],
+            {
+                "step": RELEASE,
+                "why": "El servicio de nombres de APS Conecta no responde. Revisa la conexión a internet del servidor.",
+                "title": "Si sigues sin liberarla",
+                "text": f"{NAME} quedará ocupada y ninguna instalación podrá usarla, tampoco una nueva de este "
+                "centro, hasta que APS Conecta la libere.",
+                "answers": [RETRY, GO_ON, CANCEL],
+            },
+        )
+        self.assertEqual(self.everything(), self.before)
+        self.assertEqual(self.docker()["volumes"], self.held["volumes"])
+        self.assertEqual(
+            self.docker()["containers"]["nextcloud-aio-caddy"][1], "exited"
+        )
+        self.assertFalse([c for c in self.calls() if " rm " in c or "disable" in c])
+
+    def test_a_refusal_of_the_name_service_is_told_as_it_is(self):
+        self.names = lambda: refusal(403)
+        self.begin()
+        note = self.ended("paused")["question"]["why"]
+        self.assertIn("rechazó la solicitud (HTTP 403)", note)
+
+    def test_a_server_that_does_not_tell_its_name_service_waits_too(self):
+        (self.dir / "services.json").unlink()
+        self.begin()
+        note = self.ended("paused")["question"]["why"]
+        self.assertEqual(note, run.UNEXPECTED)
+
+    def test_retrying_asks_again_until_it_is_released(self):
+        self.pause()
+        self.assertEqual(self.answer(RETRY), 200)
+        self.assertEqual(self.ended("paused")["steps"][0]["state"], "failed")
+        self.assertEqual(len(self.asked), 2)
+        self.names = lambda: None
+        self.assertEqual(self.answer(RETRY), 200)
+        self.assertEqual(self.ended()["steps"][0], self.step(RELEASE, "green"))
+        self.assertIn(f"- La dirección {NAME}: Libre", self.report()["file"])
+
+    def test_going_on_without_it_leaves_it_taken_and_the_report_says_so(self):
+        self.pause()
+        self.assertEqual(self.answer(GO_ON), 200)
+        self.assertEqual(self.ended()["steps"][0], self.step(RELEASE, "failed"))
+        self.assertEqual(len(self.asked), 1)
+        report = self.report()["file"]
+        self.assertIn(
+            f"- La dirección {NAME}: No se liberó: quedará ocupada y ninguna instalación podrá usarla",
+            report,
+        )
+        self.assertNotIn("Libre", report)
+        for text in (report, (self.disk / FOLDER / "LEEME.txt").read_text()):
+            self.assertIn("Antes, pide a APS Conecta que libere la dirección.", text)
+        self.assertFalse((self.dir / "claim.json").exists())
+
+    def test_cancelling_opens_the_suite_again_and_keeps_its_address(self):
+        self.pause()
+        self.assertEqual(self.answer(CANCEL), 200)
+        why = self.ended("stopped")["why"]
+        self.assertEqual(why, f"Cancelaste la desinstalación. {run.BACK}")
+        self.assert_nothing_changed(self.before)
+        self.assertTrue((self.dir / "claim.json").exists())
+        self.assertIn("systemctl start --no-block aps-model.service", self.calls())
+        free = ["flock", "-n", self.dir / "suite-back.sh", "true"]
+        self.assertEqual(subprocess.run(free, check=False).returncode, 0)
+        self.names = lambda: None
+        self.remove()  # and the person may start again
+
+    def test_while_a_cancelled_uninstall_opens_the_suite_the_page_says_so(self):
+        go, real = threading.Event(), machine.docker
+
+        def docker(*command, **named):
+            if command[0] == "start":
+                go.wait(60)
+            return real(*command, **named)
+
+        with mock.patch.object(machine, "docker", docker):
+            self.pause()
+            self.answer(CANCEL)
+            shown = self.browser.get("/api/progress")[1]
+            until = time.monotonic() + 30
+            while shown["status"] == "running" and time.monotonic() < until:
+                shown = self.browser.get("/api/progress")[1]
+            self.assertEqual((shown["status"], shown["question"]), ("returning", None))
+            go.set()
+            self.ended("stopped")
+
+    def test_going_on_and_then_failing_before_the_first_removal_puts_all_back(self):
+        self.pause()
+        self.write("docker.json", json.dumps({**self.docker(), "dump": "error"}))
+        self.answer(GO_ON)
+        self.assertIn(run.BACK, self.ended("stopped")["why"])
+        self.assertEqual(self.everything(), self.before)
+        self.assertTrue((self.dir / "claim.json").exists())
+
+    def test_only_an_answer_of_the_question_is_taken_and_only_once(self):
+        self.browser = self.person()
+        self.assertEqual(self.answer(RETRY), 409)
+        self.pause()
+        for given in ("Seguir", None, [RETRY]):
+            self.assertEqual(self.answer(given), 409)
+        self.names = lambda: None
+        self.assertEqual(self.answer(RETRY), 200)
+        self.assertEqual(self.answer(CANCEL), 409)
+        self.ended()
+
+    def test_a_closed_page_or_half_an_hour_alone_neither_goes_on_nor_ends_it(self):
+        with mock.patch.object(uninstall, "IDLE", 1):
+            self.start()
+            self.pause()
+            self.assertTrue((self.dir / "removing").read_text())
+            self.thread.join(4)  # nobody asks for four times the page's idle time
+            self.assertTrue(self.thread.is_alive())
+            self.browser = self.person()  # with the link that the same command gives
+            self.assertEqual(self.browser.get("/api/state")[1]["step"], "progress")
+            shown = self.browser.get("/api/progress")[1]
+            self.assertEqual(shown["question"]["answers"], [RETRY, GO_ON, CANCEL])
+            leave = self.browser.request("POST", "/api/leave", {})
+            self.assertEqual(leave[0], 409)
+            self.assertEqual(self.begin()[0], 409)
+            self.assertEqual(len(self.asked), 1)
+            self.answer(CANCEL)
+            self.ended("stopped")
+            self.browser.request("POST", "/api/leave", {})
+            self.thread.join(20)
+
+    def test_once_it_is_released_nothing_offers_to_cancel(self):
+        go, inside = threading.Event(), threading.Event()
+
+        def wait(work):
+            inside.set()
+            go.wait(60)
+            raise machine.Stop("No hay espacio.")
+
+        with mock.patch.object(set_aside, "run", wait):
+            self.begin()
+            self.assertTrue(inside.wait(60))
+            shown = self.browser.get("/api/progress")[1]
+            self.assertEqual((shown["status"], shown["question"]), ("running", None))
+            self.assertEqual(self.answer(CANCEL), 409)
+            self.assertEqual(self.browser.request("POST", "/api/leave", {})[0], 409)
+            go.set()
+            self.ended()
+        self.assertFalse(self.report()["clean"])
+
+    def test_what_cannot_be_set_aside_after_the_release_is_told_and_nothing_is_removed(
+        self,
+    ):
+        real, moved = os.rename, []
+
+        def rename(source, target):
+            moved.append(target)
+            if len(moved) == 2:
+                raise OSError(28, "No space left on device")
+            return real(source, target)
+
+        held = {"centre": {"name": "CESFAM Los Aromos"}, "address": {"name": NAME}}
+        self.write("wizard.json", json.dumps(held))
+        before = self.everything()
+        with mock.patch.object(os, "rename", rename):
+            shown = self.remove()
+        self.assertEqual(
+            [step["state"] for step in shown["steps"]],
+            ["green", "failed", "failed", "failed", "green"],
+        )
+        self.assertEqual(self.everything(), before)
+        self.assertFalse((self.dir / "claim.json").exists())
+        self.assertFalse([c for c in self.calls() if " rm " in c or "disable" in c])
+        left = self.docker()
+        self.assertEqual(left["volumes"], self.held["volumes"])
+        self.assertEqual(left["containers"]["nextcloud-aio-caddy"][1], "exited")
+        report = self.report()
+        self.assertFalse(report["clean"])
+        self.assertFalse(report["saved"])
+        for text in (
+            "Los archivos y las copias siguen donde estaban, y no se quitó nada",
+            f"- La dirección {NAME}: Libre",
+            "- La suite, sus aplicaciones y sus servicios: No se quitaron",
+            f"nextcloud_aio_database: No se quitó\n  {machine.UNSAFE}",
+        ):
+            self.assertIn(text, report["file"])
+        self.assertNotIn("Restaurar una copia", report["file"])
+        # the next time the command is run
+        self.start()
+        self.remove()
+        self.assertTrue(self.report()["clean"])
+        self.assertTrue((self.disk / FOLDER / "archivos/.ncdata").exists())
+
+    def test_what_does_not_go_back_after_the_release_is_told_with_its_place(self):
+        real = os.rename
+
+        def rename(source, target):
+            if source == self.backups / "borg" or "conservado" in str(source):
+                raise OSError(5, "Input/output error")
+            return real(source, target)
+
+        with mock.patch.object(os, "rename", rename):
+            self.remove()
+        report = self.report()
+        self.assertIn("no volvió a su lugar", report["file"])
+        self.assertIn(f"Carpeta {self.disk / FOLDER}", report["file"])
+        self.assertIn("- Archivos del personal", report["file"])
+        self.assertTrue((self.disk / FOLDER / "archivos/.ncdata").exists())
+        self.assertTrue((self.disk / FOLDER / "informe.txt").exists())
+        self.assertFalse([c for c in self.calls() if " rm " in c or "disable" in c])
+
+    def test_neither_the_pause_nor_the_journal_tells_the_credential(self):
+        with mock.patch("sys.stdout") as out, mock.patch("sys.stderr") as err:
+            shown = self.pause()
+        self.assertNotIn("SECRET", f"{shown} {out.mock_calls} {err.mock_calls}")
+
+
 class Shown(Removal):
     """The page's four steps after «Antes de empezar»."""
 
@@ -807,7 +1117,10 @@ class Shown(Removal):
         self.assertIn(
             f"carpeta {self.dir}/srv/{FOLDER}/copias", rows["Copias de seguridad"]
         )
-        self.assertIn(f"{NAME} quedará ocupada", rows["Dirección"])
+        self.assertEqual(
+            rows["Dirección"],
+            f"{NAME} queda libre: otra instalación podrá usarla.",
+        )
         self.assertEqual(rows["Docker"], "Se queda: ya estaba en este servidor.")
         self.assertIn("ST4000VN006 (sdb) sigue conectado", rows["Disco"])
 
@@ -834,14 +1147,14 @@ class Shown(Removal):
             },
         )
 
-    def test_the_report_says_that_docker_and_the_address_stay(self):
+    def test_the_report_says_that_docker_stays_and_the_address_is_free(self):
         self.remove()
         report = self.report()
         self.assertTrue(report["clean"])
         for text in (
             "- Docker: Se queda: ya estaba en este servidor.",
             "- Otros programas: Se quedan: qrencode.",
-            f"- La dirección {NAME}: No se liberó: quedará ocupada y ninguna instalación podrá usarla",
+            f"- La dirección {NAME}: Libre",
             f"Carpeta {self.disk}/{FOLDER}, en el disco ST4000VN006 (sdb)",
         ):
             self.assertIn(text, report["file"])

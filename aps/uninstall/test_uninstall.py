@@ -83,7 +83,10 @@ class PageTest(unittest.TestCase):
         self.write("backup-exit", "0\n")
         self.write("status", '{"installed":true,"maintenance":false}')
         self.write("names", '{"error":"Ruta desconocida."}')
-        self.write("services.json", '{"url":"https://nombres.example"}')
+        self.write(
+            "services.json",
+            '{"url":"https://nombres.example","suffix":"gestion.apsconecta.cl"}',
+        )
         self.write("claim.json", json.dumps({"name": NAME, "credential": "SECRET"}))
         self.write("wizard.json", '{"centre":{"name":"CESFAM Los Aromos"}}')
         self.write(
@@ -178,13 +181,10 @@ class Before(PageTest):
     def test_what_goes_and_what_stays_is_what_the_uninstall_does(self):
         text = self.person().get("/before.html")[1].decode()
         goes, stays = text.split("<h2>No se toca</h2>")
-        for word in ("Docker", "dirección"):
-            self.assertNotIn(word, goes)
+        self.assertNotIn("Docker", goes)
         self.assertIn("Docker: se queda en este servidor", stays)
-        self.assertIn(
-            "La dirección del centro: queda ocupada hasta que APS Conecta la libere",
-            stays,
-        )
+        self.assertIn("La dirección del centro, que queda libre", goes)
+        self.assertNotIn("dirección", stays)
 
     def test_a_suite_that_does_not_answer(self):
         self.write("status", "")
@@ -461,6 +461,10 @@ class Opened(unittest.TestCase):
         _code, out, _calls = self.open()
         self.assertIn("La desinstalación está en curso", out)
         self.assertNotIn("Todavía no se elimina nada", out)
+        (self.folder / "removing").write_text("pausa")
+        _code, out, _calls = self.open()
+        self.assertIn("La desinstalación está en pausa", out)
+        self.assertNotIn("sigue sola", out)
 
     def test_a_page_that_cannot_start_leaves_nothing(self):
         (self.dir / "refused").touch()
