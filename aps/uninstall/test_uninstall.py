@@ -155,6 +155,10 @@ class PageTest(unittest.TestCase):
         }
         return rows, answer["broken"]
 
+    def assert_the_turn_is_free(self):
+        free = ["flock", "-n", self.dir / "suite-back.sh", "true"]
+        self.assertEqual(subprocess.run(free, check=False).returncode, 0)
+
 
 class Before(PageTest):
     """«Antes de empezar»."""
@@ -299,8 +303,7 @@ class Before(PageTest):
     def test_a_holder_that_ended_is_no_task_and_the_turn_is_given_back(self):
         self.write("volume/data/suite-holder", "la reparación")
         self.assertEqual(self.facts()[0]["Tareas en curso"][0], "Ninguna")
-        free = ["flock", "-n", self.dir / "suite-back.sh", "true"]
-        self.assertEqual(subprocess.run(free, check=False).returncode, 0)
+        self.assert_the_turn_is_free()
 
     def test_the_other_tasks(self):
         self.write("volume/data/daily_backup_running", "")

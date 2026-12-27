@@ -313,6 +313,9 @@ class Removal(PageTest):
     def assert_nothing_changed(self, before):
         self.assertEqual(self.docker(), self.held)
         self.assertEqual(self.everything(), before)
+        self.assert_nothing_removed()
+
+    def assert_nothing_removed(self):
         self.assertFalse([c for c in self.calls() if " rm " in c or "disable" in c])
 
     def everything(self):
@@ -696,10 +699,6 @@ class NothingIsRemoved(Removal):
         (self.dir / "claim.json").unlink()
         self.write("wizard.json", json.dumps({"address": {"name": NAME}}))
 
-    def assert_the_turn_is_free(self):
-        free = ["flock", "-n", self.dir / "suite-back.sh", "true"]
-        self.assertEqual(subprocess.run(free, check=False).returncode, 0)
-
     def test_a_database_that_does_not_answer(self):
         self.held["tables"] = "pg_dump: error"
         self.save()
@@ -898,7 +897,7 @@ class Address(Removal):
         self.assertEqual(
             self.docker()["containers"]["nextcloud-aio-caddy"][1], "exited"
         )
-        self.assertFalse([c for c in self.calls() if " rm " in c or "disable" in c])
+        self.assert_nothing_removed()
 
     def test_a_refusal_of_the_name_service_is_told_as_it_is(self):
         self.names = lambda: refusal(403)
@@ -945,8 +944,7 @@ class Address(Removal):
         self.assert_nothing_changed(self.before)
         self.assertTrue((self.dir / "claim.json").exists())
         self.assertIn("systemctl start --no-block aps-model.service", self.calls())
-        free = ["flock", "-n", self.dir / "suite-back.sh", "true"]
-        self.assertEqual(subprocess.run(free, check=False).returncode, 0)
+        self.assert_the_turn_is_free()
         self.names = lambda: None
         self.remove()  # and the person may start again
 
@@ -1066,7 +1064,7 @@ class Address(Removal):
         )
         self.assertEqual(self.everything(), before)
         self.assertFalse((self.dir / "claim.json").exists())
-        self.assertFalse([c for c in self.calls() if " rm " in c or "disable" in c])
+        self.assert_nothing_removed()
         left = self.docker()
         self.assertEqual(left["volumes"], self.held["volumes"])
         self.assertEqual(left["containers"]["nextcloud-aio-caddy"][1], "exited")
@@ -1104,7 +1102,7 @@ class Address(Removal):
         self.assertNotIn("Copia de la base de datos", report["file"])
         self.assertTrue((self.disk / FOLDER / "archivos/.ncdata").exists())
         self.assertTrue((self.disk / FOLDER / "informe.txt").exists())
-        self.assertFalse([c for c in self.calls() if " rm " in c or "disable" in c])
+        self.assert_nothing_removed()
 
     def test_neither_the_pause_nor_the_journal_tells_the_credential(self):
         with mock.patch("sys.stdout") as out, mock.patch("sys.stderr") as err:
