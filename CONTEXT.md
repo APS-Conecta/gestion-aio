@@ -183,14 +183,6 @@ only root reads, LEEME.txt, which says what each thing is, and the report, infor
 and files and backups on different disks get a folder on each. No installation looks there.
 _Avoid_: backup, for only what is in `copias` is one.
 
-**Installed record** (registro de lo instalado):
-What the one command added to the server and whether Docker was there, for whoever removes the suite. It is
-`/var/lib/aps-conecta/installed`, which only root reads, with one `<name>=<state>` per line. `docker=added`: the one
-command installed Docker, from Docker's own packages; `docker=present`: Docker was there. `python3=added`,
-`openssl=added` and `qrencode=added` name each other package it added; one that was there has no line. Each line is
-written just before its package is installed, and taken back if that fails; an Upgrade and a rerun keep it. A server
-without the file was installed by a release that kept no record, and nobody can know what that one added.
-
 **Safety copy** (copia hecha antes de volver):
 What the Repair command saves of the suite's data as a failed Upgrade left it, just before it goes back, beside the
 nights' backups and under a name of its own (`…-before-going-back`), so neither AIO nor the wizard offers it. The server
@@ -445,9 +437,15 @@ program's administers no group.
 The group «Cargos» holds exactly the cargo accounts.
 
 **Service account** (cuenta de servicio):
-An account no person holds: «IA»'s own (`ia-lectura`) and its Recordings account (`ia-grabaciones`), where «IA» made
-them. The group «Cuentas de servicio» holds exactly the service accounts the server has. Neither it nor «Cargos»
-grants a folder, an app or a role.
+An account no person holds: the owner of «Efemérides Salud» (`efemerides-salud`), and «IA»'s own (`ia-lectura`) and its
+Recordings account (`ia-grabaciones`), where «IA» made them. The group «Cuentas de servicio» holds exactly the service
+accounts the server has. Neither it nor «Cargos» grants a folder, an app or a role.
+
+**Efemérides Salud**:
+The calendar of health days, each repeating every year with its source (`aps/provisionador/efemerides.csv`). A service
+account owns it, the group Jefaturas edits it, and «Inicio» reads its next days at its public read-only link, so the
+Jefaturas alone have it in their Calendario. The install writes the days once: an upgrade keeps what the Jefaturas
+changed or erased.
 
 **Jefe/a de Unidad**:
 The cargo of every declared unidad's jefatura but SOME's and Farmacia's, held by its cargo account (`jefe.dental`,

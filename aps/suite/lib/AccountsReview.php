@@ -20,8 +20,8 @@ use OCP\IUserManager;
  */
 class AccountsReview {
 	private const FOLDER = '/aps-accounts-review';
-	/** The accounts «IA» keeps for itself, which nobody signs in with (aps/provisionador/teams.py, SERVICE_USERS). */
-	private const SERVICE = ['ia-lectura', 'ia-grabaciones'];
+	/** The service accounts, which nobody signs in with (aps/provisionador/teams.py, SERVICE_USERS). */
+	private const SERVICE = ['ia-lectura', 'ia-grabaciones', 'efemerides-salud'];
 
 	public function __construct(
 		private IConfig $config,
