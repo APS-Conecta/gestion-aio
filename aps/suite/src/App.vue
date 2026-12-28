@@ -12,6 +12,7 @@
 	<ComponentsSection ref="components" @changed="$refs.history.load()" />
 	<AppsSection />
 	<HistorySection ref="history" />
+	<UninstallSection />
 </template>
 
 <script>
@@ -22,11 +23,12 @@ import BackupSection from './BackupSection.vue'
 import ComponentsSection from './ComponentsSection.vue'
 import HistorySection from './HistorySection.vue'
 import NightWindowSection from './NightWindowSection.vue'
+import UninstallSection from './UninstallSection.vue'
 import UpdatesSection from './UpdatesSection.vue'
 
 export default {
 	name: 'App',
-	components: { AccountsSection, AppsSection, BackupSection, ComponentsSection, HistorySection, NightWindowSection, UpdatesSection },
+	components: { AccountsSection, AppsSection, BackupSection, ComponentsSection, HistorySection, NightWindowSection, UninstallSection, UpdatesSection },
 	data() {
 		return { review: loadState('aps_suite', 'review') }
 	},

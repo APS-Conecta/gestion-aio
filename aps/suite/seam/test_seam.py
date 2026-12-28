@@ -4452,6 +4452,103 @@ class BackupSeam(PlacePage):
         self.open_place().get_by_text("No se pudo leer dónde se guardan").wait_for()
 
 
+class UninstallSeam(PlacePage):
+    """«Desinstalar la suite»: the page tells how it is done on the server, and does nothing itself."""
+
+    in_santiago = BackupSeam.in_santiago
+    NAME = "Desinstalar la suite"
+    # The browser gives a page its clipboard at an https address alone, as each centre's is and this container's is not,
+    # where Nextcloud puts one of its own.
+    CLIPBOARD = """Object.defineProperty(navigator, "clipboard", {value: {
+        writeText: async (text) => { if (%s) { throw new Error("refused") } window.copied = text },
+    }})"""
+
+    def open_steps(self, refuses="false"):
+        """The place, with a browser's clipboard that takes what it is given, or `refuses`, and the steps its last
+        section opens."""
+        page = self.open_place()
+        page.add_init_script(self.CLIPBOARD % refuses)
+        page.reload()
+        page.get_by_role("button", name=self.NAME).click()
+        steps = page.get_by_role("dialog", name=self.NAME)
+        steps.wait_for()
+        return page, steps
+
+    def test_the_last_section_shows_the_steps_and_copies_the_command_and_changes_nothing(
+        self,
+    ):
+        self.in_santiago()
+        with self.stand_in():
+            page, steps = self.open_steps()
+            sent = []
+            page.on("request", lambda request: sent.append(request))
+            for size in ({"width": 1280, "height": 900}, {"width": 390, "height": 844}):
+                with self.subTest(size["width"]):
+                    page.set_viewport_size(size)
+                    page.reload()
+                    page.get_by_text(NO_HISTORY).wait_for()
+                    titles = page.locator("#aps-suite h2").all_inner_texts()
+                    self.assertEqual(self.NAME, titles[-1])
+                    self.assert_fits(page)
+                    sent.clear()
+                    page.get_by_role("button", name=self.NAME).click()
+                    expect(steps.get_by_role("listitem")).to_contain_text(
+                        [
+                            "Avisa al personal.",
+                            "sudo aps-conecta desinstalar",
+                            "Abre el enlace que aparece.",
+                        ]
+                    )
+                    expect(steps).to_contain_text(
+                        "Última copia de seguridad: 26 de diciembre de 2026, 3:00, sin errores."
+                    )
+                    self.assert_fits(page)
+                    steps.get_by_role("button", name="Copiar el comando").click()
+                    steps.get_by_role("button", name="Comando copiado").wait_for()
+                    self.assertEqual(
+                        "sudo aps-conecta desinstalar", page.evaluate("window.copied")
+                    )
+                    steps.get_by_text("Cerrar", exact=True).click()
+                    expect(steps).to_have_count(0)
+                    asked = [
+                        (request.method, request.url.partition("/apps/")[2])
+                        for request in sent
+                        if "/apps/user_status/" not in request.url  # Nextcloud's own
+                    ]
+                    self.assertIn(("GET", "aps_suite/api/v1/backup"), asked)
+                    self.assertEqual({"GET"}, {method for method, _ in asked})
+            self.assertEqual([], self.changes())
+        self.assertEqual([], self.history())
+
+    def test_a_backup_that_failed_or_is_missing_or_cannot_be_read_is_told(self):
+        self.in_santiago()
+        for last, said in (
+            (
+                {"at": 1798264812, "failed": True},
+                "La última copia de seguridad falló. La última que resultó bien es del 26 de diciembre de 2026, 3:00.",
+            ),
+            (
+                {"at": None, "failed": True},
+                "La última copia de seguridad falló. Todavía no hay copias que hayan resultado bien.",
+            ),
+            ({"at": None, "failed": False}, "Todavía no hay copias de seguridad."),
+        ):
+            with self.subTest(said), self.stand_in(last_backup=last):
+                _page, steps = self.open_steps()
+                steps.get_by_text(said).wait_for()
+        _page, steps = self.open_steps()  # AIO does not answer
+        steps.get_by_text("No se pudo leer la última copia de seguridad.").wait_for()
+        expect(steps).to_contain_text("sudo aps-conecta desinstalar")
+
+    def test_a_browser_that_does_not_copy_leaves_the_command_to_the_person(self):
+        with self.stand_in():
+            _page, steps = self.open_steps(refuses="true")
+            copy = steps.get_by_role("button", name="Copiar el comando")
+            copy.click()
+            steps.get_by_text("El navegador no copió el comando.").wait_for()
+            expect(copy).to_be_visible()
+
+
 class SearchAndAddressSeam(Seam):
     """The warnings about the file search and the server's address. The engine's stand-in answers AIO's own health check."""
 
