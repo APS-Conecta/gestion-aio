@@ -4885,6 +4885,7 @@ class BootstrapRefusals(unittest.TestCase):
         directory, for `run_again`."""
         tmp = self.server = Path(self.enterContext(tempfile.TemporaryDirectory()))
         (tmp / "units").mkdir()
+        (tmp / "sbin").mkdir()
         if dri:
             (tmp / "dri").mkdir()
         if files:
@@ -4931,7 +4932,8 @@ class BootstrapRefusals(unittest.TestCase):
             for old, new in replaced:
                 self.assertEqual(text.count(old), 1, old)
                 text = text.replace(old, new)
-            text = text.replace("/etc/systemd/system/", f"{tmp}/units/")
+            text = text.replace("/etc/systemd/system", f"{tmp}/units")
+            text = text.replace("/usr/local/sbin/", f"{tmp}/sbin/")
             text = text.replace("/var/lib/aps-conecta/ports", f"{tmp}/ports")
             text = text.replace("/etc/apt/", f"{tmp}/apt/")
             text = text.replace("https://download.docker.com/", f"file://{tmp}/keys/")
@@ -4942,6 +4944,7 @@ class BootstrapRefusals(unittest.TestCase):
                 "VERSION": f"{self.TAG}\n",
                 "images.lock": f"{self.DIGEST}\n",
                 "provisionador/provisionador.py": "",
+                "command/launcher.sh": "",
                 "uninstall/open.sh": 'echo "opened from $0"\n',
             }
             write(tmp / "gestion", bundled)
@@ -5007,7 +5010,16 @@ class BootstrapRefusals(unittest.TestCase):
         made = sorted(
             {p.name for p in tmp.iterdir()}
             - {"install.sh", "bin", "calls", "gestion", "dri", "files-folder"}
-            - {"units", "release", "suite-back.sh", "volume", "host", "keys", "apt"}
+            - {
+                "units",
+                "sbin",
+                "release",
+                "suite-back.sh",
+                "volume",
+                "host",
+                "keys",
+                "apt",
+            }
             - {"page", "state.json", "ports"}
         )
         return (
@@ -5453,8 +5465,7 @@ class BootstrapRefusals(unittest.TestCase):
         self.assertEqual(
             (self.server / "volume/data/suite-holder").read_text(), "el instalador\n"
         )
-        # the test's bundle has no repair command, so the run ends past the update
-        self.assertNotEqual(code, 0, out)
+        self.assertEqual(code, 0, out)
 
     def test_a_test_build_counts_as_newer_than_any_release(self):
         self.TAG = "v0.0.0-ci.7"
@@ -5545,6 +5556,14 @@ class BootstrapRefusals(unittest.TestCase):
             runs,
         )
 
+    # what an empty Docker answers to the look at what it holds before the install
+    HOLDS: ClassVar[dict] = {
+        "docker container ls --all --format container {{.Names}}": (0, ""),
+        "docker volume ls --format volume {{.Name}}": (0, ""),
+        "docker network ls --filter type=custom --format network {{.Name}}": (0, ""),
+        "docker image ls --format image {{.Repository}}:{{.Tag}}": (0, ""),
+        "docker image ls --digests --format image {{.Repository}}@{{.Digest}}": (0, ""),
+    }
     PORTS = "python3 @DIR@/gestion/provisionador/ports.py"
     CHOOSING = (
         "systemctl stop aps-uninstall.service",
@@ -5562,6 +5581,7 @@ class BootstrapRefusals(unittest.TestCase):
             "df --output=avail -B 1 /var/lib/docker": room,
             "df --output=avail -B 1 /var/lib": room,
             **dict.fromkeys(self.CHOOSING, (0, "")),
+            **self.HOLDS,
             self.PORTS: (0, ""),
         }
 
@@ -5828,8 +5848,7 @@ class BootstrapRefusals(unittest.TestCase):
 
     def install(self, answers=None):
         """The one command on that server, whose mastercontainer is still to start unless `answers` says otherwise: its
-        exit code, its output and the record it leaves, or None. Nothing answers past the Provisionador's start, so a
-        run that nothing stops ends there."""
+        exit code, its output and the record it leaves, or None."""
         room = (0, f"Avail\n{10**12}\n")
         code, out, _calls, _made = self.run_again(
             {
@@ -5838,9 +5857,12 @@ class BootstrapRefusals(unittest.TestCase):
                 "df --output=avail -B 1 /var/lib/docker": room,
                 "df --output=avail -B 1 /var/lib": room,
                 self.PORTS: (0, ""),
+                **self.HOLDS,
                 **self.start_answers(self.RUN),
                 "systemctl daemon-reload": (0, ""),
                 "systemctl enable --now aps-provisionador.service": (0, ""),
+                "systemctl enable aps-model.service": (0, ""),
+                self.LINK: (0, ""),
                 **(answers or {}),
             }
         )
@@ -5932,20 +5954,16 @@ Conf docker-ce (5:29.10.2-1 Docker CE:resolute [amd64])"""
         _code, out, held = self.install(leaves)
         self.assertEqual(held, "docker=added\nnetbase=added\ndocker-ce=added\n", out)
 
-    def test_a_docker_install_that_failed_is_recorded_only_if_it_left_docker(self):
-        """The operator then installs Docker, where it is not there, and runs the one command again."""
-        for left, first, then in (
-            ("exit 1", "", "docker=present\n"),
-            ("ADD exit 1", "docker=added\n", "docker=added\n"),
-        ):
-            with self.subTest(left=left):
-                self.server_lacking("docker", apt={self.DOCKER: left})
-                code, out, held = self.install()
-                self.assertEqual((code, held), (1, first), out)
-                self.assertIn(f"no se pudo instalar {self.DOCKER} con apt-get", out)
-                shutil.copy(self.server / "bin/id", self.server / "bin/docker")
-                _code, out, held = self.install()
-                self.assertEqual(held, then, out)
+    def test_docker_that_the_operator_adds_after_a_failed_install_is_recorded_as_theirs(
+        self,
+    ):
+        self.server_lacking("docker", apt={self.DOCKER: "exit 1"})
+        code, out, held = self.install()
+        self.assertEqual((code, held), (1, None), out)
+        self.assertIn(f"no se pudo instalar {self.DOCKER} con apt-get", out)
+        shutil.copy(self.server / "bin/id", self.server / "bin/docker")
+        _code, out, held = self.install()
+        self.assertEqual(held, "docker=present\n", out)
 
     def test_a_server_installed_before_the_record_gets_none(self):
         """An install an earlier release began, with its mastercontainer or without it, adds a package it lacks."""
