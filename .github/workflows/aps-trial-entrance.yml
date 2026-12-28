@@ -86,6 +86,7 @@ jobs:
           PARTS: ${{ matrix.parts }}
         run: |
           read -ra parts <<< "$PARTS"
+          if [ "${parts[0]}" = checks ]; then exec python3 -u aps/entrance-trial/checks.py "${parts[1]}"; fi
           "$RUNNER_TEMP/python/bin/python" -u aps/entrance-trial/standin.py "$SYSTEM" "$DOCKER" "${parts[@]}"
 
   suite:

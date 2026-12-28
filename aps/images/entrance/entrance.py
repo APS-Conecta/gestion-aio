@@ -3,7 +3,8 @@
 """The Entrance («Puerta de entrada», docs/adr/0010-*): it shares 443 and 80 of this server by the name asked for. It runs
 HAProxy, writes the kernel's rules that bring visitors to it, and holds 443 and 80 only while a real greeting through
 itself is answered. The other program's visitors come back in through their own network card, where the server's firewall
-judges them, so only visitors of a card it can turn them back into are brought at all.
+judges them, so only visitors of a card it can turn them back into are brought at all. Anyone else finds the suite, and
+nothing but it, on a port that nobody holds.
 
 A new instance takes over from the one that runs by replacing the rules in one step. The old one finds its set gone, takes
 no more visitors and ends with its last open connection. All that is written on the server lives in memory, is put back

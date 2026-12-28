@@ -11,9 +11,11 @@ import socket
 import subprocess
 import sys
 import time
+from pathlib import Path
 from urllib.parse import urlsplit, urlunsplit
 
 COMMAND = "sudo aps-conecta"
+DISCO = f"{COMMAND} disco"
 MASTER = "nextcloud-aio-mastercontainer"
 PAGE = (
     "aps-conecta-page"  # the container «sudo aps-conecta abrir» opens AIO's page from
@@ -26,6 +28,8 @@ CUT = (
     ["INPUT", "-i", "aps0", "-p", "udp", "--dport", "53", "-j", "DROP"],
 )
 BOOT_ID = "/proc/sys/kernel/random/boot_id"  # new at every boot
+DISK_SIZE = 20 * 10**9  # bytes of each disk connected, sparse on the runner
+SEEN_WITHIN = 60  # seconds for the machine to list a disk just connected
 BACK = 15 * 60  # seconds the machine, then the suite, may take to answer again
 
 
@@ -59,14 +63,51 @@ def tell_qemu(*commands):
                 sys.exit(f"QEMU refused {command}: {answer['error']}")
 
 
+def connect(serial):
+    """A blank disk with that serial number connected to the running machine: its name there."""
+    image = Path(os.environ["RUNNER_TEMP"], f"{serial}.img")
+    with image.open("wb") as disk:
+        disk.truncate(DISK_SIZE)
+    file = {"driver": "file", "filename": str(image)}
+    drive = {"driver": "raw", "node-name": serial, "file": file}
+    device = {"driver": "virtio-blk-pci", "drive": serial, "serial": serial}
+    tell_qemu(("blockdev-add", drive), ("device_add", device))
+    deadline = time.monotonic() + SEEN_WITHIN
+    while time.monotonic() < deadline:
+        for line in run("lsblk --nodeps --noheadings --output NAME,SERIAL")[
+            1
+        ].splitlines():
+            if line.split()[1:] == [serial]:
+                return line.split()[0]
+        time.sleep(2)
+    sys.exit(f"the machine does not list the disk {serial}")
+
+
 def boot_id():
     return run(f"cat {BOOT_ID}")[1].strip()
 
 
 def rebooted(before):
-    """Whether the machine runs a new boot, not the one `before`, and its Docker answers."""
-    code, out = run(f"cat {BOOT_ID} && sudo docker info > /dev/null")
+    """Whether the machine runs a new boot, not the one `before`, and its Docker, if it has one, answers."""
+    code, out = run(
+        f"cat {BOOT_ID} && {{ ! command -v docker > /dev/null || sudo docker info > /dev/null; }}"
+    )
     return code == 0 and out.strip() != before
+
+
+def reboot():
+    """The machine rebooted, and its Docker, if it has one, answers."""
+    before = boot_id()
+    run("sudo systemctl reboot")
+    until(lambda: rebooted(before), "The machine, rebooted, with Docker,")
+
+
+def power_cut():
+    """The machine loses its power, with what it had not written yet, and starts again; its Docker, if it has one,
+    answers."""
+    before = boot_id()
+    tell_qemu(("system_reset", {}))
+    until(lambda: rebooted(before), "The machine, after its power cut, with Docker,")
 
 
 def until(answers, what):
