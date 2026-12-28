@@ -199,7 +199,8 @@ class Uninstall(unittest.TestCase):
         """closed.py removes the suite, and that password's file with it (#655, #657)."""
         self.assertEqual(
             self.run_on("restore"),
-            "15-wizard install cancel RESTORE_PASSWORD closed new_secrets restore_kept",
+            "15-wizard install cancel RESTORE_PASSWORD closed new_secrets restore_kept "
+            "broken-database",
         )
         self.assertEqual(self.run_on("ubuntu"), "15-wizard install cancel closed again")
         self.assertEqual(
