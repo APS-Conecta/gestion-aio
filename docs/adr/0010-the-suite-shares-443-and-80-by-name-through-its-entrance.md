@@ -23,6 +23,13 @@ with their own kernel.
   Caddy, and everything else to the program that holds the port, opened in the visitor's name. Callers inside the
   server, its containers among them, are the exception: their answer would never come back, so the other program sees
   the server's address.
+- **The server's own firewall judges every visitor of the other program.** What the Entrance opens in a visitor's name
+  leaves through `lo` untracked, with a mark. There a `tc` filter for each network the server knows turns it back in
+  through the network card which that visitor comes by. The kernel takes it for a new visitor of 443 or 80, and the
+  firewall lets it through or stops it as without the Entrance: by port, by address, by network card, and by Docker's
+  rules. Nothing reads the rules or asks about them, so there is no change to notice. The suite's name is not judged:
+  it is reachable whatever the firewall says about 443 and 80. The filters live in memory like the table, and a packet
+  that finds none is dropped, never let in through `lo`, which firewalls trust.
 - **The rule holds only while the Entrance answers.** 443 and 80 are in a set of the kernel for 2.5 seconds at a time.
   Every 0.3 seconds a greeting to the Entrance's own name, answered by the Entrance itself, renews them. Two failed
   greetings in a row take them out. The greeting never reaches our Caddy, so a closed suite does not let go of the
@@ -30,6 +37,9 @@ with their own kernel.
 - **It reaches our Caddy through a Unix socket in a volume that only the two share**, with the visitor's address in the
   PROXY protocol. Caddy publishes no port. It believes that header on the socket alone: on 443 inside Docker it
   goes on answering plain TLS, as the suite's containers and `suite-back.sh` ask it.
+- **It tries the other program up to three times, 2 seconds each.** In the minute after the Entrance takes the ports, a
+  connection may get an address and port that the kernel still holds from before. With a single try, 13 of 2000
+  questions of one address failed on Debian 12 (run 52334411925).
 - **A new version takes over by replacing the whole table in one step.** Each instance names its set after its own
   private port. The old one finds its set gone, takes no more visitors and ends with its last open connection. Both run
   for a while, so the old container is renamed before the new one starts, never stopped first.
@@ -44,6 +54,8 @@ with their own kernel.
 
 ## Considered Options
 
+- Finding out whether the firewall opens a port, with a visitor from a container and by reading the rules: one visitor
+  cannot tell «some addresses» from «closed», each firewall writes its rules its own way, and a change is noticed late.
 - `tproxy` in place of a redirect: Linux skips it for visitors that come in through a network bridge.
 - A private port of the server for Caddy: one more port to find free and to hide from the network.
 - A check that asks the suite: at night, with the suite closed, its name would land on the other program's page.
@@ -53,9 +65,10 @@ with their own kernel.
 
 ## What was tried
 
-The prototype is on the branch `trial/684-entrance`, which is never merged; 3537fc2b is its last commit, and run
-52311215986 tried it whole, on GitHub's KVM runners. The real suite was installed twice, on Debian 12. The rest used a
-small stand-in for the suite, with a real Nginx as the other program.
+The prototype is on the branch `trial/684-entrance`, which is never merged. Run 52311215986 tried it whole at 3537fc2b,
+on GitHub's KVM runners. The real suite was installed twice, on Debian 12. The rest used a small stand-in for the suite,
+with a real Nginx as the other program. The server's firewall as judge came after that, at 1047bd0c: run 52343696199
+tried the whole stand-in with it on the four systems, and run 52348431865 the reloads and the lost filters.
 
 | Question | Answer |
 |---|---|
@@ -71,7 +84,11 @@ small stand-in for the suite, with a real Nginx as the other program.
 | Four times more work than processors, for a minute | No greeting fails |
 | Debian 12, Debian 13, Ubuntu 24.04 and AlmaLinux 9 | All of the stand-in's answers here hold on each. Both programs come back by themselves after a restart of the server or of Docker, and after `nft flush ruleset` |
 | Docker 29 as the installer adds it, and 26 as Debian 13 ships it | Both |
-| `ufw` that allows only SSH, `ufw` that also allows 80 and 443, and `firewalld` that allows the web | Both programs answer, also after a reload |
+| `ufw` that allows 80 and 443, and `firewalld` that allows the web | Both programs answer, also after a reload |
+| A firewall that opens 443 and 80, closes them, or narrows them to one address, a network or a network card, while the Entrance runs | The other program answers whom it answers without the Entrance, and nobody else; the suite answers everybody. Asked by five visitors from two networks, over IPv4 and IPv6, on each port, with Nginx on the server and published by Docker, behind `ufw`, `firewalld` and rules by hand in nftables that name the ports. Of 102,474 answers, none refused a visitor whom the firewall lets through and none let through one whom it stops, but for `ufw`'s reload below, also while the Entrance starts, stops and changes its version. The first visitor after a change already gets the new answer. Without this, 2155 of 4459 got through behind `ufw` (run 52326176812) |
+| One visitor banned in the server's `iptables`, as `fail2ban` does | The other program refuses that visitor alone |
+| Nginx published by Docker, behind a `ufw` that allows only SSH | It answers over IPv4 and not over IPv6, as without the Entrance: Docker's rules pass by `ufw` |
+| The `tc` filters removed five times on each of two systems | Back within 1.8 seconds, and no visitor gets a wrong answer meanwhile |
 | The server's own `nft` beside the table | Works on the four systems. With a table written by `nft` 1.1.3, 1.1.5 or 1.1.7 it crashes on Debian 12, and with 1.0.6, 1.0.9 or 1.1.1 it works (runs 52301579850 and 52302640157) |
 
 ## What does not work
@@ -81,9 +98,16 @@ small stand-in for the suite, with a real Nginx as the other program.
   the next 12 seconds, but the suite is not reached. The prototype tries again after a minute, and the first visitors of
   each try wait too. It is a refusal of #690. A container of the server, as the first visitor, meets the same drop, so
   the installer needs no visitor from outside to find it.
-- **A firewall that keeps 443 and 80 closed on purpose**: the accept rule in the server's firewall is for whoever comes
-  in through the shared ports. Behind a `ufw` that allowed only SSH, the suite was reached, and so was Nginx, which the
-  network could not reach before.
+- **A visitor whom the firewall stops** gets a connection that ends without an answer, not a closed port: after 6
+  seconds behind `ufw` and rules by hand, 2 behind `firewalld`. Some of `firewalld`'s refusals (ICMP) also go out to the
+  visitor.
+- **While `ufw` reloads, it lets everybody through for a moment.** It does so without the Entrance too: 359 of 748
+  questions against 310 of 748 with it, in five reloads on Ubuntu.
+- **Containers of the server are not judged.** They reach the other program also where `ufw` or rules by hand stopped
+  them before. The server itself always reached it.
+- **The minute after the Entrance takes or leaves the ports, on Debian 12**, for an address with thousands of
+  connections: once it let go, 6 to 19 of 4000 were not answered within 8 seconds. After it took them, one of 12,000
+  failed in spite of the three tries (run 52341651252). The other three systems lost none.
 - **The suite's name while the Entrance is not there**: it reaches the other program. After a restart of the server that
   lasts up to 3 seconds, until Docker starts the Entrance. With HAProxy alone frozen, it lasts until the Entrance starts
   HAProxy anew, after 5 seconds without a good greeting. With the whole container frozen, it lasts until something thaws
@@ -96,12 +120,20 @@ small stand-in for the suite, with a real Nginx as the other program.
 - The real suite on the other three systems, behind a firewall, or while the Entrance is crashed or frozen.
 - That second try, a minute later, behind a firewall that drops the redirected visitors.
 - A program that speaks first on 443, or that answers at one address of the server only.
+- The real suite with the server's firewall as judge, which only the stand-in was tried with.
+- A network card or a route that changes while the Entrance runs, a visitor who comes by another card than the server's
+  routes give for its address, a server with routing tables of its own, and a firewall that drops 443 before the
+  Entrance's rule sees it.
 - Servers without IPv4, with an ARM processor, with `iptables-legacy` or with Docker without root.
 - Another reverse proxy than Nginx, and a program that writes its own redirects for 443.
 - The change of version by AIO itself: the trial renamed the old container and started the new one by hand (#692).
 
 ## Consequences
 
+- The installer has nothing to ask about a firewall that closes 443 or 80 or opens them to some addresses only: it goes
+  on, and the other program stays as hidden as it was. Only one that drops the redirected visitors is a refusal of #690.
+- What the Entrance holds in the server's memory includes its `tc` filters on `lo`. It has to look at the server's
+  routes all the time and put the filters back, and the uninstall and the removal have to leave none.
 - An open page keeps its connection for the notifications, and with it the old version of the Entrance: #692 gives the
   old one a limit.
 - A stop cuts what is still open when its time ends, 8 seconds in the prototype. The uninstall (#696) has to wait longer
