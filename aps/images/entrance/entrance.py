@@ -46,6 +46,8 @@ PLACES = (
     42510,
 )  # where our filters on lo begin: a new list takes the one not in use
 ROOM = 1000  # filters each has room for
+# HAProxy's private ports. UNHELD: for whoever cannot be handed back, on a port that nobody holds
+PORTS = ("TLS", "WEB", "TLS_INSIDE", "WEB_INSIDE", "TLS_UNHELD", "WEB_UNHELD")
 FAMILIES = {"ip": ("ip", "ipv4", "0.0.0.0/0"), "ipv6": ("ip6", "ipv6", "::/0")}
 
 
@@ -171,8 +173,7 @@ QUESTION = b"GET / HTTP/1.1\r\nHost: entrance.invalid\r\n\r\n"
 
 class Entrance:
     def __init__(self, name):
-        names = ("TLS", "WEB", "TLS_INSIDE", "WEB_INSIDE")
-        self.ports = dict(zip(names, free_ports(4), strict=True))
+        self.ports = dict(zip(PORTS, free_ports(len(PORTS)), strict=True))
         # an idle connection takes about 34 kB of HAProxy: at most a twentieth of the server's memory
         memory = int(Path("/proc/meminfo").read_text().split()[1])  # kB
         most = max(10_000, memory // 20 // 34)

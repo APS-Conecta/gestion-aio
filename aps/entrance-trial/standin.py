@@ -632,18 +632,142 @@ def link_local():
     result(before == after and all(map(other, after)), "link-local visitors", f"without {before}, with {after}")
 
 
-def vpn():
-    """ufw opens 443 on a WireGuard card alone, which appears while the Entrance runs; then the same with its routes in a
-    table of their own."""
-    local = lambda command: subprocess.run(["sudo", "bash", "-c", command], capture_output=True, text=True, check=True).stdout.strip()
-    act("command -v wg > /dev/null || apt-get -qq install -y wireguard-tools > /dev/null; ufw --force reset; ufw allow 22/tcp; ufw allow 51820/udp; ufw allow in on wg0 to any port 443 proto tcp; ufw --force enable")
+def local(command):
+    return subprocess.run(["sudo", "bash", "-c", command], capture_output=True, text=True, check=True).stdout.strip()
+
+
+def wireguard(ufw):
+    """ufw with these rules, both ends' keys and the runner's end, 10.77.0.2; what puts the machine's end up."""
+    act("command -v wg > /dev/null || apt-get -qq install -y wireguard-tools > /dev/null; command -v ufw > /dev/null || apt-get -qq install -y ufw > /dev/null; "
+        f"ufw --force reset; ufw allow 22/tcp; ufw allow 51820/udp; {ufw}; ufw --force enable")
     local("umask 077; wg genkey > /tmp/wg.key; wg pubkey < /tmp/wg.key > /tmp/wg.pub")
     act("umask 077; wg genkey > /tmp/wg.key; wg pubkey < /tmp/wg.key > /tmp/wg.pub")
     theirs, ours = machine("sudo cat /tmp/wg.pub"), local("cat /tmp/wg.pub")
     if "entrance" not in machine("sudo docker ps --format '{{.Names}}'"):
         entrance_up()
-    up = f"ip link add wg0 type wireguard; wg set wg0 listen-port 51820 private-key /tmp/wg.key peer {ours} allowed-ips 0.0.0.0/0; ip link set wg0 up; "
     local(f"ip link del wg0 2> /dev/null; ip link add wg0 type wireguard; wg set wg0 private-key /tmp/wg.key peer {theirs} allowed-ips 10.77.0.0/24 endpoint {V4}:51820 persistent-keepalive 1; ip address add 10.77.0.2/24 dev wg0; ip link set wg0 up")
+    return f"ip link add wg0 type wireguard; wg set wg0 listen-port 51820 private-key /tmp/wg.key peer {ours} allowed-ips 0.0.0.0/0; ip link set wg0 up; "
+
+
+def unheld():
+    """A visitor who can't be handed back, by WireGuard or from a link-local address, on 443 and 80: the suite by its name
+    and nothing else while nobody holds them; whoever takes them, with a firewall that closes them to WireGuard and with
+    one that opens them there."""
+    by = lambda name, port=443, source=None: attempt(name, "10.77.0.1", source, port, timeout=4)
+    closed = lambda got: not other(got) and not suite(got) and "301" not in got
+    machine("sudo systemctl disable --now nginx")
+    up = wireguard("ufw allow in on $card to any port 443 proto tcp; ufw allow in on $card to any port 80 proto tcp")
+    act(up + "ip address add 10.77.0.1/24 dev wg0")
+    # Counts what comes in by the ordinary card as if from the visitor of WireGuard: what is opened in their name would.
+    nft = "sudo docker exec -i entrance nft"
+    machine(f"card=$(cat /tmp/card); printf 'table inet stray {{\\n chain seen {{\\n type filter hook prerouting priority -400;\\n iifname \"%s\" ip saddr 10.77.0.0/24 counter\\n }}\\n}}\\n' $card | {nft} -f -")
+    result(until(lambda: suite(by("suite.test")), 15), "nobody on the ports: the suite answers a visitor of WireGuard by its name", by("suite.test"))
+    result("location: https://suite.test/" in by("suite.test", 80).lower(), "and on 80 sends them to its secure address", by("suite.test", 80))
+    began = time.time()
+    got = {(name, port): by(name, port) for name in ("other.test", "10.77.0.1", "entrance.invalid") for port in (443, 80)}
+    result(all(map(closed, got.values())) and time.time() - began < 3, "any other name is closed at once", f"{got} in {time.time() - began:.1f} s")
+    there = machine("ip -6 -o address show dev $(cat /tmp/card) scope link | sed 's/.*inet6 \\([^/]*\\).*/\\1/' | head -1")
+    got = [attempt(name, f"{there}%aps0", port=port, timeout=4) for name in ("suite.test", "other.test") for port in (443, 80)]
+    result(suite(got[0]) and "301" in got[1] and all(map(closed, got[2:])), "and so does a link-local visitor", str(got))
+    got = [attempt("suite.test"), attempt("suite.test", V6, "fd77::1"), attempt("other.test"), attempt("other.test", port=80)]
+    result(suite(got[0]) and suite(got[1]) and all(map(closed, got[2:])), "an ordinary visitor meanwhile", str(got))
+
+    def held_at_one_address():
+        machine("sudo systemd-run -q --unit one-address python3 -m http.server 80 --bind 192.168.77.11 --directory /srv/trial/www; sleep 2")
+        got = by("suite.test", 80), attempt("other.test", V4B, port=80), attempt("suite.test", V4B, port=80)
+        result("301" in got[0] and "DOCTYPE" in got[1] and "301" in got[2], "a program at another address of the server alone holds that address alone", str(got))
+        machine("sudo systemctl stop one-address")
+
+    held_at_one_address()
+    programs = {
+        "Nginx": ("sudo systemctl start nginx", "sudo systemctl stop nginx"),
+        "Docker without userland-proxy": ("sudo bash /srv/machine.sh other-container", "sudo docker rm -f other"),
+        "Docker": ("sudo bash /srv/machine.sh other-container", "sudo docker rm -f other"),
+    }
+    for program, (start, stop) in programs.items():
+        if "Docker" in program:
+            machine(f"echo '{{\"userland-proxy\": {'false' if 'without' in program else 'true'}}}' | sudo tee /etc/docker/daemon.json; sudo docker pull -q nginx:1.29-alpine; sudo systemctl restart docker")
+            until(lambda: suite(attempt("suite.test")), 60)
+            print(machine(f"ps -C docker-proxy -o args= | head -3; docker_rule=$(sudo iptables -C DOCKER-USER -i wg0 -j DROP 2> /dev/null || sudo iptables -I DOCKER-USER -i wg0 -j DROP); sudo iptables -S DOCKER-USER"))
+        streams = {(name, port): Unpaused(name, other, every=0.05, server="10.77.0.1", port=port, timeout=4) for name in ("other.test", "suite.test") for port in (443, 80)}
+        ordinary = Unpaused("suite.test", suite, timeout=6)
+        rounds = []
+        for _ in range(5):
+            machine(start)
+            time.sleep(4)
+            if "Docker" in program and not rounds:
+                print(machine("sudo docker ps --format '{{.Names}} {{.Ports}}'; ps -C docker-proxy -o args= | head -3", check=False))
+            rounds.append((other(attempt("other.test")), other(attempt("other.test", port=80)), closed(by("suite.test")), closed(by("other.test"))))
+            machine(stop)
+            rounds.append((until(lambda: suite(by("suite.test")), 10),))
+            time.sleep(2)
+        for one in (*streams.values(), ordinary):
+            one.stop()
+        read = {asked: sum(other(answer) for *_, answer in stream.asked) for asked, stream in streams.items()}
+        questions = sum(len(stream.asked) for stream in streams.values())
+        result(not any(read.values()), f"{program} takes the ports five times, closed to WireGuard: that visitor never reads it", f"{read} of {questions} questions; the suite's name got the suite {sum(suite(a) for *_, a in streams['suite.test', 443].asked)} times")
+        result(all(map(all, rounds)), f"{program}: the ordinary visitor reads it, and once it goes the suite answers by WireGuard again", str(rounds))
+        result(not ordinary.bad(), f"{program}: no ordinary visitor of the suite noticed", ordinary.told())
+        # open to WireGuard
+        machine("sudo ufw allow in on wg0 to any port 443 proto tcp; sudo ufw allow in on wg0 to any port 80 proto tcp; sudo iptables -D DOCKER-USER -i wg0 -j DROP", check=False)
+        wrong, all_asked = [], 0
+        for _ in range(5):
+            asked = Unpaused("suite.test", other, every=0.05, server="10.77.0.1", timeout=4)
+            time.sleep(1)
+            machine(start)
+            until(lambda: other(by("suite.test")), 10)
+            since = time.time()
+            time.sleep(4)
+            asked.stop()
+            all_asked += len(asked.asked)
+            wrong += [answer for began, answer in asked.bad() if began > since]
+            got = [by(name, port) for name in ("other.test", "suite.test") for port in (443, 80)]
+            wrong += [answer for answer in got if not other(answer)]
+            if program == "Nginx":
+                ends = [by("other.test", 80, "10.77.0.2") for _ in range(3)]
+                wrong += [answer for answer in ends if not other(answer)]
+            if _ < 4:
+                machine(stop)
+                until(lambda: suite(by("suite.test")), 10)
+        result(not wrong, f"{program}, open to WireGuard: from its first answer on that visitor has it alone", f"{len(wrong)} of {all_asked} otherwise {wrong[:5]}")
+        if program == "Nginx":
+            one_port()
+        machine(stop)
+        machine("sudo ufw delete allow in on wg0 to any port 443 proto tcp; sudo ufw delete allow in on wg0 to any port 80 proto tcp", check=False)
+    stray = machine(f"{nft} list table inet stray", check=False)
+    result(None if "packets" not in stray else "packets 0 " in stray, "nothing came in by the ordinary card in the name of WireGuard's visitor", " ".join(stray.split()))
+    print(machine("sudo docker exec entrance nft list table inet aps_entrance; sudo docker logs --tail 15 entrance 2>&1"))
+    act("ip link del wg0; ufw --force disable; rm /etc/docker/daemon.json; systemctl restart docker; systemctl enable --now nginx")
+    machine(f"{nft} delete table inet stray", check=False)
+    local("ip link del wg0")
+    until(lambda: suite(attempt("suite.test")), 60)
+    ports = set(__import__("re").findall(r"'\\w+': (\\d+)", logs().split("holding 443 and 80 on")[-1].split("\n")[0]))
+    outside = [attempt("suite.test", port=port, secure=port % 2 == 0, timeout=3) for port in map(int, ports)]
+    result(len(ports) == 6 and all(map(closed, outside)), "the private ports answer nobody who asks for them, with no firewall", str(outside))
+
+
+def one_port():
+    """A visitor whose connections all come from one port: each meets the one before, which waits to end."""
+    got = []
+    for _ in range(30):
+        with socket.socket() as s:
+            s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            s.settimeout(4)
+            try:
+                s.bind(("10.77.0.2", 45001))
+                s.connect(("10.77.0.1", 80))
+                s.sendall(b"GET / HTTP/1.1\r\nHost: other.test\r\nConnection: close\r\n\r\n")
+                got.append(b"".join(iter(lambda: s.recv(4096), b"")).split(b"\r\n\r\n")[-1].decode())
+            except OSError as error:
+                got.append(type(error).__name__)
+    waiting = machine("ss -Htan state time-wait | grep -c 45001", check=False)
+    result(all(map(other, got)), "thirty connections from one port of that visitor", f"{sorted(set(got))}; waiting to end on the machine: {waiting}")
+
+
+def vpn():
+    """ufw opens 443 on a WireGuard card alone, which appears while the Entrance runs; then the same with its routes in a
+    table of their own."""
+    up = wireguard("ufw allow in on wg0 to any port 443 proto tcp")
     for what, routes in (("its routes in main", "ip address add 10.77.0.1/24 dev wg0"),
                          ("its routes in a table of their own", "ip address add 10.77.0.1/32 dev wg0; ip route add 10.77.0.0/24 dev wg0 table 123; ip rule add to 10.77.0.0/24 lookup 123")):
         act(up + routes)
@@ -720,7 +844,7 @@ print(do(f"docker {docker}"))
 do("other-host")
 do(f"suite {CADDY}")
 time.sleep(3)
-for one in (names, inside_the_server, odd_visitors, suite_down, new_version, removed, crashes, freezes, busy, container_and_h3, reloads, speed, one_address, own_nft, firewalls, hidden, wiped, own_containers, link_local, vpn, dropped, banned, wrong_filter):
+for one in (names, unheld, inside_the_server, odd_visitors, suite_down, new_version, removed, crashes, freezes, busy, container_and_h3, reloads, speed, one_address, own_nft, firewalls, hidden, wiped, own_containers, link_local, vpn, dropped, banned, wrong_filter):
     part(one)
 version = machine("docker --version; uname -r; sudo iptables --version", check=False).replace("\n", "; ")
 result(None, "versions", version)
