@@ -32,6 +32,14 @@ with their own kernel.
   `iptables` and `ip6tables`, for what came in through 443 and 80, in memory only, and puts it back when a reload drops
   it. It does not undo a drop in another nftables table (see «What does not work»). The filters live in memory like the
   table, and a packet that finds none is dropped, never let in through `lo`, which firewalls trust.
+- **Only whoever can be handed back is redirected.** The redirect and the `tc` filters are written from one list, network
+  by network, narrowest first: a visitor is brought only when they come by the card that the filter of their network
+  names. Everybody else goes to the other program untouched, as without the Entrance, and does not find the suite by
+  those ports: a visitor by a VPN or another card without Ethernet frames, one by a card that has just appeared, and one
+  with an IPv6 link-local address. The suite's own containers are left out too, by the fixed name of their network's
+  bridge, so none reaches the other program where the firewall hides it.
+- **A new list of networks takes the place of the old one without a gap**: its filters are written beside the old ones,
+  which then go widest network first. A new version always writes its own, so what an older one left never counts.
 - **The rule holds only while the Entrance answers.** 443 and 80 are in a set of the kernel for 2.5 seconds at a time.
   Every 0.3 seconds a greeting to the Entrance's own name, answered by the Entrance itself, renews them. Two failed
   greetings in a row take them out. The greeting never reaches our Caddy, so a closed suite does not let go of the
@@ -51,7 +59,13 @@ with their own kernel.
   (1.0.6) crashes on every use beside a set or a map written by 1.1.3 or newer, also after the Entrance was killed, and
   its administrator could not reload a firewall.
 - **A firewall that drops the redirected visitors opens the way back.** The table counts the visitors before and after
-  the server's firewalls. When two are lost and none arrives, the Entrance lets go. The installer refuses such a server.
+  the server's firewalls. When two are lost and none arrives, the Entrance lets go, and tries again after 1 minute, then
+  10, then every 60, or at once when the firewall's rules were written anew. The installer refuses such a server.
+- **A visitor whom the firewall bans on every port is told from such a firewall** by how they fare at the ports
+  themselves once those are let go. Stopped there too, they are not brought for 10 minutes, and the Entrance takes the
+  ports back at once.
+- **The mastercontainer looks after an Entrance that stands still**: it lets a paused one go on and starts an unhealthy
+  one again. Docker does neither.
 - **Calls stay apart**, on Nextcloud's own port 3478, TCP and UDP. 443 UDP is left to whoever holds it.
 
 ## Considered Options
@@ -93,6 +107,18 @@ tried the whole stand-in with it on the four systems, and run 52348431865 the re
 | The `tc` filters removed five times on each of two systems | Back within 1.8 seconds, and no visitor gets a wrong answer meanwhile |
 | The server's own `nft` beside the table | Works on the four systems. With a table written by `nft` 1.1.3, 1.1.5 or 1.1.7 it crashes on Debian 12, and with 1.0.6, 1.0.9 or 1.1.1 it works (runs 52301579850 and 52302640157) |
 
+What came after the prototype was tried the same way with the product's own image (#687), on Debian 12 and Ubuntu 24.04, in runs
+52358362605 and 52360435067, on the branch `trial/687-entrance`:
+
+| Question | Answer |
+|---|---|
+| A container of the suite asks for the other program, with `ufw` open for SSH alone | Nothing, on 443 and 80, with the Entrance and without it. It reaches the suite by its name inside Docker |
+| Nginx opened by `ufw` on a WireGuard card alone, which appears while the Entrance runs, with its routes in `main` and in a table of their own | It answers all 80 questions by that card each time, and nobody by the network |
+| A visitor with an IPv6 link-local address | Nginx's own answer on 443 and 80, as without the Entrance |
+| Rules by hand in nftables that drop everything else, written while both answer | Nginx answers all 414 questions of two visitors in 100 seconds, the slowest in 1.1 seconds. The Entrance lets go for 1 minute, then for 10. Once the rules are written anew and open, the suite answers in 0.3 seconds |
+| An older version killed, which left a filter with the right card and another network | The new one writes its own, and each name reaches its program |
+| The filters removed five times, with 443 closed and open | Back within 1.6 seconds, and none of 495 answers is wrong |
+
 ## What does not work
 
 - **A firewall written by hand in nftables that drops everything else**: an accept in our table does not undo another
@@ -115,22 +141,20 @@ tried the whole stand-in with it on the four systems, and run 52348431865 the re
   none.
 - **The suite's name while the Entrance is not there**: it reaches the other program. After a restart of the server that
   lasts up to 3 seconds, until Docker starts the Entrance. With HAProxy alone frozen, it lasts until the Entrance starts
-  HAProxy anew, after 5 seconds without a good greeting. With the whole container frozen, it lasts until something thaws
-  or restarts it: nothing in the prototype does, and the trial thawed it by hand.
-- **The suite's name at 127.0.0.1**: it reaches the other program. `aps/command/aps-conecta.sh` and
-  `aps/uninstall/before.py` ask there, and have to ask at the server's own address.
+  HAProxy anew, after 5 seconds without a good greeting. With the whole container frozen, it lasts until the
+  mastercontainer sees it: 5 seconds for a paused one, and for any other as long as three failed health checks.
+- **The suite's name at 127.0.0.1**: it reaches the other program, so what asks on the server itself asks at an address
+  of its network cards.
+- **The suite's name by a VPN, or by any card without Ethernet frames**: it reaches the other program, or nobody. A server
+  whose only card is such a one has no suite on 443.
 
 ## Not tried
 
 - The real suite on the other three systems, behind a firewall, or while the Entrance is crashed or frozen.
-- That second try, a minute later, behind a firewall that drops the redirected visitors.
 - A program that speaks first on 443, or that answers at one address of the server only.
 - The real suite with the server's firewall as judge, which only the stand-in was tried with.
-- A network card or a route that changes while the Entrance runs, a visitor who comes by another card than the server's
-  routes give for its address, a server with routing tables of its own, and a firewall that drops 443 before the
-  Entrance's rule sees it.
-- A visitor of the other program from an IPv6 link-local address, for which the prototype writes no filter of its own,
-  or by the interface of a VPN.
+- A visitor who comes by another card than the server's routes give for its address, and a firewall that drops 443
+  before the Entrance's rule sees it.
 - Servers without IPv4, with an ARM processor, with `iptables-legacy` or with Docker without root.
 - Another reverse proxy than Nginx, and a program that writes its own redirects for 443.
 - The change of version by AIO itself: the trial renamed the old container and started the new one by hand (#692).
@@ -147,7 +171,9 @@ tried the whole stand-in with it on the four systems, and run 52348431865 the re
   old one a limit.
 - A stop cuts what is still open when its time ends, 8 seconds in the prototype. The uninstall (#696) has to wait longer
   for the other program's downloads.
-- HAProxy accepts 10,000 connections at once in the prototype. The limit is the other program's too, so the product sets
-  it from the server's memory.
+- HAProxy accepts 10,000 connections at once or more, up to 100,000, as a twentieth of the server's memory holds them:
+  the limit is the other program's too.
+- A server whose network `nextcloud-aio` was made before the Entrance has a bridge of another name, so the suite's own
+  containers are redirected there like any other's, until the network is made anew (#692).
 - `nft` stays behind its newest version in the image until no server runs Debian 12. A check with that system's own
   `nft`, beside the Entrance's table, stays in the clean-machine run.
