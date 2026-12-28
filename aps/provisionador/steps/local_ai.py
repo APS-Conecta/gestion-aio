@@ -3,8 +3,8 @@
 """«IA», the suite's AI: an optional step, off by default, that the operator turns on or off on «Revisar»
 whenever the wizard is open, once «Instalar» was pressed too. One choice carries every piece: the engine, the Model,
 the Speech model when the server's memory allows it, the reader, the connector and the «IA» app, which the step installs
-after the connector — an own app the Suite manifest no longer lists, for the step alone owns it, as it owns the engine:
-no state shows the app installed while the choice is off.
+after the connector — an own app the pin file marks as «IA»'s, for the step alone owns it, as it owns the engine: no
+state shows the app installed while the choice is off.
 
 On, our «ollama» community container (community-containers/ollama) runs beside Nextcloud through AIO's
 community-container switch, as Caddy does, with the dedicated GPU the suite port found: an NVIDIA one through the NVIDIA
@@ -22,7 +22,7 @@ E2B on every server, for APS Conecta has run no Model on a graphics card; one th
 does not use the GPU. It is pulled by its tag and kept only at its pinned digest.
 
 What Nextcloud holds is the Suite app's own step, 0021-ia (aps/suite/lib/LocalAi.php): the settings of Nextcloud's
-OpenAI-compatible connector (integration_openai, a store app outside the Suite manifest, which the suite app installs
+OpenAI-compatible connector (integration_openai, a store app outside the pin file, which the suite app installs
 when «IA» is on as «Instalar» is pressed, and this step when it is turned on later), the model the engine answers with,
 which the suite builds from the Model with as many threads as the CPUs the suite may run on, whether the server can still
 run the Model in use, and the «IA» contract (CONTEXT.md). This step hands the choice over to it, `choice`, once the
@@ -104,14 +104,10 @@ CONNECTOR = {
     "id": APP,
     "name": "Conector de la IA",
     "source": "store",
-}  # as the Suite manifest would list it
-IA = "ia"  # «IA», the suite's app that works the Model, which this step installs and owns
-IA_APP = {
-    "id": IA,
-    "name": "IA",
-    "source": "own",
-    "repo": "APS-Conecta/ia",
-}  # as the Suite manifest would list it, for the app left the manifest for this step
+}  # as the pin file would list it
+IA = apps.IA[
+    "id"
+]  # the suite's app that works the Model, which this step installs and owns
 STEP = "0021-ia"  # the Suite app's step that sets the connector and «IA»'s contract
 STEP_WAIT = (
     6 * 60 * 60
@@ -542,7 +538,7 @@ def run(context):
         # The Suite app's step downloads what is missing too, but its progress would not show in the log.
         wanted = chosen(hardware, gpu, context.model if picked else before, used=before)
         fetch(context, wanted, models)
-    if failed := apps.ensure(context, CONNECTOR, IA_APP):
+    if failed := apps.ensure(context, CONNECTOR, apps.IA):
         return failed
     set_up(suite, context.teams, wanted["model"] if picked else "", embeddings(suite))
     tag = in_use(suite)

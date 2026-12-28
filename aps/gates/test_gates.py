@@ -258,147 +258,130 @@ class DeisCodeCheck(unittest.TestCase):
         self.assertIn("no DEIS register", out)
 
 
-MANIFEST = [
-    {"id": "inicio", "name": "Inicio", "source": "fork", "repo": "APS-Conecta/inicio"},
-    {"id": "propia", "name": "Propia", "source": "own", "repo": "APS-Conecta/propia"},
-    {"id": "tienda", "name": "Tienda", "source": "store"},
+PINNED = [
+    {
+        "id": "inicio",
+        "name": "Inicio",
+        "source": "fork",
+        "repo": "APS-Conecta/inicio",
+        "tag": "v1.2.3",
+    },
+    {
+        "id": "propia",
+        "name": "Propia",
+        "source": "own",
+        "repo": "APS-Conecta/propia",
+        "tag": "v0.1.0",
+    },
+    {"id": "tienda", "name": "De la tienda", "source": "store"},
     {
         "id": "opcional",
         "name": "Opcional",
         "source": "own",
         "repo": "APS-Conecta/opcional",
+        "tag": "v2.0.0",
         "optional": True,
         "summary": "Lo que «Revisar» dice de ella.",
+    },
+    {
+        "id": "ia",
+        "name": "IA",
+        "source": "own",
+        "repo": "APS-Conecta/ia",
+        "tag": "v0.2.0",
+        "ai": True,
     },
 ]
 
 
-class SuiteManifestGate(unittest.TestCase):
-    def check(self, manifest):
+class AppPinsGate(unittest.TestCase):
+    def check(self, pins):
         repo = Repo(
-            {
-                "aps/provisionador/apps.json": manifest
-                if isinstance(manifest, str)
-                else json.dumps(manifest)
-            }
+            {"aps/pins.json": pins if isinstance(pins, str) else json.dumps(pins)}
         )
         self.addCleanup(repo.close)
-        return run_gate("manifest.py", repo)
+        return run_gate("app_pins.py", repo)
 
-    def test_own_fork_store_and_optional_apps_pass(self):
-        code, out = self.check(MANIFEST)
+    def test_own_fork_store_and_optional_apps_and_ia_pass(self):
+        code, out = self.check(PINNED)
         self.assertEqual(code, 0, out)
 
     def test_each_planted_defect_fails_naming_its_app(self):
         defects = {
             "a version": (
-                {**MANIFEST[1], "version": "la última"},
+                {**PINNED[1], "version": "la última"},
                 "unknown fields ['version']",
             ),
+            "no tag": (
+                {k: v for k, v in PINNED[1].items() if k != "tag"},
+                "None is not a release tag",
+            ),
+            "a branch for a tag": (
+                {**PINNED[1], "tag": "main"},
+                "'main' is not a release tag",
+            ),
+            "a store app with a tag": (
+                {**PINNED[2], "tag": "v1.0.0"},
+                "a store app has no repo and no tag",
+            ),
             "an id that is not an app id": (
-                {**MANIFEST[2], "id": "Tienda"},
+                {**PINNED[2], "id": "Tienda"},
                 "not a Nextcloud app id",
             ),
             "an id listed twice": (
-                {**MANIFEST[2], "id": "inicio"},
+                {**PINNED[2], "id": "inicio"},
                 "id is listed twice",
             ),
-            "no name": ({**MANIFEST[2], "name": " "}, "no Spanish name"),
+            "no name": ({**PINNED[2], "name": " "}, "no Spanish name"),
             "an unknown source": (
-                {**MANIFEST[2], "source": "zip"},
+                {**PINNED[2], "source": "zip"},
                 "not own, fork or store",
             ),
             "an own app without its repo": (
-                {k: v for k, v in MANIFEST[1].items() if k != "repo"},
+                {k: v for k, v in PINNED[1].items() if k != "repo"},
                 "an own app needs its APS-Conecta repo",
             ),
             "a repo outside the org": (
-                {**MANIFEST[1], "repo": "nextcloud/propia"},
+                {**PINNED[1], "repo": "nextcloud/propia"},
                 "an own app needs its APS-Conecta",
             ),
             "a repo listed twice": (
-                {**MANIFEST[1], "repo": "APS-Conecta/inicio"},
+                {**PINNED[1], "repo": "APS-Conecta/inicio"},
                 "repo is listed twice",
             ),
             "a store app with a repo": (
-                {**MANIFEST[2], "repo": "APS-Conecta/tienda"},
+                {**PINNED[2], "repo": "APS-Conecta/tienda"},
                 "a store app has no repo",
             ),
             "optional off": (
-                {**MANIFEST[3], "optional": False},
+                {**PINNED[3], "optional": False},
                 "optional is true or left out",
             ),
             "an optional app without its summary": (
-                {k: v for k, v in MANIFEST[3].items() if k != "summary"},
+                {k: v for k, v in PINNED[3].items() if k != "summary"},
                 "needs the summary",
             ),
             "a default app with a summary": (
-                {**MANIFEST[1], "summary": "x"},
+                {**PINNED[1], "summary": "x"},
                 "only an optional app has a summary",
             ),
         }
         for defect, (app, message) in defects.items():
             with self.subTest(defect):
-                code, out = self.check([MANIFEST[0], app])
+                code, out = self.check([PINNED[0], app, PINNED[4]])
                 self.assertEqual(code, 1, out)
                 self.assertIn(f"app 2 ({app.get('id')}): ", out)
                 self.assertIn(message, out)
 
-    def test_a_manifest_that_is_not_a_list_of_apps_fails(self):
-        for manifest in ("[{", {"apps": MANIFEST}, [], ["inicio"]):
-            with self.subTest(manifest):
-                code, out = self.check(manifest)
-                self.assertEqual(code, 1, out)
-                self.assertNotIn("Traceback", out)
-
-
-class AppPinsGate(unittest.TestCase):
-    PINS: ClassVar = {
-        "APS-Conecta/inicio": "v1.2.3",
-        "APS-Conecta/propia": "v0.1.0",
-        "APS-Conecta/opcional": "v2.0.0",
-        "APS-Conecta/ia": "v0.2.0",
-    }
-
-    def check(self, pins):
-        repo = Repo(
-            {
-                "aps/provisionador/apps.json": json.dumps(MANIFEST),
-                "aps/pins.json": pins if isinstance(pins, str) else json.dumps(pins),
-            }
-        )
-        self.addCleanup(repo.close)
-        return run_gate("app_pins.py", repo)
-
-    def test_every_own_and_fork_app_and_ia_pinned_once_with_a_tag_passes(self):
-        code, out = self.check(self.PINS)
-        self.assertEqual(code, 0, out)
-
-    def test_each_planted_defect_fails_naming_its_repo(self):
-        without = {k: v for k, v in self.PINS.items() if k != "APS-Conecta/propia"}
-        defects = {
-            "an app without a pin": (without, "APS-Conecta/propia: it has no pin"),
-            "a pin for no app": (
-                {**self.PINS, "APS-Conecta/tienda": "v1.0.0"},
-                "APS-Conecta/tienda: it is not an own or fork app",
-            ),
-            "a branch for a tag": (
-                {**self.PINS, "APS-Conecta/propia": "main"},
-                "APS-Conecta/propia: 'main' is not a release tag",
-            ),
-            "a digest for a tag": (
-                {**self.PINS, "APS-Conecta/propia": {"tag": "v1.0.0"}},
-                "APS-Conecta/propia: ",
-            ),
-        }
-        for defect, (pins, message) in defects.items():
-            with self.subTest(defect):
+    def test_ia_is_marked_once(self):
+        for pins in (PINNED[:4], [*PINNED[:4], {**PINNED[4], "ai": False}]):
+            with self.subTest(pins):
                 code, out = self.check(pins)
                 self.assertEqual(code, 1, out)
-                self.assertIn(message, out)
+                self.assertIn("ai is true for one app", out)
 
-    def test_a_pin_file_that_is_not_an_object_fails(self):
-        for pins in ("{[", [], ["v1.0.0"]):
+    def test_a_pin_file_that_is_not_a_list_of_apps_fails(self):
+        for pins in ("[{", {"APS-Conecta/ia": "v1.0.0"}, [], ["inicio"]):
             with self.subTest(pins):
                 code, out = self.check(pins)
                 self.assertEqual(code, 1, out)
@@ -932,36 +915,32 @@ class StoreGate(unittest.TestCase):
         "@sha256:4e955a9bd3e34d66dd2cd7a30ad0c21559848fa3b9d6304b065c5a1253dbd2ac\n"
         "ENV NEXTCLOUD_VERSION=34.0.7\n"
     )
-    MANIFEST: ClassVar[list] = [
+    PINS: ClassVar[list] = [
         {
             "id": "intravox",
             "name": "Inicio",
             "source": "fork",
             "repo": "APS-Conecta/IntraVox",
+            "tag": "v3.2.3",
         },
         {
             "id": "epidemiologia",
             "name": "Epidemiología",
             "source": "own",
             "repo": "APS-Conecta/epidemiologia",
+            "tag": "v0.13.1",
         },
         {"id": "groupfolders", "name": "Carpetas de equipo", "source": "store"},
     ]
 
-    PINS: ClassVar[dict] = {
-        "APS-Conecta/IntraVox": "v3.2.3",
-        "APS-Conecta/epidemiologia": "v0.13.1",
-    }
-
-    def gate(self, manifest, store, pins, image=IMAGE, apps_url=None, first=()):
-        """Runs the store gate, as aps/gates/run.sh does, on a repo whose manifest and thin image are `manifest` and
-        `image`, against a local stand-in for the store (the list `store`, once it gave the statuses `first`), and the
-        pin file `pins`; `apps_url` overrides where the store's list is asked. Returns the exit code and what the gate
+    def gate(self, store, image=IMAGE, apps_url=None, first=()):
+        """Runs the store gate, as aps/gates/run.sh does, on a repo whose pin file is PINS and whose thin image is
+        `image`, against a local stand-in for the store (the list `store`, once it gave the statuses `first`);
+        `apps_url` overrides where the store's list is asked. Returns the exit code and what the gate
         printed."""
         repo = Repo(
             {
-                "aps/provisionador/apps.json": json.dumps(manifest),
-                "aps/pins.json": json.dumps(pins),
+                "aps/pins.json": json.dumps(self.PINS),
                 "aps/images/nextcloud/Dockerfile": image,
             }
         )
@@ -990,17 +969,13 @@ class StoreGate(unittest.TestCase):
 
     def test_the_store_below_the_pin_passes(self):
         code, out = self.gate(
-            self.MANIFEST,
             [{"id": "intravox", "releases": [self.release("3.2.0")]}],
-            self.PINS,
         )
         self.assertEqual(code, 0, out)
 
     def test_an_app_the_store_does_not_list_passes(self):
         code, out = self.gate(
-            self.MANIFEST,
             [{"id": "groupfolders", "releases": [self.release("9.0.4")]}],
-            self.PINS,
         )
         self.assertEqual(code, 0, out)
 
@@ -1008,9 +983,7 @@ class StoreGate(unittest.TestCase):
         self,
     ):
         code, out = self.gate(
-            self.MANIFEST,
             [{"id": "intravox", "releases": [self.release("3.3.0")]}],
-            self.PINS,
         )
         self.assertEqual(code, 1, out)
         for expected in ("intravox", "3.3.0", "v3.2.3", "34.0.7"):
@@ -1018,48 +991,23 @@ class StoreGate(unittest.TestCase):
 
     def test_the_store_above_an_own_apps_pin_fails_naming_it(self):
         code, out = self.gate(
-            self.MANIFEST,
             [{"id": "epidemiologia", "releases": [self.release("0.14.0")]}],
-            self.PINS,
         )
         self.assertEqual(code, 1, out)
         for expected in ("epidemiologia", "0.14.0", "v0.13.1"):
             self.assertIn(expected, out)
 
-    def test_the_pin_file_decides_not_the_suite_manifest(self):
-        # the manifest lists IntraVox, but the pin file pins no app of it: nothing to guard
-        code, out = self.gate(
-            self.MANIFEST,
-            [{"id": "intravox", "releases": [self.release("3.3.0")]}],
-            {"APS-Conecta/epidemiologia": "v0.13.1"},
-        )
-        self.assertEqual(code, 0, out)
-
-    def test_the_store_above_the_ia_apps_pin_fails(self):
-        # «IA»'s app is not in the manifest: the gate names its id itself
-        code, out = self.gate(
-            self.MANIFEST,
-            [{"id": "ia", "releases": [self.release("0.4.0")]}],
-            {"APS-Conecta/ia": "v0.3.0"},
-        )
-        self.assertEqual(code, 1, out)
-        self.assertIn("0.4.0", out)
-
     def test_a_release_the_nextcloud_version_does_not_admit_never_counts(self):
         # the store's 4.0.0 starts at Nextcloud 35: the release's 34.0.7 does not see it
         code, out = self.gate(
-            self.MANIFEST,
             [{"id": "intravox", "releases": [self.release("4.0.0", spec=">=35 <=35")]}],
-            self.PINS,
         )
         self.assertEqual(code, 0, out)
 
     def test_the_upper_bound_nextcloud_ignores_does_not_save_the_app(self):
         # Nextcloud's fetcher reads the platform's lower bound alone, so a release bounded "<=33" still comes to 34
         code, out = self.gate(
-            self.MANIFEST,
             [{"id": "intravox", "releases": [self.release("3.4.0", spec=">=32 <=33")]}],
-            self.PINS,
         )
         self.assertEqual(code, 1, out)
 
@@ -1069,17 +1017,13 @@ class StoreGate(unittest.TestCase):
             self.release("3.3.0", nightly=True),
         ]
         code, out = self.gate(
-            self.MANIFEST,
             [{"id": "intravox", "releases": releases}],
-            self.PINS,
         )
         self.assertEqual(code, 0, out)
 
     def test_a_store_that_does_not_answer_fails_the_gate_naming_it(self):
         code, out = self.gate(
-            self.MANIFEST,
             [{"id": "intravox", "releases": [self.release("3.2.0")]}],
-            self.PINS,
             apps_url="http://127.0.0.1:9/apps.json",
         )
         self.assertEqual(code, 1, out)
@@ -1088,19 +1032,19 @@ class StoreGate(unittest.TestCase):
     def test_a_store_that_refuses_or_drops_a_request_is_asked_again(self):
         for status, why in ((429, "429"), (500, "500"), (None, "closed connection")):
             with self.subTest(status):
-                code, out = self.gate(self.MANIFEST, [], self.PINS, first=[status])
+                code, out = self.gate([], first=[status])
                 self.assertEqual(code, 0, out)
                 self.assertRegex(out, f"try 2 of 3 .*did not answer: .*{why}")
                 self.assertEqual(self.waits, ["120"])
 
     def test_a_store_that_answers_an_error_of_the_request_is_asked_once(self):
-        code, out = self.gate(self.MANIFEST, [], self.PINS, first=[404])
+        code, out = self.gate([], first=[404])
         self.assertEqual(code, 1, out)
         self.assertIn("the app store answered: HTTP Error 404", out)
         self.assertEqual(self.waits, [], out)
 
     def test_an_image_that_names_no_nextcloud_version_fails(self):
-        code, out = self.gate(self.MANIFEST, [], self.PINS, image="FROM scratch\n")
+        code, out = self.gate([], image="FROM scratch\n")
         self.assertEqual(code, 1, out)
         self.assertIn("aps/images/nextcloud/Dockerfile names no Nextcloud version", out)
 
@@ -2664,6 +2608,7 @@ class ReleaseBundle(unittest.TestCase):
                 "VERSION",
                 "images.lock",
                 "services.json",
+                "pins.json",
                 "bootstrap",
                 "command",
                 "provisionador",
@@ -3709,7 +3654,7 @@ class AppDownloads(unittest.TestCase):
         workflow = ReleaseWorkflowGate.WORKFLOW.read_text(encoding="utf-8")
         [command] = re.findall(r"\n +(.*aps/release/apps\.py .*)", workflow)
         pins = json.loads((REPO / "aps" / "pins.json").read_text(encoding="utf-8"))
-        self.repo, self.tag = next(iter(pins.items()))
+        self.repo, self.tag = pins[0]["repo"], pins[0]["tag"]
         path = f"/{self.repo}/releases/download/{self.tag}/SHA256SUMS"
         env, waits = without_sleep(self)
         r = subprocess.run(

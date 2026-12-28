@@ -1,6 +1,7 @@
 # SPDX-FileCopyrightText: 2026 APS Conecta
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""Downloads each App release aps/pins.json names, proves it, and unpacks it under <folder>/<app id>.
+"""Downloads the App release of each own and fork app at the tag aps/pins.json gives it, proves it, and unpacks it under
+<folder>/<app id>.
 
 A release is proven before anything is unpacked: the app key signed its SHA256SUMS, which hold its tarball's checksum,
 and the tarball holds only the app's folder, at the version its tag names. One release that fails the proof stops the
@@ -120,7 +121,10 @@ def proven(key, repo, tag):
 
 def main(pins, key, folder):
     key = Path(key).read_text(encoding="ascii")
-    for repo, tag in json.loads(Path(pins).read_text(encoding="utf-8")).items():
+    for app in json.loads(Path(pins).read_text(encoding="utf-8")):
+        if app["source"] == "store":
+            continue
+        repo, tag = app["repo"], app["tag"]
         try:
             tarball = proven(key, repo, tag)
         except Refused as failure:

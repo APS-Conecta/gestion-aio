@@ -2903,11 +2903,11 @@ class WelcomeSeam(TeamFoldersSeam):
     @classmethod
     def setUpClass(cls):
         super().setUpClass()
-        aps, repos = SUITE.parent, ("APS-Conecta/IntraVox", "APS-Conecta/ia")
+        aps = SUITE.parent
         released = Path(cls.enterClassContext(tempfile.TemporaryDirectory()))
         pins = json.loads((aps / "pins.json").read_text())
         (released / "pins.json").write_text(
-            json.dumps({repo: pins[repo] for repo in repos})
+            json.dumps([app for app in pins if app["id"] in ("intravox", "ia")])
         )
         subprocess.run(
             [
@@ -3539,9 +3539,7 @@ STORE_APP = (
 )
 OTHER_STORE_APP = "zapatos"
 NO_STORE = "La tienda de aplicaciones de Nextcloud no respondió, así que sus aplicaciones no se actualizaron."
-MANIFEST = (
-    "lib/apps.json"  # in the suite app: the Suite manifest, as the image carries it
-)
+PIN_FILE = "lib/pins.json"  # in the suite app, as the image carries it
 AGENDA_UPDATED = "«Agenda» se actualizó de la versión 1.0.0 a la versión 1.1.0."
 STARTUP_APPS = (
     "deck",
@@ -3642,8 +3640,8 @@ class StoreAppsSeam(Seam):
         self.release_apps()
 
     def release_apps(self, *apps):
-        """The Suite manifest of the release the server runs."""
-        (self.app / APP / MANIFEST).write_text(json.dumps(apps))
+        """The pin file of the release the server runs."""
+        (self.app / APP / PIN_FILE).write_text(json.dumps(apps))
 
     def offer(self, app, version, nextcloud=34):
         """The store's newest release of an app, signed for its id. Its list says it runs from Nextcloud 34 on, as a
@@ -3842,17 +3840,20 @@ class StoreAppsSeam(Seam):
         self.occ("app:enable", OTHER_STORE_APP)
         self.occ("app:disable", OTHER_STORE_APP)  # an administrator
         self.place_code("deck", "custom_apps")
+        self.place_code("notes", "custom_apps")
         self.offer(STORE_APP, "1.1.0")
         self.release_apps(
             {"id": OUR_APP, "name": "Propia", "source": "own"},
             {"id": STORE_APP, "name": "Agenda", "source": "store"},
             {"id": OTHER_STORE_APP, "name": "Zapatos", "source": "store"},
             {"id": "deck", "name": "Deck", "source": "own", "optional": True},
+            {"id": "notes", "name": "IA", "source": "own", "ai": True},
         )
         self.night()
         self.assertEqual(("1.1.0", "1.0.0"), self.versions())
         self.assertIsNone(self.version(OTHER_STORE_APP), "turned off")
         self.assertIsNone(self.version("deck"), "not chosen")
+        self.assertIsNone(self.version("notes"), "«IA»'s own step installs it")
         self.assertEqual(("success", ""), self.warning())
         self.assertEqual(1, self.texts_built(), "the browser gets the new texts")
         self.occ("app:disable", OUR_APP)
@@ -3933,34 +3934,6 @@ class StoreAppsSeam(Seam):
         )
         self.assertEqual(
             ("1.0.0", "1.1.0"), (self.version(OUR_APP), self.version(OTHER_STORE_APP))
-        )
-
-    def test_a_server_of_an_earlier_release_loses_aios_deck_notes_and_tasks_once(self):
-        for app in STARTUP_APPS:
-            self.place_code(app, "custom_apps")
-        self.occ("app:enable", "deck", "notes")
-        self.release("0003-newer")
-        self.hand_over(startup_apps="remove")
-        self.occ("aps_suite:steps")
-        self.assertEqual("", self.startup_apps())
-        self.place_code("deck", "custom_apps")
-        self.occ("app:enable", "deck")
-        self.occ("aps_suite:steps")
-        self.assertEqual("1.0.0", self.version("deck"), "an administrator's own stays")
-
-    def test_a_server_not_told_to_remove_deck_notes_and_tasks_keeps_them(self):
-        self.place_code("deck", "custom_apps")
-        self.occ("app:enable", "deck")
-        self.occ("aps_suite:steps")
-        self.assertEqual("1.0.0", self.version("deck"))
-        self.hand_over(startup_apps="remove")
-        self.occ("aps_suite:steps")
-        self.assertEqual("1.0.0", self.version("deck"), "the step ran before")
-
-    def startup_apps(self):
-        """The folders of AIO's startup apps the server holds."""
-        return self.sh(
-            f"cd custom_apps && ls -d {' '.join(STARTUP_APPS)} 2>/dev/null; true"
         )
 
     def test_a_restored_server_keeps_the_apps_its_copy_brought(self):

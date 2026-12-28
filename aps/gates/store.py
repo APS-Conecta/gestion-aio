@@ -25,11 +25,9 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "release"))
 from ask_again import ask_again
 
-MANIFEST = "aps/provisionador/apps.json"
 IMAGE = "aps/images/nextcloud/Dockerfile"
 APPS = "https://apps.nextcloud.com/api/v1/apps.json"
 PINS = "aps/pins.json"
-IA = {"APS-Conecta/ia": "ia"}  # «IA»'s app is not in the manifest: its id is named here
 SHIPS = re.compile(r"(?m)^ENV NEXTCLOUD_VERSION=(\S+)$")
 
 
@@ -84,18 +82,18 @@ def offered(store, app_id, version):
 
 def problems(repo, apps_url):
     """One line per pinned app whose id the store offers, for the release's Nextcloud version, above its pin."""
-    manifest = json.loads((repo / MANIFEST).read_text(encoding="utf-8"))
-    ids = {app["repo"]: app["id"] for app in manifest if "repo" in app} | IA
-    pins = json.loads((repo / PINS).read_text(encoding="utf-8"))
+    apps = json.loads((repo / PINS).read_text(encoding="utf-8"))
     version = nextcloud_version(repo)
     store = json.loads(ask(apps_url, "the app store"))
     found = []
-    for pinned, tag in pins.items():
-        above = offered(store, ids[pinned], version)
-        if above is not None and numbers(above) > numbers(tag):
+    for app in apps:
+        if app["source"] == "store":
+            continue
+        above = offered(store, app["id"], version)
+        if above is not None and numbers(above) > numbers(app["tag"]):
             found.append(
-                f"{ids[pinned]}: the store offers {above} for Nextcloud {version}, above {pinned}'s pinned "
-                f"release {tag}; release the app above the store first"
+                f"{app['id']}: the store offers {above} for Nextcloud {version}, above {app['repo']}'s pinned "
+                f"release {app['tag']}; release the app above the store first"
             )
     return found
 

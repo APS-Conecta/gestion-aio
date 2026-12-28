@@ -411,7 +411,7 @@ class Provisionador(page.Page):
             "restore": self.restore_shown(state),
             "components": list(components.chosen(self.suite.hardware()).values()),
             "apps": [
-                app["name"] for app in apps.MANIFEST if app["id"] not in apps.OPTIONAL
+                app["name"] for app in apps.APPS if app["id"] not in apps.OPTIONAL
             ],
             "optional_apps": [
                 {
@@ -420,7 +420,7 @@ class Provisionador(page.Page):
                     "summary": app["summary"],
                     "chosen": app["id"] in state.get("optional", ()),
                 }
-                for app in apps.MANIFEST
+                for app in apps.APPS
                 if app["id"] in apps.OPTIONAL
             ],
             "ai": self.ai(busy, state),

@@ -177,8 +177,8 @@ class NightCheck {
 	private function required(): array {
 		$required = [];
 		$ours = array_map('basename', glob(UpdateStoreApps::OURS));
-		foreach (json_decode((string)file_get_contents(__DIR__ . '/apps.json'), true, 512, JSON_THROW_ON_ERROR) as $app) {
-			if (!isset($app['optional']) || $this->appConfig->hasKey($app['id'], 'installed_version')) {
+		foreach (json_decode((string)file_get_contents(__DIR__ . '/pins.json'), true, 512, JSON_THROW_ON_ERROR) as $app) {
+			if ((!isset($app['optional']) && !isset($app['ai'])) || $this->appConfig->hasKey($app['id'], 'installed_version')) {
 				$required[$app['id']] = $app['name'];
 			}
 		}

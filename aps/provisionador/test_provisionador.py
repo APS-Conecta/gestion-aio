@@ -992,14 +992,14 @@ def forged(assets):
 
 
 RELEASED = [
-    app for app in apps.MANIFEST if app["source"] != "store"
+    app for app in apps.APPS if app["source"] != "store"
 ]  # the own and fork apps
 # The own apps every install has.
 OWN_DEFAULTS = [
     app for app in RELEASED if app["source"] == "own" and not app.get("optional")
 ]
-DEFAULT_APPS = {app["id"] for app in apps.MANIFEST if not app.get("optional")}
-OPTIONAL_APPS = {app["id"] for app in apps.MANIFEST if app.get("optional")}
+DEFAULT_APPS = {app["id"] for app in apps.APPS if not app.get("optional")}
+OPTIONAL_APPS = {app["id"] for app in apps.APPS if app.get("optional")}
 STEPS = "Pasos de la suite"  # the step that installs the apps
 NOT_INSTALLED = "El paso «0000-apps» falló: Nextcloud no pudo instalar {}."
 LISTED = json.loads((HERE / "model.json").read_text(encoding="utf-8"))
@@ -1065,9 +1065,9 @@ def app_release(app, nextcloud=FakeSuite.nextcloud, key=KEY, extra=(), version=N
 
 
 def publish(suite):
-    """Nextcloud holds the code of every manifest app and of «IA»'s app, which the image carries, and the open app store
-    offers «IA»'s connector; Ollama's registry serves the release's Models, each at its pinned digest."""
-    suite.store = {app["id"] for app in apps.MANIFEST} | {
+    """Nextcloud holds the code of every app of the pin file and of «IA»'s app, which the image carries, and the open app
+    store offers «IA»'s connector; Ollama's registry serves the release's Models, each at its pinned digest."""
+    suite.store = {app["id"] for app in apps.APPS} | {
         "integration_openai",
         local_ai.IA,
     }
@@ -2137,11 +2137,7 @@ class Instalar(InstallTest):
         )
         self.assertEqual(
             json.loads(handed.pop("apps")),
-            {
-                app["id"]: app["name"]
-                for app in apps.MANIFEST
-                if not app.get("optional")
-            },
+            {app["id"]: app["name"] for app in apps.APPS if not app.get("optional")},
         )
         self.assertEqual(
             json.loads(handed.pop("theming")),
@@ -3014,7 +3010,7 @@ class Upgrade(UpgradeTest):
 
 
 class Apps(InstallTest):
-    """The Suite manifest's apps: every default app and the optional apps ticked on «Revisar». An own or fork app is
+    """The pin file's apps: every default app and the optional apps ticked on «Revisar». An own or fork app is
     enabled from the code our Nextcloud image carries, with no download; a store app comes from the open app store. One
     app that fails is named in red while every other app installs, and «Reintentar» installs it."""
 
@@ -3023,7 +3019,7 @@ class Apps(InstallTest):
         state = self.browser.get("/api/state")[1]
         self.assertEqual(
             state["apps"],
-            [app["name"] for app in apps.MANIFEST if not app.get("optional")],
+            [app["name"] for app in apps.APPS if not app.get("optional")],
         )
         self.assertEqual(
             [(a["name"], a["chosen"]) for a in state["optional_apps"]],
@@ -3071,7 +3067,7 @@ class Apps(InstallTest):
             },
         )
 
-    def test_an_optional_app_the_manifest_does_not_offer_is_refused(self):
+    def test_an_optional_app_the_pin_file_does_not_offer_is_refused(self):
         self.claim()
         for optional in (["intravox"], ["desconocida"], "farmacia", [["farmacia"]]):
             status, body = self.install(optional=optional)
@@ -3084,13 +3080,13 @@ class Apps(InstallTest):
     ):
         app, store = (
             RELEASED[0],
-            next(a for a in apps.MANIFEST if a["source"] == "store"),
+            next(a for a in apps.APPS if a["source"] == "store"),
         )
         self.suite.store.difference_update({app["id"], store["id"]})
         self.claim()
         self.install()
         reason = self.steps(self.until("failed"))[STEPS][1]
-        named = [a for a in apps.MANIFEST if a["id"] in {app["id"], store["id"]}]
+        named = [a for a in apps.APPS if a["id"] in {app["id"], store["id"]}]
         self.assertIn(
             NOT_INSTALLED.format(", ".join(f"«{a['name']}»" for a in named)), reason
         )
@@ -3146,7 +3142,11 @@ class ReleaseApps(unittest.TestCase):
         served.mkdir(parents=True)
         for name, data in assets.items():
             (served / name).write_bytes(data)
-        (tmp / "pins.json").write_text(json.dumps({self.REPO: tag}))
+        pins = [
+            {"source": "store"},
+            {"source": "own", "repo": self.REPO, "tag": tag},
+        ]
+        (tmp / "pins.json").write_text(json.dumps(pins))
         (tmp / "app.pub").write_text(KEY.public)
         run = subprocess.run(
             [
@@ -3456,7 +3456,7 @@ TEAM_ADMINS = {
     "jefe.norte": {"team-norte"},
     "jefe.sur": {"team-sur"},
 }
-IA_APP = "ia"  # «IA»'s app, which its step installs after the connector, off the Suite manifest
+IA_APP = "ia"  # «IA»'s app, which its step installs after the connector
 WELCOME_STEP = "Página de bienvenida"
 CALENDAR_STEP = "Efemérides Salud"
 CALENDAR_OWNER = "efemerides-salud"  # the service account that owns the calendar
@@ -7548,7 +7548,7 @@ class CustomMenu(InstallTest):
 
 class Search(InstallTest):
     """Full-text search as AIO sets it up with its switch: the suite app builds the search index in its steps, which the
-    install runs, and the files provider is the Suite manifest's fork in place of AIO's store copy. When AIO turned its
+    install runs, and the files provider is the pin file's fork in place of AIO's store copy. When AIO turned its
     app off, the step fails saying so and every other step goes on."""
 
     def test_instalar_builds_the_index_with_the_files_provider_on(

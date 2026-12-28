@@ -6,7 +6,7 @@
 # APS Conecta Gestión AIO
 
 The suite repo: a fork of Nextcloud All-in-One plus the APS layer (bootstrap, Provisionador, suite port,
-install steps, Suite manifest).
+install steps, Pin file).
 
 ## Language
 
@@ -309,7 +309,7 @@ The suite's AI, an optional install step, off by default, that the operator turn
 open: one choice carries every piece. Our «ollama» community container beside Nextcloud, on the server's dedicated GPU,
 of any brand, when it has one that Ollama can use, serves the Model, and Nextcloud's OpenAI-compatible connector points at
 it, so Nextcloud's apps have a text-generation provider. The «IA» app, which reviews documents and writes Bulletins with
-the Model, installs with the same choice, which the Suite manifest no longer offers apart. Once the Model is loaded, the
+the Model, installs with the same choice. Once the Model is loaded, the
 install log says where Ollama runs it: the graphics card, part of it there, or the processor. No data leaves the server.
 
 **Model list** (lista de modelos):
@@ -528,19 +528,12 @@ A GitHub Release of an own or fork app with four assets: `<id>.tar.gz`, `info.xm
 The key that signs every App release. Its public half ships in each Suite release, and the install verifies each own
 and fork app against it before unpacking it.
 
-**Suite manifest**:
-The only list of the apps the suite adds, and of the forks that replace a component's app; the other components' apps
-come with AIO's switches, «IA»'s app with its step, and its connector with the Suite app's or, turned on later, that
-step. Our Nextcloud image carries it too: the Suite app reads there the Default apps a release added. The pin file
-replaces it, and it goes when the last of its readers is ported.
-
 **Pin file** (`aps/pins.json`):
-The App release tag of each own and fork app, by repo, and of «IA»'s app. The release build proves each pinned release
-against the app key and bakes it into our Nextcloud image; upstream's image digests stay in AIO's container list.
-
-**Lock file**:
-The per-server record of the installed app tags. The thin Nextcloud image, which carries each app at its pinned version,
-replaces it, and it goes with the Suite manifest.
+The only list of the apps the suite adds, and of the forks that replace a component's app, with the App release tag of
+each own and fork app; the other components' apps come with AIO's switches, «IA»'s app, marked `ai`, with its step, and
+its connector with the Suite app's or, turned on later, that step. The release build proves each pinned release against
+the app key and bakes it into our Nextcloud image, with the list itself: the Suite app reads there the Default apps a
+release added. Upstream's image digests stay in AIO's container list.
 
 **Brand token file** (ficha de tokens de marca):
 The one committed source of the palette and the font pairing, by role. No other file carries a brand colour; the theme
