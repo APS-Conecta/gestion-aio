@@ -8,15 +8,19 @@ timezone; and the files and group shares a Review or a Bulletin needs. Checks im
 
 import json
 import sys
+import time
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
+import teams
 from browser import as_person, node_id, occ, suite_name
 
 API = "/apps/ia/api/v1"  # the app's OCS API, under /ocs/v2.php
 DAV = "/remote.php/dav/files"
 KINDS = ("error", "missing", "unclear")  # a finding's kind, as the report gives it
 PROBE = "health"  # the custom id of the Model's health probe, which no Run waits for
+STEP = 3 * 60  # seconds the step under way may take to finish once Off hours end
+PAUSE = 15  # seconds between two looks at it
 TEXT = "core:text2text"  # the Model's task type, as TaskProcessing names it: what the connector asks Ollama
 # The short documents a Bulletin's Edition reads, each one chunk: a Reading takes each and the Resumen comes from
 # them, as the people workbook rows live in browser.py for the checks that load people.
@@ -130,6 +134,32 @@ def off_hours(admin, password, groups, begin, end):
     if status != 200:
         sys.exit(f"setting Off hours to {hours} answered {status}")
     return hours
+
+
+def no_digest(admin, password):
+    """Deletes the weekly digest before a check times the Model: its first Edition is due in the Off hours that end on
+    the first Monday after the install, and would take the Model's time from the check (#713). `admin` is an admin of
+    the Jefaturas, who edit it. Off hours leave the test out, so no Run asks another step meanwhile."""
+    off_hours(admin, password, [teams.JEFATURAS], 2, 3)
+    _, data = ocs(admin, password, "GET", f"{API}/bulletins")
+    for bulletin in data["bulletins"]:
+        status, _ = ocs(admin, password, "DELETE", f"{API}/bulletins/{bulletin['id']}")
+        if status != 200:
+            sys.exit(f"deleting «{bulletin['name']}» answered {status}")
+        print(f"deleted «{bulletin['name']}», which takes no Model time from the check")
+    settled()
+
+
+def settled():
+    """Waits, once Off hours end, for the step under way: then no task of the app's is in flight."""
+    deadline = time.monotonic() + STEP
+    while flying := tasks():
+        if time.monotonic() > deadline:
+            sys.exit(
+                f"«IA»'s step under way did not finish within {STEP // 60} minutes of Off hours ending, leaving "
+                f"{len(flying)} task in flight"
+            )
+        time.sleep(PAUSE)
 
 
 def tick():
