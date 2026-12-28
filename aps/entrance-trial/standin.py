@@ -239,22 +239,10 @@ def container_and_h3():
     machine("sudo systemctl enable --now nginx")
 
 
-PROBES = {  # what the Entrance's table is made of, one table each
-    "a set with timeouts": "set s { type inet_service; flags timeout; elements = { 443 timeout 1h }\n}",
-    "a set of bridges": 'set s { type ifname; elements = { "docker0" }\n}',
-    "a counter with a name": "counter c {\n}\n chain x { counter name c\n}",
-    "a redirect to a map": "chain x { type nat hook prerouting priority -110; tcp dport 9 redirect to :tcp dport map { 9 : 10, 11 : 12 }\n}",
-    "a redirect to a port": "chain x { type nat hook prerouting priority -110; tcp dport 9 redirect to :10\n tcp dport 11 redirect to :12\n}",
-    "marks": "chain x { type route hook output priority -155; meta mark 0x9 ct mark set 0x9\n ct mark 0x9 ct direction reply meta mark set 0x8\n}",
-    "fib and a list of ports": "chain x { tcp dport { 9, 10 } fib daddr type local ct status dnat accept\n}",
-}
-
-
 def own_nft():
     """The machine's own nft, as its administrator or its firewall uses it, beside a table that the Entrance's nft made."""
     machine("command -v nft > /dev/null || { if command -v apt-get > /dev/null; then sudo DEBIAN_FRONTEND=noninteractive apt-get -qq install -y nftables; else sudo dnf -q -y install nftables; fi; } > /dev/null 2>&1; sudo systemctl stop nftables", check=False)
     result(None, "the machine's nft", machine("sudo nft --version; dpkg -l nftables 2> /dev/null | tail -n 1", check=False))
-    theirs = f"sudo docker run --rm -i --network host --cap-add NET_ADMIN --entrypoint nft {ENTRANCE}"
 
     def works():
         told = []
@@ -266,19 +254,6 @@ def own_nft():
 
     machine("sudo docker stop -t 20 entrance; sudo docker rm -f entrance; sudo nft flush table inet aps_entrance; sudo nft delete table inet aps_entrance", check=False)
     result(*(lambda ok, told: (ok, "the machine's nft without the Entrance", told))(*works()))
-    writers = {"the Entrance's nft": theirs}
-    for system_ in ("alpine:3.21", "alpine:3.22", "alpine:3.23", "alpine:edge", "debian:12-slim", "debian:13-slim"):
-        tag = "nft-" + system_.replace(":", "-")
-        add = "apk add -q nftables" if system_.startswith("alpine") else "apt-get -qq update && apt-get -qq install -y nftables"
-        machine(f"printf 'FROM {system_}\\nRUN {add} > /dev/null\\n' | sudo docker build -q -t {tag} -")
-        writers[system_] = f"sudo docker run --rm -i --network host --cap-add NET_ADMIN {tag} nft"
-    for writer, command in writers.items():
-        told = [machine(f"{command} --version").split(" (")[0]]
-        for what, body in PROBES.items():
-            machine(f"{command} -f -", f"table inet aps_probe {{\n{body}\n}}\n")
-            told.append(f"{what} {'works' if works()[0] else 'FAILS'}")
-            machine(f"{command} delete table inet aps_probe")
-        result(None, f"the machine's nft beside what {writer} wrote", "; ".join(told))
     entrance_up()
     result(*(lambda ok, told: (ok, "the machine's nft beside the Entrance", told))(*works()))
     machine("sudo docker rm -f entrance")
@@ -295,11 +270,11 @@ def firewalls():
         blocked = attempt("other.test", timeout=3), attempt("suite.test", timeout=3)
         result(None, f"{kind}, without the Entrance", f"the other program's name: {blocked[0]}; the suite's: {blocked[1]}")
         entrance_up()
+        inner = machine("sudo docker run --rm curlimages/curl:8.17.0 -sk --max-time 4 --resolve suite.test:443:192.168.77.10 https://suite.test/ || echo nothing", check=False)
+        result(None, f"{kind}: a container of this server, as the first visitor", inner)
         got = [attempt(name, server, timeout=4) for name in ("suite.test", "other.test") for server in (V4, V6)]
         right = all(map(suite, got[:2])) and all(map(other, got[2:]))
         result(right if kind != "nftables" else None, f"{kind}, with the Entrance: both names over IPv4 and IPv6", str(got))
-        inner = machine("sudo docker run --rm curlimages/curl:8.17.0 -sk --max-time 4 --resolve suite.test:443:192.168.77.10 https://suite.test/ || echo nothing", check=False)
-        result(None, f"{kind}: a container of this server as the visitor sees the same", inner)
         if kind.startswith("ufw"):
             machine("sudo ufw reload")
         if kind == "firewalld":

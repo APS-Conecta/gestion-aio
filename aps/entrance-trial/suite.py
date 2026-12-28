@@ -196,5 +196,5 @@ for step in (addresses, inside, closed, next_version, one_gigabyte, restarted):
         result(False, step.__name__, f"stopped: {type(error).__name__} {error}"[:700])
 front.stop()
 late = [(time.strftime("%T", time.gmtime(b)), a) for b, a in front.bad() if first and b > first]
-result(None, "to the end, restart included, the suite's name at the other program", f"{len(late)} of {len(front.asked)}: {late[:3]}")
+result(None, "to the end, restart included, the suite's name at the other program", f"{len(late)} of {len(front.asked)}, all from {late[0][0]} to {late[-1][0]}" if late else "none")
 end()
