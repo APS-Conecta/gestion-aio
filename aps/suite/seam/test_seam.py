@@ -3555,10 +3555,12 @@ class WelcomeSeam(TeamFoldersSeam):
         self.shell(f"chmod 500 {pages}")  # IntraVox cannot write «Inicio»
         with self.assertRaises(subprocess.CalledProcessError):
             self.welcome()
+        # Nextcloud's words are the first when its cache knows that the folder cannot be written, else the second.
+        told = rf'{re.escape(WELCOME_FAILED)} El comando dijo: (No create permission for|Could not create) folder "\S*inicio"\.'
         [failed] = json.loads(self.occ("config:app:get", APP, "failed"))
-        self.assertEqual(f'{WELCOME_FAILED} El comando dijo: No create permission for folder "inicio".', failed)  # fmt: skip
+        self.assertRegex(failed, f"^{told}$")
         self.update()
-        self.assertIn(failed, self.warning()[1])
+        self.assertRegex(self.warning()[1], told)
         self.shell(f"chmod 700 {pages}")
         self.update()
         self.assertEqual("success", self.warning()[0])
