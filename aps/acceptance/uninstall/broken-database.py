@@ -47,8 +47,9 @@ before = {folder: files(folder) for folder in earlier}
 disks = machine(f"ls {MOUNTS}").split()  # what the first uninstall kept is on one
 machine(f"sudo docker stop --time 300 {DATABASE}")
 machine(f"sudo rm {FOLDER}/{CONTROL}")
-run(f"sudo docker start {DATABASE}")
+# before it starts: each try of its start makes files there that last a moment, and Docker tries again and again
 export, folder = summed(EXPORT), files(FOLDER)
+run(f"sudo docker start {DATABASE}")
 if run(f"sudo docker exec {DATABASE} pg_isready --timeout 30")[0] == 0:
     sys.exit("the database starts without its control file")
 name = suite_name()
@@ -104,8 +105,8 @@ if len(exports) != 1 or "base-de-datos.sql" in there:
     sys.exit(f"{kept} has {there}, not one last export by its date")
 if summed(f"{kept}/{exports[0]}") != export:
     sys.exit("the last export is not the one that the suite made")
-if files(f"{kept}/base-de-datos") != folder:
-    sys.exit("the database's folder is not as it was")
+if other := set(files(f"{kept}/base-de-datos").split()) ^ set(folder.split()):
+    sys.exit(f"the database's folder is not as it was: {sorted(other)[:20]}")
 note = machine(f"cat {kept}/LEEME.txt")
 if exports[0] not in note or "PG_VERSION" not in note:
     sys.exit(f"the note does not say what is kept of the database:\n{note}")
