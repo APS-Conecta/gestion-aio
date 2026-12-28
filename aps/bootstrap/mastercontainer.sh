@@ -13,8 +13,9 @@
 # host's render devices is mounted in the mastercontainer, so AIO passes them to the containers that use a GPU, «IA»'s
 # Ollama among them: as a folder and not as the device upstream's readme gives, for Docker does not start a container
 # whose device is gone. The staff's files folder the Provisionador stored is AIO's NEXTCLOUD_DATADIR; with
-# none stored, AIO keeps the files in its own volume. AIO's page is published on the port that the installer
-# stored for it, 8080 without one, and the calls' is AIO's TALK_PORT. The mastercontainer this start replaces is removed first; its
+# none stored, AIO keeps the files in its own volume. AIO's page is published on the port that the
+# installer stored for it, 8080 without one, and the calls' is AIO's TALK_PORT.
+# The mastercontainer this start replaces is removed first; its
 # configuration volume stays, so an upgrade keeps everything AIO configured (a clean machine has none to keep, and with
 # `fresh` the volume a failed start made goes too, or the rerun would refuse it as another installation's). AIO's
 # startup apps leave out Deck, Notes and Tasks, which the suite never chose (gestion-aio#296).

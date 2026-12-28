@@ -210,5 +210,5 @@ class Uninstall(unittest.TestCase):
         self.assertEqual(self.run_on("ubuntu"), "15-wizard install cancel closed again")
         self.assertEqual(
             self.run_on("debian"),
-            "15-wizard install earlier-disk cancel closed kept-after-reboot again",
+            "15-wizard install 70-talk taken-ports 70-talk earlier-disk cancel closed kept-after-reboot again",
         )

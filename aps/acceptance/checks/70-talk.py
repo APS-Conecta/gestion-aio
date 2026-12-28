@@ -6,8 +6,8 @@ no certificate of the suite's own (only the staging roots, as browsers trust Let
 a fake camera and a microphone that plays a tone, join one call from Talk's page, and each browser decodes the other's
 audio. Talk's signaling runs at wss://<name>/standalone-signaling/, and the TURN servers Talk hands the browsers are at
 <name>, on the port that the installer chose for the calls, where a browser gets a relay; nothing of the calls answers on
-443. The Talk app is the official one: the app store's signature verifies each of its files. Talk recording is on exactly when the machine passes the
-recording threshold, and Talk then holds AIO's recording server."""
+443. The Talk app is the official one: the app store's signature verifies each of its files. Talk recording is on
+exactly when the machine passes the recording threshold, and Talk then holds AIO's recording server."""
 
 import json
 import os

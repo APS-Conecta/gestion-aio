@@ -41,6 +41,8 @@ def free(port):
                 with socket.socket(family, kind) as asked:
                     if family == socket.AF_INET6:
                         asked.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 1)
+                    if kind == socket.SOCK_STREAM:  # what a closed page left there ends
+                        asked.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
                     asked.bind((address, port))
             except OSError as error:
                 if error.errno == errno.EADDRINUSE:
@@ -54,8 +56,8 @@ def choose():
     held = stored()
     chosen = {}
     for name, usual in USUAL.items():
-        others = {*USUAL.values(), *chosen.values()} - {usual}
         wanted = held.get(name, usual)
+        others = {*USUAL.values(), *held.values(), *chosen.values()} - {wanted}
         chosen[name] = next(
             port
             for port in itertools.count(wanted)
