@@ -67,11 +67,15 @@ class Front(test_last_backup.Backed):
             self.ended()
         self.assertEqual(self.seen["stop"][0], CLOSED)
         self.assertNotIn(FRONT, self.stopped())
+        self.assertNotIn(suite.ENTRANCE, self.stopped())
         self.assertIn("nextcloud-aio-nextcloud", self.stopped())
         self.assertEqual(self.seen["run"], [CLOSED])
         self.assertEqual(self.seen["wait"], [CLOSED])  # though AIO stopped the front
         self.assertEqual(self.seen["release"], [CLOSED])
         self.assertNotIn(FRONT, self.docker()["containers"])
+        gone = [c for c in self.calls() if c.endswith(suite.ENTRANCE)]
+        self.assertEqual(gone[-2], f"docker stop {suite.ENTRANCE}")
+        self.assertTrue(gone[-1].startswith("docker rm "), gone)
         self.assertFalse(self.state.exists())
 
     def test_cancelling_takes_it_away_and_leaves_the_front_running(self):

@@ -228,6 +228,12 @@ def mountpoint(volume):
     )
 
 
+def remove_container(name):
+    if name == suite.ENTRANCE:  # one that is killed leaves its rules in the kernel
+        docker("stop", name, failed=HELD)
+    docker("rm", "--force", "--volumes", name, failed=HELD)
+
+
 def remove_volume(name):
     if name in names.DATA_VOLUMES:
         folder = mountpoint(name)
@@ -480,7 +486,7 @@ KINDS = {
     "containers": (
         "El contenedor {}",
         containers,
-        lambda name: docker("rm", "--force", "--volumes", name, failed=HELD),
+        remove_container,
     ),
     "networks": (
         "La red {}",

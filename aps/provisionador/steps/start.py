@@ -12,13 +12,17 @@ read and whenever it changes; a thread reads only while AIO's start runs, and th
 While AIO's start answers, the reader also writes each container whose image AIO begins to download, as the answer says.
 Once the reader wrote nothing for HEARTBEAT seconds while a container does not run, it says how the start goes: until
 AIO started every container, how many run; from then on, which do not.
+
+Another program of the server may have 443 or 80, which the Entrance then shares with it. What that program answered
+before the start is what it has to answer once the Entrance runs; when it does not, the Entrance closes at once, so that
+the program has its ports as before, and the step fails.
 """
 
 import contextlib
 import threading
 import time
 
-from suite import NOT_STARTED, Unreachable
+from suite import ENTRANCE, NOT_STARTED, Unreachable
 
 from steps import POLL, until
 from steps.components import named
@@ -31,6 +35,12 @@ HEARTBEAT = 2 * 60  # seconds the log may stay silent while a container does not
 NOT_RUNNING = (
     "Estos contenedores de la suite no quedaron en ejecución: {}. Presiona «Reintentar»; si vuelve a "
     "ocurrir, contacta a APS Conecta."
+)
+SHARED = 30  # seconds from the Entrance's start in which the other program is asked at each reading
+DISTURBED = (
+    "Otro programa de este servidor, el que usa el puerto {}, dejó de responder igual que antes cuando partió la "
+    "puerta de entrada de la suite. La puerta de entrada se cerró y ese programa tiene su puerto como antes. Presiona "
+    "«Reintentar»; si vuelve a ocurrir, contacta a APS Conecta."
 )
 CONTAINER_LINE = "Contenedor «{}»: {}."
 STATES = {
@@ -76,6 +86,25 @@ class Reader:
             False,
             time.monotonic(),
         )
+        self.before, self.shared, self.disturbed = None, None, []
+
+    def neighbour(self):
+        """Before the start: what another program answers on the ports that the Entrance will share."""
+        self.before = self.context.suite.neighbour(self.context.inside)
+
+    def compare(self):
+        """Closes the Entrance when that program does not answer as before, three times in a row, as one question may
+        fail by itself."""
+        if not self.before or self.disturbed:
+            return
+        for _ in range(3):
+            now = self.context.suite.neighbour(self.context.inside)
+            changed = [p for p, told in self.before.items() if now.get(p) != told]
+            if not changed:
+                return
+        self.context.suite.close_entrance()
+        self.disturbed = [DISTURBED.format(" y el ".join(map(str, changed)))]
+        self.log(self.disturbed[0])
 
     def log(self, text):
         self.context.log(text)
@@ -87,6 +116,11 @@ class Reader:
             if self.seen.get(id_, {}).get("state") != c["state"]:
                 self.log(CONTAINER_LINE.format(named(c), STATES[c["state"]]))
         self.seen = listed
+        # from its first moment, for it may take the ports before AIO says that it runs
+        if listed.get(ENTRANCE, {}).get("state") in ("starting", "running"):
+            self.shared = self.shared or time.monotonic()
+            if time.monotonic() - self.shared < SHARED:
+                self.compare()
         if (waiting := late(listed)) and time.monotonic() - self.at >= HEARTBEAT:
             self.log(
                 LATE.format(", ".join(waiting))
@@ -143,10 +177,13 @@ def run(context):
     else:
         if lacks:
             context.suite.stop()
+        read.neighbour()
         with reading(read):
             context.suite.start(read.downloading)
         read.started()
-    return problems(until(read, lambda now: not problems(now), WAIT))
+    listed = until(read, lambda now: read.disturbed or not problems(now), WAIT)
+    read.compare()
+    return read.disturbed or problems(listed)
 
 
 def check(context):

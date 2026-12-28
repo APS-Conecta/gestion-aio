@@ -62,6 +62,7 @@ dev="$(awk '{for (i = 1; i < NF; i++) if ($i == "dev") print $(i + 1)}' <<< "$ro
 # shellcheck disable=SC2086 # the route's words
 ip route replace $route
 ip address del "$1/24" dev "$dev"
+rm /run/aps-default-route
 BACK
 update
 record "$ADDRESS"
@@ -84,7 +85,7 @@ fi
 # shellcheck disable=SC2016 # expands on the machine
 "$MACHINE" sudo bash -s "$ADDRESS" "$name" "${roots[@]}" << 'DROP'
 set -euo pipefail
-rule=(PREROUTING -i br-+ -m addrtype --dst-type LOCAL -j DROP)
+rule=(PREROUTING -i aps-suite -m addrtype --dst-type LOCAL -j DROP)
 iptables -t raw -I "${rule[@]}"
 trap 'iptables -t raw -D "${rule[@]}"' EXIT
 if docker exec nextcloud-aio-nextcloud curl --silent --insecure --max-time 10 --output /dev/null "https://$1/"; then

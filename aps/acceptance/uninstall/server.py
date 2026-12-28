@@ -44,6 +44,11 @@ LOOKS = {
     # but the kernels, which the system updates by itself
     "packages": "dpkg-query -W -f '${db:Status-Status} ${Package}\\n' | grep '^installed ' | grep -v ' linux-'",
     "ports": "sudo ss --no-header --listening --numeric --tcp --udp | awk '{print $1, $5}'",
+    # what the Entrance writes in the kernel (aps/images/entrance/entrance.py), whose table 16720 is there only with it
+    "network rules": "ip rule; ip -6 rule; sudo tc qdisc show dev lo; sudo tc filter show dev lo egress 2> /dev/null; "
+    "{ ip route show table 16720; ip -6 route show table 16720; "
+    "sudo iptables-save | grep aps-entrance; sudo ip6tables-save | grep aps-entrance; "
+    "sudo nft list tables | grep aps_entrance; } 2> /dev/null || true",
 }
 
 

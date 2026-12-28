@@ -226,6 +226,7 @@ NO_BACKUP_PASSWORD = (
     "ocurrir, contacta a APS Conecta."
 )
 MASTERCONTAINER = "nextcloud-aio-mastercontainer"
+ENTRANCE = "nextcloud-aio-entrance"
 BORGBACKUP = "nextcloud-aio-borgbackup"  # AIO's backup container
 NEXTCLOUD = "nextcloud-aio-nextcloud"
 DOWN = {MASTERCONTAINER: SUITE_DOWN, NEXTCLOUD: NEXTCLOUD_DOWN}
@@ -612,7 +613,7 @@ STOP = """source /suite-back.sh && { take_suite now 'el instalador' || exit 0; }
 
 
 # The containers AIO's page lists (all but its own helpers), with AIO's reading of their state: stopped, starting
-# (its port does not answer yet) or running.
+# (its port does not answer yet, or the Entrance's health check does not pass) or running.
 CONTAINERS = r"""
 ini_set('display_errors', 'stderr');
 require '/var/www/docker-aio/php/vendor/autoload.php';
@@ -2145,8 +2146,8 @@ class Suite:
             )
 
     def answers(self, name, address):
-        """Whether the suite's reverse proxy presents a certificate for the name at the server's inside address. The
-        operator's browser, not this probe, judges the certificate."""
+        """Whether what answers at the server's inside address presents a certificate for the name: only the suite's
+        reverse proxy has one. The operator's browser, not this probe, judges the certificate."""
         context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
         context.minimum_version = ssl.TLSVersion.TLSv1_2
         context.check_hostname = False
@@ -2154,11 +2155,40 @@ class Suite:
         try:
             with (
                 socket.create_connection((address, 443), timeout=3) as raw,
-                context.wrap_socket(raw, server_hostname=name),
+                context.wrap_socket(raw, server_hostname=name) as secure,
             ):
-                return True
+                return name.encode() in secure.getpeercert(binary_form=True)
         except OSError:
             return False
+
+    def neighbour(self, address):
+        """What another program answers on 443 and 80 at the server's inside address, by port: its certificate and the
+        first line of its page, as far as it gives them. No port that nothing has."""
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+        context.minimum_version = ssl.TLSVersion.TLSv1_2
+        context.check_hostname = False
+        context.verify_mode = ssl.CERT_NONE
+        question = f"GET / HTTP/1.1\r\nHost: {address}\r\nConnection: close\r\n\r\n"
+        found = {}
+        for port in (443, 80):
+            certificate = line = None
+            try:
+                raw = socket.create_connection((address, port), timeout=3)
+            except OSError:
+                continue
+            with contextlib.suppress(OSError), raw:
+                asked = context.wrap_socket(raw) if port == 443 else raw
+                with asked:
+                    if port == 443:
+                        certificate = asked.getpeercert(binary_form=True)
+                    asked.sendall(question.encode())
+                    line = asked.makefile("rb").readline(200)
+            found[port] = (certificate, line)
+        return found
+
+    def close_entrance(self):
+        """The Entrance leaves 443 and 80 to the program that has them, until the next start of the suite."""
+        host("docker", "stop", ENTRANCE, failed=NOT_STARTED)
 
 
 class FakeSuite:
@@ -2192,6 +2222,8 @@ class FakeSuite:
         # Calls in an outage: the name service's "claim", "release" and "address", "aio" (the mastercontainer), "nextcloud"
         # (Nextcloud's container), "steps" (Nextcloud's pending steps of the Suite app) and "site" (IntraVox's site command).
         self.down = set()
+        self.others = {}  # what another program answers on 443 and 80, by port
+        self.disturbed = None  # what it answers instead while the Entrance runs
         self.failed_steps = []  # the suite app's sentence for each of its steps that fails
         self.failed_now = []  # its sentences for the apps and the site command that failed in its last run
         self.limited = False  # the name service refuses claims over its limits
@@ -2379,6 +2411,14 @@ class FakeSuite:
 
     def answers(self, name, address):
         return self.answering and not self.stopped and name == self.domain
+
+    def neighbour(self, address):
+        """What the other program answers, by port; `disturbed` instead while the Entrance runs."""
+        runs = self.states.get(ENTRANCE, ("", ""))[1] in ("starting", "running")
+        return self.disturbed if runs and self.disturbed is not None else self.others
+
+    def close_entrance(self):
+        self.states[ENTRANCE] = (self.states[ENTRANCE][0], "stopped")
 
     def _outage_guard(self, part="aio"):
         if part in self.down or (part == "nextcloud" and self.stopped):
