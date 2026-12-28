@@ -67,7 +67,9 @@
 # with the staff member's first password in RESTORE_PASSWORD.
 # earlier-disk.py leaves old copies on a disk before Debian's uninstall, not the restore's, and Ubuntu's second one;
 # kept-after-reboot.py finds what Debian's kept after a reboot, and delete-all.py deletes all on Ubuntu, the copies on the
-# runner too (#648). That other program has the usual ports of the suite's pages and calls: on Debian, 70-talk makes a call
+# runner too (#648), with a power cut half way (#653). broken-database.py removes the suite that restore_kept.py
+# restored, once its database does not start (#653).
+# That other program has the usual ports of the suite's pages and calls: on Debian, 70-talk makes a call
 # and taken-ports.py finds each on a port of its own, which a night and a reboot keep; 70-talk then calls again (#685).
 #
 # A check is an executable file aps/acceptance/checks/<NN>-<name>.<sh|py>; NN orders it. It runs on the
@@ -387,7 +389,7 @@ if [ -n "$uninstall" ]; then
     debian) checks=(aps/acceptance/uninstall/install.py aps/acceptance/checks/70-talk.py aps/acceptance/uninstall/taken-ports.py
       aps/acceptance/checks/70-talk.py aps/acceptance/uninstall/{earlier-disk,cancel,closed,kept-after-reboot,again}.py) ;;
     ubuntu) checks=(aps/acceptance/uninstall/{install,cancel,closed,again}.py) ;;
-    restore) checks=(aps/acceptance/uninstall/{install,cancel,closed,restore_kept}.py) ;;
+    restore) checks=(aps/acceptance/uninstall/{install,cancel,closed,restore_kept,broken-database}.py) ;;
   esac
   for check in aps/acceptance/checks/15-wizard.py "${checks[@]}"; do
     case "$uninstall $check" in

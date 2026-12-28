@@ -62,7 +62,7 @@ class TheNextInstallation(Found):
         folder = self.dir / "srv" / FOLDER
         [kept] = self.found()
         self.assertEqual(kept["folder"], f"{folder}/copias")
-        self.assertRegex(kept["of"], r"^CESFAM Los Aromos, 27 de diciembre de 2026, ")
+        self.assertRegex(kept["of"], r"^CESFAM Los Aromos, \d+ de [a-z]+ de \d{4}, ")
         self.assertEqual(suite.Suite.kept_key(kept["folder"]), KEY)
         (folder / notes.KEY).write_bytes(b"\xff")
         self.assertEqual(suite.Suite.kept_key(kept["folder"]), "", "no text")
@@ -256,7 +256,9 @@ class DisksOfTheirOwn(Found):
                     self.filesystem(disk)
                     place = machine.place_for(source)
                     self.assertNotIn(place, folders)
-                    kept = machine.new_folder(place, "conservado") / "to-keep"
+                    made = next(machine.free_names(place, "conservado"))
+                    machine.new_folder(made)
+                    kept = made / "to-keep"
                     source.rename(kept)
                     for path in folders:
                         remove = machine.remove_folder

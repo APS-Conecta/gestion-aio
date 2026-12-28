@@ -98,7 +98,7 @@ class Added(test_removal.Removal):
 
     def last(self):
         """What packages.sh is left to purge, and the reports it is told of."""
-        file = self.dir / "last"
+        file = names.HALF_WAY / "last"
         lines = file.read_text(encoding="utf-8").splitlines() if file.exists() else []
         return (
             {line for line in lines if line[0] != "/"},
@@ -181,7 +181,7 @@ class DockerGoes(Added):
         for line in (
             "- Docker: Quitado\n  Al reiniciar el servidor",
             f"- {OTHERS}: Quitados: iptables, libxtables12",
-            "Se quita al cerrarse la página: libqrencode4, netbase, openssl, python3, qrencode.",
+            "Se quita al cerrarse la página: el comando «aps-conecta», la copia de esta página, libqrencode4, netbase, openssl, python3, qrencode.",
         ):
             self.assertIn(line, report)
         reports = {
@@ -281,7 +281,7 @@ class DockerStays(Added):
         self.assertEqual(self.review()[1], None)
         self.assert_docker_stays("Se queda: no hay un registro de quién lo instaló.")
         self.assertEqual(self.there(), {"bash", *BROUGHT})
-        self.assertEqual(self.last(), (set(), set()))
+        self.assertEqual(self.last()[0], set())
 
     def test_somebody_put_another_in_its_place(self):
         del self.packages["packages"]["docker-ce"]
@@ -442,13 +442,15 @@ class Last(unittest.TestCase):
         listed="python3\n@HERE@/informe de Ana.txt\n",
         state="running",
         purge=0,
+        cut=False,
     ):
-        """What it said in the report, and whether apt purged."""
+        """What it said in the report, and whether apt purged. The command and the uninstall's memory go in any case."""
         with tempfile.TemporaryDirectory() as tmp:
             here = Path(tmp)
             (here / "bin").mkdir()
             for name, does in (
                 ("systemctl", f"echo {state}"),
+                ("dpkg", f"echo configured >> {tmp}/configured"),
                 (
                     "apt-get",
                     f'case "$*" in *" -s "*) printf "{simulated}" ;; *) touch {tmp}/purged; exit {purge} ;; esac',
@@ -458,29 +460,63 @@ class Last(unittest.TestCase):
                 (here / "bin" / name).chmod(0o755)
             report = here / "informe de Ana.txt"
             report.write_text("Listo\n", encoding="utf-8")
+            half_way, launcher = here / "half-way", here / "aps-conecta"
+            (here / "updates").mkdir()
+            if cut:
+                (here / "updates/0001").touch()
+            half_way.mkdir()
+            launcher.touch()
             if listed is not None:
-                (here / "last").write_text(listed.replace("@HERE@", tmp))
-            env = {"PATH": f"{tmp}/bin:{os.environ['PATH']}"}
-            script = ["bash", HERE / "packages.sh", "last", here / "last"]
-            r = subprocess.run(script, check=False, env=env, capture_output=True)
+                (half_way / "last").write_text(listed.replace("@HERE@", tmp))
+            script = (HERE / "packages.sh").read_text(encoding="utf-8")
+            for old, new in (
+                ("HALF_WAY=/var/lib/aps-uninstall\n", f"HALF_WAY={half_way}\n"),
+                (f"LAUNCHER={names.LAUNCHER}\n", f"LAUNCHER={launcher}\n"),
+                ("UNFINISHED=/var/lib/dpkg/updates ", f"UNFINISHED={here}/updates "),
+            ):
+                self.assertEqual(script.count(old), 1, old)
+                script = script.replace(old, new)
+            (half_way / "packages.sh").write_text(script, encoding="utf-8")
+            r = subprocess.run(
+                ["bash", half_way / "packages.sh", "last"],
+                check=False,
+                env={"PATH": f"{tmp}/bin:{os.environ['PATH']}"},
+                capture_output=True,
+            )
             self.assertEqual(r.returncode, 0, r.stderr)
+            stays = listed is None
+            self.assertEqual((half_way.exists(), launcher.exists()), (stays, stays))
+            self.assertFalse((here / "half-way.gone").exists())
+            self.assertEqual((here / "configured").exists(), cut)
             return report.read_text(encoding="utf-8"), (here / "purged").exists()
 
     STAYED = "Listo\n\nAl cerrarse la página no se pudieron quitar: python3. Se quedan en este servidor.\n"
+    GOES = r"Purg python3 [3.14]\n"
 
     def test_they_go(self):
-        self.assertEqual(self.last(r"Purg python3 [3.14]\n"), ("Listo\n", True))
+        self.assertEqual(self.last(self.GOES), ("Listo\n", True))
+
+    def test_without_packages_the_command_and_the_memory_go(self):
+        listed = "@HERE@/informe de Ana.txt\n"
+        self.assertEqual(self.last("", listed=listed), ("Listo\n", False))
+
+    def test_apt_goes_on_after_a_cut_that_left_dpkg_half_way(self):
+        self.assertEqual(self.last(self.GOES, cut=True), ("Listo\n", True))
+
+    def test_a_report_on_a_disk_that_is_away_keeps_nothing_else_from_going(self):
+        listed = "python3\n@HERE@/away/informe.txt\n"
+        said = self.last(self.GOES, listed=listed, purge=100)
+        self.assertEqual(said, ("Listo\n", True))
 
     def test_they_stay_when_apt_would_touch_another(self):
         for line in ("Purg nuevo [1]", "Remv nuevo [1]", "Inst nuevo (1)"):
             with self.subTest(line=line):
-                said = self.last(rf"Purg python3 [3.14]\n{line}\n")
+                said = self.last(rf"{self.GOES}{line}\n")
                 self.assertEqual(said, (self.STAYED, False))
 
     def test_they_stay_when_apt_fails_or_the_server_is_shutting_down(self):
-        gone = r"Purg python3 [3.14]\n"
-        self.assertEqual(self.last(gone, purge=100), (self.STAYED, True))
-        self.assertEqual(self.last(gone, state="stopping"), (self.STAYED, False))
+        self.assertEqual(self.last(self.GOES, purge=100), (self.STAYED, True))
+        self.assertEqual(self.last(self.GOES, state="stopping"), (self.STAYED, False))
 
     def test_a_page_that_ended_before_the_uninstall_did_takes_nothing(self):
         self.assertEqual(self.last("", listed=None), ("Listo\n", False))

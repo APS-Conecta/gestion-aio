@@ -11,6 +11,7 @@ import subprocess
 
 import machine
 import suite
+import undo
 
 CONTAINER = "nextcloud-aio-caddy"
 SECONDS = 30  # what the front may take to answer
@@ -54,6 +55,6 @@ def stay(work):
         if CONTAINER in machine.listed("ps", "--format", "{{.Names}}"):
             return
         let_go(work)
-        work.undo(machine.docker, "start", CONTAINER)
+        work.undo(undo.start, CONTAINER)
         machine.docker("start", CONTAINER)
         tell(work)

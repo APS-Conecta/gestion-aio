@@ -82,8 +82,7 @@ class Front(test_last_backup.Backed):
         self.assert_open_again()
 
     def test_an_uninstall_that_stops_by_itself_takes_it_away(self):
-        self.held["tables"] = "pg_dump: error"
-        self.save()
+        self.configure(secrets={})
         self.begin()
         self.ended("stopped")
         self.assert_open_again()

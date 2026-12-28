@@ -23,6 +23,7 @@ sys.path[:0] = [str(HERE), str(PROVISIONADOR)]
 
 import before
 import keep
+import memory
 import notes
 import page
 import review
@@ -37,6 +38,12 @@ IDLE = (
 
 class Refused(Exception):
     """What the page is asked for and cannot do as the uninstall stands."""
+
+
+NO_ROOM = (
+    "No se pudo guardar en el disco del sistema lo que la desinstalación necesita para seguir después de un corte de luz. "
+    "Libera espacio y vuelve a intentarlo."
+)
 
 
 class Uninstall(page.Page):
@@ -98,6 +105,18 @@ class Uninstall(page.Page):
         self.closed = True
         return {"ok": True}
 
+    def open_session(self, session, body):
+        """An uninstall that was cut goes on once somebody opens its link."""
+        answer = super().open_session(session, body)
+        with self.starting:
+            if answer[0] == 200 and not self.work and memory.there():
+                self.work = run.Work(self.kept, self.marker(), memory.read())
+                self.work.start()
+        return answer
+
+    def marker(self):
+        return self.state.dir.parent / "removing"
+
     def start(self, body):
         """Starts the uninstall for whoever typed its word and that of each deletion."""
         with self.starting:
@@ -105,8 +124,14 @@ class Uninstall(page.Page):
                 raise Refused(missing)
             if self.work and self.work.status != run.STOPPED:
                 raise Refused("La desinstalación ya empezó.")
-            self.work = run.Work(self.kept, self.state.dir.parent / "removing")
-            self.work.start()
+            work = run.Work(self.kept, self.marker())
+            try:
+                memory.begin(HERE.parent, work.held())
+            except OSError as error:
+                print(f"memory: {error!r}", file=sys.stderr)
+                raise Refused(NO_ROOM) from error
+            self.work = work
+            work.start()
         return {"ok": True}
 
     def answer(self, body):
@@ -114,6 +139,13 @@ class Uninstall(page.Page):
         with self.starting:
             if not self.work or not self.work.answer(body.get("answer")):
                 raise Refused("La desinstalación ya no espera esa respuesta.")
+        return {"ok": True}
+
+    def stop_backup(self):
+        """Ends a last backup that hangs."""
+        with self.starting:
+            if not self.work or not self.work.stop_backup():
+                raise Refused("Ya no hay una copia en curso.")
         return {"ok": True}
 
     def progress(self):
@@ -136,6 +168,7 @@ class Uninstall(page.Page):
         ("GET", "/api/review"): lambda self, _: review.facts(self.kept),
         ("POST", "/api/uninstall"): start,
         ("POST", "/api/answer"): answer,
+        ("POST", "/api/stop-backup"): lambda self, _: self.stop_backup(),
         ("GET", "/api/progress"): lambda self, _: self.progress(),
         ("GET", "/api/report"): lambda self, _: self.report(),
         ("POST", "/api/leave"): lambda self, _: self.leave(),

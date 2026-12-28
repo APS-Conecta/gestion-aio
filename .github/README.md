@@ -5,7 +5,7 @@
 
 # APS Conecta Gestión
 
-La suite APS Conecta Gestión en un repositorio: el fork de Nextcloud All-in-One con la capa APS (el arranque, el Provisionador y el manifiesto de la suite), el tema, los datos nacionales y la publicación de versiones. Una instalación por establecimiento.
+La suite APS Conecta Gestión en un repositorio: el fork de Nextcloud All-in-One con la capa APS (el arranque, el Provisionador y la lista de aplicaciones de la suite), el tema, los datos nacionales y la publicación de versiones. Una instalación por establecimiento.
 
 [![Estado de CI](https://github.com/APS-Conecta/gestion-aio/actions/workflows/aps-gates.yml/badge.svg?branch=main)](https://github.com/APS-Conecta/gestion-aio/actions/workflows/aps-gates.yml)
 [![Última versión](https://img.shields.io/github/v/release/APS-Conecta/gestion-aio)](https://github.com/APS-Conecta/gestion-aio/releases/latest)

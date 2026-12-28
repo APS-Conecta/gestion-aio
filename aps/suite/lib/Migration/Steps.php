@@ -44,9 +44,9 @@ class Steps implements IRepairStep {
 	}
 
 	/**
-	 * Runs the pending steps, or `$step` alone, and returns a sentence for each one that failed, without what its command
-	 * said, for Nextcloud's upgrade logs them. Nothing a step throws gets out: Nextcloud's upgrade survives an \Exception
-	 * of a repair step, but an \Error leaves the server in maintenance mode.
+	 * Runs the pending steps, or `$step` alone, and returns a sentence for each one that failed, without what its
+	 * command said, for Nextcloud's upgrade logs them. Nothing a step throws gets out: Nextcloud's upgrade survives an
+	 * \Exception of a repair step, but an \Error leaves the server in maintenance mode.
 	 *
 	 * @return list<string>
 	 */
@@ -55,7 +55,7 @@ class Steps implements IRepairStep {
 			$others = array_filter($this->appConfig->getValueArray('aps_suite', self::FAILED), fn (string $failure): bool => !str_starts_with($failure, "El paso «{$step}» "));
 			$this->appConfig->setValueArray('aps_suite', self::FAILED, array_values($others));
 			$this->runStep($step);
-			return self::told(array_slice($this->appConfig->getValueArray('aps_suite', self::FAILED), count($others)));
+			return $this->failures(count($others));
 		}
 		$this->appConfig->setValueArray('aps_suite', self::FAILED, []);
 		$this->appConfig->deleteKey('aps_suite', Settings::ENFORCED);
@@ -64,12 +64,15 @@ class Steps implements IRepairStep {
 		foreach ($files as $file) {
 			$this->runStep(basename($file, '.php'));
 		}
-		return self::told($this->appConfig->getValueArray('aps_suite', self::FAILED));
+		return $this->failures();
 	}
 
-	/** The failures without what their commands said. */
-	private static function told(array $failures): array {
-		return array_map(static fn (string $failure): string => explode(self::SAID, $failure, 2)[0], $failures);
+	/** What FAILED holds after its first `$from`, without what a command said. */
+	private function failures(int $from = 0): array {
+		return array_map(
+			static fn (string $failure): string => explode(self::SAID, $failure, 2)[0],
+			array_slice($this->appConfig->getValueArray('aps_suite', self::FAILED), $from),
+		);
 	}
 
 	/** Runs one step unless it is done, and keeps that it is or its failure, beside the others'. */
