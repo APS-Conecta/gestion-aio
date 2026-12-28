@@ -5202,6 +5202,10 @@ class BootstrapRefusals(unittest.TestCase):
         answers = self.installed() | {self.LINK: (0, self.ADDRESS)}
         code, out, calls, _made = self.run_again(answers)
         self.assertIn(self.STARTED, out)
+        self.assertIn(
+            "Si la versión de este instalador se publicó hace menos de un día, puede llegar recién en una actualización nocturna siguiente.",
+            out,
+        )
         self.assertEqual(self.night().read_text(encoding="utf-8"), "")
         had = calls[calls.index(self.BACKUPS) + 2 :]  # past that call, made without it
         self.assertNotIn(self.FREE, had[: had.index(self.RESTART) + 1])

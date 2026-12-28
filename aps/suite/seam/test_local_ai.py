@@ -207,6 +207,20 @@ class LocalAiSeam(test_seam.Seam):
             with self.subTest(key):
                 self.assertEqual(value, self.ia(key))
 
+    def test_a_server_without_speech_leaves_it_out_of_the_connector(self):
+        self.engine.hold(E2B)
+        self.assertEqual("", self.steps(speech=False))
+        self.assert_uses(E2B)
+        for key in ("stt_url", "default_stt_model_id"):
+            self.assertEqual("", self.connector(key), key)
+
+    def test_the_backup_time_is_aios_and_stays_when_aio_does_not_say_it(self):
+        with test_seam.aio_stand_in(self.aio_address, self.aio_token, self.aio_seen):
+            self.installed()
+        self.assertEqual("06:00", self.ia("backup_time"))
+        self.assertEqual("", self.an_update())
+        self.assertEqual("06:00", self.ia("backup_time"))
+
     def test_a_server_without_ia_shows_no_failure(self):
         for value in (None, ""):
             with self.subTest(value):
@@ -280,6 +294,15 @@ class LocalAiSeam(test_seam.Seam):
                 self.engine.refuses = ()
                 self.assertEqual("", self.an_update())
                 self.assert_uses(E2B)
+
+    def test_a_model_that_is_not_the_one_the_release_pins_is_not_used(self):
+        self.installed(G12B, gpu_room=8, gpu_vendor="nvidia")
+        self.engine.registry[E2B["model"]] = E2B | {"digest": "sha256:" + "0" * 64}
+        said = self.an_update()
+        self.assertIn(STEP, said)
+        self.assertIn("ya no es el que fija esta versión", said)
+        self.assert_uses(G12B)
+        self.assertNotIn(("create", E2B["model"] + BUILT), self.engine.asked)
 
     def test_a_connector_an_administrator_moved_during_the_download_stays_as_they_left_it(
         self,

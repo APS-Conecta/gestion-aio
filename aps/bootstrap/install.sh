@@ -319,7 +319,7 @@ update_suite() { # <the mastercontainer's image, or empty>
           || die "no se pudo reiniciar el contenedor maestro. Revisa el mensaje anterior y vuelve a ejecutar el instalador." ;;
     esac ) || { [ -z "$made" ] || rm -f "$made"; exit 1; }
   [ "$automatic" = no ] \
-    || say "Comenzó la actualización de APS Conecta Gestión${INSTALLED:+ $INSTALLED} a la versión vigente: primero se hace la copia de seguridad, y la suite vuelve sola cuando termina. Mientras tanto no estará disponible."
+    || say "Comenzó la actualización de APS Conecta Gestión${INSTALLED:+ $INSTALLED} a la versión vigente: primero se hace la copia de seguridad, y la suite vuelve sola cuando termina. Mientras tanto no estará disponible. Si la versión de este instalador se publicó hace menos de un día, puede llegar recién en una actualización nocturna siguiente."
 }
 
 # The Provisionador is a systemd service on the host, with the host's Python: no third image of ours.
