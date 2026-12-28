@@ -2286,7 +2286,7 @@ class FakeSuite:
             self.BACKUP_PASSWORD
         )  # its encryption password, which AIO made, or None
         self.starts = 0  # how often AIO's start button was pressed
-        self.stops = 0  # how often the suite's containers were stopped, as the upgrade stops them
+        self.stops = 0  # how often the suite's containers were stopped
         self.stopped = False  # whether they are down since a stop: until AIO's start, Nextcloud and the proxy with them
         self.states = {}  # what AIO reports per container id: (AIO's name, state: stopped, starting or running)
         self.release = (
@@ -2654,7 +2654,7 @@ class FakeSuite:
         self.states = {id_: (name, "running") for id_, (name, _) in self.states.items()}
 
     def stop(self):
-        """The suite's containers stop, as the upgrade's cron script stops them; AIO's page lets its forms be posted
+        """The suite's containers stop; AIO's page lets its forms be posted
         again once they do not run."""
         self._outage_guard()
         self.stops += 1

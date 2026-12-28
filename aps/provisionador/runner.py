@@ -35,7 +35,6 @@ LINES = 200  # the install's log keeps its latest lines
 INSTALAR = "«Instalar»: comienza la instalación."
 REINTENTAR = "«Reintentar»: se repiten los pasos que no se completaron."
 RESUMED = "El Provisionador se reinició y continúa la instalación."
-UPGRADE = "Comienza la actualización a {}."
 # A step's line in the log for each status it is set to, its reason after it.
 STEP_LINE = {
     "running": "Paso «{}»: en curso.",
@@ -90,12 +89,12 @@ def restored(state):
     return state.get("restore", {}).get("status") == "done"
 
 
-def begin(state):
+def begin(state, release):
     """«Instalar» or «Reintentar»: every step that is not green is to run, but an owned one on a restored server, which
     has what it made from the copy."""
     with state.change() as s:
         again = "install" in s
-        install = s.setdefault("install", {"steps": {}})
+        install = s.setdefault("install", {"steps": {}, "release": release})
         reopen(install)
         if restored(s):
             for name, step in STEPS.items():
@@ -111,26 +110,21 @@ def reopen(install, *names):
             install["steps"][name] = {"status": "pending"}
 
 
-def match_steps(install):
-    """The install's record holds this release's steps: one an earlier release ran and this one no longer has leaves it,
-    and one this release adds is to run, also in an install the earlier release began, which is at «Listo» no more."""
+def match_steps(install, release):
+    """The install's state holds this release's steps: one an earlier release ran and this one no longer has leaves it,
+    and one this release adds is to run, also in an install the earlier release began, which is at «Listo» no more.
+    The suite's start runs again under another release, which may add a container that only a start creates."""
+    if install.get("release") != release:
+        install["release"] = release
+        if install["steps"].get("start", {}).get("status") == "green":
+            install["steps"]["start"] = {"status": "pending"}
+            install["listo"] = False
     for name in install["steps"].keys() - STEPS.keys():
         del install["steps"][name]
     for name in STEPS:
         if name not in install["steps"]:
             install["steps"][name] = {"status": "pending"}
             install["listo"] = False
-
-
-def set_upgrade(install, version):
-    """The one command's upgrade of an installed server (provisionador.py upgrade): every step that is not owned runs
-    again, as at the install; an owned one keeps its green, for its state is the suite's own pages' now."""
-    install["upgrade"] = version
-    install["listo"] = False
-    for name, step in STEPS.items():
-        if not getattr(step, "OWNED", False):
-            install["steps"][name] = {"status": "pending"}
-    add_line(install, UPGRADE.format(version))
 
 
 def unfinished(install):
@@ -182,11 +176,11 @@ def green(install):
 
 
 def settle(state, context, part):
-    """Each step's `part`, "check" or "finish", where it has one, but an owned step's at an upgrade or on a restored
-    server: the step turns red with what it found, green otherwise."""
+    """Each step's `part`, "check" or "finish", where it has one, but an owned step's on a restored server: the step turns red
+    with what it found, green otherwise."""
     for name, step in STEPS.items():
         if hasattr(step, part) and not (
-            (context.upgrade or context.restored) and getattr(step, "OWNED", False)
+            context.restored and getattr(step, "OWNED", False)
         ):
             record(state, name, "running", logged=False)
             found = problems(getattr(step, part), context)
@@ -227,9 +221,7 @@ def run(state, context):
         install["listo"] = green(install)
         if install["listo"]:
             # A first install's first «Listo» alone: an earlier release logged it and left no record.
-            if not context.upgrade and all(
-                line["text"] != LISTO for line in install.get("log", [])
-            ):
+            if all(line["text"] != LISTO for line in install.get("log", [])):
                 s.setdefault("sheet_pending", True)
             add_line(install, LISTO)
 

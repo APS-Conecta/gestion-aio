@@ -49,6 +49,8 @@ that shares its id. AIO already runs a nightly job: backup, master container upd
   server then skips the release that failed until the channel names a newer one.
 - The pin file is the only list of the apps, and the image holds each at its pinned version: a server keeps no record of
   the versions installed.
+- The one command run again with a newer release starts AIO's nightly job at once: it makes the job's lock file while it
+  has the suite, and starts the mastercontainer again. It installs and configures nothing itself.
 
 ## Considered Options
 

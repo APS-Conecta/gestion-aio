@@ -39,11 +39,9 @@ import copies
 import disks
 import recovery
 import runner
-import steps
 import suite
 from steps import (
     account_groups,
-    cargo_accounts,
     efemerides,
     local_ai,
     people,
@@ -562,7 +560,7 @@ class ListedTestEstablishment(WizardTest):
 
 class PublishCommand(unittest.TestCase):
     """provisionador.py publish, which the address timer of a release up to v1.4.0 runs from this release's bundle
-    when its upgrade stopped half-way: the server's only publisher until the upgrade ends."""
+    until the suite of this one starts: the server's only publisher."""
 
     def test_an_earlier_release_s_timer_still_publishes_the_inside_address(self):
         suite = FakeSuite()
@@ -1075,7 +1073,9 @@ def publish(suite):
     suite.model_needs = {model["model"]: model["memory_gib"] for model in LISTED}
 
 
-RELEASE = "v0.0.0-ci.1"  # the release an upgrade brings, as its bundle's VERSION names it: a test build's tag
+RELEASE = (
+    "v0.0.0-ci.1"  # a release, as its bundle's VERSION names it: a test build's tag
+)
 
 
 def command(suite, *args):
@@ -1128,12 +1128,15 @@ class InstallTest(WizardTest):
     def install(self, **body):
         return self.browser.request("POST", "/api/install", body)
 
-    def upgrade(self, release=RELEASE):
-        """`provisionador.py upgrade`, as install.sh runs it once the bundle of `release` is in place: its exit code."""
+    def taken_over(self, release=RELEASE):
+        """The wizard left open goes on in `release`, whose bundle the one command put in place, and the operator opens
+        it."""
+        self.stop()
         bundled = self.state.parent / "VERSION"
         bundled.write_text(f"{release}\n", encoding="utf-8")
-        with mock.patch.object(provisionador, "VERSION", bundled):
-            return command(self.suite, "upgrade", "--state", str(self.state))
+        self.enterContext(mock.patch.object(provisionador, "VERSION", bundled))
+        self.start()
+        self.browser = self.operator()
 
     def choose(self, files=None, backups=None):
         """«Almacenamiento»: the files disk, by its id, and the backup destination, {"disk": id} or {"folder": True}."""
@@ -2162,7 +2165,7 @@ class Instalar(InstallTest):
                 "address": state["address"]["name"],
                 "menu_color": TOKENS["--aps-violet-dark"],
                 "efemerides": efemerides.held(self.suite)["link"],
-                "intranet_grants": "[]",
+                "ia": "",
             },
         )
         commands = self.suite.commands
@@ -2403,8 +2406,8 @@ class StepRunner(InstallTest):
         self.assertEqual(self.suite.published, [provisionador.lan_ip()] * 2)
 
 
-class UpgradeTest(InstallTest):
-    """An installed server, closed at «Listo», and the one command's upgrade of it, run to «Listo» again."""
+class ClosedTest(InstallTest):
+    """An installed server, whose wizard closed at «Listo»."""
 
     def installed(self, files=None, backups=None, optional=(), teams=None):
         """A finished, closed install, as the server holds it once the wizard ended: the Provisionador is stopped. With
@@ -2423,218 +2426,49 @@ class UpgradeTest(InstallTest):
         self.stop()
         return shown
 
-    def upgrading(self, release=RELEASE):
-        """The upgrade under way: the bootstrap restarts the Provisionador, which resumes the install by itself, and the
-        operator opens it."""
-        self.assertEqual(self.upgrade(release), 0)
-        self.start()
-        self.browser = self.operator()
 
-    def upgraded(self):
-        """The upgrade, run to «Listo» and closed: the bootstrap restarts the Provisionador, which resumes the install
-        by itself, and the wizard closes again."""
-        self.upgrading()
-        self.assertEqual(self.until("done")["status"], "done")
-        self.assertFalse(self.progress()["sheet_pending"])
-        self.assertEqual(self.browser.request("POST", "/api/close", {})[0], 200)
-        self.stop()
+class LeftOpen(ClosedTest):
+    """A wizard that did not close at «Listo», which another release's Provisionador goes on with: the one command moved
+    the server to that release's bundle."""
 
-
-class Upgrade(UpgradeTest):
-    """The one command's upgrade of an installed server: `provisionador.py upgrade` (install.sh runs it once the new
-    release's bundle and mastercontainer are in place) stops the suite, so AIO's forms can be posted again, and sets
-    every step but the people's to run again; the restarted Provisionador resumes the install by itself and «Listo»
-    follows, as at the first install. The people stay with their Users page."""
-
-    def test_an_app_limited_to_a_group_is_on_and_stays_limited(self):
-        """A Default app, one that later steps work with, and «IA»'s two, as an administrator limits them in «Aplicaciones»."""
-        self.suite.machine = {**self.suite.machine, "cpus": 8, "memory_gib": 32}
-        self.assertEqual(self.browser.request("POST", "/api/ai", {"on": True})[0], 200)
-        self.installed()
-        limited = dict.fromkeys(
-            ("calendar", "groupfolders", local_ai.APP, local_ai.IA), '["cat-clinicos"]'
-        )
-        for app, groups in limited.items():
-            self.suite.apps[app]["enabled"] = groups
-        self.upgraded()
-        self.assertEqual(
-            {app: self.suite.apps[app]["enabled"] for app in limited}, limited
-        )
-
-    # The apps Nextcloud's own start turns off with their component, by AIO's switch.
-    COMPONENT_APPS: ClassVar[dict] = {
-        "eurooffice": ["eurooffice"],
-        "fulltextsearch": [
-            "fulltextsearch",
-            "fulltextsearch_elasticsearch",
-            "files_fulltextsearch",
-        ],
-    }
-
-    def turn_off(self, *switches):
-        """An administrator turned these components off in «Administración de la suite», and the night came."""
-        self.suite.switched = self.suite.switched - set(switches)
-        for switch in switches:
-            for app in self.COMPONENT_APPS.get(switch, ()):
-                self.suite.apps[app]["enabled"] = "no"
-
-    def test_an_upgrade_keeps_off_what_an_administrator_turned_off(self):
-        self.installed()
-        self.turn_off("talk", "eurooffice", "clamav", "fulltextsearch")
-        self.upgraded()
-        self.assertEqual({"imaginary"}, self.suite.switched)
-        handed = json.loads(self.suite.apps["aps_suite"]["apps"])
-        for app in itertools.chain(*self.COMPONENT_APPS.values()):
-            self.assertEqual("no", self.suite.apps[app]["enabled"])
-            self.assertNotIn(app, handed)
-
-    def test_an_upgrade_records_talk_calls_by_the_servers_hardware_also_while_talk_is_off(
-        self,
-    ):
-        self.installed()
-        self.turn_off("talk")
-        self.suite.machine = {**self.suite.machine, "cpus": 8, "memory_gib": 32}
-        self.upgraded()
-        self.assertEqual(
-            COMPONENTS - {"talk"} | {"talk-recording"}, self.suite.switched
-        )
-
-    def test_an_upgrade_names_an_app_that_is_off_with_its_component_on(self):
-        self.installed()
-        self.turn_off("eurooffice")
-        self.suite.apps["fulltextsearch"]["enabled"] = "no"
-        self.upgrading()
-        self.assertEqual("failed", self.until("failed")["status"])
-        self.assertIn(suite_steps.OFF, json.dumps(self.progress(), ensure_ascii=False))
-
-    def test_an_upgrade_keeps_the_group_admins_administrators_added_and_restores_the_declared_ones(
-        self,
-    ):
-        self.installed()
-        admins = self.suite.sub_admins  # in «Cuentas», after «Listo», an administrator
-        admins["ana"] = {"cat-clinicos"}  # made a person a group admin,
-        admins["jefe.some"].add(
-            "cat-administrativos"
-        )  # gave a cargo account another group
-        del admins["subdirector"]  # and took «Todo el personal» from the subdirector
-        self.upgraded()
-        self.assertEqual(
-            self.suite.sub_admins,
-            {
-                **POSITION_ADMINS,
-                "ana": {"cat-clinicos"},
-                "jefe.some": {"team-some", "cat-administrativos"},
-            },
-        )
-
-    def test_an_upgrade_takes_a_cargo_account_out_of_the_cargo_it_lost_and_keeps_its_other_groups(
-        self,
-    ):
-        self.installed()
-        groups = self.suite.groups
-        groups["role-quimico-farmaceutico"]["members"].add(
-            "jefe.farmacia"
-        )  # v1.2.0 put the Farmacia jefatura in the pharmacists' cargo
-        groups["comite-calidad"] = {
-            "name": "Comité de Calidad",
-            "members": {"jefe.farmacia"},
-        }  # an administrator's group
-        self.upgraded()
-        self.assertEqual(
-            {
-                gid
-                for gid, group in groups.items()
-                if "jefe.farmacia" in group["members"]
-            },
-            {
-                "role-jefe-farmacia",
-                "cat-jefaturas",
-                "all-staff",
-                "team-farmacia",
-                "cargo-accounts",
-                "comite-calidad",
-            },
-        )
-
-    def test_an_upgrade_hands_over_the_grants_the_releases_record_lists(self):
-        """The Suite app's welcome step tells by them the grants an earlier release gave from an administrator's."""
-        self.installed()
-        handed = self.suite.apps["aps_suite"]
-        self.assertEqual("[]", handed["intranet_grants"])
-        self.upgraded()
-        self.assertEqual("null", handed["intranet_grants"], "a release with no record")
-        path = self.state / steps.RECORD
-        record = json.loads(path.read_text(encoding="utf-8"))
-        record["intranet_grants"] = {"Intranet": ["admin", "all-staff"]}
-        path.write_text(json.dumps(record), encoding="utf-8")
-        self.upgraded()
-        self.assertEqual('["admin", "all-staff"]', handed["intranet_grants"])
-
-    def test_the_first_upgrade_of_a_server_whose_release_kept_no_record_ends_with_exactly_the_declared_set(
-        self,
-    ):
-        self.installed()
-        (
-            self.state / steps.RECORD
-        ).unlink()  # the release that installed the server kept no record of what it set
-        self.suite.sub_admins["ana"] = {"all-staff"}
-        self.upgraded()
-        self.assertEqual(self.suite.sub_admins, POSITION_ADMINS)
-
-    def test_an_upgrade_withdraws_what_the_record_lists_and_the_release_no_longer_declares(
-        self,
-    ):
-        self.installed()
-        path = self.state / steps.RECORD
-        record = json.loads(
-            path.read_text(encoding="utf-8")
-        )  # as an earlier release kept it, which also
-        record[cargo_accounts.KIND]["jefe.some"].append(
-            "all-staff"
-        )  # made jefe.some admin of «Todo el personal»
-        path.write_text(json.dumps(record), encoding="utf-8")
-        self.suite.sub_admins["jefe.some"] |= {
-            "all-staff",
-            "cat-administrativos",
-        }  # and, after «Listo», administrators the latter
-        self.upgraded()
-        self.assertEqual(
-            self.suite.sub_admins["jefe.some"],
-            {"team-some", "cat-administrativos"},
-        )
-
-    def test_an_upgrade_leaves_out_the_steps_the_release_no_longer_has(self):
-        self.installed()
-        with provisionador.State(self.state).change() as s:
-            s["install"]["steps"]["jobs"] = {"status": "green"}
-            s["install"]["steps"]["locale"] = {"status": "failed", "reason": "…"}
-        self.upgraded()
-        held = provisionador.State(self.state).read()["install"]["steps"]
-        self.assertEqual(held.keys() & {"jobs", "locale"}, set())
-
-    def test_an_upgrade_an_earlier_release_began_runs_the_steps_this_release_adds(self):
+    def test_a_wizard_a_release_opened_again_for_its_upgrade_is_closed(self):
+        """Up to v1.4.0 the one command ran the install's steps again on a closed server, and a cut left it so."""
         self.installed()
         with provisionador.State(self.state).change() as s:
             del s["closed"]
-            s["install"].update(listo=False, upgrade="v0.0.1")
-            del s["install"]["steps"]["suite_steps"]
-            s["install"]["steps"]["jobs"] = {"status": "pending"}
-            s["install"]["steps"]["welcome"] = {"status": "pending"}
+            s["install"].update(listo=False, upgrade="v1.4.0")
+            s["install"]["steps"]["suite_steps"] = {"status": "pending"}
         self.suite.commands.clear()
-        self.upgraded()
-        self.assertIn(("aps_suite:steps",), self.suite.commands)
+        for asked in ("link", "serve"):
+            with mock.patch("provisionador.print") as said:
+                code = command(self.suite, asked, "--state", str(self.state))
+            self.assertEqual(code, 0)
+            self.assertIn(f"https://{NAME}", said.call_args[0][0])
+        self.assertEqual(self.suite.commands, [], "the steps did not run")
+        # The repair command and the uninstall read it there.
+        self.assertIs(provisionador.State(self.state).read().get("closed"), True)
+
+    def test_the_steps_this_release_does_not_have_leave_the_install(self):
+        self.claim()
+        self.install()
+        self.until("done")
+        with provisionador.State(self.state).change() as s:
+            s["install"]["steps"]["jobs"] = {"status": "green"}
+            s["install"]["steps"]["locale"] = {"status": "failed", "reason": "…"}
+        self.taken_over()
+        held = provisionador.State(self.state).read()["install"]["steps"]
+        self.assertEqual(held.keys() & {"jobs", "locale"}, set())
 
     def test_a_wizard_left_open_is_not_at_listo_until_the_steps_this_release_adds_are_green(
         self,
     ):
-        self.installed()
+        self.claim()
+        self.install()
+        self.until("done")
         with provisionador.State(self.state).change() as s:
-            del s["closed"]
             del s["install"]["steps"]["suite_steps"]
         self.suite.down = {"steps"}
-        self.assertEqual(self.upgrade(), 0)
-        self.start()
-        self.browser = self.operator()
+        self.taken_over()
         self.until("failed")
         self.assertEqual(self.close()[0], 409)
         self.suite.down = set()
@@ -2642,63 +2476,15 @@ class Upgrade(UpgradeTest):
         self.until("done")
         self.assertEqual(self.close()[0], 200)
 
-    def test_an_upgrade_alone_tells_the_suite_app_of_the_built_index_and_the_startup_apps_to_remove(
-        self,
-    ):
-        self.installed()
-        self.assertNotIn("search_index", self.suite.apps["aps_suite"])
-        self.assertNotIn("startup_apps", self.suite.apps["aps_suite"])
-        self.upgraded()
-        self.assertEqual(self.suite.apps["aps_suite"]["search_index"], "built")
-        self.assertEqual(self.suite.apps["aps_suite"]["startup_apps"], "remove")
-
-    def test_an_upgrade_runs_the_welcome_step_again_with_the_apps_of_that_moment(
-        self,
-    ):
-        self.installed(teams={"sectors": ["Norte"]})
-        # After «Listo» an administrator turned on an app of the store.
-        self.suite.apps["forms"] = {"enabled": "yes"}
-        self.upgraded()
-        first, *_, again = self.suite.sites
-        self.assertEqual(again, {**first, "apps": sorted([*first["apps"], "forms"])})
-
-    def test_an_upgrade_whose_inicio_fails_names_it_on_the_welcome_line_alone(self):
-        self.installed()
-        self.suite.down = {"site"}
-        self.upgrading()
-        install = self.until("failed")
-        self.assertEqual(self.named(install, "failed"), {WELCOME_STEP})
-        self.assertEqual(self.named(install, "waiting"), set())
-        self.assertIn(
-            "El paso «0019-welcome» falló: Nextcloud no pudo completar «occ intravox:site».",
-            self.steps(install)[WELCOME_STEP][1],
-        )
-        self.suite.down = set()
-        self.install()
-        self.until("done")
-        self.assertEqual(len(self.suite.sites), 2)
-
-    def test_an_install_still_under_way_is_left_to_resume_not_reconciled(self):
-        self.claim()
-        self.suite.release.clear()  # the install never reaches «Listo»
-        self.install()
-        self.until_step(start.NAME, "running")
-        self.suite.release.set()
-        self.assertEqual(self.upgrade(), 0)
-        self.assertEqual(
-            self.suite.stops, 0
-        )  # nothing stops: the Provisionador carries the install on
-        install = provisionador.State(self.state).read()["install"]
-        self.assertNotIn("upgrade", install)  # and no reconcile was marked
-
-    def test_a_first_install_that_failed_keeps_the_suite_up_for_reintentar(self):
+    def test_an_install_that_failed_keeps_the_suite_up_for_reintentar(self):
+        self.suite.states = {"nextcloud-aio-apache": ("Apache", "stopped")}
         self.suite.down = {"steps"}
         self.claim()
         self.install()
         self.until("failed")
-        self.stop()
         self.suite.down = set()
-        self.upgrading()
+        self.taken_over()
+        self.until("failed")
         self.assertEqual(self.install()[0], 202)
         self.until("done")
         self.assertEqual((self.suite.stops, self.suite.starts), (0, 1))
@@ -2719,7 +2505,10 @@ class Upgrade(UpgradeTest):
                 self.stop()
                 self.suite.down = set()
                 self.suite.states[added] = ("Dirección de la suite", "stopped")
-                self.upgrading()
+                self.taken_over(f"v0.0.0-ci.{len(ended)}")
+                if down:
+                    self.until("failed")
+                    self.install()
                 self.until("done")
                 self.assertEqual(self.suite.states[added][1], "running")
                 self.assertEqual((self.suite.stops, self.suite.starts), (1, 2))
@@ -2738,154 +2527,27 @@ class Upgrade(UpgradeTest):
         self.until("done")
         self.assertEqual((self.suite.stops, self.suite.starts), (1, 2))
 
-    def test_reintentar_finishes_an_upgrade_that_failed_once_the_suite_started(self):
-        self.installed()
-        self.suite.down = {"steps"}
-        self.upgrading()
-        self.until("failed")
-        self.suite.down = set()
-        self.assertEqual(self.install()[0], 202)
-        self.until("done")
-        self.assertEqual((self.suite.stops, self.suite.starts), (1, 2))
-
-    def after_a_failed_upgrade(self, down, release):
-        """The one command brings `release` once an upgrade to RELEASE ended red, `down` being out meanwhile: every step
-        but the people's runs again by itself, the suite's start among them, to «Listo»."""
-        self.suite.states = {"nextcloud-aio-apache": ("Apache", "stopped")}
-        self.installed()
-        before = len(self.suite.commands)
-        self.assertEqual(self.upgrade(), 0)
-        self.suite.down = {down}
-        self.start()
-        self.browser = self.operator()
-        failed = self.until("failed")
-        self.stop()
-        self.suite.down = set()
-        starts = self.suite.starts
-        self.upgrading(release)
-        install = self.until("done")
-        self.assertEqual((self.suite.stops, self.suite.starts), (2, starts + 1))
-        self.assertEqual(
-            install["containers"], [{"name": "Apache", "state": "running"}]
-        )
-        self.assertIn(f"Comienza la actualización a {release}.", self.texts(install))
-        self.assertEqual(
-            self.texts(install).count(f"Paso «{people.NAME}»: en curso."), 1
-        )
-        self.assertEqual(
-            {c[0] for c in self.suite.commands[before:] if c[0].startswith("user:")}
-            - {"user:list"},  # a read
-            set(),
-        )
-        self.assertEqual(self.close()[0], 200)
-        return self.steps(failed)
-
-    def test_a_newer_release_after_an_upgrade_that_failed_once_the_suite_started_starts_it_again(
+    def test_a_spreadsheet_an_earlier_release_kept_as_its_text_loads_the_same_people(
         self,
     ):
-        failed = self.after_a_failed_upgrade("steps", "v0.0.0-ci.2")
-        self.assertEqual(failed[start.NAME], ("green", None))
-
-    def test_the_same_release_after_an_upgrade_that_failed_once_the_suite_started_starts_it_again(
-        self,
-    ):
-        failed = self.after_a_failed_upgrade("steps", RELEASE)
-        self.assertEqual(failed[start.NAME], ("green", None))
-
-    def test_the_same_release_after_an_upgrade_that_failed_at_the_suites_stop_reaches_listo(
-        self,
-    ):
-        self.installed()
-        self.suite.down = {"aio"}
-        with self.assertRaises(provisionador.Unreachable):
-            self.upgrade()
-        self.suite.down = set()
-        self.upgraded()
-        self.assertEqual((self.suite.stops, self.suite.starts), (1, 2))
-
-    def test_an_upgrade_leaves_paused_updates_paused(self):
-        self.installed()
-        self.suite.automatic_updates = False
-        self.upgraded()
-        self.assertIs(self.suite.automatic_updates, False)
-
-    def test_a_newer_release_after_an_upgrade_that_failed_before_the_suite_started_runs_by_itself(
-        self,
-    ):
-        failed = self.after_a_failed_upgrade("aio", "v0.0.0-ci.2")
-        self.assertEqual(failed[start.NAME][0], "waiting")
-
-    def test_the_upgrade_stops_the_suite_and_sets_every_step_but_the_people_to_run_again(
-        self,
-    ):
-        self.installed()
-        before = len(self.suite.commands)
-        self.assertEqual(self.upgrade(), 0)
-        self.assertEqual(self.suite.stops, 1)
-        state = provisionador.State(self.state).read()
-        owned = {
-            name
-            for name, module in runner.STEPS.items()
-            if getattr(module, "OWNED", False)
-        }
-        self.assertEqual(owned, {"people"})
-        self.assertEqual(
-            {name: step["status"] for name, step in state["install"]["steps"].items()},
-            {name: "green" if name in owned else "pending" for name in runner.STEPS},
-        )
-        self.assertEqual(
-            (state["install"].get("listo"), state.get("closed")), (False, None)
-        )
-        self.start()  # the bootstrap restarts the Provisionador; it resumes the install by itself
-        self.browser = self.operator()
-        install = self.until("done")
-        self.assertIn(f"Comienza la actualización a {RELEASE}.", self.texts(install))
-        self.assertEqual(self.steps(install)[people.NAME], ("green", None))
-        self.assertEqual(self.suite.starts, 2)
-        self.assertIs(
-            self.suite.automatic_updates, True
-        )  # the release's backups step ran again
-        self.assertFalse(
-            [
-                c
-                for c in self.suite.commands[before:]
-                if c[0].startswith("user:") and c[0] != "user:list"  # a read
-            ],
-            "the upgrade touched the people's accounts",
-        )
-        self.assertEqual(self.close()[0], 200)  # the wizard closes again
-
-    def test_an_upgrade_keeps_the_people_with_their_users_page(self):
-        self.installed()
-        self.suite.users["ana"]["enabled"] = (
-            False  # an administrator disabled a person after the install
-        )
-        self.assertEqual(self.upgrade(), 0)
-        self.start()
-        self.browser = self.operator()
-        self.assertEqual(self.until("done")["status"], "done")
-        self.assertFalse(
-            self.suite.users["ana"]["enabled"],
-            "the upgrade re-enabled a person the Users page disabled",
-        )
-
-    def test_an_upgrade_loads_the_same_people_from_a_spreadsheet_an_earlier_release_kept_as_its_text(
-        self,
-    ):
-        before = self.installed()
+        self.claim()
+        before = self.browser.get("/api/state")[1]["people"]
+        self.assertEqual([person["user"] for person in before], ["ana"])
         with provisionador.State(self.state).change() as s:
-            s["spreadsheet"] = spreadsheet(
-                "ana;Ana;Rojas;;;;sí"
-            )  # the one claim() uploads, kept as its text
-        self.assertEqual(self.upgrade(), 0)
-        self.start()
-        self.browser = self.operator()
-        after = self.browser.get("/api/state")[1]
-        self.assertEqual([person["user"] for person in before["people"]], ["ana"])
-        self.assertEqual(
-            (after["people"], after["errors"], after["retired"]),
-            (before["people"], [], before["retired"]),
-        )
+            s["spreadsheet"] = spreadsheet("ana;Ana;Rojas;;;;sí")  # the one of claim()
+        self.taken_over()
+        self.assertEqual(self.browser.get("/api/state")[1]["people"], before)
+
+    def test_the_unidades_the_operator_declared_stay_even_none(self):
+        for unidades, marked in ((["SOME", "Vacunatorio"], False), ([], True)):
+            with self.subTest(unidades=unidades):
+                teams = {"sectors": [], "programs": [], "unidades": unidades}
+                self.browser.request("POST", "/api/teams", teams)
+                if not marked:  # a list that holds one is kept without the mark too
+                    self.saved_by_v1_2_0()
+                self.taken_over()
+                held = self.browser.get("/api/state")[1]["teams"]
+                self.assertEqual([team["name"] for team in held], unidades)
 
     def saved_by_v1_2_0(self):
         """The saved state of a server v1.2.0 installed: «Equipos» saved no mark that its unidades are editable, as
@@ -2893,91 +2555,11 @@ class Upgrade(UpgradeTest):
         with provisionador.State(self.state).change() as s:
             s.pop("unidades_editable", None)
 
-    def test_an_upgrade_from_v1_2_0_declares_the_standard_unidades_its_saved_teams_lack(
-        self,
-    ):
-        """v1.2.0 saved only the sectors and programs on «Equipos»: its unidades were the fixed five."""
-        self.installed(
-            teams={"sectors": ["Norte"], "programs": ["Cardiovascular"], "unidades": []}
-        )
-        self.saved_by_v1_2_0()
-        self.upgrading()
-        self.until("done")
-        declared = self.browser.get("/api/state")[1]["teams"]
-        self.assertEqual(
-            [team["name"] for team in declared[:2]],
-            ["Sector Norte", "Programa Cardiovascular"],
-        )
-        self.assertEqual(declared[2:], STANDARD_UNITS)
-        self.assertEqual(
-            self.suite.sub_admins,
-            {
-                **POSITION_ADMINS,
-                "jefe.norte": {"team-norte"},
-            },
-        )
-
-    def test_an_upgrade_creates_the_jefatura_of_each_program_already_declared_and_no_other_account(
-        self,
-    ):
-        self.installed(
-            teams={"sectors": ["Norte"], "programs": ["Cardiovascular"], "unidades": []}
-        )
-        self.suite.users.pop("jefe.cardiovascular", None)
-        self.suite.sub_admins.pop("jefe.cardiovascular", None)
-        before = {user: dict(record) for user, record in self.suite.users.items()}
-        self.upgrading()
-        self.until("done")
-        self.assertEqual(set(self.suite.users) - set(before), {"jefe.cardiovascular"})
-        self.assertEqual({user: self.suite.users[user] for user in before}, before)
-        self.assertNotIn("jefe.cardiovascular", self.suite.sub_admins)
-        self.assertEqual(
-            self.member_of("jefe.cardiovascular"),
-            {
-                "role-jefe-programa",
-                "cat-jefaturas",
-                "all-staff",
-                "cargo-accounts",
-            },
-        )
-
-    def test_an_upgrade_keeps_the_empty_unidades_the_operator_saved_on_a_release_with_editable_unidades(
-        self,
-    ):
-        self.installed(teams={"sectors": ["Norte"], "programs": [], "unidades": []})
-        self.upgrading()
-        self.until("done")
-        declared = self.browser.get("/api/state")[1]["teams"]
-        self.assertEqual([team["name"] for team in declared], ["Sector Norte"])
-        self.assertEqual(self.handed_folders(), ["Sectores/Sector Norte"])
-
-    def test_a_second_upgrade_does_not_add_the_standard_unidades_again(self):
-        self.installed(teams={"sectors": ["Norte"], "programs": [], "unidades": []})
-        self.saved_by_v1_2_0()
-        self.upgraded()
-        self.upgraded()
-        self.assertEqual(
-            [team["name"] for team in provisionador.State(self.state).read()["teams"]],
-            ["Sector Norte", *[unit["name"] for unit in STANDARD_UNITS]],
-        )
-
-    def test_an_upgrade_keeps_the_unidades_the_operator_declared(self):
-        before = self.installed(
-            teams={"sectors": [], "programs": [], "unidades": ["SOME", "Vacunatorio"]}
-        )
-        self.saved_by_v1_2_0()  # a list that holds a unidad is kept with or without the mark
-        self.upgrading()
-        self.until("done")
-        self.assertEqual(self.browser.get("/api/state")[1]["teams"], before["teams"])
-        self.assertEqual(
-            self.handed_folders(), ["Unidades/SOME", "Unidades/Vacunatorio"]
-        )
-
     def test_an_install_under_way_with_no_saved_teams_keeps_declaring_the_standard_unidades(
         self,
     ):
         self.browser.request("POST", "/api/centre", {"code": "999001"})
-        self.assertEqual(self.upgrade(), 0)
+        self.taken_over()
         state = provisionador.State(self.state).read()
         self.assertNotIn("teams", state)
         self.assertNotIn("install", state)
@@ -2992,7 +2574,8 @@ class Upgrade(UpgradeTest):
             {"sectors": ["Norte"], "programs": [], "unidades": []},
         )
         self.saved_by_v1_2_0()
-        self.assertEqual(self.upgrade(), 0)
+        self.taken_over()
+        self.taken_over("v0.0.0-ci.2")
         self.assertNotIn("install", provisionador.State(self.state).read())
         self.assertEqual(
             [team["name"] for team in self.browser.get("/api/state")[1]["teams"]],
@@ -3005,7 +2588,7 @@ class Upgrade(UpgradeTest):
         self.browser.request("POST", "/api/centre", {"code": "999001"})
         with provisionador.State(self.state).change() as s:
             s["spreadsheet"] = ""  # an empty upload, kept as its text
-        self.assertEqual(self.upgrade(), 0)
+        self.taken_over()
         self.assertEqual(self.browser.get("/api/state")[1]["errors"], [])
 
 
@@ -3222,7 +2805,7 @@ ESTADISTICA_SETTINGS = "OCA\\Estadistica\\Settings\\AdminSettings"
 DELEGATED = ("admin-delegation:add", ESTADISTICA_SETTINGS, "role-jefe-some")
 
 
-class EstadisticaForSome(UpgradeTest):
+class EstadisticaForSome(ClosedTest):
     """Ticked, Estadística's settings are delegated to SOME's jefatura."""
 
     def delegations(self):
@@ -3236,29 +2819,7 @@ class EstadisticaForSome(UpgradeTest):
 
     def test_without_estadistica_there_is_no_delegation(self):
         self.installed()
-        self.upgraded()
         self.assertEqual(self.delegations(), [])
-
-    def test_an_upgrade_of_a_server_without_the_delegation_makes_it(
-        self,
-    ):
-        self.installed(optional=[REM_APP])
-        # As an earlier release, or an administrator who took the delegation from SOME, left it.
-        self.suite.delegated = {}
-        self.upgraded()
-        self.assertEqual(self.delegations(), [DELEGATED, DELEGATED])
-
-    def test_an_upgrade_keeps_another_groups_delegation(
-        self,
-    ):
-        self.installed(optional=[REM_APP])
-        self.suite.delegated[ESTADISTICA_SETTINGS].insert(0, "role-informatico")
-        self.upgraded()
-        self.assertEqual(
-            self.suite.delegated,
-            {ESTADISTICA_SETTINGS: ["role-informatico", "role-jefe-some"]},
-        )
-        self.assertEqual(self.delegations(), [DELEGATED])
 
     def test_a_missing_delegation_turns_the_check_red_and_reintentar_gives_it_again(
         self,
@@ -4008,7 +3569,7 @@ IA_ACCOUNTS = {"ia-lectura": "IA", "ia-grabaciones": "Grabaciones de «Escriba V
 ACCOUNTS_STEP = "Cuentas de servicio y de cargo"
 
 
-class AccountGroups(UpgradeTest):
+class AccountGroups(ClosedTest):
     """«Cuentas de servicio» holds the owner of «Efemérides Salud» and «IA»'s accounts, when the server has them, and
     «Cargos» the cargo accounts."""
 
@@ -4074,18 +3635,10 @@ class AccountGroups(UpgradeTest):
         self.until("done")
         self.assert_groups(CARGO, {CALENDAR_OWNER, *IA_ACCOUNTS})
 
-    def test_an_upgrade_gives_an_installed_server_both_groups(self):
-        self.installed(teams=TEAMS)
-        for gid in ("cargo-accounts", "service-accounts"):
-            del self.suite.groups[gid]
-        self.upgrading()
-        self.until("done")
-        self.assert_groups(CARGO, {CALENDAR_OWNER})
-
     teams = Equipos.teams
 
 
-class HealthDays(UpgradeTest):
+class HealthDays(ClosedTest):
     """The calendar «Efemérides Salud»: the health days, each repeating every year with its source, which the Jefaturas
     edit and «Inicio» reads at a public link."""
 
@@ -4128,19 +3681,6 @@ class HealthDays(UpgradeTest):
             }.items(),
             days["Semana Mundial de la Lactancia Materna"].items(),
         )
-
-    def test_an_upgrade_keeps_the_calendar_its_link_and_what_the_jefaturas_edited_or_erased(
-        self,
-    ):
-        self.installed()
-        [calendar] = self.suite.calendars.values()
-        erased, edited, *_ = calendar["days"]
-        del calendar["days"][erased]
-        calendar["days"][edited]["name"] = "Nuestro día"
-        kept = copy.deepcopy(self.suite.calendars)
-        self.upgraded()
-        self.assertEqual(self.suite.calendars, kept)
-        self.assertEqual(self.suite.sites[-1]["efemerides"], calendar["link"])
 
     def assert_put_back(self, key):
         """The end-of-install check finds the calendar without `key`, and «Reintentar» gives it back, whole."""
@@ -5212,7 +4752,7 @@ class GreyRows(PeopleTest):
         self.assertIn("«Equipos»", error)
 
 
-class CargoHeldBefore(UpgradeTest):
+class CargoHeldBefore(ClosedTest):
     """A person an earlier release loaded with a cargo a cargo account holds, as its uploads took it."""
 
     DIRECTOR = "ana;Ana;Rojas;;Director/a de CESFAM;;sí"
@@ -5227,7 +4767,7 @@ class CargoHeldBefore(UpgradeTest):
             ]
             s.pop("one_holder", None)
 
-    def test_the_install_reintentar_and_an_upgrade_keep_their_account_and_cargo(self):
+    def test_the_install_and_reintentar_keep_their_account_and_cargo(self):
         self.claim()
         self.loaded_before()
         self.suite.down = {"address"}  # another step stops the install
@@ -5236,11 +4776,6 @@ class CargoHeldBefore(UpgradeTest):
         self.assertEqual(self.member_of("ana"), self.GROUPS)
         self.suite.down = set()
         self.assertEqual(self.install()[0], 202)
-        self.until("done")
-        self.assertEqual(self.member_of("ana"), self.GROUPS)
-        self.close()
-        self.stop()
-        self.upgrading()
         self.until("done")
         self.assertEqual(self.member_of("ana"), self.GROUPS)
         state = self.browser.get("/api/state")[1]
@@ -5255,57 +4790,6 @@ class CargoHeldBefore(UpgradeTest):
         )[1]
         self.assertEqual((body["people"], len(body["errors"])), ([], 1))
         self.assertIn("«director»", body["errors"][0])
-
-
-class DirectorateInATeam(UpgradeTest):
-    """A server where an administrator put a person of the directorate in a sector's or unidad's Team group in «Cuentas»:
-    an upgrade leaves them there and tells the administrators once."""
-
-    PLACED: ClassVar = {
-        "all-staff",
-        "cat-administrativos",
-        "role-secretario-direccion",
-        "team-farmacia",
-    }
-
-    def test_an_upgrade_leaves_them_in_it_and_tells_the_administrators_once(self):
-        self.installed()
-        for group in self.PLACED:
-            self.suite.groups[group]["members"].add("rosa.diaz")
-        self.assertEqual(self.suite.notified, [])
-        self.upgraded()
-        self.assertEqual(self.member_of("rosa.diaz"), self.PLACED)
-        ((subject, message),) = self.suite.notified
-        self.assertIn("equipo directivo", subject)
-        self.assertIn("rosa.diaz (Farmacia)", message)
-        self.assertIn("«Cuentas»", message)
-        self.upgraded()
-        self.assertEqual(len(self.suite.notified), 1)
-        self.suite.groups["team-some"]["members"].add("rosa.diaz")
-        self.upgraded()  # an administrator placed them in another one since
-        self.assertIn("rosa.diaz (SOME, Farmacia)", self.suite.notified[1][1])
-        self.assertEqual(len(self.suite.notified), 2)
-
-    def test_a_notice_nextcloud_refuses_waits_for_the_next_upgrade_and_stops_nothing(
-        self,
-    ):
-        self.installed()
-        for group in self.PLACED:
-            self.suite.groups[group]["members"].add("rosa.diaz")
-        with mock.patch.object(
-            self.suite, "notify", side_effect=provisionador.Unreachable("no")
-        ):
-            self.upgraded()
-        self.assertEqual(self.suite.notified, [])
-        self.upgraded()
-        self.assertEqual(len(self.suite.notified), 1)
-
-    def test_an_upgrade_tells_nothing_of_a_directorate_in_no_sector_or_unidad(self):
-        self.installed()
-        for group in self.PLACED - {"team-farmacia"}:
-            self.suite.groups[group]["members"].add("rosa.diaz")
-        self.upgraded()
-        self.assertEqual(self.suite.notified, [])
 
 
 class PeopleChanges(PeopleTest):
@@ -6637,7 +6121,7 @@ class LocalAI(InstallTest):
         self.assertNotIn("backup_time", self.suite.apps[IA_APP])
 
     def test_a_gpu_does_not_make_up_for_a_server_below_the_minimum(self):
-        """It holds the suite and nothing more: E2B, which an upgrade keeps there, is what the disk check counts."""
+        """It holds the suite and nothing more: E2B is what the disk check counts."""
         below = {**self.suite.hardware(), "memory_gib": local_ai.MINIMUM_SERVER_GIB - 1}
         self.assertEqual(local_ai.chosen(below, nvidia(24), None), PIN)
 
@@ -8132,7 +7616,7 @@ class RestoreACopy(WizardTest):
         self.assertEqual(self.suite.claims, [])
 
 
-class RestoreTest(UpgradeTest):
+class RestoreTest(ClosedTest):
     """The wizard of a new server, with a system disk, a data disk and the disk with the copies of one that is lost."""
 
     KEY = "clave-inventada-de-las-copias"
@@ -8492,8 +7976,7 @@ class RestoreOntoThisServer(RestoreTest):
     def test_the_pause_and_the_hour_are_the_copy_s_and_a_copy_without_them_is_told(
         self,
     ):
-        """With the pause or without it, the daily backup is on. Later what the administrator chose here stays, and an
-        upgrade that finds no daily backup begins one as at an install, not as the copy had it."""
+        """With the pause or without it, the daily backup is on."""
         for night, held, told in (
             ({"time": "18:30", "updates": False}, ("18:30", False), False),
             ({"time": "18:30", "updates": True}, ("18:30", True), False),
@@ -8512,24 +7995,6 @@ class RestoreOntoThisServer(RestoreTest):
                 )
                 self.assertEqual(notice is not None, told)
                 self.assertIn("a las 06:00 UTC" if told else "", notice or "")
-                self.assertEqual(self.close()[0], 200)
-                self.suite.backup = (backup[0], "04:00")
-                self.suite.automatic_updates = not held[1]
-                self.upgrading()
-                self.assertIsNone(self.restore_now()["notice"])
-                self.until("done")
-                self.assertEqual(
-                    (self.suite.backup, self.suite.automatic_updates),
-                    ((backup[0], "04:00"), not held[1]),
-                )
-                self.assertEqual(self.close()[0], 200)
-                self.suite.backup = (backup[0], None)
-                self.suite.automatic_updates = None
-                self.upgraded()
-                self.assertEqual(
-                    (self.suite.backup, self.suite.automatic_updates),
-                    ((backup[0], "06:00"), True),
-                )
 
     def test_the_key_stays_out_of_the_state_the_journal_and_every_answer(self):
         said = io.StringIO()
@@ -8587,11 +8052,33 @@ class RestoreOntoThisServer(RestoreTest):
             self.assertNotIn(account["password"], listed)
             self.assertNotIn(f"Usuario: {user}\n", listed)
 
-        self.stop()
-        self.upgraded()
-        now = [self.suite.users, self.suite.sub_admins, self.suite.group_folders]
-        self.assertEqual(json.dumps(now, default=sorted, sort_keys=True), before)
-        self.assertIn("deck", self.enabled())
+    def test_the_directorate_the_copy_has_in_a_sector_or_unidad_stays_and_is_told(self):
+        """Somebody of the directorate whom an administrator put in a Team group in «Cuentas». A notice Nextcloud does
+        not take stops nothing."""
+        self.suite.found_disks.pop()
+        self.suite.found_disks.pop()
+        self.installed()
+        old, placed = self.suite, {"all-staff", "role-secretario-direccion"}
+        for group, told in ((None, 0), ("team-farmacia", 1), ("team-farmacia", None)):
+            with self.subTest(group=group, told=told):
+                for gid in placed | ({group} - {None}):
+                    old.groups[gid]["members"].add("rosa.diaz")
+                self.new_server(old)
+                if told is None:
+                    refuses = provisionador.Unreachable("no")
+                    self.enterContext(
+                        mock.patch.object(self.suite, "notify", side_effect=refuses)
+                    )
+                self.restored()
+                self.finish()
+                self.assertEqual(
+                    self.member_of("rosa.diaz"), placed | ({group} - {None})
+                )
+                self.assertEqual(len(self.suite.notified), told or 0)
+                for subject, message in self.suite.notified:
+                    self.assertIn("equipo directivo", subject)
+                    self.assertIn("rosa.diaz (Farmacia)", message)
+                    self.assertIn("«Cuentas»", message)
 
     def test_a_copy_that_names_no_teams_stops_before_any_is_changed(self):
         self.restored()
@@ -8774,157 +8261,6 @@ class LargeRegister(WizardTest):
     def test_a_search_answers_the_first_fifty_rows_and_the_total(self):
         status, body = self.operator().get("/api/establishments?type=PSR")
         self.assertEqual((status, body["total"], len(body["rows"])), (200, 60, 50))
-
-
-class FilesDiskUpgrade(UpgradeTest):
-    """An upgrade keeps the files where the install put them; a server installed before «Almacenamiento» existed, with
-    no storage choice stored, keeps them in AIO's own volume and its backup in the backup folder."""
-
-    def test_a_server_with_no_stored_choice_keeps_aios_own_volume_and_the_backup_folder(
-        self,
-    ):
-        self.installed()
-        with provisionador.State(self.state).change() as held:
-            held.pop("storage", None)
-        self.suite.found_disks.append(disk("data"))
-        self.upgraded()
-        self.assertEqual(
-            (self.suite.mounts, self.suite.files_in, self.suite.restarts), ([], None, 0)
-        )
-        self.assertEqual(self.suite.backup, ("/var/backups/aps-conecta", "06:00"))
-
-    def test_the_files_disk_and_aios_data_folder_are_kept_as_they_are(self):
-        self.suite.found_disks.append(disk("data"))
-        self.installed("data")
-        self.upgraded()
-        self.assertEqual(
-            (self.suite.mounts, self.suite.files_in, self.suite.restarts),
-            (
-                [("data", "/mnt/aps-conecta/data")],
-                "/mnt/aps-conecta/data/aps-conecta/archivos",
-                1,
-            ),
-        )
-
-    def test_a_files_disk_now_mounted_elsewhere_never_moves_aios_data_folder(self):
-        self.suite.found_disks.append(disk("data"))
-        self.installed("data")
-        self.suite.found_disks[-1]["mounted"] = (
-            "/srv/datos"  # an administrator mounted it there after «Listo»
-        )
-        self.assertEqual(self.upgrade(), 0)
-        self.start()
-        self.browser = self.operator()
-        install = self.until("failed")
-        reason = self.steps(install)["Almacenamiento"][1]
-        self.assertIn("/mnt/aps-conecta/data/aps-conecta/archivos", reason)
-        self.assertIn("Reintentar", reason)
-        self.assertEqual(
-            (self.suite.files_in, self.suite.restarts),
-            ("/mnt/aps-conecta/data/aps-conecta/archivos", 1),
-        )
-
-
-class BackupUpgrade(UpgradeTest):
-    """An upgrade keeps where AIO's nightly backup goes and its time, as AIO holds them now: after «Listo» an
-    administrator may have changed the destination on AIO's page and moved the ventana nocturna. The upgrade sets only
-    the success notification and the automatic updates: it neither tests nor mounts that destination, and AIO's
-    repository stays."""
-
-    SSH = "ssh://copias@nas.cesfam.local:2222/volume1/aio"
-
-    def changed_on_aios_page(self, destination):
-        """After «Listo», an administrator moved the backup on AIO's page and the ventana nocturna to 03:30 UTC, and
-        AIO's backup ran there once."""
-        self.suite.backup, self.suite.repository = (destination, "03:30"), destination
-
-    def test_a_destination_changed_on_aios_page_to_another_folder_is_kept_untested(
-        self,
-    ):
-        self.installed()
-        self.changed_on_aios_page("/mnt/usb/copias-aio")
-        self.suite.unwritable.add(
-            "/mnt/usb/copias-aio"
-        )  # its disk is not plugged in while the upgrade runs
-        self.upgraded()
-        self.assertEqual(
-            (self.suite.backup, self.suite.repository),
-            (("/mnt/usb/copias-aio", "03:30"), "/mnt/usb/copias-aio"),
-        )
-        self.assertNotIn("/mnt/usb/copias-aio", self.suite.tested)
-        self.assertIn(
-            "Copia de seguridad: sigue en /mnt/usb/copias-aio, donde AIO la guarda.",
-            self.texts(provisionador.State(self.state).read()["install"]),
-        )
-
-    def test_a_destination_changed_on_aios_page_to_another_computer_is_kept_untested(
-        self,
-    ):
-        self.installed()
-        self.changed_on_aios_page(self.SSH)
-        self.suite.remote_answer = (
-            "unreachable"  # the other computer is off while the upgrade runs
-        )
-        with mock.patch.object(self.suite, "back_up") as set_again:
-            self.upgraded()
-        set_again.assert_not_called()  # the computers AIO's backup knows stay too
-        self.assertEqual(
-            (self.suite.backup, self.suite.repository), ((self.SSH, "03:30"), self.SSH)
-        )
-        self.assertNotIn(self.SSH, self.suite.tested)
-
-    def test_a_backup_disk_replaced_on_aios_page_and_unplugged_no_longer_holds_up_the_upgrade(
-        self,
-    ):
-        self.suite.found_disks.append(disk("usb", usb=True))
-        self.installed(FakeSuite.SYSTEM_DISK["id"], {"disk": "usb"})
-        self.changed_on_aios_page("/srv/copias-aio")
-        self.suite.found_disks.pop()  # the install's backup disk, unplugged
-        self.upgraded()
-        self.assertEqual(
-            (self.suite.mounts, self.suite.backup),
-            ([("usb", "/mnt/aps-conecta/usb")], ("/srv/copias-aio", "03:30")),
-        )
-
-    def reopened(self):
-        """The upgrade, its Provisionador restarted and the operator's browser on the reopened wizard."""
-        self.assertEqual(self.upgrade(), 0)
-        self.start()
-        self.browser = self.operator()
-
-    def test_the_reopened_wizard_shows_aios_destination_and_leaves_it_to_aios_page(
-        self,
-    ):
-        self.suite.found_disks.append(
-            disk("usb", usb=True, mounted="/mnt/usb", at_boot=True)
-        )
-        self.installed(FakeSuite.SYSTEM_DISK["id"])
-        self.changed_on_aios_page("/mnt/usb/copias-aio")
-        self.reopened()
-        storage = self.browser.get("/api/storage")[1]
-        self.assertEqual(
-            (storage["backups"], storage["backups_locked"], storage["same_disk"]),
-            ({"kept": "/mnt/usb/copias-aio"}, True, False),
-        )
-        status, body = self.choose(backups={"folder": True})
-        self.assertEqual(status, 409, body)
-        self.assertIn("se cambia en «Administración de la suite»", body["error"])
-        self.until("done")
-        self.assertEqual(self.suite.backup, ("/mnt/usb/copias-aio", "03:30"))
-
-    def test_a_one_disk_server_s_kept_backup_still_warns_that_it_shares_the_files_disk(
-        self,
-    ):
-        self.installed()
-        with provisionador.State(self.state).change() as held:
-            held.pop("storage", None)  # installed before «Almacenamiento»
-        self.reopened()
-        storage = self.browser.get("/api/storage")[1]
-        self.assertEqual(
-            (storage["backups"], storage["same_disk"]),
-            ({"kept": "/var/backups/aps-conecta"}, True),
-        )
-        self.until("done")
 
 
 if __name__ == "__main__":

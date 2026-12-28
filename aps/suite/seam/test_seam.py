@@ -747,7 +747,6 @@ class SuiteSeam(Seam):
                 "0009-establishment",
                 "0010-search",
                 SESSIONS_STEP,
-                "0014-startup-apps",
                 FOLDERS_STEP,
                 FARMACIA_STEP,
                 "0004-first",
@@ -1019,7 +1018,6 @@ class SuiteSeam(Seam):
                 [
                     *sorted({*MOVED, "0007-certificates"} - {"0004-office"}),
                     SESSIONS_STEP,
-                    "0014-startup-apps",
                     FOLDERS_STEP,
                     FARMACIA_STEP,
                     "0099-counted",
@@ -3339,27 +3337,6 @@ class WelcomeSeam(TeamFoldersSeam):
         )
         self.assertIn(some, self.pages())
         self.assertEqual(["Bienvenida"], self.headings("page-ayuda"))
-
-    def test_the_first_run_after_the_move_takes_back_the_installs_grants_alone(self):
-        """The Provisionador's record tells the grants an earlier release gave from an administrator's."""
-        self.as_v1_4_0()
-        self.grant("Intranet", teams.JEFATURAS, *teams.MANAGE)
-        self.grant("Intranet", "cat-clinicos", "read")
-        record = json.dumps(["admin", teams.STAFF, teams.JEFATURAS])
-        self.welcome(intranet_grants=record)
-        kept = {**INTRANET_GRANTS, "cat-clinicos": 1}
-        self.assertEqual(kept, self.grants()["Intranet"])
-        self.grant(
-            "Intranet", teams.JEFATURAS, "read"
-        )  # an administrator's, from here on
-        self.welcome(intranet_grants=record)
-        self.assertEqual({**kept, teams.JEFATURAS: 1}, self.grants()["Intranet"])
-
-    def test_a_server_whose_release_kept_no_record_ends_with_the_declared_grants(self):
-        self.as_v1_4_0()
-        self.grant("Intranet", teams.JEFATURAS, *teams.MANAGE)
-        self.welcome(intranet_grants="null")
-        self.assertEqual(INTRANET_GRANTS, self.grants()["Intranet"])
 
     def test_a_team_without_its_folder_is_named_and_gets_no_page(self):
         self.welcome()

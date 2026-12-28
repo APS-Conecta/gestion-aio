@@ -64,12 +64,11 @@ JSON; `timezone`; the «Centro» answers `centre_code` (the DEIS code), `centre_
 `centre_comuna_cut` (the comuna's CUT), `centre_short_name`, `centre_name`, `centre_comuna` and `centre_health_service`;
 `address`, the Dirección; `teams`, the teams declared on «Equipos», each with its Team group's id and its jefatura's
 name, as JSON; `menu_color`, the brand's dark violet; `theming`, the suite's name, address and motto as Nextcloud's
-theming takes them, as JSON; at an upgrade or on a Restored server, `search_index`, `built`: the server has its first
-search index; and, at an upgrade alone, `startup_apps`, `remove`: Deck, Notes and Tasks, which AIO's own start added, go
-once (`0014-startup-apps`), while a Restored server keeps those its copy brought. The wizard runs the steps twice, and
-hands over the last two answers once «IA» and the calendar are there: `efemerides`, the public link of «Efemérides
-Salud», and `intranet_grants`, the groups an earlier release's record says it gave the Intranet, as JSON. The first of
-the two runs hands `efemerides` over empty, so the welcome step (`0019-welcome`) waits for the second.
+theming takes them, as JSON; on a Restored server, `search_index`, `built`: the server has its first search index; and
+`ia`, as JSON, once «IA»'s engine runs: the Model picked, what this server gives «IA» — its CPUs, the memory a Model may
+take, its graphics card — and «IA»'s shared destinations; empty with «IA» off. The wizard runs the steps twice, and
+hands over the last answer once «IA» and the calendar are there: `efemerides`, the public link of «Efemérides Salud».
+The first of the two runs hands it over empty, so the welcome step (`0019-welcome`) waits for the second.
 The apps step (`0000-apps`) runs first, each time the wizard runs the steps, and enables each app of `apps`
 that is off; a start of the suite leaves off what an administrator turned off. The establishment step (`0009-establishment`) turns the «Centro» answers into Estadística's `deis_code`,
 `establishment_type` and `comuna_cut` and the `establishment` of Recursos Humanos and of Farmacia, and keeps what an
@@ -107,7 +106,9 @@ release. When an Upgrade leaves the suite down, the Repair command goes back to 
 start updates every app the store offers above the installed version when it moves Nextcloud to a newer one, so the store
 gate (aps/gates/store.py) fails while the store offers the id of any app of ours
 (own, fork or «IA») above its pin in aps/pins.json. Rerunning the one command with a newer release starts the same
-update at once. An
+update at once: it makes the night's lock file while it has the suite, so no other task gets in before that update, and
+the server's next start runs one that a power cut stopped. A pause holds it back, and an equal or older release prints
+the address and the version. An
 Upgrade never deletes files, accounts, the database, volumes or backups, and keeps the settings an administrator changed
 after the install, except the Safety list, which the Suite app sets again after every update, the Intranet's declared
 grants and advanced permissions, which it gives back then too, and the search of the team folders' documents, which one
@@ -281,8 +282,8 @@ restore ends, or the Provisionador starts again after one cut short, nothing of 
 A server whose wizard restored a copy before the install. AIO's own restore, repeated where AIO needs it twice, brings
 back the files, the accounts and the settings, onto the disk the operator picked for the staff's files; the centre comes
 from the copy, and its Dirección moves to this server. The teams come from the copy too: from the Suite answers or, in a
-copy made before the Suite app, from the group folders. The install then reconciles what came back, as an upgrade does,
-and gives no account a new password. The restore waits for the operator's word that the old server is off, for two
+copy made before the Suite app, from the group folders. The install then reconciles what came back, and
+gives no account a new password. The restore waits for the operator's word that the old server is off, for two
 servers must not write to the same copies. A restore that is cut leaves the copy as it was, and the wizard repeats it
 onto the same disk. A copy that a newer Suite release made is refused before anything changes, with the release to
 install first: the copy's Suite app carries its release's version, and one from before that app is not checked.

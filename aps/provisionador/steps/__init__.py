@@ -5,9 +5,8 @@
 A step module, whose name is its id, declares:
   NAME            its Spanish name, as the progress and the red list show it
   NEEDS           the ids of the steps that must be green before it runs
-  OWNED           optional, True when the suite's own pages own what the step made once «Listo» is reached: an upgrade
-                  of the server, and an install over a restored copy, keep such a step green, never running it, its
-                  check nor its finish
+  OWNED           optional, True when the suite's own pages own what the step made once «Listo» is reached: an install
+                  over a restored copy keeps such a step green, never running it, its check nor its finish
   run(context)    its work, idempotent; it returns what went wrong as Spanish reasons, which the red list shows, and
                   None or [] once the work is done: no step reports success without doing its work
   check(context)  optional, its part of the end-of-install check, which runs once every step is green: the Spanish
@@ -18,12 +17,11 @@ A step module, whose name is its id, declares:
 All three answer the same way; the suite port, and a step's own helper, raise Unreachable with its Spanish reason, and
 the runner turns that into the step's reason too.
 The context holds the suite port (`suite`), the centre (`centre`), its claimed name (`name`), the server's inside
-address (`inside`), the folder the Provisionador keeps its files in (`folder`), whether the run is an upgrade's
-(`upgrade`), whether the wizard restored a copy on this server (`restored`), that copy's
-`Suite.night`, None at an upgrade (`night`),
+address (`inside`), the folder the Provisionador keeps its files in (`folder`), whether the
+wizard restored a copy on this server (`restored`), that copy's `Suite.night` (`night`),
 the ids of the steps a Provisionador restart cut short (`interrupted`) and of the optional apps the
 operator ticked on «Revisar» (`optional`), whether «IA» is on (`ai`) and the Model its operator picked, by its
-tag, or the restored copy's, or the one in use as an upgrade began, None before any (`model`), whether that pick moved
+tag, or the restored copy's, None before any (`model`), whether that pick moved
 on «Revisar» and is still to be written (`repick`),
 the files disk chosen on «Almacenamiento», by its id, None when none was (`files`), the backup destination chosen
 there, {"folder": True}, {"disk": id} or {"ssh": {host, port, user, folder}}, None when none was (`backups`), and the
@@ -40,10 +38,7 @@ A step that configures an app of the pin file needs `suite_steps`, which install
 import json
 import time
 
-from suite import write_root_only
-
 POLL = 1  # seconds between two readings of the suite while a step waits for it
-RECORD = "record.json"  # in the Provisionador's folder: what the steps set that administrators may change after «Listo»
 DIFFERS = (
     "Nextcloud no conserva estos ajustes: {}. Presiona «Reintentar»; si vuelve a ocurrir, contacta a APS "
     "Conecta."
@@ -80,43 +75,3 @@ def configure(suite, settings):
     """Import the settings with occ; what Nextcloud then does not hold, as `differences` answers it."""
     suite.occ("config:import", stdin=json.dumps(settings))
     return differences(suite, settings)
-
-
-def records(context):
-    """The record, by kind: what each step set at its last run whose check was clean; empty before any."""
-    path = context.folder / RECORD
-    return json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
-
-
-def kept(context, kind, held, declared):
-    """Of what the suite holds of `kind`, {key: names}, what a step keeps where it does not declare it: at an upgrade,
-    what the record does not list as the steps' own, so what administrators added after «Listo» stays; on a restored
-    server too, where what the steps declare stands in for the record, which stayed on the server the copy is of;
-    nothing at an install, nor at the upgrade of a server whose release kept no record."""
-    last = (
-        records(context).get(kind, declared if context.restored else None)
-        if context.upgrade or context.restored
-        else None
-    )
-    return (
-        {}
-        if last is None
-        else {
-            key: [name for name in names if name not in last.get(key, ())]
-            for key, names in held.items()
-        }
-    )
-
-
-def record(context, kind, declared, found):
-    """`found`, the step's check: once it is clean, the record keeps what the step set of `kind`, {key: names}, in place
-    of what it kept, so a run whose check is not clean leaves «Reintentar» the record it started from."""
-    if not found:
-        kept_now = {
-            **records(context),
-            kind: {key: sorted(names) for key, names in declared.items()},
-        }
-        write_root_only(
-            context.folder / RECORD, json.dumps(kept_now, ensure_ascii=False, indent=1)
-        )
-    return found

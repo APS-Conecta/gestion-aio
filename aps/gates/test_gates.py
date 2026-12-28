@@ -4625,8 +4625,8 @@ class SettingsAtTheStart(unittest.TestCase):
 class BootstrapRefusals(unittest.TestCase):
     """aps/bootstrap/install.sh, as a release fills it in, as root on a server with Docker: another installation, or
     the configuration one left, is refused before anything changes; an install that did not reach «Listo» goes on, and
-    a server that did starts AIO's own update, or is told its address and release. `docker`, `id`, `curl`, `python3`, `systemctl`, `openssl` and `qrencode`
-    are fakes first on PATH, and so is `df` when the case answers it; each answers only the calls the case names and fails loudly
+    a server that did starts AIO's own update, or is told its address and release. `docker`, `id`, `curl`, `python3`,
+    `systemctl`, `openssl` and `qrencode` are fakes first on PATH, and so is `df` when the case answers it; each answers only the calls the case names and fails loudly
     on any other, and every call is recorded. A `@DIR@` in a call's name stands for the test's own directory."""
 
     missing = ()  # the commands the server lacks until its apt-get brings them

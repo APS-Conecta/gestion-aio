@@ -115,8 +115,7 @@ def shown(disks, files=None, backups=None, installed=False, ai=0, restored=False
     destination, {"folder": True} for the backup folder on the system disk or {"disk": id}, is the one the operator
     chose; with none, the backup folder once «Instalar» was pressed, as on a server installed before «Almacenamiento»,
     or when no other disk may hold the backup, one drive being one disk, and the system disk may; otherwise None, for
-    the operator to choose. During an upgrade it is {"kept": destination}, the one AIO holds. The backup shares the
-    files disk when it sits on that disk's drive.
+    the operator to choose. The backup shares the files disk when it sits on that disk's drive.
 
     `ai` is the room «IA» asks beside the program's, in bytes — the chosen Model's download and the engine's images
     — which the system disk needs while the choice is on and the floors apply, so the install does not fail halfway
@@ -173,13 +172,7 @@ def shown(disks, files=None, backups=None, installed=False, ai=0, restored=False
     ):
         backups = {"folder": True}
     drives = {disk["id"]: disk["drive"] for disk in listed}
-    held = (
-        system["drive"]
-        if backups == {"folder": True}
-        else drives.get(backup_disk)
-        if backup_disk
-        else holder(listed, (backups or {}).get("kept", ""))
-    )
+    held = system["drive"] if backups == {"folder": True} else drives.get(backup_disk)
     return {
         "disks": [
             {
