@@ -32,12 +32,18 @@ with their own kernel.
   `iptables` and `ip6tables`, for what came in through 443 and 80, in memory only, and puts it back when a reload drops
   it. It does not undo a drop in another nftables table (see «What does not work»). The filters live in memory like the
   table, and a packet that finds none is dropped, never let in through `lo`, which firewalls trust.
-- **Only whoever can be handed back is redirected.** The redirect and the `tc` filters are written from one list, network
+- **Only whoever can be handed back is redirected to the program that has the port.** The redirect and the `tc` filters are written from one list, network
   by network, narrowest first: a visitor is brought only when they come by the card that the filter of their network
   names. Everybody else goes to the other program untouched, as without the Entrance, and does not find the suite by
-  those ports: a visitor by a VPN or another card without Ethernet frames, one by a card that has just appeared, and one
-  with an IPv6 link-local address. The suite's own containers are left out too, by the fixed name of their network's
+  a port that it has: a visitor by a VPN or another card without Ethernet frames, one by a card that has just appeared,
+  and one with an IPv6 link-local address. The suite's own containers are left out too, by the fixed name of their network's
   bridge, so none reaches the other program where the firewall hides it.
+- **On a port that nobody holds, those visitors get a door that knows the suite alone**: its name goes to our Caddy, from
+  80 to its secure address, and anything else is closed. Nothing is ever opened in their name, for the filter of the
+  default route would let it in by another card, where the firewall may open what it closes on theirs. The redirect to
+  that door is the last nat chain of `prerouting`, so a port that Docker, `firewalld` or anybody else forwards is theirs
+  first. A program of the server that listens at the address asked for is found for each visitor by the kernel's
+  `socket` expression, so nobody has to look for one or ask it. The door works only while the ports are alive.
 - **A new list of networks takes the place of the old one without a gap**: its filters are written beside the old ones,
   which then go widest network first. A new version always writes its own, so what an older one left never counts.
 - **The rule holds only while the Entrance answers.** 443 and 80 are in a set of the kernel for 2.5 seconds at a time.
@@ -108,13 +114,19 @@ tried the whole stand-in with it on the four systems, and run 52348431865 the re
 | The server's own `nft` beside the table | Works on the four systems. With a table written by `nft` 1.1.3, 1.1.5 or 1.1.7 it crashes on Debian 12, and with 1.0.6, 1.0.9 or 1.1.1 it works (runs 52301579850 and 52302640157) |
 
 What came after the prototype was tried the same way with the product's own image (#687), on Debian 12 and Ubuntu 24.04, in runs
-52358362605, 52360435067 and 52363042726, on the branch `trial/687-entrance`:
+52358362605, 52360435067 and 52363042726. The ports that nobody holds were tried in run 52371042551 on the same two systems, in
+52373844975 on Debian 13, and in 52375938902 on AlmaLinux 9, there with a link-local visitor alone. All are on the branch
+`trial/687-entrance`, which is never merged and stays as this record. The permanent checks are #735's:
 
 | Question | Answer |
 |---|---|
 | A container of the suite asks for the other program, with `ufw` open for SSH alone | Nothing, on 443 and 80, with the Entrance and without it. It reaches the suite by its name inside Docker |
 | Nginx opened by `ufw` on a WireGuard card alone, which appears while the Entrance runs, with its routes in `main` and in a table of their own | It answers all 80 questions by that card each time, and nobody by the network |
-| A visitor with an IPv6 link-local address | Nginx's own answer on 443 and 80, as without the Entrance |
+| A visitor with an IPv6 link-local address | Nginx's own answer on 443 and 80, as without the Entrance, and with nobody on the ports the same door as a VPN's visitor |
+| Nobody on 443 and 80, a visitor by WireGuard, whose card `ufw` closes for both ports | The suite answers its name, and 80 sends to its secure address. Any other name, and none, is closed at once |
+| Then Nginx takes both ports five times, with `ufw` open on the ordinary card alone, while that visitor asks without pause. The same with Nginx published by Docker, with `userland-proxy` and without it, behind a rule of Docker's for that card | None of 56,830 answers on Debian 12, Debian 13 and Ubuntu 24.04 is Nginx's, and nothing comes in by the ordinary card in that visitor's name. Each time that Nginx goes, the suite answers there again, and no ordinary visitor of the suite notices any of it |
+| The same with both ports open to WireGuard | From Nginx's first answer on, each of the visitor's questions gets Nginx's, the suite's name too, and also 30 connections in a row from one port, each beside one that waits to end |
+| A program that listens at one address of the server alone | It has that address, and the suite answers a visitor of WireGuard at the other one |
 | Rules by hand in nftables that drop everything else, written while both answer | Nginx answers all 414 questions of two visitors in 100 seconds, the slowest in 1.1 seconds. The Entrance lets go for 1 minute, then for 10. Once the rules are written anew and open, the suite answers in 0.5 seconds |
 | An older version killed, which left a filter with the right card and another network | The new one writes its own, and each name reaches its program |
 | The filters removed five times, with 443 closed and open | Back within 1.6 seconds, and none of 495 answers is wrong |
@@ -145,13 +157,15 @@ What came after the prototype was tried the same way with the product's own imag
   mastercontainer sees it: 5 seconds for a paused one, and for any other as long as three failed health checks.
 - **The suite's name at 127.0.0.1**: it reaches the other program, so what asks on the server itself asks at an address
   of its network cards.
-- **The suite's name by a VPN, or by any card without Ethernet frames**: it reaches the other program, or nobody. A server
-  whose only card is such a one has no suite on 443.
+- **The suite's name by a VPN, by any card without Ethernet frames, or from an IPv6 link-local address, where another
+  program has the port**: it reaches that program, or nobody when the firewall closes it. A server that started empty
+  answers them, and a web server added later takes the suite away from them, and from everybody when the server has no
+  other card.
 
 ## Not tried
 
 - The real suite on the other three systems, behind a firewall, or while the Entrance is crashed or frozen.
-- A program that speaks first on 443, or that answers at one address of the server only.
+- A program that speaks first on 443.
 - The real suite with the server's firewall as judge, which only the stand-in was tried with.
 - A visitor who comes by another card than the server's routes give for its address, and a firewall that drops 443
   before the Entrance's rule sees it.

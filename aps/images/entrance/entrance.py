@@ -3,7 +3,8 @@
 """The Entrance («Puerta de entrada», docs/adr/0010-*): it shares 443 and 80 of this server by the name asked for. It runs
 HAProxy, writes the kernel's rules that bring visitors to it, and holds 443 and 80 only while a real greeting through
 itself is answered. The other program's visitors come back in through their own network card, where the server's firewall
-judges them, so only visitors of a card it can turn them back into are brought at all.
+judges them, so only visitors of a card it can turn them back into are brought at all. Anyone else finds the suite, and
+nothing but it, on a port that nobody holds.
 
 A new instance takes over from the one that runs by replacing the rules in one step. The old one finds its set gone, takes
 no more visitors and ends with its last open connection. All that is written on the server lives in memory, is put back
@@ -46,6 +47,8 @@ PLACES = (
     42510,
 )  # where our filters on lo begin: a new list takes the one not in use
 ROOM = 1000  # filters each has room for
+# HAProxy's private ports. UNHELD: for whoever cannot be handed back, on a port that nobody holds
+PORTS = ("TLS", "WEB", "TLS_INSIDE", "WEB_INSIDE", "TLS_UNHELD", "WEB_UNHELD")
 FAMILIES = {"ip": ("ip", "ipv4", "0.0.0.0/0"), "ipv6": ("ip6", "ipv6", "::/0")}
 
 
@@ -171,8 +174,7 @@ QUESTION = b"GET / HTTP/1.1\r\nHost: entrance.invalid\r\n\r\n"
 
 class Entrance:
     def __init__(self, name):
-        names = ("TLS", "WEB", "TLS_INSIDE", "WEB_INSIDE")
-        self.ports = dict(zip(names, free_ports(4), strict=True))
+        self.ports = dict(zip(PORTS, free_ports(len(PORTS)), strict=True))
         # an idle connection takes about 34 kB of HAProxy: at most a twentieth of the server's memory
         memory = int(Path("/proc/meminfo").read_text().split()[1])  # kB
         most = max(10_000, memory // 20 // 34)

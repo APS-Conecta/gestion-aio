@@ -136,29 +136,101 @@ class Visitors(unittest.TestCase):
 def blank():
     """An Entrance that asked the server for nothing yet."""
     one = object.__new__(entrance.Entrance)
-    one.ports = {"TLS": 24430, "WEB": 24431, "TLS_INSIDE": 24432, "WEB_INSIDE": 24433}
+    one.ports = {name: 24430 + n for n, name in enumerate(entrance.PORTS)}
     one.inside, one.wanted, one.ways, one.turned = [], None, [], None
     return one
 
 
+def files():
+    """The kernel's rules and HAProxy's configuration as the Entrance fills them in."""
+    one = blank()
+    one.values = {
+        **one.ports,
+        "NAME": "suite.test",
+        "SUITE": entrance.SUITE,
+        "LEASE": 2500,
+        "MAXCONN": 10,
+    }
+    rules = one.filled("entrance.nft", INSIDE="", VISITORS="    return")
+    return rules, one.filled("haproxy.cfg")
+
+
+def part(text, head):
+    """The lines that stand under `head`, up to the next line that is no deeper than it."""
+    found = re.search(rf"(?m)^( *){re.escape(head)}.*\n((?:\1 +.*\n)*)", text)
+    return [line.strip() for line in found[2].splitlines()]
+
+
 class Files(unittest.TestCase):
     def test_every_blank_of_both_files_is_filled(self):
-        one = blank()
-        one.values = {
-            **one.ports,
-            "NAME": "suite.test",
-            "SUITE": entrance.SUITE,
-            "LEASE": 2500,
-            "MAXCONN": 10,
-        }
-        rules = one.filled("entrance.nft", INSIDE="", VISITORS="    return")
-        for text in (one.filled("haproxy.cfg"), rules):
+        rules, config = files()
+        for text in (config, rules):
             self.assertEqual(re.findall(r"@[A-Z_]+@", text), [])
-        self.assertIn('iifname "aps-suite" return', rules)
+        self.assertIn('iifname "aps-suite" accept', part(rules, "chain not_ours"))
 
     def test_the_greeting_asks_for_the_entrances_own_name(self):
         self.assertEqual(entrance.HELLO[0], 0x16)  # a TLS handshake
         self.assertIn(b"entrance.invalid", entrance.HELLO)
+
+
+class Unheld(unittest.TestCase):
+    """A visitor who can't be handed back, on a port that nobody holds: the suite by its name, and nothing else."""
+
+    def test_what_is_opened_in_their_name_would_come_in_by_another_card(self):
+        found = ways(("default", "ens3"), ("10.8.0.0/24", "wg0"))
+        visitor = ipaddress.ip_address("10.8.0.5")
+        taken = [
+            line.split()[-1]
+            for line in entrance.filters(found, 41510).splitlines()
+            if visitor in ipaddress.ip_network(re.search(r"src (\S+)", line)[1])
+        ]
+        self.assertEqual(taken, ["ens3"])
+
+    def test_so_their_door_opens_nothing_but_the_suite(self):
+        rules, config = files()
+        doors = re.search(
+            r"redirect to .*443 : (\d+), 80 : (\d+)",
+            " ".join(part(rules, "chain unheld")),
+        )
+        reached = {}
+        for port in doors.groups():
+            head = next(
+                head
+                for head in re.findall(r"(?m)^frontend .*", config)
+                if f"bind 0.0.0.0:{port}" in part(config, head)
+            )
+            lines = part(config, head)
+            self.assertIn("tcp-request content reject", lines)
+            reached[head] = [line.split()[1] for line in lines if "_backend" in line]
+        self.assertEqual(
+            reached, {"frontend unheld": ["suite"], "frontend unheld80": ["self"]}
+        )
+        for backend in ("suite", "self"):
+            servers = [
+                line for line in part(config, f"backend {backend}") if "server" in line
+            ]
+            self.assertEqual([line.split()[2][:5] for line in servers], ["unix@"])
+
+    def test_it_comes_after_whoever_forwards_the_port_and_whoever_listens_on_it(self):
+        rules, _ = files()
+        chain = part(rules, "chain unheld")
+        self.assertEqual(
+            chain[:3],
+            [
+                "type nat hook prerouting priority dstnat + 50;",
+                "jump not_ours",
+                "socket transparent { 0, 1 } accept",
+            ],
+        )
+        self.assertIn("tcp dport @alive_24430 ", chain[3])
+        self.assertEqual(part(rules, "chain arriving")[1], "jump not_ours")
+
+    def test_their_ports_are_closed_to_whoever_asks_for_them_and_count_nobody(self):
+        rules, _ = files()
+        lines = part(rules, "chain private")
+        for port in blank().ports.values():
+            self.assertTrue(all(str(port) in line for line in lines[-2:]), port)
+        self.assertNotIn("24434", " ".join(part(rules, "chain last")))
 
 
 class Dropped(unittest.TestCase):

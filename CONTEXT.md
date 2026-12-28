@@ -242,7 +242,9 @@ that chose none, and keeps the ports it has.
 The container through which the suite shares 443 and 80 with whatever other program of the server holds them (ADR 0010).
 It reads the name each visitor asks for, without decrypting: the suite's goes to our Caddy, or from 80 to its secure
 address, and anything else to the other program, which sees the visitor's own address and answers whom the server's
-firewall lets through. It holds both ports only while it answers, so without it the other program has them as before. AIO
+firewall lets through. Whoever cannot be handed back to that program by their own network card, as by a VPN, goes to it
+untouched, and gets the suite by its name only on a port that nobody holds. It holds both ports only while it answers,
+so without it the other program has them as before. AIO
 starts it, keeps it up and updates it like the suite's other containers, and it stays up through the night as our Caddy
 does. No text for a person names what it is made of.
 
