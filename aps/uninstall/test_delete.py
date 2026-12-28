@@ -367,9 +367,18 @@ class Deletes(Asked):
         self.repository(self.files / "respaldos", "[repository]")
         self.configure(borg_backup_host_location=str(self.files / "respaldos"))
         self.mount("/", self.files)
+        self.choose()
+        refused = self.browser.get("/api/review")[1]["refused"]
+        self.assertIn("es un disco montado ahí mismo, y así no se puede mover", refused)
+        self.choose(FILES, BACKUPS)
+        self.assertEqual(self.browser.get("/api/review")[1]["refused"], "")
         self.choose(FILES)
         refused = self.browser.get("/api/review")[1]["refused"]
         self.assertIn(f"{self.files} ocupa un disco entero", refused)
+        self.assertIn(
+            "Para desinstalar la suite hay que eliminar los archivos y las copias de seguridad.",
+            refused,
+        )
         self.press(files="Eliminar")
         self.ended("stopped")
         self.assertTrue((self.files / "respaldos/borg/config").exists())
