@@ -1,0 +1,1 @@
+Administración: Ejecutar otra vez el comando de instalación, cuando hay una versión nueva, inicia de inmediato la actualización automática de la suite, con su copia de seguridad; si no hay una nueva, muestra la dirección y la versión instalada.

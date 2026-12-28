@@ -47,7 +47,10 @@ that shares its id. AIO already runs a nightly job: backup, master container upd
   `sudo aps-conecta` restores the whole data of the backup made just before that update together with the images of the
   release that made it, never one without the other. It needs both on the server and the centre's name typed. The
   server then skips the release that failed until the channel names a newer one.
-- The Suite manifest and the lock file are replaced by the pin file and the image, and go at the end of the port.
+- The pin file is the only list of the apps, and the image holds each at its pinned version: a server keeps no record of
+  the versions installed.
+- The one command run again with a newer release starts AIO's nightly job at once: it makes the job's lock file while it
+  has the suite, and starts the mastercontainer again. It installs and configures nothing itself.
 
 ## Considered Options
 
