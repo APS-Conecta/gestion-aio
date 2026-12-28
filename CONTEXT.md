@@ -252,7 +252,8 @@ firewall lets through. Whoever cannot be handed back to that program by their ow
 untouched, and gets the suite by its name only on a port that nobody holds. It holds both ports only while it answers,
 so without it the other program has them as before. AIO
 starts it, keeps it up and updates it like the suite's other containers, and it stays up through the night as our Caddy
-does. No text for a person names what it is made of.
+does. The installer tries it, with a stand-in for the suite, before it downloads the suite, and refuses a server where it
+does not work or where the other program's answers change. No text for a person names what it is made of.
 
 **Safety copy** (copia hecha antes de volver):
 What the Repair command saves of the suite's data as a failed Upgrade left it, just before it goes back, beside the

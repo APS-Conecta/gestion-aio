@@ -1,0 +1,1 @@
+Administración: Antes de descargar la suite, el instalador prueba su puerta de entrada en tu servidor. Si otro programa usa los puertos 443 u 80, te dice cuál y que sigue igual. Si no se pueden compartir, te dice por qué y deja el servidor como estaba.

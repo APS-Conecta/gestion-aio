@@ -563,7 +563,10 @@ class FailedInstall(unittest.TestCase):
             return f"LISTEN 0      511    {where}:443        0.0.0.0:*    {users}\n"
 
         shares = "La suite {} comparte y {} sigue igual."
-        one, two = "Este servidor ya usa el puerto ", "Este servidor ya usa los puertos "
+        one, two = (
+            "Este servidor ya usa el puerto ",
+            "Este servidor ya usa los puertos ",
+        )
         nginx, unknown = ss("nginx"), shares.format("lo", "ese programa")
         for held, env, told in (
             ("", {"PROGRAM_443": nginx}, None),

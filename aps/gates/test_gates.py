@@ -3219,6 +3219,7 @@ class ReleaseWorkflowGate(unittest.TestCase):
       fail-fast: false
       matrix:
         system: [debian-12, ubuntu-24.04]
+        part: [points, installer]
 """,
             job["text"],
         )
@@ -3545,6 +3546,7 @@ print(answer if isinstance(answer, str) else json.dumps([answer]))
             ("aps/images/entrance/entrance.nft", "true"),
             ("aps/acceptance/entrance/points.py", "true"),
             ("aps/acceptance/neighbour.py", "true"),
+            ("aps/bootstrap/entrance_trial.py", "true"),
             ("aps/images/caddy/Dockerfile", "false"),
             ("aps/acceptance/run.sh", "false"),
         ):
@@ -4920,6 +4922,7 @@ class BootstrapRefusals(unittest.TestCase):
     CHANNEL = "stable"  # where a release's mastercontainer runs, whatever the release
     IMAGE = "ghcr.io/aps-conecta/gestion-mastercontainer"
     DIGEST = f"{IMAGE}@sha256:{'a' * 64}"
+    ENTRANCE = f"ghcr.io/aps-conecta/gestion-entrance@sha256:{'b' * 64}"
     RELEASE = '{{index .Config.Labels "org.opencontainers.image.version"}}'
     INSPECT = f"docker container inspect -f {{{{.Config.Image}}}} {RELEASE} nextcloud-aio-mastercontainer"
     LOCAL = f"docker image inspect -f {RELEASE} {IMAGE}:{CHANNEL}"
@@ -5008,7 +5011,7 @@ class BootstrapRefusals(unittest.TestCase):
         if served:
             bundled = {
                 "VERSION": f"{self.TAG}\n",
-                "images.lock": f"{self.DIGEST}\n",
+                "images.lock": f"{self.DIGEST}\n{self.ENTRANCE}\n",
                 "provisionador/provisionador.py": "",
                 "command/launcher.sh": "",
                 "uninstall/open.sh": 'echo "opened from $0"\n',
@@ -5038,7 +5041,8 @@ class BootstrapRefusals(unittest.TestCase):
             "fi",
             'printf "%s\\n" "${0##*/} $*" >> "$CALLS"',
             f'[ ! -s {tmp}/suite-back.sh ] || flock -n {tmp}/suite-back.sh echo {shlex.quote(self.FREE)} >> "$CALLS"',
-            'case "${0##*/} $*" in',
+            # @WORK@: the folder of one run, whose name mktemp gives
+            """case "$(echo "${0##*/} $*" | sed 's,/[^ ]*/bundle:/bundle,@WORK@/bundle:/bundle,')" in""",
         ]
         fake += [
             f"  {shlex.quote(call)}) printf %s {shlex.quote(out)}; exit {code} ;;"
@@ -5622,13 +5626,20 @@ class BootstrapRefusals(unittest.TestCase):
             runs,
         )
 
-    # what an empty Docker answers to the look at what it holds before the install
+    # what an empty Docker answers to the look at what it holds before the install, and to the trial of the Entrance that
+    # follows, on a server whose 443 and 80 are free
     HOLDS: ClassVar[dict] = {
         "docker container ls --all --format container {{.Names}}": (0, ""),
         "docker volume ls --format volume {{.Name}}": (0, ""),
         "docker network ls --filter type=custom --format network {{.Name}}": (0, ""),
         "docker image ls --format image {{.Repository}}:{{.Tag}}": (0, ""),
         "docker image ls --digests --format image {{.Repository}}@{{.Digest}}": (0, ""),
+        f"docker pull --quiet {ENTRANCE}": (0, ""),
+        "docker container rm --force aps-conecta-entrance-trial": (1, ""),
+        "docker run --name aps-conecta-entrance-trial --network host --cap-add NET_ADMIN --cap-add NET_RAW "
+        f"--volume @WORK@/bundle:/bundle:ro --entrypoint python3 {ENTRANCE} "
+        "-u /bundle/bootstrap/entrance_trial.py": (0, ""),
+        "docker container rm aps-conecta-entrance-trial": (0, ""),
     }
     PORTS = "python3 @DIR@/gestion/provisionador/ports.py"
     CHOOSING = (
@@ -5690,7 +5701,7 @@ class BootstrapRefusals(unittest.TestCase):
         code, out, calls, _made = self.run_again(answers)
         self.assertEqual(code, 1, out)
         self.assertIn(self.PORTS.replace("@DIR@", str(self.server)), calls)
-        self.assertFalse([c for c in calls if c.startswith("docker run")], calls)
+        self.assertFalse([c for c in calls if c.startswith("docker run --init")], calls)
 
     def test_an_install_the_bootstrap_cut_short_is_retaken(self):
         # the server holds this release's bundle, its volume and the wizard's state, but no mastercontainer

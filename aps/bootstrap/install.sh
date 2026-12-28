@@ -7,7 +7,8 @@
 #
 # The release pipeline fills RELEASE_TAG and BUNDLE_SHA256 (aps/release/package.sh); the committed copy
 # refuses to run. Order: check the host without changing it; verify the bundle's checksum; install
-# Docker Engine when missing; unpack the bundle; start the mastercontainer as upstream's readme does,
+# Docker Engine when missing; try the Entrance, which shares 443 and 80 with any other program that has them, and refuse
+# the server where it does not work; unpack the bundle; start the mastercontainer as upstream's readme does,
 # from the digest the bundle names; start the Provisionador and print the
 # one-time link. A rerun before «Listo» goes on with that wizard, in this release when the install began with an older
 # one, and prints a fresh link. After «Listo» updates are automatic: a rerun with a newer release starts AIO's normal update at
@@ -70,6 +71,8 @@ RECORD=/var/lib/aps-conecta/installed  # what this installer added to the server
 PAGE=/run/aps-uninstall  # the uninstall's page, while it is open (aps/uninstall/open.sh)
 HALF_WAY=/var/lib/aps-uninstall  # an uninstall that is half way, with its own copy of its code (aps/uninstall/memory.py)
 MASTERCONTAINER=ghcr.io/aps-conecta/gestion-mastercontainer
+ENTRANCE=ghcr.io/aps-conecta/gestion-entrance
+TRIAL=aps-conecta-entrance-trial  # the container that tries it, which goes when it ends
 UNITS=/etc/systemd/system
 INSTALLED=""  # the release the server runs
 WORK_DIR=""
@@ -86,6 +89,7 @@ INSTALLING=""  # yes while a failure takes everything back: from a new install's
 DOCKER_OURS=""  # yes once this run begins to install Docker
 declare -A MADE=()  # each of those paths that was not on the server
 declare -A BROUGHT=()  # the packages that apt brought with each command that this run added, a line each
+TRYING=""  # yes while something of the Entrance's trial may be on the server
 unset IN_DOCKER  # what Docker held before the suite's first container (docker_holds); unset until it is asked
 
 die() { printf '\nError: %s\n' "$*" >&2; exit 1; }
@@ -138,6 +142,70 @@ docker_holds() {
     && docker image ls --digests --format 'image {{.Repository}}@{{.Digest}}'
 }
 
+# That image as the release pins it.
+pinned() { grep -m 1 "^$1@sha256:" "$WORK_DIR/bundle/images.lock"; } # <image>
+
+# Runs bootstrap/entrance_trial.py in the Entrance's image, with the powers that AIO gives the Entrance.
+in_entrance() { # [--rm] [clear]
+  local flags=()
+  if [ "${1:-}" = --rm ]; then flags=(--rm); shift; fi
+  docker run --name "$TRIAL" --network host --cap-add NET_ADMIN --cap-add NET_RAW --volume "$WORK_DIR/bundle:/bundle:ro" \
+    "${flags[@]}" --entrypoint python3 "$(pinned "$ENTRANCE")" -u /bundle/bootstrap/entrance_trial.py "$@"
+}
+
+# Before the suite's downloads: whether its Entrance works here and leaves any other program's answers as they were. What
+# it needs to know it tries, and reads no rule of the server's firewall. On success its image alone stays, which AIO then
+# runs; on a failure undo takes all back.
+try_entrance() {
+  local held
+  docker pull --quiet "$(pinned "$ENTRANCE")" >/dev/null \
+    || die "no se pudo descargar la puerta de entrada de la suite. Revisa la conexión a internet y vuelve a ejecutar el instalador."
+  docker container rm --force "$TRIAL" >/dev/null 2>&1 || true  # a power cut's
+  TRYING=yes
+  held="$(in_entrance 2> "$WORK_DIR/trial.log")" || {
+    logger --tag aps-conecta --file "$WORK_DIR/trial.log" || true  # for APS: what the kernel and the Entrance said
+    die "No se puede instalar aquí: ${held:-la prueba de la puerta de entrada de la suite no terminó}."
+  }
+  docker container rm "$TRIAL" >/dev/null
+  TRYING=""
+  # shellcheck disable=SC2086 # a word for each port
+  [ -z "$held" ] || tell_shared $held
+}
+
+# Who has that port: a container by its name, a program by its own, or nothing where the server does not tell.
+holder() { # <port>
+  local name
+  name="$(docker container ls --filter "publish=$1/tcp" --format '{{.Names}}')"
+  if [ -n "$name" ]; then
+    echo "${name%%$'\n'*}"
+    return
+  fi
+  name="$(ss -Hltnp "sport = :$1" 2>/dev/null \
+    | sed -nE '/ (127\.|\[::1\])[^ ]*:'"$1"' /d; s/.* users:\(\("([[:alnum:]][[:alnum:] ._-]*)".*/\1/p')" || true
+  name="${name%%$'\n'*}"
+  case "$name" in
+    docker-proxy | dockerd | systemd) ;;  # they hold it for somebody else
+    *) echo "${name^}" ;;
+  esac
+}
+
+# The one line about the other program, with the ports that it has.
+tell_shared() { # <port> [<port>]
+  local first second="" name
+  first="$(holder "$1")"
+  [ -z "${2:-}" ] || second="$(holder "$2")"
+  if [ -n "${2:-}" ] && [ "$first" != "$second" ]; then
+    say "Este servidor ya usa el puerto $1 con ${first:-otro programa} y el $2 con ${second:-otro programa}. La suite los comparte y ambos siguen igual."
+    return
+  fi
+  name="${first:-ese programa}"
+  if [ -n "${2:-}" ]; then
+    say "Este servidor ya usa los puertos $1 y $2 con ${first:-otro programa}. La suite los comparte y $name sigue igual."
+  else
+    say "Este servidor ya usa el puerto $1 con ${first:-otro programa}. La suite lo comparte y $name sigue igual."
+  fi
+}
+
 # Before the install makes any of these: MADE gets those that are not here, and a file that is here gets a copy.
 note() { # <path>...
   local path
@@ -175,11 +243,16 @@ undo() {
   for name in aps-provisionador aps-model; do
     [ -z "${MADE[$UNITS/$name.service]:-}" ] || systemctl disable --now "$name.service" >/dev/null 2>&1
   done
+  if [ -n "$TRYING" ]; then  # one that is killed leaves its rules in the kernel
+    { docker stop -t 30 "$TRIAL"; docker container rm --force "$TRIAL"; } >/dev/null 2>&1
+    in_entrance --rm clear >/dev/null 2>&1 \
+      || LEFT+=("Las reglas de red de la prueba, hasta que el servidor se reinicie")
+  fi
   if [ -v IN_DOCKER ]; then
-    for thing in "container nextcloud-aio-mastercontainer" "network nextcloud-aio" \
+    for thing in "container $TRIAL" "container nextcloud-aio-mastercontainer" "network nextcloud-aio" \
         "volume nextcloud_aio_mastercontainer" "volume nextcloud_aio_caddy" \
         "image $MASTERCONTAINER:stable" "image $MASTERCONTAINER:ci" \
-        "image $(grep -m 1 "^$MASTERCONTAINER@sha256:" "$WORK_DIR/bundle/images.lock")"; do
+        "image $(pinned "$MASTERCONTAINER")" "image $(pinned "$ENTRANCE")"; do
       ! grep -qxF "$thing" <<< "$IN_DOCKER" || continue
       ours+="$thing"$'\n'
       case "$thing" in
@@ -647,6 +720,7 @@ No se modificó nada."
     held="$(docker_holds)" \
       || die "Docker no responde en este servidor. Revisa: systemctl status docker. Después, vuelve a ejecutar el instalador."
     IN_DOCKER="$held"
+    try_entrance
     unpack
     choose_ports
     start_mastercontainer fresh

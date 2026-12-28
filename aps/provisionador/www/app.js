@@ -1247,6 +1247,10 @@ async function start() {
 		direccion()
 	} else {
 		show('inicio')
+		// advice alone: the first page is there without it
+		api('GET', '/api/neighbour').then(({ ports }) => {
+			$('shared').hidden = !ports.length
+		}, () => {})
 	}
 	$('new-install').addEventListener('click', () => show('centro'))
 	$('restore').addEventListener('click', copias)
