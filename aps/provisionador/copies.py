@@ -27,9 +27,10 @@ NAME = re.compile(
 ADDRESS = re.compile(r"[a-z0-9.-]{1,253}")
 MOST = 366  # copies listed, newest first: more than AIO's retention keeps
 # What an uninstall leaves on this server (CONTEXT.md, «Kept data»): each folder with copies, at the root of a disk or in
-# /srv, and beside it their key and the note, whose second line says the centre and the date.
+# /srv, and beside it their key and the note, whose second line says the centre and the date. The first folder has more to
+# its name on a disk where the suite's own has that one (place_for, aps/uninstall/machine.py).
 KEPT, KEPT_KEY_FILE, KEPT_NOTE = (
-    f"aps-conecta/conservado-*/copias*/{BORG}/config",
+    f"aps-conecta*/conservado-*/copias*/{BORG}/config",
     "clave-de-las-copias.txt",
     "LEEME.txt",
 )

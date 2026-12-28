@@ -23,6 +23,8 @@ HOME = Path.home()  # root's, for the report when nothing is kept on this server
 KEPT = (
     "aps-conecta"  # the folder that holds each uninstall's, at the root of a filesystem
 )
+# The same where KEPT would be one of the suite's own folders; the wizard finds both (copies.KEPT).
+KEPT_APART = f"{KEPT}-conservado"
 SET_ASIDE = "conservado"  # how the name of one with something kept starts
 SILENT = "Docker no responde."
 HELD = "Docker no dejó quitarlo: puede que otro programa de este servidor lo use."
@@ -99,9 +101,27 @@ def normal(place):
     return place
 
 
+def whole_folders():
+    """The folders of the suite's that go with all they hold."""
+    return names.FOLDERS + names.DOCKER_FOLDERS + names.CONTAINERD_FOLDERS
+
+
+def goes(place):
+    """Whether that place, there or not, is a folder that the uninstall removes, by another path too."""
+    above = place.parent
+    return above.is_dir() and any(
+        folder.name == place.name
+        and folder.parent.is_dir()
+        and folder.parent.samefile(above)
+        for folder in (*whole_folders(), *names.EMPTIED)
+    )
+
+
 def place_for(source):
     """The folder where what is at `source` can be set aside with a move: KEPT, at the root of its filesystem or, on
-    the system's own, under SRV. It raises Stop when no move can take it there. Nothing is made."""
+    the system's own, under SRV; KEPT_APART where the uninstall removes that one. No other that it removes can hold it:
+    one with a filesystem mounted inside stays (remove_folder). It raises Stop when no move can take it there. Nothing is
+    made."""
     source = str(source)
     if source in mounts():
         raise Stop(f"{source} es un disco montado ahí mismo, y así no se puede mover.")
@@ -110,7 +130,8 @@ def place_for(source):
     srv = os.path.realpath(SRV)
     if root == "/" and mount_of(srv) == "/":
         root = srv
-    place = normal(Path(root, KEPT))
+    place = Path(root, KEPT)
+    place = normal(Path(root, KEPT_APART) if goes(place) else place)
     there = next(folder for folder in (place, *place.parents) if folder.exists())
     if there.stat().st_dev != os.stat(source).st_dev:
         raise Stop(f"{source} y {place} están en discos distintos.")
@@ -223,8 +244,7 @@ def folders():
 
 def remove_folder(path):
     """A folder of the suite's with all it holds: never through a link, nor into another filesystem."""
-    ours = names.FOLDERS + names.DOCKER_FOLDERS + names.CONTAINERD_FOLDERS
-    if path not in map(str, ours):
+    if path not in map(str, whole_folders()):
         raise ValueError(path)
     if os.path.islink(path):
         raise Stays(LINKED)
@@ -355,9 +375,12 @@ def connect_disks():
 
 def kept_before(disk):
     """Whether the disk holds what an earlier uninstall kept."""
-    folder = Path(disk.folder, KEPT)
-    return folder.is_dir() and any(
-        one.name.startswith(f"{SET_ASIDE}-") for one in folder.iterdir()
+    places = (Path(disk.folder, name) for name in (KEPT, KEPT_APART))
+    return any(
+        one.name.startswith(f"{SET_ASIDE}-")
+        for place in places
+        if place.is_dir()
+        for one in place.iterdir()
     )
 
 

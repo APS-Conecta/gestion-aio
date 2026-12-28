@@ -40,7 +40,7 @@ administrator reaches it; its OCS API reports the Suite release's version. Its a
 suite», where an administrator manages the suite in one place; it records each change made there, and each update of the
 suite and of the store apps, in its **Historial** and in Nextcloud's audit log: who, what and when. The Historial also
 shows what the server noted of its updates, such as each night held back because its backup failed. A step of it that fails holds back no
-other: the wizard names it, Nextcloud's «Vista general» shows it to an administrator, and it runs again at the next
+other: the wizard names it with what its command said, Nextcloud's «Vista general» shows both to an administrator, and it runs again at the next
 update or with «Reintentar». «Vista general» also warns an administrator when ClamAV is on by AIO's switch and the
 antivirus app is off or ClamAV does not answer.
 
@@ -200,12 +200,14 @@ _Avoid_: reset, clean-up.
 
 **Kept data** (lo conservado):
 What the Uninstall leaves for the centre in `aps-conecta/conservado-<date>-<centre>`, at the root of the disk that holds
-it, or in `/srv` when that is the system's: the staff's files, a copy of the database, the backups, their key in a file
-only root reads, LEEME.txt, which says what each thing is, and the report, informe.txt. It is moved there, never copied,
-and files and backups on different disks get a folder on each. Backups on another computer stay there, and only their key
-is kept here. When there are no files, database or backups to keep on this server, the folder is in root's home, and when
-everything is deleted it is `desinstalacion-<date>-<centre>` there, with the report alone. No installation writes there: a
-new one on the server only reads its backups, when the operator restores one.
+it, or in `/srv` when that is the system's; on a disk where that `aps-conecta` is one of the suite's own folders, as one
+mounted at `/opt` or `/var/lib`, it is in `aps-conecta-conservado` beside it. It holds the staff's files, a copy of the
+database, the backups, their key in a file only root reads, LEEME.txt, which says what each thing is, and the report,
+informe.txt. It is moved there, never copied, and files and backups on different disks get a folder on each. Backups on
+another computer stay there, and only their key is kept here. When there are no files, database or backups to keep on
+this server, the folder is in root's home, and when everything is deleted it is `desinstalacion-<date>-<centre>` there,
+with the report alone. No installation writes there: a new one on the server only reads its backups, when the operator
+restores one.
 _Avoid_: backup, for only what is in `copias` is one.
 
 **Installed record** (registro de lo instalado):
