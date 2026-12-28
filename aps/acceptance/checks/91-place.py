@@ -41,7 +41,7 @@ SETTINGS = {
     "estadistica": ("heading", "Cifras REM cargadas"),
     "territorio": ("heading", "Comuna"),
     "recursos_humanos": ("heading", "Ajustes"),
-    "totem": ("navigation", "Totem"),
+    "totem": ("navigation", "Tótem"),
 }
 CONTAINER = "nextcloud-aio-nextcloud"
 # What `occ app:update` prints for an app the store has nothing newer for, and for one it updated. Nextcloud's start also
