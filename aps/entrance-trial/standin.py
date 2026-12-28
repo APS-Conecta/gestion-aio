@@ -499,6 +499,43 @@ def compare(program, kind):
     act({"ufw": "ufw --force disable", "firewalld": "systemctl disable --now firewalld; systemctl restart docker; sleep 8", "nftables by hand": "nft delete table inet machine"}[kind])
 
 
+def wiped():
+    """What a visitor meets while ufw reloads, without the Entrance and with it, and when somebody removes the Entrance's filters."""
+    act = lambda command: machine("sudo bash -s", command)
+    filters = lambda: machine("sudo docker exec entrance tc filter show dev lo egress | grep -c mirred", check=False)
+    act(STEPS["ufw"][0][1])
+    for way in ("without", "with"):
+        if way == "with":
+            entrance_up()
+        else:
+            machine("sudo docker rm -f -v entrance > /dev/null; sleep 3", check=False)
+        stopped = Unpaused("other.test", other, every=0.05, timeout=8)
+        time.sleep(3)
+        for _ in range(5):
+            act("ufw reload")
+            time.sleep(4)
+        time.sleep(6)
+        stopped.stop()
+        through = [began for began, answer in ((began, answer) for began, _, answer in stopped.asked) if other(answer)]
+        result(None, f"ufw reloaded five times, {way} the Entrance: visitors that it stops and that got through", f"{len(through)} of {len(stopped.asked)}")
+    for state, command in (("closed", "true"), ("open", "ufw allow 443")):
+        act(command)
+        time.sleep(2)
+        asked, there, back = Unpaused("other.test", other, timeout=8), filters(), []
+        time.sleep(1)
+        for _ in range(5):
+            began = time.time()
+            machine("sudo docker exec entrance tc qdisc del dev lo clsact")
+            back.append(time.time() - began if until(lambda: filters() == there, 20) else 99)
+            time.sleep(2)
+        time.sleep(7)
+        asked.stop()
+        wrong = [answer for _, _, answer in asked.asked if other(answer) != (state == "open")]
+        result(not wrong and max(back) < 20, f"the filters removed five times, 443 {state}", f"back after {max(back):.1f} s at most; {len(wrong)} of {len(asked.asked)} answered as they should not; slowest {asked.slowest():.1f} s")
+    act("ufw --force disable")
+    entrance_up() if "entrance" not in machine("sudo docker ps --format '{{.Names}}'") else None
+
+
 def reloads():
     machine("sudo docker exec entrance nft flush ruleset")
     time.sleep(2)
@@ -554,7 +591,7 @@ print(do(f"docker {docker}"))
 do("other-host")
 do(f"suite {CADDY}")
 time.sleep(3)
-for one in (names, inside_the_server, odd_visitors, suite_down, new_version, removed, crashes, freezes, busy, container_and_h3, reloads, speed, one_address, own_nft, firewalls, hidden):
+for one in (names, inside_the_server, odd_visitors, suite_down, new_version, removed, crashes, freezes, busy, container_and_h3, reloads, speed, one_address, own_nft, firewalls, hidden, wiped):
     part(one)
 version = machine("docker --version; uname -r; sudo iptables --version", check=False).replace("\n", "; ")
 result(None, "versions", version)
