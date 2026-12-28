@@ -326,7 +326,7 @@ def firewalls():
             time.sleep(8)
 
 
-VISITORS = ((V4, "192.168.77.1"), (V4, "192.168.77.2"), (V6, "fd77::1"), (V6, "fd77::2"))
+VISITORS = ((V4, "192.168.77.1"), (V4, "192.168.77.2"), (V6, "fd77::1"), (V6, "fd77::2"), ("192.168.78.10", "192.168.78.1"))  # the last one comes by a second card
 FIRST, SECOND, SECOND6 = "192.168.77.1", "192.168.77.2/31", "fd77::2/127"  # one address, and two networks without it
 
 
@@ -415,6 +415,7 @@ class Visits:
 
 def hidden():
     """A program that the firewall hides stays hidden, and one that it lets through is never refused."""
+    machine("sudo bash -s", "second=$(ip -o link | sed -n 's/^[0-9]*: \\([^:]*\\):.*52:54:00:12:34:57.*/\\1/p'); nmcli device set $second managed no; ip link set $second up; ip address replace 192.168.78.10/24 dev $second; ip -br address", check=False)
     for program in ("Nginx", "Nginx published by Docker"):
         if "Docker" in program:
             do("other-container")

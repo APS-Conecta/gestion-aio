@@ -21,6 +21,9 @@ sudo ip address add 192.168.77.1/24 dev aps0
 sudo ip address add 192.168.77.2/24 dev aps0
 for n in 1 2; do sudo ip -6 address add "fd77::$n/64" dev aps0 nodad; done
 sudo ip link set aps0 up
+sudo ip tuntap add dev aps1 mode tap # a second network, for a visitor who comes by another card
+sudo ip address add 192.168.78.1/24 dev aps1
+sudo ip link set aps1 up
 sudo sysctl -qw net.ipv4.ip_forward=1
 sudo iptables -t nat -A POSTROUTING -s 192.168.77.0/24 ! -o aps0 -j MASQUERADE
 sudo iptables -I FORWARD -i aps0 -j ACCEPT
@@ -60,6 +63,7 @@ sudo qemu-system-x86_64 -accel kvm -cpu host -smp 4 -m "$2G" \
   -drive "file=$work/disk.qcow2,if=virtio,format=qcow2" -drive "file=$work/seed.img,if=virtio,format=raw" \
   -drive "file=$work/data.img,if=virtio,format=raw" \
   -netdev tap,id=lan,ifname=aps0,script=no,downscript=no -device virtio-net-pci,netdev=lan,mac=52:54:00:12:34:56 \
+  -netdev tap,id=lan2,ifname=aps1,script=no,downscript=no -device virtio-net-pci,netdev=lan2,mac=52:54:00:12:34:57 \
   -qmp tcp:127.0.0.1:4444,server=on,wait=off -display none -serial "file:$work/evidence/serial.log" -daemonize
 for _ in $(seq 60); do "$work/machine" true 2> /dev/null && break; sleep 5; done
 "$work/machine" 'sudo cloud-init status --wait' > /dev/null || true
