@@ -2437,6 +2437,7 @@ class Launcher(Case):
             (" /run/aps-conecta.", f" {self.dir}/copy."),
             (" -C /aps ", f" -C {self.dir}/aps "),
             ("PAGE=/run/aps-uninstall ", f"PAGE={self.dir}/page "),
+            ("HALF_WAY=/var/lib/aps-uninstall ", f"HALF_WAY={self.dir}/half-way "),
         )
         return self.run_script(self.script("launcher.sh", replaced), args=args)
 
@@ -2480,6 +2481,18 @@ class Launcher(Case):
             code, out, changes = self.launch(*action)
             self.assertEqual((code, changes), (0, []), out)
             self.assertEqual(out, f"opened from {page}/open.sh\n")
+
+    def test_one_that_was_cut_goes_on_with_neither_docker_nor_internet(self):
+        self.server["no_docker"] = True
+        own = self.dir / "half-way/uninstall"
+        own.mkdir(parents=True)
+        (own / "open.sh").write_text('echo "opened from $0"\n')
+        for action in ((), ("desinstalar",), ("liberar",), ("disco",)):
+            self.server["calls"] = []
+            code, out, changes = self.launch(*action)
+            self.assertEqual((code, changes), (0, []), out)
+            self.assertEqual(out, f"opened from {own}/open.sh\n")
+            self.assertEqual(self.server["calls"], ["id -u"])
 
     def test_desinstalar_without_a_terminal_is_refused(self):
         self.ship(self.TEST_BUILD)
