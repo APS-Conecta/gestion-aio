@@ -2358,6 +2358,7 @@ class StepRunner(InstallTest):
         self.assertEqual(
             self.named(self.until("failed"), "waiting"),
             {
+                TOTEM_STEP,
                 "Cuentas de cargo",
                 "Cuentas de servicio y de cargo",
                 "Cuentas del personal",
