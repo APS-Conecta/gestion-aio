@@ -23,7 +23,8 @@ OPENED='export BORG_PASSPHRASE="${BACKUP_RESTORE_PASSWORD:-$BORG_PASSWORD}" BORG
   BORG_RSH="ssh -o StrictHostKeyChecking=accept-new -i /nextcloud_aio_volumes/nextcloud_aio_mastercontainer/data/id_borg"
 '
 
-recorded_master() { recorded image | sed -n "s/^$MASTER .* //p"; } # the release before's mastercontainer image
+recorded_image() { recorded image | sed -n "s/^$1 .* //p"; } # <container>: its image in the release before
+recorded_master() { recorded_image "$MASTER"; }
 going() { sed -n "s/^$1=//p" "$GOING_BACK" 2> /dev/null || true; }
 when() { # <a copy's name, or seconds since 1970>: its date and hour in the centre's time
   # shellcheck disable=SC2016 # PHP's own variables
@@ -183,7 +184,7 @@ copy_what_there_is() {
   local up=""
   say "Deteniendo la suite..."
   ! up "$MASTER" || docker exec --user www-data "$MASTER" php "$CRON/StopContainers.php" > /dev/null 2>&1 || true
-  up="$(docker ps --format '{{.Names}}' | grep '^nextcloud-aio-' | grep -vxE 'nextcloud-aio-(mastercontainer|caddy)')" || true
+  up="$(docker ps --format '{{.Names}}' | grep '^nextcloud-aio-' | grep -vxE 'nextcloud-aio-(mastercontainer|caddy|entrance)')" || true
   [ -z "$up" ] || { say "No se pudo detener la suite." && undo; }
   say "Guardando una copia de cómo está ahora. No apagues el servidor..."
   safety="$(date -u +%Y%m%d_%H%M%S)-$SAFETY" # a new name each time: a cut may have left the one before whole
@@ -236,8 +237,14 @@ replace_master() {
 }
 
 return_to_images() {
+  local front
   say "Iniciando la versión $before..."
   replace_master || unfinished
+  # AIO's stop leaves these two up unless their image changed, and without internet it can't tell
+  for front in nextcloud-aio-caddy nextcloud-aio-entrance; do
+    [ "$(docker inspect -f '{{.Image}}' "$front" 2> /dev/null)" = "$(recorded_image "$front")" ] \
+      || docker stop "$front" > /dev/null 2>&1 || true
+  done
   restart_suite || true # a suite that does not start is said below
   # shellcheck disable=SC2016 # expands in on_volume's container
   on_volume 'rm -f "$GOING_BACK" "$KEPT_CONFIGURATION"' || unfinished

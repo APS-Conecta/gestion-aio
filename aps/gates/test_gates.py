@@ -1827,12 +1827,123 @@ class AioStart(unittest.TestCase):
 
     def test_the_address_container_holds_the_credential_caddy_holds(self):
         text = (REPO / "community-containers/caddy/caddy.json").read_text()
-        caddy, address = json.loads(text)["aio_services_v1"]
+        caddy, address, entrance = json.loads(text)["aio_services_v1"]
         self.assertEqual(address["container_name"], self.ADDRESS)
         self.assertLessEqual(set(address["environment"]), set(caddy["environment"]))
         self.assertEqual(
             [f"{name}=%{name}%" for name in address["secrets"]], address["environment"]
         )
+        # caddy publishes nothing: the Entrance has 443 and 80, starts first and shares only the socket's folder
+        self.assertNotIn("ports", caddy)
+        self.assertIn(entrance["container_name"], caddy["depends_on"])
+        self.assertEqual(entrance["internal_port"], "host")
+        self.assertEqual(entrance["cap_add"], ["NET_ADMIN", "NET_RAW"])
+        self.assertEqual(entrance["environment"], ["NC_DOMAIN=%NC_DOMAIN%"])
+        self.assertNotIn("secrets", entrance)
+        self.assertIn(entrance["volumes"][0], caddy["volumes"])
+        self.assertEqual(len(entrance["volumes"]), 1)
+
+
+class EntranceState(unittest.TestCase):
+    """What the install's start reads of the Entrance (suite.py's CONTAINERS): AIO's own code over a stand-in for
+    Docker's API, whose other containers do not run."""
+
+    PHP = r"""
+namespace Psr\Http\Message { interface ResponseInterface {} }
+namespace AIO { class DependencyInjection { public static function GetContainer() {
+    return new class { public function get(string $class) { return $GLOBALS['definitions']; } };
+} } }
+""" + AIO_CONTROLLER.replace(
+        "// act",
+        r"""Docker::$aio = new readonly class extends AIO\Docker\DockerActionManager {
+            public function __construct() {}
+            protected function sendHttpRequest(string $method, string $url, array $options = []): Psr\Http\Message\ResponseInterface {
+                $state = str_ends_with($url, '/nextcloud-aio-entrance/json') ? Docker::$case['state'] : ['Running' => false];
+                return new class(json_encode(['State' => $state])) implements Psr\Http\Message\ResponseInterface {
+                    public function __construct(private string $body) {}
+                    public function getBody() { return $this->body; }
+                };
+            }
+        };
+        // read""",
+    )
+
+    def read(self, **state):
+        port = REPO / "aps" / "provisionador" / "suite.py"
+        with mock.patch("sys.path", [str(port.parent), *sys.path]):
+            containers = runpy.run_path(str(port))["CONTAINERS"]
+        reading, required = re.subn(r"(?m)^require .*$", "", containers)
+        self.assertEqual(required, 1)
+        r = subprocess.run(
+            [
+                *("php", "-r", self.PHP.replace("// read", reading)),
+                *("--", str(REPO), json.dumps({"state": state})),
+            ],
+            capture_output=True,
+            check=False,
+            text=True,
+        )
+        self.assertEqual((r.returncode, r.stderr), (0, ""), r.stdout)
+        return {c["id"]: c["state"] for c in json.loads(r.stdout)}[
+            "nextcloud-aio-entrance"
+        ]
+
+    def test_an_entrance_that_ends_again_and_again_does_not_run(self):
+        for restarting, health, read in (
+            (True, "starting", "starting"),
+            (True, "unhealthy", "starting"),
+            (True, "healthy", "starting"),  # it was, before it ended
+            (False, "starting", "starting"),  # the moment between two starts
+            (False, "unhealthy", "starting"),
+            (False, "healthy", "running"),
+        ):
+            with self.subTest(restarting=restarting, health=health):
+                state = {
+                    "Running": True,
+                    "Restarting": restarting,
+                    "Health": {"Status": health},
+                }
+                self.assertEqual(self.read(**state), read)
+
+    def test_one_that_stopped_is_told_as_stopped(self):
+        self.assertEqual(self.read(Running=False, Restarting=False), "stopped")
+
+
+class EntranceWatch(unittest.TestCase):
+    """Containers/mastercontainer/entrance-watch.sh over a stand-in for Docker, for three looks."""
+
+    def done(self, state):
+        folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        for name, text in (
+            ("sleep", f"echo >> {folder}/slept; [ $(wc -l < {folder}/slept) -le 3 ]"),
+            (
+                "docker",
+                f'[ "$1" = container ] && echo "{state}" || echo "$*" >> {folder}/calls',
+            ),
+        ):
+            (folder / name).write_text(f"#!/bin/bash\n{text}\n")
+            (folder / name).chmod(0o755)
+        subprocess.run(
+            ["bash", str(REPO / "Containers/mastercontainer/entrance-watch.sh")],
+            env={**os.environ, "PATH": f"{folder}:{os.environ['PATH']}"},
+            capture_output=True,
+            check=True,
+            timeout=30,
+        )
+        calls = folder / "calls"
+        return set(calls.read_text().splitlines()) if calls.exists() else set()
+
+    def test_an_entrance_that_stands_still_goes_on_and_any_other_is_left_alone(self):
+        for state, done in (
+            ("running healthy", set()),
+            ("running starting", set()),
+            ("exited unhealthy", set()),
+            ("", set()),
+            ("paused unhealthy", {"unpause nextcloud-aio-entrance"}),
+            ("running unhealthy", {"restart --time 1 nextcloud-aio-entrance"}),
+        ):
+            with self.subTest(state):
+                self.assertEqual(self.done(state), done)
 
 
 class AioBackup(unittest.TestCase):
@@ -2513,6 +2624,7 @@ class ReleaseBundle(unittest.TestCase):
             ("gestion-reader", "6"),
             ("gestion-borgbackup", "4"),
             ("gestion-address", "5"),
+            ("gestion-entrance", "7"),
         )
     ]
     ROOTS = re.findall(
@@ -3067,7 +3179,7 @@ class ReleaseWorkflowGate(unittest.TestCase):
             """    strategy:
       fail-fast: false
       matrix:
-        share: ${{ fromJSON(inputs.version == '' && '["acceptance", "nights", "disks", "way-back"]' || '[""]') }}
+        share: ${{ fromJSON(inputs.version == '' && '["acceptance", "nights", "disks", "way-back", "empty-server"]' || '[""]') }}
 """,
             acceptance,
         )
@@ -3880,8 +3992,8 @@ class CiQueueGate(unittest.TestCase):
         """Some of its jobs would wait for others of the same run (#698)."""
         release = ".github/workflows/aps-release.yml"
         for edits, jobs, turns in (
-            ({self.NAMES: [("const TURNS = 10", "const TURNS = 9")]}, 10, 9),
-            ({release: [('"way-back"]', '"way-back", "crashes"]')]}, 11, 10),
+            ({self.NAMES: [("const TURNS = 11", "const TURNS = 10")]}, 11, 10),
+            ({release: [('"empty-server"]', '"empty-server", "crashes"]')]}, 12, 11),
             (
                 {
                     release: [
@@ -3891,8 +4003,8 @@ class CiQueueGate(unittest.TestCase):
                         )
                     ]
                 },
+                12,
                 11,
-                10,
             ),
         ):
             with self.subTest(edits=edits):
@@ -4748,7 +4860,7 @@ class BootstrapRefusals(unittest.TestCase):
     VOLUME = "docker volume inspect nextcloud_aio_mastercontainer"
     RUN = (
         "docker run --init --sig-proxy=false --name nextcloud-aio-mastercontainer --restart always --detach "
-        "--publish 80:80 --publish 8080:8080 "
+        "--publish 8080:8080 "
         "--volume nextcloud_aio_mastercontainer:/mnt/docker-aio-config "
         "--volume nextcloud_aio_caddy:/mnt/suite-caddy:ro "
         "--volume /var/run/docker.sock:/var/run/docker.sock:ro "

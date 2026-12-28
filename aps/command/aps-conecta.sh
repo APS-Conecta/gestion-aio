@@ -58,9 +58,12 @@ fault() { # <container>: what to say of one that is not up
 }
 fact() { sed -n "s/^$1=//p" <<< "$facts"; }
 read_facts() { facts="$(php /aps/facts.php)" || refuse "No se pudo leer la configuración de la suite."; }
-answers() { # the suite, asked on this server under its own name, so no internet or DNS is needed
-  local status
-  status="$(curl -ksS --max-time 10 --resolve "$domain:443:127.0.0.1" "https://$domain/status.php" 2> /dev/null)" \
+# The suite, asked on this server under its own name, so no internet or DNS is needed: at any address of the server but
+# 127.0.0.1, which the Entrance leaves alone. Docker's own networks have one with the network cable out too.
+answers() {
+  local status address
+  address="$(ip -4 -o address show scope global | sed -n '1s/.* inet \([0-9.]*\).*/\1/p')"
+  status="$(curl -ksS --max-time 10 --resolve "$domain:443:${address:-127.0.0.1}" "https://$domain/status.php" 2> /dev/null)" \
     && [[ "$status" == *'"maintenance":false'* ]]
 }
 down_containers() { # each of the suite's containers that is not up, without AIO's prefix

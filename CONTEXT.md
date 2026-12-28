@@ -29,8 +29,8 @@ conformance gate enforces it.
 
 **Suite release**:
 One tested set, published as a version of this repo: our master container, our thin Nextcloud image (which carries our
-apps at pinned versions, the theme and the Suite app), Caddy, Borg, Speech and reader images, and a small address
-container, all pinned by digest and signed at build, with the pins of Ollama's image and of every Model of its list. A
+apps at pinned versions, the theme and the Suite app), Caddy, Borg, Speech and reader images, a small address
+container and the Entrance, all pinned by digest and signed at build, with the pins of Ollama's image and of every Model of its list. A
 server takes it only through its channel. No release carries a per-app screenshot (#220): the acceptance run's checks
 attach their own screenshots as their evidence.
 
@@ -241,6 +241,16 @@ it there. `page` is that of the wizard and of the uninstall's page, usually 8081
 and `calls`, that of the calls, for TCP and UDP, usually 3478. When another program has a usual one, for TCP or for UDP, it
 is the next free one. A rerun, an Upgrade and a restart keep them. A server without the file was installed by a release
 that chose none, and keeps the ports it has.
+
+**Entrance** (Puerta de entrada):
+The container through which the suite shares 443 and 80 with whatever other program of the server holds them (ADR 0010).
+It reads the name each visitor asks for, without decrypting: the suite's goes to our Caddy, or from 80 to its secure
+address, and anything else to the other program, which sees the visitor's own address and answers whom the server's
+firewall lets through. Whoever cannot be handed back to that program by their own network card, as by a VPN, goes to it
+untouched, and gets the suite by its name only on a port that nobody holds. It holds both ports only while it answers,
+so without it the other program has them as before. AIO
+starts it, keeps it up and updates it like the suite's other containers, and it stays up through the night as our Caddy
+does. No text for a person names what it is made of.
 
 **Safety copy** (copia hecha antes de volver):
 What the Repair command saves of the suite's data as a failed Upgrade left it, just before it goes back, beside the

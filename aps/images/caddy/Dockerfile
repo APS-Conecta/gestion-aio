@@ -25,11 +25,12 @@ FROM upstream
 COPY --from=builder /usr/bin/caddy /usr/local/bin/caddy
 # Upstream carries the calls on 443 to Talk, which only a server whose Talk still has that port asks for.
 # The maintenance page and the brand it reads: the release workflow copies aps/brand's token file and fonts beside
-# this Dockerfile first. maintenance.sed gives the suite's block in /Caddyfile its handle_errors.
+# this Dockerfile first. maintenance.sed gives the suite's block in /Caddyfile its handle_errors, and entrance.sed the
+# socket in the volume that only this container and the Entrance share.
 # The page reads the night's state, which the mastercontainer leaves in /data (Containers/mastercontainer/suite-back.sh);
 # waiting.sh answers with the page while upstream's /start.sh waits for Nextcloud. The uninstall's state
 # (aps/uninstall/front.py) is in the container's memory, which no backup holds and any restart empties.
-COPY dns-provider.sed maintenance.sed waiting.sed /tmp/
+COPY dns-provider.sed entrance.sed maintenance.sed waiting.sed /tmp/
 COPY waiting.sh /waiting.sh
 COPY --chown=33:33 maintenance.html /maintenance/index.html
 COPY --chown=33:33 tokens.css fraunces.woff2 nunito-sans.woff2 /maintenance/
@@ -41,6 +42,9 @@ RUN set -eux; \
     grep -qF 'dir {$ACME_CA:' /start.sh; \
     sed -i 's/^if \[ -n "$(dig A +short nextcloud-aio-talk)" \]/if [ "${TALK_PORT:-443}" = 443 ] \&\& [ -n "$(dig A +short nextcloud-aio-talk)" ]/' /start.sh; \
     grep -q '^if \[ "${TALK_PORT:-443}" = 443 \] && .*nextcloud-aio-talk' /start.sh; \
+    install -d -o 33 -g 33 /entrance; \
+    sed -i -f /tmp/entrance.sed /Caddyfile; \
+    grep -c '/entrance/suite.sock\|proxy_protocol {\|^            tls$' /Caddyfile | grep -qx 3; \
     sed -i -f /tmp/maintenance.sed /Caddyfile; \
     grep -q 'handle_errors' /Caddyfile; \
     ln -s /data/aps-night.json /maintenance/aps-night.json; \
@@ -51,5 +55,5 @@ RUN set -eux; \
     NC_DOMAIN=suite.example APACHE_PORT=11000 CERTIFICATE=/certificate caddy adapt --config /waiting.Caddyfile > /dev/null; \
     sed -i '/^while ! nc -z nextcloud-aio-nextcloud 9001; do$/i bash /waiting.sh' /start.sh; \
     grep -q '^bash /waiting.sh$' /start.sh; \
-    rm /tmp/dns-provider.sed /tmp/maintenance.sed /tmp/waiting.sed
+    rm /tmp/dns-provider.sed /tmp/entrance.sed /tmp/maintenance.sed /tmp/waiting.sed
 USER www-data
