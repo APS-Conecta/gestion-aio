@@ -1,0 +1,337 @@
+# SPDX-FileCopyrightText: 2026 APS Conecta
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""What the Entrance decides from what the server tells it, with no kernel and no HAProxy: whom it brings and through
+which card, when it lets 443 and 80 go, and what it leaves behind. The clean machine tries it with both."""
+
+import ipaddress
+import re
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import entrance
+
+
+def link(name, kind=None, link_type="ether", master=None):
+    told = {"ifname": name, "link_type": link_type}
+    if kind:
+        told["linkinfo"] = {"info_kind": kind}
+    return told | ({"master": master} if master else {})
+
+
+LINKS = [
+    link("lo", link_type="loopback"),
+    link("ens3"),
+    link("ens4"),
+    link("wg0", "wireguard", "none"),
+    link("docker0", "bridge"),
+    link("veth1", "veth", master="docker0"),
+    link("aps-suite", "bridge"),
+    link("br0", "bridge"),
+    link("ens5", master="br0"),
+]
+
+
+def ways(*routes, ipv6=()):
+    told = {
+        "ip": [{"dst": dst, "dev": dev} for dst, dev in routes],
+        "ipv6": [{"dst": dst, "dev": dev} for dst, dev in ipv6],
+    }
+    return entrance.ways(LINKS, told, entrance.bridges(LINKS))
+
+
+class Visitors(unittest.TestCase):
+    def test_the_bridges_inside_the_server_are_dockers_and_neither_the_suites_nor_one_with_a_card(
+        self,
+    ):
+        self.assertEqual(entrance.bridges(LINKS), ["docker0"])
+
+    def test_a_visitor_is_brought_only_by_the_card_that_the_filter_of_their_network_names(
+        self,
+    ):
+        found = ways(
+            ("default", "ens3"), ("192.168.77.0/24", "ens4"), ("10.8.0.0/24", "wg0")
+        )
+        self.assertEqual(
+            [rule for rule in entrance.visitors(found) if " @" not in rule],
+            [
+                "ip6 saddr fe80::/10 return",
+                "ip saddr 10.8.0.0/24 return",
+                'ip saddr 192.168.77.0/24 iifname "ens4" goto bring',
+                "ip saddr 192.168.77.0/24 return",
+                'meta nfproto ipv4 iifname "ens3" goto bring',
+                "meta nfproto ipv4 return",
+            ],
+        )
+        lines = entrance.filters(found, 41510).splitlines()
+        self.assertEqual(
+            [
+                re.search(r"pref (\d+) .* src (\S+) .* dev (\S+)$", line).groups()
+                for line in lines
+            ],
+            [("41511", "192.168.77.0/24", "ens4"), ("41512", "0.0.0.0/0", "ens3")],
+        )
+
+    def test_a_visitor_by_a_vpn_or_from_the_suites_own_network_is_left_alone(self):
+        found = ways(("172.18.0.0/16", "aps-suite"), ("10.8.0.0/24", "wg0"))
+        self.assertEqual([card for *_, card in found], [None, None])
+        self.assertEqual(entrance.filters(found, 41510), "")
+
+    def test_the_first_of_two_routes_to_one_network_counts_and_link_local_ones_do_not(
+        self,
+    ):
+        found = ways(
+            ("default", "ens3"),
+            ("default", "ens4"),
+            ipv6=[("fe80::/64", "ens3"), ("fd77::/64", "ens3")],
+        )
+        self.assertEqual(
+            [(str(network), card) for _, network, card in found],
+            [("0.0.0.0/0", "ens3"), ("fd77::/64", "ens3")],
+        )
+
+    def test_only_what_the_kernel_took_a_filter_for_is_brought(self):
+        found = ways(("default", "ens3"), ("192.168.77.0/24", "ens4"))
+        one = blank()
+        with (
+            mock.patch.object(entrance, "run", return_value=mock.Mock(stderr="")),
+            mock.patch.object(entrance, "ok"),
+            mock.patch.object(entrance, "say"),
+            mock.patch.object(
+                entrance, "shown", side_effect=["", *["filter pref 41511 u32 "] * 2]
+            ),
+        ):
+            one.turn(found)
+        self.assertEqual([card for *_, card in one.ways], [None, "ens3"])
+
+    def test_a_new_list_is_written_whole_before_any_filter_of_the_old_one_goes(self):
+        done, there = [], ["filter pref 41510 u32 \nfilter pref 41511 u32 "]
+
+        def tc(*command, text=None):
+            done.append(re.sub(r" protocol.*", "", text or " ".join(command)))
+            there[0] += "\nfilter pref 42510 u32 "
+            return mock.Mock(stderr="", returncode=0)
+
+        with (
+            mock.patch.object(entrance, "run", tc),
+            mock.patch.object(entrance, "say"),
+            mock.patch.object(entrance, "shown", lambda: there[0]),
+        ):
+            blank().turn(ways(("default", "ens3")))
+        self.assertEqual(
+            [line.strip() for line in done],
+            [
+                "tc qdisc add dev lo clsact",
+                "filter add dev lo egress pref 42510",
+                "tc filter del dev lo egress pref 41511",
+                "tc filter del dev lo egress pref 41510",
+            ],
+        )
+
+
+def blank():
+    """An Entrance that asked the server for nothing yet."""
+    one = object.__new__(entrance.Entrance)
+    one.ports = {"TLS": 24430, "WEB": 24431, "TLS_INSIDE": 24432, "WEB_INSIDE": 24433}
+    one.inside, one.wanted, one.ways, one.turned = [], None, [], None
+    return one
+
+
+class Files(unittest.TestCase):
+    def test_every_blank_of_both_files_is_filled(self):
+        one = blank()
+        one.values = {
+            **one.ports,
+            "NAME": "suite.test",
+            "SUITE": entrance.SUITE,
+            "LEASE": 2500,
+            "MAXCONN": 10,
+        }
+        rules = one.filled("entrance.nft", INSIDE="", VISITORS="    return")
+        for text in (one.filled("haproxy.cfg"), rules):
+            self.assertEqual(re.findall(r"@[A-Z_]+@", text), [])
+        self.assertIn('iifname "aps-suite" return', rules)
+
+    def test_the_greeting_asks_for_the_entrances_own_name(self):
+        self.assertEqual(entrance.HELLO[0], 0x16)  # a TLS handshake
+        self.assertIn(b"entrance.invalid", entrance.HELLO)
+
+
+class Dropped(unittest.TestCase):
+    def dropped(self, seen, now, addresses=1, later=None):
+        with (
+            mock.patch.object(entrance, "counted", return_value=later or now),
+            mock.patch.object(
+                entrance, "addresses", return_value={4: ["x"] * addresses, 6: []}
+            ),
+            mock.patch.object(entrance.time, "sleep"),
+        ):
+            return entrance.dropped(seen, now)
+
+    def test_two_brought_and_none_arrived_since_the_start(self):
+        self.assertTrue(self.dropped((0, 0), (2, 0)))
+        self.assertFalse(self.dropped((0, 0), (1, 0)))
+
+    def test_once_somebody_arrived_one_address_alone_proves_nothing(self):
+        self.assertFalse(self.dropped((9, 9), (12, 9)))
+        self.assertTrue(self.dropped((9, 9), (12, 9), addresses=2))
+
+    def test_one_that_arrives_meanwhile_is_not_lost(self):
+        self.assertFalse(self.dropped((0, 0), (2, 0), later=(2, 1)))
+
+    def test_the_addresses_are_read_from_the_kernels_lists(self):
+        told = {
+            "from4": "elements = { 192.168.77.2 timeout 5s expires 4s900ms, 10.0.0.1 expires 4s }",
+            "from6": "elements = { fd77::2 timeout 5s expires 4s }",
+        }
+        with mock.patch.object(
+            entrance, "run", lambda *command: mock.Mock(stdout=told[command[-1]])
+        ):
+            self.assertEqual(
+                entrance.addresses(), {4: ["192.168.77.2", "10.0.0.1"], 6: ["fd77::2"]}
+            )
+
+
+class Loop(unittest.TestCase):
+    """main() over a clock and a server of its own: `counts` is what the kernel's counters say as time goes by."""
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.now, self.calls, self.good, self.counts = 100.0, [], True, {}
+        self.table, self.alive, self.until = True, True, 100
+        self.said = []
+        one = self.one = blank()
+        one.stop, one.proxy = False, mock.Mock()
+        one.proxy.poll.return_value = None
+        one.filled = lambda name: ""
+        one.start_proxy = lambda: self.calls.append("proxy")
+        one.good = lambda: self.good
+        one.look = self.look
+        one.firewall = lambda: False
+        one.raise_rules = lambda: self.calls.append("raise")
+        one.tell_rules = lambda: self.calls.append("tell")
+        one.renew = lambda: self.table and self.alive
+        one.taken_over = lambda: self.table and not self.alive
+        one.let_go = lambda: self.calls.append("let go")
+        one.drain = lambda seconds: self.calls.append(f"drain {seconds}")
+        for name, value in {
+            "Entrance": lambda name: one,
+            "RUN": Path(folder.name),
+            "BEAT": Path(folder.name) / "beat",
+            "say": lambda *words: self.said.append((round(self.now), " ".join(words))),
+            "ok": lambda *command, text=None: self.done(command, text),
+            "clear": lambda: self.calls.append("clear"),
+            "clear_firewall": lambda gone: None,
+            "counted": self.counted,
+            "addresses": lambda: {4: ["192.0.2.9"], 6: []},
+        }.items():
+            patch = mock.patch.object(entrance, name, value)
+            patch.start()
+            self.addCleanup(patch.stop)
+        clock = mock.Mock(monotonic=lambda: self.now, sleep=self.sleep)
+        patch = mock.patch.object(entrance, "time", clock)
+        patch.start()
+        self.addCleanup(patch.stop)
+        self.enterContext(mock.patch.dict("os.environ", {"NC_DOMAIN": "suite.test"}))
+
+    def look(self):
+        self.one.wanted = self.one.ways = [("ip", ipaddress.ip_network("0.0.0.0/0"), "ens3")]
+        return False
+
+    def done(self, command, text):
+        if text:
+            self.calls.append(text)
+        return self.table
+
+    def counted(self, first="brought", then="arrived"):
+        for at, told in sorted(self.counts.items(), reverse=True):
+            if self.now - 100 >= at and first in told:
+                return told[first], told.get(then, 0)
+        return 0, 0
+
+    def sleep(self, seconds):
+        self.now += seconds
+        self.passed()
+        if self.now - 100 > self.until:
+            self.one.stop = True
+
+    def passed(self):
+        """What changes on the server as the time goes by."""
+
+    def told(self, words):
+        return [at - 100 for at, line in self.said if words in line]
+
+    def test_told_to_stop_it_lets_go_first_and_leaves_nothing(self):
+        self.until = 3
+        entrance.main()
+        self.assertEqual(self.calls, ["proxy", "raise", "let go", "drain 8", "clear"])
+
+    def test_one_that_another_took_over_leaves_the_rules_and_waits_for_its_last_connection(
+        self,
+    ):
+        self.alive = False
+        entrance.main()
+        self.assertEqual(self.calls, ["proxy", "raise", "drain None"])
+
+    def test_two_failed_greetings_let_the_ports_go_and_five_seconds_start_haproxy_anew(
+        self,
+    ):
+        self.good, self.until = True, 9
+
+        def passed():
+            self.good = self.now > 108.5
+
+        self.passed = passed
+        entrance.main()
+        self.assertEqual(self.told("let 443 and 80 go")[0], 1)
+        self.assertEqual(self.calls.count("proxy"), 2)
+        self.assertEqual(len(self.told("holding 443 and 80")), 2)
+
+    def test_rules_that_a_firewall_took_away_are_put_back(self):
+        self.until = 3
+
+        def passed():
+            self.table = self.calls.count("raise") > 1
+
+        self.passed = passed
+        entrance.main()
+        self.assertEqual(self.calls.count("raise"), 2)
+
+    def test_a_firewall_that_drops_all_that_is_brought_is_tried_more_and_more_rarely(
+        self,
+    ):
+        # each time that the ports are held, two more are brought; at the ports themselves they get through
+        self.until = 5000
+
+        def passed():
+            came = 2 * len(self.told("holding 443 and 80"))
+            self.counts = {0: {"brought": came, "tried": 9 * came, "through": 9 * came}}
+
+        self.passed = passed
+        entrance.main()
+        waits = [line for _, line in self.said if "drops the visitors" in line]
+        self.assertEqual(
+            [re.search(r"for (\d+) min", line)[1] for line in waits],
+            ["1", "10", "60", "60"],
+        )
+        self.assertNotIn("stopped4", str(self.calls))
+
+    def test_visitors_whom_the_firewall_stops_everywhere_cost_the_suite_no_minute(self):
+        self.until = 20
+        self.counts = {1: {"brought": 3}, 3: {"brought": 3, "tried": 2}}
+        entrance.main()
+        self.assertEqual(self.told("drops the visitors"), [1])
+        self.assertEqual(self.told("not for us"), [3])
+        self.assertEqual(len(self.told("holding 443 and 80")), 2)
+        self.assertIn(
+            "add element inet aps_entrance stopped4 { 192.0.2.9 }", self.calls
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()

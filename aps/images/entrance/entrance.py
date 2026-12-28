@@ -73,6 +73,7 @@ def ways(links, routes, inside):
     """Through which network card the visitors of each network come, as (protocol, network, card), the narrowest network
     first. No card where a visitor cannot be handed back: only one that carries Ethernet frames takes them, not a VPN's."""
     cards = {link["ifname"] for link in links if link.get("link_type") == "ether"}
+    cards.discard(SUITE)
     found = {}
     for protocol, told in routes.items():
         for route in told:
@@ -91,7 +92,11 @@ def ways(links, routes, inside):
 def visitors(found):
     """What the table's chain of that name says, in the filters' order: a visitor who comes by the card that their
     network's filter gives is brought, and nobody else."""
-    rules = ["ip6 saddr fe80::/10 return"]  # that address does not say which network
+    rules = [
+        "ip6 saddr fe80::/10 return",  # that address does not say which network
+        "ip saddr @stopped4 return",
+        "ip6 saddr @stopped6 return",
+    ]
     for protocol, network, card in found:
         word, name, _ = FAMILIES[protocol]
         whose = f"{word} saddr {network}" if network.prefixlen else f"meta nfproto {name}"
@@ -325,11 +330,12 @@ def unturn(which):
         ok("tc", "filter", "del", "dev", "lo", "egress", "pref", str(place))
 
 
-def counted():
-    """How many visitors the rules brought, and how many of them no firewall of the server dropped."""
+def counted(first="brought", then="arrived"):
+    """How many visitors the rules brought, and how many of them no firewall of the server dropped; with `tried` and
+    `through`, the same of those who came to the ports themselves while they were let go."""
     told = run("nft", "list", "counters", "table", "inet", "aps_entrance").stdout
     found = dict(re.findall(r"counter (\w+) {\s*packets (\d+)", told))
-    return int(found.get("brought", 0)), int(found.get("arrived", 0))
+    return int(found.get(first, 0)), int(found.get(then, 0))
 
 
 def clear_firewall(gone):
@@ -361,19 +367,35 @@ def clear():
 
 
 def addresses():
-    """How many addresses the visitors of the last seconds came from."""
+    """Where the visitors of the last seconds came from, by the number of their protocol."""
     sets = ("list", "set", "inet", "aps_entrance")
-    told = "".join(run("nft", *sets, name).stdout for name in ("from4", "from6"))
-    return len(re.findall(r"\bexpires\b", told))
+    return {
+        number: re.findall(
+            r"([\da-f.:]+) (?:timeout \S+ )?expires",
+            run("nft", *sets, f"from{number}").stdout,
+        )
+        for number in (4, 6)
+    }
+
+
+def stop_bringing(which):
+    """The firewall stops these visitors at the ports themselves too: for a while they are not brought."""
+    for number, those in which.items():
+        if those:
+            one = f"inet aps_entrance stopped{number} {{ {', '.join(those)} }}"
+            ok("nft", "-f", "-", text=f"add element {one}")
 
 
 def dropped(seen, now):
-    """Whether a firewall of this server drops all that is brought, and not one visitor that it banned: visitors were
-    brought since `seen` and none arrived, from two addresses, or from one when nobody has arrived yet."""
+    """Whether a firewall of this server seems to drop all that is brought: visitors were brought since `seen` and none
+    arrived, from two addresses, or from one when nobody has arrived yet. They may be ones that it bans: how they fare at
+    the ports themselves tells."""
     if now[1] != seen[1] or now[0] - seen[0] < LOST:
         return False
     time.sleep(0.05)  # one that was just brought arrives in this time
-    return counted()[1] == now[1] and (now[1] == 0 or addresses() > 1)
+    return counted()[1] == now[1] and (
+        now[1] == 0 or sum(map(len, addresses().values())) > 1
+    )
 
 
 def main():
@@ -397,6 +419,7 @@ def main():
     clear_firewall(lambda port: not listens(port))
     say(f"holding 443 and 80 on {entrance.ports}; inside: {entrance.inside}")
     held, failed, tries, blocked_until, seen = True, 0, 0, 0, (0, 0)
+    asked, whose = (0, 0), {}
     last_good = looked = time.monotonic()
     while not entrance.stop:
         BEAT.touch()
@@ -410,8 +433,12 @@ def main():
             if entrance.taken_over():
                 break
             if ok("nft", "list", "table", "inet", "aps_entrance"):
-                time.sleep(PERIOD)
-                continue
+                came = counted("tried", "through")
+                if came[1] != asked[1] or came[0] - asked[0] < LOST:
+                    time.sleep(PERIOD)
+                    continue
+                stop_bringing(whose)
+                say("it stops those visitors at 443 and 80 too: not for us")
             # the firewall was written anew, and may let the visitors through
             blocked_until, tries = 0, 0
         if entrance.good():
@@ -446,6 +473,7 @@ def main():
                 if entrance.firewall():  # a reload took our rule
                     seen = count
                 else:
+                    whose, asked = addresses(), counted("tried", "through")
                     entrance.let_go()
                     wait = TRIES[min(tries, len(TRIES) - 1)]
                     held, blocked_until, tries = False, now + wait, tries + 1

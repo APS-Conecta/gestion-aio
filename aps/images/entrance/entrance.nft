@@ -10,6 +10,10 @@ table inet aps_entrance {
   set inside_@TLS@ { type ifname; @INSIDE@ }
   counter brought { }
   counter arrived { }
+  counter tried { }
+  counter through { }
+  set stopped4 { type ipv4_addr; flags timeout; timeout 10m; }
+  set stopped6 { type ipv6_addr; flags timeout; timeout 10m; }
   set from4 { type ipv4_addr; flags dynamic, timeout; timeout 5s; size 1024; }
   set from6 { type ipv6_addr; flags dynamic, timeout; timeout 5s; size 1024; }
 
@@ -21,6 +25,8 @@ table inet aps_entrance {
     ip daddr 127.0.0.0/8 return
     ip6 daddr ::1 return
     tcp dport @alive_@TLS@ fib daddr type local goto shared
+    # let go: whoever comes from outside then, and `passed` counts whom of them the firewall lets through
+    iifname != @inside_@TLS@ tcp dport { 443, 80 } fib daddr type local counter name tried
   }
   chain shared {
     iifname @inside_@TLS@ goto bring_inside
@@ -32,7 +38,8 @@ table inet aps_entrance {
     counter name brought redirect to :tcp dport map { 443 : @TLS_INSIDE@, 80 : @WEB_INSIDE@ }
   }
   # Only whoever can be turned back into the network card they came by: the list and the filters on lo are written together
-  # (entrance.py, ways). Anyone else goes to the other program, as without the Entrance.
+  # (entrance.py, ways). Anyone else goes to the other program, as without the Entrance, and so do those whom the firewall
+  # was seen to stop at that program's port too.
   chain visitors {
 @VISITORS@
   }
@@ -87,5 +94,16 @@ table inet aps_entrance {
   chain last {
     type filter hook input priority 300; policy accept;
     iifname != "lo" tcp dport { @TLS@, @WEB@, @TLS_INSIDE@, @WEB_INSIDE@ } ct state new counter name arrived
+    goto passed
+  }
+  chain last_to_containers {
+    type filter hook forward priority 300; policy accept;
+    goto passed
+  }
+  chain passed {
+    iifname "lo" return
+    iifname @inside_@TLS@ return
+    ct mark 0x4151 return
+    meta l4proto tcp ct state new ct original proto-dst { 443, 80 } counter name through
   }
 }

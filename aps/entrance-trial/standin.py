@@ -691,13 +691,14 @@ def banned():
     since = len(logs())
     bad = Unpaused("other.test", other, 0.2, source="192.168.77.2", timeout=4)
     time.sleep(20)
-    got = [attempt("suite.test", source="192.168.77.1")]
-    time.sleep(5)
-    got.append(attempt("other.test", source="192.168.77.1"))
+    good = Unpaused("suite.test", suite, 0.2, source="192.168.77.1", timeout=4)
+    time.sleep(20)
+    good.stop()
+    got = [attempt("suite.test", source="192.168.77.1"), attempt("other.test", source="192.168.77.1")]
     bad.stop()
     act("iptables -D INPUT -s 192.168.77.2 -j DROP; iptables -D INPUT -s 192.168.77.2 -p tcp --dport 22 -j ACCEPT")
     told = [line for line in logs()[since:].splitlines() if "let 443" in line]
-    result(suite(got[0]) and other(got[1]) and not told and len(bad.bad()) == len(bad.asked), "a visitor banned on every port", f"{bad.told()}; another visitor {got}; let go {told}")
+    result(suite(got[0]) and other(got[1]) and not good.bad() and len(told) < 2 and len(bad.bad()) == len(bad.asked), "a visitor banned on every port", f"{bad.told()}; another visitor {got} {good.told()}; let go {told}; {logs()[since:]}")
 
 
 def wrong_filter():
@@ -705,7 +706,7 @@ def wrong_filter():
     act("""docker rm -f entrance
 line=$(docker run --rm --network host --cap-add NET_ADMIN --entrypoint tc """ + ENTRANCE + """ filter show dev lo egress | grep -m 1 'pref 4[0-9]*' )
 echo "$line"
-docker run --rm --network host --cap-add NET_ADMIN --entrypoint sh """ + ENTRANCE + """ -c 'tc filter show dev lo egress > /tmp/all; pref=$(grep -B3 "c0a84d00/ffffff00" /tmp/all | sed -n "s/.*pref \\([0-9]*\\) .*/\\1/p" | tail -1); echo "was $pref"; tc filter del dev lo egress pref $pref; tc filter add dev lo egress pref $pref protocol ip u32 match mark 0x4151 0xffffffff match ip src 10.99.0.0/24 action mirred ingress redirect dev '$card'""")
+docker run --rm --network host --cap-add NET_ADMIN --entrypoint sh """ + ENTRANCE + """ -c 'tc filter show dev lo egress > /tmp/all; pref=$(grep -B3 "c0a84d00/ffffff00" /tmp/all | sed -n "s/.*pref \\([0-9]*\\) .*/\\1/p" | tail -1); echo "was $pref"; tc filter del dev lo egress pref $pref; tc filter add dev lo egress pref $pref protocol ip u32 match mark 0x4151 0xffffffff match ip src 10.99.0.0/24 action mirred ingress redirect dev '$card""")
     entrance_up()
     told = machine("sudo docker exec entrance tc filter show dev lo egress")
     result("c0a84d00/ffffff00" in told and "0a630000" not in told, "a new version writes the networks of its own", told[:1500])
