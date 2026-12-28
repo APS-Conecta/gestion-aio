@@ -165,16 +165,23 @@ def freezes():
 
 
 def busy():
-    machine("sudo docker logs entrance > /tmp/before 2>&1")
-    program = Unpaused("other.test", other)
-    time.sleep(1)
-    began = time.time()
-    machine("for n in $(seq 16); do timeout 60 sh -c 'while :; do :; done' & done; timeout 60 dd if=/dev/zero of=/tmp/fill bs=1M count=8000 oflag=direct 2> /dev/null; wait; rm -f /tmp/fill", check=False)
-    gap = program.without_answer(began, time.time())
-    program.stop()
-    log = machine("sudo docker logs entrance 2>&1 | tail -n +$(($(wc -l < /tmp/before) + 1)) | grep -c -E 'failed check' || true")
-    gone = machine("sudo docker logs entrance 2>&1 | tail -n +$(($(wc -l < /tmp/before) + 1)) | grep -c 'let 443' || true")
-    result(gone == "0", "a minute with four times more work than processors", f"{log} failed checks, let go {gone} times; longest without an answer {gap:.2f} s; {program.told()}")
+    """The other program on a server with four times more work than processors, without the Entrance and with it."""
+    for way in ("without", "with") * 2:
+        machine("sudo docker start entrance" if way == "with" else "sudo docker stop entrance")
+        if way == "with":
+            until(lambda: suite(attempt("suite.test")), 40)
+        time.sleep(5)
+        machine("sudo docker logs entrance > /tmp/before 2>&1")
+        program = Unpaused("other.test", other)
+        time.sleep(1)
+        began = time.time()
+        machine("for n in $(seq 16); do timeout 60 sh -c 'while :; do :; done' & done; timeout 60 dd if=/dev/zero of=/tmp/fill bs=1M count=8000 oflag=direct 2> /dev/null; wait; rm -f /tmp/fill", check=False)
+        gap = program.without_answer(began, time.time())
+        program.stop()
+        new = "sudo docker logs entrance 2>&1 | tail -n +$(($(wc -l < /tmp/before) + 1))"
+        log = machine(f"{new} | grep -c 'failed greeting' || true")
+        gone = machine(f"{new} | grep -c 'let 443' || true")
+        result(gone == "0" and gap < 3, f"a minute with four times more work than processors, {way} the Entrance", f"longest without an answer {gap:.2f} s; {log} failed greetings, let go {gone} times; {program.told()}")
 
 
 class Slow(threading.Thread):
@@ -586,12 +593,131 @@ def speed():
         result(None, f"1 GiB, {way} the Entrance", f"{middle[0]:.2f} s, {8.59 / middle[0]:.1f} Gbit/s, processor time of the whole machine {middle[1]:.2f} s, of the Entrance {middle[2]:.2f} s")
 
 
+act = lambda command: machine("sudo bash -s", "set -e; card=$(ip -o -4 route show default | sed -n '1s/.* dev \\([^ ]*\\).*/\\1/p')\n" + command)
+logs = lambda: machine("sudo docker logs entrance 2>&1", check=False)
+
+
+def own_containers():
+    """A container of the suite reaches the other program no more than without the Entrance."""
+    act("command -v ufw > /dev/null || apt-get -qq install -y ufw > /dev/null; ufw --force reset; ufw allow 22/tcp; ufw --force enable")
+
+    def asks(network, name="other.test", port=443, where=V4):
+        scheme = "https" if port == 443 else "http"
+        there = f"--resolve {name}:{port}:{where}" if where else ""
+        return machine(f"sudo docker run --rm --network {network} curlimages/curl:8.17.0 -sk --max-time 4 {there} {scheme}://{name}/ || echo nothing", check=False)
+
+    machine("sudo docker rm -f -v entrance; sleep 3", check=False)
+    before = {(n, p): asks(n, port=p) for n in ("nextcloud-aio", "bridge") for p in (443, 80)}
+    result(None, "ufw with SSH alone, a container asks for the other program, without the Entrance", str(before))
+    entrance_up()
+    after = {(n, p): asks(n, port=p) for n in ("nextcloud-aio", "bridge") for p in (443, 80)}
+    result(all(after["nextcloud-aio", p] == before["nextcloud-aio", p] for p in (443, 80)), "a container of the suite reaches it no more with the Entrance", str(after))
+    got = asks("nextcloud-aio", "suite.test", where=None)
+    result(suite(got), "a container of the suite asks for the suite by its name", got)
+    machine("sudo ufw --force disable")
+    got = {p: asks("nextcloud-aio", port=p) for p in (443, 80)}
+    result(all(map(other, got.values())), "and with no firewall it reaches the other program, as before the Entrance", str(got))
+
+
+def link_local():
+    """A visitor from an IPv6 link-local address gets the other program's own answer."""
+    there = machine("ip -6 -o address show dev $(cat /tmp/card) scope link | sed 's/.*inet6 \\([^/]*\\).*/\\1/' | head -1")
+    machine("sudo docker stop entrance")
+    before = [attempt(name, f"{there}%aps0", port=port) for name in ("other.test", "suite.test") for port in (443, 80)]
+    machine("sudo docker start entrance")
+    until(lambda: suite(attempt("suite.test")), 40)
+    after = [attempt(name, f"{there}%aps0", port=port) for name in ("other.test", "suite.test") for port in (443, 80)]
+    result(before == after and all(map(other, after)), "link-local visitors", f"without {before}, with {after}")
+
+
+def vpn():
+    """ufw opens 443 on a WireGuard card alone, which appears while the Entrance runs; then the same with its routes in a
+    table of their own."""
+    local = lambda command: subprocess.run(["sudo", "bash", "-c", command], capture_output=True, text=True, check=True).stdout.strip()
+    act("command -v wg > /dev/null || apt-get -qq install -y wireguard-tools > /dev/null; ufw --force reset; ufw allow 22/tcp; ufw allow 51820/udp; ufw allow in on wg0 to any port 443 proto tcp; ufw --force enable")
+    local("umask 077; wg genkey > /tmp/wg.key; wg pubkey < /tmp/wg.key > /tmp/wg.pub")
+    act("umask 077; wg genkey > /tmp/wg.key; wg pubkey < /tmp/wg.key > /tmp/wg.pub")
+    theirs, ours = machine("sudo cat /tmp/wg.pub"), local("cat /tmp/wg.pub")
+    if "entrance" not in machine("sudo docker ps --format '{{.Names}}'"):
+        entrance_up()
+    up = f"ip link add wg0 type wireguard; wg set wg0 listen-port 51820 private-key /tmp/wg.key peer {ours} allowed-ips 0.0.0.0/0; ip link set wg0 up; "
+    local(f"ip link del wg0 2> /dev/null; ip link add wg0 type wireguard; wg set wg0 private-key /tmp/wg.key peer {theirs} allowed-ips 10.77.0.0/24 endpoint {V4}:51820 persistent-keepalive 1; ip address add 10.77.0.2/24 dev wg0; ip link set wg0 up")
+    for what, routes in (("its routes in main", "ip address add 10.77.0.1/24 dev wg0"),
+                         ("its routes in a table of their own", "ip address add 10.77.0.1/32 dev wg0; ip route add 10.77.0.0/24 dev wg0 table 123; ip rule add to 10.77.0.0/24 lookup 123")):
+        act(up + routes)
+        until(lambda: other(attempt("other.test", "10.77.0.1", timeout=2)), 15)
+        appeared = attempt("other.test", "10.77.0.1", timeout=2)
+        asked = Unpaused("other.test", other, server="10.77.0.1", timeout=6)
+        time.sleep(8)
+        asked.stop()
+        outside = [attempt("other.test", server, source, timeout=8) for server, source in ((V4, "192.168.77.1"), (V6, "fd77::1"))]
+        result(other(appeared) and not asked.bad() and not any(map(other, outside)), f"a card of WireGuard that ufw opens, {what}", f"by it {asked.told()}; by the network {outside}")
+        result(None, f"the suite's name by WireGuard, {what}", attempt("suite.test", "10.77.0.1"))
+        print(machine("sudo docker exec entrance nft list chain inet aps_entrance visitors; ip route; ip rule"))
+        act("ip link del wg0; ip rule del lookup 123 2> /dev/null || true")
+    local("ip link del wg0")
+    machine("sudo ufw --force disable")
+
+
+def dropped():
+    """A firewall written after the install that drops all but what it names: both ports go back to the other program, and
+    the Entrance tries again more and more rarely."""
+    if "entrance" not in machine("sudo docker ps --format '{{.Names}}'"):
+        entrance_up()
+    asked = [Unpaused("other.test", other, 0.5, source=source, timeout=20) for source in ("192.168.77.1", "192.168.77.2")]
+    time.sleep(3)
+    began = time.time()
+    print(do("firewall nftables"))
+    time.sleep(100)
+    for one in asked:
+        one.stop()
+    print(logs()[-2500:])
+    waits = [line for line in logs().splitlines() if "drops the visitors" in line]
+    result(len(waits) == 2 and "for 1 min" in waits[0] and "for 10 min" in waits[1], "a firewall that drops the rest: the tries get rarer", str(waits))
+    for one in asked:
+        late = [round(at - began, 1) for at, _ in one.bad()]
+        result(len(late) == 0, f"the other program meanwhile, asked by {one.options['source']}", f"{one.told()}; no answer to those asked at {late[:9]}")
+    act("nft -f - << 'NFT'\nflush ruleset\ntable inet machine {\n chain input {\n type filter hook input priority filter; policy accept;\n }\n}\nNFT")
+    began = time.time()
+    back = until(lambda: suite(attempt("suite.test", timeout=2)), 20)
+    result(back, "the firewall written anew, open: the suite answers", f"after {time.time() - began:.1f} s")
+    act("nft delete table inet machine; systemctl restart docker")
+    until(lambda: suite(attempt("suite.test")), 60)
+
+
+def banned():
+    """One visitor whom the server's iptables ban on every port, who goes on asking, takes nothing from the others."""
+    act("iptables -I INPUT 1 -s 192.168.77.2 -p tcp --dport 22 -j ACCEPT; iptables -I INPUT 2 -s 192.168.77.2 -j DROP")
+    since = len(logs())
+    bad = Unpaused("other.test", other, 0.2, source="192.168.77.2", timeout=4)
+    time.sleep(20)
+    got = [attempt("suite.test", source="192.168.77.1")]
+    time.sleep(5)
+    got.append(attempt("other.test", source="192.168.77.1"))
+    bad.stop()
+    act("iptables -D INPUT -s 192.168.77.2 -j DROP; iptables -D INPUT -s 192.168.77.2 -p tcp --dport 22 -j ACCEPT")
+    told = [line for line in logs()[since:].splitlines() if "let 443" in line]
+    result(suite(got[0]) and other(got[1]) and not told and len(bad.bad()) == len(bad.asked), "a visitor banned on every port", f"{bad.told()}; another visitor {got}; let go {told}")
+
+
+def wrong_filter():
+    """A new version after one that was killed, whose filter names the right card and another network."""
+    act("""docker rm -f entrance
+line=$(docker run --rm --network host --cap-add NET_ADMIN --entrypoint tc """ + ENTRANCE + """ filter show dev lo egress | grep -m 1 'pref 4[0-9]*' )
+echo "$line"
+docker run --rm --network host --cap-add NET_ADMIN --entrypoint sh """ + ENTRANCE + """ -c 'tc filter show dev lo egress > /tmp/all; pref=$(grep -B3 "c0a84d00/ffffff00" /tmp/all | sed -n "s/.*pref \\([0-9]*\\) .*/\\1/p" | tail -1); echo "was $pref"; tc filter del dev lo egress pref $pref; tc filter add dev lo egress pref $pref protocol ip u32 match mark 0x4151 0xffffffff match ip src 10.99.0.0/24 action mirred ingress redirect dev '$card'""")
+    entrance_up()
+    told = machine("sudo docker exec entrance tc filter show dev lo egress")
+    result("c0a84d00/ffffff00" in told and "0a630000" not in told, "a new version writes the networks of its own", told[:1500])
+    who("and each name reaches its program")
+
+
 machine("sudo tee /srv/machine.sh > /dev/null", open(os.path.join(os.path.dirname(__file__), "machine.sh")).read())
 print(do(f"docker {docker}"))
 do("other-host")
 do(f"suite {CADDY}")
 time.sleep(3)
-for one in (names, inside_the_server, odd_visitors, suite_down, new_version, removed, crashes, freezes, busy, container_and_h3, reloads, speed, one_address, own_nft, firewalls, hidden, wiped):
+for one in (names, inside_the_server, odd_visitors, suite_down, new_version, removed, crashes, freezes, busy, container_and_h3, reloads, speed, one_address, own_nft, firewalls, hidden, wiped, own_containers, link_local, vpn, dropped, banned, wrong_filter):
     part(one)
 version = machine("docker --version; uname -r; sudo iptables --version", check=False).replace("\n", "; ")
 result(None, "versions", version)

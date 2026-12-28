@@ -11,11 +11,11 @@ curl -fsSL --retry 5 --retry-all-errors "$base/gestion-aio-$build.tar.gz" | tar 
 curl -fsSL --retry 5 --retry-all-errors -o "$out/install.sh" "$base/install.sh"
 pinned() { grep -m 1 "^ghcr.io/aps-conecta/gestion-$1@" "$out/bundle/images.lock"; }
 push() { # <name> <folder> [<build flags>]: the image's digest
-  local tag="ghcr.io/aps-conecta/gestion-$1:$run-$2"
+  local tag="ghcr.io/aps-conecta/gestion-$1:$run-${2##*/}"
   docker build --quiet --provenance=false --tag "$tag" "${@:3}" "$2" > /dev/null
   { docker push "$tag" || { sleep 15; docker push "$tag"; }; } | grep -oE 'sha256:[0-9a-f]{64}' | tail -n 1 # GHCR answers «unknown blob» now and then
 }
-entrance="$(push caddy image)"
+entrance="$(push caddy ../images/entrance)"
 caddy="$(push caddy caddy --build-arg "BASE=$(pinned caddy)")"
 address="$(pinned address)"
 jq --arg caddy "$caddy" --arg entrance "$entrance" --arg address "${address#*@}" -f caddy-json.jq \

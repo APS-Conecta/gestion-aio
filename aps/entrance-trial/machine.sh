@@ -117,7 +117,9 @@ https://suite.test:443 {
 }
 CADDY
     docker rm -f suite > /dev/null 2>&1 || true
-    docker run -d --name suite --restart always -v entrance:/entrance -v "$T:$T:ro" --entrypoint caddy "$2" run --config "$T/Caddyfile" > /dev/null ;;
+    docker network inspect nextcloud-aio > /dev/null 2>&1 \
+      || docker network create --opt com.docker.network.bridge.name=aps-suite nextcloud-aio > /dev/null
+    docker run -d --name suite --restart always --network nextcloud-aio --network-alias suite.test -v entrance:/entrance -v "$T:$T:ro" --entrypoint caddy "$2" run --config "$T/Caddyfile" > /dev/null ;;
   entrance) # <image> <container's name> [<docker's flags>...]
     docker run -d --name "$3" --restart always --network host --cap-add NET_ADMIN --cap-add NET_RAW -e NC_DOMAIN=suite.test \
       -v entrance:/entrance "${@:4}" "$2" > /dev/null ;;
