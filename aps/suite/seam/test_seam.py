@@ -1080,6 +1080,9 @@ class SuiteSeam(Seam):
         ):
             self.assertIn(failure, text)
             self.assertIn(f"Repair warning: {failure}", upgrade)
+        self.assertIn("El comando dijo", text)
+        self.assertNotIn("El comando dijo", upgrade)
+        self.assertNotIn("El comando dijo", self.log())
 
     def told(self, says, *options, env=None):
         """What an administrator reads of a step whose command, run with `options`, failed after it said `says`, bytes."""
