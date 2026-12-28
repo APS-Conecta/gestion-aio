@@ -5,6 +5,7 @@
 import json
 import shutil
 import sys
+import threading
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -438,6 +439,57 @@ class LastBackup(Backed):
             self.answer(CANCEL)
             self.ended("stopped")
         self.assertEqual(self.docker()["containers"], self.held["containers"])
+
+    # --- One that hangs
+
+    def test_the_person_stops_a_backup_that_hangs(self):
+        ours = ("aps-conecta-last-backup", suite.BORGBACKUP)
+        for hangs in ("run", "wait"):
+            with self.subTest(hangs=hangs):
+                self.write("calls", "")
+                waits, goes_on = threading.Event(), threading.Event()
+
+                def docker(call, *command, hangs=hangs, waits=waits, goes_on=goes_on):
+                    if command[0] == "run" and hangs == "run":
+                        waits.set()
+                        goes_on.wait(30)
+                        raise suite.Unreachable()
+                    if command[0] == "wait":
+                        waits.set()
+                        goes_on.wait(30)
+                    try:
+                        return call()
+                    finally:  # what hangs ends once its container did
+                        # that of the run is not there once Borg runs
+                        ends = {"run": "rm", "wait": "stop"}[hangs]
+                        if command[0] == ends and command[-1] in ours:
+                            goes_on.set()
+
+                self.next(ends="exited 143")
+                with self.docker_through(docker):
+                    self.start_with()
+                    self.assertTrue(waits.wait(30))
+                    self.assertTrue(self.browser.get("/api/progress")[1]["copying"])
+                    self.assertEqual(self.stop_backup(), 200)
+                    shown = self.ended("paused")
+                self.assertEqual(shown["question"]["why"], "Detuviste la copia.")
+                self.assertFalse(shown["copying"])
+                self.assertEqual(self.stop_backup(), 409)
+                stop = "docker stop --time 60 nextcloud-aio-borgbackup"
+                self.assertIn(stop, self.calls())
+                self.assertEqual(self.everything(), self.before)
+                self.answer(CANCEL)
+                self.ended("stopped")
+
+    def stop_backup(self):
+        return self.browser.request("POST", "/api/stop-backup", {})[0]
+
+    def test_aios_script_has_a_limit_that_its_container_obeys(self):
+        self.start_with()
+        self.ended()
+        [ran] = [call for call in self.calls() if call.startswith("docker run")]
+        self.assertIn("--entrypoint sh", ran)
+        self.assertIn("timeout -s KILL", ran)
 
     def test_a_database_that_does_not_come_back_is_kept_as_it_is(self):
         self.held["tables"] = "pg_dump: error"

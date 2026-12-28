@@ -101,6 +101,7 @@ class Work:
         self.safe = False  # what is kept is where the report says: nothing is removed until then
         self.returning = False
         self.question, self.answers = None, queue.SimpleQueue()  # what a pause asks
+        self.copying = False  # the last backup is under way, and the person may stop it
         self.skipped = set()  # the steps that the person went on without
         self.taken = False  # the address is not released: the person went on without it
         self.plan, self.folders, self.things = None, [], []  # what is kept, and where
@@ -263,8 +264,16 @@ class Work:
             "why": self.why,
             "steps": steps,
             "question": question,
+            "copying": self.copying,
             "log": self.log,
         }
+
+    def stop_backup(self):
+        """Whether there was a last backup to stop."""
+        if not self.copying:
+            return False
+        last_backup.stop(self)
+        return True
 
     def answer(self, given):
         """Whether the pause takes the answer: one of its buttons, by its text, and only once."""

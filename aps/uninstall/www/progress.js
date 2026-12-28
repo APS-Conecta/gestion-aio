@@ -41,6 +41,17 @@ export default async function progress({ leave, failed, show }) {
 		}
 		shown = null
 	}
+	$('stop').addEventListener('click', async () => {
+		$('stop').disabled = true
+		try {
+			await api('POST', '/api/stop-backup', {})
+		} catch (e) {
+			if (!e.answer) {
+				failed(e) // with an answer, it ended meanwhile
+			}
+		}
+		$('stop').disabled = false
+	})
 	const ask = (question) => {
 		const text = JSON.stringify(question)
 		if (text === shown) {
@@ -96,6 +107,7 @@ function fill(now) {
 	for (const lead of ['running', 'paused', 'returning']) {
 		$(lead).hidden = now.status !== lead
 	}
+	$('copying').hidden = !now.copying
 	$('record').hidden = now.status === 'paused'
 	$('steps').replaceChildren(...now.steps.map(({ label, state }) => fact({
 		label,

@@ -122,6 +122,13 @@ class Uninstall(page.Page):
                 raise Refused("La desinstalación ya no espera esa respuesta.")
         return {"ok": True}
 
+    def stop_backup(self):
+        """Ends a last backup that hangs."""
+        with self.starting:
+            if not self.work or not self.work.stop_backup():
+                raise Refused("Ya no hay una copia en curso.")
+        return {"ok": True}
+
     def progress(self):
         if not self.work:
             raise Refused("La desinstalación no ha empezado.")
@@ -142,6 +149,7 @@ class Uninstall(page.Page):
         ("GET", "/api/review"): lambda self, _: review.facts(self.kept),
         ("POST", "/api/uninstall"): start,
         ("POST", "/api/answer"): answer,
+        ("POST", "/api/stop-backup"): lambda self, _: self.stop_backup(),
         ("GET", "/api/progress"): lambda self, _: self.progress(),
         ("GET", "/api/report"): lambda self, _: self.report(),
         ("POST", "/api/leave"): lambda self, _: self.leave(),

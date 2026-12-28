@@ -48,6 +48,7 @@ HELPERS = (
     "aps-conecta-returning",
     "aps-conecta-release-before",
     "aps-conecta-copies",
+    "aps-conecta-last-backup",
 )
 # What the suite never switches on, and AIO can (community-containers).
 COMMUNITY = (

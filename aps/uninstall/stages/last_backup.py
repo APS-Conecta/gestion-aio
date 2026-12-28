@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """Makes one last backup, when the person asked for it, with the suite closed and before anything else. AIO's own
 CreateBackup.php makes it, in a container of its own from the mastercontainer's image: the mastercontainer has the suite's
-turn or, from a release without one, is stopped, so that its night does not start. When it fails, the uninstall waits for
-the person."""
+turn or, from a release without one, is stopped, so that its night does not start. A backup takes the hours it takes: no
+time limit ends one, and the person may stop one that hangs. When it fails, the uninstall waits for the person."""
 
 import contextlib
 import os
@@ -16,19 +16,23 @@ import front
 import keep
 import machine
 import suite
+from borg import LIMITED
 
 from .close import DATABASE, SECONDS
 
 NAME = "Hacer la última copia"
 GO_ON = "Seguir sin la última copia"
 CREATE = "/var/www/docker-aio/php/src/Cron/CreateBackup.php"
+MAKER = "aps-conecta-last-backup"  # the container that runs it
 SOCKET = "/var/run/docker.sock"
 ANSWERS = 300  # seconds the database may take to answer once it starts again
+STOPPING = 60  # and Borg to end once it is told to, which frees its repository
 LOOK = 2  # seconds between two questions to it
 NEVER_RAN = (
     "La copia no llegó a empezar. Revisa el registro con: journalctl -u aps-uninstall"
 )
 FAILED = f"La copia terminó con un error. Revisa su registro en el servidor con: sudo docker logs {suite.BORGBACKUP}"
+STOPPED = "Detuviste la copia."
 FULL = "No hay espacio suficiente para la copia. Libera espacio donde se guardan las copias."
 UNWRITABLE = "No se pudo escribir en {}, donde se guardan las copias. Revisa su disco y sus permisos."
 # What Borg says when there is no room and when the destination, as its container sees it, takes no file.
@@ -61,16 +65,16 @@ def borg():
 
 def create():
     """AIO stops the database, which leaves its export for the backup, and starts the backup container. Within the
-    container `timeout` ends a download that hangs."""
+    container a time limit ends a download that hangs."""
     image = machine.docker(
         "inspect", "--format", "{{.Image}}", suite.MASTERCONTAINER
     ).strip()
     group = str(os.stat(SOCKET).st_gid)  # AIO's web user reaches Docker through it
     machine.docker(
-        *("run", "--rm", "--pull", "never", "--no-healthcheck"),
+        *("run", "--rm", "--name", MAKER, "--pull", "never", "--no-healthcheck"),
         *("--volumes-from", suite.MASTERCONTAINER),
         *("--user", "www-data", "--group-add", group),
-        *("--entrypoint", "timeout", image, str(2 * SECONDS), "php", CREATE),
+        *("--entrypoint", "sh", image, "-c", LIMITED, str(2 * SECONDS), "php", CREATE),
         timeout=None,
     )
 
@@ -81,6 +85,16 @@ def missing(place, remote, count):
     if not remote and not os.path.isdir(place):
         raise machine.Stop(keep.GONE.format(place, "las copias de seguridad"))
     keep.check_there(place, count)
+
+
+def stop(work):
+    """Ends the backup under way, for the person who asked for it: the step then waits for what else they say."""
+    work.copying = False
+    # AIO's script is there only at the start
+    with contextlib.suppress(suite.Unreachable):
+        machine.docker("rm", "--force", MAKER)
+    with contextlib.suppress(suite.Unreachable):
+        machine.docker("stop", "--time", str(STOPPING), suite.BORGBACKUP)
 
 
 def why(ran, place, remote):
@@ -137,16 +151,21 @@ def back_up(work):
     missing(place, remote, count)
     work.say("Haciendo la última copia de seguridad.")
     take_back, earlier = marks(), borg()
+    work.copying = True
     try:
         with contextlib.suppress(suite.Unreachable):  # the journal has what it said
             create()
         front.stay(work)
         ran = borg()
+        if not work.copying:
+            raise machine.Stop(STOPPED)
         if ran in ("", earlier):
             raise machine.Stop(NEVER_RAN)
         machine.docker("wait", ran, timeout=None)  # hours, with many files
         state = "{{.State.Status}} {{.State.ExitCode}}"
         ended = machine.docker("inspect", "--format", state, ran).strip()
+        if not work.copying:
+            raise machine.Stop(STOPPED)
         if ended.startswith("created"):
             raise machine.Stop(NEVER_RAN)
         if ended != "exited 0":
@@ -156,6 +175,7 @@ def back_up(work):
         take_back()
         raise
     finally:
+        work.copying = False
         open_database()
     work.say("La última copia terminó sin errores.")
 
