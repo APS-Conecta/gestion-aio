@@ -28,7 +28,9 @@ left where the suite kept it would be taken up by the next installation, or refu
   something of their own goes only when it is empty, and so does the `aps-conecta/copias` folder on each disk mounted
   under `/mnt/aps-conecta`, worked out from the mounts and not listed, with those that `disco` numbers beside it.
 - What is kept is moved, never copied, before the first deletion, to `aps-conecta/conservado-<date>-<centre>` at the
-  root of the filesystem that holds it, or under `/srv` when that is the system's own. The backup and the suite's
+  root of the filesystem that holds it, or under `/srv` when that is the system's own. Where that `aps-conecta` is a folder
+  that the uninstall removes, as on a disk mounted at `/opt` or `/var/lib`, it goes to `aps-conecta-conservado` beside it:
+  `place_for` in `aps/uninstall/machine.py` asks it of every folder in the lists. The backup and the suite's
   disks use none of those paths, and the wizard only reads the backups there, to restore one. If the move is not possible,
   nothing is deleted and what was changed goes back; only a centre's name that was released stays so, which is why the
   move is checked before it is.

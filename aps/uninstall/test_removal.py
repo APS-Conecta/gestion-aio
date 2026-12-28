@@ -712,7 +712,11 @@ class Uninstalls(Removal):
         self.remove()
         kept = self.disk / FOLDER
         self.assertEqual((kept / "clave-de-las-copias.txt").read_text(), f"{KEY}\n")
-        self.assertIn(REMOTE, (kept / "LEEME.txt").read_text())
+        note = (kept / "LEEME.txt").read_text()
+        self.assertIn(REMOTE, note)
+        # the wizard finds none of these by itself
+        self.assertIn("indica la carpeta de las copias y su clave", note)
+        self.assertNotIn("Si llevas el disco", note)
 
     def test_backups_here_and_on_another_computer_each_have_their_key(self):
         self.configure(borg_backup_host_location="", borg_remote_repo=REMOTE)
@@ -739,6 +743,7 @@ class Uninstalls(Removal):
         self.assertIn("- Otras copias de seguridad: copias\n", report)
         self.assertNotIn("- Copias de seguridad", report)
         self.assertIn(f"Siguen en {REMOTE}", report)
+        self.assertIn("indica la carpeta de las copias y su clave", report)
 
     def test_two_repositories_on_one_disk_are_both_kept(self):
         disk = self.staffs_disk()

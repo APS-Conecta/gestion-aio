@@ -53,13 +53,22 @@ AWAY = (
 )
 PACKAGES = "Otros programas que agregó la instalación"
 RESTART = "Al reiniciar el servidor se va también lo que Docker dejó en la red."
-RETURN = "Ejecuta el comando de instalación, elige «Restaurar una copia» e indica la carpeta de las copias y su clave."
+RETURN = (
+    "Ejecuta el comando de instalación y elige «Restaurar una copia»: el asistente muestra las copias que conservaste y "
+    "toma su clave de la misma carpeta."
+)
+RETURN_REMOTE = "Ejecuta el comando de instalación, elige «Restaurar una copia» e indica la carpeta de las copias y su clave."
 FROM_NOTHING = "Ejecuta el comando de instalación: empieza de cero."
 RUN_AGAIN = "Esta página se cierra sola en 30 minutos. Después, vuelve a ejecutar el comando de desinstalación para terminar."
 FREE_FIRST = "Antes, pide a APS Conecta que libere la dirección."
+MOUNT_FIRST = "Si llevas el disco a otro servidor, móntalo ahí antes: el asistente solo busca copias en discos montados."
 PRIVATE = (
     "Son datos del centro y pueden incluir datos de pacientes. Para leerlos hace falta entrar a este servidor como "
     "administrador."
+)
+READ_ONLY = (
+    "Ninguna instalación de la suite cambia esta carpeta: solo la lee, si restauras una copia. Guárdala el tiempo que la "
+    "ley pida al centro."
 )
 WHAT = {
     "archivos": (
@@ -98,10 +107,12 @@ def what(path, zone):
 
 def how(work):
     """How to have the suite here once more."""
-    copies = work.plan and (work.plan.backups or work.plan.remote)
-    return " ".join(
-        [*([FREE_FIRST] if work.taken else []), RETURN if copies else FROM_NOTHING]
-    )
+    told = FROM_NOTHING
+    if work.plan and work.plan.remote:
+        told = RETURN_REMOTE
+    elif work.plan and work.plan.backups:
+        told = RETURN
+    return " ".join([*([FREE_FIRST] if work.taken else []), told])
 
 
 def note(work, folder):
@@ -125,10 +136,11 @@ def note(work, folder):
             *lines,
             "",
             PRIVATE,
-            "Ninguna instalación de la suite usa ni cambia esta carpeta. Guárdala el tiempo que la ley pida al centro.",
+            READ_ONLY,
             "",
             "Para volver a usar la suite:",
             how(work),
+            *([MOUNT_FIRST] if folder / "copias" in held else []),
             "",
         ]
     )

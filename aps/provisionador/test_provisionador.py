@@ -2361,20 +2361,25 @@ class StepRunner(InstallTest):
 
     def test_the_suite_steps_that_fail_are_all_named_with_their_reasons(self):
         self.claim()
-        self.suite.failed_steps = [
-            "El paso «0003-menu» falló: Sin arreglo.",
-            "El paso «0008-security» falló: RuntimeException.",
-        ]
+        digest = "El paso «0020-weekly-digest» falló: Nextcloud no pudo completar «occ ia:bulletin:preset»."
+        security = "El paso «0008-security» falló: RuntimeException."
+        said = "El comando dijo: «Protocolos y normativa» no la puede abrir: Rosa Quilaleo."
+        self.suite.failed_steps = [f"{digest} {said}", security]
         self.install()
         install = self.until("failed")
         self.assertEqual({"Pasos de la suite"}, self.named(install, "failed"))
         self.assertEqual(
-            "El paso «0003-menu» falló: Sin arreglo. "
-            "El paso «0008-security» falló: RuntimeException. "
+            f"{digest} {said} {security} "
             "Nextcloud no pudo completar «occ aps_suite:steps». Presiona «Reintentar»; si vuelve a ocurrir, "
             "contacta a APS Conecta.",
             self.steps(install)["Pasos de la suite"][1],
         )
+        log = "\n".join(self.texts(install))
+        self.assertIn(
+            f"Paso «Pasos de la suite»: no se completó. {digest} {security} ", log
+        )
+        self.assertNotIn("El comando dijo", log)
+        self.assertNotIn("Rosa Quilaleo", log)
         self.suite.failed_steps = []
         self.install()
         self.assertEqual(
