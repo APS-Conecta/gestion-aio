@@ -326,6 +326,155 @@ def firewalls():
             time.sleep(8)
 
 
+VISITORS = ((V4, "192.168.77.1"), (V4, "192.168.77.2"), (V6, "fd77::1"), (V6, "fd77::2"))
+FIRST, SECOND, SECOND6 = "192.168.77.1", "192.168.77.2/31", "fd77::2/127"  # one address, and two networks without it
+
+
+def by_hand(*rules):
+    return "nft -f - << 'NFT'\nadd table inet machine\ndelete table inet machine\ntable inet machine {\n chain input {\n" \
+        " type filter hook input priority filter; policy accept;\n ct state established,related accept\n" + "".join(f" {rule}\n" for rule in rules) + " }\n}\nNFT"
+
+
+# What an administrator does one after another, and what each step leaves open is not written here: it is asked for.
+STEPS = {
+    "ufw": (
+        ("SSH only", "command -v ufw > /dev/null || apt-get -qq install -y ufw > /dev/null; ufw --force reset; ufw allow 22/tcp; ufw --force enable"),
+        ("443 opened", "ufw allow 443"),
+        ("443 closed again", "ufw delete allow 443"),
+        ("443 from closed to one address", f"ufw allow proto tcp from {FIRST} to any port 443; ufw allow proto tcp from fd77::1 to any port 443"),
+        ("both opened", "ufw allow 80; ufw allow 443"),
+        ("both from open to one address", f"ufw allow proto tcp from {FIRST} to any port 80; ufw delete allow 80; ufw delete allow 443"),
+        ("443 to a network instead", f"ufw allow proto tcp from {SECOND} to any port 443; ufw allow proto tcp from {SECOND6} to any port 443; ufw delete allow proto tcp from {FIRST} to any port 443; ufw delete allow proto tcp from fd77::1 to any port 443"),
+        ("both to the network card alone", "ufw allow in on $card to any port 443; ufw allow in on $card to any port 80"),
+        ("one visitor banned, as fail2ban does", "iptables -I INPUT -s 192.168.77.2 -p tcp -m multiport --dports 80,443 -j REJECT; ip6tables -I INPUT -s fd77::2 -p tcp -m multiport --dports 80,443 -j REJECT"),
+        ("the ban lifted, and reloaded", "iptables -D INPUT -s 192.168.77.2 -p tcp -m multiport --dports 80,443 -j REJECT; ip6tables -D INPUT -s fd77::2 -p tcp -m multiport --dports 80,443 -j REJECT; ufw reload"),
+    ),
+    "firewalld": (
+        ("no web", "command -v firewall-cmd > /dev/null || dnf -q -y install firewalld; systemctl is-active -q firewalld || { systemctl enable --now firewalld; systemctl restart docker; sleep 8; }; "
+                   "firewall-cmd --permanent --remove-service=http --remove-service=https; firewall-cmd --reload"),
+        ("443 opened", "firewall-cmd --add-service=https"),
+        ("443 closed again", "firewall-cmd --remove-service=https"),
+        ("443 from closed to one address", f"firewall-cmd --add-rich-rule='rule family=ipv4 source address={FIRST} service name=https accept'"),
+        ("both opened", "firewall-cmd --add-service=http --add-service=https"),
+        ("both from open to one address", "firewall-cmd --remove-service=http --remove-service=https"),
+        ("a network in a zone that opens all", f"firewall-cmd --zone=trusted --add-source={SECOND}"),
+        ("the network card in a zone that opens 443", "firewall-cmd --zone=dmz --add-service=https; firewall-cmd --zone=dmz --change-interface=$card"),
+        ("reloaded", "firewall-cmd --zone=public --change-interface=$card; firewall-cmd --reload"),
+    ),
+    "nftables by hand": (
+        ("both closed", "command -v nft > /dev/null || apt-get -qq install -y nftables > /dev/null || dnf -q -y install nftables; " + by_hand("tcp dport { 80, 443 } drop")),
+        ("443 opened", by_hand("tcp dport 80 drop")),
+        ("both closed again, with a refusal", by_hand("tcp dport { 80, 443 } reject with tcp reset")),
+        ("443 from closed to one address", by_hand(f"tcp dport 443 ip saddr {FIRST} accept", "tcp dport { 80, 443 } drop")),
+        ("both opened", by_hand()),
+        ("both from open to one address", by_hand(f"tcp dport {{ 80, 443 }} ip saddr != {FIRST} drop", "tcp dport { 80, 443 } ip6 saddr != fd77::1 drop")),
+    ),
+}
+
+
+def doors(timeout):
+    """Whom the other program answers: each visitor on 443 and 80, by its name and by the server's address."""
+    asked = [(server, source, port, name) for server, source in VISITORS for port in (443, 80) for name in ("other.test", server)]
+    with concurrent.futures.ThreadPoolExecutor(len(asked)) as pool:
+        answers = list(pool.map(lambda one: attempt(one[3], one[0], one[1], one[2], timeout=timeout), asked))
+    return {one: other(answer) for one, answer in zip(asked, answers)}
+
+
+def opened(truth):
+    return " ".join(f"{source}:{port}" for (server, source, port, name), yes in truth.items() if yes and name == "other.test") or "nobody"
+
+
+class Visits:
+    """The other program asked by each visitor on each port without pause, against what the firewall alone does."""
+
+    def __init__(self):
+        self.streams = {(server, source, port, "other.test"): Unpaused("other.test", other, every=0.25, server=server, source=source, port=port, timeout=8)
+                        for server, source in VISITORS for port in (443, 80)}
+        self.refused, self.passed, self.judged, self.noticed = [], [], 0, 0
+
+    def judge(self, what, before, after, began, ended):
+        """`began` and `ended`: of the firewall's change. While it changes, only an answer that both sides give is judged."""
+        for one, stream in self.streams.items():
+            for asked, done, answer in list(stream.asked):
+                if asked >= ended:
+                    wanted = after[one]
+                elif done <= began or before[one] == after[one]:
+                    wanted = before[one]
+                else:
+                    continue
+                self.judged += 1
+                if other(answer) != wanted:
+                    (self.refused if wanted else self.passed).append(f"{what}, {one[1]}:{one[2]}, asked {asked - ended:+.2f} s from the change's end: {answer}")
+                    self.noticed = max(self.noticed, asked - ended)
+            stream.asked.clear()
+
+    def stop(self):
+        for stream in self.streams.values():
+            stream.stop()
+
+
+def hidden():
+    """A program that the firewall hides stays hidden, and one that it lets through is never refused."""
+    for program in ("Nginx", "Nginx published by Docker"):
+        if "Docker" in program:
+            do("other-container")
+        for kind in ("firewalld",) if system == "almalinux-9" else ("ufw",):
+            compare(program, kind)
+        compare(program, "nftables by hand")
+    machine("sudo docker rm -f other; sudo systemctl enable --now nginx", check=False)
+
+
+def compare(program, kind):
+    act = lambda command: machine("sudo bash -s", "card=$(ip -o -4 route show default | sed -n '1s/.* dev \\([^ ]*\\).*/\\1/p')\n" + command, check=False)
+    machine("sudo docker rm -f -v entrance > /dev/null; sleep 3", check=False)
+    truths = []
+    for what, command in STEPS[kind]:
+        act(command)
+        time.sleep(1)
+        truths.append(doors(4))
+        print(f"{program}, {kind}, {what}, without the Entrance: {opened(truths[-1])}", flush=True)
+    act(STEPS[kind][0][1])
+    entrance_up()
+    stray = subprocess.Popen(["sudo", "tcpdump", "-nli", "aps0", "(icmp[0] == 3) or (icmp6 and ip6[40] == 1)"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+    visits, before = Visits(), truths[0]
+    for (what, command), truth in zip(STEPS[kind], truths):
+        began = time.time()
+        if truth is not truths[0]:
+            act(command)
+        ended = time.time()
+        time.sleep(4)
+        found = doors(8)
+        wrong = [f"{one[3]}:{one[2]} from {one[1]}: {'let through' if found[one] else 'refused'}" for one in truth if found[one] != truth[one]]
+        suites = [attempt("suite.test", server, source, port) for server, source in VISITORS for port in (443, 80)]
+        good = all(suite(answer) or "301" in answer for answer in suites)
+        result(not wrong and good, f"{program}, {kind}, {what}: as without the Entrance", f"open to {opened(truth)}; the suite answers {'all' if good else suites}; {wrong or 'no difference'}")
+        time.sleep(6)
+        visits.judge(what, before, truth, began, ended)
+        before = truth
+        if "to one address" in what:
+            began = time.time()
+            machine("sudo docker rename entrance entrance-old")
+            entrance_up()
+            machine("sudo docker update --restart no entrance-old")
+            machine("sudo docker stop -t 20 entrance-old; sudo docker rm -f entrance-old")
+            machine("sudo docker stop -t 20 entrance; sudo docker rm -f entrance")
+            time.sleep(2)
+            entrance_up()
+            time.sleep(8)
+            visits.judge(f"{what}, a new version, a removal and a new start", truth, truth, began, time.time())
+    inner = [machine(f"{where} curl -sk --max-time 8 --resolve other.test:443:{V4} https://other.test/ || echo nothing", check=False) for where in ("", "sudo docker run --rm --entrypoint curl curlimages/curl:8.17.0")]
+    result(all(map(other, inner)), f"{program}, {kind}: callers inside the server", str(inner))
+    visits.stop()
+    subprocess.run(["sudo", "pkill", "-P", str(stray.pid)], check=False)
+    told = stray.communicate(timeout=20)[0].splitlines()
+    result(not visits.refused, f"{program}, {kind}: visitors that the firewall lets through and the Entrance refused", f"{len(visits.refused)} of {visits.judged} questions judged; {visits.refused[:6]}")
+    result(not visits.passed, f"{program}, {kind}: visitors that the firewall stops and the Entrance let through", f"{len(visits.passed)} of {visits.judged}; {visits.passed[:6]}")
+    result(None, f"{program}, {kind}: the last wrong answer was asked for", f"{visits.noticed:.2f} s after a change ended")
+    result(None, f"{program}, {kind}: refusals by ICMP seen on the network", f"{len(told)}; {told[:2]}")
+    print(machine("sudo docker logs entrance 2>&1 | grep -v ' to ' | tail -5"))
+    act({"ufw": "ufw --force disable", "firewalld": "systemctl disable --now firewalld; systemctl restart docker; sleep 8", "nftables by hand": "nft delete table inet machine"}[kind])
+
+
 def reloads():
     machine("sudo docker exec entrance nft flush ruleset")
     time.sleep(2)
@@ -381,7 +530,7 @@ print(do(f"docker {docker}"))
 do("other-host")
 do(f"suite {CADDY}")
 time.sleep(3)
-for one in (names, inside_the_server, odd_visitors, suite_down, new_version, removed, crashes, freezes, busy, container_and_h3, reloads, speed, one_address, own_nft, firewalls):
+for one in (names, inside_the_server, odd_visitors, suite_down, new_version, removed, crashes, freezes, busy, container_and_h3, reloads, speed, one_address, own_nft, firewalls, hidden):
     part(one)
 version = machine("docker --version; uname -r; sudo iptables --version", check=False).replace("\n", "; ")
 result(None, "versions", version)
