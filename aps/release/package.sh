@@ -3,8 +3,8 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Assembles a release's assets in <out-dir>:
 #   gestion-aio-<tag>.tar.gz          the bundle: VERSION, images.lock (every image the release runs, by digest),
-#                                     services.json, the mastercontainer's start, the bootstrap's committed copy (the
-#                                     Provisionador reads the disk floors there and won't start without it), the
+#                                     services.json, the mastercontainer's start, the pin file, the bootstrap's committed
+#                                     copy (the Provisionador reads the disk floors there and won't start without it), the
 #                                     Provisionador, the fixed groups it reads (the Suite app's), the DEIS register, the
 #                                     brand and the uninstall;
 #                                     a test build's also trusted-cacerts/, Let's Encrypt's staging roots, one per file
@@ -48,7 +48,7 @@ jq -n --arg url "$url" --arg suffix "$suffix" --arg acme_ca "$acme_ca" --argjson
 mkdir -p "$out"
 tar --sort=name --owner=0 --group=0 --numeric-owner --mtime=@0 --exclude='test_*.py' --exclude=uninstall/mockup -czf "$out/$bundle" \
   -C "$stage" VERSION images.lock services.json "${trusted[@]}" \
-  -C "$PWD/aps" bootstrap/install.sh bootstrap/mastercontainer.sh command/launcher.sh provisionador deis brand uninstall \
+  -C "$PWD/aps" bootstrap/install.sh bootstrap/mastercontainer.sh command/launcher.sh pins.json provisionador deis brand uninstall \
   suite/appinfo/info.xml suite/lib/groups.json suite/lib/folders.json
 sha="$(sha256sum "$out/$bundle" | cut -d ' ' -f 1)"
 if aps/uninstall/offered.sh "$tag"; then uninstall=yes; else uninstall=no; fi

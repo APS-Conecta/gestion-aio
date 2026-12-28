@@ -1,10 +1,10 @@
 # SPDX-FileCopyrightText: 2026 APS Conecta
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""The suite's apps, as the Suite manifest (apps.json) lists them: every default app, and the optional apps the operator
+"""The suite's apps, as the pin file (aps/pins.json) lists them: every default app, and the optional apps the operator
 ticked on «Revisar». The suite app installs them, as the first of its steps («Pasos de la suite», steps/suite_steps.py),
 updates the store's every night and installs, that night, a default app a release adds. The apps of the components (Talk,
 Euro-Office, the antivirus, full-text search) are AIO's, which installs them with each component's switch, but for
-full-text search's files provider and Euro-Office's connector: the manifest's forks replace AIO's store copies
+full-text search's files provider and Euro-Office's connector: the pin file's forks replace AIO's store copies
 (aps/keep-list.txt says why).
 """
 
@@ -13,18 +13,20 @@ from pathlib import Path
 
 from suite import Unreachable
 
-MANIFEST = json.loads(
-    (Path(__file__).resolve().parent / "apps.json").read_text(encoding="utf-8")
+PINNED = json.loads(
+    (Path(__file__).resolve().parents[1] / "pins.json").read_text(encoding="utf-8")
 )
-OPTIONAL = {app["id"] for app in MANIFEST if app.get("optional")}
+IA = next(app for app in PINNED if app.get("ai"))  # its own step installs it
+APPS = [app for app in PINNED if app is not IA]
+OPTIONAL = {app["id"] for app in APPS if app.get("optional")}
 FAILED = "«{}»: {}"  # an app's name and why it did not install
 
 
 def chosen(context):
-    """Every default app and the optional ones the operator ticked, in the manifest's order."""
+    """Every default app and the optional ones the operator ticked, in the pin file's order."""
     return [
         app
-        for app in MANIFEST
+        for app in APPS
         if app["id"] not in OPTIONAL or app["id"] in context.optional
     ]
 
@@ -40,8 +42,8 @@ def enabled(suite):
 
 
 def ensure(context, *wanted):
-    """For «IA», which an operator may turn on once the suite app's steps ran: these apps, each by its record as the
-    manifest would list it, enabled if they are off; the «name»: reason of each that failed, while every other goes on."""
+    """For «IA», which an operator may turn on once the suite app's steps ran: these apps, each as the pin
+    file lists an app, enabled if they are off; the «name»: reason of each that failed, while every other goes on."""
     on, reasons = enabled(context.suite), []
     for app in wanted:
         try:

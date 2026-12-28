@@ -47,13 +47,14 @@ class NightCheckSeam(seam.ThemedSeam):
             f"chown www-data custom_apps && rm -rf custom_apps/{CALENDAR} custom_apps/{OFFICE} custom_apps/{CHOSEN}"
             f" {seam.OUR_APPS_FOLDER} /tmp/aps-*"
         )
-        manifest = [
+        pins = [
             {"id": CALENDAR, "name": "Calendario", "source": "store"},
             {"id": OFFICE, "name": "Euro-Office", "source": "fork"},
             {"id": CHOSEN, "name": "Propia", "source": "own", "optional": True},
             {"id": "otra", "name": "Otra", "source": "own", "optional": True},
+            {"id": "ia", "name": "IA", "source": "own", "ai": True},
         ]
-        (self.app / seam.APP / seam.MANIFEST).write_text(json.dumps(manifest))
+        (self.app / seam.APP / seam.PIN_FILE).write_text(json.dumps(pins))
         for app in (CALENDAR, OFFICE, CHOSEN):
             self.place_code(app, "custom_apps")
             self.occ("app:enable", app)
@@ -144,13 +145,13 @@ class NightCheckSeam(seam.ThemedSeam):
         self.assert_one("No se pudo revisar", self.morning(containers=None))
 
     def test_a_check_that_breaks_is_told_and_the_others_go_on(self):
-        manifest = self.app / seam.APP / seam.MANIFEST
-        apps = manifest.read_text()
-        manifest.write_text("{")
+        pins = self.app / seam.APP / seam.PIN_FILE
+        apps = pins.read_text()
+        pins.write_text("{")
         said = " ".join(subject for subject, _ in self.morning("behind"))
         self.assertIn("una de las revisiones falló", said)
         self.assertIn(UPDATE, said)
-        manifest.write_text(apps)
+        pins.write_text(apps)
         self.assertEqual([], self.morning())
 
     def test_an_app_an_administrator_turned_off_is_healthy_until_it_is_on_again(self):

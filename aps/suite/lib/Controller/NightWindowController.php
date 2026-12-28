@@ -57,7 +57,7 @@ class NightWindowController extends OCSController {
 		} catch (\Throwable) {
 			return new DataResponse(['message' => 'No se pudo cambiar la configuración de AIO.'], Http::STATUS_BAD_GATEWAY);
 		}
-		// The «IA» contract holds the time AIO holds (aps/provisionador/steps/local_ai.py), also while «IA» is off.
+		// The «IA» contract holds the time AIO holds (../LocalAi.php), also while «IA» is off.
 		if ($this->appConfig->hasKey('ia', 'installed_version')) {
 			$this->appConfig->setValueString('ia', 'backup_time', $time);
 		}
