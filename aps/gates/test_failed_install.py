@@ -8,6 +8,7 @@ Each of its calls can fail before or after its work, or have the person's Ctrl-C
 
 import concurrent.futures
 import hashlib
+import json
 import os
 import re
 import shutil
@@ -22,6 +23,8 @@ APS = Path(__file__).resolve().parents[1]
 TAG = "v1.0.1"
 MASTER = "ghcr.io/aps-conecta/gestion-mastercontainer"
 PINNED = f"{MASTER}@sha256:{'a' * 64}"
+ENTRANCE = f"ghcr.io/aps-conecta/gestion-entrance@sha256:{'b' * 64}"
+TRIAL = "docker run --name aps-conecta-entrance-trial"
 AS_IT_WAS = "El servidor quedó como estaba."
 LINK = "https://192.0.2.1:8081/#one-time"
 # the folders of the server that the scripts name, each of them in the stand-in's own
@@ -30,7 +33,7 @@ ROOTS = ("/etc/", "/opt/", "/run/", "/usr/local/", "/var/lib/")
 STEPS = ("curl", "install", "mv", "tar")
 FAKES = (
     *("apt-get", "df", "docker", "dpkg-query", "ctr", "getent", "groupdel", "id"),
-    *("ip", "openssl", "python3", "qrencode", "systemctl"),
+    *("ip", "logger", "openssl", "python3", "qrencode", "ss", "systemctl"),
 )
 BRINGS = {
     "docker-ce": ["iptables", "containerd.io", "docker-ce-cli", "docker-ce"],
@@ -54,6 +57,11 @@ at, how = os.environ.get("AT"), os.environ.get("HOW")
 hit = at == str(count)
 if hit and how == "before" or line == os.environ.get("FAILS"):
     sys.exit(1)
+trial = "/bootstrap/entrance_trial.py" in line and args[-1] != "clear"
+if trial:  # what it writes in the kernel stays when it is killed
+    (ROOT / "network-rules").touch()
+    (ROOT / "docker/container").mkdir(exist_ok=True)
+    (ROOT / "docker/container" / args[args.index("--name") + 1]).touch()
 if hit and how in ("INT", "HUP"):
     os.killpg(0, {"HUP": 1, "INT": 2}[how])
 
@@ -157,6 +165,15 @@ if name == "docker":
     if what == "tag":
         docker_has("image", args[-1]).touch()
         end()
+    if trial:
+        if not hit:
+            (ROOT / "network-rules").unlink()
+        end(1 if "REFUSED" in os.environ else 0, os.environ.get("REFUSED", os.environ.get("HELD", "")))
+    if "entrance_trial.py" in line:
+        (ROOT / "network-rules").unlink(missing_ok=True)
+        end()
+    if what == "stop":
+        end()
     if what == "run":
         docker_has("container", last_of("--name")[0]).touch()
         for volume in last_of("--volume"):
@@ -170,6 +187,9 @@ if name == "docker":
     if what == "rm":
         docker_has("container", args[-1]).unlink(missing_ok=True)
         end()
+    if how_to == "ls" and "--filter" in args and "publish=" in line:
+        port = line.split("publish=")[1].split("/")[0]
+        end(said=os.environ.get("CONTAINER_" + port, ""))
     if how_to == "ls":
         end(said="\n".join(f"{what} {one}" for one in held(what)))
     if how_to == "inspect":
@@ -181,7 +201,9 @@ if name == "docker":
             end(1)
         found.unlink()
         end()
-if name in ("openssl", "qrencode"):
+if name == "ss":
+    end(said=os.environ.get("PROGRAM_" + line.split(":")[-1], ""))
+if name in ("logger", "openssl", "qrencode"):
     end()
 sys.exit(f"fake: unexpected call: {line}")
 """
@@ -244,7 +266,7 @@ class Server:
         bundle = self.dir / "bundle"
         for name, text in {
             "VERSION": f"{TAG}\n",
-            "images.lock": f"{PINNED}\n",
+            "images.lock": f"{PINNED}\n{ENTRANCE}\n",
             "bootstrap/mastercontainer.sh": self.script("bootstrap/mastercontainer.sh"),
             "uninstall/packages.sh": self.script("uninstall/packages.sh"),
             "command/launcher.sh": "",
@@ -385,7 +407,8 @@ class FailedInstall(unittest.TestCase):
 
     def test_whichever_call_fails_a_server_without_docker_is_as_it_was(self):
         _calls, stopped = self.at_each_call(("before", "after"))
-        for step in ("docker pull", "docker run", "systemctl enable --now", "tar"):
+        steps = ("docker pull", "docker run", TRIAL, "systemctl enable --now", "tar")
+        for step in steps:
             self.assertTrue(any(c.startswith(step) for c in stopped), step)
 
     def test_whichever_call_is_cut_a_server_without_docker_is_as_it_was(self):
@@ -499,6 +522,98 @@ class FailedInstall(unittest.TestCase):
         self.assertIn("Docker no responde", out)
         self.assertTrue(out.rstrip().endswith("\n" + AS_IT_WAS), out)
         self.assertFalse([c for c in calls if c.startswith("docker pull")])
+
+    def test_a_trial_that_fails_is_a_refusal_with_its_reason_and_downloads_no_suite(
+        self,
+    ):
+        """On a server that has Docker and on one where the install brought it."""
+        for why, told in (
+            ("el firewall de este servidor lo impide", None),
+            ("", "la prueba de la puerta de entrada de la suite no terminó"),
+        ):
+            for packages in ((), ("docker-ce",)):
+                with self.subTest(why=why, packages=packages):
+                    server = self.server(packages=packages)
+                    before = server.look()
+                    code, out, calls = server.install(REFUSED=why)
+                    self.assertEqual((code, server.look()), (1, before), out)
+                    self.assertIn(f"No se puede instalar aquí: {told or why}.\n", out)
+                    self.assertTrue(out.rstrip().endswith("\n" + AS_IT_WAS), out)
+                    self.assertEqual(
+                        [c for c in calls if c.startswith("docker pull")],
+                        [f"docker pull --quiet {ENTRANCE}"],
+                    )
+                    self.assertFalse([c for c in calls if "qrencode" in c])
+
+    def test_the_trial_has_the_powers_that_aio_gives_the_entrance_and_no_other(self):
+        services = json.loads(
+            (APS.parent / "community-containers/caddy/caddy.json").read_text()
+        )["aio_services_v1"]
+        [entrance] = [s for s in services if s["image"] == ENTRANCE.split("@")[0]]
+        given = [f"--cap-add {power}" for power in entrance["cap_add"]]
+        [tried] = [c for c in self.server().install()[2] if c.startswith(TRIAL)]
+        flags = tried.removeprefix(TRIAL).split(" --volume ")[0]
+        self.assertEqual(flags, " ".join([" --network host", *given]))
+
+    def test_the_ports_that_are_shared_are_told_with_the_name_of_who_has_them(self):
+        """Before the suite's downloads. What `ss` prints is Debian 12's own, with the addresses that count."""
+
+        def ss(program, where="0.0.0.0"):
+            users = f'users:(("{program}",pid=812,fd=6),("{program}",pid=811,fd=6))'
+            return f"LISTEN 0      511    {where}:443        0.0.0.0:*    {users}\n"
+
+        shares = "La suite {} comparte y {} sigue igual."
+        one, two = "Este servidor ya usa el puerto ", "Este servidor ya usa los puertos "
+        nginx, unknown = ss("nginx"), shares.format("lo", "ese programa")
+        for held, env, told in (
+            ("", {"PROGRAM_443": nginx}, None),
+            (
+                "443",
+                {"PROGRAM_443": ss("cupsd", "127.0.0.1") + nginx},
+                one + "443 con Nginx. " + shares.format("lo", "Nginx"),
+            ),
+            (
+                "80",
+                {"CONTAINER_80": "web-1\nweb-2", "PROGRAM_80": ss("docker-proxy")},
+                one + "80 con web-1. " + shares.format("lo", "web-1"),
+            ),
+            (
+                "80 443",
+                {"PROGRAM_80": nginx, "PROGRAM_443": nginx},
+                two + "80 y 443 con Nginx. " + shares.format("los", "Nginx"),
+            ),
+            (
+                "80 443",
+                {"PROGRAM_80": nginx, "CONTAINER_443": "traefik"},
+                one
+                + "80 con Nginx y el 443 con traefik. La suite los comparte y ambos siguen igual.",
+            ),
+            ("443", {}, one + "443 con otro programa. " + unknown),
+            (
+                "443",
+                {"PROGRAM_443": ss("docker-proxy")},
+                one + "443 con otro programa. " + unknown,
+            ),
+            (
+                "443",
+                {"PROGRAM_443": ss("\x1b[31mred")},
+                one + "443 con otro programa. " + unknown,
+            ),
+            (
+                "80 443",
+                {"PROGRAM_80": nginx},
+                one
+                + "80 con Nginx y el 443 con otro programa. La suite los comparte y ambos siguen igual.",
+            ),
+        ):
+            with self.subTest(held=held, env=env):
+                code, out, _ = self.server().install(HELD=held, **env)
+                self.assertEqual(code, 0, out)
+                self.assertEqual("Este servidor ya usa" in out, told is not None, out)
+                if told:
+                    before, _, after = out.partition(told + "\n")
+                    self.assertNotIn("Descargando el contenedor maestro", before)
+                    self.assertIn("Descargando el contenedor maestro", after)
 
     def test_a_server_that_has_the_suite_never_enters_the_undo(self):
         """Nor does one where only its bundle or its wizard's state tells it, as with its mastercontainer gone, and while
