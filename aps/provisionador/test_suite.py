@@ -11,6 +11,8 @@ import io
 import json
 import os
 import shutil
+import socket
+import ssl
 import subprocess
 import tempfile
 import threading
@@ -264,6 +266,68 @@ class NameServiceAnswers(PortTest):
             self.assertEqual(
                 self.message("/claim", outcome), suite.UNREACHABLE, outcome
             )
+
+
+class Neighbour(PortTest):
+    """Two programs on this server, on ports of the kernel's in place of 443 and 80, the first with a certificate."""
+
+    def setUp(self):
+        super().setUp()
+        key, certificate = self.folder / "key", self.folder / "certificate"
+        subprocess.run(
+            [
+                *("openssl", "req", "-x509", "-newkey", "ec", "-nodes", "-days", "2"),
+                *("-pkeyopt", "ec_paramgen_curve:P-256", "-subj", "/CN=otro.example"),
+                *("-addext", "subjectAltName=DNS:otro.example"),
+                *("-keyout", key, "-out", certificate),
+            ],
+            check=True,
+            capture_output=True,
+        )
+
+        class Page(BaseHTTPRequestHandler):
+            def do_GET(self):
+                self.send_response(302)
+                self.end_headers()
+
+            def log_message(self, *_):
+                pass
+
+        self.ports = {}
+        for port in (443, 80):
+            server = HTTPServer(("127.0.0.1", 0), Page)
+            self.addCleanup(server.server_close)
+            self.ports[port] = server.server_port
+            if port == 443:
+                context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+                context.load_cert_chain(certificate, key)
+                server.socket = context.wrap_socket(server.socket, server_side=True)
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+            self.addCleanup(server.shutdown)
+        connect = socket.create_connection
+        there = mock.patch.object(
+            suite.socket,
+            "create_connection",
+            lambda place, timeout: connect((place[0], self.ports[place[1]]), timeout),
+        )
+        there.start()
+        self.addCleanup(there.stop)
+
+    def test_its_certificate_and_its_page_are_told_by_port(self):
+        found = self.suite.neighbour("127.0.0.1")
+        self.assertIn(b"otro.example", found[443][0])
+        self.assertEqual(found[443][1], b"HTTP/1.0 302 Found\r\n")
+        self.assertEqual(found[80], (None, b"HTTP/1.0 302 Found\r\n"))
+
+    def test_a_port_that_does_not_encrypt_and_one_that_nothing_has_are_told_apart(self):
+        self.ports[443] = self.ports[80]
+        with socket.create_server(("127.0.0.1", 0)) as gone:
+            self.ports[80] = gone.getsockname()[1]
+        self.assertEqual(self.suite.neighbour("127.0.0.1"), {443: (None, None)})
+
+    def test_another_programs_certificate_is_no_answer_of_the_suite(self):
+        self.assertTrue(self.suite.answers("otro.example", "127.0.0.1"))
+        self.assertFalse(self.suite.answers("cesfam.example", "127.0.0.1"))
 
 
 class BackupTime(PortTest):
