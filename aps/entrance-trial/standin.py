@@ -741,7 +741,7 @@ def unheld():
     machine(f"{nft} delete table inet stray", check=False)
     local("ip link del wg0")
     until(lambda: suite(attempt("suite.test")), 60)
-    ports = set(__import__("re").findall(r"'\\w+': (\\d+)", logs().split("holding 443 and 80 on")[-1].split("\n")[0]))
+    ports = set(__import__("re").findall(r"'\w+': (\d+)", logs().split("holding 443 and 80 on")[-1].split("\n")[0]))
     outside = [attempt("suite.test", port=port, secure=port % 2 == 0, timeout=3) for port in map(int, ports)]
     result(len(ports) == 6 and all(map(closed, outside)), "the private ports answer nobody who asks for them, with no firewall", str(outside))
 
@@ -755,11 +755,11 @@ def one_port():
             s.settimeout(4)
             try:
                 s.bind(("10.77.0.2", 45001))
-                s.connect(("10.77.0.1", 80))
+                until(lambda: s.connect_ex(("10.77.0.1", 80)) in (0, 106), 5)  # the runner's own end of the one before is closing
                 s.sendall(b"GET / HTTP/1.1\r\nHost: other.test\r\nConnection: close\r\n\r\n")
                 got.append(b"".join(iter(lambda: s.recv(4096), b"")).split(b"\r\n\r\n")[-1].decode())
             except OSError as error:
-                got.append(type(error).__name__)
+                got.append(repr(error))
     waiting = machine("ss -Htan state time-wait | grep -c 45001", check=False)
     result(all(map(other, got)), "thirty connections from one port of that visitor", f"{sorted(set(got))}; waiting to end on the machine: {waiting}")
 

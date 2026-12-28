@@ -188,7 +188,10 @@ class Unheld(unittest.TestCase):
 
     def test_so_their_door_opens_nothing_but_the_suite(self):
         rules, config = files()
-        doors = re.search(r"redirect to .*443 : (\d+), 80 : (\d+)", " ".join(part(rules, "chain unheld")))
+        doors = re.search(
+            r"redirect to .*443 : (\d+), 80 : (\d+)",
+            " ".join(part(rules, "chain unheld")),
+        )
         reached = {}
         for port in doors.groups():
             head = next(
@@ -203,7 +206,9 @@ class Unheld(unittest.TestCase):
             reached, {"frontend unheld": ["suite"], "frontend unheld80": ["self"]}
         )
         for backend in ("suite", "self"):
-            servers = [line for line in part(config, f"backend {backend}") if "server" in line]
+            servers = [
+                line for line in part(config, f"backend {backend}") if "server" in line
+            ]
             self.assertEqual([line.split()[2][:5] for line in servers], ["unix@"])
 
     def test_it_comes_after_whoever_forwards_the_port_and_whoever_listens_on_it(self):
