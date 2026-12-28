@@ -69,9 +69,3 @@ def differences(suite, settings):
         if held["apps"].get(app, {}).get(key) != value
     ]
     return [DIFFERS.format(", ".join(wrong))] if wrong else []
-
-
-def configure(suite, settings):
-    """Import the settings with occ; what Nextcloud then does not hold, as `differences` answers it."""
-    suite.occ("config:import", stdin=json.dumps(settings))
-    return differences(suite, settings)

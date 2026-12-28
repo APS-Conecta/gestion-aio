@@ -49,6 +49,7 @@ from browser import (
     occ,
     person,
     provisionador_state,
+    stored_ports,
     suite_name,
 )
 from steps.local_ai import APP, E2B, MINIMUM_SERVER_GIB, MODELS
@@ -274,8 +275,7 @@ if bulletin is not None:
         f"{NEXTCLOUD} curl -fsS --data-binary @- {OLLAMA_API}create",
         json.dumps(stand_in),
     )
-    named = {"apps": {APP: {"default_completion_model_id": lost}}}
-    occ("config:import", json.dumps(named))
+    occ(f"config:app:set {APP} default_completion_model_id --value={lost}")
     if model_in_use() != lost:
         sys.exit(f"the connector names {model_in_use()}, not {lost}")
 mounted = f"sudo findmnt --noheadings --output UUID,TARGET --target {destination}"
@@ -304,7 +304,7 @@ until(stored, f"{FILE}, from the suite at {suite},")
 if card():
     sys.exit("Nextcloud's container still asks for a graphics card the server lost")
 machine(
-    "curl --silent --insecure --max-time 30 --output /dev/null https://127.0.0.1:8080/"
+    f"curl --silent --insecure --max-time 30 --output /dev/null https://127.0.0.1:{stored_ports()['aio']}/"
 )
 if (now := failed_mark()) != mark:
     sys.exit(f"after the reboot the failed release's mark is {now!r}, not {mark!r}")

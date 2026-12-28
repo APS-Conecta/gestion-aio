@@ -124,8 +124,12 @@ elif verb in ("stop", "start"):
     if verb in stuck:
         refuse(f"cannot {verb}")
     for name in args[1:]:
-        if name in held["containers"]:
+        if verb == "stop" and name == "aps-conecta-page":  # made with --rm
+            del held["containers"][name]
+        elif name in held["containers"]:
             held["containers"][name][1] = "exited" if verb == "stop" else "running"
+        elif name.startswith("aps-conecta-"):
+            refuse(f"No such container: {name}")
 elif verb == "rm":
     remove("containers", last)
 elif verb == "volume ls":
@@ -1133,6 +1137,17 @@ class Address(Removal):
         self.assert_the_turn_is_free()
         self.names = lambda: None
         self.remove()  # and the person may start again
+
+    def test_cancelling_does_not_miss_aios_page_that_somebody_had_opened(self):
+        """«sudo aps-conecta abrir» opens it for a while, in a container that goes when it stops."""
+        self.held["containers"]["aps-conecta-page"] = [f"{OURS}mastercontainer:ci", "running"]  # fmt: skip
+        self.save()
+        self.pause()
+        self.assertEqual(self.answer(CANCEL), 200)
+        why = self.ended("stopped")["why"]
+        self.assertEqual(why, f"Cancelaste la desinstalación. {run.BACK}")
+        del self.held["containers"]["aps-conecta-page"]
+        self.assertEqual(self.docker()["containers"], self.held["containers"])
 
     def test_while_a_cancelled_uninstall_opens_the_suite_the_page_says_so(self):
         go, real = threading.Event(), machine.docker
