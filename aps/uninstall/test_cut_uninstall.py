@@ -470,7 +470,9 @@ class Remote(unittest.TestCase):
             asked.append(command[5])
             return answers.pop(0)
 
-        with mock.patch.object(borg.Borg, "borg", ask):
+        # no release is installed where the tests run
+        made = {"__init__": lambda *_: None, "borg": ask}
+        with mock.patch.multiple(borg.Borg, **made):
             borg.delete_there("ssh://aps@10.0.0.9:22/copias", KEY, again)
         return asked
 
@@ -484,7 +486,7 @@ class Remote(unittest.TestCase):
         self.assertEqual(asked, ["break-lock", "list", "list", "delete", "list"])
 
     def test_one_that_was_not_cut_still_tells_that_there_were_none(self):
-        with self.assertRaises(machine.Stays):
+        with self.assertRaisesRegex(machine.Stays, "en su carpeta no hay copias"):
             self.deleted([self.EMPTY], again=False)
 
 
