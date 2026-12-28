@@ -3108,7 +3108,7 @@ class ReleaseWorkflowGate(unittest.TestCase):
             """    strategy:
       fail-fast: false
       matrix:
-        share: ${{ fromJSON(inputs.version == '' && '["acceptance", "nights", "disks", "way-back"]' || '[""]') }}
+        share: ${{ fromJSON(inputs.version == '' && '["acceptance", "nights", "disks", "way-back", "empty-server"]' || '[""]') }}
 """,
             acceptance,
         )
@@ -3920,8 +3920,8 @@ class CiQueueGate(unittest.TestCase):
         """Some of its jobs would wait for others of the same run (#698)."""
         release = ".github/workflows/aps-release.yml"
         for edits, jobs, turns in (
-            ({self.NAMES: [("const TURNS = 10", "const TURNS = 9")]}, 10, 9),
-            ({release: [('"way-back"]', '"way-back", "crashes"]')]}, 11, 10),
+            ({self.NAMES: [("const TURNS = 11", "const TURNS = 10")]}, 11, 10),
+            ({release: [('"empty-server"]', '"empty-server", "crashes"]')]}, 12, 11),
             (
                 {
                     release: [
@@ -3931,8 +3931,8 @@ class CiQueueGate(unittest.TestCase):
                         )
                     ]
                 },
+                12,
                 11,
-                10,
             ),
         ):
             with self.subTest(edits=edits):

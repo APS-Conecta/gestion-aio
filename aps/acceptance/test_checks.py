@@ -53,14 +53,18 @@ def checks(share=""):
 
 class Shares(unittest.TestCase):
     def test_every_check_is_on_exactly_one_machine_after_the_install_of_each(self):
-        given = [checks(share) for share in SHARES]
-        for share, its in zip(SHARES, given):
+        shares = [share for share in SHARES if share != "empty-server"]
+        given = [checks(share) for share in shares]
+        for share, its in zip(shares, given):
             self.assertEqual(its[:3], INSTALL, share)
         files = {f.stem for f in (HERE / "checks").iterdir() if f.is_file()}
         self.assertEqual(
             sorted(name for its in given for name in its[3:]),
             sorted(files - set(INSTALL) - NIGHT_THAT_UPDATES),
         )
+
+    def test_the_server_that_starts_empty_runs_them_all(self):
+        self.assertEqual(checks("empty-server"), checks())
 
     def test_the_way_back_is_on_one_machine_after_the_loop_over_its_checks(self):
         _, rest = RUN.split('\nfor check in "${checks[@]}"; do\n')

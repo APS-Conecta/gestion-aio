@@ -24,6 +24,7 @@ JOBS = (
     "uninstall-ubuntu",
     "uninstall-restore",
     "restore-older",
+    "empty-server",
     "restore",
     "uninstall",
     "uninstall-again",

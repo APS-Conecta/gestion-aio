@@ -587,7 +587,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        share: ${{ fromJSON(inputs.version == '' && '["acceptance", "nights", "disks", "way-back"]' || '[""]') }}
+        share: ${{ fromJSON(inputs.version == '' && '["acceptance", "nights", "disks", "way-back", "empty-server"]' || '[""]') }}
     needs: [images, release]
     permissions:
       contents: read

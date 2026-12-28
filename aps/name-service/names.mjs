@@ -22,7 +22,7 @@ const IPV4 = /^(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(\.(25[0-5]|2[0-4]\d|1\d\d|[1-9]
 // The CI queue's turns held at once, by jobs that deploy the same service: as many as one test build has, counted by
 // aps/gates/ci-queue.py. What the jobs share allows more: each has a name of its own, Let's Encrypt's staging takes 1,500
 // orders per account each 3 hours, and Cloudflare 1,200 API requests per token each 5 minutes, of which a job makes under 50.
-const TURNS = 10
+const TURNS = 11
 const PLACE = 10 * 60_000 // a waiter asks each minute; one silent this long, its run ended, loses its place
 const CHALLENGE = /^[A-Za-z0-9_-]{43}$/ // an ACME DNS-01 value (base64url SHA-256), as acme-dns checks it
 const IPV4_MAPPED = /^::ffff:[0-9a-f]{1,4}:[0-9a-f]{1,4}$/ // an IPv4 address dressed as IPv6, normalized
