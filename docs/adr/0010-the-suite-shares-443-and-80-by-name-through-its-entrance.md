@@ -108,16 +108,18 @@ tried the whole stand-in with it on the four systems, and run 52348431865 the re
 | The server's own `nft` beside the table | Works on the four systems. With a table written by `nft` 1.1.3, 1.1.5 or 1.1.7 it crashes on Debian 12, and with 1.0.6, 1.0.9 or 1.1.1 it works (runs 52301579850 and 52302640157) |
 
 What came after the prototype was tried the same way with the product's own image (#687), on Debian 12 and Ubuntu 24.04, in runs
-52358362605 and 52360435067, on the branch `trial/687-entrance`:
+52358362605, 52360435067 and 52363042726, on the branch `trial/687-entrance`:
 
 | Question | Answer |
 |---|---|
 | A container of the suite asks for the other program, with `ufw` open for SSH alone | Nothing, on 443 and 80, with the Entrance and without it. It reaches the suite by its name inside Docker |
 | Nginx opened by `ufw` on a WireGuard card alone, which appears while the Entrance runs, with its routes in `main` and in a table of their own | It answers all 80 questions by that card each time, and nobody by the network |
 | A visitor with an IPv6 link-local address | Nginx's own answer on 443 and 80, as without the Entrance |
-| Rules by hand in nftables that drop everything else, written while both answer | Nginx answers all 414 questions of two visitors in 100 seconds, the slowest in 1.1 seconds. The Entrance lets go for 1 minute, then for 10. Once the rules are written anew and open, the suite answers in 0.3 seconds |
+| Rules by hand in nftables that drop everything else, written while both answer | Nginx answers all 414 questions of two visitors in 100 seconds, the slowest in 1.1 seconds. The Entrance lets go for 1 minute, then for 10. Once the rules are written anew and open, the suite answers in 0.5 seconds |
 | An older version killed, which left a filter with the right card and another network | The new one writes its own, and each name reaches its program |
 | The filters removed five times, with 443 closed and open | Back within 1.6 seconds, and none of 495 answers is wrong |
+| A visitor banned on every port who goes on asking, before anybody else has come | The Entrance takes the ports back within a second, and none of another visitor's 100 questions fails |
+| Four times more work than processors, for a minute, four times with the Entrance and four without it | Nginx's longest time without an answer is 1.6 seconds with it and 1.1 without it on Debian 12, 2.6 and 3.6 on Ubuntu 24.04. A port of Nginx that the Entrance never has, asked at the same time, differs from 443 by 0.1 seconds at most: the pauses are the machine's |
 
 ## What does not work
 
@@ -133,8 +135,6 @@ What came after the prototype was tried the same way with the product's own imag
   questions against 310 of 748 with it, in five reloads on Ubuntu.
 - **Containers of the server are not judged.** They reach the other program also where `ufw` or rules by hand stopped
   them before. The server itself always reached it.
-- **A very busy server, on Debian 12 and Ubuntu 24.04**: the other program answers late, after up to 2.8 seconds. The
-  cause was not looked for, and the trial did not ask the same without the Entrance.
 - **The minute after the Entrance takes or leaves the ports, on Debian 12**, for an address with thousands of
   connections: once it let go, 6 to 19 of 4000 were not answered within 8 seconds. After it took them, one of 12,000
   failed in spite of the three tries, in each of two runs (52341651252 and 52342692876). The other three systems lost
