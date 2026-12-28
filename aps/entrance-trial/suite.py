@@ -7,6 +7,7 @@ opens and a call has sound; the rest is asked here. Usage: suite.py <host | h3>,
 
 import json
 import os
+import re
 import secrets
 import subprocess
 import sys
@@ -103,13 +104,18 @@ check("aps/acceptance/checks/70-talk.py")
 
 
 def addresses():
-    """A sign-in that Nextcloud refuses leaves the visitor's address in its log."""
+    """A refused sign-in leaves the visitor's address in the audit log, and in Nextcloud's own log at debug level alone."""
+    level = "sudo docker exec --user www-data nextcloud-aio-nextcloud php /var/www/html/occ config:system:set loglevel --type integer --value"
+    machine(f"{level} 0")
+    time.sleep(65)  # the longest that PHP keeps an old config.php
     for n, (server, source) in enumerate(((V4, "192.168.77.1"), (V4, "192.168.77.2"), (V6, "fd77::1"), (V6, "fd77::2"))):
         got = curl("-u", f"visita{n}:equivocada", "-o", "/dev/null", "-w", "%{http_code}", f"https://{NAME}/remote.php/dav/files/", source=source, server=server).stdout
         attempt("other.test", server, source)
-        log = machine(f"sudo docker exec nextcloud-aio-nextcloud grep 'visita{n}' /var/www/html/data/nextcloud.log | tail -n 1", check=False)
-        seen = json.loads(log or "{}").get("remoteAddr")
-        result(seen == source, f"Nextcloud's log, a visitor from {source}", f"HTTP {got}, remoteAddr {seen}")
+        for log in ("nextcloud.log", "audit.log"):
+            lines = machine(f"sudo docker exec nextcloud-aio-nextcloud grep 'Login failed.*visita{n}' /var/www/html/data/{log} | cut -c 1-3000", check=False).splitlines()
+            seen = {found[1] for line in lines if (found := re.search(r'"remoteAddr":"([^"]*)"', line))}
+            result(seen == {source}, f"Nextcloud's {log}, a visitor from {source}", f"HTTP {got}, remoteAddr {sorted(seen)} in {len(lines)} lines")
+    machine(f"{level} 2")
     log = machine("sudo cut -d ' ' -f 1 /srv/trial/other.log | sort | uniq -c")
     result(all(a in log for a in ("192.168.77.1", "192.168.77.2", "fd77::1", "fd77::2")), "the other program's log", " ".join(log.split()))
 

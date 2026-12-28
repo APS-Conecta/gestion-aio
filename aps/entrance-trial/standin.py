@@ -240,13 +240,13 @@ def container_and_h3():
 
 
 PROBES = {  # what the Entrance's table is made of, one table each
-    "a set with timeouts": "set s { type inet_service; flags timeout; elements = { 443 timeout 1h } }",
-    "a set of bridges": 'set s { type ifname; elements = { "docker0" } }',
-    "a counter with a name": "counter c { }\n chain x { counter name c }",
-    "a redirect to a map": "chain x { type nat hook prerouting priority -110; tcp dport 9 redirect to :tcp dport map { 9 : 10, 11 : 12 } }",
-    "a redirect to a port": "chain x { type nat hook prerouting priority -110; tcp dport 9 redirect to :10\n tcp dport 11 redirect to :12 }",
-    "marks": "chain x { type route hook output priority -155; meta mark 0x9 ct mark set 0x9\n ct mark 0x9 ct direction reply meta mark set 0x8 }",
-    "fib and a list of ports": "chain x { tcp dport { 9, 10 } fib daddr type local ct status dnat accept }",
+    "a set with timeouts": "set s { type inet_service; flags timeout; elements = { 443 timeout 1h }\n}",
+    "a set of bridges": 'set s { type ifname; elements = { "docker0" }\n}',
+    "a counter with a name": "counter c {\n}\n chain x { counter name c\n}",
+    "a redirect to a map": "chain x { type nat hook prerouting priority -110; tcp dport 9 redirect to :tcp dport map { 9 : 10, 11 : 12 }\n}",
+    "a redirect to a port": "chain x { type nat hook prerouting priority -110; tcp dport 9 redirect to :10\n tcp dport 11 redirect to :12\n}",
+    "marks": "chain x { type route hook output priority -155; meta mark 0x9 ct mark set 0x9\n ct mark 0x9 ct direction reply meta mark set 0x8\n}",
+    "fib and a list of ports": "chain x { tcp dport { 9, 10 } fib daddr type local ct status dnat accept\n}",
 }
 
 
@@ -258,16 +258,16 @@ def own_nft():
 
     def works():
         told = []
-        for what, command, words in (("list ruleset", "sudo nft list ruleset", None), ("-f", "sudo nft -f -", "table inet machine { chain input { tcp dport 22 accept; } }\n"),
+        for what, command, words in (("list ruleset", "sudo nft list ruleset", None), ("-f", "sudo nft -f -", "table inet machine {\n chain input {\n tcp dport 22 accept\n}\n}\n"),
                                      ("delete table", "sudo nft delete table inet machine", None)):
             done = subprocess.run([visitors.MACHINE, f"{command} > /dev/null"], input=words, capture_output=True, text=True)
-            told.append(f"{what}: {done.returncode} {done.stderr.strip()[-90:]}".strip())
+            told.append(f"{what}: {done.returncode} {" ".join(done.stderr.split())[-90:]}".strip())
         return all(": 0" in one for one in told), "; ".join(told)
 
     machine("sudo docker stop -t 20 entrance; sudo docker rm -f entrance; sudo nft flush table inet aps_entrance; sudo nft delete table inet aps_entrance", check=False)
     result(*(lambda ok, told: (ok, "the machine's nft without the Entrance", told))(*works()))
     for what, body in PROBES.items():
-        machine(f"{theirs} -f -", f"table inet aps_probe {{ {body} }}\n")
+        machine(f"{theirs} -f -", f"table inet aps_probe {{\n{body}\n}}\n")
         ok, told = works()
         result(None, f"the machine's nft beside {what}", f"{'works' if ok else 'FAILS'}: {told}")
         machine(f"{theirs} delete table inet aps_probe")

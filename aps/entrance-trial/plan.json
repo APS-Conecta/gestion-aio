@@ -1,1 +1,1 @@
-{"standin": [{"system": "debian-12", "docker": "theirs", "parts": "names own_nft firewalls"}], "suite": []}
+{"standin": [{"system": "debian-12", "docker": "theirs", "parts": "names own_nft"}, {"system": "ubuntu-24.04", "docker": "theirs", "parts": "names own_nft"}, {"system": "almalinux-9", "docker": "theirs", "parts": "names own_nft"}], "suite": []}
