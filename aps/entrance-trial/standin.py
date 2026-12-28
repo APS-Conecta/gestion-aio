@@ -239,6 +239,45 @@ def container_and_h3():
     machine("sudo systemctl enable --now nginx")
 
 
+PROBES = {  # what the Entrance's table is made of, one table each
+    "a set with timeouts": "set s { type inet_service; flags timeout; elements = { 443 timeout 1h } }",
+    "a set of bridges": 'set s { type ifname; elements = { "docker0" } }',
+    "a counter with a name": "counter c { }\n chain x { counter name c }",
+    "a redirect to a map": "chain x { type nat hook prerouting priority -110; tcp dport 9 redirect to :tcp dport map { 9 : 10, 11 : 12 } }",
+    "a redirect to a port": "chain x { type nat hook prerouting priority -110; tcp dport 9 redirect to :10\n tcp dport 11 redirect to :12 }",
+    "marks": "chain x { type route hook output priority -155; meta mark 0x9 ct mark set 0x9\n ct mark 0x9 ct direction reply meta mark set 0x8 }",
+    "fib and a list of ports": "chain x { tcp dport { 9, 10 } fib daddr type local ct status dnat accept }",
+}
+
+
+def own_nft():
+    """The machine's own nft, as its administrator or its firewall uses it, beside a table that the Entrance's nft made."""
+    machine("command -v nft > /dev/null || { if command -v apt-get > /dev/null; then sudo DEBIAN_FRONTEND=noninteractive apt-get -qq install -y nftables; else sudo dnf -q -y install nftables; fi; } > /dev/null 2>&1; sudo systemctl stop nftables", check=False)
+    result(None, "the machine's nft", machine("sudo nft --version; dpkg -l nftables 2> /dev/null | tail -n 1", check=False))
+    theirs = f"sudo docker run --rm -i --network host --cap-add NET_ADMIN --entrypoint nft {ENTRANCE}"
+
+    def works():
+        told = []
+        for what, command, words in (("list ruleset", "sudo nft list ruleset", None), ("-f", "sudo nft -f -", "table inet machine { chain input { tcp dport 22 accept; } }\n"),
+                                     ("delete table", "sudo nft delete table inet machine", None)):
+            done = subprocess.run([visitors.MACHINE, f"{command} > /dev/null"], input=words, capture_output=True, text=True)
+            told.append(f"{what}: {done.returncode} {done.stderr.strip()[-90:]}".strip())
+        return all(": 0" in one for one in told), "; ".join(told)
+
+    machine("sudo docker stop -t 20 entrance; sudo docker rm -f entrance; sudo nft flush table inet aps_entrance; sudo nft delete table inet aps_entrance", check=False)
+    result(*(lambda ok, told: (ok, "the machine's nft without the Entrance", told))(*works()))
+    for what, body in PROBES.items():
+        machine(f"{theirs} -f -", f"table inet aps_probe {{ {body} }}\n")
+        ok, told = works()
+        result(None, f"the machine's nft beside {what}", f"{'works' if ok else 'FAILS'}: {told}")
+        machine(f"{theirs} delete table inet aps_probe")
+    entrance_up()
+    result(*(lambda ok, told: (ok, "the machine's nft beside the Entrance", told))(*works()))
+    machine("sudo docker rm -f entrance")
+    result(*(lambda ok, told: (ok, "the machine's nft after the Entrance was killed", told))(*works()))
+    entrance_up()
+
+
 def firewalls():
     kinds = {"debian-12": ("ufw", "ufw-open", "nftables"), "debian-13": ("ufw", "ufw-open", "nftables"),
              "ubuntu-24.04": ("ufw", "ufw-open", "nftables"), "almalinux-9": ("firewalld", "nftables")}[system]
@@ -328,7 +367,7 @@ print(do(f"docker {docker}"))
 do("other-host")
 do(f"suite {CADDY}")
 time.sleep(3)
-for one in (names, inside_the_server, odd_visitors, suite_down, new_version, removed, crashes, freezes, busy, container_and_h3, reloads, speed, firewalls):
+for one in (names, inside_the_server, odd_visitors, suite_down, new_version, removed, crashes, freezes, busy, container_and_h3, reloads, speed, own_nft, firewalls):
     part(one)
 version = machine("docker --version; uname -r; sudo iptables --version", check=False).replace("\n", "; ")
 result(None, "versions", version)
