@@ -493,7 +493,6 @@ class Case(unittest.TestCase):
                 ),
                 ("\nsource /aps/go-back.sh\n", f"\nsource {COMMAND}/go-back.sh\n"),
                 (" /aps/on-server.sh ", f" {COMMAND}/on-server.sh "),
-                (" /aps/uninstall/", f" {COMMAND.parent}/uninstall/"),
                 *replaced,
             ),
         )
@@ -2445,15 +2444,11 @@ class Launcher(Case):
         )
         return self.run_script(self.script("launcher.sh", replaced), args=args)
 
-    TEST_BUILD = "v0.0.0-ci.1"
-
-    def ship(self, version):
-        """The server's image is this build, with the uninstall, and somebody is at the terminal."""
-        self.server["version"], self.typed = version, ""
+    def ship(self):
+        """The server's image is a release with the uninstall, and somebody is at the terminal."""
+        self.server["version"], self.typed = "v1.5.0", ""
         for folder in ("brand", "provisionador", "uninstall"):
             (self.dir / "aps" / folder).mkdir(parents=True)
-        offered = COMMAND.parent / "uninstall/offered.sh"
-        shutil.copy(offered, self.dir / "aps/uninstall")
         opens = self.dir / "aps/uninstall/open.sh"
         opens.write_text('echo "opened from $0"\n')
 
@@ -2464,7 +2459,7 @@ class Launcher(Case):
     def test_desinstalar_opens_the_page_from_a_copy_of_what_the_servers_image_ships(
         self,
     ):
-        self.ship(self.TEST_BUILD)
+        self.ship()
         self.server["containers"][MASTER] = "exited "
         code, out, (copied,) = self.launch("desinstalar")
         self.assertEqual(code, 0, out)
@@ -2499,7 +2494,7 @@ class Launcher(Case):
             self.assertEqual(self.server["calls"], ["id -u"])
 
     def test_desinstalar_without_a_terminal_is_refused(self):
-        self.ship(self.TEST_BUILD)
+        self.ship()
         self.typed = None
         code, out, _changes = self.launch("desinstalar")
         self.assertEqual(code, 1, out)
@@ -2508,7 +2503,7 @@ class Launcher(Case):
         self.assert_nothing_opened(out)
 
     def test_desinstalar_leaves_another_aio_alone(self):
-        self.ship(self.TEST_BUILD)
+        self.ship()
         self.server["runs"] = "nextcloud/all-in-one:latest"
         code, out, changes = self.launch("desinstalar")
         self.assertEqual((code, changes), (1, []), out)
@@ -2516,25 +2511,19 @@ class Launcher(Case):
         self.assertIn("No se cambió nada.", out)
         self.assert_nothing_opened(out)
 
-    def test_a_release_s_image_or_one_without_the_uninstall_answers_with_its_own_command(
-        self,
-    ):
-        for version, shipped in (("v1.5.0", True), (self.TEST_BUILD, False)):
-            with self.subTest(version=version):
-                self.ship(version)
-                if not shipped:
-                    shutil.rmtree(self.dir / "aps/uninstall")
-                code, out, (_copied, run) = self.launch("desinstalar")
-                self.assertEqual(code, 0, out)
-                self.assertTrue(run.endswith(" sha256:running desinstalar"), run)
-                self.assert_nothing_opened(out)
-                shutil.rmtree(self.dir / "aps")
+    def test_an_image_without_the_uninstall_answers_with_its_own_command(self):
+        self.ship()
+        shutil.rmtree(self.dir / "aps/uninstall")
+        code, out, (_copied, run) = self.launch("desinstalar")
+        self.assertEqual(code, 0, out)
+        self.assertTrue(run.endswith(" sha256:running desinstalar"), run)
+        self.assert_nothing_opened(out)
 
     def test_with_an_earlier_releases_launcher_desinstalar_says_which_command_to_run(
         self,
     ):
         """That launcher hands the word to the image's command, as it does with any other."""
-        self.server["version"] = self.TEST_BUILD
+        self.server["version"] = "v1.5.0"
         code, out, changes = self.command(args=("desinstalar",))
         self.assertEqual((code, changes), (1, []), out)
         self.assertIn(
@@ -2542,17 +2531,6 @@ class Launcher(Case):
             " | sudo bash -s -- desinstalar\nNo se cambió nada.",
             out,
         )
-
-    def test_only_a_test_build_names_desinstalar(self):
-        for version, offers in (("v1.5.0", False), (self.TEST_BUILD, True)):
-            self.server["version"] = version
-            code, out, changes = self.command(args=("ayuda",))
-            self.assertEqual((code, changes), (2, []), out)
-            self.assertEqual("sudo aps-conecta desinstalar" in out, offers)
-        self.server["version"] = "v1.5.0"
-        code, out, changes = self.command(args=("desinstalar",))
-        self.assertEqual((code, changes), (2, []), out)
-        self.assertNotIn("desinstalar", out)
 
     def test_liberar_is_the_installed_provisionadors_release_without_docker(self):
         self.server["no_docker"] = True
@@ -2567,10 +2545,12 @@ class Launcher(Case):
         self.assertEqual((code, self.server["calls"]), (0, ["id -u"]), out)
         self.assertEqual(out, f"python3 {bundled} release\n")
 
-    def test_the_help_names_liberar(self):
+    def test_the_help_names_liberar_and_desinstalar(self):
+        self.server["version"] = "v1.5.0"
         code, out, changes = self.command(args=("ayuda",))
         self.assertEqual((code, changes), (2, []), out)
         self.assertIn("sudo aps-conecta liberar ", out)
+        self.assertIn("sudo aps-conecta desinstalar ", out)
 
     def test_docker_not_answering_is_said(self):
         self.server["no_docker"] = True

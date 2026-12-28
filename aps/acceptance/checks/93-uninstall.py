@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """«sudo aps-conecta desinstalar» on a server whose internet is cut opens the uninstall's page from what the server's own
 image ships: «Antes de empezar» says how the suite is, and «Salir sin desinstalar» ends the page and leaves nothing of
-it, with the suite's version and containers as they were. A release's command does not know the word yet."""
+it, with the suite's version and containers as they were."""
 
 import os
 import subprocess
@@ -15,7 +15,6 @@ from urllib.parse import urlsplit
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from browser import (
     SHOT_VIEWPORT,
-    TEST_BUILD,
     chromium,
     faults,
     machine,
@@ -37,11 +36,6 @@ def installed():
         "--format '{{.Name}} {{.Image}} {{.State.StartedAt}}'"
     )
 
-
-if not TEST_BUILD:
-    code, out = run(WORD)
-    expect(code, out, 2, "Uso:")
-    sys.exit("a release offers the uninstall" if "desinstalar" in out else 0)
 
 before = installed()
 with internet_cut():

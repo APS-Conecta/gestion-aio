@@ -54,9 +54,7 @@ slugs = deis.slugs(register.every)
 if TEST_BUILD:
     code = centre.of_this_run(register, os.environ["JOB"])
 else:  # the run's claim, which holds the credential: never printed
-    claim = Path(os.environ["RUNNER_TEMP"], "acceptance", "claim.json").read_text(
-        encoding="utf-8"
-    )
+    claim = centre.claimed(os.environ["JOB"])
     code = json.loads(claim)["username"]
 row, name = register.by_code[code], f"{slugs[code]}.{services['suffix']}"
 
@@ -98,10 +96,7 @@ with chromium(pinned=[verified(url.hostname, url.port, printed)]) as browser:
                 "ended without releasing it"
             )
     else:
-        machine(
-            "sudo sh -c 'umask 077 && cat > /var/lib/aps-conecta/name-service.json'",
-            claim,
-        )
+        machine(centre.HAND_OVER, claim)
         status = page.evaluate(CENTRE, code)
         if status != 200:
             sys.exit(f"the wizard's API answers {status} to the cut establishment")

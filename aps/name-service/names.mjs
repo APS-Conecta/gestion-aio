@@ -7,7 +7,7 @@
 // (accepted risk). The test establishments' codes (`tests`, by code their slug) claim their names only with APS's
 // token — unless the deployment is open (the CI one), where a test row claims without the token and its own held
 // name is freed and claimed anew, records and all, so a wiped machine's hold never blocks the next install
-// (#214). The cut establishments' codes (`cuts`, by code their slug) — a release's two certificate-issuing jobs'
+// (#214). The cut establishments' codes (`cuts`, by code their slug) — a release's certificate-issuing jobs'
 // rows (#218) — claim only with APS's token on every deployment, are never listed in «Centro», and are never
 // freed and replaced. The CI queue's turns, taken and given back with
 // APS's token as well, order the jobs that use one deployment of the service — the CI deployment's certificate

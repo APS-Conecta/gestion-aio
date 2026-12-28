@@ -6,7 +6,9 @@ installation's wizard. «Restaurar una copia» finds the kept copies by itself a
 nobody types and the page never shows. The last one comes back onto the disk that holds the kept copies too, the system's,
 as on a server with one disk. The centre has its address again, with the staff member's account, password and both files;
 AIO's next backup goes to the backup folder, in a repository of its own, and a night after it is good. No file of what was
-kept is touched all along. That night updates nothing: a test build's would follow `ci`, another build."""
+kept is touched all along. That night updates nothing: a test build's would follow `ci`, another build, and a release's
+the release before it. The certificate is the first installation's (certificate.py), and a release's «Dirección», which
+APS's token alone may give a cut establishment's name, finds the claim there."""
 
 import os
 import re
@@ -18,7 +20,9 @@ from urllib.parse import quote
 
 REPO = Path(__file__).resolve().parents[3]
 sys.path[:0] = [str(REPO / "aps" / "acceptance"), str(REPO / "aps" / "provisionador")]
+import certificate
 from browser import (
+    TEST_BUILD,
     aio_config,
     as_person_once_served,
     backup_archives,
@@ -26,6 +30,7 @@ from browser import (
     occ,
     suite_name,
 )
+from centre import HAND_OVER, claim_for_the_restore
 from playwright.sync_api import expect
 from server import LATER, PERSON, SAVED, TEXT
 from steps.backups import BACKUP_FOLDER
@@ -79,6 +84,9 @@ system = machine("findmnt --noheadings --output UUID /").strip()
 subprocess.run(
     [REPO / "aps/acceptance/one-command.sh", os.environ["CONSOLE"]], check=True
 )
+certificate.put_back()
+if not TEST_BUILD:
+    machine(HAND_OVER, claim_for_the_restore(os.environ["JOB"]))
 with at_fresh_link() as page:
     page.click("#restore")
     offered = page.locator("#copies-kept li")
@@ -119,6 +127,7 @@ with at_fresh_link() as page:
 
 occ("aps_suite:open")  # as an administrator does once the accounts are reviewed
 the_files_are_back("after «Listo»")
+certificate.is_the_kept_one()
 if (goes := aio_config()["borg_backup_host_location"]) != BACKUP_FOLDER:
     sys.exit(f"AIO's next backup goes to {goes}")
 
