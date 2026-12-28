@@ -20,7 +20,9 @@ with their own kernel.
 - **One container, the Entrance («Puerta de entrada»), on every server.** It runs on the server's own network with
   `NET_ADMIN` and `NET_RAW`, and holds no key and no access to Docker. A kernel rule redirects new connections for 443
   and 80 to private ports of HAProxy, which reads the name asked for without decrypting. The suite's name goes to our
-  Caddy, and everything else to the program that holds the port, opened in the visitor's name.
+  Caddy, and everything else to the program that holds the port, opened in the visitor's name. Callers inside the
+  server, its containers among them, are the exception: their answer would never come back, so the other program sees
+  the server's address.
 - **The rule holds only while the Entrance answers.** 443 and 80 are in a set of the kernel for 2.5 seconds at a time.
   Every 0.3 seconds a greeting to the Entrance's own name, answered by the Entrance itself, renews them. Two failed
   greetings in a row take them out. The greeting never reaches our Caddy, so a closed suite does not let go of the
@@ -59,7 +61,7 @@ small stand-in for the suite, with a real Nginx as the other program.
 |---|---|
 | The real suite beside Nginx on 80 and 443, on Debian 12 | From the one command to «Listo», with a backup. A staff member signs in, a document opens in Euro-Office and is saved, and two browsers in a call decode each other's sound, with Talk on 3478. Nginx, asked every half second from before the install until the restart, answered right all 1708 times on each port |
 | The same with Nginx on 443 UDP too | The same, 1621 times on each port, and Nginx answers over HTTP/3 before the install and beside the suite |
-| Whose address each side sees | The visitor's own, from two IPv4 and two IPv6 addresses: in Nextcloud's log and its audit log, and in Nginx's. When Docker publishes the other program, it sees Docker's address over IPv6, as it does without the Entrance |
+| Whose address each side sees | The visitor's own, from two IPv4 and two IPv6 addresses: in Nextcloud's log and its audit log, and in Nginx's. When Docker publishes the other program, it sees Docker's address over IPv6, as it does without the Entrance. A container of the server reaches it with the server's address |
 | Crashed ten times on each of four systems | Nginx out of reach for 0.6 seconds at most with the container killed, 0.5 with HAProxy killed |
 | Frozen ten times on each of four systems | 2.6 seconds at most with the container frozen, 2.4 with HAProxy frozen |
 | A new version | A download open since before the change ends whole, no visitor of either program on 443, or of Nginx on 80, fails, and the old version ends by itself |
@@ -75,20 +77,24 @@ small stand-in for the suite, with a real Nginx as the other program.
 ## What does not work
 
 - **A firewall written by hand in nftables that drops everything else**: an accept in our table does not undo another
-  table's drop. The Entrance let go by itself and Nginx lost no visitor, but the suite is not reached. It is a refusal
-  of #690. A container of the server, as the first visitor, meets the same drop, so the installer needs no visitor from
-  outside to find it.
+  table's drop. The first visitors wait until the Entrance lets go by itself. Nginx then answered all 120 questions of
+  the next 12 seconds, but the suite is not reached. The prototype tries again after a minute, and the first visitors of
+  each try wait too. It is a refusal of #690. A container of the server, as the first visitor, meets the same drop, so
+  the installer needs no visitor from outside to find it.
 - **A firewall that keeps 443 and 80 closed on purpose**: the accept rule in the server's firewall is for whoever comes
   in through the shared ports. Behind a `ufw` that allowed only SSH, the suite was reached, and so was Nginx, which the
   network could not reach before.
-- **The suite's name while the Entrance is not there**: a frozen Entrance lets the suite's name reach the other program,
-  and so does a restart of the server, for up to 3 seconds until Docker starts it.
+- **The suite's name while the Entrance is not there**: it reaches the other program. After a restart of the server that
+  lasts up to 3 seconds, until Docker starts the Entrance. With HAProxy alone frozen, it lasts until the Entrance starts
+  HAProxy anew, after 5 seconds without a good greeting. With the whole container frozen, it lasts until something thaws
+  or restarts it: nothing in the prototype does, and the trial thawed it by hand.
 - **The suite's name at 127.0.0.1**: it reaches the other program. `aps/command/aps-conecta.sh` and
   `aps/uninstall/before.py` ask there, and have to ask at the server's own address.
 
 ## Not tried
 
 - The real suite on the other three systems, behind a firewall, or while the Entrance is crashed or frozen.
+- That second try, a minute later, behind a firewall that drops the redirected visitors.
 - A program that speaks first on 443, or that answers at one address of the server only.
 - Servers without IPv4, with an ARM processor, with `iptables-legacy` or with Docker without root.
 - Another reverse proxy than Nginx, and a program that writes its own redirects for 443.
