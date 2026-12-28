@@ -27,7 +27,7 @@ LINK = "https://192.0.2.1:8081/#one-time"
 # the folders of the server that the scripts name, each of them in the stand-in's own
 ROOTS = ("/etc/", "/opt/", "/run/", "/usr/local/", "/var/lib/")
 # the server's own commands that count as a step of the install; the rest of its commands are the host's
-STEPS = ("curl", "install", "mv", "tar")
+STEPS = ("cp", "curl", "install", "mv", "tar")
 FAKES = (
     *("apt-get", "df", "docker", "dpkg-query", "ctr", "getent", "groupdel", "id"),
     *("ip", "openssl", "python3", "qrencode", "systemctl"),
@@ -82,12 +82,20 @@ def last_of(option):
     return [args[i + 1] for i, a in enumerate(args) if a == option]
 
 
+if name == "cp" and os.environ.get("CUT") in args:
+    os.spawnv(os.P_WAIT, "@HOST@/cp", [name, *args])
+    copy = Path(args[-1] + args[-2] if "--parents" in args else args[-1])
+    if copy.is_file():
+        copy.write_bytes(copy.read_bytes()[:3])
+    sys.exit(1)
 if name in STEPS:
-    end(os.spawnv(os.P_WAIT, @HOST@ + "/" + name, [name, *args]))
+    end(os.spawnv(os.P_WAIT, "@HOST@/" + name, [name, *args]))
 if name == "id":
     end(said="0")
 if name == "df":
     end(said="Avail\n1000000000000")
+if name == "dpkg-query" and "${Version}" in line:
+    end(said=(there("apt") / args[-1]).read_text())
 if name == "dpkg-query":
     end(0 if (there("apt") / args[-1]).exists() else 1, "installed" if (there("apt") / args[-1]).exists() else "")
 if name == "apt-get":
@@ -97,8 +105,15 @@ if name == "apt-get":
     if "install" in args:
         come = [p for asked in args if asked in BRINGS for p in BRINGS[asked]]
         come = [p for p in come if not (there("apt") / p).exists()]
+        newer = os.environ.get("NEWER", "").split()
+        gone = [p for p in os.environ.get("REMOVES", "").split() if (there("apt") / p).exists()]
         if simulated:
-            end(said="\n".join(f"Inst {p} (1 Debian [amd64])" for p in come))
+            said = [f"Remv {p} [1]" for p in gone] + [f"Inst {p} [1] (2 Debian [amd64])" for p in newer]
+            end(said="\n".join([*said, *(f"Inst {p} (1 Debian [amd64])" for p in come)]))
+        for package in gone:
+            (there("apt") / package).unlink()
+        for package in newer:
+            (there("apt") / package).write_text("2")
         for package in come:
             (there("apt") / package).touch()
             if package in COMMANDS:
@@ -164,6 +179,8 @@ if name == "docker":
                 docker_has("volume", volume.split(":")[0]).touch()
         if os.environ.get("GOES"):
             (ROOT / "docker-is-gone").touch()
+        if os.environ.get("ADDS"):
+            (ROOT / os.environ["ADDS"]).touch()
         if os.environ.get("MEANWHILE"):
             docker_has("container", os.environ["MEANWHILE"]).touch()
         end()
@@ -188,10 +205,10 @@ sys.exit(f"fake: unexpected call: {line}")
 
 
 class Server:
-    """The stand-in, without Docker and without qrencode unless `packages` has them. `files` are on its disk and
-    `docker` in its Docker, as «<kind>/<name>»."""
+    """The stand-in, without Docker and without qrencode unless `packages` has them. `files` are on its disk, `links`
+    too, each with what it names, and `docker` in its Docker, as «<kind>/<name>»."""
 
-    def __init__(self, folder, host, packages=(), files=None, docker=()):
+    def __init__(self, folder, host, packages=(), files=None, links=None, docker=()):
         self.dir, self.root, self.bin = folder, folder / "server", folder / "bin"
         self.host = host
         for made in (self.root, self.bin, folder / "release", folder / "tmp"):
@@ -203,7 +220,7 @@ class Server:
         values = {
             "@ROOT@": repr(str(self.root)),
             "@BIN@": repr(str(self.bin)),
-            "@HOST@": repr(str(host)),
+            "@HOST@": str(host),
             "@BRINGS@": repr(BRINGS),
             "@COMMANDS@": repr(COMMANDS),
             "@STEPS@": repr(STEPS),
@@ -226,6 +243,9 @@ class Server:
         for name, text in (files or {}).items():
             (self.root / name).parent.mkdir(parents=True, exist_ok=True)
             (self.root / name).write_text(text, encoding="utf-8")
+        for name, target in (links or {}).items():
+            (self.root / name).parent.mkdir(parents=True, exist_ok=True)
+            (self.root / name).symlink_to(self.root / target)
         for thing in docker:
             kind, name = thing.split("/", 1)
             (self.root / "docker" / kind).mkdir(exist_ok=True)
@@ -295,14 +315,18 @@ class Server:
         return ran.returncode, ran.stdout, (self.dir / "calls").read_text().splitlines()
 
     def look(self):
-        """Everything the server has: each file with its text and its mode, each folder, and the installer's own."""
+        """Everything the server has: each file with its text and its mode, each folder, each link with what it names,
+        and the installer's own."""
         found = {}
         for folder in (self.root, self.bin, self.dir / "tmp"):
             for path in sorted(folder.rglob("*")):
-                text = None if path.is_dir() else path.read_bytes()
+                if path.is_symlink():
+                    text = path.readlink()
+                else:
+                    text = None if path.is_dir() else path.read_bytes()
                 # the stand-in makes an empty folder for each kind of thing when it is asked for it
                 if path.parent != self.root / "docker":
-                    found[str(path.relative_to(self.dir))] = path.stat().st_mode, text
+                    found[str(path.relative_to(self.dir))] = path.lstat().st_mode, text
         return found
 
 
@@ -409,13 +433,18 @@ class FailedInstall(unittest.TestCase):
         )
 
     def failing(self, start, how="before", env=None, **having):
-        """An install whose first call that begins so fails: the server, what it had, the exit code and the output."""
+        """An install whose first call that begins with that pattern fails: the server, what it had, the exit code and the
+        output."""
         calls = self.server(**having).install(**(env or {}))[2]
-        at = next(n for n, c in enumerate(calls, 1) if c.startswith(start))
+        at = next(n for n, c in enumerate(calls, 1) if re.match(start, c))
         server = self.server(**having)
         before = server.look()
         code, out, _ = server.install(at, how, **(env or {}))
         return server, before, code, out
+
+    def told(self, out):
+        """What the installer names as still on the server."""
+        return re.findall(r"(?m)^  - (.*)$", out)
 
     def test_docker_goes_but_not_what_an_earlier_docker_left_on_the_disk(self):
         server, before, code, out = self.failing("docker run", "after", files=OTHERS)
@@ -477,7 +506,7 @@ class FailedInstall(unittest.TestCase):
                     packages=("docker-ce",) if had else (),
                 )
                 self.assertEqual(code, 1, out)
-                said = re.findall(r"(?m)^  - (.*)$", out)
+                said = self.told(out)
                 folder = f"{server.root}/var/lib/aps-conecta"
                 self.assertEqual(said, told if had else [*told, folder], out)
                 held = server.look()
@@ -490,6 +519,140 @@ class FailedInstall(unittest.TestCase):
         held = server.look()
         self.assertIn("server/group-docker", held, out)
         self.assertNotIn("server/apt/docker-ce", held)
+        self.assertEqual(self.told(out), ["El grupo docker"], out)
+        self.assertNotIn(AS_IT_WAS, out)
+
+    def test_what_came_with_docker_and_stays_when_it_goes_is_told(self):
+        key = "etc/apt/keyrings/otro.gpg"
+        for env, stays, told in (
+            ({"ADDS": key}, key, "{root}/etc/apt/keyrings"),
+            (
+                {"FAILS": "ip link delete docker0"},
+                "docker0",
+                "La tarjeta de red docker0",
+            ),
+        ):
+            with self.subTest(told=told):
+                server, _, _, out = self.failing("docker run", "after", env)
+                held = server.look()
+                self.assertIn(f"server/{stays}", held, out)
+                self.assertNotIn("server/apt/docker-ce", held)
+                self.assertEqual(self.told(out), [told.format(root=server.root)], out)
+                self.assertNotIn(AS_IT_WAS, out)
+
+    def test_docker_that_still_holds_another_installation_is_refused(self):
+        """Its command and its packages are gone, and its data is not."""
+        volume = "nextcloud_aio_mastercontainer"
+        container = "nextcloud-aio-mastercontainer"
+        for docker, named in (
+            ((f"container/{container}", f"volume/{volume}"), f"el volumen {volume}"),
+            ((f"volume/{volume}",), f"el volumen {volume}"),
+            ((f"container/{container}",), f"el contenedor {container}"),
+        ):
+            with self.subTest(docker=docker):
+                server = self.server(docker=docker)
+                before = server.look()
+                code, out, calls = server.install()
+                self.assertEqual((code, server.look()), (1, before), out)
+                self.assertIn(f"Error: Docker conserva {named} de una", out)
+                self.assertNotIn("No se modificó nada", out)
+                self.assertTrue(out.rstrip().endswith("\n" + AS_IT_WAS), out)
+                self.assertFalse([c for c in calls if c.startswith("docker pull")])
+
+    def test_a_release_whose_docker_went_goes_on_with_its_volume(self):
+        server = self.server(
+            files={"opt/aps-conecta/gestion/VERSION": f"{TAG}\n"},
+            docker=("volume/nextcloud_aio_mastercontainer",),
+        )
+        code, out, _ = server.install()
+        self.assertEqual(code, 0, out)
+        self.assertIn(LINK, out)
+
+    def test_a_copy_that_was_cut_is_not_put_back(self):
+        """As on a full disk."""
+        unit = "etc/systemd/system/aps-model.service"
+        server = self.server(files={unit: "of another program\n"})
+        before = server.look()
+        code, out, _ = server.install(CUT="--parents")
+        self.assertEqual((code, server.look()), (1, before), out)
+        self.assertTrue(out.rstrip().endswith("\n" + AS_IT_WAS), out)
+
+    def test_what_cannot_be_put_back_is_told_with_where_its_copy_is(self):
+        mine = "opt/aps-conecta/gestion/mine.txt"
+        server, _, _, out = self.failing(
+            "docker run", env={"CUT": "-aT"}, files={mine: "mine\n"}
+        )
+        (told,) = self.told(out)
+        folder, copy = told.split(": lo que había ahí está en ")
+        self.assertEqual(folder, f"{server.root}/opt/aps-conecta/gestion")
+        self.assertEqual((Path(copy) / "mine.txt").read_text(), "mine\n")
+        self.assertNotIn(AS_IT_WAS, out)
+
+    def test_packages_that_apt_would_remove_stop_the_install(self):
+        """For Docker, and for each other command that the server lacks."""
+        there = {"apt/containerd": "1", "apt/runc": "1"}
+        for packages, command in ((), "Docker"), (("docker-ce",), "qrencode"):
+            with self.subTest(command=command):
+                server = self.server(packages=packages, files=there)
+                before = server.look()
+                code, out, calls = server.install(REMOVES="containerd runc")
+                self.assertEqual((code, server.look()), (1, before), out)
+                self.assertIn(
+                    f"No se puede instalar {command} en este servidor: habría que quitar paquetes que otro programa "
+                    "puede estar usando (containerd, runc). Si nada los usa, quítalos con «apt-get remove containerd "
+                    "runc» y vuelve a ejecutar el instalador.\n",
+                    out,
+                )
+                self.assertTrue(out.rstrip().endswith("\n" + AS_IT_WAS), out)
+                real = [c for c in calls if " install " in c and " -s " not in c]
+                self.assertEqual([c for c in real if c.startswith("apt-get")], [])
+
+    def test_a_package_that_apt_upgraded_is_told(self):
+        for how, told in (
+            ("after", ["libseccomp2: apt-get lo actualizó"]),
+            ("before", []),
+        ):
+            with self.subTest(how=how):
+                server, before, code, out = self.failing(
+                    "apt-get .*Timeout=300 install",
+                    how,
+                    {"NEWER": "libseccomp2"},
+                    files={"apt/libseccomp2": "1"},
+                )
+                self.assertEqual((code, self.told(out)), (1, told), out)
+                self.assertEqual(AS_IT_WAS in out, not told, out)
+                after = server.look()
+                differ = {k for k in {*before, *after} if before.get(k) != after.get(k)}
+                self.assertEqual(
+                    differ, {"server/apt/libseccomp2"} if told else set(), out
+                )
+
+    def test_a_link_and_what_it_names_end_as_they_were(self):
+        key, state = "etc/apt/keyrings/docker.asc", "var/lib/aps-conecta/provisionador"
+        for link, target, files in (
+            (key, "etc/apt/theirs.asc", {"etc/apt/theirs.asc": "another key\n"}),
+            (key, "etc/apt/nothing-there.asc", {}),
+            (state, "opt/theirs", {"opt/theirs/notes.txt": "mine\n"}),
+        ):
+            with self.subTest(link=link, target=target):
+                server, before, code, out = self.failing(
+                    "python3 .* link", "after", files=files, links={link: target}
+                )
+                self.assertEqual((code, server.look()), (1, before), out)
+                self.assertTrue(out.rstrip().endswith("\n" + AS_IT_WAS), out)
+
+    def test_a_folder_that_was_there_without_a_release_ends_with_what_it_had(self):
+        for name in (
+            "opt/aps-conecta/gestion/mine.txt",
+            "opt/aps-conecta/gestion.new/mine.txt",
+            "var/lib/aps-conecta/provisionador/mine.txt",
+        ):
+            with self.subTest(name=name):
+                server, before, code, out = self.failing(
+                    "python3 .* link", "after", files={name: "mine\n"}
+                )
+                self.assertEqual((code, server.look()), (1, before), out)
+                self.assertTrue(out.rstrip().endswith("\n" + AS_IT_WAS), out)
 
     def test_docker_that_does_not_answer_is_told_before_anything_changes(self):
         server = self.server(packages=("docker-ce", "qrencode"))
@@ -521,6 +684,17 @@ class FailedInstall(unittest.TestCase):
                     bundle = "server/opt/aps-conecta/gestion/"
                     self.assertFalse({k for k in gone if not k.startswith(bundle)})
                     self.assertTrue(not env or after == before, gone)
+
+    def test_a_release_whose_folder_is_a_link_keeps_the_link(self):
+        """No undo would put it back."""
+        state = "var/lib/aps-conecta/provisionador"
+        server, _, code, out = self.failing(
+            "docker pull",
+            files={"opt/theirs/state.json": '{"closed": true}'},
+            links={state: "opt/theirs"},
+        )
+        self.assertEqual(code, 1, out)
+        self.assertEqual((server.root / state).readlink(), server.root / "opt/theirs")
 
     def test_a_failed_rerun_of_a_working_install_undoes_nothing(self):
         server = self.server()
