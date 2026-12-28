@@ -166,22 +166,24 @@ def freezes():
 
 def busy():
     """The other program on a server with four times more work than processors, without the Entrance and with it."""
-    for way in ("without", "with") * 2:
+    for way in ("without", "with") * 4:
         machine("sudo docker start entrance" if way == "with" else "sudo docker stop entrance")
         if way == "with":
             until(lambda: suite(attempt("suite.test")), 40)
         time.sleep(5)
         machine("sudo docker logs entrance > /tmp/before 2>&1")
         program = Unpaused("other.test", other)
+        control = Unpaused("other.test", other, port=444, secure=True)
         time.sleep(1)
         began = time.time()
         machine("for n in $(seq 16); do timeout 60 sh -c 'while :; do :; done' & done; timeout 60 dd if=/dev/zero of=/tmp/fill bs=1M count=8000 oflag=direct 2> /dev/null; wait; rm -f /tmp/fill", check=False)
-        gap = program.without_answer(began, time.time())
+        gap, base = (one.without_answer(began, time.time()) for one in (program, control))
         program.stop()
+        control.stop()
         new = "sudo docker logs entrance 2>&1 | tail -n +$(($(wc -l < /tmp/before) + 1))"
         log = machine(f"{new} | grep -c 'failed greeting' || true")
         gone = machine(f"{new} | grep -c 'let 443' || true")
-        result(gone == "0" and gap < 3, f"a minute with four times more work than processors, {way} the Entrance", f"longest without an answer {gap:.2f} s; {log} failed greetings, let go {gone} times; {program.told()}")
+        result(gone == "0" and gap - base < 3, f"a minute with four times more work than processors, {way} the Entrance", f"longest without an answer {gap:.2f} s, on 444, which the Entrance never has, {base:.2f} s; {log} failed greetings, let go {gone} times; {program.told()}")
 
 
 class Slow(threading.Thread):

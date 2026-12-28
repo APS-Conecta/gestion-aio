@@ -25,7 +25,7 @@ site() { # [h3]: the other program's Nginx site
   cat << NGINX
 server {
   listen 80 default_server; listen [::]:80 default_server;
-  listen 443 ssl default_server; listen [::]:443 ssl default_server;
+  listen 443 ssl default_server; listen [::]:443 ssl default_server; listen 444 ssl default_server;
   ${1:+listen 443 quic reuseport default_server; listen [::]:443 quic reuseport default_server; http3 on;}
   ssl_certificate $T/other.crt; ssl_certificate_key $T/other.key;
   access_log $T/other.log;

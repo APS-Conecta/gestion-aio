@@ -17,6 +17,9 @@ table inet aps_entrance {
   set from4 { type ipv4_addr; flags dynamic, timeout; timeout 5s; size 1024; }
   set from6 { type ipv6_addr; flags dynamic, timeout; timeout 5s; size 1024; }
 
+  set came4 { type ipv4_addr; flags dynamic, timeout; timeout 5s; size 1024; }
+  set came6 { type ipv6_addr; flags dynamic, timeout; timeout 5s; size 1024; }
+
   chain arriving {
     type nat hook prerouting priority dstnat - 10;
     ct mark 0x4151 return
@@ -93,12 +96,16 @@ table inet aps_entrance {
   # After every firewall of the server: a visitor that was brought and is not counted here was dropped by one.
   chain last {
     type filter hook input priority 300; policy accept;
-    iifname != "lo" tcp dport { @TLS@, @WEB@, @TLS_INSIDE@, @WEB_INSIDE@ } ct state new counter name arrived
+    iifname != "lo" tcp dport { @TLS@, @WEB@, @TLS_INSIDE@, @WEB_INSIDE@ } ct state new counter name arrived goto came
     goto passed
   }
   chain last_to_containers {
     type filter hook forward priority 300; policy accept;
     goto passed
+  }
+  chain came {
+    add @came4 { ip saddr }
+    add @came6 { ip6 saddr }
   }
   chain passed {
     iifname "lo" return

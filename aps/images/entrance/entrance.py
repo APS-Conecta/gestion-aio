@@ -31,10 +31,20 @@ FAILS = 2  # failed greetings in a row that let the ports go
 HEAL = 5  # seconds without a good greeting after which HAProxy starts anew
 DRAIN = 8  # seconds the open connections get when the Entrance is told to stop: Docker gives it 10
 LOST = 2  # visitors brought and none arrived: a firewall of the server drops them
-TRIES = (60, 600, 3600)  # seconds until the next try then, for each one makes the first visitors wait
-OURS, REPLY = "0x4151", "0x4150"  # marks: opened in a visitor's name, and the answers to it
+TRIES = (
+    60,
+    600,
+    3600,
+)  # seconds until the next try then, for each one makes the first visitors wait
+OURS, REPLY = (
+    "0x4151",
+    "0x4150",
+)  # marks: opened in a visitor's name, and the answers to it
 TABLE = str(int(REPLY, 16))  # the routing table that keeps those answers here
-PLACES = (41510, 42510)  # where our filters on lo begin: a new list takes the one not in use
+PLACES = (
+    41510,
+    42510,
+)  # where our filters on lo begin: a new list takes the one not in use
 ROOM = 1000  # filters each has room for
 FAMILIES = {"ip": ("ip", "ipv4", "0.0.0.0/0"), "ipv6": ("ip6", "ipv6", "::/0")}
 
@@ -44,7 +54,9 @@ def say(*words):
 
 
 def run(*command, text=None):
-    return subprocess.run(command, input=text, capture_output=True, text=True)
+    return subprocess.run(
+        command, input=text, capture_output=True, text=True, check=False
+    )
 
 
 def ok(*command, text=None):
@@ -61,7 +73,9 @@ def bridges(links):
     def kind(link):
         return link.get("linkinfo", {}).get("info_kind")
 
-    outward = {link.get("master") for link in links if kind(link) not in ("veth", "tun")}
+    outward = {
+        link.get("master") for link in links if kind(link) not in ("veth", "tun")
+    }
     return sorted(
         link["ifname"]
         for link in links
@@ -99,7 +113,9 @@ def visitors(found):
     ]
     for protocol, network, card in found:
         word, name, _ = FAMILIES[protocol]
-        whose = f"{word} saddr {network}" if network.prefixlen else f"meta nfproto {name}"
+        whose = (
+            f"{word} saddr {network}" if network.prefixlen else f"meta nfproto {name}"
+        )
         if card:
             rules.append(f'{whose} iifname "{card}" goto bring')
         rules.append(f"{whose} return")
@@ -366,13 +382,14 @@ def clear():
         ok("tc", "qdisc", "del", "dev", "lo", "clsact")
 
 
-def addresses():
-    """Where the visitors of the last seconds came from, by the number of their protocol."""
+def addresses(which="from"):
+    """Where the visitors who were brought in the last seconds came from, by the number of their protocol; with `came`,
+    those who arrived."""
     sets = ("list", "set", "inet", "aps_entrance")
     return {
         number: re.findall(
             r"([\da-f.:]+) (?:timeout \S+ )?expires",
-            run("nft", *sets, f"from{number}").stdout,
+            run("nft", *sets, f"{which}{number}").stdout,
         )
         for number in (4, 6)
     }
@@ -473,7 +490,12 @@ def main():
                 if entrance.firewall():  # a reload took our rule
                     seen = count
                 else:
-                    whose, asked = addresses(), counted("tried", "through")
+                    came = addresses("came")
+                    whose = {
+                        number: [one for one in those if one not in came[number]]
+                        for number, those in addresses().items()
+                    }
+                    asked = counted("tried", "through")
                     entrance.let_go()
                     wait = TRIES[min(tries, len(TRIES) - 1)]
                     held, blocked_until, tries = False, now + wait, tries + 1

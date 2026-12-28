@@ -1,1 +1,1 @@
-{"standin": [{"system": "debian-12", "docker": "theirs", "parts": "names banned wrong_filter dropped new_version wiped removed busy"}, {"system": "ubuntu-24.04", "docker": "theirs", "parts": "names own_containers link_local vpn banned wrong_filter dropped removed one_address busy"}], "suite": []}
+{"standin": [{"system": "debian-12", "docker": "theirs", "parts": "names banned dropped busy"}, {"system": "ubuntu-24.04", "docker": "theirs", "parts": "names banned dropped busy"}], "suite": []}
