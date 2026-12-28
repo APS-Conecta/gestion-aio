@@ -94,8 +94,9 @@ def run(work):
     units = [unit for unit in names.UNITS if runs(unit)]
     for unit in units:
         work.undo(undo.start_unit, unit)
-    if running:
-        work.undo(undo.start, *reversed(running))
+    # but what ran for a while, as AIO's page does: it is gone once it stops
+    if back := [name for name in reversed(running) if name not in names.HELPERS]:
+        work.undo(undo.start, *back)
     stay_closed(work)
     if front.CONTAINER in running and front.tell(work):
         keeps.add(front.CONTAINER)

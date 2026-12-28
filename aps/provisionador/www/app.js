@@ -1025,7 +1025,7 @@ function follow(state, jump = true) {
 	} else if (install.status === 'done') {
 		status('install-status', 'La instalación terminó.')
 		if (jump) {
-			listo(state.address.name, state.install.sheet_pending)
+			listo(state.address.name, state.install.sheet_pending, state.calls)
 		}
 	} else {
 		status(
@@ -1107,8 +1107,9 @@ function downloadSheet() {
  *
  * @param name
  * @param sheetPending whether the Recovery sheet is still to be downloaded
+ * @param calls
  */
-async function listo(name, sheetPending) {
+async function listo(name, sheetPending, calls) {
 	if (sheetPending) {
 		$('listo-title').textContent = 'Falta la hoja de recuperación'
 	}
@@ -1120,6 +1121,10 @@ async function listo(name, sheetPending) {
 		link.disabled = true
 	}
 	reach(name)
+	if (calls) {
+		$('calls-port').hidden = false
+		$('calls-port').textContent = `Las videollamadas usan el puerto ${calls} (TCP y UDP) de este servidor: dale este dato a quien administra la red del establecimiento.`
+	}
 	try {
 		const storage = await api('GET', '/api/storage')
 		const files = storage.disks.find((disk) => disk.id === storage.files)
@@ -1188,7 +1193,7 @@ async function start() {
 		equipos,
 		almacenamiento,
 		revisar,
-		listo: () => api('GET', '/api/state').then((now) => listo(now.address.name, now.install.sheet_pending), (e) => say(e.message, true)),
+		listo: () => api('GET', '/api/state').then((now) => listo(now.address.name, now.install.sheet_pending, now.calls), (e) => say(e.message, true)),
 	}
 	for (const link of document.querySelectorAll('.step-link')) {
 		link.addEventListener('click', () => open[link.dataset.step]())

@@ -1,0 +1,2 @@
+Administración: En una instalación nueva, las videollamadas usan su propio puerto, el 3478 (TCP y UDP), en vez del 443. Si otro programa lo tiene, usan otro, y «Listo» y la hoja de recuperación dicen cuál.
+Administración: La suite se instala aunque otro programa use los puertos 8080, 8081 u 8443: el instalador elige otros y los conserva.
