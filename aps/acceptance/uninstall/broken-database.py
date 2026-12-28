@@ -4,8 +4,10 @@
 """The suite that restore_kept.py restored, uninstalled once its database does not start (#653). «Antes de empezar» says
 what fails and offers to go on without a last backup, which «Qué conservar» then does not offer. What is kept are the
 staff's files, the last export that AIO made of the database, by its date, and the database's own folder, all as they
-were; nothing else of the suite is left, and what the first uninstall kept is not touched. The centre's name is free: it
-is claimed again, and the workflow's last step releases it."""
+were; nothing else of the suite is left, and what the first uninstall kept is not touched. The suite's own folder in
+/opt has older backups, which are kept too, and another server's and what an earlier uninstall kept, which stay there
+(#721): Borg itself tells whose each repository is. The centre's name is free: it is claimed again, and the workflow's
+last step releases it."""
 
 import os
 import re
@@ -18,7 +20,8 @@ from browser import machine, suite_name
 from centre import claim_again
 from playwright.sync_api import expect
 from server import LATER, PERSON, SAVED, TEXT, as_before
-from suite import MOUNTS
+from steps.backups import BACKUP_FOLDER
+from suite import BORGBACKUP, MOUNTS
 from uninstall_page import at_page, gone
 
 from command import run
@@ -30,6 +33,9 @@ VOLUMES = "/var/lib/docker/volumes"
 FOLDER = f"{VOLUMES}/nextcloud_aio_database/_data"
 EXPORT = f"{VOLUMES}/nextcloud_aio_database_dump/_data/database-dump.sql"
 CONTROL = "global/pg_control"  # without it PostgreSQL finds no database, and ends
+SUITES = "/opt/aps-conecta"  # a folder that the uninstall removes with all it holds
+OLD, OTHERS = f"{SUITES}/copias", f"{SUITES}/copias-2"
+EARLIER = f"{SUITES}/conservado-2026-01-02-otro"
 KEPT = "sudo sh -c 'ls -d /srv/aps-conecta/conservado-*'"
 evidence = Path(os.environ["EVIDENCE"])
 
@@ -45,6 +51,15 @@ def summed(file):
 earlier = machine(KEPT).split()
 before = {folder: files(folder) for folder in earlier}
 disks = machine(f"ls {MOUNTS}").split()  # what the first uninstall kept is on one
+machine(f"sudo mkdir -p {OLD} {OTHERS} {EARLIER}/archivos")
+machine(f"sudo cp -al {BACKUP_FOLDER}/borg {OLD}/borg")  # links take no room
+borg = machine(f"sudo docker inspect --format '{{{{.Image}}}}' {BORGBACKUP}").strip()
+machine(
+    f"sudo docker run --rm --entrypoint borg --env BORG_PASSPHRASE=de-otro --volume {OTHERS}:/copies {borg} "
+    "init --encryption repokey-blake2 /copies/borg"
+)
+machine(f"echo de antes | sudo tee {EARLIER}/archivos/nota.txt")
+old, stays = files(OLD), {folder: files(folder) for folder in (OTHERS, EARLIER)}
 machine(f"sudo docker stop --time 300 {DATABASE}")
 machine(f"sudo rm {FOLDER}/{CONTROL}")
 run(f"sudo docker start {DATABASE}")
@@ -69,6 +84,12 @@ with at_page() as page:
     expect(page.locator("#last")).to_be_hidden()
     page.get_by_role("button", name="Continuar").click()
     expect(page.locator("#summary")).to_contain_text("No se hace.", timeout=MINUTE)
+    for told in (
+        f"También las de {OLD}/borg.",
+        f"Las que hay en {OTHERS}/borg no se abren con la clave de este servidor",
+        f"Se queda en {EARLIER}.",
+    ):
+        expect(page.locator("#summary")).to_contain_text(told)
     page.fill("#word", "Desinstalar")
     page.get_by_role("button", name="Desinstalar", exact=True).click()
     page.get_by_role("heading", name="Listo", exact=True).wait_for(
@@ -85,7 +106,7 @@ as_before(
     {
         "boot mounts": lambda line: line.split()[0].removeprefix("UUID=") in disks,
         "mounts": lambda line: line.split()[0].removeprefix(f"{MOUNTS}/") in disks,
-        "folders": lambda line: line in ("/srv/aps-conecta", MOUNTS),
+        "folders": lambda line: line in ("/srv/aps-conecta", MOUNTS, SUITES),
     }
 )
 
@@ -111,5 +132,11 @@ if exports[0] not in note or "PG_VERSION" not in note:
     sys.exit(f"the note does not say what is kept of the database:\n{note}")
 if {folder: files(folder) for folder in earlier} != before:
     sys.exit("what the first uninstall kept is not as it was")
+if files(f"{kept}/copias-2") != old:
+    sys.exit(f"the backups that were in {OLD} are not in {kept}/copias-2 as they were")
+if {folder: files(folder) for folder in stays} != stays:
+    sys.exit(f"{OTHERS} and {EARLIER} are not as they were")
+if {*machine(f"sudo ls -A {SUITES}").split()} != {Path(one).name for one in stays}:
+    sys.exit(f"{SUITES} has more than what had to stay")
 print(f"{kept} has the staff's files, {exports[0]} and the database's folder")
 claim_again(os.environ["JOB"])
