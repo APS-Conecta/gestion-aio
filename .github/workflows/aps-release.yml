@@ -18,7 +18,8 @@
 # The same job then moves the mastercontainer's stable channel to the release, and AIO's nightly job moves every server
 # that follows it; no other job moves stable. Only the nightly test build's move-ci job moves ci, once every check of that
 # build passed. A night whose tree a build of the last seven days already passed on tests nothing and names that run; its
-# move-ci-passed job moves ci to that build. A candidate that did not pass is withdrawn with its tag.
+# move-ci-passed job moves ci to that build. The Entrance's small machines (aps/acceptance/entrance) run only when it
+# changed: aps/gates/passed.py says it for each run. A candidate that did not pass is withdrawn with its tag.
 # Any other pull request runs the quick checks alone, the images' build and the Speech model and reader images': it publishes no
 # pre-release and takes no turn on the name service's CI deployment. Reviewed pull requests are tested as a group: a
 # branch group/<n> with the reviewed heads merged in order, one pull request for it and, once it is green, each member
@@ -90,15 +91,15 @@ jobs:
       contents: read
       actions: read # the runs of the last days
     outputs:
-      tag: ${{ steps.passed.outputs.tag }}
-    steps: # the nightly run's alone: any other finds nothing here, and tests
+      tag: ${{ github.event_name == 'schedule' && steps.passed.outputs.tag || '' }} # any other run tests
+      entrance: ${{ steps.passed.outputs.entrance }}
+    steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        if: github.event_name == 'schedule'
         with:
           persist-credentials: false
-      - name: Look for a build of this tree that passed every check in the last seven days
+          fetch-depth: 0 # the base of a pull request, and the tag of each build
+      - name: Whether a build of this tree passed every check in the last seven days, and whether the Entrance changed
         id: passed
-        if: github.event_name == 'schedule'
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 -I aps/gates/passed.py
@@ -520,6 +521,31 @@ jobs:
       - name: Each format, a law, scans, what cannot be read, nothing left behind, no network, and what a page costs
         run: python3 -I aps/images/reader/test_reader.py
 
+  entrance:
+    name: The Entrance behind firewalls, beside a VPN and under load, on ${{ matrix.system }}${{ needs.already-passed.outputs.entrance != 'true' && ' (it did not change, not tried)' || '' }}
+    # skipped with the pre-release. Where the Entrance did not change, the job passes without a machine, not skipped:
+    # a skipped check would skip every-check with it.
+    needs: [already-passed, images, release]
+    strategy:
+      fail-fast: false
+      matrix:
+        system: [debian-12, ubuntu-24.04]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Try the Entrance's image on a fresh VM, with a stand-in for the suite and a real Nginx
+        if: needs.already-passed.outputs.entrance == 'true'
+        env:
+          ENTRANCE: ${{ needs.images.outputs.entrance }}
+          CADDY: ${{ needs.images.outputs.caddy }}
+          SYSTEM: ${{ matrix.system }}
+        run: aps/acceptance/entrance/run.sh "$SYSTEM"
+
   certificate:
     name: A staging certificate through the name service, with no open port
     # skipped with the pre-release
@@ -724,7 +750,7 @@ jobs:
 
   publish:
     name: The candidate becomes the release «Latest» once every check passed, and the one command installs it
-    needs: [images, release, bootstrap, host-checks, speech, reader, acceptance, acceptance-uninstall, acceptance-upgrade]
+    needs: [images, release, bootstrap, host-checks, speech, reader, entrance, acceptance, acceptance-uninstall, acceptance-upgrade]
     if: inputs.version != ''
     runs-on: ubuntu-24.04
     permissions:
@@ -776,7 +802,7 @@ jobs:
 
   every-check:
     name: Every check of a test build passed
-    needs: [bootstrap, host-checks, speech, reader, certificate, acceptance, acceptance-restore, acceptance-restore-older, acceptance-uninstall]
+    needs: [bootstrap, host-checks, speech, reader, entrance, certificate, acceptance, acceptance-restore, acceptance-restore-older, acceptance-uninstall]
     if: inputs.version == ''
     runs-on: ubuntu-24.04
     timeout-minutes: 5
