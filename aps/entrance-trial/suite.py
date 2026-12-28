@@ -153,7 +153,7 @@ def one_gigabyte():
     stat = lambda: [int(n) for n in machine("head -n 1 /proc/stat").split()[1:9]]
     own = lambda: int(machine("sudo cat /sys/fs/cgroup/system.slice/docker-$(sudo docker inspect -f '{{.Id}}' nextcloud-aio-entrance).scope/cpu.stat | head -n 1").split()[1]) / 1e6
     for n in range(3):
-        for way, port in (("through the Entrance", 443), ("without it", 4443)):
+        for way, port in (("without it", 4443), ("through the Entrance", 443)):
             for direction, words in (("up", ("-T", str(big))), ("down", ())):
                 before, mine = stat(), own()
                 got = curl("-K", str(login), "--max-time", "900", "-o", "/dev/null", "-w", "%{http_code} %{time_total}", *words, f"https://{NAME}:{port}/remote.php/dav/files/prueba.oficina/big{port}")
