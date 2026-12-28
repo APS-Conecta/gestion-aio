@@ -114,6 +114,7 @@ class Disks(Asked):
 
 class WithKeptData(Disks):
     KEEPS = "{} sigue conectado, porque guarda lo que conservas."
+    EARLIER = f"E{OLD_DISK[1:]} sigue conectado, porque guarda lo que se conservó en una desinstalación anterior."
 
     def test_each_disk_keeps_what_was_on_it_and_its_mount(self):
         self.choose()
@@ -193,14 +194,19 @@ class WithKeptData(Disks):
         earlier = self.old / "aps-conecta/conservado-2026-01-02-otro/archivos"
         earlier.mkdir(parents=True)
         self.choose(*BOTH)
-        said = f"E{OLD_DISK[1:]} sigue conectado, porque guarda lo que se conservó en una desinstalación anterior."
-        self.assertIn(said, self.disks())
+        self.assertIn(self.EARLIER, self.disks())
         self.press(**dict.fromkeys(BOTH, "Eliminar"))
         self.ended()
         self.assertTrue(earlier.exists())
         self.assertFalse((self.copies / "borg").exists())
         self.assert_boots(self.line(self.old))
-        self.assertIn(said, self.report()["file"])
+        self.assertIn(self.EARLIER, self.report()["file"])
+
+    def test_what_was_kept_while_the_disk_was_at_opt_keeps_it_too(self):
+        kept = self.old / "aps-conecta-conservado/conservado-2026-01-02-otro"
+        kept.mkdir(parents=True)
+        self.choose(*BOTH)
+        self.assertIn(self.EARLIER, self.disks())
 
     def test_the_copies_beside_another_servers_get_the_same_answer(self):
         """`sudo aps-conecta disco` and the suite number a folder beside one with other copies."""
