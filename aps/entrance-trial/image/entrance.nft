@@ -21,6 +21,12 @@ table inet aps_entrance {
     ip daddr != 127.0.0.0/8 tcp dport @alive_@TLS@ fib daddr type local redirect to :tcp dport map { 443 : @TLS_INSIDE@, 80 : @WEB_INSIDE@ }
     ip6 daddr != ::1 tcp dport @alive_@TLS@ fib daddr type local redirect to :tcp dport map { 443 : @TLS_INSIDE@, 80 : @WEB_INSIDE@ }
   }
+  # What is opened in a visitor's name may have the port of another open connection of that visitor: its own zone keeps
+  # the kernel from taking one for the other. The answers have other ports, so they stay in the common zone.
+  chain zone {
+    type filter hook output priority raw; policy accept;
+    meta mark 0x4151 ct original zone set 0x4151
+  }
   # The other program's answers to what was opened in a visitor's name come back here.
   chain pre {
     type filter hook prerouting priority mangle - 5; policy accept;
