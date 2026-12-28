@@ -1827,12 +1827,58 @@ class AioStart(unittest.TestCase):
 
     def test_the_address_container_holds_the_credential_caddy_holds(self):
         text = (REPO / "community-containers/caddy/caddy.json").read_text()
-        caddy, address = json.loads(text)["aio_services_v1"]
+        caddy, address, entrance = json.loads(text)["aio_services_v1"]
         self.assertEqual(address["container_name"], self.ADDRESS)
         self.assertLessEqual(set(address["environment"]), set(caddy["environment"]))
         self.assertEqual(
             [f"{name}=%{name}%" for name in address["secrets"]], address["environment"]
         )
+        # caddy publishes nothing: the Entrance has 443 and 80, starts first and shares only the socket's folder
+        self.assertNotIn("ports", caddy)
+        self.assertIn(entrance["container_name"], caddy["depends_on"])
+        self.assertEqual(entrance["internal_port"], "host")
+        self.assertEqual(entrance["cap_add"], ["NET_ADMIN", "NET_RAW"])
+        self.assertEqual(entrance["environment"], ["NC_DOMAIN=%NC_DOMAIN%"])
+        self.assertNotIn("secrets", entrance)
+        self.assertIn(entrance["volumes"][0], caddy["volumes"])
+        self.assertEqual(len(entrance["volumes"]), 1)
+
+
+class EntranceWatch(unittest.TestCase):
+    """Containers/mastercontainer/entrance-watch.sh over a stand-in for Docker, for three looks."""
+
+    def done(self, state):
+        folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        for name, text in (
+            ("sleep", f"echo >> {folder}/slept; [ $(wc -l < {folder}/slept) -le 3 ]"),
+            (
+                "docker",
+                f'[ "$1" = container ] && echo "{state}" || echo "$*" >> {folder}/calls',
+            ),
+        ):
+            (folder / name).write_text(f"#!/bin/bash\n{text}\n")
+            (folder / name).chmod(0o755)
+        subprocess.run(
+            ["bash", str(REPO / "Containers/mastercontainer/entrance-watch.sh")],
+            env={**os.environ, "PATH": f"{folder}:{os.environ['PATH']}"},
+            capture_output=True,
+            check=True,
+            timeout=30,
+        )
+        calls = folder / "calls"
+        return set(calls.read_text().splitlines()) if calls.exists() else set()
+
+    def test_an_entrance_that_stands_still_goes_on_and_any_other_is_left_alone(self):
+        for state, done in (
+            ("running healthy", set()),
+            ("running starting", set()),
+            ("exited unhealthy", set()),
+            ("", set()),
+            ("paused unhealthy", {"unpause nextcloud-aio-entrance"}),
+            ("running unhealthy", {"restart --time 1 nextcloud-aio-entrance"}),
+        ):
+            with self.subTest(state):
+                self.assertEqual(self.done(state), done)
 
 
 class AioBackup(unittest.TestCase):
@@ -2513,6 +2559,7 @@ class ReleaseBundle(unittest.TestCase):
             ("gestion-reader", "6"),
             ("gestion-borgbackup", "4"),
             ("gestion-address", "5"),
+            ("gestion-entrance", "7"),
         )
     ]
     ROOTS = re.findall(
@@ -4643,7 +4690,7 @@ class BootstrapRefusals(unittest.TestCase):
     VOLUME = "docker volume inspect nextcloud_aio_mastercontainer"
     RUN = (
         "docker run --init --sig-proxy=false --name nextcloud-aio-mastercontainer --restart always --detach "
-        "--publish 80:80 --publish 8080:8080 "
+        "--publish 8080:8080 "
         "--volume nextcloud_aio_mastercontainer:/mnt/docker-aio-config "
         "--volume nextcloud_aio_caddy:/mnt/suite-caddy:ro "
         "--volume /var/run/docker.sock:/var/run/docker.sock:ro "

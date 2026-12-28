@@ -47,9 +47,10 @@ FAKES = {
   exec*) bash -c "$(sed "s#/mnt/docker-aio-config#$HERE/volume#g; s#/suite-back.sh#$HERE/suite-back.sh#" <<< "${!#}")" ;;
 esac""",
     "curl": r"""case "$*" in
-  *--resolve*:443:127.0.0.1*/status.php) cat "$HERE/status" ;;
+  *--resolve*:443:192.0.2.7*/status.php) cat "$HERE/status" ;;
   *) cat "$HERE/names" ;;
 esac""",
+    "ip": 'echo "2: eth0    inet 192.0.2.7/24 brd 192.0.2.255 scope global eth0"',
     "systemctl": '[ -f "$HERE/active" ] && echo active',
     # in the mastercontainer: its cron runs, and the night's script while `night` is there
     "pgrep": '[[ "$*" != *-O* && ( "$*" == *ron.sh* || -f "$HERE/night" ) ]]',

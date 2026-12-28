@@ -9,14 +9,8 @@
             "internal_port": "443",
             "restart": "unless-stopped",
             "depends_on": [
-                "nextcloud-aio-address"
-            ],
-            "ports": [
-                {
-                  "ip_binding": "",
-                  "port_number": "443",
-                  "protocol": "tcp"
-                }
+                "nextcloud-aio-address",
+                "nextcloud-aio-entrance"
             ],
             "environment": [
                 "TZ=%TIMEZONE%",
@@ -36,6 +30,11 @@
                 {
                     "source": "nextcloud_aio_caddy",
                     "destination": "/data",
+                    "writeable": true
+                },
+                {
+                    "source": "nextcloud_aio_entrance",
+                    "destination": "/entrance",
                     "writeable": true
                 },
                 {
@@ -81,6 +80,28 @@
                 "ACMEDNS_USERNAME",
                 "ACMEDNS_PASSWORD",
                 "ACMEDNS_SERVER_URL"
+            ]
+        },
+        {
+            "container_name": "nextcloud-aio-entrance",
+            "display_name": "Puerta de entrada",
+            "image": "ghcr.io/aps-conecta/gestion-entrance",
+            "image_tag": "%AIO_CHANNEL%",
+            "internal_port": "host",
+            "restart": "unless-stopped",
+            "cap_add": [
+                "NET_ADMIN",
+                "NET_RAW"
+            ],
+            "environment": [
+                "NC_DOMAIN=%NC_DOMAIN%"
+            ],
+            "volumes": [
+                {
+                    "source": "nextcloud_aio_entrance",
+                    "destination": "/entrance",
+                    "writeable": true
+                }
             ]
         }
     ]

@@ -1002,6 +1002,8 @@ readonly class DockerActionManager {
                             'CheckDuplicate' => true,
                             'Driver' => 'bridge',
                             'Internal' => false,
+                            // APS: the Entrance knows the suite's containers by this name (aps/images/entrance/entrance.py)
+                            'Options' => $network === 'nextcloud-aio' ? ['com.docker.network.bridge.name' => 'aps-suite'] : (object)[],
                         ]
                     ]
                 );
@@ -1060,8 +1062,8 @@ readonly class DockerActionManager {
     }
 
     public function StopContainer(Container $container, bool $forceStopContainer = false): void {
-        // APS: the Caddy front keeps answering through AIO's night; it stops only when its own image updates
-        if ($container->identifier === 'nextcloud-aio-caddy'
+        // APS: the Caddy front and the Entrance keep answering through AIO's night; each stops only when its own image updates
+        if (in_array($container->identifier, ['nextcloud-aio-caddy', 'nextcloud-aio-entrance'], true)
             && $this->GetContainerRunningState($container) === ContainerState::Running
             && $this->GetContainerUpdateState($container) === VersionState::Equal) {
             return;

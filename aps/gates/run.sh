@@ -23,7 +23,7 @@ aps/release/retry-refused.sh python3 -I aps/gates/store.py
 aps/gates/style.sh
 python3 -I aps/provisionador/deis.py slugs > /dev/null
 # shellcheck disable=SC2016 # the inner shell's: the parts run side by side, and what each one says is shown whole
-printf '%s\n' {aps/provisionador,aps/images/address,aps/acceptance,aps/command,aps/uninstall}\ {0..3}\ 4 | xargs -L 1 -P "$(nproc)" \
+printf '%s\n' {aps/provisionador,aps/images/address,aps/images/entrance,aps/acceptance,aps/command,aps/uninstall}\ {0..3}\ 4 | xargs -L 1 -P "$(nproc)" \
   bash -c 'said="$(python3 -I -B aps/gates/part.py "$@" 2>&1)" || red=1; printf "%s\n" "$*" "$said"; exit "${red:-0}"' part
 node --test aps/name-service/names.test.mjs aps/images/caddy/maintenance.test.mjs
 echo "gates: green"

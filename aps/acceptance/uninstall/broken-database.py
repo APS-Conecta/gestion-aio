@@ -53,8 +53,9 @@ run(f"sudo docker start {DATABASE}")
 if run(f"sudo docker exec {DATABASE} pg_isready --timeout 30")[0] == 0:
     sys.exit("the database starts without its control file")
 name = suite_name()
+own = machine("hostname -I").split()[0]
 ANSWERS = (
-    f"curl -ksS --max-time 20 --resolve {name}:443:127.0.0.1 https://{name}/status.php"
+    f"curl -ksS --max-time 20 --resolve {name}:443:{own} https://{name}/status.php"
 )
 silent = f"timeout 300 sh -c 'while {ANSWERS} | grep -q maintenance.:false; do sleep 5; done'"
 if run(silent)[0]:
