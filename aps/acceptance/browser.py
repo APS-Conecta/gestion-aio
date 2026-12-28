@@ -329,6 +329,12 @@ def provisionador_file(name):
     return machine(f"sudo cat {PROVISIONADOR_DATA}/{name}")
 
 
+def stored_ports():
+    """The ports that the installer chose on the machine, by name (CONTEXT.md, «Stored ports»)."""
+    lines = machine("sudo cat /var/lib/aps-conecta/ports").split()
+    return {name: int(port) for name, port in (line.split("=") for line in lines)}
+
+
 def provisionador_state():
     """The Provisionador's state on the machine: what the operator chose in the wizard."""
     return json.loads(provisionador_file("state.json"))

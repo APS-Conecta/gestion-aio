@@ -29,7 +29,8 @@
                 "ACMEDNS_PASSWORD=%ACMEDNS_PASSWORD%",
                 "ACMEDNS_SUBDOMAIN=%ACMEDNS_SUBDOMAIN%",
                 "ACMEDNS_SERVER_URL=%ACMEDNS_SERVER_URL%",
-                "ACME_CA=%ACME_CA%"
+                "ACME_CA=%ACME_CA%",
+                "TALK_PORT=%TALK_PORT%"
             ],
             "volumes": [
                 {
@@ -55,8 +56,7 @@
             "aio_variables": [
                 "apache_ip_binding=@INTERNAL",
                 "apache_port=11000",
-                "turn_domain=%NC_DOMAIN%",
-                "talk_port=443"
+                "turn_domain=%NC_DOMAIN%"
             ],
             "nextcloud_exec_commands": [
                 "mkdir '/mnt/ncdata/admin/files/nextcloud-aio-caddy'",

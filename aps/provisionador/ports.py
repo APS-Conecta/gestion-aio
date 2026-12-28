@@ -1,0 +1,62 @@
+# SPDX-FileCopyrightText: 2026 APS Conecta
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""The ports that the suite has on this server besides 443 and 80 (CONTEXT.md, «Stored ports»). The installer runs this
+before it starts the suite's first container: each port is the usual one, or the next that nothing on the server has.
+Whoever asks for a port reads it here, and so do bootstrap/mastercontainer.sh and command/aps-conecta.sh in the file."""
+
+import errno
+import itertools
+import os
+import socket
+from pathlib import Path
+
+FILE = Path("/var/lib/aps-conecta/ports")  # one <name>=<port> per line
+USUAL = {"calls": 3478}  # Talk's, for TCP and UDP
+
+
+def stored():
+    """The ports of this server; none where a release that chose none installed it, which keeps the ports it has."""
+    try:
+        lines = FILE.read_text(encoding="utf-8").split()
+    except FileNotFoundError:
+        return {}
+    return {name: int(port) for name, port in (line.split("=") for line in lines)}
+
+
+def free(port):
+    """Whether nothing has the port, for TCP nor for UDP, at any address of the server. The kernel is asked for it, as a
+    port that Docker holds for a container, or a program that only sends, may show in no list of listeners."""
+    for family, address in ((socket.AF_INET, "0.0.0.0"), (socket.AF_INET6, "::")):
+        for kind in (socket.SOCK_STREAM, socket.SOCK_DGRAM):
+            try:
+                with socket.socket(family, kind) as asked:
+                    if family == socket.AF_INET6:
+                        asked.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 1)
+                    asked.bind((address, port))
+            except OSError as error:
+                if error.errno == errno.EADDRINUSE:
+                    return False  # any other error: a server without IPv6
+    return True
+
+
+def choose():
+    """Stores each port: the one already stored or the usual one, or the next free one when another program has it.
+    Nothing of the suite may be running."""
+    held = stored()
+    chosen = {}
+    for name, usual in USUAL.items():
+        others = {*USUAL.values(), *chosen.values()} - {usual}
+        wanted = held.get(name, usual)
+        chosen[name] = next(
+            port
+            for port in itertools.count(wanted)
+            if port not in others and free(port)
+        )
+    FILE.parent.mkdir(parents=True, exist_ok=True)
+    new = FILE.with_suffix(".new")
+    new.write_text("".join(f"{name}={port}\n" for name, port in chosen.items()))
+    os.replace(new, FILE)
+
+
+if __name__ == "__main__":
+    choose()

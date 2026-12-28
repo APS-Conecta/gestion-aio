@@ -28,6 +28,7 @@ from browser import (
     files_folder,
     machine,
     provisionador_state,
+    stored_ports,
     upload_people,
     verified,
     wizard_link,
@@ -265,8 +266,8 @@ def recovery_sheet(page):
 
 
 def install(page, evidence):
-    """«Instalar» pressed on «Revisar» and waited on to «Listo», whose Recovery sheet it downloads; an install that
-    stops fails the check with the page's reasons."""
+    """«Instalar» pressed on «Revisar» and waited on to «Listo», which names the port the calls use and whose Recovery
+    sheet it downloads; an install that stops fails the check with the page's reasons."""
     page.click("#install")
     expect(page.locator("#install")).to_be_hidden(timeout=60_000)
     deadline = time.monotonic() + LISTO_WITHIN * 60
@@ -278,4 +279,7 @@ def install(page, evidence):
                 f"{page.inner_text('#steps')}"
             )
         page.wait_for_timeout(2000)
+    expect(page.locator("#calls-port")).to_contain_text(
+        f"usan el puerto {stored_ports()['calls']} (TCP y UDP)"
+    )
     recovery_sheet(page)

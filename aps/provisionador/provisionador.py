@@ -39,6 +39,7 @@ import apps
 import copies
 import disks
 import page
+import ports
 import recovery
 import runner
 import spreadsheet
@@ -443,6 +444,7 @@ class Provisionador(page.Page):
             "ai": self.ai(busy, state),
             **self.shown(state),
             "install": self.progress(busy, state),
+            "calls": ports.stored().get("calls"),
         }
 
     def get_register(self, query, body):

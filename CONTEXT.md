@@ -222,6 +222,13 @@ with any of them, by its own simulation; what was there has no line. Each line i
 written just before its package is installed, and taken back if that fails; an Upgrade and a rerun keep it. A server
 without the file was installed by a release that kept no record, and nobody can know what that one added.
 
+**Stored ports** (puertos de la suite):
+The ports of this server that the suite uses besides 443 and 80. The installer chooses them before it starts the first
+container and writes them in `/var/lib/aps-conecta/ports`, with one `<name>=<port>` per line, and whoever needs one reads
+it there. `calls` is the port of the calls, for TCP and UDP: 3478, or the next free one when another program has it for
+either. A rerun, an Upgrade and a restart keep them. A server without the file was installed by a release that chose
+none, and keeps the ports it has.
+
 **Safety copy** (copia hecha antes de volver):
 What the Repair command saves of the suite's data as a failed Upgrade left it, just before it goes back, beside the
 nights' backups and under a name of its own (`…-before-going-back`), so neither AIO nor the wizard offers it. The server
@@ -266,8 +273,8 @@ encryption password of AIO's backup, which a restore asks for. «Listo» hands i
 Recovery sheet was downloaded; then the wizard closes.
 
 **Recovery sheet** (hoja de recuperación):
-One printable page with the suite's address, where the Backup destination is and the key that opens the copies, and no
-account or other secret. «Listo» is finished at a first install only once it was downloaded.
+One printable page with the suite's address, where the Backup destination is, the key that opens the copies and the port
+that the calls use, and no account or other secret. «Listo» is finished at a first install only once it was downloaded.
 
 **Copies view** (vista de las copias):
 What the wizard opens on «Restaurar una copia», before the server has its Dirección: another server's Backup

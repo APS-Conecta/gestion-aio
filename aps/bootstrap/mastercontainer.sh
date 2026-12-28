@@ -13,7 +13,8 @@
 # host's render devices is mounted in the mastercontainer, so AIO passes them to the containers that use a GPU, «IA»'s
 # Ollama among them: as a folder and not as the device upstream's readme gives, for Docker does not start a container
 # whose device is gone. The staff's files folder the Provisionador stored is AIO's NEXTCLOUD_DATADIR; with
-# none stored, AIO keeps the files in its own volume. The mastercontainer this start replaces is removed first; its
+# none stored, AIO keeps the files in its own volume. The port that the installer stored for the calls is AIO's TALK_PORT.
+# The mastercontainer this start replaces is removed first; its
 # configuration volume stays, so an upgrade keeps everything AIO configured (a clean machine has none to keep, and with
 # `fresh` the volume a failed start made goes too, or the rerun would refuse it as another installation's). AIO's
 # startup apps leave out Deck, Notes and Tasks, which the suite never chose (gestion-aio#296).
@@ -25,6 +26,7 @@ INSTALL_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 MASTERCONTAINER=ghcr.io/aps-conecta/gestion-mastercontainer
 DRI=/dev/dri  # the host's render devices, an AMD or Intel GPU's among them
 FILES=/var/lib/aps-conecta/files-folder  # the staff's files folder, as the Provisionador stores it (suite.py)
+PORTS=/var/lib/aps-conecta/ports  # the ports the installer chose (provisionador/ports.py); none on an older server
 STARTUP_APPS="twofactor_totp calendar contacts"  # AIO's default startup apps less Deck, Notes and Tasks
 
 die() { printf '\nError: %s\n' "$*" >&2; exit 1; }
@@ -40,6 +42,7 @@ image="$MASTERCONTAINER:${2:-$channel}"
 [ ! -d "$INSTALL_DIR/trusted-cacerts" ] || trusted=(--env "NEXTCLOUD_TRUSTED_CACERTS_DIR=$INSTALL_DIR/trusted-cacerts")
 [ ! -d "$DRI" ] || card=(--volume "$DRI:$DRI:ro")
 [ ! -s "$FILES" ] || files=(--env "NEXTCLOUD_DATADIR=$(cat "$FILES")")
+calls="$(sed -n 's/^calls=//p' "$PORTS" 2>/dev/null || true)"
 echo "Descargando el contenedor maestro..."
 docker pull --quiet "$pinned" >/dev/null \
   || die "no se pudo descargar el contenedor maestro. Revisa la conexión a internet y vuelve a ejecutar el instalador."
@@ -50,7 +53,7 @@ docker run --init --sig-proxy=false --name nextcloud-aio-mastercontainer --resta
   --volume nextcloud_aio_mastercontainer:/mnt/docker-aio-config \
   --volume nextcloud_aio_caddy:/mnt/suite-caddy:ro \
   --volume /var/run/docker.sock:/var/run/docker.sock:ro --env "NEXTCLOUD_STARTUP_APPS=$STARTUP_APPS" \
-  "${trusted[@]}" "${card[@]}" "${files[@]}" \
+  "${trusted[@]}" "${card[@]}" "${files[@]}" ${calls:+--env "TALK_PORT=$calls"} \
   "$image" >/dev/null \
   || { docker rm -f nextcloud-aio-mastercontainer >/dev/null 2>&1
        [ "$keep" = keep ] || docker volume rm nextcloud_aio_mastercontainer >/dev/null 2>&1 || true
