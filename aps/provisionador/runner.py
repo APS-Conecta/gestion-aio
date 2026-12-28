@@ -154,15 +154,15 @@ def problems(call, context):
 
 
 def set_status(install, name, status, reasons=(), logged=True):
-    """A step's status, with its reasons, and, if `logged`, its line in the install's log."""
+    """A step's status, with its reasons, and, if `logged`, its line in the install's log, without what a command of the
+    suite app's steps said (aps/suite/lib/Migration/Steps.php, SAID)."""
     install["steps"][name] = {
         "status": status,
         **({"reason": " ".join(reasons)} if reasons else {}),
     }
     if logged:
-        add_line(
-            install, " ".join([STEP_LINE[status].format(STEPS[name].NAME), *reasons])
-        )
+        told = [reason.split(" El comando dijo: ")[0] for reason in reasons]
+        add_line(install, " ".join([STEP_LINE[status].format(STEPS[name].NAME), *told]))
 
 
 def record(state, name, status, reasons=(), logged=True):
