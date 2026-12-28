@@ -27,9 +27,11 @@ with their own kernel.
   leaves through `lo` untracked, with a mark. There a `tc` filter for each network the server knows turns it back in
   through the network card which that visitor comes by. The kernel takes it for a new visitor of 443 or 80, and the
   firewall lets it through or stops it as without the Entrance: by port, by address, by network card, and by Docker's
-  rules. Nothing reads the rules or asks about them, so there is no change to notice. The suite's name is not judged:
-  it is reachable whatever the firewall says about 443 and 80. The filters live in memory like the table, and a packet
-  that finds none is dropped, never let in through `lo`, which firewalls trust.
+  rules. Nothing reads the rules or asks about them, so there is no change to notice. The suite's name is not judged: it
+  is reachable whatever the firewall says about 443 and 80. For that the Entrance keeps an accept rule in the server's
+  `iptables` and `ip6tables`, for what came in through 443 and 80, in memory only, and puts it back when a reload drops
+  it. It does not undo a drop in another nftables table (see «What does not work»). The filters live in memory like the
+  table, and a packet that finds none is dropped, never let in through `lo`, which firewalls trust.
 - **The rule holds only while the Entrance answers.** 443 and 80 are in a set of the kernel for 2.5 seconds at a time.
   Every 0.3 seconds a greeting to the Entrance's own name, answered by the Entrance itself, renews them. Two failed
   greetings in a row take them out. The greeting never reaches our Caddy, so a closed suite does not let go of the
@@ -81,7 +83,7 @@ tried the whole stand-in with it on the four systems, and run 52348431865 the re
 | 1 GiB of a staff member, middle of three, two machines | Up: 10 and 13 seconds through the Entrance, 16 and 13 without it. Down: 3 seconds both ways. The Entrance uses 2.4 seconds of processor time at most |
 | 1 GiB of the other program, four machines | 1.0 to 4.7 seconds through the Entrance, 0.6 to 3.3 without it. The Entrance uses 0.7 to 3.4 seconds of processor time |
 | 2000 open connections and 2000 questions of one address | None fails. Without the zone, 178 and 170 did (run 52306770714) |
-| Four times more work than processors, for a minute | No greeting fails |
+| Four times more work than processors, for a minute | No greeting fails, and the other program answers every question. On Debian 12 and Ubuntu 24.04 up to 2.8 seconds pass without an answer, and 0.1 on the other two. An earlier form of the prototype reached 4.4 on Debian 12 (run 52334411925), and the one before the server's firewall was the judge 0.8 (run 52311215986) |
 | Debian 12, Debian 13, Ubuntu 24.04 and AlmaLinux 9 | All of the stand-in's answers here hold on each. Both programs come back by themselves after a restart of the server or of Docker, and after `nft flush ruleset` |
 | Docker 29 as the installer adds it, and 26 as Debian 13 ships it | Both |
 | `ufw` that allows 80 and 443, and `firewalld` that allows the web | Both programs answer, also after a reload |
@@ -105,9 +107,12 @@ tried the whole stand-in with it on the four systems, and run 52348431865 the re
   questions against 310 of 748 with it, in five reloads on Ubuntu.
 - **Containers of the server are not judged.** They reach the other program also where `ufw` or rules by hand stopped
   them before. The server itself always reached it.
+- **A very busy server, on Debian 12 and Ubuntu 24.04**: the other program answers late, after up to 2.8 seconds. The
+  cause was not looked for, and the trial did not ask the same without the Entrance.
 - **The minute after the Entrance takes or leaves the ports, on Debian 12**, for an address with thousands of
   connections: once it let go, 6 to 19 of 4000 were not answered within 8 seconds. After it took them, one of 12,000
-  failed in spite of the three tries (run 52341651252). The other three systems lost none.
+  failed in spite of the three tries, in each of two runs (52341651252 and 52342692876). The other three systems lost
+  none.
 - **The suite's name while the Entrance is not there**: it reaches the other program. After a restart of the server that
   lasts up to 3 seconds, until Docker starts the Entrance. With HAProxy alone frozen, it lasts until the Entrance starts
   HAProxy anew, after 5 seconds without a good greeting. With the whole container frozen, it lasts until something thaws
@@ -124,6 +129,8 @@ tried the whole stand-in with it on the four systems, and run 52348431865 the re
 - A network card or a route that changes while the Entrance runs, a visitor who comes by another card than the server's
   routes give for its address, a server with routing tables of its own, and a firewall that drops 443 before the
   Entrance's rule sees it.
+- A visitor of the other program from an IPv6 link-local address, for which the prototype writes no filter of its own,
+  or by the interface of a VPN.
 - Servers without IPv4, with an ARM processor, with `iptables-legacy` or with Docker without root.
 - Another reverse proxy than Nginx, and a program that writes its own redirects for 443.
 - The change of version by AIO itself: the trial renamed the old container and started the new one by hand (#692).
@@ -132,8 +139,10 @@ tried the whole stand-in with it on the four systems, and run 52348431865 the re
 
 - The installer has nothing to ask about a firewall that closes 443 or 80 or opens them to some addresses only: it goes
   on, and the other program stays as hidden as it was. Only one that drops the redirected visitors is a refusal of #690.
-- What the Entrance holds in the server's memory includes its `tc` filters on `lo`. It has to look at the server's
-  routes all the time and put the filters back, and the uninstall and the removal have to leave none.
+- What the Entrance holds in the server's memory is its nftables table, the accept rules in `iptables` and `ip6tables`,
+  the routing rule and its table for the other program's answers, and the `tc` filters on `lo`. It has to look at the
+  server's routes all the time and put the filters back, and the uninstall and the removal have to leave none of all
+  this.
 - An open page keeps its connection for the notifications, and with it the old version of the Entrance: #692 gives the
   old one a limit.
 - A stop cuts what is still open when its time ends, 8 seconds in the prototype. The uninstall (#696) has to wait longer
