@@ -17,7 +17,8 @@ use Psr\Log\LoggerInterface;
  * steps run are kept, so a first install runs every step and a server behind runs those it has not run. A step that
  * answers false stays pending and the later steps go on: it is not ready (its app or its answer is not there yet), or
  * it must run every time, as the groups step and those of the Safety list do. So does a step that throws, which is also
- * logged and kept in FAILED, one sentence each, until the next run.
+ * logged and kept in FAILED, one sentence each, until the next run. When it is a command that failed, FAILED alone also
+ * holds what the command said.
  */
 class Steps implements IRepairStep {
 	public const FAILED = 'failed';
@@ -71,7 +72,8 @@ class Steps implements IRepairStep {
 			}
 		} catch (\Throwable $error) {
 			$failure = "El paso «{$id}» falló: " . rtrim($error->getMessage() ?: $error::class, '.') . '.';
-			$this->appConfig->setValueArray('aps_suite', self::FAILED, [...$this->appConfig->getValueArray('aps_suite', self::FAILED), $failure]);
+			$said = $error instanceof CommandFailed && $error->said !== '' ? ' El comando dijo: ' . rtrim($error->said, '.') . '.' : '';
+			$this->appConfig->setValueArray('aps_suite', self::FAILED, [...$this->appConfig->getValueArray('aps_suite', self::FAILED), $failure . $said]);
 			$this->logger->error($failure, ['app' => 'aps_suite', 'exception' => $error]);
 		}
 	}
