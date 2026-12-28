@@ -35,6 +35,14 @@ class Choice(unittest.TestCase):
         held.bind((address, port))
         return held.getsockname()[1]
 
+    def program_before_a_free_port(self):
+        """A program on a port whose next port is nobody's; it returns the program's port."""
+        for _ in range(20):
+            port = self.program(TCP)
+            if ports.free(port + 1):
+                return port
+        self.fail("in 20 tries, no port was found whose next port is nobody's")
+
     def unused(self):
         with socket.socket(socket.AF_INET, TCP) as held:
             held.bind(("0.0.0.0", 0))
@@ -92,11 +100,7 @@ class Choice(unittest.TestCase):
         )
 
     def test_a_port_that_steps_aside_leaves_the_others_theirs(self):
-        aio = self.program(TCP)
-        for _ in range(20):  # until the port after it is nobody's
-            if ports.free(aio + 1):
-                break
-            aio = self.program(TCP)
+        aio = self.program_before_a_free_port()
         chosen = self.choose(aio=aio, page=aio + 1, calls=self.unused())
         self.assertEqual(chosen["page"], aio + 1)
         self.assertGreater(chosen["aio"], aio + 1)
@@ -120,11 +124,7 @@ class Choice(unittest.TestCase):
         self.assertEqual(self.choose(page=port)["page"], port)
 
     def test_a_new_port_is_never_one_that_is_stored_for_another_name(self):
-        page = self.program(TCP)
-        for _ in range(20):  # until the port after it is nobody's
-            if ports.free(page + 1):
-                break
-            page = self.program(TCP)
+        page = self.program_before_a_free_port()
         ports.FILE.parent.mkdir()
         ports.FILE.write_text(f"page={page}\naio={page + 1}\n", encoding="utf-8")
         chosen = self.choose(calls=self.unused())

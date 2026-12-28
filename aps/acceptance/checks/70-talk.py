@@ -178,10 +178,12 @@ if not version or integrity:
     )
 print(f"Talk {version}: the app store's signature verifies each of its files")
 
+accounts = json.loads(occ("user:list --output=json"))
 for user in STAFF:
-    password = person(
-        user, user
-    )  # its username as its display name, as Nextcloud shows an account without one
+    if user in accounts:  # run.sh runs this check twice on one machine
+        password = os.environ["TEST_PASSWORD"]
+    else:  # its username as its display name, as Nextcloud shows an account without one
+        password = person(user, user)
     occ(
         f"user:setting {user} firstrunwizard show 999.0.0"
     )  # no first-run wizard over Talk's page

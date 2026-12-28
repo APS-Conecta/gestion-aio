@@ -5324,12 +5324,16 @@ class BootstrapRefusals(unittest.TestCase):
             self.PORTS: (0, ""),
         }
 
+    def run_on_chosen_ports(self):
+        """The mastercontainer's start with calls=3481 and aio=8083 stored."""
+        image = f" {self.IMAGE}:{self.CHANNEL}"
+        run = self.RUN.replace(image, f" --env TALK_PORT=3481{image}")
+        return run.replace("8080:8080", "8083:8080")
+
     def test_the_ports_are_chosen_with_nothing_of_the_suite_up_and_the_calls_get_theirs(
         self,
     ):
-        image = f" {self.IMAGE}:{self.CHANNEL}"
-        run = self.RUN.replace(image, f" --env TALK_PORT=3481{image}")
-        run = run.replace("8080:8080", "8083:8080")
+        run = self.run_on_chosen_ports()
         answers = self.choosing() | self.start_answers(run)
         stored = "page=8081\naio=8083\ncalls=3481\n"  # what ports.py stores
         write(self.server, {"ports": stored})
@@ -5341,9 +5345,7 @@ class BootstrapRefusals(unittest.TestCase):
 
     def test_a_rerun_keeps_the_stored_ports_and_looks_at_none(self):
         """With the suite up its own programs have them; and with only the mastercontainer gone, the rest of it does."""
-        image = f" {self.IMAGE}:{self.CHANNEL}"
-        run = self.RUN.replace(image, f" --env TALK_PORT=3481{image}")
-        run = run.replace("8080:8080", "8083:8080")
+        run = self.run_on_chosen_ports()
         gone = {self.INSPECT: (1, ""), self.VOLUME: (0, "[]")}
         stored = "page=8082\naio=8083\ncalls=3481\n"
         for lost, starts in (({}, False), (gone, True)):
