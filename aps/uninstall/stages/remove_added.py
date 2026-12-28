@@ -14,9 +14,13 @@ NAME = "Quitar lo que agregó la instalación"
 def run(work):
     if not work.safe:
         raise machine.Stop(machine.UNSAFE)
-    record = work.installed
+    back = added.came_back(work)
+    record = {k: v for k, v in (work.installed or {}).items() if k not in back}
+    docker_back = not back.isdisjoint(names.DOCKER_PACKAGES)
 
     def why_docker_stays():
+        if docker_back:
+            return added.ANOTHER
         # removed by an earlier run of this step, when it had nothing left, Docker can no longer be asked
         if work.unused and "docker-ce" not in added.here(record):
             return ""
@@ -33,7 +37,11 @@ def run(work):
     work.unused = not stays
     if now:
         work.say(f"Quitando {', '.join(sorted(now))}.")
+        work.remember()
         work.attempt(added.PACKAGES, added.purge, now)
+        if added.PACKAGES not in work.stayed:
+            work.purged |= now
+            work.remember()
     if not stays and not added.here(record) & {*names.DOCKER_PACKAGES}:
         work.docker = ""
         for thing, remove in added.with_docker(record).items():
