@@ -50,13 +50,15 @@ ROLES = {
     if "category" in fixed
 }
 # By kind: the team id's prefix, the word the team's name starts with, the folder its folders sit in and the longest
-# name it takes — a unidad's is 40 characters, so «Jefe/a de <Unidad>» stays within Nextcloud's 64-character display
-# names. A unidad's name is the whole name, no word before it.
+# name it takes — a sector's is 53 characters without its word, so «Sector <name>» fits the 60 of a unidad's name in
+# Tótem; a unidad's is 40, so «Jefe/a de <Unidad>» stays within Nextcloud's 64-character display names. A unidad's name
+# is the whole name, no word before it.
 KINDS = {
-    "sector": ("sector-", "Sector", "Sectores", 60),
+    "sector": ("sector-", "Sector", "Sectores", 53),
     "program": ("prog-", "Programa", "Programas", 60),
     "unidad": ("unidad-", None, "Unidades", 40),
 }
+SAVED_SECTOR = 60  # the longest sector up to v1.4.0, which a restored copy keeps
 # Groupfolders' permission words: managing a folder reads, writes, deletes and shares in it.
 MANAGE = ("read", "write", "delete", "share")
 BITS = {
@@ -138,18 +140,21 @@ PROGRAM_CLASH = (
 )
 
 
-def team(kind, typed):
+def team(kind, typed, saved=False):
     """The team a typed name becomes, or None when it names none; ValueError, in Spanish, for one that cannot be a
-    name."""
+    name. A `saved` name is one a server already has: a sector's may be as long as SAVED_SECTOR."""
     prefix, word, parent, longest = KINDS[kind]
     name = " ".join(unicodedata.normalize("NFC", typed).split())
     if not name.isprintable():
         raise ValueError(NOT_TEXT.format(name))
+    bare = name
+    if word and re.match(rf"{word.lower()}\b", fold(name)):
+        bare = name[len(word) :].strip(" -:")
+    if kind == "sector":
+        name, longest = bare, SAVED_SECTOR if saved else longest
     if len(name) > longest:
         raise ValueError(TOO_LONG.format(name, longest))
-    if word and re.match(rf"{word.lower()}\b", fold(name)):
-        name = name[len(word) :].strip(" -:")
-    name = name.replace("/", "-")  # a «/» would nest the team's folder
+    name = bare.replace("/", "-")  # a «/» would nest the team's folder
     if not hyphenated(name):
         return None
     full = f"{word} {name}" if word else name
@@ -161,11 +166,11 @@ def team(kind, typed):
     }
 
 
-def declare(sectors, programs, unidades=None):
+def declare(sectors, programs, unidades=None, saved=False):
     """The teams the typed sectors, programs and unidades become, sectors first, each once. The unidades are the
     standard five while the operator has not changed them (None); a unidad name that folds onto a reserved name, a
     sector or another unidad is refused, for two teams would share a folder, a group or an account; so is a program whose
-    jefe.programa-<the program> a sector or unidad also holds."""
+    jefe.programa-<the program> a sector or unidad also holds. `saved` is `team`'s."""
     if unidades is None:
         unidades = list(UNITS)
     found, taken = {}, {hyphenated(name) for name in RESERVED}
@@ -179,7 +184,7 @@ def declare(sectors, programs, unidades=None):
         ):
             raise ValueError(NOT_NAMES)
         for typed in names:
-            if declared := team(kind, typed):
+            if declared := team(kind, typed, saved):
                 if kind == "unidad":
                     slug = declared["id"].removeprefix(KINDS["unidad"][0])
                     if slug in taken:
@@ -208,10 +213,10 @@ def of_folders(mounts):
             # `team` adds the word its folder has, and takes one away from a name that repeats it
             name = re.sub(r"^Sector (?!(?i:sector)\b)", "", name)
         try:
-            its = team(kind, name)
+            its = team(kind, name, saved=True)
             if its and its["folder"] == mount:
                 beside = {**typed, kind: [*typed[kind], name]}
-                found, typed = declare(*beside.values()), beside
+                found, typed = declare(*beside.values(), saved=True), beside
         except ValueError:
             continue
     return found
