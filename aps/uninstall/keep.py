@@ -32,8 +32,8 @@ UNREAD = (
 GONE = "No se encuentra {}, donde están {}. Revisa que su disco esté conectado."
 OPTIONS = "El volumen {} de Docker usa opciones propias, y así sus archivos no se pueden mover."
 WHOLE_DISK = (
-    "{} ocupa un disco entero, y lo que conservas en ese disco se eliminaría también. Conserva las dos cosas o elimina "
-    "las dos."
+    "{} ocupa un disco entero, y lo que conservas en ese disco se eliminaría también. Para desinstalar la suite hay "
+    "que eliminar los archivos y las copias de seguridad."
 )
 FILES, BACKUPS = "files", "backups"  # what the person may ask to delete
 NO_KEY = "No se encontró la clave de las copias de seguridad, y sin ella no se podrían abrir."
