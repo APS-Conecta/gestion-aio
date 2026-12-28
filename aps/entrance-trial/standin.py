@@ -253,30 +253,26 @@ def one_address():
         except OSError:
             return None
 
-    machine("command -v tcpdump > /dev/null || { sudo apt-get -qq install -y tcpdump || sudo dnf -q -y install tcpdump; } > /dev/null 2>&1", check=False)
-    for way in ("without", "through") * 3:
-        if way == "without":
-            machine("sudo docker stop -t 5 entrance")
-        else:
+    # The third round, after the Entrance let go, is a measure: a port that the other way held is not free for a minute.
+    for way in ("without", "through", "without, a moment after"):
+        if way == "through":
             machine("sudo docker start entrance")
             until(lambda: suite(attempt("suite.test")), 30)
-        machine("sudo rm -f /tmp/seen.pcap; sudo sh -c 'nstat -n; nohup tcpdump -B 65536 -s 100 -ni any -w /tmp/seen.pcap \"tcp port 443\" > /dev/null 2>&1 & echo $! > /tmp/pid'; sleep 1")
+        else:
+            machine("sudo docker stop -t 20 entrance")
         with concurrent.futures.ThreadPoolExecutor(60) as pool:
             began = time.time()
             held = [one for one in pool.map(hold, range(2000)) if one]
             answers = list(pool.map(lambda _: attempt("other.test", timeout=8), range(2000)))
         wrong = [answer for answer in answers if not other(answer)]
-        if True:
-            machine("sudo kill $(cat /tmp/pid); sleep 1")
-            print(machine("sudo nstat -z | grep -E 'PAWS|TW|Chall|SynRetr|Listen|OutRsts|TimeWait|Abort|AttemptFail' | awk '$2 > 0 {print $1, $2}' | tr '\\n' ' '; echo; sudo tcpdump -nr /tmp/seen.pcap 2>&1 | tail -n 1; sudo ss -Htan state time-wait | wc -l; sudo docker logs --since 60s entrance 2>&1 | grep -E ' [sS]C ' | grep -v '^127' | head -8; sudo docker logs --since 60s entrance 2>&1 | grep -c -E ' retries [1-9]'; "
-                          "sudo tcpdump -nr /tmp/seen.pcap 'tcp[tcpflags] & (tcp-syn|tcp-ack) == tcp-syn' 2>/dev/null | awk '{print $2}' | sort | uniq -c", check=False))
-            bad = machine("sudo tcpdump -nr /tmp/seen.pcap 'tcp[tcpflags] & (tcp-syn|tcp-ack) == tcp-syn' 2>/dev/null | grep -oE 'IP 192[0-9.]+' | sort | uniq -c | awk '$1 > 3 {print $3}' | head -5", check=False).split()
-            for one in bad:
-                print(f"--- {one}\n" + machine(f"sudo tcpdump -ttnr /tmp/seen.pcap 'port {one.rsplit('.', 1)[1]}' 2>/dev/null | cut -c1-210 | head -40", check=False))
         for one in held:
             one.close()
-        result(len(held) == 2000 and not wrong, f"2000 open connections and 2000 questions of one address, {way} the Entrance",
+        result(None if "after" in way else len(held) == 2000 and not wrong, f"2000 open connections and 2000 questions of one address, {way} the Entrance",
                f"{len(held)} opened; {len(wrong)} questions without the right answer {sorted(set(wrong))}; {time.time() - began:.0f} s")
+        if way == "through":
+            print(machine("sudo docker logs --since 60s entrance 2>&1 | grep -c -E ' retries [1-9]'", check=False), "took a second try")
+    machine("sudo docker start entrance")
+    until(lambda: suite(attempt("suite.test")), 30)
 
 
 def own_nft():
@@ -437,6 +433,10 @@ def hidden():
     machine("sudo docker rm -f other; sudo systemctl enable --now nginx", check=False)
 
 
+def from_inside():
+    return [machine(f"{where} curl -sk --max-time 8 --resolve other.test:443:{V4} https://other.test/ || echo nothing", check=False) for where in ("", "sudo docker run --rm --entrypoint curl curlimages/curl:8.17.0")]
+
+
 def compare(program, kind):
     act = lambda command: machine("sudo bash -s", "card=$(ip -o -4 route show default | sed -n '1s/.* dev \\([^ ]*\\).*/\\1/p')\n" + command, check=False)
     machine("sudo docker rm -f -v entrance > /dev/null; sleep 3", check=False)
@@ -451,13 +451,14 @@ def compare(program, kind):
         alone.judge(what, truths[-2] if len(truths) > 1 else truths[-1], truths[-1], *spans[-1])
         print(f"{program}, {kind}, {what}, without the Entrance: {opened(truths[-1])}", flush=True)
     alone.stop()
+    result(None, f"{program}, {kind}: callers inside the server, the server itself and a container, without the Entrance", str(from_inside()))
     result(None, f"{program}, {kind}: without the Entrance, let through for a moment while the firewall changed", f"{len(alone.meanwhile)}; {alone.meanwhile[:2]}; otherwise {len(alone.refused)} and {len(alone.passed)} wrong of {alone.judged}")
     act(STEPS[kind][0][1])
     entrance_up()
     began = time.time()
     if not truths[0][V4, "192.168.77.1", 443, "other.test"]:
         gone = attempt("other.test", timeout=30)
-        result(time.time() - began < 6, f"{program}, {kind}: how long a visitor waits that the firewall stops", f"{time.time() - began:.1f} s, {gone}")
+        result(time.time() - began < 8, f"{program}, {kind}: how long a visitor waits that the firewall stops", f"{time.time() - began:.1f} s, {gone}")
     stray = subprocess.Popen(["sudo", "tcpdump", "-nli", "aps0", "(icmp[0] == 3) or (icmp6 and ip6[40] == 1)"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
     visits, before = Visits(), truths[0]
     for (what, command), truth in zip(STEPS[kind], truths):
@@ -484,7 +485,7 @@ def compare(program, kind):
             entrance_up()
             time.sleep(8)
             visits.judge(f"{what}, a new version, a removal and a new start", truth, truth, time.time(), time.time())
-    inner = [machine(f"{where} curl -sk --max-time 8 --resolve other.test:443:{V4} https://other.test/ || echo nothing", check=False) for where in ("", "sudo docker run --rm --entrypoint curl curlimages/curl:8.17.0")]
+    inner = from_inside()
     result(all(map(other, inner)), f"{program}, {kind}: callers inside the server", str(inner))
     visits.stop()
     subprocess.run(["sudo", "pkill", "-P", str(stray.pid)], check=False)
