@@ -23,11 +23,11 @@
 # master digest in the registry; the channel moves to the candidate's master digest; night.sh runs AIO's nightly job,
 # twice with a backup destination that cannot be written, after which check 18-upgrade finds the images unchanged and,
 # with updates on, the notice that the update was held back; the destination repaired, a night with the candidate marked
-# as failed on the server makes its backup and updates nothing (#421); the channel moves, night.sh runs the job again
-# and check 18-upgrade finds the server on the candidate's images with its data, and the previous release remembered with
+# as failed on the server makes its backup and updates nothing (#421); the channel moves, the candidate's one
+# command begins the job at once and check 18-upgrade finds the server on the candidate's images with its data, and the previous release remembered with
 # its images (#420); 21-store-apps, 93-server-setting and 94-nextcloud then run on it, and after one more night
 # 18-upgrade finds the candidate remembered, the previous release's images gone and no notification of the night (#334).
-# Those are that run's last checks: the one command ran once, so the bundle on the machine stays the previous release's.
+# Those are that run's last checks.
 # Either way the machine starts clean.
 #
 # With `restore` instead, the run is a restore from a backup onto a new server (#246), a test build's alone: a
@@ -512,7 +512,8 @@ if [ -n "$previous" ]; then
   HELD_IMAGES="$IMAGES_BEFORE" FAILED_MARK="${candidate#*@}" check aps/acceptance/checks/18-upgrade.py
   [ "${#failed[@]}" -eq 0 ] || { echo "failed: ${failed[*]}"; exit 1; }
   channel_names "$candidate"
-  aps/acceptance/night.sh
+  one_command "$TAG"
+  aps/acceptance/night.sh begun
   check aps/acceptance/checks/18-upgrade.py
   check aps/acceptance/checks/21-store-apps.sh
   check aps/acceptance/checks/93-server-setting.py

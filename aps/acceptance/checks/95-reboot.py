@@ -51,11 +51,14 @@ from browser import (
     provisionador_state,
     suite_name,
 )
-from steps.local_ai import APP, E2B, MINIMUM_SERVER_GIB, MODELS, REFITTED
+from steps.local_ai import APP, E2B, MINIMUM_SERVER_GIB, MODELS
 from suite import OLLAMA_API, threaded
 
 from command import answers_at, open_page, reboot, until
 
+REFITTED = (
+    "«IA» cambia de modelo"  # the notification's subject (aps/suite/lib/LocalAi.php)
+)
 USER, FILE = "prueba.reinicio", "reinicio.txt"
 BODY = b"Guardado antes de reiniciar el servidor.\n"
 RECORDINGS = "ia-grabaciones"  # «IA»'s Recordings account, whose home the backup skips
@@ -271,8 +274,7 @@ if bulletin is not None:
         f"{NEXTCLOUD} curl -fsS --data-binary @- {OLLAMA_API}create",
         json.dumps(stand_in),
     )
-    named = {"apps": {APP: {"default_completion_model_id": lost}}}
-    occ("config:import", json.dumps(named))
+    occ(f"config:app:set {APP} default_completion_model_id --value={lost}")
     if model_in_use() != lost:
         sys.exit(f"the connector names {model_in_use()}, not {lost}")
 mounted = f"sudo findmnt --noheadings --output UUID,TARGET --target {destination}"

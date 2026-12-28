@@ -8,12 +8,9 @@
                            recipe and the certificate's fingerprint (the bootstrap's last step, on every
                            run); once the wizard closed at «Listo», the suite's address instead
   provisionador.py publish publish the server's inside address at its claimed name (the host's timer of a
-                           release up to v1.4.0, until its upgrade to this one ends)
+                           release up to v1.4.0, until the one command runs on this one)
   provisionador.py release free this machine's claimed name with the claim's own credential, once the
                            person at the terminal says yes; an install in progress waits (#214, #247)
-  provisionador.py upgrade stop the suite and set every install step but an owned one to run again
-                           (the bootstrap's upgrade of an installed server to this release; the
-                           restarted Provisionador then resumes the install by itself)
   provisionador.py fit-model change «IA»'s Model when only a graphics card the server lost could hold it
                            (the host's unit, at each boot)
 
@@ -48,7 +45,7 @@ import spreadsheet
 import teams
 from page import PORT, State, lan_ip
 from steps import backups as steps_backups
-from steps import components, local_ai, passwords, people, start, storage
+from steps import components, local_ai, passwords, people, storage
 from suite import RemoteRefusal, Restored, Suite, Taken, Unreachable
 
 import brand
@@ -225,14 +222,33 @@ def restore_begun(state):
     return bool(restore.get("begun")) and restore["status"] != "done"
 
 
-def upgrading(state):
-    """Whether the install under way is the one command's upgrade of an installed server."""
-    return bool(state.get("install", {}).get("upgrade"))
-
-
 def copied_night(state):
-    """`Suite.night` as the restored copy had it, None without one; an upgrade finds this server's own."""
-    return None if upgrading(state) else state.get("restore", {}).get("night")
+    """`Suite.night` as the restored copy had it, None without one."""
+    return state.get("restore", {}).get("night")
+
+
+def carry_on(state):
+    """The state of a wizard an earlier release left open, as this one keeps it: a people spreadsheet kept as its text
+    is kept as its rows, an empty one as none, and a team list saved before «Equipos» made the unidades editable, which
+    holds none, gains the standard unidades those releases gave every server, once: every save since, and this, mark the
+    state `unidades_editable`, and a marked list is the operator's, even with no unidad."""
+    if isinstance(text := state.get("spreadsheet"), str):
+        if text:
+            state["spreadsheet"] = spreadsheet.rows(text.encode())
+        else:
+            state.pop("spreadsheet")
+    if (
+        "teams" in state
+        and "unidades_editable" not in state
+        and all(team["kind"] != "unidad" for team in state["teams"])
+    ):
+        state["teams"] += teams.declare([], [])
+    state["unidades_editable"] = True
+
+
+def own_release():
+    """The tag of the release this Provisionador comes from; none in a checkout."""
+    return VERSION.read_text(encoding="utf-8").strip() if VERSION.exists() else ""
 
 
 def model_known(suite, state):
@@ -278,8 +294,9 @@ class Provisionador(page.Page):
         """Bind the wizard and go on with what an earlier run of it left."""
         httpd = self.bind(address)
         with self.state.change() as s:
+            carry_on(s)
             if install := s.get("install"):
-                runner.match_steps(install)
+                runner.match_steps(install, own_release())
             if s.get("restore", {}).get("status") == "running":
                 s["restore"].update(status="failed", reason=copies.CUT)
         if not s.get("address"):
@@ -355,9 +372,7 @@ class Provisionador(page.Page):
         it, whether the Speech model will run and why, all before «Instalar» — and the Models the fit rule allows,
         each with its name and download size and, with a GPU, every one but E2B with the note that it is untested on
         one, and the Model in use when it is none of them, with no download size:
-        the one `marked` answers is marked, so the Operator can pick another fitting one; while an upgrade runs on a
-        server between the suite's own floor and the minimum «IA» needs, why the upgrade keeps the engine as it is and
-        installs no app — the summary's line under the choice."""
+        the one `marked` answers is marked, so the Operator can pick another fitting one."""
         hardware = self.suite.hardware()
         gpu = self.suite.gpu()
         shown = {
@@ -401,16 +416,6 @@ class Provisionador(page.Page):
                 )
         else:
             shown["reason"] = local_ai.TOO_SMALL
-        if (
-            shown["chosen"]
-            and upgrading(state)
-            and local_ai.SUITE_MEMORY_GIB
-            < hardware["memory_gib"]
-            < local_ai.MINIMUM_SERVER_GIB
-        ):
-            shown["note"] = local_ai.BELOW.format(
-                hardware["memory_gib"], local_ai.MINIMUM_SERVER_GIB
-            )
         return shown
 
     def get_state(self, query, body):
@@ -423,7 +428,7 @@ class Provisionador(page.Page):
             "restore": self.restore_shown(state),
             "components": list(components.chosen(self.suite.hardware()).values()),
             "apps": [
-                app["name"] for app in apps.MANIFEST if app["id"] not in apps.OPTIONAL
+                app["name"] for app in apps.APPS if app["id"] not in apps.OPTIONAL
             ],
             "optional_apps": [
                 {
@@ -432,7 +437,7 @@ class Provisionador(page.Page):
                     "summary": app["summary"],
                     "chosen": app["id"] in state.get("optional", ()),
                 }
-                for app in apps.MANIFEST
+                for app in apps.APPS
                 if app["id"] in apps.OPTIONAL
             ],
             "ai": self.ai(busy, state),
@@ -602,7 +607,7 @@ class Provisionador(page.Page):
         copy's time, once it began to overwrite this server the files disk a repeat keeps, and the notice of a copy
         without a night."""
         restore = state.get("restore")
-        told = runner.restored(state) and not (upgrading(state) or copied_night(state))
+        told = runner.restored(state) and not copied_night(state)
         return restore and {
             "status": restore["status"],
             "reason": restore.get("reason"),
@@ -663,7 +668,7 @@ class Provisionador(page.Page):
             copy = next((c for c in opened["copies"] if c["archive"] == archive), None)
             if copy is None:
                 raise copies.Unopened(copies.NOT_LISTED)
-            own = VERSION.read_text(encoding="utf-8").strip()
+            own = own_release()
             copies.carried_on(opened["version"], opened["release"], own)
             row = self.register.by_code.get(opened["code"])
             if row is None or self.name(opened["code"]) != opened["address"]:
@@ -769,20 +774,17 @@ class Provisionador(page.Page):
 
     def storage(self, listed, files, backups, state):
         """GET /api/storage's answer, with AIO's public key for remote backups when the backup goes to another
-        computer. During an upgrade the backup destination is the one AIO holds, {"kept": destination}, for after
-        «Listo» «Administración de la suite» owns it: «Almacenamiento» shows it locked."""
-        held = steps_backups.held_destination(self.suite, upgrading(state))
+        computer."""
         found = disks.shown(
             listed,
             files,
-            {"kept": held} if held else backups,
+            backups,
             "install" in state,
             self.ai_room(state),
             runner.restored(state),
         )
         return {
             **found,
-            "backups_locked": upgrading(state),
             "ssh_key": self.suite.ssh_key()
             if "ssh" in (found["backups"] or {})
             else None,
@@ -794,9 +796,8 @@ class Provisionador(page.Page):
         beside the other. The files disk stays once «Instalar» was pressed or a copy was restored on it: the one stored,
         or the system disk on a server installed before «Almacenamiento». Another computer is tested at once, with AIO's
         key, which is made first when AIO has none; a refusal carries its public half. The backup destination may change
-        until «Listo», though not while the steps run nor during an upgrade, when «Administración de la suite» owns
-        it; a change after «Instalar» runs «Almacenamiento» and «Copias de seguridad» again, then the end-of-install
-        check. The answer is GET's, from the same reading of the disks."""
+        until «Listo», though not while the steps run; a change after «Instalar» runs «Almacenamiento» and «Copias de
+        seguridad» again, then the end-of-install check. The answer is GET's, from the same reading of the disks."""
         backups = body.get("backups")
         if (
             "backups" in body
@@ -808,9 +809,6 @@ class Provisionador(page.Page):
             )
         ):
             return 400, {"error": NOT_A_DESTINATION}
-        if "backups" in body and upgrading(self.state.read()):
-            # during an upgrade «Administración de la suite» owns the destination, as after «Listo»
-            return 409, {"error": BACKUP_KEPT}
         if "ssh" in (backups or {}):
             try:
                 repo = steps_backups.remote(backups["ssh"])
@@ -1015,7 +1013,6 @@ class Provisionador(page.Page):
             people=loaded,
             retired=retired,
             declared=lambda: declared(self.state.read()),
-            upgrade=upgrading(state),
             restored=runner.restored(state),
             night=copied_night(state),
             files=files,
@@ -1077,7 +1074,7 @@ class Provisionador(page.Page):
                             "files": found["files"],
                             "backups": found["backups"],
                         }
-                runner.begin(self.state)
+                runner.begin(self.state, own_release())
                 copied = state.get("restore", {}).get("model")
                 if first and runner.restored(state) and state.get("model") != copied:
                     # The operator's pick takes the place of the copy's Model.
@@ -1154,7 +1151,7 @@ class Provisionador(page.Page):
         return 200, {"sheet": sheet, "file": recovery.FILE}
 
     def post_close(self, query, body):
-        """POST /api/close, at «Listo» once the Recovery sheet was downloaded (an upgrade does not ask for it): the
+        """POST /api/close, at «Listo» once the Recovery sheet was downloaded: the
         passwords file, whose copy stays on the server. The wizard then closes: the link and every session stop working
         and the Provisionador stops."""
         with self.state.change() as s:
@@ -1207,7 +1204,11 @@ class Provisionador(page.Page):
 
 
 def closed(state):
-    """Once the wizard closed at «Listo», what the console says instead of a link."""
+    """Once the wizard closed at «Listo», what the console says instead of a link: also after a release up to v1.4.0
+    opened it again for its upgrade, for AIO's own update carries that on."""
+    if "upgrade" in state.read().get("install", {}):
+        with state.change() as s:
+            s["closed"] = True  # the repair command and the uninstall read it there
     data = state.read()
     return data.get("closed") and CLOSED.format(
         data["address"]["name"], state.dir / passwords.FILE
@@ -1290,62 +1291,13 @@ def release(state, suite):
 def fit_model(suite, retry=60):
     """At the server's boot, «IA» is left with a Model this server can run (steps/local_ai.py): asked again every
     `retry` seconds, with no limit, while the suite starts, is down or has no internet for a download."""
-    context = SimpleNamespace(
-        suite=suite, log=lambda text: print(text, flush=True), told=False
-    )
     while True:
         try:
-            local_ai.fit_model(context)
+            local_ai.fit_model(suite)
             return 0
         except Unreachable as outage:
             print(outage, file=sys.stderr)
             time.sleep(retry)
-
-
-def upgrade(suite, state, version):
-    """The one command's upgrade of an installed server (install.sh calls it once the new release's bundle and
-    mastercontainer are in place): the suite's containers stop, for AIO's page lets its forms be posted again only
-    while they do not run, and every install step but an owned one is set to run again, so the Provisionador the
-    bootstrap restarts resumes the install by itself and «Listo» follows as at the first install. So does an upgrade
-    that finds an unfinished one, whichever steps that one left green, for the stop takes down what they started. A
-    first install still under way, or a wizard not yet closed at «Listo», needs no reconcile: the resumed
-    Provisionador carries it on as it is, with its start again when this release adds a container the running suite
-    lacks, as only a start of the stopped suite creates one. Either way, a people spreadsheet kept as its text, as
-    earlier releases kept it, is kept as its rows, an empty one as none; and a team list saved before «Equipos» made the unidades editable,
-    which holds none, gains the standard unidades those releases gave every server, once: every save since, and this
-    upgrade, mark the state `unidades_editable`, and a marked list is the operator's, even with no unidad. Returns
-    None; a failure of the suite's services raises."""
-    with state.change() as s:
-        if isinstance(text := s.get("spreadsheet"), str):
-            if text:
-                s["spreadsheet"] = spreadsheet.rows(text.encode())
-            else:
-                s.pop("spreadsheet")
-        if (
-            "teams" in s
-            and "unidades_editable" not in s
-            and all(team["kind"] != "unidad" for team in s["teams"])
-        ):
-            s["teams"] += teams.declare([], [])
-        s["unidades_editable"] = True
-    data = state.read()
-    install = data.get("install", {})
-    # Closed at «Listo», or an unfinished upgrade.
-    if not (data.get("closed") if install.get("listo") else install.get("upgrade")):
-        # An install still under way: the resumed Provisionador carries it on.
-        if install and start.lacking(start.states(suite)):
-            with state.change() as s:
-                runner.reopen(s["install"], "start")
-                s["install"]["listo"] = False
-        return
-    model = model_known(suite, data)  # «Revisar» marks it while the suite is stopped
-    suite.stop()
-    with state.change() as s:
-        s["model"] = model
-        runner.set_upgrade(s["install"], version)
-        s.pop("closed", None)
-        s.pop("link", None)
-    return
 
 
 def main(argv=None):
@@ -1354,7 +1306,7 @@ def main(argv=None):
     )
     parser.add_argument(
         "command",
-        choices=("serve", "link", "publish", "release", "upgrade", "fit-model"),
+        choices=("serve", "link", "publish", "release", "fit-model"),
     )
     parser.add_argument(
         "--state",
@@ -1372,10 +1324,6 @@ def main(argv=None):
         return release(State(args.state), Suite(SERVICES))
     if args.command == "fit-model":
         return fit_model(Suite(SERVICES))
-    if args.command == "upgrade":
-        version = VERSION.read_text(encoding="utf-8").strip()
-        upgrade(Suite(SERVICES), State(args.state), version)
-        return 0
     if done := closed(State(args.state)):
         print(done)
         return 0
