@@ -746,6 +746,18 @@ def unheld():
     result(len(ports) == 6 and all(map(closed, outside)), "the private ports answer nobody who asks for them, with no firewall", str(outside))
 
 
+def free_port():
+    """The same with no firewall and no VPN, on any system: a link-local visitor while nobody has the ports, and after."""
+    there = machine("ip -6 -o address show dev $(cat /tmp/card) scope link | sed 's/.*inet6 \\([^/]*\\).*/\\1/' | head -1")
+    asks = lambda: [attempt(name, f"{there}%aps0", port=port, timeout=4) for name in ("suite.test", "other.test") for port in (443, 80)]
+    machine("sudo systemctl stop nginx")
+    got = asks()
+    result(suite(got[0]) and "301" in got[1] and not any(map(other, got)) and not suite(got[2]), "nobody on the ports: a link-local visitor gets the suite by its name alone", str(got))
+    machine("sudo systemctl start nginx")
+    got = asks()
+    result(all(map(other, got)), "Nginx on them: that visitor gets it alone", str(got))
+
+
 def one_port():
     """A visitor whose connections all come from one port: each meets the one before, which waits to end."""
     got = []
@@ -844,7 +856,7 @@ print(do(f"docker {docker}"))
 do("other-host")
 do(f"suite {CADDY}")
 time.sleep(3)
-for one in (names, unheld, inside_the_server, odd_visitors, suite_down, new_version, removed, crashes, freezes, busy, container_and_h3, reloads, speed, one_address, own_nft, firewalls, hidden, wiped, own_containers, link_local, vpn, dropped, banned, wrong_filter):
+for one in (names, unheld, free_port, inside_the_server, odd_visitors, suite_down, new_version, removed, crashes, freezes, busy, container_and_h3, reloads, speed, one_address, own_nft, firewalls, hidden, wiped, own_containers, link_local, vpn, dropped, banned, wrong_filter):
     part(one)
 version = machine("docker --version; uname -r; sudo iptables --version", check=False).replace("\n", "; ")
 result(None, "versions", version)
