@@ -226,10 +226,8 @@ def mountpoint(volume):
 
 
 def remove_container(name):
-    if name == suite.ENTRANCE:
-        # One that is killed leaves its rules in the kernel, and Docker's own 10 seconds are hardly enough: it waits 8 for
-        # the open connections (entrance.py, DRAIN) and then clears.
-        docker("stop", "--time", "30", name, failed=HELD)
+    if name == suite.ENTRANCE:  # one that is killed leaves its rules in the kernel
+        docker("stop", name, failed=HELD)
     docker("rm", "--force", "--volumes", name, failed=HELD)
 
 

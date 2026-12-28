@@ -74,7 +74,7 @@ class Front(test_last_backup.Backed):
         self.assertEqual(self.seen["release"], [CLOSED])
         self.assertNotIn(FRONT, self.docker()["containers"])
         gone = [c for c in self.calls() if c.endswith(suite.ENTRANCE)]
-        self.assertEqual(gone[-2], f"docker stop --time 30 {suite.ENTRANCE}")
+        self.assertEqual(gone[-2], f"docker stop {suite.ENTRANCE}")
         self.assertTrue(gone[-1].startswith("docker rm "), gone)
         self.assertFalse(self.state.exists())
 
