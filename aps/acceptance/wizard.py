@@ -219,7 +219,8 @@ def kill_during(mode):
     )
     machine(f"timeout 180 sh -c 'while sudo test -e {VIEW}; do sleep 1; done'")
     machine(
-        'timeout 180 sh -c \'until curl -fsko /dev/null --header "Sec-Fetch-Site: none" https://127.0.0.1:8080/login; '
+        'timeout 180 sh -c \'until curl -fsko /dev/null --header "Sec-Fetch-Site: none" '
+        f"https://127.0.0.1:{stored_ports()['aio']}/login; "
         "do sleep 2; done'"
     )
 

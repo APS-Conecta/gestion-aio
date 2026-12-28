@@ -225,9 +225,10 @@ without the file was installed by a release that kept no record, and nobody can 
 **Stored ports** (puertos de la suite):
 The ports of this server that the suite uses besides 443 and 80. The installer chooses them before it starts the first
 container and writes them in `/var/lib/aps-conecta/ports`, with one `<name>=<port>` per line, and whoever needs one reads
-it there. `calls` is the port of the calls, for TCP and UDP: 3478, or the next free one when another program has it for
-either. A rerun, an Upgrade and a restart keep them. A server without the file was installed by a release that chose
-none, and keeps the ports it has.
+it there. `page` is that of the wizard and of the uninstall's page, usually 8081; `aio`, that of AIO's page, usually 8080;
+and `calls`, that of the calls, for TCP and UDP, usually 3478. When another program has a usual one, for TCP or for UDP, it
+is the next free one. A rerun, an Upgrade and a restart keep them. A server without the file was installed by a release
+that chose none, and keeps the ports it has.
 
 **Safety copy** (copia hecha antes de volver):
 What the Repair command saves of the suite's data as a failed Upgrade left it, just before it goes back, beside the

@@ -2,7 +2,7 @@
 # SPDX-FileCopyrightText: 2026 APS Conecta
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # The mastercontainer runs the image the release pins, under the channel the release follows: `ci` for a test build,
-# `stable` for a release. On a machine where nothing else has them, the installer chose the usual ports.
+# `stable` for a release. On a machine where nothing else has them, the installer chose the usual ports. Nothing listens on 8443.
 set -euo pipefail
 image=ghcr.io/aps-conecta/gestion-mastercontainer
 case "$TAG" in
@@ -19,4 +19,6 @@ echo "nextcloud-aio-mastercontainer: running $running, $runs, $id; $TAG pins $pi
 [[ "$running" = true && "$runs" = "$image:$channel" && "$id" = "$expected" ]] \
   || { echo "the mastercontainer does not run $pinned as $image:$channel" >&2; exit 1; }
 ports="$("$MACHINE" sudo cat /var/lib/aps-conecta/ports)"
-[ "$ports" = calls=3478 ] || { echo "the ports are not the usual ones: $ports" >&2; exit 1; }
+[ "$ports" = $'page=8081\naio=8080\ncalls=3478' ] || { echo "the ports are not the usual ones: $ports" >&2; exit 1; }
+on_8443="$("$MACHINE" "sudo ss -Hltnu 'sport = :8443'")"
+[ -z "$on_8443" ] || { echo "something listens on 8443: $on_8443" >&2; exit 1; }

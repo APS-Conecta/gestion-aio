@@ -11,7 +11,6 @@ fills it in.
 """
 
 import argparse
-import errno
 import sys
 import threading
 import time
@@ -60,14 +59,9 @@ class Uninstall(page.Page):
         self.work = None  # the uninstall, once somebody started it (run.py)
         self.starting = threading.Lock()  # one start and one answer at a time
 
-    def server(self, address=("0.0.0.0", page.PORT)):
+    def server(self, address=None):
         """The page, bound to the wizard's port or, while a wizard has it, to a free one."""
-        try:
-            httpd = self.bind(address)
-        except OSError as error:
-            if error.errno != errno.EADDRINUSE:
-                raise
-            httpd = self.bind((address[0], 0))
+        httpd = self.bind(address)
         threading.Thread(target=self.close_unused, args=(httpd,), daemon=True).start()
         return httpd
 

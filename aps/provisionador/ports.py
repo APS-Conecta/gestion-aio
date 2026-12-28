@@ -11,7 +11,11 @@ import socket
 from pathlib import Path
 
 FILE = Path("/var/lib/aps-conecta/ports")  # one <name>=<port> per line
-USUAL = {"calls": 3478}  # Talk's, for TCP and UDP
+USUAL = {
+    "page": 8081,  # the wizard's, and the uninstall's page's
+    "aio": 8080,  # AIO's page
+    "calls": 3478,  # Talk's, for TCP and UDP
+}
 
 
 def stored():
@@ -21,6 +25,11 @@ def stored():
     except FileNotFoundError:
         return {}
     return {name: int(port) for name, port in (line.split("=") for line in lines)}
+
+
+def of(name):
+    """The port of the page that goes by `name`: the usual one on a server that chose none."""
+    return stored().get(name, USUAL[name])
 
 
 def free(port):

@@ -4,7 +4,7 @@
 a test build Let's Encrypt's staging roots, which its certificate comes from, added to its context; in a release the
 system's real roots, as Let's Encrypt's production service issues it. The context adds trust only for those and for
 the certificates a check pins after verifying them itself: the wizard's, by the fingerprint the one command printed,
-and AIO's own :8080 one, read from the machine. No check ignores certificate errors. A check that calls gets fake media
+and that of AIO's own page, read from the machine. No check ignores certificate errors. A check that calls gets fake media
 devices: Chromium's fake camera and a microphone that plays a steady tone.
 
 Checks import it after `sys.path.insert(0, <aps/acceptance>)`.
@@ -200,9 +200,8 @@ def backup_archives():
     ]
 
 
-def aio_certificate(address="127.0.0.1:8080"):
-    """AIO's own :8080 certificate, or another of the machine's own ones, as it serves it to itself at `address`, for a
-    check to pin."""
+def aio_certificate(address):
+    """One of the machine's own certificates, as it serves it to itself at `address`, for a check to pin."""
     return machine(
         f"openssl s_client -connect {address} -noservername < /dev/null 2> /dev/null | openssl x509"
     )

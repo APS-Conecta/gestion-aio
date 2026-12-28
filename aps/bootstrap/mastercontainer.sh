@@ -13,12 +13,12 @@
 # host's render devices is mounted in the mastercontainer, so AIO passes them to the containers that use a GPU, «IA»'s
 # Ollama among them: as a folder and not as the device upstream's readme gives, for Docker does not start a container
 # whose device is gone. The staff's files folder the Provisionador stored is AIO's NEXTCLOUD_DATADIR; with
-# none stored, AIO keeps the files in its own volume. The port that the installer stored for the calls is AIO's TALK_PORT.
-# The mastercontainer this start replaces is removed first; its
+# none stored, AIO keeps the files in its own volume. AIO's page is published on the port that the installer
+# stored for it, 8080 without one, and the calls' is AIO's TALK_PORT. The mastercontainer this start replaces is removed first; its
 # configuration volume stays, so an upgrade keeps everything AIO configured (a clean machine has none to keep, and with
 # `fresh` the volume a failed start made goes too, or the rerun would refuse it as another installation's). AIO's
 # startup apps leave out Deck, Notes and Tasks, which the suite never chose (gestion-aio#296).
-# The mastercontainer reads the Caddy front's volume, so AIO's page on 8080 presents the suite's own certificate.
+# The mastercontainer reads the Caddy front's volume, so AIO's page presents the suite's own certificate.
 # Usage: mastercontainer.sh fresh|keep [<channel>]
 set -euo pipefail
 
@@ -42,6 +42,7 @@ image="$MASTERCONTAINER:${2:-$channel}"
 [ ! -d "$INSTALL_DIR/trusted-cacerts" ] || trusted=(--env "NEXTCLOUD_TRUSTED_CACERTS_DIR=$INSTALL_DIR/trusted-cacerts")
 [ ! -d "$DRI" ] || card=(--volume "$DRI:$DRI:ro")
 [ ! -s "$FILES" ] || files=(--env "NEXTCLOUD_DATADIR=$(cat "$FILES")")
+aio="$(sed -n 's/^aio=//p' "$PORTS" 2>/dev/null || true)"
 calls="$(sed -n 's/^calls=//p' "$PORTS" 2>/dev/null || true)"
 echo "Descargando el contenedor maestro..."
 docker pull --quiet "$pinned" >/dev/null \
@@ -49,7 +50,7 @@ docker pull --quiet "$pinned" >/dev/null \
 docker tag "$pinned" "$image"
 docker rm -f nextcloud-aio-mastercontainer >/dev/null 2>&1 || true
 docker run --init --sig-proxy=false --name nextcloud-aio-mastercontainer --restart always --detach \
-  --publish 80:80 --publish 8080:8080 --publish 8443:8443 \
+  --publish 80:80 --publish "${aio:=8080}:8080" \
   --volume nextcloud_aio_mastercontainer:/mnt/docker-aio-config \
   --volume nextcloud_aio_caddy:/mnt/suite-caddy:ro \
   --volume /var/run/docker.sock:/var/run/docker.sock:ro --env "NEXTCLOUD_STARTUP_APPS=$STARTUP_APPS" \
@@ -57,4 +58,4 @@ docker run --init --sig-proxy=false --name nextcloud-aio-mastercontainer --resta
   "$image" >/dev/null \
   || { docker rm -f nextcloud-aio-mastercontainer >/dev/null 2>&1
        [ "$keep" = keep ] || docker volume rm nextcloud_aio_mastercontainer >/dev/null 2>&1 || true
-       die "no se pudo iniciar el contenedor maestro. Revisa que los puertos 80, 8080 y 8443 estén libres y vuelve a ejecutar el instalador."; }
+       die "no se pudo iniciar el contenedor maestro. Revisa que los puertos 80 y $aio estén libres y vuelve a ejecutar el instalador."; }
