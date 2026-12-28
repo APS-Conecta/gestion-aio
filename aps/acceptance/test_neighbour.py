@@ -19,12 +19,15 @@ RIGHT = "otro 192.168.77.1"
 
 
 class AskUntilTold(unittest.TestCase):
-    def lost(self, second):
+    def lost(self, second, beside=RIGHT):
         """What it leaves in the file, and its exit, when the first question on 443 gets nothing for 6 seconds, 444
-        answers, and the second question on 443 gets `second`; it is told to stop once port 80 answered."""
+        answers, and the second question on 443 gets `second`, with `beside` on 444 then; it is told to stop once port
+        80 answered."""
         now = [1_000_000.0]
         given = [(443, 6.03, "nothing (TimeoutError)"), (444, 0.01, RIGHT)]
-        given += [(443, 0.01, second), (80, 0.01, RIGHT)]
+        given += [(443, 0.01, second)]
+        given += [(444, 0.01, beside)] if second != RIGHT else []
+        given += [(80, 0.01, RIGHT)]
 
         def passes(seconds):
             now[0] += seconds
@@ -69,6 +72,10 @@ class AskUntilTold(unittest.TestCase):
             [(443, "nothing (TimeoutError), then nothing (ConnectionResetError)")],
         )
         self.assertTrue(exit_code)
+
+    def test_a_machine_that_went_off_between_both_questions_lost_none(self):
+        off = "nothing (TimeoutError)"
+        self.assertEqual(self.lost(off, beside=off), ([], 0))
 
 
 class Longest(unittest.TestCase):

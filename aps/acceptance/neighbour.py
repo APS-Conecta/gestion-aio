@@ -134,8 +134,10 @@ def ask_until_told(file):
             # once more after a moment: 444 may be back a moment before the rest, as the machine comes up
             if got != right and asked(NAME, 444) == right:
                 time.sleep(3)
-                got = f"{got}, then {asked(NAME, port)}"
-                if not got.endswith(right):
+                again = asked(NAME, port)
+                # and 444 too, for the machine may have gone off in between
+                if again != right and asked(NAME, 444) == right:
+                    got = f"{got}, then {again}"
                     lost.append([time.strftime("%T", time.gmtime(began)), port, got])
     Path(file).write_text(json.dumps(lost, indent=1), encoding="utf-8")
     print(f"the web server was asked {count} times; without its answer: {lost}")

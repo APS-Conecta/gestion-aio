@@ -156,7 +156,7 @@ for what, command, most in (
 ):
     programs = {
         port: Unpaused(lambda port=port: asked(NAME, port), is_other)
-        for port in (443, 80)
+        for port in (443, 80, 444)
     }
     time.sleep(1)
     since = time.time()
@@ -167,8 +167,9 @@ for what, command, most in (
     for program in programs.values():
         program.stop()
     print(f"{what}: the web server was out of reach at most, in seconds: {longest}")
-    if max(longest.values()) > most:
-        fail(f"{what}: too long", longest)
+    machines = longest.pop(444)  # its own pause: the Entrance never is there
+    if max(longest.values()) > most + machines:
+        fail(f"{what}: too long", longest, f"and 444 {machines}")
     until(both, f"{what}: both answer")
 
 # Caddy stopped: the suite's name is never the other program's
