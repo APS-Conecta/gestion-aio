@@ -143,7 +143,7 @@ elif verb == "network ls":
     own = {"bridge"} if "type=custom" in args else set()  # Docker's own
     print("\n".join(name for name in held["networks"] if name not in own))
 elif verb == "info":
-    print(held.get("root", f"{here}/docker"))
+    print(held.get("driver", "overlay2") if "{{.Driver}}" in args else held.get("root", f"{here}/docker"))
 elif verb == "network rm":
     remove("networks", last)
 elif verb == "image ls":
@@ -731,7 +731,7 @@ class Uninstalls(Removal):
         kept, system = self.disk / FOLDER, self.dir / "srv" / FOLDER
         self.assertIn(
             f"Siguen en otro computador, {REMOTE}. Su clave queda en {kept}. Las que hay en este servidor se conservan "
-            f"con su clave en {disk}, carpeta {system}/copias.",
+            f"con su clave en {disk}, carpeta {system}/copias. También las de {self.backups}/borg.",
             [row["value"] for row in rows],
         )
         self.remove()

@@ -171,7 +171,8 @@ class DockerGoes(Added):
         (earlier / "archivos").mkdir(parents=True)
         self.repository(docker / "aps-conecta/copias", "[repository]")
         # an image's own, which goes with the image
-        self.repository(docker / "overlay2/capa/diff", "[repository]")
+        self.held["driver"] = "btrfs"
+        self.repository(docker / "btrfs/subvolumes/capa", "[repository]")
         # one that Docker keeps, for it goes only once it is empty
         volume = "nextcloud_aio_backupdir"
         self.repository(docker / f"volumes/{volume}/_data", "[repository]")
@@ -182,9 +183,9 @@ class DockerGoes(Added):
             for row in self.person().get("/api/review")[1]["rows"]
         }
         self.assertIn(f"{docker}/aps-conecta/copias/borg", rows["Copias de seguridad"])
-        self.assertNotRegex(rows["Copias de seguridad"], "overlay2|volumes")
+        self.assertNotRegex(rows["Copias de seguridad"], "btrfs|volumes")
         shutil.rmtree(docker / f"volumes/{volume}/_data/borg")
-        shutil.rmtree(docker / "overlay2")
+        shutil.rmtree(docker / "btrfs")
         report = self.removed()
         kept = self.dir / "srv" / FOLDER / "copias-2/borg/config"
         self.assertEqual(kept.read_text(), "[repository]")

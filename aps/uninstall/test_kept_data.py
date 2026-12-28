@@ -298,6 +298,7 @@ class DisksOfTheirOwn(Found):
             self.assertEqual(tree(suites / name), held)
         copies = rows["Copias de seguridad"][0]
         self.assertIn(f"También las de {old}.", copies)
+        self.assertNotIn(f"También las de {self.backups}", copies)
         self.assertIn(f"Las que hay en {others} no se abren con la clave", copies)
         self.assertEqual(rows[EARLIER], (f"Se queda en {earlier}.", ""))
         report = self.report()
