@@ -613,7 +613,7 @@ STOP = """source /suite-back.sh && { take_suite now 'el instalador' || exit 0; }
 
 
 # The containers AIO's page lists (all but its own helpers), with AIO's reading of their state: stopped, starting
-# (its port does not answer yet) or running.
+# (its port does not answer yet, or the Entrance's health check does not pass) or running.
 CONTAINERS = r"""
 ini_set('display_errors', 'stderr');
 require '/var/www/docker-aio/php/vendor/autoload.php';
@@ -2414,7 +2414,7 @@ class FakeSuite:
 
     def neighbour(self, address):
         """What the other program answers, by port; `disturbed` instead while the Entrance runs."""
-        runs = self.states.get(ENTRANCE, ("", ""))[1] == "running"
+        runs = self.states.get(ENTRANCE, ("", ""))[1] in ("starting", "running")
         return self.disturbed if runs and self.disturbed is not None else self.others
 
     def close_entrance(self):

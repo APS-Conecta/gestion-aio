@@ -2342,6 +2342,41 @@ class StepRunner(InstallTest):
         self.assertEqual(self.suite.states["nextcloud-aio-entrance"][1], "running")
         self.assertEqual(self.suite.claims, ["999001"])
 
+    def test_the_other_program_is_compared_from_the_first_moment_the_entrance_may_disturb_it(
+        self,
+    ):
+        """Before its health check passes, while AIO's start still answers."""
+        self.claim()
+        entrance = "nextcloud-aio-entrance"
+        self.suite.states = {
+            entrance: ("Puerta de entrada", "stopped"),
+            "nextcloud-aio-apache": ("Apache", "stopped"),
+        }
+        self.suite.others = {443: (b"its own", b"HTTP/1.1 200 OK")}
+        self.suite.disturbed = {443: (None, None)}
+        started, closed = self.suite.start, threading.Event()
+        close, meanwhile = self.suite.close_entrance, []
+
+        def closing():
+            close()
+            closed.set()
+
+        def slowly(downloading):
+            self.suite.states[entrance] = ("Puerta de entrada", "starting")
+            meanwhile.append(closed.wait(10))
+            started(downloading)
+            close()
+
+        with (
+            mock.patch.object(self.suite, "start", slowly),
+            mock.patch.object(self.suite, "close_entrance", closing),
+        ):
+            self.install()
+            state, reason = self.steps(self.until("failed"))["Inicio de la suite"]
+        self.assertEqual(meanwhile, [True])
+        self.assertEqual(state, "failed")
+        self.assertIn("el que usa el puerto 443, dejó de responder", reason)
+
     def test_an_entrance_that_does_not_run_stops_the_step_by_its_name(self):
         self.claim()
         self.suite.states = {

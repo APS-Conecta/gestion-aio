@@ -121,6 +121,15 @@ readonly class DockerActionManager {
             return $runningState;
         }
 
+        // APS: the Entrance has no port of its own to ask. Docker says it runs also while it ends again and again; it does
+        // once its image's health check passes
+        if ($container->identifier === 'nextcloud-aio-entrance') {
+            $response = $this->sendHttpRequest('GET', $this->BuildApiUrl(sprintf('containers/%s/json', urlencode($container->identifier))));
+            $state = json_decode((string)$response->getBody(), true, 512, JSON_THROW_ON_ERROR)['State'];
+            $healthy = !$state['Restarting'] && ($state['Health']['Status'] ?? '') === 'healthy';
+            return $healthy ? ContainerState::Running : ContainerState::Starting;
+        }
+
         $containerName = $container->identifier;
         $internalPort = $container->internalPorts;
         if ($internalPort === '%APACHE_PORT%') {

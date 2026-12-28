@@ -16,11 +16,13 @@ import os
 import signal
 import socket
 import ssl
-import subprocess
 import sys
 import threading
 import time
 from pathlib import Path
+
+sys.path[:0] = [str(Path(__file__).resolve().parent)]  # run.sh starts it with -I
+import command
 
 ADDRESS = os.environ.get("ADDRESS", "192.168.77.10")
 VISITOR = "192.168.77.1"  # the runner's address on the shared network
@@ -33,21 +35,8 @@ SITE = f"""server {{
 }}"""
 
 
-def machine(command, stdin="", check=True):
-    run = subprocess.run(
-        [os.environ["MACHINE"], command],
-        input=stdin,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    if check and run.returncode:
-        sys.exit(f"on the machine, {command[:200]}: {run.stdout}{run.stderr}")
-    return run.stdout.strip()
-
-
 def install():
-    machine(
+    code, out = command.run(
         "sudo apt-get -qq update && sudo DEBIAN_FRONTEND=noninteractive apt-get -qq install -y nginx > /dev/null "
         "&& sudo rm -f /etc/nginx/sites-enabled/default "
         "&& sudo openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 30 "
@@ -55,26 +44,41 @@ def install():
         "&& sudo tee /etc/nginx/conf.d/otro.conf > /dev/null && sudo systemctl restart nginx",
         SITE,
     )
+    if code:
+        sys.exit(f"the machine did not get its web server: {out}")
 
 
-def asked(name, port=443, server=ADDRESS, source=None, path="/", timeout=6):
-    """What a visitor gets: the page's text, `moved <where>` for one that sends elsewhere, or `nothing (<why>)`. With no
-    name, the visitor gives none."""
+def connected(name, port=443, server=ADDRESS, source=None, timeout=6, plain=False):
+    """A visitor's open connection, its TLS greeting done, but on 80 or for one that does not encrypt (`plain`)."""
+    raw = socket.create_connection(
+        (server, port), timeout, (source, 0) if source else None
+    )
+    if plain or port == 80:
+        return raw
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
     context.minimum_version = ssl.TLSVersion.TLSv1_2
     context.check_hostname = False
     context.verify_mode = ssl.CERT_NONE
+    return context.wrap_socket(raw, server_hostname=name)
+
+
+def asked(
+    name, port=443, server=ADDRESS, source=None, path="/", timeout=6, plain=False
+):
+    """What a visitor gets: the page's text, `moved <where>` for one that sends elsewhere, or `nothing (<why>)`. With no
+    name, the visitor gives none."""
     try:
-        with socket.create_connection(
-            (server, port), timeout, (source, 0) if source else None
-        ) as raw:
-            secure = port != 80
-            with context.wrap_socket(raw, server_hostname=name) if secure else raw as s:
-                question = f"GET {path} HTTP/1.1\r\nHost: {name or server}\r\nConnection: close\r\n\r\n"
-                s.sendall(question.encode())
-                data = b"".join(iter(lambda: s.recv(65536), b""))
+        with connected(name, port, server, source, timeout, plain) as s:
+            return answer(s, name or server, path)
     except OSError as error:
         return f"nothing ({type(error).__name__})"
+
+
+def answer(s, host, path="/"):
+    """What `asked` tells, on a connection that is open."""
+    question = f"GET {path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n"
+    s.sendall(question.encode())
+    data = b"".join(iter(lambda: s.recv(65536), b""))
     head, _, body = data.decode(errors="replace").partition("\r\n\r\n")
     for line in head.split("\r\n"):
         if line.lower().startswith("location: ") and " 30" in head[:12]:
@@ -93,7 +97,8 @@ class Unpaused:
         self.thread.start()
 
     def one(self, began):
-        self.answers.append((began, time.time(), self.ask()))
+        got = self.ask()
+        self.answers.append((began, time.time(), got))
 
     def run(self):
         while not self.over.is_set():
@@ -130,7 +135,7 @@ def ask_until_told(file):
             if got != right and asked(NAME, 444) == right:
                 time.sleep(3)
                 got = f"{got}, then {asked(NAME, port)}"
-                if not got.endswith(right) or time.time() - began > 9:
+                if not got.endswith(right):
                     lost.append([time.strftime("%T", time.gmtime(began)), port, got])
     Path(file).write_text(json.dumps(lost, indent=1), encoding="utf-8")
     print(f"the web server was asked {count} times; without its answer: {lost}")

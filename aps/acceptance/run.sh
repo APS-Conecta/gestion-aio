@@ -259,7 +259,8 @@ blanked() { # <command>: what it printed on the machine, without the secrets mas
 }
 check() { # <check file> [<tag>]: one check, named for its evidence, with the release it tests (a check of the
           # previous release runs under that release's tag); a failure is collected and remembered. A check stops
-          # after $within minutes: 17-install and 18-upgrade wait up to 20 minutes for «Listo», 92-maintenance runs two
+          # after $within minutes: 17-install and 18-upgrade wait up to 20 minutes for «Listo», on `acceptance` after a
+          # first «Instalar» that fails within 35 (17-install's hindered), 92-maintenance runs two
           # nights whose suite does not come back at once, and each of the restore's checks may wait on an install, a
           # backup or two restores.
   local name rc=0
@@ -566,6 +567,7 @@ for check in "${checks[@]}"; do
   name="$(basename "${check%.*}")"
   limit="$within"
   [ "$name" != 92-maintenance ] || limit=40
+  [[ "$name ${SHARE:-}" != "17-install acceptance" ]] || limit=60
   # the mark of a release that failed, which 95-reboot finds and 92-maintenance leaves where both run
   [[ "$name ${SHARE:-}" != "95-reboot disks" ]] || PYTHONPATH=aps/acceptance python3 -c \
     'import browser; browser.mark_failed("sha256:" + "0" * 64)'

@@ -1844,6 +1844,71 @@ class AioStart(unittest.TestCase):
         self.assertEqual(len(entrance["volumes"]), 1)
 
 
+class EntranceState(unittest.TestCase):
+    """What the install's start reads of the Entrance (suite.py's CONTAINERS): AIO's own code over a stand-in for
+    Docker's API, whose other containers do not run."""
+
+    PHP = r"""
+namespace Psr\Http\Message { interface ResponseInterface {} }
+namespace AIO { class DependencyInjection { public static function GetContainer() {
+    return new class { public function get(string $class) { return $GLOBALS['definitions']; } };
+} } }
+""" + AIO_CONTROLLER.replace(
+        "// act",
+        r"""Docker::$aio = new readonly class extends AIO\Docker\DockerActionManager {
+            public function __construct() {}
+            protected function sendHttpRequest(string $method, string $url, array $options = []): Psr\Http\Message\ResponseInterface {
+                $state = str_ends_with($url, '/nextcloud-aio-entrance/json') ? Docker::$case['state'] : ['Running' => false];
+                return new class(json_encode(['State' => $state])) implements Psr\Http\Message\ResponseInterface {
+                    public function __construct(private string $body) {}
+                    public function getBody() { return $this->body; }
+                };
+            }
+        };
+        // read""",
+    )
+
+    def read(self, **state):
+        port = REPO / "aps" / "provisionador" / "suite.py"
+        with mock.patch("sys.path", [str(port.parent), *sys.path]):
+            containers = runpy.run_path(str(port))["CONTAINERS"]
+        reading, required = re.subn(r"(?m)^require .*$", "", containers)
+        self.assertEqual(required, 1)
+        r = subprocess.run(
+            [
+                *("php", "-r", self.PHP.replace("// read", reading)),
+                *("--", str(REPO), json.dumps({"state": state})),
+            ],
+            capture_output=True,
+            check=False,
+            text=True,
+        )
+        self.assertEqual((r.returncode, r.stderr), (0, ""), r.stdout)
+        return {c["id"]: c["state"] for c in json.loads(r.stdout)}[
+            "nextcloud-aio-entrance"
+        ]
+
+    def test_an_entrance_that_ends_again_and_again_does_not_run(self):
+        for restarting, health, read in (
+            (True, "starting", "starting"),
+            (True, "unhealthy", "starting"),
+            (True, "healthy", "starting"),  # it was, before it ended
+            (False, "starting", "starting"),  # the moment between two starts
+            (False, "unhealthy", "starting"),
+            (False, "healthy", "running"),
+        ):
+            with self.subTest(restarting=restarting, health=health):
+                state = {
+                    "Running": True,
+                    "Restarting": restarting,
+                    "Health": {"Status": health},
+                }
+                self.assertEqual(self.read(**state), read)
+
+    def test_one_that_stopped_is_told_as_stopped(self):
+        self.assertEqual(self.read(Running=False, Restarting=False), "stopped")
+
+
 class EntranceWatch(unittest.TestCase):
     """Containers/mastercontainer/entrance-watch.sh over a stand-in for Docker, for three looks."""
 

@@ -126,6 +126,26 @@ checks=(checks/92-maintenance.py checks/95-reboot.py checks/96-lost-card.py)
                 ["92-maintenance.py", *mark, "95-reboot.py", "96-lost-card.py"],
             )
 
+    def test_17_install_has_time_for_a_start_that_fails_on_the_acceptance_machine_alone(
+        self,
+    ):
+        [loop] = re.findall(
+            r'(?ms)^for check in "\$\{checks\[@\]\}"; do$.*?^done$', RUN
+        )
+        stubs = """check() { echo "$(basename "$1" .py) $within"; }
+restore="" SHARE="$1" within=25 failed=()
+checks=(checks/17-install.py checks/45-equipos.py)
+"""
+        for share in ("", *SHARES):
+            run = bash(stubs + loop, share)
+            self.assertEqual(run.returncode, 0, run.stderr)
+            minutes = 60 if share == "acceptance" else 25
+            self.assertEqual(
+                run.stdout.splitlines(),
+                [f"17-install {minutes}", "45-equipos 25"],
+                share,
+            )
+
     def test_the_machines_whose_checks_read_the_graphics_card_have_one(self):
         [card] = re.findall(r"(?m)^ *(\[\[ .*)\"\$MACHINE\" 'sudo mkdir /dev/dri", RUN)
         have = {

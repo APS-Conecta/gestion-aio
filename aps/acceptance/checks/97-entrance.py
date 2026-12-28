@@ -3,8 +3,9 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """The suite and another program share 443 and 80 by the name asked for (docs/adr/0010-*): the machine's web server
 (neighbour.py) answers as if the suite were not there, with each visitor's own address, and the suite at its name. Asked
-from the network over IPv4 and IPv6, from the machine and from one of its containers; while Docker restarts; while the
-Entrance crashes and freezes, which it comes back from by itself; with Caddy stopped; and behind `ufw`, which judges the
+from the network over IPv4 and IPv6, without a name, without encrypting, from the machine and from one of its containers;
+on a connection opened before the Entrance came; while Docker restarts; while the Entrance crashes and freezes, which it
+comes back from by itself; with Caddy stopped; and behind `ufw`, which judges the
 web server's visitors one by one and hides it when it lets only SSH through. Wrong passwords slow down only the address
 they come from. An Entrance that is taken away leaves nothing in the kernel. On the machine that started with nothing on
 those ports the web server arrives here, and both answer after a reboot."""
@@ -19,7 +20,7 @@ from pathlib import Path
 sys.path[:0] = [str(Path(__file__).resolve().parents[1])]
 import neighbour
 from browser import machine, occ, suite_name
-from neighbour import ADDRESS, NAME, Unpaused, asked
+from neighbour import ADDRESS, NAME, Unpaused, answer, asked, connected
 
 from command import reboot
 
@@ -72,6 +73,8 @@ def runner(command):
 if os.environ.get("SHARE") == "empty-server":
     if not is_suite(suite()) or is_other(asked(NAME)):
         fail("with nothing else on 443 the suite does not answer alone")
+    if (got := asked(SUITE, 80)) != f"moved https://{SUITE}/":
+        fail("with nothing else on 80 the suite's name does not lead to it", got)
     neighbour.install()
     reboot()
     until(both, "a web server added after the install and the suite both answer", 600)
@@ -92,6 +95,10 @@ for server, source in ((ADDRESS, FIRST), (ADDRESS, SECOND), (MACHINE6, FIRST6)):
             fail(f"{source} asked for {name} on {port}", got)
     if (got := asked(SUITE, 80, **seen)) != f"moved https://{SUITE}/":
         fail(f"{source} asked for the suite on 80", got)
+# One who does not encrypt gets the web server's own refusal, as on 444, where the Entrance never is
+got, refused = (asked(NAME, port, plain=True) for port in (443, 444))
+if got != refused or "400" not in got:
+    fail("who does not encrypt gets on 443 and on 444", got, refused)
 log = machine("sudo cat /var/log/nginx/otro.log")
 if missing := [a for a in (FIRST, SECOND, FIRST6) if f"{a} " not in log]:
     fail("the web server's log lacks its visitors", missing)
@@ -147,15 +154,20 @@ for what, command, most in (
     ("Docker restarted", "sudo systemctl restart docker", 3),
     ("the filters on lo removed", "sudo tc qdisc del dev lo clsact", 3),
 ):
-    program = Unpaused(lambda: asked(NAME), is_other)
+    programs = {
+        port: Unpaused(lambda port=port: asked(NAME, port), is_other)
+        for port in (443, 80)
+    }
     time.sleep(1)
     since = time.time()
     machine(command)
     until(lambda: is_suite(suite()), f"{what}: the suite answers", 180)
     time.sleep(3)
-    longest = program.stop().longest(since)
-    print(f"{what}: the web server was out of reach for {longest:.2f} s at most")
-    if longest > most:
+    longest = {port: program.longest(since) for port, program in programs.items()}
+    for program in programs.values():
+        program.stop()
+    print(f"{what}: the web server was out of reach at most, in seconds: {longest}")
+    if max(longest.values()) > most:
         fail(f"{what}: too long", longest)
     until(both, f"{what}: both answer")
 
@@ -188,7 +200,7 @@ def judged(rule, passed, ports=(443, 80)):
         if not is_suite(got := suite(**seen)):
             wrong.append((source, "the suite", got))
     if wrong:
-        fail(f"ufw with SSH alone, then «{rule}»", wrong)
+        fail(f"ufw {rule or 'with SSH alone'}", wrong)
     print(
         f"ufw {rule or 'with SSH alone'}: the web server answers {passed or 'nobody'}"
     )
@@ -200,6 +212,8 @@ if not is_other(machine(f"curl -sk --max-time 8 https://{ADDRESS}/")):
 judged("allow 443/tcp", (FIRST, SECOND, FIRST6), (443,))
 judged("delete allow 443/tcp", ())
 judged(f"allow from {SECOND} to any port 443 proto tcp", (SECOND,), (443,))
+judged("allow 443/tcp", (FIRST, SECOND, FIRST6), (443,))
+judged("delete allow 443/tcp", (SECOND,), (443,))
 machine(f"sudo ufw delete allow from {SECOND} to any port 443 proto tcp")
 machine("sudo tc qdisc del dev lo clsact")
 if is_other(got := asked(NAME, timeout=8)):
@@ -217,5 +231,17 @@ if any(word in left for word in ("aps", "16720", "4150", "4151")):
     fail("a stopped Entrance left on the machine", left)
 if not is_other(got := asked(NAME)) or not is_other(asked(NAME, 80)):
     fail("without the Entrance the web server does not answer", got)
+# Whoever was connected before it came goes on with the web server
+began = time.time()
+opened = {port: connected(NAME, port) for port in (443, 80)}
 machine(f"sudo docker start {ENTRANCE}")
 until(both, "started again: both answer")
+if (passed := time.time() - began) > 60:
+    fail(f"Nginx closes a silent connection after 60 s, and {passed:.0f} passed")
+try:
+    got = {port: answer(connection, NAME) for port, connection in opened.items()}
+except OSError as error:
+    fail("a connection opened before the Entrance came was cut", error)
+if set(got.values()) != {f"otro {FIRST}"}:
+    fail("connections opened before the Entrance came", got)
+print("connections opened before the Entrance came go on with the web server")

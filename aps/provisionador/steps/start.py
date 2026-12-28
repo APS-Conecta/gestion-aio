@@ -116,7 +116,8 @@ class Reader:
             if self.seen.get(id_, {}).get("state") != c["state"]:
                 self.log(CONTAINER_LINE.format(named(c), STATES[c["state"]]))
         self.seen = listed
-        if listed.get(ENTRANCE, {}).get("state") == "running":
+        # from its first moment, for it may take the ports before AIO says that it runs
+        if listed.get(ENTRANCE, {}).get("state") in ("starting", "running"):
             self.shared = self.shared or time.monotonic()
             if time.monotonic() - self.shared < SHARED:
                 self.compare()
