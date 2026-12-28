@@ -16,15 +16,15 @@ use Psr\Log\LoggerInterface;
  * Runs the pending steps of lib/Steps in file-name order: each file returns a function of Settings. The ids of the
  * steps run are kept, so a first install runs every step and a server behind runs those it has not run. A step that
  * answers false stays pending and the later steps go on: it is not ready (its app or its answer is not there yet), or
- * it must run every time, as the groups step and those of the Safety list do. So does a step that throws, which is also
- * logged and kept in FAILED, one sentence each, until the next run. When it is a command that failed, FAILED alone also
- * holds what the command said.
+ * it must run every time, as the groups step, «IA»'s and those of the Safety list do. So does a step that throws, which
+ * is also logged and kept in FAILED, one sentence each, until the next run. When it is a command that failed, FAILED
+ * alone also holds what the command said.
  */
 class Steps implements IRepairStep {
 	public const FAILED = 'failed';
 	private const SAID = ' El comando dijo: ';
-	/** Steps of the Safety list that a server may keep as run, from a build where they ran once. */
-	private const RAN_ONCE = ['0005-antivirus', '0008-security'];
+	/** Steps that run every time and that a server may keep as run, from a build where they ran once. */
+	private const RAN_ONCE = ['0004-office', '0005-antivirus', '0008-security'];
 
 	public function __construct(
 		private IAppConfig $appConfig,
@@ -44,13 +44,19 @@ class Steps implements IRepairStep {
 	}
 
 	/**
-	 * Runs the pending steps and returns a sentence for each one that failed, without what its command said, for
-	 * Nextcloud's upgrade logs them. Nothing a step throws gets out: Nextcloud's upgrade survives an \Exception of a
-	 * repair step, but an \Error leaves the server in maintenance mode.
+	 * Runs the pending steps, or `$step` alone, and returns a sentence for each one that failed, without what its command
+	 * said, for Nextcloud's upgrade logs them. Nothing a step throws gets out: Nextcloud's upgrade survives an \Exception
+	 * of a repair step, but an \Error leaves the server in maintenance mode.
 	 *
 	 * @return list<string>
 	 */
-	public function pending(): array {
+	public function pending(?string $step = null): array {
+		if ($step !== null) {
+			$others = array_filter($this->appConfig->getValueArray('aps_suite', self::FAILED), fn (string $failure): bool => !str_starts_with($failure, "El paso «{$step}» "));
+			$this->appConfig->setValueArray('aps_suite', self::FAILED, array_values($others));
+			$this->runStep($step);
+			return self::told(array_slice($this->appConfig->getValueArray('aps_suite', self::FAILED), count($others)));
+		}
 		$this->appConfig->setValueArray('aps_suite', self::FAILED, []);
 		$this->appConfig->deleteKey('aps_suite', Settings::ENFORCED);
 		$files = glob(__DIR__ . '/../Steps/*.php');
@@ -58,10 +64,12 @@ class Steps implements IRepairStep {
 		foreach ($files as $file) {
 			$this->runStep(basename($file, '.php'));
 		}
-		return array_map(
-			static fn (string $failure): string => explode(self::SAID, $failure, 2)[0],
-			$this->appConfig->getValueArray('aps_suite', self::FAILED),
-		);
+		return self::told($this->appConfig->getValueArray('aps_suite', self::FAILED));
+	}
+
+	/** The failures without what their commands said. */
+	private static function told(array $failures): array {
+		return array_map(static fn (string $failure): string => explode(self::SAID, $failure, 2)[0], $failures);
 	}
 
 	/** Runs one step unless it is done, and keeps that it is or its failure, beside the others'. */

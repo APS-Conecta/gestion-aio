@@ -1,0 +1,368 @@
+# SPDX-FileCopyrightText: 2026 APS Conecta
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""Seam 2 of «IA» (test_seam.py): the suite app sets the AI connector and «IA»'s contract from the choice the wizard
+hands over, and leaves the Model in use alone while the server can run it. Ollama is a stand-in."""
+
+import json
+import shutil
+from http.server import BaseHTTPRequestHandler
+
+import test_seam
+from test_seam import APP, HOST, SUITE, bridge_gateway, docker, listening
+
+STEP = "0021-ia"
+JOB = "OCA\\ApsSuite\\BackgroundJob\\SetUpIa"
+CONNECTOR, IA = "integration_openai", "ia"
+MODEL_LIST = SUITE.parent / "provisionador/model.json"
+E2B, E4B, QWEN, G12B, VECTORS = json.loads(MODEL_LIST.read_text(encoding="utf-8"))
+QUIET = '{"reasoning_effort": "none"}'
+BUILT = "-aps"
+TEAM = {"id": "sector-norte", "kind": "sector", "name": "Norte", "folder": "Sectores/Sector Norte", "jefatura": "jefe.norte"}  # fmt: skip
+# What the wizard hands over on a server of 16 GiB without a graphics card, whose operator picked E2B.
+CHOICE = {
+    "model": E2B["model"],
+    "cpus": 4,
+    "room": 7,
+    "room_in_use": 8,
+    "gpu_room": 0,
+    "gpu_vendor": "",
+    "speech": True,
+    "embeddings": False,
+    "escriba_teams": [TEAM],
+    "escriba_managers": ["role-director-cesfam"],
+}
+
+
+class Ollama:
+    """Ollama's API over the models it holds, by tag: each one's digest and size. `asked` keeps each request that
+    changes something, or loads a model, as (what, model). `card` is how much of a loaded model a card holds."""
+
+    def __init__(self):
+        self.models, self.asked, self.loaded, self.card = {}, [], None, 1
+        self.registry = {m["model"]: m for m in (E2B, E4B, QWEN, G12B, VECTORS)}
+        self.refuses, self.meanwhile = (), None
+
+    def hold(self, *models):
+        """Each model at its pin, and the one the suite builds from it."""
+        for model in models:
+            held = {"digest": model["digest"], "size": model["memory_gib"] * 2**30}
+            self.models |= {model["model"]: held, model["model"] + BUILT: held}
+
+    def answer(self, action, sent):
+        """The status and body of one request."""
+        if action == "tags":
+            return 200, {
+                "models": [
+                    {"name": tag, "size": m["size"], "digest": m["digest"].removeprefix("sha256:")}
+                    for tag, m in self.models.items()
+                ]
+            }  # fmt: skip
+        if action == "ps":
+            size = self.models[self.loaded]["size"]
+            loaded = {"name": self.loaded, "size": size, "size_vram": self.card}
+            return 200, {"models": [loaded]}
+        tag = sent["model"]
+        self.asked.append((action, tag))
+        if action in self.refuses:
+            return 500, {"error": "refused"}
+        if action == "pull":
+            pin = self.registry[tag]
+            self.models[tag] = {"digest": pin["digest"], "size": pin["memory_gib"] * 2**30}  # fmt: skip
+            if self.meanwhile:
+                self.meanwhile()
+        elif action == "create":
+            self.models[tag] = self.models[sent["from"]]
+            self.threads = sent["parameters"]["num_thread"]
+        elif action == "generate":
+            self.loaded = tag
+        elif action == "delete":
+            del self.models[tag]
+        return 200, {"status": "success"}
+
+    def handler(self):
+        engine = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def reply(self):
+                sent = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+                action = self.path.removeprefix("/api/")
+                status, told = engine.answer(action, json.loads(sent or b"{}"))
+                body = json.dumps(told).encode()
+                self.send_response(status)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            do_GET = do_POST = do_DELETE = reply
+
+            def log_message(self, *args):
+                pass
+
+        return Handler
+
+
+class LocalAiSeam(test_seam.Seam):
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        shutil.copy(MODEL_LIST, cls.app / APP / "lib/model.json")
+
+    def setUp(self):
+        super().setUp()
+        for app in (CONNECTOR, IA):
+            self.place_code(app, "custom_apps")
+            self.addCleanup(docker, "exec", self.name, "rm", "-rf", f"custom_apps/{app}")  # fmt: skip
+            self.occ("app:enable", app)
+        self.engine = Ollama()
+        port = self.enterContext(listening((bridge_gateway(), 0), self.engine.handler()))  # fmt: skip
+        self.url = f"http://{HOST}:{port}/"
+
+    def list_models(self, *models):
+        """A release whose Model list holds these alone."""
+        file = self.app / APP / "lib/model.json"
+        file.write_text(json.dumps(models), encoding="utf-8")
+        self.addCleanup(shutil.copy, MODEL_LIST, file)
+
+    def steps(self, **choice):
+        """The wizard hands the choice over and runs the step; what the step said of its failure."""
+        self.occ("config:app:set", APP, "ia", f"--value={json.dumps({**CHOICE, **choice})}")  # fmt: skip
+        return self.run_step()
+
+    def run_step(self):
+        return self.occ("aps_suite:steps", STEP, env={"APS_IA_ENGINE": self.url}, check=False).strip()  # fmt: skip
+
+    def installed(self, model=E2B, **choice):
+        """A server whose operator picked `model`, set up; the engine forgets what that took."""
+        self.engine.hold(model)
+        self.assertEqual("", self.steps(model=model["model"], **choice))
+        self.engine.asked.clear()
+
+    def an_update(self, **choice):
+        """What a later run finds: the server's facts, and no pick."""
+        return self.steps(**{"model": "", **choice})
+
+    def ia(self, key):
+        return json.loads(self.occ("config:list"))["apps"][IA].get(key)
+
+    def connector(self, key="default_completion_model_id"):
+        return self.occ("config:app:get", CONNECTOR, key, check=False).strip()
+
+    def admin_picks(self, model, extra=QUIET):
+        """What «IA»'s page leaves in the connector once an administrator switched the Model."""
+        self.engine.hold(model)
+        del self.engine.models[model["model"] + BUILT]
+        for key, value in (("llm_extra_params", extra), ("default_completion_model_id", model["model"])):  # fmt: skip
+            self.occ("config:app:set", CONNECTOR, key, f"--value={value}", "--lazy")
+
+    def assert_uses(self, model):
+        self.assertEqual(model["model"] + BUILT, self.connector())
+        self.assertIn(model["model"] + BUILT, self.engine.models)
+
+    def told(self):
+        """The notifications the administrators have."""
+        status, held = self.ocs("admin", "/apps/notifications/api/v2/notifications")
+        self.assertEqual(200, status)
+        return [each["message"] for each in held if each["app"] == APP]
+
+    def test_the_choice_sets_the_connector_and_ias_contract(self):
+        self.engine.hold(E2B, VECTORS)
+        self.assertEqual("", self.steps(embeddings=True))
+        self.assert_held(
+            {
+                f"{CONNECTOR}/{key}": value
+                for key, value in {
+                    "url": self.url + "v1",
+                    "default_completion_model_id": E2B["model"] + BUILT,
+                    "chat_endpoint_enabled": "1",
+                    "request_timeout": "900",
+                    "max_tokens": "1000",
+                    "llm_extra_params": QUIET,
+                    "stt_url": "http://nextcloud-aio-speech:8000/v1",
+                    "default_stt_model_id": "parakeet",
+                }.items()
+            }
+        )
+        self.assertEqual(4, self.engine.threads)
+        cargos = {
+            id
+            for id, group in json.loads((SUITE / "lib/groups.json").read_text()).items()
+            if "category" in group
+        }
+        self.assertEqual(cargos, set(self.ia("cargos")))
+        for key, value in {
+            "engine_url": self.url,
+            "reader_url": "http://nextcloud-aio-reader:8000/",
+            "models": [
+                {key: model[key] for key in ("model", "name", "download_gb")}
+                | {"settings": {"llm_extra_params": QUIET}}
+                for model in (E2B, E4B)
+            ],
+            "preselected_model": E2B["model"],
+            "off_list_model": "",
+            "gpu_vendor": "",
+            "embeddings": {"url": self.url, "model": VECTORS["model"]},
+            "escriba_teams": [TEAM],
+            "escriba_managers": ["role-director-cesfam"],
+        }.items():
+            with self.subTest(key):
+                self.assertEqual(value, self.ia(key))
+
+    def test_a_server_without_ia_shows_no_failure(self):
+        for value in (None, ""):
+            with self.subTest(value):
+                if value is not None:
+                    self.occ("config:app:set", APP, "ia", f"--value={value}")
+                self.assertEqual("", self.run_step())
+                self.assertEqual("", self.connector())
+                self.assertEqual("success", self.warning()[0])
+        self.occ("app:disable", IA)
+        self.assertEqual("", self.steps())
+        self.assertEqual("", self.connector())
+
+    def test_an_update_keeps_the_model_an_administrator_chose(self):
+        """Also once the Model list holds it no more, and «IA» is told so."""
+        for name, models, off_list in (
+            ("on the list", None, ""),
+            ("off the list", (E2B, VECTORS), E4B["model"]),
+        ):
+            with self.subTest(name):
+                self.setUp()
+                self.installed()
+                self.admin_picks(E4B, extra='{"seed": 7}')
+                if models:
+                    self.list_models(*models)
+                self.assertEqual("", self.an_update())
+                self.assert_uses(E4B)
+                self.assertEqual('{"seed": 7}', self.connector("llm_extra_params"))
+                self.assertEqual(off_list, self.ia("off_list_model"))
+                self.assertNotIn("pull", dict(self.engine.asked))
+                self.assertEqual([], self.told())
+
+    def test_a_model_the_server_cannot_run_gives_way_once_the_preselected_one_answers(
+        self,
+    ):
+        """The old Model leaves in a later run, for what was asked of it before is answered first."""
+        self.installed(G12B, gpu_room=8, gpu_vendor="nvidia")
+        seen = []
+        self.engine.meanwhile = lambda: seen.append((self.connector(), set(self.engine.models)))  # fmt: skip
+        self.assertEqual("", self.an_update())
+        new, old = E2B["model"], G12B["model"]
+        self.assertEqual(
+            [("pull", new), ("create", new + BUILT), ("generate", new + BUILT)],
+            [call for call in self.engine.asked if call[1].startswith(new)],
+        )
+        self.assertEqual([(old + BUILT, {old, old + BUILT, new})], seen)
+        self.assert_uses(E2B)
+        self.assertIn(old, self.engine.models)
+        self.assertEqual(1, len(self.told()))
+        self.assertIn(G12B["name"], self.told()[0])
+        self.engine.asked.clear()
+        self.assertEqual("", self.an_update())
+        self.assertIn(old, self.engine.models)
+        self.occ("config:app:set", APP, "ia_moved", "--type=integer", "--value=1")
+        self.assertEqual("", self.an_update())
+        self.assertEqual({new, new + BUILT}, set(self.engine.models))
+        self.assertEqual(1, len(self.told()))
+
+    def test_the_old_model_stays_while_the_new_one_does_not_come_or_does_not_answer(
+        self,
+    ):
+        for refused in ("pull", "generate"):
+            with self.subTest(refused):
+                self.setUp()
+                self.installed(G12B, gpu_room=8, gpu_vendor="nvidia")
+                self.engine.refuses = (refused,)
+                for _ in range(2):
+                    self.assertIn(STEP, self.an_update())
+                self.assert_uses(G12B)
+                self.assertNotIn("delete", dict(self.engine.asked))
+                self.assertEqual(1, len(self.told()))
+                self.engine.refuses = ()
+                self.assertEqual("", self.an_update())
+                self.assert_uses(E2B)
+
+    def test_a_connector_an_administrator_moved_during_the_download_stays_as_they_left_it(
+        self,
+    ):
+        self.installed(G12B, gpu_room=8, gpu_vendor="nvidia")
+        self.engine.meanwhile = lambda: self.admin_picks(E4B)
+        self.assertEqual("", self.an_update())
+        self.assertEqual(E4B["model"], self.connector())
+        self.assertIn(G12B["model"], self.engine.models)
+
+    def test_a_connector_that_points_elsewhere_is_left_alone(self):
+        self.installed()
+        for key, value in (("url", "https://otro.cl/v1"), ("default_completion_model_id", "otro")):  # fmt: skip
+            self.occ("config:app:set", CONNECTOR, key, f"--value={value}")
+        self.assertEqual("", self.an_update())
+        self.assertEqual(("https://otro.cl/v1", "otro"), (self.connector("url"), self.connector()))  # fmt: skip
+        self.assertEqual([], self.engine.asked)
+
+    def test_a_pick_is_written_once(self):
+        self.installed()
+        self.assertEqual("", self.steps(model=E4B["model"]))
+        self.assert_uses(E4B)
+        self.assertEqual([], self.told())
+        self.admin_picks(E2B)
+        self.assertEqual("", self.run_step())
+        self.assert_uses(E2B)
+
+    def test_a_model_for_a_card_ollama_does_not_use_gives_way(self):
+        """A pick leaves the Model in use and goes at once, for nothing was asked of it; the one in use gives way to
+        the preselected one. What the card holds in part stays."""
+        self.installed(E4B, gpu_room=8, gpu_vendor="nvidia")
+        self.engine.hold(QWEN)
+        self.engine.card = 0
+        card = {"gpu_room": 8, "gpu_vendor": "nvidia"}
+        self.assertEqual("", self.steps(model=QWEN["model"], **card))
+        self.assert_uses(E4B)
+        self.assertNotIn(QWEN["model"], self.engine.models)
+        self.engine.card = 1
+        self.assertEqual("", self.steps(model=QWEN["model"], **card))
+        self.assert_uses(QWEN)
+        self.engine.card = 0
+        self.assertEqual("", self.an_update(**card))
+        self.assert_uses(E2B)
+        self.assertIn(QWEN["model"], self.engine.models)
+        self.assertEqual([E2B["model"], E4B["model"], QWEN["model"], G12B["model"]], [m["model"] for m in self.ia("models")])  # fmt: skip
+
+    def test_a_model_in_use_that_the_engine_lost_is_downloaded_or_gives_way(self):
+        """As on a restored server: one of the list comes again, one off it has nowhere to come from."""
+        for name, models, left in (("on the list", None, E4B), ("off the list", (E2B, VECTORS), E2B)):  # fmt: skip
+            with self.subTest(name):
+                self.setUp()
+                self.installed(E4B)
+                self.engine.models.clear()
+                if models:
+                    self.list_models(*models)
+                self.assertEqual("", self.an_update())
+                self.assert_uses(left)
+
+    def test_vectors_leave_with_the_room_for_them(self):
+        self.installed(embeddings=True)
+        self.assertTrue(self.ia("embeddings"))
+        self.assertIn(VECTORS["model"], self.engine.models)
+        self.assertEqual("", self.an_update(embeddings=True, room=5, room_in_use=6))
+        self.assertEqual([], self.ia("embeddings"))
+        self.assert_uses(E2B)
+
+    def test_a_setting_an_administrator_tuned_stays(self):
+        self.installed()
+        self.occ("config:app:set", CONNECTOR, "max_tokens", "--value=2000")
+        self.assertEqual("", self.an_update())
+        self.assertEqual("2000", self.connector("max_tokens"))
+
+    def test_an_update_leaves_the_engine_to_a_job_once_nextcloud_is_up(self):
+        """Nextcloud's update runs the steps in maintenance mode, and the engine may not have started yet."""
+        self.installed(G12B, gpu_room=8, gpu_vendor="nvidia")
+        self.occ("config:app:set", APP, "ia", f"--value={json.dumps({**CHOICE, 'model': ''})}")  # fmt: skip
+        self.release()
+        self.assert_uses(G12B)
+        self.assertTrue(self.job(JOB))
+        self.run_job(JOB, APS_IA_ENGINE=f"http://{HOST}:1/")
+        self.assertTrue(self.job(JOB), "it waits for the engine")
+        self.assert_uses(G12B)
+        self.occ("background-job:execute", "--force-execute", str(self.job(JOB)), env={"APS_IA_ENGINE": self.url})  # fmt: skip
+        jobs = json.loads(self.occ("background-job:list", "--output=json"))
+        self.assertNotIn(JOB, [job["class"] for job in jobs])
+        self.assert_uses(E2B)

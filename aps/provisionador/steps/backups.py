@@ -5,8 +5,7 @@ server, the aps-conecta/copias folder of the backup disk, which «Almacenamiento
 another computer over SSH. The destination is tested first, so «Listo» never comes with a backup that cannot be made: a
 file written in the folder and removed at once, or the other computer reached with AIO's key and Borg alone. A
 repository of AIO's already there goes on, as the one a restored server's copy came from. After
-«Listo» «Administración de la suite» owns the destination and the time: an upgrade keeps the ones AIO holds,
-the destination untested.
+«Listo» «Administración de la suite» owns the destination and the time.
 AIO gets the time only once the install is done, as «Listo» comes: its nightly backup stops the suite, so at 06:00 UTC
 during an install it would cut Nextcloud's first install short for good, or stop Nextcloud under the steps then running.
 AIO's automatic updates are on too, unless an administrator paused them, here or on the server a restored copy is of,
@@ -26,7 +25,6 @@ BACKUP_WINDOW_END = "06:30"  # UTC: the first backup has ended and the suite is 
 COPIES = "aps-conecta/copias"  # the backup's folder on a backup disk, beside the staff's files folder
 WRITTEN = "Copia de seguridad: se pudo escribir en {}."
 REACHED = "Copia de seguridad: {} responde por SSH con Borg."
-KEPT = "Copia de seguridad: sigue en {}, donde AIO la guarda."
 NOT_A_COMPUTER = (
     "Indica el otro computador de la copia de seguridad: su nombre o dirección, su puerto SSH (de 1 a "
     "65535), el usuario y la carpeta del repositorio, sin espacios ni «..»."
@@ -67,12 +65,6 @@ def remote(ssh):
     return f"ssh://{user}@{host}:{port}{folder if folder.startswith('/') else '/' + folder}"
 
 
-def held_destination(suite, upgrade):
-    """At an upgrade, the backup destination AIO holds, which «Administración de la suite» owns since «Listo»; None otherwise, and when AIO
-    holds none."""
-    return suite.backup_settings()[0] if upgrade else None
-
-
 def destination(context):
     """Where the operator chose on «Almacenamiento» that AIO's nightly backup goes: a folder on this server or a remote
     repository; raises LookupError when the backup disk is gone."""
@@ -84,9 +76,6 @@ def destination(context):
 
 
 def run(context):
-    if held := held_destination(context.suite, context.upgrade):
-        context.log(KEPT.format(held))
-        return None
     try:
         target = destination(context)
     except LookupError:
@@ -105,9 +94,7 @@ def run(context):
 
 def finish(context):
     try:
-        target = held_destination(context.suite, context.upgrade) or destination(
-            context
-        )
+        target = destination(context)
     except LookupError:
         return [BACKUP_GONE]
     # a window an administrator moved stays, here or on the server a copy is of

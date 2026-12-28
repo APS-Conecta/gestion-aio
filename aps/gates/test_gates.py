@@ -258,147 +258,130 @@ class DeisCodeCheck(unittest.TestCase):
         self.assertIn("no DEIS register", out)
 
 
-MANIFEST = [
-    {"id": "inicio", "name": "Inicio", "source": "fork", "repo": "APS-Conecta/inicio"},
-    {"id": "propia", "name": "Propia", "source": "own", "repo": "APS-Conecta/propia"},
-    {"id": "tienda", "name": "Tienda", "source": "store"},
+PINNED = [
+    {
+        "id": "inicio",
+        "name": "Inicio",
+        "source": "fork",
+        "repo": "APS-Conecta/inicio",
+        "tag": "v1.2.3",
+    },
+    {
+        "id": "propia",
+        "name": "Propia",
+        "source": "own",
+        "repo": "APS-Conecta/propia",
+        "tag": "v0.1.0",
+    },
+    {"id": "tienda", "name": "De la tienda", "source": "store"},
     {
         "id": "opcional",
         "name": "Opcional",
         "source": "own",
         "repo": "APS-Conecta/opcional",
+        "tag": "v2.0.0",
         "optional": True,
         "summary": "Lo que «Revisar» dice de ella.",
+    },
+    {
+        "id": "ia",
+        "name": "IA",
+        "source": "own",
+        "repo": "APS-Conecta/ia",
+        "tag": "v0.2.0",
+        "ai": True,
     },
 ]
 
 
-class SuiteManifestGate(unittest.TestCase):
-    def check(self, manifest):
+class AppPinsGate(unittest.TestCase):
+    def check(self, pins):
         repo = Repo(
-            {
-                "aps/provisionador/apps.json": manifest
-                if isinstance(manifest, str)
-                else json.dumps(manifest)
-            }
+            {"aps/pins.json": pins if isinstance(pins, str) else json.dumps(pins)}
         )
         self.addCleanup(repo.close)
-        return run_gate("manifest.py", repo)
+        return run_gate("app_pins.py", repo)
 
-    def test_own_fork_store_and_optional_apps_pass(self):
-        code, out = self.check(MANIFEST)
+    def test_own_fork_store_and_optional_apps_and_ia_pass(self):
+        code, out = self.check(PINNED)
         self.assertEqual(code, 0, out)
 
     def test_each_planted_defect_fails_naming_its_app(self):
         defects = {
             "a version": (
-                {**MANIFEST[1], "version": "la última"},
+                {**PINNED[1], "version": "la última"},
                 "unknown fields ['version']",
             ),
+            "no tag": (
+                {k: v for k, v in PINNED[1].items() if k != "tag"},
+                "None is not a release tag",
+            ),
+            "a branch for a tag": (
+                {**PINNED[1], "tag": "main"},
+                "'main' is not a release tag",
+            ),
+            "a store app with a tag": (
+                {**PINNED[2], "tag": "v1.0.0"},
+                "a store app has no repo and no tag",
+            ),
             "an id that is not an app id": (
-                {**MANIFEST[2], "id": "Tienda"},
+                {**PINNED[2], "id": "Tienda"},
                 "not a Nextcloud app id",
             ),
             "an id listed twice": (
-                {**MANIFEST[2], "id": "inicio"},
+                {**PINNED[2], "id": "inicio"},
                 "id is listed twice",
             ),
-            "no name": ({**MANIFEST[2], "name": " "}, "no Spanish name"),
+            "no name": ({**PINNED[2], "name": " "}, "no Spanish name"),
             "an unknown source": (
-                {**MANIFEST[2], "source": "zip"},
+                {**PINNED[2], "source": "zip"},
                 "not own, fork or store",
             ),
             "an own app without its repo": (
-                {k: v for k, v in MANIFEST[1].items() if k != "repo"},
+                {k: v for k, v in PINNED[1].items() if k != "repo"},
                 "an own app needs its APS-Conecta repo",
             ),
             "a repo outside the org": (
-                {**MANIFEST[1], "repo": "nextcloud/propia"},
+                {**PINNED[1], "repo": "nextcloud/propia"},
                 "an own app needs its APS-Conecta",
             ),
             "a repo listed twice": (
-                {**MANIFEST[1], "repo": "APS-Conecta/inicio"},
+                {**PINNED[1], "repo": "APS-Conecta/inicio"},
                 "repo is listed twice",
             ),
             "a store app with a repo": (
-                {**MANIFEST[2], "repo": "APS-Conecta/tienda"},
+                {**PINNED[2], "repo": "APS-Conecta/tienda"},
                 "a store app has no repo",
             ),
             "optional off": (
-                {**MANIFEST[3], "optional": False},
+                {**PINNED[3], "optional": False},
                 "optional is true or left out",
             ),
             "an optional app without its summary": (
-                {k: v for k, v in MANIFEST[3].items() if k != "summary"},
+                {k: v for k, v in PINNED[3].items() if k != "summary"},
                 "needs the summary",
             ),
             "a default app with a summary": (
-                {**MANIFEST[1], "summary": "x"},
+                {**PINNED[1], "summary": "x"},
                 "only an optional app has a summary",
             ),
         }
         for defect, (app, message) in defects.items():
             with self.subTest(defect):
-                code, out = self.check([MANIFEST[0], app])
+                code, out = self.check([PINNED[0], app, PINNED[4]])
                 self.assertEqual(code, 1, out)
                 self.assertIn(f"app 2 ({app.get('id')}): ", out)
                 self.assertIn(message, out)
 
-    def test_a_manifest_that_is_not_a_list_of_apps_fails(self):
-        for manifest in ("[{", {"apps": MANIFEST}, [], ["inicio"]):
-            with self.subTest(manifest):
-                code, out = self.check(manifest)
-                self.assertEqual(code, 1, out)
-                self.assertNotIn("Traceback", out)
-
-
-class AppPinsGate(unittest.TestCase):
-    PINS: ClassVar = {
-        "APS-Conecta/inicio": "v1.2.3",
-        "APS-Conecta/propia": "v0.1.0",
-        "APS-Conecta/opcional": "v2.0.0",
-        "APS-Conecta/ia": "v0.2.0",
-    }
-
-    def check(self, pins):
-        repo = Repo(
-            {
-                "aps/provisionador/apps.json": json.dumps(MANIFEST),
-                "aps/pins.json": pins if isinstance(pins, str) else json.dumps(pins),
-            }
-        )
-        self.addCleanup(repo.close)
-        return run_gate("app_pins.py", repo)
-
-    def test_every_own_and_fork_app_and_ia_pinned_once_with_a_tag_passes(self):
-        code, out = self.check(self.PINS)
-        self.assertEqual(code, 0, out)
-
-    def test_each_planted_defect_fails_naming_its_repo(self):
-        without = {k: v for k, v in self.PINS.items() if k != "APS-Conecta/propia"}
-        defects = {
-            "an app without a pin": (without, "APS-Conecta/propia: it has no pin"),
-            "a pin for no app": (
-                {**self.PINS, "APS-Conecta/tienda": "v1.0.0"},
-                "APS-Conecta/tienda: it is not an own or fork app",
-            ),
-            "a branch for a tag": (
-                {**self.PINS, "APS-Conecta/propia": "main"},
-                "APS-Conecta/propia: 'main' is not a release tag",
-            ),
-            "a digest for a tag": (
-                {**self.PINS, "APS-Conecta/propia": {"tag": "v1.0.0"}},
-                "APS-Conecta/propia: ",
-            ),
-        }
-        for defect, (pins, message) in defects.items():
-            with self.subTest(defect):
+    def test_ia_is_marked_once(self):
+        for pins in (PINNED[:4], [*PINNED[:4], {**PINNED[4], "ai": False}]):
+            with self.subTest(pins):
                 code, out = self.check(pins)
                 self.assertEqual(code, 1, out)
-                self.assertIn(message, out)
+                self.assertIn("ai is true for one app", out)
 
-    def test_a_pin_file_that_is_not_an_object_fails(self):
-        for pins in ("{[", [], ["v1.0.0"]):
+    def test_a_pin_file_that_is_not_a_list_of_apps_fails(self):
+        for pins in ("[{", {"APS-Conecta/ia": "v1.0.0"}, [], ["inicio"]):
             with self.subTest(pins):
                 code, out = self.check(pins)
                 self.assertEqual(code, 1, out)
@@ -932,36 +915,32 @@ class StoreGate(unittest.TestCase):
         "@sha256:4e955a9bd3e34d66dd2cd7a30ad0c21559848fa3b9d6304b065c5a1253dbd2ac\n"
         "ENV NEXTCLOUD_VERSION=34.0.7\n"
     )
-    MANIFEST: ClassVar[list] = [
+    PINS: ClassVar[list] = [
         {
             "id": "intravox",
             "name": "Inicio",
             "source": "fork",
             "repo": "APS-Conecta/IntraVox",
+            "tag": "v3.2.3",
         },
         {
             "id": "epidemiologia",
             "name": "Epidemiología",
             "source": "own",
             "repo": "APS-Conecta/epidemiologia",
+            "tag": "v0.13.1",
         },
         {"id": "groupfolders", "name": "Carpetas de equipo", "source": "store"},
     ]
 
-    PINS: ClassVar[dict] = {
-        "APS-Conecta/IntraVox": "v3.2.3",
-        "APS-Conecta/epidemiologia": "v0.13.1",
-    }
-
-    def gate(self, manifest, store, pins, image=IMAGE, apps_url=None, first=()):
-        """Runs the store gate, as aps/gates/run.sh does, on a repo whose manifest and thin image are `manifest` and
-        `image`, against a local stand-in for the store (the list `store`, once it gave the statuses `first`), and the
-        pin file `pins`; `apps_url` overrides where the store's list is asked. Returns the exit code and what the gate
+    def gate(self, store, image=IMAGE, apps_url=None, first=()):
+        """Runs the store gate, as aps/gates/run.sh does, on a repo whose pin file is PINS and whose thin image is
+        `image`, against a local stand-in for the store (the list `store`, once it gave the statuses `first`);
+        `apps_url` overrides where the store's list is asked. Returns the exit code and what the gate
         printed."""
         repo = Repo(
             {
-                "aps/provisionador/apps.json": json.dumps(manifest),
-                "aps/pins.json": json.dumps(pins),
+                "aps/pins.json": json.dumps(self.PINS),
                 "aps/images/nextcloud/Dockerfile": image,
             }
         )
@@ -990,17 +969,13 @@ class StoreGate(unittest.TestCase):
 
     def test_the_store_below_the_pin_passes(self):
         code, out = self.gate(
-            self.MANIFEST,
             [{"id": "intravox", "releases": [self.release("3.2.0")]}],
-            self.PINS,
         )
         self.assertEqual(code, 0, out)
 
     def test_an_app_the_store_does_not_list_passes(self):
         code, out = self.gate(
-            self.MANIFEST,
             [{"id": "groupfolders", "releases": [self.release("9.0.4")]}],
-            self.PINS,
         )
         self.assertEqual(code, 0, out)
 
@@ -1008,9 +983,7 @@ class StoreGate(unittest.TestCase):
         self,
     ):
         code, out = self.gate(
-            self.MANIFEST,
             [{"id": "intravox", "releases": [self.release("3.3.0")]}],
-            self.PINS,
         )
         self.assertEqual(code, 1, out)
         for expected in ("intravox", "3.3.0", "v3.2.3", "34.0.7"):
@@ -1018,48 +991,23 @@ class StoreGate(unittest.TestCase):
 
     def test_the_store_above_an_own_apps_pin_fails_naming_it(self):
         code, out = self.gate(
-            self.MANIFEST,
             [{"id": "epidemiologia", "releases": [self.release("0.14.0")]}],
-            self.PINS,
         )
         self.assertEqual(code, 1, out)
         for expected in ("epidemiologia", "0.14.0", "v0.13.1"):
             self.assertIn(expected, out)
 
-    def test_the_pin_file_decides_not_the_suite_manifest(self):
-        # the manifest lists IntraVox, but the pin file pins no app of it: nothing to guard
-        code, out = self.gate(
-            self.MANIFEST,
-            [{"id": "intravox", "releases": [self.release("3.3.0")]}],
-            {"APS-Conecta/epidemiologia": "v0.13.1"},
-        )
-        self.assertEqual(code, 0, out)
-
-    def test_the_store_above_the_ia_apps_pin_fails(self):
-        # «IA»'s app is not in the manifest: the gate names its id itself
-        code, out = self.gate(
-            self.MANIFEST,
-            [{"id": "ia", "releases": [self.release("0.4.0")]}],
-            {"APS-Conecta/ia": "v0.3.0"},
-        )
-        self.assertEqual(code, 1, out)
-        self.assertIn("0.4.0", out)
-
     def test_a_release_the_nextcloud_version_does_not_admit_never_counts(self):
         # the store's 4.0.0 starts at Nextcloud 35: the release's 34.0.7 does not see it
         code, out = self.gate(
-            self.MANIFEST,
             [{"id": "intravox", "releases": [self.release("4.0.0", spec=">=35 <=35")]}],
-            self.PINS,
         )
         self.assertEqual(code, 0, out)
 
     def test_the_upper_bound_nextcloud_ignores_does_not_save_the_app(self):
         # Nextcloud's fetcher reads the platform's lower bound alone, so a release bounded "<=33" still comes to 34
         code, out = self.gate(
-            self.MANIFEST,
             [{"id": "intravox", "releases": [self.release("3.4.0", spec=">=32 <=33")]}],
-            self.PINS,
         )
         self.assertEqual(code, 1, out)
 
@@ -1069,17 +1017,13 @@ class StoreGate(unittest.TestCase):
             self.release("3.3.0", nightly=True),
         ]
         code, out = self.gate(
-            self.MANIFEST,
             [{"id": "intravox", "releases": releases}],
-            self.PINS,
         )
         self.assertEqual(code, 0, out)
 
     def test_a_store_that_does_not_answer_fails_the_gate_naming_it(self):
         code, out = self.gate(
-            self.MANIFEST,
             [{"id": "intravox", "releases": [self.release("3.2.0")]}],
-            self.PINS,
             apps_url="http://127.0.0.1:9/apps.json",
         )
         self.assertEqual(code, 1, out)
@@ -1088,19 +1032,19 @@ class StoreGate(unittest.TestCase):
     def test_a_store_that_refuses_or_drops_a_request_is_asked_again(self):
         for status, why in ((429, "429"), (500, "500"), (None, "closed connection")):
             with self.subTest(status):
-                code, out = self.gate(self.MANIFEST, [], self.PINS, first=[status])
+                code, out = self.gate([], first=[status])
                 self.assertEqual(code, 0, out)
                 self.assertRegex(out, f"try 2 of 3 .*did not answer: .*{why}")
                 self.assertEqual(self.waits, ["120"])
 
     def test_a_store_that_answers_an_error_of_the_request_is_asked_once(self):
-        code, out = self.gate(self.MANIFEST, [], self.PINS, first=[404])
+        code, out = self.gate([], first=[404])
         self.assertEqual(code, 1, out)
         self.assertIn("the app store answered: HTTP Error 404", out)
         self.assertEqual(self.waits, [], out)
 
     def test_an_image_that_names_no_nextcloud_version_fails(self):
-        code, out = self.gate(self.MANIFEST, [], self.PINS, image="FROM scratch\n")
+        code, out = self.gate([], image="FROM scratch\n")
         self.assertEqual(code, 1, out)
         self.assertIn("aps/images/nextcloud/Dockerfile names no Nextcloud version", out)
 
@@ -2664,6 +2608,7 @@ class ReleaseBundle(unittest.TestCase):
                 "VERSION",
                 "images.lock",
                 "services.json",
+                "pins.json",
                 "bootstrap",
                 "command",
                 "provisionador",
@@ -3709,7 +3654,7 @@ class AppDownloads(unittest.TestCase):
         workflow = ReleaseWorkflowGate.WORKFLOW.read_text(encoding="utf-8")
         [command] = re.findall(r"\n +(.*aps/release/apps\.py .*)", workflow)
         pins = json.loads((REPO / "aps" / "pins.json").read_text(encoding="utf-8"))
-        self.repo, self.tag = next(iter(pins.items()))
+        self.repo, self.tag = pins[0]["repo"], pins[0]["tag"]
         path = f"/{self.repo}/releases/download/{self.tag}/SHA256SUMS"
         env, waits = without_sleep(self)
         r = subprocess.run(
@@ -4679,9 +4624,9 @@ class SettingsAtTheStart(unittest.TestCase):
 
 class BootstrapRefusals(unittest.TestCase):
     """aps/bootstrap/install.sh, as a release fills it in, as root on a server with Docker: another installation, or
-    the configuration one left, is refused before anything changes; an older release of ours is upgraded, and an
-    upgrade the bootstrap cut short is retaken. `docker`, `id`, `curl`, `python3`, `systemctl`, `openssl` and `qrencode`
-    are fakes first on PATH, and so is `df` when the case answers it; each answers only the calls the case names and fails loudly
+    the configuration one left, is refused before anything changes; an install that did not reach «Listo» goes on, and
+    a server that did starts AIO's own update, or is told its address and release. `docker`, `id`, `curl`, `python3`,
+    `systemctl`, `openssl` and `qrencode` are fakes first on PATH, and so is `df` when the case answers it; each answers only the calls the case names and fails loudly
     on any other, and every call is recorded. A `@DIR@` in a call's name stands for the test's own directory."""
 
     missing = ()  # the commands the server lacks until its apt-get brings them
@@ -4692,9 +4637,9 @@ class BootstrapRefusals(unittest.TestCase):
     CHANNEL = "stable"  # where a release's mastercontainer runs, whatever the release
     IMAGE = "ghcr.io/aps-conecta/gestion-mastercontainer"
     DIGEST = f"{IMAGE}@sha256:{'a' * 64}"
-    INSPECT = (
-        "docker container inspect -f {{.Config.Image}} nextcloud-aio-mastercontainer"
-    )
+    RELEASE = '{{index .Config.Labels "org.opencontainers.image.version"}}'
+    INSPECT = f"docker container inspect -f {{{{.Config.Image}}}} {RELEASE} nextcloud-aio-mastercontainer"
+    LOCAL = f"docker image inspect -f {RELEASE} {IMAGE}:{CHANNEL}"
     VOLUME = "docker volume inspect nextcloud_aio_mastercontainer"
     RUN = (
         "docker run --init --sig-proxy=false --name nextcloud-aio-mastercontainer --restart always --detach "
@@ -4744,6 +4689,10 @@ class BootstrapRefusals(unittest.TestCase):
                         f"\nRECORD={tmp}/record/installed ",
                     ),
                     ("\nPAGE=/run/aps-uninstall ", f"\nPAGE={tmp}/page "),
+                    (
+                        "\nSTATE=/var/lib/aps-conecta/provisionador/state.json ",
+                        f"\nSTATE={tmp}/state.json ",
+                    ),
                 ),
             ),
             (
@@ -4793,8 +4742,8 @@ class BootstrapRefusals(unittest.TestCase):
         }
         fake = [
             "#!/bin/sh",
-            # in the mastercontainer, whose suite-back.sh `installed` leaves
-            f'if [ "$1 $2" = "exec --interactive" ] && cd {tmp}/volume; then',
+            # in the mastercontainer, if there is one, whose suite-back.sh `installed` leaves
+            f'if [ "$1 $2 {answers.get(self.INSPECT, (0,))[0]}" = "exec --interactive 0" ] && cd {tmp}/volume; then',
             f'  exec bash -c "$(printf %s "$8" | sed "s,/suite-back.sh,{tmp}&,; s,/mnt/docker-aio-config,{tmp}/volume,")"',
             "fi",
             'printf "%s\\n" "${0##*/} $*" >> "$CALLS"',
@@ -4838,7 +4787,7 @@ class BootstrapRefusals(unittest.TestCase):
             {p.name for p in tmp.iterdir()}
             - {"install.sh", "bin", "calls", "gestion", "dri", "files-folder"}
             - {"units", "release", "suite-back.sh", "volume", "host", "keys", "apt"}
-            - {"page"}
+            - {"page", "state.json"}
         )
         return (
             r.returncode,
@@ -4861,18 +4810,69 @@ class BootstrapRefusals(unittest.TestCase):
             out,
         )
 
-    def test_a_newer_release_of_ours_is_refused_naming_the_latest_installer(self):
-        code, out, calls, made = self.bootstrap(
-            {self.INSPECT: (0, f"{self.IMAGE}:{self.CHANNEL}")},
-            holds=(("VERSION", "v1.0.2\n"),),
+    LINK = "python3 @DIR@/gestion/provisionador/provisionador.py link"
+    ADDRESS = "https://un-centro.gestion.apsconecta.cl"
+    AUTOMATIC = "Las actualizaciones son automáticas."
+
+    def test_an_older_release_says_the_address_and_the_release_and_changes_nothing(
+        self,
+    ):
+        """The mastercontainer's image names the release, as a night leaves the bundle behind it."""
+        answers = self.installed(release="v1.0.2") | {self.LINK: (0, self.ADDRESS)}
+        code, out, calls, made = self.run_again(answers)
+        link = self.LINK.replace("@DIR@", str(self.server))
+        self.assertEqual((code, made), (0, []), out)
+        self.assertEqual(
+            [c for c in calls if c != self.FREE], ["id -u", self.INSPECT, link]
         )
-        self.assertEqual((code, calls, made), (1, ["id -u", self.INSPECT], []), out)
-        self.assertIn(
-            f"ya tiene APS Conecta Gestión v1.0.2, una versión más nueva que {self.TAG}. Usa el "
-            "instalador de la versión vigente:\n  curl -fsSL https://github.com/APS-Conecta/gestion-aio/"
-            "releases/latest/download/install.sh | sudo bash\nNo se modificó nada.",
-            out,
-        )
+        self.assertIn(self.ADDRESS, out)
+        self.assertIn(f"Versión instalada: v1.0.2. {self.AUTOMATIC}", out)
+        bundle = (self.server / "gestion/VERSION").read_text(encoding="utf-8")
+        self.assertEqual(bundle, "v1.0.0\n")
+
+    def test_the_same_release_says_the_address_and_the_release_and_updates_nothing(
+        self,
+    ):
+        units = ("aps-provisionador.service", "aps-model.service")
+        answers = self.installed(release=self.TAG) | {
+            f"systemctl enable --now {units[0]}": (0, ""),
+            f"systemctl enable {units[1]}": (0, ""),
+            self.LINK: (0, self.ADDRESS),
+        }
+        write(self.server, {"bin/install": "#!/bin/sh\n"})  # the repair command's
+        (self.server / "bin/install").chmod(0o755)
+        code, out, calls, made = self.run_again(answers)
+        self.assertEqual((code, made), (0, []), out)
+        self.assertIn(self.ADDRESS, out)
+        self.assertIn(f"Versión instalada: {self.TAG}. {self.AUTOMATIC}", out)
+        self.assertFalse([c for c in calls if c.startswith("docker r")], calls)
+        self.assertEqual((self.bundled(), self.night().exists()), ("v1.0.0", False))
+
+    def test_an_older_release_is_refused_where_it_would_start_the_suite_itself(self):
+        """A server whose mastercontainer a cut took, or without its bundle."""
+        answers = self.installed(release="v1.0.2")
+        for gone in (
+            {
+                self.INSPECT: (1, ""),
+                self.VOLUME: (0, "[]"),
+                self.LOCAL: (0, "v1.0.2"),
+            },
+            {},
+        ):
+            with self.subTest(gone=gone):
+                if not gone:
+                    shutil.rmtree(self.server / "gestion")
+                code, out, calls, made = self.run_again(answers | gone)
+                self.assertEqual((code, made), (1, []), out)
+                self.assertLessEqual(
+                    set(calls), {"id -u", self.FREE, self.INSPECT, *gone}
+                )
+                self.assertIn(
+                    f"tiene APS Conecta Gestión v1.0.2, una versión más nueva que {self.TAG}. Usa el instalador de la "
+                    "versión vigente:\n  curl -fsSL https://github.com/APS-Conecta/gestion-aio/releases/latest/download/"
+                    "install.sh | sudo bash\nNo se modificó nada.",
+                    out,
+                )
 
     def test_liberar_runs_the_installed_release_and_nothing_else(self):
         code, out, calls, made = self.bootstrap({}, command=("install.sh", "liberar"))
@@ -4898,10 +4898,10 @@ class BootstrapRefusals(unittest.TestCase):
                 (code, calls, made), (answer, ["id -u", "id -u", ran], []), out
             )
 
-    def test_this_release_s_own_server_is_neither_upgraded_nor_downloaded_again(self):
+    def test_this_release_s_own_server_is_neither_updated_nor_downloaded_again(self):
         _code, out, calls, _made = self.bootstrap(
             {
-                self.INSPECT: (0, f"{self.IMAGE}:{self.CHANNEL}"),
+                self.INSPECT: (0, f"{self.IMAGE}:{self.CHANNEL} {self.TAG}"),
                 "systemctl daemon-reload": (0, ""),
                 "systemctl enable --now aps-provisionador.service": (0, ""),
                 "systemctl disable --now aps-address.timer": (0, ""),
@@ -4914,10 +4914,10 @@ class BootstrapRefusals(unittest.TestCase):
                 ("provisionador/provisionador.py", ""),
             ),
         )
-        self.assertNotIn("Actualizando", out)
-        self.assertNotIn("una versión más nueva", out)
+        self.assertNotIn("Comenzó", out)
+        self.assertNotIn(self.AUTOMATIC, out)  # its wizard did not reach «Listo»
         self.assertFalse(
-            any(c.startswith(("curl -fsSL --retry 3 -o", "docker run")) for c in calls),
+            any(c.startswith(("curl", "docker run", "docker restart")) for c in calls),
             calls,
         )
         self.assertFalse(
@@ -4945,59 +4945,93 @@ class BootstrapRefusals(unittest.TestCase):
             any(call.startswith("curl -fsSL --retry 3 -o ") for call in calls), calls
         )
 
-    def test_an_older_release_of_ours_is_upgraded_not_refused(self):
-        code, out, calls, made = self.bootstrap(
-            {self.INSPECT: (0, f"{self.IMAGE}:{self.CHANNEL}")},
-            holds=(("VERSION", "v1.0.0\n"),),
+    def test_an_install_an_older_release_began_goes_on_in_this_one(self):
+        """The bundle and the mastercontainer move to this release before the Provisionador that carries it on starts,
+        and nothing is unpacked before the bundle's checksum verified."""
+        wizard = {"systemctl daemon-reload": (0, ""), self.LINK: (0, "")}
+        start = "systemctl enable --now aps-provisionador.service"
+        answers = self.installed(
+            closed=False, image=f"{self.IMAGE}:v1.0.0", release="v1.0.0"
         )
-        self.assertNotEqual(code, 0, out)
+        answers |= {**wizard, start: (0, "")}
+        _code, out, calls, _made = self.run_again(answers)
         self.assertIn(
-            f"Actualizando APS Conecta Gestión de v1.0.0 a {self.TAG}...", out
+            f"Retomando la instalación de APS Conecta Gestión {self.TAG} donde quedó...",
+            out,
         )
-        self.assertIn(
-            f"Descargando y verificando APS Conecta Gestión {self.TAG}...", out
-        )
-        self.assertEqual(
-            made, [], "something was unpacked before the bundle's checksum verified"
-        )
-        self.assertTrue(
-            any(call.startswith("curl -fsSL --retry 3 -o ") for call in calls), calls
-        )
+        stop = "systemctl stop aps-provisionador.service"
+        moved = [c for c in calls if c in (self.RUN, stop, start)]
+        self.assertEqual(moved, [self.RUN, stop, start], out)
+        self.assertEqual(self.bundled(), self.TAG)
+        self.assertFalse(self.night().exists(), "no night while the wizard is open")
+        self.assertNotIn(self.AUTOMATIC, out)
 
-    def upgrade_answers(self, run, answer):
-        """What the mastercontainer's start through the `docker run` call `run` answers, and `answer` as the upgrade's."""
+        self.installed(closed=False, release="v1.0.0")
+        served = self.server / "release" / f"gestion-aio-{self.TAG}.tar.gz"
+        served.write_bytes(b"another file")
+        code, out, calls, _made = self.run_again(answers)
+        self.assertEqual((code, self.bundled()), (1, "v1.0.0"), out)
+        self.assertIn("no coincide con su suma de verificación", out)
+        self.assertNotIn(self.RUN, calls)
+
+    def start_answers(self, run):
+        """What the mastercontainer's start through the `docker run` call `run` answers."""
         return {
             f"docker pull --quiet {self.DIGEST}": (0, ""),
             f"docker tag {self.DIGEST} {self.IMAGE}:{self.CHANNEL}": (0, ""),
             "docker rm -f nextcloud-aio-mastercontainer": (0, ""),
             run: (0, ""),
             "systemctl stop aps-provisionador.service": (0, ""),
-            "python3 @DIR@/gestion/provisionador/provisionador.py upgrade": answer,
         }
 
-    def installed(self, held="", **files):
-        """A server with an older release of ours whose suite `held`, if given, has: that task's name. `files` are in
-        AIO's configuration volume. It returns the answers to the calls of the upgrade that ends well."""
+    RESTART = "docker restart nextcloud-aio-mastercontainer"
+
+    def installed(
+        self,
+        held="",
+        closed=True,
+        release="v1.0.0",
+        image=f"{IMAGE}:{CHANNEL}",
+        **files,
+    ):
+        """A server whose mastercontainer runs `image`, of that release of ours, with the bundle of the first one; its
+        wizard is closed at «Listo», or still open. Its suite `held`, if given, has: that task's name. `files` are in
+        AIO's configuration volume. It returns the answers to the calls of an update that starts well."""
         self.bootstrap(
             {self.INSPECT: (0, "nextcloud/all-in-one:latest")},
-            holds=(("VERSION", "v1.0.0\n"),),
+            holds=(
+                ("VERSION", "v1.0.0\n"),
+                ("provisionador/provisionador.py", ""),
+                ("../state.json", json.dumps({"closed": closed}, indent=1)),
+            ),
             served=True,
         )  # refused: it only makes the server
         volume = self.server / "volume"
-        write(volume, {"data/kept": "", **files})
+        write(volume, {"data/daily_backup_time": "04:00\n\n\n", **files})
         suite_back = self.server / "suite-back.sh"
         write_suite_back(suite_back, volume)
         if held:
             self.addCleanup(hold_suite(self, suite_back, held).communicate)
         return {
-            self.INSPECT: (0, f"{self.IMAGE}:{self.CHANNEL}"),
+            self.INSPECT: (0, f"{image} {release}"),
             "docker volume inspect -f {{.Mountpoint}} nextcloud_aio_mastercontainer": (
                 0,
                 str(volume),
             ),
             self.BACKUPS: (0, ""),
-            **self.upgrade_answers(self.RUN, (0, "")),
+            self.RESTART: (0, ""),
+            **self.start_answers(self.RUN),
+            "systemctl daemon-reload": (0, ""),
+            "systemctl enable aps-model.service": (0, ""),
         }
+
+    def night(self):
+        """The file that has the mastercontainer's nightly job start a night as soon as it starts."""
+        return self.server / "volume/data/daily_backup_running"
+
+    def bundled(self):
+        """The release of the bundle the server holds."""
+        return (self.server / "gestion/VERSION").read_text(encoding="utf-8").strip()
 
     def offering(self, typed):
         """A server with an older release of ours, and this release's command, which offers the uninstall, at a terminal
@@ -5023,8 +5057,8 @@ class BootstrapRefusals(unittest.TestCase):
                 for option in ("1  Actualizar", "2  Desinstalar", "3  Salir"):
                     self.assertIn(option, self.shown)
                 self.assertEqual("Escribe 1, 2 o 3." in self.shown, "x" in typed)
-                self.assertIn("Actualizando APS Conecta Gestión de v1.0.0", out)
-                self.assertIn("docker rm -f nextcloud-aio-mastercontainer", calls)
+                self.assertIn(self.STARTED, out)
+                self.assertIn(self.RESTART, calls)
                 self.assertNotIn("opened from", out)
 
     def test_the_menus_2_opens_the_uninstalls_page_and_updates_nothing(self):
@@ -5078,7 +5112,7 @@ class BootstrapRefusals(unittest.TestCase):
         answers = self.offering(None)
         self.assert_refused(answers, "se pide en un terminal del servidor")
         _code, out, _calls, _made = self.run_again(answers)
-        self.assertIn("Actualizando APS Conecta Gestión de v1.0.0", out)
+        self.assertIn(self.STARTED, out)
 
     def test_the_word_is_refused_where_there_is_no_suite_of_ours(self):
         answers = self.offering("")
@@ -5087,6 +5121,7 @@ class BootstrapRefusals(unittest.TestCase):
             "otra instalación de Nextcloud All-in-One (imagen nextcloud/all-in-one:latest)",
         )
         (self.server / "gestion/VERSION").unlink()
+        (self.server / "state.json").unlink()
         self.assert_refused(
             {**answers, self.INSPECT: (1, "")}, "no hay nada que desinstalar"
         )
@@ -5096,45 +5131,58 @@ class BootstrapRefusals(unittest.TestCase):
         answers = self.installed()
         _code, out, _calls, _made = self.run_again(answers)
         self.assertEqual(self.shown.replace("2\r\n", ""), "")
-        self.assertIn("Actualizando APS Conecta Gestión de v1.0.0", out)
+        self.assertIn(self.STARTED, out)
         answers = self.installed()
         self.assert_refused(answers, "esta versión todavía no desinstala")
 
     BACKUPS = "docker ps -q --filter name=^nextcloud-aio-(borgbackup|watchtower)$"
     FREE = "nobody has the suite"  # a call made while the lock was free
+    STARTED = "Comenzó la actualización de APS Conecta Gestión v1.0.0"
 
-    def assert_not_upgraded(self, answers, said):
+    def assert_not_updated(self, answers, said):
+        before = self.night().exists()
         code, out, calls, _made = self.run_again(answers)
         self.assertEqual(code, 1, out)
         self.assertIn(said, out)
         self.assertIn("No se modificó nada.", out)
         self.assertIn("vuelve a ejecutar el instalador", out)
-        self.assertFalse(
-            [c for c in calls if c.startswith(("docker rm", "docker pull", "python3"))],
-            calls,
-        )
-        self.assertEqual(
-            (self.server / "gestion/VERSION").read_text(encoding="utf-8"), "v1.0.0\n"
-        )
+        changes = ("docker rm", "docker pull", "docker restart", "python3", "systemctl")
+        self.assertFalse([c for c in calls if c.startswith(changes)], calls)
+        self.assertEqual((self.bundled(), self.night().exists()), ("v1.0.0", before))
 
-    def test_an_upgrade_is_refused_while_another_has_the_suite_and_says_who(self):
+    def test_an_update_is_refused_while_another_has_the_suite_and_says_who(self):
         who = "el comando sudo aps-conecta"
-        self.assert_not_upgraded(
+        self.assert_not_updated(
             self.installed(held=who), f"Hay otra tarea en curso: {who}."
         )
 
-    def test_an_upgrade_is_refused_while_a_night_a_backup_or_a_restore_runs(self):
+    def test_an_update_is_refused_while_a_night_a_backup_or_a_restore_runs(self):
         """The night's lock file alone, too: it is there before the night has the suite, and an older release's night
         has nothing else."""
-        self.assert_not_upgraded(
+        self.assert_not_updated(
             self.installed(**{"data/daily_backup_running": ""}),
             "Hay otra tarea en curso: la copia de seguridad y la actualización nocturnas.",
         )
-        self.assert_not_upgraded(
+        self.assert_not_updated(
             self.installed() | {self.BACKUPS: (0, "0123456789ab")}, "en curso"
         )
 
-    def test_an_upgrade_is_refused_while_the_server_goes_back_even_after_a_cut(self):
+    def test_an_update_is_refused_while_nextcloud_updates_itself(self):
+        looks = "docker exec nextcloud-aio-nextcloud pgrep {}-f /data/update.log|occ (upgrade|app:update)"
+        updating = {looks.format(""): (0, ""), looks.format("-O 3600 "): (1, "")}
+        self.assert_not_updated(self.installed() | updating, "se está actualizando")
+
+    def test_an_update_is_refused_while_updates_are_paused_or_without_a_daily_backup(
+        self,
+    ):
+        """The night would then bring no update: it reads the same file."""
+        paused = "04:00\nautomaticUpdatesAreNotEnabled\n\n"
+        for times in (paused, ""):
+            with self.subTest(times=times):
+                answers = self.installed(**{"data/daily_backup_time": times})
+                self.assert_not_updated(answers, "Administración de la suite")
+
+    def test_an_update_is_refused_while_the_server_goes_back_even_after_a_cut(self):
         going = {"release-before/going-back": "step=restoring\nfrom=sha256:failed\n"}
         answers = self.installed(**going)
         for image in (
@@ -5142,27 +5190,92 @@ class BootstrapRefusals(unittest.TestCase):
             (1, ""),
         ):  # a cut may leave no mastercontainer
             with self.subTest(image=image):
-                self.assert_not_upgraded(
+                self.assert_not_updated(
                     answers | {self.INSPECT: image, self.VOLUME: (0, "[]")},
                     "sudo aps-conecta",
                 )
 
-    def test_an_upgrade_has_the_suite_until_the_mastercontainer_goes(self):
-        _code, out, calls, _made = self.run_again(self.installed())
-        self.assertIn(f"La suite se actualiza a {self.TAG}.", out)
+    def test_a_newer_release_starts_aio_s_own_night_at_once(self):
+        """The night's lock file is there while the installer still has the suite, so nobody gets in between, and the
+        mastercontainer that starts again begins a whole night by it. The server's bundle, for the wizard's address and
+        the boot's look at «IA», is this release's."""
+        answers = self.installed() | {self.LINK: (0, self.ADDRESS)}
+        code, out, calls, _made = self.run_again(answers)
+        self.assertIn(self.STARTED, out)
+        self.assertEqual(self.night().read_text(encoding="utf-8"), "")
         had = calls[calls.index(self.BACKUPS) + 2 :]  # past that call, made without it
-        until = had.index("docker rm -f nextcloud-aio-mastercontainer")
-        self.assertIn(f"docker pull --quiet {self.DIGEST}", had[:until])
-        self.assertNotIn(self.FREE, had[:until])
+        self.assertNotIn(self.FREE, had[: had.index(self.RESTART) + 1])
+        self.assertNotIn(self.RUN, calls)
+        self.assertFalse([c for c in calls if c.endswith(" upgrade")], calls)
+        self.assertEqual(self.bundled(), self.TAG)
         self.assertEqual(
             (self.server / "volume/data/suite-holder").read_text(), "el instalador\n"
         )
+        # the test's bundle has no repair command, so the run ends past the update
+        self.assertNotEqual(code, 0, out)
 
-    def test_a_release_without_the_lock_is_upgraded(self):
-        answers = self.installed()
+    def test_a_test_build_counts_as_newer_than_any_release(self):
+        self.TAG = "v0.0.0-ci.7"
+        _code, out, calls, _made = self.run_again(self.installed())
+        self.assertIn(self.STARTED, out)
+        self.assertIn(self.RESTART, calls)
+        self.TAG = "v0.0.0-ci.10"
+        for release, starts in (("v0.0.0-ci.9", True), ("v0.0.0-ci.11", False)):
+            answers = self.installed(release=release)
+            _code, _out, calls, _made = self.run_again(answers)
+            self.assertEqual(self.RESTART in calls, starts, release)
+
+    def test_a_server_that_follows_no_channel_gets_this_release_s_mastercontainer(self):
+        """One up to v1.4.0, whose mastercontainer has no lock either: the new one begins the night."""
+        answers = self.installed(image=f"{self.IMAGE}:v1.0.0")
         (self.server / "suite-back.sh").write_text("", encoding="utf-8")
-        _code, out, _calls, _made = self.run_again(answers)
-        self.assertIn(f"La suite se actualiza a {self.TAG}.", out)
+        _code, out, calls, _made = self.run_again(answers)
+        self.assertIn(self.STARTED, out)
+        self.assertIn(self.RUN, calls)
+        self.assertNotIn(self.RESTART, calls)
+        self.assertTrue(self.night().exists())
+
+    def test_an_update_that_does_not_start_leaves_no_night_behind(self):
+        for image, failing in (
+            (f"{self.IMAGE}:{self.CHANNEL}", self.RESTART),
+            (f"{self.IMAGE}:v1.0.0", f"docker pull --quiet {self.DIGEST}"),
+        ):
+            with self.subTest(failing=failing):
+                answers = self.installed(image=image)
+                code, out, _calls, _made = self.run_again(answers | {failing: (1, "")})
+                self.assertEqual((code, self.night().exists()), (1, False), out)
+                self.assertIn("vuelve a ejecutar el instalador.", out)
+                _code, out, _calls, _made = self.run_again(answers)
+                self.assertIn(self.STARTED, out)
+
+    def test_an_update_an_earlier_release_s_wizard_left_half_way_goes_on_as_aio_s(self):
+        """Up to v1.4.0 the one command's upgrade ran the wizard's steps again, and a cut one left the wizard open."""
+        answers = self.installed()
+        half = {"install": {"upgrade": "v1.0.0", "listo": False}}
+        write(self.server, {"state.json": json.dumps(half, indent=1)})
+        _code, out, calls, _made = self.run_again(answers)
+        self.assertIn(self.STARTED, out)
+        stop = "systemctl stop aps-provisionador.service"
+        self.assertLess(calls.index(stop), calls.index(self.RESTART))
+
+    def test_a_mastercontainer_a_cut_took_starts_again_and_the_update_goes_on(self):
+        """A power cut while a night, or the installer, replaced it. The night that was half way keeps its own file."""
+        gone = {self.INSPECT: (1, ""), self.VOLUME: (0, "[]")}
+        paused = "04:00\nautomaticUpdatesAreNotEnabled\n\n"
+        for release, files, left in (
+            ("v1.0.0", {}, ""),
+            (self.TAG, {"data/daily_backup_running": "backed-up\n"}, "backed-up\n"),
+            (self.TAG, {"data/daily_backup_time": paused}, None),
+        ):
+            with self.subTest(release=release, files=files):
+                answers = self.installed(**files) | gone | {self.LOCAL: (0, release)}
+                _code, out, calls, _made = self.run_again(answers)
+                self.assertIn(self.RUN, calls, out)
+                self.assertEqual(self.bundled(), self.TAG)
+                night = self.night()
+                held = night.read_text(encoding="utf-8") if night.exists() else None
+                self.assertEqual(held, left)
+                self.assertEqual("Comenzó la actualización" in out, left is not None)
 
     def test_a_server_with_render_devices_mounts_their_folder_in_the_mastercontainer(
         self,
@@ -5175,16 +5288,13 @@ class BootstrapRefusals(unittest.TestCase):
         answers = {
             self.INSPECT: (1, ""),
             self.VOLUME: (0, "[]"),
-            **self.upgrade_answers(run, (1, "")),
+            **self.start_answers(run),
         }
-        code, out, calls, _made = self.bootstrap(
+        _code, _out, calls, _made = self.bootstrap(
             answers,
             holds=(("VERSION", f"{self.TAG}\n"), ("images.lock", f"{self.DIGEST}\n")),
             dri=True,
         )
-        self.assertEqual(
-            code, 1, out
-        )  # the fake wizard's upgrade refuses: nothing after it matters here
         runs = [call for call in calls if call.startswith("docker run ")]
         self.assertEqual(len(runs), 1, calls)
         self.assertTrue(
@@ -5193,21 +5303,17 @@ class BootstrapRefusals(unittest.TestCase):
             runs,
         )
 
-    def test_an_upgrade_the_bootstrap_cut_short_is_retaken(self):
-        # the server holds this release's bundle, its volume and the wizard's state, but no mastercontainer; the
-        # wizard's own marking refuses (an install that never finished), and nothing else is touched
+    def test_an_install_the_bootstrap_cut_short_is_retaken(self):
+        # the server holds this release's bundle, its volume and the wizard's state, but no mastercontainer
         answers = {
             self.INSPECT: (1, ""),
             self.VOLUME: (0, "[]"),
-            **self.upgrade_answers(
-                self.RUN, (1, "La instalación de este servidor no terminó...")
-            ),
+            **self.start_answers(self.RUN),
         }
-        code, out, calls, made = self.bootstrap(
+        _code, out, calls, made = self.bootstrap(
             answers,
             holds=(("VERSION", f"{self.TAG}\n"), ("images.lock", f"{self.DIGEST}\n")),
         )
-        self.assertEqual(code, 1, out)
         for call in (
             f"docker pull --quiet {self.DIGEST}",
             f"docker tag {self.DIGEST} {self.IMAGE}:{self.CHANNEL}",
@@ -5216,117 +5322,57 @@ class BootstrapRefusals(unittest.TestCase):
             "systemctl stop aps-provisionador.service",
         ):
             self.assertIn(call, calls)
-        self.assertTrue(
-            calls[-1].startswith("python3 ") and calls[-1].endswith(" upgrade"), calls
-        )
-        self.assertIn("no se pudo preparar la actualización", out)
+        self.assertIn("Retomando la instalación", out)
         self.assertEqual(made, [])
 
-    def test_the_same_release_finishes_an_upgrade_that_failed_and_then_changes_nothing(
-        self,
-    ):
-        stop = "systemctl stop aps-provisionador.service"
-        upgrade = "python3 @DIR@/gestion/provisionador/provisionador.py upgrade"
-        pull = f"docker pull --quiet {self.DIGEST}"
-        answers = {
-            self.INSPECT: (0, f"{self.IMAGE}:{self.CHANNEL}"),
-            **self.upgrade_answers(self.RUN, (0, "")),
-        }  # nothing answers past the upgrade, so each run ends at the Provisionador's start
-        retaken = {self.INSPECT: (1, ""), self.VOLUME: (0, "[]")}
-        for failure, version, first in (
-            ("the suite's stop", "v1.0.0", {upgrade: (1, "")}),
-            ("the mastercontainer's download", "v1.0.0", {pull: (1, "")}),
-            ("a retaken upgrade", self.TAG, {**retaken, upgrade: (1, "")}),
-        ):
-            with self.subTest(failure=failure):
-                code, out, _calls, _made = self.bootstrap(
-                    answers | first, holds=(("VERSION", f"{version}\n"),), served=True
-                )
-                self.assertEqual(code, 1, out)
-                self.assertIn("vuelve a ejecutar el instalador.", out)
-                _code, out, calls, _made = self.run_again(answers)
-                ran = upgrade.replace("@DIR@", str(self.server))
-                self.assertEqual(
-                    [c for c in calls if c in (self.RUN, stop, ran)],
-                    [self.RUN, stop, ran],
-                    out,
-                )
-                self.assertIn(f"La suite se actualiza a {self.TAG}.", out)
-                _code, out, calls, _made = self.run_again(answers)
-                self.assertEqual(
-                    calls,
-                    ["id -u", self.INSPECT, "systemctl stop aps-uninstall.service"]
-                    + ["systemctl daemon-reload"],
-                    out,
-                )
-
-    def test_an_earlier_release_s_timers_go_only_once_the_upgrade_ends(
-        self,
-    ):
-        """The host's timers are the address's only publisher and the store apps' only updater until the upgrade has the
-        suite start again."""
-        upgrade = "python3 @DIR@/gestion/provisionador/provisionador.py upgrade"
+    def test_an_earlier_release_s_timers_go_only_once_the_server_runs_this_one(self):
+        """The host's timers are the address's only publisher and the store apps' only updater until the suite of this
+        release starts."""
         disable = [
             f"systemctl disable --now aps-{name}.timer" for name in ("address", "apps")
         ]
-        units = [
-            f"../units/aps-{name}.{kind}"
+        units = {
+            f"units/aps-{name}.{kind}": ""
             for name in ("address", "apps")
             for kind in ("service", "timer")
-        ]
-        answers = {
-            self.INSPECT: (0, f"{self.IMAGE}:{self.CHANNEL}"),
-            **self.upgrade_answers(self.RUN, (0, "")),
-            "systemctl daemon-reload": (0, ""),
+        }
+        answers = self.installed() | {
             "systemctl enable --now aps-provisionador.service": (0, ""),
             **dict.fromkeys(disable, (0, "")),
-        }  # the test's bundle has no repair command, so each run ends past the timers' removal
-        for failing in (f"docker pull --quiet {self.DIGEST}", upgrade):
-            with self.subTest(failing=failing):
-                _code, out, calls, _made = self.bootstrap(
-                    answers | {failing: (1, "")},
-                    holds=(("VERSION", "v1.0.0\n"), *((unit, "") for unit in units)),
-                    served=True,
-                )
-                held = self.server / "units"
-                self.assertEqual(
-                    calls[-1], failing.replace("@DIR@", str(self.server)), out
-                )
-                self.assertEqual(len(units), len(list(held.iterdir())), out)
-                _code, out, calls, _made = self.run_again(answers)
-                ran = upgrade.replace("@DIR@", str(self.server))
-                self.assertEqual(
-                    [c for c in calls if c in (ran, *disable)], [ran, *disable], out
-                )
-                self.assertEqual([], list(held.glob("aps-a*")), out)
-
-    def test_an_upgrade_cut_right_after_its_bundle_is_in_place_is_retaken(self):
-        self.bootstrap(
-            {self.INSPECT: (0, "nextcloud/all-in-one:latest")},
-            holds=(("VERSION", "v1.0.0\n"),),
-            served=True,
-        )  # refused: it only makes the server
-        answers = {
-            self.INSPECT: (0, f"{self.IMAGE}:{self.CHANNEL}"),
-            **self.upgrade_answers(self.RUN, (0, "")),
         }
+        write(self.server, units)
+        held = self.server / "units"
+        _code, out, calls, _made = self.run_again(answers)
+        self.assertIn(self.STARTED, out)
+        self.assertFalse([c for c in calls if c in disable], calls)
+        self.assertEqual(len(units), len(list(held.glob("aps-a*"))), out)
+        updated = {self.INSPECT: (0, f"{self.IMAGE}:{self.CHANNEL} {self.TAG}")}
+        _code, out, calls, _made = self.run_again(answers | updated)
+        self.assertEqual([c for c in calls if c in disable], disable, out)
+        self.assertEqual([], list(held.glob("aps-a*")), out)
+
+    def test_an_update_cut_right_after_its_bundle_is_in_place_starts_on_the_next_run(
+        self,
+    ):
+        answers = self.installed()
         cut = self.server / "bin" / "mv"
         cut.write_text(
             f'#!/bin/sh\n{shutil.which("mv")} "$@"\nkill -9 $PPID\n', encoding="utf-8"
         )
         cut.chmod(0o755)
-        code, out, _calls, _made = self.run_again(answers)
+        code, out, calls, _made = self.run_again(answers)
         self.assertEqual(code, -signal.SIGKILL, out)
+        self.assertEqual(
+            (self.bundled(), self.RESTART in calls, self.night().exists()),
+            (self.TAG, False, False),
+        )
         cut.unlink()
         _code, out, calls, _made = self.run_again(answers)
-        self.assertIn(
-            f"python3 {self.server}/gestion/provisionador/provisionador.py upgrade",
-            calls,
-            out,
-        )
+        self.assertIn(self.STARTED, out)
+        self.assertIn(self.RESTART, calls)
 
     def started(self, files=None, command=("install.sh",)):
-        """The `docker run` calls of a mastercontainer start, through an upgrade the bootstrap cut short or through
+        """The `docker run` calls of a mastercontainer start, through an install the bootstrap cut short or through
         `command`, on a server whose Provisionador stored the staff's files folder `files`, or none."""
         run = self.RUN.replace(
             f" {self.IMAGE}:{self.CHANNEL}", f"{{files}} {self.IMAGE}:{self.CHANNEL}"
@@ -5337,7 +5383,7 @@ class BootstrapRefusals(unittest.TestCase):
         answers = {
             self.INSPECT: (1, ""),
             self.VOLUME: (0, "[]"),
-            **self.upgrade_answers(run, (1, "")),
+            **self.start_answers(run),
         }
         _code, out, calls, _ = self.bootstrap(
             answers,
@@ -5488,7 +5534,7 @@ class BootstrapRefusals(unittest.TestCase):
                 self.VOLUME: (1, ""),
                 "df --output=avail -B 1 /var/lib/docker": room,
                 "df --output=avail -B 1 /var/lib": room,
-                **self.upgrade_answers(self.RUN, (0, "")),
+                **self.start_answers(self.RUN),
                 "systemctl daemon-reload": (0, ""),
                 "systemctl enable --now aps-provisionador.service": (0, ""),
                 **(answers or {}),
@@ -5598,7 +5644,7 @@ Conf docker-ce (5:29.10.2-1 Docker CE:resolute [amd64])"""
                 self.assertEqual(held, then, out)
 
     def test_a_server_installed_before_the_record_gets_none(self):
-        """Neither its upgrade, which adds a package it lacks, nor the rerun of an install an earlier release began."""
+        """An install an earlier release began, with its mastercontainer or without it, adds a package it lacks."""
         ours = {self.INSPECT: (0, f"{self.IMAGE}:{self.CHANNEL}")}
         for answers in (ours, {}):
             with self.subTest(answers=answers):
