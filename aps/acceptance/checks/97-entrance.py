@@ -114,7 +114,18 @@ if not is_suite(inside):
     fail("the suite's containers do not reach it by its name", inside)
 print("each name reaches its program, which sees the visitor's own address")
 
+
 # Nextcloud sees who types a wrong password
+def attempts():
+    return {
+        who: json.loads(occ(f"security:bruteforce:attempts --output=json {who}"))[
+            "attempts"
+        ]
+        for who in (FIRST, SECOND, ADDRESS)
+    }
+
+
+before = attempts()
 for _ in range(3):
     subprocess.run(
         ["curl", "-sk", "-o", "/dev/null", "--interface", SECOND]
@@ -122,19 +133,15 @@ for _ in range(3):
         + ["-H", "OCS-APIRequest: true", f"https://{SUITE}/ocs/v2.php/cloud/user"],
         check=True,
     )
-attempts = {
-    who: json.loads(occ(f"security:bruteforce:attempts --output=json {who}"))[
-        "attempts"
-    ]
-    for who in (FIRST, SECOND, ADDRESS)
-}
-if not attempts[SECOND] or attempts[FIRST] or attempts[ADDRESS]:
-    fail("wrong passwords of one address count for", attempts)
-print(f"wrong passwords of {SECOND} count for it alone: {attempts}")
+counted = attempts()
+new = {who: counted[who] - before[who] for who in counted}
+if not new[SECOND] or new[FIRST] or new[ADDRESS]:
+    fail("wrong passwords of one address count for", new)
+print(f"wrong passwords of {SECOND} count for it alone: {new}")
 
 # The web server is out of reach for 3 seconds at most, and the suite comes back by itself
 for what, command, most in (
-    ("the Entrance killed", "sudo pkill -KILL -f /opt/entrance/entrance.py", 3),
+    ("the Entrance killed", "sudo pkill -KILL -f /opt/entrance/[e]ntrance.py", 3),
     ("the Entrance frozen", f"sudo docker pause {ENTRANCE}", 3),
     ("HAProxy frozen", "sudo pkill -STOP -x haproxy", 3),
     ("Docker restarted", "sudo systemctl restart docker", 3),
