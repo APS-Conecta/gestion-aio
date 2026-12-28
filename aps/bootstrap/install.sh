@@ -189,12 +189,12 @@ undo() {
     done
     if now="$(docker_holds 2>/dev/null)"; then
       while read -r thing; do
-        stays="${stays:-${thing#* }}"
+        stays="${stays:-ya tiene algo más, ${thing#* }}"
         ! grep -qxF "$thing" <<< "$ours" || LEFT+=("${thing#* }, en Docker")
       done < <(grep -vxF -f <(echo "$IN_DOCKER") <<< "$now" | sort -u)
     else
       stays="no responde"
-      LEFT+=("lo que la suite creó en Docker, que no responde")
+      LEFT+=("Lo que la suite creó en Docker")
     fi
   fi
   put_back "${SUITE_PATHS[@]}"
@@ -202,10 +202,12 @@ undo() {
 
   if [ -n "$DOCKER_OURS" ]; then
     # another program may use containerd without Docker
-    [ -n "$stays" ] || ! grep -qx containerd.io <<< "${BROUGHT[docker]:-}" \
-      || stays="$(grep -m 1 -vxE 'moby|moby_history|plugins\.moby' < <(ctr namespaces ls --quiet 2>/dev/null))"
+    if [ -z "$stays" ] && grep -qx containerd.io <<< "${BROUGHT[docker]:-}"; then
+      thing="$(grep -m 1 -vxE 'moby|moby_history|plugins\.moby' < <(ctr namespaces ls --quiet 2>/dev/null))"
+      stays="${thing:+ya tiene algo más, $thing}"
+    fi
     if [ -n "$stays" ]; then
-      LEFT+=("Docker, porque ya tiene algo más: $stays")
+      LEFT+=("Docker: $stays")
       unset "BROUGHT[docker]"
     fi
   fi

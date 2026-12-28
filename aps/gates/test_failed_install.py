@@ -9,6 +9,7 @@ Each of its calls can fail before or after its work, or have the person's Ctrl-C
 import concurrent.futures
 import hashlib
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -122,7 +123,7 @@ if name == "ctr":
     end(said="moby\n" + os.environ.get("SPACES", ""))
 if name == "getent":
     group = ROOT / "group-docker"
-    end(0 if group.exists() else 2, "docker:x:990:" if group.exists() else "")
+    end(0 if group.exists() else 2, "docker:x:990:" + os.environ.get("MEMBERS", "") if group.exists() else "")
 if name == "groupdel":
     (ROOT / "group-docker").unlink()
     end()
@@ -147,7 +148,7 @@ if name == "python3":
     (state / "provisionador/state.json").write_text("{}")
     end(said="@LINK@")
 if name == "docker":
-    if os.environ.get("SILENT"):
+    if os.environ.get("SILENT") or (ROOT / "docker-is-gone").exists():
         end(1)
     what, how_to = args[0], args[1]
     if what == "pull":
@@ -161,6 +162,8 @@ if name == "docker":
         for volume in last_of("--volume"):
             if not volume.startswith("/"):
                 docker_has("volume", volume.split(":")[0]).touch()
+        if os.environ.get("GOES"):
+            (ROOT / "docker-is-gone").touch()
         if os.environ.get("MEANWHILE"):
             docker_has("container", os.environ["MEANWHILE"]).touch()
         end()
@@ -174,7 +177,7 @@ if name == "docker":
         end(0 if found.exists() else 1, "@MASTER@:stable @TAG@" if found.exists() else "")
     if how_to == "rm":
         found = docker_has(what, args[-1])
-        if not found.exists():
+        if not found.exists() or args[-1] == os.environ.get("STUCK"):
             end(1)
         found.unlink()
         end()
@@ -429,7 +432,7 @@ class FailedInstall(unittest.TestCase):
                 )
                 self.assertEqual(code, 1, out)
                 self.assertNotIn(AS_IT_WAS, out)
-                self.assertRegex(out, rf"(?m)^  - Docker, .*{said}")
+                self.assertIn(f"  - Docker: ya tiene algo más, {said}\n", out)
                 held = server.look()
                 self.assertIn("server/apt/docker-ce", held)
                 self.assertIn("server/etc/apt/sources.list.d/docker.sources", held)
@@ -448,6 +451,45 @@ class FailedInstall(unittest.TestCase):
         self.assertNotIn(AS_IT_WAS, out)
         self.assertIn("  - iptables\n", out)
         self.assertIn("server/apt/ufw", server.look())
+
+    def test_what_does_not_go_is_told_and_the_rest_goes(self):
+        """A volume that Docker does not remove and Docker that no longer answers, on a server where it was before and on
+        one where the install brought it."""
+        volume = "nextcloud_aio_caddy"
+        for env, had, told in (
+            ({"STUCK": volume}, True, [f"{volume}, en Docker"]),
+            (
+                {"STUCK": volume},
+                False,
+                [f"{volume}, en Docker", f"Docker: ya tiene algo más, {volume}"],
+            ),
+            ({"GOES": "yes"}, True, ["Lo que la suite creó en Docker"]),
+            (
+                {"GOES": "yes"},
+                False,
+                ["Lo que la suite creó en Docker", "Docker: no responde"],
+            ),
+        ):
+            with self.subTest(env=env, had=had):
+                server, _, code, out = self.failing(
+                    "systemctl daemon-reload",
+                    env=env,
+                    packages=("docker-ce",) if had else (),
+                )
+                self.assertEqual(code, 1, out)
+                said = re.findall(r"(?m)^  - (.*)$", out)
+                folder = f"{server.root}/var/lib/aps-conecta"
+                self.assertEqual(said, told if had else [*told, folder], out)
+                held = server.look()
+                self.assertEqual("server/apt/docker-ce" in held, True)
+                self.assertNotIn("server/apt/qrencode", held)
+                self.assertNotIn("server/opt/aps-conecta", held)
+
+    def test_a_group_with_an_account_that_somebody_added_stays(self):
+        server, _, _, out = self.failing("docker pull", env={"MEMBERS": "ana"})
+        held = server.look()
+        self.assertIn("server/group-docker", held, out)
+        self.assertNotIn("server/apt/docker-ce", held)
 
     def test_docker_that_does_not_answer_is_told_before_anything_changes(self):
         server = self.server(packages=("docker-ce", "qrencode"))

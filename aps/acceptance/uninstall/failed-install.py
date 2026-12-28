@@ -7,6 +7,7 @@ and the machine is as server.py noted it, with none of Docker's packages, servic
 Usage: failed-install.py <the one command>"""
 
 import sys
+import time
 from pathlib import Path
 
 sys.path[:0] = [str(Path(__file__).resolve().parents[1])]
@@ -30,4 +31,14 @@ command.expect(
 if out.rstrip().splitlines()[-1] != "El servidor quedó como estaba.":
     sys.exit("the last line does not say that the server is as it was")
 machine(f"sudo sed -i '/^{AWAY}$/d' {HOSTS}")
-as_before()
+deadline = time.monotonic() + 60
+while True:
+    try:
+        as_before()
+        break
+    except (
+        SystemExit
+    ):  # the system's own question to a DNS server has a port for a moment
+        if time.monotonic() > deadline:
+            raise
+        time.sleep(5)
