@@ -121,6 +121,15 @@ readonly class DockerActionManager {
             return $runningState;
         }
 
+        // APS: the Entrance has no port of its own to ask. Docker says it runs also while it ends again and again; it does
+        // once its image's health check passes
+        if ($container->identifier === 'nextcloud-aio-entrance') {
+            $response = $this->sendHttpRequest('GET', $this->BuildApiUrl(sprintf('containers/%s/json', urlencode($container->identifier))));
+            $state = json_decode((string)$response->getBody(), true, 512, JSON_THROW_ON_ERROR)['State'];
+            $healthy = !$state['Restarting'] && ($state['Health']['Status'] ?? '') === 'healthy';
+            return $healthy ? ContainerState::Running : ContainerState::Starting;
+        }
+
         $containerName = $container->identifier;
         $internalPort = $container->internalPorts;
         if ($internalPort === '%APACHE_PORT%') {
@@ -1002,6 +1011,8 @@ readonly class DockerActionManager {
                             'CheckDuplicate' => true,
                             'Driver' => 'bridge',
                             'Internal' => false,
+                            // APS: the Entrance knows the suite's containers by this name (aps/images/entrance/entrance.py)
+                            'Options' => $network === 'nextcloud-aio' ? ['com.docker.network.bridge.name' => 'aps-suite'] : (object)[],
                         ]
                     ]
                 );
@@ -1060,8 +1071,8 @@ readonly class DockerActionManager {
     }
 
     public function StopContainer(Container $container, bool $forceStopContainer = false): void {
-        // APS: the Caddy front keeps answering through AIO's night; it stops only when its own image updates
-        if ($container->identifier === 'nextcloud-aio-caddy'
+        // APS: the Caddy front and the Entrance keep answering through AIO's night; each stops only when its own image updates
+        if (in_array($container->identifier, ['nextcloud-aio-caddy', 'nextcloud-aio-entrance'], true)
             && $this->GetContainerRunningState($container) === ContainerState::Running
             && $this->GetContainerUpdateState($container) === VersionState::Equal) {
             return;

@@ -99,7 +99,8 @@ with internet_cut():
     if "step=restoring\n" not in (step := machine(STEP)):
         sys.exit(f"the power was not cut in the restore: {step}")
     up = {line.split()[0] for line in images()}
-    if left := up - {"/nextcloud-aio-mastercontainer", "/nextcloud-aio-caddy"}:
+    front = {"/nextcloud-aio-caddy", "/nextcloud-aio-entrance"}  # AIO leaves them up
+    if left := up - {"/nextcloud-aio-mastercontainer", *front}:
         sys.exit(f"with the data half restored the server started {left}")
 
     said = f"El servidor volvió a la versión {tag}"

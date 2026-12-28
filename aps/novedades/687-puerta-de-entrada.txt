@@ -1,0 +1,1 @@
+Administración: La suite comparte los puertos 443 y 80 con otro programa del servidor, como un sitio web: cada nombre llega a su programa, y ese programa responde igual que antes, a quienes el firewall del servidor deja pasar. Lo hace un contenedor nuevo, «Puerta de entrada».

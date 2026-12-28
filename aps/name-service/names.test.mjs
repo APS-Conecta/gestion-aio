@@ -467,17 +467,17 @@ test('a turn is {"holder": "<name>", "minutes": <n>} and giving it back is {"hol
 	assert.equal((await names.post('/queue', { holder: 'a-run', minutes: 1440 }, as)).status, 200, 'a whole day is the longest turn')
 })
 
-test('ten CI turns are held at once, and one more waits for the first to end', async () => {
+test('eleven CI turns are held at once, and one more waits for the first to end', async () => {
 	const names = deployment()
-	const holders = ['a-1.1', 'b-2.1', ...Array.from({ length: 8 }, (_, n) => `c-${n + 3}.1`)]
+	const holders = ['a-1.1', 'b-2.1', ...Array.from({ length: 9 }, (_, n) => `c-${n + 3}.1`)]
 	for (const holder of holders) {
 		assert.equal((await names.queue(holder, 30, TOKEN, 'main')).status, 200, `${holder} holds a turn beside the others`)
 	}
-	const { status, body } = await names.queue('f-11.1', 30, TOKEN, 'main')
-	assert.equal(status, 409, 'the eleventh waits')
+	const { status, body } = await names.queue('f-12.1', 30, TOKEN, 'main')
+	assert.equal(status, 409, 'the twelfth waits')
 	assert.deepEqual(body, { holder: 'a-1.1', until: 30 * 60_000 }, 'for the turn that ends first')
 	assert.equal((await names.unqueue('b-2.1')).status, 200)
-	assert.equal((await names.queue('f-11.1', 30, TOKEN, 'main')).status, 200, 'a turn given back is the waiter\'s')
+	assert.equal((await names.queue('f-12.1', 30, TOKEN, 'main')).status, 200, 'a turn given back is the waiter\'s')
 	assert.equal((await names.queue('a-1.1', 30, TOKEN, 'main')).status, 200, 'a holder renews its own turn when all are held')
 })
 

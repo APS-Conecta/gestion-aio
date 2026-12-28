@@ -2318,6 +2318,88 @@ class StepRunner(InstallTest):
     """The step runner: a failed step never stops the steps that do not need it, its dependents wait, each red step
     says why, and «Reintentar» reruns only those."""
 
+    def test_another_program_that_answers_otherwise_beside_the_entrance_gets_its_ports_back_and_the_step_stops(
+        self,
+    ):
+        self.claim()
+        self.suite.states = {
+            "nextcloud-aio-entrance": ("Puerta de entrada", "stopped"),
+            "nextcloud-aio-apache": ("Apache", "stopped"),
+        }
+        self.suite.others = {
+            443: (b"its own", b"HTTP/1.1 200 OK"),
+            80: (None, b"HTTP/1.1 301 Moved"),
+        }
+        self.suite.disturbed = {80: (None, b"HTTP/1.1 301 Moved")}
+        self.install()
+        state, reason = self.steps(self.until("failed"))["Inicio de la suite"]
+        self.assertEqual(state, "failed")
+        self.assertIn("el que usa el puerto 443, dejó de responder", reason)
+        self.assertEqual(self.suite.states["nextcloud-aio-entrance"][1], "stopped")
+        self.suite.disturbed = None
+        self.install()
+        self.until("done")
+        self.assertEqual(self.suite.states["nextcloud-aio-entrance"][1], "running")
+        self.assertEqual(self.suite.claims, ["999001"])
+
+    def test_the_other_program_is_compared_from_the_first_moment_the_entrance_may_disturb_it(
+        self,
+    ):
+        """Before its health check passes, while AIO's start still answers."""
+        self.claim()
+        entrance = "nextcloud-aio-entrance"
+        self.suite.states = {
+            entrance: ("Puerta de entrada", "stopped"),
+            "nextcloud-aio-apache": ("Apache", "stopped"),
+        }
+        self.suite.others = {443: (b"its own", b"HTTP/1.1 200 OK")}
+        self.suite.disturbed = {443: (None, None)}
+        started, closed = self.suite.start, threading.Event()
+        close, meanwhile = self.suite.close_entrance, []
+
+        def closing():
+            close()
+            closed.set()
+
+        def slowly(downloading):
+            self.suite.states[entrance] = ("Puerta de entrada", "starting")
+            meanwhile.append(closed.wait(10))
+            started(downloading)
+            close()
+
+        with (
+            mock.patch.object(self.suite, "start", slowly),
+            mock.patch.object(self.suite, "close_entrance", closing),
+        ):
+            self.install()
+            state, reason = self.steps(self.until("failed"))["Inicio de la suite"]
+        self.assertEqual(meanwhile, [True])
+        self.assertEqual(state, "failed")
+        self.assertIn("el que usa el puerto 443, dejó de responder", reason)
+
+    def test_an_entrance_that_does_not_run_stops_the_step_by_its_name(self):
+        self.claim()
+        self.suite.states = {
+            "nextcloud-aio-entrance": ("Puerta de entrada", "stopped"),
+            "nextcloud-aio-apache": ("Apache", "stopped"),
+        }
+        started = self.suite.start
+
+        def without_it(downloading):
+            started(downloading)
+            self.suite.close_entrance()
+
+        with (
+            mock.patch.object(self.suite, "start", without_it),
+            mock.patch.object(start, "WAIT", 0),
+        ):
+            self.install()
+            state, reason = self.steps(self.until("failed"))["Inicio de la suite"]
+        self.assertEqual(state, "failed")
+        self.assertIn("no quedaron en ejecución: Puerta de entrada.", reason)
+        self.install()
+        self.until("done")
+
     def test_an_aio_outage_fails_the_steps_that_need_aio_and_their_dependents_wait_with_a_reason(
         self,
     ):

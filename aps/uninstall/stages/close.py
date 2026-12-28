@@ -99,7 +99,10 @@ def run(work):
         work.undo(undo.start, *back)
     stay_closed(work)
     if front.CONTAINER in running and front.tell(work):
-        keeps.add(front.CONTAINER)
+        keeps |= {
+            front.CONTAINER,
+            suite.ENTRANCE,
+        }  # nobody reaches the front but through it
     for unit in units:
         suite.host("systemctl", "stop", unit, failed="No se pudo detener " + unit)
     stopped = [name for name in running if name not in keeps]

@@ -18,7 +18,9 @@ people, the cargo accounts, the components, where the staff's files go and that 
 and offers every optional app off, each of which the operator ticks (55-apps opens each one), and «IA» off, which
 the operator ticks too (84-ia checks the Model's work); «Instalar» shows each step and,
 once AIO runs our components, each container's progress live, and below them «Registro de la instalación», which logs
-the suite's start as it runs. Meanwhile the operator goes back to «Equipos», whose lists stay as saved and locked,
+the suite's start as it runs. On the machine `acceptance` the Entrance cannot start at first: «Inicio de la suite» stops
+and names it, the machine's web server goes on answering, and «Reintentar» goes on to «Listo» once the Entrance can
+start, with all that was typed. Meanwhile the operator goes back to «Equipos», whose lists stay as saved and locked,
 ticks a person who left and presses «Retirar», then confirms: the install applies the people as they were at «Instalar», so that person can still store a
 file in their own files, and stops with the people step red until «Reintentar» applies «Retirar» (48-retire checks the
 person). Then «Listo» shows the suite's address and is not finished, the wizard still open, until the operator downloads
@@ -45,6 +47,7 @@ from urllib.parse import quote, unquote, urlsplit
 
 REPO = Path(__file__).resolve().parents[3]
 sys.path[:0] = [str(REPO / "aps" / "acceptance"), str(REPO / "aps" / "provisionador")]
+import neighbour
 import recovery
 import refusals
 import spreadsheet
@@ -79,6 +82,7 @@ from steps.passwords import FILE
 from steps.people import CHANGED
 from steps.people import NAME as ACCOUNTS
 from steps.start import NAME as START
+from steps.start import WAIT
 from steps.storage import FOLDER as FILES_FOLDER
 from suite import MOUNTS
 from wizard import (
@@ -114,6 +118,11 @@ SWITCHES = {
     "borg_backup_host_location": BACKUP_FOLDER,
     "borg_remote_repo": "",
 }
+
+
+# Without this module of the kernel the Entrance ends as it starts: it cannot turn packets back in through a network card.
+HINDRANCE = "/etc/modprobe.d/acceptance-entrance.conf"
+HINDERED = os.environ.get("SHARE") == "acceptance"
 
 
 def whole(page, path):
@@ -169,6 +178,47 @@ def red(page):
         "items => items.map(i => [i.querySelector('strong').textContent, "
         "i.querySelector('p')?.textContent])",
     )
+
+
+def note_progress(page, seen):
+    """Adds to `seen` the states of each container, in the order the page shows them."""
+    for container, state in page.eval_on_selector_all(
+        "#progress li",
+        "items => items.map(i => [i.querySelector('strong').textContent, i.dataset.state])",
+    ):
+        if seen.setdefault(container, [state])[-1] != state:
+            seen[container].append(state)
+    if {"running", "stopped"} <= {s[-1] for s in seen.values()} and not (
+        evidence / "progress.png"
+    ).exists():
+        expect(page.locator("#log")).to_contain_text(f"Paso «{START}»: en curso.")
+        page.locator("#log").scroll_into_view_if_needed()
+        page.screenshot(path=evidence / "progress.png")
+
+
+def hindered(page, seen):
+    """The first «Instalar», in which the Entrance cannot start: the step stops and names it, the web server answers, and
+    «Reintentar» is pressed once it can."""
+    deadline = time.monotonic() + LISTO_WITHIN * 60 + WAIT
+    while not page.locator("#install").is_visible():
+        if page.locator("#listo").is_visible() or time.monotonic() > deadline:
+            page.screenshot(path=evidence / "puerta-de-entrada.png")
+            sys.exit(
+                f"«{START}» did not stop without the Entrance: {page.inner_text('#steps')}"
+            )
+        note_progress(page, seen)
+        page.wait_for_timeout(2000)
+    page.screenshot(path=evidence / "puerta-de-entrada.png")
+    reason = dict(red(page)).get(START) or ""
+    if "Puerta de entrada" not in reason:
+        sys.exit(f"«{START}» does not name the Entrance: {page.inner_text('#steps')}")
+    got = [neighbour.asked(neighbour.NAME, port) for port in (443, 80)]
+    if set(got) != {f"otro {neighbour.VISITOR}"}:
+        sys.exit(f"without the Entrance the web server answers on 443 and 80: {got}")
+    print(f"«{START}» stopped, and the web server answers: {reason}")
+    machine(f"sudo rm {HINDRANCE}")
+    page.click("#install")
+    expect(page.locator("#install")).to_be_hidden()
 
 
 def budget_refusal():
@@ -349,8 +399,17 @@ with (
     page.route(
         dropped, lambda route: route.abort("namenotresolved")
     )  # a resolver that drops the name's answer
+    if HINDERED:
+        if "act_mirred" in machine("cat /proc/modules"):
+            sys.exit("the kernel has act_mirred before the Entrance asks for it")
+        machine(
+            f"echo 'install act_mirred /bin/false' | sudo tee {HINDRANCE} > /dev/null"
+        )
     page.click("#install")
     expect(page.locator("#steps li")).not_to_have_count(0)
+    seen = {}  # each container's states, in the order the page showed them
+    if HINDERED:
+        hindered(page, seen)
     page.click(".step-link[data-step=equipos]")
     lists(page, DECLARED)
     for field in FIELDS.values():
@@ -366,15 +425,9 @@ with (
     page.screenshot(path=evidence / "retirar.png")
     page.click("#teams-continue")
     page.click("#storage-continue")
-    seen = {}  # each container's states, in the order the page showed them
     deadline, stored = time.monotonic() + LISTO_WITHIN * 60, False
     while not page.locator("#listo").is_visible():
-        for container, state in page.eval_on_selector_all(
-            "#progress li",
-            "items => items.map(i => [i.querySelector('strong').textContent, i.dataset.state])",
-        ):
-            if seen.setdefault(container, [state])[-1] != state:
-                seen[container].append(state)
+        note_progress(page, seen)
         if (
             page.locator("#install").is_visible()
             and not stored
@@ -390,12 +443,6 @@ with (
             sys.exit(
                 f"no «Listo» within {LISTO_WITHIN} minutes: {page.inner_text('#install-status')}\n{page.inner_text('#steps')}"
             )
-        if {"running", "stopped"} <= {s[-1] for s in seen.values()} and not (
-            evidence / "progress.png"
-        ).exists():
-            expect(page.locator("#log")).to_contain_text(f"Paso «{START}»: en curso.")
-            page.locator("#log").scroll_into_view_if_needed()
-            page.screenshot(path=evidence / "progress.png")
         page.wait_for_timeout(2000)
     progress = "".join(f"{c}: {' → '.join(s)}\n" for c, s in seen.items())
     (evidence / "progress.txt").write_text(progress, encoding="utf-8")

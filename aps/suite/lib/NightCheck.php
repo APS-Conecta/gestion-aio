@@ -35,6 +35,7 @@ class NightCheck {
 	private const CONTAINERS = [
 		'nextcloud-aio-address' => 'la dirección de la suite',
 		'nextcloud-aio-clamav' => 'el antivirus',
+		'nextcloud-aio-entrance' => 'la puerta de entrada',
 		'nextcloud-aio-eurooffice' => 'Euro-Office',
 		'nextcloud-aio-fulltextsearch' => 'la búsqueda de archivos por su texto',
 		'nextcloud-aio-imaginary' => 'las vistas previas de los archivos',
