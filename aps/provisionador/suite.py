@@ -2165,6 +2165,7 @@ class Suite:
         """What another program answers on 443 and 80 at the server's inside address, by port: its certificate and the
         first line of its page, as far as it gives them. No port that nothing has."""
         context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+        context.minimum_version = ssl.TLSVersion.TLSv1_2
         context.check_hostname = False
         context.verify_mode = ssl.CERT_NONE
         question = f"GET / HTTP/1.1\r\nHost: {address}\r\nConnection: close\r\n\r\n"
