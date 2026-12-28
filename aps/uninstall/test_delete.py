@@ -362,6 +362,18 @@ class Deletes(Asked):
         refused = self.browser.get("/api/review")[1]["refused"]
         self.assertIn("tiene otro disco montado dentro", refused)
 
+    def test_files_that_are_the_whole_disk_where_the_backups_would_be_kept(self):
+        """Their deletion empties the disk, and no other place takes the backups with a move."""
+        self.repository(self.files / "respaldos", "[repository]")
+        self.configure(borg_backup_host_location=str(self.files / "respaldos"))
+        self.mount("/", self.files)
+        self.choose(FILES)
+        refused = self.browser.get("/api/review")[1]["refused"]
+        self.assertIn(f"{self.files} ocupa un disco entero", refused)
+        self.press(files="Eliminar")
+        self.ended("stopped")
+        self.assertTrue((self.files / "respaldos/borg/config").exists())
+
     def test_files_that_are_a_disk_of_their_own_are_deleted_and_the_disk_stays(self):
         self.mount("/", self.files)
         self.delete(FILES)
