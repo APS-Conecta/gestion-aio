@@ -1,0 +1,1 @@
+Administración: En «Equipos», el nombre de un sector tiene a lo más 53 caracteres, sin contar la palabra «Sector». Los sectores que ya tienes no cambian.

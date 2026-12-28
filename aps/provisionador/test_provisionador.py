@@ -3249,6 +3249,34 @@ class Equipos(InstallTest):
             ["Sector Norte", "SOME", "Farmacia", "Dental"],
         )
 
+    def test_a_sector_takes_53_characters_counted_without_the_word_sector(self):
+        """Its full name then holds 60, the most a unidad's name takes in Tótem. A program's 60 count its word when it
+        is typed, and a unidad's 40 are its whole name."""
+        full = ["Sector " + "a" * 53, "Programa " + "p" * 60, "u" * 40]
+        for typed in ("a" * 53, "Sector " + "a" * 53):
+            status, body = self.teams(
+                sectors=[typed], programs=["p" * 60], unidades=["u" * 40]
+            )
+            self.assertEqual(status, 200, body)
+            self.assertEqual([team["name"] for team in body["teams"]], full)
+        for body, named, longest in (
+            ({"sectors": ["b" * 54]}, "b" * 54, 53),
+            ({"sectors": ["Sector " + "b" * 54]}, "b" * 54, 53),
+            ({"programs": ["Programa " + "p" * 52]}, "Programa " + "p" * 52, 60),
+        ):
+            self.assertEqual(
+                self.teams(**body),
+                (
+                    400,
+                    {
+                        "error": f"«{named}» es demasiado largo: usa a lo más {longest} caracteres."
+                    },
+                ),
+            )
+        self.assertEqual(
+            [team["name"] for team in self.browser.get("/api/state")[1]["teams"]], full
+        )
+
     def test_instalar_hands_over_each_declared_unidad_s_folder_and_makes_its_cargo_account(
         self,
     ):
@@ -8207,17 +8235,19 @@ class RestoreOntoThisServer(RestoreTest):
 
     def test_a_copy_from_before_the_suite_app_gives_its_teams_by_their_folders(self):
         """Beside the folders an administrator made after «Listo», which are no team's, and with a sector whose name is
-        the longest one «Equipos» takes and one whose name repeats the word."""
+        the longest one «Equipos» took up to v1.4.0 and one whose name repeats the word."""
         self.suite.found_disks.pop()  # the first server's
         self.suite.found_disks.pop()
-        self.installed(
-            optional=["recursos_humanos"],
-            teams={
-                "sectors": ["Norte", "A" * 60, "Sector Sector Sur"],
-                "programs": ["Cardiovascular"],
-                "unidades": ["SOME", "Vacunatorio"],
-            },
-        )
+        took = {"sector": ("sector-", "Sector", "Sectores", 60)}
+        with mock.patch.dict("teams.KINDS", took):
+            self.installed(
+                optional=["recursos_humanos"],
+                teams={
+                    "sectors": ["Norte", "A" * 60, "Sector Sector Sur"],
+                    "programs": ["Cardiovascular"],
+                    "unidades": ["SOME", "Vacunatorio"],
+                },
+            )
         old = self.suite
         teams_held = json.loads(old.apps.pop("aps_suite")["teams"])
         old.apps["groupfolders"]["enabled"] = "yes"
@@ -8227,6 +8257,7 @@ class RestoreOntoThisServer(RestoreTest):
             "Unidades/Sector Norte",
             "Unidades/Vacunatorio/Fotos",
             "Sectores/Actas",
+            "Sectores/Sector " + "B" * 61,
             "Programas/Programa Mujer",
         )
         for mount in extra:
