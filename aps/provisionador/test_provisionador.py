@@ -18,6 +18,7 @@ import os
 import posixpath
 import re
 import shutil
+import socket
 import ssl
 import subprocess
 import sys
@@ -153,10 +154,11 @@ class WizardTest(unittest.TestCase):
         self.start()
 
     def start(self, port=0):
-        """Start the Provisionador over the state directory, as systemd does at boot."""
+        """Start the Provisionador over the state directory, as systemd does at boot; with None as its port, where it
+        serves by itself."""
         self.server = provisionador.Provisionador(
             self.state, self.register, self.suite
-        ).server(("127.0.0.1", port))
+        ).server(*[("127.0.0.1", port)] * (port is not None))
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
         self.thread.start()
 
@@ -204,6 +206,21 @@ class OneTimeLink(WizardTest):
             ("127.0.0.1", self.server.server_address[1], "/"),
         )
         self.assertGreaterEqual(len(url.fragment), 43)
+
+    def test_the_link_carries_the_port_the_installer_chose_or_a_free_one_if_it_was_taken(
+        self,
+    ):
+        chosen = self.server.server_address[1]
+        self.stop()
+        ports.FILE.write_text(f"page={chosen}\n", encoding="utf-8")
+        self.start(None)
+        self.assertEqual(urlsplit(self.link().url).port, chosen)
+        self.stop()
+        with socket.create_server(("0.0.0.0", chosen)):  # another program's since then
+            self.start(None)
+            port = urlsplit(self.link().url).port
+        self.assertEqual(port, self.server.server_address[1])
+        self.assertNotEqual(port, chosen)
 
     def test_every_wizard_call_without_a_session_is_refused(self):
         browser = Browser(self.link().url)

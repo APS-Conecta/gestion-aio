@@ -21,6 +21,7 @@ HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[1]
 sys.path[:0] = [str(HERE), str(HERE.parent / "provisionador")]
 import before
+import ports
 import suite
 from test_provisionador import Browser, Link
 
@@ -393,6 +394,16 @@ class Served(PageTest):
                 self.assertEqual(browser.get("/api/state")[0], 200)
             self.thread.join(20)
         self.assertFalse(self.thread.is_alive())
+
+    def test_it_has_the_port_the_installer_chose_for_the_wizard(self):
+        chosen = self.server.server_address[1]
+        self.server.shutdown()
+        self.server.server_close()
+        (self.dir / "ports").write_text(f"page={chosen}\n", encoding="utf-8")
+        with mock.patch.object(ports, "FILE", self.dir / "ports"):
+            self.server = uninstall.Uninstall(self.dir / "state").server()
+        self.addCleanup(self.server.server_close)
+        self.assertEqual(self.server.server_address, ("0.0.0.0", chosen))
 
     def test_beside_a_wizard_that_is_open_it_takes_a_free_port(self):
         taken = self.server.server_address[1]

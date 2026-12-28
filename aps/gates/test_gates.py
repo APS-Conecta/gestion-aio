@@ -4643,7 +4643,7 @@ class BootstrapRefusals(unittest.TestCase):
     VOLUME = "docker volume inspect nextcloud_aio_mastercontainer"
     RUN = (
         "docker run --init --sig-proxy=false --name nextcloud-aio-mastercontainer --restart always --detach "
-        "--publish 80:80 --publish 8080:8080 --publish 8443:8443 "
+        "--publish 80:80 --publish 8080:8080 "
         "--volume nextcloud_aio_mastercontainer:/mnt/docker-aio-config "
         "--volume nextcloud_aio_caddy:/mnt/suite-caddy:ro "
         "--volume /var/run/docker.sock:/var/run/docker.sock:ro "
@@ -5329,13 +5329,32 @@ class BootstrapRefusals(unittest.TestCase):
     ):
         image = f" {self.IMAGE}:{self.CHANNEL}"
         run = self.RUN.replace(image, f" --env TALK_PORT=3481{image}")
+        run = run.replace("8080:8080", "8083:8080")
         answers = self.choosing() | self.start_answers(run)
-        write(self.server, {"ports": "calls=3481\n"})  # what ports.py stores
+        stored = "page=8081\naio=8083\ncalls=3481\n"  # what ports.py stores
+        write(self.server, {"ports": stored})
         _code, out, calls, _made = self.run_again(answers)
         asked = self.PORTS.replace("@DIR@", str(self.server))
         self.assertIn(run, calls, out)
         order = [*self.CHOOSING, asked, run]
         self.assertEqual(order, sorted(order, key=calls.index))
+
+    def test_a_rerun_keeps_the_stored_ports_and_looks_at_none(self):
+        """With the suite up its own programs have them; and with only the mastercontainer gone, the rest of it does."""
+        image = f" {self.IMAGE}:{self.CHANNEL}"
+        run = self.RUN.replace(image, f" --env TALK_PORT=3481{image}")
+        run = run.replace("8080:8080", "8083:8080")
+        gone = {self.INSPECT: (1, ""), self.VOLUME: (0, "[]")}
+        stored = "page=8082\naio=8083\ncalls=3481\n"
+        for lost, starts in (({}, False), (gone, True)):
+            with self.subTest(starts=starts):
+                answers = self.installed(release=self.TAG) | self.start_answers(run)
+                answers |= lost | ({self.LOCAL: (0, self.TAG)} if lost else {})
+                write(self.server, {"ports": stored})
+                _code, out, calls, _made = self.run_again(answers)
+                asked = self.PORTS.replace("@DIR@", str(self.server))
+                self.assertEqual((asked in calls, run in calls), (False, starts), out)
+                self.assertEqual((self.server / "ports").read_text(), stored)
 
     def test_no_container_starts_without_its_ports(self):
         answers = self.choosing() | {self.PORTS: (1, "")}

@@ -62,10 +62,11 @@ class Choice(unittest.TestCase):
                     for free, there in ((TCP, IPV4), (UDP, IPV4), (TCP, IPV6)):
                         self.program(free, there, chosen)
 
-    def test_a_port_that_a_container_publishes_is_taken(self):
+    def container(self, protocol):
+        """A container that publishes a port of the server for that protocol alone; it returns the port."""
         image = re.search(r"(?m)^FROM (caddy:\S+) AS caddy$", DOCKERFILE.read_text())[1]
         run = ("docker", "run", "--detach", "--rm", "--memory", "64m")
-        run += ("--cpu-shares", "64", "--publish", "0.0.0.0::9/udp")
+        run += ("--cpu-shares", "64", "--publish", f"0.0.0.0::9/{protocol}")
         said = subprocess.run(
             [*run, image, "sleep", "120"], capture_output=True, check=True, text=True
         )
@@ -75,8 +76,33 @@ class Choice(unittest.TestCase):
         shown = subprocess.run(
             ["docker", "port", container], capture_output=True, check=True, text=True
         )
-        calls = int(shown.stdout.split(":")[-1])
+        return int(shown.stdout.split(":")[-1])
+
+    def test_a_port_that_a_container_publishes_is_taken(self):
+        calls = self.container("udp")
         self.assertGreater(self.choose(calls=calls)["calls"], calls)
+
+    def test_the_pages_step_aside_for_a_program_and_a_container_and_never_meet(self):
+        page = self.program(TCP)
+        aio = self.container("tcp")
+        chosen = self.choose(page=page, aio=aio, calls=self.unused())
+        self.assertEqual(len({page, aio, *chosen.values()}), 5, chosen)
+        self.assertEqual(
+            (ports.of("page"), ports.of("aio")), (chosen["page"], chosen["aio"])
+        )
+
+    def test_a_port_that_steps_aside_leaves_the_others_theirs(self):
+        aio = self.program(TCP)
+        for _ in range(20):  # until the port after it is nobody's
+            if ports.free(aio + 1):
+                break
+            aio = self.program(TCP)
+        chosen = self.choose(aio=aio, page=aio + 1, calls=self.unused())
+        self.assertEqual(chosen["page"], aio + 1)
+        self.assertGreater(chosen["aio"], aio + 1)
+
+    def test_a_server_that_chose_no_ports_keeps_the_pages_where_they_are(self):
+        self.assertEqual((ports.of("page"), ports.of("aio")), (8081, 8080))
 
     def test_the_command_run_again_keeps_the_stored_port(self):
         calls = self.program(UDP)
