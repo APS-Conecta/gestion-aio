@@ -2358,6 +2358,7 @@ class StepRunner(InstallTest):
         self.assertEqual(
             self.named(self.until("failed"), "waiting"),
             {
+                TOTEM_STEP,
                 "Cuentas de cargo",
                 "Cuentas de servicio y de cargo",
                 "Cuentas del personal",
@@ -2875,6 +2876,83 @@ class EstadisticaForSome(ClosedTest):
         self.assertEqual(self.delegations(), [])
 
 
+TOTEM_STEP = "Configuración inicial de Tótem"
+
+
+class TotemFirstSetup(ClosedTest):
+    """Ticked, Tótem gets the sectores of «Equipos» once, for its starting set."""
+
+    def set_ups(self):
+        return [c for c in self.suite.commands if c[0] == "totem:first-setup"]
+
+    def test_instalar_with_totem_hands_it_the_sectores_alone_by_their_names(self):
+        teams = {
+            "sectors": ["Norte", "Sector Sur", "Sol"],
+            "programs": ["Cardiovascular"],
+            "unidades": ["SOME"],
+        }
+        self.installed(optional=["totem"], teams=teams)
+        self.assertEqual(
+            self.set_ups(),
+            [("totem:first-setup", "--", "Sector Norte", "Sector Sur", "Sector Sol")],
+        )
+
+    def test_with_no_sector_totem_still_makes_its_starting_set(self):
+        self.installed(optional=["totem"])
+        self.assertEqual(self.set_ups(), [("totem:first-setup", "--")])
+
+    def test_without_totem_nothing_is_set_up(self):
+        self.installed(teams={"sectors": ["Norte"], "programs": []})
+        self.assertEqual(self.set_ups(), [])
+
+    def test_a_name_too_long_for_totem_goes_to_the_log_and_the_step_stays_green(self):
+        self.claim()
+        self.browser.request(
+            "POST", "/api/teams", {"sectors": ["Norte", "Sur"], "programs": []}
+        )
+        fits, too_long = "Sector " + "a" * 53, "Sector " + "b" * 54
+        with provisionador.State(self.state).change() as s:  # as earlier releases did
+            s["teams"][0]["name"], s["teams"][1]["name"] = fits, too_long
+        self.install(optional=["totem"])
+        install = self.until("done")
+        self.assertEqual(self.set_ups(), [("totem:first-setup", "--", fits, too_long)])
+        self.assertEqual(self.steps(install)[TOTEM_STEP], ("green", None))
+        said = (
+            f"Tótem no creó la unidad «{too_long}»: su nombre tiene más de 60 caracteres. "
+            "Créala en Tótem con un nombre más corto."
+        )
+        logged = [text for text in self.texts(install) if "Tótem no creó" in text]
+        self.assertEqual(logged, [said])
+
+    def test_a_wizard_that_goes_on_sets_up_only_a_totem_that_never_was(self):
+        self.claim()
+        self.install(optional=["totem"])
+        self.until("done")
+        for release, held, runs in (("v0.0.0-ci.2", "1", 0), ("v0.0.0-ci.3", "0", 1)):
+            with self.subTest(first_setup=held):
+                self.suite.commands.clear()
+                self.suite.apps["totem"]["first_setup"] = held
+                with provisionador.State(self.state).change() as s:
+                    del s["install"]["steps"]["totem"]  # the earlier release had none
+                self.taken_over(release)
+                self.until("done")
+                self.assertEqual(len(self.set_ups()), runs)
+
+    def test_a_set_up_that_did_not_run_turns_the_check_red_and_reintentar_runs_it(self):
+        self.claim()
+        self.suite.answering = False
+        self.install(optional=["totem"])
+        self.until_checked("Dirección de la suite")
+        self.suite.apps["totem"]["first_setup"] = "0"
+        self.suite.answering = True
+        status, reason = self.steps(self.until("failed"))[TOTEM_STEP]
+        self.assertEqual(status, "failed")
+        self.assertIn("Tótem no tiene su configuración inicial", reason)
+        self.install()
+        self.until("done")
+        self.assertEqual(self.suite.apps["totem"]["first_setup"], "1")
+
+
 TEAMS = {
     "sectors": ["Norte", "Sector Sur", "sector norte", " "],
     "programs": ["Programa Atención Domiciliaria", "Salud Mental/Adulto"],
@@ -3169,6 +3247,34 @@ class Equipos(InstallTest):
         self.assertEqual(
             [team["name"] for team in self.browser.get("/api/state")[1]["teams"]],
             ["Sector Norte", "SOME", "Farmacia", "Dental"],
+        )
+
+    def test_a_sector_takes_53_characters_counted_without_the_word_sector(self):
+        """Its full name then holds 60, the most a unidad's name takes in Tótem. A program's 60 count its word when it
+        is typed, and a unidad's 40 are its whole name."""
+        full = ["Sector " + "a" * 53, "Programa " + "p" * 60, "u" * 40]
+        for typed in ("a" * 53, "Sector " + "a" * 53):
+            status, body = self.teams(
+                sectors=[typed], programs=["p" * 60], unidades=["u" * 40]
+            )
+            self.assertEqual(status, 200, body)
+            self.assertEqual([team["name"] for team in body["teams"]], full)
+        for body, named, longest in (
+            ({"sectors": ["b" * 54]}, "b" * 54, 53),
+            ({"sectors": ["Sector " + "b" * 54]}, "b" * 54, 53),
+            ({"programs": ["Programa " + "p" * 52]}, "Programa " + "p" * 52, 60),
+        ):
+            self.assertEqual(
+                self.teams(**body),
+                (
+                    400,
+                    {
+                        "error": f"«{named}» es demasiado largo: usa a lo más {longest} caracteres."
+                    },
+                ),
+            )
+        self.assertEqual(
+            [team["name"] for team in self.browser.get("/api/state")[1]["teams"]], full
         )
 
     def test_instalar_hands_over_each_declared_unidad_s_folder_and_makes_its_cargo_account(
@@ -8129,17 +8235,19 @@ class RestoreOntoThisServer(RestoreTest):
 
     def test_a_copy_from_before_the_suite_app_gives_its_teams_by_their_folders(self):
         """Beside the folders an administrator made after «Listo», which are no team's, and with a sector whose name is
-        the longest one «Equipos» takes and one whose name repeats the word."""
+        the longest one «Equipos» took up to v1.4.0 and one whose name repeats the word."""
         self.suite.found_disks.pop()  # the first server's
         self.suite.found_disks.pop()
-        self.installed(
-            optional=["recursos_humanos"],
-            teams={
-                "sectors": ["Norte", "A" * 60, "Sector Sector Sur"],
-                "programs": ["Cardiovascular"],
-                "unidades": ["SOME", "Vacunatorio"],
-            },
-        )
+        took = {"sector": ("sector-", "Sector", "Sectores", 60)}
+        with mock.patch.dict("teams.KINDS", took):
+            self.installed(
+                optional=["recursos_humanos"],
+                teams={
+                    "sectors": ["Norte", "A" * 60, "Sector Sector Sur"],
+                    "programs": ["Cardiovascular"],
+                    "unidades": ["SOME", "Vacunatorio"],
+                },
+            )
         old = self.suite
         teams_held = json.loads(old.apps.pop("aps_suite")["teams"])
         old.apps["groupfolders"]["enabled"] = "yes"
@@ -8149,6 +8257,7 @@ class RestoreOntoThisServer(RestoreTest):
             "Unidades/Sector Norte",
             "Unidades/Vacunatorio/Fotos",
             "Sectores/Actas",
+            "Sectores/Sector " + "B" * 61,
             "Programas/Programa Mujer",
         )
         for mount in extra:

@@ -2211,7 +2211,7 @@ OUR_APPS = {
         },
     ),
     "totem": (
-        "Totem",
+        "Tótem",
         "Totem",
         "",
         {
@@ -2505,7 +2505,7 @@ class PlaceSeam(PlacePage):
             for name, path in (
                 ("IA", "/settings/admin/ia"),
                 ("Recursos Humanos", "/apps/recursos_humanos/#ajustes"),
-                ("Totem", "/apps/totem/admin"),
+                ("Tótem", "/apps/totem/admin"),
             ):
                 link = page.locator("#aps-suite").get_by_role("link", name=name)
                 self.assertEqual(path, link.get_attribute("href"))

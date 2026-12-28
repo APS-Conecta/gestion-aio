@@ -2790,6 +2790,11 @@ class FakeSuite:
                 raise Unreachable(OCC_FAILED.format(" ".join(args)))
             groups.append(args[2])
             return ""
+        if args[:2] == ("totem:first-setup", "--") and self._on("totem"):
+            self.apps["totem"]["first_setup"] = "1"
+            return ""
+        if args == ("config:app:get", "totem", "first_setup", "--default-value=0"):
+            return self.apps.get("totem", {}).get("first_setup", "0") + "\n"
         raise AssertionError(f"the fake suite runs no occ {args}")
 
     def _on(self, app):
