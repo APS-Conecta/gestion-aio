@@ -9,7 +9,8 @@ opens from its link in the app menu on its main page, which shows the app loaded
 «Inicio» once IntraVox loaded it. With «Recursos Humanos» ticked, one change an HR officer makes through the app's OCS
 API v1 shows in the Record sheet in Unidades/Recursos Humanos within 90 s, which the image's background-job worker
 for the app's rewrite job takes, not the cron of every 5 minutes. With «Estadística» ticked, its settings answer
-SOME's jefatura, and not the staff member."""
+SOME's jefatura, and not the staff member. With «Tótem» ticked, it holds its starting set: a unidad with its «Ventanilla
+1» for each sector declared on «Equipos», «Pantalla 1» and «Tótem 1»."""
 
 import json
 import os
@@ -51,7 +52,7 @@ SCREENS = {
     "territorio": ("combobox", "Buscar lugares, activos o calles"),
     "farmacia": ("group", "Vista"),
     "estadistica": ("navigation", "Estadística"),
-    "totem": ("navigation", "Totem"),
+    "totem": ("navigation", "Tótem"),
     "recursos_humanos": ("heading", "Mis días"),
     "ia": ("navigation", "IA"),
 }
@@ -233,6 +234,34 @@ if "estadistica" in ticked:
             wrong.append(
                 f"Estadística's settings answered {status} to {user}, not {expected}"
             )
+# Tótem starts with a unidad for each sector of «Equipos», with its «Ventanilla 1», and with a screen and a kiosk.
+if "totem" in ticked:
+    held = {}
+    for kind in ("servicios", "boxes", "pantallas", "totems"):
+        status, body = as_person(
+            USER, password, "GET", f"{suite}/index.php/apps/totem/{kind}"
+        )
+        held[kind] = json.loads(body) if status == 200 else []
+    unidades = {unidad["id"]: unidad["name"] for unidad in held["servicios"]}
+    found = {
+        "unidades": sorted(unidades.values()),
+        "ventanillas": sorted(
+            (box["name"], *(unidades.get(its, "?") for its in box["servicioIds"]))
+            for box in held["boxes"]
+        ),
+        "pantallas": [pantalla["name"] for pantalla in held["pantallas"]],
+        "tótems": [totem["name"] for totem in held["totems"]],
+    }
+    sectors = sorted(t["name"] for t in state["teams"] if t["kind"] == "sector")
+    expected = {
+        "unidades": sectors,
+        "ventanillas": [("Ventanilla 1", sector) for sector in sectors],
+        "pantallas": ["Pantalla 1"],
+        "tótems": ["Tótem 1"],
+    }
+    print(f"Tótem starts with {found}")
+    if found != expected:
+        wrong.append(f"Tótem starts with {found}, not {expected}")
 if wrong:
     sys.exit("\n".join(wrong))
 print(

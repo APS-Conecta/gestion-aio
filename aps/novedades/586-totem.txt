@@ -1,0 +1,4 @@
+Novedades: Tótem es más fácil de leer: el inicio muestra una tarjeta por unidad con los turnos en espera y su horario, y la pantalla de sala muestra el llamado en grande y hacia dónde ir.
+Novedades: En Tótem, «Ventanilla» ahora se llama «Atender» y muestra en una sola página tu turno, toda la lista de espera y quién sigue.
+Administración: Si eliges Tótem al instalar la suite, comienza con una unidad por cada sector de «Equipos», cada una con su «Ventanilla 1», además de «Pantalla 1» y «Tótem 1».
+Administración: Después de actualizar, recarga los tótems, las pantallas de sala y las páginas de Tótem que estén abiertas.
