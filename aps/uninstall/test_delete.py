@@ -22,14 +22,16 @@ sys.path[:0] = [str(HERE), str(HERE.parent / "provisionador")]
 import borg
 import keep
 import machine
+import names
 import suite
 from test_removal import DOCKER, FOLDER, KEY, REMOTE, Removal, tree
 
 FILES, BACKUPS = "files", "backups"
 BOTH = (FILES, BACKUPS)
 ON_DISK = "el disco ST4000VN006 (sdb)"
-# Borg in its thin image, as the uninstall starts it: a repository opens with KEY unless its config says «de otro». What
-# runs in the image's shell runs in this server's for real, with the Borg below, `image/borg`.
+# Borg in its thin image, as the uninstall starts it: a repository opens with KEY unless its config says «de otro», «sin
+# cifrar» or «clave en un archivo», each with what Borg 1.4.3 answers. What runs in the image's shell runs in this
+# server's for real, with the Borg below, `image/borg`.
 BORG = r"""if verb == "run" and "sh" in args:
     os.environ["PATH"] = f"{here}/image:{os.environ['PATH']}"
     os.execvp("sh", ["sh", *args[args.index("sh") + 2:]])
@@ -38,8 +40,14 @@ if verb == "run" and "borg" in args:
     if os.path.exists(f"{here}/no-borg"):
         sys.exit("Cannot connect to the image's registry")
     with open(f"{folder}/borg/config") as config:
-        if "de otro" in config.read() or os.environ["BORG_PASSPHRASE"] != "@KEY@":
-            sys.exit("passphrase supplied in BORG_PASSPHRASE is incorrect.")
+        held = config.read()
+    if "sin cifrar" in held:
+        sys.exit("Warning: Attempting to access a previously unknown unencrypted repository!\n"
+            "Do you want to continue? [yN] Aborting.\nCache initialization aborted")
+    if "clave en un archivo" in held:
+        sys.exit("No key file for repository /copies/borg found in /root/.config/borg/keys.")
+    if "de otro" in held or os.environ["BORG_PASSPHRASE"] != "@KEY@":
+        sys.exit("passphrase supplied in BORG_PASSPHRASE is incorrect.")
     sys.exit(0)
 if verb == "ps":"""
 # Borg over SSH. The folder `there` is the other computer: `answers` is what SSH or Borg says in its place, with `keeps`
@@ -231,6 +239,7 @@ class Deletes(Asked):
         report = self.report()
         self.assertTrue(report["clean"])
         self.assertIn("- Las copias de seguridad: Eliminadas", report["file"])
+        self.assertNotIn("Estaban en", report["file"])
         self.assertIn("empieza de cero", report["file"])
 
     def test_with_both_deleted_only_the_report_is_left_in_roots_home(self):
@@ -439,6 +448,42 @@ class Deletes(Asked):
             self.report()["file"],
         )
 
+    def assert_what_needs_no_key_or_a_file_stays(self, *delete):
+        """One repository that is not encrypted, and one whose key is in a file that this server does not have."""
+        repositories = []
+        for name, held in (
+            ("copias-2", "sin cifrar"),
+            ("copias-3", "clave en un archivo"),
+        ):
+            folder = names.FOLDERS[0] / name
+            self.repository(folder, f"[repository]\nid = {held}")
+            repositories.append(folder / "borg")
+        before = [tree(repository) for repository in repositories]
+        self.choose(*delete)
+        told = self.rows()["Copias de seguridad"][0]
+        self.press(**dict.fromkeys(delete, "Eliminar"))
+        self.ended()
+        self.assertEqual([tree(repository) for repository in repositories], before)
+        for repository in repositories:
+            self.assertIn(
+                f"Las que hay en {repository} no se abren con la clave de este servidor",
+                told,
+            )
+        report = self.report()
+        self.assertTrue(report["clean"], report["file"])
+        there = " y en ".join(map(str, repositories))
+        self.assertIn(
+            f"- Copias de otro servidor: Se quedan en {there}:", report["file"]
+        )
+
+    def test_backups_that_need_no_key_or_a_file_stay_when_the_backups_go(self):
+        self.assert_what_needs_no_key_or_a_file_stays(BACKUPS)
+
+    def test_backups_that_need_no_key_or_a_file_stay_when_the_backups_are_kept(self):
+        self.assert_what_needs_no_key_or_a_file_stays()
+        kept = self.dir / "srv" / FOLDER
+        self.assertEqual([path.name for path in kept.glob("copias*")], ["copias"])
+
     def test_backups_that_nobody_can_open_now_stop_it_before_anything(self):
         self.configure(borg_backup_host_location="")
         (self.dir / "no-borg").touch()
@@ -452,6 +497,41 @@ class Deletes(Asked):
             shown = json.dumps(self.delete(*BOTH))
         told = f"{shown} {self.report()} {out.mock_calls} {err.mock_calls}"
         self.assertNotIn(KEY, told + "".join(self.calls()))
+
+
+class OldAlone(Asked):
+    """The only backups on this server are old ones: AIO's own are on another computer, or it has none."""
+
+    def setUp(self):
+        super().setUp()
+        self.old = names.FOLDERS[0] / "copias/borg"
+        self.repository(self.old.parent, "[repository]")
+        shutil.rmtree(self.backups)
+
+    def assert_named(self, *delete, remote=""):
+        """«Revisar» names them, whatever the person chose."""
+        self.configure(borg_backup_host_location="", borg_remote_repo=remote)
+        self.choose(*delete)
+        told = self.rows()["Copias de seguridad"][0]
+        self.assertIn(f"También las de {self.old}.", told)
+
+    def test_deleted_with_no_others_they_are_named(self):
+        self.assert_named(BACKUPS)
+        self.press(backups="Eliminar")
+        self.ended()
+        self.assertFalse(self.old.exists())
+        self.assertIn(f"Estaban en {self.old}.", self.report()["file"])
+
+    def test_kept_while_aios_are_on_another_computer_they_are_named(self):
+        self.assert_named(remote=REMOTE)
+
+    def test_deleted_with_those_on_another_computer_each_place_is_named(self):
+        self.repository(self.dir / "there", "[repository]")
+        (self.dir / "there/borg").rename(self.dir / "there/copias")
+        self.assert_named(BACKUPS, remote=REMOTE)
+        self.press(backups="Eliminar")
+        self.ended()
+        self.assertIn(f"Estaban en {REMOTE} y en {self.old}.", self.report()["file"])
 
 
 class AnotherComputer(Asked):
@@ -518,6 +598,7 @@ class AnotherComputer(Asked):
         self.ended()
         self.assertEqual(tree(self.there), {"de-otro.txt": b"de otro"})
         self.assertFalse([*self.dir.rglob("clave-de-las-copias.txt")])
+        self.assertNotIn("Estaban en", self.report()["file"])
         report = self.report()
         self.assertTrue(report["clean"])
         self.assertIn("- Las copias de seguridad: Eliminadas", report["file"])

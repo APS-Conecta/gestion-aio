@@ -5,6 +5,7 @@ over test_removal.py's fake server; and what takes the page's own packages once 
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -21,6 +22,7 @@ import run
 import test_delete
 import test_removal
 from stages import look_again, remove_added
+from test_removal import FOLDER
 
 STEP = "Quitar lo que agregó la instalación"
 DOCKER = "Docker <support@docker.com>"
@@ -162,6 +164,36 @@ class EverythingGoes(Added, test_delete.Asked):
 
 class DockerGoes(Added):
     KEY_USED = "Otra lista de paquetes de este servidor la usa, así que se dejó."
+
+    def test_old_backups_and_what_was_kept_in_dockers_folder_are_not_lost(self):
+        docker = names.DOCKER_FOLDERS[0]
+        earlier = docker / "aps-conecta/conservado-2026-01-02-otro"
+        (earlier / "archivos").mkdir(parents=True)
+        self.repository(docker / "aps-conecta/copias", "[repository]")
+        # an image's own, which goes with the image
+        self.held["driver"] = "btrfs"
+        self.repository(docker / "btrfs/subvolumes/capa", "[repository]")
+        # one that Docker keeps, for it goes only once it is empty
+        volume = "nextcloud_aio_backupdir"
+        self.repository(docker / f"volumes/{volume}/_data", "[repository]")
+        self.held["volumes"][volume] = None
+        self.save()
+        rows = {
+            row["label"]: row["value"]
+            for row in self.person().get("/api/review")[1]["rows"]
+        }
+        self.assertIn(f"{docker}/aps-conecta/copias/borg", rows["Copias de seguridad"])
+        self.assertNotRegex(rows["Copias de seguridad"], "btrfs|volumes")
+        shutil.rmtree(docker / f"volumes/{volume}/_data/borg")
+        shutil.rmtree(docker / "btrfs")
+        report = self.removed()
+        kept = self.dir / "srv" / FOLDER / "copias-2/borg/config"
+        self.assertEqual(kept.read_text(), "[repository]")
+        self.assertTrue((earlier / "archivos").exists())
+        self.assertEqual([path.name for path in docker.iterdir()], ["aps-conecta"])
+        self.assertIn("- Docker: Quitado\n", report)
+        self.assertIn(f"- La carpeta {docker}: Se queda, porque guarda", report)
+        self.assertTrue(self.report()["clean"])
 
     def test_docker_goes_with_all_it_brought_and_the_page_keeps_what_it_runs_on(self):
         said, others = self.review()

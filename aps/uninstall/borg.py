@@ -24,6 +24,13 @@ LIMITED = (
     f'{{ case $? in 124|137) echo "{UNFINISHED}";; esac; exit 1; }}'
 )
 
+# What Borg says, in lower case, of a repository that the key does not open: it takes another passphrase, none, or a key
+# in a file that is not here.
+CLOSED = (
+    "passphrase",
+    "unknown unencrypted repository",
+    "no key file for repository",
+)
 UNOPENED = "No se pudo comprobar si las copias de {} son de este servidor. Vuelve a intentarlo o conserva las copias."
 
 NOT_RUN = "No se pudo usar Borg en este servidor para eliminarlas."
@@ -64,7 +71,7 @@ def opens(repository, key):
     suite's (aps/command/destination.py). Nothing is written in it."""
     if not key:
         return False
-    env = {"BORG_REPO": f"/copies/{copies.BORG}", "BORG_PASSPHRASE": key}
+    env = {"BORG_REPO": f"/copies/{Path(repository).name}", "BORG_PASSPHRASE": key}
     try:
         said = Borg(before.INSTALLED).borg(
             *("borg", "--bypass-lock", "list", "--short"),
@@ -75,7 +82,9 @@ def opens(repository, key):
         raise machine.Stop(UNOPENED.format(repository)) from error
     if said is None:
         return True
-    if "passphrase" in said.lower() or suite.remote_failure(said) == "empty":
+    if any(sign in said.lower() for sign in CLOSED):
+        return False
+    if suite.remote_failure(said) == "empty":
         return False
     raise machine.Stop(UNOPENED.format(repository))
 
