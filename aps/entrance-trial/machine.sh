@@ -122,8 +122,9 @@ CADDY
     docker run -d --name "$3" --restart always --network host --cap-add NET_ADMIN --cap-add NET_RAW -e NC_DOMAIN=suite.test \
       -v entrance:/entrance "${@:4}" "$2" > /dev/null ;;
   left) # <the image of the Entrance, whose nft it uses>: what the Entrance left on the machine
-    { docker run --rm --network host --cap-add NET_ADMIN --entrypoint nft "$2" list ruleset | grep -i -E 'aps_entrance|aps-entrance|2443[0-9]'; ip rule; ip -6 rule; ip route show table all; ip -6 route show table all
-      ss -Hltn; iptables -S; ip6tables -S; } 2> /dev/null | grep -E 'aps.entrance|0x415|4150|2443[0-9]' || true ;;
+    { docker run --rm --network host --cap-add NET_ADMIN --entrypoint nft "$2" list ruleset | grep -i -E 'aps_entrance|aps-entrance|2443[0-9]'
+      docker run --rm --network host --cap-add NET_ADMIN --entrypoint sh "$2" -c 'tc qdisc show dev lo; tc filter show dev lo egress'; ip rule; ip -6 rule; ip route show table all; ip -6 route show table all
+      ss -Hltn; iptables -S; ip6tables -S; } 2> /dev/null | grep -E 'aps.entrance|0x415|4150|2443[0-9]|clsact|mirred' || true ;;
   firewall) # <ufw | ufw-open | firewalld | nftables | off>: SSH allowed, and with everything else blocked but what the name says
     case "$2" in
       ufw | ufw-open)

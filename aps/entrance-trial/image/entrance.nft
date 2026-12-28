@@ -17,24 +17,35 @@ table inet aps_entrance {
   }
   chain nat_out {
     type nat hook output priority -110;
-    meta mark 0x4151 return
+    meta mark 0x4152 return
     ip daddr != 127.0.0.0/8 tcp dport @alive_@TLS@ fib daddr type local redirect to :tcp dport map { 443 : @TLS_INSIDE@, 80 : @WEB_INSIDE@ }
     ip6 daddr != ::1 tcp dport @alive_@TLS@ fib daddr type local redirect to :tcp dport map { 443 : @TLS_INSIDE@, 80 : @WEB_INSIDE@ }
   }
-  # What is opened in a visitor's name may have the port of another open connection of that visitor: its own zone keeps
-  # the kernel from taking one for the other. The answers have other ports, so they stay in the common zone.
-  chain zone {
+  # What is opened in a visitor's name (0x4151) leaves through lo, where tc turns it back in through the network card the
+  # visitor came by (entrance.py): the server's firewall, Docker's rules included, judges it as that visitor. Untracked on
+  # its way out, so that the kernel takes it for new when it comes in. It never comes in through lo, which firewalls trust.
+  # It may have the port of another open connection of that visitor: its own zone keeps the kernel from taking one for the
+  # other. The answers have other ports, so they stay in the common zone.
+  # What is opened for a caller inside this server (0x4152) goes the ordinary way.
+  chain leaving {
     type filter hook output priority raw; policy accept;
+    meta mark 0x4151 notrack
+    meta mark 0x4152 ct original zone set 0x4151
+  }
+  chain coming {
+    type filter hook prerouting priority raw; policy accept;
+    iifname "lo" meta mark 0x4151 drop
     meta mark 0x4151 ct original zone set 0x4151
   }
   # The other program's answers to what was opened in a visitor's name come back here.
   chain pre {
     type filter hook prerouting priority mangle - 5; policy accept;
+    meta mark 0x4151 ct mark set 0x4151 meta mark set 0
     ct mark 0x4151 ct direction reply meta mark set 0x4150
   }
   chain out {
     type route hook output priority mangle - 5; policy accept;
-    meta mark 0x4151 ct mark set 0x4151
+    meta mark 0x4152 ct mark set 0x4151
     ct mark 0x4151 ct direction reply meta mark set 0x4150
   }
   # The private ports answer only what the rules above brought.

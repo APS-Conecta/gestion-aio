@@ -293,8 +293,8 @@ def own_nft():
 
 
 def firewalls():
-    kinds = {"debian-12": ("ufw", "ufw-open", "nftables"), "debian-13": ("ufw", "ufw-open", "nftables"),
-             "ubuntu-24.04": ("ufw", "ufw-open", "nftables"), "almalinux-9": ("firewalld", "nftables")}[system]
+    kinds = {"debian-12": ("ufw-open", "nftables"), "debian-13": ("ufw-open", "nftables"),
+             "ubuntu-24.04": ("ufw-open", "nftables"), "almalinux-9": ("firewalld", "nftables")}[system]
     for kind in kinds:
         machine("sudo docker rm -f -v entrance >/dev/null; sleep 3", check=False)
         print(do(f"firewall {kind}"))

@@ -87,6 +87,53 @@ def routes(verb):
             ok("ip", family, "route", "flush", "table", "4150")
 
 
+def ways(bridges):
+    """Which network card each visitor's network comes by, the narrowest network first."""
+    found = []
+    for family, protocol, match in (("-4", "ip", "ip"), ("-6", "ipv6", "ip6")):
+        for route in json.loads(run("ip", family, "-j", "route", "show", "table", "main").stdout or "[]"):
+            network = {"default": "0.0.0.0/0" if family == "-4" else "::/0"}.get(route["dst"], route["dst"])
+            card = route.get("dev") or route.get("nexthops", [{}])[0].get("dev")
+            if card and card != "lo" and card not in bridges and not network.startswith("fe80:"):
+                found.append((-int(network.partition("/")[2] or 128), protocol, match, network, card))
+    return list(dict.fromkeys(sorted(found)))
+
+
+FIRST = 41510  # the place of the first of our filters on lo
+
+
+def turned():
+    """The network cards of our filters on lo, in their order."""
+    told = run("tc", "filter", "show", "dev", "lo", "egress").stdout
+    return [card for place, card in re.findall(r"pref (\d+) (?:(?!\bpref\b).)*?to device (\S+?)\)", told, re.S) if FIRST <= int(place) < FIRST + 400]
+
+
+known = []  # the networks the filters were last written for
+
+
+def turn(wanted):
+    """What is opened in a visitor's name comes back in through that visitor's network card. A packet that finds no filter
+    while they change is dropped by the table, and sent again."""
+    if turned() == [card for *_, card in wanted] and known in ([], wanted):
+        known[:] = wanted  # shortcut: a new version trusts the old one's filters when their cards are right, compare the networks too in #687
+        return
+    known[:] = wanted
+    text = "".join(f"filter add dev lo egress pref {FIRST + n} protocol {protocol} u32 match mark 0x4151 0xffffffff match {match} src {network} "
+                   f"action mirred ingress redirect dev {card}\n" for n, (_, protocol, match, network, card) in enumerate(wanted))
+    turn_back()
+    ok("tc", "qdisc", "add", "dev", "lo", "clsact")
+    done = run("tc", "-batch", "-", text=text)
+    say(f"visitors come by {[(network, card) for *_, network, card in wanted]} {done.stderr.strip()}")
+
+
+def turn_back():
+    places = re.findall(r"pref (\d+) ", run("tc", "filter", "show", "dev", "lo", "egress").stdout)
+    for place in {int(place) for place in places if FIRST <= int(place) < FIRST + 400}:
+        ok("tc", "filter", "del", "dev", "lo", "egress", "pref", str(place))
+    if not any(run("tc", "filter", "show", "dev", "lo", way).stdout.strip() for way in ("ingress", "egress")):
+        ok("tc", "qdisc", "del", "dev", "lo", "clsact")
+
+
 ACCEPT = ["INPUT", "-p", "tcp", "-m", "multiport", "--dports", ",".join(map(str, ports.values())), "-m", "conntrack",
           "--ctstate", "DNAT", "-m", "comment", "--comment", "aps-entrance", "-j", "ACCEPT"]
 
@@ -176,6 +223,9 @@ while not good():
     time.sleep(0.1)
 bridges = inside()
 firewall()
+turn(ways(bridges))
+if not turned():
+    sys.exit("the kernel does not turn packets back in through a network card")
 raise_rules(bridges)
 clear_firewall(lambda port: not listens(port))
 say(f"holding 443 and 80 on {ports}; inside: {bridges}")
@@ -233,11 +283,13 @@ while not stop:
             ok("nft", "-f", "-", text=f"flush set inet aps_entrance inside_{TLS}\n"
                + (f"add element inet aps_entrance inside_{TLS} {{ {names} }}\n" if names else ""))
             say(f"inside: {bridges}")
+        turn(ways(bridges))
     time.sleep(PERIOD)
 let_go()
 say("told to stop: let 443 and 80 go")
 drain(DRAIN)
 ok("nft", "delete", "table", "inet", "aps_entrance")
 routes("remove")
+turn_back()
 clear_firewall(lambda port: port == TLS)
 say("closed, nothing left")
