@@ -332,7 +332,7 @@ FIRST, SECOND, SECOND6 = "192.168.77.1", "192.168.77.2/31", "fd77::2/127"  # one
 
 def by_hand(*rules):
     return "nft -f - << 'NFT'\nadd table inet machine\ndelete table inet machine\ntable inet machine {\n chain input {\n" \
-        " type filter hook input priority filter; policy accept;\n ct state established,related accept\n" + "".join(f" {rule}\n" for rule in rules) + " }\n}\nNFT"
+        " type filter hook input priority filter; policy accept;\n ct state established,related accept\n iif \"lo\" accept\n" + "".join(f" {rule}\n" for rule in rules) + " }\n}\nNFT"
 
 
 # What an administrator does one after another, and what each step leaves open is not written here: it is asked for.
@@ -467,7 +467,7 @@ def compare(program, kind):
     result(all(map(other, inner)), f"{program}, {kind}: callers inside the server", str(inner))
     visits.stop()
     subprocess.run(["sudo", "pkill", "-P", str(stray.pid)], check=False)
-    told = stray.communicate(timeout=20)[0].splitlines()
+    told = [line for line in stray.communicate(timeout=20)[0].splitlines() if line]
     result(not visits.refused, f"{program}, {kind}: visitors that the firewall lets through and the Entrance refused", f"{len(visits.refused)} of {visits.judged} questions judged; {visits.refused[:6]}")
     result(not visits.passed, f"{program}, {kind}: visitors that the firewall stops and the Entrance let through", f"{len(visits.passed)} of {visits.judged}; {visits.passed[:6]}")
     result(None, f"{program}, {kind}: the last wrong answer was asked for", f"{visits.noticed:.2f} s after a change ended")
