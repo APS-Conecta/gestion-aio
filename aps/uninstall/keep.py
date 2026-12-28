@@ -76,6 +76,7 @@ class Plan:
     gone_backups: list = field(default_factory=list)  # the repositories to delete
     gone_remote: str = ""  # the repository on another computer, to delete
     others: list = field(default_factory=list)  # another server's repositories, left
+    own: str = ""  # the repository that AIO uses on this server, empty without one
     # what earlier uninstalls kept in a folder that goes whole, which stays
     earlier: list = field(default_factory=list)
 
@@ -83,6 +84,10 @@ class Plan:
         """What is moved."""
         files = [self.files] if self.files else []
         return [*files, *(self.as_it_is or ()), *self.backups]
+
+    def old(self, repositories):
+        """Those that are not the one that AIO uses, which are named by their path."""
+        return [folder for folder in repositories if str(folder) != self.own]
 
     def kept(self):
         """Whether anything is kept."""
@@ -189,7 +194,10 @@ def inside(files):
     if not added.why_docker_stays(record):
         with_docker = added.folders(record)
         going += with_docker
-        besides += [f"{one}/{held}" for one in with_docker for held in added.LAYERS]
+        # where Docker and containerd have what the images and the containers hold
+        driver = machine.docker("info", "--format", "{{.Driver}}").strip()
+        layers = (driver, f"io.containerd.snapshotter.v1.{driver}")
+        besides += [f"{one}/{held}" for one in with_docker for held in layers]
         listed = machine.listed("volume", "ls", "--format", "{{.Name}}")
         besides += [f"{with_docker[0]}/volumes/{name}" for name in listed]
     found, earlier = [], []
@@ -226,17 +234,16 @@ def set_backups_aside(made, found):
         made.backups.append(backup)
 
 
-def foreign(repository, place, opened_by):
-    """Whether it is another server's: neither AIO's own destination, as its settings say, nor one that its key opens."""
-    own = place and f"{os.path.realpath(place)}/{copies.BORG}"
+def foreign(repository, own, opened_by):
+    """Whether it is another server's: neither `own`, the one that AIO uses, nor one that its key opens."""
     return repository != own and not borg.opens(repository, opened_by)
 
 
-def delete_backups(made, found, place, opened_by):
+def delete_backups(made, found, opened_by):
     """In the plan, the repositories to delete. Another server's stay."""
     for repository in found:
         machine.nothing_inside(repository)
-        others = foreign(repository, place, opened_by)
+        others = foreign(repository, made.own, opened_by)
         (made.others if others else made.gone_backups).append(Path(repository))
 
 
@@ -256,18 +263,19 @@ def plan(delete=(), exports=True, named=None):
     place = destination(held)
     made.count = listed()
     check_there(place, made.count)
+    made.own = place and f"{os.path.realpath(place)}/{copies.BORG}"
     held_inside, made.earlier = inside(folder)
     found = repositories(place, held_inside)
     if BACKUPS in delete:
         made.gone_remote = elsewhere(held)
-        delete_backups(made, found, place, key(held))
+        delete_backups(made, found, key(held))
     else:
         made.remote = elsewhere(held)
         # one that nobody can tell whose it is now is kept with the rest
         made.others = [
             Path(repository)
             for repository in held_inside
-            if before.known(foreign, repository, place, key(held))
+            if before.known(foreign, repository, made.own, key(held))
         ]
         set_backups_aside(made, [f for f in found if Path(f) not in made.others])
         if (made.backups or made.remote) and not key(held):

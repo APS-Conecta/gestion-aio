@@ -193,7 +193,7 @@ def there(plan):
 
 
 def deleted(work):
-    """A row for each kind of data that was deleted whole, with each place of what was in more than one."""
+    """A row for each kind of data that was deleted whole, with each place of the backups when old ones went."""
     left = delete.left(work)
     gone = {thing.kind: [] for thing in delete.asked(work)}
     for thing in delete.asked(work):
@@ -205,7 +205,8 @@ def deleted(work):
                 place(work, thing.folder) if thing.folder else work.plan.gone_remote
                 for thing in things
             ]
-            told = WERE.format(" y en ".join(were)) if were[1:] else ""
+            old = kind == keep.BACKUPS and work.plan.old(work.plan.gone_backups)
+            told = WERE.format(" y en ".join(were)) if old else ""
             rows.append(before.row(*DELETED[kind], "green", told))
     return rows
 
@@ -227,7 +228,7 @@ def went(work):
 
 
 def place(work, repository):
-    """Where a repository that stays is: its path or, on a disk that was disconnected, its folder on that disk."""
+    """Where a folder of the data is or was: its path or, on a disk that was disconnected, its folder on that disk."""
     still = {disk.point for disk in machine.suite_disks()}
     for disk, name in work.disks:
         if disk.point not in still and machine.within(repository, disk.folder):

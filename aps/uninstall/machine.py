@@ -53,7 +53,7 @@ class Stays(Exception):
 
 
 class Spared(Exception):
-    """Why a thing is left on purpose, as somebody else needs it, for the person."""
+    """Why a thing is left on purpose, for the person: somebody else needs it, or it holds what must not be lost."""
 
 
 def docker(*command, failed=SILENT, timeout=120):

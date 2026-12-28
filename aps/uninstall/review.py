@@ -59,7 +59,7 @@ def backups(plan, kept):
     """The row of the backups."""
     told, look = [], ""
     if gone := kept.backups(plan.count, plan.gone_remote, plan.gone_backups):
-        also = [ALSO.format(repository) for repository in plan.gone_backups[1:]]
+        also = [ALSO.format(repository) for repository in plan.old(plan.gone_backups)]
         told, look = [f"Se eliminan: {gone}.", *also, last_backup.last_good()], "failed"
     if plan.remote:
         told = [
@@ -72,7 +72,8 @@ def backups(plan, kept):
         told.append(
             f"{which} conservan con su clave en {kept.on(first.source)}, carpeta {folder(plan, first.place)}/copias."
         )
-        told += [ALSO.format(backup.source) for backup in plan.backups[1:]]
+        sources = [backup.source for backup in plan.backups]
+        told += [ALSO.format(source) for source in plan.old(sources)]
     told += [OTHERS.format(repository) for repository in plan.others]
     told = " ".join(part for part in told if part) or "No hay ninguna copia."
     return before.row("Copias de seguridad", told, look)

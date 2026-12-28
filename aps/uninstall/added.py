@@ -16,8 +16,6 @@ import suite
 
 SCRIPT = Path(__file__).resolve().parent / "packages.sh"
 PAGE = {"python3", "openssl", "qrencode"}  # what the page itself runs on
-# Where Docker and containerd have what the images and the containers hold, which goes with each of them.
-LAYERS = ("overlay2", "io.containerd.snapshotter.v1.overlayfs")
 MOBY = {"moby", "moby_history", "plugins.moby"}  # Docker's own namespaces in containerd
 SECONDS = 1800  # what apt may take: to cut it would leave a package half removed
 
@@ -243,5 +241,5 @@ def left(work):
         found[PACKAGES] = NOT_REMOVED
     if not work.docker:
         there = with_docker(work.installed)
-        found |= {thing: NOT_GONE for thing in there if thing not in work.spared}
+        found |= dict.fromkeys(there, NOT_GONE)
     return found
