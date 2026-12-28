@@ -3277,7 +3277,9 @@ class ReleaseWorkflowGate(unittest.TestCase):
         self.assertIn("every-check passes even when a check failed", out)
 
     def test_a_run_other_than_the_nightly_one_that_can_test_nothing_fails(self):
-        code, out = self.gate("github.event_name == 'schedule' && steps.passed", "steps.passed")
+        code, out = self.gate(
+            "github.event_name == 'schedule' && steps.passed", "steps.passed"
+        )
         self.assertEqual(code, 1, out)
         self.assertIn("a run other than the nightly one can test nothing", out)
 
@@ -3442,6 +3444,7 @@ class AlreadyPassed(unittest.TestCase):
             self.RUNS: {"workflow_runs": [self.run_of(8), self.run_of(7)]},
             "commits/v0.0.0-ci.8": self.commit_of("another tree"),
             "commits/v0.0.0-ci.7": self.commit_of(self.tree),
+            "actions/runs/108/jobs": {"jobs": [self.job("success")]},
             "actions/runs/107/jobs": {"jobs": [self.job("success")]},
         }
 
@@ -3498,7 +3501,6 @@ print(answer if isinstance(answer, str) else json.dumps([answer]))
 
     def test_of_two_builds_that_passed_the_newest_counts(self):
         self.answers["commits/v0.0.0-ci.8"] = self.commit_of(self.tree)
-        self.answers["actions/runs/108/jobs"] = {"jobs": [self.job("success")]}
         self.assertIn("tag=v0.0.0-ci.8\n", self.passed()[0])
 
     def test_it_tests_after_seven_days(self):
@@ -3555,7 +3557,6 @@ print(answer if isinstance(answer, str) else json.dumps([answer]))
     def test_a_night_tries_the_entrance_when_it_changed_since_the_newest_build_that_passed(
         self,
     ):
-        self.answers["actions/runs/108/jobs"] = {"jobs": [self.job("success")]}
         self.answers["commits/v0.0.0-ci.7"] = self.commit_of("another tree")
         git(self.repo.path, "tag", "v0.0.0-ci.7")
         self.repo.write({"aps/images/entrance/entrance.nft": "a change\n"})
