@@ -376,7 +376,12 @@ def connect_disks():
 def kept_before(disk):
     """Whether the disk holds what an earlier uninstall kept."""
     places = (Path(disk.folder, name) for name in (KEPT, KEPT_APART))
-    return any(any(place.glob(f"{SET_ASIDE}-*")) for place in places)
+    return any(
+        one.name.startswith(f"{SET_ASIDE}-")
+        for place in places
+        if place.is_dir()
+        for one in place.iterdir()
+    )
 
 
 def release_disk(disk, name):
