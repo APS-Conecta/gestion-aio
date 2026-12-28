@@ -109,6 +109,28 @@ class Choice(unittest.TestCase):
         chosen = self.choose(calls=calls)
         self.assertEqual(self.choose(calls=self.unused()), chosen)
 
+    def test_a_page_that_was_just_closed_leaves_its_port_free(self):
+        with socket.create_server(("0.0.0.0", 0)) as page:
+            port = page.getsockname()[1]
+            with socket.create_connection(("127.0.0.1", port)) as browser:
+                page.accept()[
+                    0
+                ].close()  # the server's end waits in the kernel from here on
+                self.assertEqual(browser.recv(1), b"")
+        self.assertEqual(self.choose(page=port)["page"], port)
+
+    def test_a_new_port_is_never_one_that_is_stored_for_another_name(self):
+        page = self.program(TCP)
+        for _ in range(20):  # until the port after it is nobody's
+            if ports.free(page + 1):
+                break
+            page = self.program(TCP)
+        ports.FILE.parent.mkdir()
+        ports.FILE.write_text(f"page={page}\naio={page + 1}\n", encoding="utf-8")
+        chosen = self.choose(calls=self.unused())
+        self.assertEqual(chosen["aio"], page + 1)
+        self.assertGreater(chosen["page"], page + 1)
+
     def test_a_stored_port_that_another_program_took_since_gives_way(self):
         calls = self.choose(calls=self.unused())["calls"]
         self.program(TCP, port=calls)
