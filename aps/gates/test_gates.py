@@ -2539,12 +2539,16 @@ class ReleaseBundle(unittest.TestCase):
                 if m.isfile()
             }
 
-    def test_the_one_command_of_a_test_build_offers_the_uninstall_and_a_releases_does_not(
+    def test_a_releases_one_command_differs_from_a_test_builds_in_its_tag_and_checksum_alone(
         self,
     ):
-        for tag, offers in (("v0.0.0-ci.1", "yes"), ("v1.5.0", "no")):
+        """So a release offers all that a test build does, the uninstall too (#658)."""
+        told = []
+        for tag in ("v0.0.0-ci.1", "v1.5.0"):
             self.bundle(tag)
-            self.assertIn(f'\nUNINSTALL="{offers}"', self.installer, tag)
+            checksum = re.search(r'\nBUNDLE_SHA256="(\w{64})"\n', self.installer)[1]
+            told.append(self.installer.replace(checksum, "").replace(tag, ""))
+        self.assertEqual(*told)
 
     WORKFLOW = REPO / ".github" / "workflows" / "aps-release.yml"
 
@@ -2627,7 +2631,6 @@ class ReleaseBundle(unittest.TestCase):
                 "suite/appinfo/info.xml",
                 "suite/lib/groups.json",
                 "suite/lib/folders.json",
-                "uninstall/offered.sh",
                 "uninstall/open.sh",
                 "uninstall/uninstall.py",
                 "uninstall/www/index.html",
@@ -4631,7 +4634,6 @@ class BootstrapRefusals(unittest.TestCase):
 
     missing = ()  # the commands the server lacks until its apt-get brings them
     brings: ClassVar[dict] = {}  # what apt-get's simulation says of each package
-    offers = "no"  # whether this build offers the uninstall
     typed = None  # what somebody types at the server's terminal; None without one
     TAG = "v1.0.1"
     CHANNEL = "stable"  # where a release's mastercontainer runs, whatever the release
@@ -4679,7 +4681,6 @@ class BootstrapRefusals(unittest.TestCase):
                 (
                     ('\nRELEASE_TAG=""\n', f'\nRELEASE_TAG="{self.TAG}"\n'),
                     ('\nBUNDLE_SHA256=""\n', f'\nBUNDLE_SHA256="{"0" * 64}"\n'),
-                    ('\nUNINSTALL=""  #', f'\nUNINSTALL="{self.offers}"  #'),
                     (
                         "\nINSTALL_DIR=/opt/aps-conecta/gestion\n",
                         f"\nINSTALL_DIR={tmp}/gestion\n",
@@ -5038,9 +5039,9 @@ class BootstrapRefusals(unittest.TestCase):
         return (self.server / "gestion/VERSION").read_text(encoding="utf-8").strip()
 
     def offering(self, typed):
-        """A server with an older release of ours, and this release's command, which offers the uninstall, at a terminal
-        where somebody types this. It returns the answers to the calls of an upgrade that ends well."""
-        self.offers, self.typed = "yes", typed
+        """A server with an older release of ours, and this release's command, at a terminal where somebody types this.
+        It returns the answers to the calls of an upgrade that ends well."""
+        self.typed = typed
         return self.installed()
 
     def assert_opened(self, out, calls):
@@ -5155,15 +5156,6 @@ class BootstrapRefusals(unittest.TestCase):
         self.assert_refused(
             {**answers, self.INSPECT: (1, "")}, "no hay nada que desinstalar"
         )
-
-    def test_a_release_offers_neither_the_menu_nor_the_word(self):
-        self.typed = "2\n"
-        answers = self.installed()
-        _code, out, _calls, _made = self.run_again(answers)
-        self.assertEqual(self.shown.replace("2\r\n", ""), "")
-        self.assertIn(self.STARTED, out)
-        answers = self.installed()
-        self.assert_refused(answers, "esta versión todavía no desinstala")
 
     BACKUPS = "docker ps -q --filter name=^nextcloud-aio-(borgbackup|watchtower)$"
     FREE = "nobody has the suite"  # a call made while the lock was free

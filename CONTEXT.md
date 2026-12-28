@@ -180,8 +180,8 @@ suite to another server or retire this one, once the person at the terminal says
 that one. With `desinstalar`, the one action that runs on the server itself, it prints a One-time link to the page that
 removes the suite, from a copy of what the mastercontainer's image ships, so it needs no internet; the page is a
 service of the server's memory, and once somebody leaves it, or nobody has it open for half an hour, only its lines in
-the server's journal stay, and its name as the last one that had the suite. Test builds alone offer it so far. The
-server keeps only its launcher; what the rest runs ships in the mastercontainer's image.
+the server's journal stay, and its name as the last one that had the suite.
+The server keeps only its launcher; what the rest runs ships in the mastercontainer's image.
 
 **Uninstall** (desinstalación):
 What takes the suite off a server, on a page of its own that a One-time link opens: «Antes de empezar», «Qué conservar»,

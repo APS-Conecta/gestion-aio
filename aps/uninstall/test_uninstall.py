@@ -537,17 +537,5 @@ class Opened(unittest.TestCase):
         self.assertTrue(self.folder.exists())
 
 
-class Offered(unittest.TestCase):
-    def test_a_test_build_offers_the_uninstall_and_a_release_does_not(self):
-        for tag, offers in (
-            ("v0.0.0-ci.52036142827", True),
-            ("v1.5.0", False),
-            ("v1.5.0-rc.1", False),
-            ("", False),
-        ):
-            r = subprocess.run([HERE / "offered.sh", tag], check=False)
-            self.assertEqual(r.returncode == 0, offers, tag)
-
-
 if __name__ == "__main__":
     unittest.main()
