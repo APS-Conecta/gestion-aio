@@ -14,7 +14,7 @@
 # once, the same one a night makes, and one with the same release or an older one prints the suite's address and the
 # version it runs. A mastercontainer a power cut left the server without is started again first. Another AIO
 # installation's mastercontainer, or the configuration volume one left behind without a bundle of ours, is refused
-# before anything changes.
+# before anything changes. A new install that fails or is cut before it prints the link takes back what it did (undo).
 # With `liberar` (… | sudo bash -s -- liberar) it only runs the installed server's `sudo aps-conecta liberar`, which frees
 # the centre's name.
 # At a terminal, on a server with the suite, it asks first «Actualizar / Desinstalar /
@@ -70,8 +70,23 @@ RECORD=/var/lib/aps-conecta/installed  # what this installer added to the server
 PAGE=/run/aps-uninstall  # the uninstall's page, while it is open (aps/uninstall/open.sh)
 HALF_WAY=/var/lib/aps-uninstall  # an uninstall that is half way, with its own copy of its code (aps/uninstall/memory.py)
 MASTERCONTAINER=ghcr.io/aps-conecta/gestion-mastercontainer
+UNITS=/etc/systemd/system
 INSTALLED=""  # the release the server runs
 WORK_DIR=""
+
+# What a new install makes, for the undo of one that fails: the suite's own, and what comes with Docker.
+SUITE_PATHS=("$INSTALL_DIR" "$INSTALL_DIR.new" "${STATE%/*}" "${RECORD%/*}/ports" "${RECORD%/*}/ports.new"
+  "$UNITS/aps-provisionador.service" "$UNITS/aps-model.service" /usr/local/sbin/aps-conecta)
+SUITE_FOLDERS=("${INSTALL_DIR%/*}" "${RECORD%/*}")
+DOCKER_PATHS=(/etc/apt/sources.list.d/docker.sources /etc/apt/keyrings/docker.asc
+  /var/lib/docker /etc/docker /var/lib/containerd /opt/containerd)
+KEYRINGS=/etc/apt/keyrings
+DOCKER_CARD=/sys/class/net/docker0  # the network card that Docker leaves behind when it goes
+INSTALLING=""  # yes while a failure takes everything back: from a new install's first change until its link is printed
+DOCKER_OURS=""  # yes once this run begins to install Docker
+declare -A MADE=()  # each of those paths that was not on the server
+declare -A BROUGHT=()  # the packages that apt brought with each command that this run added, a line each
+unset IN_DOCKER  # what Docker held before the suite's first container (docker_holds); unset until it is asked
 
 die() { printf '\nError: %s\n' "$*" >&2; exit 1; }
 say() { printf '%s\n' "$*"; }
@@ -88,9 +103,15 @@ record() {
 
 forget() { [ ! -e "$RECORD" ] || sed -i "/^$1=/d" "$RECORD"; }
 
+has_package() {
+  case "$(dpkg-query -W -f '${db:Status-Status}' "$1" 2>/dev/null || true)" in
+    "" | not-installed | config-files) return 1 ;;
+  esac
+}
+
 # Adds a command the server lacks. It is recorded before apt-get brings it, with each package that apt-get's own simulation
 # says the server lacks too, or a rerun after a power cut would find them and take them for the server's own; a failed
-# apt-get takes back the line of each thing that it did not bring.
+# apt-get takes back the line of each thing that it did not bring. BROUGHT has them for this run's own undo.
 apt_install() { # <command> <package>...
   local name=$1 simulated package brought=""
   shift
@@ -99,16 +120,137 @@ apt_install() { # <command> <package>...
   { apt-get -qq -o DPkg::Lock::Timeout=300 update \
       && simulated="$(apt-get -qq -s install -y --no-install-recommends "$@")" \
       && brought="$(awk '$1 == "Inst" && $3 !~ /^\[/ {print $2}' <<< "$simulated")" \
+      && BROUGHT[$name]="$brought" \
       && record "$name=added" \
       && for package in $brought; do record "$package=added"; done \
       && apt-get -qq -o DPkg::Lock::Timeout=300 install -y --no-install-recommends "$@"; } >/dev/null && return 0
-  for package in $brought; do
-    case "$(dpkg-query -W -f '${db:Status-Status}' "$package" 2>/dev/null || true)" in
-      "" | not-installed | config-files) forget "$package" ;;
-    esac
-  done
+  for package in $brought; do has_package "$package" || forget "$package"; done
   command -v "$name" >/dev/null 2>&1 || forget "$name"
   die "no se pudo instalar $* con apt-get. Revisa el mensaje anterior y vuelve a ejecutar el instalador."
+}
+
+# Each container, volume, network and image in Docker, a line each: what kind it is and its name.
+docker_holds() {
+  docker container ls --all --format 'container {{.Names}}' \
+    && docker volume ls --format 'volume {{.Name}}' \
+    && docker network ls --filter type=custom --format 'network {{.Name}}' \
+    && docker image ls --format 'image {{.Repository}}:{{.Tag}}' \
+    && docker image ls --digests --format 'image {{.Repository}}@{{.Digest}}'
+}
+
+# Before the install makes any of these: MADE gets those that are not here, and a file that is here gets a copy.
+note() { # <path>...
+  local path
+  for path in "$@"; do
+    if [ -f "$path" ]; then
+      cp -a --parents "$path" "$WORK_DIR"
+    elif [ ! -e "$path" ] && [ ! -L "$path" ]; then
+      MADE[$path]=yes
+    fi
+  done
+}
+
+# Removes those of these that this install made, and puts back the files that were here.
+put_back() { # <path>...
+  local path
+  for path in "$@"; do
+    if [ -f "$WORK_DIR$path" ]; then
+      cp -a "$WORK_DIR$path" "$path"
+    elif [ -n "${MADE[$path]:-}" ]; then
+      rm -rf --one-file-system "$path"
+    fi || LEFT+=("$path")
+  done
+}
+
+# Leaves the server as it was before this install, which failed or was cut: it removes what this run made or added, by
+# its name, and what was here before stays, whatever its name. What cannot go stays and is told, Docker too once it has
+# something that is not the suite's. The uninstall does the same with more care (aps/uninstall/added.py), but in Python,
+# which this server may lack; what asks apt is its own packages.sh.
+undo() {
+  local name package thing now ours="" stays="" rest packages=()
+  LEFT=()
+  trap '' INT TERM HUP PIPE
+  set +e
+  printf '\nDeshaciendo la instalación...\n' >&2
+  for name in aps-provisionador aps-model; do
+    [ -z "${MADE[$UNITS/$name.service]:-}" ] || systemctl disable --now "$name.service" >/dev/null 2>&1
+  done
+  if [ -v IN_DOCKER ]; then
+    for thing in "container nextcloud-aio-mastercontainer" "network nextcloud-aio" \
+        "volume nextcloud_aio_mastercontainer" "volume nextcloud_aio_caddy" \
+        "image $MASTERCONTAINER:stable" "image $MASTERCONTAINER:ci" \
+        "image $(grep -m 1 "^$MASTERCONTAINER@sha256:" "$WORK_DIR/bundle/images.lock")"; do
+      ! grep -qxF "$thing" <<< "$IN_DOCKER" || continue
+      ours+="$thing"$'\n'
+      case "$thing" in
+        container*) docker container rm --force --volumes "${thing#* }" ;;
+        *) docker "${thing%% *}" rm "${thing#* }" ;;
+      esac >/dev/null 2>&1
+    done
+    if now="$(docker_holds 2>/dev/null)"; then
+      while read -r thing; do
+        stays="${stays:-${thing#* }}"
+        ! grep -qxF "$thing" <<< "$ours" || LEFT+=("${thing#* }, en Docker")
+      done < <(grep -vxF -f <(echo "$IN_DOCKER") <<< "$now" | sort -u)
+    else
+      stays="no responde"
+      LEFT+=("lo que la suite creó en Docker, que no responde")
+    fi
+  fi
+  put_back "${SUITE_PATHS[@]}"
+  systemctl daemon-reload >/dev/null 2>&1
+
+  if [ -n "$DOCKER_OURS" ]; then
+    # another program may use containerd without Docker
+    [ -n "$stays" ] || ! grep -qx containerd.io <<< "${BROUGHT[docker]:-}" \
+      || stays="$(grep -m 1 -vxE 'moby|moby_history|plugins\.moby' < <(ctr namespaces ls --quiet 2>/dev/null))"
+    if [ -n "$stays" ]; then
+      LEFT+=("Docker, porque ya tiene algo más: $stays")
+      unset "BROUGHT[docker]"
+    fi
+  fi
+  for name in "${!BROUGHT[@]}"; do
+    for package in ${BROUGHT[$name]}; do ! has_package "$package" || packages+=("$package"); done
+  done
+  [ "${#packages[@]}" -eq 0 ] || bash "$WORK_DIR/bundle/uninstall/packages.sh" purge "${packages[@]}" >&2
+  for name in "${!BROUGHT[@]}"; do
+    rest=""
+    for package in ${BROUGHT[$name]}; do
+      if has_package "$package"; then rest=yes; LEFT+=("$package"); else forget "$package"; fi
+    done
+    [ -n "$rest" ] || forget "$name"
+  done
+  if [ -n "$DOCKER_OURS" ] && [ -z "$stays" ] && ! has_package docker-ce; then
+    put_back "${DOCKER_PATHS[@]}"
+    [ -z "${MADE[$KEYRINGS]:-}" ] || rmdir "$KEYRINGS"
+    [ -z "${MADE[$DOCKER_CARD]:-}" ] || [ ! -e "$DOCKER_CARD" ] || ip link delete docker0
+    # not once somebody has added an account to it
+    [ -z "${MADE[docker group]:-}" ] || [[ "$(getent group docker)" != *: ]] || groupdel docker
+  fi
+  # what stays keeps its line, for the uninstall of a later install
+  grep -qs '=added$' "$RECORD" || rm -f "$RECORD" "$RECORD.new"
+  for name in "${SUITE_FOLDERS[@]}"; do
+    [ -z "${MADE[$name]:-}" ] || [ ! -e "$name" ] || rmdir "$name" 2>/dev/null || LEFT+=("$name")
+  done
+  if [ "${#LEFT[@]}" -eq 0 ]; then
+    echo "El servidor quedó como estaba." >&2
+  else
+    printf 'Esto sigue en el servidor; lo demás quedó como estaba:\n' >&2
+    printf '  - %s\n' "${LEFT[@]}" >&2
+  fi
+}
+
+finish() {
+  local code=$?
+  [ -z "$INSTALLING" ] || undo
+  rm -rf "$WORK_DIR"
+  exit "$code"
+}
+
+# From here on, and until the link is printed, a failure takes the install back, and so does Ctrl-C or a closed session.
+begin_install() {
+  INSTALLING=yes
+  trap 'die "la instalación se interrumpió."' INT TERM HUP PIPE
 }
 
 # Whether a release of ours was installed here, or began to be: its bundle or its wizard's state is there.
@@ -156,8 +298,7 @@ uninstall() { # <the mastercontainer's image, or empty>
   esac
   has_terminal || die "la desinstalación se pide en un terminal del servidor. No se modificó nada."
   fetch_and_verify
-  mkdir "$WORK_DIR/bundle"
-  tar -xzf "$WORK_DIR/gestion-aio-$RELEASE_TAG.tar.gz" -C "$WORK_DIR/bundle"
+  open_bundle
   bash "$WORK_DIR/bundle/uninstall/open.sh"
   exit
 }
@@ -194,12 +335,18 @@ check_host() {
 fetch_and_verify() {
   local url="${GESTION_DOWNLOAD_URL:-$REPO_URL/releases/download/$RELEASE_TAG}" bundle="gestion-aio-$RELEASE_TAG.tar.gz"
   WORK_DIR="$(mktemp -d)"
-  trap 'rm -rf "$WORK_DIR"' EXIT
+  trap finish EXIT
   say "Descargando y verificando APS Conecta Gestión $RELEASE_TAG..."
   curl -fsSL --retry 3 -o "$WORK_DIR/$bundle" "$url/$bundle" \
     || die "no se pudo descargar $url/$bundle. Revisa la conexión a internet del servidor y vuelve a ejecutar el instalador."
   [ "$(sha256sum "$WORK_DIR/$bundle" | cut -d ' ' -f 1)" = "$BUNDLE_SHA256" ] \
     || die "el paquete descargado no coincide con su suma de verificación. No se instaló nada; vuelve a ejecutar el instalador."
+}
+
+# The verified bundle, for what runs from it before the server gets it.
+open_bundle() {
+  mkdir "$WORK_DIR/bundle"
+  tar -xzf "$WORK_DIR/gestion-aio-$RELEASE_TAG.tar.gz" -C "$WORK_DIR/bundle"
 }
 
 # Docker's packages for this system, as "<distribution> <suite>", or nothing when Docker publishes none for it: any
@@ -227,6 +374,9 @@ install_docker() {
   local distribution suite
   read -r distribution suite <<< "$(docker_repo)"
   say "Instalando Docker Engine desde los paquetes oficiales de Docker..."
+  note "${DOCKER_PATHS[@]}" "$KEYRINGS" "$DOCKER_CARD"
+  getent group docker >/dev/null || MADE["docker group"]=yes
+  DOCKER_OURS=yes
   install -m 0755 -d /etc/apt/keyrings
   curl -fsSL --retry 3 -o /etc/apt/keyrings/docker.asc "https://download.docker.com/linux/$distribution/gpg" \
     || die "no se pudo descargar la clave de los paquetes de Docker. Revisa la conexión a internet del servidor."
@@ -419,7 +569,7 @@ print_installed() {
 }
 
 main() {
-  local image="" volume=no
+  local image="" volume=no held
   [ "$(id -u)" -eq 0 ] \
     || die "ejecuta el instalador como administrador: curl -fsSL $REPO_URL/releases/latest/download/install.sh | sudo bash"
   if [ -z "$RELEASE_TAG" ] || [ -z "$BUNDLE_SHA256" ]; then
@@ -482,13 +632,19 @@ No se modificó nada."
     fi
   else
     check_host
+    held_a_release || begin_install
     fetch_and_verify
+    open_bundle
     end_uninstalls_page  # before Docker's packages are recorded, for it may share some with them
+    note "${SUITE_PATHS[@]}" "${SUITE_FOLDERS[@]}"
     if ! command -v docker >/dev/null 2>&1; then
       install_docker
     elif ! grep -qs '^docker=' "$RECORD" && ! held_a_release; then
       record docker=present
     fi
+    held="$(docker_holds)" \
+      || die "Docker no responde en este servidor. Revisa: systemctl status docker. Después, vuelve a ejecutar el instalador."
+    IN_DOCKER="$held"
     unpack
     choose_ports
     start_mastercontainer fresh
@@ -498,6 +654,7 @@ No se modificó nada."
   enable_model_check
   install_command
   if reached_listo; then print_installed; else print_link; fi
+  INSTALLING=""
 }
 
 main "$@"
