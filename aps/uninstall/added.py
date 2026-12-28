@@ -205,15 +205,18 @@ def remove_group():
     suite.host("groupdel", names.DOCKER_GROUP, failed=NOT_GONE)
 
 
-def with_docker(record):
-    """What each thing here is called and what removes it, the source before the key that it names. containerd's folders
-    are another program's when containerd was here before Docker."""
-    folders = names.DOCKER_FOLDERS
+def folders(record):
+    """Those that go with Docker. containerd's are another program's when containerd was here before Docker."""
     if record.get(names.CONTAINERD) == "added":
-        folders += names.CONTAINERD_FOLDERS
+        return names.DOCKER_FOLDERS + names.CONTAINERD_FOLDERS
+    return names.DOCKER_FOLDERS
+
+
+def with_docker(record):
+    """What each thing here is called and what removes it, the source before the key that it names."""
     found = {
         f"La carpeta {path}": functools.partial(machine.remove_folder, str(path))
-        for path in folders
+        for path in folders(record)
         if os.path.lexists(path)
     }
     for path, remove in (
@@ -238,5 +241,5 @@ def left(work):
         found[PACKAGES] = NOT_REMOVED
     if not work.docker:
         there = with_docker(work.installed)
-        found |= {thing: NOT_GONE for thing in there if thing not in work.spared}
+        found |= dict.fromkeys(there, NOT_GONE)
     return found

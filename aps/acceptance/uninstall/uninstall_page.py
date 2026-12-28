@@ -11,11 +11,14 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from browser import SHOT_VIEWPORT, chromium, faults, verified, wizard_link
+from playwright.sync_api import expect
 
 from command import run
 
 ACCEPTANCE = Path(__file__).resolve().parents[1]
 WORD = f"{os.environ['COMMAND']} -s -- desinstalar"
+# The page looks at the whole server before it answers.
+expect.set_options(timeout=60_000)
 
 
 def link():

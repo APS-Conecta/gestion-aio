@@ -38,6 +38,8 @@ AUTHORIZED = (
     "authorized_keys del usuario {user}."
 )
 OTHERS = "Se quedan en {}: la clave de este servidor no las abre."
+EARLIER = "Lo de una desinstalación anterior"
+WERE = "Estaban en {}."  # the backups that were deleted
 # What happens to a disk that the suite mounted.
 HOLDS = "sigue conectado, porque guarda lo que conservas."
 HOLDS_EARLIER = (
@@ -191,16 +193,22 @@ def there(plan):
 
 
 def deleted(work):
-    """A row for each kind of data that was deleted whole."""
+    """A row for each kind of data that was deleted whole, with each place of the backups when old ones went."""
     left = delete.left(work)
     gone = {thing.kind: [] for thing in delete.asked(work)}
     for thing in delete.asked(work):
-        gone[thing.kind].append(thing.title in left)
-    return [
-        before.row(*DELETED[kind], "green")
-        for kind, stayed in gone.items()
-        if not any(stayed)
-    ]
+        gone[thing.kind].append(thing)
+    rows = []
+    for kind, things in gone.items():
+        if not any(thing.title in left for thing in things):
+            were = [
+                place(work, thing.folder) if thing.folder else work.plan.gone_remote
+                for thing in things
+            ]
+            old = kind == keep.BACKUPS and work.plan.old(work.plan.gone_backups)
+            told = WERE.format(" y en ".join(were)) if old else ""
+            rows.append(before.row(*DELETED[kind], "green", told))
+    return rows
 
 
 def docker(why):
@@ -220,12 +228,18 @@ def went(work):
 
 
 def place(work, repository):
-    """Where a repository that stays is: its path or, on a disk that was disconnected, its folder on that disk."""
+    """Where a folder of the data is or was: its path or, on a disk that was disconnected, its folder on that disk."""
     still = {disk.point for disk in machine.suite_disks()}
     for disk, name in work.disks:
         if disk.point not in still and machine.within(repository, disk.folder):
             return f"{name}, carpeta {repository.relative_to(disk.folder)}"
     return str(repository)
+
+
+def earlier(plan):
+    """The row of what earlier uninstalls kept in a folder that this one removes, but for that."""
+    where = " y en ".join(plan.earlier) if plan else ""
+    return [before.row(EARLIER, f"Se queda en {where}.")] if where else []
 
 
 def staying(work):
@@ -248,6 +262,7 @@ def staying(work):
     if others:
         where = " y en ".join(place(work, repository) for repository in others)
         rows.append(before.row("Copias de otro servidor", OTHERS.format(where)))
+    rows += earlier(work.plan)
     if work.taken:
         told = f"No se sabe si se liberó. Si no, {TAKEN}" if work.unsure else NOT_FREE
         rows.append(before.row(f"La dirección {work.address}", told))
