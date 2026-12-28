@@ -228,7 +228,10 @@ class Loop(unittest.TestCase):
             "clear": lambda: self.calls.append("clear"),
             "clear_firewall": lambda gone: None,
             "counted": self.counted,
-            "addresses": lambda: {4: ["192.0.2.9"], 6: []},
+            "addresses": lambda which="from": {
+                4: ["192.0.2.9"] if which == "came" else ["192.0.2.9", "192.0.2.66"],
+                6: [],
+            },
         }.items():
             patch = mock.patch.object(entrance, name, value)
             patch.start()
@@ -331,7 +334,7 @@ class Loop(unittest.TestCase):
         self.assertEqual(self.told("not for us"), [3])
         self.assertEqual(len(self.told("holding 443 and 80")), 2)
         self.assertIn(
-            "add element inet aps_entrance stopped4 { 192.0.2.9 }", self.calls
+            "add element inet aps_entrance stopped4 { 192.0.2.66 }", self.calls
         )
 
 

@@ -382,13 +382,14 @@ def clear():
         ok("tc", "qdisc", "del", "dev", "lo", "clsact")
 
 
-def addresses():
-    """Where the visitors of the last seconds came from, by the number of their protocol."""
+def addresses(which="from"):
+    """Where the visitors who were brought in the last seconds came from, by the number of their protocol; with `came`,
+    those who arrived."""
     sets = ("list", "set", "inet", "aps_entrance")
     return {
         number: re.findall(
             r"([\da-f.:]+) (?:timeout \S+ )?expires",
-            run("nft", *sets, f"from{number}").stdout,
+            run("nft", *sets, f"{which}{number}").stdout,
         )
         for number in (4, 6)
     }
@@ -489,7 +490,12 @@ def main():
                 if entrance.firewall():  # a reload took our rule
                     seen = count
                 else:
-                    whose, asked = addresses(), counted("tried", "through")
+                    came = addresses("came")
+                    whose = {
+                        number: [one for one in those if one not in came[number]]
+                        for number, those in addresses().items()
+                    }
+                    asked = counted("tried", "through")
                     entrance.let_go()
                     wait = TRIES[min(tries, len(TRIES) - 1)]
                     held, blocked_until, tries = False, now + wait, tries + 1
