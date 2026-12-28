@@ -31,10 +31,6 @@ SITE = f"""server {{
   default_type text/plain; access_log /var/log/nginx/otro.log;
   location / {{ return 200 "otro $remote_addr"; }}
 }}"""
-context = ssl.create_default_context()
-context.minimum_version = ssl.TLSVersion.TLSv1_2
-context.check_hostname = False
-context.verify_mode = ssl.CERT_NONE
 
 
 def machine(command, stdin="", check=True):
@@ -64,6 +60,10 @@ def install():
 def asked(name, port=443, server=ADDRESS, source=None, path="/", timeout=6):
     """What a visitor gets: the page's text, `moved <where>` for one that sends elsewhere, or `nothing (<why>)`. With no
     name, the visitor gives none."""
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    context.minimum_version = ssl.TLSVersion.TLSv1_2
+    context.check_hostname = False
+    context.verify_mode = ssl.CERT_NONE
     try:
         with socket.create_connection(
             (server, port), timeout, (source, 0) if source else None
