@@ -37,6 +37,7 @@ from xml.etree import ElementTree
 import apps
 import copies
 import disks
+import ports
 import recovery
 import runner
 import suite
@@ -146,6 +147,7 @@ class WizardTest(unittest.TestCase):
         self.register = Path(tmp.name) / "establecimientos-deis-2026-07-23.csv"
         self.register.write_text(self.REGISTER, encoding="utf-8")
         self.suite = FakeSuite()
+        self.enterContext(mock.patch.object(ports, "FILE", Path(tmp.name) / "ports"))
         self.server = None
         self.addCleanup(self.stop)
         self.start()
@@ -7277,6 +7279,20 @@ class RecoverySheet(InstallTest):
                 FakeSuite.BACKUP_PASSWORD,
                 (self.state / kept).read_text(encoding="utf-8"),
             )
+
+    def test_listo_and_the_sheet_name_the_port_the_calls_use(self):
+        ports.FILE.write_text("calls=3481\n", encoding="utf-8")
+        self.listed()
+        self.assertEqual(self.browser.get("/api/state")[1]["calls"], 3481)
+        self.assertEqual(
+            recovery.fields(self.sheet())["Puerto de las videollamadas"],
+            "3481 (TCP y UDP)",
+        )
+
+    def test_a_server_that_chose_no_ports_names_none(self):
+        self.listed()
+        self.assertIsNone(self.browser.get("/api/state")[1]["calls"])
+        self.assertNotIn("Puerto de las videollamadas", self.sheet())
 
     def test_the_sheet_names_the_backup_disk(self):
         self.listed({"disk": "copias"}, [disk("copias", model="Disco <A & B>")])

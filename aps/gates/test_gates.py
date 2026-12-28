@@ -4712,6 +4712,7 @@ class BootstrapRefusals(unittest.TestCase):
                 self.assertEqual(text.count(old), 1, old)
                 text = text.replace(old, new)
             text = text.replace("/etc/systemd/system/", f"{tmp}/units/")
+            text = text.replace("/var/lib/aps-conecta/ports", f"{tmp}/ports")
             text = text.replace("/etc/apt/", f"{tmp}/apt/")
             text = text.replace("https://download.docker.com/", f"file://{tmp}/keys/")
             target.parent.mkdir(parents=True, exist_ok=True)
@@ -4787,7 +4788,7 @@ class BootstrapRefusals(unittest.TestCase):
             {p.name for p in tmp.iterdir()}
             - {"install.sh", "bin", "calls", "gestion", "dri", "files-folder"}
             - {"units", "release", "suite-back.sh", "volume", "host", "keys", "apt"}
-            - {"page", "state.json"}
+            - {"page", "state.json", "ports"}
         )
         return (
             r.returncode,
@@ -5303,6 +5304,46 @@ class BootstrapRefusals(unittest.TestCase):
             runs,
         )
 
+    PORTS = "python3 @DIR@/gestion/provisionador/ports.py"
+    CHOOSING = (
+        "systemctl stop aps-uninstall.service",
+        "systemctl stop aps-provisionador.service",
+    )
+
+    def choosing(self):
+        """A clean server, as the one command asks it, whose ports the installer is to choose."""
+        self.bootstrap({self.INSPECT: (0, "another/image")}, served=True)  # refused
+        shutil.rmtree(self.server / "gestion")
+        room = (0, f"Avail\n{10**12}\n")
+        return {
+            self.INSPECT: (1, ""),
+            self.VOLUME: (1, ""),
+            "df --output=avail -B 1 /var/lib/docker": room,
+            "df --output=avail -B 1 /var/lib": room,
+            **dict.fromkeys(self.CHOOSING, (0, "")),
+            self.PORTS: (0, ""),
+        }
+
+    def test_the_ports_are_chosen_with_nothing_of_the_suite_up_and_the_calls_get_theirs(
+        self,
+    ):
+        image = f" {self.IMAGE}:{self.CHANNEL}"
+        run = self.RUN.replace(image, f" --env TALK_PORT=3481{image}")
+        answers = self.choosing() | self.start_answers(run)
+        write(self.server, {"ports": "calls=3481\n"})  # what ports.py stores
+        _code, out, calls, _made = self.run_again(answers)
+        asked = self.PORTS.replace("@DIR@", str(self.server))
+        self.assertIn(run, calls, out)
+        order = [*self.CHOOSING, asked, run]
+        self.assertEqual(order, sorted(order, key=calls.index))
+
+    def test_no_container_starts_without_its_ports(self):
+        answers = self.choosing() | {self.PORTS: (1, "")}
+        code, out, calls, _made = self.run_again(answers)
+        self.assertEqual(code, 1, out)
+        self.assertIn(self.PORTS.replace("@DIR@", str(self.server)), calls)
+        self.assertFalse([c for c in calls if c.startswith("docker run")], calls)
+
     def test_an_install_the_bootstrap_cut_short_is_retaken(self):
         # the server holds this release's bundle, its volume and the wizard's state, but no mastercontainer
         answers = {
@@ -5534,6 +5575,7 @@ class BootstrapRefusals(unittest.TestCase):
                 self.VOLUME: (1, ""),
                 "df --output=avail -B 1 /var/lib/docker": room,
                 "df --output=avail -B 1 /var/lib": room,
+                self.PORTS: (0, ""),
                 **self.start_answers(self.RUN),
                 "systemctl daemon-reload": (0, ""),
                 "systemctl enable --now aps-provisionador.service": (0, ""),

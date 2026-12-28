@@ -1,0 +1,93 @@
+# SPDX-FileCopyrightText: 2026 APS Conecta
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""The ports that the installer chooses (ports.py), over real programs of this machine and a real container that hold
+the usual ones. Each test's usual ports are its own, for the real ones may be anybody's here."""
+
+import re
+import socket
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import ports
+
+TCP, UDP = socket.SOCK_STREAM, socket.SOCK_DGRAM
+IPV4, IPV6 = (socket.AF_INET, "0.0.0.0"), (socket.AF_INET6, "::")
+DOCKERFILE = HERE.parents[1] / "Containers/mastercontainer/Dockerfile"
+
+
+class Choice(unittest.TestCase):
+    def setUp(self):
+        folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.enterContext(mock.patch.object(ports, "FILE", folder / "aps/ports"))
+
+    def program(self, kind, where=IPV4, port=0):
+        """A program that has that port, or one that nothing has, for that kind of traffic alone; it returns the port."""
+        family, address = where
+        held = self.enterContext(socket.socket(family, kind))
+        if family == socket.AF_INET6:
+            held.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 1)
+        held.bind((address, port))
+        return held.getsockname()[1]
+
+    def unused(self):
+        with socket.socket(socket.AF_INET, TCP) as held:
+            held.bind(("0.0.0.0", 0))
+            return held.getsockname()[1]
+
+    def choose(self, **usual):
+        """What the installer stores with those usual ports."""
+        with mock.patch.dict(ports.USUAL, usual):
+            ports.choose()
+        return ports.stored()
+
+    def test_a_usual_port_that_nothing_has_is_taken(self):
+        calls = self.unused()
+        self.assertEqual(self.choose(calls=calls)["calls"], calls)
+
+    def test_a_port_taken_for_one_kind_of_traffic_alone_is_taken_for_the_calls(self):
+        for kind in (TCP, UDP):
+            for where in (IPV4, IPV6, (socket.AF_INET, "127.0.0.1")):
+                with self.subTest(kind=kind, where=where):
+                    ports.FILE.unlink(missing_ok=True)
+                    calls = self.program(kind, where)
+                    chosen = self.choose(calls=calls)["calls"]
+                    self.assertGreater(chosen, calls)
+                    # each kind of traffic can have it, on both kinds of address
+                    for free, there in ((TCP, IPV4), (UDP, IPV4), (TCP, IPV6)):
+                        self.program(free, there, chosen)
+
+    def test_a_port_that_a_container_publishes_is_taken(self):
+        image = re.search(r"(?m)^FROM (caddy:\S+) AS caddy$", DOCKERFILE.read_text())[1]
+        run = ("docker", "run", "--detach", "--rm", "--memory", "64m")
+        run += ("--cpu-shares", "64", "--publish", "0.0.0.0::9/udp")
+        said = subprocess.run(
+            [*run, image, "sleep", "120"], capture_output=True, check=True, text=True
+        )
+        container = said.stdout.strip()
+        remove = ["docker", "rm", "--force", container]
+        self.addCleanup(subprocess.run, remove, stdout=subprocess.DEVNULL, check=True)
+        shown = subprocess.run(
+            ["docker", "port", container], capture_output=True, check=True, text=True
+        )
+        calls = int(shown.stdout.split(":")[-1])
+        self.assertGreater(self.choose(calls=calls)["calls"], calls)
+
+    def test_the_command_run_again_keeps_the_stored_port(self):
+        calls = self.program(UDP)
+        chosen = self.choose(calls=calls)
+        self.assertEqual(self.choose(calls=self.unused()), chosen)
+
+    def test_a_stored_port_that_another_program_took_since_gives_way(self):
+        calls = self.choose(calls=self.unused())["calls"]
+        self.program(TCP, port=calls)
+        self.assertGreater(self.choose(calls=calls)["calls"], calls)
+
+
+if __name__ == "__main__":
+    unittest.main()
