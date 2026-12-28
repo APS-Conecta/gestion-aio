@@ -97,7 +97,8 @@ class Unpaused:
         self.thread.start()
 
     def one(self, began):
-        self.answers.append((began, time.time(), self.ask()))
+        got = self.ask()
+        self.answers.append((began, time.time(), got))
 
     def run(self):
         while not self.over.is_set():
