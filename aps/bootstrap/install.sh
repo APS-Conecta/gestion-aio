@@ -9,15 +9,12 @@
 # refuses to run. Order: check the host without changing it; verify the bundle's checksum; install
 # Docker Engine when missing; unpack the bundle; start the mastercontainer as upstream's readme does,
 # from the digest the bundle names; start the Provisionador and print the
-# one-time link. A rerun once this release's mastercontainer exists changes nothing else: it restores the
-# bundle when its folder is gone, makes sure the Provisionador runs and prints a fresh link to
-# the same wizard state; once the wizard closed at «Listo», the Provisionador stays stopped and the rerun
-# prints the suite's address instead. A server that holds an older release of ours is upgraded to this
-# release: the bundle and the mastercontainer move to it, the suite stops and every install step but the
-# people's runs again, and the reopened wizard shows its progress as at the install. A newer release of
-# ours, another AIO installation's mastercontainer, or the configuration volume one left behind without a
-# bundle of ours, is refused before anything changes. An upgrade the bootstrap cut short, its bundle unpacked
-# but its last step not done or its mastercontainer gone, is retaken where it stood.
+# one-time link. A rerun before «Listo» goes on with that wizard, in this release when the install began with an older
+# one, and prints a fresh link. After «Listo» updates are automatic: a rerun with a newer release starts AIO's normal update at
+# once, the same one a night makes, and one with the same release or an older one prints the suite's address and the
+# version it runs. A mastercontainer a power cut left the server without is started again first. Another AIO
+# installation's mastercontainer, or the configuration volume one left behind without a bundle of ours, is refused
+# before anything changes.
 # With `liberar` (… | sudo bash -s -- liberar) it only runs the installed server's `sudo aps-conecta liberar`, which frees
 # the centre's name.
 # At a terminal, on a server with the suite, a build that offers the uninstall asks first «Actualizar / Desinstalar /
@@ -69,10 +66,12 @@ MIN_BACKUP_GB=5
 
 REPO_URL=https://github.com/APS-Conecta/gestion-aio
 INSTALL_DIR=/opt/aps-conecta/gestion
-UPGRADING="$INSTALL_DIR/upgrading"  # there from an upgrade's unpacked bundle until its last step is done
+STATE=/var/lib/aps-conecta/provisionador/state.json  # the wizard's state
 RECORD=/var/lib/aps-conecta/installed  # what this installer added to the server (CONTEXT.md, «Installed record»)
 PAGE=/run/aps-uninstall  # the uninstall's page, while it is open (aps/uninstall/open.sh)
+HALF_WAY=/var/lib/aps-uninstall  # an uninstall that is half way, with its own copy of its code (aps/uninstall/memory.py)
 MASTERCONTAINER=ghcr.io/aps-conecta/gestion-mastercontainer
+INSTALLED=""  # the release the server runs
 WORK_DIR=""
 
 die() { printf '\nError: %s\n' "$*" >&2; exit 1; }
@@ -115,7 +114,17 @@ apt_install() { # <command> <package>...
 
 # Whether a release of ours was installed here, or began to be: its bundle or its wizard's state is there.
 held_a_release() {
-  [ -f "$INSTALL_DIR/VERSION" ] || [ -f /var/lib/aps-conecta/provisionador/state.json ]
+  [ -f "$INSTALL_DIR/VERSION" ] || [ -f "$STATE" ]
+}
+
+# Whether the suite is installed: the wizard closed at «Listo», or did once, before a release that ran it again at an
+# upgrade (up to v1.4.0), whose cut upgrade AIO's update carries on.
+reached_listo() { grep -qsE '"closed": true|"upgrade": "' "$STATE"; }
+
+# Whether the first release is later than the second. A test build is later than every release.
+later() {
+  [ "$1" != "$2" ] \
+    && [ "$(printf '%s\n' "$1" "$2" | sed 's/^v0\.0\.0-/v9999-/' | sort -V | tail -n 1)" = "${1/#v0.0.0-/v9999-}" ]
 }
 
 has_terminal() { { : < /dev/tty > /dev/tty; } 2>/dev/null; }
@@ -123,9 +132,8 @@ has_terminal() { { : < /dev/tty > /dev/tty; } 2>/dev/null; }
 # At the terminal, as the script itself comes on the standard input: it returns to update, and leaves on «Salir» and when
 # the terminal goes.
 menu() { # <the mastercontainer's image, or empty>
-  local installed answer
-  installed="$(cat "$INSTALL_DIR/VERSION" 2>/dev/null || true)"
-  printf '\n%s\n\n' "APS Conecta Gestión ${installed:+$installed }está instalada en este servidor." \
+  local answer
+  printf '\n%s\n\n' "APS Conecta Gestión ${INSTALLED:+$INSTALLED }está instalada en este servidor." \
     > /dev/tty
   printf '  %s\n' "1  Actualizar" "2  Desinstalar" "3  Salir" > /dev/tty
   while :; do
@@ -185,27 +193,6 @@ check_host() {
   exit 1
 }
 
-# A rerun goes on only with this release's own mastercontainer. The mastercontainer runs under its channel, so the
-# bundle's VERSION names the release the server holds. A server that holds an older release of ours is upgraded to this
-# one (upgrade_server); one that holds a newer release, or another AIO installation, is not touched.
-handle_mastercontainer() {
-  local image=$1 installed
-  case "$image" in
-    "$MASTERCONTAINER":*)
-      installed="$(cat "$INSTALL_DIR/VERSION" 2>/dev/null || true)"
-      if [ "$installed" = "$RELEASE_TAG" ]; then
-        [ ! -e "$UPGRADING" ] || upgrade_server ""
-      elif [ "$installed" != "$(printf '%s\n' "$installed" "$RELEASE_TAG" | sort -V | tail -n 1)" ]; then
-        upgrade_server "$installed"
-      else
-        die "este servidor ya tiene APS Conecta Gestión $installed, una versión más nueva que $RELEASE_TAG. Usa el instalador de la versión vigente:
-  curl -fsSL $REPO_URL/releases/latest/download/install.sh | sudo bash
-No se modificó nada."
-      fi ;;
-    *) die "este servidor ya tiene otra instalación de Nextcloud All-in-One (imagen $image), que el instalador no toca. Elimínala, o usa otro servidor, antes de volver a ejecutar el instalador. No se modificó nada." ;;
-  esac
-}
-
 fetch_and_verify() {
   local url="${GESTION_DOWNLOAD_URL:-$REPO_URL/releases/download/$RELEASE_TAG}" bundle="gestion-aio-$RELEASE_TAG.tar.gz"
   WORK_DIR="$(mktemp -d)"
@@ -251,13 +238,19 @@ install_docker() {
   apt_install docker docker-ce docker-ce-cli containerd.io
 }
 
-unpack() { # [<a file the bundle's folder carries from the moment it is in place>]
+unpack() {
   rm -rf "$INSTALL_DIR.new"
   mkdir -p "$INSTALL_DIR.new"
   tar -xzf "$WORK_DIR/gestion-aio-$RELEASE_TAG.tar.gz" -C "$INSTALL_DIR.new"
-  [ -z "${1:-}" ] || touch "$INSTALL_DIR.new/$1"
   rm -rf "$INSTALL_DIR"
   mv "$INSTALL_DIR.new" "$INSTALL_DIR"
+}
+
+# This release's bundle, unless the server holds it.
+get_bundle() {
+  [ "$(cat "$INSTALL_DIR/VERSION" 2>/dev/null || true)" != "$RELEASE_TAG" ] || return 0
+  fetch_and_verify
+  unpack
 }
 
 # The mastercontainer starts through the unpacked bundle's start (bootstrap/mastercontainer.sh), which the Provisionador
@@ -267,55 +260,71 @@ start_mastercontainer() {
   say "APS Conecta Gestión $RELEASE_TAG está en marcha."
 }
 
-# The upgrade replaces the mastercontainer and stops the suite, so it begins only while nobody else stops or starts it,
-# and nobody else can (Containers/mastercontainer/suite-back.sh) until this script ends or that mastercontainer goes. A
+# The rerun replaces or restarts the mastercontainer, so it begins only while nobody else stops or starts the suite, and
+# nobody else can (Containers/mastercontainer/suite-back.sh) until this script ends or that mastercontainer goes. A
 # release before that lock (up to v1.4.0) has only the night's lock file. A server on its way back to the release before
-# stays out of an upgrade whole, whichever mastercontainer a cut left it.
+# stays out of an update whole, whichever mastercontainer a cut left it.
 take_suite() {
-  local volume said again="vuelve a ejecutar el instalador. No se modificó nada."
-  volume="$(docker volume inspect -f '{{.Mountpoint}}' nextcloud_aio_mastercontainer 2>/dev/null || true)"
-  [ ! -f "$volume/release-before/going-back" ] \
+  local said again="vuelve a ejecutar el instalador. No se modificó nada."
+  AIO_DATA="$(docker volume inspect -f '{{.Mountpoint}}' nextcloud_aio_mastercontainer 2>/dev/null || true)/data"
+  [ ! -f "${AIO_DATA%/data}/release-before/going-back" ] \
     || die "este servidor está volviendo a la versión anterior. Termina primero con «sudo aps-conecta». Después, $again"
   [ -z "$(docker ps -q --filter 'name=^nextcloud-aio-(borgbackup|watchtower)$' 2>/dev/null || true)" ] \
     || die "hay una copia de seguridad, una restauración o una actualización en curso. Espera a que termine y $again"
   coproc TURN { docker exec --interactive --user www-data nextcloud-aio-mastercontainer bash -c \
     '[ ! -f /mnt/docker-aio-config/data/daily_backup_running ] \
       || { echo "Hay otra tarea en curso: la copia de seguridad y la actualización nocturnas."; exit; }
-    source /suite-back.sh && take_suite now "el instalador" && echo held && exec cat' 2>/dev/null || true
+    source /suite-back.sh && take_suite now "el instalador" || exit
+    ! update_under_way || { echo "La suite se está actualizando."; exit; }
+    echo held && exec cat' 2>/dev/null || true
     echo held  # no mastercontainer that runs, or one without the lock
     cat >/dev/null; }
   read -r said <&"${TURN[0]}"
   [ "$said" = held ] || die "$said Espera a que termine y $again"
 }
 
-# The one command's upgrade of an installed server to this release: the bundle and the mastercontainer move to it,
-# the suite stops and every install step but the people's is set to run again, and the restarted Provisionador
-# resumes the wizard by itself (provisionador.py upgrade). With no tag, an upgrade or install the bootstrap cut
-# short — its bundle unpacked, but $UPGRADING still there or its mastercontainer gone — is retaken where it stood.
-upgrade_server() {
-  local installed="${1:-}"
+# An install that did not reach «Listo» goes on in this release: the bundle and the mastercontainer move to it, and the
+# Provisionador that starts next carries the wizard on.
+move_install() {
   take_suite
-  if [ -n "$installed" ]; then
-    say "Actualizando APS Conecta Gestión de $installed a $RELEASE_TAG..."
-  else
-    say "Retomando la instalación de APS Conecta Gestión $RELEASE_TAG donde quedó..."
-  fi
-  if [ "$(cat "$INSTALL_DIR/VERSION" 2>/dev/null || true)" != "$RELEASE_TAG" ]; then
-    fetch_and_verify
-    unpack "${UPGRADING##*/}"
-  fi
-  touch "$UPGRADING"
+  say "Retomando la instalación de APS Conecta Gestión $RELEASE_TAG donde quedó..."
+  get_bundle
   start_mastercontainer keep
-  need_provisionador_tools
   systemctl stop aps-provisionador.service >/dev/null 2>&1 || true  # this release's code must be the one that resumes
-  python3 "$INSTALL_DIR/provisionador/provisionador.py" upgrade \
-    || die "no se pudo preparar la actualización de la suite. Revisa el mensaje anterior y vuelve a ejecutar el instalador."
-  rm "$UPGRADING"
-  say "La suite se actualiza a $RELEASE_TAG. Abre el enlace para ver su progreso; las personas quedan como están."
+}
+
+# AIO's normal update, at once: the night's lock file has the mastercontainer's nightly job start a night as soon as it
+# starts (Containers/mastercontainer/cron.sh): the backup, the update and the suite's start. The file is made while this
+# script has the suite and only that night removes it, so nobody else gets in between, and a power cut leaves the night to
+# the server's next start. A night a cut left half way keeps its own file, which says how far it went. A mastercontainer
+# up to v1.4.0 runs under its release and follows no channel, so this release's takes its place; so it does when the cut
+# left none.
+update_suite() { # <the mastercontainer's image, or empty>
+  local night made="" automatic=yes
+  take_suite
+  night="$AIO_DATA/daily_backup_running"
+  { [ -s "$AIO_DATA/daily_backup_time" ] \
+      && [ "$(sed -n 2p "$AIO_DATA/daily_backup_time")" != automaticUpdatesAreNotEnabled ]; } || automatic=no
+  [ -z "$1" ] || [ "$automatic" = yes ] \
+    || die "las actualizaciones automáticas de este servidor están pausadas, o su copia de seguridad diaria está apagada. Quita la pausa en «Administración de la suite» y vuelve a ejecutar el instalador. No se modificó nada."
+  get_bundle
+  systemctl stop aps-provisionador.service >/dev/null 2>&1 || true
+  if [ "$automatic" = yes ] && [ ! -e "$night" ]; then
+    made="$night"
+    touch "$night"
+    chown --reference="$AIO_DATA" "$night"
+  fi
+  ( case "$1" in
+      "" | "$MASTERCONTAINER":v*) start_mastercontainer keep ;;
+      *) docker restart nextcloud-aio-mastercontainer >/dev/null \
+          || die "no se pudo reiniciar el contenedor maestro. Revisa el mensaje anterior y vuelve a ejecutar el instalador." ;;
+    esac ) || { [ -z "$made" ] || rm -f "$made"; exit 1; }
+  [ "$automatic" = no ] \
+    || say "Comenzó la actualización de APS Conecta Gestión${INSTALLED:+ $INSTALLED} a la versión vigente: primero se hace la copia de seguridad, y la suite vuelve sola cuando termina. Mientras tanto no estará disponible. Si la versión de este instalador se publicó hace menos de un día, puede llegar recién en una actualización nocturna siguiente."
 }
 
 # The Provisionador is a systemd service on the host, with the host's Python: no third image of ours.
-# What the Provisionador needs on the host, installed when missing (the one command's install and its upgrade).
+# What the Provisionador needs on the host, installed when missing.
 need_provisionador_tools() {
   local missing=() c
   for c in python3 openssl qrencode; do command -v "$c" >/dev/null 2>&1 || missing+=("$c"); done
@@ -396,6 +405,12 @@ print_link() {
   python3 "$INSTALL_DIR/provisionador/provisionador.py" link
 }
 
+# What a rerun on an installed server says.
+print_installed() {
+  print_link
+  say "Versión instalada: ${INSTALLED:-$RELEASE_TAG}. Las actualizaciones son automáticas."
+}
+
 main() {
   local image="" volume=no
   [ "$(id -u)" -eq 0 ] \
@@ -407,6 +422,10 @@ main() {
   if [ -e "$PAGE/removing" ] || { [ "${1:-}" = desinstalar ] && [ -e "$PAGE/uninstall/open.sh" ]; }; then
     exec bash "$PAGE/uninstall/open.sh"
   fi
+  # one that was cut goes on too; «Listo» open is one that is done, and the suite may be installed anew
+  if [ -d "$HALF_WAY" ] && { [ ! -e "$HALF_WAY/last" ] || [ ! -e "$PAGE" ]; }; then
+    exec bash "$HALF_WAY/uninstall/open.sh"
+  fi
   if [ "${1:-}" = liberar ]; then
     [ -f "$INSTALL_DIR/command/launcher.sh" ] \
       || die "este servidor no tiene APS Conecta Gestión, o tiene una versión que todavía no libera su nombre. Si la tiene, actualízala primero:
@@ -415,24 +434,46 @@ No se modificó nada."
     exec bash "$INSTALL_DIR/command/launcher.sh" liberar
   fi
   if command -v docker >/dev/null 2>&1; then
-    image="$(docker container inspect -f '{{.Config.Image}}' nextcloud-aio-mastercontainer 2>/dev/null || true)"
+    # its image names the release it runs: a night updates the server and leaves the bundle as it was
+    read -r image INSTALLED <<< "$(docker container inspect \
+      -f '{{.Config.Image}} {{index .Config.Labels "org.opencontainers.image.version"}}' nextcloud-aio-mastercontainer 2>/dev/null || true)"
     if [ -z "$image" ] && held_a_release \
-        && docker volume inspect nextcloud_aio_mastercontainer >/dev/null 2>&1; then volume=yes; fi
+        && docker volume inspect nextcloud_aio_mastercontainer >/dev/null 2>&1; then
+      volume=yes
+      INSTALLED="$(docker image inspect -f '{{index .Config.Labels "org.opencontainers.image.version"}}' "$MASTERCONTAINER:stable" 2>/dev/null || true)"
+    fi
   fi
+  [ -n "$INSTALLED" ] || INSTALLED="$(cat "$INSTALL_DIR/VERSION" 2>/dev/null || true)"
   if [ "${1:-}" = desinstalar ]; then uninstall "$image"; fi
   if [ "$UNINSTALL" = yes ] && { [[ "$image" == "$MASTERCONTAINER":* ]] || { [ -z "$image" ] && held_a_release; }; } \
       && has_terminal; then menu "$image"; fi
-  if [ -n "$image" ]; then
-    handle_mastercontainer "$image"
-    if [ ! -f "$INSTALL_DIR/provisionador/provisionador.py" ]; then
+  case "$image" in
+    "" | "$MASTERCONTAINER":*) ;;
+    *) die "este servidor ya tiene otra instalación de Nextcloud All-in-One (imagen $image), que el instalador no toca. Elimínala, o usa otro servidor, antes de volver a ejecutar el instalador. No se modificó nada." ;;
+  esac
+  if [ -n "$image" ] || [ "$volume" = yes ]; then
+    if later "${INSTALLED:-$RELEASE_TAG}" "$RELEASE_TAG"; then
+      if [ -z "$image" ] || [ ! -f "$INSTALL_DIR/provisionador/provisionador.py" ]; then
+        die "este servidor tiene APS Conecta Gestión $INSTALLED, una versión más nueva que $RELEASE_TAG. Usa el instalador de la versión vigente:
+  curl -fsSL $REPO_URL/releases/latest/download/install.sh | sudo bash
+No se modificó nada."
+      fi
+      if reached_listo; then print_installed; else print_link; fi
+      return
+    fi
+    if [ -z "$image" ] || [ "$INSTALLED" != "$RELEASE_TAG" ]; then
+      if reached_listo; then
+        update_suite "$image"
+        enable_model_check
+        install_command
+        print_link
+        return
+      fi
+      move_install
+    elif [ ! -f "$INSTALL_DIR/provisionador/provisionador.py" ]; then
       fetch_and_verify
       unpack
     fi
-  elif [ "$volume" = yes ]; then
-    # this release's bundle is here, or its wizard's state is (the bundle may have been lost mid-upgrade), but its
-    # mastercontainer is gone: an upgrade or install the bootstrap cut short, whose configuration volume stays.
-    # It is retaken, not refused as another installation's.
-    upgrade_server ""
   else
     check_host
     fetch_and_verify
@@ -449,7 +490,7 @@ No se modificó nada."
   remove_timers
   enable_model_check
   install_command
-  print_link
+  if reached_listo; then print_installed; else print_link; fi
 }
 
 main "$@"

@@ -271,12 +271,8 @@ OLLAMA_URL = (
 )
 OLLAMA_API = OLLAMA_URL + "api/"  # Ollama's own API
 SPEECH = "nextcloud-aio-speech"  # the Speech model's container, as community-containers/speech names it
-SPEECH_URL = f"http://{SPEECH}:8000/"  # the Speech model, as Nextcloud reaches it inside the suite
 IA_READER = "nextcloud-aio-reader"  # the reader's containers, as community-containers/reader names them: the one
 IA_READER_PARSER = "nextcloud-aio-reader-parser"  # that answers, and the one that opens the files, without a network
-IA_READER_URL = (
-    f"http://{IA_READER}:8000/"  # the reader, as Nextcloud reaches it inside the suite
-)
 OLLAMA_FAILED = "«IA» no pudo {}. Presiona «Reintentar»; si vuelve a ocurrir, contacta a APS Conecta."
 ANSWER_WAIT = 10 * 60  # seconds a model may take to load and give its first word
 
@@ -439,6 +435,10 @@ class Unreachable(Exception):
 
     def __init__(self, message=UNREACHABLE):
         super().__init__(message)
+
+
+class Unanswered(Unreachable):
+    """The name service was asked, and nothing tells whether it did it."""
 
 
 class RemoteRefusal(Unreachable):
@@ -943,8 +943,9 @@ class Suite:
 
     def call(self, path, body, headers=()):
         """The name service's JSON answer. A name in use is Taken; a credential it does not know is Stale; the claim
-        limits, any other refusal, a server error or a network failure is Unreachable with its Spanish message. Refusals
-        are logged, never a credential."""
+        limits, any other refusal or a network failure is Unreachable with its Spanish message, and Unanswered once the
+        request may have reached it: a server error or an answer that was lost. Refusals are logged, never a
+        credential."""
         request = urllib.request.Request(
             self.services["url"] + path,
             data=json.dumps(body).encode(),
@@ -969,12 +970,14 @@ class Suite:
                 raise Stale() from error
             if error.code == 429 and path == "/claim":
                 raise Unreachable(LIMITED) from error
-            raise Unreachable(
-                REFUSED.format(code=error.code) if error.code < 500 else UNREACHABLE
-            ) from error
-        except (OSError, ValueError) as error:
+            if error.code >= 500:
+                raise Unanswered() from error
+            raise Unreachable(REFUSED.format(code=error.code)) from error
+        except (OSError, ValueError, http.client.HTTPException) as error:
             print(f"name service {path}: {error}", file=sys.stderr)
-            raise Unreachable() from error
+            # urllib wraps what fails until the request is sent
+            sent = not isinstance(error, urllib.error.URLError)
+            raise (Unanswered if sent else Unreachable)() from error
 
     def stored(self):
         try:
@@ -1095,13 +1098,14 @@ class Suite:
     def mastercontainer(self, *command, stdin="", timeout=120):
         return self.execute(MASTERCONTAINER, command, stdin, timeout=timeout)
 
-    def occ(self, *args, stdin=""):
-        """What Nextcloud's command line printed."""
+    def occ(self, *args, stdin="", timeout=120):
+        """What Nextcloud's command line printed, within `timeout` seconds."""
         return self.execute(
             NEXTCLOUD,
             ("sh", "-c", OCC, "sh", *args),
             stdin,
             OCC_FAILED.format(" ".join(args)),
+            timeout=timeout,
         )
 
     def notify(self, subject, message):
@@ -1626,12 +1630,6 @@ class Suite:
             ANSWER_WAIT,
         )
 
-    def remove_model(self, model):
-        """A model Ollama holds, deleted from its volume."""
-        self._ask_ollama(
-            "DELETE", "delete", {"model": model}, f"quitar el modelo {model}"
-        )
-
     def pull(self, model, progress):
         """Ollama pulls the model's tag, with no time limit; `progress` hears the bytes held so far, every
         layer's, and a pull that ends short of success is Unreachable. It resumes a pull cut short."""
@@ -1655,22 +1653,6 @@ class Suite:
             raise Unreachable(DOWN[NEXTCLOUD]) from error
         if run.returncode or not done:
             raise Unreachable(OLLAMA_FAILED.format(f"descargar el modelo {model}"))
-
-    def derive(self, model, threads):
-        """Ollama builds the model the connector answers with, from the release's pin with this many threads: its
-        weights, already held at the pin's digest, under a tag of this server alone, so the engine's runner — which
-        counts every CPU it can see unless the model says how many — runs with as many threads as the CPUs the
-        suite may run on."""
-        self._ask_ollama(
-            "POST",
-            "create",
-            {
-                "model": threaded(model),
-                "from": model,
-                "parameters": {"num_thread": threads},
-            },
-            f"crear el modelo {threaded(model)}",
-        )
 
     def switch(self, components):
         """Turn the given optional containers on and every other one off, with AIO's optional-containers form
@@ -2277,7 +2259,6 @@ class FakeSuite:
         self.pull_bytes = (10**8, 2 * 10**9, 9 * 10**9)  # held as a pull goes
         self.model_needs = {}  # the memory each model needs, in GiB, by its tag
         self.mute = set()  # the models Ollama holds that give no answer
-        self.derives = []  # each model Ollama was asked to build from the pin, in turn: (its tag, its threads)
         self.switched = (
             None  # the optional containers AIO was set to run; every other one is off
         )
@@ -2312,7 +2293,7 @@ class FakeSuite:
             self.BACKUP_PASSWORD
         )  # its encryption password, which AIO made, or None
         self.starts = 0  # how often AIO's start button was pressed
-        self.stops = 0  # how often the suite's containers were stopped, as the upgrade stops them
+        self.stops = 0  # how often the suite's containers were stopped
         self.stopped = False  # whether they are down since a stop: until AIO's start, Nextcloud and the proxy with them
         self.states = {}  # what AIO reports per container id: (AIO's name, state: stopped, starting or running)
         self.release = (
@@ -2485,6 +2466,43 @@ class FakeSuite:
         self._outage_guard("nextcloud")
         self.notified.append((subject, message))
 
+    def _ia_step(self):
+        """The suite app's «IA» step, as its own tests hold it (aps/suite/seam/test_local_ai.py): the pick, the Model
+        in use or the preselected one, the first the server can run."""
+        self._ollama_answers()
+        handed = json.loads(self.apps["aps_suite"]["ia"])
+        connector, ia = self.apps["integration_openai"], self.apps["ia"]
+        used = connector.get("default_completion_model_id", "").removesuffix("-aps")
+        carried = Path(__file__).with_name("model.json").read_text(encoding="utf-8")
+        listed = {model["model"]: model for model in json.loads(carried)}
+
+        def runs(tag):
+            if tag not in listed and tag not in self.pulled:
+                return False
+            need = listed.get(tag, {}).get("memory_gib") or self.model_needs[tag]
+            room = handed["room_in_use" if tag == used else "room"]
+            on_card = need <= handed["gpu_room"] and self.placed != "none"
+            in_memory = need <= room and not listed.get(tag, {}).get("gpu_only")
+            return in_memory or on_card
+
+        wanted = (handed["model"] or used, used)
+        model = next((tag for tag in wanted if tag and runs(tag)), next(iter(listed)))
+        if model not in self.pulled:
+            self.pull(model, lambda held: None)
+        self.pulled[threaded(model)] = "sha256:" + "f" * 64
+        connector |= {
+            "url": OLLAMA_URL + "v1",
+            "default_completion_model_id": threaded(model),
+        }
+        on = handed["embeddings"]
+        ia |= {
+            "engine_url": OLLAMA_URL,
+            "embeddings": {"url": OLLAMA_URL, "model": "bge-m3:567m"} if on else [],
+        }
+        if self.backup and self.backup[1]:
+            ia["backup_time"] = self.backup[1]
+        self.apps["aps_suite"]["ia"] = json.dumps(handed | {"model": ""})
+
     def _ollama_answers(self):
         self._outage_guard("nextcloud")
         if self.states.get(OLLAMA, (None, None))[1] != "running":
@@ -2509,10 +2527,6 @@ class FakeSuite:
             raise Unreachable(OLLAMA_FAILED.format(f"cargar el modelo {model}"))
         return "none" if self.ollama["gpu"] in (None, "nvidia-unready") else self.placed
 
-    def remove_model(self, model):
-        self._ollama_answers()
-        del self.pulled[model]
-
     def pull(self, model, progress):
         self._ollama_answers()
         if self.pull_failures:
@@ -2522,13 +2536,6 @@ class FakeSuite:
             progress(held)
         self.pulls.append(model)
         self.pulled[model] = self.registry[model]
-
-    def derive(self, model, threads):
-        self._ollama_answers()
-        self.derives.append((model, threads))
-        # A digest that varies with the thread count, so the fake's held models tell the built tag apart from the
-        # pin's; no assertion reads it — the pin's own digest is the one the checks compare.
-        self.pulled[threaded(model)] = f"sha256:{threads:064x}"
 
     def switch(self, components):
         self._signed_in()
@@ -2654,7 +2661,7 @@ class FakeSuite:
         self.states = {id_: (name, "running") for id_, (name, _) in self.states.items()}
 
     def stop(self):
-        """The suite's containers stop, as the upgrade's cron script stops them; AIO's page lets its forms be posted
+        """The suite's containers stop; AIO's page lets its forms be posted
         again once they do not run."""
         self._outage_guard()
         self.stops += 1
@@ -2668,7 +2675,7 @@ class FakeSuite:
             for id_, (name, state) in self.states.items()
         ]
 
-    def occ(self, *args, stdin=""):
+    def occ(self, *args, stdin="", timeout=120):
         """Nextcloud's command line for the commands the install steps run: settings in, settings out, apps on, the
         teams' groups and folders, and the people's accounts."""
         self._outage_guard("nextcloud")
@@ -2681,8 +2688,8 @@ class FakeSuite:
             return json.dumps({"system": self.system, "apps": self.apps})
         if args == ("config:app:get", "aps_suite", "failed", "--default-value=[]"):
             return json.dumps(self.failed_now + self.failed_steps)
-        if args == ("config:app:get", "aps_suite", "teams", "--default-value=null"):
-            return self.apps.get("aps_suite", {}).get("teams", "null")
+        if args[:2] == ("config:app:get", "aps_suite"):
+            return self.apps.get("aps_suite", {}).get(args[2], "null")
         if args == ("config:import",):
             settings = json.loads(stdin)
             self.system.update(settings.get("system", {}))
@@ -2693,6 +2700,9 @@ class FakeSuite:
             self.apps.setdefault(args[1], {})[args[2]] = args[3].removeprefix(
                 "--value="
             )
+            return ""
+        if args == ("aps_suite:steps", "0021-ia"):
+            self._ia_step()
             return ""
         if args == ("aps_suite:steps",):
             if "steps" in self.down:

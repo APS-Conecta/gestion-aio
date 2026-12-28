@@ -71,17 +71,14 @@ def answers(context):
             },
             ensure_ascii=False,
         ),
-        # A server reaches «Listo», which an upgrade starts from and a copy is made after, only with its first index
-        # built; the copy holds the index.
-        **({"search_index": "built"} if context.upgrade or context.restored else {}),
-        # Only an upgraded server holds the apps AIO's own start added; a restored one keeps those its copy brought.
-        **({"startup_apps": "remove"} if context.upgrade else {}),
+        # A server reaches «Listo», which a copy is made after, only with its first index built; the copy holds it.
+        **({"search_index": "built"} if context.restored else {}),
     }
 
 
 def run(context):
     suite = context.suite
-    if context.restored and not context.upgrade:
+    if context.restored:
         # «Equipos» did not ask for them: the copy brought them, as this step of the old server wrote them, or, from a
         # release without the Suite app, by their folders alone.
         held = json.loads(
@@ -101,7 +98,7 @@ def run(context):
             ],
             apps.enabled(suite) & apps.OPTIONAL,
         )
-    # Empty, for an upgraded or a restored server already holds the calendar's link: the welcome step then waits for
+    # Empty, for a restored server already holds the calendar's link: the welcome step then waits for
     # suite_steps_again, whose line in the wizard says why «Inicio» failed.
     return hand_over(context, efemerides="")
 

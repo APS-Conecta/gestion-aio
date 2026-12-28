@@ -37,8 +37,13 @@ HELPERS = {  # AIO runs them for a while: stopped is how they are
     suite.BORGBACKUP: "Hay una copia de seguridad o una restauración en curso.",
     "nextcloud-aio-watchtower": "Hay una actualización en curso.",
     "nextcloud-aio-domaincheck": "",
+    "aps-conecta-command": "El comando «sudo aps-conecta» se está ejecutando en este servidor.",
+    "aps-conecta-returning": "Este servidor está volviendo a la versión anterior.",
 }
 NIGHT = "Están en curso la copia de seguridad y la actualización nocturnas."
+# In the mastercontainer: the night's script runs, or its cron, which starts it again after a cut, has not started yet.
+NIGHT_RUNS = "pgrep -f '/[d]aily-backup.sh' || ! pgrep -f '/[c]ron.sh'"
+LATER = "Vuelve a intentarlo cuando termine."
 
 
 def said(*command):
@@ -73,6 +78,8 @@ def works(name):
 
 def why_down():
     """What keeps the suite from answering, as far as its containers show."""
+    if (aio_data().parent / "release-before/going-back").exists():  # go-back.sh
+        return "La vuelta a la versión anterior quedó a medias"
     shown = "{{.Names}} {{.State}} {{.Status}}"
     named = ("--filter", "name=^nextcloud-aio-", "--format", shown)
     try:
@@ -86,6 +93,8 @@ def why_down():
         if name not in HELPERS
         and (not state.startswith("running ") or "(unhealthy)" in state)
     ]
+    if states and suite.MASTERCONTAINER not in states:
+        return "Falta el contenedor maestro"
     if "database" in down:
         return "La base de datos no está en marcha"
     if down:
@@ -102,10 +111,10 @@ def aio_data():
 
 def turn(who, then):
     """The mastercontainer's script that takes the suite's turn (Containers/mastercontainer/suite-back.sh) as `who`, does
-    `then` and, as it ends, gives it back; or prints who has it. The night's lock file is there before the night takes
-    its turn."""
+    `then` and, as it ends, gives it back; or prints who has it. The mark of a return to the release before that was cut
+    does not keep it: one that runs has its own container (HELPERS)."""
     return f"""source /suite-back.sh
-[ ! -f {suite.AIO_DATA}/daily_backup_running ] || {{ busy_with "$NIGHTLY"; exit 0; }}
+COMMAND_GOES_BACK=yes
 take_suite now '{who}' || exit 0
 {then}"""
 
@@ -116,12 +125,23 @@ def ask_turn():
     return suite.Suite.execute(suite.MASTERCONTAINER, ask, timeout=SECONDS).strip()
 
 
+def night():
+    """Whether the night runs. Its mark is there before it takes the suite's turn, and stays when the night breaks."""
+    asked = ("docker", "exec", suite.MASTERCONTAINER, "sh", "-c", NIGHT_RUNS)
+    mark = aio_data() / "daily_backup_running"
+    return mark.exists() and known(said, *asked) is not None
+
+
 def task(wizard):
     """The task that has the suite now, in a sentence; empty without one, None when nothing tells."""
-    steps = (wizard or {}).get("install", {}).get("steps", {}).values()
-    if any(step["status"] == "running" for step in steps) and known(
+    held = wizard or {}
+    steps = held.get("install", {}).get("steps", {}).values()
+    restores = held.get("restore", {}).get("status") == "running"
+    if (restores or any(step["status"] == "running" for step in steps)) and known(
         said, "systemctl", "is-active", "aps-provisionador.service"
     ):
+        if restores:
+            return "La restauración de una copia está en curso."
         return "La instalación está en curso."
     running = said("docker", "ps", "--format", "{{.Names}}").split()
     nothing = ""
@@ -129,10 +149,9 @@ def task(wizard):
         turn = known(ask_turn) or ""
         if turn and turn != "free":
             return turn
-        if not turn:
-            if (aio_data() / "daily_backup_running").exists():
-                return NIGHT
-            nothing = None
+        if night():
+            return NIGHT
+        nothing = "" if turn else None
     return next((HELPERS[name] for name in running if HELPERS.get(name)), nothing)
 
 
@@ -195,7 +214,8 @@ def zone(settings):
 
 
 def facts():
-    """The page's rows and whether the suite is broken: it does not answer, and no task explains it."""
+    """The page's rows and whether the suite is broken: it does not answer, and no task explains it, or it has no
+    mastercontainer, which makes the backups."""
     wizard = known(read, WIZARD)
     centre, name = named(wizard)
     with ThreadPoolExecutor() as pool:
@@ -209,15 +229,17 @@ def facts():
             )
         ]
     up, busy, backup, service = (answer.result() for answer in asked)
-    broken = not up and not busy
-    if up:
+    there = known(said, "docker", "ps", "--all", "--format", "{{.Names}}")
+    whole = there is None or suite.MASTERCONTAINER in there.split()
+    broken = not busy and not (up and whole)
+    if up and not broken:
         suite_row = ("Funciona", "green")
     elif busy:
         suite_row = ("No responde", "warn", "La tarea en curso puede tenerla detenida.")
     else:
         why = known(why_down) or "No se encontró la causa"
         suite_row = (
-            "No responde",
+            "No está completa" if up else "No responde",
             "failed",
             f"{why}, así que no se puede hacer una última copia.",
         )
@@ -249,7 +271,7 @@ def facts():
             row("Dirección", name or unread or "Todavía no tiene"),
             row("La suite", *suite_row),
             row("Última copia de seguridad", *backup_row),
-            row("Tareas en curso", *tasks.get(busy, ("Hay una", "warn", busy))),
+            row("Tareas en curso", *tasks.get(busy, ("Hay una", "warn", busy, LATER))),
             row("Servicio de nombres", *services[service]),
         ],
     }

@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 # SPDX-FileCopyrightText: 2026 APS Conecta
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""The upgrade through AIO's own night (run.sh). The previous release was installed with its one command; its
-mastercontainer was recreated under a run-only channel that first named the previous release's own master digest, the
-channel moved to the candidate's, and AIO's nightly job ran (night.sh). The mastercontainer runs the candidate's image
-under that channel, and every other container runs an image the candidate pins: the bundle the one command unpacked is
-still the previous release's, so the channel alone moved the server. The server remembers the previous release and that
+"""The upgrade through AIO's own night, which the candidate's one command begins at once (run.sh). The previous release
+was installed with its one command; its mastercontainer was recreated under a run-only channel that first named the
+previous release's own master digest, the channel moved to the candidate's, and the candidate's one command had AIO's
+nightly job run (night.sh). The mastercontainer runs the candidate's image under that channel, which it would not had
+the one command started its own, and every other container runs an image the candidate pins. The server remembers the
+previous release and that
 night's backup, and has the images it ran then; it has no other image but the ones that run, each of ours with the label
 the night finds them by (#420). The staff's files, the accounts and the settings are as seed.py left them,
 allow_local_remote_servers has Nextcloud's default, the staff member signs in with their password and reads the file they
@@ -199,8 +200,8 @@ seeded = json.loads(Path(os.environ["SEEDED"]).read_text(encoding="utf-8"))
 kept = json.loads(Path(os.environ["KEPT"]).read_text(encoding="utf-8"))
 
 bundle = machine("cat /opt/aps-conecta/gestion/VERSION").strip()
-if bundle != os.environ["PREVIOUS"]:
-    sys.exit(f"the machine holds the bundle of {bundle}: the one command ran again")
+if bundle != tag:
+    sys.exit(f"the machine holds the bundle of {bundle}, not the one command's, {tag}")
 master = next(line for line in lock if line.startswith(f"{OURS}mastercontainer@"))
 docker(
     f"pull --quiet {master}"

@@ -102,6 +102,14 @@ def reboot():
     until(lambda: rebooted(before), "The machine, rebooted, with Docker,")
 
 
+def power_cut():
+    """The machine loses its power, with what it had not written yet, and starts again; its Docker, if it has one,
+    answers."""
+    before = boot_id()
+    tell_qemu(("system_reset", {}))
+    until(lambda: rebooted(before), "The machine, after its power cut, with Docker,")
+
+
 def until(answers, what):
     deadline = time.monotonic() + BACK
     while not answers():

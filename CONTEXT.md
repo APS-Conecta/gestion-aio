@@ -6,7 +6,7 @@
 # APS Conecta Gestión AIO
 
 The suite repo: a fork of Nextcloud All-in-One plus the APS layer (bootstrap, Provisionador, suite port,
-install steps, Suite manifest).
+install steps, Pin file).
 
 ## Language
 
@@ -64,12 +64,11 @@ JSON; `timezone`; the «Centro» answers `centre_code` (the DEIS code), `centre_
 `centre_comuna_cut` (the comuna's CUT), `centre_short_name`, `centre_name`, `centre_comuna` and `centre_health_service`;
 `address`, the Dirección; `teams`, the teams declared on «Equipos», each with its Team group's id and its jefatura's
 name, as JSON; `menu_color`, the brand's dark violet; `theming`, the suite's name, address and motto as Nextcloud's
-theming takes them, as JSON; at an upgrade or on a Restored server, `search_index`, `built`: the server has its first
-search index; and, at an upgrade alone, `startup_apps`, `remove`: Deck, Notes and Tasks, which AIO's own start added, go
-once (`0014-startup-apps`), while a Restored server keeps those its copy brought. The wizard runs the steps twice, and
-hands over the last two answers once «IA» and the calendar are there: `efemerides`, the public link of «Efemérides
-Salud», and `intranet_grants`, the groups an earlier release's record says it gave the Intranet, as JSON. The first of
-the two runs hands `efemerides` over empty, so the welcome step (`0019-welcome`) waits for the second.
+theming takes them, as JSON; on a Restored server, `search_index`, `built`: the server has its first search index; and
+`ia`, as JSON, once «IA»'s engine runs: the Model picked, what this server gives «IA» — its CPUs, the memory a Model may
+take, its graphics card — and «IA»'s shared destinations; empty with «IA» off. The wizard runs the steps twice, and
+hands over the last answer once «IA» and the calendar are there: `efemerides`, the public link of «Efemérides Salud».
+The first of the two runs hands it over empty, so the welcome step (`0019-welcome`) waits for the second.
 The apps step (`0000-apps`) runs first, each time the wizard runs the steps, and enables each app of `apps`
 that is off; a start of the suite leaves off what an administrator turned off. The establishment step (`0009-establishment`) turns the «Centro» answers into Estadística's `deis_code`,
 `establishment_type` and `comuna_cut` and the `establishment` of Recursos Humanos and of Farmacia, and keeps what an
@@ -86,7 +85,9 @@ Dashboard is off until an administrator changes it. The weekly digest's step (`0
 after it, on a server with «IA»: «IA» makes its preset Bulletin, «Resumen del establecimiento», which the Jefaturas edit
 and may delete for good. The theme step (`0012-theme`) runs every time too: it sets the brand
 again, in the colours of the release's brand token file, and writes the establishment's name into the theme from its own
-setting `establishment_name`, which is `centre_short_name` until an administrator changes it. A server whose install
+setting `establishment_name`, which is `centre_short_name` until an administrator changes it. «IA»'s step (`0021-ia`)
+runs every time, after an update from a job once the suite is up: it sets the connector to the engine and writes the
+«IA» contract, and changes the Model only when the server can no longer run it. A server whose install
 handed over no «Centro» or no `theming` keeps the settings, the groups, the team folders and the look it holds.
 
 **Release candidate** (candidata):
@@ -105,7 +106,9 @@ release. When an Upgrade leaves the suite down, the Repair command goes back to 
 start updates every app the store offers above the installed version when it moves Nextcloud to a newer one, so the store
 gate (aps/gates/store.py) fails while the store offers the id of any app of ours
 (own, fork or «IA») above its pin in aps/pins.json. Rerunning the one command with a newer release starts the same
-update at once. An
+update at once: it makes the night's lock file while it has the suite, so no other task gets in before that update, and
+the server's next start runs one that a power cut stopped. A pause holds it back, and an equal or older release prints
+the address and the version. An
 Upgrade never deletes files, accounts, the database, volumes or backups, and keeps the settings an administrator changed
 after the install, except the Safety list, which the Suite app sets again after every update, the Intranet's declared
 grants and advanced permissions, which it gives back then too, and the search of the team folders' documents, which one
@@ -185,7 +188,8 @@ What takes the suite off a server, on a page of its own that a One-time link ope
 «Revisar», where the person types «Desinstalar», «Desinstalar» and «Listo». It has the suite as the Repair command does,
 closes it to the staff, has AIO make one last backup if the person left it chosen, releases the centre's name, sets aside
 the Kept data and only then removes the suite's things, each by its whole name, and looks at the server again for the
-report. The last backup counts only when that very run of AIO's backup container ended well. When it does not, or when the
+report. The last backup has no time limit, but the person may stop one that hangs, and it counts only when that very run
+of AIO's backup container ended well. When it does not, or when the
 name service does not release the name, the uninstall is paused, with the suite closed, until the person tries again,
 cancels or goes on without it; without the release, the Dirección stays claimed until APS Conecta frees it. A stop before the name is released, or before the first removal when it is not, puts
 everything back; from then on what fails is named in the report and the rest goes on, but nothing is removed unless the
@@ -193,7 +197,13 @@ Kept data is safe. The staff's files, with their database, and the backups are k
 «Qué conservar» and then by typing «Eliminar» in «Revisar», once for each; it is an ordinary deletion, not a secure wipe,
 and backups on another computer are deleted there. Each disk that the suite mounted stays connected if it holds Kept data;
 otherwise its mount and its line in `/etc/fstab` go, and it is not formatted. Once started it goes on with the page
-closed, and the same command gives another link to where it is.
+closed, and the same command gives another link to where it is. After a power cut nothing goes on by itself, and nothing
+of the suite starts with the server: the one command or the Repair command gives a link, whatever was asked of it, and
+opening it goes on from the step where it was, with the answers already given. Its memory for that, with a copy of its
+code, is in `/var/lib/aps-uninstall` until the page ends, and so is the Repair command's launcher.
+It needs nothing of the suite to answer: one that is broken, half installed or without its mastercontainer goes the same
+way, with no last backup. While the night, an update, a restore, an install step, the Repair command or a return to the
+release before runs, it refuses and names it; a mark that one of them left behind does not count.
 What the one command added goes too, as the Installed record says: Docker, if no other container, volume, network or image
 is in it, and each package that nothing else needs; the page's own go last, once it ended. ADR 0009 records why.
 _Avoid_: reset, clean-up.
@@ -203,7 +213,8 @@ What the Uninstall leaves for the centre in `aps-conecta/conservado-<date>-<cent
 it, or in `/srv` when that is the system's; on a disk where that `aps-conecta` is one of the suite's own folders, as one
 mounted at `/opt` or `/var/lib`, it is in `aps-conecta-conservado` beside it. It holds the staff's files, a copy of the
 database, the backups, their key in a file only root reads, LEEME.txt, which says what each thing is, and the report,
-informe.txt. It is moved there, never copied, and files and backups on different disks get a folder on each. Backups on
+informe.txt. Of a database that gives no copy, the last export that AIO made is kept, by its date, and the database's
+own folder. It is moved there, never copied, and files and backups on different disks get a folder on each. Backups on
 another computer stay there, and only their key is kept here. When there are no files, database or backups to keep on
 this server, the folder is in root's home, and when everything is deleted it is `desinstalacion-<date>-<centre>` there,
 with the report alone. No installation writes there: a new one on the server only reads its backups, when the operator
@@ -281,8 +292,8 @@ restore ends, or the Provisionador starts again after one cut short, nothing of 
 A server whose wizard restored a copy before the install. AIO's own restore, repeated where AIO needs it twice, brings
 back the files, the accounts and the settings, onto the disk the operator picked for the staff's files; the centre comes
 from the copy, and its Dirección moves to this server. The teams come from the copy too: from the Suite answers or, in a
-copy made before the Suite app, from the group folders. The install then reconciles what came back, as an upgrade does,
-and gives no account a new password. The restore waits for the operator's word that the old server is off, for two
+copy made before the Suite app, from the group folders. The install then reconciles what came back, and
+gives no account a new password. The restore waits for the operator's word that the old server is off, for two
 servers must not write to the same copies. A restore that is cut leaves the copy as it was, and the wizard repeats it
 onto the same disk. A copy that a newer Suite release made is refused before anything changes, with the release to
 install first: the copy's Suite app carries its release's version, and one from before that app is not checked.
@@ -309,7 +320,7 @@ The suite's AI, an optional install step, off by default, that the operator turn
 open: one choice carries every piece. Our «ollama» community container beside Nextcloud, on the server's dedicated GPU,
 of any brand, when it has one that Ollama can use, serves the Model, and Nextcloud's OpenAI-compatible connector points at
 it, so Nextcloud's apps have a text-generation provider. The «IA» app, which reviews documents and writes Bulletins with
-the Model, installs with the same choice, which the Suite manifest no longer offers apart. Once the Model is loaded, the
+the Model, installs with the same choice. Once the Model is loaded, the
 install log says where Ollama runs it: the graphics card, part of it there, or the processor. No data leaves the server.
 
 **Model list** (lista de modelos):
@@ -329,9 +340,9 @@ chosen, and shows it also when it is none of those.
 the language model the admin chose from the Model list — on «IA»'s admin page after «Listo», and before it the
 operator's pick on «Revisar», or the restored copy's; the preselected one while there is neither. The
 engine serves it under a tag the suite builds from the Model's pin on the server, with the CPUs the suite may run on as its
-thread count. A rerun or an upgrade keeps the Model the connector holds while the server can run it, also once the Model
+thread count. An upgrade keeps the Model the connector holds while the server can run it, also once the Model
 list no longer carries it. Only when the server cannot, or the engine no longer holds one that left the list, does the
-preselected one take its place, which the install log says: the old Model answers until the new one is downloaded and
+preselected one take its place, which the administrators are told: the old Model answers until the new one is downloaded and
 answers, and is deleted then. One fitted to the GPU alone also gives way when Ollama does not use the GPU, or it does
 not answer: to the Model in use when the processor can run it, also one off the Model list, and otherwise to E2B. At each
 boot the server applies the same rule to the Model in use: when only a graphics card it lost could hold it, E2B takes its
@@ -339,7 +350,7 @@ place, once downloaded and answering, and the administrators get one notificatio
 nothing: an admin picks the Model again on «IA»'s page.
 
 **«IA» contract** (contrato de «IA»):
-what the «IA» step writes into «IA»'s app config at every run, for «IA»'s admin page and Off-hours runs:
+what the Suite app's step (`0021-ia`) writes into «IA»'s app config at every run, for «IA»'s admin page and Off-hours runs:
 
 - `engine_url` (string): the engine's base address, `http://nextcloud-aio-ollama:11434/`; Ollama's API is under `api/`.
 - `reader_url` (string): the reader's base address, `http://nextcloud-aio-reader:8000/`.
@@ -357,8 +368,8 @@ what the «IA» step writes into «IA»'s app config at every run, for «IA»'s 
 - `off_list_model` (string): the tag of the Model in use when the Model list no longer carries it, which asks the admin
   for another; empty while it does. A switch on «IA»'s page leaves it until the next run: the notice stands only while
   the connector still holds that tag.
-- `backup_time` (string): the time of AIO's nightly backup, `HH:MM` UTC, as AIO holds it: written once the install
-  is done and, by the Suite app, each time an administrator moves the ventana nocturna.
+- `backup_time` (string): the time of AIO's nightly backup, `HH:MM` UTC, as AIO holds it: written at
+  every run and each time an administrator moves the ventana nocturna.
 
 The connector's `default_completion_model_id` holds the Model in use: its tag, or its tag with `-aps`, the one the suite
 builds with this server's CPUs as its thread count.
@@ -528,19 +539,12 @@ A GitHub Release of an own or fork app with four assets: `<id>.tar.gz`, `info.xm
 The key that signs every App release. Its public half ships in each Suite release, and the install verifies each own
 and fork app against it before unpacking it.
 
-**Suite manifest**:
-The only list of the apps the suite adds, and of the forks that replace a component's app; the other components' apps
-come with AIO's switches, «IA»'s app with its step, and its connector with the Suite app's or, turned on later, that
-step. Our Nextcloud image carries it too: the Suite app reads there the Default apps a release added. The pin file
-replaces it, and it goes when the last of its readers is ported.
-
 **Pin file** (`aps/pins.json`):
-The App release tag of each own and fork app, by repo, and of «IA»'s app. The release build proves each pinned release
-against the app key and bakes it into our Nextcloud image; upstream's image digests stay in AIO's container list.
-
-**Lock file**:
-The per-server record of the installed app tags. The thin Nextcloud image, which carries each app at its pinned version,
-replaces it, and it goes with the Suite manifest.
+The only list of the apps the suite adds, and of the forks that replace a component's app, with the App release tag of
+each own and fork app; the other components' apps come with AIO's switches, «IA»'s app, marked `ai`, with its step, and
+its connector with the Suite app's or, turned on later, that step. The release build proves each pinned release against
+the app key and bakes it into our Nextcloud image, with the list itself: the Suite app reads there the Default apps a
+release added. Upstream's image digests stay in AIO's container list.
 
 **Brand token file** (ficha de tokens de marca):
 The one committed source of the palette and the font pairing, by role. No other file carries a brand colour; the theme
