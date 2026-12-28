@@ -183,8 +183,9 @@ for group in (EDITORS, READERS):
     occ(f"group:add {group}")
 password = person(OWNER, "Prueba IA", EDITORS)
 reader = person(READER, "Prueba Lectora", READERS)
-admin = person(ADMIN, "Prueba Gestora")
+admin = person(ADMIN, "Prueba Gestora", teams.JEFATURAS)
 occ(f"group:adduser admin {ADMIN}")
+ia.no_digest(ADMIN, admin)
 hours = ia.off_hours(
     ADMIN, admin, [EDITORS], -1, 3
 )  # a test window that covers this check, as the seam's does

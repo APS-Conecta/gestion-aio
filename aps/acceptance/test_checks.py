@@ -98,6 +98,12 @@ class Shares(unittest.TestCase):
         for card in checks("disks"), checks():  # which 93-open-page needs
             self.assertLess(card.index("93-open-page"), card.index("95-reboot"))
 
+    def test_the_checks_that_time_the_model_delete_the_digest_before_their_window(self):
+        for name in ("84-ia", "95-reboot"):
+            check = (HERE / f"checks/{name}.py").read_text(encoding="utf-8")
+            before = check.partition("ia.off_hours(")[0]
+            self.assertTrue("ia.no_digest(" in before, name)
+
     def test_95_reboot_finds_the_mark_of_a_failed_release_on_either_machine(self):
         """92-maintenance leaves it; on the machine without that check, run.sh does."""
         [loop] = re.findall(

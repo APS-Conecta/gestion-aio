@@ -27,6 +27,7 @@ from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from types import SimpleNamespace
+from unittest import mock
 from urllib.parse import quote, unquote, urlencode
 from zoneinfo import ZoneInfo
 
@@ -43,6 +44,11 @@ from steps import efemerides, suite_steps
 from suite import Suite
 
 import brand
+
+sys.path.append(str(SUITE.parent / "acceptance"))
+with mock.patch.dict(os.environ, {"TAG": "v0.0.0-ci.seam"}):  # which run.sh gives
+    import browser
+    import ia
 
 # An app's version element in appinfo/info.xml.
 VERSION = r"<version>(\d+)\.(\d+)\.(\d+)<"
@@ -3315,6 +3321,90 @@ class WelcomeSeam(TeamFoldersSeam):
             with self.subTest(run.__name__):
                 run()
                 self.assertEqual([], self.bulletins(jefatura))
+
+    def acceptance(self):
+        """aps/acceptance/ia.py, what the «IA» checks share, speaking to the throwaway Nextcloud."""
+
+        def as_person(user, _, method, url, body=None, headers=None):
+            asked = {"OCS-APIRequest": "true", **(headers or {})}
+            status, answer = self.curl(
+                user, url, "--request", method,
+                *(word for name in asked for word in ("--header", f"{name}: {asked[name]}")),
+                *(() if body is None else ("--data-binary", body.decode())),
+            )  # fmt: skip
+            return status, answer.encode()
+
+        shell = ("exec", "--user", "www-data", self.name, "sh", "-c")
+        for module, name, stand_in in (
+            (browser, "as_person", as_person),
+            (ia, "as_person", as_person),
+            (ia, "occ", lambda command: docker(*shell, f"php occ {command}")),
+            (ia, "_suite", "http://localhost"),
+        ):
+            self.enterContext(mock.patch.object(module, name, stand_in))
+
+    def test_the_acceptance_checks_take_the_turn_the_digest_due_that_day_would_have(
+        self,
+    ):
+        self.occ("app:enable", "ia")
+        self.acceptance()
+        # A daily digest is due in the window on any day the test runs, as the Monday one is in one that ends on Monday.
+        ia.off_hours("admin", None, [], -1, 3)
+        self.welcome()
+        admin = self.jefatura()
+        [digest] = self.bulletins(admin)
+        sources = [{key: source[key] for key in ("type", "id")} for source in digest["sources"]]  # fmt: skip
+        status, _ = ia.ocs(
+            admin, None, "PUT", f"{BULLETINS}/{digest['id']}",
+            {"name": digest["name"], "sources": sources, "readers": [teams.STAFF], "schedule": {"kind": "daily"}},
+        )  # fmt: skip
+        self.assertEqual(200, status)
+        # The pages of «Avisos» the welcome step writes hold no text: without a document no Model is asked.
+        (name, notice), (other, text), *_ = ia.NOTICES.items()
+        ia.put(admin, None, quote(f"{PROTOCOLS}/{name}"), notice.encode())
+        ia.tick()
+        [digest] = self.bulletins(admin)
+        self.assertEqual(2, digest["writing"]["steps"])  # a Reading, the Resumen
+        self.occ("group:adduser", "admin", admin)
+
+        ia.no_digest(admin, None)
+        self.assertEqual([], self.bulletins(admin))
+        ia.off_hours(admin, None, [teams.JEFATURAS], -1, 3)
+        folder = ia.mkdir(admin, None, "Protocolos")
+        ia.put(admin, None, f"Protocolos/{other}", text.encode())
+        ia.share(admin, None, "/Protocolos", teams.JEFATURAS)
+        status, answer = ia.ocs(
+            admin, None, "POST", BULLETINS,
+            {
+                "name": "Boletín de protocolos", "editorGroup": teams.JEFATURAS, "readers": [teams.JEFATURAS],
+                "sources": [{"type": "folder", "id": str(folder)}], "schedule": {"kind": "daily"},
+            },
+        )  # fmt: skip
+        self.assertEqual(201, status, answer)
+        ia.tick()
+        [bulletin] = self.bulletins(admin)
+        self.assertEqual(2, bulletin["writing"]["steps"])  # 0 while it waits its turn
+
+    def test_the_acceptance_checks_say_what_keeps_the_digest_or_a_step_under_way(self):
+        self.occ("app:enable", "ia")
+        self.acceptance()
+        self.welcome()
+        reader = self.staff(f"--group={teams.STAFF}", "--group=admin")
+        with self.assertRaisesRegex(SystemExit, "Resumen del establecimiento.* 403"):
+            ia.no_digest(reader, None)
+        self.assertEqual(1, len(self.bulletins(reader)))
+        with (
+            mock.patch.object(ia, "tasks", side_effect=[["a step"], []]),
+            mock.patch.object(ia.time, "sleep") as slept,
+        ):
+            ia.settled()
+        slept.assert_called_once_with(ia.PAUSE)
+        with (
+            mock.patch.object(ia, "tasks", return_value=["a step"]),
+            mock.patch.object(ia, "STEP", -1),
+            self.assertRaisesRegex(SystemExit, "leaving 1 task in flight"),
+        ):
+            ia.settled()
 
     def test_a_server_that_gets_ia_later_gets_the_digest_once_with_nobody_at_the_wizard(
         self,
