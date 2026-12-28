@@ -8,6 +8,7 @@ declare(strict_types=1);
 namespace OCA\ApsSuite\Migration;
 
 use OC\Installer;
+use OC\SystemConfig;
 use OCA\Theming\Command\UpdateConfig;
 use OCA\Theming\ImageManager;
 use OCP\App\IAppManager;
@@ -33,6 +34,8 @@ class Settings {
 	private const SET = 'set';
 	/** The Safety list's settings that the last run of the steps set. */
 	public const ENFORCED = 'enforced';
+	/** The most characters of what a failed command said that are kept. */
+	private const SAID = 1000;
 
 	public function __construct(
 		private IConfig $config,
@@ -179,13 +182,63 @@ class Settings {
 		return $this->apps->isEnabledForAnyone($app);
 	}
 
-	/** Runs an occ command as a separate process, so a command of an app that came after this process started is there. */
+	/**
+	 * Runs an occ command as a separate process, so a command of an app that came after this process started is there. The
+	 * value of each option (--name=value) is masked in what the command said; a secret is never passed as an argument.
+	 */
 	public function occ(string ...$args): void {
-		$command = array_map('escapeshellarg', [PHP_BINARY, \OC::$SERVERROOT . '/occ', ...$args]);
-		exec(implode(' ', $command) . ' >/dev/null 2>&1', $output, $code);
-		if ($code !== 0) {
-			throw new \RuntimeException("Nextcloud no pudo completar «occ {$args[0]}».");
+		$command = implode(' ', array_map('escapeshellarg', [PHP_BINARY, \OC::$SERVERROOT . '/occ', ...$args]));
+		// With no columns Symfony cuts no word of an error. The last lines are enough of a command that says a lot, as the
+		// index's does; its exit code comes after them.
+		exec("{ COLUMNS=0 $command 2>&1; printf '\\n%s' $?; } | tail -n 200", $lines);
+		if (array_pop($lines) !== '0') {
+			throw new CommandFailed($args[0], $this->said($args, implode("\n", $lines)));
 		}
+	}
+
+	/** The part of $output, what the failed command $args said, that tells why, with no secret in it. */
+	private function said(array $args, string $output): string {
+		$output = strtr(mb_scrub($output), array_fill_keys($this->secrets($args), '***'));
+		$output = preg_replace('#://[^/\s@]+@#', '://***@', $output); // an address's login
+		// A trace quotes the beginning of each argument. Above an error Symfony names its file, and below it the usage.
+		$output = preg_replace('/^Stack trace:.*/ms', '', $output);
+		$output = array_reverse(preg_split('/^In \S+ line \d+:$/m', $output, 2))[0];
+		$lines = preg_grep('/^(In \S+ line \d+:|' . preg_quote($args[0], '/') . '( .*)?|)$/', array_map('trim', explode("\n", $output)), PREG_GREP_INVERT);
+		while (count($lines) > 1 && mb_strlen(implode(' ', $lines)) > self::SAID) {
+			array_shift($lines);
+		}
+		return mb_strimwidth(implode(' ', $lines), 0, self::SAID, '…');
+	}
+
+	/**
+	 * Each line of the secrets a command can say: the values of its options, those AIO gives the container, and those that
+	 * Nextcloud itself leaves out of what `occ config:list` shows.
+	 *
+	 * @return list<string>
+	 */
+	private function secrets(array $args): array {
+		$secrets = [
+			...preg_filter('/^--[^=]+=/', '', $args),
+			...array_filter(getenv(), fn (string $name): bool => preg_match('/PASS|SECRET|TOKEN|KEY/', $name) === 1, ARRAY_FILTER_USE_KEY),
+		];
+		$strings = static function (mixed ...$values): array {
+			$found = [];
+			array_walk_recursive($values, static function (mixed $value) use (&$found): void {
+				$found[] = is_string($value) ? $value : '';
+			});
+			return $found;
+		};
+		$system = \OCP\Server::get(SystemConfig::class);
+		foreach ($system->getKeys() as $key) {
+			$secrets = [...$secrets, ...array_diff($strings($system->getValue($key)), $strings($system->getFilteredValue($key)))];
+		}
+		foreach ($this->appConfig->getApps() as $app) {
+			$held = $this->appConfig->getAllValues($app);
+			foreach ($this->appConfig->getAllValues($app, filtered: true) as $key => $shown) {
+				$secrets = [...$secrets, ...array_diff($strings($held[$key]), $strings($shown))];
+			}
+		}
+		return array_filter(array_map('trim', explode("\n", implode("\n", $secrets))), static fn (string $line): bool => $line !== '');
 	}
 
 	/** Nextcloud trusts the issuer certificate $pem as $name, unless it already trusts a certificate of that name. */

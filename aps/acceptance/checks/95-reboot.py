@@ -34,6 +34,7 @@ REPO = Path(__file__).resolve().parents[3]
 sys.path[:0] = [str(REPO / "aps" / "acceptance"), str(REPO / "aps" / "provisionador")]
 import ia
 import recovery
+import teams
 from browser import (
     NEXTCLOUD,
     NIGHT,
@@ -93,7 +94,6 @@ ASKED_TEXT = (
     "dos viajes.\n"
 )
 OPENED = 4 * 60  # seconds the Edition's first steps may take before the reboot
-PAUSED = 3 * 60  # seconds the step under way may take to finish once Off hours end
 FINISHED = (
     7 * 60
 )  # seconds the Model's answers after the reboot may take: a Review and the Edition's rest
@@ -205,8 +205,9 @@ elif ai_on:
     for group in (EDITION_EDITORS, EDITION_READERS):
         occ(f"group:add {group}")
     editor = person(EDITOR, "Prueba Edición", EDITION_EDITORS)
-    manager = person(MANAGER, "Prueba Gestora")
+    manager = person(MANAGER, "Prueba Gestora", teams.JEFATURAS)
     occ(f"group:adduser admin {MANAGER}")
+    ia.no_digest(MANAGER, manager)
     print(
         f"Off hours {ia.off_hours(MANAGER, manager, [EDITION_EDITORS], -1, 3)} cover the test run"
     )
@@ -257,14 +258,7 @@ elif ai_on:
         f"Off hours {ia.off_hours(MANAGER, manager, [EDITION_EDITORS], 2, 3)} leave the test out; "
         "the Run stops after the step under way"
     )
-    deadline = time.monotonic() + PAUSED
-    while ia.tasks():
-        if time.monotonic() > deadline:
-            sys.exit(
-                f"the Edition's step under way did not finish within {PAUSED // 60} minutes of the window "
-                f"ending, leaving {len(ia.tasks())} task in flight"
-            )
-        time.sleep(PAUSE)
+    ia.settled()
     print(
         "the Edition's Run stopped between two steps, its Readings and Resumen unfinished: the reboot interrupts it"
     )
