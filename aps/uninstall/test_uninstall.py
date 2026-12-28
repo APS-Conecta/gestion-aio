@@ -27,6 +27,7 @@ from test_provisionador import Browser, Link
 import uninstall
 
 NAME = "cesfam-los-aromos.gestion.apsconecta.cl"
+LATER = "Vuelve a intentarlo cuando termine."
 WORKING = """nextcloud-aio-mastercontainer running Up 3 days (healthy)
 nextcloud-aio-database running Up 3 days (healthy)
 nextcloud-aio-nextcloud running Up 3 days (healthy)
@@ -47,6 +48,8 @@ esac""",
   *) cat "$HERE/names" ;;
 esac""",
     "systemctl": '[ -f "$HERE/active" ] && echo active',
+    # in the mastercontainer: its cron runs, and the night's script while `night` is there
+    "pgrep": '[[ "$*" != *-O* && ( "$*" == *ron.sh* || -f "$HERE/night" ) ]]',
 }
 
 
@@ -296,7 +299,7 @@ class Before(PageTest):
         self.assertFalse(broken)
         self.assertEqual(
             rows["Tareas en curso"],
-            ("Hay una", "warn", "Hay otra tarea en curso: la reparación."),
+            ("Hay una", "warn", f"Hay otra tarea en curso: la reparación. {LATER}"),
         )
         self.assertEqual(rows["La suite"][1], "warn")
 
@@ -307,7 +310,10 @@ class Before(PageTest):
 
     def test_the_other_tasks(self):
         self.write("volume/data/daily_backup_running", "")
+        self.write("night", "")
         self.assertIn("nocturnas", self.facts()[0]["Tareas en curso"][2])
+        (self.dir / "night").unlink()  # its mark alone is what a broken night leaves
+        self.assertEqual(self.facts()[0]["Tareas en curso"][0], "Ninguna")
         (self.data / "daily_backup_running").unlink()
         self.write("containers", WORKING.replace("exited Exited (0)", "running Up"))
         self.assertIn("copia de seguridad", self.facts()[0]["Tareas en curso"][2])
@@ -326,6 +332,7 @@ class Before(PageTest):
         self.assertTrue(broken)
         self.assertEqual(rows["Tareas en curso"], ("No se sabe", "", ""))
         self.write("volume/data/daily_backup_running", "")
+        self.write("night", "")
         rows, broken = self.facts()
         self.assertFalse(broken)
         self.assertIn("nocturnas", rows["Tareas en curso"][2])
@@ -338,7 +345,7 @@ class Before(PageTest):
             (
                 "Hay una",
                 "warn",
-                "Hay una copia de seguridad o una restauración en curso.",
+                f"Hay una copia de seguridad o una restauración en curso. {LATER}",
             ),
         )
 

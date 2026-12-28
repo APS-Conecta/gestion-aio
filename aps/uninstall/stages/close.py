@@ -15,7 +15,7 @@ import suite
 NAME = ""
 DATABASE = "nextcloud-aio-database"
 WHO = "la desinstalación"
-UPDATING = "Nextcloud se está actualizando. Espera a que termine y vuelve a intentarlo."
+UPDATING = "Nextcloud se está actualizando."
 # What holds the turn until its input is closed.
 HOLD = f"""update_under_way && {{ echo "{UPDATING}"; exit 0; }}
 echo held
@@ -36,7 +36,7 @@ def take_turn(work):
     work.undo(work.give_turn)
     said = holder.stdout.readline().strip()
     if said and said != "held":
-        raise machine.Stop(said)
+        raise machine.Stop(f"{said} {before.LATER}")
     if not said:
         work.give_turn()  # none to hold
     return said == "held"
@@ -53,11 +53,9 @@ def runs(unit):
 
 
 def run(work):
+    running = machine.running()
     if busy := before.task(before.known(before.read, before.WIZARD)):
-        raise machine.Stop(busy)
-    running = machine.only(
-        names.CONTAINERS, machine.listed("ps", "--format", "{{.Names}}")
-    )
+        raise machine.Stop(f"{busy} {before.LATER}")
     keeps = {DATABASE}
     if suite.MASTERCONTAINER in running and take_turn(work):
         keeps.add(suite.MASTERCONTAINER)

@@ -151,6 +151,11 @@ def containers():
     return only(names.CONTAINERS, listed("ps", "--all", "--format", "{{.Names}}"))
 
 
+def running():
+    """The suite's containers that run."""
+    return only(names.CONTAINERS, listed("ps", "--format", "{{.Names}}"))
+
+
 def volumes():
     return only(names.VOLUMES, listed("volume", "ls", "--format", "{{.Name}}"))
 

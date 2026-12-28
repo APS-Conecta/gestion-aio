@@ -439,15 +439,14 @@ class LastBackup(Backed):
             self.ended("stopped")
         self.assertEqual(self.docker()["containers"], self.held["containers"])
 
-    def test_a_database_that_does_not_come_back_stops_the_uninstall(self):
+    def test_a_database_that_does_not_come_back_is_kept_as_it_is(self):
         self.held["tables"] = "pg_dump: error"
         self.save()
         with mock.patch(f"{STAGE}.ANSWERS", 0):
             self.start_with()
-            why = self.ended("stopped")["why"]
-        self.assertIn("La base de datos no responde", why)
-        self.assertEqual(self.docker()["containers"], self.held["containers"])
-        self.assertEqual(self.asked, [])
+            self.ended()
+        kept = self.dir / "srv" / FOLDER / "base-de-datos/pg"
+        self.assertEqual(kept.read_text(), "tablas")
 
     def test_neither_the_pause_nor_the_journal_tells_the_key(self):
         with mock.patch("sys.stdout") as out, mock.patch("sys.stderr") as err:

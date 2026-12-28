@@ -165,6 +165,8 @@ elif verb == "exec":
             os.unlink(f"{here}/slow")
             refuse("no response")
         print(held["tables" if "--schema-only" in last else "dump"])
+    elif "pgrep" in args:
+        os.execvp("pgrep", args[args.index("pgrep"):])
     else:
         script = last.replace("/mnt/docker-aio-config", f"{here}/volume").replace("/suite-back.sh", f"{here}/suite-back.sh")
         script = script.replace("/maintenance/", f"{here}/maintenance/")
@@ -849,17 +851,10 @@ class NothingIsRemoved(Removal):
         (self.dir / "claim.json").unlink()
         self.write("wizard.json", json.dumps({"address": {"name": NAME}}))
 
-    def test_a_database_that_does_not_answer(self):
-        self.held["tables"] = "pg_dump: error"
-        self.save()
-        self.assert_stops("La base de datos no responde")
-        self.assertTrue([c for c in self.calls() if c.startswith("docker start")])
-
     def test_a_service_that_was_starting_starts_again_without_waiting_for_it(self):
         self.write("state-aps-model.service", "activating")
-        self.held["tables"] = "pg_dump: error"
-        self.save()
-        self.assertIn(run.BACK, self.assert_stops("La base de datos no")["why"])
+        self.configure(secrets={})
+        self.assertIn(run.BACK, self.assert_stops("No se encontró la clave")["why"])
         self.assertIn("systemctl start --no-block aps-model.service", self.calls())
 
     def test_a_service_whose_state_is_not_known(self):
@@ -867,8 +862,9 @@ class NothingIsRemoved(Removal):
         self.assert_stops("No se pudo saber si aps-model.service está en marcha.")
 
     def test_a_change_that_cannot_be_taken_back_is_told_and_the_rest_goes_back(self):
-        self.held |= {"tables": "pg_dump: error", "stuck": ["start"]}
+        self.held["stuck"] = ["start"]
         self.save()
+        self.configure(secrets={})
         self.begin()
         why = self.ended("stopped")["why"]
         self.assertIn(run.NOT_BACK, why)
@@ -1119,9 +1115,9 @@ class Address(Removal):
 
     def test_going_on_and_then_failing_before_the_first_removal_puts_all_back(self):
         self.pause()
-        self.write("docker.json", json.dumps({**self.docker(), "dump": "error"}))
-        self.answer(GO_ON)
-        self.assertIn(run.BACK, self.ended("stopped")["why"])
+        with mock.patch("os.rename", side_effect=OSError(5, "Input/output error")):
+            self.answer(GO_ON)
+            self.assertIn(run.BACK, self.ended("stopped")["why"])
         self.assertEqual(self.everything(), self.before)
         self.assertTrue((self.dir / "claim.json").exists())
 

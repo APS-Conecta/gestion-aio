@@ -119,7 +119,8 @@ def marks():
 
 
 def open_database():
-    """The database again: what is kept is exported from it. The step that needs it tells if it stays silent."""
+    """The database again: what is kept is exported from it. The step that needs it goes on without it if it stays
+    silent."""
     machine.docker("start", DATABASE)
     until = time.monotonic() + ANSWERS
     while time.monotonic() < until:

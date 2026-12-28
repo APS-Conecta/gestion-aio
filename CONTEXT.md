@@ -194,6 +194,9 @@ Kept data is safe. The staff's files, with their database, and the backups are k
 and backups on another computer are deleted there. Each disk that the suite mounted stays connected if it holds Kept data;
 otherwise its mount and its line in `/etc/fstab` go, and it is not formatted. Once started it goes on with the page
 closed, and the same command gives another link to where it is.
+It needs nothing of the suite to answer: one that is broken, half installed or without its mastercontainer goes the same
+way, with no last backup. While the night, an update, a restore, an install step, the Repair command or a return to the
+release before runs, it refuses and names it; a mark that one of them left behind does not count.
 What the one command added goes too, as the Installed record says: Docker, if no other container, volume, network or image
 is in it, and each package that nothing else needs; the page's own go last, once it ended. ADR 0009 records why.
 _Avoid_: reset, clean-up.
@@ -201,7 +204,8 @@ _Avoid_: reset, clean-up.
 **Kept data** (lo conservado):
 What the Uninstall leaves for the centre in `aps-conecta/conservado-<date>-<centre>`, at the root of the disk that holds
 it, or in `/srv` when that is the system's: the staff's files, a copy of the database, the backups, their key in a file
-only root reads, LEEME.txt, which says what each thing is, and the report, informe.txt. It is moved there, never copied,
+only root reads, LEEME.txt, which says what each thing is, and the report, informe.txt. Of a database that gives no copy,
+the last export that AIO made is kept, by its date, and the database's own folder. It is moved there, never copied,
 and files and backups on different disks get a folder on each. Backups on another computer stay there, and only their key
 is kept here. When there are no files, database or backups to keep on this server, the folder is in root's home, and when
 everything is deleted it is `desinstalacion-<date>-<centre>` there, with the report alone. No installation writes there: a

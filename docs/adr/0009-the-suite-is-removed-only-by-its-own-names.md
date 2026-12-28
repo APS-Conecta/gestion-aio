@@ -29,9 +29,12 @@ left where the suite kept it would be taken up by the next installation, or refu
   under `/mnt/aps-conecta`, worked out from the mounts and not listed, with those that `disco` numbers beside it.
 - What is kept is moved, never copied, before the first deletion, to `aps-conecta/conservado-<date>-<centre>` at the
   root of the filesystem that holds it, or under `/srv` when that is the system's own. The backup and the suite's
-  disks use none of those paths, and the wizard only reads the backups there, to restore one. If the move is not possible, or the
-  database gives no copy, nothing is deleted and what was changed goes back; only a centre's name that was released stays so, which is why the move and the
-  database are checked before it is.
+  disks use none of those paths, and the wizard only reads the backups there, to restore one. If the move is not possible,
+  nothing is deleted and what was changed goes back; only a centre's name that was released stays so, which is why the
+  move is checked before it is.
+- A database that gives no copy does not stop the uninstall, for a suite may be uninstalled because it broke. The last
+  export that AIO made of it and its own folder are moved instead, once it is stopped, so whoever knows PostgreSQL can
+  still read it. One that is stopped is started first, unless its container would then empty the folder.
 - The staff's files and the backups are deleted only if the person asks for it, with a word for each that the server
   checks, and once what is kept is safe. The files go from the folder that Nextcloud has them in, and their mark goes
   last, so that a deletion that was cut is found and ended. A repository goes if AIO's settings name it or if the suite's

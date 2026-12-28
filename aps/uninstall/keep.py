@@ -24,6 +24,11 @@ from steps.backups import BACKUP_FOLDER
 
 DU_SECONDS = 60  # what counting the staff's files may take
 FILES_VOLUME = "nextcloud_aio_nextcloud_data"
+DATABASE_VOLUME = "nextcloud_aio_database"
+DATABASE_FOLDER = "base-de-datos"  # what is kept of it as it is, by its name
+EXPORT = (
+    "database-dump.sql"  # AIO's own, each time the database stops (postgresql/start.sh)
+)
 # Where Nextcloud's container has the staff's files on this server, and the volume that holds them, if one does.
 MOUNT = '{{range .Mounts}}{{if eq .Destination "/mnt/ncdata"}}{{.Source}}{{end}}{{end}}'
 UNREAD = (
@@ -55,6 +60,9 @@ class Plan:
     count: int = 0  # the backups AIO lists
     remote: str = ""  # the repository on another computer, which stays there
     database: bool = False  # whether there is one to export
+    as_it_is: list | None = (
+        None  # what is kept of one that gives no copy, maybe nothing
+    )
     home: Path | None = None  # the place of the database's copy and the notes
     gone_files: Path | None = None  # the staff's files, to delete
     gone_backups: list = field(default_factory=list)  # the repositories to delete
@@ -63,7 +71,9 @@ class Plan:
 
     def kept(self):
         """Whether anything is kept."""
-        return bool(self.files or self.database or self.backups or self.remote)
+        return bool(
+            self.files or self.database or self.as_it_is or self.backups or self.remote
+        )
 
 
 def settings():
@@ -123,6 +133,22 @@ def files():
     return folder
 
 
+def database_as_it_is(zone):
+    """What is kept of a database that gives no copy: the last export that the suite made of it, by its date, and its own
+    folder."""
+    volumes, found = machine.volumes(), []
+    if suite.DUMP_VOLUME in volumes:
+        export = Path(os.path.realpath(volume_folder(suite.DUMP_VOLUME)), EXPORT)
+        if export.is_file() and export.stat().st_size:
+            made = datetime.fromtimestamp(export.stat().st_mtime, zone)
+            found.append((export, f"{DATABASE_FOLDER}-{made:%Y-%m-%d}.sql"))
+    if DATABASE_VOLUME in volumes:
+        folder = Path(os.path.realpath(volume_folder(DATABASE_VOLUME)))
+        if folder.is_dir() and os.listdir(folder):
+            found.append((folder, DATABASE_FOLDER))
+    return [Thing(source, machine.place_for(source), name) for source, name in found]
+
+
 def listed():
     """How many backups AIO lists."""
     archives = before.aio_data() / "backup_archives.list"
@@ -175,9 +201,9 @@ def delete_backups(made, found, place, opened_by):
         (made.gone_backups if ours else made.others).append(Path(repository))
 
 
-def plan(delete=()):
-    """What is set aside and where, and what is deleted: `delete`, of FILES and BACKUPS. machine.Stop says why
-    something cannot be, and then nothing is uninstalled."""
+def plan(delete=(), exports=True):
+    """What is set aside and where, and what is deleted: `delete`, of FILES and BACKUPS; `exports`, whether the database
+    gives a copy. machine.Stop says why something cannot be, and then nothing is uninstalled."""
     held = settings()
     centre, address = before.named(before.known(before.read, before.WIZARD))
     zone = before.zone(held)
@@ -203,9 +229,11 @@ def plan(delete=()):
     made.database = FILES not in delete and (
         bool(folder) or suite.NEXTCLOUD in machine.containers()
     )
+    if made.database and not exports:
+        made.database, made.as_it_is = False, database_as_it_is(zone)
     if made.files:
         made.home = made.files.place
-    elif made.database:
+    elif made.database or made.as_it_is:
         made.home = machine.place_for(os.path.realpath(before.aio_data().parent.parent))
     elif made.backups:
         made.home = made.backups[0].place
@@ -308,7 +336,9 @@ class Kept:
         return f"{counted(count)} en {here}" if here else ""
 
     def offers_last(self):
-        """Whether a last backup can be made: AIO has where to put it, and the suite works."""
+        """Whether a last backup can be made: AIO has where to put it, and the suite works and is whole."""
+        if suite.MASTERCONTAINER not in machine.containers():
+            return False
         held = settings()
         address = before.named(before.known(before.read, before.WIZARD))[1]
         place = destination(held) or held.get("borg_remote_repo")
