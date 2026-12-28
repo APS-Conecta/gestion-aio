@@ -52,7 +52,7 @@ jobs:
           path: ${{ runner.temp }}/out
 
   standin:
-    name: Stand-in, ${{ matrix.system }}, Docker ${{ matrix.docker }} ${{ matrix.parts }}
+    name: Stand-in, ${{ matrix.system }}, Docker ${{ matrix.docker }}, ${{ matrix.parts == 'hidden' && 'the firewalls that hide' || 'the rest' }}
     needs: images
     if: needs.images.outputs.standin != '[]'
     runs-on: ubuntu-24.04

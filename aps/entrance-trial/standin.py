@@ -390,10 +390,11 @@ class Visits:
     def __init__(self):
         self.streams = {(server, source, port, "other.test"): Unpaused("other.test", other, every=0.25, server=server, source=source, port=port, timeout=8)
                         for server, source in VISITORS for port in (443, 80)}
-        self.refused, self.passed, self.judged, self.noticed = [], [], 0, 0
+        self.refused, self.passed, self.meanwhile, self.judged, self.noticed = [], [], [], 0, 0
 
     def judge(self, what, before, after, began, ended):
-        """`began` and `ended`: of the firewall's change. While it changes, only an answer that both sides give is judged."""
+        """`began` and `ended`: of the firewall's change. A question that was open meanwhile may meet what the firewall does
+        for a moment, so when both sides stop it and it got through, it is counted apart."""
         for one, stream in self.streams.items():
             for asked, done, answer in list(stream.asked):
                 if asked >= ended:
@@ -404,8 +405,10 @@ class Visits:
                     continue
                 self.judged += 1
                 if other(answer) != wanted:
-                    (self.refused if wanted else self.passed).append(f"{what}, {one[1]}:{one[2]}, asked {asked - ended:+.2f} s from the change's end: {answer}")
-                    self.noticed = max(self.noticed, asked - ended)
+                    apart = asked < ended and done > began
+                    (self.refused if wanted else self.meanwhile if apart else self.passed).append(f"{what}, {one[1]}:{one[2]}, asked {asked - ended:+.2f} s from the change's end: {answer}")
+                    if not apart:
+                        self.noticed = max(self.noticed, asked - ended)
             stream.asked.clear()
 
     def stop(self):
@@ -428,14 +431,24 @@ def hidden():
 def compare(program, kind):
     act = lambda command: machine("sudo bash -s", "card=$(ip -o -4 route show default | sed -n '1s/.* dev \\([^ ]*\\).*/\\1/p')\n" + command, check=False)
     machine("sudo docker rm -f -v entrance > /dev/null; sleep 3", check=False)
-    truths = []
+    truths, alone, spans = [], Visits(), []
     for what, command in STEPS[kind]:
+        began = time.time()
         act(command)
+        spans.append((began, time.time()))
         time.sleep(1)
         truths.append(doors(4))
+        time.sleep(3)
+        alone.judge(what, truths[-2] if len(truths) > 1 else truths[-1], truths[-1], *spans[-1])
         print(f"{program}, {kind}, {what}, without the Entrance: {opened(truths[-1])}", flush=True)
+    alone.stop()
+    result(None, f"{program}, {kind}: without the Entrance, let through for a moment while the firewall changed", f"{len(alone.meanwhile)}; {alone.meanwhile[:2]}; otherwise {len(alone.refused)} and {len(alone.passed)} wrong of {alone.judged}")
     act(STEPS[kind][0][1])
     entrance_up()
+    began = time.time()
+    if not truths[0][V4, "192.168.77.1", 443, "other.test"]:
+        gone = attempt("other.test", timeout=30)
+        result(time.time() - began < 6, f"{program}, {kind}: how long a visitor waits that the firewall stops", f"{time.time() - began:.1f} s, {gone}")
     stray = subprocess.Popen(["sudo", "tcpdump", "-nli", "aps0", "(icmp[0] == 3) or (icmp6 and ip6[40] == 1)"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
     visits, before = Visits(), truths[0]
     for (what, command), truth in zip(STEPS[kind], truths):
@@ -453,7 +466,6 @@ def compare(program, kind):
         visits.judge(what, before, truth, began, ended)
         before = truth
         if "to one address" in what:
-            began = time.time()
             machine("sudo docker rename entrance entrance-old")
             entrance_up()
             machine("sudo docker update --restart no entrance-old")
@@ -462,7 +474,7 @@ def compare(program, kind):
             time.sleep(2)
             entrance_up()
             time.sleep(8)
-            visits.judge(f"{what}, a new version, a removal and a new start", truth, truth, began, time.time())
+            visits.judge(f"{what}, a new version, a removal and a new start", truth, truth, time.time(), time.time())
     inner = [machine(f"{where} curl -sk --max-time 8 --resolve other.test:443:{V4} https://other.test/ || echo nothing", check=False) for where in ("", "sudo docker run --rm --entrypoint curl curlimages/curl:8.17.0")]
     result(all(map(other, inner)), f"{program}, {kind}: callers inside the server", str(inner))
     visits.stop()
@@ -470,6 +482,7 @@ def compare(program, kind):
     told = [line for line in stray.communicate(timeout=20)[0].splitlines() if line]
     result(not visits.refused, f"{program}, {kind}: visitors that the firewall lets through and the Entrance refused", f"{len(visits.refused)} of {visits.judged} questions judged; {visits.refused[:6]}")
     result(not visits.passed, f"{program}, {kind}: visitors that the firewall stops and the Entrance let through", f"{len(visits.passed)} of {visits.judged}; {visits.passed[:6]}")
+    result(None, f"{program}, {kind}: with the Entrance, let through for a moment while the firewall changed", f"{len(visits.meanwhile)}; {visits.meanwhile[:2]}")
     result(None, f"{program}, {kind}: the last wrong answer was asked for", f"{visits.noticed:.2f} s after a change ended")
     result(None, f"{program}, {kind}: refusals by ICMP seen on the network", f"{len(told)}; {told[:2]}")
     print(machine("sudo docker logs entrance 2>&1 | grep -v ' to ' | tail -5"))
