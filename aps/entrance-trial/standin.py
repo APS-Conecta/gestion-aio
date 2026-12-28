@@ -5,8 +5,10 @@
 address each one sees, crashes, freezes, a new version, firewalls, reloads, a restart and the speed.
 Usage: standin.py <system> <theirs | debian> [<part>...]"""
 
+import concurrent.futures
 import hashlib
 import os
+import resource
 import socket
 import statistics
 import subprocess
@@ -239,6 +241,35 @@ def container_and_h3():
     machine("sudo systemctl enable --now nginx")
 
 
+def one_address():
+    """A busy site whose visitors share one address, as behind one router: many open connections hold ports of that
+    address, and a connection that the Entrance opens in the address's name must not be taken for one of them."""
+    resource.setrlimit(resource.RLIMIT_NOFILE, (resource.getrlimit(resource.RLIMIT_NOFILE)[1],) * 2)
+    machine("sudo sed -i -e 's/worker_connections.*/worker_connections 8192;/' -e '1i worker_rlimit_nofile 16384;' /etc/nginx/nginx.conf; sudo systemctl restart nginx; sleep 1")
+
+    def hold(_):
+        try:
+            return context.wrap_socket(socket.create_connection((V4, 443), 8), server_hostname="other.test")
+        except OSError:
+            return None
+
+    for way in ("without", "through"):
+        if way == "without":
+            machine("sudo docker stop -t 5 entrance")
+        else:
+            machine("sudo docker start entrance")
+            until(lambda: suite(attempt("suite.test")), 30)
+        with concurrent.futures.ThreadPoolExecutor(60) as pool:
+            began = time.time()
+            held = [one for one in pool.map(hold, range(2000)) if one]
+            answers = list(pool.map(lambda _: attempt("other.test", timeout=8), range(2000)))
+        wrong = [answer for answer in answers if not other(answer)]
+        for one in held:
+            one.close()
+        result(len(held) == 2000 and not wrong, f"2000 open connections and 2000 questions of one address, {way} the Entrance",
+               f"{len(held)} opened; {len(wrong)} questions without the right answer {sorted(set(wrong))}; {time.time() - began:.0f} s")
+
+
 def own_nft():
     """The machine's own nft, as its administrator or its firewall uses it, beside a table that the Entrance's nft made."""
     machine("command -v nft > /dev/null || { if command -v apt-get > /dev/null; then sudo DEBIAN_FRONTEND=noninteractive apt-get -qq install -y nftables; else sudo dnf -q -y install nftables; fi; } > /dev/null 2>&1; sudo systemctl stop nftables", check=False)
@@ -350,7 +381,7 @@ print(do(f"docker {docker}"))
 do("other-host")
 do(f"suite {CADDY}")
 time.sleep(3)
-for one in (names, inside_the_server, odd_visitors, suite_down, new_version, removed, crashes, freezes, busy, container_and_h3, reloads, speed, own_nft, firewalls):
+for one in (names, inside_the_server, odd_visitors, suite_down, new_version, removed, crashes, freezes, busy, container_and_h3, reloads, speed, one_address, own_nft, firewalls):
     part(one)
 version = machine("docker --version; uname -r; sudo iptables --version", check=False).replace("\n", "; ")
 result(None, "versions", version)
