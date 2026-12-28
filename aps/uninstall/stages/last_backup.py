@@ -27,7 +27,7 @@ CREATE = "/var/www/docker-aio/php/src/Cron/CreateBackup.php"
 MAKER = "aps-conecta-last-backup"  # the container that runs it
 SOCKET = "/var/run/docker.sock"
 ANSWERS = 300  # seconds the database may take to answer once it starts again
-STOPPING = 60  # and Borg to end once it is told to, which frees its repository
+STOPPING = 60  # and Borg's container to end: Borg is not told, but killed with it, and its lock stays
 LOOK = 2  # seconds between two questions to it
 NEVER_RAN = (
     "La copia no llegó a empezar. Revisa el registro con: journalctl -u aps-uninstall"
@@ -140,14 +140,16 @@ def take_back(work):
 
 
 def clear(work):
-    """What a backup that was cut left, for another to be made: its containers, its marks and Borg's lock."""
+    """What a backup that was cut or stopped left, for another to be made: its containers, its marks and Borg's lock,
+    unless Borg is still there."""
     stop(work)
     # the step meets the same trouble, and tells it
     with contextlib.suppress(OSError, suite.Unreachable, machine.Stop):
         take_back(work)
         held = keep.settings()
         remote = held.get("borg_remote_repo", "")
-        unlock(keep.destination(held), remote, keep.key(held))
+        if suite.BORGBACKUP not in machine.running():
+            unlock(keep.destination(held), remote, keep.key(held))
 
 
 def open_database():
@@ -193,7 +195,10 @@ def back_up(work):
             missing(place, remote, count)
             raise machine.Stop(why(ran, place, remote))
     except Exception:
-        take_back(work)
+        if work.copying:
+            take_back(work)
+        else:  # the person stopped it
+            clear(work)
         raise
     finally:
         work.copying = False

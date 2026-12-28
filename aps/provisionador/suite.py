@@ -977,7 +977,7 @@ class Suite:
             if error.code >= 500:
                 raise Unanswered() from error
             raise Unreachable(REFUSED.format(code=error.code)) from error
-        except (OSError, ValueError) as error:
+        except (OSError, ValueError, http.client.HTTPException) as error:
             print(f"name service {path}: {error}", file=sys.stderr)
             # urllib wraps what fails until the request is sent
             sent = not isinstance(error, urllib.error.URLError)

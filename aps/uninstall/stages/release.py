@@ -36,6 +36,7 @@ def release(work):
         raise machine.Stop(LOST) from error
     except suite.Unreachable:
         work.unsure = earlier
+        work.remember()
         raise
     else:
         released = True

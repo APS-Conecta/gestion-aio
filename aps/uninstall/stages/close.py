@@ -44,23 +44,24 @@ def take_turn(work):
     return said == "held"
 
 
+def shown(unit, wanted, failed):
+    """What systemd says of that property of the unit."""
+    return suite.host(
+        *("systemctl", "show", f"--property={wanted}", "--value", unit),
+        failed=failed,
+        timeout=before.SECONDS,
+    ).strip()
+
+
 def runs(unit):
     """Whether it runs or is about to: `systemctl is-active` fails for one that is starting or waits to start again."""
-    state = suite.host(
-        *("systemctl", "show", "--property=ActiveState", "--value", unit),
-        failed=f"No se pudo saber si {unit} está en marcha.",
-        timeout=before.SECONDS,
-    )
-    return state.strip() in ("active", "activating", "reloading")
+    failed = f"No se pudo saber si {unit} está en marcha."
+    return shown(unit, "ActiveState", failed) in ("active", "activating", "reloading")
 
 
 def starts_with_the_server(unit):
-    state = suite.host(
-        *("systemctl", "show", "--property=UnitFileState", "--value", unit),
-        failed=f"No se pudo saber si {unit} parte con el servidor.",
-        timeout=before.SECONDS,
-    )
-    return state.strip() == "enabled"
+    failed = f"No se pudo saber si {unit} parte con el servidor."
+    return shown(unit, "UnitFileState", failed) == "enabled"
 
 
 def stay_closed(work):

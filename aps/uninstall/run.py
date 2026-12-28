@@ -99,6 +99,8 @@ class Work:
         if held:
             vars(kept).update(held.pop("kept"))
             vars(self).update(held)
+            if self.unsure:  # the address may be free: the suite is not opened again
+                self.final = True
         else:
             self.look_around(kept)
 

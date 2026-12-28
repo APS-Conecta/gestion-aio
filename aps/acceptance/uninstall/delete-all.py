@@ -41,7 +41,10 @@ MASTER = "nextcloud-aio-mastercontainer"  # the first container that goes
 # The uninstall held still once that one is gone, so that the power goes while the others are there.
 HOLD = (
     f"timeout 1800 sh -c 'while sudo docker container inspect {MASTER} > /dev/null 2>&1; do sleep 0.1; done' "
-    "&& sudo systemctl kill --signal STOP aps-uninstall && sleep 3"  # what Docker was doing ends
+    "&& sudo systemctl kill --signal STOP aps-uninstall "
+    # what Docker was doing ends
+    '&& timeout 60 sh -c \'until left=$(sudo docker ps --all --quiet --filter status=removing) && [ -z "$left" ]; '
+    "do sleep 0.5; done'"
 )
 OF_THE_SUITE = (
     "sudo docker ps {} --filter name=^nextcloud-aio- --format '{{{{.Names}}}}'"

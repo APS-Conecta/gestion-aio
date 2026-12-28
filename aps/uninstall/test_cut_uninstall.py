@@ -4,6 +4,7 @@
 power goes before or after one of its changes, and the server starts again with what was on its disk."""
 
 import contextlib
+import http.client
 import json
 import os
 import re
@@ -11,6 +12,7 @@ import shutil
 import sys
 import threading
 import unittest
+import urllib.error
 from pathlib import Path
 from unittest import mock
 
@@ -23,7 +25,7 @@ import memory
 import names
 import run
 import suite
-from stages import last_backup
+from stages import close, last_backup
 from test_added import Added
 from test_disks import Disks
 from test_last_backup import Backed
@@ -427,8 +429,15 @@ class GoesOn(CutUninstall):
 class Address(CutUninstall):
     """The name service may have released the address when its answer is lost."""
 
+    OFFLINE = staticmethod(lambda: urllib.error.URLError("no route"))
+
     def start_it(self):
         self.start_with(last=False)
+
+    def cut_while_it_is_released(self):
+        with self.cut_as_it_calls(suite.Suite, "free"):
+            self.start_it()
+        self.power_is_back()
 
     def test_an_answer_that_is_lost_does_not_offer_to_open_the_suite(self):
         self.names = lambda: TimeoutError("timed out")
@@ -452,11 +461,54 @@ class Address(CutUninstall):
 
     def test_a_cut_before_the_answer_ends_with_the_address_free(self):
         self.names = lambda: refusal(401)  # as after a release
-        with self.cut_as_it_calls(suite.Suite, "free"):
-            self.start_it()
-        self.power_is_back()
+        self.cut_while_it_is_released()
         self.goes_on()
         self.assertIn(f"La dirección {NAME}: Libre", self.report()["file"])
+
+    def test_an_answer_that_is_cut_does_not_offer_it_either(self):
+        self.names = lambda: http.client.IncompleteRead(b"{")
+        self.start_it()
+        question = self.ended("paused")["question"]
+        self.assertIn("no confirmó", question["why"])
+        self.assertEqual(question["answers"], [RETRY, GO_ON])
+        self.answer(GO_ON)
+        self.ended()
+
+    def test_a_cut_before_the_answer_does_not_offer_to_open_the_suite(self):
+        self.cut_while_it_is_released()
+        self.names = self.OFFLINE
+        question = self.goes_on("paused")["question"]
+        self.assertEqual(question["answers"], [RETRY, GO_ON])
+        self.answer(GO_ON)
+        self.ended()
+
+    def test_after_a_cut_before_the_answer_what_fails_does_not_open_the_suite(self):
+        self.cut_while_it_is_released()
+        self.write("calls", "")
+        with mock.patch.object(close, "run", side_effect=machine.Stop("No se pudo.")):
+            self.goes_on()
+        started = {
+            name
+            for call in self.calls()
+            if call.startswith("docker start")
+            for name in call.split()[2:]
+        }
+        self.assertLessEqual(started, {close.DATABASE})
+
+    def test_a_cut_after_a_request_that_never_left_can_be_cancelled(self):
+        self.names = self.OFFLINE
+        with Power(self, "stages.release", None) as power:
+            self.start_it()
+            self.ended("paused")
+            power.gone = True
+            self.answer(RETRY)  # its thread ends
+            self.join()
+        self.power_is_back()
+        question = self.goes_on("paused")["question"]
+        self.assertEqual(question["answers"], [RETRY, GO_ON, CANCEL])
+        self.answer(CANCEL)
+        self.ended("stopped")
+        self.assert_nothing_changed(self.before)
 
 
 class Remote(unittest.TestCase):
