@@ -4,7 +4,7 @@
 suite's name, spoken as the person's own client speaks it; the run engine's tick, as the scheduler runs its
 TimedJob, and the app's tasks in TaskProcessing; Off hours set through the admin setting, in the server's
 timezone; and the files and group shares a Review or a Bulletin needs. Checks import it after
-`sys.path.insert(0, <aps/acceptance>)`, as they import browser."""
+`sys.path[:0] = [<aps/acceptance>, <aps/provisionador>]`."""
 
 import json
 import sys
