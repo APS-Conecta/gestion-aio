@@ -16,6 +16,7 @@ import machine
 import notes
 import suite
 from test_removal import FOLDER, KEY, Removal
+from test_uninstall import Noon
 
 FINDMNT = """#!/bin/sh
 echo "findmnt $*" >> "@HERE@/calls"
@@ -30,6 +31,7 @@ class TheNextInstallation(Removal):
         command.write_text(FINDMNT.replace("@HERE@", str(self.dir)))
         command.chmod(0o755)
         self.enterContext(mock.patch.object(suite, "SRV", self.dir / "srv"))
+        self.enterContext(mock.patch.object(notes, "datetime", Noon))
         self.mounted_now(
             self.dir, self.disk
         )  # not "/", whose folders are the real ones
