@@ -5,7 +5,8 @@ waiter cancels the older one — no job may wait for the CI deployment in a shar
 deploy it, the release workflow's certificate proof and the acceptance run, instead wait for the queue's
 turn on the name service itself: aps/name-service/queue.sh takes the turn before the deploy and gives it
 back, always, once the run's name is released. The acceptance run queues for a test build alone; a
-release's claim of the cut establishment's production name keeps its own one-at-a-time group. The name service gives as
+release's claims of its cut establishments' production names keep one-at-a-time groups of their own, one for the
+acceptance and its upgrade and one for each uninstall (#658). The name service gives as
 many turns at once as one test build has jobs that take one, so no job of a run waits for another of the same run (#698).
 
 It reads the workflows' jobs as written: each job's steps.
@@ -26,7 +27,7 @@ WORKFLOWS = (
 QUEUE = "aps/name-service/queue.sh"
 NAMES = "aps/name-service/names.mjs"
 GROUP = "aps-name-service-ci"
-PRODUCTION = "aps-acceptance-production-name"
+PRODUCTION = "'aps-acceptance-production-name'"
 
 
 def jobs(text):

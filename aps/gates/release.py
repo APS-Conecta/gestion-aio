@@ -2,12 +2,11 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """The release workflow publishes only what passed. It creates every release as a pre-release kept from «Latest», and
 a job makes a release «Latest» only once every check of that candidate passed: the clean-machine acceptance run, its
-upgrade from the previous release, the one command on a fresh runner, the host checks and the Speech model and
-reader images' checks on amd64 and arm64. The restores onto a new server and the uninstall run on test builds alone, so they are none of them. No check of
-a release can be skipped: each check, and each job it needs, has an `if` that holds on a release's dispatch. So a red
-run leaves nothing
-that the one command (releases/latest/download/install.sh) installs. That job also waits for each job that
-attaches files to the release (`gh release upload`), so «Latest» carries them all, and it moves the
+upgrade from the previous release, the uninstall's runs, the one command on a fresh runner, the host checks and the
+Speech model and reader images' checks on amd64 and arm64. The restores onto a new server run on test builds alone, so
+they are none of them. No check of a release can be skipped: each check, and each job it needs, has an `if` that holds
+on a release's dispatch. So a red run leaves nothing that the one command (releases/latest/download/install.sh) installs. That job also waits for
+each job that attaches files to the release (`gh release upload`), so «Latest» carries them all, and it moves the
 mastercontainer's `stable` channel, which AIO's nightly job moves each server to. No other job moves `stable`. Only the
 nightly run moves `ci`, to a build whose every check passed, each waited for by its job `every-check`: `move-ci` to its own
 build; or, on a night that tests nothing because a build of the same tree passed in the last days (`already-passed`,
@@ -34,6 +33,7 @@ BUILDER = (
 RELEASE = "aps-release.yml"  # the workflow that publishes; every other file may move no channel
 CHECKS = (
     "acceptance",
+    "acceptance-uninstall",
     "acceptance-upgrade",
     "bootstrap",
     "host-checks",

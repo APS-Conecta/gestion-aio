@@ -6,12 +6,12 @@ The register is aps/deis/establecimientos-deis-<date>.csv; the date in its name 
 Beside it, establecimientos-prueba.csv holds APS Conecta's test establishments, in the same columns, under codes
 outside DEIS's: they have names and the API takes their codes, as a release's acceptance runs send them, but the
 search never lists them on a release; a test build's search lists them, for the dev sandbox to pick (#214).
-Beside it again, establecimientos-corte.csv, in the same columns, holds the cut establishments: a release's two
+Beside it again, establecimientos-corte.csv, in the same columns, holds the cut establishments: a release's
 acceptance jobs claim their rows alone, with APS's token on every deployment (#218), so no other claimant — the
 dev sandbox's runs among them — shares their names' Let's Encrypt budget. Run as `deis.py slugs [<directory>]`, it
 prints the slug table of the listed establishments (DEIS code to slug, as JSON) that the name service bundles; as
 `deis.py tests [<directory>]`, the test establishments' table, whose names the name service gives with APS's token
-alone; as `deis.py cuts [<directory>]`, the cut establishments' table, a release's two jobs alone. Each fails when
+alone; as `deis.py cuts [<directory>]`, the cut establishments' table, a release's jobs alone. Each fails when
 two codes, test and cut ones included, share a slug, or a test or cut establishment has a DEIS code.
 """
 
@@ -56,7 +56,7 @@ TYPES = {
 }
 SEARCH_LIMIT = 50
 TESTS = "establecimientos-prueba.csv"  # beside the register: test establishments, hidden from the search
-CUTS = "establecimientos-corte.csv"  # beside it again: the cut rows, a release's two jobs' alone (#218)
+CUTS = "establecimientos-corte.csv"  # beside it again: the cut rows, a release's jobs' alone (#218)
 
 
 def fold(text):

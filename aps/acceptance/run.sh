@@ -51,20 +51,19 @@
 # restore/next-night.py finds its backup, every app at this build's version and the older server's data, and
 # 94-nextcloud this build's Nextcloud.
 #
-# With `uninstall <debian | ubuntu>` instead, the run removes the suite from a machine of that system, a test build's alone,
-# for no release offers it yet. On Debian the server has another program (#645): another-program.py, from
-# aps/acceptance/uninstall/, puts Docker and another program's container, volume, network and image on it. On Ubuntu the
-# machine has nothing, and the one command brings Docker (#650). server.py notes all that is on the machine; after the
+# With `uninstall <debian | ubuntu>` instead, the run removes the suite from a machine of that system. On Debian
+# the server has another program (#645): another-program.py, from aps/acceptance/uninstall/, puts Docker and another
+# program's container, volume, network and image on it. On Ubuntu the machine has nothing, and the one command brings Docker (#650). server.py notes all that is on the machine; after the
 # one command, install.py walks the wizard to «Listo», the staff's files on the second disk and the backup on the
 # system's, saves a staff member's file and has AIO back up; cancel.py cancels an uninstall whose last backup cannot be
 # written (#647); remove.py removes the suite on the uninstall's page, compares the machine with the notes and opens
 # what was kept: on Ubuntu Docker goes too, with the packages that came with it (#651);
 # again.py runs the one command once more, the wizard starts from nothing, and the centre's name, which
-# the uninstall released, is claimed again. On Ubuntu 15-wizard and install.py then take that second installation to
+# the uninstall released, is claimed again, or found free for a release (centre.py). On Ubuntu 15-wizard and install.py then take that second installation to
 # «Listo» too, under another centre's name, for again.py has the first one again: the workflow releases both.
 # closed.py runs remove.py and reads meanwhile what the suite's address says to the staff (#655).
 # `uninstall restore` is the Debian one, but for its end: restore_kept.py, in again.py's place, restores what was kept (#657),
-# with the staff member's first password in RESTORE_PASSWORD.
+# with the staff member's first password in RESTORE_PASSWORD and the certificate that certificate.py kept.
 # earlier-disk.py leaves old copies on a disk before Debian's uninstall, not the restore's, and Ubuntu's second one;
 # kept-after-reboot.py finds what Debian's kept after a reboot, and delete-all.py deletes all on Ubuntu, the copies on the
 # runner too (#648), with a power cut half way (#653). broken-database.py removes the suite that restore_kept.py
@@ -89,7 +88,7 @@
 #   KEPT           on the upgrade path only, a JSON file of where the previous release keeps the suite's data
 #                  (browser.py's layout), as it stood before the upgrade: 18-upgrade finds it unchanged after the night
 #   JOB       the workflow's job (a share, restore, restore-older, uninstall, uninstall-ubuntu,
-#             uninstall-restore), which names a test build's centre (centre.py); uninstall-again for the second
+#             uninstall-restore), which names its centre (centre.py); uninstall-again for the second
 #             installation on Ubuntu
 #   RESTORE_ENCRYPTION, RESTORE_PASSWORD, RESTORE_STAFF, RESTORE_STAFF_PASSWORD
 #                  on the restore path only, for the later servers' checks: the first server's backup encryption
@@ -117,7 +116,8 @@
 # the disk usage, and the workflow attaches it to the run. In a test build, the check that has the wizard claim a CI
 # name writes its DEIS code as code= to $GITHUB_OUTPUT first, takes it back when the claim is refused, and the workflow
 # releases what is left; a release's workflow claims
-# a cut establishment's production name before run.sh, the wizard takes that claim, and the workflow releases it.
+# a cut establishment's production name before run.sh, the wizard takes that claim, and the workflow releases it, unless
+# the uninstall did. CLOUDFLARE_API_TOKEN, APS's, is there for a release's uninstall alone (centre.py).
 # A test build gets a staging certificate and the checks trust the staging roots alone (browser.py); a release's
 # candidate gets a real one, which the system's real roots alone verify.
 # The VM has the Model's minimum server (#162's limits table: 12 GiB of memory on x86_64 with AVX2), the most any
@@ -139,7 +139,6 @@ for release in "$1" "$previous" "$older"; do
 done
 [[ -z "$restore" || "$1" == v0.0.0-ci.* ]] \
   || { echo "the restore run is a test build's alone: a release's would take another production certificate" >&2; exit 2; }
-[[ -z "$uninstall" || "$1" == v0.0.0-ci.* ]] || { echo "no release offers the uninstall yet" >&2; exit 2; }
 [[ "${GITHUB_ACTIONS:-}" = true && -c /dev/kvm ]] || { echo "$0 runs on a disposable GitHub runner with KVM only" >&2; exit 2; }
 cd "$(git rev-parse --show-toplevel)"
 work="$RUNNER_TEMP/acceptance"
@@ -392,7 +391,8 @@ if [ -n "$uninstall" ]; then
     case "$uninstall $check" in
       restore*/closed.py) # the file goes with the suite; the restore brings back the account of server.py's PERSON
         secret RESTORE_PASSWORD 'sudo cat /var/lib/aps-conecta/provisionador/first-passwords.json' '.["ana.rojas"].password'
-        export RESTORE_PASSWORD ;;
+        export RESTORE_PASSWORD
+        python3 aps/acceptance/uninstall/certificate.py ;; # it goes with the suite too, and restore_kept.py puts it back
       *restore_kept.py) new_secrets ;;
     esac
     check "$check"

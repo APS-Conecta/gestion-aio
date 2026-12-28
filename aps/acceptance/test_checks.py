@@ -172,10 +172,10 @@ class Uninstall(unittest.TestCase):
                 "usage: ", self.refused("v0.0.0-ci.1", "uninstall", *given), given
             )
 
-    def test_a_release_uninstalls_on_neither(self):
-        for system in ("debian", "ubuntu"):
+    def test_a_release_s_candidate_runs_each_uninstall_too(self):
+        for system in ("debian", "ubuntu", "restore"):
             self.assertIn(
-                "no release offers the uninstall yet",
+                "runs on a disposable GitHub runner",
                 self.refused("v1.5.0", "uninstall", system),
             )
 
@@ -183,7 +183,7 @@ class Uninstall(unittest.TestCase):
         """What the loop over the uninstall's checks does there, in its order, with run.sh's functions only named."""
         script = (HERE / "run.sh").read_text(encoding="utf-8")
         [loop] = re.findall(r"""(?ms)^  case "\$uninstall" in\n.*?^  done$""", script)
-        named = 'check() { basename "$1" .py; }; secret() { echo "$1"; }; new_secrets() { echo new_secrets; }'
+        named = 'check() { basename "$1" .py; }; secret() { echo "$1"; }; new_secrets() { echo new_secrets; }; python3() { basename "$1" .py; }'
         start = "RESTORE_PASSWORD= failed=() uninstall=$1"
         run = subprocess.run(
             [
@@ -202,11 +202,11 @@ class Uninstall(unittest.TestCase):
         return " ".join(run.stdout.split())
 
     def test_the_restore_has_the_password_that_was_read_before_the_suite_went(self):
-        """closed.py removes the suite, and that password's file with it (#655, #657)."""
+        """closed.py removes the suite, and that password's file and the certificate with it (#655, #657, #658)."""
         self.assertEqual(
             self.run_on("restore"),
-            "15-wizard install cancel RESTORE_PASSWORD closed new_secrets restore_kept "
-            "broken-database",
+            "15-wizard install cancel RESTORE_PASSWORD certificate closed new_secrets "
+            "restore_kept broken-database",
         )
         self.assertEqual(self.run_on("ubuntu"), "15-wizard install cancel closed again")
         self.assertEqual(
