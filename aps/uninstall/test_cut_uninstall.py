@@ -125,6 +125,12 @@ class Cuts:
     def start_it(self):
         self.assertEqual(self.begin()[0], 200)
 
+    def old_data(self):
+        """In a folder that goes whole: backups from before the destination changed, and what an earlier uninstall kept."""
+        self.repository(names.FOLDERS[0] / "copias", "[repository]")
+        earlier = names.FOLDERS[0] / "conservado-2026-01-02-otro/copias"
+        self.repository(earlier, "[repository]")
+
     def cut(self, step, when):
         """Starts it and has the power go there; whether it went."""
         with Power(self, step, when) as power:
@@ -281,6 +287,10 @@ class CutUninstall(Cuts, Backed):
 class WithKeptData(CutUninstall):
     """A last backup is made, and the files, the database and the backups are kept."""
 
+    def setUp(self):
+        super().setUp()
+        self.old_data()
+
 
 @at_every_step(
     release=("before", 1),
@@ -292,6 +302,10 @@ class WithKeptData(CutUninstall):
 )
 class WithNothingKept(Cuts, Disks, Added):
     """The files and the backups are deleted, and the suite's disks, Docker and the packages that came with it go."""
+
+    def setUp(self):
+        super().setUp()
+        self.old_data()
 
     def start_it(self):
         both = (keep.FILES, keep.BACKUPS)
