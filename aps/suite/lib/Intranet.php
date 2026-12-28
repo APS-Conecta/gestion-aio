@@ -83,13 +83,11 @@ class Intranet {
 
 	/**
 	 * Gives the declared groups every permission and takes the folder from IntraVox's own groups and from those the suite
-	 * gave it and declares no more. Before the first run here, the install hands over the groups its own step gave
-	 * (`intranet_grants`): null from a release that kept no record, whose server holds the install's grants alone.
+	 * gave it and declares no more.
 	 */
 	private function grant(object $folder): void {
 		$folders = Server::get(FolderManager::class);
-		$handed = json_decode($this->settings->answer('intranet_grants', '[]'), true) ?? array_keys($folder->groups);
-		$ours = [...self::INTRAVOX_GROUPS, ...$this->appConfig->getValueArray('aps_suite', self::RECORD, $handed)];
+		$ours = [...self::INTRAVOX_GROUPS, ...$this->appConfig->getValueArray('aps_suite', self::RECORD)];
 		foreach (array_diff(array_intersect(array_keys($folder->groups), $ours), self::GRANTED) as $group) {
 			$folders->removeApplicableGroup($folder->id, (string)$group);
 		}

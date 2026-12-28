@@ -2,7 +2,7 @@
 # SPDX-FileCopyrightText: 2026 APS Conecta
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """The suite's apps in the installed suite: every default app is enabled, and so is each optional app the
-operator ticked on «Revisar», and «IA» when the operator chose it, which its step installs off the Suite manifest,
+operator ticked on «Revisar», and «IA» when the operator chose it, which its step installs,
 while no other optional app is enabled (own and fork) or installed (store), nor AIO's Deck, Notes and Tasks (gestion-aio#296). Each own and fork app runs the version of the
 App release whose tag aps/pins.json pins. For a staff member, each app with a screen, an optional one when ticked,
 opens from its link in the app menu on its main page, which shows the app loaded, and the custom menu opens on
@@ -23,8 +23,9 @@ sys.path[:0] = [
     str(Path(__file__).resolve().parents[1]),
     str(Path(__file__).resolve().parents[2] / "provisionador"),
 ]
+import apps
 import teams
-from apps import MANIFEST, OPTIONAL
+from apps import OPTIONAL
 from browser import (
     as_person,
     chromium,
@@ -39,7 +40,6 @@ from browser import (
 )
 from playwright.sync_api import Error
 from steps.backups import BACKUP_TIME
-from steps.local_ai import IA_APP
 from steps.passwords import FILE
 from steps.people import ADMINS
 
@@ -63,22 +63,11 @@ listed = json.loads(occ("app:list --output=json"))
 state = provisionador_state()
 ticked = set(state.get("optional", []))
 ai_on = bool(state.get("ai"))
-pins = json.loads(
-    Path(__file__)
-    .resolve()
-    .parents[2]
-    .joinpath("pins.json")
-    .read_text(encoding="utf-8")
-)
-APPS = [
-    *MANIFEST,
-    IA_APP,
-]  # the manifest's apps, and «IA»'s, which its step installs off the manifest
 
 
 def wanted(app):
     """Whether the install has the app: a default one, an optional one the operator ticked, or «IA», on its choice."""
-    if app is IA_APP:
+    if app is apps.IA:
         return ai_on
     return app["id"] not in OPTIONAL or app["id"] in ticked
 
@@ -90,8 +79,8 @@ def loaded(page, role, name):
 
 
 wrong = []
-for app in APPS:
-    version, tag = listed["enabled"].get(app["id"]), pins.get(app.get("repo"))
+for app in apps.PINNED:
+    version, tag = listed["enabled"].get(app["id"]), app.get("tag")
     print(
         f"{app['id']} ({app['source']}{', optional' if app['id'] in OPTIONAL else ''}): "
         f"{'enabled ' + version if version else 'not enabled'}{', pin ' + tag if tag else ''}"
@@ -202,7 +191,7 @@ if refused != 403:
     wrong.append(f"{suite_app} answered {USER}, a staff member, {refused}, not 403")
 with chromium() as browser:
     page = signed_in(browser, suite, USER, password)
-    for app in (app for app in APPS if app["id"] in SCREENS and wanted(app)):
+    for app in (app for app in apps.PINNED if app["id"] in SCREENS and wanted(app)):
         role, name = SCREENS[app["id"]]
         try:
             page.goto(f"{suite}{links[app['id']]}")
