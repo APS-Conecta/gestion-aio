@@ -49,6 +49,7 @@ from pathlib import Path
 from typing import ClassVar
 
 import copies
+import ports
 
 CREDENTIAL = Path("/var/lib/aps-conecta/name-service.json")
 # The staff's files folder the mastercontainer passes to AIO as NEXTCLOUD_DATADIR: written here, read by the bundle's
@@ -886,7 +887,7 @@ class AioPage:
             body = urllib.parse.urlencode({**self.csrf, **form})
             headers["Content-Type"] = "application/x-www-form-urlencoded"
         connection = http.client.HTTPSConnection(
-            "127.0.0.1", 8080, context=self.context, timeout=timeout
+            "127.0.0.1", ports.of("aio"), context=self.context, timeout=timeout
         )
         try:
             connection.request(method, path, body, headers)
@@ -1203,7 +1204,9 @@ class Suite:
 
     def _page(self, host):
         """AIO's page as `host`, signed in with the passphrase AIO's first-run setup stored on this server."""
-        page = AioPage(self.mastercontainer("cat", AIO_AUTHORITY), f"{host}:8080")
+        page = AioPage(
+            self.mastercontainer("cat", AIO_AUTHORITY), f"{host}:{ports.of('aio')}"
+        )
         page.log_in(json.loads(self.mastercontainer("cat", AIO_CONFIG))["password"])
         return page
 

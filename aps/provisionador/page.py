@@ -7,6 +7,7 @@ prints a secret, to the operator's console."""
 
 import base64
 import contextlib
+import errno
 import fcntl
 import hashlib
 import hmac
@@ -22,6 +23,7 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+import ports
 import tunnel
 
 CONTENT_TYPES = {
@@ -30,9 +32,6 @@ CONTENT_TYPES = {
     ".js": "text/javascript; charset=utf-8",
     ".woff2": "font/woff2",
 }
-PORT = (
-    8081  # clear of AIO's 80, 8080 and 8443 and the suite's 443 (Talk's TURN included)
-)
 MAX_BODY = 1024 * 1024 * 4 // 3  # a people spreadsheet of about 8,000 people, in base64
 
 NOT_JSON = "La solicitud no es JSON válido."
@@ -163,8 +162,15 @@ class Page:
         self.closed = False  # set by the answer that closes the page
 
     def bind(self, address):
-        """Bind the page, make its certificate and record where it answers, for `print_link`."""
-        httpd = Server(address, Handler)
+        """Bind the page, make its certificate and record where it answers, for `print_link`: at `address`, or on the port
+        the installer chose (ports.py), and on a free one while something else has that."""
+        address = address or ("0.0.0.0", ports.of("page"))
+        try:
+            httpd = Server(address, Handler)
+        except OSError as error:
+            if error.errno != errno.EADDRINUSE:
+                raise
+            httpd = Server((address[0], 0), Handler)
         httpd.app = self
         host, port = httpd.server_address[:2]
         httpd.tls, self.fingerprint = certificate(self.state.dir, host)
