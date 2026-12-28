@@ -230,6 +230,12 @@ class DisksOfTheirOwn(Found):
             "/data/aps-conecta-conservado",
         )
 
+    def test_a_system_disk_without_srv_gets_one(self):
+        shutil.rmtree(self.here("/srv"))
+        self.mount("/")
+        source = self.here("/var/lib/docker/volumes")
+        self.assertEqual(machine.place_for(source), self.here("/srv/aps-conecta"))
+
     def test_no_folder_that_goes_takes_what_is_kept_with_it_whatever_the_disks_are(
         self,
     ):

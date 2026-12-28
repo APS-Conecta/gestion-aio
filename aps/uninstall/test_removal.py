@@ -711,6 +711,7 @@ class Uninstalls(Removal):
         self.assertIn("- Otras copias de seguridad: copias\n", report)
         self.assertNotIn("- Copias de seguridad", report)
         self.assertIn(f"Siguen en {REMOTE}", report)
+        self.assertIn("indica la carpeta de las copias y su clave", report)
 
     def test_two_repositories_on_one_disk_are_both_kept(self):
         disk = self.staffs_disk()
