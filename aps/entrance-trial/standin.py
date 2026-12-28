@@ -253,17 +253,26 @@ def one_address():
         except OSError:
             return None
 
-    for way in ("without", "through"):
+    machine("command -v tcpdump > /dev/null || { sudo apt-get -qq install -y tcpdump || sudo dnf -q -y install tcpdump; } > /dev/null 2>&1", check=False)
+    for way in ("without", "through") * 3:
         if way == "without":
             machine("sudo docker stop -t 5 entrance")
         else:
             machine("sudo docker start entrance")
             until(lambda: suite(attempt("suite.test")), 30)
+            machine("sudo rm -f /tmp/seen; sudo sh -c 'nstat -n; nohup tcpdump -B 65536 -s 100 -ni any -w /tmp/seen \"tcp port 443\" > /dev/null 2>&1 & echo $! > /tmp/pid'; sleep 1")
         with concurrent.futures.ThreadPoolExecutor(60) as pool:
             began = time.time()
             held = [one for one in pool.map(hold, range(2000)) if one]
             answers = list(pool.map(lambda _: attempt("other.test", timeout=8), range(2000)))
         wrong = [answer for answer in answers if not other(answer)]
+        if way == "through":
+            machine("sudo kill $(cat /tmp/pid); sleep 1")
+            print(machine("sudo nstat -z | grep -E 'PAWS|TW|Chall|SynRetr|Listen|OutRsts|TimeWait|Abort|AttemptFail' | awk '$2 > 0 {print $1, $2}' | tr '\\n' ' '; echo; ls -l /tmp/seen; sudo docker logs --since 60s entrance 2>&1 | grep -E ' [sS]C ' | head -30; "
+                          "sudo tcpdump -nr /tmp/seen 'tcp[tcpflags] & (tcp-syn|tcp-ack) == tcp-syn' 2>/dev/null | grep -oE ' (lo|ens[0-9]+|eth0) +(In|Out) +IP 192[0-9.]+' | sort | uniq -c | sort -rn | awk '$1 > 2' | head -40", check=False))
+            bad = machine("sudo tcpdump -nr /tmp/seen 'tcp[tcpflags] & (tcp-syn|tcp-ack) == tcp-syn' 2>/dev/null | grep ' lo ' | grep -oE 'IP 192[0-9.]+' | sort | uniq -c | awk '$1 > 1 {print $3}' | head -4", check=False).split()
+            for one in bad:
+                print(f"--- {one}\n" + machine(f"sudo tcpdump -ttnr /tmp/seen 'port {one.rsplit('.', 1)[1]}' 2>/dev/null | cut -c1-210 | head -40", check=False))
         for one in held:
             one.close()
         result(len(held) == 2000 and not wrong, f"2000 open connections and 2000 questions of one address, {way} the Entrance",
