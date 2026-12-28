@@ -65,6 +65,7 @@ case "$1" in
       sed -i '/^    server {/,/^    }/d' /etc/nginx/nginx.conf
     fi
     site > /etc/nginx/conf.d/other.conf
+    [ ! -f /etc/redhat-release ] || sed -i 's/ listen 444 .*//' /etc/nginx/conf.d/other.conf # SELinux gives Nginx no 444
     touch "$T/other.log"; chmod 666 "$T/other.log"
     [ ! -f /etc/redhat-release ] || { chcon -t httpd_sys_rw_content_t "$T/other.log"; echo "SELinux: $(getenforce)"; }
     systemctl enable nginx > /dev/null 2>&1; systemctl restart nginx; nginx -v ;;
