@@ -2693,12 +2693,6 @@ class FakeSuite:
             return json.dumps(self.failed_now + self.failed_steps)
         if args[:2] == ("config:app:get", "aps_suite"):
             return self.apps.get("aps_suite", {}).get(args[2], "null")
-        if args == ("config:import",):
-            settings = json.loads(stdin)
-            self.system.update(settings.get("system", {}))
-            for app, values in settings.get("apps", {}).items():
-                self.apps.setdefault(app, {}).update(values)
-            return ""
         if args[0] == "config:app:set" and args[1] == "aps_suite":
             self.apps.setdefault(args[1], {})[args[2]] = args[3].removeprefix(
                 "--value="
