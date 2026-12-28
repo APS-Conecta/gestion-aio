@@ -176,8 +176,8 @@ class Settings {
 	}
 
 	/**
-	 * Runs an occ command as a separate process, so a command of an app that came after this process started is there. A
-	 * secret goes in as the value of an option (--name=value), which what the command said is kept without.
+	 * Runs an occ command as a separate process, so a command of an app that came after this process started is there. The
+	 * value of each option (--name=value) is masked in what the command said; a secret is never passed as an argument.
 	 */
 	public function occ(string ...$args): void {
 		$command = implode(' ', array_map('escapeshellarg', [PHP_BINARY, \OC::$SERVERROOT . '/occ', ...$args]));
