@@ -115,7 +115,8 @@ class Lists(unittest.TestCase):
         self.assertIn('KEPT="release-before"', self.code("HEAD"))
 
     def test_every_service_folder_and_file_outside_docker(self):
-        folders = [*map(str, names.FOLDERS + names.EMPTIED + names.FILES)]
+        own = (*names.FOLDERS, *names.EMPTIED, *names.FILES, names.LAUNCHER)
+        folders = [*map(str, own)]
         for release in self.releases:
             code = self.code(release)
             units = re.findall(r"\b(aps-[a-z]+\.(?:service|timer))\b", code)

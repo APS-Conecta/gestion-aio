@@ -26,6 +26,7 @@ from browser import (
     fonts,
     machine,
     signed_in,
+    stored_ports,
     suite_name,
 )
 from steps.backups import BACKUP_FOLDER
@@ -33,7 +34,7 @@ from steps.backups import BACKUP_FOLDER
 import brand
 
 suite = f"https://{suite_name()}"
-aio = f"https://{os.environ['ADDRESS']}:8080"
+aio = f"https://{os.environ['ADDRESS']}:{stored_ports()['aio']}"
 PRIVATE_DOOR = "http://nextcloud-aio-mastercontainer:8081/api/aps/settings"  # on AIO's Docker network only
 # What the server notes of its updates: the folder of Containers/mastercontainer/release-before.sh.
 NOTED = "/mnt/docker-aio-config/release-before"

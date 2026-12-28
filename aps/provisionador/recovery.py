@@ -1,13 +1,14 @@
 # SPDX-FileCopyrightText: 2026 APS Conecta
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """The Recovery sheet: the one page «Listo» asks the operator to download, with the suite's address, where the nightly
-backup goes and the key that opens it. It holds no account and no other secret. The fields are named as
+backup goes, the key that opens it and the port the calls use. It holds no account and no other secret. The fields are named as
 «Almacenamiento» names them, so that a person copies them to a restore."""
 
 import re
 from html import escape, unescape
 from types import SimpleNamespace
 
+import ports
 from steps.storage import backup_disk, disk_name
 
 FILE = "hoja-de-recuperacion.html"
@@ -67,6 +68,8 @@ def text(name, choice, suite):
         *place,
         ("Clave de las copias", suite.secrets()["backup_password"]),
     ]
+    if calls := ports.stored().get("calls"):
+        fields.append(("Puerto de las videollamadas", f"{calls} (TCP y UDP)"))
     return PAGE.format(
         "\n".join(
             f"<dt>{term}</dt>\n<dd>{escape(str(value))}</dd>" for term, value in fields

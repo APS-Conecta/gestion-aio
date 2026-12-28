@@ -7,8 +7,9 @@
 # back removes it before it starts the containers, which the last wait below covers). The mastercontainer update
 # recreates the mastercontainer with the lock file in place and the job goes on in the new one, so the mastercontainer
 # answers nothing for a while. It then waits for the suite to run again; with «down», the night installs a release that
-# breaks it, and the suite must not.
-# Usage: night.sh [down]
+# breaks it, and the suite must not. With «begun», the one command of a newer release began the night, whose lock file is
+# there already.
+# Usage: night.sh [down | begun]
 set -euo pipefail
 master=nextcloud-aio-mastercontainer
 in_master() { # the script on stdin, run in the mastercontainer; prints nothing while it is down
@@ -20,7 +21,9 @@ if [ -f /mnt/docker-aio-config/data/daily_backup_running ]; then echo running; e
 SH
 }
 next=""
+[ "${1:-}" != begun ] || next="the one command's run"
 for _ in $(seq 36); do
+  [ -z "$next" ] || break
   next="$(in_master << 'SH'
 set -e
 file=/mnt/docker-aio-config/data/daily_backup_time

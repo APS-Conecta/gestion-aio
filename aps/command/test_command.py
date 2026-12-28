@@ -2168,10 +2168,9 @@ class Page(Case):
         threading.Thread(target=self.aio.serve_forever, daemon=True).start()
         self.addCleanup(self.aio.server_close)
         self.addCleanup(self.aio.shutdown)
-        caddyfile = self.script(
-            "page.Caddyfile",
-            (("127.0.0.1:8080", f"127.0.0.1:{self.aio.server_port}"),),
-        )
+        caddyfile = self.script("page.Caddyfile")
+        self.ports = self.dir / "host/var/lib/aps-conecta/ports"
+        self.ports.write_text(f"page=8081\naio={self.aio.server_port}\n")
         self.dir.chmod(0o755)  # the page's container reads the file as another user
         self.server["page"] = {
             "name": self.name,
@@ -2256,6 +2255,11 @@ class Page(Case):
         (address,) = links.keys() - {"cesfam.example", "localhost"}
         served = ssl.get_server_certificate((address, link.port))
         self.assertIn(one_time_page.fingerprint(served), out)
+
+    def test_a_server_that_chose_no_ports_has_aios_page_on_8080(self):
+        self.ports.unlink()
+        self.run_action("abrir", (("seq 15", "seq 1"),))
+        self.assertIn("--env APS_AIO_PORT=8080 ", "\n".join(self.server["calls"]))
 
     def test_it_opens_with_the_suite_stopped_and_during_a_night_and_touches_neither(
         self,
@@ -2437,6 +2441,7 @@ class Launcher(Case):
             (" /run/aps-conecta.", f" {self.dir}/copy."),
             (" -C /aps ", f" -C {self.dir}/aps "),
             ("PAGE=/run/aps-uninstall ", f"PAGE={self.dir}/page "),
+            ("HALF_WAY=/var/lib/aps-uninstall ", f"HALF_WAY={self.dir}/half-way "),
         )
         return self.run_script(self.script("launcher.sh", replaced), args=args)
 
@@ -2480,6 +2485,18 @@ class Launcher(Case):
             code, out, changes = self.launch(*action)
             self.assertEqual((code, changes), (0, []), out)
             self.assertEqual(out, f"opened from {page}/open.sh\n")
+
+    def test_one_that_was_cut_goes_on_with_neither_docker_nor_internet(self):
+        self.server["no_docker"] = True
+        own = self.dir / "half-way/uninstall"
+        own.mkdir(parents=True)
+        (own / "open.sh").write_text('echo "opened from $0"\n')
+        for action in ((), ("desinstalar",), ("liberar",), ("disco",)):
+            self.server["calls"] = []
+            code, out, changes = self.launch(*action)
+            self.assertEqual((code, changes), (0, []), out)
+            self.assertEqual(out, f"opened from {own}/open.sh\n")
+            self.assertEqual(self.server["calls"], ["id -u"])
 
     def test_desinstalar_without_a_terminal_is_refused(self):
         self.ship(self.TEST_BUILD)

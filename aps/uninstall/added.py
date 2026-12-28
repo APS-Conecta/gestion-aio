@@ -63,6 +63,11 @@ def here(record):
     return named & {name for name, state in packages().items() if state not in gone}
 
 
+def came_back(work):
+    """The packages that apt purged before a cut and are here once more: somebody put them, so they are not the suite's."""
+    return work.purged & here(work.installed) if work.purged else set()
+
+
 def ours(record):
     """Those that nobody asked apt for since: what came with another package is marked by apt as asked for then."""
     asked = suite.host("apt-mark", "showmanual", failed=SILENT).split()
@@ -229,7 +234,7 @@ def left(work):
         if here(work.installed):
             found[PACKAGES] = SILENT if work.safe else machine.UNSAFE
         return found
-    if work.going & here(work.installed):
+    if work.going & here(work.installed) - came_back(work):
         found[PACKAGES] = NOT_REMOVED
     if not work.docker:
         there = with_docker(work.installed)

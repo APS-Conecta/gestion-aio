@@ -3,7 +3,7 @@
 """The components: AIO's optional containers the suite runs, on through AIO's own switches; every other one is off,
 HaRP among them, as no app the suite adds is an ExApp and HaRP reaches the Docker socket. Talk recording is one of them
 on a server that passes the recording threshold, with no choice for the operator. After «Listo» an administrator turns
-the others on and off in «Administración de la suite»: AIO's switches hold it, and an upgrade keeps them."""
+the others on and off in «Administración de la suite»: AIO's switches hold it."""
 
 NAME = "Componentes"
 NEEDS = ()
@@ -48,9 +48,8 @@ def named(container):
 
 
 def off(context):
-    """The components an administrator turned off, on this server or on the one whose copy it holds: those AIO has off. One
-    that a later release adds to COMPONENTS counts as off too, until that release's upgrade says otherwise."""
-    if not (context.upgrade or context.restored):
+    """The components an administrator turned off on the server whose copy this one holds: those AIO has off."""
+    if not context.restored:
         return set()
     return COMPONENTS.keys() - context.suite.components()
 

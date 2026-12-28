@@ -14,6 +14,7 @@ import names
 from stages import delete, release_disks
 
 DATABASE = "base-de-datos.sql"
+NO_DATABASE = "No se pudo copiar, y no se encontró nada de ella que conservar."
 KEY = "clave-de-las-copias.txt"
 NOTE = "LEEME.txt"
 REPORT = "informe.txt"
@@ -23,6 +24,8 @@ TAKEN = (
     "quedará ocupada y ninguna instalación podrá usarla, tampoco una nueva de este centro, hasta que APS Conecta la "
     "libere."
 )
+NOT_FREE = f"No se liberó: {TAKEN}"
+PAGE = "Lo que usa la página de desinstalación"
 DELETED = {
     keep.FILES: (
         "Los archivos del personal y las grabaciones de «IA»",
@@ -73,6 +76,10 @@ WHAT = {
         "grabaciones de «IA» en «ia-grabaciones»."
     ),
     DATABASE: "una copia de la base de datos de la suite: cuentas, calendarios, contactos y registros.",
+    keep.DATABASE_FOLDER: (
+        "la base de datos como estaba, porque no se pudo copiar. Un técnico puede leerla con la versión de PostgreSQL que "
+        "dice su archivo PG_VERSION."
+    ),
     "copias": "las copias de seguridad. Con ellas puedes volver a instalar la suite con todos sus datos.",
     KEY: "la clave que abre las copias. Quien la tenga junto con las copias puede leerlo todo.",
 }
@@ -80,6 +87,22 @@ WHAT = {
 
 def day(at):
     return f"{at.day} de {before.MONTHS[at.month - 1]} de {at.year}, {at:%H:%M}"
+
+
+def database(path, zone):
+    """What each thing kept of a database that gave no copy is: the last export by its date, or the folder."""
+    if path.name == keep.DATABASE_FOLDER:
+        return "La base de datos como estaba, porque no se pudo copiar"
+    made = datetime.fromtimestamp(path.stat().st_mtime, zone)
+    return f"La última copia de la base de datos que hizo la suite, del {day(made)}"
+
+
+def what(path, zone):
+    """What LEEME.txt says of a thing that is kept."""
+    if path.name.startswith(f"{keep.DATABASE_FOLDER}-"):
+        told = database(path, zone)
+        return f"{told[0].lower()}{told[1:]}. Lo que vino después está solo en «{keep.DATABASE_FOLDER}»."
+    return WHAT.get(path.name, WHAT["copias"])
 
 
 def how(work):
@@ -94,10 +117,10 @@ def how(work):
 
 def note(work, folder):
     """LEEME.txt: what each thing in the folder is."""
-    held = [
-        thing["path"].name for thing in work.things if thing["path"].parent == folder
-    ]
-    lines = [f"- {name}: {WHAT.get(name, WHAT['copias'])}" for name in held]
+    held = [thing["path"] for thing in work.things if thing["path"].parent == folder]
+    lines = [f"- {path.name}: {what(path, work.zone)}" for path in held]
+    if work.plan.as_it_is == []:
+        lines.append(f"La base de datos: {NO_DATABASE}")
     if work.plan.remote:
         lines.append(
             f"Las copias de seguridad siguen en otro computador: {work.plan.remote}"
@@ -117,7 +140,7 @@ def note(work, folder):
             "",
             "Para volver a usar la suite:",
             how(work),
-            *([MOUNT_FIRST] if "copias" in held else []),
+            *([MOUNT_FIRST] if folder / "copias" in held else []),
             "",
         ]
     )
@@ -215,18 +238,19 @@ def staying(work):
             why = f"lo necesita {', '.join(who)}" if who else "alguien lo pidió"
             told.append(f"{name} ({why})")
         rows.append(before.row(PACKAGES, f"Se quedan: {'; '.join(told)}."))
-    if work.last:
-        last = f"Se quita al cerrarse la página: {', '.join(sorted(work.last))}."
-        rows.append(before.row("Lo que usa la página de desinstalación", last))
+    if work.safe:  # what a cut would go on with, too (packages.sh)
+        last = ", ".join(
+            ["el comando «aps-conecta»", "la copia de esta página", *sorted(work.last)]
+        )
+        rows.append(before.row(PAGE, f"Se quita al cerrarse la página: {last}."))
     rows += disks_after(work)
     others = work.plan.others if work.plan else []
     if others:
         where = " y en ".join(place(work, repository) for repository in others)
         rows.append(before.row("Copias de otro servidor", OTHERS.format(where)))
     if work.taken:
-        rows.append(
-            before.row(f"La dirección {work.address}", f"No se liberó: {TAKEN}")
-        )
+        told = f"No se sabe si se liberó. Si no, {TAKEN}" if work.unsure else NOT_FREE
+        rows.append(before.row(f"La dirección {work.address}", told))
     return rows
 
 
@@ -250,6 +274,8 @@ def report(work):
     ]
     if work.plan and (work.plan.remote or work.plan.gone_remote):
         kept.append(there(work.plan))
+    if work.plan and work.plan.as_it_is == []:
+        kept.append(section("La base de datos", text=NO_DATABASE))
     if not work.safe:
         kept.insert(0, section("Lo que falta", text=f"{work.why} {RUN_AGAIN}"))
     left = [

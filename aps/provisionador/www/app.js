@@ -24,14 +24,6 @@ const KEPT_DISK_GONE = 'El disco en que empezó la restauración ya no está en 
 	+ '«Volver a buscar discos».'
 const SAME_DISK = 'La copia de seguridad queda en el mismo disco que los archivos del personal: si ese disco falla, '
 	+ 'se pierden ambos. Para protegerlos, conecta otro disco al servidor.'
-/**
- *
- * @param place
- */
-function KEPT_BACKUP(place) {
-	return `La actualización mantiene la copia de seguridad de cada noche en ${place}, donde AIO `
-		+ 'la guarda; su destino se cambia en «Administración de la suite».'
-}
 const AI = 'Instala el motor de IA en este servidor con el modelo que se ajuste a este servidor, el modelo de voz '
 	+ 'cuando la memoria lo permite, el conector de Nextcloud y la aplicación «IA», que revisa documentos y escribe '
 	+ 'boletines sin enviar datos fuera del servidor. Puedes activarla o desactivarla aquí más adelante.'
@@ -490,9 +482,8 @@ async function almacenamiento() {
 	}
 }
 
-// Both parts are choices: the files disk until «Instalar» was pressed, the backup destination until «Listo», never
-// during an upgrade, which keeps the one AIO holds. «Continuar» waits for both, and the page says why one cannot be
-// chosen.
+// Both parts are choices: the files disk until «Instalar» was pressed, the backup destination until «Listo».
+// «Continuar» waits for both, and the page says why one cannot be chosen.
 /**
  *
  * @param storage
@@ -507,18 +498,16 @@ function showStorage(storage) {
 		storage.files === disk.id,
 		storage.files_locked,
 	)))
-	const locked = storage.backups_locked
 	$('storage-backups').replaceChildren(
-		placeRow('backups', 'folder', folderName(storage), system, Boolean(storage.backups?.folder), locked),
+		placeRow('backups', 'folder', folderName(storage), system, Boolean(storage.backups?.folder)),
 		...storage.disks.filter((disk) => !disk.system).map((disk) => placeRow(
 			'backups',
 			disk.id,
 			diskName(disk),
 			disk,
 			storage.backups?.disk === disk.id,
-			locked,
 		)),
-		placeRow('backups', 'ssh', 'Otro computador (SSH)', null, Boolean(storage.backups?.ssh), locked),
+		placeRow('backups', 'ssh', 'Otro computador (SSH)', null, Boolean(storage.backups?.ssh)),
 	)
 	const ssh = storage.backups?.ssh
 	if (ssh) {
@@ -532,14 +521,13 @@ function showStorage(storage) {
 	$('storage-warning').hidden = !storage.same_disk
 	$('storage-continue').disabled = !(storage.files && storage.backups)
 	const anywhere = storage.disks.some((disk) => disk.backups)
-	const kept = storage.backups?.kept && KEPT_BACKUP(storage.backups.kept)
 	status('storage-status', !storage.files
 		? NO_FILES_DISK
-		: kept || (storage.backups
+		: storage.backups
 			? ''
 			: anywhere
 				? CHOOSE_BACKUP
-				: NO_BACKUP_DISK), !storage.files || !anywhere)
+				: NO_BACKUP_DISK, !storage.files || !anywhere)
 }
 
 // A row of one part: a disk or the backup folder, with the radio button that chooses it, «Se usará» where the part goes,
@@ -638,13 +626,11 @@ function backupPlace(storage) {
 	const ssh = storage.backups?.ssh
 	const place = !storage.backups
 		? 'Aún sin elegir: se elige en «Almacenamiento».'
-		: storage.backups.kept
-			? `Cada día, en ${storage.backups.kept}, donde AIO la guarda.`
-			: storage.backups.folder
-				? `Cada día, en la carpeta ${storage.folder} del servidor.`
-				: ssh
-					? `Cada día, en el otro computador ${ssh.host}, carpeta ${ssh.folder} del usuario ${ssh.user}.`
-					: `Cada día, en el disco ${diskName(byId(storage.backups.disk))}.`
+		: storage.backups.folder
+			? `Cada día, en la carpeta ${storage.folder} del servidor.`
+			: ssh
+				? `Cada día, en el otro computador ${ssh.host}, carpeta ${ssh.folder} del usuario ${ssh.user}.`
+				: `Cada día, en el disco ${diskName(byId(storage.backups.disk))}.`
 	return storage.same_disk ? `${place} ${SAME_DISK}` : place
 }
 
@@ -918,9 +904,6 @@ async function revisar() {
 		if (state.ai.speech) {
 			ai.append(element('p', state.ai.speech.reason))
 		} // whether the Speech model will run, and why, before «Instalar»
-		if (state.ai.note) {
-			ai.append(element('p', state.ai.note))
-		} // an upgrade on a server below «IA»'s minimum
 		$('ai').replaceChildren(ai)
 		follow(state, false)
 		const storage = await api('GET', '/api/storage')
@@ -1042,7 +1025,7 @@ function follow(state, jump = true) {
 	} else if (install.status === 'done') {
 		status('install-status', 'La instalación terminó.')
 		if (jump) {
-			listo(state.address.name, state.install.sheet_pending)
+			listo(state.address.name, state.install.sheet_pending, state.calls)
 		}
 	} else {
 		status(
@@ -1124,8 +1107,9 @@ function downloadSheet() {
  *
  * @param name
  * @param sheetPending whether the Recovery sheet is still to be downloaded
+ * @param calls
  */
-async function listo(name, sheetPending) {
+async function listo(name, sheetPending, calls) {
 	if (sheetPending) {
 		$('listo-title').textContent = 'Falta la hoja de recuperación'
 	}
@@ -1137,6 +1121,10 @@ async function listo(name, sheetPending) {
 		link.disabled = true
 	}
 	reach(name)
+	if (calls) {
+		$('calls-port').hidden = false
+		$('calls-port').textContent = `Las videollamadas usan el puerto ${calls} (TCP y UDP) de este servidor: dale este dato a quien administra la red del establecimiento.`
+	}
 	try {
 		const storage = await api('GET', '/api/storage')
 		const files = storage.disks.find((disk) => disk.id === storage.files)
@@ -1205,7 +1193,7 @@ async function start() {
 		equipos,
 		almacenamiento,
 		revisar,
-		listo: () => api('GET', '/api/state').then((now) => listo(now.address.name, now.install.sheet_pending), (e) => say(e.message, true)),
+		listo: () => api('GET', '/api/state').then((now) => listo(now.address.name, now.install.sheet_pending, now.calls), (e) => say(e.message, true)),
 	}
 	for (const link of document.querySelectorAll('.step-link')) {
 		link.addEventListener('click', () => open[link.dataset.step]())
