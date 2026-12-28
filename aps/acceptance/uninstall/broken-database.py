@@ -6,8 +6,8 @@ what fails and offers to go on without a last backup, which «Qué conservar» t
 staff's files, the last export that AIO made of the database, by its date, and the database's own folder, all as they
 were; nothing else of the suite is left, and what the first uninstall kept is not touched. The suite's own folder in
 /opt has older backups, which are kept too, and another server's and what an earlier uninstall kept, which stay there
-(#721): Borg itself tells whose each repository is. The centre's name is free: it is claimed again, and the workflow's
-last step releases it."""
+(#721): Borg itself tells whose each repository is. The centre's name is free: a test build claims it again, and the
+workflow's last step releases it; a release only finds it free (centre.py)."""
 
 import os
 import re

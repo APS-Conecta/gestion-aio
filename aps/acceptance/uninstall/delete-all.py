@@ -11,8 +11,9 @@ its own word. The machine loses its power while the suite's containers are being
 starts with it, nothing goes on by itself, and the same command ends the uninstall without asking anything again. Then
 the machine, looked at from outside, is as it was before the suite, without Docker, and no staff file,
 database, backup or key is left on any disk. The report is in root's home and says to take this server's key from the
-other computer, where the suite's repository is gone and the other file stays. The centre's name is free: it is claimed
-again, and the workflow's last step releases it. The machine boots, and each disk has its format and that file alone."""
+other computer, where the suite's repository is gone and the other file stays. The centre's name is free: a test build
+claims it again, and the workflow's last step releases it; a release only finds it free (centre.py). The machine boots,
+and each disk has its format and that file alone."""
 
 import os
 import subprocess

@@ -1,16 +1,16 @@
 # SPDX-FileCopyrightText: 2026 APS Conecta
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""A release's two certificate-issuing jobs each claim a row of the register's cut establishments (#218): one
-Let's Encrypt certificate per job per cut, five per exact name per 168 hours, and the cut rows are the release's
-jobs' alone, so a cut's retries never share a name's budget with a sandbox's run or with each other. The
-from-scratch acceptance claims the current register's second cut row; the upgrade path installs the previous
+"""Each installation that a release's jobs make claims a row of its own of the register's cut establishments (#218,
+#658): one Let's Encrypt certificate per row per cut, five per exact name per 168 hours, and the cut rows are the
+release's jobs' alone, so a cut's retries never share a name's budget with a sandbox's run or with each other. The
+from-scratch acceptance and the uninstall's runs claim the current register's; the upgrade path installs the previous
 release first, whose own wizard resolves only rows its register knows, so it claims the first cut row of the
 previous release's register — falling back, while every released register predates the cut rows, to that
 register's first test row, the one its own claim step would take.
 
-The gate holds the register to the two cut rows a release's jobs claim one each of, to a pool of test
-establishments (#212, the dev sandbox's among them) that no cut's job ever claims, and the claim step to
-claiming the cut rows alone, holding them to the two at run time, and resolving the previous release's register
+The gate holds the claim step to a row for each installation, no row twice, the register to that many cut rows, there
+and at run time, and to a pool of test establishments (#212, the dev sandbox's among them) that no cut's job ever
+claims, and the claim step to claiming the cut rows alone and resolving the previous release's register
 on the upgrade path.
 
 It reads the workflow's jobs as written: each job's steps.
@@ -29,9 +29,9 @@ REGISTER = "aps/deis"
 CLAIM = "names.sh production claim"
 CLAIMS_CUTS = "aps/provisionador/deis.py cuts"
 NEVER_THE_POOL = "deis.py tests"
-RUNTIME_POOL = '[ "${#codes[@]}" -ge 2 ]'
-FROM_SCRATCH_SECOND = re.compile(r"(?m)^\s*index=1\b")
-UPGRADE_FIRST = re.compile(r"(?m)^\s*index=0\b")
+RUNTIME_POOL = '[ "${{#codes[@]}}" -ge {} ]'
+ROWS = re.compile(r"\brows=\(([\d ]+)\)")  # the rows of one job, by their place
+UPGRADE_FIRST = re.compile(r"(?m)^\s*rows=\(0\)")
 UPGRADE_RESOLVES = 'git show "$PREVIOUS":aps/deis/establecimientos-corte.csv'
 UPGRADE_FALLBACK = 'git show "$PREVIOUS":aps/deis/establecimientos-prueba.csv'
 
@@ -65,11 +65,6 @@ def problems(repo):
         found.append(
             f"the register's cut table cannot be built: {(run.stderr or run.stdout).strip()}"
         )
-    elif len(cuts) < 2:
-        found.append(
-            f"the register's cut establishments are {len(cuts)}, fewer than the two a"
-            " release's jobs claim one each of"
-        )
     run, tests = table(repo, "tests")
     if tests is None:
         found.append(
@@ -94,10 +89,22 @@ def problems(repo):
             f"{WORKFLOW}: no step claims a cut establishment's production name"
         )
     for job, step in claims:
+        rows = " ".join(ROWS.findall(step)).split()
+        needed = len({*rows})
+        if needed < len(rows):
+            found.append(
+                f"{WORKFLOW}: {job} gives two of a release's installations one row: they would spend"
+                " their certificates on one name"
+            )
+        if cuts is not None and len(cuts) < needed:
+            found.append(
+                f"the register's cut establishments are {len(cuts)}, fewer than the {needed} a"
+                " release's installations claim one each of"
+            )
         if "PREVIOUS" not in step:
             found.append(
                 f"{WORKFLOW}: {job} claims an establishment's name whatever the run: a release's"
-                " upgrade path and its from-scratch acceptance would spend their two certificates on"
+                " upgrade path and its from-scratch acceptance would spend their certificates on"
                 " one name"
             )
         elif CLAIMS_CUTS not in step:
@@ -109,15 +116,10 @@ def problems(repo):
             found.append(
                 f"{WORKFLOW}: {job} claims the test pool: a cut never claims a sandbox's row"
             )
-        elif RUNTIME_POOL not in step:
+        elif RUNTIME_POOL.format(needed) not in step:
             found.append(
-                f"{WORKFLOW}: {job} no longer holds the register to the two cut rows a release's"
+                f"{WORKFLOW}: {job} no longer holds the register to the {needed} cut rows a release's"
                 " jobs need at run time"
-            )
-        elif not FROM_SCRATCH_SECOND.search(step):
-            found.append(
-                f"{WORKFLOW}: {job} no longer claims the second cut establishment on the"
-                " from-scratch acceptance"
             )
         elif (
             UPGRADE_RESOLVES not in step

@@ -3,6 +3,7 @@
 """The register's centre each job of a test build's run claims a CI name for. The run's id and attempt move the pick, so
 each run claims others, and the run's jobs stand an eleventh of the list apart, so they claim different names and may
 run at once. Should two runs meet at one centre, the name service refuses the second claim: a name has one holder.
+A release's jobs have the cut establishments that aps-acceptance.yml claimed for them with APS's token (`claimed`).
 Run as `centre.py <job>`, it prints the job's code for the run of $GITHUB_RUN_ID and $GITHUB_RUN_ATTEMPT."""
 
 import json
@@ -29,6 +30,10 @@ JOBS = (
     "uninstall-again",
     "way-back",
 )
+
+
+# Puts a release's claim, given on stdin, where the suite port takes it instead of claiming.
+HAND_OVER = "sudo sh -c 'umask 077 && cat > /var/lib/aps-conecta/name-service.json'"
 
 
 def centre(codes, job, run, attempt):
@@ -62,15 +67,48 @@ def code_of(job):
     return of_this_run(deis.Register(deis.newest(APS / "deis")), job)
 
 
-def claim_again(job):
-    """The name of the job's centre, which an uninstall released, claimed as any server would, without APS's token: it was
-    free, and the workflow's last step has a name to release."""
-    claim = subprocess.run(
-        [APS / "name-service/names.sh", "ci", "claim", code_of(job)],
+def claimed(job):
+    """A release's claim of the job's cut establishment, with the credential: never printed."""
+    claim = "claim-again.json" if job == "uninstall-again" else "claim.json"
+    return Path(os.environ["RUNNER_TEMP"], "acceptance", claim).read_text("utf-8")
+
+
+def ask(deployment, action, code):
+    return subprocess.run(
+        [APS / "name-service/names.sh", deployment, action, code],
         capture_output=True,
         check=False,
         text=True,
     )
+
+
+def claim_for_the_restore(job):
+    """A release's cut establishment, whose name an uninstall released, claimed anew with APS's token for the server that
+    its copy is restored on: the new claim, never printed."""
+    claim = ask("production", "claim", json.loads(claimed(job))["username"])
+    if claim.returncode:
+        sys.exit(
+            f"the centre's name cannot be claimed for the restore: {claim.stdout or claim.stderr}"
+        )
+    return claim.stdout
+
+
+def claim_again(job):
+    """The name of the job's centre, which an uninstall released, claimed as any server would, without APS's token: it was
+    free, and the workflow's last step has a name to release. A release's is not claimed, for the name service counts each
+    claim: asked to release it, the name service answers that nobody holds it."""
+    if not os.environ["TAG"].startswith("v0.0.0-ci."):
+        code = json.loads(claimed(job))["username"]
+        freed = ask("production", "release", code)
+        if freed.returncode == 0:
+            sys.exit(f"the uninstall left the name of {code} still held")
+        if "holds no name" not in freed.stdout:
+            sys.exit(
+                f"the name service cannot tell whether {code} is free: {freed.stdout or freed.stderr}"
+            )
+        print(f"the name of {code} is free")
+        return
+    claim = ask("ci", "claim", code_of(job))
     answer = json.loads(claim.stdout or "{}")  # with the credential: never printed
     if claim.returncode or not answer.get("name"):
         sys.exit(

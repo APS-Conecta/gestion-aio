@@ -154,12 +154,14 @@ own name. The register may hold further entries — the dev sandbox's among them
 
 **Cut establishment** (establecimiento de corte):
 APS Conecta's entries of the corte register (establecimientos-corte.csv), a release's jobs' alone (#218): never listed
-in «Centro», claimed with APS's token on every deployment, never freed and replaced. A release's two
-certificate-issuing jobs each claim one row — the from-scratch acceptance the second in order, the upgrade path the
-first of the previous release's own register, falling back, while every released register predates the cut rows, to
-that register's first test row — so the two jobs never spend one name's Let's Encrypt duplicate-certificate budget:
-one certificate per job per cut, five cuts a week, ten across the two rows. The claim step takes only the first two
-codes in order.
+in «Centro», claimed with APS's token on every deployment, never freed and replaced. Each installation of a release's
+cut has a row of its own, in order — the upgrade path the first of the previous release's own register, falling back,
+while every released register predates the cut rows, to that register's first test row; the from-scratch acceptance the
+second; the Uninstall's run on Debian the third; the one on Ubuntu the fourth, and the fifth for the installation after
+it; the restore of the Kept data the sixth — so no two spend one name's Let's Encrypt duplicate-certificate budget: one
+certificate per row per cut, five cuts a week, a job run again counting as one more. The restore brings the same centre
+back with the certificate it had. A cut takes seven of the 50 names that the Name service gives in a week, for that
+restore claims its name twice.
 
 **Operator** (operador):
 The person who runs the install.
@@ -180,8 +182,8 @@ suite to another server or retire this one, once the person at the terminal says
 that one. With `desinstalar`, the one action that runs on the server itself, it prints a One-time link to the page that
 removes the suite, from a copy of what the mastercontainer's image ships, so it needs no internet; the page is a
 service of the server's memory, and once somebody leaves it, or nobody has it open for half an hour, only its lines in
-the server's journal stay, and its name as the last one that had the suite. Test builds alone offer it so far. The
-server keeps only its launcher; what the rest runs ships in the mastercontainer's image.
+the server's journal stay, and its name as the last one that had the suite.
+The server keeps only its launcher; what the rest runs ships in the mastercontainer's image.
 
 **Uninstall** (desinstalación):
 What takes the suite off a server, on a page of its own that a One-time link opens: «Antes de empezar», «Qué conservar»,

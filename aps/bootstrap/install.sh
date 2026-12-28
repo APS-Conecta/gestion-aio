@@ -17,7 +17,7 @@
 # before anything changes.
 # With `liberar` (… | sudo bash -s -- liberar) it only runs the installed server's `sudo aps-conecta liberar`, which frees
 # the centre's name.
-# At a terminal, on a server with the suite, a build that offers the uninstall asks first «Actualizar / Desinstalar /
+# At a terminal, on a server with the suite, it asks first «Actualizar / Desinstalar /
 # Salir»; with `desinstalar` (… | sudo bash -s -- desinstalar) it goes straight there. Either way the uninstall's page
 # (aps/uninstall) comes from this release's bundle and the installed suite stays as it is until somebody types the word
 # there. While that page removes the suite, this command only gives another link to it.
@@ -28,7 +28,6 @@ set -euo pipefail
 
 RELEASE_TAG=""
 BUNDLE_SHA256=""
-UNINSTALL=""  # «yes» in a build that offers the uninstall (aps/uninstall/offered.sh)
 
 # The hardware minimum, set here alone: each floor is the suite's peak use in the clean-machine acceptance run, every
 # component on, plus 25%, rounded up to a whole GiB, core or GB (peaks.txt in the run's acceptance-hardware artifact):
@@ -150,7 +149,6 @@ menu() { # <the mastercontainer's image, or empty>
 
 # Opens the uninstall's page and leaves: the questions are answered there.
 uninstall() { # <the mastercontainer's image, or empty>
-  [ "$UNINSTALL" = yes ] || die "esta versión todavía no desinstala APS Conecta Gestión. No se modificó nada."
   case "$1" in
     "$MASTERCONTAINER":*) ;;
     "") held_a_release || die "no hay nada que desinstalar: este servidor no tiene APS Conecta Gestión. No se modificó nada." ;;
@@ -454,8 +452,7 @@ No se modificó nada."
   fi
   [ -n "$INSTALLED" ] || INSTALLED="$(cat "$INSTALL_DIR/VERSION" 2>/dev/null || true)"
   if [ "${1:-}" = desinstalar ]; then uninstall "$image"; fi
-  if [ "$UNINSTALL" = yes ] && { [[ "$image" == "$MASTERCONTAINER":* ]] || { [ -z "$image" ] && held_a_release; }; } \
-      && has_terminal; then menu "$image"; fi
+  if { [[ "$image" == "$MASTERCONTAINER":* ]] || { [ -z "$image" ] && held_a_release; }; } && has_terminal; then menu "$image"; fi
   case "$image" in
     "" | "$MASTERCONTAINER":*) ;;
     *) die "este servidor ya tiene otra instalación de Nextcloud All-in-One (imagen $image), que el instalador no toca. Elimínala, o usa otro servidor, antes de volver a ejecutar el instalador. No se modificó nada." ;;

@@ -2539,12 +2539,16 @@ class ReleaseBundle(unittest.TestCase):
                 if m.isfile()
             }
 
-    def test_the_one_command_of_a_test_build_offers_the_uninstall_and_a_releases_does_not(
+    def test_a_releases_one_command_differs_from_a_test_builds_in_its_tag_and_checksum_alone(
         self,
     ):
-        for tag, offers in (("v0.0.0-ci.1", "yes"), ("v1.5.0", "no")):
+        """So a release offers all that a test build does, the uninstall too (#658)."""
+        told = []
+        for tag in ("v0.0.0-ci.1", "v1.5.0"):
             self.bundle(tag)
-            self.assertIn(f'\nUNINSTALL="{offers}"', self.installer, tag)
+            checksum = re.search(r'\nBUNDLE_SHA256="(\w{64})"\n', self.installer)[1]
+            told.append(self.installer.replace(checksum, "").replace(tag, ""))
+        self.assertEqual(*told)
 
     WORKFLOW = REPO / ".github" / "workflows" / "aps-release.yml"
 
@@ -2627,7 +2631,6 @@ class ReleaseBundle(unittest.TestCase):
                 "suite/appinfo/info.xml",
                 "suite/lib/groups.json",
                 "suite/lib/folders.json",
-                "uninstall/offered.sh",
                 "uninstall/open.sh",
                 "uninstall/uninstall.py",
                 "uninstall/www/index.html",
@@ -2675,7 +2678,7 @@ class ReleaseWorkflowGate(unittest.TestCase):
     WORKFLOW = REPO / ".github" / "workflows" / "aps-release.yml"
     BUILDER = REPO / "aps" / "release" / "build-image.sh"
     PUBLISH = (
-        "needs: [images, release, bootstrap, host-checks, speech, reader, acceptance, acceptance-upgrade]\n"
+        "needs: [images, release, bootstrap, host-checks, speech, reader, acceptance, acceptance-uninstall, acceptance-upgrade]\n"
         "    if: inputs.version != ''\n"
     )
 
@@ -2778,20 +2781,22 @@ class ReleaseWorkflowGate(unittest.TestCase):
             self.assertEqual(re.findall(said, out), early)
 
     def test_latest_before_the_acceptance_run_passed_fails_naming_it(self):
-        code, out = self.gate(
-            self.PUBLISH, self.PUBLISH.replace(", acceptance-upgrade]", "]")
-        )
-        self.assertEqual(code, 1, out)
-        self.assertIn(
-            "publish makes a release «Latest» without waiting for acceptance-upgrade",
-            out,
-        )
+        for check in ("acceptance-uninstall", "acceptance-upgrade"):
+            with self.subTest(check):
+                code, out = self.gate(
+                    self.PUBLISH, self.PUBLISH.replace(f", {check}", "")
+                )
+                self.assertEqual(code, 1, out)
+                self.assertIn(
+                    f"publish makes a release «Latest» without waiting for {check}\n",
+                    out,
+                )
 
     BLOCK_NEEDS = (
         "needs: # the checks of the candidate\n"
         "      - images\n      - release\n      - bootstrap # on a fresh runner\n      - host-checks\n      - speech\n      - reader\n"
-        "      # the clean machine's own two\n"
-        "      - acceptance\n      - acceptance-upgrade\n"
+        "      # the clean machine's own\n"
+        "      - acceptance\n      - acceptance-uninstall\n      - acceptance-upgrade\n"
         "    if: inputs.version != ''\n"
     )
 
@@ -2817,7 +2822,8 @@ class ReleaseWorkflowGate(unittest.TestCase):
             (
                 "block, on its own line",
                 block.replace(
-                    "- acceptance\n", "- acceptance\n      # - acceptance-upgrade\n"
+                    "- acceptance-uninstall\n",
+                    "- acceptance-uninstall\n      # - acceptance-upgrade\n",
                 ),
             ),
         ):
@@ -3053,8 +3059,8 @@ class ReleaseWorkflowGate(unittest.TestCase):
     def test_a_test_build_runs_each_share_on_a_machine_and_a_release_runs_all_on_one(
         self,
     ):
-        """A release's second machine would take one more production name and certificate than its two cut
-        establishments give (#218). A share that fails must not cancel the others (#591)."""
+        """A release runs every share on one machine: a second one would need one more cut establishment, name and
+        certificate than the register gives a cut (#218, #658). A share that fails must not cancel the others (#591)."""
         gate = runpy.run_path(str(GATES / "release.py"))
         acceptance = gate["jobs"](gate["read"](self.WORKFLOW))["acceptance"]["text"]
         self.assertIn(
@@ -3067,7 +3073,7 @@ class ReleaseWorkflowGate(unittest.TestCase):
         )
         self.assertIn("      share: ${{ matrix.share }}\n", acceptance)
 
-    def test_a_test_build_uninstalls_the_suite_on_debian_and_on_ubuntu_and_restores_it(
+    def test_every_build_uninstalls_the_suite_on_debian_and_on_ubuntu_and_restores_it(
         self,
     ):
         """Each on a machine of its own, and one that fails must not cancel the other (#650)."""
@@ -3082,7 +3088,7 @@ class ReleaseWorkflowGate(unittest.TestCase):
             uninstall["text"],
         )
         self.assertIn("      uninstall: ${{ matrix.system }}\n", uninstall["text"])
-        self.assertEqual(uninstall["if"], "inputs.version == ''")
+        self.assertEqual(uninstall["if"], "", "a release's candidate too (#658)")
 
     EVERY_CHECK_NEEDS = (
         "    needs: [bootstrap, host-checks, speech, reader, certificate, acceptance, acceptance-restore, acceptance-restore-older, acceptance-uninstall]\n"
@@ -3831,8 +3837,9 @@ class CiQueueGate(unittest.TestCase):
     """aps/gates/ci-queue.py: the jobs that deploy the CI name service — the release workflow's certificate
     proof and the acceptance run — take the CI queue's turn before the deploy and give it back, always, once
     the run's name is released, instead of waiting in a GitHub concurrency group, which keeps one pending job
-    per group and lets a newer waiter cancel the older one (#181). A test build alone queues; a release keeps
-    the production name's own one-at-a-time group."""
+    per group and lets a newer waiter cancel the older one (#181). A test build alone queues; a release's
+    claims keep one-at-a-time groups of their own, one for the acceptance and its upgrade and one for each uninstall
+    (#658)."""
 
     def gate(self, edits=None, script=True):
         """The gate's exit code and output on the committed workflows, with each file's (old, new) applied."""
@@ -3964,10 +3971,16 @@ class CiQueueGate(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tree:
             write(
                 Path(tree),
-                {"aps/name-service/names.sh": '#!/bin/sh\necho "$*"\n[ "$3" != 1 ]\n'},
+                {
+                    "aps/name-service/names.sh": """#!/bin/sh
+echo "$*"
+case "$3" in 1) false ;; 4) echo '{"error":"4 holds no name"}'; false ;; esac
+"""
+                },
             )
             Path(tree, "aps/name-service/names.sh").chmod(0o755)
-            for codes, status in (("2", 0), ("2 3", 0), ("1 2", 1)):
+            # 4 is a release's, whose name its own uninstall freed: nobody claims it again (#658)
+            for codes, status in (("2", 0), ("2 3", 0), ("1 2", 1), ("4 2", 0)):
                 r = subprocess.run(
                     ["bash", "-eo", "pipefail", "-c", run],
                     cwd=tree,
@@ -3976,8 +3989,9 @@ class CiQueueGate(unittest.TestCase):
                     check=False,
                     text=True,
                 )
+                asked = [line for line in r.stdout.splitlines() if "error" not in line]
                 self.assertEqual(
-                    (r.returncode, r.stdout.splitlines()),
+                    (r.returncode, asked),
                     (status, [f"ci release {code}" for code in codes.split()]),
                 )
 
@@ -4169,6 +4183,14 @@ class CiQueueGate(unittest.TestCase):
             out,
         )
 
+    def test_each_uninstall_of_a_release_waits_in_a_group_of_its_own(self):
+        """GitHub keeps one waiting job for each group and cancels the one before it: a release's jobs are five."""
+        workflow = REPO / ".github" / "workflows" / "aps-acceptance.yml"
+        self.assertIn(
+            "|| inputs.uninstall && format('aps-acceptance-production-name-{0}', inputs.uninstall) || 'aps-acceptance-production-name' }}\n",
+            workflow.read_text(encoding="utf-8"),
+        )
+
     def test_the_production_name_without_its_group_fails(self):
         code, out = self.gate(
             {
@@ -4270,12 +4292,12 @@ exit "$WRANGLER_EXIT"
 
 
 class TestEstablishmentsGate(unittest.TestCase):
-    """aps/gates/test-establishments.py: a release's two certificate-issuing jobs claim the register's two cut
-    establishments — the upgrade path the first of the previous release's register, the from-scratch acceptance
-    the second of the current one (#218) — so the two never share one name's Let's Encrypt duplicate-certificate
-    budget, and no sandbox's run shares it with them. The register holds the two cut rows and a pool of test
-    establishments; the acceptance workflow's claim step claims the cut rows alone, holds them to the two at run
-    time, and resolves the previous release's register on the upgrade path."""
+    """aps/gates/test-establishments.py: each installation a release's jobs make claims a cut establishment of its own —
+    the upgrade path the first of the previous release's register, the others one each of the current one (#218,
+    #658) — so no two share one name's Let's Encrypt duplicate-certificate budget, and no sandbox's run shares it
+    with them. The register holds those cut rows and a pool of test establishments; the acceptance workflow's claim
+    step claims the cut rows alone, holds the register to them at run time, and resolves the previous release's
+    register on the upgrade path."""
 
     WORKFLOW = ".github/workflows/aps-acceptance.yml"
     REGISTER = "aps/deis/establecimientos-prueba.csv"
@@ -4330,17 +4352,101 @@ class TestEstablishmentsGate(unittest.TestCase):
         code, out = self.committed()
         self.assertEqual(code, 0, out)
 
-    def test_one_cut_establishment_fails(self):
+    def test_a_cut_establishment_too_few_fails(self):
         lines = (
             (REPO / self.CUT_REGISTER)
             .read_text(encoding="utf-8")
             .splitlines(keepends=True)
         )
-        code, out = self.gate(cuts="".join(lines[:2]))
+        code, out = self.gate(cuts="".join(lines[:6]))
         self.assertEqual(code, 1, out)
-        self.assertIn(
-            "the register's cut establishments are 1, fewer than the two", out
-        )
+        self.assertIn("the register's cut establishments are 5, fewer than the 6", out)
+
+    def test_two_installations_with_one_cut_establishment_fail(self):
+        """They would spend two certificates of one name's budget in each cut."""
+        code, out = self.gate({self.WORKFLOW: (("rows=(3 4)", "rows=(3 2)"),)})
+        self.assertEqual(code, 1, out)
+        self.assertIn("gives two of a release's installations one row", out)
+
+    def claimed(self, uninstall="", previous="", refuses=""):
+        """What the committed claim step claims, in order, for one job of a release: its shell run over the committed
+        register, with a name service that refuses the code `refuses`. Then its exit code, the codes it names to the
+        step that releases them, and each claim's file with its mode."""
+        jobs = runpy.run_path(str(GATES / "release.py"))["jobs"]
+        steps = jobs((REPO / self.WORKFLOW).read_text(encoding="utf-8"))[
+            "clean-machine"
+        ]["text"]
+        [step] = [
+            s for s in steps.split("\n      - ") if "names.sh production claim" in s
+        ]
+        run = textwrap.dedent(step.split("run: |\n", 1)[1])
+        with tempfile.TemporaryDirectory() as tree:
+            shutil.copytree(REPO / "aps/deis", Path(tree, "aps/deis"))
+            write(
+                Path(tree),
+                {
+                    "aps/provisionador/deis.py": DEIS.read_text(encoding="utf-8"),
+                    "aps/name-service/names.sh": '#!/bin/sh\necho "$*" >> calls\n'
+                    'printf \'{"username": "%s"}\' "$3"\n[ "$3" != "$REFUSES" ]\n',
+                    "bin/git": '#!/bin/sh\n[ "$1" = fetch ] || cat "${2#*:}"\n',
+                },
+            )
+            for tool in ("aps/name-service/names.sh", "bin/git"):
+                Path(tree, tool).chmod(0o755)
+            r = subprocess.run(
+                ["bash", "-eo", "pipefail", "-c", run],
+                cwd=tree,
+                env={
+                    "PATH": f"{tree}/bin:{os.environ['PATH']}",
+                    "RUNNER_TEMP": f"{tree}/runner",
+                    "GITHUB_OUTPUT": f"{tree}/output",
+                    "UNINSTALL": uninstall,
+                    "PREVIOUS": previous,
+                    "REFUSES": refuses,
+                },
+                capture_output=True,
+                check=False,
+                text=True,
+            )
+            calls = Path(tree, "calls").read_text(encoding="utf-8").splitlines()
+            files = {
+                f.name: (
+                    json.loads(f.read_text(encoding="utf-8"))["username"],
+                    oct(f.stat().st_mode & 0o777),
+                )
+                for f in Path(tree, "runner/acceptance").iterdir()
+            }
+            output = Path(tree, "output").read_text(encoding="utf-8")
+        self.assertNotIn("username", r.stdout + r.stderr)
+        for call in calls:
+            self.assertRegex(call, r"^production claim \d+$")
+        return [call.split()[-1] for call in calls], r.returncode, output, files
+
+    def test_each_installation_of_a_release_claims_a_cut_establishment_of_its_own(self):
+        every = []
+        for job, number in (
+            ({}, 1),
+            ({"previous": "v1.4.0"}, 1),
+            ({"uninstall": "debian"}, 1),
+            ({"uninstall": "ubuntu"}, 2),  # it installs the suite again
+            ({"uninstall": "restore"}, 1),  # the same centre comes back
+        ):
+            with self.subTest(job):
+                codes, status, output, files = self.claimed(**job)
+                self.assertEqual((status, len(codes)), (0, number))
+                self.assertEqual(output, f"code={' '.join(codes)}\n")
+                names = ("claim.json", "claim-again.json")
+                self.assertEqual(files, {n: (c, "0o600") for n, c in zip(names, codes)})
+                every += codes
+        cuts = (REPO / self.CUT_REGISTER).read_text(encoding="utf-8").splitlines()[1:]
+        self.assertEqual(sorted(every), [row.split(",", 1)[0] for row in cuts])
+
+    def test_a_refused_claim_fails_the_job_and_leaves_both_names_to_be_released(self):
+        codes, _, _, _ = self.claimed(uninstall="ubuntu")
+        for refused in codes:
+            _, status, output, _ = self.claimed(uninstall="ubuntu", refuses=refused)
+            self.assertNotEqual(status, 0)
+            self.assertEqual(output, f"code={' '.join(codes)}\n")
 
     def test_an_empty_test_pool_fails(self):
         """The pool shape (#212): the register keeps test establishments for the dev sandbox to claim —
@@ -4373,8 +4479,8 @@ class TestEstablishmentsGate(unittest.TestCase):
             {
                 self.WORKFLOW: (
                     (
-                        "          PREVIOUS: ${{ inputs.previous }}\n        run: |\n",
-                        "        run: |\n",
+                        "          PREVIOUS: ${{ inputs.previous }}\n          UNINSTALL: ${{ inputs.uninstall }}\n",
+                        "          UNINSTALL: ${{ inputs.uninstall }}\n",
                     ),
                     (
                         (
@@ -4384,7 +4490,7 @@ class TestEstablishmentsGate(unittest.TestCase):
                             '            if [ "${#codes[@]}" -eq 0 ]; then\n'
                             '              mapfile -t codes < <(git show "$PREVIOUS":aps/deis/establecimientos-prueba.csv | tail -n +2 | cut -d, -f1)\n'
                             "            fi\n"
-                            "            index=0 # an upgrade path claims what the previous release's own register resolves\n"
+                            "            rows=(0) # an upgrade path claims what the previous release's own register resolves\n"
                             "          fi\n"
                         ),
                         "",
@@ -4443,7 +4549,7 @@ class TestEstablishmentsGate(unittest.TestCase):
     def test_a_further_test_or_cut_establishment_passes(self):
         """The pool shape (#212): the register may hold further test establishments — the dev sandbox's
         among them — and further cut rows, without a release's jobs ever claiming the test ones or the
-        sandbox's runs the cut ones, as the claim step's indexes stay the first two of the sorted codes."""
+        sandbox's runs the cut ones, as the claim step's rows stay the first ones of the sorted codes."""
         lines = (
             (REPO / self.REGISTER).read_text(encoding="utf-8").splitlines(keepends=True)
         )
@@ -4462,22 +4568,22 @@ class TestEstablishmentsGate(unittest.TestCase):
             code, out = self.gate(**{which: "".join(rows) + extra})
             self.assertEqual(code, 0, out)
 
-    def test_the_claim_steps_runtime_pool_narrowed_to_two_fails(self):
-        """The claim step holds the register to the two cut rows a release's jobs need at run time too: an
-        exactly-two assertion would refuse the very rows the gate's pool shape allows."""
+    def test_the_claim_steps_runtime_pool_narrowed_fails(self):
+        """The claim step holds the register to the cut rows a release's jobs need at run time too: an
+        exact assertion would refuse the very rows the gate's pool shape allows."""
         code, out = self.gate(
             {
                 self.WORKFLOW: (
                     (
-                        '[ "${#codes[@]}" -ge 2 ]',
-                        '[ "${#codes[@]}" -eq 2 ]',
+                        '[ "${#codes[@]}" -ge 6 ]',
+                        '[ "${#codes[@]}" -eq 6 ]',
                     ),
                 )
             }
         )
         self.assertEqual(code, 1, out)
         self.assertIn(
-            "no longer holds the register to the two cut rows a release's jobs need",
+            "no longer holds the register to the 6 cut rows a release's jobs need",
             out,
         )
 
@@ -4631,7 +4737,6 @@ class BootstrapRefusals(unittest.TestCase):
 
     missing = ()  # the commands the server lacks until its apt-get brings them
     brings: ClassVar[dict] = {}  # what apt-get's simulation says of each package
-    offers = "no"  # whether this build offers the uninstall
     typed = None  # what somebody types at the server's terminal; None without one
     TAG = "v1.0.1"
     CHANNEL = "stable"  # where a release's mastercontainer runs, whatever the release
@@ -4679,7 +4784,6 @@ class BootstrapRefusals(unittest.TestCase):
                 (
                     ('\nRELEASE_TAG=""\n', f'\nRELEASE_TAG="{self.TAG}"\n'),
                     ('\nBUNDLE_SHA256=""\n', f'\nBUNDLE_SHA256="{"0" * 64}"\n'),
-                    ('\nUNINSTALL=""  #', f'\nUNINSTALL="{self.offers}"  #'),
                     (
                         "\nINSTALL_DIR=/opt/aps-conecta/gestion\n",
                         f"\nINSTALL_DIR={tmp}/gestion\n",
@@ -5039,9 +5143,9 @@ class BootstrapRefusals(unittest.TestCase):
         return (self.server / "gestion/VERSION").read_text(encoding="utf-8").strip()
 
     def offering(self, typed):
-        """A server with an older release of ours, and this release's command, which offers the uninstall, at a terminal
-        where somebody types this. It returns the answers to the calls of an upgrade that ends well."""
-        self.offers, self.typed = "yes", typed
+        """A server with an older release of ours, and this release's command, at a terminal where somebody types this.
+        It returns the answers to the calls of an upgrade that ends well."""
+        self.typed = typed
         return self.installed()
 
     def assert_opened(self, out, calls):
@@ -5156,15 +5260,6 @@ class BootstrapRefusals(unittest.TestCase):
         self.assert_refused(
             {**answers, self.INSPECT: (1, "")}, "no hay nada que desinstalar"
         )
-
-    def test_a_release_offers_neither_the_menu_nor_the_word(self):
-        self.typed = "2\n"
-        answers = self.installed()
-        _code, out, _calls, _made = self.run_again(answers)
-        self.assertEqual(self.shown.replace("2\r\n", ""), "")
-        self.assertIn(self.STARTED, out)
-        answers = self.installed()
-        self.assert_refused(answers, "esta versión todavía no desinstala")
 
     BACKUPS = "docker ps -q --filter name=^nextcloud-aio-(borgbackup|watchtower)$"
     FREE = "nobody has the suite"  # a call made while the lock was free
