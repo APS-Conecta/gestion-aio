@@ -16,6 +16,8 @@ import suite
 
 SCRIPT = Path(__file__).resolve().parent / "packages.sh"
 PAGE = {"python3", "openssl", "qrencode"}  # what the page itself runs on
+# Where Docker and containerd have what the images and the containers hold, which goes with each of them.
+LAYERS = ("overlay2", "io.containerd.snapshotter.v1.overlayfs")
 MOBY = {"moby", "moby_history", "plugins.moby"}  # Docker's own namespaces in containerd
 SECONDS = 1800  # what apt may take: to cut it would leave a package half removed
 
@@ -205,15 +207,18 @@ def remove_group():
     suite.host("groupdel", names.DOCKER_GROUP, failed=NOT_GONE)
 
 
-def with_docker(record):
-    """What each thing here is called and what removes it, the source before the key that it names. containerd's folders
-    are another program's when containerd was here before Docker."""
-    folders = names.DOCKER_FOLDERS
+def folders(record):
+    """Those that go with Docker. containerd's are another program's when containerd was here before Docker."""
     if record.get(names.CONTAINERD) == "added":
-        folders += names.CONTAINERD_FOLDERS
+        return names.DOCKER_FOLDERS + names.CONTAINERD_FOLDERS
+    return names.DOCKER_FOLDERS
+
+
+def with_docker(record):
+    """What each thing here is called and what removes it, the source before the key that it names."""
     found = {
         f"La carpeta {path}": functools.partial(machine.remove_folder, str(path))
-        for path in folders
+        for path in folders(record)
         if os.path.lexists(path)
     }
     for path, remove in (

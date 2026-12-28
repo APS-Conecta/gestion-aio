@@ -195,8 +195,10 @@ cancels or goes on without it; without the release, the Dirección stays claimed
 everything back; from then on what fails is named in the report and the rest goes on, but nothing is removed unless the
 Kept data is safe. The staff's files, with their database, and the backups are kept unless the person deletes either, in
 «Qué conservar» and then by typing «Eliminar» in «Revisar», once for each; it is an ordinary deletion, not a secure wipe,
-and backups on another computer are deleted there. Each disk that the suite mounted stays connected if it holds Kept data;
-otherwise its mount and its line in `/etc/fstab` go, and it is not formatted. Once started it goes on with the page
+and backups on another computer are deleted there. Old backups inside a folder that goes whole, such as
+`/opt/aps-conecta`, get the same answer if this server's key opens them; those it does not open stay there, and so does
+what an earlier uninstall kept, and «Revisar» and the report name each. Each disk that the suite mounted stays connected
+if it holds Kept data; otherwise its mount and its line in `/etc/fstab` go, and it is not formatted. Once started it goes on with the page
 closed, and the same command gives another link to where it is. After a power cut nothing goes on by itself, and nothing
 of the suite starts with the server: the one command or the Repair command gives a link, whatever was asked of it, and
 opening it goes on from the step where it was, with the answers already given. Its memory for that, with a copy of its

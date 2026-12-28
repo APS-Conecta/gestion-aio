@@ -281,7 +281,7 @@ class CutUninstall(Cuts, Backed):
     release=("before", 1),
     set_aside=("before", 1, 2, 3),
     remove_suite=("before", 1, 5),
-    remove_services=("before", 1, 2),
+    remove_services=("before", 1, 2, 4),
     look_again=("before", 1),
 )
 class WithKeptData(CutUninstall):

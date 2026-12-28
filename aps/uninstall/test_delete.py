@@ -518,6 +518,7 @@ class AnotherComputer(Asked):
         self.ended()
         self.assertEqual(tree(self.there), {"de-otro.txt": b"de otro"})
         self.assertFalse([*self.dir.rglob("clave-de-las-copias.txt")])
+        self.assertNotIn("Estaban en", self.report()["file"])
         report = self.report()
         self.assertTrue(report["clean"])
         self.assertIn("- Las copias de seguridad: Eliminadas", report["file"])

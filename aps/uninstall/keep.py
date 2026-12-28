@@ -3,7 +3,8 @@
 """«Qué conservar»: where the staff's files and the backups are, what they take, and where each is set aside or that it
 is deleted, as the person says. The files are where Nextcloud's container has them, a folder on a disk or a volume of
 Docker's; the backups are AIO's repository, where its settings say, and any that the suite left before in a place of its
-own. Nothing here changes the server, but for the suite's disks: one that is not mounted is mounted, if it can be."""
+own or that is in a folder that goes whole. Nothing here changes the server, but for the suite's disks: one that is not
+mounted is mounted, if it can be."""
 
 from __future__ import annotations
 
@@ -15,10 +16,12 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 
+import added
 import before
 import borg
 import copies
 import machine
+import names
 import suite
 from steps.backups import BACKUP_FOLDER
 
@@ -41,6 +44,7 @@ WHOLE_DISK = (
     "que eliminar los archivos y las copias de seguridad."
 )
 FILES, BACKUPS = "files", "backups"  # what the person may ask to delete
+EARLIER = "copias anteriores"  # those that AIO does not list
 NO_KEY = "No se encontró la clave de las copias de seguridad, y sin ella no se podrían abrir."
 
 
@@ -72,6 +76,8 @@ class Plan:
     gone_backups: list = field(default_factory=list)  # the repositories to delete
     gone_remote: str = ""  # the repository on another computer, to delete
     others: list = field(default_factory=list)  # another server's repositories, left
+    # what earlier uninstalls kept in a folder that goes whole, which stays
+    earlier: list = field(default_factory=list)
 
     def things(self):
         """What is moved."""
@@ -174,13 +180,33 @@ def check_there(place, count):
         raise machine.Stop(GONE.format(place, "las copias de seguridad"))
 
 
-def repositories(place):
-    """The folders with a Borg repository: the backup destination's, always the first, and those in the suite's own
-    places, on each disk that it mounted too."""
+def inside(files):
+    """What must not be lost in the folders that the uninstall removes whole (machine.not_to_lose): the repositories, and
+    what earlier uninstalls kept. The staff's files, in the folder `files`, have an answer of their own; and what Docker
+    holds goes or stays by its own name."""
+    record = before.known(machine.installed) or {}
+    going, besides = [*names.FOLDERS], [os.path.realpath(files)] if files else []
+    if not added.why_docker_stays(record):
+        with_docker = added.folders(record)
+        going += with_docker
+        besides += [f"{one}/{held}" for one in with_docker for held in added.LAYERS]
+        listed = machine.listed("volume", "ls", "--format", "{{.Name}}")
+        besides += [f"{with_docker[0]}/volumes/{name}" for name in listed]
+    found, earlier = [], []
+    for folder in going:
+        held, kept = machine.not_to_lose(folder, besides)
+        found += held
+        earlier += kept
+    return found, earlier
+
+
+def repositories(place, inside):
+    """The folders with a Borg repository: the backup destination's, always the first, those in the suite's own places,
+    on each disk that it mounted too, and those `inside` a folder that goes whole."""
     own = [*machine.numbered(BACKUP_FOLDER), *machine.copies_folders()]
     places = [place, *own]
     found = [f"{os.path.realpath(p)}/{copies.BORG}" for p in places if p]
-    return [folder for folder in dict.fromkeys(found) if os.path.isdir(folder)]
+    return [f for f in dict.fromkeys([*found, *inside]) if os.path.isdir(f)]
 
 
 def elsewhere(held):
@@ -200,14 +226,18 @@ def set_backups_aside(made, found):
         made.backups.append(backup)
 
 
-def delete_backups(made, found, place, opened_by):
-    """In the plan, the repositories to delete: AIO's own destination, as its settings say, and those that its key opens.
-    The rest are another server's, and stay."""
+def foreign(repository, place, opened_by):
+    """Whether it is another server's: neither AIO's own destination, as its settings say, nor one that its key opens."""
     own = place and f"{os.path.realpath(place)}/{copies.BORG}"
+    return repository != own and not borg.opens(repository, opened_by)
+
+
+def delete_backups(made, found, place, opened_by):
+    """In the plan, the repositories to delete. Another server's stay."""
     for repository in found:
         machine.nothing_inside(repository)
-        ours = repository == own or borg.opens(repository, opened_by)
-        (made.gone_backups if ours else made.others).append(Path(repository))
+        others = foreign(repository, place, opened_by)
+        (made.others if others else made.gone_backups).append(Path(repository))
 
 
 def plan(delete=(), exports=True, named=None):
@@ -226,13 +256,20 @@ def plan(delete=(), exports=True, named=None):
     place = destination(held)
     made.count = listed()
     check_there(place, made.count)
-    found = repositories(place)
+    held_inside, made.earlier = inside(folder)
+    found = repositories(place, held_inside)
     if BACKUPS in delete:
         made.gone_remote = elsewhere(held)
         delete_backups(made, found, place, key(held))
     else:
         made.remote = elsewhere(held)
-        set_backups_aside(made, found)
+        # one that nobody can tell whose it is now is kept with the rest
+        made.others = [
+            Path(repository)
+            for repository in held_inside
+            if before.known(foreign, repository, place, key(held))
+        ]
+        set_backups_aside(made, [f for f in found if Path(f) not in made.others])
         if (made.backups or made.remote) and not key(held):
             raise machine.Stop(NO_KEY)
     made.database = FILES not in delete and (
@@ -355,7 +392,7 @@ class Kept:
         if remote:
             also = f"; también hay copias en {here}" if here else ""
             return f"{counted(count)} en otro computador, {remote}{also}"
-        return f"{counted(count)} en {here}" if here else ""
+        return f"{counted(count) if count else EARLIER} en {here}" if here else ""
 
     def offers_last(self):
         """Whether a last backup can be made: AIO has where to put it, and the suite works and is whole."""
@@ -384,7 +421,8 @@ class Kept:
             place, count = destination(held), listed()
             check_there(place, count)
             remote = elsewhere(held)
-            backups = self.backups(count, remote, repositories(place))
+            found = repositories(place, inside(folder)[0])
+            backups = self.backups(count, remote, found)
             # whether it is offered while the backups are kept, for the page to show it as the person chooses
             last = self.last is not False if self.offers_last() else None
         except (machine.Stop, suite.Unreachable) as error:

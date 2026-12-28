@@ -490,8 +490,9 @@ class Removal(PageTest):
 
     def assert_nothing_removed(self):
         goes = (" rm ", "disable --now", "apt-get", "groupdel")
-        # but for the uninstall's own container, of a last backup that failed
-        calls = [c for c in self.calls() if last_backup.MAKER not in c]
+        # but for the uninstall's own container, of a last backup that failed, and apt's simulation
+        own = (last_backup.MAKER, " -s purge ")
+        calls = [c for c in self.calls() if not any(word in c for word in own)]
         self.assertFalse([c for c in calls if any(word in c for word in goes)])
 
     def everything(self):

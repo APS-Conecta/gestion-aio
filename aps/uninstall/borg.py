@@ -64,7 +64,7 @@ def opens(repository, key):
     suite's (aps/command/destination.py). Nothing is written in it."""
     if not key:
         return False
-    env = {"BORG_REPO": f"/copies/{copies.BORG}", "BORG_PASSPHRASE": key}
+    env = {"BORG_REPO": f"/copies/{Path(repository).name}", "BORG_PASSPHRASE": key}
     try:
         said = Borg(before.INSTALLED).borg(
             *("borg", "--bypass-lock", "list", "--short"),

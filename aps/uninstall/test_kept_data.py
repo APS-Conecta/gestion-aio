@@ -379,15 +379,20 @@ class DisksOfTheirOwn(Found):
     def test_a_folder_that_cannot_be_looked_into_stops_it_before_anything(self):
         shut, real = self.here("/opt/aps-conecta/gestion"), os.scandir
 
-        def scandir(path="."):
-            if str(path) == str(shut):
-                raise PermissionError(errno.EACCES, "Permission denied", str(path))
-            return real(path)
-
         self.choose()
-        with mock.patch.object(os, "scandir", scandir):
-            refused = self.browser.get("/api/review")[1]["refused"]
-        self.assertEqual(refused, f"No se pudo revisar qué hay en {shut}.")
+        for number, told in (
+            (errno.EIO, f"No se pudo revisar qué hay en {shut}."),
+            (errno.ENOENT, ""),  # gone meanwhile
+        ):
+
+            def scandir(path=".", number=number):
+                if str(path) == str(shut):
+                    raise OSError(number, os.strerror(number), str(path))
+                return real(path)
+
+            with mock.patch.object(os, "scandir", scandir):
+                refused = self.browser.get("/api/review")[1]["refused"]
+            self.assertEqual(refused, told)
 
     def test_whatever_folder_goes_whole_leaves_what_must_not_be_lost(self):
         for folder in machine.whole_folders():
@@ -397,6 +402,7 @@ class DisksOfTheirOwn(Found):
                 self.repository(earlier / "copias", "[repository]")
                 (folder / "a/suelto").write_text("de la suite")
                 (folder / "b/c").mkdir(parents=True)
+                os.mkfifo(folder / "b/config")
                 (folder / "enlace").symlink_to(self.here("/srv"))
                 for _ in range(2):  # it can run again
                     with self.assertRaises(machine.Spared) as spared:

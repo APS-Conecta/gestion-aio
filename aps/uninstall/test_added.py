@@ -172,12 +172,18 @@ class DockerGoes(Added):
         self.repository(docker / "aps-conecta/copias", "[repository]")
         # an image's own, which goes with the image
         self.repository(docker / "overlay2/capa/diff", "[repository]")
+        # one that Docker keeps, for it goes only once it is empty
+        volume = "nextcloud_aio_backupdir"
+        self.repository(docker / f"volumes/{volume}/_data", "[repository]")
+        self.held["volumes"][volume] = None
+        self.save()
         rows = {
             row["label"]: row["value"]
             for row in self.person().get("/api/review")[1]["rows"]
         }
         self.assertIn(f"{docker}/aps-conecta/copias/borg", rows["Copias de seguridad"])
-        self.assertNotIn("overlay2", rows["Copias de seguridad"])
+        self.assertNotRegex(rows["Copias de seguridad"], "overlay2|volumes")
+        shutil.rmtree(docker / f"volumes/{volume}/_data/borg")
         shutil.rmtree(docker / "overlay2")
         report = self.removed()
         kept = self.dir / "srv" / FOLDER / "copias-2/borg/config"
