@@ -79,6 +79,7 @@ class Plan:
     own: str = ""  # the repository that AIO uses on this server, empty without one
     # what earlier uninstalls kept in a folder that goes whole, which stays
     earlier: list = field(default_factory=list)
+    docker: str = ""  # why Docker stays, empty when it goes (added.why_docker_stays)
 
     def things(self):
         """What is moved."""
@@ -187,11 +188,12 @@ def check_there(place, count):
 
 def inside(files):
     """What must not be lost in the folders that the uninstall removes whole (machine.not_to_lose): the repositories, and
-    what earlier uninstalls kept. The staff's files, in the folder `files`, have an answer of their own; and what Docker
-    holds goes or stays by its own name."""
+    what earlier uninstalls kept; and why Docker stays, whose folders go with it. The staff's files, in the folder
+    `files`, have an answer of their own; and what Docker holds goes or stays by its own name."""
     record = before.known(machine.installed) or {}
     going, besides = [*names.FOLDERS], [os.path.realpath(files)] if files else []
-    if not added.why_docker_stays(record):
+    docker = added.why_docker_stays(record)
+    if not docker:
         with_docker = added.folders(record)
         going += with_docker
         # where Docker and containerd have what the images and the containers hold
@@ -205,7 +207,7 @@ def inside(files):
         held, kept = machine.not_to_lose(folder, besides)
         found += held
         earlier += kept
-    return found, earlier
+    return found, earlier, docker
 
 
 def repositories(place, inside):
@@ -264,7 +266,7 @@ def plan(delete=(), exports=True, named=None):
     made.count = listed()
     check_there(place, made.count)
     made.own = place and f"{os.path.realpath(place)}/{copies.BORG}"
-    held_inside, made.earlier = inside(folder)
+    held_inside, made.earlier, made.docker = inside(folder)
     found = repositories(place, held_inside)
     if BACKUPS in delete:
         made.gone_remote = elsewhere(held)

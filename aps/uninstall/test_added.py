@@ -222,6 +222,15 @@ class DockerGoes(Added):
         }
         self.assertEqual(self.last(), (WITH_PAGE, reports))
 
+    def test_a_look_asks_only_once_whether_docker_goes(self):
+        person = self.person()
+        for page in ("keep", "review"):
+            with self.subTest(page):
+                before = len(self.calls())
+                self.assertEqual(person.get(f"/api/{page}")[0], 200)
+                asked = [c for c in self.calls()[before:] if c.startswith("ctr ")]
+                self.assertEqual(len(asked), 1)
+
     def test_docker_is_asked_nothing_once_it_is_gone(self):
         self.removed()
         calls = self.calls()

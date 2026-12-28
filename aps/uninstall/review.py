@@ -105,8 +105,8 @@ def facts(kept):
         ),
         *notes.disks(kept.suite_disks(), places, notes.LET_GO),
     ]
-    record = before.known(machine.installed)
-    rows.append(notes.docker(added.why_docker_stays(record)))
-    if page := sorted(added.PAGE & (record or {}).keys()):
+    rows.append(notes.docker(plan.docker))
+    record = before.known(machine.installed) or {}
+    if page := sorted(added.PAGE & record.keys()):
         rows.append(before.row(notes.PACKAGES, LAST.format(", ".join(page))))
     return {"refused": "", "rows": rows, "delete": kept.delete}
