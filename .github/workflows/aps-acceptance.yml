@@ -9,15 +9,15 @@
 # establishment with APS's token, which only that name needs, and the wizard takes that claim; the suite
 # then gets a real certificate. The upgrade path claims the first cut row of the previous release's register,
 # the one its own install resolves — falling back, while every released register predates the cut rows, to
-# that register's first test establishment — and the from-scratch acceptance the second cut row, so a cut's
-# two certificate-issuing jobs never share one name's Let's Encrypt budget (#208, #218). Either way the run
+# that register's first test establishment — and each other installation of a cut a row of its own, so no
+# two share one name's Let's Encrypt budget (#208, #218, #658). Either way the run
 # releases the name at its end with APS's token. With a `previous` release, the
 # run is the upgrade path (#58): the previous release is installed first and then upgraded to the one under test
 # (aps/acceptance/run.sh documents it). With `memory`, the VM is that many GiB instead of the bootstrap's floor: a
 # run whose server must be bigger, such as the upgrade path from a build with the AI on (#168). With `restore`, a test
 # build's run restores a backup onto a new server (#246; aps/acceptance/run.sh documents it); with `previous` as well,
 # the backup is one that release made (#430).
-# With `uninstall`, a test build's run removes the suite: from a Debian that has another program (#645) or from an Ubuntu
+# With `uninstall`, the run removes the suite: from a Debian that has another program (#645) or from an Ubuntu
 # with nothing else, where it then installs the suite again (#650). With `restore`, the Debian one, it then installs the
 # suite again and restores the backup that the uninstall kept (#657).
 # `share` runs one share of the checks (aps/acceptance/run.sh documents them): a test build has a machine for each share, a release runs them all on one.
@@ -46,7 +46,7 @@ on:
         type: boolean
         default: false
       uninstall:
-        description: Remove the suite from a machine of this system instead, debian or ubuntu, or restore, to bring back there what was kept (a test build only)
+        description: Remove the suite from a machine of this system instead, debian or ubuntu, or restore, to bring back there what was kept
         required: false
         type: string
         default: ''
@@ -116,9 +116,10 @@ jobs:
     timeout-minutes: 360 # GitHub's most: the turn, the backup window and the run fit in it
     # A test build waits for the CI queue's turn, not in this group — the step that takes the turn says
     # why (#181) — so its group is this job's alone: the run's acceptance and its restores, which claim names of
-    # their own (aps/acceptance/centre.py), run at once (#475).
+    # their own (aps/acceptance/centre.py), run at once (#475). A release's three uninstalls have a group each, for
+    # GitHub keeps one waiting job for each group and cancels the one before it.
     concurrency:
-      group: ${{ startsWith(inputs.tag, 'v0.0.0-ci.') && format('aps-acceptance-{0}-{1}', github.run_id, inputs.restore && (inputs.previous != '' && 'restore-older' || 'restore') || inputs.uninstall == 'ubuntu' && 'uninstall-ubuntu' || inputs.uninstall == 'restore' && 'uninstall-restore' || inputs.uninstall && 'uninstall' || inputs.share || 'acceptance') || 'aps-acceptance-production-name' }}
+      group: ${{ startsWith(inputs.tag, 'v0.0.0-ci.') && format('aps-acceptance-{0}-{1}', github.run_id, inputs.restore && (inputs.previous != '' && 'restore-older' || 'restore') || inputs.uninstall == 'ubuntu' && 'uninstall-ubuntu' || inputs.uninstall == 'restore' && 'uninstall-restore' || inputs.uninstall && 'uninstall' || inputs.share || 'acceptance') || inputs.uninstall && format('aps-acceptance-production-name-{0}', inputs.uninstall) || 'aps-acceptance-production-name' }}
       cancel-in-progress: false
     permissions:
       contents: read
@@ -175,35 +176,45 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           PREVIOUS: ${{ inputs.previous }}
+          UNINSTALL: ${{ inputs.uninstall }}
         run: |
           cuts="$(python3 -I aps/provisionador/deis.py cuts)"
           mapfile -t codes < <(jq -r 'keys[]' <<< "$cuts")
-          [ "${#codes[@]}" -ge 2 ] || { echo "::error::The register has ${#codes[@]} cut establishments, fewer than the two a release's jobs claim one each of."; exit 1; }
-          # A release's two certificate-issuing jobs each claim a row of their own (#218): the cut rows
+          [ "${#codes[@]}" -ge 6 ] || { echo "::error::The register has ${#codes[@]} cut establishments, fewer than the 6 that a release's installations claim one each of."; exit 1; }
+          # Each installation of a cut claims a row of its own (#218, #658): the cut rows
           # (establecimientos-corte.csv) are the release's jobs' alone — a cut never claims a test row, the dev
           # sandbox's pool — so a cut's retries never share one name's Let's Encrypt budget of five certificates
-          # per exact name per 168 hours: one certificate per job per cut, five cuts a week — ten certificates
-          # across the two rows' budgets, never one shared.
+          # per exact name per 168 hours: one certificate per row per cut, five cuts a week.
           # The upgrade path installs the previous release first, whose own wizard resolves only rows its
           # register knows: it claims the first cut row of the previous release's register, falling back, while
           # every released register predates the cut rows, to that register's first test row, the one its own
           # claim step would take.
-          index=1 # the from-scratch acceptance claims the second cut establishment
+          case "$UNINSTALL" in
+            debian) rows=(2) ;;
+            ubuntu) rows=(3 4) ;; # the second one for the installation after the uninstall
+            restore) rows=(5) ;; # the same centre comes back, with its certificate (aps/acceptance/uninstall/certificate.py)
+            *) rows=(1) ;; # the from-scratch acceptance
+          esac
           if [ -n "$PREVIOUS" ]; then
             git fetch --quiet --depth 1 origin "refs/tags/$PREVIOUS:refs/tags/$PREVIOUS"
             mapfile -t codes < <(git show "$PREVIOUS":aps/deis/establecimientos-corte.csv 2>/dev/null | tail -n +2 | cut -d, -f1)
             if [ "${#codes[@]}" -eq 0 ]; then
               mapfile -t codes < <(git show "$PREVIOUS":aps/deis/establecimientos-prueba.csv | tail -n +2 | cut -d, -f1)
             fi
-            index=0 # an upgrade path claims what the previous release's own register resolves
+            rows=(0) # an upgrade path claims what the previous release's own register resolves
           fi
-          echo "code=${codes[$index]}" >> "$GITHUB_OUTPUT"
+          claimed=()
+          for row in "${rows[@]}"; do claimed+=("${codes[$row]}"); done
+          echo "code=${claimed[*]}" >> "$GITHUB_OUTPUT"
           claim="$RUNNER_TEMP/acceptance/claim.json" # the credential: on the runner alone, never in the log
           mkdir -p "${claim%/*}"
-          if ! (umask 077; aps/name-service/names.sh production claim "${codes[$index]}" > "$claim"); then
-            echo "::error::The production name service refused the claim: $(jq -r '.error // empty' "$claim" 2> /dev/null)"
-            exit 1
-          fi
+          for code in "${claimed[@]}"; do
+            if ! (umask 077; aps/name-service/names.sh production claim "$code" > "$claim"); then
+              echo "::error::The production name service refused the claim: $(jq -r '.error // empty' "$claim" 2> /dev/null)"
+              exit 1
+            fi
+            claim="$RUNNER_TEMP/acceptance/claim-again.json"
+          done
       - name: Log in to ghcr.io, where the run moves its run-only channel (not a restore of this build's own copy)
         if: ${{ !inputs.uninstall && (!inputs.restore || inputs.previous != '') }}
         env:
@@ -219,6 +230,8 @@ jobs:
           UNINSTALL: ${{ inputs.uninstall }}
           SHARE: ${{ inputs.share }}
           VM_MEMORY_GIB: ${{ inputs.memory }}
+          # A release's uninstall frees the name: APS's token claims it back for the restore, and tells that it is free.
+          CLOUDFLARE_API_TOKEN: ${{ inputs.uninstall && env.TEST_BUILD != 'true' && secrets.CLOUDFLARE_API_TOKEN || '' }}
         run: |
           if [ "$RESTORE" = true ]; then
             aps/acceptance/run.sh "$TAG" restore "$PREVIOUS"
@@ -245,7 +258,10 @@ jobs:
           DEPLOYMENT: ${{ env.TEST_BUILD == 'true' && 'ci' || 'production' }}
         run: |
           rc=0
-          for code in $CODES; do aps/name-service/names.sh "$DEPLOYMENT" release "$code" || rc=1; done
+          for code in $CODES; do # a release's uninstall has freed its own already
+            said="$(aps/name-service/names.sh "$DEPLOYMENT" release "$code")" || [[ "$said" == *"holds no name"* ]] || rc=1
+            printf '%s\n' "$said"
+          done
           exit "$rc"
       - name: Give the CI queue's turn back
         if: always() && env.TEST_BUILD == 'true'

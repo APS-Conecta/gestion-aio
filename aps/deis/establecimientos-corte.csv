@@ -1,3 +1,7 @@
 codigo,tipo,nombre,direccion,comuna_codigo,comuna,region_codigo,region,servicio_salud,dependencia,latitud,longitud
 900004,CESFAM,Centro de Salud Familiar Prueba Actualización,Sin dirección: establecimiento de prueba de APS Conecta,13101,Santiago,13,Metropolitana de Santiago,Servicio de Salud Metropolitano Central,Municipal,-33.4378,-70.6505
 900005,CESFAM,Centro de Salud Familiar Prueba Instalación,Sin dirección: establecimiento de prueba de APS Conecta,13101,Santiago,13,Metropolitana de Santiago,Servicio de Salud Metropolitano Central,Municipal,-33.4378,-70.6505
+900006,CESFAM,Centro de Salud Familiar Prueba Desinstalación,Sin dirección: establecimiento de prueba de APS Conecta,13101,Santiago,13,Metropolitana de Santiago,Servicio de Salud Metropolitano Central,Municipal,-33.4378,-70.6505
+900007,CESFAM,Centro de Salud Familiar Prueba Desinstalación en Ubuntu,Sin dirección: establecimiento de prueba de APS Conecta,13101,Santiago,13,Metropolitana de Santiago,Servicio de Salud Metropolitano Central,Municipal,-33.4378,-70.6505
+900008,CESFAM,Centro de Salud Familiar Prueba Reinstalación,Sin dirección: establecimiento de prueba de APS Conecta,13101,Santiago,13,Metropolitana de Santiago,Servicio de Salud Metropolitano Central,Municipal,-33.4378,-70.6505
+900009,CESFAM,Centro de Salud Familiar Prueba Restauración,Sin dirección: establecimiento de prueba de APS Conecta,13101,Santiago,13,Metropolitana de Santiago,Servicio de Salud Metropolitano Central,Municipal,-33.4378,-70.6505

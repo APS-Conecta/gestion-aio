@@ -154,12 +154,14 @@ own name. The register may hold further entries — the dev sandbox's among them
 
 **Cut establishment** (establecimiento de corte):
 APS Conecta's entries of the corte register (establecimientos-corte.csv), a release's jobs' alone (#218): never listed
-in «Centro», claimed with APS's token on every deployment, never freed and replaced. A release's two
-certificate-issuing jobs each claim one row — the from-scratch acceptance the second in order, the upgrade path the
-first of the previous release's own register, falling back, while every released register predates the cut rows, to
-that register's first test row — so the two jobs never spend one name's Let's Encrypt duplicate-certificate budget:
-one certificate per job per cut, five cuts a week, ten across the two rows. The claim step takes only the first two
-codes in order.
+in «Centro», claimed with APS's token on every deployment, never freed and replaced. Each installation of a release's
+cut has a row of its own, in order — the upgrade path the first of the previous release's own register, falling back,
+while every released register predates the cut rows, to that register's first test row; the from-scratch acceptance the
+second; the Uninstall's run on Debian the third; the one on Ubuntu the fourth, and the fifth for the installation after
+it; the restore of the Kept data the sixth — so no two spend one name's Let's Encrypt duplicate-certificate budget: one
+certificate per row per cut, five cuts a week, a job run again counting as one more. The restore brings the same centre
+back with the certificate it had. A cut takes seven of the 50 names that the Name service gives in a week, for that
+restore claims its name twice.
 
 **Operator** (operador):
 The person who runs the install.
@@ -180,8 +182,8 @@ suite to another server or retire this one, once the person at the terminal says
 that one. With `desinstalar`, the one action that runs on the server itself, it prints a One-time link to the page that
 removes the suite, from a copy of what the mastercontainer's image ships, so it needs no internet; the page is a
 service of the server's memory, and once somebody leaves it, or nobody has it open for half an hour, only its lines in
-the server's journal stay, and its name as the last one that had the suite. Test builds alone offer it so far. The
-server keeps only its launcher; what the rest runs ships in the mastercontainer's image.
+the server's journal stay, and its name as the last one that had the suite.
+The server keeps only its launcher; what the rest runs ships in the mastercontainer's image.
 
 **Uninstall** (desinstalación):
 What takes the suite off a server, on a page of its own that a One-time link opens: «Antes de empezar», «Qué conservar»,
@@ -195,8 +197,10 @@ cancels or goes on without it; without the release, the Dirección stays claimed
 everything back; from then on what fails is named in the report and the rest goes on, but nothing is removed unless the
 Kept data is safe. The staff's files, with their database, and the backups are kept unless the person deletes either, in
 «Qué conservar» and then by typing «Eliminar» in «Revisar», once for each; it is an ordinary deletion, not a secure wipe,
-and backups on another computer are deleted there. Each disk that the suite mounted stays connected if it holds Kept data;
-otherwise its mount and its line in `/etc/fstab` go, and it is not formatted. Once started it goes on with the page
+and backups on another computer are deleted there. Old backups inside a folder that goes whole, such as
+`/opt/aps-conecta`, get the same answer if this server's key opens them; those it does not open stay there, and so does
+what an earlier uninstall kept, and «Revisar» and the report name each. Each disk that the suite mounted stays connected
+if it holds Kept data; otherwise its mount and its line in `/etc/fstab` go, and it is not formatted. Once started it goes on with the page
 closed, and the same command gives another link to where it is. After a power cut nothing goes on by itself, and nothing
 of the suite starts with the server: the one command or the Repair command gives a link, whatever was asked of it, and
 opening it goes on from the step where it was, with the answers already given. Its memory for that, with a copy of its

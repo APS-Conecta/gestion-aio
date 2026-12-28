@@ -6,7 +6,7 @@
 # brings the newer command and it works without internet and with the mastercontainer stopped. Docker keeps no log of what
 # it says: the link to AIO's page is a secret. «liberar» alone is not the image's: the installed Provisionador frees the
 # server's name, asking on the terminal, which works with Docker stopped too. «desinstalar» runs on the server itself: a
-# copy of what that image ships opens the uninstall's page (aps/uninstall/open.sh), when its build offers it.
+# copy of what that image ships opens the uninstall's page (aps/uninstall/open.sh).
 set -euo pipefail
 MASTER=nextcloud-aio-mastercontainer
 IMAGE=ghcr.io/aps-conecta/gestion-mastercontainer
@@ -38,13 +38,12 @@ if [ "${1:-}" = desinstalar ]; then
   folder="$(mktemp -d /run/aps-conecta.XXXXXX)"
   trap 'rm -rf "$folder"' EXIT
   if docker run --rm --pull never --no-healthcheck --log-driver none --network none --entrypoint tar "$image" \
-      -C /aps -c brand provisionador uninstall 2> /dev/null | tar -x -C "$folder" 2> /dev/null \
-      && bash "$folder/uninstall/offered.sh" "$version"; then
+      -C /aps -c brand provisionador uninstall 2> /dev/null | tar -x -C "$folder" 2> /dev/null; then
     { : < /dev/tty > /dev/tty; } 2> /dev/null || die "La desinstalación se pide en un terminal del servidor."
     bash "$folder/uninstall/open.sh"
     exit
   fi
-  rm -rf "$folder" # an image without the uninstall, or one that does not offer it: its own command says so
+  rm -rf "$folder" # an image without the uninstall: its own command says so
 fi
 exec docker run --rm --interactive --init --pull never --no-healthcheck --log-driver none --name aps-conecta-command --network host \
   --volume /var/run/docker.sock:/var/run/docker.sock:ro \
