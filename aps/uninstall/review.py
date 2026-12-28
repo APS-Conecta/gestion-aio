@@ -8,11 +8,13 @@ import keep
 import machine
 import notes
 import suite
-from stages import last_backup
+from stages import close, last_backup
 
 WORD, DELETE = "Desinstalar", "Eliminar"
 NOT_THE_WORD = f"Para desinstalar la suite, escribe: {WORD}"
 WHAT = {keep.FILES: "los archivos", keep.BACKUPS: "las copias"}
+DATABASE = "una copia de la base de datos"
+AS_IT_IS = "la base de datos: una copia o, si no se puede hacer, la última que hizo la suite y su carpeta como está"
 OTHERS = "Las que hay en {} no se abren con la clave de este servidor: son de otro, y se dejan."
 LAST = "Al final se quitan los que nadie más necesita: {}."
 
@@ -44,9 +46,10 @@ def files(plan, kept):
         told, look = f"Se eliminan: {kept.files(plan.gone_files)}.", "failed"
     elif plan.files:
         size = kept.size(plan.files.source)
+        up = close.DATABASE in machine.running()
         told = (
             f"Se conservan{f': {size}' if size else ''} en {kept.on(plan.files.source)}, carpeta "
-            f"{folder(plan, plan.files.place)}/archivos, junto con una copia de la base de datos."
+            f"{folder(plan, plan.files.place)}/archivos, junto con {DATABASE if up else AS_IT_IS}."
         )
     return before.row("Archivos del personal", told, look)
 

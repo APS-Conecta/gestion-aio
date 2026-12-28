@@ -23,11 +23,11 @@
 # master digest in the registry; the channel moves to the candidate's master digest; night.sh runs AIO's nightly job,
 # twice with a backup destination that cannot be written, after which check 18-upgrade finds the images unchanged and,
 # with updates on, the notice that the update was held back; the destination repaired, a night with the candidate marked
-# as failed on the server makes its backup and updates nothing (#421); the channel moves, night.sh runs the job again
-# and check 18-upgrade finds the server on the candidate's images with its data, and the previous release remembered with
+# as failed on the server makes its backup and updates nothing (#421); the channel moves, the candidate's one
+# command begins the job at once and check 18-upgrade finds the server on the candidate's images with its data, and the previous release remembered with
 # its images (#420); 21-store-apps, 93-server-setting and 94-nextcloud then run on it, and after one more night
 # 18-upgrade finds the candidate remembered, the previous release's images gone and no notification of the night (#334).
-# Those are that run's last checks: the one command ran once, so the bundle on the machine stays the previous release's.
+# Those are that run's last checks.
 # Either way the machine starts clean.
 #
 # With `restore` instead, the run is a restore from a backup onto a new server (#246), a test build's alone: a
@@ -67,7 +67,10 @@
 # with the staff member's first password in RESTORE_PASSWORD.
 # earlier-disk.py leaves old copies on a disk before Debian's uninstall, not the restore's, and Ubuntu's second one;
 # kept-after-reboot.py finds what Debian's kept after a reboot, and delete-all.py deletes all on Ubuntu, the copies on the
-# runner too (#648).
+# runner too (#648), with a power cut half way (#653). broken-database.py removes the suite that restore_kept.py
+# restored, once its database does not start (#653).
+# That other program has the usual ports of the suite's pages and calls: on Debian, 70-talk makes a call
+# and taken-ports.py finds each on a port of its own, which a night and a reboot keep; 70-talk then calls again (#685).
 #
 # A check is an executable file aps/acceptance/checks/<NN>-<name>.<sh|py>; NN orders it. It runs on the
 # runner, from the repo root, with:
@@ -383,9 +386,10 @@ if [ -n "$uninstall" ]; then
   stage=""
   failed=()
   case "$uninstall" in
-    debian) checks=(aps/acceptance/uninstall/{install,earlier-disk,cancel,closed,kept-after-reboot,again}.py) ;;
+    debian) checks=(aps/acceptance/uninstall/install.py aps/acceptance/checks/70-talk.py aps/acceptance/uninstall/taken-ports.py
+      aps/acceptance/checks/70-talk.py aps/acceptance/uninstall/{earlier-disk,cancel,closed,kept-after-reboot,again}.py) ;;
     ubuntu) checks=(aps/acceptance/uninstall/{install,cancel,closed,again}.py) ;;
-    restore) checks=(aps/acceptance/uninstall/{install,cancel,closed,restore_kept}.py) ;;
+    restore) checks=(aps/acceptance/uninstall/{install,cancel,closed,restore_kept,broken-database}.py) ;;
   esac
   for check in aps/acceptance/checks/15-wizard.py "${checks[@]}"; do
     case "$uninstall $check" in
@@ -511,7 +515,8 @@ if [ -n "$previous" ]; then
   HELD_IMAGES="$IMAGES_BEFORE" FAILED_MARK="${candidate#*@}" check aps/acceptance/checks/18-upgrade.py
   [ "${#failed[@]}" -eq 0 ] || { echo "failed: ${failed[*]}"; exit 1; }
   channel_names "$candidate"
-  aps/acceptance/night.sh
+  one_command "$TAG"
+  aps/acceptance/night.sh begun
   check aps/acceptance/checks/18-upgrade.py
   check aps/acceptance/checks/21-store-apps.sh
   check aps/acceptance/checks/93-server-setting.py

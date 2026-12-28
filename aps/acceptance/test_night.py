@@ -796,6 +796,28 @@ class Night(Job):
                 self.assertEqual(steps[-4:-1], restart)
                 self.assertEqual(self.free.read_text().split(), ["BackupNotification"])
 
+    def test_the_night_the_one_command_leaves_is_whole_and_begins_at_once(self):
+        """A newer install command leaves the night's lock file, empty, and starts the mastercontainer again: before any
+        wait for the hour the night has the suite, from its backup to its end."""
+        (self.config / "data/daily_backup_time").write_text("never\n\n")
+        (self.root / "sleep").write_text(ONE_ROUND + 'echo "$1" >> "$WAITED"\n')
+        self.lock.write_text("")
+        journal = self.night(script="cron.sh")
+        self.assertEqual(
+            self.steps(journal)[:6],
+            [
+                "CreateBackup",
+                "ApplyComponents",
+                "UpdateMastercontainer",
+                "PullContainerImages",
+                "StartAndUpdateContainers",
+                "BackupNotification",
+            ],
+        )
+        self.assertIn("locked", journal[0])
+        self.assertEqual(self.free.read_text().split()[0], "BackupNotification")
+        self.assertFalse(self.lock.exists())
+
     def test_a_night_without_a_backup_cut_in_its_start_holds_nobody(self):
         steps = self.steps(self.night(BORG_EXIT="1", DIES="StartContainers"))
         self.assertEqual(steps, ["CreateBackup", "ApplyComponents", "StartContainers"])

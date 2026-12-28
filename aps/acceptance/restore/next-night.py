@@ -15,7 +15,7 @@ from urllib.parse import quote
 REPO = Path(__file__).resolve().parents[3]
 sys.path[:0] = [str(REPO / "aps" / "acceptance"), str(REPO / "aps" / "provisionador")]
 import notes
-from apps import MANIFEST, OPTIONAL
+from apps import APPS, OPTIONAL
 from browser import backup_archives, occ
 
 kept = notes.read()
@@ -36,10 +36,9 @@ if gone := set(kept["users"]) - set(json.loads(occ("user:list --output=json"))):
     wrong.append(f"these accounts of the older server are gone: {sorted(gone)}")
 
 enabled = json.loads(occ("app:list --output=json"))["enabled"]
-pins = json.loads((REPO / "aps" / "pins.json").read_text(encoding="utf-8"))
-runs = {app["id"]: pins[app["repo"]] for app in MANIFEST if app["source"] != "store"}
+runs = {app["id"]: app["tag"] for app in APPS if app["source"] != "store"}
 runs["aps_suite"] = os.environ["TAG"]
-for app in {*runs, *(app["id"] for app in MANIFEST)}:
+for app in {*runs, *(app["id"] for app in APPS)}:
     if app not in enabled:
         if app not in OPTIONAL:
             wrong.append(f"{app} is not enabled")

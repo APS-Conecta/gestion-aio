@@ -22,6 +22,9 @@ export default function before({ leave, failed, show }) {
 			for (const id of ['broken', 'repair', 'again']) {
 				$(id).hidden = !broken
 			}
+			$('next').textContent = broken ? 'Seguir sin última copia' : 'Continuar'
+			$('next').classList.toggle('primary', !broken)
+			$('again').classList.toggle('primary', broken)
 			$('again').disabled = false
 		} catch (e) {
 			failed(e)

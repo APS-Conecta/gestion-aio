@@ -44,7 +44,11 @@ def asked(work):
         return []
 
     def there():
-        borg.delete_there(plan.gone_remote, keep.key(keep.settings()))
+        if work.gone_there:
+            return
+        again, work.going_there = work.going_there, True
+        work.remember()
+        borg.delete_there(plan.gone_remote, keep.key(keep.settings()), again)
         work.gone_there = True
 
     remote = [
@@ -90,5 +94,8 @@ def left(work):
 
 def run(work):
     for gone in asked(work):
-        work.say(f"Eliminando: {gone.title[0].lower()}{gone.title[1:]}.")
+        if (
+            gone.there()
+        ):  # not when one that was cut deleted it, but for the folders over it
+            work.say(f"Eliminando: {gone.title[0].lower()}{gone.title[1:]}.")
         work.attempt(gone.title, gone.remove)

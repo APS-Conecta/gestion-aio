@@ -105,13 +105,13 @@ class UpdateStoreApps extends Job {
 	}
 
 	/**
-	 * The Default apps this server never had, from the Suite manifest its image carries (aps/provisionador/apps.json).
-	 * Nextcloud keeps `enabled` of an app that was turned off or removed.
+	 * The Default apps this server never had, from the pin file its image carries (aps/pins.json); «IA»'s own step
+	 * installs it. Nextcloud keeps `enabled` of an app that was turned off or removed.
 	 */
 	private function newApps(): array {
 		return array_filter(
-			json_decode((string)file_get_contents(__DIR__ . '/../apps.json'), true, 512, JSON_THROW_ON_ERROR),
-			fn (array $app): bool => !isset($app['optional']) && !$this->appConfig->hasKey($app['id'], 'enabled'),
+			json_decode((string)file_get_contents(__DIR__ . '/../pins.json'), true, 512, JSON_THROW_ON_ERROR),
+			fn (array $app): bool => !isset($app['optional']) && !isset($app['ai']) && !$this->appConfig->hasKey($app['id'], 'enabled'),
 		);
 	}
 

@@ -5,13 +5,14 @@
 no certificate of the suite's own (only the staging roots, as browsers trust Let's Encrypt's production ones) and has
 a fake camera and a microphone that plays a tone, join one call from Talk's page, and each browser decodes the other's
 audio. Talk's signaling runs at wss://<name>/standalone-signaling/, and the TURN servers Talk hands the browsers are at
-<name>:443, where the community Caddy carries Talk's port and a browser gets a relay. The Talk app is the official one:
-the app store's signature verifies each of its files. Talk recording is on exactly when the machine passes the
-recording threshold, and Talk then holds AIO's recording server."""
+<name>, on the port that the installer chose for the calls, where a browser gets a relay; nothing of the calls answers on
+443. The Talk app is the official one: the app store's signature verifies each of its files. Talk recording is on
+exactly when the machine passes the recording threshold, and Talk then holds AIO's recording server."""
 
 import json
 import os
 import re
+import socket
 import sys
 import time
 from pathlib import Path
@@ -24,15 +25,17 @@ from browser import (
     chromium,
     hardware,
     log_in,
+    machine,
     occ,
     person,
+    stored_ports,
     suite_name,
 )
 from playwright.sync_api import Error, expect
 from steps.components import RECORDING, chosen
 
 STAFF = ("llamada.uno", "llamada.dos")
-TURN_PORT = 443  # Talk's port, as the community Caddy sets it (community-containers/caddy/caddy.json: talk_port)
+TURN_PORT = stored_ports()["calls"]
 # Before Talk loads: every peer connection Talk opens, with the ICE servers it got.
 OBSERVE = """window.talkPeers = [];
 window.RTCPeerConnection = new Proxy(window.RTCPeerConnection, {
@@ -106,6 +109,17 @@ def decoded(before, after):
     )
 
 
+def answers_stun(port):
+    """Whether what listens at the suite's name on that TCP port answers as the calls' server: a STUN binding."""
+    asked = b"\x00\x01\x00\x00\x21\x12\xa4\x42" + os.urandom(12)
+    with socket.create_connection((name, port), timeout=10) as connection:
+        connection.sendall(asked)
+        try:
+            return connection.recv(2) == b"\x01\x01"
+        except OSError:
+            return False
+
+
 def join(page):
     """Join the call from the conversation's own button, through Talk's device check, with camera and microphone on.
     Talk tells a headless browser it is not fully supported, in a notice over the button: it is closed first, as a
@@ -164,10 +178,12 @@ if not version or integrity:
     )
 print(f"Talk {version}: the app store's signature verifies each of its files")
 
+accounts = json.loads(occ("user:list --output=json"))
 for user in STAFF:
-    password = person(
-        user, user
-    )  # its username as its display name, as Nextcloud shows an account without one
+    if user in accounts:  # run.sh runs this check twice on one machine
+        password = os.environ["TEST_PASSWORD"]
+    else:  # its username as its display name, as Nextcloud shows an account without one
+        password = person(user, user)
     occ(
         f"user:setting {user} firstrunwizard show 999.0.0"
     )  # no first-run wizard over Talk's page
@@ -245,6 +261,10 @@ if not turn["urls"] or any(
     )
 if not turn["relays"]:
     sys.exit(f"a browser got no relay from Talk's TURN server at {name}:{TURN_PORT}")
+if not answers_stun(TURN_PORT) or answers_stun(443):
+    sys.exit(f"the calls' server does not answer on {TURN_PORT} alone")
+if on_udp := machine("sudo ss -Hlnu 'sport = :443'").strip():
+    sys.exit(f"something listens on 443 for UDP, as the calls do: {on_udp}")
 print(
     f"Talk's signaling and TURN work at {name}, with no certificate of the suite's own in the browsers"
 )
