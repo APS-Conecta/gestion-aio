@@ -79,6 +79,23 @@ class AskUntilTold(unittest.TestCase):
 
 
 class Longest(unittest.TestCase):
+    def test_the_machines_own_pause_counts_only_while_it_lasts(self):
+        def asking(*missing):
+            """Who asked each second for 20 and got the right answer but at the seconds in `missing`."""
+            one = neighbour.Unpaused.__new__(neighbour.Unpaused)
+            one.right = RIGHT.__eq__
+            one.answers = [
+                (t, t, "nothing (TimeoutError)" if t in missing else RIGHT)
+                for t in range(1, 20)
+            ]
+            return one
+
+        entrance, now = asking(5, 6, 7, 8), SimpleNamespace(time=lambda: 20)
+        with mock.patch.object(neighbour, "time", now):
+            self.assertEqual(entrance.longest(0), 5)
+            self.assertEqual(entrance.longest(0, asking(12, 13, 14)), 4)
+            self.assertEqual(entrance.longest(0, asking(5, 6, 7)), 1)
+
     def test_a_visitor_who_waited_has_the_answer_when_it_came_not_when_they_asked(self):
         """As the visitors of a frozen Entrance, who are all answered in the end."""
         now = [1000.0]

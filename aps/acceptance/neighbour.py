@@ -111,12 +111,21 @@ class Unpaused:
         self.pool.shutdown()
         return self
 
-    def longest(self, since):
-        """The longest time without a right answer from `since` until now, in seconds."""
+    def without(self, since):
+        """Each time without a right answer from `since` until now, as its beginning and its end."""
         good = sorted(
             d for _, d, a in list(self.answers) if self.right(a) and d > since
         )
-        return max(b - a for a, b in itertools.pairwise([since, *good, time.time()]))
+        return list(itertools.pairwise([since, *good, time.time()]))
+
+    def longest(self, since, beside=None):
+        """The longest time without a right answer from `since` until now, in seconds. What `beside`, asked meanwhile, was
+        missing in that time does not count: its longest there."""
+        own = beside.without(since) if beside else [(since, since)]
+        return max(
+            b - a - max(0, *(min(b, d) - max(a, c) for c, d in own))
+            for a, b in self.without(since)
+        )
 
     def wrong(self):
         return [answer for _, _, answer in self.answers if not self.right(answer)]
