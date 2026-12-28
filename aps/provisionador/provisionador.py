@@ -39,11 +39,12 @@ import apps
 import copies
 import disks
 import page
+import ports
 import recovery
 import runner
 import spreadsheet
 import teams
-from page import PORT, State, lan_ip
+from page import State, lan_ip
 from steps import backups as steps_backups
 from steps import components, local_ai, passwords, people, storage
 from suite import RemoteRefusal, Restored, Suite, Taken, Unreachable
@@ -290,7 +291,7 @@ class Provisionador(page.Page):
         self.copies_lock = threading.Lock()
         self.worker = None  # the install running in the background, if any
 
-    def server(self, address=("0.0.0.0", PORT)):
+    def server(self, address=None):
         """Bind the wizard and go on with what an earlier run of it left."""
         httpd = self.bind(address)
         with self.state.change() as s:
@@ -443,6 +444,7 @@ class Provisionador(page.Page):
             "ai": self.ai(busy, state),
             **self.shown(state),
             "install": self.progress(busy, state),
+            "calls": ports.stored().get("calls"),
         }
 
     def get_register(self, query, body):

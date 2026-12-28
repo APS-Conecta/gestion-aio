@@ -23,6 +23,7 @@ from typing import ClassVar
 from unittest import mock
 
 import copies
+import ports
 import suite
 
 
@@ -937,7 +938,7 @@ class FilesFolder(PortTest):
     def setUp(self):
         super().setUp()
         self.aio = {suite.AIO_CONFIG: json.dumps({"password": "frase"})}
-        self.ran, self.opened = [], []
+        self.ran, self.opened, self.real_page = [], [], suite.AioPage
         self.stored = self.folder / "files-folder"
         for patched in (
             mock.patch("suite.FILES_FOLDER", self.stored),
@@ -967,6 +968,18 @@ class FilesFolder(PortTest):
         (self.folder / "name-service.json").write_text('{"name": "castanos.test"}')
         self.suite.place_files(str(folder))
         self.assertEqual(self.opened[1:], ["castanos.test:8080"])
+
+    def test_aios_page_is_asked_on_the_port_the_installer_chose(self):
+        (self.folder / "ports").write_text("aio=8087\n")
+        (self.folder / "name-service.json").write_text('{"name": "castanos.test"}')
+        with mock.patch.object(ports, "FILE", self.folder / "ports"):
+            self.suite.place_files(str(self.folder))
+            with mock.patch("suite.http.client.HTTPSConnection") as connection:
+                connection.return_value.request.side_effect = OSError
+                with self.assertRaises(suite.Unreachable):
+                    self.real_page(None, self.opened[0]).request("GET", "/login")
+        self.assertEqual(self.opened, ["castanos.test:8087"])
+        self.assertEqual(connection.call_args.args, ("127.0.0.1", 8087))
 
     def test_a_nextclouds_data_folder_is_known_by_its_mark(self):
         self.assertFalse(self.suite.carries_files(str(self.folder)))
