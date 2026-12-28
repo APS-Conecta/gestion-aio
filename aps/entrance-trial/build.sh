@@ -13,7 +13,7 @@ pinned() { grep -m 1 "^ghcr.io/aps-conecta/gestion-$1@" "$out/bundle/images.lock
 push() { # <name> <folder> [<build flags>]: the image's digest
   local tag="ghcr.io/aps-conecta/gestion-$1:$run-$2"
   docker build --quiet --provenance=false --tag "$tag" "${@:3}" "$2" > /dev/null
-  docker push "$tag" | grep -oE 'sha256:[0-9a-f]{64}' | tail -n 1
+  { docker push "$tag" || { sleep 15; docker push "$tag"; }; } | grep -oE 'sha256:[0-9a-f]{64}' | tail -n 1 # GHCR answers «unknown blob» now and then
 }
 entrance="$(push caddy image)"
 caddy="$(push caddy caddy --build-arg "BASE=$(pinned caddy)")"

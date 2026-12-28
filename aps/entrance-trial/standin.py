@@ -266,11 +266,19 @@ def own_nft():
 
     machine("sudo docker stop -t 20 entrance; sudo docker rm -f entrance; sudo nft flush table inet aps_entrance; sudo nft delete table inet aps_entrance", check=False)
     result(*(lambda ok, told: (ok, "the machine's nft without the Entrance", told))(*works()))
-    for what, body in PROBES.items():
-        machine(f"{theirs} -f -", f"table inet aps_probe {{\n{body}\n}}\n")
-        ok, told = works()
-        result(None, f"the machine's nft beside {what}", f"{'works' if ok else 'FAILS'}: {told}")
-        machine(f"{theirs} delete table inet aps_probe")
+    writers = {"the Entrance's nft": theirs}
+    for system_ in ("alpine:3.21", "alpine:3.22", "alpine:3.23", "alpine:edge", "debian:12-slim", "debian:13-slim"):
+        tag = "nft-" + system_.replace(":", "-")
+        add = "apk add -q nftables" if system_.startswith("alpine") else "apt-get -qq update && apt-get -qq install -y nftables"
+        machine(f"printf 'FROM {system_}\\nRUN {add} > /dev/null\\n' | sudo docker build -q -t {tag} -")
+        writers[system_] = f"sudo docker run --rm -i --network host --cap-add NET_ADMIN {tag} nft"
+    for writer, command in writers.items():
+        told = [machine(f"{command} --version").split(" (")[0]]
+        for what, body in PROBES.items():
+            machine(f"{command} -f -", f"table inet aps_probe {{\n{body}\n}}\n")
+            told.append(f"{what} {'works' if works()[0] else 'FAILS'}")
+            machine(f"{command} delete table inet aps_probe")
+        result(None, f"the machine's nft beside what {writer} wrote", "; ".join(told))
     entrance_up()
     result(*(lambda ok, told: (ok, "the machine's nft beside the Entrance", told))(*works()))
     machine("sudo docker rm -f entrance")
