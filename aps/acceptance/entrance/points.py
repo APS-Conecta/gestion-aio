@@ -6,6 +6,7 @@ run.sh made. Each point asks as a visitor, of the machine's Nginx (neighbour.py)
 and starts from the same machine: the Entrance up, Nginx on 443 and 80, no firewall and no WireGuard card. A point that
 fails is named, with what the kernel and the Entrance say at that moment, and the next one goes on."""
 
+import collections
 import concurrent.futures
 import contextlib
 import ipaddress
@@ -84,10 +85,6 @@ def root(script):
     return out.strip()
 
 
-def runner(script):
-    subprocess.run(["sudo", "bash", "-c", script], check=True)
-
-
 def until(true, what, seconds=30):
     began = time.monotonic()
     while not true():
@@ -116,10 +113,10 @@ def is_other(answer):
     return answer.startswith("otro ")
 
 
-def got(names, timeout=8, ports=(443, 80), **by):
+def got(names, timeout=8, **by):
     """What a visitor gets for each name on each port, asked at once. Who gets no answer waits as long as each firewall
     takes, so all that is told of them is that they got none."""
-    each = list(itertools.product(names, ports))
+    each = list(itertools.product(names, (443, 80)))
     with concurrent.futures.ThreadPoolExecutor(len(each)) as pool:
         answers = pool.map(lambda one: asked(*one, timeout=timeout, **by), each)
     return {
@@ -128,10 +125,10 @@ def got(names, timeout=8, ports=(443, 80), **by):
     }
 
 
-def by_network(name=NAME):
+def by_network():
     """What visitors by the network get, over IPv4 and IPv6."""
     ways = ((ADDRESS, FIRST), (MACHINE6, FIRST6))
-    return [got([name], server=server, source=source) for server, source in ways]
+    return [got([NAME], server=server, source=source) for server, source in ways]
 
 
 def logs():
@@ -168,11 +165,12 @@ def tunnel():
     make = "umask 077; mkdir -p {0}; wg genkey > {0}/key; wg pubkey < {0}/key"
     theirs = root(make.format("/etc/wireguard"))
     ours = subprocess.check_output(["bash", "-c", make.format(KEYS)], text=True).strip()
-    runner(
+    here = (
         f"ip link add wg0 type wireguard; wg set wg0 listen-port 51820 private-key {KEYS}/key peer {theirs} "
         f"allowed-ips 10.77.0.0/24 endpoint {ADDRESS}:51820; "
         f"ip address add {BY_VPN}/24 dev wg0; ip link set wg0 up"
     )
+    subprocess.run(["sudo", "bash", "-ec", here], check=True)
     root(f"echo {ours} > /etc/wireguard/visitor")
 
 
@@ -225,7 +223,7 @@ def many():
         f"{MANY} open connections and {MANY} questions of one address in {time.monotonic() - began:.0f} s: "
         f"{len(errors)} not opened, {len(wrong)} without the right answer"
     )
-    return {*map(repr, errors), *wrong}
+    return collections.Counter([*map(repr, errors), *wrong])
 
 
 def many_at_once():
@@ -262,7 +260,7 @@ def by_the_vpn_alone():
         visitor = unpaused(lambda: asked(NAME, server=VPN), f"otro {BY_VPN}".__eq__)
         answered(80, visitor)
         if wrong := visitor.stop().wrong():
-            fail("a visitor by WireGuard got", wrong)
+            fail("a visitor by WireGuard got", collections.Counter(wrong))
         if (after := answers()) != before:
             fail(f"routes {what}: without the Entrance", before, "and with it", after)
         root(CARD_DOWN)
@@ -348,7 +346,9 @@ def closed_to_vpn(program, comes, goes, names, suite_by_vpn):
     for visitor in visitors.values():
         visitor.stop()
     count = sum(len(visitor.answers) for visitor in visitors.values())
-    read = {one: visitor.wrong() for one, visitor in visitors.items()}
+    read = {
+        one: collections.Counter(visitor.wrong()) for one, visitor in visitors.items()
+    }
     if any(read.values()):
         fail(f"{program}, closed to WireGuard, was read by its visitor", read)
     reached = sum(is_suite(a) for *_, a in visitors[SUITE, 443].answers)
@@ -409,7 +409,7 @@ def dropped():
         slowest = max(done - began for began, done, _ in visitor.answers)
         print(f"{len(visitor.answers)} questions, the slowest in {slowest:.1f} s")
         if wrong := visitor.wrong():
-            fail("a visitor of Nginx got", wrong)
+            fail("a visitor of Nginx got", collections.Counter(wrong))
     if waits() != ["1", "10"]:
         fail("the Entrance let go for these minutes", waits())
     root(BY_HAND % "accept;")
