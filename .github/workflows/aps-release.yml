@@ -5,13 +5,14 @@
 # bootstrap is run from that pre-release on fresh runners and in the clean-machine acceptance run, which then restores
 # a backup onto a new server in a run of its own, and in another a backup that the release before «Latest» made (a test
 # build's alone, for a release's would take another production certificate), and in one more removes the suite from a
-# server that has another program and in one more from an Ubuntu, where it then installs the suite again (test builds'
-# alone, for no release offers the uninstall yet), the thin Caddy
+# server that has another program, in one more from an Ubuntu, where it then installs the suite again, and in one more
+# restores what the uninstall kept, the thin Caddy
 # image gets a staging certificate through the name service's CI deployment, and the Speech model and reader images
 # are checked through their HTTP APIs on amd64 and on arm64. A release, dispatched from main with a new version (gh workflow run aps-release.yml --ref main -f version=v1.0.0),
 # needs no other step. Its candidate, built the same way for production's name service and Let's Encrypt with no
 # staging root, is published as a pre-release kept from «Latest»; the same checks run on it, the acceptance run with
-# a real certificate for the production name of one of the register's hidden cut establishments (aps/deis/). Only once every
+# a real certificate for the production name of one of the register's hidden cut establishments (aps/deis/), and each
+# uninstall with another's. Only once every
 # check passed does the candidate become the release «Latest», which the one command installs:
 #   curl -fsSL https://github.com/APS-Conecta/gestion-aio/releases/latest/download/install.sh | sudo bash
 # The same job then moves the mastercontainer's stable channel to the release, and AIO's nightly job moves every server
@@ -640,7 +641,6 @@ jobs:
       matrix:
         system: [debian, ubuntu, restore]
     needs: [images, release]
-    if: inputs.version == ''
     permissions:
       contents: read
       actions: read # whether the job that holds the CI queue's turn has ended
@@ -711,7 +711,7 @@ jobs:
 
   publish:
     name: The candidate becomes the release «Latest» once every check passed, and the one command installs it
-    needs: [images, release, bootstrap, host-checks, speech, reader, acceptance, acceptance-upgrade]
+    needs: [images, release, bootstrap, host-checks, speech, reader, acceptance, acceptance-uninstall, acceptance-upgrade]
     if: inputs.version != ''
     runs-on: ubuntu-24.04
     permissions:

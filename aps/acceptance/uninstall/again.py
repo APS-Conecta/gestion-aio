@@ -3,7 +3,8 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """The one command again, on the server the suite was removed from: a new installation, whose wizard asks its first
 question and holds nothing of the old one, on the Docker that it brought again where the uninstall took it, while what was kept stays where it was. The centre's name, which the uninstall
-released, is claimed again as any server would, without APS's token; the workflow's last step releases it."""
+released, is free: a test build claims it again, as any server would, without APS's token, and the workflow's last step
+releases it; a release only finds it free (centre.py)."""
 
 import os
 import subprocess

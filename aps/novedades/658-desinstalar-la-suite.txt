@@ -1,0 +1,1 @@
+Administración: En «Administración de la suite», al final, el botón «Desinstalar la suite» te muestra los pasos para quitarla del servidor y cuándo se hizo la última copia de seguridad. El botón no elimina nada: la desinstalación se hace en el servidor, con «sudo aps-conecta desinstalar», y antes te pregunta qué conservar.

@@ -3,6 +3,8 @@
 """The centre each job of a test build's run claims a CI name for (#475): over the register's own list, eleven
 different ones whatever the run, and hardly ever the ones of another run."""
 
+import contextlib
+import io
 import os
 import subprocess
 import sys
@@ -93,6 +95,106 @@ class Centre(unittest.TestCase):
         self.assertEqual(
             run.stdout, centre.centre(CODES, "certificate", 51698654589, 1) + "\n"
         )
+
+
+class CutEstablishments(unittest.TestCase):
+    """The centres of a release's uninstalls (#658): the workflow claimed them with APS's token before the machine, and
+    the name service counts each claim."""
+
+    SERVICE = """#!/bin/sh
+echo "$*" >> "$CALLS"
+printf '%s' "$ANSWER"
+exit "$STATUS"
+"""
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.folder = Path(folder.name)
+        for path, text in (
+            ("name-service/names.sh", self.SERVICE),
+            ("acceptance/claim.json", '{"username": "999001", "password": "first"}'),
+            ("acceptance/claim-again.json", '{"username": "999002"}'),
+        ):
+            (self.folder / path).parent.mkdir(exist_ok=True)
+            (self.folder / path).write_text(text, encoding="utf-8")
+        (self.folder / "name-service/names.sh").chmod(0o755)
+        for patch in (
+            mock.patch.object(centre, "APS", self.folder),
+            mock.patch.dict(
+                os.environ,
+                TAG="v1.5.0",
+                RUNNER_TEMP=str(self.folder),
+                CALLS=str(self.folder / "calls"),
+            ),
+        ):
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def answers(self, status, answer, does, *given):
+        """What `does` returns or fails with, and prints, once the name service answers so; and what it was asked."""
+        (self.folder / "calls").unlink(missing_ok=True)
+        said = io.StringIO()
+        with (
+            mock.patch.dict(os.environ, STATUS=str(status), ANSWER=answer),
+            contextlib.redirect_stdout(said),
+        ):
+            try:
+                ended = does(*given)
+            except SystemExit as failed:
+                ended = failed
+        return (
+            ended,
+            said.getvalue(),
+            (self.folder / "calls").read_text(encoding="utf-8").splitlines(),
+        )
+
+    def test_each_installation_has_its_own_claim(self):
+        for job, code in (
+            ("uninstall-ubuntu", "999001"),
+            ("uninstall-again", "999002"),
+            ("acceptance", "999001"),
+        ):
+            self.assertIn(code, centre.claimed(job))
+
+    def test_a_name_that_the_uninstall_freed_is_not_claimed_again(self):
+        for job, code in (("uninstall", "999001"), ("uninstall-again", "999002")):
+            ended, said, asked = self.answers(
+                22, f'{{"error": "{code} holds no name"}}', centre.claim_again, job
+            )
+            self.assertIsNone(ended)
+            self.assertIn("free", said)
+            self.assertEqual(asked, [f"production release {code}"])
+
+    def test_a_name_still_held_or_a_silent_name_service_fails_the_check(self):
+        for status, answer, why in (
+            (0, '{"released": "999001"}', "still held"),
+            (22, '{"error": "no answer in time"}', "no answer in time"),
+            (7, "", "cannot tell"),
+        ):
+            with self.subTest(why):
+                ended, _, _ = self.answers(
+                    status, answer, centre.claim_again, "uninstall"
+                )
+                self.assertIn(why, str(ended))
+
+    def test_the_restored_centre_s_name_is_claimed_with_aps_s_token(self):
+        claim = '{"username": "999001", "password": "second"}'
+        ended, said, asked = self.answers(
+            0, claim, centre.claim_for_the_restore, "uninstall-restore"
+        )
+        self.assertEqual((ended, said), (claim, ""))
+        self.assertEqual(asked, ["production claim 999001"])
+
+    def test_a_refused_claim_for_the_restore_fails_without_the_credential(self):
+        for status, answer, why in (
+            (22, '{"error": "too many claims"}', "too many claims"),
+            (7, "", "cannot be claimed"),
+        ):
+            ended, _, _ = self.answers(
+                status, answer, centre.claim_for_the_restore, "uninstall-restore"
+            )
+            self.assertIn(why, str(ended))
 
 
 class Release(unittest.TestCase):
