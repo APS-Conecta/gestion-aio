@@ -336,6 +336,15 @@ need_provisionador_tools() {
 # An uninstall's page left open has the wizard's port, and takes with it the packages that it runs on (uninstall/open.sh).
 end_uninstalls_page() { systemctl stop aps-uninstall.service >/dev/null 2>&1 || true; }
 
+# Which ports this server's suite gets (provisionador/ports.py), before its first container and with no page of ours up,
+# so what holds a port is another program's. A server that already runs the suite keeps its own.
+choose_ports() {
+  need_provisionador_tools
+  systemctl stop aps-provisionador.service >/dev/null 2>&1 || true
+  python3 "$INSTALL_DIR/provisionador/ports.py" \
+    || die "no se pudieron elegir los puertos de la suite. Revisa el mensaje anterior y vuelve a ejecutar el instalador."
+}
+
 start_provisionador() {
   end_uninstalls_page
   need_provisionador_tools
@@ -481,6 +490,7 @@ No se modificó nada."
       record docker=present
     fi
     unpack
+    choose_ports
     start_mastercontainer fresh
   fi
   start_provisionador

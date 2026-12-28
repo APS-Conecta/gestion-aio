@@ -197,8 +197,10 @@ cancels or goes on without it; without the release, the Dirección stays claimed
 everything back; from then on what fails is named in the report and the rest goes on, but nothing is removed unless the
 Kept data is safe. The staff's files, with their database, and the backups are kept unless the person deletes either, in
 «Qué conservar» and then by typing «Eliminar» in «Revisar», once for each; it is an ordinary deletion, not a secure wipe,
-and backups on another computer are deleted there. Each disk that the suite mounted stays connected if it holds Kept data;
-otherwise its mount and its line in `/etc/fstab` go, and it is not formatted. Once started it goes on with the page
+and backups on another computer are deleted there. Old backups inside a folder that goes whole, such as
+`/opt/aps-conecta`, get the same answer if this server's key opens them; those it does not open stay there, and so does
+what an earlier uninstall kept, and «Revisar» and the report name each. Each disk that the suite mounted stays connected
+if it holds Kept data; otherwise its mount and its line in `/etc/fstab` go, and it is not formatted. Once started it goes on with the page
 closed, and the same command gives another link to where it is. After a power cut nothing goes on by itself, and nothing
 of the suite starts with the server: the one command or the Repair command gives a link, whatever was asked of it, and
 opening it goes on from the step where it was, with the answers already given. Its memory for that, with a copy of its
@@ -231,6 +233,14 @@ command installed Docker, from Docker's own packages; `docker=present`: Docker w
 with any of them, by its own simulation; what was there has no line. Each line is
 written just before its package is installed, and taken back if that fails; an Upgrade and a rerun keep it. A server
 without the file was installed by a release that kept no record, and nobody can know what that one added.
+
+**Stored ports** (puertos de la suite):
+The ports of this server that the suite uses besides 443 and 80. The installer chooses them before it starts the first
+container and writes them in `/var/lib/aps-conecta/ports`, with one `<name>=<port>` per line, and whoever needs one reads
+it there. `page` is that of the wizard and of the uninstall's page, usually 8081; `aio`, that of AIO's page, usually 8080;
+and `calls`, that of the calls, for TCP and UDP, usually 3478. When another program has a usual one, for TCP or for UDP, it
+is the next free one. A rerun, an Upgrade and a restart keep them. A server without the file was installed by a release
+that chose none, and keeps the ports it has.
 
 **Safety copy** (copia hecha antes de volver):
 What the Repair command saves of the suite's data as a failed Upgrade left it, just before it goes back, beside the
@@ -276,8 +286,8 @@ encryption password of AIO's backup, which a restore asks for. «Listo» hands i
 Recovery sheet was downloaded; then the wizard closes.
 
 **Recovery sheet** (hoja de recuperación):
-One printable page with the suite's address, where the Backup destination is and the key that opens the copies, and no
-account or other secret. «Listo» is finished at a first install only once it was downloaded.
+One printable page with the suite's address, where the Backup destination is, the key that opens the copies and the port
+that the calls use, and no account or other secret. «Listo» is finished at a first install only once it was downloaded.
 
 **Copies view** (vista de las copias):
 What the wizard opens on «Restaurar una copia», before the server has its Dirección: another server's Backup

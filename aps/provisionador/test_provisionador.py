@@ -18,6 +18,7 @@ import os
 import posixpath
 import re
 import shutil
+import socket
 import ssl
 import subprocess
 import sys
@@ -37,6 +38,7 @@ from xml.etree import ElementTree
 import apps
 import copies
 import disks
+import ports
 import recovery
 import runner
 import suite
@@ -146,15 +148,17 @@ class WizardTest(unittest.TestCase):
         self.register = Path(tmp.name) / "establecimientos-deis-2026-07-23.csv"
         self.register.write_text(self.REGISTER, encoding="utf-8")
         self.suite = FakeSuite()
+        self.enterContext(mock.patch.object(ports, "FILE", Path(tmp.name) / "ports"))
         self.server = None
         self.addCleanup(self.stop)
         self.start()
 
     def start(self, port=0):
-        """Start the Provisionador over the state directory, as systemd does at boot."""
+        """Start the Provisionador over the state directory, as systemd does at boot; with None as its port, where it
+        serves by itself."""
         self.server = provisionador.Provisionador(
             self.state, self.register, self.suite
-        ).server(("127.0.0.1", port))
+        ).server(*[("127.0.0.1", port)] * (port is not None))
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
         self.thread.start()
 
@@ -202,6 +206,21 @@ class OneTimeLink(WizardTest):
             ("127.0.0.1", self.server.server_address[1], "/"),
         )
         self.assertGreaterEqual(len(url.fragment), 43)
+
+    def test_the_link_carries_the_port_the_installer_chose_or_a_free_one_if_it_was_taken(
+        self,
+    ):
+        chosen = self.server.server_address[1]
+        self.stop()
+        ports.FILE.write_text(f"page={chosen}\n", encoding="utf-8")
+        self.start(None)
+        self.assertEqual(urlsplit(self.link().url).port, chosen)
+        self.stop()
+        with socket.create_server(("0.0.0.0", chosen)):  # another program's since then
+            self.start(None)
+            port = urlsplit(self.link().url).port
+        self.assertEqual(port, self.server.server_address[1])
+        self.assertNotEqual(port, chosen)
 
     def test_every_wizard_call_without_a_session_is_refused(self):
         browser = Browser(self.link().url)
@@ -7277,6 +7296,20 @@ class RecoverySheet(InstallTest):
                 FakeSuite.BACKUP_PASSWORD,
                 (self.state / kept).read_text(encoding="utf-8"),
             )
+
+    def test_listo_and_the_sheet_name_the_port_the_calls_use(self):
+        ports.FILE.write_text("calls=3481\n", encoding="utf-8")
+        self.listed()
+        self.assertEqual(self.browser.get("/api/state")[1]["calls"], 3481)
+        self.assertEqual(
+            recovery.fields(self.sheet())["Puerto de las videollamadas"],
+            "3481 (TCP y UDP)",
+        )
+
+    def test_a_server_that_chose_no_ports_names_none(self):
+        self.listed()
+        self.assertIsNone(self.browser.get("/api/state")[1]["calls"])
+        self.assertNotIn("Puerto de las videollamadas", self.sheet())
 
     def test_the_sheet_names_the_backup_disk(self):
         self.listed({"disk": "copias"}, [disk("copias", model="Disco <A & B>")])

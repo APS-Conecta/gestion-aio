@@ -3545,19 +3545,24 @@ class WelcomeSeam(TeamFoldersSeam):
         self,
     ):
         self.as_v1_4_0()
-        pages = f"data/__groupfolders/{self.folder_id('Intranet')}/files/es"
-        self.shell(f"chmod 500 {pages}")  # IntraVox cannot write «Inicio»
+        intranet = self.folder_id("Intranet")
+
+        def rights(mode):
+            """Nextcloud reads them from its cache, which a scan fills: `intravox:setup` leaves one running, and the site
+            command may come first. This one ends before the step runs, and waits while that one holds the lock."""
+            self.shell(f"chmod {mode} data/__groupfolders/{intranet}/files/es")
+            self.wait(lambda: self.occ("groupfolders:scan", intranet, check=False))
+
+        rights(500)  # IntraVox cannot write «Inicio»
         with self.assertRaises(subprocess.CalledProcessError):
             self.welcome()
-        # Nextcloud's words are the first when its cache knows that the folder cannot be written, else the second.
-        told = rf'{re.escape(WELCOME_FAILED)} El comando dijo: (No create permission for|Could not create) folder "\S*inicio"\.'
-        [failed] = json.loads(self.occ("config:app:get", APP, "failed"))
-        self.assertRegex(failed, f"^{told}$")
+        told = f'{WELCOME_FAILED} El comando dijo: No create permission for folder "inicio".'
+        self.assertEqual([told], json.loads(self.occ("config:app:get", APP, "failed")))
         self.update()
-        self.assertRegex(self.warning()[1], told)
-        self.shell(f"chmod 700 {pages}")
+        self.assertIn(told, self.warning()[1])
+        rights(700)
         self.update()
-        self.assertEqual("success", self.warning()[0])
+        self.assertEqual(("success", ""), self.warning())
 
     def test_an_upgrade_replaces_an_untouched_inicio_and_keeps_a_persons_page_and_menu_entry(
         self,

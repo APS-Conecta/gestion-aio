@@ -5,7 +5,7 @@
 
 # 9. The suite is removed only by its own names, and what is kept is set aside where no installation looks
 
-Accepted, 2026-12-27 (spec #642, tickets #645, #648 and #653).
+Accepted, 2026-12-27 (spec #642, tickets #645, #648, #653 and #721).
 
 ## Context
 
@@ -21,6 +21,11 @@ left where the suite kept it would be taken up by the next installation, or refu
 - Each deletion names one thing. No pattern, prefix or label chooses what goes, and no `prune` runs: an image that only
   looks like the suite's stays. A folder is removed only if it is a real folder at its own path with no other disk
   mounted inside it.
+- A folder that goes with all it holds is looked into first, for the disk's own mount may put the suite's places for
+  backups inside it: a Borg repository there that the suite's key opens is kept or deleted as the other backups are, and
+  one that it does not open, or what an earlier uninstall kept, stays with the folders above it. `not_to_lose` in
+  `aps/uninstall/machine.py` finds them, once for the plan and again as `remove_folder` removes. What Docker's volumes,
+  images and containers hold is left out of the plan: it goes or stays by the name of each.
 - Docker and the packages that came with the suite go by the Installed record alone, and without one they stay. Docker
   goes when it holds nothing else, and a package when apt's own simulation takes no other that the record does not name.
   They are purged by name: never `autoremove`.

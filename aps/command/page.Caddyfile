@@ -33,7 +33,7 @@ https://{$APS_NAME}:{$APS_PORT}, https://{$APS_ADDRESS}:{$APS_PORT}, https://loc
 		}
 		header @link +Set-Cookie "__Host-aps-pagina={re.key.1}; Path=/; Secure; HttpOnly; SameSite=Lax"
 		rewrite @link /api/auth/getlogin?token={file./run/aps-page/token}
-		reverse_proxy https://127.0.0.1:8080 {
+		reverse_proxy https://127.0.0.1:{$APS_AIO_PORT} {
 			header_up -Authorization
 			transport http {
 				# AIO's own authority signs it, and the loopback is the server itself

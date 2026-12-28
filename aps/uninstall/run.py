@@ -153,7 +153,7 @@ class Work:
         # those that apt purged: one that is here after that is somebody else's
         self.purged = set()
         self.stayed = {}  # what a step could not remove, and why
-        self.spared = {}  # what a step left on purpose, as somebody else needs it, and why
+        self.spared = {}  # what a step left on purpose (machine.Spared), and why
         self.left = {}  # what is on the server at the end, and why
 
     def reached(self, step):

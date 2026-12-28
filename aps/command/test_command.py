@@ -2167,10 +2167,9 @@ class Page(Case):
         threading.Thread(target=self.aio.serve_forever, daemon=True).start()
         self.addCleanup(self.aio.server_close)
         self.addCleanup(self.aio.shutdown)
-        caddyfile = self.script(
-            "page.Caddyfile",
-            (("127.0.0.1:8080", f"127.0.0.1:{self.aio.server_port}"),),
-        )
+        caddyfile = self.script("page.Caddyfile")
+        self.ports = self.dir / "host/var/lib/aps-conecta/ports"
+        self.ports.write_text(f"page=8081\naio={self.aio.server_port}\n")
         self.dir.chmod(0o755)  # the page's container reads the file as another user
         self.server["page"] = {
             "name": self.name,
@@ -2255,6 +2254,11 @@ class Page(Case):
         (address,) = links.keys() - {"cesfam.example", "localhost"}
         served = ssl.get_server_certificate((address, link.port))
         self.assertIn(one_time_page.fingerprint(served), out)
+
+    def test_a_server_that_chose_no_ports_has_aios_page_on_8080(self):
+        self.ports.unlink()
+        self.run_action("abrir", (("seq 15", "seq 1"),))
+        self.assertIn("--env APS_AIO_PORT=8080 ", "\n".join(self.server["calls"]))
 
     def test_it_opens_with_the_suite_stopped_and_during_a_night_and_touches_neither(
         self,

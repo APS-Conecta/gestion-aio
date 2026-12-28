@@ -49,6 +49,7 @@ from pathlib import Path
 from typing import ClassVar
 
 import copies
+import ports
 
 CREDENTIAL = Path("/var/lib/aps-conecta/name-service.json")
 # The staff's files folder the mastercontainer passes to AIO as NEXTCLOUD_DATADIR: written here, read by the bundle's
@@ -886,7 +887,7 @@ class AioPage:
             body = urllib.parse.urlencode({**self.csrf, **form})
             headers["Content-Type"] = "application/x-www-form-urlencoded"
         connection = http.client.HTTPSConnection(
-            "127.0.0.1", 8080, context=self.context, timeout=timeout
+            "127.0.0.1", ports.of("aio"), context=self.context, timeout=timeout
         )
         try:
             connection.request(method, path, body, headers)
@@ -1203,7 +1204,9 @@ class Suite:
 
     def _page(self, host):
         """AIO's page as `host`, signed in with the passphrase AIO's first-run setup stored on this server."""
-        page = AioPage(self.mastercontainer("cat", AIO_AUTHORITY), f"{host}:8080")
+        page = AioPage(
+            self.mastercontainer("cat", AIO_AUTHORITY), f"{host}:{ports.of('aio')}"
+        )
         page.log_in(json.loads(self.mastercontainer("cat", AIO_CONFIG))["password"])
         return page
 
@@ -2690,12 +2693,6 @@ class FakeSuite:
             return json.dumps(self.failed_now + self.failed_steps)
         if args[:2] == ("config:app:get", "aps_suite"):
             return self.apps.get("aps_suite", {}).get(args[2], "null")
-        if args == ("config:import",):
-            settings = json.loads(stdin)
-            self.system.update(settings.get("system", {}))
-            for app, values in settings.get("apps", {}).items():
-                self.apps.setdefault(app, {}).update(values)
-            return ""
         if args[0] == "config:app:set" and args[1] == "aps_suite":
             self.apps.setdefault(args[1], {})[args[2]] = args[3].removeprefix(
                 "--value="
