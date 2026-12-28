@@ -1,1 +1,1 @@
-{"standin": [{"system": "debian-12", "docker": "theirs", "parts": "names one_address"}], "suite": []}
+{"standin": [{"system": "debian-12", "docker": "theirs", "parts": "names one_address"}, {"system": "ubuntu-24.04", "docker": "theirs", "parts": "names one_address"}], "suite": []}
