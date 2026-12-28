@@ -4,6 +4,7 @@
 whose a repository on this server is, and deletes the suite's on another computer. The backups' key reaches it by the
 environment and is in no command line and no log."""
 
+import sys
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -23,6 +24,13 @@ LIMITED = (
     f'{{ case $? in 124|137) echo "{UNFINISHED}";; esac; exit 1; }}'
 )
 
+# What Borg says, in lower case, of a repository that the key does not open: it takes another passphrase, none, or a key
+# in a file that is not here.
+CLOSED = (
+    "passphrase",
+    "unknown unencrypted repository",
+    "no key file for repository",
+)
 UNOPENED = "No se pudo comprobar si las copias de {} son de este servidor. Vuelve a intentarlo o conserva las copias."
 
 NOT_RUN = "No se pudo usar Borg en este servidor para eliminarlas."
@@ -63,7 +71,7 @@ def opens(repository, key):
     suite's (aps/command/destination.py). Nothing is written in it."""
     if not key:
         return False
-    env = {"BORG_REPO": f"/copies/{copies.BORG}", "BORG_PASSPHRASE": key}
+    env = {"BORG_REPO": f"/copies/{Path(repository).name}", "BORG_PASSPHRASE": key}
     try:
         said = Borg(before.INSTALLED).borg(
             *("borg", "--bypass-lock", "list", "--short"),
@@ -74,15 +82,34 @@ def opens(repository, key):
         raise machine.Stop(UNOPENED.format(repository)) from error
     if said is None:
         return True
-    if "passphrase" in said.lower() or suite.remote_failure(said) == "empty":
+    if any(sign in said.lower() for sign in CLOSED):
+        return False
+    if suite.remote_failure(said) == "empty":
         return False
     raise machine.Stop(UNOPENED.format(repository))
 
 
-def delete_there(repository, key):
+def unlock(place, remote, key):
+    """Frees the suite's repository from a Borg of the suite that was cut and is no longer there; what keeps it is told by
+    whoever needs it next."""
+    env = {"BORG_PASSPHRASE": key, "BORG_REPO": remote or f"/copies/{copies.BORG}"}
+    if remote:
+        env["BORG_RSH"] = suite.BORG_RSH_KNOWN
+    volumes = (suite.BORG_HOME,) if remote else (f"{place}:/copies",)
+    try:
+        said = Borg(before.INSTALLED).borg(
+            "borg", "break-lock", env=env, volumes=volumes
+        )
+        print(f"break-lock: {said}")
+    except (OSError, ValueError, StopIteration, suite.Unreachable) as error:
+        print(f"break-lock: {error!r}", file=sys.stderr)
+
+
+def delete_there(repository, key, again=False):
     """Deletes the suite's repository on another computer, by Borg's own delete, and looks that it is gone: an account
     may keep all it takes. Only a computer that identifies itself as before is asked, and only a repository that the key
-    opens is deleted. Stays says why one is still there."""
+    opens is deleted. `again` is for one that was cut: what it had begun it may have ended. Stays says why one is still
+    there."""
     env = {
         "BORG_REPO": repository,
         "BORG_PASSPHRASE": key,
@@ -101,6 +128,11 @@ def delete_there(repository, key):
         return answer
 
     try:
+        if again:
+            ask(LOOKING, "break-lock")
+            answer = ask(LOOKING, "list", "--short")
+            if answer and suite.remote_failure(answer) == "empty":
+                return
         answer = ask(LOOKING, "list", "--short") or ask(DELETING, "delete")
         left = None if answer else ask(LOOKING, "list", "--short")
     except (OSError, ValueError, StopIteration, suite.Unreachable) as error:

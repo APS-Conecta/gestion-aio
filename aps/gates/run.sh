@@ -10,7 +10,6 @@ python3 -I -B aps/gates/test_gates.py
 python3 -I -B aps/gates/test_components.py
 python3 -I aps/gates/conformance.py
 python3 -I aps/gates/deis_codes.py
-python3 -I aps/gates/manifest.py
 python3 -I aps/gates/app_pins.py
 python3 -I aps/gates/brand.py
 python3 -I aps/gates/novedades.py

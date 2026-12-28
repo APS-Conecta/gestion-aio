@@ -8,12 +8,15 @@ import keep
 import machine
 import notes
 import suite
-from stages import last_backup
+from stages import close, last_backup
 
 WORD, DELETE = "Desinstalar", "Eliminar"
 NOT_THE_WORD = f"Para desinstalar la suite, escribe: {WORD}"
 WHAT = {keep.FILES: "los archivos", keep.BACKUPS: "las copias"}
+DATABASE = "una copia de la base de datos"
+AS_IT_IS = "la base de datos: una copia o, si no se puede hacer, la última que hizo la suite y su carpeta como está"
 OTHERS = "Las que hay en {} no se abren con la clave de este servidor: son de otro, y se dejan."
+ALSO = "También las de {}."
 LAST = "Al final se quitan los que nadie más necesita: {}."
 
 
@@ -44,9 +47,10 @@ def files(plan, kept):
         told, look = f"Se eliminan: {kept.files(plan.gone_files)}.", "failed"
     elif plan.files:
         size = kept.size(plan.files.source)
+        up = close.DATABASE in machine.running()
         told = (
             f"Se conservan{f': {size}' if size else ''} en {kept.on(plan.files.source)}, carpeta "
-            f"{folder(plan, plan.files.place)}/archivos, junto con una copia de la base de datos."
+            f"{folder(plan, plan.files.place)}/archivos, junto con {DATABASE if up else AS_IT_IS}."
         )
     return before.row("Archivos del personal", told, look)
 
@@ -55,7 +59,8 @@ def backups(plan, kept):
     """The row of the backups."""
     told, look = [], ""
     if gone := kept.backups(plan.count, plan.gone_remote, plan.gone_backups):
-        told, look = [f"Se eliminan: {gone}.", last_backup.last_good()], "failed"
+        also = [ALSO.format(repository) for repository in plan.old(plan.gone_backups)]
+        told, look = [f"Se eliminan: {gone}.", *also, last_backup.last_good()], "failed"
     if plan.remote:
         told = [
             f"Siguen en otro computador, {plan.remote}.",
@@ -67,6 +72,8 @@ def backups(plan, kept):
         told.append(
             f"{which} conservan con su clave en {kept.on(first.source)}, carpeta {folder(plan, first.place)}/copias."
         )
+        sources = [backup.source for backup in plan.backups]
+        told += [ALSO.format(source) for source in plan.old(sources)]
     told += [OTHERS.format(repository) for repository in plan.others]
     told = " ".join(part for part in told if part) or "No hay ninguna copia."
     return before.row("Copias de seguridad", told, look)
@@ -87,7 +94,7 @@ def facts(kept):
         rows.append(before.row("Última copia", last))
     if plan.address:
         rows.append(before.row("Dirección", f"{plan.address} {notes.FREE}"))
-    data = [files(plan, kept), backups(plan, kept)]
+    data = [files(plan, kept), backups(plan, kept), *notes.earlier(plan)]
     # what is deleted is read first
     rows = data + rows if kept.delete else rows + data
     places = [thing.place for thing in (plan.files, *plan.backups) if thing]

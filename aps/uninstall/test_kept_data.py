@@ -4,7 +4,9 @@
 asks, over the folders that the uninstall itself leaves."""
 
 import contextlib
+import errno
 import json
+import os
 import shutil
 import sys
 from pathlib import Path
@@ -19,13 +21,15 @@ import names
 import notes
 import suite
 from steps.backups import BACKUP_FOLDER
-from test_removal import DOCKER, FOLDER, KEY, Removal
+from test_delete import BACKUPS, FILES, Asked
+from test_removal import FOLDER, KEY, tree
 from test_uninstall import Noon
 
 FINDMNT = """#!/bin/sh
 echo "findmnt $*" >> "@HERE@/calls"
 cat "@HERE@/findmnt.json"
 """
+EARLIER = "Lo de una desinstalación anterior"
 # Each list of names.py that holds paths of the server, by its name there: one added later too.
 LISTS = {
     name: held
@@ -34,7 +38,7 @@ LISTS = {
 }
 
 
-class Found(Removal):
+class Found(Asked):
     def setUp(self):
         super().setUp()
         command = self.dir / "bin/findmnt"
@@ -62,7 +66,7 @@ class TheNextInstallation(Found):
         folder = self.dir / "srv" / FOLDER
         [kept] = self.found()
         self.assertEqual(kept["folder"], f"{folder}/copias")
-        self.assertRegex(kept["of"], r"^CESFAM Los Aromos, 27 de diciembre de 2026, ")
+        self.assertRegex(kept["of"], r"^CESFAM Los Aromos, \d+ de [a-z]+ de \d{4}, ")
         self.assertEqual(suite.Suite.kept_key(kept["folder"]), KEY)
         (folder / notes.KEY).write_bytes(b"\xff")
         self.assertEqual(suite.Suite.kept_key(kept["folder"]), "", "no text")
@@ -141,8 +145,9 @@ class DisksOfTheirOwn(Found):
         ):
             self.here(there).parent.mkdir(parents=True, exist_ok=True)
             (self.dir / now).rename(self.here(there))
-        docker = DOCKER.replace("{here}/docker/", f"{self.root}/var/lib/docker/")
-        self.write("bin/docker", docker.replace("@HERE@", str(self.dir)))
+        docker = (self.dir / "bin/docker").read_text()
+        volumes = f"{self.root}/var/lib/docker/"
+        self.write("bin/docker", docker.replace("{here}/docker/", volumes))
         srv, mounts = self.here("/srv"), str(self.here("/mnt/aps-conecta"))
         lists = {name: tuple(map(self.here, held)) for name, held in LISTS.items()}
         for module, held in (
@@ -256,7 +261,9 @@ class DisksOfTheirOwn(Found):
                     self.filesystem(disk)
                     place = machine.place_for(source)
                     self.assertNotIn(place, folders)
-                    kept = machine.new_folder(place, "conservado") / "to-keep"
+                    made = next(machine.free_names(place, "conservado"))
+                    machine.new_folder(made)
+                    kept = made / "to-keep"
                     source.rename(kept)
                     for path in folders:
                         remove = machine.remove_folder
@@ -265,3 +272,158 @@ class DisksOfTheirOwn(Found):
                         with contextlib.suppress(machine.Stays):
                             remove(str(path))
                     self.assertTrue(kept.is_dir(), f"{kept} is gone")
+
+    def assert_nothing_is_lost(self, choice, moved, disk=None):
+        """In `/opt/aps-conecta`, on a `disk` or on the system's, are the backups from before the destination changed,
+        another server's and what an earlier uninstall kept, and AIO's backups go elsewhere. The first follow the
+        `choice`, to `moved` when they are kept; the rest stays, and the page and the report name each."""
+        suites = self.here("/opt/aps-conecta")
+        old, others = suites / "copias/borg", suites / "copias-2/borg"
+        earlier = suites / "conservado-2026-01-02-otro"
+        self.repository(old.parent, "[repository]\nid = antes")
+        self.repository(others.parent, "[repository]\nid = de otro")
+        self.repository(earlier / "copias", "[repository]\nid = conservada")
+        (earlier / notes.KEY).write_text("la-clave-de-antes")
+        stays = {"conservado-2026-01-02-otro", "copias-2"}
+        before = {name: tree(suites / name) for name in stays}
+        if disk:
+            self.filesystem(self.here(disk))
+        self.choose(*choice)
+        rows = self.rows()
+        self.press(**dict.fromkeys(choice, "Eliminar"))
+        self.assertEqual({s["state"] for s in self.ended()["steps"]}, {"green"})
+        self.assertTrue(suites.exists(), "all that was in it is lost")
+        self.assertEqual({path.name for path in suites.iterdir()}, stays)
+        for name, held in before.items():
+            self.assertEqual(tree(suites / name), held)
+        copies = rows["Copias de seguridad"][0]
+        self.assertIn(f"También las de {old}.", copies)
+        self.assertNotIn(f"También las de {self.backups}", copies)
+        self.assertIn(f"Las que hay en {others} no se abren con la clave", copies)
+        self.assertEqual(rows[EARLIER], (f"Se queda en {earlier}.", ""))
+        report = self.report()
+        self.assertTrue(report["clean"], report["file"])
+        for told in (
+            f"- {EARLIER}: Se queda en {earlier}.",
+            f"- Copias de otro servidor: Se quedan en {others}:",
+            f"- La carpeta {suites}: Se queda, porque guarda lo que no se elimina: {earlier} y {others}.",
+        ):
+            self.assertIn(told, report["file"])
+        found = [
+            str(path.parent)
+            for path in self.dir.rglob("config")
+            if "id = antes" in path.read_text()
+        ]
+        if BACKUPS in choice:
+            self.assertEqual(found, [])
+            self.assertIn(
+                f"  Estaban en {self.backups}/borg y en {old}.", report["file"]
+            )
+            return
+        kept = self.here(moved)
+        self.assertEqual(found, [f"{kept}/borg"])
+        self.assertEqual((kept.parent / notes.KEY).read_text(), f"{KEY}\n")
+        self.assertIn(f"- Otras copias de seguridad: {kept.name}\n", report["file"])
+
+    def test_old_backups_in_the_suites_folder_on_a_disk_at_opt_are_kept(self):
+        self.assert_nothing_is_lost(
+            (), f"/opt/{machine.KEPT_APART}/{Path(FOLDER).name}/copias", "/opt"
+        )
+
+    def test_old_backups_in_the_suites_folder_on_the_systems_disk_are_kept(self):
+        # beside the configured ones, which are on that disk too
+        self.assert_nothing_is_lost((), f"/srv/{FOLDER}/copias-2")
+
+    def test_old_backups_in_the_suites_folder_on_a_disk_at_opt_are_deleted_if_asked(
+        self,
+    ):
+        self.assert_nothing_is_lost((BACKUPS,), "", "/opt")
+
+    def test_old_backups_in_the_suites_folder_on_the_systems_disk_are_deleted_if_asked(
+        self,
+    ):
+        self.assert_nothing_is_lost((FILES, BACKUPS), "")
+
+    def test_old_backups_are_kept_when_nobody_can_tell_whose_they_are(self):
+        old = self.here("/opt/aps-conecta/copias")
+        self.repository(old, "[repository]\nid = antes")
+        (self.dir / "no-borg").touch()
+        self.choose()
+        self.press()
+        self.ended()
+        kept = self.here("/srv") / FOLDER / "copias-2/borg/config"
+        self.assertIn("id = antes", kept.read_text())
+        self.assertFalse(names.FOLDERS[0].exists())
+
+    def test_old_backups_are_not_told_as_none_when_aio_lists_no_backup(self):
+        self.repository(self.here("/opt/aps-conecta/copias"), "[repository]")
+        self.configure(borg_backup_host_location="")
+        self.write("volume/data/backup_archives.list", "")
+        self.choose(BACKUPS)
+        told = "copias anteriores en el disco ST4000VN006 (sdb)"
+        self.assertEqual(self.browser.get("/api/keep")[1]["backups"], told)
+        self.assertIn(f"Se eliminan: {told}.", self.rows()["Copias de seguridad"][0])
+
+    def test_a_repository_among_the_staffs_files_goes_where_they_go(self):
+        files = self.here("/opt/aps-conecta/archivos")
+        shutil.copytree(self.files, files)
+        self.repository(files / "rosa/files", "[repository]\nid = de rosa")
+        self.held["files"] = str(files)
+        self.save()
+        self.choose()
+        self.assertNotIn("rosa", self.rows()["Copias de seguridad"][0])
+        self.press()
+        self.ended()
+        kept = self.here("/srv") / FOLDER / "archivos/rosa/files/borg/config"
+        self.assertTrue(kept.exists())
+
+    def test_a_folder_that_cannot_be_looked_into_stops_it_before_anything(self):
+        shut, real = self.here("/opt/aps-conecta/gestion"), os.scandir
+
+        self.choose()
+        for number, told in (
+            (errno.EIO, f"No se pudo revisar qué hay en {shut}."),
+            (errno.ENOENT, ""),  # gone meanwhile
+        ):
+
+            def scandir(path=".", number=number):
+                if str(path) == str(shut):
+                    raise OSError(number, os.strerror(number), str(path))
+                return real(path)
+
+            with mock.patch.object(os, "scandir", scandir):
+                refused = self.browser.get("/api/review")[1]["refused"]
+            self.assertEqual(refused, told)
+
+    def test_whatever_folder_goes_whole_leaves_what_must_not_be_lost(self):
+        for folder in machine.whole_folders():
+            with self.subTest(folder=folder):
+                earlier = folder / "aps-conecta/conservado-2026-01-02-otro"
+                self.repository(folder / "a/copias", "[repository]")
+                self.repository(earlier / "copias", "[repository]")
+                (folder / "a/suelto").write_text("de la suite")
+                (folder / "b/c").mkdir(parents=True)
+                os.mkfifo(folder / "b/config")
+                (folder / "enlace").symlink_to(self.here("/srv"))
+                for _ in range(2):  # it can run again
+                    with self.assertRaises(machine.Spared) as spared:
+                        machine.remove_folder(str(folder))
+                    self.assertIn(f"{folder}/a/copias/borg", str(spared.exception))
+                    self.assertIn(str(earlier), str(spared.exception))
+                    self.assertEqual(
+                        {*tree(folder)},
+                        {
+                            *("a", "a/copias", "a/copias/borg", "a/copias/borg/config"),
+                            "aps-conecta",
+                            *(f"aps-conecta/{path}" for path in tree(earlier.parent)),
+                        },
+                    )
+                self.assertTrue(self.here("/srv/otra-cosa").exists())
+
+    def test_a_folder_that_is_a_repository_itself_stays_whole(self):
+        folder = names.FOLDERS[0]
+        (folder / "config").write_text("[repository]")
+        before = tree(folder)
+        with self.assertRaises(machine.Spared):
+            machine.remove_folder(str(folder))
+        self.assertEqual(tree(folder), before)

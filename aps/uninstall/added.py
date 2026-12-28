@@ -63,6 +63,11 @@ def here(record):
     return named & {name for name, state in packages().items() if state not in gone}
 
 
+def came_back(work):
+    """The packages that apt purged before a cut and are here once more: somebody put them, so they are not the suite's."""
+    return work.purged & here(work.installed) if work.purged else set()
+
+
 def ours(record):
     """Those that nobody asked apt for since: what came with another package is marked by apt as asked for then."""
     asked = suite.host("apt-mark", "showmanual", failed=SILENT).split()
@@ -200,15 +205,18 @@ def remove_group():
     suite.host("groupdel", names.DOCKER_GROUP, failed=NOT_GONE)
 
 
-def with_docker(record):
-    """What each thing here is called and what removes it, the source before the key that it names. containerd's folders
-    are another program's when containerd was here before Docker."""
-    folders = names.DOCKER_FOLDERS
+def folders(record):
+    """Those that go with Docker. containerd's are another program's when containerd was here before Docker."""
     if record.get(names.CONTAINERD) == "added":
-        folders += names.CONTAINERD_FOLDERS
+        return names.DOCKER_FOLDERS + names.CONTAINERD_FOLDERS
+    return names.DOCKER_FOLDERS
+
+
+def with_docker(record):
+    """What each thing here is called and what removes it, the source before the key that it names."""
     found = {
         f"La carpeta {path}": functools.partial(machine.remove_folder, str(path))
-        for path in folders
+        for path in folders(record)
         if os.path.lexists(path)
     }
     for path, remove in (
@@ -229,9 +237,9 @@ def left(work):
         if here(work.installed):
             found[PACKAGES] = SILENT if work.safe else machine.UNSAFE
         return found
-    if work.going & here(work.installed):
+    if work.going & here(work.installed) - came_back(work):
         found[PACKAGES] = NOT_REMOVED
     if not work.docker:
         there = with_docker(work.installed)
-        found |= {thing: NOT_GONE for thing in there if thing not in work.spared}
+        found |= dict.fromkeys(there, NOT_GONE)
     return found

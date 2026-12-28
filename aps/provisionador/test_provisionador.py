@@ -18,6 +18,7 @@ import os
 import posixpath
 import re
 import shutil
+import socket
 import ssl
 import subprocess
 import sys
@@ -37,14 +38,12 @@ from xml.etree import ElementTree
 import apps
 import copies
 import disks
+import ports
 import recovery
 import runner
-import steps
 import suite
-import teams
 from steps import (
     account_groups,
-    cargo_accounts,
     efemerides,
     local_ai,
     people,
@@ -149,15 +148,17 @@ class WizardTest(unittest.TestCase):
         self.register = Path(tmp.name) / "establecimientos-deis-2026-07-23.csv"
         self.register.write_text(self.REGISTER, encoding="utf-8")
         self.suite = FakeSuite()
+        self.enterContext(mock.patch.object(ports, "FILE", Path(tmp.name) / "ports"))
         self.server = None
         self.addCleanup(self.stop)
         self.start()
 
     def start(self, port=0):
-        """Start the Provisionador over the state directory, as systemd does at boot."""
+        """Start the Provisionador over the state directory, as systemd does at boot; with None as its port, where it
+        serves by itself."""
         self.server = provisionador.Provisionador(
             self.state, self.register, self.suite
-        ).server(("127.0.0.1", port))
+        ).server(*[("127.0.0.1", port)] * (port is not None))
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
         self.thread.start()
 
@@ -205,6 +206,21 @@ class OneTimeLink(WizardTest):
             ("127.0.0.1", self.server.server_address[1], "/"),
         )
         self.assertGreaterEqual(len(url.fragment), 43)
+
+    def test_the_link_carries_the_port_the_installer_chose_or_a_free_one_if_it_was_taken(
+        self,
+    ):
+        chosen = self.server.server_address[1]
+        self.stop()
+        ports.FILE.write_text(f"page={chosen}\n", encoding="utf-8")
+        self.start(None)
+        self.assertEqual(urlsplit(self.link().url).port, chosen)
+        self.stop()
+        with socket.create_server(("0.0.0.0", chosen)):  # another program's since then
+            self.start(None)
+            port = urlsplit(self.link().url).port
+        self.assertEqual(port, self.server.server_address[1])
+        self.assertNotEqual(port, chosen)
 
     def test_every_wizard_call_without_a_session_is_refused(self):
         browser = Browser(self.link().url)
@@ -563,7 +579,7 @@ class ListedTestEstablishment(WizardTest):
 
 class PublishCommand(unittest.TestCase):
     """provisionador.py publish, which the address timer of a release up to v1.4.0 runs from this release's bundle
-    when its upgrade stopped half-way: the server's only publisher until the upgrade ends."""
+    until the suite of this one starts: the server's only publisher."""
 
     def test_an_earlier_release_s_timer_still_publishes_the_inside_address(self):
         suite = FakeSuite()
@@ -993,14 +1009,14 @@ def forged(assets):
 
 
 RELEASED = [
-    app for app in apps.MANIFEST if app["source"] != "store"
+    app for app in apps.APPS if app["source"] != "store"
 ]  # the own and fork apps
 # The own apps every install has.
 OWN_DEFAULTS = [
     app for app in RELEASED if app["source"] == "own" and not app.get("optional")
 ]
-DEFAULT_APPS = {app["id"] for app in apps.MANIFEST if not app.get("optional")}
-OPTIONAL_APPS = {app["id"] for app in apps.MANIFEST if app.get("optional")}
+DEFAULT_APPS = {app["id"] for app in apps.APPS if not app.get("optional")}
+OPTIONAL_APPS = {app["id"] for app in apps.APPS if app.get("optional")}
 STEPS = "Pasos de la suite"  # the step that installs the apps
 NOT_INSTALLED = "El paso «0000-apps» falló: Nextcloud no pudo instalar {}."
 LISTED = json.loads((HERE / "model.json").read_text(encoding="utf-8"))
@@ -1066,9 +1082,9 @@ def app_release(app, nextcloud=FakeSuite.nextcloud, key=KEY, extra=(), version=N
 
 
 def publish(suite):
-    """Nextcloud holds the code of every manifest app and of «IA»'s app, which the image carries, and the open app store
-    offers «IA»'s connector; Ollama's registry serves the release's Models, each at its pinned digest."""
-    suite.store = {app["id"] for app in apps.MANIFEST} | {
+    """Nextcloud holds the code of every app of the pin file and of «IA»'s app, which the image carries, and the open app
+    store offers «IA»'s connector; Ollama's registry serves the release's Models, each at its pinned digest."""
+    suite.store = {app["id"] for app in apps.APPS} | {
         "integration_openai",
         local_ai.IA,
     }
@@ -1076,7 +1092,9 @@ def publish(suite):
     suite.model_needs = {model["model"]: model["memory_gib"] for model in LISTED}
 
 
-RELEASE = "v0.0.0-ci.1"  # the release an upgrade brings, as its bundle's VERSION names it: a test build's tag
+RELEASE = (
+    "v0.0.0-ci.1"  # a release, as its bundle's VERSION names it: a test build's tag
+)
 
 
 def command(suite, *args):
@@ -1129,12 +1147,15 @@ class InstallTest(WizardTest):
     def install(self, **body):
         return self.browser.request("POST", "/api/install", body)
 
-    def upgrade(self, release=RELEASE):
-        """`provisionador.py upgrade`, as install.sh runs it once the bundle of `release` is in place: its exit code."""
+    def taken_over(self, release=RELEASE):
+        """The wizard left open goes on in `release`, whose bundle the one command put in place, and the operator opens
+        it."""
+        self.stop()
         bundled = self.state.parent / "VERSION"
         bundled.write_text(f"{release}\n", encoding="utf-8")
-        with mock.patch.object(provisionador, "VERSION", bundled):
-            return command(self.suite, "upgrade", "--state", str(self.state))
+        self.enterContext(mock.patch.object(provisionador, "VERSION", bundled))
+        self.start()
+        self.browser = self.operator()
 
     def choose(self, files=None, backups=None):
         """«Almacenamiento»: the files disk, by its id, and the backup destination, {"disk": id} or {"folder": True}."""
@@ -2138,11 +2159,7 @@ class Instalar(InstallTest):
         )
         self.assertEqual(
             json.loads(handed.pop("apps")),
-            {
-                app["id"]: app["name"]
-                for app in apps.MANIFEST
-                if not app.get("optional")
-            },
+            {app["id"]: app["name"] for app in apps.APPS if not app.get("optional")},
         )
         self.assertEqual(
             json.loads(handed.pop("theming")),
@@ -2167,7 +2184,7 @@ class Instalar(InstallTest):
                 "address": state["address"]["name"],
                 "menu_color": TOKENS["--aps-violet-dark"],
                 "efemerides": efemerides.held(self.suite)["link"],
-                "intranet_grants": "[]",
+                "ia": "",
             },
         )
         commands = self.suite.commands
@@ -2413,8 +2430,8 @@ class StepRunner(InstallTest):
         self.assertEqual(self.suite.published, [provisionador.lan_ip()] * 2)
 
 
-class UpgradeTest(InstallTest):
-    """An installed server, closed at «Listo», and the one command's upgrade of it, run to «Listo» again."""
+class ClosedTest(InstallTest):
+    """An installed server, whose wizard closed at «Listo»."""
 
     def installed(self, files=None, backups=None, optional=(), teams=None):
         """A finished, closed install, as the server holds it once the wizard ended: the Provisionador is stopped. With
@@ -2433,218 +2450,49 @@ class UpgradeTest(InstallTest):
         self.stop()
         return shown
 
-    def upgrading(self, release=RELEASE):
-        """The upgrade under way: the bootstrap restarts the Provisionador, which resumes the install by itself, and the
-        operator opens it."""
-        self.assertEqual(self.upgrade(release), 0)
-        self.start()
-        self.browser = self.operator()
 
-    def upgraded(self):
-        """The upgrade, run to «Listo» and closed: the bootstrap restarts the Provisionador, which resumes the install
-        by itself, and the wizard closes again."""
-        self.upgrading()
-        self.assertEqual(self.until("done")["status"], "done")
-        self.assertFalse(self.progress()["sheet_pending"])
-        self.assertEqual(self.browser.request("POST", "/api/close", {})[0], 200)
-        self.stop()
+class LeftOpen(ClosedTest):
+    """A wizard that did not close at «Listo», which another release's Provisionador goes on with: the one command moved
+    the server to that release's bundle."""
 
-
-class Upgrade(UpgradeTest):
-    """The one command's upgrade of an installed server: `provisionador.py upgrade` (install.sh runs it once the new
-    release's bundle and mastercontainer are in place) stops the suite, so AIO's forms can be posted again, and sets
-    every step but the people's to run again; the restarted Provisionador resumes the install by itself and «Listo»
-    follows, as at the first install. The people stay with their Users page."""
-
-    def test_an_app_limited_to_a_group_is_on_and_stays_limited(self):
-        """A Default app, one that later steps work with, and «IA»'s two, as an administrator limits them in «Aplicaciones»."""
-        self.suite.machine = {**self.suite.machine, "cpus": 8, "memory_gib": 32}
-        self.assertEqual(self.browser.request("POST", "/api/ai", {"on": True})[0], 200)
-        self.installed()
-        limited = dict.fromkeys(
-            ("calendar", "groupfolders", local_ai.APP, local_ai.IA), '["cat-clinicos"]'
-        )
-        for app, groups in limited.items():
-            self.suite.apps[app]["enabled"] = groups
-        self.upgraded()
-        self.assertEqual(
-            {app: self.suite.apps[app]["enabled"] for app in limited}, limited
-        )
-
-    # The apps Nextcloud's own start turns off with their component, by AIO's switch.
-    COMPONENT_APPS: ClassVar[dict] = {
-        "eurooffice": ["eurooffice"],
-        "fulltextsearch": [
-            "fulltextsearch",
-            "fulltextsearch_elasticsearch",
-            "files_fulltextsearch",
-        ],
-    }
-
-    def turn_off(self, *switches):
-        """An administrator turned these components off in «Administración de la suite», and the night came."""
-        self.suite.switched = self.suite.switched - set(switches)
-        for switch in switches:
-            for app in self.COMPONENT_APPS.get(switch, ()):
-                self.suite.apps[app]["enabled"] = "no"
-
-    def test_an_upgrade_keeps_off_what_an_administrator_turned_off(self):
-        self.installed()
-        self.turn_off("talk", "eurooffice", "clamav", "fulltextsearch")
-        self.upgraded()
-        self.assertEqual({"imaginary"}, self.suite.switched)
-        handed = json.loads(self.suite.apps["aps_suite"]["apps"])
-        for app in itertools.chain(*self.COMPONENT_APPS.values()):
-            self.assertEqual("no", self.suite.apps[app]["enabled"])
-            self.assertNotIn(app, handed)
-
-    def test_an_upgrade_records_talk_calls_by_the_servers_hardware_also_while_talk_is_off(
-        self,
-    ):
-        self.installed()
-        self.turn_off("talk")
-        self.suite.machine = {**self.suite.machine, "cpus": 8, "memory_gib": 32}
-        self.upgraded()
-        self.assertEqual(
-            COMPONENTS - {"talk"} | {"talk-recording"}, self.suite.switched
-        )
-
-    def test_an_upgrade_names_an_app_that_is_off_with_its_component_on(self):
-        self.installed()
-        self.turn_off("eurooffice")
-        self.suite.apps["fulltextsearch"]["enabled"] = "no"
-        self.upgrading()
-        self.assertEqual("failed", self.until("failed")["status"])
-        self.assertIn(suite_steps.OFF, json.dumps(self.progress(), ensure_ascii=False))
-
-    def test_an_upgrade_keeps_the_group_admins_administrators_added_and_restores_the_declared_ones(
-        self,
-    ):
-        self.installed()
-        admins = self.suite.sub_admins  # in «Cuentas», after «Listo», an administrator
-        admins["ana"] = {"cat-clinicos"}  # made a person a group admin,
-        admins["jefe.some"].add(
-            "cat-administrativos"
-        )  # gave a cargo account another group
-        del admins["subdirector"]  # and took «Todo el personal» from the subdirector
-        self.upgraded()
-        self.assertEqual(
-            self.suite.sub_admins,
-            {
-                **POSITION_ADMINS,
-                "ana": {"cat-clinicos"},
-                "jefe.some": {"team-some", "cat-administrativos"},
-            },
-        )
-
-    def test_an_upgrade_takes_a_cargo_account_out_of_the_cargo_it_lost_and_keeps_its_other_groups(
-        self,
-    ):
-        self.installed()
-        groups = self.suite.groups
-        groups["role-quimico-farmaceutico"]["members"].add(
-            "jefe.farmacia"
-        )  # v1.2.0 put the Farmacia jefatura in the pharmacists' cargo
-        groups["comite-calidad"] = {
-            "name": "Comité de Calidad",
-            "members": {"jefe.farmacia"},
-        }  # an administrator's group
-        self.upgraded()
-        self.assertEqual(
-            {
-                gid
-                for gid, group in groups.items()
-                if "jefe.farmacia" in group["members"]
-            },
-            {
-                "role-jefe-farmacia",
-                "cat-jefaturas",
-                "all-staff",
-                "team-farmacia",
-                "cargo-accounts",
-                "comite-calidad",
-            },
-        )
-
-    def test_an_upgrade_hands_over_the_grants_the_releases_record_lists(self):
-        """The Suite app's welcome step tells by them the grants an earlier release gave from an administrator's."""
-        self.installed()
-        handed = self.suite.apps["aps_suite"]
-        self.assertEqual("[]", handed["intranet_grants"])
-        self.upgraded()
-        self.assertEqual("null", handed["intranet_grants"], "a release with no record")
-        path = self.state / steps.RECORD
-        record = json.loads(path.read_text(encoding="utf-8"))
-        record["intranet_grants"] = {"Intranet": ["admin", "all-staff"]}
-        path.write_text(json.dumps(record), encoding="utf-8")
-        self.upgraded()
-        self.assertEqual('["admin", "all-staff"]', handed["intranet_grants"])
-
-    def test_the_first_upgrade_of_a_server_whose_release_kept_no_record_ends_with_exactly_the_declared_set(
-        self,
-    ):
-        self.installed()
-        (
-            self.state / steps.RECORD
-        ).unlink()  # the release that installed the server kept no record of what it set
-        self.suite.sub_admins["ana"] = {"all-staff"}
-        self.upgraded()
-        self.assertEqual(self.suite.sub_admins, POSITION_ADMINS)
-
-    def test_an_upgrade_withdraws_what_the_record_lists_and_the_release_no_longer_declares(
-        self,
-    ):
-        self.installed()
-        path = self.state / steps.RECORD
-        record = json.loads(
-            path.read_text(encoding="utf-8")
-        )  # as an earlier release kept it, which also
-        record[cargo_accounts.KIND]["jefe.some"].append(
-            "all-staff"
-        )  # made jefe.some admin of «Todo el personal»
-        path.write_text(json.dumps(record), encoding="utf-8")
-        self.suite.sub_admins["jefe.some"] |= {
-            "all-staff",
-            "cat-administrativos",
-        }  # and, after «Listo», administrators the latter
-        self.upgraded()
-        self.assertEqual(
-            self.suite.sub_admins["jefe.some"],
-            {"team-some", "cat-administrativos"},
-        )
-
-    def test_an_upgrade_leaves_out_the_steps_the_release_no_longer_has(self):
-        self.installed()
-        with provisionador.State(self.state).change() as s:
-            s["install"]["steps"]["jobs"] = {"status": "green"}
-            s["install"]["steps"]["locale"] = {"status": "failed", "reason": "…"}
-        self.upgraded()
-        held = provisionador.State(self.state).read()["install"]["steps"]
-        self.assertEqual(held.keys() & {"jobs", "locale"}, set())
-
-    def test_an_upgrade_an_earlier_release_began_runs_the_steps_this_release_adds(self):
+    def test_a_wizard_a_release_opened_again_for_its_upgrade_is_closed(self):
+        """Up to v1.4.0 the one command ran the install's steps again on a closed server, and a cut left it so."""
         self.installed()
         with provisionador.State(self.state).change() as s:
             del s["closed"]
-            s["install"].update(listo=False, upgrade="v0.0.1")
-            del s["install"]["steps"]["suite_steps"]
-            s["install"]["steps"]["jobs"] = {"status": "pending"}
-            s["install"]["steps"]["welcome"] = {"status": "pending"}
+            s["install"].update(listo=False, upgrade="v1.4.0")
+            s["install"]["steps"]["suite_steps"] = {"status": "pending"}
         self.suite.commands.clear()
-        self.upgraded()
-        self.assertIn(("aps_suite:steps",), self.suite.commands)
+        for asked in ("link", "serve"):
+            with mock.patch("provisionador.print") as said:
+                code = command(self.suite, asked, "--state", str(self.state))
+            self.assertEqual(code, 0)
+            self.assertIn(f"https://{NAME}", said.call_args[0][0])
+        self.assertEqual(self.suite.commands, [], "the steps did not run")
+        # The repair command and the uninstall read it there.
+        self.assertIs(provisionador.State(self.state).read().get("closed"), True)
+
+    def test_the_steps_this_release_does_not_have_leave_the_install(self):
+        self.claim()
+        self.install()
+        self.until("done")
+        with provisionador.State(self.state).change() as s:
+            s["install"]["steps"]["jobs"] = {"status": "green"}
+            s["install"]["steps"]["locale"] = {"status": "failed", "reason": "…"}
+        self.taken_over()
+        held = provisionador.State(self.state).read()["install"]["steps"]
+        self.assertEqual(held.keys() & {"jobs", "locale"}, set())
 
     def test_a_wizard_left_open_is_not_at_listo_until_the_steps_this_release_adds_are_green(
         self,
     ):
-        self.installed()
+        self.claim()
+        self.install()
+        self.until("done")
         with provisionador.State(self.state).change() as s:
-            del s["closed"]
             del s["install"]["steps"]["suite_steps"]
         self.suite.down = {"steps"}
-        self.assertEqual(self.upgrade(), 0)
-        self.start()
-        self.browser = self.operator()
+        self.taken_over()
         self.until("failed")
         self.assertEqual(self.close()[0], 409)
         self.suite.down = set()
@@ -2652,63 +2500,15 @@ class Upgrade(UpgradeTest):
         self.until("done")
         self.assertEqual(self.close()[0], 200)
 
-    def test_an_upgrade_alone_tells_the_suite_app_of_the_built_index_and_the_startup_apps_to_remove(
-        self,
-    ):
-        self.installed()
-        self.assertNotIn("search_index", self.suite.apps["aps_suite"])
-        self.assertNotIn("startup_apps", self.suite.apps["aps_suite"])
-        self.upgraded()
-        self.assertEqual(self.suite.apps["aps_suite"]["search_index"], "built")
-        self.assertEqual(self.suite.apps["aps_suite"]["startup_apps"], "remove")
-
-    def test_an_upgrade_runs_the_welcome_step_again_with_the_apps_of_that_moment(
-        self,
-    ):
-        self.installed(teams={"sectors": ["Norte"]})
-        # After «Listo» an administrator turned on an app of the store.
-        self.suite.apps["forms"] = {"enabled": "yes"}
-        self.upgraded()
-        first, *_, again = self.suite.sites
-        self.assertEqual(again, {**first, "apps": sorted([*first["apps"], "forms"])})
-
-    def test_an_upgrade_whose_inicio_fails_names_it_on_the_welcome_line_alone(self):
-        self.installed()
-        self.suite.down = {"site"}
-        self.upgrading()
-        install = self.until("failed")
-        self.assertEqual(self.named(install, "failed"), {WELCOME_STEP})
-        self.assertEqual(self.named(install, "waiting"), set())
-        self.assertIn(
-            "El paso «0019-welcome» falló: Nextcloud no pudo completar «occ intravox:site».",
-            self.steps(install)[WELCOME_STEP][1],
-        )
-        self.suite.down = set()
-        self.install()
-        self.until("done")
-        self.assertEqual(len(self.suite.sites), 2)
-
-    def test_an_install_still_under_way_is_left_to_resume_not_reconciled(self):
-        self.claim()
-        self.suite.release.clear()  # the install never reaches «Listo»
-        self.install()
-        self.until_step(start.NAME, "running")
-        self.suite.release.set()
-        self.assertEqual(self.upgrade(), 0)
-        self.assertEqual(
-            self.suite.stops, 0
-        )  # nothing stops: the Provisionador carries the install on
-        install = provisionador.State(self.state).read()["install"]
-        self.assertNotIn("upgrade", install)  # and no reconcile was marked
-
-    def test_a_first_install_that_failed_keeps_the_suite_up_for_reintentar(self):
+    def test_an_install_that_failed_keeps_the_suite_up_for_reintentar(self):
+        self.suite.states = {"nextcloud-aio-apache": ("Apache", "stopped")}
         self.suite.down = {"steps"}
         self.claim()
         self.install()
         self.until("failed")
-        self.stop()
         self.suite.down = set()
-        self.upgrading()
+        self.taken_over()
+        self.until("failed")
         self.assertEqual(self.install()[0], 202)
         self.until("done")
         self.assertEqual((self.suite.stops, self.suite.starts), (0, 1))
@@ -2729,7 +2529,10 @@ class Upgrade(UpgradeTest):
                 self.stop()
                 self.suite.down = set()
                 self.suite.states[added] = ("Dirección de la suite", "stopped")
-                self.upgrading()
+                self.taken_over(f"v0.0.0-ci.{len(ended)}")
+                if down:
+                    self.until("failed")
+                    self.install()
                 self.until("done")
                 self.assertEqual(self.suite.states[added][1], "running")
                 self.assertEqual((self.suite.stops, self.suite.starts), (1, 2))
@@ -2748,154 +2551,27 @@ class Upgrade(UpgradeTest):
         self.until("done")
         self.assertEqual((self.suite.stops, self.suite.starts), (1, 2))
 
-    def test_reintentar_finishes_an_upgrade_that_failed_once_the_suite_started(self):
-        self.installed()
-        self.suite.down = {"steps"}
-        self.upgrading()
-        self.until("failed")
-        self.suite.down = set()
-        self.assertEqual(self.install()[0], 202)
-        self.until("done")
-        self.assertEqual((self.suite.stops, self.suite.starts), (1, 2))
-
-    def after_a_failed_upgrade(self, down, release):
-        """The one command brings `release` once an upgrade to RELEASE ended red, `down` being out meanwhile: every step
-        but the people's runs again by itself, the suite's start among them, to «Listo»."""
-        self.suite.states = {"nextcloud-aio-apache": ("Apache", "stopped")}
-        self.installed()
-        before = len(self.suite.commands)
-        self.assertEqual(self.upgrade(), 0)
-        self.suite.down = {down}
-        self.start()
-        self.browser = self.operator()
-        failed = self.until("failed")
-        self.stop()
-        self.suite.down = set()
-        starts = self.suite.starts
-        self.upgrading(release)
-        install = self.until("done")
-        self.assertEqual((self.suite.stops, self.suite.starts), (2, starts + 1))
-        self.assertEqual(
-            install["containers"], [{"name": "Apache", "state": "running"}]
-        )
-        self.assertIn(f"Comienza la actualización a {release}.", self.texts(install))
-        self.assertEqual(
-            self.texts(install).count(f"Paso «{people.NAME}»: en curso."), 1
-        )
-        self.assertEqual(
-            {c[0] for c in self.suite.commands[before:] if c[0].startswith("user:")}
-            - {"user:list"},  # a read
-            set(),
-        )
-        self.assertEqual(self.close()[0], 200)
-        return self.steps(failed)
-
-    def test_a_newer_release_after_an_upgrade_that_failed_once_the_suite_started_starts_it_again(
+    def test_a_spreadsheet_an_earlier_release_kept_as_its_text_loads_the_same_people(
         self,
     ):
-        failed = self.after_a_failed_upgrade("steps", "v0.0.0-ci.2")
-        self.assertEqual(failed[start.NAME], ("green", None))
-
-    def test_the_same_release_after_an_upgrade_that_failed_once_the_suite_started_starts_it_again(
-        self,
-    ):
-        failed = self.after_a_failed_upgrade("steps", RELEASE)
-        self.assertEqual(failed[start.NAME], ("green", None))
-
-    def test_the_same_release_after_an_upgrade_that_failed_at_the_suites_stop_reaches_listo(
-        self,
-    ):
-        self.installed()
-        self.suite.down = {"aio"}
-        with self.assertRaises(provisionador.Unreachable):
-            self.upgrade()
-        self.suite.down = set()
-        self.upgraded()
-        self.assertEqual((self.suite.stops, self.suite.starts), (1, 2))
-
-    def test_an_upgrade_leaves_paused_updates_paused(self):
-        self.installed()
-        self.suite.automatic_updates = False
-        self.upgraded()
-        self.assertIs(self.suite.automatic_updates, False)
-
-    def test_a_newer_release_after_an_upgrade_that_failed_before_the_suite_started_runs_by_itself(
-        self,
-    ):
-        failed = self.after_a_failed_upgrade("aio", "v0.0.0-ci.2")
-        self.assertEqual(failed[start.NAME][0], "waiting")
-
-    def test_the_upgrade_stops_the_suite_and_sets_every_step_but_the_people_to_run_again(
-        self,
-    ):
-        self.installed()
-        before = len(self.suite.commands)
-        self.assertEqual(self.upgrade(), 0)
-        self.assertEqual(self.suite.stops, 1)
-        state = provisionador.State(self.state).read()
-        owned = {
-            name
-            for name, module in runner.STEPS.items()
-            if getattr(module, "OWNED", False)
-        }
-        self.assertEqual(owned, {"people"})
-        self.assertEqual(
-            {name: step["status"] for name, step in state["install"]["steps"].items()},
-            {name: "green" if name in owned else "pending" for name in runner.STEPS},
-        )
-        self.assertEqual(
-            (state["install"].get("listo"), state.get("closed")), (False, None)
-        )
-        self.start()  # the bootstrap restarts the Provisionador; it resumes the install by itself
-        self.browser = self.operator()
-        install = self.until("done")
-        self.assertIn(f"Comienza la actualización a {RELEASE}.", self.texts(install))
-        self.assertEqual(self.steps(install)[people.NAME], ("green", None))
-        self.assertEqual(self.suite.starts, 2)
-        self.assertIs(
-            self.suite.automatic_updates, True
-        )  # the release's backups step ran again
-        self.assertFalse(
-            [
-                c
-                for c in self.suite.commands[before:]
-                if c[0].startswith("user:") and c[0] != "user:list"  # a read
-            ],
-            "the upgrade touched the people's accounts",
-        )
-        self.assertEqual(self.close()[0], 200)  # the wizard closes again
-
-    def test_an_upgrade_keeps_the_people_with_their_users_page(self):
-        self.installed()
-        self.suite.users["ana"]["enabled"] = (
-            False  # an administrator disabled a person after the install
-        )
-        self.assertEqual(self.upgrade(), 0)
-        self.start()
-        self.browser = self.operator()
-        self.assertEqual(self.until("done")["status"], "done")
-        self.assertFalse(
-            self.suite.users["ana"]["enabled"],
-            "the upgrade re-enabled a person the Users page disabled",
-        )
-
-    def test_an_upgrade_loads_the_same_people_from_a_spreadsheet_an_earlier_release_kept_as_its_text(
-        self,
-    ):
-        before = self.installed()
+        self.claim()
+        before = self.browser.get("/api/state")[1]["people"]
+        self.assertEqual([person["user"] for person in before], ["ana"])
         with provisionador.State(self.state).change() as s:
-            s["spreadsheet"] = spreadsheet(
-                "ana;Ana;Rojas;;;;sí"
-            )  # the one claim() uploads, kept as its text
-        self.assertEqual(self.upgrade(), 0)
-        self.start()
-        self.browser = self.operator()
-        after = self.browser.get("/api/state")[1]
-        self.assertEqual([person["user"] for person in before["people"]], ["ana"])
-        self.assertEqual(
-            (after["people"], after["errors"], after["retired"]),
-            (before["people"], [], before["retired"]),
-        )
+            s["spreadsheet"] = spreadsheet("ana;Ana;Rojas;;;;sí")  # the one of claim()
+        self.taken_over()
+        self.assertEqual(self.browser.get("/api/state")[1]["people"], before)
+
+    def test_the_unidades_the_operator_declared_stay_even_none(self):
+        for unidades, marked in ((["SOME", "Vacunatorio"], False), ([], True)):
+            with self.subTest(unidades=unidades):
+                teams = {"sectors": [], "programs": [], "unidades": unidades}
+                self.browser.request("POST", "/api/teams", teams)
+                if not marked:  # a list that holds one is kept without the mark too
+                    self.saved_by_v1_2_0()
+                self.taken_over()
+                held = self.browser.get("/api/state")[1]["teams"]
+                self.assertEqual([team["name"] for team in held], unidades)
 
     def saved_by_v1_2_0(self):
         """The saved state of a server v1.2.0 installed: «Equipos» saved no mark that its unidades are editable, as
@@ -2903,91 +2579,11 @@ class Upgrade(UpgradeTest):
         with provisionador.State(self.state).change() as s:
             s.pop("unidades_editable", None)
 
-    def test_an_upgrade_from_v1_2_0_declares_the_standard_unidades_its_saved_teams_lack(
-        self,
-    ):
-        """v1.2.0 saved only the sectors and programs on «Equipos»: its unidades were the fixed five."""
-        self.installed(
-            teams={"sectors": ["Norte"], "programs": ["Cardiovascular"], "unidades": []}
-        )
-        self.saved_by_v1_2_0()
-        self.upgrading()
-        self.until("done")
-        declared = self.browser.get("/api/state")[1]["teams"]
-        self.assertEqual(
-            [team["name"] for team in declared[:2]],
-            ["Sector Norte", "Programa Cardiovascular"],
-        )
-        self.assertEqual(declared[2:], STANDARD_UNITS)
-        self.assertEqual(
-            self.suite.sub_admins,
-            {
-                **POSITION_ADMINS,
-                "jefe.norte": {"team-norte"},
-            },
-        )
-
-    def test_an_upgrade_creates_the_jefatura_of_each_program_already_declared_and_no_other_account(
-        self,
-    ):
-        self.installed(
-            teams={"sectors": ["Norte"], "programs": ["Cardiovascular"], "unidades": []}
-        )
-        self.suite.users.pop("jefe.cardiovascular", None)
-        self.suite.sub_admins.pop("jefe.cardiovascular", None)
-        before = {user: dict(record) for user, record in self.suite.users.items()}
-        self.upgrading()
-        self.until("done")
-        self.assertEqual(set(self.suite.users) - set(before), {"jefe.cardiovascular"})
-        self.assertEqual({user: self.suite.users[user] for user in before}, before)
-        self.assertNotIn("jefe.cardiovascular", self.suite.sub_admins)
-        self.assertEqual(
-            self.member_of("jefe.cardiovascular"),
-            {
-                "role-jefe-programa",
-                "cat-jefaturas",
-                "all-staff",
-                "cargo-accounts",
-            },
-        )
-
-    def test_an_upgrade_keeps_the_empty_unidades_the_operator_saved_on_a_release_with_editable_unidades(
-        self,
-    ):
-        self.installed(teams={"sectors": ["Norte"], "programs": [], "unidades": []})
-        self.upgrading()
-        self.until("done")
-        declared = self.browser.get("/api/state")[1]["teams"]
-        self.assertEqual([team["name"] for team in declared], ["Sector Norte"])
-        self.assertEqual(self.handed_folders(), ["Sectores/Sector Norte"])
-
-    def test_a_second_upgrade_does_not_add_the_standard_unidades_again(self):
-        self.installed(teams={"sectors": ["Norte"], "programs": [], "unidades": []})
-        self.saved_by_v1_2_0()
-        self.upgraded()
-        self.upgraded()
-        self.assertEqual(
-            [team["name"] for team in provisionador.State(self.state).read()["teams"]],
-            ["Sector Norte", *[unit["name"] for unit in STANDARD_UNITS]],
-        )
-
-    def test_an_upgrade_keeps_the_unidades_the_operator_declared(self):
-        before = self.installed(
-            teams={"sectors": [], "programs": [], "unidades": ["SOME", "Vacunatorio"]}
-        )
-        self.saved_by_v1_2_0()  # a list that holds a unidad is kept with or without the mark
-        self.upgrading()
-        self.until("done")
-        self.assertEqual(self.browser.get("/api/state")[1]["teams"], before["teams"])
-        self.assertEqual(
-            self.handed_folders(), ["Unidades/SOME", "Unidades/Vacunatorio"]
-        )
-
     def test_an_install_under_way_with_no_saved_teams_keeps_declaring_the_standard_unidades(
         self,
     ):
         self.browser.request("POST", "/api/centre", {"code": "999001"})
-        self.assertEqual(self.upgrade(), 0)
+        self.taken_over()
         state = provisionador.State(self.state).read()
         self.assertNotIn("teams", state)
         self.assertNotIn("install", state)
@@ -3002,7 +2598,8 @@ class Upgrade(UpgradeTest):
             {"sectors": ["Norte"], "programs": [], "unidades": []},
         )
         self.saved_by_v1_2_0()
-        self.assertEqual(self.upgrade(), 0)
+        self.taken_over()
+        self.taken_over("v0.0.0-ci.2")
         self.assertNotIn("install", provisionador.State(self.state).read())
         self.assertEqual(
             [team["name"] for team in self.browser.get("/api/state")[1]["teams"]],
@@ -3015,12 +2612,12 @@ class Upgrade(UpgradeTest):
         self.browser.request("POST", "/api/centre", {"code": "999001"})
         with provisionador.State(self.state).change() as s:
             s["spreadsheet"] = ""  # an empty upload, kept as its text
-        self.assertEqual(self.upgrade(), 0)
+        self.taken_over()
         self.assertEqual(self.browser.get("/api/state")[1]["errors"], [])
 
 
 class Apps(InstallTest):
-    """The Suite manifest's apps: every default app and the optional apps ticked on «Revisar». An own or fork app is
+    """The pin file's apps: every default app and the optional apps ticked on «Revisar». An own or fork app is
     enabled from the code our Nextcloud image carries, with no download; a store app comes from the open app store. One
     app that fails is named in red while every other app installs, and «Reintentar» installs it."""
 
@@ -3029,7 +2626,7 @@ class Apps(InstallTest):
         state = self.browser.get("/api/state")[1]
         self.assertEqual(
             state["apps"],
-            [app["name"] for app in apps.MANIFEST if not app.get("optional")],
+            [app["name"] for app in apps.APPS if not app.get("optional")],
         )
         self.assertEqual(
             [(a["name"], a["chosen"]) for a in state["optional_apps"]],
@@ -3077,7 +2674,7 @@ class Apps(InstallTest):
             },
         )
 
-    def test_an_optional_app_the_manifest_does_not_offer_is_refused(self):
+    def test_an_optional_app_the_pin_file_does_not_offer_is_refused(self):
         self.claim()
         for optional in (["intravox"], ["desconocida"], "farmacia", [["farmacia"]]):
             status, body = self.install(optional=optional)
@@ -3090,13 +2687,13 @@ class Apps(InstallTest):
     ):
         app, store = (
             RELEASED[0],
-            next(a for a in apps.MANIFEST if a["source"] == "store"),
+            next(a for a in apps.APPS if a["source"] == "store"),
         )
         self.suite.store.difference_update({app["id"], store["id"]})
         self.claim()
         self.install()
         reason = self.steps(self.until("failed"))[STEPS][1]
-        named = [a for a in apps.MANIFEST if a["id"] in {app["id"], store["id"]}]
+        named = [a for a in apps.APPS if a["id"] in {app["id"], store["id"]}]
         self.assertIn(
             NOT_INSTALLED.format(", ".join(f"«{a['name']}»" for a in named)), reason
         )
@@ -3152,7 +2749,11 @@ class ReleaseApps(unittest.TestCase):
         served.mkdir(parents=True)
         for name, data in assets.items():
             (served / name).write_bytes(data)
-        (tmp / "pins.json").write_text(json.dumps({self.REPO: tag}))
+        pins = [
+            {"source": "store"},
+            {"source": "own", "repo": self.REPO, "tag": tag},
+        ]
+        (tmp / "pins.json").write_text(json.dumps(pins))
         (tmp / "app.pub").write_text(KEY.public)
         run = subprocess.run(
             [
@@ -3228,7 +2829,7 @@ ESTADISTICA_SETTINGS = "OCA\\Estadistica\\Settings\\AdminSettings"
 DELEGATED = ("admin-delegation:add", ESTADISTICA_SETTINGS, "role-jefe-some")
 
 
-class EstadisticaForSome(UpgradeTest):
+class EstadisticaForSome(ClosedTest):
     """Ticked, Estadística's settings are delegated to SOME's jefatura."""
 
     def delegations(self):
@@ -3242,29 +2843,7 @@ class EstadisticaForSome(UpgradeTest):
 
     def test_without_estadistica_there_is_no_delegation(self):
         self.installed()
-        self.upgraded()
         self.assertEqual(self.delegations(), [])
-
-    def test_an_upgrade_of_a_server_without_the_delegation_makes_it(
-        self,
-    ):
-        self.installed(optional=[REM_APP])
-        # As an earlier release, or an administrator who took the delegation from SOME, left it.
-        self.suite.delegated = {}
-        self.upgraded()
-        self.assertEqual(self.delegations(), [DELEGATED, DELEGATED])
-
-    def test_an_upgrade_keeps_another_groups_delegation(
-        self,
-    ):
-        self.installed(optional=[REM_APP])
-        self.suite.delegated[ESTADISTICA_SETTINGS].insert(0, "role-informatico")
-        self.upgraded()
-        self.assertEqual(
-            self.suite.delegated,
-            {ESTADISTICA_SETTINGS: ["role-informatico", "role-jefe-some"]},
-        )
-        self.assertEqual(self.delegations(), [DELEGATED])
 
     def test_a_missing_delegation_turns_the_check_red_and_reintentar_gives_it_again(
         self,
@@ -3462,7 +3041,7 @@ TEAM_ADMINS = {
     "jefe.norte": {"team-norte"},
     "jefe.sur": {"team-sur"},
 }
-IA_APP = "ia"  # «IA»'s app, which its step installs after the connector, off the Suite manifest
+IA_APP = "ia"  # «IA»'s app, which its step installs after the connector
 WELCOME_STEP = "Página de bienvenida"
 CALENDAR_STEP = "Efemérides Salud"
 CALENDAR_OWNER = "efemerides-salud"  # the service account that owns the calendar
@@ -4014,7 +3593,7 @@ IA_ACCOUNTS = {"ia-lectura": "IA", "ia-grabaciones": "Grabaciones de «Escriba V
 ACCOUNTS_STEP = "Cuentas de servicio y de cargo"
 
 
-class AccountGroups(UpgradeTest):
+class AccountGroups(ClosedTest):
     """«Cuentas de servicio» holds the owner of «Efemérides Salud» and «IA»'s accounts, when the server has them, and
     «Cargos» the cargo accounts."""
 
@@ -4080,18 +3659,10 @@ class AccountGroups(UpgradeTest):
         self.until("done")
         self.assert_groups(CARGO, {CALENDAR_OWNER, *IA_ACCOUNTS})
 
-    def test_an_upgrade_gives_an_installed_server_both_groups(self):
-        self.installed(teams=TEAMS)
-        for gid in ("cargo-accounts", "service-accounts"):
-            del self.suite.groups[gid]
-        self.upgrading()
-        self.until("done")
-        self.assert_groups(CARGO, {CALENDAR_OWNER})
-
     teams = Equipos.teams
 
 
-class HealthDays(UpgradeTest):
+class HealthDays(ClosedTest):
     """The calendar «Efemérides Salud»: the health days, each repeating every year with its source, which the Jefaturas
     edit and «Inicio» reads at a public link."""
 
@@ -4134,19 +3705,6 @@ class HealthDays(UpgradeTest):
             }.items(),
             days["Semana Mundial de la Lactancia Materna"].items(),
         )
-
-    def test_an_upgrade_keeps_the_calendar_its_link_and_what_the_jefaturas_edited_or_erased(
-        self,
-    ):
-        self.installed()
-        [calendar] = self.suite.calendars.values()
-        erased, edited, *_ = calendar["days"]
-        del calendar["days"][erased]
-        calendar["days"][edited]["name"] = "Nuestro día"
-        kept = copy.deepcopy(self.suite.calendars)
-        self.upgraded()
-        self.assertEqual(self.suite.calendars, kept)
-        self.assertEqual(self.suite.sites[-1]["efemerides"], calendar["link"])
 
     def assert_put_back(self, key):
         """The end-of-install check finds the calendar without `key`, and «Reintentar» gives it back, whole."""
@@ -5218,7 +4776,7 @@ class GreyRows(PeopleTest):
         self.assertIn("«Equipos»", error)
 
 
-class CargoHeldBefore(UpgradeTest):
+class CargoHeldBefore(ClosedTest):
     """A person an earlier release loaded with a cargo a cargo account holds, as its uploads took it."""
 
     DIRECTOR = "ana;Ana;Rojas;;Director/a de CESFAM;;sí"
@@ -5233,7 +4791,7 @@ class CargoHeldBefore(UpgradeTest):
             ]
             s.pop("one_holder", None)
 
-    def test_the_install_reintentar_and_an_upgrade_keep_their_account_and_cargo(self):
+    def test_the_install_and_reintentar_keep_their_account_and_cargo(self):
         self.claim()
         self.loaded_before()
         self.suite.down = {"address"}  # another step stops the install
@@ -5242,11 +4800,6 @@ class CargoHeldBefore(UpgradeTest):
         self.assertEqual(self.member_of("ana"), self.GROUPS)
         self.suite.down = set()
         self.assertEqual(self.install()[0], 202)
-        self.until("done")
-        self.assertEqual(self.member_of("ana"), self.GROUPS)
-        self.close()
-        self.stop()
-        self.upgrading()
         self.until("done")
         self.assertEqual(self.member_of("ana"), self.GROUPS)
         state = self.browser.get("/api/state")[1]
@@ -5261,57 +4814,6 @@ class CargoHeldBefore(UpgradeTest):
         )[1]
         self.assertEqual((body["people"], len(body["errors"])), ([], 1))
         self.assertIn("«director»", body["errors"][0])
-
-
-class DirectorateInATeam(UpgradeTest):
-    """A server where an administrator put a person of the directorate in a sector's or unidad's Team group in «Cuentas»:
-    an upgrade leaves them there and tells the administrators once."""
-
-    PLACED: ClassVar = {
-        "all-staff",
-        "cat-administrativos",
-        "role-secretario-direccion",
-        "team-farmacia",
-    }
-
-    def test_an_upgrade_leaves_them_in_it_and_tells_the_administrators_once(self):
-        self.installed()
-        for group in self.PLACED:
-            self.suite.groups[group]["members"].add("rosa.diaz")
-        self.assertEqual(self.suite.notified, [])
-        self.upgraded()
-        self.assertEqual(self.member_of("rosa.diaz"), self.PLACED)
-        ((subject, message),) = self.suite.notified
-        self.assertIn("equipo directivo", subject)
-        self.assertIn("rosa.diaz (Farmacia)", message)
-        self.assertIn("«Cuentas»", message)
-        self.upgraded()
-        self.assertEqual(len(self.suite.notified), 1)
-        self.suite.groups["team-some"]["members"].add("rosa.diaz")
-        self.upgraded()  # an administrator placed them in another one since
-        self.assertIn("rosa.diaz (SOME, Farmacia)", self.suite.notified[1][1])
-        self.assertEqual(len(self.suite.notified), 2)
-
-    def test_a_notice_nextcloud_refuses_waits_for_the_next_upgrade_and_stops_nothing(
-        self,
-    ):
-        self.installed()
-        for group in self.PLACED:
-            self.suite.groups[group]["members"].add("rosa.diaz")
-        with mock.patch.object(
-            self.suite, "notify", side_effect=provisionador.Unreachable("no")
-        ):
-            self.upgraded()
-        self.assertEqual(self.suite.notified, [])
-        self.upgraded()
-        self.assertEqual(len(self.suite.notified), 1)
-
-    def test_an_upgrade_tells_nothing_of_a_directorate_in_no_sector_or_unidad(self):
-        self.installed()
-        for group in self.PLACED - {"team-farmacia"}:
-            self.suite.groups[group]["members"].add("rosa.diaz")
-        self.upgraded()
-        self.assertEqual(self.suite.notified, [])
 
 
 class PeopleChanges(PeopleTest):
@@ -5783,7 +5285,7 @@ class Recording(InstallTest):
             )
 
 
-class LocalAI(UpgradeTest):
+class LocalAI(InstallTest):
     """«IA», the optional install step, off by default and changeable once «Instalar» was pressed, the one row
     «Revisar» offers: one choice installs every piece — our «ollama»
     community container with the GPU the suite port found, one request at a time under a memory cap derived from the
@@ -5957,11 +5459,7 @@ class LocalAI(UpgradeTest):
         ):
             with self.subTest(placed):
                 self.suite.placed = placed
-                install = (
-                    self.closed_and_upgraded()
-                    if self.suite.pulls
-                    else self.on(memory_gib=16)
-                )
+                install = self.again() if self.suite.pulls else self.on(memory_gib=16)
                 self.assertEqual(self.steps(install)["IA"], ("green", None))
                 places = [
                     text
@@ -5996,13 +5494,13 @@ class LocalAI(UpgradeTest):
         self.assertEqual(self.suite.pulls, [GPU_ONLY["model"]])
 
     def test_a_server_that_gains_an_amd_gpu_keeps_one_engine_and_its_models(self):
-        """The upgrade runs the step again on the server it finds: the engine is given the card, there is one engine
+        """Another run finds the server as it is: the engine is given the card, there is one engine
         before and after, and what Ollama holds is not pulled again."""
         self.on(memory_gib=16)
         ollama = [("nextcloud-aio-ollama", "IA (Ollama)", "running")]
         self.assertEqual(self.suite.ollama["gpu"], None)
         self.suite.found_gpu = amd(4)
-        install = self.closed_and_upgraded()
+        install = self.again()
         self.assertEqual(self.steps(install)["IA"], ("green", None))
         self.assertEqual(self.suite.ollama["gpu"], "amd")
         engines = [
@@ -6127,7 +5625,6 @@ class LocalAI(UpgradeTest):
         self.assertEqual(
             self.suite.pulled["gemma4:e4b"], self.suite.registry["gemma4:e4b"]
         )
-        self.assertEqual(self.suite.derives, [("gemma4:e4b", 2)])
         self.assertEqual(
             self.suite.apps["integration_openai"]["default_completion_model_id"],
             threaded("gemma4:e4b"),
@@ -6192,9 +5689,9 @@ class LocalAI(UpgradeTest):
 
     def test_a_server_with_room_serves_the_embedding_model_beside_the_model(self):
         """At its pinned digest and under its plain tag, with the engine set to keep both loaded, and never as a Model
-        that writes; an upgrade keeps it, with no second download."""
+        that writes; another run keeps it, with no second download."""
         install = self.on(memory_gib=16)
-        for run in ("install", "upgrade"):
+        for run in ("install", "again"):
             with self.subTest(run):
                 self.assertEqual(self.steps(install)["IA"], ("green", None))
                 self.assertServesVectors()
@@ -6204,21 +5701,19 @@ class LocalAI(UpgradeTest):
                     {PIN["model"], threaded(PIN["model"]), VECTORS["model"]},
                 )
                 self.assertEqual(self.words_only(install), [])
-                for offered in (
-                    self.suite.apps[IA_APP]["models"],
-                    self.browser.get("/api/state")[1]["ai"]["models"],
-                ):
-                    self.assertEqual(
-                        [model["model"] for model in offered],
-                        [PIN["model"], E4B["model"]],
-                    )
+                offered = self.browser.get("/api/state")[1]["ai"]["models"]
+                self.assertEqual(
+                    [model["model"] for model in offered],
+                    [PIN["model"], E4B["model"]],
+                )
             if run == "install":
                 starts = self.suite.switch_ollama
                 with mock.patch.object(
                     self.suite, "switch_ollama", side_effect=starts
                 ) as started:
-                    install = self.closed_and_upgraded()
-                self.assertEqual(started.call_count, 1)  # nothing cuts the Model twice
+                    install = self.again()
+                started_on = [call for call in started.call_args_list if call.args[0]]
+                self.assertEqual(len(started_on), 1)  # nothing cuts the Model twice
 
     def assertServesVectors(self, serves=True):
         """Whether the engine keeps the embedding model loaded beside the Model, and «IA» holds where to ask it."""
@@ -6348,7 +5843,7 @@ class LocalAI(UpgradeTest):
                 )
                 self.suite.pull = pull
                 self.suite.registry[VECTORS["model"]] = pin
-                self.closed_and_upgraded()
+                self.again()
                 self.assertServesVectors()
 
     def test_the_model_and_ias_page_do_not_wait_for_the_embedding_models_download(self):
@@ -6395,32 +5890,10 @@ class LocalAI(UpgradeTest):
         self.assertServesVectors()
         self.suite.pull(E4B["model"], lambda held: None)
         self.admin_picks(E4B["model"])
-        install = self.closed_and_upgraded()
+        install = self.again()
         self.assertEqual(self.connector_model(), threaded(E4B["model"]))
         self.assertServesVectors(False)
         self.assertEqual(self.words_only(install), [local_ai.NO_VECTORS])
-
-    def test_a_boot_without_the_card_keeps_the_embedding_model_only_where_the_memory_holds_it(
-        self,
-    ):
-        for memory_gib, card, kept in (
-            (12, None, False),
-            (12, {"vendor": "nvidia-unready", "memory_gib": 0}, False),
-            (16, None, True),
-            (12, nvidia(8), True),
-        ):
-            with self.subTest((memory_gib, card)):
-                self.stop()
-                self.setUp()
-                self.suite.found_gpu = nvidia(8)
-                self.on(memory_gib=memory_gib)
-                served = self.suite.apps[IA_APP]["embeddings"]
-                self.assertTrue(served)
-                self.boot(card)
-                self.assertEqual(
-                    self.suite.apps[IA_APP]["embeddings"], served if kept else []
-                )
-                self.assertEqual(self.connector_model(), threaded(PIN["model"]))
 
     def test_an_embedding_model_out_of_step_turns_the_check_red_and_reintentar_serves_it_again(
         self,
@@ -6475,12 +5948,106 @@ class LocalAI(UpgradeTest):
                 return free
         return self.fail("no free space is enough")
 
-    def closed_and_upgraded(self):
-        """The wizard closed, then the one command's upgrade, through to «Listo»."""
-        self.assertEqual(self.close()[0], 200)
-        self.stop()
-        self.upgrading()
-        return self.until("done")
+    def again(self):
+        """Another run of the step on the server as it is by then: «IA» turned off and on."""
+        for on in (False, True):
+            self.browser.request("POST", "/api/ai", {"on": on})
+            install = self.until("done")
+        return install
+
+    def handed(self):
+        """Each choice the step handed to the suite app, which sets the connector and «IA»'s contract from it."""
+        return [
+            json.loads(args[3].removeprefix("--value="))
+            for args in self.suite.commands
+            if args[:3] == ("config:app:set", "aps_suite", "ia")
+            and args[3] != "--value="
+        ]
+
+    def test_the_step_hands_the_server_and_the_pick_to_the_suite_app(self):
+        """A Model has the memory that the suite, speech and the reader leave, and the one in use the reader's too; the
+        pick goes with the first choice alone."""
+        unready = {"vendor": "nvidia-unready", "memory_gib": 0}
+        for memory_gib, card, room, gpu_room, vendor, speech in (
+            (16, None, 7, 0, "", True),
+            (13, None, 6, 0, "", False),
+            (32, amd(8), 23, 8, "amd", True),
+            (32, unready, 23, 0, "", True),
+        ):
+            with self.subTest((memory_gib, card)):
+                self.stop()
+                self.setUp()
+                self.suite.found_gpu = card
+                self.on(memory_gib=memory_gib)
+                handed = self.handed()
+                self.assertEqual(handed[0]["model"], PIN["model"])
+                self.assertEqual(
+                    [last["model"] for last in handed[1:]], [""] * (len(handed) - 1)
+                )
+                for key, value in {
+                    "cpus": 2,
+                    "room": room,
+                    "room_in_use": room + 1,
+                    "gpu_room": gpu_room,
+                    "gpu_vendor": vendor,
+                    "speech": speech,
+                    "embeddings": memory_gib > 13,
+                }.items():
+                    self.assertEqual(handed[-1][key], value, key)
+
+    def test_the_contract_has_aios_backup_time_once_aio_holds_it(self):
+        with mock.patch("steps.backups.BACKUP_TIME", "04:30"):
+            install = self.on(memory_gib=16)
+        self.assertEqual(self.steps(install)["IA"], ("green", None))
+        self.assertEqual(self.suite.apps[IA_APP]["backup_time"], "04:30")
+
+    def test_the_log_names_the_model_that_gave_way_and_the_one_in_its_place(self):
+        self.on(memory_gib=16, model=E4B["model"])
+        # At the Speech model's floor E4B no longer fits beside the Speech model's cap.
+        self.suite.machine.update(memory_gib=local_ai.SPEECH_MEMORY_GIB)
+        install = self.again()
+        self.assertEqual(self.connector_model(), threaded(PIN["model"]))
+        self.assertEqual(
+            self.given_way(install),
+            [local_ai.GIVEN_WAY.format(E4B["model"], PIN["model"])],
+        )
+
+    def test_the_log_says_that_a_pick_for_a_card_ollama_does_not_use_was_left(self):
+        self.suite.found_gpu, self.suite.placed = nvidia(8), "none"
+        install = self.on(memory_gib=16, model=GPU_ONLY["model"])
+        self.assertEqual(self.steps(install)["IA"], ("green", None))
+        self.assertEqual(self.connector_model(), threaded(PIN["model"]))
+        self.assertIn(
+            local_ai.UNUSED_GPU.format(GPU_ONLY["name"], PIN["name"])
+            + local_ai.USE_THE_GPU,
+            self.texts(install),
+        )
+
+    def boot(self, waits=lambda: None):
+        """The server boots and its unit runs to the end; `waits` runs at each of its waits."""
+        with (
+            mock.patch("provisionador.time.sleep", side_effect=lambda _: waits()),
+            mock.patch("sys.stderr", io.StringIO()),
+        ):
+            self.assertEqual(command(self.suite, "fit-model"), 0)
+
+    def test_a_boot_hands_the_server_over_again_once_the_suite_answers(self):
+        self.suite.found_gpu = nvidia(8)
+        self.on(memory_gib=16, model=GPU_ONLY["model"])
+        before = self.handed()[-1]
+        self.suite.found_gpu, self.suite.down = None, {"nextcloud"}
+        self.boot(waits=lambda: setattr(self.suite, "down", set()))
+        self.assertEqual(
+            self.handed()[-1], before | {"model": "", "gpu_room": 0, "gpu_vendor": ""}
+        )
+        self.assertEqual(self.connector_model(), threaded(PIN["model"]))
+
+    def test_a_boot_does_nothing_with_ia_off(self):
+        self.claim()
+        self.install()
+        self.until("done")
+        self.boot()
+        self.assertEqual(self.handed(), [])
 
     def admin_picks(self, model):
         """A Nextcloud admin points the connector at another Model, as «IA»'s admin page does after «Listo»."""
@@ -6495,81 +6062,6 @@ class LocalAI(UpgradeTest):
         """The log's lines saying a Model gave way to another."""
         return [line for line in self.texts(install) if "pasa a usar" in line]
 
-    def test_the_install_writes_into_ia_the_contract_it_switches_the_model_with(self):
-        # AIO holds a time of its own, not one «IA» could have guessed: the step reads it from AIO.
-        with mock.patch("steps.backups.BACKUP_TIME", "04:30"):
-            install = self.on(memory_gib=16)
-        self.assertEqual(self.steps(install)["IA"], ("green", None))
-        held = self.suite.apps[IA_APP]
-        off = {"llm_extra_params": '{"reasoning_effort": "none"}'}
-        self.assertEqual(
-            {
-                key: held[key]
-                for key in (
-                    "engine_url",
-                    "models",
-                    "preselected_model",
-                    "gpu_vendor",
-                    "backup_time",
-                )
-            },
-            {
-                "engine_url": "http://nextcloud-aio-ollama:11434/",
-                "models": [
-                    {
-                        "model": "gemma4:e2b",
-                        "name": "Gemma 4 E2B",
-                        "download_gb": 4.6,
-                        "settings": off,
-                    },
-                    {
-                        "model": "gemma4:e4b",
-                        "name": "Gemma 4 E4B",
-                        "download_gb": 6.6,
-                        "settings": off,
-                    },
-                ],
-                "preselected_model": "gemma4:e2b",
-                "gpu_vendor": "",
-                "backup_time": "04:30",
-            },
-        )
-
-    def test_each_run_tells_ia_which_graphics_card_the_server_has(self):
-        self.suite.found_gpu = amd()
-        self.on(memory_gib=16)
-        self.assertEqual(self.suite.apps[IA_APP]["gpu_vendor"], "amd")
-        for gpu, vendor in (
-            (nvidia(), "nvidia"),
-            ({"vendor": "nvidia-unready", "memory_gib": 0}, ""),  # it lost its driver
-            (intel(), "intel"),
-            (None, ""),  # it lost the card
-        ):
-            with self.subTest(gpu):
-                self.suite.found_gpu = gpu
-                install = self.closed_and_upgraded()
-                self.assertEqual(self.steps(install)["IA"], ("green", None))
-                self.assertEqual(self.suite.apps[IA_APP]["gpu_vendor"], vendor)
-
-    def test_an_upgrade_keeps_the_fitting_model_the_admin_chose(self):
-        self.on(memory_gib=16)
-        # A pick moved on «Revisar» is written once: the upgrade after it does not write it over the admin's.
-        self.assertEqual(
-            self.browser.request("POST", "/api/ai", {"model": E4B["model"]})[0], 200
-        )
-        self.until("done")
-        self.assertEqual(
-            self.browser.request("POST", "/api/ai", {"model": PIN["model"]})[0], 200
-        )
-        self.until("done")
-        # The admin's page points at the Model's own tag; the step serves it under the one it builds.
-        self.admin_picks(E4B["model"])
-        install = self.closed_and_upgraded()
-        self.assertEqual(self.steps(install)["IA"], ("green", None))
-        self.assertEqual(self.connector_model(), threaded(E4B["model"]))
-        self.assertIn(local_ai.READY.format(E4B["model"]), self.texts(install))
-        self.assertEqual(self.given_way(install), [])
-
     def pick(self, model):
         """Another Model picked on «Revisar» once «Instalar» was pressed, through to the run's end."""
         self.assertEqual(
@@ -6577,52 +6069,13 @@ class LocalAI(UpgradeTest):
         )
         return self.until("done")
 
-    def test_at_an_upgrade_revisar_marks_the_model_in_use_and_picking_another_changes_it(
-        self,
-    ):
-        """While the upgrade runs too, from before the suite stopped: a larger one on a card, chosen on «IA»'s page,
-        so the wizard holds no pick of it."""
-        self.suite.found_gpu = nvidia(8)
-        self.on(memory_gib=16)
-        self.admin_picks(GPU_ONLY["model"])
-        reached, go, start = threading.Event(), threading.Event(), local_ai.start
-
-        def held(*args):
-            reached.set()
-            go.wait(10)
-            start(*args)
-
-        self.assertEqual(self.close()[0], 200)
-        self.stop()
-        with mock.patch.object(local_ai, "start", held):
-            self.upgrading()
-            self.assertTrue(reached.wait(10))
-            during = self.marked()
-            go.set()
-            self.until("done")
-        self.assertEqual(during, [GPU_ONLY["model"]])
-        self.assertEqual(self.marked(), [GPU_ONLY["model"]])
-        pulls = list(self.suite.pulls)
-        self.pick(GPU_ONLY["model"])  # the marked one: nothing to change
-        self.assertEqual(self.suite.pulls, pulls)
-        self.assertEqual(self.connector_model(), threaded(GPU_ONLY["model"]))
-        self.pick(PIN["model"])
-        self.assertEqual(self.connector_model(), threaded(PIN["model"]))
-        self.assertEqual(self.marked(), [PIN["model"]])
-
     def test_revisar_marks_the_model_an_admin_switched_to_on_ias_page(self):
         self.on(memory_gib=16)
         self.admin_picks(E4B["model"])
         self.assertEqual(self.marked(), [E4B["model"]])
-        self.assertEqual(self.close()[0], 200)
-        self.stop()
-        self.suite.down = {"nextcloud"}
-        self.upgrading()  # it reads nothing: the last pick known stays
-        self.until("failed")
+        self.suite.down = {"nextcloud"}  # it reads nothing: the last pick known stays
         self.assertEqual(self.marked(), [PIN["model"]])
         self.suite.down = set()
-        self.install()
-        self.until("done")
         self.assertEqual(self.marked(), [E4B["model"]])
         self.pick(PIN["model"])
         self.assertEqual(self.connector_model(), threaded(PIN["model"]))
@@ -6632,7 +6085,7 @@ class LocalAI(UpgradeTest):
     ):
         self.on(memory_gib=16, model=E4B["model"])
         with self.without(E4B):
-            self.closed_and_upgraded()
+            self.again()
             models = self.browser.get("/api/state")[1]["ai"]["models"]
             self.assertEqual(
                 [(m["model"], m["download_gb"], m["picked"]) for m in models],
@@ -6657,38 +6110,6 @@ class LocalAI(UpgradeTest):
         self.install()
         self.until("done")
         self.assertEqual(self.connector_model(), threaded(E4B["model"]))
-
-    def test_a_model_off_the_list_stays_when_the_pick_needs_a_gpu_that_ollama_does_not_use(
-        self,
-    ):
-        """While the processor can run it: beside it, the server's memory has no room for a bigger one."""
-        for need, left in ((E4B["memory_gib"], E4B["model"]), (9, PIN["model"])):
-            with self.subTest(need):
-                self.stop()
-                self.setUp()
-                self.suite.found_gpu = nvidia(9)
-                self.on(memory_gib=16, model=E4B["model"])
-                self.suite.model_needs[E4B["model"]] = need
-                with self.without(E4B):
-                    self.closed_and_upgraded()
-                    self.suite.placed = "none"
-                    install = self.pick("qwen3.5:9b")  # for a GPU alone, too
-                self.assertEqual(self.steps(install)["IA"], ("green", None))
-                self.assertEqual(self.connector_model(), threaded(left))
-                self.assertEqual(
-                    set(self.suite.pulled) - {VECTORS["model"]}, {left, threaded(left)}
-                )
-                self.assertEqual(
-                    self.suite.apps[IA_APP]["off_list_model"],
-                    left if left == E4B["model"] else "",
-                )
-                self.assertIn(
-                    local_ai.UNUSED_GPU.format(
-                        "Qwen 3.5 9B", left if left == E4B["model"] else PIN["name"]
-                    )
-                    + local_ai.USE_THE_GPU,
-                    self.texts(install),
-                )
 
     def test_turning_it_off_and_on_again_keeps_the_model_the_admin_chose(self):
         self.on(memory_gib=16)
@@ -6723,272 +6144,10 @@ class LocalAI(UpgradeTest):
         self.assertEqual(self.steps(install)["IA"], ("green", None))
         self.assertNotIn("backup_time", self.suite.apps[IA_APP])
 
-    def test_a_model_that_no_longer_fits_gives_way_to_the_preselected_one_and_the_log_says_so(
-        self,
-    ):
-        self.on(memory_gib=16, model=E4B["model"])
-        # At the Speech model's floor E4B no longer fits beside the Speech model's cap.
-        self.suite.machine.update(memory_gib=local_ai.SPEECH_MEMORY_GIB)
-        install = self.closed_and_upgraded()
-        self.assertEqual(self.steps(install)["IA"], ("green", None))
-        self.assertEqual(self.connector_model(), threaded(PIN["model"]))
-        self.assertIn(
-            local_ai.GIVEN_WAY.format(E4B["model"], PIN["model"]), self.texts(install)
-        )
-
-    def test_a_model_in_use_that_the_reader_leaves_without_room_stays(self):
-        """E4B in use where the reader's memory leaves it none, 13 and 15 GiB: the upgrade keeps it, listed or not and
-        beside a card Ollama does not use, with its room under the engine's cap. «Revisar» and «IA» offer it still,
-        until another one is in use."""
-        for memory_gib, gpu, listed in (
-            (13, None, True),
-            (13, nvidia(8), True),
-            (15, None, False),
-            (15, None, True),
-        ):
-            with self.subTest((memory_gib, gpu, listed)):
-                self.stop()
-                self.setUp()
-                self.suite.found_gpu, self.suite.placed = gpu, "none"
-                with mock.patch.object(local_ai, "READER_CAP_GIB", 0):  # before it
-                    self.on(memory_gib=memory_gib, model=E4B["model"])
-                with contextlib.nullcontext() if listed else self.without(E4B):
-                    install = self.closed_and_upgraded()
-                    self.assertEqual(self.marked(), [E4B["model"]])
-                self.assertEqual(self.steps(install)["IA"], ("green", None))
-                self.assertEqual(self.connector_model(), threaded(E4B["model"]))
-                self.assertEqual(self.suite.pulls, [E4B["model"]])
-                self.assertEqual(self.given_way(install), [])
-                self.assertNotIn("necesita la tarjeta", "\n".join(self.texts(install)))
-                self.assertGreaterEqual(
-                    self.suite.ollama["memory_gib"], E4B["memory_gib"]
-                )
-                self.assertReads()
-                contract = self.suite.apps[IA_APP]
-                offered = [m["model"] for m in contract["models"]]
-                self.assertEqual(
-                    (contract["off_list_model"], E4B["model"] in offered),
-                    ("", True) if listed else (E4B["model"], False),
-                )
-        self.pick(E4B["model"])  # the marked one: nothing to change
-        self.assertEqual(self.connector_model(), threaded(E4B["model"]))
-        self.pick(PIN["model"])
-        self.assertEqual(self.connector_model(), threaded(PIN["model"]))
-        self.assertEqual(
-            self.browser.request("POST", "/api/ai", {"model": E4B["model"]})[0], 400
-        )
-
-    def test_a_model_the_card_no_longer_holds_gives_way_to_e2b_not_to_the_next_biggest(
-        self,
-    ):
-        self.suite.found_gpu = nvidia(8)
-        self.on(memory_gib=16, model=GPU_ONLY["model"])
-        self.suite.found_gpu = nvidia(7)  # it holds Qwen 3.5 9B
-        self.closed_and_upgraded()
-        self.assertEqual(self.connector_model(), threaded(PIN["model"]))
-
-    def test_an_upgrade_keeps_the_model_in_use_after_it_left_the_list_and_tells_ia(
-        self,
-    ):
-        self.on(memory_gib=16, model=E4B["model"])
-        self.assertEqual(self.suite.apps[IA_APP]["off_list_model"], "")
-        connector = dict(self.suite.apps["integration_openai"])
-        with self.without(E4B):
-            install = self.closed_and_upgraded()
-        self.assertEqual(self.steps(install)["IA"], ("green", None))
-        self.assertEqual(self.suite.apps["integration_openai"], connector)
-        self.assertEqual(self.suite.pulls, [E4B["model"]])
-        self.assertEqual(self.given_way(install), [])
-        contract = self.suite.apps[IA_APP]
-        self.assertEqual(contract["off_list_model"], E4B["model"])
-        self.assertEqual([m["model"] for m in contract["models"]], [PIN["model"]])
-
     def test_a_gpu_does_not_make_up_for_a_server_below_the_minimum(self):
-        """It holds the suite and nothing more: E2B, which an upgrade keeps there, is what the disk check counts."""
+        """It holds the suite and nothing more: E2B is what the disk check counts."""
         below = {**self.suite.hardware(), "memory_gib": local_ai.MINIMUM_SERVER_GIB - 1}
         self.assertEqual(local_ai.chosen(below, nvidia(24), None), PIN)
-
-    def test_a_model_off_the_list_stays_while_the_gpu_holds_it(self):
-        """The server's own memory would not hold it: only the GPU's counts for it, as for one on the list."""
-        biggest = MODELS[-1]
-        self.suite.found_gpu = nvidia(biggest["memory_gib"])
-        self.on(memory_gib=local_ai.SPEECH_MEMORY_GIB, model=biggest["model"])
-        with self.without(biggest):
-            install = self.closed_and_upgraded()
-        self.assertEqual(self.steps(install)["IA"], ("green", None))
-        self.assertEqual(self.connector_model(), threaded(biggest["model"]))
-        self.assertEqual(self.given_way(install), [])
-        self.assertEqual(self.suite.apps[IA_APP]["off_list_model"], biggest["model"])
-
-    def test_a_gpu_that_ollama_does_not_use_leaves_ia_on_a_model_of_the_processors_list(
-        self,
-    ):
-        """Or one it does not answer with. The Model made for the card goes before the other's download, for the disk was
-        counted for one, and the log says what the card lacks."""
-        for placed, mute in (("none", ()), ("all", {threaded(GPU_ONLY["model"])})):
-            with self.subTest(placed):
-                self.stop()
-                self.setUp()
-                self.suite.found_gpu = nvidia(8)
-                self.suite.placed, self.suite.mute = placed, set(mute)
-                held = self.held_at_each_pull()
-                install = self.on(memory_gib=12, model=GPU_ONLY["model"])
-                self.assertEqual(held[:2], [set(), set()])
-                self.assertEqual(self.steps(install)["IA"], ("green", None))
-                self.assertEqual(
-                    self.suite.pulls[:2], [GPU_ONLY["model"], PIN["model"]]
-                )
-                self.assertEqual(self.connector_model(), threaded(PIN["model"]))
-                self.assertEqual(
-                    set(self.suite.pulled) - {VECTORS["model"]},
-                    {PIN["model"], threaded(PIN["model"])},
-                )
-                self.assertIn(self.unused_gpu(PIN), self.texts(install))
-
-    def test_a_pick_that_only_an_unused_gpu_holds_leaves_the_model_in_use(self):
-        self.suite.found_gpu = nvidia(8)
-        self.on(memory_gib=16, model=E4B["model"])
-        self.suite.placed = "none"
-        self.assertEqual(
-            self.browser.request("POST", "/api/ai", {"model": GPU_ONLY["model"]})[0],
-            200,
-        )
-        install = self.until("done")
-        self.assertEqual(self.steps(install)["IA"], ("green", None))
-        self.assertEqual(self.connector_model(), threaded(E4B["model"]))
-        self.assertEqual(set(self.suite.pulled), {E4B["model"], threaded(E4B["model"])})
-        self.assertIn(self.unused_gpu(E4B), self.texts(install))
-
-    def test_a_model_in_use_gives_way_at_an_upgrade_once_ollama_leaves_the_gpu(self):
-        self.suite.found_gpu = nvidia(8)
-        self.on(memory_gib=16, model=GPU_ONLY["model"])
-        self.assertEqual(self.connector_model(), threaded(GPU_ONLY["model"]))
-        self.suite.placed = "none"
-        held = self.held_at_each_pull()
-        install = self.closed_and_upgraded()
-        # the Model in use stays until the other one is there
-        self.assertEqual(held[0], {GPU_ONLY["model"], threaded(GPU_ONLY["model"])})
-        self.assertEqual(self.connector_model(), threaded(PIN["model"]))
-        self.assertEqual(
-            set(self.suite.pulled),
-            {PIN["model"], threaded(PIN["model"]), VECTORS["model"]},
-        )
-        self.assertIn(self.unused_gpu(PIN), self.texts(install))
-        self.assertEqual(len(self.given_way(install)), 1)
-
-    def test_a_model_off_the_list_that_only_the_gpu_holds_gives_way_once_ollama_leaves_it(
-        self,
-    ):
-        """The log does not send anyone to pick it in «IA», which no longer offers it."""
-        self.suite.found_gpu = nvidia(8)
-        self.on(memory_gib=12, model=GPU_ONLY["model"])
-        self.assertEqual(self.connector_model(), threaded(GPU_ONLY["model"]))
-        self.suite.placed = "none"
-        self.suite.mute = {threaded(GPU_ONLY["model"])}
-        with self.without(GPU_ONLY):
-            install = self.closed_and_upgraded()
-        self.assertEqual(self.steps(install)["IA"], ("green", None))
-        self.assertEqual(self.connector_model(), threaded(PIN["model"]))
-        self.assertEqual(self.suite.apps[IA_APP]["off_list_model"], "")
-        self.assertEqual(len(self.given_way(install)), 1)
-        self.assertEqual(set(self.suite.pulled), {PIN["model"], threaded(PIN["model"])})
-        log = "\n".join(self.texts(install))
-        self.assertIn(
-            "«IA»: el modelo gemma4:12b necesita la tarjeta gráfica y el motor no logra usarla: queda el modelo "
-            "Gemma 4 E2B.",
-            log,
-        )
-        self.assertNotIn("elígelo en la administración", log)
-
-    def test_one_lost_answer_at_an_upgrade_does_not_cost_the_model_in_use(self):
-        self.suite.found_gpu = nvidia(8)
-        self.on(memory_gib=16, model=GPU_ONLY["model"])
-        answer, lost = self.suite.answer, iter(["un tropiezo"])
-
-        def once_lost(model):
-            if reason := next(lost, None):
-                raise suite.Unreachable(reason)
-            answer(model)
-
-        self.suite.answer = once_lost
-        install = self.closed_and_upgraded()
-        self.assertEqual(self.connector_model(), threaded(GPU_ONLY["model"]))
-        self.assertEqual(self.suite.pulls, [GPU_ONLY["model"]])
-        self.assertNotIn(self.unused_gpu(PIN), self.texts(install))
-
-    def test_a_model_the_gpu_holds_in_part_or_the_processor_can_run_stays(self):
-        for placed, model in (("part", GPU_ONLY), ("none", E4B)):
-            with self.subTest(placed):
-                self.stop()
-                self.setUp()
-                self.suite.found_gpu, self.suite.placed = nvidia(8), placed
-                install = self.on(memory_gib=16, model=model["model"])
-                self.assertEqual(self.connector_model(), threaded(model["model"]))
-                self.assertEqual(self.suite.pulls, [model["model"]])
-                self.assertNotIn(self.unused_gpu(PIN), self.texts(install))
-
-    def held_at_each_pull(self):
-        """The Models Ollama holds as each download from here on begins."""
-        held, pull = [], self.suite.pull
-
-        def recorded(model, progress):
-            held.append(set(self.suite.pulled))
-            pull(model, progress)
-
-        self.suite.pull = recorded
-        return held
-
-    @staticmethod
-    def unused_gpu(left):
-        """The log's line once the Model that only the GPU holds gives way to `left`."""
-        return (
-            local_ai.UNUSED_GPU.format(GPU_ONLY["name"], left["name"])
-            + local_ai.USE_THE_GPU
-        )
-
-    def test_a_model_off_the_list_gives_way_once_the_server_cannot_hold_it(self):
-        self.on(memory_gib=16, model=E4B["model"])
-        self.suite.machine.update(memory_gib=local_ai.SPEECH_MEMORY_GIB)
-        with self.without(E4B):
-            install = self.closed_and_upgraded()
-        self.assertEqual(self.connector_model(), threaded(PIN["model"]))
-        self.assertEqual(self.suite.apps[IA_APP]["off_list_model"], "")
-        self.assertEqual(len(self.given_way(install)), 1)
-
-    def test_the_model_in_use_stays_until_the_one_that_replaces_it_answers(self):
-        self.on(memory_gib=16, model=E4B["model"])
-        old = {E4B["model"], threaded(E4B["model"])}
-        self.suite.machine.update(memory_gib=local_ai.SPEECH_MEMORY_GIB)
-        self.suite.mute = {threaded(PIN["model"])}
-        self.assertEqual(self.close()[0], 200)
-        self.stop()
-        self.upgrading()
-        status, reason = self.steps(self.until("failed"))["IA"]
-        self.assertEqual(status, "failed")
-        self.assertIn(threaded(PIN["model"]), reason)
-        self.assertEqual(self.connector_model(), threaded(E4B["model"]))
-        self.assertLessEqual(old, set(self.suite.pulled))
-        self.suite.mute = set()
-        self.install()
-        install = self.until("done")
-        self.assertEqual(self.connector_model(), threaded(PIN["model"]))
-        self.assertEqual(old & set(self.suite.pulled), set())
-        self.assertIn(PIN["model"], self.suite.pulled)
-        self.assertEqual(len(self.given_way(install)), 1)
-
-    def test_an_old_model_that_could_not_be_removed_goes_with_reintentar(self):
-        self.on(memory_gib=16, model=E4B["model"])
-        self.suite.machine.update(memory_gib=local_ai.SPEECH_MEMORY_GIB)
-        self.assertEqual(self.close()[0], 200)
-        self.stop()
-        with mock.patch.object(
-            self.suite, "remove_model", side_effect=provisionador.Unreachable("no")
-        ):
-            self.upgrading()
-            self.assertEqual(self.steps(self.until("failed"))["IA"], ("failed", "no"))
-        self.install()
-        self.until("done")
-        self.assertEqual(set(self.suite.pulled), {PIN["model"], threaded(PIN["model"])})
 
     def test_reintentar_after_another_steps_failure_keeps_the_model_the_admin_chose(
         self,
@@ -7024,177 +6183,7 @@ class LocalAI(UpgradeTest):
         self.until("done")
         self.assertNotIn(local_ai.IA, self.suite.sites[-1]["apps"])
 
-    def boot(self, gpu=None, waits=lambda: None):
-        """The server boots with this GPU, or none, and its unit runs to the end; `waits` runs at each of its waits."""
-        self.suite.found_gpu = gpu
-        with (
-            mock.patch("provisionador.time.sleep", side_effect=lambda _: waits()),
-            mock.patch("sys.stderr", io.StringIO()),
-        ):
-            self.assertEqual(command(self.suite, "fit-model"), 0)
-
-    def on_the_card(self, **holds):
-        """«IA» on, with a Model that only the server's card runs; `holds`, what else Ollama has."""
-        self.suite.found_gpu = nvidia(8)
-        self.on(memory_gib=16, model=GPU_ONLY["model"])
-        self.suite.pulled |= holds
-        self.suite.pulls.clear()
-
-    def test_a_boot_without_the_card_leaves_ia_a_model_the_processor_runs_and_tells_the_administrators_once(
-        self,
-    ):
-        for name, gpu, holds in (
-            ("no card, nothing to download", None, {PIN["model"]: PIN["digest"]}),
-            ("no driver", {"vendor": "nvidia-unready", "memory_gib": 0}, {}),
-        ):
-            with self.subTest(name):
-                self.stop()
-                self.setUp()
-                self.on_the_card(**holds)
-                connector = self.suite.apps["integration_openai"]
-                connector["request_timeout"] = "1200"  # an administrator's own
-                before = dict(connector)
-                self.boot(gpu)
-                self.assertEqual(
-                    connector,
-                    before | {"default_completion_model_id": threaded(PIN["model"])},
-                )
-                self.assertEqual(self.suite.pulls, [] if holds else [PIN["model"]])
-                # what a run asked before the change is still answered
-                self.assertIn(threaded(GPU_ONLY["model"]), self.suite.pulled)
-                ((_, message),) = self.suite.notified
-                self.assertIn(f"pasa a usar {PIN['name']}", message)
-                self.assertIn(GPU_ONLY["name"], message)
-                self.assertEqual("descargar" in message, not holds, message)
-                self.boot(gpu)
-                self.boot(nvidia(8))  # the card came back
-                self.assertEqual(self.connector_model(), threaded(PIN["model"]))
-                self.assertEqual(len(self.suite.notified), 1)
-                self.closed_and_upgraded()  # the step's next run
-                self.assertEqual(self.connector_model(), threaded(PIN["model"]))
-                self.assertEqual(
-                    set(self.suite.pulled),
-                    {PIN["model"], threaded(PIN["model"]), VECTORS["model"]},
-                )
-
-    def test_without_internet_the_old_model_stays_until_the_other_one_is_there_and_answers(
-        self,
-    ):
-        self.on_the_card()
-        self.suite.down = {"nextcloud"}  # the suite is still starting
-        self.suite.pull_failures = 2 * local_ai.PULL_TRIES
-        self.suite.mute = {threaded(PIN["model"])}
-        seen = []
-
-        def waits():
-            seen.append((self.connector_model(), len(self.suite.notified)))
-            if len(seen) == 3:
-                self.suite.down = set()
-            if self.suite.pulls and not self.suite.pull_failures:
-                self.suite.mute = set()
-
-        self.boot(waits=waits)
-        self.assertEqual({model for model, _ in seen}, {threaded(GPU_ONLY["model"])})
-        self.assertEqual([told for _, told in seen[:4]], [0, 0, 0, 1])
-        self.assertGreater(len(seen), 2 * local_ai.PULL_TRIES)
-        self.assertEqual(
-            self.suite.mute, set(), "it did not wait for the new one's answer"
-        )
-        self.assertEqual(self.connector_model(), threaded(PIN["model"]))
-        self.assertEqual(len(self.suite.notified), 1)
-
-    def test_a_notice_nextcloud_refuses_does_not_keep_ia_on_the_lost_card(self):
-        self.on_the_card()
-        with mock.patch.object(
-            self.suite, "notify", side_effect=provisionador.Unreachable("no")
-        ):
-            self.boot()
-        self.assertEqual(self.connector_model(), threaded(PIN["model"]))
-
-    def test_a_connector_an_admin_changes_during_the_download_stays_as_they_left_it(
-        self,
-    ):
-        for name, change in (
-            ("another Model", {"default_completion_model_id": threaded(E4B["model"])}),
-            ("another server's same tag", {"url": "https://otra.example/v1"}),
-            (
-                "another server",
-                {
-                    "url": "https://otra.example/v1",
-                    "default_completion_model_id": "otro",
-                },
-            ),
-        ):
-            with self.subTest(name):
-                self.stop()
-                self.setUp()
-                self.on_the_card()
-                connector = self.suite.apps["integration_openai"]
-                left, pull = connector | change, self.suite.pull
-
-                def changed(*args, pull=pull, connector=connector, change=change):
-                    pull(*args)
-                    connector.update(change)
-
-                self.suite.pull = changed
-                self.boot()
-                self.assertEqual(self.suite.pulls, [PIN["model"]])
-                self.assertEqual(connector, left)
-
-    def test_a_suite_that_goes_down_at_the_notice_tells_the_administrators_once_it_is_back(
-        self,
-    ):
-        self.on_the_card()
-        notify = self.suite.notify
-
-        def goes_down(*args):
-            self.suite.notify = notify
-            self.suite.down = {"nextcloud"}
-            notify(*args)
-
-        self.suite.notify = goes_down
-        self.boot(waits=lambda: self.suite.down.clear())
-        self.assertEqual(self.connector_model(), threaded(PIN["model"]))
-        ((_, message),) = self.suite.notified
-        self.assertNotIn("descargar", message)  # it is there by then
-
-    def test_a_boot_changes_no_model_but_one_that_only_a_lost_card_held(self):
-        def elsewhere():
-            self.suite.apps["integration_openai"]["url"] = "https://otra.example/v1"
-
-        def no_model():
-            self.admin_picks("")
-
-        def turned_off():
-            self.suite.switch_ollama(None)
-
-        def off_the_list():
-            self.admin_picks(threaded("otro:7b"))
-            self.suite.pulled["otro:7b"] = "sha256:" + "7" * 64
-            self.suite.model_needs["otro:7b"] = 7
-
-        for name, model, gpu, change in (
-            ("the processor runs it", E4B, None, lambda: None),
-            ("the processor runs it, off the list", E4B, None, off_the_list),
-            ("the card is there", GPU_ONLY, nvidia(8), lambda: None),
-            ("the connector is not on this server", GPU_ONLY, None, elsewhere),
-            ("the connector names no Model", GPU_ONLY, None, no_model),
-            ("«IA» is off", GPU_ONLY, None, turned_off),
-        ):
-            with self.subTest(name):
-                self.stop()
-                self.setUp()
-                self.suite.found_gpu = nvidia(8)
-                self.on(memory_gib=16, model=model["model"])
-                change()
-                before, held = json.dumps(self.suite.apps), dict(self.suite.pulled)
-                self.boot(gpu)
-                self.assertEqual(json.dumps(self.suite.apps), before)
-                self.assertEqual(self.suite.pulled, held)
-                self.assertEqual(self.suite.notified, [])
-
     def test_an_engine_that_does_not_answer_the_end_check_is_said_so(self):
-        self.on(memory_gib=16)
         check = local_ai.check
 
         def silent(context):
@@ -7203,10 +6192,11 @@ class LocalAI(UpgradeTest):
             ):
                 return check(context)
 
-        self.assertEqual(self.close()[0], 200)
-        self.stop()
+        self.suite.machine.update(memory_gib=16)
+        self.claim()
+        self.browser.request("POST", "/api/ai", {"on": True})
         with mock.patch.object(local_ai, "check", silent):
-            self.upgrading()
+            self.install()
             reason = self.steps(self.until("failed"))["IA"][1]
         self.assertEqual(reason, local_ai.SILENT)
 
@@ -7224,7 +6214,7 @@ class LocalAI(UpgradeTest):
     ):
         self.on(memory_gib=16, model=E4B["model"])
         self.admin_picks("otro:1b")
-        install = self.closed_and_upgraded()
+        install = self.again()
         self.assertEqual(self.connector_model(), threaded(PIN["model"]))
         self.assertIn(
             local_ai.GIVEN_WAY.format("otro:1b", PIN["model"]), self.texts(install)
@@ -7268,30 +6258,12 @@ class LocalAI(UpgradeTest):
         running = {(c["id"], c["state"]) for c in self.suite.containers()}
         self.assertIn(("nextcloud-aio-ollama", "running"), running)
         # A GPU server preselects E2B too: the pin pulled, then the model built from it with the CPUs the suite may
-        # run on as its thread count, which the connector points at: the engine's runner counts every CPU it can see
-        # unless the model says how many.
-        self.assertEqual(
-            (self.suite.pulls, self.suite.derives),
-            ([PIN["model"], VECTORS["model"]], [(PIN["model"], 2)]),
-        )
+        # run on as its thread count, which the connector points at.
+        self.assertEqual(self.suite.pulls, [PIN["model"], VECTORS["model"]])
         self.assertEqual(self.suite.pulled[PIN["model"]], PIN["digest"])
         self.assertIn(threaded(PIN["model"]), self.suite.pulled)
-        self.assertEqual(
-            self.suite.apps["integration_openai"],
-            {
-                "enabled": "yes",
-                "url": "http://nextcloud-aio-ollama:11434/v1",
-                "default_completion_model_id": threaded(PIN["model"]),
-                "chat_endpoint_enabled": "1",
-                "request_timeout": "900",
-                "max_tokens": "1000",
-                "llm_extra_params": '{"reasoning_effort": "none"}',
-                "stt_url": f"http://{SPEECH}:8000/v1",
-                "default_stt_model_id": local_ai.SPEECH_MODEL,
-            },
-        )
-        # «IA» installs after the connector, which the suite app's steps install, from the image's code, with the Cargo list in its app
-        # config, ia#12's contract: the suite's Cargo groups' ids.
+        self.assertEqual(self.connector_model(), threaded(PIN["model"]))
+        # «IA» installs after the connector, which the suite app's steps install, from the image's code.
         self.assertEqual(
             "Conector de la IA",
             json.loads(self.suite.apps["aps_suite"]["apps"])["integration_openai"],
@@ -7301,19 +6273,6 @@ class LocalAI(UpgradeTest):
             self.suite.commands.index(("app:enable", IA_APP)),
         )
         self.assertEqual(self.suite.apps[IA_APP]["enabled"], "yes")
-        self.assertEqual(self.suite.apps[IA_APP]["cargos"], sorted(teams.ROLES))
-        self.assertEqual(self.suite.apps[IA_APP]["preselected_model"], PIN["model"])
-        self.assertIn("role-jefe-farmacia", self.suite.apps[IA_APP]["cargos"])
-        self.assertIn(
-            (
-                "config:app:set",
-                IA_APP,
-                "cargos",
-                "--type=array",
-                f"--value={json.dumps(sorted(teams.ROLES))}",
-            ),
-            self.suite.commands,
-        )
         # The log the install closes «IA»'s part with names the Model and that speech runs.
         self.assertIn(local_ai.READY.format(PIN["model"]), self.texts(install))
         self.assertTrue(self.browser.get("/api/state")[1]["ai"]["chosen"])
@@ -7337,7 +6296,7 @@ class LocalAI(UpgradeTest):
             },
         )
         self.assertEqual(self.suite.speech, {"memory_gib": local_ai.SPEECH_CAP_GIB})
-        self.assertEqual(self.suite.derives, [(PIN["model"], 6)])
+        self.assertEqual(self.handed()[-1]["cpus"], 6)
         self.assertEqual(
             self.suite.apps["integration_openai"]["default_completion_model_id"],
             threaded(PIN["model"]),
@@ -7353,21 +6312,7 @@ class LocalAI(UpgradeTest):
             (SPEECH, "running"),
             {(c["id"], c["state"]) for c in self.suite.containers()},
         )
-        # The connector's speech address, its audio-to-text provider's own, and the model's name.
-        self.assertEqual(
-            self.suite.apps["integration_openai"],
-            {
-                "enabled": "yes",
-                "url": "http://nextcloud-aio-ollama:11434/v1",
-                "default_completion_model_id": threaded(PIN["model"]),
-                "chat_endpoint_enabled": "1",
-                "request_timeout": "900",
-                "max_tokens": "1000",
-                "llm_extra_params": '{"reasoning_effort": "none"}',
-                "stt_url": f"http://{SPEECH}:8000/v1",
-                "default_stt_model_id": local_ai.SPEECH_MODEL,
-            },
-        )
+        self.assertEqual(self.connector_model(), threaded(PIN["model"]))
 
     def test_below_the_speech_models_floor_it_is_skipped_with_the_reason_and_the_connector_has_no_speech_address(
         self,
@@ -7376,19 +6321,8 @@ class LocalAI(UpgradeTest):
         self.assertEqual(self.steps(install)["IA"], ("green", None))
         self.assertFalse(self.suite.speech)
         self.assertNotIn(SPEECH, {c["id"] for c in self.suite.containers()})
-        # The AI still works: Ollama and the connector are on, without the speech address.
-        self.assertEqual(
-            self.suite.apps["integration_openai"],
-            {
-                "enabled": "yes",
-                "url": "http://nextcloud-aio-ollama:11434/v1",
-                "default_completion_model_id": threaded(PIN["model"]),
-                "chat_endpoint_enabled": "1",
-                "request_timeout": "900",
-                "max_tokens": "1000",
-                "llm_extra_params": '{"reasoning_effort": "none"}',
-            },
-        )
+        # The AI still works: Ollama and the connector are on.
+        self.assertEqual(self.connector_model(), threaded(PIN["model"]))
         self.assertIn(
             local_ai.NO_SPEECH.format(
                 local_ai.SPEECH_MEMORY_GIB - 1, local_ai.SPEECH_MEMORY_GIB
@@ -7405,11 +6339,8 @@ class LocalAI(UpgradeTest):
         }
 
     def assertReads(self):
-        """Both of the reader's containers run and «IA» holds the address of the one that answers."""
+        """Both of the reader's containers run."""
         self.assertEqual(self.reader(), {READER: "running", READER_PARSER: "running"})
-        self.assertEqual(
-            self.suite.apps[IA_APP]["reader_url"], f"http://{READER}:8000/"
-        )
 
     def test_the_reader_runs_wherever_ia_does_and_leaves_with_it(self):
         self.on(memory_gib=local_ai.MINIMUM_SERVER_GIB)
@@ -7514,7 +6445,7 @@ class LocalAI(UpgradeTest):
         self,
     ):
         self.on(memory_gib=16)
-        cargos = self.suite.apps[IA_APP]["cargos"]
+        held = self.suite.apps[IA_APP]["engine_url"]
         status, body = self.browser.request("POST", "/api/ai", {"on": False})
         self.assertEqual((status, body["ai"]["chosen"]), (200, False), body)
         install = self.until("done")
@@ -7522,7 +6453,8 @@ class LocalAI(UpgradeTest):
         self.assertEqual(self.suite.apps["integration_openai"]["enabled"], "no")
         # The app is disabled, its data kept.
         self.assertEqual(self.suite.apps[IA_APP]["enabled"], "no")
-        self.assertEqual(self.suite.apps[IA_APP]["cargos"], cargos)
+        self.assertEqual(self.suite.apps[IA_APP]["engine_url"], held)
+        self.assertEqual(self.suite.apps["aps_suite"]["ia"], "")
         self.assertIsNone(self.suite.ollama)
         self.assertFalse(self.suite.speech)
         listed = {c["id"] for c in self.suite.containers()}
@@ -7537,72 +6469,6 @@ class LocalAI(UpgradeTest):
             "the model in the kept volume was pulled again",
         )
         self.assertTrue(self.suite.speech)
-
-    def test_an_upgrade_runs_it_again_idempotently_and_keeps_the_pins_the_settings_and_the_cargo_list(
-        self,
-    ):
-        self.suite.found_gpu = amd(4)
-        self.on(memory_gib=12)
-        before = len(self.suite.commands)
-        install = self.closed_and_upgraded()
-        self.assertEqual(self.steps(install)["IA"], ("green", None))
-        self.assertNotIn(
-            ("app:enable", "integration_openai"),
-            self.suite.commands[before:],
-            "the upgrade enabled the connector Nextcloud kept enabled again",
-        )
-        self.assertNotIn(
-            ("app:enable", IA_APP),
-            self.suite.commands[before:],
-            "an upgrade leaves «IA», already enabled, as it is",
-        )
-        self.assertEqual(
-            self.suite.ollama,
-            {
-                "gpu": "amd",
-                "memory_gib": 12 - bootstrap_floors()["memory_gib"],
-                "loaded": 1,
-            },
-        )
-        self.assertReads()
-        self.assertEqual(
-            (self.suite.pulled[PIN["model"]], self.suite.pulls),
-            (PIN["digest"], [PIN["model"]]),
-        )
-        self.assertIn(
-            threaded(PIN["model"]),
-            self.suite.pulled,
-            "the upgrade rebuilt the model with this server's CPUs as its thread count",
-        )
-        self.assertEqual(
-            (
-                self.suite.apps["integration_openai"]["default_completion_model_id"],
-                self.suite.apps["integration_openai"]["request_timeout"],
-                self.suite.apps[IA_APP]["cargos"],
-            ),
-            (threaded(PIN["model"]), "900", sorted(teams.ROLES)),
-        )
-        # The upgrade applies the Speech model's rule again: skipped below its floor, with the reason.
-        self.assertFalse(self.suite.speech)
-        self.assertIn(
-            local_ai.NO_SPEECH.format(12, local_ai.SPEECH_MEMORY_GIB),
-            self.texts(install),
-        )
-        # The row is the record: the choice the operator made is the wizard's state, which the upgrade keeps.
-        self.assertTrue(self.browser.get("/api/state")[1]["ai"]["chosen"])
-
-    def test_an_upgrade_runs_the_speech_model_again_under_the_same_rule(self):
-        self.on(memory_gib=16)
-        install = self.closed_and_upgraded()
-        self.assertEqual(self.steps(install)["IA"], ("green", None))
-        self.assertTrue(self.suite.speech)
-        self.assertIn(
-            (SPEECH, "running"),
-            {(c["id"], c["state"]) for c in self.suite.containers()},
-        )
-        self.assertEqual(
-            self.suite.apps["integration_openai"]["stt_url"], f"http://{SPEECH}:8000/v1"
-        )
 
     def test_the_end_of_install_check_finds_the_speech_model_stopped_and_reintentar_starts_it_again(
         self,
@@ -7650,144 +6516,6 @@ class LocalAI(UpgradeTest):
         self.until("done")
         self.assertFalse(self.suite.speech)
 
-    def test_an_upgrade_at_the_minimum_installs_ia_from_a_v1_1_0_server_and_records_the_choice(
-        self,
-    ):
-        """A v1.1.0 server with the AI on, at «IA»'s minimum server, as run.sh's upgrade path installs it: the
-        upgrade's step installs «IA»'s app — at its App release, with the connector's tuning and the Cargo list —
-        under the choice the wizard's state already holds: v1.1.0 offered no row to tick, and the row the upgrade
-        runs with is the operator's own, so every installed app stays a default or a chosen one."""
-        self.suite.found_gpu = amd(4)
-        self.on(memory_gib=local_ai.MINIMUM_SERVER_GIB)
-        self.assertEqual(self.close()[0], 200)
-        self.stop()
-        # v1.1.0 left the server with the AI on and none of what this release's «IA» adds — the app, the tuning,
-        # the Cargo list were not there to keep — so the fake suite is set to what v1.1.0 left, as the ruling's
-        # server stands at the upgrade, this time at the minimum.
-        del self.suite.apps[local_ai.IA]
-        for key in ("request_timeout", "max_tokens", "llm_extra_params"):
-            self.suite.apps[local_ai.APP].pop(key)
-        self.assertEqual(self.upgrade(), 0)
-        self.start()
-        self.browser = self.operator()
-        install = self.until("done")
-        self.assertEqual(self.steps(install)["IA"], ("green", None))
-        self.assertIn(IA_APP, self.enabled())
-        self.assertEqual(
-            self.suite.apps[local_ai.APP],
-            {
-                "enabled": "yes",
-                "url": "http://nextcloud-aio-ollama:11434/v1",
-                "default_completion_model_id": threaded(PIN["model"]),
-                "chat_endpoint_enabled": "1",
-                "request_timeout": "900",
-                "max_tokens": "1000",
-                "llm_extra_params": '{"reasoning_effort": "none"}',
-            },
-        )
-        self.assertEqual(self.suite.apps[IA_APP]["cargos"], sorted(teams.ROLES))
-        # The row is the record: the choice the operator made is the wizard's state, which the upgrade keeps.
-        self.assertTrue(self.browser.get("/api/state")[1]["ai"]["chosen"])
-
-    def test_an_upgrade_below_the_minimum_server_keeps_the_engine_as_v1_1_0_left_it_and_says_why(
-        self,
-    ):
-        """The owner's ruling of 2026-11-19: a server v1.1.0 left with the AI on, below the minimum server «IA»
-        needs, keeps the engine through the upgrade exactly as v1.1.0 ran it — the suite's own floor and cap, the
-        pinned model, the connector — installs no «IA» piece, and the summary the operator reads says why, naming
-        the minimum."""
-        self.suite.found_gpu = amd(4)
-        self.on(memory_gib=local_ai.MINIMUM_SERVER_GIB)
-        self.assertEqual(self.close()[0], 200)
-        self.stop()
-        # v1.1.0 left the server with the AI on and none of what this release's «IA» adds — the app, the tuning,
-        # the Cargo list were not there to keep — so the fake suite is set to what v1.1.0 left, and the memory cut
-        # below the minimum, as the ruling's server stands at the upgrade.
-        del self.suite.apps[local_ai.IA]
-        for key in ("request_timeout", "max_tokens", "llm_extra_params"):
-            self.suite.apps[local_ai.APP].pop(key)
-        self.suite.machine.update(memory_gib=10)
-        # A GPU that holds the biggest Model changes nothing below the minimum: E2B stays.
-        self.suite.found_gpu = nvidia(24)
-        self.assertEqual(self.upgrade(), 0)
-        self.start()
-        self.browser = self.operator()
-        install = self.until("done")
-        self.assertEqual(self.steps(install)["IA"], ("green", None))
-        self.assertEqual(
-            self.suite.ollama,
-            {
-                "gpu": "nvidia",
-                "memory_gib": 10 - bootstrap_floors()["memory_gib"],
-                "loaded": 1,
-            },
-        )
-        self.assertEqual(
-            (self.suite.pulled[PIN["model"]], self.suite.pulls),
-            (PIN["digest"], [PIN["model"]]),
-        )
-        self.assertEqual(
-            self.suite.apps["integration_openai"],
-            {
-                "enabled": "yes",
-                "url": "http://nextcloud-aio-ollama:11434/v1",
-                "default_completion_model_id": PIN["model"],
-                "chat_endpoint_enabled": "1",
-            },
-        )
-        self.assertNotIn("ia", self.suite.apps)
-        # The row stays ticked — the engine the upgrade kept is the previous release's — while the app is not
-        # installed: the v1.1.0-keep is the one state where the choice is on without the app.
-        self.assertTrue(self.browser.get("/api/state")[1]["ai"]["chosen"])
-        note = (
-            "El servidor tiene 10 GiB de memoria y «IA» necesita al menos 12 GiB: la actualización mantiene el motor "
-            "tal como la versión anterior lo dejó y no instala la aplicación «IA»."
-        )
-        self.assertEqual(self.browser.get("/api/state")[1]["ai"]["note"], note)
-        self.assertIn(note, self.texts(install))
-
-    def test_an_upgrade_below_the_suite_s_own_floor_refuses_as_v1_1_0_did_and_shows_no_note(
-        self,
-    ):
-        """A v1.1.0 server whose memory was cut to the suite's own floor after the AI went green: the upgrade's
-        step refuses there, as v1.1.0's own refusal below its floor, with the step's below-minimum reason, and the
-        summary under the choice carries no note, for the owner's ruling covers servers between the floor and the
-        minimum alone."""
-        floor = bootstrap_floors()["memory_gib"]
-        self.suite.found_gpu = amd(4)
-        self.on(memory_gib=local_ai.MINIMUM_SERVER_GIB)
-        self.assertEqual(self.close()[0], 200)
-        self.stop()
-        self.suite.machine.update(memory_gib=floor)
-        self.assertEqual(self.upgrade(), 0)
-        self.start()
-        self.browser = self.operator()
-        status, reason = self.steps(self.until("failed"))["IA"]
-        self.assertEqual(status, "failed")
-        self.assertEqual(reason, local_ai.BELOW_MINIMUM)
-        self.assertNotIn("note", self.browser.get("/api/state")[1]["ai"])
-
-    def test_an_upgrade_of_a_server_that_left_the_ai_off_installs_no_ai_piece(self):
-        """A v1.1.0 server with the AI off, below the minimum or above it, gets no AI piece from the upgrade: no
-        container, no volume, no model pull, no connector, no «IA»."""
-        self.claim()
-        self.install()
-        self.until("done")
-        self.assertEqual(self.close()[0], 200)
-        self.stop()
-        self.assertEqual(self.upgrade(), 0)
-        self.start()
-        self.browser = self.operator()
-        install = self.until("done")
-        self.assertEqual(self.steps(install)["IA"], ("green", None))
-        self.assertEqual(
-            (self.suite.ollama, self.suite.pulls, self.suite.volumes), (None, [], set())
-        )
-        self.assertNotIn("ia", self.suite.apps)
-        self.assertNotEqual(
-            self.suite.apps.get("integration_openai", {}).get("enabled"), "yes"
-        )
-
     def test_a_tag_the_registry_moved_off_the_pinned_digest_is_refused_and_no_provider_points_at_it(
         self,
     ):
@@ -7832,10 +6560,10 @@ class LocalAI(UpgradeTest):
         self.install()
         self.assertEqual(self.steps(self.until("done"))["IA"], ("green", None))
 
-    def test_ia_without_its_app_in_the_image_names_it_in_red_and_sets_no_cargo_list(
+    def test_ia_without_its_app_in_the_image_names_it_in_red_and_hands_no_choice_over(
         self,
     ):
-        """A server whose image lacks «IA»'s app: the step names it in red and writes no Cargo list, while the connector
+        """A server whose image lacks «IA»'s app: the step names it in red and hands no choice over, while the engine
         and the Model answer."""
         self.suite.store.discard(local_ai.IA)
         self.suite.machine.update(memory_gib=16)
@@ -7850,12 +6578,12 @@ class LocalAI(UpgradeTest):
             {(c["id"], c["state"]) for c in self.suite.containers()},
         )
         self.assertEqual(self.suite.apps["integration_openai"]["enabled"], "yes")
-        self.assertNotIn("cargos", self.suite.apps.get(IA_APP, {}))
+        self.assertEqual(self.handed(), [])
 
     def test_the_install_gives_ia_its_teams_and_the_cargos_that_manage_dirección_and_subdirección(
         self,
     ):
-        """«IA»'s app config lists each declared team with its folder and jefatura, plus Dirección and Subdirección
+        """The choice handed over lists each declared team with its folder and jefatura, plus Dirección and Subdirección
         once each as equipos, and the two cargo groups that manage them."""
         self.claim()
         self.browser.request(
@@ -7889,14 +6617,14 @@ class LocalAI(UpgradeTest):
             ),
         ]
         self.assertEqual(
-            self.suite.apps[IA_APP]["escriba_teams"],
+            self.handed()[-1]["escriba_teams"],
             [
                 dict(zip(("id", "kind", "name", "folder", "jefatura"), row))
                 for row in listed
             ],
         )
         self.assertEqual(
-            self.suite.apps[IA_APP]["escriba_managers"],
+            self.handed()[-1]["escriba_managers"],
             ["role-director-cesfam", "role-subdirector-jefe-tecnico"],
         )
 
@@ -7904,7 +6632,7 @@ class LocalAI(UpgradeTest):
         """The commands that delegated «IA»'s administration, in the order the suite ran them."""
         return [c for c in self.suite.commands if c[0] == "admin-delegation:add"]
 
-    def test_the_jefaturas_administer_ia_once_after_an_install_a_rerun_and_an_upgrade(
+    def test_the_jefaturas_administer_ia_once_after_an_install_and_a_rerun(
         self,
     ):
         self.suite.machine.update(memory_gib=16)
@@ -7921,19 +6649,6 @@ class LocalAI(UpgradeTest):
         self.suite.down = set()
         self.install()
         self.until("done")
-        self.assertEqual(self.delegations(), once)
-        # «Listo» closes once its sheet was downloaded (#411)
-        self.browser.request("POST", "/api/sheet", {})
-        self.assertEqual(self.browser.request("POST", "/api/close", {})[0], 200)
-        self.stop()
-        checked = len(self.suite.commands)
-        self.assertEqual(self.upgrade(), 0)
-        self.start()  # the Provisionador resumes the install by itself
-        self.browser = self.operator()
-        self.until("done")
-        self.assertIn(
-            ("admin-delegation:show", "--output=json"), self.suite.commands[checked:]
-        )
         self.assertEqual(self.delegations(), once)
 
     def test_a_missing_delegation_turns_the_check_red_and_reintentar_gives_it_again(
@@ -7958,54 +6673,6 @@ class LocalAI(UpgradeTest):
             self.suite.delegated,
             {local_ai.ADMINISTRATION: ["informatica", "cat-jefaturas"]},
         )
-
-    def test_a_teams_list_out_of_step_turns_the_check_red_and_reintentar_writes_it_again(
-        self,
-    ):
-        """The end-of-install check holds each key of «IA»'s app config in step, like the Cargo list."""
-        self.suite.machine.update(memory_gib=16)
-        self.claim()
-        self.suite.down = {"address"}  # another step stops the install
-        self.browser.request(
-            "POST", "/api/teams", {"sectors": ["Norte"], "programs": [], "unidades": []}
-        )
-        self.browser.request("POST", "/api/ai", {"on": True})
-        self.install()
-        self.assertEqual(self.steps(self.until("failed"))["IA"], ("green", None))
-        keys = ("escriba_teams", "escriba_managers", "gpu_vendor")
-        right = {key: self.suite.apps[IA_APP][key] for key in keys}
-        for key in keys:
-            self.suite.apps[IA_APP][key] = []
-        self.suite.down = set()
-        self.install()
-        status, reason = self.steps(self.until("failed"))["IA"]
-        self.assertEqual(status, "failed")
-        for key in keys:
-            self.assertIn(f"{IA_APP}.{key}", reason)
-        self.install()
-        self.until("done")
-        self.assertEqual({key: self.suite.apps[IA_APP][key] for key in keys}, right)
-
-    def test_a_cargo_list_out_of_step_turns_the_check_red_and_reintentar_writes_it_again(
-        self,
-    ):
-        """The end-of-install check holds the Cargo list in step with the suite's Cargo groups, and a rerun writes it
-        again."""
-        self.suite.machine.update(memory_gib=16)
-        self.claim()
-        self.suite.down = {"address"}  # another step stops the install
-        self.browser.request("POST", "/api/ai", {"on": True})
-        self.install()
-        self.assertEqual(self.steps(self.until("failed"))["IA"], ("green", None))
-        self.suite.apps[IA_APP]["cargos"] = ["role-ajena"]
-        self.suite.down = set()
-        self.install()
-        status, reason = self.steps(self.until("failed"))["IA"]
-        self.assertEqual(status, "failed")
-        self.assertIn(f"{IA_APP}.{'cargos'}", reason)
-        self.install()
-        self.until("done")
-        self.assertEqual(self.suite.apps[IA_APP]["cargos"], sorted(teams.ROLES))
 
     def test_a_choice_that_is_not_on_or_off_or_one_made_while_installing_is_refused_and_changes_nothing(
         self,
@@ -8389,7 +7056,7 @@ class CustomMenu(InstallTest):
 
 class Search(InstallTest):
     """Full-text search as AIO sets it up with its switch: the suite app builds the search index in its steps, which the
-    install runs, and the files provider is the Suite manifest's fork in place of AIO's store copy. When AIO turned its
+    install runs, and the files provider is the pin file's fork in place of AIO's store copy. When AIO turned its
     app off, the step fails saying so and every other step goes on."""
 
     def test_instalar_builds_the_index_with_the_files_provider_on(
@@ -8629,6 +7296,20 @@ class RecoverySheet(InstallTest):
                 FakeSuite.BACKUP_PASSWORD,
                 (self.state / kept).read_text(encoding="utf-8"),
             )
+
+    def test_listo_and_the_sheet_name_the_port_the_calls_use(self):
+        ports.FILE.write_text("calls=3481\n", encoding="utf-8")
+        self.listed()
+        self.assertEqual(self.browser.get("/api/state")[1]["calls"], 3481)
+        self.assertEqual(
+            recovery.fields(self.sheet())["Puerto de las videollamadas"],
+            "3481 (TCP y UDP)",
+        )
+
+    def test_a_server_that_chose_no_ports_names_none(self):
+        self.listed()
+        self.assertIsNone(self.browser.get("/api/state")[1]["calls"])
+        self.assertNotIn("Puerto de las videollamadas", self.sheet())
 
     def test_the_sheet_names_the_backup_disk(self):
         self.listed({"disk": "copias"}, [disk("copias", model="Disco <A & B>")])
@@ -8973,7 +7654,7 @@ class RestoreACopy(WizardTest):
         self.assertEqual(self.suite.claims, [])
 
 
-class RestoreTest(UpgradeTest):
+class RestoreTest(ClosedTest):
     """The wizard of a new server, with a system disk, a data disk and the disk with the copies of one that is lost."""
 
     KEY = "clave-inventada-de-las-copias"
@@ -9333,8 +8014,7 @@ class RestoreOntoThisServer(RestoreTest):
     def test_the_pause_and_the_hour_are_the_copy_s_and_a_copy_without_them_is_told(
         self,
     ):
-        """With the pause or without it, the daily backup is on. Later what the administrator chose here stays, and an
-        upgrade that finds no daily backup begins one as at an install, not as the copy had it."""
+        """With the pause or without it, the daily backup is on."""
         for night, held, told in (
             ({"time": "18:30", "updates": False}, ("18:30", False), False),
             ({"time": "18:30", "updates": True}, ("18:30", True), False),
@@ -9353,24 +8033,6 @@ class RestoreOntoThisServer(RestoreTest):
                 )
                 self.assertEqual(notice is not None, told)
                 self.assertIn("a las 06:00 UTC" if told else "", notice or "")
-                self.assertEqual(self.close()[0], 200)
-                self.suite.backup = (backup[0], "04:00")
-                self.suite.automatic_updates = not held[1]
-                self.upgrading()
-                self.assertIsNone(self.restore_now()["notice"])
-                self.until("done")
-                self.assertEqual(
-                    (self.suite.backup, self.suite.automatic_updates),
-                    ((backup[0], "04:00"), not held[1]),
-                )
-                self.assertEqual(self.close()[0], 200)
-                self.suite.backup = (backup[0], None)
-                self.suite.automatic_updates = None
-                self.upgraded()
-                self.assertEqual(
-                    (self.suite.backup, self.suite.automatic_updates),
-                    ((backup[0], "06:00"), True),
-                )
 
     def test_the_key_stays_out_of_the_state_the_journal_and_every_answer(self):
         said = io.StringIO()
@@ -9428,11 +8090,33 @@ class RestoreOntoThisServer(RestoreTest):
             self.assertNotIn(account["password"], listed)
             self.assertNotIn(f"Usuario: {user}\n", listed)
 
-        self.stop()
-        self.upgraded()
-        now = [self.suite.users, self.suite.sub_admins, self.suite.group_folders]
-        self.assertEqual(json.dumps(now, default=sorted, sort_keys=True), before)
-        self.assertIn("deck", self.enabled())
+    def test_the_directorate_the_copy_has_in_a_sector_or_unidad_stays_and_is_told(self):
+        """Somebody of the directorate whom an administrator put in a Team group in «Cuentas». A notice Nextcloud does
+        not take stops nothing."""
+        self.suite.found_disks.pop()
+        self.suite.found_disks.pop()
+        self.installed()
+        old, placed = self.suite, {"all-staff", "role-secretario-direccion"}
+        for group, told in ((None, 0), ("team-farmacia", 1), ("team-farmacia", None)):
+            with self.subTest(group=group, told=told):
+                for gid in placed | ({group} - {None}):
+                    old.groups[gid]["members"].add("rosa.diaz")
+                self.new_server(old)
+                if told is None:
+                    refuses = provisionador.Unreachable("no")
+                    self.enterContext(
+                        mock.patch.object(self.suite, "notify", side_effect=refuses)
+                    )
+                self.restored()
+                self.finish()
+                self.assertEqual(
+                    self.member_of("rosa.diaz"), placed | ({group} - {None})
+                )
+                self.assertEqual(len(self.suite.notified), told or 0)
+                for subject, message in self.suite.notified:
+                    self.assertIn("equipo directivo", subject)
+                    self.assertIn("rosa.diaz (Farmacia)", message)
+                    self.assertIn("«Cuentas»", message)
 
     def test_a_copy_that_names_no_teams_stops_before_any_is_changed(self):
         self.restored()
@@ -9615,157 +8299,6 @@ class LargeRegister(WizardTest):
     def test_a_search_answers_the_first_fifty_rows_and_the_total(self):
         status, body = self.operator().get("/api/establishments?type=PSR")
         self.assertEqual((status, body["total"], len(body["rows"])), (200, 60, 50))
-
-
-class FilesDiskUpgrade(UpgradeTest):
-    """An upgrade keeps the files where the install put them; a server installed before «Almacenamiento» existed, with
-    no storage choice stored, keeps them in AIO's own volume and its backup in the backup folder."""
-
-    def test_a_server_with_no_stored_choice_keeps_aios_own_volume_and_the_backup_folder(
-        self,
-    ):
-        self.installed()
-        with provisionador.State(self.state).change() as held:
-            held.pop("storage", None)
-        self.suite.found_disks.append(disk("data"))
-        self.upgraded()
-        self.assertEqual(
-            (self.suite.mounts, self.suite.files_in, self.suite.restarts), ([], None, 0)
-        )
-        self.assertEqual(self.suite.backup, ("/var/backups/aps-conecta", "06:00"))
-
-    def test_the_files_disk_and_aios_data_folder_are_kept_as_they_are(self):
-        self.suite.found_disks.append(disk("data"))
-        self.installed("data")
-        self.upgraded()
-        self.assertEqual(
-            (self.suite.mounts, self.suite.files_in, self.suite.restarts),
-            (
-                [("data", "/mnt/aps-conecta/data")],
-                "/mnt/aps-conecta/data/aps-conecta/archivos",
-                1,
-            ),
-        )
-
-    def test_a_files_disk_now_mounted_elsewhere_never_moves_aios_data_folder(self):
-        self.suite.found_disks.append(disk("data"))
-        self.installed("data")
-        self.suite.found_disks[-1]["mounted"] = (
-            "/srv/datos"  # an administrator mounted it there after «Listo»
-        )
-        self.assertEqual(self.upgrade(), 0)
-        self.start()
-        self.browser = self.operator()
-        install = self.until("failed")
-        reason = self.steps(install)["Almacenamiento"][1]
-        self.assertIn("/mnt/aps-conecta/data/aps-conecta/archivos", reason)
-        self.assertIn("Reintentar", reason)
-        self.assertEqual(
-            (self.suite.files_in, self.suite.restarts),
-            ("/mnt/aps-conecta/data/aps-conecta/archivos", 1),
-        )
-
-
-class BackupUpgrade(UpgradeTest):
-    """An upgrade keeps where AIO's nightly backup goes and its time, as AIO holds them now: after «Listo» an
-    administrator may have changed the destination on AIO's page and moved the ventana nocturna. The upgrade sets only
-    the success notification and the automatic updates: it neither tests nor mounts that destination, and AIO's
-    repository stays."""
-
-    SSH = "ssh://copias@nas.cesfam.local:2222/volume1/aio"
-
-    def changed_on_aios_page(self, destination):
-        """After «Listo», an administrator moved the backup on AIO's page and the ventana nocturna to 03:30 UTC, and
-        AIO's backup ran there once."""
-        self.suite.backup, self.suite.repository = (destination, "03:30"), destination
-
-    def test_a_destination_changed_on_aios_page_to_another_folder_is_kept_untested(
-        self,
-    ):
-        self.installed()
-        self.changed_on_aios_page("/mnt/usb/copias-aio")
-        self.suite.unwritable.add(
-            "/mnt/usb/copias-aio"
-        )  # its disk is not plugged in while the upgrade runs
-        self.upgraded()
-        self.assertEqual(
-            (self.suite.backup, self.suite.repository),
-            (("/mnt/usb/copias-aio", "03:30"), "/mnt/usb/copias-aio"),
-        )
-        self.assertNotIn("/mnt/usb/copias-aio", self.suite.tested)
-        self.assertIn(
-            "Copia de seguridad: sigue en /mnt/usb/copias-aio, donde AIO la guarda.",
-            self.texts(provisionador.State(self.state).read()["install"]),
-        )
-
-    def test_a_destination_changed_on_aios_page_to_another_computer_is_kept_untested(
-        self,
-    ):
-        self.installed()
-        self.changed_on_aios_page(self.SSH)
-        self.suite.remote_answer = (
-            "unreachable"  # the other computer is off while the upgrade runs
-        )
-        with mock.patch.object(self.suite, "back_up") as set_again:
-            self.upgraded()
-        set_again.assert_not_called()  # the computers AIO's backup knows stay too
-        self.assertEqual(
-            (self.suite.backup, self.suite.repository), ((self.SSH, "03:30"), self.SSH)
-        )
-        self.assertNotIn(self.SSH, self.suite.tested)
-
-    def test_a_backup_disk_replaced_on_aios_page_and_unplugged_no_longer_holds_up_the_upgrade(
-        self,
-    ):
-        self.suite.found_disks.append(disk("usb", usb=True))
-        self.installed(FakeSuite.SYSTEM_DISK["id"], {"disk": "usb"})
-        self.changed_on_aios_page("/srv/copias-aio")
-        self.suite.found_disks.pop()  # the install's backup disk, unplugged
-        self.upgraded()
-        self.assertEqual(
-            (self.suite.mounts, self.suite.backup),
-            ([("usb", "/mnt/aps-conecta/usb")], ("/srv/copias-aio", "03:30")),
-        )
-
-    def reopened(self):
-        """The upgrade, its Provisionador restarted and the operator's browser on the reopened wizard."""
-        self.assertEqual(self.upgrade(), 0)
-        self.start()
-        self.browser = self.operator()
-
-    def test_the_reopened_wizard_shows_aios_destination_and_leaves_it_to_aios_page(
-        self,
-    ):
-        self.suite.found_disks.append(
-            disk("usb", usb=True, mounted="/mnt/usb", at_boot=True)
-        )
-        self.installed(FakeSuite.SYSTEM_DISK["id"])
-        self.changed_on_aios_page("/mnt/usb/copias-aio")
-        self.reopened()
-        storage = self.browser.get("/api/storage")[1]
-        self.assertEqual(
-            (storage["backups"], storage["backups_locked"], storage["same_disk"]),
-            ({"kept": "/mnt/usb/copias-aio"}, True, False),
-        )
-        status, body = self.choose(backups={"folder": True})
-        self.assertEqual(status, 409, body)
-        self.assertIn("se cambia en «Administración de la suite»", body["error"])
-        self.until("done")
-        self.assertEqual(self.suite.backup, ("/mnt/usb/copias-aio", "03:30"))
-
-    def test_a_one_disk_server_s_kept_backup_still_warns_that_it_shares_the_files_disk(
-        self,
-    ):
-        self.installed()
-        with provisionador.State(self.state).change() as held:
-            held.pop("storage", None)  # installed before «Almacenamiento»
-        self.reopened()
-        storage = self.browser.get("/api/storage")[1]
-        self.assertEqual(
-            (storage["backups"], storage["same_disk"]),
-            ({"kept": "/var/backups/aps-conecta"}, True),
-        )
-        self.until("done")
 
 
 if __name__ == "__main__":

@@ -35,7 +35,7 @@ MISSING = (
 )
 WRONG = "La planilla del personal tiene errores. Corrígelos en «Equipos» y presiona «Reintentar»."
 CHANGED = "El personal cambió en «Equipos» después de aplicarse. Presiona «Reintentar» para aplicar los cambios."
-OWNED = True  # after «Listo» the Users page owns the people: an upgrade keeps this step green, never re-running it
+OWNED = True  # after «Listo» the Users page owns the people
 
 
 def groups(person):

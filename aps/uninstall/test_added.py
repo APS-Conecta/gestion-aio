@@ -5,6 +5,7 @@ over test_removal.py's fake server; and what takes the page's own packages once 
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -21,6 +22,7 @@ import run
 import test_delete
 import test_removal
 from stages import look_again, remove_added
+from test_removal import FOLDER
 
 STEP = "Quitar lo que agregó la instalación"
 DOCKER = "Docker <support@docker.com>"
@@ -98,7 +100,7 @@ class Added(test_removal.Removal):
 
     def last(self):
         """What packages.sh is left to purge, and the reports it is told of."""
-        file = self.dir / "last"
+        file = names.HALF_WAY / "last"
         lines = file.read_text(encoding="utf-8").splitlines() if file.exists() else []
         return (
             {line for line in lines if line[0] != "/"},
@@ -163,6 +165,36 @@ class EverythingGoes(Added, test_delete.Asked):
 class DockerGoes(Added):
     KEY_USED = "Otra lista de paquetes de este servidor la usa, así que se dejó."
 
+    def test_old_backups_and_what_was_kept_in_dockers_folder_are_not_lost(self):
+        docker = names.DOCKER_FOLDERS[0]
+        earlier = docker / "aps-conecta/conservado-2026-01-02-otro"
+        (earlier / "archivos").mkdir(parents=True)
+        self.repository(docker / "aps-conecta/copias", "[repository]")
+        # an image's own, which goes with the image
+        self.held["driver"] = "btrfs"
+        self.repository(docker / "btrfs/subvolumes/capa", "[repository]")
+        # one that Docker keeps, for it goes only once it is empty
+        volume = "nextcloud_aio_backupdir"
+        self.repository(docker / f"volumes/{volume}/_data", "[repository]")
+        self.held["volumes"][volume] = None
+        self.save()
+        rows = {
+            row["label"]: row["value"]
+            for row in self.person().get("/api/review")[1]["rows"]
+        }
+        self.assertIn(f"{docker}/aps-conecta/copias/borg", rows["Copias de seguridad"])
+        self.assertNotRegex(rows["Copias de seguridad"], "btrfs|volumes")
+        shutil.rmtree(docker / f"volumes/{volume}/_data/borg")
+        shutil.rmtree(docker / "btrfs")
+        report = self.removed()
+        kept = self.dir / "srv" / FOLDER / "copias-2/borg/config"
+        self.assertEqual(kept.read_text(), "[repository]")
+        self.assertTrue((earlier / "archivos").exists())
+        self.assertEqual([path.name for path in docker.iterdir()], ["aps-conecta"])
+        self.assertIn("- Docker: Quitado\n", report)
+        self.assertIn(f"- La carpeta {docker}: Se queda, porque guarda", report)
+        self.assertTrue(self.report()["clean"])
+
     def test_docker_goes_with_all_it_brought_and_the_page_keeps_what_it_runs_on(self):
         said, others = self.review()
         self.assertEqual(said, GOES)
@@ -181,7 +213,7 @@ class DockerGoes(Added):
         for line in (
             "- Docker: Quitado\n  Al reiniciar el servidor",
             f"- {OTHERS}: Quitados: iptables, libxtables12",
-            "Se quita al cerrarse la página: libqrencode4, netbase, openssl, python3, qrencode.",
+            "Se quita al cerrarse la página: el comando «aps-conecta», la copia de esta página, libqrencode4, netbase, openssl, python3, qrencode.",
         ):
             self.assertIn(line, report)
         reports = {
@@ -281,7 +313,7 @@ class DockerStays(Added):
         self.assertEqual(self.review()[1], None)
         self.assert_docker_stays("Se queda: no hay un registro de quién lo instaló.")
         self.assertEqual(self.there(), {"bash", *BROUGHT})
-        self.assertEqual(self.last(), (set(), set()))
+        self.assertEqual(self.last()[0], set())
 
     def test_somebody_put_another_in_its_place(self):
         del self.packages["packages"]["docker-ce"]
@@ -442,13 +474,15 @@ class Last(unittest.TestCase):
         listed="python3\n@HERE@/informe de Ana.txt\n",
         state="running",
         purge=0,
+        cut=False,
     ):
-        """What it said in the report, and whether apt purged."""
+        """What it said in the report, and whether apt purged. The command and the uninstall's memory go in any case."""
         with tempfile.TemporaryDirectory() as tmp:
             here = Path(tmp)
             (here / "bin").mkdir()
             for name, does in (
                 ("systemctl", f"echo {state}"),
+                ("dpkg", f"echo configured >> {tmp}/configured"),
                 (
                     "apt-get",
                     f'case "$*" in *" -s "*) printf "{simulated}" ;; *) touch {tmp}/purged; exit {purge} ;; esac',
@@ -458,29 +492,63 @@ class Last(unittest.TestCase):
                 (here / "bin" / name).chmod(0o755)
             report = here / "informe de Ana.txt"
             report.write_text("Listo\n", encoding="utf-8")
+            half_way, launcher = here / "half-way", here / "aps-conecta"
+            (here / "updates").mkdir()
+            if cut:
+                (here / "updates/0001").touch()
+            half_way.mkdir()
+            launcher.touch()
             if listed is not None:
-                (here / "last").write_text(listed.replace("@HERE@", tmp))
-            env = {"PATH": f"{tmp}/bin:{os.environ['PATH']}"}
-            script = ["bash", HERE / "packages.sh", "last", here / "last"]
-            r = subprocess.run(script, check=False, env=env, capture_output=True)
+                (half_way / "last").write_text(listed.replace("@HERE@", tmp))
+            script = (HERE / "packages.sh").read_text(encoding="utf-8")
+            for old, new in (
+                ("HALF_WAY=/var/lib/aps-uninstall\n", f"HALF_WAY={half_way}\n"),
+                (f"LAUNCHER={names.LAUNCHER}\n", f"LAUNCHER={launcher}\n"),
+                ("UNFINISHED=/var/lib/dpkg/updates ", f"UNFINISHED={here}/updates "),
+            ):
+                self.assertEqual(script.count(old), 1, old)
+                script = script.replace(old, new)
+            (half_way / "packages.sh").write_text(script, encoding="utf-8")
+            r = subprocess.run(
+                ["bash", half_way / "packages.sh", "last"],
+                check=False,
+                env={"PATH": f"{tmp}/bin:{os.environ['PATH']}"},
+                capture_output=True,
+            )
             self.assertEqual(r.returncode, 0, r.stderr)
+            stays = listed is None
+            self.assertEqual((half_way.exists(), launcher.exists()), (stays, stays))
+            self.assertFalse((here / "half-way.gone").exists())
+            self.assertEqual((here / "configured").exists(), cut)
             return report.read_text(encoding="utf-8"), (here / "purged").exists()
 
     STAYED = "Listo\n\nAl cerrarse la página no se pudieron quitar: python3. Se quedan en este servidor.\n"
+    GOES = r"Purg python3 [3.14]\n"
 
     def test_they_go(self):
-        self.assertEqual(self.last(r"Purg python3 [3.14]\n"), ("Listo\n", True))
+        self.assertEqual(self.last(self.GOES), ("Listo\n", True))
+
+    def test_without_packages_the_command_and_the_memory_go(self):
+        listed = "@HERE@/informe de Ana.txt\n"
+        self.assertEqual(self.last("", listed=listed), ("Listo\n", False))
+
+    def test_apt_goes_on_after_a_cut_that_left_dpkg_half_way(self):
+        self.assertEqual(self.last(self.GOES, cut=True), ("Listo\n", True))
+
+    def test_a_report_on_a_disk_that_is_away_keeps_nothing_else_from_going(self):
+        listed = "python3\n@HERE@/away/informe.txt\n"
+        said = self.last(self.GOES, listed=listed, purge=100)
+        self.assertEqual(said, ("Listo\n", True))
 
     def test_they_stay_when_apt_would_touch_another(self):
         for line in ("Purg nuevo [1]", "Remv nuevo [1]", "Inst nuevo (1)"):
             with self.subTest(line=line):
-                said = self.last(rf"Purg python3 [3.14]\n{line}\n")
+                said = self.last(rf"{self.GOES}{line}\n")
                 self.assertEqual(said, (self.STAYED, False))
 
     def test_they_stay_when_apt_fails_or_the_server_is_shutting_down(self):
-        gone = r"Purg python3 [3.14]\n"
-        self.assertEqual(self.last(gone, purge=100), (self.STAYED, True))
-        self.assertEqual(self.last(gone, state="stopping"), (self.STAYED, False))
+        self.assertEqual(self.last(self.GOES, purge=100), (self.STAYED, True))
+        self.assertEqual(self.last(self.GOES, state="stopping"), (self.STAYED, False))
 
     def test_a_page_that_ended_before_the_uninstall_did_takes_nothing(self):
         self.assertEqual(self.last("", listed=None), ("Listo\n", False))

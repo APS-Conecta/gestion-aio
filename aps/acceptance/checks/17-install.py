@@ -22,7 +22,7 @@ the suite's start as it runs. Meanwhile the operator goes back to «Equipos», w
 ticks a person who left and presses «Retirar», then confirms: the install applies the people as they were at «Instalar», so that person can still store a
 file in their own files, and stops with the people step red until «Reintentar» applies «Retirar» (48-retire checks the
 person). Then «Listo» shows the suite's address and is not finished, the wizard still open, until the operator downloads
-the Recovery sheet, which names the address, the backup folder and AIO's backup key and nothing else secret; 95-reboot
+the Recovery sheet, which names the address, the backup folder, AIO's backup key and the calls' port and nothing else secret; 95-reboot
 opens its backup with it. Then the wizard hands over the passwords file, the same as the
 root-only copy on the machine, with the administrator's first password, AIO's passphrase and the backup's encryption
 password AIO made (its own copy of it unchanged), and closes; the page then still tells, behind a resolver that drops
@@ -67,6 +67,7 @@ from browser import (
     people_workbook,
     provisionador_file,
     provisionador_state,
+    stored_ports,
     suite_name,
     upload_people,
     verified,
@@ -502,9 +503,10 @@ if named != {
     "Dirección de la suite": suite,
     "Carpeta": BACKUP_FOLDER,
     "Clave de las copias": backup_password,
+    "Puerto de las videollamadas": f"{stored_ports()['calls']} (TCP y UDP)",
 }:  # never printed: it holds the key
     sys.exit(
-        "the Recovery sheet does not name the suite's address, the backup folder and AIO's backup key"
+        "the Recovery sheet does not name the suite's address, the backup folder, AIO's backup key and the calls' port"
     )
 if passphrase in sheet or administrator in sheet:
     sys.exit(

@@ -774,13 +774,11 @@ class SuiteSeam(Seam):
                 "0001-timezone",
                 "0002-jobs",
                 "0003-menu",
-                "0004-office",
                 "0006-locale",
                 "0007-certificates",
                 "0009-establishment",
                 "0010-search",
                 SESSIONS_STEP,
-                "0014-startup-apps",
                 FOLDERS_STEP,
                 FARMACIA_STEP,
                 "0004-first",
@@ -947,6 +945,17 @@ class SuiteSeam(Seam):
         self.release("0006-office", sets="$s->app('eurooffice', 'sameTab', 'true')")
         self.assertEqual("false", self.eurooffice("sameTab"))
 
+    def test_an_office_key_its_app_stored_with_a_type_goes_back_to_the_suites_value(
+        self,
+    ):
+        """Euro-Office's own page stores each of its settings with a type, whichever the administrator changed."""
+        self.occ("aps_suite:steps")
+        self.occ("config:app:delete", "eurooffice", "sameTab")
+        self.occ("config:app:set", "eurooffice", "sameTab", "--type=boolean", "--value=false")  # fmt: skip
+        self.release()
+        self.assertEqual("true", self.eurooffice("sameTab"))
+        self.assertEqual("success", self.warning()[0])
+
     def test_an_untouched_office_key_moves_to_a_newer_step_value(self):
         self.occ("aps_suite:steps")
         self.release("0007-office", sets="$s->app('eurooffice', 'sameTab', 'moved')")
@@ -1039,9 +1048,8 @@ class SuiteSeam(Seam):
             )
             self.assertEqual(
                 [
-                    *sorted({**MOVED, "0007-certificates": {}}),
+                    *sorted({*MOVED, "0007-certificates"} - {"0004-office"}),
                     SESSIONS_STEP,
-                    "0014-startup-apps",
                     FOLDERS_STEP,
                     FARMACIA_STEP,
                     "0099-counted",
@@ -1088,6 +1096,8 @@ class SuiteSeam(Seam):
             self.assertIn(f"Repair warning: {failure}", upgrade)
         self.assertIn("El comando dijo", text)
         self.assertNotIn("El comando dijo", upgrade)
+        alone = self.occ("aps_suite:steps", "0000-occ", check=False).strip()
+        self.assertEqual("El paso «0000-occ» falló: Nextcloud no pudo completar «occ aps_suite:missing».", alone)  # fmt: skip
         self.assertNotIn("El comando dijo", self.log())
 
     def told(self, says, *options, env=None):
@@ -2290,6 +2300,11 @@ class PlacePage(BrowserSeam):
         entries = [json.loads(line) for line in log.splitlines()]
         return [(e["user"], e["message"]) for e in entries if text in e["message"]]
 
+    def in_santiago(self):
+        self.occ("config:system:set", "default_timezone", "--value=America/Santiago")
+        self.occ("config:system:set", "force_language", "--value=es")
+        self.occ("config:system:set", "force_locale", "--value=es_CL")
+
     def stand_in(self, **answer):
         self.aio_seen.clear()
         return aio_stand_in(
@@ -2980,11 +2995,11 @@ class WelcomeSeam(TeamFoldersSeam):
     @classmethod
     def setUpClass(cls):
         super().setUpClass()
-        aps, repos = SUITE.parent, ("APS-Conecta/IntraVox", "APS-Conecta/ia")
+        aps = SUITE.parent
         released = Path(cls.enterClassContext(tempfile.TemporaryDirectory()))
         pins = json.loads((aps / "pins.json").read_text())
         (released / "pins.json").write_text(
-            json.dumps({repo: pins[repo] for repo in repos})
+            json.dumps([app for app in pins if app["id"] in ("intravox", "ia")])
         )
         subprocess.run(
             [
@@ -3514,27 +3529,6 @@ class WelcomeSeam(TeamFoldersSeam):
         self.assertIn(some, self.pages())
         self.assertEqual(["Bienvenida"], self.headings("page-ayuda"))
 
-    def test_the_first_run_after_the_move_takes_back_the_installs_grants_alone(self):
-        """The Provisionador's record tells the grants an earlier release gave from an administrator's."""
-        self.as_v1_4_0()
-        self.grant("Intranet", teams.JEFATURAS, *teams.MANAGE)
-        self.grant("Intranet", "cat-clinicos", "read")
-        record = json.dumps(["admin", teams.STAFF, teams.JEFATURAS])
-        self.welcome(intranet_grants=record)
-        kept = {**INTRANET_GRANTS, "cat-clinicos": 1}
-        self.assertEqual(kept, self.grants()["Intranet"])
-        self.grant(
-            "Intranet", teams.JEFATURAS, "read"
-        )  # an administrator's, from here on
-        self.welcome(intranet_grants=record)
-        self.assertEqual({**kept, teams.JEFATURAS: 1}, self.grants()["Intranet"])
-
-    def test_a_server_whose_release_kept_no_record_ends_with_the_declared_grants(self):
-        self.as_v1_4_0()
-        self.grant("Intranet", teams.JEFATURAS, *teams.MANAGE)
-        self.welcome(intranet_grants="null")
-        self.assertEqual(INTRANET_GRANTS, self.grants()["Intranet"])
-
     def test_a_team_without_its_folder_is_named_and_gets_no_page(self):
         self.welcome()
         self.release()
@@ -3551,19 +3545,24 @@ class WelcomeSeam(TeamFoldersSeam):
         self,
     ):
         self.as_v1_4_0()
-        pages = f"data/__groupfolders/{self.folder_id('Intranet')}/files/es"
-        self.shell(f"chmod 500 {pages}")  # IntraVox cannot write «Inicio»
+        intranet = self.folder_id("Intranet")
+
+        def rights(mode):
+            """Nextcloud reads them from its cache, which a scan fills: `intravox:setup` leaves one running, and the site
+            command may come first. This one ends before the step runs, and waits while that one holds the lock."""
+            self.shell(f"chmod {mode} data/__groupfolders/{intranet}/files/es")
+            self.wait(lambda: self.occ("groupfolders:scan", intranet, check=False))
+
+        rights(500)  # IntraVox cannot write «Inicio»
         with self.assertRaises(subprocess.CalledProcessError):
             self.welcome()
-        # Nextcloud's words are the first when its cache knows that the folder cannot be written, else the second.
-        told = rf'{re.escape(WELCOME_FAILED)} El comando dijo: (No create permission for|Could not create) folder "\S*inicio"\.'
-        [failed] = json.loads(self.occ("config:app:get", APP, "failed"))
-        self.assertRegex(failed, f"^{told}$")
+        told = f'{WELCOME_FAILED} El comando dijo: No create permission for folder "inicio".'
+        self.assertEqual([told], json.loads(self.occ("config:app:get", APP, "failed")))
         self.update()
-        self.assertRegex(self.warning()[1], told)
-        self.shell(f"chmod 700 {pages}")
+        self.assertIn(told, self.warning()[1])
+        rights(700)
         self.update()
-        self.assertEqual("success", self.warning()[0])
+        self.assertEqual(("success", ""), self.warning())
 
     def test_an_upgrade_replaces_an_untouched_inicio_and_keeps_a_persons_page_and_menu_entry(
         self,
@@ -3714,9 +3713,7 @@ STORE_APP = (
 )
 OTHER_STORE_APP = "zapatos"
 NO_STORE = "La tienda de aplicaciones de Nextcloud no respondió, así que sus aplicaciones no se actualizaron."
-MANIFEST = (
-    "lib/apps.json"  # in the suite app: the Suite manifest, as the image carries it
-)
+PIN_FILE = "lib/pins.json"  # in the suite app, as the image carries it
 AGENDA_UPDATED = "«Agenda» se actualizó de la versión 1.0.0 a la versión 1.1.0."
 STARTUP_APPS = (
     "deck",
@@ -3817,8 +3814,8 @@ class StoreAppsSeam(Seam):
         self.release_apps()
 
     def release_apps(self, *apps):
-        """The Suite manifest of the release the server runs."""
-        (self.app / APP / MANIFEST).write_text(json.dumps(apps))
+        """The pin file of the release the server runs."""
+        (self.app / APP / PIN_FILE).write_text(json.dumps(apps))
 
     def offer(self, app, version, nextcloud=34):
         """The store's newest release of an app, signed for its id. Its list says it runs from Nextcloud 34 on, as a
@@ -4017,17 +4014,20 @@ class StoreAppsSeam(Seam):
         self.occ("app:enable", OTHER_STORE_APP)
         self.occ("app:disable", OTHER_STORE_APP)  # an administrator
         self.place_code("deck", "custom_apps")
+        self.place_code("notes", "custom_apps")
         self.offer(STORE_APP, "1.1.0")
         self.release_apps(
             {"id": OUR_APP, "name": "Propia", "source": "own"},
             {"id": STORE_APP, "name": "Agenda", "source": "store"},
             {"id": OTHER_STORE_APP, "name": "Zapatos", "source": "store"},
             {"id": "deck", "name": "Deck", "source": "own", "optional": True},
+            {"id": "notes", "name": "IA", "source": "own", "ai": True},
         )
         self.night()
         self.assertEqual(("1.1.0", "1.0.0"), self.versions())
         self.assertIsNone(self.version(OTHER_STORE_APP), "turned off")
         self.assertIsNone(self.version("deck"), "not chosen")
+        self.assertIsNone(self.version("notes"), "«IA»'s own step installs it")
         self.assertEqual(("success", ""), self.warning())
         self.assertEqual(1, self.texts_built(), "the browser gets the new texts")
         self.occ("app:disable", OUR_APP)
@@ -4108,34 +4108,6 @@ class StoreAppsSeam(Seam):
         )
         self.assertEqual(
             ("1.0.0", "1.1.0"), (self.version(OUR_APP), self.version(OTHER_STORE_APP))
-        )
-
-    def test_a_server_of_an_earlier_release_loses_aios_deck_notes_and_tasks_once(self):
-        for app in STARTUP_APPS:
-            self.place_code(app, "custom_apps")
-        self.occ("app:enable", "deck", "notes")
-        self.release("0003-newer")
-        self.hand_over(startup_apps="remove")
-        self.occ("aps_suite:steps")
-        self.assertEqual("", self.startup_apps())
-        self.place_code("deck", "custom_apps")
-        self.occ("app:enable", "deck")
-        self.occ("aps_suite:steps")
-        self.assertEqual("1.0.0", self.version("deck"), "an administrator's own stays")
-
-    def test_a_server_not_told_to_remove_deck_notes_and_tasks_keeps_them(self):
-        self.place_code("deck", "custom_apps")
-        self.occ("app:enable", "deck")
-        self.occ("aps_suite:steps")
-        self.assertEqual("1.0.0", self.version("deck"))
-        self.hand_over(startup_apps="remove")
-        self.occ("aps_suite:steps")
-        self.assertEqual("1.0.0", self.version("deck"), "the step ran before")
-
-    def startup_apps(self):
-        """The folders of AIO's startup apps the server holds."""
-        return self.sh(
-            f"cd custom_apps && ls -d {' '.join(STARTUP_APPS)} 2>/dev/null; true"
         )
 
     def test_a_restored_server_keeps_the_apps_its_copy_brought(self):
@@ -4348,11 +4320,6 @@ NO_COMPUTER = {
 class BackupSeam(PlacePage):
     """Where the backup goes, as AIO holds it, and the change to another destination, which AIO tests."""
 
-    def in_santiago(self):
-        self.occ("config:system:set", "default_timezone", "--value=America/Santiago")
-        self.occ("config:system:set", "force_language", "--value=es")
-        self.occ("config:system:set", "force_locale", "--value=es_CL")
-
     def test_the_destination_and_the_last_backup_are_told_in_the_centres_time(self):
         self.in_santiago()
         when = "26 de diciembre de 2026, 3:00"
@@ -4488,6 +4455,128 @@ class BackupSeam(PlacePage):
             with self.subTest(said), self.stand_in(last_backup=last):
                 self.open_place().get_by_text(said).wait_for()
         self.open_place().get_by_text("No se pudo leer dónde se guardan").wait_for()
+
+
+class UninstallSeam(PlacePage):
+    """«Desinstalar la suite»: the page tells how it is done on the server, and does nothing itself."""
+
+    NAME = "Desinstalar la suite"
+    # The browser gives a page its clipboard at an https address alone, as each centre's is and this container's is not,
+    # where Nextcloud puts one of its own.
+    CLIPBOARD = """Object.defineProperty(navigator, "clipboard", {value: {
+        writeText: async (text) => { if (%s) { throw new Error("refused") } window.copied = text },
+    }})"""
+
+    def open_steps(self, refuses="false"):
+        """The place, with a browser's clipboard that takes what it is given, or `refuses`, and the steps its last
+        section opens."""
+        page = self.open_place()
+        page.add_init_script(self.CLIPBOARD % refuses)
+        page.reload()
+        page.get_by_role("button", name=self.NAME).click()
+        steps = page.get_by_role("dialog", name=self.NAME)
+        steps.wait_for()
+        return page, steps
+
+    def test_the_last_section_shows_the_steps_and_copies_the_command_and_changes_nothing(
+        self,
+    ):
+        self.in_santiago()
+        with self.stand_in():
+            page, steps = self.open_steps()
+            sent = []
+            page.on("request", lambda request: sent.append(request))
+            for size in ({"width": 1280, "height": 900}, {"width": 390, "height": 844}):
+                with self.subTest(size["width"]):
+                    page.set_viewport_size(size)
+                    page.reload()
+                    page.get_by_text(NO_HISTORY).wait_for()
+                    titles = page.locator("#aps-suite h2").all_inner_texts()
+                    self.assertEqual(self.NAME, titles[-1])
+                    self.assert_fits(page)
+                    sent.clear()
+                    page.get_by_role("button", name=self.NAME).click()
+                    expect(steps.get_by_role("listitem")).to_contain_text(
+                        [
+                            "Avisa al personal.",
+                            "sudo aps-conecta desinstalar",
+                            "Abre el enlace que aparece.",
+                        ]
+                    )
+                    expect(steps).to_contain_text(
+                        "Última copia de seguridad: 26 de diciembre de 2026, 3:00, sin errores."
+                    )
+                    self.assert_fits(page)
+                    steps.get_by_role("button", name="Copiar el comando").click()
+                    steps.get_by_role("button", name="Comando copiado").wait_for()
+                    self.assertEqual(
+                        "sudo aps-conecta desinstalar", page.evaluate("window.copied")
+                    )
+                    steps.get_by_text("Cerrar", exact=True).click()
+                    expect(steps).to_have_count(0)
+                    asked = [
+                        (request.method, request.url.partition("/apps/")[2])
+                        for request in sent
+                        if "/apps/user_status/" not in request.url  # Nextcloud's own
+                    ]
+                    self.assertIn(("GET", "aps_suite/api/v1/backup"), asked)
+                    self.assertEqual({"GET"}, {method for method, _ in asked})
+            self.assertEqual([], self.changes())
+        self.assertEqual([], self.history())
+
+    def test_a_backup_that_failed_or_is_missing_or_cannot_be_read_is_told(self):
+        self.in_santiago()
+        for last, said in (
+            (
+                {"at": 1798264812, "failed": True},
+                "La última copia de seguridad falló. La última que resultó bien es del 26 de diciembre de 2026, 3:00.",
+            ),
+            (
+                {"at": None, "failed": True},
+                "La última copia de seguridad falló. Todavía no hay copias que hayan resultado bien.",
+            ),
+            ({"at": None, "failed": False}, "Todavía no hay copias de seguridad."),
+        ):
+            with self.subTest(said), self.stand_in(last_backup=last):
+                _page, steps = self.open_steps()
+                steps.get_by_text(said).wait_for()
+        _page, steps = self.open_steps()  # AIO does not answer
+        steps.get_by_text("No se pudo leer la última copia de seguridad.").wait_for()
+        expect(steps).to_contain_text("sudo aps-conecta desinstalar")
+
+    def test_a_late_answer_does_not_replace_the_last_openings(self):
+        self.in_santiago()
+        with self.stand_in():
+            page = self.open_place()
+            # «Copias de seguridad» asks the same route: its own request ends before one is held.
+            page.locator("#aps-suite").get_by_text("26 de diciembre de 2026").wait_for()
+            held = []
+            page.route("**/api/v1/backup", lambda route: held.append(route), times=1)
+            steps = page.get_by_role("dialog", name=self.NAME)
+            page.get_by_role("button", name=self.NAME).click()
+            steps.get_by_text("Cerrar", exact=True).click()
+            expect(steps).to_have_count(0)
+            page.get_by_role("button", name=self.NAME).click()
+            last = steps.get_by_text(
+                "Última copia de seguridad: 26 de diciembre de 2026, 3:00, sin errores."
+            )
+            last.wait_for()
+            # The first opening's request, answered now.
+            with page.expect_response("**/api/v1/backup"):
+                held[0].fulfill(status=500)
+            page.evaluate("new Promise(requestAnimationFrame)")
+            expect(last).to_be_visible()
+            expect(steps).not_to_contain_text(
+                "No se pudo leer la última copia de seguridad."
+            )
+
+    def test_a_browser_that_does_not_copy_leaves_the_command_to_the_person(self):
+        with self.stand_in():
+            _page, steps = self.open_steps(refuses="true")
+            copy = steps.get_by_role("button", name="Copiar el comando")
+            copy.click()
+            steps.get_by_text("El navegador no copió el comando.").wait_for()
+            expect(copy).to_be_visible()
 
 
 class SearchAndAddressSeam(Seam):

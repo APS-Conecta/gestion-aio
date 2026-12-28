@@ -39,6 +39,9 @@ PART = (
     "Una parte no se pudo eliminar. Revisa el registro con: journalctl -u aps-uninstall"
 )
 INSIDE = "{} tiene otro disco montado dentro, en {}."
+UNSEEN = "No se pudo revisar qué hay en {}."
+HOLDS = "Se queda, porque guarda lo que no se elimina: {}."
+REPOSITORY = b"[repository]"  # how the file `config` of a Borg repository starts
 
 
 class Stop(Exception):
@@ -50,7 +53,7 @@ class Stays(Exception):
 
 
 class Spared(Exception):
-    """Why a thing is left on purpose, as somebody else needs it, for the person."""
+    """Why a thing is left on purpose, for the person: somebody else needs it, or it holds what must not be lost."""
 
 
 def docker(*command, failed=SILENT, timeout=120):
@@ -147,12 +150,10 @@ def free_names(place, name):
     )
 
 
-def new_folder(place, name):
+def new_folder(folder):
     """A folder that was not there, which only root opens until all is in it."""
-    place.mkdir(mode=0o755, parents=True, exist_ok=True)
-    folder = next(free_names(place, name))
+    folder.parent.mkdir(mode=0o755, parents=True, exist_ok=True)
     folder.mkdir(mode=0o700)
-    return folder
 
 
 # --- What goes
@@ -170,6 +171,17 @@ def only(wanted, there):
 
 def containers():
     return only(names.CONTAINERS, listed("ps", "--all", "--format", "{{.Names}}"))
+
+
+def ids():
+    """The id of each of the server's containers, by its name: one that is made anew has another."""
+    shown = listed("ps", "--all", "--no-trunc", "--format", "{{.Names}} {{.ID}}")
+    return dict(line.split(" ", 1) for line in shown)
+
+
+def running():
+    """The suite's containers that run."""
+    return only(names.CONTAINERS, listed("ps", "--format", "{{.Names}}"))
 
 
 def volumes():
@@ -242,24 +254,101 @@ def folders():
     return [str(folder) for folder in names.FOLDERS if os.path.lexists(folder)]
 
 
+def kept_in(place):
+    """What earlier uninstalls kept in that folder, when it is one of theirs."""
+    if os.path.basename(place) not in (KEPT, KEPT_APART) or not os.path.isdir(place):
+        return []
+    held = (f"{place}/{name}" for name in sorted(os.listdir(place)))
+    return [one for one in held if Path(one).name.startswith(f"{SET_ASIDE}-")]
+
+
+def is_repository(folder):
+    if not os.path.isfile(f"{folder}/config"):  # a pipe would never answer
+        return False
+    try:
+        with open(f"{folder}/config", "rb") as config:
+            return config.read(len(REPOSITORY)) == REPOSITORY
+    except OSError as error:
+        return unseen(error)
+
+
+def unseen(error):
+    """Nobody may take for empty what cannot be read; what went meanwhile, as while the suite runs, is not there."""
+    if not isinstance(error, FileNotFoundError):
+        raise Stop(UNSEEN.format(error.filename)) from error
+
+
+def not_to_lose(folder, besides=()):
+    """What a folder that goes with all it holds may not take with it: the Borg repositories in it and what earlier
+    uninstalls kept. It looks neither into these, nor into what is `besides`, nor into another filesystem, which keeps
+    the folder here."""
+    repositories, kept, skipped = [], [], {*mounts(), *besides}
+    for path, inside, _ in os.walk(os.path.realpath(folder), onerror=unseen):
+        if is_repository(path):
+            repositories.append(path)
+            inside.clear()
+            continue
+        earlier = kept_in(path)
+        kept += earlier
+        skipped |= {*earlier}
+        inside[:] = [name for name in inside if f"{path}/{name}" not in skipped]
+    return sorted(repositories), sorted(kept)
+
+
+def clear(path, held):
+    """Removes what is there but for what is `held`, which stays with the folders above it."""
+    if path in held:
+        return
+    if any(within(one, path) for one in held):
+        for name in os.listdir(path):
+            clear(f"{path}/{name}", held)
+    elif os.path.isdir(path) and not os.path.islink(path):
+        shutil.rmtree(path)
+    else:
+        os.unlink(path)
+
+
 def remove_folder(path):
-    """A folder of the suite's with all it holds: never through a link, nor into another filesystem."""
+    """A folder of the suite's with all it holds but for what must not be lost: never through a link, nor into another
+    filesystem."""
     if path not in map(str, whole_folders()):
         raise ValueError(path)
     if os.path.islink(path):
         raise Stays(LINKED)
     if any(within(point, os.path.realpath(path)) for point in mounts()):
         raise Stays(MOUNTED)
-    shutil.rmtree(path)
+    repositories, kept = not_to_lose(path)
+    held = sorted([*repositories, *kept])
+    clear(os.path.realpath(path), held)
+    if held:
+        raise Spared(HOLDS.format(" y ".join(held)))
+
+
+def remove_own(folder):
+    """The uninstall's own folder (memory.py), beside the name that it has while an uninstall is half way."""
+    if folder.with_suffix("") != names.HALF_WAY or folder == names.HALF_WAY:
+        raise ValueError(folder)
+    if os.path.lexists(folder):
+        shutil.rmtree(folder)
 
 
 def remove_data(folder, marks):
     """The staff's files or a repository of the backups, a folder that the suite filled, known by one of its marks. They
     go last, so what a deletion that was cut leaves is still known. The folder of a volume or of a disk's own stays, empty;
-    the suite's folders over the others go once they are empty."""
+    the suite's folders over the others go once they are empty, those of one that is gone already too."""
     path = str(folder)
-    if not os.path.lexists(path):
+    if os.path.lexists(path) and not empty_data(folder, marks):
         return
+    above = list(folder.parents)[: 1 if folder.parent.name == KEPT else 2]
+    if above[-1].name == KEPT:
+        with contextlib.suppress(OSError):  # one with something else in it stays
+            for own in above:
+                own.rmdir()
+
+
+def empty_data(folder, marks):
+    """Whether the folder went too."""
+    path = str(folder)
     if os.path.realpath(path) != path:
         raise Stays(LINKED)
     points = mounts()
@@ -284,13 +373,9 @@ def remove_data(folder, marks):
     if failed:
         raise Stays(PART) from failed
     if folder.name == "_data" or path in points:
-        return
+        return False
     folder.rmdir()
-    above = list(folder.parents)[: 1 if folder.parent.name == KEPT else 2]
-    if above[-1].name == KEPT:
-        with contextlib.suppress(OSError):  # one with something else in it stays
-            for own in above:
-                own.rmdir()
+    return True
 
 
 def numbered(folder):
@@ -375,13 +460,7 @@ def connect_disks():
 
 def kept_before(disk):
     """Whether the disk holds what an earlier uninstall kept."""
-    places = (Path(disk.folder, name) for name in (KEPT, KEPT_APART))
-    return any(
-        one.name.startswith(f"{SET_ASIDE}-")
-        for place in places
-        if place.is_dir()
-        for one in place.iterdir()
-    )
+    return any(kept_in(f"{disk.folder}/{name}") for name in (KEPT, KEPT_APART))
 
 
 def release_disk(disk, name):

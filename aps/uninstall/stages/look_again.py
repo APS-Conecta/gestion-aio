@@ -30,6 +30,8 @@ def run(work):
         left.update(added.left(work))
     except suite.Unreachable:
         left[added.PACKAGES] = added.SILENT
+    # a folder that stays for what it holds is no failure
+    left = {thing: why for thing, why in left.items() if thing not in work.spared}
     work.left = delete.left(work) | release_disks.left(work)
     work.left |= {thing: work.stayed.get(thing, why) for thing, why in left.items()}
     work.report = notes.report(work)

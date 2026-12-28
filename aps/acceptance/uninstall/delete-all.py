@@ -7,10 +7,13 @@ uninstall kept is taken away first, as a centre would, and each disk gets a file
 folder of the runner that holds the suite's repository.
 
 The page offers no last backup, warns that nothing can be recovered, and waits for one «Eliminar» for each deletion and
-its own word. Then the machine, looked at from outside, is as it was before the suite, without Docker, and no staff file,
+its own word. The machine loses its power while the suite's containers are being removed (#653): nothing of the suite
+starts with it, nothing goes on by itself, and the same command ends the uninstall without asking anything again. Then
+the machine, looked at from outside, is as it was before the suite, without Docker, and no staff file,
 database, backup or key is left on any disk. The report is in root's home and says to take this server's key from the
-other computer, where the suite's repository is gone and the other file stays. The centre's name is free: it is claimed
-again, and the workflow's last step releases it. The machine boots, and each disk has its format and that file alone."""
+other computer, where the suite's repository is gone and the other file stays. The centre's name is free: a test build
+claims it again, and the workflow's last step releases it; a release only finds it free (centre.py). The machine boots,
+and each disk has its format and that file alone."""
 
 import os
 import subprocess
@@ -27,7 +30,7 @@ from suite import MOUNTS
 from uninstall_page import at_page, gone
 from wizard import SSH, data_disk
 
-from command import reboot
+from command import power_cut, reboot, run
 
 REMOVED_WITHIN = 30  # minutes for the uninstall to end
 OTHERS = "de-otro-programa.txt"  # the file that is not the suite's
@@ -35,6 +38,18 @@ NEIGHBOUR = f"{Path(SSH['folder']).parent}/{OTHERS}"
 TEXT = "No es de la suite.\n"
 FORMATS = "sudo blkid --cache-file /dev/null --output export /dev/disk/by-uuid/{} | grep -E '^(UUID|TYPE)=' | sort"
 REPORTS = "/root/aps-conecta"
+MASTER = "nextcloud-aio-mastercontainer"  # the first container that goes
+# The uninstall held still once that one is gone, so that the power goes while the others are there.
+HOLD = (
+    f"timeout 1800 sh -c 'while sudo docker container inspect {MASTER} > /dev/null 2>&1; do sleep 0.1; done' "
+    "&& sudo systemctl kill --signal STOP aps-uninstall "
+    # what Docker was doing ends
+    '&& timeout 60 sh -c \'until left=$(sudo docker ps --all --quiet --filter status=removing) && [ -z "$left" ]; '
+    "do sleep 0.5; done'"
+)
+OF_THE_SUITE = (
+    "sudo docker ps {} --filter name=^nextcloud-aio- --format '{{{{.Names}}}}'"
+)
 evidence = Path(os.environ["EVIDENCE"])
 
 
@@ -79,6 +94,23 @@ with at_page() as page:
     page.fill("#delete-backups input", "Eliminar")
     page.screenshot(path=evidence / "revisar.png", full_page=True)
     button.click()
+    machine(HOLD)
+cut = machine(OF_THE_SUITE.format("--all")).split()
+if not cut or MASTER in cut:
+    sys.exit(
+        f"the power would not go while the containers are removed: {cut} are there"
+    )
+power_cut()
+if up := machine(OF_THE_SUITE.format("")).split():
+    sys.exit(f"after the power cut the half removed suite started {up}")
+# one more may be back: its removal had not been written yet
+if not {*cut} <= {*machine(OF_THE_SUITE.format("--all")).split()}:
+    sys.exit("after the power cut the uninstall went on before anybody asked")
+if run("systemctl is-active aps-uninstall")[0] == 0:
+    sys.exit("after the power cut the page opened by itself")
+print(f"the power went with {cut} still there")
+
+with at_page() as page:
     page.get_by_role("heading", name="Listo", exact=True).wait_for(
         timeout=REMOVED_WITHIN * 60_000
     )

@@ -7,6 +7,7 @@ Nothing here runs on the host: `docker`, `curl`, `systemctl` and `systemd-run` a
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -21,12 +22,15 @@ HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[1]
 sys.path[:0] = [str(HERE), str(HERE.parent / "provisionador")]
 import before
+import names
+import ports
 import suite
 from test_provisionador import Browser, Link
 
 import uninstall
 
 NAME = "cesfam-los-aromos.gestion.apsconecta.cl"
+LATER = "Vuelve a intentarlo cuando termine."
 WORKING = """nextcloud-aio-mastercontainer running Up 3 days (healthy)
 nextcloud-aio-database running Up 3 days (healthy)
 nextcloud-aio-nextcloud running Up 3 days (healthy)
@@ -47,6 +51,8 @@ esac""",
   *) cat "$HERE/names" ;;
 esac""",
     "systemctl": '[ -f "$HERE/active" ] && echo active',
+    # in the mastercontainer: its cron runs, and the night's script while `night` is there
+    "pgrep": '[[ "$*" != *-O* && ( "$*" == *ron.sh* || -f "$HERE/night" ) ]]',
 }
 
 
@@ -103,6 +109,11 @@ class PageTest(unittest.TestCase):
             mock.patch.object(before, "DOCKER_VOLUMES", self.dir / "none"),
             mock.patch.object(before, "datetime", Noon),
             mock.patch.object(suite, "CREDENTIAL", self.dir / "claim.json"),
+            mock.patch.multiple(
+                names,
+                HALF_WAY=self.dir / "half-way",
+                LAUNCHER=self.dir / "sbin/aps-conecta",
+            ),
         ):
             patch.start()
             self.addCleanup(patch.stop)
@@ -296,7 +307,7 @@ class Before(PageTest):
         self.assertFalse(broken)
         self.assertEqual(
             rows["Tareas en curso"],
-            ("Hay una", "warn", "Hay otra tarea en curso: la reparación."),
+            ("Hay una", "warn", f"Hay otra tarea en curso: la reparación. {LATER}"),
         )
         self.assertEqual(rows["La suite"][1], "warn")
 
@@ -307,7 +318,10 @@ class Before(PageTest):
 
     def test_the_other_tasks(self):
         self.write("volume/data/daily_backup_running", "")
+        self.write("night", "")
         self.assertIn("nocturnas", self.facts()[0]["Tareas en curso"][2])
+        (self.dir / "night").unlink()  # its mark alone is what a broken night leaves
+        self.assertEqual(self.facts()[0]["Tareas en curso"][0], "Ninguna")
         (self.data / "daily_backup_running").unlink()
         self.write("containers", WORKING.replace("exited Exited (0)", "running Up"))
         self.assertIn("copia de seguridad", self.facts()[0]["Tareas en curso"][2])
@@ -326,6 +340,7 @@ class Before(PageTest):
         self.assertTrue(broken)
         self.assertEqual(rows["Tareas en curso"], ("No se sabe", "", ""))
         self.write("volume/data/daily_backup_running", "")
+        self.write("night", "")
         rows, broken = self.facts()
         self.assertFalse(broken)
         self.assertIn("nocturnas", rows["Tareas en curso"][2])
@@ -338,7 +353,7 @@ class Before(PageTest):
             (
                 "Hay una",
                 "warn",
-                "Hay una copia de seguridad o una restauración en curso.",
+                f"Hay una copia de seguridad o una restauración en curso. {LATER}",
             ),
         )
 
@@ -394,6 +409,16 @@ class Served(PageTest):
             self.thread.join(20)
         self.assertFalse(self.thread.is_alive())
 
+    def test_it_has_the_port_the_installer_chose_for_the_wizard(self):
+        chosen = self.server.server_address[1]
+        self.server.shutdown()
+        self.server.server_close()
+        (self.dir / "ports").write_text(f"page={chosen}\n", encoding="utf-8")
+        with mock.patch.object(ports, "FILE", self.dir / "ports"):
+            self.server = uninstall.Uninstall(self.dir / "state").server()
+        self.addCleanup(self.server.server_close)
+        self.assertEqual(self.server.server_address, ("0.0.0.0", chosen))
+
     def test_beside_a_wizard_that_is_open_it_takes_a_free_port(self):
         taken = self.server.server_address[1]
         self.start(taken)
@@ -425,11 +450,13 @@ class Opened(unittest.TestCase):
         code = self.dir / "code/uninstall"
         code.mkdir(parents=True)
         text = (HERE / "open.sh").read_text(encoding="utf-8")
-        self.assertIn("FOLDER=/run/", text)
-        (code / "open.sh").write_text(
-            text.replace("FOLDER=/run/", f"FOLDER={self.dir}/"), encoding="utf-8"
-        )
+        for place in ("FOLDER=/run/", "HALF_WAY=/var/lib/"):
+            self.assertIn(place, text)
+        text = text.replace("FOLDER=/run/", f"FOLDER={self.dir}/")
+        text = text.replace("HALF_WAY=/var/lib/", f"HALF_WAY={self.dir}/half/")
+        (code / "open.sh").write_text(text, encoding="utf-8")
         self.folder = self.dir / "aps-uninstall"
+        self.half_way = self.dir / "half/aps-uninstall"
 
     def open(self):
         r = subprocess.run(
@@ -450,7 +477,7 @@ class Opened(unittest.TestCase):
         self.assertIn("Todavía no se elimina nada", out)
         self.assertTrue((self.folder / "uninstall/open.sh").exists())
         self.assertEqual(self.folder.stat().st_mode & 0o777, 0o700)
-        last = f"ExecStopPost=-/bin/bash {self.folder}/uninstall/packages.sh last {self.folder}/last "
+        last = f"ExecStopPost=-/bin/bash {self.folder}/uninstall/packages.sh last "
         self.assertIn(last, calls)
         self.assertIn(f"ExecStopPost=/bin/rm -rf {self.folder} ", calls.split(last)[1])
         self.assertIn(f"python3 -B {self.folder}/uninstall/uninstall.py link", calls)
@@ -471,6 +498,39 @@ class Opened(unittest.TestCase):
         self.assertIn("La desinstalación está en pausa", out)
         self.assertNotIn("sigue sola", out)
 
+    def cut(self):
+        """What an uninstall that a power cut ended leaves: its memory, with its own copy of the code."""
+        shutil.copytree(self.dir / "code", self.half_way)
+        (self.half_way / "memory").touch()
+
+    def test_one_that_was_cut_goes_on_from_its_own_copy(self):
+        self.cut()
+        code, out, calls = self.open()
+        self.assertEqual(code, 0, out)
+        self.assertTrue((self.folder / "memory").exists())
+        self.assertIn("La desinstalación se cortó. Sigue desde donde iba", out)
+        self.assertNotIn("Todavía no se elimina nada", out)
+        self.assertIn("uninstall.py link", calls)
+        (self.dir / "active").unlink()
+        shutil.rmtree(self.folder)
+        (self.dir / "refused").touch()
+        code, out, _calls = self.open()
+        self.assertEqual(code, 1, out)
+        self.assertIn("que quedó a medias", out)
+        self.assertTrue((self.half_way / "memory").exists())
+
+    def test_one_that_was_done_when_it_was_cut_ends_without_a_page(self):
+        self.cut()
+        (self.half_way / "last").write_text("python3\n/srv/aps-conecta/x/informe.txt\n")
+        (self.half_way / "uninstall/packages.sh").write_text(
+            'echo "packages $*" >> "$(dirname "$0")/../../../calls"\n'
+        )
+        code, out, calls = self.open()
+        self.assertEqual(code, 0, out)
+        self.assertIn("packages last", calls)
+        self.assertNotIn("systemd-run", calls)
+        self.assertIn("El informe quedó en /srv/aps-conecta/x/informe.txt.", out)
+
     def test_a_page_that_cannot_start_leaves_nothing(self):
         (self.dir / "refused").touch()
         code, out, calls = self.open()
@@ -486,18 +546,6 @@ class Opened(unittest.TestCase):
         self.assertIn("se está abriendo o cerrando", out)
         self.assertNotIn("systemd-run", calls)
         self.assertTrue(self.folder.exists())
-
-
-class Offered(unittest.TestCase):
-    def test_a_test_build_offers_the_uninstall_and_a_release_does_not(self):
-        for tag, offers in (
-            ("v0.0.0-ci.52036142827", True),
-            ("v1.5.0", False),
-            ("v1.5.0-rc.1", False),
-            ("", False),
-        ):
-            r = subprocess.run([HERE / "offered.sh", tag], check=False)
-            self.assertEqual(r.returncode == 0, offers, tag)
 
 
 if __name__ == "__main__":

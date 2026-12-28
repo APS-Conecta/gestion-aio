@@ -34,7 +34,6 @@ source /release-before.sh # HISTORY, ROOM_GB and recorded
 source /aps/go-back.sh
 
 say() { printf '%s\n' "$*"; }
-offers_uninstall() { bash /aps/uninstall/offered.sh "${APS_VERSION:-}"; }
 refuse() { printf '%s\n' "$@" "No se cambió nada."; exit 1; }
 
 state_of() { # <container>: "<status> <health>", or "missing"
@@ -352,24 +351,25 @@ link() { printf '\n%s\n\n    https://%s:%s/%s\n' "$1" "$2" "$port" "$key"; } # <
 # port. The container ends by itself, whatever becomes of this command, and Docker never starts it again; what it must
 # keep secret goes in through a pipe, and Docker keeps no log of it.
 open_page() {
-  local folder image name opening key port address text opened="" seconds=$((PAGE_MINUTES * 60))
+  local folder image name opening key port aio address text opened="" seconds=$((PAGE_MINUTES * 60))
   refuse_unless_installed
   up "$MASTER" || refuse "El contenedor maestro $(fault "$MASTER"). Ejecuta primero: sudo aps-conecta"
   read_facts
   name="$(fact domain)"
   folder="$(mktemp -d)"
   mkdir "$folder/aps-page"
-  # the certificate as AIO's own page on 8080 gets it, so the suite's front may be down
+  # the certificate as AIO's own page gets it, so the suite's front may be down
   opening="$({ docker exec "$MASTER" curl -fsS "http://127.0.0.1:9876/certificate?server_name=$name" || true; } \
     | php /aps/opening.php "$folder/aps-page" "$DATA/configuration.json" "$seconds")" \
     || refuse "No se pudo preparar la página de AIO."
   facts+=$'\n'"$opening"
   key="$(fact key)" port="$(fact port)" address="$(fact address)"
+  aio="$(sed -n 's/^aio=//p' "$HOST/var/lib/aps-conecta/ports" 2> /dev/null || true)" # none: a server that chose none
   image="$(docker inspect -f '{{.Image}}' "$COMMAND")"
   close_page
   if docker create --rm --init --pull never --no-healthcheck --name "$PAGE" --network host --log-driver none \
     --user www-data --cap-drop ALL --cap-add NET_BIND_SERVICE --security-opt no-new-privileges \
-    --env "APS_NAME=$name" --env "APS_ADDRESS=$address" --env "APS_PORT=$port" --entrypoint timeout "$image" \
+    --env "APS_NAME=$name" --env "APS_ADDRESS=$address" --env "APS_PORT=$port" --env "APS_AIO_PORT=${aio:-8080}" --entrypoint timeout "$image" \
     -s KILL "$seconds" caddy run --config /aps/page.Caddyfile --adapter caddyfile > /dev/null \
     && tar -C "$folder" -c aps-page | docker cp - "$PAGE:/run" > /dev/null \
     && docker start "$PAGE" > /dev/null; then
@@ -409,12 +409,10 @@ case "${1:-}" in
   cerrar) close_page && say "La página de AIO está cerrada." ;;
   cuentas) open_to_everyone ;;
   destrabar) free_night ;;
+  desinstalar) # launcher.sh takes it to the server itself; the one an earlier release left hands it to this container
+    refuse "Este servidor tiene el comando de una versión anterior, que no desinstala. Para desinstalar, ejecuta:" \
+      "  $INSTALLER -s -- desinstalar" ;;
   *)
-    # launcher.sh takes it to the server itself; the one an earlier release left hands it to this container
-    if [ "${1:-}" = desinstalar ] && offers_uninstall; then
-      refuse "Este servidor tiene el comando de una versión anterior, que no desinstala. Para desinstalar, ejecuta:" \
-        "  $INSTALLER -s -- desinstalar"
-    fi
     say "Uso:"
     say "  sudo aps-conecta          revisa la suite y ofrece repararla"
     say "  sudo aps-conecta disco    prepara un disco para las copias de seguridad"
@@ -423,7 +421,7 @@ case "${1:-}" in
     say "  sudo aps-conecta cuentas  abre la suite para todos después de restaurar una copia, sin revisar las cuentas"
     say "  sudo aps-conecta destrabar  corta una copia nocturna que quedó atascada"
     say "  sudo aps-conecta liberar  libera el nombre del establecimiento, para usarlo en otro servidor o retirar este"
-    if offers_uninstall; then say "  sudo aps-conecta desinstalar  quita APS Conecta Gestión de este servidor"; fi
+    say "  sudo aps-conecta desinstalar  quita APS Conecta Gestión de este servidor"
     exit 2
     ;;
 esac
