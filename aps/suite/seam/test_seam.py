@@ -6,6 +6,7 @@ runs on the machine that runs this test, with Playwright and its Chromium; the c
 removed when the class ends. Run with `python3 -I -B -m unittest discover -s aps/suite/seam`."""
 
 import base64
+import html
 import io
 import json
 import os
@@ -26,6 +27,7 @@ from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from types import SimpleNamespace
+from unittest import mock
 from urllib.parse import quote, unquote, urlencode
 from zoneinfo import ZoneInfo
 
@@ -42,6 +44,11 @@ from steps import efemerides, suite_steps
 from suite import Suite
 
 import brand
+
+sys.path.append(str(SUITE.parent / "acceptance"))
+with mock.patch.dict(os.environ, {"TAG": "v0.0.0-ci.seam"}):  # which run.sh gives
+    import browser
+    import ia
 
 # An app's version element in appinfo/info.xml.
 VERSION = r"<version>(\d+)\.(\d+)\.(\d+)<"
@@ -151,7 +158,7 @@ STAND_IN_INFO = """<?xml version="1.0"?>
 <info><id>fulltextsearch</id><name>Full text search</name><summary>Stand-in</summary><description>Stand-in</description>
 <version>1.0.0</version><licence>agpl</licence><author>APS Conecta</author><namespace>FullTextSearch</namespace>
 <category>search</category><dependencies><nextcloud min-version="34" max-version="34"/></dependencies>
-<commands><command>OCA\\FullTextSearch\\Command\\Index</command></commands></info>"""
+<commands><command>OCA\\FullTextSearch\\Command\\Index</command><command>OCA\\FullTextSearch\\Command\\Say</command></commands></info>"""
 STAND_IN_INDEX = f"""<?php
 namespace OCA\\FullTextSearch\\Command;
 use Symfony\\Component\\Console\\Command\\Command;
@@ -164,6 +171,30 @@ class Index extends Command {{
 	}}
 	protected function execute(InputInterface $input, OutputInterface $output): int {{
 		return false === file_put_contents('{INDEX_RUNS}', "run\\n", FILE_APPEND) ? 1 : 0;
+	}}
+}}
+"""
+SAID_FAILED = (
+    "El paso «0000-said» falló: Nextcloud no pudo completar «occ fulltextsearch:say»."
+)
+SAYS = "/tmp/fulltextsearch-says"  # in the container: what the stand-in's other command says as it fails
+STAND_IN_SAY = f"""<?php
+namespace OCA\\FullTextSearch\\Command;
+use Symfony\\Component\\Console\\Command\\Command;
+use Symfony\\Component\\Console\\Input\\InputInterface;
+use Symfony\\Component\\Console\\Input\\InputOption;
+use Symfony\\Component\\Console\\Output\\OutputInterface;
+class Say extends Command {{
+	protected function configure(): void {{
+		$this->setName('fulltextsearch:say')->addOption('key', null, InputOption::VALUE_REQUIRED)->addOption('throw', null, InputOption::VALUE_NONE);
+	}}
+	protected function execute(InputInterface $input, OutputInterface $output): int {{
+		$text = file_get_contents('{SAYS}');
+		if ($input->getOption('throw')) {{
+			throw new \\RuntimeException($text);
+		}}
+		$output->write($text, false, OutputInterface::OUTPUT_RAW);
+		return 1;
 	}}
 }}
 """
@@ -409,6 +440,7 @@ class Seam(unittest.TestCase):
         (stand_in / "lib/Command").mkdir(parents=True)
         (stand_in / "appinfo/info.xml").write_text(STAND_IN_INFO)
         (stand_in / "lib/Command/Index.php").write_text(STAND_IN_INDEX)
+        (stand_in / "lib/Command/Say.php").write_text(STAND_IN_SAY)
         cls.app.chmod(0o755)
         cls.passwords = {"admin": secrets.token_hex(16)}
         cls.aio_token = secrets.token_hex(24)
@@ -616,7 +648,7 @@ class Seam(unittest.TestCase):
             "<?php use OCA\\ApsSuite\\Migration\\Settings;"
             f"return static fn (Settings $s) => {runs};"
         )
-        self.addCleanup(file.unlink)
+        self.addCleanup(file.unlink, missing_ok=True)
 
     def release(self, *steps, sets="$s->system('default_timezone', '{step}')"):
         """What a newer release brings: each step's file in lib/Steps and a higher version, run by Nextcloud's upgrade;
@@ -1054,6 +1086,61 @@ class SuiteSeam(Seam):
         ):
             self.assertIn(failure, text)
             self.assertIn(f"Repair warning: {failure}", upgrade)
+        self.assertIn("El comando dijo", text)
+        self.assertNotIn("El comando dijo", upgrade)
+        self.assertNotIn("El comando dijo", self.log())
+
+    def told(self, says, *options, env=None):
+        """What an administrator reads of a step whose command, run with `options`, failed after it said `says`, bytes."""
+        self.occ("app:enable", SEARCH_APP)
+        text = base64.b64encode(says).decode()
+        docker("exec", "--interactive", self.name, "sh", "-c", f"base64 -d > {SAYS}", stdin=text)  # fmt: skip
+        args = "".join(f", '{option}'" for option in options)
+        self.step("0000-said", f"$s->occ('fulltextsearch:say'{args})")
+        self.occ("aps_suite:steps", env=env, check=False)
+        [failure] = json.loads(self.occ("config:app:get", APP, "failed"))
+        shown = self.warning()[1]
+        self.assertTrue(shown.startswith(html.escape(failure, quote=False)), shown)
+        logged = [json.loads(line)["message"] for line in self.log().splitlines()]
+        self.assertIn(SAID_FAILED, logged)
+        self.assertNotIn("El comando dijo", self.log())
+        self.assertTrue(failure.startswith(SAID_FAILED), failure)
+        return failure.removeprefix(SAID_FAILED).removeprefix(" El comando dijo: ")
+
+    def test_an_administrator_reads_what_the_command_of_a_failed_step_said(self):
+        long = "No se pudo abrir la carpeta «Protocolos» " + "de la unidad " * 12
+        lines = [f"Documento {n:04}" for n in range(300)]  # 14 characters each
+        for name, says, options, told in (
+            ("nothing", "", (), ""),
+            ("its own words", "\n  Falta «Norte».\n\n", (), "Falta «Norte»."),
+            ("markup", "Falta <b>Norte</b>", (), "Falta <b>Norte</b>."),
+            ("an exception", long, ("--throw",), f"{long.strip()}."),
+            ("a long line", "a" * 1000, (), "a" * 1000 + "."),
+            ("too long a line", "a" * 1001, (), "a" * 999 + "…."),
+            ("the last lines", "\n".join(lines), (), " ".join(lines[-66:]) + "."),
+        ):
+            with self.subTest(name):
+                self.assertEqual(told, self.told(says.encode(), *options))
+        self.assertEqual("Falta ? «Norte».", self.told(b"Falta \xff " + "«Norte»".encode()))  # fmt: skip
+
+    def test_no_password_or_key_is_in_what_a_failed_steps_command_said(self):
+        """Neither one the step passed nor one the server holds, also when a secret is part of another."""
+        passed, env, system, app, login = (secrets.token_hex(16) for _ in range(5))
+        pem = [secrets.token_hex(32) for _ in range(2)]
+        self.occ("config:system:set", "redis", "password", f"--value={system}")
+        self.occ("config:system:set", "redis", "port", "--type=integer", "--value=9200")
+        for key, value in (("key", f"{app}-{env}"), ("pem", "\n".join(pem))):
+            self.occ("config:app:set", "ia", key, "--sensitive", f"--value={value}")
+        says = f"""Uno {passed} dos {env} tres {system} cuatro {app}-{env} cinco
+            {pem[0]}
+            {pem[1]}
+            seis http://elastic:{login}@localhost:9200/indice siete
+Stack trace:
+#0 /var/www/html/a.php(7): Step->run('{passed[:15]}...')"""
+        self.assertEqual(
+            "Uno *** dos *** tres *** cuatro *** cinco *** *** seis http://***@localhost:9200/indice siete.",
+            self.told(says.encode(), f"--key={passed}", env={"SEARCH_PASSWORD": env}),
+        )
 
     def test_a_fresh_instance_builds_the_search_index_once_the_search_apps_are_on(self):
         self.search_step()
@@ -3235,6 +3322,90 @@ class WelcomeSeam(TeamFoldersSeam):
                 run()
                 self.assertEqual([], self.bulletins(jefatura))
 
+    def acceptance(self):
+        """aps/acceptance/ia.py, what the «IA» checks share, speaking to the throwaway Nextcloud."""
+
+        def as_person(user, _, method, url, body=None, headers=None):
+            asked = {"OCS-APIRequest": "true", **(headers or {})}
+            status, answer = self.curl(
+                user, url, "--request", method,
+                *(word for name in asked for word in ("--header", f"{name}: {asked[name]}")),
+                *(() if body is None else ("--data-binary", body.decode())),
+            )  # fmt: skip
+            return status, answer.encode()
+
+        shell = ("exec", "--user", "www-data", self.name, "sh", "-c")
+        for module, name, stand_in in (
+            (browser, "as_person", as_person),
+            (ia, "as_person", as_person),
+            (ia, "occ", lambda command: docker(*shell, f"php occ {command}")),
+            (ia, "_suite", "http://localhost"),
+        ):
+            self.enterContext(mock.patch.object(module, name, stand_in))
+
+    def test_the_acceptance_checks_take_the_turn_the_digest_due_that_day_would_have(
+        self,
+    ):
+        self.occ("app:enable", "ia")
+        self.acceptance()
+        # A daily digest is due in the window on any day the test runs, as the Monday one is in one that ends on Monday.
+        ia.off_hours("admin", None, [], -1, 3)
+        self.welcome()
+        admin = self.jefatura()
+        [digest] = self.bulletins(admin)
+        sources = [{key: source[key] for key in ("type", "id")} for source in digest["sources"]]  # fmt: skip
+        status, _ = ia.ocs(
+            admin, None, "PUT", f"{BULLETINS}/{digest['id']}",
+            {"name": digest["name"], "sources": sources, "readers": [teams.STAFF], "schedule": {"kind": "daily"}},
+        )  # fmt: skip
+        self.assertEqual(200, status)
+        # The pages of «Avisos» the welcome step writes hold no text: without a document no Model is asked.
+        (name, notice), (other, text), *_ = ia.NOTICES.items()
+        ia.put(admin, None, quote(f"{PROTOCOLS}/{name}"), notice.encode())
+        ia.tick()
+        [digest] = self.bulletins(admin)
+        self.assertEqual(2, digest["writing"]["steps"])  # a Reading, the Resumen
+        self.occ("group:adduser", "admin", admin)
+
+        ia.no_digest(admin, None)
+        self.assertEqual([], self.bulletins(admin))
+        ia.off_hours(admin, None, [teams.JEFATURAS], -1, 3)
+        folder = ia.mkdir(admin, None, "Protocolos")
+        ia.put(admin, None, f"Protocolos/{other}", text.encode())
+        ia.share(admin, None, "/Protocolos", teams.JEFATURAS)
+        status, answer = ia.ocs(
+            admin, None, "POST", BULLETINS,
+            {
+                "name": "Boletín de protocolos", "editorGroup": teams.JEFATURAS, "readers": [teams.JEFATURAS],
+                "sources": [{"type": "folder", "id": str(folder)}], "schedule": {"kind": "daily"},
+            },
+        )  # fmt: skip
+        self.assertEqual(201, status, answer)
+        ia.tick()
+        [bulletin] = self.bulletins(admin)
+        self.assertEqual(2, bulletin["writing"]["steps"])  # 0 while it waits its turn
+
+    def test_the_acceptance_checks_say_what_keeps_the_digest_or_a_step_under_way(self):
+        self.occ("app:enable", "ia")
+        self.acceptance()
+        self.welcome()
+        reader = self.staff(f"--group={teams.STAFF}", "--group=admin")
+        with self.assertRaisesRegex(SystemExit, "Resumen del establecimiento.* 403"):
+            ia.no_digest(reader, None)
+        self.assertEqual(1, len(self.bulletins(reader)))
+        with (
+            mock.patch.object(ia, "tasks", side_effect=[["a step"], []]),
+            mock.patch.object(ia.time, "sleep") as slept,
+        ):
+            ia.settled()
+        slept.assert_called_once_with(ia.PAUSE)
+        with (
+            mock.patch.object(ia, "tasks", return_value=["a step"]),
+            mock.patch.object(ia, "STEP", -1),
+            self.assertRaisesRegex(SystemExit, "leaving 1 task in flight"),
+        ):
+            ia.settled()
+
     def test_a_server_that_gets_ia_later_gets_the_digest_once_with_nobody_at_the_wizard(
         self,
     ):
@@ -3258,15 +3429,28 @@ class WelcomeSeam(TeamFoldersSeam):
         self.occ("group:removeuser", teams.STAFF, account)
         with self.assertRaises(subprocess.CalledProcessError):
             self.welcome()
-        self.assertEqual(
-            [DIGEST_FAILED], json.loads(self.occ("config:app:get", APP, "failed"))
-        )
+        failed = f"{DIGEST_FAILED} El comando dijo: La cuenta «IA» no encuentra la carpeta «Protocolos y normativa»."
+        self.assertEqual([failed], json.loads(self.occ("config:app:get", APP, "failed")))  # fmt: skip
         self.update()
-        self.assertIn(DIGEST_FAILED, self.warning()[1])
+        self.assertIn(failed, self.warning()[1])
         self.occ("group:adduser", teams.STAFF, account)
         self.update()
         self.assertEqual("success", self.warning()[0])
         self.assertEqual(1, len(self.bulletins(self.person)))
+
+    def test_a_jefatura_outside_the_staff_is_named_with_the_folder_they_cannot_open(
+        self,
+    ):
+        self.occ("app:enable", "ia")
+        name = f"Rosa Quilaleo {secrets.token_hex(4)}"
+        self.staff("--display-name", name, f"--group={teams.JEFATURAS}")
+        with self.assertRaises(subprocess.CalledProcessError):
+            self.welcome()
+        [failed] = json.loads(self.occ("config:app:get", APP, "failed"))
+        self.assertTrue(failed.startswith(DIGEST_FAILED), failed)
+        for told in (failed, self.warning()[1]):
+            self.assertIn(f"«Protocolos y normativa» no la puede abrir: {name}.", told)
+        self.assertNotIn(name, self.log())
 
     def test_an_update_gives_the_intranets_permissions_back(self):
         self.welcome()
@@ -3371,11 +3555,12 @@ class WelcomeSeam(TeamFoldersSeam):
         self.shell(f"chmod 500 {pages}")  # IntraVox cannot write «Inicio»
         with self.assertRaises(subprocess.CalledProcessError):
             self.welcome()
-        self.assertEqual(
-            [WELCOME_FAILED], json.loads(self.occ("config:app:get", APP, "failed"))
-        )
+        # Nextcloud's words are the first when its cache knows that the folder cannot be written, else the second.
+        told = rf'{re.escape(WELCOME_FAILED)} El comando dijo: (No create permission for|Could not create) folder "\S*inicio"\.'
+        [failed] = json.loads(self.occ("config:app:get", APP, "failed"))
+        self.assertRegex(failed, f"^{told}$")
         self.update()
-        self.assertIn(WELCOME_FAILED, self.warning()[1])
+        self.assertRegex(self.warning()[1], told)
         self.shell(f"chmod 700 {pages}")
         self.update()
         self.assertEqual("success", self.warning()[0])

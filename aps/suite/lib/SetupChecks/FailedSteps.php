@@ -33,7 +33,8 @@ class FailedSteps implements ISetupCheck {
 		foreach ([Steps::FAILED => 'en su próxima actualización', UpdateStoreApps::FAILED => 'la próxima noche'] as $key => $again) {
 			$failed = $this->appConfig->getValueArray('aps_suite', $key);
 			if ($failed !== []) {
-				$text .= implode(' ', $failed) . " La suite vuelve a intentarlo $again. ";
+				// «Vista general» shows the text as HTML, and what a command said may hold a name that a person chose.
+				$text .= htmlspecialchars(implode(' ', $failed), ENT_NOQUOTES) . " La suite vuelve a intentarlo $again. ";
 			}
 		}
 		return $text === '' ? SetupResult::success() : SetupResult::error($text . 'Si el aviso sigue, contacta a APS Conecta.');

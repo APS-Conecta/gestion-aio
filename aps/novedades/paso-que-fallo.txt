@@ -1,0 +1,1 @@
+Administración: Cuando un paso de la suite falla porque falló un comando de Nextcloud, el asistente y «Vista general» muestran también lo que dijo ese comando, sin contraseñas ni claves. Por ejemplo, si una jefatura no puede abrir una carpeta del resumen semanal, lees su nombre y el de la carpeta.
