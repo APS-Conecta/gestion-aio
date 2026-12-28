@@ -5,7 +5,7 @@
 
 # 9. The suite is removed only by its own names, and what is kept is set aside where no installation looks
 
-Accepted, 2026-12-27 (spec #642, tickets #645 and #648).
+Accepted, 2026-12-27 (spec #642, tickets #645, #648 and #653).
 
 ## Context
 
@@ -43,6 +43,14 @@ left where the suite kept it would be taken up by the next installation, or refu
   whatever their options are now. One without anything kept on it loses its mount, that line and its mount point. No disk
   is formatted, and any other disk is left alone.
 - The steps are one list, `ORDER` in `aps/uninstall/run.py`, each in a file of its own.
+- An uninstall that is cut goes on from its memory, `/var/lib/aps-uninstall`: the answers, the step, what was found and
+  what takes each change back, written before each change, with a copy of the uninstall's code. It holds no key and no
+  password. Its presence means that an uninstall is half way, so the one command and the launcher ask nothing else first,
+  neither Docker nor the internet. A step runs again over what it had done, and looks at the server anew.
+- Nothing goes on by itself after a cut: somebody opens the link. Before the first stop, no container and no service of
+  the suite is left to start with the server, so it does not open half removed; a cancelled uninstall puts that back.
+- Before it goes on, the mastercontainer must be the one it began with and what is kept must be there: another All-in-One
+  that came meanwhile has the suite's names, and a disk may not have come back. Until then it waits.
 
 ## Considered Options
 
@@ -51,6 +59,7 @@ left where the suite kept it would be taken up by the next installation, or refu
 - `docker system prune`: it removes any stopped container and unused image of the server's other programs.
 - Leave the files and the backups where they are: the next installation finds the old folder on the disk.
 - Delete a repository's folder on another computer with a command over SSH: the account there may allow Borg alone.
+- Go on with a service that starts with the server: a deletion that nobody watches, on a server that just failed.
 - Copy them: it needs as much free space again, and takes hours for what a move does at once.
 
 ## Consequences
@@ -60,4 +69,5 @@ left where the suite kept it would be taken up by the next installation, or refu
 - Files and backups on different disks are kept in one folder on each.
 - A disk with something kept stays mounted, with its line in `/etc/fstab`, what an earlier uninstall kept included.
 - This server's key stays authorised on another computer: the report says where to take it out.
+- After a cut the staff see no page at the suite's address, for the front that says that it was closed does not start.
 - The backups' key is beside them, in a file only root reads: whoever takes the disk can open them. The page says so.

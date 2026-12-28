@@ -16,6 +16,8 @@ KINDS = (
 
 
 def run(work):
-    work.foreign = machine.foreign_images()
+    # with those that one that was cut found: their containers may be gone
+    work.foreign = list(dict.fromkeys([*work.foreign, *machine.foreign_images()]))
+    work.remember()
     for kind, called in KINDS:
         work.remove_all(kind, called)

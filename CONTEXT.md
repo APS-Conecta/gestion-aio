@@ -194,7 +194,10 @@ Kept data is safe. The staff's files, with their database, and the backups are k
 «Qué conservar» and then by typing «Eliminar» in «Revisar», once for each; it is an ordinary deletion, not a secure wipe,
 and backups on another computer are deleted there. Each disk that the suite mounted stays connected if it holds Kept data;
 otherwise its mount and its line in `/etc/fstab` go, and it is not formatted. Once started it goes on with the page
-closed, and the same command gives another link to where it is.
+closed, and the same command gives another link to where it is. After a power cut nothing goes on by itself, and nothing
+of the suite starts with the server: the one command or the Repair command gives a link, whatever was asked of it, and
+opening it goes on from the step where it was, with the answers already given. Its memory for that, with a copy of its
+code, is in `/var/lib/aps-uninstall` until the page ends, and so is the Repair command's launcher.
 It needs nothing of the suite to answer: one that is broken, half installed or without its mastercontainer goes the same
 way, with no last backup. While the night, an update, a restore, an install step, the Repair command or a return to the
 release before runs, it refuses and names it; a mark that one of them left behind does not count.

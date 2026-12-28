@@ -16,7 +16,8 @@ import front
 import keep
 import machine
 import suite
-from borg import LIMITED
+import undo
+from borg import LIMITED, unlock
 
 from .close import DATABASE, SECONDS
 
@@ -112,24 +113,41 @@ def why(ran, place, remote):
     return UNWRITABLE.format(place) if NOT_WRITTEN.search(log) else FAILED
 
 
-def marks():
+def listed():
+    return before.aio_data() / "backup_archives.list"
+
+
+def mark(work):
+    """Remembers how is, before a run, what take_back leaves as it was."""
+    archives = listed().read_bytes() if listed().exists() else b""
+    skip = Path(keep.files(), "skip.update")
+    work.marks = (archives, None if skip.exists() else skip)
+    work.remember()
+
+
+def take_back(work):
     """Takes back what a run that failed leaves besides stopped containers: the mark that keeps the database waiting for
     it, the one that keeps Nextcloud from updating, and AIO's list of backups, which it empties when it cannot read
     them and which tells the uninstall that there are some."""
-    listed = before.aio_data() / "backup_archives.list"
-    archives = listed.read_bytes() if listed.exists() else b""
-    skip = Path(keep.files(), "skip.update")
-    skipped = skip.exists()
+    archives, skip = work.marks
+    if archives and not listed().read_bytes().strip():
+        listed().write_bytes(archives)
+    if skip:
+        skip.unlink(missing_ok=True)
+    dump = machine.mountpoint(suite.DUMP_VOLUME)
+    (dump / "backup-is-running").unlink(missing_ok=True)
+    work.marks = None
 
-    def take_back():
-        if archives and not listed.read_bytes().strip():
-            listed.write_bytes(archives)
-        if not skipped:
-            skip.unlink(missing_ok=True)
-        dump = machine.mountpoint(suite.DUMP_VOLUME)
-        (dump / "backup-is-running").unlink(missing_ok=True)
 
-    return take_back
+def clear(work):
+    """What a backup that was cut left, for another to be made: its containers, its marks and Borg's lock."""
+    stop(work)
+    # the step meets the same trouble, and tells it
+    with contextlib.suppress(OSError, suite.Unreachable, machine.Stop):
+        take_back(work)
+        held = keep.settings()
+        remote = held.get("borg_remote_repo", "")
+        unlock(keep.destination(held), remote, keep.key(held))
 
 
 def open_database():
@@ -140,6 +158,8 @@ def open_database():
     while time.monotonic() < until:
         with contextlib.suppress(suite.Unreachable):
             return machine.docker("exec", DATABASE, "pg_isready", "--quiet")
+        if DATABASE not in machine.running():
+            return None  # it ended by itself
         time.sleep(LOOK)
 
 
@@ -150,7 +170,8 @@ def back_up(work):
     count = keep.listed()
     missing(place, remote, count)
     work.say("Haciendo la última copia de seguridad.")
-    take_back, earlier = marks(), borg()
+    earlier = borg()
+    mark(work)
     work.copying = True
     try:
         with contextlib.suppress(suite.Unreachable):  # the journal has what it said
@@ -172,17 +193,18 @@ def back_up(work):
             missing(place, remote, count)
             raise machine.Stop(why(ran, place, remote))
     except Exception:
-        take_back()
+        take_back(work)
         raise
     finally:
         work.copying = False
         open_database()
+    work.marks = None
     work.say("La última copia terminó sin errores.")
 
 
 def run(work):
-    work.undo(machine.docker, "start", DATABASE)
-    while True:
+    work.undo(undo.start, DATABASE)
+    while NAME not in work.skipped:
         try:
             back_up(work)
             break

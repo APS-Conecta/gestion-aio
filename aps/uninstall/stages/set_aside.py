@@ -14,9 +14,10 @@ import keep
 import machine
 import notes
 import suite
+import undo
 
 from . import last_backup
-from .close import DATABASE, SECONDS
+from .close import DATABASE
 
 NAME = "Apartar lo que conservas"
 DUMP = 'pg_dump {} --username "$POSTGRES_USER" "$POSTGRES_DB"'
@@ -29,9 +30,10 @@ MISSING = "{} no está donde se dejó, así que no se quitó nada."
 
 def check(work):
     """What is kept and where, in `work.plan`; it raises why something cannot be set aside."""
-    work.plan = keep.plan(work.delete)
+    named = (work.centre, work.address)
+    work.plan = keep.plan(work.delete, named=named)
     if work.plan.database and not answers(work):
-        work.plan = keep.plan(work.delete, exports=False)
+        work.plan = keep.plan(work.delete, exports=False, named=named)
 
 
 def emptied():
@@ -48,8 +50,7 @@ def answers(work):
         if DATABASE not in machine.running():
             if emptied():
                 return False
-            stop = ("stop", "--time", str(SECONDS), DATABASE)
-            work.undo(machine.docker, *stop, timeout=2 * SECONDS)
+            work.undo(undo.stop, DATABASE)
             last_backup.open_database()
         return MARK.decode() in machine.docker(*dump, failed=SILENT)
     except suite.Unreachable:
@@ -58,7 +59,8 @@ def answers(work):
 
 def export(work, file):
     """The database's copy, as pg_dump writes it, in a file that only root reads; whether it is whole."""
-    work.undo(file.unlink, missing_ok=True)
+    work.undo(undo.unlink, file)
+    file.unlink(missing_ok=True)  # one that was cut
     with open(os.open(file, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as copy:
         run = subprocess.run(
             ["docker", "exec", DATABASE, "bash", "-c", DUMP.format("")],
@@ -74,27 +76,32 @@ def export(work, file):
     return whole
 
 
+def moved(work, thing):
+    """Whether it is where it is set aside."""
+    folder = work.places.get(thing.place)
+    return bool(folder) and os.path.lexists(folder / thing.name)
+
+
 def move(work, thing, folder):
     """One move, never a copy: across filesystems the kernel refuses it. An empty folder takes the place of a volume's,
-    which Docker needs to remove the volume or to start the suite again."""
+    which Docker needs to remove the volume or to start the suite again. One that was cut goes on where it was."""
     target = folder / thing.name
-    if target.parent != folder:
+    if target.parent != folder and not target.parent.exists():
+        work.undo(undo.rmdir, target.parent)
         target.parent.mkdir(mode=0o700)
-        work.undo(target.parent.rmdir)
-    mode = stat.S_IMODE(os.stat(thing.source).st_mode)
-    os.rename(thing.source, target)
-    work.undo(os.rename, target, thing.source)
+    if not moved(work, thing):
+        mode = stat.S_IMODE(os.stat(thing.source).st_mode)
+        work.undo(undo.move, target, thing.source, mode)
+        os.rename(thing.source, target)
     if thing.source.name == "_data":
-        thing.source.mkdir()
-        work.undo(thing.source.rmdir)
+        thing.source.mkdir(exist_ok=True)
     # its folder closed it to the server's other users
-    os.chmod(target, mode & 0o770)
-    work.undo(os.chmod, target, mode)
+    os.chmod(target, stat.S_IMODE(os.stat(target).st_mode) & 0o770)
     return target
 
 
 def write(work, file, text):
-    work.undo(file.unlink, missing_ok=True)
+    work.undo(undo.unlink, file)
     suite.write_root_only(file, text)
     held = file.stat()
     if held.st_mode & 0o077 or held.st_uid != os.geteuid():
@@ -103,52 +110,58 @@ def write(work, file, text):
 
 def run(work):
     plan = work.plan
-    folders = {}
+    work.things = []
 
     def folder(place):
-        if place not in folders:
+        made = work.places.get(place)
+        if not made or not made.exists():
             if not place.exists():
-                work.undo(place.rmdir)
-            folders[place] = made = machine.new_folder(place, plan.folder)
-            work.undo(made.rmdir)
-            work.folders.append(made)
-        return folders[place]
+                work.undo(undo.rmdir, place)
+            made = made or next(machine.free_names(place, plan.folder))
+            work.places[place] = made
+            work.undo(undo.rmdir, made)
+            machine.new_folder(made)
+        return made
 
     folder(plan.home)  # the report's, whatever is kept
-    as_it_is = plan.as_it_is is not None
     if plan.database:
         work.say("Haciendo una copia de la base de datos.")
-        plan.database = export(work, folder(plan.home) / notes.DATABASE)
-        as_it_is = not plan.database
+        # one that was cut finds it stopped
+        there = not work.resumed or answers(work)
+        plan.database = there and export(work, folder(plan.home) / notes.DATABASE)
+        if not plan.database:
+            plan.as_it_is = []
+    as_it_is = plan.as_it_is is not None
     if (plan.database or as_it_is) and DATABASE in machine.running():
-        work.undo(machine.docker, "start", DATABASE)
-        machine.docker(*("stop", "--time", str(SECONDS), DATABASE), timeout=2 * SECONDS)
-    if as_it_is:
+        work.undo(undo.start, DATABASE)
+        undo.stop(DATABASE)
+    if as_it_is and not any(moved(work, thing) for thing in plan.as_it_is):
         work.say(SILENT)
         # looked at once it is stopped: AIO may have made another export then
         plan.as_it_is = keep.database_as_it_is(plan.zone)
+        work.remember()
     if plan.files:
         size = work.kept.size(plan.files.source)
-        moved = move(work, plan.files, folder(plan.files.place))
-        work.keep(moved, "Archivos del personal", size)
+        target = move(work, plan.files, folder(plan.files.place))
+        work.keep(target, "Archivos del personal", size)
     if plan.database:
         work.keep(folder(plan.home) / notes.DATABASE, "Copia de la base de datos")
     for thing in plan.as_it_is or ():
-        moved = move(work, thing, folder(thing.place))
-        work.keep(moved, notes.database(moved, plan.zone))
+        target = move(work, thing, folder(thing.place))
+        work.keep(target, notes.database(target, plan.zone))
     for number, thing in enumerate(plan.backups):
-        moved = move(work, thing, folder(thing.place))
+        target = move(work, thing, folder(thing.place))
         others = number or plan.remote  # AIO's list counts the other computer's
         count = "" if others else str(plan.count)
         name = "Otras copias de seguridad" if others else "Copias de seguridad"
-        work.keep(moved.parent, name, count)
+        work.keep(target.parent, name, count)
     keyed = [thing.place for thing in plan.backups]
     keyed += [plan.home] if plan.remote else []
     for place in dict.fromkeys(keyed):
         file = folder(place) / notes.KEY
         write(work, file, f"{keep.key(keep.settings())}\n")
         work.keep(file, "Clave de las copias")
-    for made in folders.values() if plan.kept() else ():
+    for made in work.folders if plan.kept() else ():
         write(work, made / notes.NOTE, notes.note(work, made))
         work.keep(made / notes.NOTE, "Qué es cada cosa")
         made.chmod(0o755)
@@ -158,5 +171,5 @@ def run(work):
         if not kept["path"].exists():
             raise machine.Stop(MISSING.format(kept["path"]))
     work.safe = True
-    for made in folders.values() if plan.kept() else ():
+    for made in work.folders if plan.kept() else ():
         work.say(f"Lo que se conserva quedó en {made}.")

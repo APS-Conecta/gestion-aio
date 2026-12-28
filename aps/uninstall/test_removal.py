@@ -27,7 +27,7 @@ import names
 import run
 import suite
 import test_uninstall
-from stages import set_aside
+from stages import last_backup, set_aside
 from test_suite import Answer, refusal
 from test_uninstall import NAME, Noon, PageTest
 
@@ -77,11 +77,13 @@ if verb == "ps":
         if "--all" in args or state == "running":
             shown = last if "--format" in args else "{{.Names}}"
             for field, value in (("Names", name), ("Image", image), ("State", state), ("Status", "Up"),
-                    ("ID", held["borg"][0] if name == BORG else name)):
+                    ("ID", held["borg"][0] if name == BORG else held["ids"].get(name, name))):
                 shown = shown.replace("{{.%s}}" % field, value)
             print(shown)
 elif verb == "inspect":
-    if last == "nextcloud-aio-nextcloud":
+    if "{{.HostConfig.RestartPolicy.Name}}" in args:
+        print(held["policies"].get(last, "unless-stopped"))
+    elif last == "nextcloud-aio-nextcloud":
         print(held["files"])
     elif "{{.State.Status}} {{.State.ExitCode}}" in args:
         print(held["borg"][1] if last == held["borg"][0] else "")
@@ -89,6 +91,10 @@ elif verb == "inspect":
         print(held["containers"][last][0])
     else:
         print(0)
+elif verb == "update":
+    if verb in stuck:
+        refuse(f"cannot {verb}")
+    held["policies"].update({name: args[2] for name in args[3:]})
 elif verb == "run":
     if "/var/www/docker-aio/php/src/Cron/CreateBackup.php" not in args:
         refuse("no such script")
@@ -173,7 +179,7 @@ elif verb == "exec":
         os.execvp("bash", ["bash", "-c", script])
 else:
     sys.exit(f"fake: {args}")
-if verb in ("stop", "start", "run", "wait", "rm", "volume rm", "network rm", "image rm"):
+if verb in ("update", "stop", "start", "run", "wait", "rm", "volume rm", "network rm", "image rm"):
     if held["containers"].get(FRONT, ["", ""])[1] != "running":
         os.system(f"rm -f '{here}/shm/'*")
     with open(f"{here}/docker.new", "w") as file:
@@ -182,8 +188,17 @@ if verb in ("stop", "start", "run", "wait", "rm", "volume rm", "network rm", "im
 """
 SYSTEMCTL = r"""#!/bin/bash
 echo "systemctl $*" >> "@HERE@/calls"
-[[ "$1" = show || "$1" = is-active ]] || exit 0
 unit="${!#}" state=inactive
+# one that does not start with the server is in `disabled`
+case "$1 $2" in
+  disable*) echo "$unit" >> "@HERE@/disabled" ;;
+  enable*) sed -i "/^$unit$/d" "@HERE@/disabled" ;;
+  "show --property=UnitFileState")
+    [ -e "@HERE@/units/$unit" ] || exit 0
+    ! grep -qx "$unit" "@HERE@/disabled" && echo enabled || echo disabled
+    exit ;;
+esac
+[[ "$1" = show || "$1" = is-active ]] || exit 0
 [ ! -e "@HERE@/units/$unit" ] || state=active
 [ ! -e "@HERE@/state-$unit" ] || state="$(cat "@HERE@/state-$unit")" || exit 1
 echo "$state"
@@ -288,6 +303,12 @@ class Removal(PageTest):
             "tables": TABLES,
             "dump": TABLES,
             "stuck": [],
+            "policies": {  # when Docker starts each one by itself
+                MASTER: "always",
+                "nextcloud-aio-borgbackup": "no",
+                "inventario": "always",
+            },
+            "ids": {},  # of a container that is not the one the test began with
             "anonymous": {},  # the containers that have each volume without a name
             "borg": ["noche", "exited 0"],
             "next": {"ends": "exited 0", "log": "", "leaves": []},
@@ -322,6 +343,7 @@ class Removal(PageTest):
         self.configure()
         self.mount("/", self.disk)
         self.write("calls", "")
+        self.write("disabled", "")
         self.save()
         self.packages = {"packages": {}, "spaces": ["moby"], "silent": [], "stuck": []}
         self.packages["members"] = None  # of the group docker, when there is one
@@ -336,7 +358,7 @@ class Removal(PageTest):
                     state / "provisionador/contrasenas.txt",
                     self.dir / "claim.json",
                 ),
-                FILES=(self.dir / "sbin/aps-conecta",),
+                FILES=(self.dir / "etc/fstab.aps-conecta",),
                 FOLDERS=(self.dir / "opt/aps-conecta", state),
                 EMPTIED=(self.backups,),
                 DOCKER_FOLDERS=(self.dir / "docker", self.dir / "etc/docker"),
@@ -455,13 +477,22 @@ class Removal(PageTest):
         return report
 
     def assert_nothing_changed(self, before):
-        self.assertEqual(self.docker(), self.held)
+        """Nor is anything remembered of an uninstall."""
+        held = self.docker()
+        for name in held["containers"]:  # as inspect answers it
+            self.held["policies"].setdefault(name, "unless-stopped")
+            held["policies"].setdefault(name, "unless-stopped")
+        self.assertEqual(held, self.held)
+        self.assertEqual((self.dir / "disabled").read_text(), "")
+        self.assertFalse(names.HALF_WAY.exists())
         self.assertEqual(self.everything(), before)
         self.assert_nothing_removed()
 
     def assert_nothing_removed(self):
-        goes = (" rm ", "disable", "apt-get", "groupdel")
-        self.assertFalse([c for c in self.calls() if any(word in c for word in goes)])
+        goes = (" rm ", "disable --now", "apt-get", "groupdel")
+        # but for the uninstall's own container, of a last backup that failed
+        calls = [c for c in self.calls() if last_backup.MAKER not in c]
+        self.assertFalse([c for c in calls if any(word in c for word in goes)])
 
     def everything(self):
         ours = ("disk", "backups", "docker", "opt", "lib", "sbin", "units", "srv")
@@ -525,7 +556,6 @@ class Uninstalls(Removal):
         for gone in (
             "opt/aps-conecta",
             "lib/aps-conecta",
-            "sbin/aps-conecta",
             "claim.json",
             "backups/aps-conecta",
             "units/aps-model.service",
@@ -925,7 +955,11 @@ class NothingIsRemoved(Removal):
     def test_something_kept_that_is_gone_before_the_first_removal(self):
         self.without_a_name()
         copy = self.disk / FOLDER / "base-de-datos.sql"
-        with mock.patch.object(os, "sync", copy.unlink):
+
+        def sync():
+            copy.unlink(missing_ok=True)
+
+        with mock.patch.object(os, "sync", sync):
             self.assert_stops(f"{copy} no está donde se dejó")
 
     def test_a_task_of_the_suite_in_course(self):

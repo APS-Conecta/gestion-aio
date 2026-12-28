@@ -4744,6 +4744,10 @@ class BootstrapRefusals(unittest.TestCase):
                         f"\nRECORD={tmp}/record/installed ",
                     ),
                     ("\nPAGE=/run/aps-uninstall ", f"\nPAGE={tmp}/page "),
+                    (
+                        "\nHALF_WAY=/var/lib/aps-uninstall ",
+                        f"\nHALF_WAY={tmp}/half-way ",
+                    ),
                 ),
             ),
             (
@@ -5073,6 +5077,32 @@ class BootstrapRefusals(unittest.TestCase):
             code, out, calls, _made = self.run_again(answers, ("install.sh", *word))
             self.assertEqual((code, out), (0, said))
             self.assertNotIn(self.INSPECT, calls)
+
+    def test_an_uninstall_that_was_cut_goes_on_and_no_update_is_offered(self):
+        """From its own copy, with neither Docker nor internet: nothing else is asked or fetched."""
+        answers = self.offering("")
+        opens = {"uninstall/open.sh": 'echo "opened from $0"\n'}
+        write(self.server / "half-way", opens)
+        said = f"opened from {self.server}/half-way/uninstall/open.sh\n"
+        for page in (None, self.server / "page"):  # and with its page open yet unused
+            if page:
+                page.mkdir()
+            for word in ((), ("desinstalar",), ("liberar",)):
+                command = ("install.sh", *word)
+                code, out, calls, _made = self.run_again(answers, command)
+                self.assertEqual((code, out), (0, said))
+                self.assertEqual([c for c in calls if c != self.FREE], ["id -u"])
+        self.assertEqual(self.shown, "")
+
+    def test_an_uninstall_that_is_done_leaves_the_server_to_a_new_installation(self):
+        answers = self.offering(None)
+        opens = {"uninstall/open.sh": 'echo "opened from $0"\n', "last": ""}
+        write(self.server / "half-way", opens)
+        _code, out, _calls, _made = self.run_again(answers)
+        self.assertIn("opened from", out)  # which ends it, with nothing to ask
+        (self.server / "page").mkdir()  # «Listo», open
+        _code, out, _calls, _made = self.run_again(answers)
+        self.assertNotIn("opened from", out)
 
     def test_without_a_terminal_the_word_is_refused_and_the_plain_command_updates(self):
         answers = self.offering(None)

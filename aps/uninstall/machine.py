@@ -126,12 +126,10 @@ def free_names(place, name):
     )
 
 
-def new_folder(place, name):
+def new_folder(folder):
     """A folder that was not there, which only root opens until all is in it."""
-    place.mkdir(mode=0o755, parents=True, exist_ok=True)
-    folder = next(free_names(place, name))
+    folder.parent.mkdir(mode=0o755, parents=True, exist_ok=True)
     folder.mkdir(mode=0o700)
-    return folder
 
 
 # --- What goes
@@ -149,6 +147,12 @@ def only(wanted, there):
 
 def containers():
     return only(names.CONTAINERS, listed("ps", "--all", "--format", "{{.Names}}"))
+
+
+def ids():
+    """The id of each of the server's containers, by its name: one that is made anew has another."""
+    shown = listed("ps", "--all", "--no-trunc", "--format", "{{.Names}} {{.ID}}")
+    return dict(line.split(" ", 1) for line in shown)
 
 
 def running():
@@ -238,13 +242,31 @@ def remove_folder(path):
     shutil.rmtree(path)
 
 
+def remove_own(folder):
+    """The uninstall's own folder (memory.py), beside the name that it has while an uninstall is half way."""
+    if folder.with_suffix("") != names.HALF_WAY or folder == names.HALF_WAY:
+        raise ValueError(folder)
+    if os.path.lexists(folder):
+        shutil.rmtree(folder)
+
+
 def remove_data(folder, marks):
     """The staff's files or a repository of the backups, a folder that the suite filled, known by one of its marks. They
     go last, so what a deletion that was cut leaves is still known. The folder of a volume or of a disk's own stays, empty;
-    the suite's folders over the others go once they are empty."""
+    the suite's folders over the others go once they are empty, those of one that is gone already too."""
     path = str(folder)
-    if not os.path.lexists(path):
+    if os.path.lexists(path) and not empty_data(folder, marks):
         return
+    above = list(folder.parents)[: 1 if folder.parent.name == KEPT else 2]
+    if above[-1].name == KEPT:
+        with contextlib.suppress(OSError):  # one with something else in it stays
+            for own in above:
+                own.rmdir()
+
+
+def empty_data(folder, marks):
+    """Whether the folder went too."""
+    path = str(folder)
     if os.path.realpath(path) != path:
         raise Stays(LINKED)
     points = mounts()
@@ -269,13 +291,9 @@ def remove_data(folder, marks):
     if failed:
         raise Stays(PART) from failed
     if folder.name == "_data" or path in points:
-        return
+        return False
     folder.rmdir()
-    above = list(folder.parents)[: 1 if folder.parent.name == KEPT else 2]
-    if above[-1].name == KEPT:
-        with contextlib.suppress(OSError):  # one with something else in it stays
-            for own in above:
-                own.rmdir()
+    return True
 
 
 def numbered(folder):

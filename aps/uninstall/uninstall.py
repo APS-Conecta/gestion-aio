@@ -24,6 +24,7 @@ sys.path[:0] = [str(HERE), str(PROVISIONADOR)]
 
 import before
 import keep
+import memory
 import notes
 import page
 import review
@@ -38,6 +39,12 @@ IDLE = (
 
 class Refused(Exception):
     """What the page is asked for and cannot do as the uninstall stands."""
+
+
+NO_ROOM = (
+    "No se pudo guardar en el disco del sistema lo que la desinstalación necesita para seguir después de un corte de luz. "
+    "Libera espacio y vuelve a intentarlo."
+)
 
 
 class Uninstall(page.Page):
@@ -104,6 +111,18 @@ class Uninstall(page.Page):
         self.closed = True
         return {"ok": True}
 
+    def open_session(self, session, body):
+        """An uninstall that was cut goes on once somebody opens its link."""
+        answer = super().open_session(session, body)
+        with self.starting:
+            if answer[0] == 200 and not self.work and memory.there():
+                self.work = run.Work(self.kept, self.marker(), memory.read())
+                self.work.start()
+        return answer
+
+    def marker(self):
+        return self.state.dir.parent / "removing"
+
     def start(self, body):
         """Starts the uninstall for whoever typed its word and that of each deletion."""
         with self.starting:
@@ -111,8 +130,14 @@ class Uninstall(page.Page):
                 raise Refused(missing)
             if self.work and self.work.status != run.STOPPED:
                 raise Refused("La desinstalación ya empezó.")
-            self.work = run.Work(self.kept, self.state.dir.parent / "removing")
-            self.work.start()
+            work = run.Work(self.kept, self.marker())
+            try:
+                memory.begin(HERE.parent, work.held())
+            except OSError as error:
+                print(f"memory: {error!r}", file=sys.stderr)
+                raise Refused(NO_ROOM) from error
+            self.work = work
+            work.start()
         return {"ok": True}
 
     def answer(self, body):

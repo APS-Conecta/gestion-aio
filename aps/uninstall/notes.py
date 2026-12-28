@@ -24,6 +24,8 @@ TAKEN = (
     "quedará ocupada y ninguna instalación podrá usarla, tampoco una nueva de este centro, hasta que APS Conecta la "
     "libere."
 )
+NOT_FREE = f"No se liberó: {TAKEN}"
+PAGE = "Lo que usa la página de desinstalación"
 DELETED = {
     keep.FILES: (
         "Los archivos del personal y las grabaciones de «IA»",
@@ -224,18 +226,19 @@ def staying(work):
             why = f"lo necesita {', '.join(who)}" if who else "alguien lo pidió"
             told.append(f"{name} ({why})")
         rows.append(before.row(PACKAGES, f"Se quedan: {'; '.join(told)}."))
-    if work.last:
-        last = f"Se quita al cerrarse la página: {', '.join(sorted(work.last))}."
-        rows.append(before.row("Lo que usa la página de desinstalación", last))
+    if work.safe:  # what a cut would go on with, too (packages.sh)
+        last = ", ".join(
+            ["el comando «aps-conecta»", "la copia de esta página", *sorted(work.last)]
+        )
+        rows.append(before.row(PAGE, f"Se quita al cerrarse la página: {last}."))
     rows += disks_after(work)
     others = work.plan.others if work.plan else []
     if others:
         where = " y en ".join(place(work, repository) for repository in others)
         rows.append(before.row("Copias de otro servidor", OTHERS.format(where)))
     if work.taken:
-        rows.append(
-            before.row(f"La dirección {work.address}", f"No se liberó: {TAKEN}")
-        )
+        told = f"No se sabe si se liberó. Si no, {TAKEN}" if work.unsure else NOT_FREE
+        rows.append(before.row(f"La dirección {work.address}", told))
     return rows
 
 

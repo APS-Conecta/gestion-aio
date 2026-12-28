@@ -104,8 +104,9 @@ export default async function progress({ leave, failed, show }) {
  */
 function fill(now) {
 	$('title').textContent = TITLES[now.status] ?? TITLES.running
-	for (const lead of ['running', 'paused', 'returning']) {
-		$(lead).hidden = now.status !== lead
+	const told = now.status === 'paused' && now.final ? 'halted' : now.status
+	for (const lead of ['running', 'paused', 'halted', 'returning']) {
+		$(lead).hidden = told !== lead
 	}
 	$('copying').hidden = !now.copying
 	$('record').hidden = now.status === 'paused'

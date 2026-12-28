@@ -69,6 +69,11 @@ class Plan:
     gone_remote: str = ""  # the repository on another computer, to delete
     others: list = field(default_factory=list)  # another server's repositories, left
 
+    def things(self):
+        """What is moved."""
+        files = [self.files] if self.files else []
+        return [*files, *(self.as_it_is or ()), *self.backups]
+
     def kept(self):
         """Whether anything is kept."""
         return bool(
@@ -201,11 +206,11 @@ def delete_backups(made, found, place, opened_by):
         (made.gone_backups if ours else made.others).append(Path(repository))
 
 
-def plan(delete=(), exports=True):
+def plan(delete=(), exports=True, named=None):
     """What is set aside and where, and what is deleted: `delete`, of FILES and BACKUPS; `exports`, whether the database
-    gives a copy. machine.Stop says why something cannot be, and then nothing is uninstalled."""
+    gives a copy; `named`, the centre and its address, when they were asked before the address was released. machine.Stop says why something cannot be, and then nothing is uninstalled."""
     held = settings()
-    centre, address = before.named(before.known(before.read, before.WIZARD))
+    centre, address = named or before.named(before.known(before.read, before.WIZARD))
     zone = before.zone(held)
     made = Plan(centre or "", address or "", zone, "")
     folder = files()
@@ -286,11 +291,20 @@ def counted(number):
 class Kept:
     """What the page tells of what is there, and what the person answered; the sizes and the disks are asked once."""
 
+    TOLD = ("sizes", "disks", "last", "delete")  # what outlives a cut
+
     def __init__(self):
         self.sizes, self.disks = {}, {}
         self.last = None  # whether to make a last backup, once the person said
         self.delete = ()  # what the person asked to delete, of FILES and BACKUPS
         self.connecting, self.connected = threading.Lock(), False
+
+    def told(self):
+        # another page may be asking meanwhile
+        return {
+            name: dict(held) if isinstance(held := getattr(self, name), dict) else held
+            for name in self.TOLD
+        }
 
     def connect_disks(self):
         """Before the first look at what is there, and never after it: a disk's copies get the answer that the page

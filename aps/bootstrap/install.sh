@@ -72,6 +72,7 @@ INSTALL_DIR=/opt/aps-conecta/gestion
 UPGRADING="$INSTALL_DIR/upgrading"  # there from an upgrade's unpacked bundle until its last step is done
 RECORD=/var/lib/aps-conecta/installed  # what this installer added to the server (CONTEXT.md, «Installed record»)
 PAGE=/run/aps-uninstall  # the uninstall's page, while it is open (aps/uninstall/open.sh)
+HALF_WAY=/var/lib/aps-uninstall  # an uninstall that is half way, with its own copy of its code (aps/uninstall/memory.py)
 MASTERCONTAINER=ghcr.io/aps-conecta/gestion-mastercontainer
 WORK_DIR=""
 
@@ -406,6 +407,10 @@ main() {
   # an uninstall under way goes on, whatever is asked, and its open page gives another link: also with the suite gone
   if [ -e "$PAGE/removing" ] || { [ "${1:-}" = desinstalar ] && [ -e "$PAGE/uninstall/open.sh" ]; }; then
     exec bash "$PAGE/uninstall/open.sh"
+  fi
+  # one that was cut goes on too; «Listo» open is one that is done, and the suite may be installed anew
+  if [ -d "$HALF_WAY" ] && { [ ! -e "$HALF_WAY/last" ] || [ ! -e "$PAGE" ]; }; then
+    exec bash "$HALF_WAY/uninstall/open.sh"
   fi
   if [ "${1:-}" = liberar ]; then
     [ -f "$INSTALL_DIR/command/launcher.sh" ] \
