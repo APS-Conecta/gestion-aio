@@ -282,6 +282,7 @@ class Removal(PageTest):
             "containers": {
                 MASTER: [f"{OURS}mastercontainer:ci", "running"],
                 "nextcloud-aio-caddy": [f"{OURS}caddy", "running"],
+                "nextcloud-aio-entrance": [f"{OURS}entrance", "running"],
                 "nextcloud-aio-database": ["ghcr.io/x/aio-postgresql", "running"],
                 "nextcloud-aio-nextcloud": [f"{OURS}nextcloud", "running"],
                 "nextcloud-aio-ollama": ["ollama/ollama", "running"],

@@ -32,6 +32,20 @@ with their own kernel.
   `iptables` and `ip6tables`, for what came in through 443 and 80, in memory only, and puts it back when a reload drops
   it. It does not undo a drop in another nftables table (see «What does not work»). The filters live in memory like the
   table, and a packet that finds none is dropped, never let in through `lo`, which firewalls trust.
+- **Only whoever can be handed back is redirected to the program that has the port.** The redirect and the `tc` filters are written from one list, network
+  by network, narrowest first: a visitor is brought only when they come by the card that the filter of their network
+  names. Everybody else goes to the other program untouched, as without the Entrance, and does not find the suite by
+  a port that it has: a visitor by a VPN or another card without Ethernet frames, one by a card that has just appeared,
+  and one with an IPv6 link-local address. The suite's own containers are left out too, by the fixed name of their network's
+  bridge, so none reaches the other program where the firewall hides it.
+- **On a port that nobody holds, those visitors get a door that knows the suite alone**: its name goes to our Caddy, from
+  80 to its secure address, and anything else is closed. Nothing is ever opened in their name, for the filter of the
+  default route would let it in by another card, where the firewall may open what it closes on theirs. The redirect to
+  that door is the last nat chain of `prerouting`, so a port that Docker, `firewalld` or anybody else forwards is theirs
+  first. A program of the server that listens at the address asked for is found for each visitor by the kernel's
+  `socket` expression, so nobody has to look for one or ask it. The door works only while the ports are alive.
+- **A new list of networks takes the place of the old one without a gap**: its filters are written beside the old ones,
+  which then go widest network first. A new version always writes its own, so what an older one left never counts.
 - **The rule holds only while the Entrance answers.** 443 and 80 are in a set of the kernel for 2.5 seconds at a time.
   Every 0.3 seconds a greeting to the Entrance's own name, answered by the Entrance itself, renews them. Two failed
   greetings in a row take them out. The greeting never reaches our Caddy, so a closed suite does not let go of the
@@ -51,7 +65,13 @@ with their own kernel.
   (1.0.6) crashes on every use beside a set or a map written by 1.1.3 or newer, also after the Entrance was killed, and
   its administrator could not reload a firewall.
 - **A firewall that drops the redirected visitors opens the way back.** The table counts the visitors before and after
-  the server's firewalls. When two are lost and none arrives, the Entrance lets go. The installer refuses such a server.
+  the server's firewalls. When two are lost and none arrives, the Entrance lets go, and tries again after 1 minute, then
+  10, then every 60, or at once when the firewall's rules were written anew. The installer refuses such a server.
+- **A visitor whom the firewall bans on every port is told from such a firewall** by how they fare at the ports
+  themselves once those are let go. Stopped there too, they are not brought for 10 minutes, and the Entrance takes the
+  ports back at once.
+- **The mastercontainer looks after an Entrance that stands still**: it lets a paused one go on and starts an unhealthy
+  one again. Docker does neither.
 - **Calls stay apart**, on Nextcloud's own port 3478, TCP and UDP. 443 UDP is left to whoever holds it.
 
 ## Considered Options
@@ -93,6 +113,26 @@ tried the whole stand-in with it on the four systems, and run 52348431865 the re
 | The `tc` filters removed five times on each of two systems | Back within 1.8 seconds, and no visitor gets a wrong answer meanwhile |
 | The server's own `nft` beside the table | Works on the four systems. With a table written by `nft` 1.1.3, 1.1.5 or 1.1.7 it crashes on Debian 12, and with 1.0.6, 1.0.9 or 1.1.1 it works (runs 52301579850 and 52302640157) |
 
+What came after the prototype was tried the same way with the product's own image (#687), on Debian 12 and Ubuntu 24.04, in runs
+52358362605, 52360435067 and 52363042726. The ports that nobody holds were tried in run 52371042551 on the same two systems, in
+52373844975 on Debian 13, and in 52375938902 on AlmaLinux 9, there with a link-local visitor alone. All are on the branch
+`trial/687-entrance`, which is never merged and stays as this record. The permanent checks are #735's:
+
+| Question | Answer |
+|---|---|
+| A container of the suite asks for the other program, with `ufw` open for SSH alone | Nothing, on 443 and 80, with the Entrance and without it. It reaches the suite by its name inside Docker |
+| Nginx opened by `ufw` on a WireGuard card alone, which appears while the Entrance runs, with its routes in `main` and in a table of their own | It answers all 80 questions by that card each time, and nobody by the network |
+| A visitor with an IPv6 link-local address | Nginx's own answer on 443 and 80, as without the Entrance, and with nobody on the ports the same door as a VPN's visitor |
+| Nobody on 443 and 80, a visitor by WireGuard, whose card `ufw` closes for both ports | The suite answers its name, and 80 sends to its secure address. Any other name, and none, is closed at once |
+| Then Nginx takes both ports five times, with `ufw` open on the ordinary card alone, while that visitor asks without pause. The same with Nginx published by Docker, with `userland-proxy` and without it, behind a rule of Docker's for that card | None of 56,830 answers on Debian 12, Debian 13 and Ubuntu 24.04 is Nginx's, and nothing comes in by the ordinary card in that visitor's name. Each time that Nginx goes, the suite answers there again, and no ordinary visitor of the suite notices any of it |
+| The same with both ports open to WireGuard | From Nginx's first answer on, each of the visitor's questions gets Nginx's, the suite's name too, and also 30 connections in a row from one port, each beside one that waits to end |
+| A program that listens at one address of the server alone | It has that address, and the suite answers a visitor of WireGuard at the other one |
+| Rules by hand in nftables that drop everything else, written while both answer | Nginx answers all 414 questions of two visitors in 100 seconds, the slowest in 1.1 seconds. The Entrance lets go for 1 minute, then for 10. Once the rules are written anew and open, the suite answers in 0.5 seconds |
+| An older version killed, which left a filter with the right card and another network | The new one writes its own, and each name reaches its program |
+| The filters removed five times, with 443 closed and open | Back within 1.6 seconds, and none of 495 answers is wrong |
+| A visitor banned on every port who goes on asking, before anybody else has come | The Entrance takes the ports back within a second, and none of another visitor's 100 questions fails |
+| Four times more work than processors, for a minute, four times with the Entrance and four without it | Nginx's longest time without an answer is 1.6 seconds with it and 1.1 without it on Debian 12, 2.6 and 3.6 on Ubuntu 24.04. A port of Nginx that the Entrance never has, asked at the same time, differs from 443 by 0.1 seconds at most: the pauses are the machine's |
+
 ## What does not work
 
 - **A firewall written by hand in nftables that drops everything else**: an accept in our table does not undo another
@@ -107,30 +147,28 @@ tried the whole stand-in with it on the four systems, and run 52348431865 the re
   questions against 310 of 748 with it, in five reloads on Ubuntu.
 - **Containers of the server are not judged.** They reach the other program also where `ufw` or rules by hand stopped
   them before. The server itself always reached it.
-- **A very busy server, on Debian 12 and Ubuntu 24.04**: the other program answers late, after up to 2.8 seconds. The
-  cause was not looked for, and the trial did not ask the same without the Entrance.
 - **The minute after the Entrance takes or leaves the ports, on Debian 12**, for an address with thousands of
   connections: once it let go, 6 to 19 of 4000 were not answered within 8 seconds. After it took them, one of 12,000
   failed in spite of the three tries, in each of two runs (52341651252 and 52342692876). The other three systems lost
   none.
 - **The suite's name while the Entrance is not there**: it reaches the other program. After a restart of the server that
   lasts up to 3 seconds, until Docker starts the Entrance. With HAProxy alone frozen, it lasts until the Entrance starts
-  HAProxy anew, after 5 seconds without a good greeting. With the whole container frozen, it lasts until something thaws
-  or restarts it: nothing in the prototype does, and the trial thawed it by hand.
-- **The suite's name at 127.0.0.1**: it reaches the other program. `aps/command/aps-conecta.sh` and
-  `aps/uninstall/before.py` ask there, and have to ask at the server's own address.
+  HAProxy anew, after 5 seconds without a good greeting. With the whole container frozen, it lasts until the
+  mastercontainer sees it: 5 seconds for a paused one, and for any other as long as three failed health checks.
+- **The suite's name at 127.0.0.1**: it reaches the other program, so what asks on the server itself asks at an address
+  of its network cards.
+- **The suite's name by a VPN, by any card without Ethernet frames, or from an IPv6 link-local address, where another
+  program has the port**: it reaches that program, or nobody when the firewall closes it. A server that started empty
+  answers them, and a web server added later takes the suite away from them, and from everybody when the server has no
+  other card.
 
 ## Not tried
 
 - The real suite on the other three systems, behind a firewall, or while the Entrance is crashed or frozen.
-- That second try, a minute later, behind a firewall that drops the redirected visitors.
-- A program that speaks first on 443, or that answers at one address of the server only.
+- A program that speaks first on 443.
 - The real suite with the server's firewall as judge, which only the stand-in was tried with.
-- A network card or a route that changes while the Entrance runs, a visitor who comes by another card than the server's
-  routes give for its address, a server with routing tables of its own, and a firewall that drops 443 before the
-  Entrance's rule sees it.
-- A visitor of the other program from an IPv6 link-local address, for which the prototype writes no filter of its own,
-  or by the interface of a VPN.
+- A visitor who comes by another card than the server's routes give for its address, and a firewall that drops 443
+  before the Entrance's rule sees it.
 - Servers without IPv4, with an ARM processor, with `iptables-legacy` or with Docker without root.
 - Another reverse proxy than Nginx, and a program that writes its own redirects for 443.
 - The change of version by AIO itself: the trial renamed the old container and started the new one by hand (#692).
@@ -147,7 +185,9 @@ tried the whole stand-in with it on the four systems, and run 52348431865 the re
   old one a limit.
 - A stop cuts what is still open when its time ends, 8 seconds in the prototype. The uninstall (#696) has to wait longer
   for the other program's downloads.
-- HAProxy accepts 10,000 connections at once in the prototype. The limit is the other program's too, so the product sets
-  it from the server's memory.
+- HAProxy accepts 10,000 connections at once or more, up to 100,000, as a twentieth of the server's memory holds them:
+  the limit is the other program's too.
+- A server whose network `nextcloud-aio` was made before the Entrance has a bridge of another name, so the suite's own
+  containers are redirected there like any other's, until the network is made anew (#692).
 - `nft` stays behind its newest version in the image until no server runs Debian 12. A check with that system's own
   `nft`, beside the Entrance's table, stays in the clean-machine run.

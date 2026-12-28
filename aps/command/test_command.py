@@ -112,6 +112,8 @@ elif name == "curl":
 elif name == "df":
     free = server["free"].get(args[-1])
     out, code = ("", 1) if free is None else (f"head\\nfs 0 0 {{free * 1048576}} 0% /", 0)
+elif name == "ip":
+    out = "2: eth0    inet 192.0.2.7/24 brd 192.0.2.255 scope global eth0"
 elif name == "getent":
     code = 2
     containers.update(server.get("starts_after_diagnosis", {{}}))
@@ -393,7 +395,7 @@ class Case(unittest.TestCase):
     def setUp(self):
         self.dir = Path(self.enterContext(tempfile.TemporaryDirectory()))
         (self.dir / "bin").mkdir()
-        for name in ("docker", "php", "curl", "df", "getent", "id"):
+        for name in ("docker", "php", "curl", "df", "getent", "id", "ip"):
             (self.dir / "bin" / name).write_text(
                 FAKE.format(python=sys.executable, write_server=WRITE_SERVER)
             )
@@ -511,6 +513,9 @@ class Diagnosis(Case):
             "Última copia de seguridad: 2026-12-24 04:00:00 UTC.",
         ):
             self.assertIn(said, out)
+        # the Entrance leaves 127.0.0.1 alone, and there is another program's
+        asked = [c for c in self.server["calls"] if c.startswith("curl ")]
+        self.assertIn("--resolve cesfam.example:443:192.0.2.7 ", asked[0])
 
     def test_a_stopped_nextcloud_is_named_and_restarted_after_a_yes(self):
         self.server["containers"]["nextcloud-aio-nextcloud"] = "exited "

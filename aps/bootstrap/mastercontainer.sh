@@ -51,7 +51,7 @@ docker pull --quiet "$pinned" >/dev/null \
 docker tag "$pinned" "$image"
 docker rm -f nextcloud-aio-mastercontainer >/dev/null 2>&1 || true
 docker run --init --sig-proxy=false --name nextcloud-aio-mastercontainer --restart always --detach \
-  --publish 80:80 --publish "${aio:=8080}:8080" \
+  --publish "${aio:=8080}:8080" \
   --volume nextcloud_aio_mastercontainer:/mnt/docker-aio-config \
   --volume nextcloud_aio_caddy:/mnt/suite-caddy:ro \
   --volume /var/run/docker.sock:/var/run/docker.sock:ro --env "NEXTCLOUD_STARTUP_APPS=$STARTUP_APPS" \
@@ -59,4 +59,4 @@ docker run --init --sig-proxy=false --name nextcloud-aio-mastercontainer --resta
   "$image" >/dev/null \
   || { docker rm -f nextcloud-aio-mastercontainer >/dev/null 2>&1
        [ "$keep" = keep ] || docker volume rm nextcloud_aio_mastercontainer >/dev/null 2>&1 || true
-       die "no se pudo iniciar el contenedor maestro. Revisa que los puertos 80 y $aio estén libres y vuelve a ejecutar el instalador."; }
+       die "no se pudo iniciar el contenedor maestro. Revisa que el puerto $aio esté libre y vuelve a ejecutar el instalador."; }

@@ -12,7 +12,10 @@
 # With SHARE, the machine runs one share of the checks, and a test build has a machine for each share at once (#591, #698),
 # as aps-release.yml's matrix names them: `way-back`, the way back above; `nights` and `disks`, the long checks that stop
 # the suite, change its disks or reboot it (SHARES below); `acceptance`, every other check, a new one too. A check that
-# reads what another left is on that one's machine. A new machine takes a line in SHARES, its name in the matrix, a centre
+# reads what another left is on that one's machine. Each of them, and a release's one machine, has a web server on 443 and
+# 80 from before the one command (neighbour.py), asked without pause until the last check. `empty-server` starts with
+# nothing on them, runs every check of a release's one machine, and gets its web server in the last (97-entrance).
+# A new machine takes a line in SHARES, its name in the matrix, a centre
 # (centre.py's JOBS), its job's name in queue.sh and a turn (names.mjs's TURNS): the static gates fail without any of them.
 #
 # With a <previous-release> argument, the run is the upgrade through AIO's own night (#321): the previous release
@@ -158,9 +161,23 @@ share_of() { # <share | "">: that share's checks, after the install's own, or al
   others="$(IFS='|'; echo "${SHARES[*]}")"
   printf '%s\n' aps/acceptance/checks/* | grep -v /18- | case "$1" in
     '') cat ;;
+    empty-server) cat ;;
     acceptance) grep -vE "/($others)\." ;;
     *) grep -E "/1[057]-|/(${SHARES[$1]:?no machine has the share $1})\." ;;
   esac
+}
+asker=""
+beside_another_program() { # the web server that has 443 and 80 before the suite comes, and who asks for it all along
+  stage="put a web server on the machine"
+  python3 -I aps/acceptance/neighbour.py install
+  python3 -I aps/acceptance/neighbour.py ask "$work/evidence/web-server.json" &
+  asker=$!
+}
+other_program_answered() { # fails when the web server missed an answer
+  [ -n "$asker" ] || return 0
+  stage="the machine's web server answered as if the suite were not there"
+  kill "$asker"
+  wait "$asker"
 }
 one_command() { # <tag>: the one command of that release, as the manual prints it
   export COMMAND="curl -fsSL https://github.com/$GITHUB_REPOSITORY/releases/download/$1/install.sh | sudo bash"
@@ -241,7 +258,8 @@ blanked() { # <command>: what it printed on the machine, without the secrets mas
 }
 check() { # <check file> [<tag>]: one check, named for its evidence, with the release it tests (a check of the
           # previous release runs under that release's tag); a failure is collected and remembered. A check stops
-          # after $within minutes: 17-install and 18-upgrade wait up to 20 minutes for «Listo», 92-maintenance runs two
+          # after $within minutes: 17-install and 18-upgrade wait up to 20 minutes for «Listo», on `acceptance` after a
+          # first «Instalar» that fails within 35 (17-install's hindered), 92-maintenance runs two
           # nights whose suite does not come back at once, and each of the restore's checks may wait on an install, a
           # backup or two restores.
   local name rc=0
@@ -535,6 +553,8 @@ else
   # make one, so 95-reboot's reboot takes it away.
   [[ -n "$restore" || "${SHARE:-}" =~ ^(acceptance|way-back)$ ]] || "$MACHINE" 'sudo mkdir /dev/dri && sudo mknod --mode=660 /dev/dri/renderD128 c 1 3 \
     && sudo chgrp render /dev/dri/renderD128'
+  [[ -n "$restore" || "${SHARE:-}" = empty-server ]] || beside_another_program
+  stage="the one command"
   one_command "$TAG"
 fi
 
@@ -549,6 +569,7 @@ for check in "${checks[@]}"; do
   name="$(basename "${check%.*}")"
   limit="$within"
   [ "$name" != 92-maintenance ] || limit=40
+  [[ "$name ${SHARE:-}" != "17-install acceptance" ]] || limit=60
   # the mark of a release that failed, which 95-reboot finds and 92-maintenance leaves where both run
   [[ "$name ${SHARE:-}" != "95-reboot disks" ]] || PYTHONPATH=aps/acceptance python3 -c \
     'import browser; browser.mark_failed("sha256:" + "0" * 64)'
@@ -568,6 +589,7 @@ if [ -n "$older" ]; then
   check aps/acceptance/checks/94-nextcloud.py
   [ "${#failed[@]}" -eq 0 ] || { echo "failed: ${failed[*]}"; exit 1; }
 fi
+[[ -z "$restore" && "${SHARE:-}" =~ ^(|way-back)$ ]] || other_program_answered
 [[ -z "$restore" && "${SHARE:-}" =~ ^(|way-back)$ ]] || { echo "acceptance: every check passed"; exit 0; }
 
 stage="go back from a release that fails"
@@ -598,5 +620,6 @@ within=60 check aps/acceptance/checks/18-go-back.py
 aps/acceptance/night.sh
 PREVIOUS="$TAG" HELD_IMAGES="$IMAGES_BEFORE" check aps/acceptance/checks/18-upgrade.py
 [ "${#failed[@]}" -eq 0 ] || { echo "failed: ${failed[*]}"; exit 1; }
+other_program_answered
 stage=""
 echo "acceptance: every check passed, and the server went back from a release that failed"

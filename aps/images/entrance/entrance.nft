@@ -1,0 +1,129 @@
+# SPDX-FileCopyrightText: 2026 APS Conecta
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# The kernel's part of the Entrance. entrance.py fills in what stands between @, and replaces the whole table in one step.
+# 443 and 80 come here only while the Entrance renews them in alive_@TLS@: the kernel lets them expire. The sets have this
+# instance's port in their names, so one whose set is gone knows that another took over.
+add table inet aps_entrance
+delete table inet aps_entrance
+table inet aps_entrance {
+  set alive_@TLS@ { type inet_service; flags timeout; elements = { 443 timeout @LEASE@ms, 80 timeout @LEASE@ms } }
+  set inside_@TLS@ { type ifname; @INSIDE@ }
+  counter brought { }
+  counter arrived { }
+  counter tried { }
+  counter through { }
+  set stopped4 { type ipv4_addr; flags timeout; timeout 10m; }
+  set stopped6 { type ipv6_addr; flags timeout; timeout 10m; }
+  set from4 { type ipv4_addr; flags dynamic, timeout; timeout 5s; size 1024; }
+  set from6 { type ipv6_addr; flags dynamic, timeout; timeout 5s; size 1024; }
+
+  set came4 { type ipv4_addr; flags dynamic, timeout; timeout 5s; size 1024; }
+  set came6 { type ipv6_addr; flags dynamic, timeout; timeout 5s; size 1024; }
+
+  chain not_ours {
+    ct mark 0x4151 accept
+    # The suite's own containers have its name inside Docker: what they ask the server for is not for the Entrance.
+    iifname "@SUITE@" accept
+    ip daddr 127.0.0.0/8 accept
+    ip6 daddr ::1 accept
+  }
+  chain arriving {
+    type nat hook prerouting priority dstnat - 10;
+    jump not_ours
+    tcp dport @alive_@TLS@ fib daddr type local goto shared
+    # let go: whoever comes from outside then, and `passed` counts whom of them the firewall lets through
+    iifname != @inside_@TLS@ tcp dport { 443, 80 } fib daddr type local counter name tried
+  }
+  chain shared {
+    iifname @inside_@TLS@ goto bring_inside
+    goto visitors
+  }
+  chain bring_inside {
+    add @from4 { ip saddr }
+    add @from6 { ip6 saddr }
+    counter name brought redirect to :tcp dport map { 443 : @TLS_INSIDE@, 80 : @WEB_INSIDE@ }
+  }
+  # Only whoever can be turned back into the network card they came by: the list and the filters on lo are written together
+  # (entrance.py, ways). Anyone else goes to the other program, as without the Entrance (`unheld` has them when there is
+  # none), and so do those whom the firewall was seen to stop at that program's port too.
+  chain visitors {
+@VISITORS@
+  }
+  chain bring {
+    add @from4 { ip saddr }
+    add @from6 { ip6 saddr }
+    counter name brought redirect to :tcp dport map { 443 : @TLS@, 80 : @WEB@ }
+  }
+  # Whoever was not brought, on a port that nobody holds: HAProxy's ports for them know the suite's name alone and open
+  # nothing in their name, for it would come in by another card. It is the last nat chain, so Docker (-100), firewalld (-90)
+  # or anybody else who forwards the port has them first. A program that listens at the address they ask for is found
+  # for each of them, and also a connection of its that waits to end, whichever of its two values `transparent` has.
+  chain unheld {
+    type nat hook prerouting priority dstnat + 50;
+    jump not_ours
+    socket transparent { 0, 1 } accept
+    tcp dport @alive_@TLS@ fib daddr type local redirect to :tcp dport map { 443 : @TLS_UNHELD@, 80 : @WEB_UNHELD@ }
+  }
+  chain from_here {
+    type nat hook output priority -110;
+    meta mark 0x4152 return
+    ip daddr 127.0.0.0/8 return
+    ip6 daddr ::1 return
+    tcp dport @alive_@TLS@ fib daddr type local redirect to :tcp dport map { 443 : @TLS_INSIDE@, 80 : @WEB_INSIDE@ }
+  }
+
+  # What is opened in a visitor's name (0x4151) leaves through lo, where tc turns it back in through the network card that
+  # the visitor came by: the server's firewall, Docker's rules included, judges it as that visitor. It leaves untracked, so
+  # that the kernel takes it for new when it comes in, and never comes in through lo, which firewalls trust. It may have
+  # the port of another open connection of that visitor: its own zone keeps the kernel from taking one for the other.
+  # What is opened for a caller inside this server (0x4152) goes the ordinary way.
+  chain leaving {
+    type filter hook output priority raw; policy accept;
+    meta mark 0x4151 notrack
+    meta mark 0x4152 ct original zone set 0x4151
+  }
+  chain coming {
+    type filter hook prerouting priority raw; policy accept;
+    iifname "lo" meta mark 0x4151 drop
+    meta mark 0x4151 ct original zone set 0x4151
+  }
+  # The other program's answers to it come back to the Entrance.
+  chain answers {
+    type filter hook prerouting priority mangle - 5; policy accept;
+    meta mark 0x4151 ct mark set 0x4151 meta mark set 0
+    ct mark 0x4151 ct direction reply meta mark set 0x4150
+  }
+  chain answers_from_here {
+    type route hook output priority mangle - 5; policy accept;
+    meta mark 0x4152 ct mark set 0x4151
+    ct mark 0x4151 ct direction reply meta mark set 0x4150
+  }
+
+  # The private ports answer only what the rules above brought.
+  chain private {
+    type filter hook input priority filter - 5; policy accept;
+    iifname "lo" accept
+    tcp dport { @TLS@, @WEB@, @TLS_INSIDE@, @WEB_INSIDE@, @TLS_UNHELD@, @WEB_UNHELD@ } ct status dnat accept
+    tcp dport { @TLS@, @WEB@, @TLS_INSIDE@, @WEB_INSIDE@, @TLS_UNHELD@, @WEB_UNHELD@ } drop
+  }
+  # After every firewall of the server: a visitor that was brought and is not counted here was dropped by one.
+  chain last {
+    type filter hook input priority 300; policy accept;
+    iifname != "lo" tcp dport { @TLS@, @WEB@, @TLS_INSIDE@, @WEB_INSIDE@ } ct state new counter name arrived goto came
+    goto passed
+  }
+  chain last_to_containers {
+    type filter hook forward priority 300; policy accept;
+    goto passed
+  }
+  chain came {
+    add @came4 { ip saddr }
+    add @came6 { ip6 saddr }
+  }
+  chain passed {
+    iifname "lo" return
+    iifname @inside_@TLS@ return
+    ct mark 0x4151 return
+    meta l4proto tcp ct state new ct original proto-dst { 443, 80 } counter name through
+  }
+}
