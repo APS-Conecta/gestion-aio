@@ -4,8 +4,8 @@
 """The suite that restore_kept.py restored, uninstalled once its database does not start (#653). «Antes de empezar» says
 what fails and offers to go on without a last backup, which «Qué conservar» then does not offer. What is kept are the
 staff's files, the last export that AIO made of the database, by its date, and the database's own folder, all as they
-were; nothing else of the suite is left, and what the first uninstall kept is not touched. The centre's name is free: it
-is claimed again, and the workflow's last step releases it."""
+were; nothing else of the suite is left, and what the first uninstall kept is not touched. The centre's name is free: a
+test build claims it again, and the workflow's last step releases it; a release only finds it free (centre.py)."""
 
 import os
 import re

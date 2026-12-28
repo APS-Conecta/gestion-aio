@@ -60,7 +60,7 @@
 # what was kept: on Ubuntu Docker goes too, with the packages that came with it (#651);
 # again.py runs the one command once more, the wizard starts from nothing, and the centre's name, which
 # the uninstall released, is claimed again, or found free for a release (centre.py). On Ubuntu 15-wizard and install.py then take that second installation to
-# «Listo» too, under another centre's name, for again.py has the first one again: the workflow releases both.
+# «Listo» too, under another centre's name, for a test build's again.py has the first one again: the workflow releases each name still held.
 # closed.py runs remove.py and reads meanwhile what the suite's address says to the staff (#655).
 # `uninstall restore` is the Debian one, but for its end: restore_kept.py, in again.py's place, restores what was kept (#657),
 # with the staff member's first password in RESTORE_PASSWORD and the certificate that certificate.py kept.
@@ -392,7 +392,9 @@ if [ -n "$uninstall" ]; then
       restore*/closed.py) # the file goes with the suite; the restore brings back the account of server.py's PERSON
         secret RESTORE_PASSWORD 'sudo cat /var/lib/aps-conecta/provisionador/first-passwords.json' '.["ana.rojas"].password'
         export RESTORE_PASSWORD
-        python3 aps/acceptance/uninstall/certificate.py ;; # it goes with the suite too, and restore_kept.py puts it back
+        stage="keep the suite's certificate"
+        python3 aps/acceptance/uninstall/certificate.py # it goes with the suite too, and restore_kept.py puts it back
+        stage="" ;;
       *restore_kept.py) new_secrets ;;
     esac
     check "$check"

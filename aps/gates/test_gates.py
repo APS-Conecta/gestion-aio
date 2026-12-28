@@ -3059,8 +3059,8 @@ class ReleaseWorkflowGate(unittest.TestCase):
     def test_a_test_build_runs_each_share_on_a_machine_and_a_release_runs_all_on_one(
         self,
     ):
-        """A release's second machine would take one more production name and certificate than its two cut
-        establishments give (#218). A share that fails must not cancel the others (#591)."""
+        """A release runs every share on one machine: a second one would need one more cut establishment, name and
+        certificate than the register gives a cut (#218, #658). A share that fails must not cancel the others (#591)."""
         gate = runpy.run_path(str(GATES / "release.py"))
         acceptance = gate["jobs"](gate["read"](self.WORKFLOW))["acceptance"]["text"]
         self.assertIn(
@@ -3837,8 +3837,9 @@ class CiQueueGate(unittest.TestCase):
     """aps/gates/ci-queue.py: the jobs that deploy the CI name service — the release workflow's certificate
     proof and the acceptance run — take the CI queue's turn before the deploy and give it back, always, once
     the run's name is released, instead of waiting in a GitHub concurrency group, which keeps one pending job
-    per group and lets a newer waiter cancel the older one (#181). A test build alone queues; a release keeps
-    the production name's own one-at-a-time group."""
+    per group and lets a newer waiter cancel the older one (#181). A test build alone queues; a release's
+    claims keep one-at-a-time groups of their own, one for the acceptance and its upgrade and one for each uninstall
+    (#658)."""
 
     def gate(self, edits=None, script=True):
         """The gate's exit code and output on the committed workflows, with each file's (old, new) applied."""

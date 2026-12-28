@@ -63,7 +63,7 @@ export default {
 	name: 'UninstallSection',
 	components: { NcButton, NcDialog, NcNoteCard, NcSettingsSection },
 	data() {
-		return { shown: false, command: 'sudo aps-conecta desinstalar', copied: null, backup: '' }
+		return { shown: false, command: 'sudo aps-conecta desinstalar', copied: null, backup: '', asked: 0 }
 	},
 
 	methods: {
@@ -71,7 +71,12 @@ export default {
 			this.shown = true
 			this.copied = null
 			this.backup = 'Leyendo la última copia de seguridad…'
-			this.backup = await ask('GET', 'backup').then(this.told, () => 'No se pudo leer la última copia de seguridad.')
+			const asked = ++this.asked
+			const backup = await ask('GET', 'backup').then(this.told, () => 'No se pudo leer la última copia de seguridad.')
+			// The steps were opened again meanwhile: only the last answer counts.
+			if (asked === this.asked) {
+				this.backup = backup
+			}
 		},
 
 		told({ failed, last }) {

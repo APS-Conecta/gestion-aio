@@ -183,8 +183,8 @@ class Uninstall(unittest.TestCase):
         """What the loop over the uninstall's checks does there, in its order, with run.sh's functions only named."""
         script = (HERE / "run.sh").read_text(encoding="utf-8")
         [loop] = re.findall(r"""(?ms)^  case "\$uninstall" in\n.*?^  done$""", script)
-        named = 'check() { basename "$1" .py; }; secret() { echo "$1"; }; new_secrets() { echo new_secrets; }; python3() { basename "$1" .py; }'
-        start = "RESTORE_PASSWORD= failed=() uninstall=$1"
+        named = 'check() { basename "$1" .py; [ -z "$stage" ]; }; secret() { echo "$1"; }; new_secrets() { echo new_secrets; }; python3() { basename "$1" .py; echo "[$stage]"; }'
+        start = "stage= RESTORE_PASSWORD= failed=() uninstall=$1"
         run = subprocess.run(
             [
                 "bash",
@@ -202,11 +202,12 @@ class Uninstall(unittest.TestCase):
         return " ".join(run.stdout.split())
 
     def test_the_restore_has_the_password_that_was_read_before_the_suite_went(self):
-        """closed.py removes the suite, and that password's file and the certificate with it (#655, #657, #658)."""
+        """closed.py removes the suite, and that password's file and the certificate with it (#655, #657, #658). The
+        certificate is kept outside the checks: its failure has the name of its stage, which ends with it."""
         self.assertEqual(
             self.run_on("restore"),
-            "15-wizard install cancel RESTORE_PASSWORD certificate closed new_secrets "
-            "restore_kept broken-database",
+            "15-wizard install cancel RESTORE_PASSWORD certificate [keep the suite's certificate] "
+            "closed new_secrets restore_kept broken-database",
         )
         self.assertEqual(self.run_on("ubuntu"), "15-wizard install cancel closed again")
         self.assertEqual(
