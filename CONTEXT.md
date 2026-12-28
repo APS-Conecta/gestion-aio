@@ -188,7 +188,8 @@ What takes the suite off a server, on a page of its own that a One-time link ope
 «Revisar», where the person types «Desinstalar», «Desinstalar» and «Listo». It has the suite as the Repair command does,
 closes it to the staff, has AIO make one last backup if the person left it chosen, releases the centre's name, sets aside
 the Kept data and only then removes the suite's things, each by its whole name, and looks at the server again for the
-report. The last backup counts only when that very run of AIO's backup container ended well. When it does not, or when the
+report. The last backup has no time limit, but the person may stop one that hangs, and it counts only when that very run
+of AIO's backup container ended well. When it does not, or when the
 name service does not release the name, the uninstall is paused, with the suite closed, until the person tries again,
 cancels or goes on without it; without the release, the Dirección stays claimed until APS Conecta frees it. A stop before the name is released, or before the first removal when it is not, puts
 everything back; from then on what fails is named in the report and the rest goes on, but nothing is removed unless the
@@ -196,7 +197,13 @@ Kept data is safe. The staff's files, with their database, and the backups are k
 «Qué conservar» and then by typing «Eliminar» in «Revisar», once for each; it is an ordinary deletion, not a secure wipe,
 and backups on another computer are deleted there. Each disk that the suite mounted stays connected if it holds Kept data;
 otherwise its mount and its line in `/etc/fstab` go, and it is not formatted. Once started it goes on with the page
-closed, and the same command gives another link to where it is.
+closed, and the same command gives another link to where it is. After a power cut nothing goes on by itself, and nothing
+of the suite starts with the server: the one command or the Repair command gives a link, whatever was asked of it, and
+opening it goes on from the step where it was, with the answers already given. Its memory for that, with a copy of its
+code, is in `/var/lib/aps-uninstall` until the page ends, and so is the Repair command's launcher.
+It needs nothing of the suite to answer: one that is broken, half installed or without its mastercontainer goes the same
+way, with no last backup. While the night, an update, a restore, an install step, the Repair command or a return to the
+release before runs, it refuses and names it; a mark that one of them left behind does not count.
 What the one command added goes too, as the Installed record says: Docker, if no other container, volume, network or image
 is in it, and each package that nothing else needs; the page's own go last, once it ended. ADR 0009 records why.
 _Avoid_: reset, clean-up.
@@ -206,7 +213,8 @@ What the Uninstall leaves for the centre in `aps-conecta/conservado-<date>-<cent
 it, or in `/srv` when that is the system's; on a disk where that `aps-conecta` is one of the suite's own folders, as one
 mounted at `/opt` or `/var/lib`, it is in `aps-conecta-conservado` beside it. It holds the staff's files, a copy of the
 database, the backups, their key in a file only root reads, LEEME.txt, which says what each thing is, and the report,
-informe.txt. It is moved there, never copied, and files and backups on different disks get a folder on each. Backups on
+informe.txt. Of a database that gives no copy, the last export that AIO made is kept, by its date, and the database's
+own folder. It is moved there, never copied, and files and backups on different disks get a folder on each. Backups on
 another computer stay there, and only their key is kept here. When there are no files, database or backups to keep on
 this server, the folder is in root's home, and when everything is deleted it is `desinstalacion-<date>-<centre>` there,
 with the report alone. No installation writes there: a new one on the server only reads its backups, when the operator

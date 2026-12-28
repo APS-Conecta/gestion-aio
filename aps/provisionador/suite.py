@@ -437,6 +437,10 @@ class Unreachable(Exception):
         super().__init__(message)
 
 
+class Unanswered(Unreachable):
+    """The name service was asked, and nothing tells whether it did it."""
+
+
 class RemoteRefusal(Unreachable):
     """The other computer does not take AIO's backup or give its copies; the Spanish message says why."""
 
@@ -939,8 +943,9 @@ class Suite:
 
     def call(self, path, body, headers=()):
         """The name service's JSON answer. A name in use is Taken; a credential it does not know is Stale; the claim
-        limits, any other refusal, a server error or a network failure is Unreachable with its Spanish message. Refusals
-        are logged, never a credential."""
+        limits, any other refusal or a network failure is Unreachable with its Spanish message, and Unanswered once the
+        request may have reached it: a server error or an answer that was lost. Refusals are logged, never a
+        credential."""
         request = urllib.request.Request(
             self.services["url"] + path,
             data=json.dumps(body).encode(),
@@ -965,12 +970,14 @@ class Suite:
                 raise Stale() from error
             if error.code == 429 and path == "/claim":
                 raise Unreachable(LIMITED) from error
-            raise Unreachable(
-                REFUSED.format(code=error.code) if error.code < 500 else UNREACHABLE
-            ) from error
-        except (OSError, ValueError) as error:
+            if error.code >= 500:
+                raise Unanswered() from error
+            raise Unreachable(REFUSED.format(code=error.code)) from error
+        except (OSError, ValueError, http.client.HTTPException) as error:
             print(f"name service {path}: {error}", file=sys.stderr)
-            raise Unreachable() from error
+            # urllib wraps what fails until the request is sent
+            sent = not isinstance(error, urllib.error.URLError)
+            raise (Unanswered if sent else Unreachable)() from error
 
     def stored(self):
         try:

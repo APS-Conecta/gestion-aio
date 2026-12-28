@@ -48,6 +48,7 @@ HELPERS = (
     "aps-conecta-returning",
     "aps-conecta-release-before",
     "aps-conecta-copies",
+    "aps-conecta-last-backup",
 )
 # What the suite never switches on, and AIO can (community-containers).
 COMMUNITY = (
@@ -207,7 +208,11 @@ SECRETS = (
     STATE / "provisionador/first-passwords.json",
     STATE / "name-service.json",
 )
-FILES = (Path("/usr/local/sbin/aps-conecta"), Path("/etc/fstab.aps-conecta"))
+FILES = (Path("/etc/fstab.aps-conecta"),)
+# What an uninstall that was cut goes on with, which goes last of all (packages.sh): its memory with a copy of its code
+# (memory.py), and the command that finds it.
+HALF_WAY = Path("/var/lib/aps-uninstall")
+LAUNCHER = Path("/usr/local/sbin/aps-conecta")
 FOLDERS = (Path("/opt/aps-conecta"), STATE)
 # What came with Docker, for a server where the one command installed it (added.py): its packages, the folders that they
 # and the program make, their source and its key.

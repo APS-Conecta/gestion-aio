@@ -13,9 +13,11 @@ import os
 import shutil
 import subprocess
 import tempfile
+import threading
 import unittest
 import urllib.error
 from datetime import UTC, datetime, timedelta
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from typing import ClassVar
 from unittest import mock
@@ -89,6 +91,28 @@ class NameServiceAnswers(PortTest):
         self.assertEqual(
             self.message("/address", refusal(429)), suite.REFUSED.format(code=429)
         )
+
+    def test_an_answer_cut_in_its_body_does_not_tell_whether_it_was_done(self):
+        class Cut(BaseHTTPRequestHandler):
+            def do_POST(self):
+                self.rfile.read(int(self.headers["Content-Length"]))
+                self.send_response(200)
+                self.send_header("Content-Length", "100")
+                self.end_headers()
+                self.wfile.write(b"{")
+
+            def log_message(self, *_):
+                pass
+
+        server = HTTPServer(("127.0.0.1", 0), Cut)
+        self.addCleanup(server.server_close)
+        threading.Thread(target=server.handle_request, daemon=True).start()
+        self.suite.services["url"] = f"http://127.0.0.1:{server.server_port}"
+        with (
+            mock.patch("sys.stderr", io.StringIO()),
+            self.assertRaises(suite.Unanswered),
+        ):
+            self.suite.call("/release", {})
 
     def test_the_release_sends_the_stored_credential_for_its_own_name_and_drops_the_credential(
         self,
