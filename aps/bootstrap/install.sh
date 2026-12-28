@@ -78,14 +78,17 @@ WORK_DIR=""
 SUITE_PATHS=("$INSTALL_DIR" "$INSTALL_DIR.new" "${STATE%/*}" "${RECORD%/*}/ports" "${RECORD%/*}/ports.new"
   "$UNITS/aps-provisionador.service" "$UNITS/aps-model.service" /usr/local/sbin/aps-conecta)
 SUITE_FOLDERS=("${INSTALL_DIR%/*}" "${RECORD%/*}")
-DOCKER_PATHS=(/etc/apt/sources.list.d/docker.sources /etc/apt/keyrings/docker.asc
-  /var/lib/docker /etc/docker /var/lib/containerd /opt/containerd)
+DOCKER_FILES=(/etc/apt/sources.list.d/docker.sources /etc/apt/keyrings/docker.asc)
+DOCKER_FOLDERS=(/var/lib/docker /etc/docker /var/lib/containerd /opt/containerd)
 KEYRINGS=/etc/apt/keyrings
 DOCKER_CARD=/sys/class/net/docker0  # the network card that Docker leaves behind when it goes
 INSTALLING=""  # yes while a failure takes everything back: from a new install's first change until its link is printed
 DOCKER_OURS=""  # yes once this run begins to install Docker
 declare -A MADE=()  # each of those paths that was not on the server
+declare -A COPIED=()  # each of those paths that was there, once WORK_DIR has its whole copy
 declare -A BROUGHT=()  # the packages that apt brought with each command that this run added, a line each
+declare -A UPGRADES=()  # each package that was there and that apt was to upgrade, with the version it had
+KEEP_COPIES=""  # yes when the undo could not put a copy back: it stays in WORK_DIR
 unset IN_DOCKER  # what Docker held before the suite's first container (docker_holds); unset until it is asked
 
 die() { printf '\nError: %s\n' "$*" >&2; exit 1; }
@@ -111,14 +114,20 @@ has_package() {
 
 # Adds a command the server lacks. It is recorded before apt-get brings it, with each package that apt-get's own simulation
 # says the server lacks too, or a rerun after a power cut would find them and take them for the server's own; a failed
-# apt-get takes back the line of each thing that it did not bring. BROUGHT has them for this run's own undo.
+# apt-get takes back the line of each thing that it did not bring. BROUGHT has them for this run's own undo. Where apt-get
+# would remove a package to bring it, another program may need that one, so nothing is installed.
 apt_install() { # <command> <package>...
-  local name=$1 simulated package brought=""
+  local name=$1 simulated package old gone brought=""
   shift
   export DEBIAN_FRONTEND=noninteractive
   # in the simulation, a package that is only upgraded has its present version in brackets
   { apt-get -qq -o DPkg::Lock::Timeout=300 update \
       && simulated="$(apt-get -qq -s install -y --no-install-recommends "$@")" \
+      && gone="$(awk '$1 == "Remv" {print $2}' <<< "$simulated")" \
+      && { [ -z "$gone" ] || die "No se puede instalar ${name/#docker/Docker} en este servidor: habría que quitar paquetes que otro programa puede estar usando (${gone//$'\n'/, }). Si nada los usa, quítalos con «apt-get remove ${gone//$'\n'/ }» y vuelve a ejecutar el instalador."; } \
+      && while read -r package old; do
+           UPGRADES[$package]="${UPGRADES[$package]:-$old}"
+         done < <(awk '$1 == "Inst" && $3 ~ /^\[/ {print $2, substr($3, 2, length($3) - 2)}' <<< "$simulated") \
       && brought="$(awk '$1 == "Inst" && $3 !~ /^\[/ {print $2}' <<< "$simulated")" \
       && BROUGHT[$name]="$brought" \
       && record "$name=added" \
@@ -138,27 +147,44 @@ docker_holds() {
     && docker image ls --digests --format 'image {{.Repository}}@{{.Digest}}'
 }
 
-# Before the install makes any of these: MADE gets those that are not here, and a file that is here gets a copy.
+# Before the install makes any of these: MADE gets those that are not here.
+note_new() { # <path>...
+  local path
+  for path in "$@"; do [ -e "$path" ] || [ -L "$path" ] || MADE[$path]=yes; done
+}
+
+# The same, and what is here, a file, a folder or a link, gets a copy. A link then goes, or the install would write in
+# what it names. Only for an install that would be undone: nothing else puts them back.
 note() { # <path>...
   local path
+  [ -n "$INSTALLING" ] || return 0
+  note_new "$@"
   for path in "$@"; do
-    if [ -f "$path" ]; then
-      cp -a --parents "$path" "$WORK_DIR"
-    elif [ ! -e "$path" ] && [ ! -L "$path" ]; then
-      MADE[$path]=yes
+    [ -z "${MADE[$path]:-}" ] || continue
+    cp -a --parents "$path" "$WORK_DIR"
+    COPIED[$path]=yes
+    [ ! -L "$path" ] || rm "$path"
+  done
+}
+
+# Removes those of these that this install made, and puts back what was here.
+put_back() { # <path>...
+  local path
+  for path in "$@"; do
+    [ -n "${MADE[$path]:-}${COPIED[$path]:-}" ] || continue
+    rm -rf --one-file-system "$path" || LEFT+=("$path")
+    if [ -n "${COPIED[$path]:-}" ] && ! cp -aT "$WORK_DIR$path" "$path"; then
+      KEEP_COPIES=yes
+      LEFT+=("$path: lo que había ahí está en $WORK_DIR$path")
     fi
   done
 }
 
-# Removes those of these that this install made, and puts back the files that were here.
-put_back() { # <path>...
+# Removes those of these folders that this install made, unless somebody put something in them.
+drop_folders() { # <path>...
   local path
   for path in "$@"; do
-    if [ -f "$WORK_DIR$path" ]; then
-      cp -a "$WORK_DIR$path" "$path"
-    elif [ -n "${MADE[$path]:-}" ]; then
-      rm -rf --one-file-system "$path"
-    fi || LEFT+=("$path")
+    [ -z "${MADE[$path]:-}" ] || [ ! -e "$path" ] || rmdir "$path" 2>/dev/null || LEFT+=("$path")
   done
 }
 
@@ -222,18 +248,23 @@ undo() {
     done
     [ -n "$rest" ] || forget "$name"
   done
+  for package in "${!UPGRADES[@]}"; do
+    # a line for each architecture that has it
+    grep -qxF -- "${UPGRADES[$package]}" <<< "$(dpkg-query -W -f '${Version}\n' "$package" 2>/dev/null)" \
+      || LEFT+=("$package: apt-get lo actualizó")
+  done
   if [ -n "$DOCKER_OURS" ] && [ -z "$stays" ] && ! has_package docker-ce; then
-    put_back "${DOCKER_PATHS[@]}"
-    [ -z "${MADE[$KEYRINGS]:-}" ] || rmdir "$KEYRINGS"
-    [ -z "${MADE[$DOCKER_CARD]:-}" ] || [ ! -e "$DOCKER_CARD" ] || ip link delete docker0
+    put_back "${DOCKER_FILES[@]}" "${DOCKER_FOLDERS[@]}"
+    drop_folders "$KEYRINGS"
+    [ -z "${MADE[$DOCKER_CARD]:-}" ] || [ ! -e "$DOCKER_CARD" ] || ip link delete docker0 2>/dev/null \
+      || LEFT+=("La tarjeta de red docker0")
     # not once somebody has added an account to it
-    [ -z "${MADE[docker group]:-}" ] || [[ "$(getent group docker)" != *: ]] || groupdel docker
+    [ -z "${MADE[docker group]:-}" ] || ! thing="$(getent group docker)" \
+      || { [[ "$thing" == *: ]] && groupdel docker 2>/dev/null; } || LEFT+=("El grupo docker")
   fi
   # what stays keeps its line, for the uninstall of a later install
   grep -qs '=added$' "$RECORD" || rm -f "$RECORD" "$RECORD.new"
-  for name in "${SUITE_FOLDERS[@]}"; do
-    [ -z "${MADE[$name]:-}" ] || [ ! -e "$name" ] || rmdir "$name" 2>/dev/null || LEFT+=("$name")
-  done
+  drop_folders "${SUITE_FOLDERS[@]}"
   if [ "${#LEFT[@]}" -eq 0 ]; then
     echo "El servidor quedó como estaba." >&2
   else
@@ -245,7 +276,7 @@ undo() {
 finish() {
   local code=$?
   [ -z "$INSTALLING" ] || undo
-  rm -rf "$WORK_DIR"
+  [ -n "$KEEP_COPIES" ] || rm -rf "$WORK_DIR"
   exit "$code"
 }
 
@@ -268,6 +299,11 @@ reached_listo() { grep -qsE '"closed": true|"upgrade": "' "$STATE"; }
 later() {
   [ "$1" != "$2" ] \
     && [ "$(printf '%s\n' "$1" "$2" | sed 's/^v0\.0\.0-/v9999-/' | sort -V | tail -n 1)" = "${1/#v0.0.0-/v9999-}" ]
+}
+
+# Why a new install stops where Docker holds that.
+another_aio() { # <what>
+  echo "Docker conserva $1 de una instalación anterior de Nextcloud All-in-One, que el instalador no toca; elimínalo, o usa otro servidor, antes de volver a ejecutar el instalador"
 }
 
 has_terminal() { { : < /dev/tty > /dev/tty; } 2>/dev/null; }
@@ -326,7 +362,7 @@ check_host() {
   fi
   # A new mastercontainer would take the configuration in that volume as its own.
   if command -v docker >/dev/null 2>&1 && docker volume inspect nextcloud_aio_mastercontainer >/dev/null 2>&1; then
-    gaps+=("Docker conserva el volumen nextcloud_aio_mastercontainer de una instalación anterior de Nextcloud All-in-One, que el instalador no toca; elimínalo, o usa otro servidor, antes de volver a ejecutar el instalador")
+    gaps+=("$(another_aio "el volumen nextcloud_aio_mastercontainer")")
   fi
   [ "${#gaps[@]}" -eq 0 ] && return 0
   printf '\nEste servidor no cumple los requisitos de APS Conecta Gestión. No se modificó nada.\n' >&2
@@ -376,9 +412,10 @@ install_docker() {
   local distribution suite
   read -r distribution suite <<< "$(docker_repo)"
   say "Instalando Docker Engine desde los paquetes oficiales de Docker..."
-  note "${DOCKER_PATHS[@]}" "$KEYRINGS" "$DOCKER_CARD"
+  DOCKER_OURS=yes  # first, as note takes links away
+  note_new "${DOCKER_FOLDERS[@]}" "$KEYRINGS" "$DOCKER_CARD"
+  note "${DOCKER_FILES[@]}"
   getent group docker >/dev/null || MADE["docker group"]=yes
-  DOCKER_OURS=yes
   install -m 0755 -d /etc/apt/keyrings
   curl -fsSL --retry 3 -o /etc/apt/keyrings/docker.asc "https://download.docker.com/linux/$distribution/gpg" \
     || die "no se pudo descargar la clave de los paquetes de Docker. Revisa la conexión a internet del servidor."
@@ -638,7 +675,8 @@ No se modificó nada."
     fetch_and_verify
     open_bundle
     end_uninstalls_page  # before Docker's packages are recorded, for it may share some with them
-    note "${SUITE_PATHS[@]}" "${SUITE_FOLDERS[@]}"
+    note_new "${SUITE_FOLDERS[@]}"
+    note "${SUITE_PATHS[@]}"
     if ! command -v docker >/dev/null 2>&1; then
       install_docker
     elif ! grep -qs '^docker=' "$RECORD" && ! held_a_release; then
@@ -647,6 +685,13 @@ No se modificó nada."
     held="$(docker_holds)" \
       || die "Docker no responde en este servidor. Revisa: systemctl status docker. Después, vuelve a ejecutar el instalador."
     IN_DOCKER="$held"
+    # without its command, check_host could not ask Docker
+    if [ -n "$INSTALLING" ]; then
+      ! grep -qx "volume nextcloud_aio_mastercontainer" <<< "$held" \
+        || die "$(another_aio "el volumen nextcloud_aio_mastercontainer")."
+      ! grep -qx "container nextcloud-aio-mastercontainer" <<< "$held" \
+        || die "$(another_aio "el contenedor nextcloud-aio-mastercontainer")."
+    fi
     unpack
     choose_ports
     start_mastercontainer fresh

@@ -4908,7 +4908,7 @@ class BootstrapRefusals(unittest.TestCase):
                     ("\nPAGE=/run/aps-uninstall ", f"\nPAGE={tmp}/page "),
                     (
                         "\nSTATE=/var/lib/aps-conecta/provisionador/state.json ",
-                        f"\nSTATE={tmp}/state.json ",
+                        f"\nSTATE={tmp}/state/state.json ",
                     ),
                     (
                         "\nHALF_WAY=/var/lib/aps-uninstall ",
@@ -5020,7 +5020,7 @@ class BootstrapRefusals(unittest.TestCase):
                 "keys",
                 "apt",
             }
-            - {"page", "state.json", "ports"}
+            - {"page", "state", "ports"}
         )
         return (
             r.returncode,
@@ -5235,7 +5235,7 @@ class BootstrapRefusals(unittest.TestCase):
             holds=(
                 ("VERSION", "v1.0.0\n"),
                 ("provisionador/provisionador.py", ""),
-                ("../state.json", json.dumps({"closed": closed}, indent=1)),
+                ("../state/state.json", json.dumps({"closed": closed}, indent=1)),
             ),
             served=True,
         )  # refused: it only makes the server
@@ -5380,7 +5380,7 @@ class BootstrapRefusals(unittest.TestCase):
             "otra instalación de Nextcloud All-in-One (imagen nextcloud/all-in-one:latest)",
         )
         (self.server / "gestion/VERSION").unlink()
-        (self.server / "state.json").unlink()
+        (self.server / "state/state.json").unlink()
         self.assert_refused(
             {**answers, self.INSPECT: (1, "")}, "no hay nada que desinstalar"
         )
@@ -5505,7 +5505,7 @@ class BootstrapRefusals(unittest.TestCase):
         """Up to v1.4.0 the one command's upgrade ran the wizard's steps again, and a cut one left the wizard open."""
         answers = self.installed()
         half = {"install": {"upgrade": "v1.0.0", "listo": False}}
-        write(self.server, {"state.json": json.dumps(half, indent=1)})
+        write(self.server, {"state/state.json": json.dumps(half, indent=1)})
         _code, out, calls, _made = self.run_again(answers)
         self.assertIn(self.STARTED, out)
         stop = "systemctl stop aps-provisionador.service"
