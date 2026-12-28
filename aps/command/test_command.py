@@ -1234,6 +1234,15 @@ class GoBack(Case):
         self.assertIn("volvió de la versión v1.2.3", out)
         self.assertNotIn("Copia hecha antes de volver", out)
 
+    def test_what_aio_leaves_running_for_the_visitors_holds_nothing_up(self):
+        front = ["nextcloud-aio-caddy", "nextcloud-aio-entrance"]
+        self.server["containers"].update(dict.fromkeys(front, "running healthy"))
+        code, out, _changes = self.command(self.ENTERS)
+        self.assertNotIn("No se pudo detener la suite.", out)
+        for name in front:
+            self.assertEqual(self.server["containers"].pop(name, ""), "running healthy")
+        self.assert_went_back(code, out)
+
     def test_a_suite_that_cannot_be_stopped_is_left_with_its_data(self):
         self.server["containers"]["nextcloud-aio-database"] = "running healthy"
         code, out, _changes = self.command(self.ENTERS)

@@ -183,7 +183,7 @@ copy_what_there_is() {
   local up=""
   say "Deteniendo la suite..."
   ! up "$MASTER" || docker exec --user www-data "$MASTER" php "$CRON/StopContainers.php" > /dev/null 2>&1 || true
-  up="$(docker ps --format '{{.Names}}' | grep '^nextcloud-aio-' | grep -vxE 'nextcloud-aio-(mastercontainer|caddy)')" || true
+  up="$(docker ps --format '{{.Names}}' | grep '^nextcloud-aio-' | grep -vxE 'nextcloud-aio-(mastercontainer|caddy|entrance)')" || true
   [ -z "$up" ] || { say "No se pudo detener la suite." && undo; }
   say "Guardando una copia de cómo está ahora. No apagues el servidor..."
   safety="$(date -u +%Y%m%d_%H%M%S)-$SAFETY" # a new name each time: a cut may have left the one before whole
