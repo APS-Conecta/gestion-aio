@@ -138,6 +138,11 @@ class Lists(unittest.TestCase):
         start = (REPO / "Containers/postgresql/start.sh").read_text(encoding="utf-8")
         self.assertIn(f"GREP_STRING='{set_aside.MARK.decode()}'", start)
 
+    def test_all_that_is_the_entrances_and_nothing_else_goes_last(self):
+        listed = names.CONTAINERS + names.VOLUMES + names.NETWORKS + names.IMAGES
+        ours = [name for name in listed if "entrance" in name]
+        self.assertEqual(sorted(ours), sorted(names.ENTRANCE))
+
     def test_a_list_names_each_thing_once_and_never_a_pattern(self):
         for listed in (
             names.CONTAINERS,

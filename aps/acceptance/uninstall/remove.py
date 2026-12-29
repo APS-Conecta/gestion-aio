@@ -7,10 +7,12 @@ nothing left and the centre's address free. The machine, looked at from outside,
 Docker that it had or, when the one command brought it, without any, nor the packages that came with it (#651), but for
 what is kept: the staff member's file, the database, the backups,
 which the key beside them opens and nobody but root reads, the note and the report. The page ends and leaves nothing of
-itself."""
+itself. Beside a web server on 443 and 80 (run.sh's beside_another_program), whoever asks for the suite does not read
+that server while the suite is closed, and a download from it that is open when the Entrance leaves ends whole."""
 
 import os
 import sys
+import time
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[3]
@@ -21,6 +23,7 @@ from browser import (
     machine,
     suite_name,
 )
+from neighbour import Download, asked
 from playwright.sync_api import expect
 from server import LATER, LOOKS, PERSON, SAVED, TEXT, as_before, machine_before
 from suite import MOUNTS
@@ -39,6 +42,38 @@ disks = machine(f"ls {MOUNTS}").split()  # an earlier backup disk too, on Debian
 name = suite_name()
 archives = backup_archives()
 key = aio_config()["secrets"]["BORGBACKUP_PASSWORD"]  # run.sh masked it in the log
+
+
+def until(true, what, seconds=60):
+    end = time.monotonic() + seconds
+    while not true():
+        if time.monotonic() > end:
+            sys.exit(f"after {seconds} s, not yet: {what}")
+        time.sleep(0.2)
+
+
+def of_the_web_server():
+    """Whether whoever asks for the suite reads the web server."""
+    return asked(name).startswith("otro ")
+
+
+def the_entrance_waits(page, download):
+    """It lets new visitors go to the web server at once, and the uninstall waits for the download."""
+    log = page.get_by_role("list", name="Registro de la desinstalación")
+    expect(log).to_contain_text(
+        "Cerrando la puerta de entrada.", timeout=REMOVED_WITHIN * 60_000
+    )
+    until(of_the_web_server, "the Entrance let go of 443")
+    since = time.monotonic()
+    while time.monotonic() - since < 20:  # any other stop cuts after 8
+        done = page.get_by_role("heading", name="Listo", exact=True).is_visible()
+        if done or download.error or not of_the_web_server():
+            sys.exit("the uninstall did not wait for the web server's download")
+        time.sleep(1)
+    page.screenshot(path=evidence / "esperando-la-descarga.png", full_page=True)
+    if not download.whole():
+        sys.exit("the download that was open when the Entrance left was cut")
+
 
 with at_page() as page:
     page.get_by_role("list", name="Estado de este servidor").get_by_text(
@@ -69,8 +104,16 @@ with at_page() as page:
         page.get_by_role("list", name="Registro de la desinstalación")
     ).to_contain_text("La suite se cerró para el personal.", timeout=600_000)
     page.screenshot(path=evidence / "desinstalando.png", full_page=True)
+download = None
+if "BESIDE" in os.environ:
+    if of_the_web_server():
+        sys.exit("with the suite closed, its name reaches the web server")
+    download = Download()
+    until(lambda: download.taken, "the web server's download began")
 # the browser is closed: the removal goes on, and the same command gives another link to it
 with at_page() as page:
+    if download:
+        the_entrance_waits(page, download)
     page.get_by_role("heading", name="Listo", exact=True).wait_for(
         timeout=REMOVED_WITHIN * 60_000
     )

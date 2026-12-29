@@ -61,6 +61,12 @@ with their own kernel.
   for a while, so the old container is renamed before the new one starts, never stopped first. AIO's start does it, in a
   night as in the way back to the release before (`entrance-change.sh`). A new one that does not serve within a minute
   goes, and the old one gets its name back.
+- **The uninstall takes it away last, and waits for the other program's connections.** The Entrance lets go of 443 and
+  80 at once, so new visitors go straight to the other program, and ends 8 seconds after the last connection that it
+  opened to that program, or after an hour. Those of a version before that is still ending count too, for they need the
+  same rules; a page of the suite that is still open does not. Nothing starts it again: while the uninstall runs, Docker
+  starts none of the suite's containers by itself. A container of the Entrance's own image then takes its rules out of
+  the kernel once more, for one that was killed leaves them there.
 - **What is opened in a visitor's name has a conntrack zone of its own** for its original direction. Without it the
   kernel takes such a connection for another one of the same visitor when both get the same port, and the visitor hangs.
 - **The table is written by an `nft` of 1.1.1 or older**, whatever system the image is built on. Debian 12's own `nft`
@@ -186,8 +192,10 @@ What came after the prototype was tried the same way with the product's own imag
 - An open page keeps its connection for the notifications, and with it the old version of the Entrance, which ends after
   twelve hours: the page connects again by itself. A download that takes longer is cut, and so is one that is open from
   before two changes in that time.
-- A stop cuts what is still open when its time ends, 8 seconds in the prototype. The uninstall (#696) has to wait longer
-  for the other program's downloads.
+- A stop cuts what is still open when its time ends, 8 seconds. In an uninstall the other program's connections have an
+  hour: a download that takes longer is cut, and a page of that program that keeps a connection open makes the uninstall
+  last that hour. While it waits nobody puts back a rule of the Entrance that something else on the server removes, and
+  what is open then may be cut.
 - HAProxy accepts 10,000 connections at once or more, up to 100,000, as a twentieth of the server's memory holds them:
   the limit is the other program's too.
 - A server whose network `nextcloud-aio` was made before the Entrance has a bridge of another name, so the suite's own

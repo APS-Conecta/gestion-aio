@@ -236,7 +236,10 @@ class Released(Disks):
         self.assertTrue(self.report()["clean"])
         calls = self.calls()
         released = calls.index(f"umount {self.first}")
-        containers = max(i for i, c in enumerate(calls) if c.startswith("docker rm"))
+        suites = [
+            c for c in calls if "entrance" not in c
+        ]  # which has no disk, and is last
+        containers = max(calls.index(c) for c in suites if c.startswith("docker rm"))
         self.assertLess(containers, released)
         self.assertFalse([c for c in calls if "mkfs" in c or "wipefs" in c])
 
