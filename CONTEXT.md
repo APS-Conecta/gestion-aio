@@ -157,9 +157,9 @@ APS Conecta's entries of the corte register (establecimientos-corte.csv), a rele
 in «Centro», claimed with APS's token on every deployment, never freed and replaced. Each installation of a release's
 cut has a row of its own, in order — the upgrade path the first of the previous release's own register; the from-scratch acceptance the
 second; the Uninstall's run on Debian the third; the one on Ubuntu the fourth, and the fifth for the installation after
-it; the restore of the Kept data the sixth — so no two spend one name's Let's Encrypt duplicate-certificate budget: one
+it; the restore of the Kept data the sixth; the install on the strict server the seventh — so no two spend one name's Let's Encrypt duplicate-certificate budget: one
 certificate per row per cut, five cuts a week, a job run again counting as one more. The restore brings the same centre
-back with the certificate it had. A cut takes seven of the 50 names that the Name service gives in a week, for that
+back with the certificate it had. A cut takes eight of the 50 names that the Name service gives in a week, for that
 restore claims its name twice.
 
 **Operator** (operador):
