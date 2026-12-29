@@ -400,11 +400,13 @@ with (
         dropped, lambda route: route.abort("namenotresolved")
     )  # a resolver that drops the name's answer
     if HINDERED:
-        if "act_mirred" in machine("cat /proc/modules"):
-            sys.exit("the kernel has act_mirred before the Entrance asks for it")
+        # the installer's trial of the Entrance loaded it, and nothing uses it now
         machine(
-            f"echo 'install act_mirred /bin/false' | sudo tee {HINDRANCE} > /dev/null"
+            f"echo 'install act_mirred /bin/false' | sudo tee {HINDRANCE} > /dev/null; "
+            "sudo modprobe -r act_mirred"
         )
+        if "act_mirred" in machine("cat /proc/modules"):
+            sys.exit("the kernel still has act_mirred, which the Entrance needs")
     page.click("#install")
     expect(page.locator("#steps li")).not_to_have_count(0)
     seen = {}  # each container's states, in the order the page showed them

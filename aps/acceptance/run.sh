@@ -170,6 +170,7 @@ share_of() { # <share | "">: that share's checks, after the install's own, or al
 }
 asker=""
 beside_another_program() { # the web server that has 443 and 80 before the suite comes, and who asks for it all along
+  export BESIDE=nginx # for the checks of what the installer and the wizard say
   stage="put a web server on the machine"
   python3 -I aps/acceptance/neighbour.py install
   python3 -I aps/acceptance/neighbour.py ask "$work/evidence/web-server.json" &

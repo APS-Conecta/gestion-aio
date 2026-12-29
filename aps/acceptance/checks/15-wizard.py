@@ -74,10 +74,12 @@ CENTRE = """code => fetch('/api/centre', {method: 'POST', headers: {'Content-Typ
 with chromium(pinned=[verified(url.hostname, url.port, printed)]) as browser:
     page = browser.new_page(viewport=SHOT_VIEWPORT)
     found = faults(page)
-    shared = machine("pidof nginx || true").strip()
-    with page.expect_response("**/api/neighbour"):
+    shared = "BESIDE" in os.environ  # run.sh's beside_another_program
+    with page.expect_response("**/api/neighbour") as answer:
         page.goto(link)
-    expect(page.locator("#shared")).to_be_visible(visible=bool(shared))
+    if bool(ports := answer.value.json()["ports"]) != shared:
+        sys.exit(f"the wizard shares the ports {ports} with another program")
+    expect(page.locator("#shared")).to_be_visible(visible=shared)
     page.screenshot(path=evidence / "inicio.png")
     page.click("#new-install")
     expect(page.get_by_role("heading", name="Centro")).to_be_visible()
