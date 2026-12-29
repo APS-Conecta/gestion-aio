@@ -107,7 +107,8 @@ def asked(
     name, the visitor gives none."""
     try:
         with connected(name, port, server, source, timeout, plain) as s:
-            return answer(s, name or server, path)
+            itself = f"[{server}]" if ":" in server else server  # as RFC 3986 writes it
+            return answer(s, name or itself, path)
     except OSError as error:
         return f"nothing ({type(error).__name__})"
 
