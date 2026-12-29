@@ -18,14 +18,16 @@ from datetime import datetime, timedelta, timezone
 DAYS = 7
 EVERY = "Every check of a test build passed"  # the name of the job every-check
 BUILD = "v0.0.0-ci."
-# the Entrance, the installer, which tries it, their small machines, and the web server and visitors that these take from
-# the clean machine
+# the Entrance, the installer, which tries it, their small machines, the web server and visitors that these take from the
+# clean machine, and how one version takes over from another
 ENTRANCE = (
     "aps/images/entrance",
     "aps/acceptance/entrance",
     "aps/bootstrap",
     "aps/provisionador/others.py",
     "aps/acceptance/neighbour.py",
+    "Containers/mastercontainer/entrance-change.sh",
+    "Containers/mastercontainer/entrance-watch.sh",
 )
 
 

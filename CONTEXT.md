@@ -251,8 +251,9 @@ address, and anything else to the other program, which sees the visitor's own ad
 firewall lets through. Whoever cannot be handed back to that program by their own network card, as by a VPN, goes to it
 untouched, and gets the suite by its name only on a port that nobody holds. It holds both ports only while it answers,
 so without it the other program has them as before. AIO
-starts it, keeps it up and updates it like the suite's other containers, and it stays up through the night as our Caddy
-does. The installer tries it, with a stand-in for the suite, before it downloads the suite, and refuses a server where it
+starts it, keeps it up and updates it like the suite's other containers, but never stops it: a new version takes both
+ports from the one that runs, which ends with its last open connection, or after twelve hours, and one that does not work
+never has them. The installer tries it, with a stand-in for the suite, before it downloads the suite, and refuses a server where it
 does not work or where the other program's answers change. No text for a person names what it is made of.
 
 **Safety copy** (copia hecha antes de volver):

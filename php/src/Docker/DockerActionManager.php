@@ -244,6 +244,37 @@ readonly class DockerActionManager {
         }
     }
 
+    // APS: a new version of the Entrance takes 443 and 80 from the one that runs, which cuts nobody; one that does not work
+    // goes, and the one that ran stays (Containers/mastercontainer/entrance-change.sh)
+    public function ChangeEntrance(Container $container, bool $pullImage, ?\Closure $addToStreamingResponseBody = null): void {
+        $read = fn(string $url): array => json_decode((string)$this->sendHttpRequest('GET', $this->BuildApiUrl($url))->getBody(), true, 512, JSON_THROW_ON_ERROR);
+        try {
+            $this->PullImage($container, $pullImage, $addToStreamingResponseBody);
+            $new = $read(sprintf('images/%s/json', urlencode($this->BuildImageName($container))))['Id'];
+            if ($read(sprintf('containers/%s/json', $container->identifier))['Image'] === $new) {
+                return;
+            }
+        } catch (\Exception $e) { // no such image here: the one that runs goes on
+            error_log($e->getMessage());
+            return;
+        }
+        exec('/entrance-change.sh aside', result_code: $code);
+        if ($code !== 0) {
+            error_log('The Entrance could not be set aside for its new version: it goes on.');
+            return;
+        }
+        try {
+            $this->CreateContainer($container);
+            $this->StartContainer($container, $addToStreamingResponseBody);
+        } catch (\Exception $e) {
+            error_log($e->getMessage());
+        }
+        exec('/entrance-change.sh settle', result_code: $code);
+        if ($code !== 0) {
+            error_log('The new version of the Entrance does not work: the one before goes on.');
+        }
+    }
+
     public function CreateVolumes(Container $container): void {
         $url = $this->BuildApiUrl('volumes/create');
         foreach ($container->volumes->GetVolumes() as $volume) {
@@ -1071,10 +1102,11 @@ readonly class DockerActionManager {
     }
 
     public function StopContainer(Container $container, bool $forceStopContainer = false): void {
-        // APS: the Caddy front and the Entrance keep answering through AIO's night; each stops only when its own image updates
+        // APS: the Caddy front and the Entrance keep answering through AIO's night; Caddy stops only when its own image
+        // updates, and the Entrance not even then (ChangeEntrance)
         if (in_array($container->identifier, ['nextcloud-aio-caddy', 'nextcloud-aio-entrance'], true)
             && $this->GetContainerRunningState($container) === ContainerState::Running
-            && $this->GetContainerUpdateState($container) === VersionState::Equal) {
+            && ($container->identifier === 'nextcloud-aio-entrance' || $this->GetContainerUpdateState($container) === VersionState::Equal)) {
             return;
         }
         if ($forceStopContainer) {
