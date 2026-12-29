@@ -28,6 +28,7 @@ from stages import (
     release,
     release_disks,
     remove_added,
+    remove_entrance,
     remove_services,
     remove_suite,
     set_aside,
@@ -43,6 +44,7 @@ ORDER = (
     remove_suite,
     release_disks,
     remove_services,
+    remove_entrance,
     remove_added,
     look_again,
 )
@@ -218,10 +220,10 @@ class Work:
             print(f"{thing}: {error!r}", file=sys.stderr)
             self.stayed[thing] = why(error)
 
-    def remove_all(self, kind, called):
-        """Every thing of that kind that the suite has here (machine.KINDS), one by one."""
+    def remove_all(self, kind, called, entrance=False):
+        """Every thing of that kind that the suite has here (machine.KINDS), one by one: the Entrance's, or all others."""
         title, there, remove = machine.KINDS[kind]
-        found = there()
+        found = [name for name in there() if machine.of_entrance(name) == entrance]
         for number, name in enumerate(found, 1):
             self.attempt(title.format(name), remove, name)
             self.say(f"Quitando {called}: {number} de {len(found)}.", number > 1)
@@ -330,7 +332,7 @@ class Work:
             last_backup.clear(self)
 
     def other_suite(self):
-        if self.reached(release_disks):  # Docker may be gone already
+        if self.reached(remove_added):  # Docker may be gone already
             return None
         there = before.known(machine.ids)
         if there is None:

@@ -1272,7 +1272,7 @@ class Address(Removal):
             shown = self.remove()
         self.assertEqual(
             [step["state"] for step in shown["steps"]],
-            ["green", "failed", "failed", "failed", "failed", "green"],
+            ["green", *["failed"] * 5, "green"],
         )
         self.assertEqual(self.everything(), before)
         self.assertFalse((self.dir / "claim.json").exists())
@@ -1280,6 +1280,8 @@ class Address(Removal):
         left = self.docker()
         self.assertEqual(left["volumes"], self.held["volumes"])
         self.assertEqual(left["containers"]["nextcloud-aio-caddy"][1], "exited")
+        self.assertEqual(left["containers"]["nextcloud-aio-entrance"][1], "running")
+        self.assertNotIn("puerta de entrada", str(shown["log"]))
         report = self.report()
         self.assertFalse(report["clean"])
         self.assertFalse(report["saved"])

@@ -69,7 +69,7 @@ class Front(test_last_backup.Backed):
         self.assertNotIn(FRONT, self.stopped())
         self.assertNotIn(suite.ENTRANCE, self.stopped())
         self.assertIn("nextcloud-aio-nextcloud", self.stopped())
-        self.assertEqual(self.seen["run"], [CLOSED])
+        self.assertEqual(self.seen["run"][0], CLOSED)
         self.assertEqual(self.seen["wait"], [CLOSED])  # though AIO stopped the front
         self.assertEqual(self.seen["release"], [CLOSED])
         self.assertNotIn(FRONT, self.docker()["containers"])

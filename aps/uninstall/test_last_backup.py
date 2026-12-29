@@ -163,7 +163,7 @@ class LastBackup(Backed):
         shown = self.ended()
         self.assertEqual(shown["steps"][0]["label"], RELEASE)
         self.assertNotIn(STEP, [step["label"] for step in shown["steps"]])
-        self.assertFalse([c for c in self.calls() if c.startswith("docker run")])
+        self.assertFalse([c for c in self.calls() if MAKER in c])
 
     def test_a_release_without_the_turn_makes_it_with_its_mastercontainer_stopped(self):
         (self.dir / "suite-back.sh").unlink()  # v1.4.0's image has none
@@ -280,7 +280,7 @@ class LastBackup(Backed):
         shown = self.ended("paused")
         self.assertIn("Revisa que su disco esté conectado", shown["question"]["why"])
         self.assertIn("Todavía no hay ninguna copia.", shown["question"]["text"])
-        self.assertFalse([c for c in self.calls() if c.startswith("docker run")])
+        self.assertFalse([c for c in self.calls() if MAKER in c])
         self.assertFalse(self.backups.exists())
 
     def test_a_destination_that_goes_during_the_backup_is_told(self):
@@ -315,7 +315,7 @@ class LastBackup(Backed):
 
     def test_a_disk_that_goes_while_the_suite_closes_leaves_its_folder(self):
         self.assert_a_disk_that_goes_is_told_and_nothing_is_lost("stop", "")
-        self.assertFalse([c for c in self.calls() if c.startswith("docker run")])
+        self.assertFalse([c for c in self.calls() if MAKER in c])
 
     def test_a_disk_that_goes_during_the_backup_leaves_its_folder(self):
         self.assert_a_disk_that_goes_is_told_and_nothing_is_lost(
@@ -533,7 +533,7 @@ class LastBackup(Backed):
     def test_aios_script_has_a_limit_that_its_container_obeys(self):
         self.start_with()
         self.ended()
-        [ran] = [call for call in self.calls() if call.startswith("docker run")]
+        [ran] = [c for c in self.calls() if c.startswith("docker run") and MAKER in c]
         self.assertIn("--entrypoint sh", ran)
         self.assertIn("timeout -s KILL", ran)
 

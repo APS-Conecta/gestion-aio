@@ -42,6 +42,9 @@ INSIDE = "{} tiene otro disco montado dentro, en {}."
 UNSEEN = "No se pudo revisar qué hay en {}."
 HOLDS = "Se queda, porque guarda lo que no se elimina: {}."
 REPOSITORY = b"[repository]"  # how the file `config` of a Borg repository starts
+WAITS = 3600  # seconds that the Entrance waits for the other program's open connections
+# What an Entrance that was killed leaves in the kernel goes, with its own code (aps/images/entrance/entrance.py).
+CLEAR = "import entrance; entrance.clear(); entrance.clear_firewall(lambda port: True)"
 
 
 class Stop(Exception):
@@ -228,9 +231,37 @@ def mountpoint(volume):
     )
 
 
+def of_entrance(name):
+    return re.split("[:@]", name)[0] in names.ENTRANCE
+
+
+def end_entrance():
+    """Has the Entrance let go of 443 and 80 at once and end with the last connection of another program that goes through
+    it, or after WAITS. The first that runs waits for the connections of the version before too, which need its rules.
+    Then none of its rules is left, also of one that was killed."""
+    there = only(names.ENTRANCE, containers())
+    up = only(there, running())
+    if up:
+        # one that cannot take it ends as it does with any stop
+        with contextlib.suppress(suite.Unreachable):
+            wait = f"echo {WAITS} > /run/entrance.wait"
+            docker("exec", up[0], "sh", "-c", wait)
+        # it ends by itself: Docker's own limit, a minute later, would leave its rules
+        limit = WAITS + 60
+        docker("stop", "--time", str(limit), up[0], failed=HELD, timeout=limit + 60)
+    if up[1:]:
+        docker("stop", *up[1:], failed=HELD)
+    if there:
+        image = docker("inspect", "--format", "{{.Image}}", there[0]).strip()
+        docker(
+            *("run", "--rm", "--network", "host", "--cap-add", "NET_ADMIN"),
+            *("--workdir", "/opt/entrance", "--entrypoint", "python3"),
+            *(image, "-c", CLEAR),
+            failed=HELD,
+        )
+
+
 def remove_container(name):
-    if name == suite.ENTRANCE:  # one that is killed leaves its rules in the kernel
-        docker("stop", name, failed=HELD)
     docker("rm", "--force", "--volumes", name, failed=HELD)
 
 

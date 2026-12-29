@@ -195,6 +195,15 @@ PINNED_IMAGES = {
     ),
 }
 
+# What of all this is the Entrance's and goes last (stages/remove_entrance.py): the one that runs and then the version
+# before, which may still be ending; the volume and the image.
+ENTRANCE = (
+    "nextcloud-aio-entrance",
+    "aps-conecta-entrance-before",
+    "nextcloud_aio_entrance",
+    "ghcr.io/aps-conecta/gestion-entrance",
+)
+
 UNITS_FOLDER = Path("/etc/systemd/system")
 UNITS = (
     "aps-address.timer",
