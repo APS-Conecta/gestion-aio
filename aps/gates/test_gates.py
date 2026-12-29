@@ -1601,6 +1601,7 @@ namespace {
                 ? AIO\Container\ContainerState::Running : AIO\Container\ContainerState::Stopped;
         }
         public function DeleteContainer(AIO\Container\Container $c): void {}
+        public function ChangeEntrance(AIO\Container\Container $c, bool $pull, ?\Closure $say = null): void {}
         public function GetBackupcontainerExitCode(): int { return Docker::$case['ended']; }
         public function CreateVolumes(AIO\Container\Container $c): void {}
         public function PullImage(AIO\Container\Container $c, bool $pull = true, ?\Closure $say = null): void {
@@ -1912,13 +1913,14 @@ namespace AIO { class DependencyInjection { public static function GetContainer(
 class EntranceWatch(unittest.TestCase):
     """Containers/mastercontainer/entrance-watch.sh over a stand-in for Docker, for three looks."""
 
-    def done(self, state):
+    def done(self, state, ended=""):
         folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
         for name, text in (
             ("sleep", f"echo >> {folder}/slept; [ $(wc -l < {folder}/slept) -le 3 ]"),
             (
                 "docker",
-                f'[ "$1" = container ] && echo "{state}" || echo "$*" >> {folder}/calls',
+                f"""case "$1" in container) echo "{state}"; exit ;; ps) echo "{ended}" ;; esac
+echo "$*" >> {folder}/calls""",
             ),
         ):
             (folder / name).write_text(f"#!/bin/bash\n{text}\n")
@@ -1935,7 +1937,6 @@ class EntranceWatch(unittest.TestCase):
 
     def test_an_entrance_that_stands_still_goes_on_and_any_other_is_left_alone(self):
         for state, done in (
-            ("running healthy", set()),
             ("running starting", set()),
             ("exited unhealthy", set()),
             ("", set()),
@@ -1944,6 +1945,243 @@ class EntranceWatch(unittest.TestCase):
         ):
             with self.subTest(state):
                 self.assertEqual(self.done(state), done)
+
+    def test_beside_one_that_serves_the_version_before_goes_once_it_ended(self):
+        asked = "ps --all --quiet --filter name=^aps-conecta-entrance-before$ --filter status=exited"
+        self.assertEqual(self.done("running healthy"), {asked})
+        self.assertEqual(
+            self.done("running healthy", ended="abc"), {asked, "rm --volumes abc"}
+        )
+
+
+class EntranceVersion(unittest.TestCase):
+    """AIO's start and stop beside an Entrance that runs: AIO's own code and Containers/mastercontainer/entrance-change.sh
+    over a stand-in for Docker, which keeps each container's image, state and restart policy."""
+
+    ENTRANCE, BEFORE = "nextcloud-aio-entrance", "aps-conecta-entrance-before"
+    # `serves`: the state of a container of the new image once it started
+    DOCKER = r"""
+import json, os, sys
+path, (verb, *args) = os.environ["DOCKER_STATE"], sys.argv[1:]
+server = json.load(open(path))
+there, name, out = server["containers"], args[-1], ""
+server["calls"].append(" ".join([verb, *args]))
+code = 0 if name in there or verb in ("create", "rename") else 1
+if verb == server["refuses"]:
+    code = 1
+elif verb == "container" and name in there:
+    out = there[name]["state"] if "--format" in args else "{}"
+elif verb == "create":
+    there[name] = {"image": "new", "state": "created", "restart": "unless-stopped"}
+elif verb == "rename":
+    there[name] = there.pop(args[0])
+elif verb == "rm" and name in there:
+    del there[name]
+elif verb in ("start", "restart", "stop") and name in there:
+    one = there[name]
+    serves = server["serves"] if one["image"] == "new" else "running healthy"
+    one["state"] = "exited" if verb == "stop" else serves
+elif verb == "update":
+    there[name]["restart"] = args[1]
+json.dump(server, open(path, "w"))
+print(out)
+sys.exit(code)
+"""
+    PHP = r"""
+namespace Psr\Http\Message { interface ResponseInterface {} }
+namespace AIO\Docker {
+    function exec(string $command, ?array &$output = null, ?int &$result_code = null): string|false {
+        return \exec('bash ' . \Docker::$case['scripts'] . $command, $output, $result_code);
+    }
+}
+""" + AIO_CONTROLLER.replace(
+        "// act",
+        r"""Docker::$aio = new readonly class extends AIO\Docker\DockerActionManager {
+            public function __construct() {}
+            public function GetCurrentChannel(): string { return 'stable'; }
+            public function GetContainerUpdateState(AIO\Container\Container $c): AIO\Container\VersionState {
+                return AIO\Container\VersionState::Different;
+            }
+            public function PullImage(AIO\Container\Container $c, bool $pull = true, ?\Closure $say = null): void {
+                echo 'pull ', $pull ? 'now' : 'nothing', "\n";
+            }
+            public function CreateContainer(AIO\Container\Container $c, bool $withCard = true): void {
+                exec("docker create $c->identifier");
+            }
+            public function StartContainer(AIO\Container\Container $c, ?\Closure $say = null, bool $withCard = true): void {
+                exec("docker start $c->identifier");
+            }
+            protected function sendHttpRequest(string $method, string $url, array $options = []): Psr\Http\Message\ResponseInterface {
+                $there = json_decode(file_get_contents(getenv('DOCKER_STATE')), true)['containers'];
+                preg_match('~/(containers|images)/([^/]+)/(json|stop)~', $url, $asked);
+                [, $kind, $name, $what] = $asked;
+                if ($kind === 'images' && Docker::$case['refuses'] === 'pull') {
+                    throw new Exception('No such image');
+                }
+                if ($method === 'POST') {
+                    echo "$what $name\n";
+                }
+                $told = $kind === 'images' ? ['Id' => 'new'] : [
+                    'State' => ['Running' => true], 'Image' => $there[$name]['image'] ?? 'its own',
+                ];
+                return new class(json_encode($told)) implements Psr\Http\Message\ResponseInterface {
+                    public function __construct(private string $body) {}
+                    public function getBody() { return $this->body; }
+                };
+            }
+        };
+        $definitions = new AIO\ContainerDefinitionFetcher($config, new DI\Container());
+        $controller = new AIO\Controller\DockerController(Docker::$aio, $definitions, $config,
+            new AIO\Desec\DesecManager($config));
+        Docker::$case['asked'] === 'stop' ? $controller->stopTopContainer()
+            : $controller->startTopContainer(Docker::$case['asked'] === 'update');""",
+    )
+
+    def after(
+        self, asked="update", serves="running healthy", refuses=None, **containers
+    ):
+        """The containers once AIO did what is `asked`, by name, as (image, state, restart policy), with a Docker that
+        `refuses` one verb; what AIO printed stays in `said`, and what Docker was asked and each `sleep` in `calls`."""
+        folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        for name, text in (
+            ("docker", f"#!{sys.executable}{self.DOCKER}"),
+            ("sleep", '#!/bin/sh\nexec docker sleep "$@"\n'),
+        ):
+            (folder / name).write_text(text)
+            (folder / name).chmod(0o755)
+        state = folder / "state.json"
+        names = {"entrance": self.ENTRANCE, "before": self.BEFORE}
+        there = {
+            names[name]: dict(zip(("image", "state", "restart"), one, strict=True))
+            for name, one in containers.items()
+        }
+        state.write_text(
+            json.dumps(
+                {"containers": there, "serves": serves, "refuses": refuses, "calls": []}
+            )
+        )
+        scripts = str(REPO / "Containers/mastercontainer")
+        case = json.dumps({"asked": asked, "scripts": scripts, "refuses": refuses})
+        r = subprocess.run(
+            ["php", "-d", "apc.enable_cli=1", "-r", self.PHP, "--", str(REPO), case],
+            env={
+                **os.environ,
+                "PATH": f"{folder}:{os.environ['PATH']}",
+                "DOCKER_STATE": str(state),
+            },
+            capture_output=True,
+            check=False,
+            text=True,
+        )
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        told = json.loads(state.read_text())
+        self.said, self.calls = r.stdout.splitlines(), told["calls"]
+        return {name: tuple(one.values()) for name, one in told["containers"].items()}
+
+    OLD = ("old", "running healthy", "unless-stopped")
+    NEW = ("new", "running healthy", "unless-stopped")
+
+    def test_aio_stops_no_entrance_that_runs(self):
+        self.assertEqual(
+            self.after("stop", entrance=self.OLD), {self.ENTRANCE: self.OLD}
+        )
+        self.assertNotIn(f"stop {self.ENTRANCE}", self.said)
+        self.assertIn("stop nextcloud-aio-apache", self.said)
+
+    def test_one_of_the_same_version_goes_on(self):
+        self.assertEqual(self.after(entrance=self.NEW), {self.ENTRANCE: self.NEW})
+        self.assert_only_looked()
+
+    def assert_only_looked(self):
+        """Docker was asked no verb but `container`, and nobody waited."""
+        self.assertEqual({call.split()[0] for call in self.calls}, {"container"})
+
+    def test_a_change_that_was_cut_is_judged_at_the_next_start(self):
+        for state in ("running starting", "running unhealthy"):
+            for before in ("exited", "running healthy"):
+                with self.subTest(state, before=before):
+                    after = self.after(
+                        entrance=("new", state, "unless-stopped"),
+                        before=("old", before, "no"),
+                    )
+                    self.assertEqual(after, {self.ENTRANCE: self.OLD})
+
+    def test_a_change_that_was_cut_stands_when_the_new_version_serves(self):
+        before = ("old", "exited", "no")
+        self.assertEqual(
+            self.after(entrance=self.NEW, before=before),
+            {self.ENTRANCE: self.NEW, self.BEFORE: before},
+        )
+
+    def test_with_no_version_before_there_is_nothing_to_judge(self):
+        starting = ("new", "running starting", "unless-stopped")
+        self.assertEqual(self.after(entrance=starting), {self.ENTRANCE: starting})
+        self.assert_only_looked()
+
+    def test_a_new_version_starts_beside_the_one_that_runs_which_docker_does_not_start_again(
+        self,
+    ):
+        for asked, pull in (("update", "pull now"), ("start", "pull nothing")):
+            with self.subTest(asked):
+                self.assertEqual(
+                    self.after(asked, entrance=self.OLD),
+                    {
+                        self.ENTRANCE: self.NEW,
+                        self.BEFORE: ("old", "running healthy", "no"),
+                    },
+                )
+                self.assertIn(pull, self.said)
+                self.assertFalse([c for c in self.calls if c.startswith("stop")])
+                order = [c.split()[0] for c in self.calls if c[:9] != "container"]
+                self.assertEqual(order, ["update", "rename", "create", "start"])
+
+    def test_a_new_version_that_does_not_work_goes_and_the_one_that_ran_stays(self):
+        for serves in ("running starting", "running unhealthy", "restarting starting"):
+            with self.subTest(serves):
+                after = self.after(serves=serves, entrance=self.OLD)
+                self.assertEqual(after, {self.ENTRANCE: self.OLD})
+                kept = self.calls.index(f"rename {self.BEFORE} {self.ENTRANCE}")
+                self.assertLess(self.calls.index(f"stop {self.ENTRANCE}"), kept)
+
+    def test_one_that_stands_still_goes_at_once_so_that_nobody_starts_it_again(self):
+        for state in ("running unhealthy", "paused unhealthy"):
+            with self.subTest(state):
+                hung = ("old", state, "unless-stopped")
+                self.assertEqual(self.after(entrance=hung), {self.ENTRANCE: self.NEW})
+                self.assertEqual(self.calls[2], f"rm --force {self.ENTRANCE}")
+
+    def test_after_one_that_stood_still_a_new_version_is_dockers_to_try_again(self):
+        hung, serves = (
+            ("old", "running unhealthy", "unless-stopped"),
+            "running starting",
+        )
+        self.assertEqual(
+            self.after(serves=serves, entrance=hung),
+            {self.ENTRANCE: ("new", serves, "unless-stopped")},
+        )
+
+    def test_the_one_that_runs_goes_on_when_docker_refuses_a_step(self):
+        for refuses in ("pull", "update", "rename", "create", "start"):
+            with self.subTest(refuses):
+                after = self.after(refuses=refuses, entrance=self.OLD)
+                self.assertEqual(after, {self.ENTRANCE: self.OLD})
+
+    def test_the_one_that_runs_goes_on_when_an_earlier_one_cannot_be_removed(self):
+        after = self.after(
+            refuses="rm", entrance=self.OLD, before=("older", "running unhealthy", "no")
+        )
+        self.assertEqual(
+            after, {self.ENTRANCE: self.OLD, self.BEFORE: ("older", "exited", "no")}
+        )
+        self.assertFalse([c for c in self.calls if c.startswith("create")])
+
+    def test_the_version_before_an_earlier_change_ends_before_the_next_one(self):
+        earlier = ("older", "running unhealthy", "no")
+        self.assertEqual(
+            self.after(entrance=self.OLD, before=earlier),
+            {self.ENTRANCE: self.NEW, self.BEFORE: ("old", "running healthy", "no")},
+        )
+        self.assertIn(f"stop {self.BEFORE}", self.calls)
 
 
 class AioBackup(unittest.TestCase):
@@ -2790,7 +3028,7 @@ class ReleaseWorkflowGate(unittest.TestCase):
     WORKFLOW = REPO / ".github" / "workflows" / "aps-release.yml"
     BUILDER = REPO / "aps" / "release" / "build-image.sh"
     PUBLISH = (
-        "needs: [images, release, bootstrap, host-checks, speech, reader, acceptance, acceptance-uninstall, acceptance-upgrade]\n"
+        "needs: [images, release, bootstrap, host-checks, speech, reader, entrance, acceptance, acceptance-uninstall, acceptance-upgrade]\n"
         "    if: inputs.version != ''\n"
     )
 
@@ -2906,7 +3144,7 @@ class ReleaseWorkflowGate(unittest.TestCase):
 
     BLOCK_NEEDS = (
         "needs: # the checks of the candidate\n"
-        "      - images\n      - release\n      - bootstrap # on a fresh runner\n      - host-checks\n      - speech\n      - reader\n"
+        "      - images\n      - release\n      - bootstrap # on a fresh runner\n      - host-checks\n      - speech\n      - reader\n      - entrance\n"
         "      # the clean machine's own\n"
         "      - acceptance\n      - acceptance-uninstall\n      - acceptance-upgrade\n"
         "    if: inputs.version != ''\n"
@@ -2924,7 +3162,7 @@ class ReleaseWorkflowGate(unittest.TestCase):
                 "block, on the key's line",
                 block.replace(
                     "needs: # the checks of the candidate",
-                    "needs: # images, release, bootstrap, host-checks, speech, reader, acceptance, acceptance-upgrade",
+                    "needs: # images, release, bootstrap, host-checks, speech, reader, entrance, acceptance, acceptance-upgrade",
                 ),
             ),
             (
@@ -3053,7 +3291,7 @@ class ReleaseWorkflowGate(unittest.TestCase):
         self.assertEqual(code, 0, out)
 
     def test_latest_before_an_image_s_own_checks_passed_fails_naming_them(self):
-        for job in ("speech", "reader"):
+        for job in ("speech", "reader", "entrance"):
             with self.subTest(job):
                 code, out = self.gate(
                     self.PUBLISH, self.PUBLISH.replace(f" {job},", "")
@@ -3203,10 +3441,39 @@ class ReleaseWorkflowGate(unittest.TestCase):
         self.assertEqual(uninstall["if"], "", "a release's candidate too (#658)")
 
     EVERY_CHECK_NEEDS = (
-        "    needs: [bootstrap, host-checks, speech, reader, certificate, acceptance, acceptance-restore, acceptance-restore-older, acceptance-uninstall]\n"
+        "    needs: [bootstrap, host-checks, speech, reader, entrance, certificate, acceptance, acceptance-restore, acceptance-restore-older, acceptance-uninstall]\n"
         "    if: inputs.version == ''\n"
     )
     MOVE_CI = "  move-ci:\n"
+
+    def test_the_entrance_is_tried_on_both_systems_within_20_minutes_when_it_changed(
+        self,
+    ):
+        """On machines of its own, which take no turn of the CI name service's queue and no name (#735)."""
+        gate = runpy.run_path(str(GATES / "release.py"))
+        job = gate["jobs"](gate["read"](self.WORKFLOW))["entrance"]
+        self.assertIn(
+            """    strategy:
+      fail-fast: false
+      matrix:
+        system: [debian-12, ubuntu-24.04]
+        part: [points, installer]
+""",
+            job["text"],
+        )
+        self.assertIn("\n    timeout-minutes: 20\n", job["text"])
+        self.assertEqual(
+            re.findall(r"(?m)^ +if: (.*)", job["text"]),
+            ["needs.already-passed.outputs.entrance == 'true'"],
+        )
+        self.assertEqual(job["if"], "", "a release's candidate too")
+        self.assertNotIn("name-service", job["text"])
+        for image in ("ENTRANCE", "CADDY"):
+            self.assertIn(
+                f"          {image}: ${{{{ needs.images.outputs.{image.lower()} }}}}\n",
+                job["text"],
+            )
+
     MOVE_CI_NEEDS = (
         "    needs: [images, every-check]\n    if: github.event_name == 'schedule'\n"
     )
@@ -3229,6 +3496,7 @@ class ReleaseWorkflowGate(unittest.TestCase):
     def test_a_build_that_counts_as_passed_without_a_check_fails_naming_it(self):
         """A later nightly run tests nothing on its word, and move-ci moves the channel (#698)."""
         for check in (
+            "entrance",
             "acceptance-restore",
             "acceptance-restore-older",
             "acceptance-uninstall",
@@ -3247,10 +3515,10 @@ class ReleaseWorkflowGate(unittest.TestCase):
         self.assertEqual(code, 1, out)
         self.assertIn("every-check passes even when a check failed", out)
 
-    NIGHT_ALONE = "        id: passed\n        if: github.event_name == 'schedule'\n"
-
     def test_a_run_other_than_the_nightly_one_that_can_test_nothing_fails(self):
-        code, out = self.gate(self.NIGHT_ALONE, "        id: passed\n")
+        code, out = self.gate(
+            "github.event_name == 'schedule' && steps.passed", "steps.passed"
+        )
         self.assertEqual(code, 1, out)
         self.assertIn("a run other than the nightly one can test nothing", out)
 
@@ -3415,6 +3683,7 @@ class AlreadyPassed(unittest.TestCase):
             self.RUNS: {"workflow_runs": [self.run_of(8), self.run_of(7)]},
             "commits/v0.0.0-ci.8": self.commit_of("another tree"),
             "commits/v0.0.0-ci.7": self.commit_of(self.tree),
+            "actions/runs/108/jobs": {"jobs": [self.job("success")]},
             "actions/runs/107/jobs": {"jobs": [self.job("success")]},
         }
 
@@ -3434,7 +3703,7 @@ class AlreadyPassed(unittest.TestCase):
     def job(self, conclusion, name=EVERY):
         return {"name": name, "conclusion": conclusion}
 
-    def passed(self):
+    def passed(self, event="schedule"):
         """What the step gives the workflow, and what it says."""
         gh = """#!/usr/bin/env python3
 import json, sys
@@ -3453,6 +3722,7 @@ print(answer if isinstance(answer, str) else json.dumps([answer]))
                 cwd=self.repo.path,
                 env={
                     "PATH": f"{tools}:{os.environ['PATH']}",
+                    "GITHUB_EVENT_NAME": event,
                     "GITHUB_REPOSITORY": "o/r",
                     "GITHUB_OUTPUT": f"{tools}/output",
                 },
@@ -3465,19 +3735,18 @@ print(answer if isinstance(answer, str) else json.dumps([answer]))
 
     def test_a_tree_that_passed_is_not_tested_and_the_run_is_named(self):
         output, said = self.passed()
-        self.assertEqual(output, "tag=v0.0.0-ci.7\n")
+        self.assertIn("tag=v0.0.0-ci.7\n", output)
         self.assertIn("https://github.com/o/r/actions/runs/107", said)
 
     def test_of_two_builds_that_passed_the_newest_counts(self):
         self.answers["commits/v0.0.0-ci.8"] = self.commit_of(self.tree)
-        self.answers["actions/runs/108/jobs"] = {"jobs": [self.job("success")]}
-        self.assertEqual(self.passed()[0], "tag=v0.0.0-ci.8\n")
+        self.assertIn("tag=v0.0.0-ci.8\n", self.passed()[0])
 
     def test_it_tests_after_seven_days(self):
         minute = 1 / 24 / 60
-        for days, output in ((7 - minute, "tag=v0.0.0-ci.7\n"), (7, "")):
+        for days, output in ((7 - minute, ["tag=v0.0.0-ci.7\n"]), (7, [])):
             self.answers[self.RUNS] = {"workflow_runs": [self.run_of(7, days)]}
-            self.assertEqual(self.passed()[0], output, days)
+            self.assertEqual(re.findall("tag=.*\n", self.passed()[0]), output, days)
 
     def test_any_doubt_tests(self):
         jobs, tags = "actions/runs/107/jobs", "git/matching-refs/tags/v0.0.0-ci."
@@ -3503,8 +3772,46 @@ print(answer if isinstance(answer, str) else json.dumps([answer]))
                     self.answers[path] = answer
                 output, said = self.passed()
                 self.answers[path] = kept
-                self.assertEqual(output, "")
+                self.assertEqual(output, "entrance=true\n")
                 self.assertIn("this run tests", said)
+
+    def test_only_a_change_of_the_entrance_or_of_its_machines_tries_it_in_a_pull_request(
+        self,
+    ):
+        """Against the first parent of the pull request's merge preview, the base it would merge into."""
+        self.answers = {}
+        for changed, tried in (
+            ("aps/images/entrance/entrance.nft", "true"),
+            ("aps/acceptance/entrance/points.py", "true"),
+            ("aps/acceptance/neighbour.py", "true"),
+            ("aps/bootstrap/entrance_trial.py", "true"),
+            ("Containers/mastercontainer/entrance-change.sh", "true"),
+            ("aps/images/caddy/Dockerfile", "false"),
+            ("aps/acceptance/run.sh", "false"),
+        ):
+            with self.subTest(changed=changed):
+                self.repo.write({changed: "a change\n"})
+                self.repo.commit()
+                output, _ = self.passed("pull_request")
+                self.assertEqual(output, f"entrance={tried}\n")
+
+    def test_a_night_tries_the_entrance_when_it_changed_since_the_newest_build_that_passed(
+        self,
+    ):
+        self.answers["commits/v0.0.0-ci.7"] = self.commit_of("another tree")
+        git(self.repo.path, "tag", "v0.0.0-ci.7")
+        self.repo.write({"aps/images/entrance/entrance.nft": "a change\n"})
+        self.repo.commit()
+        git(self.repo.path, "tag", "v0.0.0-ci.8")
+        self.repo.write({"a.txt": "another change\n"})
+        self.repo.commit()
+        self.assertEqual(self.passed()[0], "entrance=false\n")
+        self.answers["actions/runs/108/jobs"] = {"jobs": [self.job("failure")]}
+        self.assertEqual(self.passed()[0], "entrance=true\n")
+
+    def test_a_release_and_a_build_asked_for_by_hand_always_try_the_entrance(self):
+        self.answers = {}
+        self.assertEqual(self.passed("workflow_dispatch")[0], "entrance=true\n")
 
     def test_it_looks_for_the_job_that_waits_for_every_check(self):
         jobs = runpy.run_path(str(GATES / "release.py"))["jobs"]
@@ -4854,6 +5161,7 @@ class BootstrapRefusals(unittest.TestCase):
     CHANNEL = "stable"  # where a release's mastercontainer runs, whatever the release
     IMAGE = "ghcr.io/aps-conecta/gestion-mastercontainer"
     DIGEST = f"{IMAGE}@sha256:{'a' * 64}"
+    ENTRANCE = f"ghcr.io/aps-conecta/gestion-entrance@sha256:{'b' * 64}"
     RELEASE = '{{index .Config.Labels "org.opencontainers.image.version"}}'
     INSPECT = f"docker container inspect -f {{{{.Config.Image}}}} {RELEASE} nextcloud-aio-mastercontainer"
     LOCAL = f"docker image inspect -f {RELEASE} {IMAGE}:{CHANNEL}"
@@ -4885,6 +5193,7 @@ class BootstrapRefusals(unittest.TestCase):
         directory, for `run_again`."""
         tmp = self.server = Path(self.enterContext(tempfile.TemporaryDirectory()))
         (tmp / "units").mkdir()
+        (tmp / "sbin").mkdir()
         if dri:
             (tmp / "dri").mkdir()
         if files:
@@ -4907,7 +5216,7 @@ class BootstrapRefusals(unittest.TestCase):
                     ("\nPAGE=/run/aps-uninstall ", f"\nPAGE={tmp}/page "),
                     (
                         "\nSTATE=/var/lib/aps-conecta/provisionador/state.json ",
-                        f"\nSTATE={tmp}/state.json ",
+                        f"\nSTATE={tmp}/state/state.json ",
                     ),
                     (
                         "\nHALF_WAY=/var/lib/aps-uninstall ",
@@ -4931,7 +5240,8 @@ class BootstrapRefusals(unittest.TestCase):
             for old, new in replaced:
                 self.assertEqual(text.count(old), 1, old)
                 text = text.replace(old, new)
-            text = text.replace("/etc/systemd/system/", f"{tmp}/units/")
+            text = text.replace("/etc/systemd/system", f"{tmp}/units")
+            text = text.replace("/usr/local/sbin/", f"{tmp}/sbin/")
             text = text.replace("/var/lib/aps-conecta/ports", f"{tmp}/ports")
             text = text.replace("/etc/apt/", f"{tmp}/apt/")
             text = text.replace("https://download.docker.com/", f"file://{tmp}/keys/")
@@ -4940,8 +5250,9 @@ class BootstrapRefusals(unittest.TestCase):
         if served:
             bundled = {
                 "VERSION": f"{self.TAG}\n",
-                "images.lock": f"{self.DIGEST}\n",
+                "images.lock": f"{self.DIGEST}\n{self.ENTRANCE}\n",
                 "provisionador/provisionador.py": "",
+                "command/launcher.sh": "",
                 "uninstall/open.sh": 'echo "opened from $0"\n',
             }
             write(tmp / "gestion", bundled)
@@ -4969,7 +5280,8 @@ class BootstrapRefusals(unittest.TestCase):
             "fi",
             'printf "%s\\n" "${0##*/} $*" >> "$CALLS"',
             f'[ ! -s {tmp}/suite-back.sh ] || flock -n {tmp}/suite-back.sh echo {shlex.quote(self.FREE)} >> "$CALLS"',
-            'case "${0##*/} $*" in',
+            # @WORK@: the folder of one run, whose name mktemp gives
+            """case "$(echo "${0##*/} $*" | sed 's,/[^ ]*/bundle:/bundle,@WORK@/bundle:/bundle,')" in""",
         ]
         fake += [
             f"  {shlex.quote(call)}) printf %s {shlex.quote(out)}; exit {code} ;;"
@@ -5007,8 +5319,17 @@ class BootstrapRefusals(unittest.TestCase):
         made = sorted(
             {p.name for p in tmp.iterdir()}
             - {"install.sh", "bin", "calls", "gestion", "dri", "files-folder"}
-            - {"units", "release", "suite-back.sh", "volume", "host", "keys", "apt"}
-            - {"page", "state.json", "ports"}
+            - {
+                "units",
+                "sbin",
+                "release",
+                "suite-back.sh",
+                "volume",
+                "host",
+                "keys",
+                "apt",
+            }
+            - {"page", "state", "ports"}
         )
         return (
             r.returncode,
@@ -5223,7 +5544,7 @@ class BootstrapRefusals(unittest.TestCase):
             holds=(
                 ("VERSION", "v1.0.0\n"),
                 ("provisionador/provisionador.py", ""),
-                ("../state.json", json.dumps({"closed": closed}, indent=1)),
+                ("../state/state.json", json.dumps({"closed": closed}, indent=1)),
             ),
             served=True,
         )  # refused: it only makes the server
@@ -5368,7 +5689,7 @@ class BootstrapRefusals(unittest.TestCase):
             "otra instalación de Nextcloud All-in-One (imagen nextcloud/all-in-one:latest)",
         )
         (self.server / "gestion/VERSION").unlink()
-        (self.server / "state.json").unlink()
+        (self.server / "state/state.json").unlink()
         self.assert_refused(
             {**answers, self.INSPECT: (1, "")}, "no hay nada que desinstalar"
         )
@@ -5453,8 +5774,7 @@ class BootstrapRefusals(unittest.TestCase):
         self.assertEqual(
             (self.server / "volume/data/suite-holder").read_text(), "el instalador\n"
         )
-        # the test's bundle has no repair command, so the run ends past the update
-        self.assertNotEqual(code, 0, out)
+        self.assertEqual(code, 0, out)
 
     def test_a_test_build_counts_as_newer_than_any_release(self):
         self.TAG = "v0.0.0-ci.7"
@@ -5494,7 +5814,7 @@ class BootstrapRefusals(unittest.TestCase):
         """Up to v1.4.0 the one command's upgrade ran the wizard's steps again, and a cut one left the wizard open."""
         answers = self.installed()
         half = {"install": {"upgrade": "v1.0.0", "listo": False}}
-        write(self.server, {"state.json": json.dumps(half, indent=1)})
+        write(self.server, {"state/state.json": json.dumps(half, indent=1)})
         _code, out, calls, _made = self.run_again(answers)
         self.assertIn(self.STARTED, out)
         stop = "systemctl stop aps-provisionador.service"
@@ -5545,6 +5865,21 @@ class BootstrapRefusals(unittest.TestCase):
             runs,
         )
 
+    # what an empty Docker answers to the look at what it holds before the install, and to the trial of the Entrance that
+    # follows, on a server whose 443 and 80 are free
+    HOLDS: ClassVar[dict] = {
+        "docker container ls --all --format container {{.Names}}": (0, ""),
+        "docker volume ls --format volume {{.Name}}": (0, ""),
+        "docker network ls --filter type=custom --format network {{.Name}}": (0, ""),
+        "docker image ls --format image {{.Repository}}:{{.Tag}}": (0, ""),
+        "docker image ls --digests --format image {{.Repository}}@{{.Digest}}": (0, ""),
+        f"docker pull --quiet {ENTRANCE}": (0, ""),
+        "docker container rm --force aps-conecta-entrance-trial": (1, ""),
+        "docker run --name aps-conecta-entrance-trial --network host --cap-add NET_ADMIN --cap-add NET_RAW "
+        f"--volume @WORK@/bundle:/bundle:ro --entrypoint python3 {ENTRANCE} "
+        "-u /bundle/bootstrap/entrance_trial.py": (0, ""),
+        "docker container rm aps-conecta-entrance-trial": (0, ""),
+    }
     PORTS = "python3 @DIR@/gestion/provisionador/ports.py"
     CHOOSING = (
         "systemctl stop aps-uninstall.service",
@@ -5562,6 +5897,7 @@ class BootstrapRefusals(unittest.TestCase):
             "df --output=avail -B 1 /var/lib/docker": room,
             "df --output=avail -B 1 /var/lib": room,
             **dict.fromkeys(self.CHOOSING, (0, "")),
+            **self.HOLDS,
             self.PORTS: (0, ""),
         }
 
@@ -5604,7 +5940,7 @@ class BootstrapRefusals(unittest.TestCase):
         code, out, calls, _made = self.run_again(answers)
         self.assertEqual(code, 1, out)
         self.assertIn(self.PORTS.replace("@DIR@", str(self.server)), calls)
-        self.assertFalse([c for c in calls if c.startswith("docker run")], calls)
+        self.assertFalse([c for c in calls if c.startswith("docker run --init")], calls)
 
     def test_an_install_the_bootstrap_cut_short_is_retaken(self):
         # the server holds this release's bundle, its volume and the wizard's state, but no mastercontainer
@@ -5828,8 +6164,7 @@ class BootstrapRefusals(unittest.TestCase):
 
     def install(self, answers=None):
         """The one command on that server, whose mastercontainer is still to start unless `answers` says otherwise: its
-        exit code, its output and the record it leaves, or None. Nothing answers past the Provisionador's start, so a
-        run that nothing stops ends there."""
+        exit code, its output and the record it leaves, or None."""
         room = (0, f"Avail\n{10**12}\n")
         code, out, _calls, _made = self.run_again(
             {
@@ -5838,9 +6173,12 @@ class BootstrapRefusals(unittest.TestCase):
                 "df --output=avail -B 1 /var/lib/docker": room,
                 "df --output=avail -B 1 /var/lib": room,
                 self.PORTS: (0, ""),
+                **self.HOLDS,
                 **self.start_answers(self.RUN),
                 "systemctl daemon-reload": (0, ""),
                 "systemctl enable --now aps-provisionador.service": (0, ""),
+                "systemctl enable aps-model.service": (0, ""),
+                self.LINK: (0, ""),
                 **(answers or {}),
             }
         )
@@ -5932,20 +6270,16 @@ Conf docker-ce (5:29.10.2-1 Docker CE:resolute [amd64])"""
         _code, out, held = self.install(leaves)
         self.assertEqual(held, "docker=added\nnetbase=added\ndocker-ce=added\n", out)
 
-    def test_a_docker_install_that_failed_is_recorded_only_if_it_left_docker(self):
-        """The operator then installs Docker, where it is not there, and runs the one command again."""
-        for left, first, then in (
-            ("exit 1", "", "docker=present\n"),
-            ("ADD exit 1", "docker=added\n", "docker=added\n"),
-        ):
-            with self.subTest(left=left):
-                self.server_lacking("docker", apt={self.DOCKER: left})
-                code, out, held = self.install()
-                self.assertEqual((code, held), (1, first), out)
-                self.assertIn(f"no se pudo instalar {self.DOCKER} con apt-get", out)
-                shutil.copy(self.server / "bin/id", self.server / "bin/docker")
-                _code, out, held = self.install()
-                self.assertEqual(held, then, out)
+    def test_docker_that_the_operator_adds_after_a_failed_install_is_recorded_as_theirs(
+        self,
+    ):
+        self.server_lacking("docker", apt={self.DOCKER: "exit 1"})
+        code, out, held = self.install()
+        self.assertEqual((code, held), (1, None), out)
+        self.assertIn(f"no se pudo instalar {self.DOCKER} con apt-get", out)
+        shutil.copy(self.server / "bin/id", self.server / "bin/docker")
+        _code, out, held = self.install()
+        self.assertEqual(held, "docker=present\n", out)
 
     def test_a_server_installed_before_the_record_gets_none(self):
         """An install an earlier release began, with its mastercontainer or without it, adds a package it lacks."""

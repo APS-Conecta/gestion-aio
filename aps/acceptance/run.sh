@@ -6,7 +6,8 @@
 # clinic's; run the one command in it as an operator would; then run every check in aps/acceptance/checks/ in name order, but the two 18-*.
 # After them, the server goes back from a release that fails (#422): seed.py leaves the data that must come back; the
 # mastercontainer starts again under the run-only channel UPGRADE_CHANNEL, which first names the candidate's own digest;
-# the channel moves to a release made here from the candidate, whose Nextcloud never starts, and night.sh installs it;
+# the channel moves to a release made here from the candidate, whose Nextcloud never starts and whose Entrance is another
+# version, and night.sh installs it, which cuts no visitor of the web server's (neighbour.py, during);
 # 18-go-back has the repair command go back from it to the candidate, with its power cut on the way, and after one more
 # night 18-upgrade finds that release left out and the administrator without a notification of a healthy night (#334).
 # With SHARE, the machine runs one share of the checks, and a test build has a machine for each share at once (#591, #698),
@@ -56,7 +57,8 @@
 #
 # With `uninstall <debian | ubuntu>` instead, the run removes the suite from a machine of that system. On Debian
 # the server has another program (#645): another-program.py, from aps/acceptance/uninstall/, puts Docker and another
-# program's container, volume, network and image on it. On Ubuntu the machine has nothing, and the one command brings Docker (#650). server.py notes all that is on the machine; after the
+# program's container, volume, network and image on it. On Ubuntu the machine has nothing, and the one command brings Docker (#650). server.py notes all that is on the machine; on
+# Ubuntu failed-install.py then has the one command fail, which leaves the machine as it was (#690); after the
 # one command, install.py walks the wizard to «Listo», the staff's files on the second disk and the backup on the
 # system's, saves a staff member's file and has AIO back up; cancel.py cancels an uninstall whose last backup cannot be
 # written (#647); remove.py removes the suite on the uninstall's page, compares the machine with the notes and opens
@@ -168,6 +170,7 @@ share_of() { # <share | "">: that share's checks, after the install's own, or al
 }
 asker=""
 beside_another_program() { # the web server that has 443 and 80 before the suite comes, and who asks for it all along
+  export BESIDE=nginx # for the checks of what the installer and the wizard say
   stage="put a web server on the machine"
   python3 -I aps/acceptance/neighbour.py install
   python3 -I aps/acceptance/neighbour.py ask "$work/evidence/web-server.json" &
@@ -179,8 +182,10 @@ other_program_answered() { # fails when the web server missed an answer
   kill "$asker"
   wait "$asker"
 }
+the_command() { echo "curl -fsSL https://github.com/$GITHUB_REPOSITORY/releases/download/$1/install.sh | sudo bash"; }
 one_command() { # <tag>: the one command of that release, as the manual prints it
-  export COMMAND="curl -fsSL https://github.com/$GITHUB_REPOSITORY/releases/download/$1/install.sh | sudo bash"
+  COMMAND="$(the_command "$1")"
+  export COMMAND
   echo "$COMMAND"
   aps/acceptance/one-command.sh "$CONSOLE"
 }
@@ -398,6 +403,10 @@ if [ -n "$uninstall" ]; then
   export MACHINE_BEFORE="$work/machine-before.json"
   PYTHONPATH=aps/acceptance/uninstall python3 -c 'import json, server; print(json.dumps(server.look(), indent=1))' \
     | tee "$MACHINE_BEFORE"
+  if [ "$uninstall" = ubuntu ]; then
+    stage="an install that fails leaves the machine as it was"
+    aps/acceptance/uninstall/failed-install.py "$(the_command "$TAG")"
+  fi
   stage="the one command"
   one_command "$TAG"
   stage=""
@@ -601,20 +610,31 @@ PYTHONPATH=aps/acceptance python3 -c 'import browser; browser.machine(
 candidate="$(installed_master)"
 follow_channel "$candidate"
 # The candidate made to fail its update: its Nextcloud is Watchtower's image, which the server has and which ends at
-# once without Docker's socket.
+# once without Docker's socket. Its Entrance is the candidate's with another label, which only the server has, and the
+# vendor's name out of it: the night removes an image of the suite's that no container has.
+"$MACHINE" 'sudo bash -s' << 'ENTRANCE'
+set -euo pipefail
+docker create --name changed "$(docker inspect -f '{{.Image}}' nextcloud-aio-entrance)" > /dev/null
+docker commit --change 'LABEL org.opencontainers.image.vendor=18-go-back' changed ghcr.io/aps-conecta/gestion-entrance:18-go-back
+docker rm changed > /dev/null
+ENTRANCE
 docker build --quiet --provenance=false --tag "$master:$UPGRADE_CHANNEL" - << DOCKERFILE
 FROM $candidate
 LABEL org.opencontainers.image.version=18-go-back-falla
 RUN php -r '\$f = "/var/www/docker-aio/php/containers.json"; \$all = json_decode(file_get_contents(\$f)); \
   \$by = array_column(\$all->aio_services_v1, null, "container_name"); \
   foreach (["image", "image_tag"] as \$k) \$by["nextcloud-aio-nextcloud"]->\$k = \$by["nextcloud-aio-watchtower"]->\$k; \
+  file_put_contents(\$f, json_encode(\$all, JSON_UNESCAPED_SLASHES)); \
+  \$f = "/var/www/docker-aio/community-containers/caddy/caddy.json"; \$all = json_decode(file_get_contents(\$f)); \
+  \$by = array_column(\$all->aio_services_v1, null, "container_name"); \
+  \$by["nextcloud-aio-entrance"]->image_tag = "18-go-back"; \
   file_put_contents(\$f, json_encode(\$all, JSON_UNESCAPED_SLASHES));'
 DOCKERFILE
 FAILED_MARK="$(docker push "$master:$UPGRADE_CHANNEL" | grep -oE 'sha256:[0-9a-f]{64}' | tail -n 1)"
 export FAILED_MARK APPS_BEFORE="$work/apps-before.json"
 PYTHONPATH=aps/acceptance python3 -c 'import json, browser; print(json.dumps(browser.images()))' > "$IMAGES_BEFORE"
 PYTHONPATH=aps/acceptance python3 -c 'import browser; print(browser.occ("app:list --output=json"))' > "$APPS_BEFORE"
-aps/acceptance/night.sh down
+python3 -I aps/acceptance/neighbour.py during aps/acceptance/night.sh down
 within=60 check aps/acceptance/checks/18-go-back.py
 [ "${#failed[@]}" -eq 0 ] || { echo "failed: ${failed[*]}"; exit 1; }
 aps/acceptance/night.sh

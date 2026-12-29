@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """The release workflow publishes only what passed. It creates every release as a pre-release kept from «Latest», and
 a job makes a release «Latest» only once every check of that candidate passed: the clean-machine acceptance run, its
-upgrade from the previous release, the uninstall's runs, the one command on a fresh runner, the host checks and the
-Speech model and reader images' checks on amd64 and arm64. The restores onto a new server run on test builds alone, so
+upgrade from the previous release, the uninstall's runs, the one command on a fresh runner, the host checks, the
+Entrance's small machines and the Speech model and reader images' checks on amd64 and arm64. The restores onto a new server run on test builds alone, so
 they are none of them. No check of a release can be skipped: each check, and each job it needs, has an `if` that holds
 on a release's dispatch. So a red run leaves nothing that the one command (releases/latest/download/install.sh) installs. That job also waits for
 each job that attaches files to the release (`gh release upload`), so «Latest» carries them all, and it moves the
@@ -36,6 +36,7 @@ CHECKS = (
     "acceptance-uninstall",
     "acceptance-upgrade",
     "bootstrap",
+    "entrance",
     "host-checks",
     "speech",
     "reader",
@@ -49,6 +50,7 @@ HOLDS = {
 STATUS = re.compile(
     r"\b(always|failure|cancelled)\s*\("
 )  # each lets a job run after a needed job failed
+NIGHT_ALONE = "\n      tag: ${{ github.event_name == 'schedule' && steps.passed.outputs.tag || '' }}\n"
 TEST_CHECKS = (
     "acceptance",
     "acceptance-restore",
@@ -56,6 +58,7 @@ TEST_CHECKS = (
     "acceptance-uninstall",
     "bootstrap",
     "certificate",
+    "entrance",
     "host-checks",
     "speech",
     "reader",
@@ -199,12 +202,8 @@ def problems(text):
         for _, name in sorted(MOVERS["ci"])
         if name not in every or "ci" not in MOVES.findall(every[name]["text"])
     ]
-    found += [
-        "a run other than the nightly one can test nothing"
-        for step in steps
-        if "aps/gates/passed.py" in step
-        and "\n        if: github.event_name == 'schedule'\n" not in step
-    ]
+    if NIGHT_ALONE not in text or text.count("steps.passed.outputs.tag") != 1:
+        found.append("a run other than the nightly one can test nothing")
     if NEWEST not in text:
         found.append("a newer run of main does not cancel an older one")
     nothing = {"needs": [], "if": "", "text": ""}

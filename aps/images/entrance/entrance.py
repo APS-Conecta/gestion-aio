@@ -12,6 +12,7 @@ when something drops it, and goes when the Entrance is told to stop."""
 
 import ipaddress
 import json
+import math
 import os
 import re
 import resource
@@ -31,6 +32,8 @@ PERIOD, CHECK, LEASE = 0.3, 0.8, 2500  # seconds, seconds, milliseconds
 FAILS = 2  # failed greetings in a row that let the ports go
 HEAL = 5  # seconds without a good greeting after which HAProxy starts anew
 DRAIN = 8  # seconds the open connections get when the Entrance is told to stop: Docker gives it 10
+# and once a new version took over: an open page keeps its connection for days, and connects again by itself
+LAST = 12 * 3600
 LOST = 2  # visitors brought and none arrived: a firewall of the server drops them
 TRIES = (
     60,
@@ -192,12 +195,12 @@ class Entrance:
             *("-m", "conntrack", "--ctstate", "DNAT"),
             *("-m", "comment", "--comment", "aps-entrance", "-j", "ACCEPT"),
         )
-        self.stop = False
+        self.stop, self.end = False, math.inf
         self.inside, self.wanted, self.ways, self.turned = [], None, [], None
         signal.signal(signal.SIGTERM, self.told)
 
     def told(self, *_):
-        self.stop = True
+        self.stop, self.end = True, time.monotonic() + DRAIN
 
     def filled(self, name, **more):
         values = self.values | more
@@ -232,12 +235,15 @@ class Entrance:
             return False
 
     def drain(self, seconds):
-        """No new visitor; the open connections end by themselves, or when the time is over."""
+        """No new visitor; the open connections end by themselves, or when the time is over, which a stop makes shorter."""
         self.proxy.send_signal(signal.SIGUSR1)
-        try:
-            self.proxy.wait(seconds)
-        except subprocess.TimeoutExpired:
-            self.proxy.kill()
+        over = time.monotonic() + seconds
+        while self.proxy.poll() is None:
+            if time.monotonic() >= min(over, self.end):
+                self.proxy.kill()
+                self.proxy.wait()
+                break
+            time.sleep(PERIOD)
 
     # The kernel
 
@@ -290,6 +296,7 @@ class Entrance:
         )
         done = run("nft", "-f", "-", text=text)
         if done.returncode:
+            clear_firewall(lambda port: port == self.ports["TLS"])
             sys.exit(f"the kernel refused the rules: {done.stderr}")
 
     def tell_rules(self):
@@ -514,8 +521,9 @@ def main():
             clear()
     else:
         say("another instance took over: ending with the last open connection")
-        entrance.drain(None)
-    clear_firewall(lambda port: port == entrance.ports["TLS"])
+        entrance.drain(LAST)
+    # its own rule, and that of a version that ended before it had the ports
+    clear_firewall(lambda port: not listens(port))
     say("ended")
 
 

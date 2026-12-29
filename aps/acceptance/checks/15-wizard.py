@@ -2,7 +2,8 @@
 # SPDX-FileCopyrightText: 2026 APS Conecta
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """The one-time link the one command printed opens the wizard in a browser that trusts the wizard's certificate because
-its fingerprint is the printed one. The operator, who answers the first question with «Instalación nueva», reaches
+its fingerprint is the printed one. Beside the machine's web server, the first page says that the suite is better on a
+server of its own; alone, it does not. The operator, who answers the first question with «Instalación nueva», reaches
 «Centro», under a header that shows the suite's motto, on a page in the brand fonts with no console error and no
 content-security-policy violation. A test build's run chooses the centre of its job there (centre.py), so jobs and runs
 at once claim different names under the name service's CI deployment, and names its DEIS code to the workflow before the
@@ -73,7 +74,13 @@ CENTRE = """code => fetch('/api/centre', {method: 'POST', headers: {'Content-Typ
 with chromium(pinned=[verified(url.hostname, url.port, printed)]) as browser:
     page = browser.new_page(viewport=SHOT_VIEWPORT)
     found = faults(page)
-    page.goto(link)
+    shared = "BESIDE" in os.environ  # run.sh's beside_another_program
+    with page.expect_response("**/api/neighbour") as answer:
+        page.goto(link)
+    if bool(ports := answer.value.json()["ports"]) != shared:
+        sys.exit(f"the wizard shares the ports {ports} with another program")
+    expect(page.locator("#shared")).to_be_visible(visible=shared)
+    page.screenshot(path=evidence / "inicio.png")
     page.click("#new-install")
     expect(page.get_by_role("heading", name="Centro")).to_be_visible()
     expect(page.get_by_role("banner").get_by_text(brand.MOTTO)).to_be_visible()

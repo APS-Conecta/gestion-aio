@@ -61,6 +61,21 @@ def signs_in():
     return answer == (200, seeded["text"].encode())
 
 
+def one_entrance():
+    """Its image, once the version before it ended; one Entrance has one set of rules."""
+    until(
+        lambda: not [each for each in images() if "entrance-before" in each],
+        "The server, with one Entrance,",
+    )
+    sets = machine("sudo nft list table inet aps_entrance").count("set alive_")
+    rules = machine("sudo iptables -S; sudo ip6tables -S").count("aps-entrance")
+    if (sets, rules) != (1, 2):
+        sys.exit(f"the Entrance left {sets} sets and {rules} accept rules")
+    return next(each for each in images() if "aio-entrance " in each)
+
+
+if one_entrance() in before:
+    sys.exit("the night did not change the Entrance")
 machine(f"sudo test -f '{file}' && sudo tee '{file}' > /dev/null", "A medias.\n")
 machine(
     "sudo docker exec --interactive nextcloud-aio-database "
@@ -107,6 +122,7 @@ with internet_cut():
     expect(*run(COMMAND, "s\n"), 0, "no alcanzó a terminar", said)
     until(signs_in, f"{user}'s file, at the suite's name,")
 
+one_entrance()
 if (now := images()) != before:
     sys.exit(f"the suite is not on the images of {tag}: {before} → {now}")
 if (users := sorted(json.loads(occ("user:list --output=json")))) != seeded["users"]:

@@ -47,7 +47,8 @@ from steps.people import ADMINS
 # Each app with a screen, by its id: what its main page shows once the app loaded for a staff member, an ARIA role and
 # its name, in the app's own Spanish.
 SCREENS = {
-    "intravox": ("heading", "Inicio"),
+    # not its heading, «Inicio», which IntraVox shows also when the page did not load
+    "intravox": ("link", "Ver todos los avisos"),
     "epidemiologia": ("navigation", "Epidemiología"),
     "territorio": ("combobox", "Buscar lugares, activos o calles"),
     "farmacia": ("group", "Vista"),

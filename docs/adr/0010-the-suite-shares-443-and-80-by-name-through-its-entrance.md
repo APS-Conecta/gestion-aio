@@ -58,7 +58,9 @@ with their own kernel.
   questions of one address failed on Debian 12 (run 52334411925).
 - **A new version takes over by replacing the whole table in one step.** Each instance names its set after its own
   private port. The old one finds its set gone, takes no more visitors and ends with its last open connection. Both run
-  for a while, so the old container is renamed before the new one starts, never stopped first.
+  for a while, so the old container is renamed before the new one starts, never stopped first. AIO's start does it, in a
+  night as in the way back to the release before (`entrance-change.sh`). A new one that does not serve within a minute
+  goes, and the old one gets its name back.
 - **What is opened in a visitor's name has a conntrack zone of its own** for its original direction. Without it the
   kernel takes such a connection for another one of the same visitor when both get the same port, and the visitor hangs.
 - **The table is written by an `nft` of 1.1.1 or older**, whatever system the image is built on. Debian 12's own `nft`
@@ -138,8 +140,9 @@ What came after the prototype was tried the same way with the product's own imag
 - **A firewall written by hand in nftables that drops everything else**: an accept in our table does not undo another
   table's drop. The first visitors wait until the Entrance lets go by itself. Nginx then answered all 120 questions of
   the next 12 seconds, but the suite is not reached. The prototype tries again after a minute, and the first visitors of
-  each try wait too. It is a refusal of #690. A container of the server, as the first visitor, meets the same drop, so
-  the installer needs no visitor from outside to find it.
+  each try wait too. The installer refuses such a server (#691). It finds it by a visitor of its own, who comes in
+  through the server's network card: a container of the server meets the same drop only where the rules do not let
+  Docker's bridges through.
 - **A visitor whom the firewall stops** gets a connection that ends without an answer, not a closed port: after 6
   seconds behind `ufw` and rules by hand, 2 behind `firewalld`. Some of `firewalld`'s refusals (ICMP) also go out to the
   visitor.
@@ -171,23 +174,24 @@ What came after the prototype was tried the same way with the product's own imag
   before the Entrance's rule sees it.
 - Servers without IPv4, with an ARM processor, with `iptables-legacy` or with Docker without root.
 - Another reverse proxy than Nginx, and a program that writes its own redirects for 443.
-- The change of version by AIO itself: the trial renamed the old container and started the new one by hand (#692).
 
 ## Consequences
 
 - The installer has nothing to ask about a firewall that closes 443 or 80 or opens them to some addresses only: it goes
-  on, and the other program stays as hidden as it was. Only one that drops the redirected visitors is a refusal of #690.
+  on, and the other program stays as hidden as it was. Only one that drops the redirected visitors is a refusal (#691).
 - What the Entrance holds in the server's memory is its nftables table, the accept rules in `iptables` and `ip6tables`,
   the routing rule and its table for the other program's answers, and the `tc` filters on `lo`. It has to look at the
   server's routes all the time and put the filters back, and the uninstall and the removal have to leave none of all
   this.
-- An open page keeps its connection for the notifications, and with it the old version of the Entrance: #692 gives the
-  old one a limit.
+- An open page keeps its connection for the notifications, and with it the old version of the Entrance, which ends after
+  twelve hours: the page connects again by itself. A download that takes longer is cut, and so is one that is open from
+  before two changes in that time.
 - A stop cuts what is still open when its time ends, 8 seconds in the prototype. The uninstall (#696) has to wait longer
   for the other program's downloads.
 - HAProxy accepts 10,000 connections at once or more, up to 100,000, as a twentieth of the server's memory holds them:
   the limit is the other program's too.
 - A server whose network `nextcloud-aio` was made before the Entrance has a bridge of another name, so the suite's own
-  containers are redirected there like any other's, until the network is made anew (#692).
+  containers would be redirected there like any other's. #694 has to refuse the update of a release without the Entrance,
+  so that there is no such server.
 - `nft` stays behind its newest version in the image until no server runs Debian 12. A check with that system's own
   `nft`, beside the Entrance's table, stays in the clean-machine run.

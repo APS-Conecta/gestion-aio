@@ -106,7 +106,7 @@ class Lists(unittest.TestCase):
             started = set(re.findall(r"--name (aps-conecta-[a-z-]+)", code))
             started |= set(
                 re.findall(
-                    r"(?m)^(?:PAGE|COPY|READER|RETURNING) ?= ?\"?(aps-conecta-[a-z-]+)",
+                    r"(?m)^(?:PAGE|COPY|READER|RETURNING|BEFORE) ?= ?\"?(aps-conecta-[a-z-]+)",
                     code,
                 )
             )

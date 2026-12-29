@@ -8,6 +8,8 @@ set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
 python3 -I -B aps/gates/test_gates.py
 python3 -I -B aps/gates/test_components.py
+python3 -I -B aps/gates/test_failed_install.py
+python3 -I -B aps/gates/test_entrance_trial.py
 python3 -I aps/gates/conformance.py
 python3 -I aps/gates/deis_codes.py
 python3 -I aps/gates/app_pins.py

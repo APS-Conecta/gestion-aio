@@ -1,0 +1,1 @@
+Administración: Si la instalación falla o la interrumpes antes de que muestre el enlace, el instalador quita todo lo que agregó y el servidor queda como estaba. Puedes ejecutar el mismo comando otra vez.
