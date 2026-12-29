@@ -5,9 +5,11 @@
 who ask for it and for the suite. It answers each question with `otro` and the visitor's address, on 444 too, where the
 Entrance never is: a question that 443 or 80 left unanswered while 444 answered is the Entrance's fault, and one that
 none answered came while the machine was off.
-Usage: neighbour.py install | neighbour.py ask <file>
+Usage: neighbour.py install | neighbour.py ask <file> | neighbour.py during <command> [<its arguments>]
 `ask` asks on both ports without pause until it is told to stop (SIGTERM), leaves in the file each question that got no
-right answer while 444 gave one, and fails when there is any."""
+right answer while 444 gave one, and fails when there is any. `during` runs the command while a visitor downloads a long
+file and others ask on both ports five times a second, and fails when the command does, when the file does not arrive whole
+or when one question gets no right answer while 444 gives each of its own."""
 
 import concurrent.futures
 import itertools
@@ -16,6 +18,7 @@ import os
 import signal
 import socket
 import ssl
+import subprocess
 import sys
 import threading
 import time
@@ -27,11 +30,13 @@ import command
 ADDRESS = os.environ.get("ADDRESS", "192.168.77.10")
 VISITOR = "192.168.77.1"  # the runner's address on the shared network
 NAME = "otro.example"
+LONG = 2 << 30  # bytes of the long file
 SITE = f"""server {{
   listen 80; listen [::]:80; listen 443 ssl; listen [::]:443 ssl; listen 444 ssl;
   server_name {NAME}; ssl_certificate /srv/otro.pem; ssl_certificate_key /srv/otro.key;
   default_type text/plain; access_log /var/log/nginx/otro.log;
   location / {{ return 200 "otro $remote_addr"; }}
+  location = /largo {{ root /srv; send_timeout 1h; }}
 }}"""
 
 
@@ -41,6 +46,7 @@ def install():
         "&& sudo rm -f /etc/nginx/sites-enabled/default "
         "&& sudo openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 30 "
         f"-subj /CN={NAME} -keyout /srv/otro.key -out /srv/otro.pem 2> /dev/null "
+        f"&& sudo truncate -s {LONG} /srv/largo "
         "&& sudo tee /etc/nginx/conf.d/otro.conf > /dev/null && sudo systemctl restart nginx",
         SITE,
     )
@@ -131,6 +137,64 @@ class Unpaused:
         return [answer for _, _, answer in self.answers if not self.right(answer)]
 
 
+class Download:
+    """A visitor who downloads the web server's long file, slowly, until `whole` has them take the rest at once."""
+
+    def __init__(self):
+        self.taken, self.error, self.hurry = 0, None, threading.Event()
+        self.thread = threading.Thread(target=self.run, daemon=True)
+        self.thread.start()
+
+    def run(self):
+        try:
+            with connected(NAME, timeout=60) as s:
+                s.sendall(
+                    f"GET /largo HTTP/1.1\r\nHost: {NAME}\r\nConnection: close\r\n\r\n".encode()
+                )
+                while part := s.recv(65536):
+                    self.taken += len(part)
+                    self.hurry.wait(0.05)
+        except OSError as error:
+            self.error = error
+
+    def whole(self):
+        """Whether all of it arrived, with the few lines before it."""
+        self.hurry.set()
+        self.thread.join()
+        print(f"of the long file {self.taken} of {LONG} bytes arrived; {self.error}")
+        return not self.error and LONG <= self.taken < LONG + 4096
+
+
+def missed(ports):
+    """The questions on 443 and 80 without the right answer, but for those that 444 did not answer either about then."""
+    machine = [(b, d) for b, d, a in ports[444].answers if not ports[444].right(a)]
+    return [
+        (time.strftime("%T", time.gmtime(began)), port, got)
+        for port in (443, 80)
+        for began, done, got in ports[port].answers
+        if not ports[port].right(got)
+        and not any(b - 1 < done and began < d + 1 for b, d in machine)
+    ]
+
+
+def during(command):
+    right = f"otro {VISITOR}".__eq__
+    ports = {
+        port: Unpaused(lambda port=port: asked(NAME, port), right, 0.2)
+        for port in (443, 80, 444)
+    }
+    download = Download()
+    code = subprocess.run(command, check=False).returncode
+    whole = download.whole()
+    lost = missed({port: visitor.stop() for port, visitor in ports.items()})
+    count = sum(len(visitor.answers) for visitor in ports.values())
+    print(
+        f"meanwhile the web server was asked {count} times; without its answer: {lost}"
+    )
+    if code or not whole or lost:
+        sys.exit("the command failed, or the web server's visitors noticed it")
+
+
 def ask_until_told(file):
     over = threading.Event()
     signal.signal(signal.SIGTERM, lambda *_: over.set())
@@ -155,4 +219,9 @@ def ask_until_told(file):
 
 
 if __name__ == "__main__":
-    install() if sys.argv[1] == "install" else ask_until_told(sys.argv[2])
+    if sys.argv[1] == "install":
+        install()
+    elif sys.argv[1] == "during":
+        during(sys.argv[2:])
+    else:
+        ask_until_told(sys.argv[2])

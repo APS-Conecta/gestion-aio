@@ -47,6 +47,7 @@ HELPERS = (
     "aps-conecta-page",
     "aps-conecta-copy",
     "aps-conecta-returning",
+    "aps-conecta-entrance-before",
     "aps-conecta-release-before",
     "aps-conecta-copies",
     "aps-conecta-last-backup",
