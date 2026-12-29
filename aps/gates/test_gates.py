@@ -5515,6 +5515,62 @@ class BootstrapRefusals(unittest.TestCase):
                     "sudo aps-conecta",
                 )
 
+    def test_a_server_from_before_the_entrance_is_refused_and_nothing_changes(self):
+        """Its bundle pins no Entrance; without a bundle, it has no stored ports. A test build refuses it as a release
+        does, whichever way the command is asked, and with its mastercontainer gone in a cut too."""
+        lock = f"{self.DIGEST}\n"
+        cut = {
+            self.INSPECT: (1, ""),
+            self.VOLUME: (0, "[]"),
+            self.LOCAL: (0, "v1.0.0"),
+        }
+        for tag, typed, word, gone, bundle in (
+            (self.TAG, None, (), {}, True),
+            ("v0.0.0-ci.7", None, (), {}, True),
+            (self.TAG, "1\n", (), {}, True),
+            (self.TAG, None, ("liberar",), {}, True),
+            (self.TAG, None, (), cut, True),
+            (self.TAG, None, (), {}, False),
+            (self.TAG, None, (), cut, False),
+        ):
+            with self.subTest(tag=tag, typed=typed, word=word, gone=gone, held=bundle):
+                self.TAG, self.typed = tag, typed
+                answers = self.installed(image=f"{self.IMAGE}:v1.0.0")
+                write(self.server, {"gestion/images.lock": lock})
+                if not bundle:
+                    shutil.rmtree(self.server / "gestion")
+                before = self.kept()
+                code, out, calls, _made = self.run_again(
+                    answers | gone, ("install.sh", *word)
+                )
+                self.assertEqual((code, self.kept()), (1, before), out)
+                self.assertLessEqual(
+                    set(calls), {"id -u", self.FREE, self.INSPECT, *gone}
+                )
+                self.assertIn(
+                    "tiene APS Conecta Gestión v1.0.0, que esta versión no puede actualizar. "
+                    "Para tener la versión vigente, instálala en otro servidor. No se modificó nada.",
+                    out,
+                )
+                self.assertEqual(self.shown, "")
+
+    def kept(self):
+        """Each file of the server, with its text, but for what the test itself writes at a run."""
+        return {
+            str(p.relative_to(self.server)): p.read_bytes()
+            for p in self.server.rglob("*")
+            if p.is_file()
+            and p.relative_to(self.server).parts[0] not in ("bin", "calls", "release")
+        }
+
+    def test_a_server_that_lost_its_bundle_goes_on_by_its_stored_ports(self):
+        answers = self.installed()
+        shutil.rmtree(self.server / "gestion")
+        write(self.server, {"record/ports": "page=8081\naio=8080\ncalls=3478\n"})
+        _code, out, calls, _made = self.run_again(answers)
+        self.assertIn(self.STARTED, out)
+        self.assertIn(self.RESTART, calls)
+
     def test_a_newer_release_starts_aio_s_own_night_at_once(self):
         """The night's lock file is there while the installer still has the suite, so nobody gets in between, and the
         mastercontainer that starts again begins a whole night by it. The server's bundle, for the wizard's address and
