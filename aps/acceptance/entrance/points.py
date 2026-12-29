@@ -587,12 +587,12 @@ def told():
         if (now := heard()) != before:
             fail(f"the administrators hear of {planned}", now, "and before", before)
 
-    for what, command, least in (
+    for what, script, least in (
         ("a crash", "pkill -KILL -f /opt/entrance/[e]ntrance.py", 1),
         ("a freeze", f"docker pause {RUNS}; sleep 8; docker unpause {RUNS}", 7),
     ):
         since, before = time.time(), heard()
-        root(command)
+        root(script)
         until(lambda before=before: heard() != before, f"{what} is heard of")
         at, seconds = heard()["stopped"]
         if abs(at - since) > 5 or not least <= seconds <= 20:
