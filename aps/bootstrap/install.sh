@@ -363,10 +363,10 @@ held_a_release() {
 }
 
 # Whether the server's release came before the Entrance, which this one can neither update nor go back to: its bundle pins
-# none. A server that lost its bundle has the stored ports of a later one.
+# none. A server that lost its bundle, or part of it in a cut (unpack), has the stored ports of a later one.
 before_entrance() { # <the mastercontainer's image, or empty>
-  if [ -f "$INSTALL_DIR/VERSION" ]; then
-    if grep -qs "^$ENTRANCE@sha256:" "$INSTALL_DIR/images.lock"; then return 1; fi
+  if [ -f "$INSTALL_DIR/images.lock" ]; then
+    if grep -q "^$ENTRANCE@sha256:" "$INSTALL_DIR/images.lock"; then return 1; fi
   elif [ -f "${RECORD%/*}/ports" ]; then
     return 1
   else

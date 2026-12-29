@@ -5640,12 +5640,18 @@ class BootstrapRefusals(unittest.TestCase):
         }
 
     def test_a_server_that_lost_its_bundle_goes_on_by_its_stored_ports(self):
-        answers = self.installed()
-        shutil.rmtree(self.server / "gestion")
-        write(self.server, {"record/ports": "page=8081\naio=8080\ncalls=3478\n"})
-        _code, out, calls, _made = self.run_again(answers)
-        self.assertIn(self.STARTED, out)
-        self.assertIn(self.RESTART, calls)
+        """Whole, or in part, as a cut leaves it while an update puts the new one in its place."""
+        for lost in ("gestion", "gestion/images.lock"):
+            with self.subTest(lost=lost):
+                answers = self.installed()
+                subprocess.run(["rm", "-r", self.server / lost], check=True)
+                write(
+                    self.server, {"record/ports": "page=8081\naio=8080\ncalls=3478\n"}
+                )
+                _code, out, calls, _made = self.run_again(answers)
+                self.assertIn(self.STARTED, out)
+                self.assertIn(self.RESTART, calls)
+                self.assertEqual(self.bundled(), self.TAG)
 
     def test_a_newer_release_starts_aio_s_own_night_at_once(self):
         """The night's lock file is there while the installer still has the suite, so nobody gets in between, and the
