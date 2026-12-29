@@ -2546,26 +2546,14 @@ class Launcher(Case):
         self.assertIn("No se cambió nada.", out)
         self.assert_nothing_opened(out)
 
-    def test_an_image_without_the_uninstall_answers_with_its_own_command(self):
+    def test_an_image_that_gives_no_copy_is_said(self):
         self.ship()
         shutil.rmtree(self.dir / "aps/uninstall")
-        code, out, (_copied, run) = self.launch("desinstalar")
-        self.assertEqual(code, 0, out)
-        self.assertTrue(run.endswith(" sha256:running desinstalar"), run)
+        code, out, (_copied,) = self.launch("desinstalar")
+        self.assertEqual(code, 1, out)
+        self.assertIn("No se pudo abrir la desinstalación", out)
+        self.assertIn("No se cambió nada.", out)
         self.assert_nothing_opened(out)
-
-    def test_with_an_earlier_releases_launcher_desinstalar_says_which_command_to_run(
-        self,
-    ):
-        """That launcher hands the word to the image's command, as it does with any other."""
-        self.server["version"] = "v1.5.0"
-        code, out, changes = self.command(args=("desinstalar",))
-        self.assertEqual((code, changes), (1, []), out)
-        self.assertIn(
-            "curl -fsSL https://github.com/APS-Conecta/gestion-aio/releases/latest/download/install.sh"
-            " | sudo bash -s -- desinstalar\nNo se cambió nada.",
-            out,
-        )
 
     def test_liberar_is_the_installed_provisionadors_release_without_docker(self):
         self.server["no_docker"] = True

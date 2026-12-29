@@ -3,7 +3,7 @@
 # A test build, on a pull request from a group/ branch, a nightly run of main or a dispatch without a version: our eight images built from the release commit, the
 # official images checked against upstream's v14.4.3 set, the bundle and the pre-release v0.0.0-ci.<run>; then the
 # bootstrap is run from that pre-release on fresh runners and in the clean-machine acceptance run, which then restores
-# a backup onto a new server in a run of its own, and in another a backup that the release before «Latest» made (a test
+# a backup onto a new server in a run of its own, and in another a backup that an earlier build made (a test
 # build's alone, for a release's would take another production certificate), and in one more removes the suite from a
 # server that has another program, in one more from an Ubuntu, where it then installs the suite again, and in one more
 # restores what the uninstall kept, the thin Caddy
@@ -19,7 +19,7 @@
 # that follows it; no other job moves stable. Only the nightly test build's move-ci job moves ci, once every check of that
 # build passed. A night whose tree a build of the last seven days already passed on tests nothing and names that run; its
 # move-ci-passed job moves ci to that build. The Entrance's small machines (aps/acceptance/entrance) run only when it
-# changed: aps/gates/passed.py says it for each run. A candidate that did not pass is withdrawn with its tag.
+# changed: aps/gates/passed.py says it for each run. aps/gates/earlier.py says which build a release updates and which one's backup a test build restores. A candidate that did not pass is withdrawn with its tag.
 # Any other pull request runs the quick checks alone, the images' build and the Speech model and reader images': it publishes no
 # pre-release and takes no turn on the name service's CI deployment. Reviewed pull requests are tested as a group: a
 # branch group/<n> with the reviewed heads merged in order, one pull request for it and, once it is green, each member
@@ -301,7 +301,9 @@ jobs:
     runs-on: ubuntu-24.04
     permissions:
       contents: write
+      actions: read # the test builds that passed
     outputs:
+      latest: ${{ steps.latest.outputs.latest }}
       previous: ${{ steps.previous.outputs.previous }}
       older: ${{ steps.older.outputs.older }}
     env:
@@ -312,25 +314,24 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
-      - name: The release before this one, which the upgrade acceptance installs first
+      - name: «Latest», which the release's notes begin after
+        id: latest
+        if: inputs.version != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq '"latest=" + .tag_name' >> "$GITHUB_OUTPUT"
+      - name: The build that the upgrade acceptance installs first
         id: previous
         if: inputs.version != ''
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          previous="$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name 2> /dev/null || true)"
-          [ -n "$previous" ] || { echo "::error::No published release to upgrade from, and a release always upgrades the previous one."; exit 1; }
-          echo "previous=$previous" >> "$GITHUB_OUTPUT"
-      - name: The release before «Latest», whose backup the restore acceptance of an older release brings back
+        run: python3 -I aps/gates/earlier.py previous
+      - name: The build whose backup the restore acceptance of an older one brings back
         id: older
         if: inputs.version == ''
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          older="$(gh release list --repo "$GITHUB_REPOSITORY" --exclude-pre-releases --exclude-drafts --json tagName,isLatest \
-            --jq '.[(map(.isLatest) | index(true)) + 1].tagName // empty')"
-          [ -n "$older" ] || { echo "::error::No release is published before «Latest», so no older one can make the backup to restore."; exit 1; }
-          echo "older=$older" >> "$GITHUB_OUTPUT"
+        run: python3 -I aps/gates/earlier.py older
       - name: Assemble the bundle, install.sh and SHA256SUMS
         env:
           PINNED_MASTERCONTAINER: ${{ needs.images.outputs.mastercontainer }}
@@ -773,7 +774,7 @@ jobs:
       - name: Publish the release as «Latest»
         env:
           GH_TOKEN: ${{ github.token }}
-          PREVIOUS: ${{ needs.release.outputs.previous }} # on a re-run of this job, «Latest» is already this release
+          PREVIOUS: ${{ needs.release.outputs.latest }} # on a re-run of this job, «Latest» is already this release
         run: |
           notes="Instala APS Conecta Gestión en una máquina limpia con este comando: $COMMAND"$'\n\n'"$(aps/release/novedades.sh "$PREVIOUS")"
           gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --prerelease=false --latest \

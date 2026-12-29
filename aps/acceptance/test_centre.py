@@ -52,9 +52,9 @@ class Centre(unittest.TestCase):
             self.assertEqual(len(self.picked(run)), 12, run)
         self.assertEqual(len(self.picked(51698654589, attempt=2)), 12)
 
-    def test_the_centre_a_release_without_this_module_picks_is_no_other_job_s(self):
-        """The restore of an older release's copy runs that release's own 15-wizard, which up to v1.4.0 claims the
-        centre half the list on."""
+    def test_the_centre_an_older_build_picks_is_no_other_job_s(self):
+        """The restore of an older build's copy runs that build's own 15-wizard, whose jobs may be fewer: restore-older
+        stands half the list on in each."""
         for run in range(len(CODES)):
             older = CODES[(run + 1 + len(CODES) // 2) % len(CODES)]
             others = {

@@ -38,9 +38,9 @@ def github(path):
     return json.loads(subprocess.check_output(asked, text=True, timeout=120))
 
 
-def passed():
-    """The tag and the address of each run that passed every check, the newest first."""
-    since = datetime.now(timezone.utc) - timedelta(days=DAYS)
+def passed(days=DAYS):
+    """The tag and the address of each run of the last `days` that passed every check, the newest first."""
+    since = datetime.now(timezone.utc) - timedelta(days=days)
     tags = {
         ref["ref"].removeprefix("refs/tags/")
         for page in github(f"git/matching-refs/tags/{BUILD}")

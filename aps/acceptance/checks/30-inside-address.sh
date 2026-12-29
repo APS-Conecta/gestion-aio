@@ -2,7 +2,7 @@
 # SPDX-FileCopyrightText: 2026 APS Conecta
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # The name's address record holds the server's inside address and follows a change: the address container is
-# running, the host has no address timer, and the claim's credential is in no log of the containers that hold it.
+# running, and the claim's credential is in no log of the containers that hold it.
 # Restarted here, the container publishes the new address through the name service at
 # once, and apsconecta.cl's own nameserver answers it. Stopped, «Vista general» warns an administrator. From inside the suite's containers, HTTPS to the name reaches
 # the suite even while the host drops what its containers send it.
@@ -27,10 +27,6 @@ update() { "$MACHINE" 'sudo docker restart nextcloud-aio-address > /dev/null'; }
 set -euo pipefail
 [ "$(docker inspect --format '{{.State.Running}}' nextcloud-aio-address)" = true ] \
   || { echo "the address container is not running" >&2; exit 1; }
-if systemctl list-unit-files --no-legend 'aps-address.*' | grep -q .; then
-  echo "the host still has an address timer" >&2
-  exit 1
-fi
 password="$(python3 -c 'import json; print(json.load(open("/var/lib/aps-conecta/name-service.json"))["password"])')"
 for container in address caddy mastercontainer; do
   # the whole log read, for a grep that stops at a match fails the pipe
@@ -39,7 +35,7 @@ for container in address caddy mastercontainer; do
     exit 1
   fi
 done
-echo "the address container runs, the host has no address timer, and the claim's credential is in no log"
+echo "the address container runs, and the claim's credential is in no log"
 CONTAINER
 record "$ADDRESS"
 # shellcheck disable=SC2016 # expands on the machine

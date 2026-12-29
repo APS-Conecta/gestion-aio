@@ -8,13 +8,11 @@
 # wizard claims a CI name. For a release's, the run first claims the production name of the register's cut
 # establishment with APS's token, which only that name needs, and the wizard takes that claim; the suite
 # then gets a real certificate. The upgrade path claims the first cut row of the previous release's register,
-# the one its own install resolves — falling back, while every released register predates the cut rows, to
-# that register's first test establishment — and each other installation of a cut a row of its own, so no
+# the one its own install resolves, and each other installation of a cut a row of its own, so no
 # two share one name's Let's Encrypt budget (#208, #218, #658). Either way the run
 # releases the name at its end with APS's token. With a `previous` release, the
 # run is the upgrade path (#58): the previous release is installed first and then upgraded to the one under test
-# (aps/acceptance/run.sh documents it). With `memory`, the VM is that many GiB instead of the bootstrap's floor: a
-# run whose server must be bigger, such as the upgrade path from a build with the AI on (#168). With `restore`, a test
+# (aps/acceptance/run.sh documents it). With `restore`, a test
 # build's run restores a backup onto a new server (#246; aps/acceptance/run.sh documents it); with `previous` as well,
 # the backup is one that release made (#430).
 # With `uninstall`, the run removes the suite: from a Debian that has another program (#645) or from an Ubuntu
@@ -31,12 +29,7 @@ on:
         required: true
         type: string
       previous:
-        description: Release already installed to upgrade from, or whose backup to restore, such as v1.0.2 (empty installs the tag on a clean machine)
-        required: false
-        type: string
-        default: ''
-      memory:
-        description: GiB of the VM's memory, above the bootstrap's floor (empty keeps the floor)
+        description: Release already installed to upgrade from, or whose backup to restore, such as v1.5.0 (empty installs the tag on a clean machine)
         required: false
         type: string
         default: ''
@@ -56,10 +49,6 @@ on:
         required: true
         type: string
       previous:
-        required: false
-        type: string
-        default: ''
-      memory:
         required: false
         type: string
         default: ''
@@ -186,9 +175,7 @@ jobs:
           # sandbox's pool — so a cut's retries never share one name's Let's Encrypt budget of five certificates
           # per exact name per 168 hours: one certificate per row per cut, five cuts a week.
           # The upgrade path installs the previous release first, whose own wizard resolves only rows its
-          # register knows: it claims the first cut row of the previous release's register, falling back, while
-          # every released register predates the cut rows, to that register's first test row, the one its own
-          # claim step would take.
+          # register knows: it claims the first cut row of the previous release's register.
           case "$UNINSTALL" in
             debian) rows=(2) ;;
             ubuntu) rows=(3 4) ;; # the second one for the installation after the uninstall
@@ -197,10 +184,8 @@ jobs:
           esac
           if [ -n "$PREVIOUS" ]; then
             git fetch --quiet --depth 1 origin "refs/tags/$PREVIOUS:refs/tags/$PREVIOUS"
-            mapfile -t codes < <(git show "$PREVIOUS":aps/deis/establecimientos-corte.csv 2>/dev/null | tail -n +2 | cut -d, -f1)
-            if [ "${#codes[@]}" -eq 0 ]; then
-              mapfile -t codes < <(git show "$PREVIOUS":aps/deis/establecimientos-prueba.csv | tail -n +2 | cut -d, -f1)
-            fi
+            mapfile -t codes < <(git show "$PREVIOUS":aps/deis/establecimientos-corte.csv | tail -n +2 | cut -d, -f1)
+            [ "${#codes[@]}" -gt 0 ] || { echo "::error::The register of $PREVIOUS has no cut establishment."; exit 1; }
             rows=(0) # an upgrade path claims what the previous release's own register resolves
           fi
           claimed=()
@@ -229,7 +214,6 @@ jobs:
           RESTORE: ${{ inputs.restore }}
           UNINSTALL: ${{ inputs.uninstall }}
           SHARE: ${{ inputs.share }}
-          VM_MEMORY_GIB: ${{ inputs.memory }}
           # A release's uninstall frees the name: APS's token claims it back for the restore, and tells that it is free.
           CLOUDFLARE_API_TOKEN: ${{ inputs.uninstall && env.TEST_BUILD != 'true' && secrets.CLOUDFLARE_API_TOKEN || '' }}
         run: |

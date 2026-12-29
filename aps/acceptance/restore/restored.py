@@ -186,10 +186,8 @@ while (
     time.sleep(5)
 print(f"the address container runs, and {name} holds {os.environ['ADDRESS']}")
 
-# v1.4.0's back-up.py leaves both as its install set them, with no note of them.
-night, copied = notes.night(), kept.get("night", ["06:00", ""])
-if night != copied:
-    sys.exit(f"AIO's nightly job is at {night}, not {copied} as the copy had it")
+if (night := notes.night()) != kept["night"]:
+    sys.exit(f"AIO's nightly job is at {night}, not {kept['night']} as the copy had it")
 print(f"AIO's nightly job is at {night}, as the copy had it")
 
 # The night's backup, which goes on during the pause, finds the first server's copies there and adds its own beside them.
