@@ -3028,7 +3028,7 @@ class ReleaseWorkflowGate(unittest.TestCase):
     WORKFLOW = REPO / ".github" / "workflows" / "aps-release.yml"
     BUILDER = REPO / "aps" / "release" / "build-image.sh"
     PUBLISH = (
-        "needs: [images, release, bootstrap, host-checks, speech, reader, entrance, acceptance, acceptance-uninstall, acceptance-upgrade]\n"
+        "needs: [images, release, bootstrap, host-checks, speech, reader, entrance, acceptance, acceptance-strict, acceptance-uninstall, acceptance-upgrade]\n"
         "    if: inputs.version != ''\n"
     )
 
@@ -3131,7 +3131,7 @@ class ReleaseWorkflowGate(unittest.TestCase):
             self.assertEqual(re.findall(said, out), early)
 
     def test_latest_before_the_acceptance_run_passed_fails_naming_it(self):
-        for check in ("acceptance-uninstall", "acceptance-upgrade"):
+        for check in ("acceptance-strict", "acceptance-uninstall", "acceptance-upgrade"):
             with self.subTest(check):
                 code, out = self.gate(
                     self.PUBLISH, self.PUBLISH.replace(f", {check}", "")
@@ -3146,7 +3146,7 @@ class ReleaseWorkflowGate(unittest.TestCase):
         "needs: # the checks of the candidate\n"
         "      - images\n      - release\n      - bootstrap # on a fresh runner\n      - host-checks\n      - speech\n      - reader\n      - entrance\n"
         "      # the clean machine's own\n"
-        "      - acceptance\n      - acceptance-uninstall\n      - acceptance-upgrade\n"
+        "      - acceptance\n      - acceptance-strict\n      - acceptance-uninstall\n      - acceptance-upgrade\n"
         "    if: inputs.version != ''\n"
     )
 
@@ -3441,7 +3441,7 @@ class ReleaseWorkflowGate(unittest.TestCase):
         self.assertEqual(uninstall["if"], "", "a release's candidate too (#658)")
 
     EVERY_CHECK_NEEDS = (
-        "    needs: [bootstrap, host-checks, speech, reader, entrance, certificate, acceptance, acceptance-restore, acceptance-restore-older, acceptance-uninstall]\n"
+        "    needs: [bootstrap, host-checks, speech, reader, entrance, certificate, acceptance, acceptance-strict, acceptance-restore, acceptance-restore-older, acceptance-uninstall]\n"
         "    if: inputs.version == ''\n"
     )
     MOVE_CI = "  move-ci:\n"
@@ -3474,6 +3474,30 @@ class ReleaseWorkflowGate(unittest.TestCase):
                 job["text"],
             )
 
+    def test_the_suite_is_installed_on_the_strict_server_when_the_entrance_changed(
+        self,
+    ):
+        """By the one rule of aps/gates/passed.py. A build that does not install it there says so in the job's name, and
+        the job passes with no machine and no turn: a skipped one would skip every-check with it (#695)."""
+        gate = runpy.run_path(str(GATES / "release.py"))
+        job = gate["jobs"](gate["read"](self.WORKFLOW))["acceptance-strict"]
+        changed = "needs.already-passed.outputs.entrance"
+        self.assertEqual(job["needs"], ["already-passed", "images", "release"])
+        self.assertEqual(job["if"], "", "a release's candidate too")
+        for line in (
+            f"    name: Clean-machine acceptance of the strict-server${{{{ {changed} != 'true' && ' (the Entrance did not change, not tried)' || '' }}}}\n",
+            f"      tag: ${{{{ {changed} == 'true' && needs.images.outputs.tag || '' }}}}\n",
+            "      share: strict-server\n",
+        ):
+            self.assertIn(line, job["text"])
+        machine = gate["jobs"](
+            gate["read"](self.WORKFLOW.with_name("aps-acceptance.yml"))
+        )
+        self.assertEqual(machine["clean-machine"]["if"], "inputs.tag != ''")
+        self.assertEqual(
+            machine["turn"]["if"], "", "one job of the workflow always ends green"
+        )
+
     MOVE_CI_NEEDS = (
         "    needs: [images, every-check]\n    if: github.event_name == 'schedule'\n"
     )
@@ -3497,6 +3521,7 @@ class ReleaseWorkflowGate(unittest.TestCase):
         """A later nightly run tests nothing on its word, and move-ci moves the channel (#698)."""
         for check in (
             "entrance",
+            "acceptance-strict",
             "acceptance-restore",
             "acceptance-restore-older",
             "acceptance-uninstall",
@@ -3603,6 +3628,7 @@ esac
     def test_a_check_of_the_nightly_build_that_passes_when_it_fails_fails(self):
         for check in (
             "certificate",
+            "acceptance-strict",
             "acceptance-restore",
             "acceptance-restore-older",
             "acceptance-uninstall",
@@ -3859,6 +3885,7 @@ class AlreadyPassed(RunsOnGitHub):
             ("aps/images/entrance/entrance.nft", "true"),
             ("aps/acceptance/entrance/points.py", "true"),
             ("aps/acceptance/neighbour.py", "true"),
+            ("aps/acceptance/checks/97-entrance.py", "true"),
             ("aps/bootstrap/entrance_trial.py", "true"),
             ("Containers/mastercontainer/entrance-change.sh", "true"),
             ("aps/images/caddy/Dockerfile", "false"),
@@ -4374,8 +4401,8 @@ class CiQueueGate(unittest.TestCase):
         """Some of its jobs would wait for others of the same run (#698)."""
         release = ".github/workflows/aps-release.yml"
         for edits, jobs, turns in (
-            ({self.NAMES: [("const TURNS = 11", "const TURNS = 10")]}, 11, 10),
-            ({release: [('"empty-server"]', '"empty-server", "crashes"]')]}, 12, 11),
+            ({self.NAMES: [("const TURNS = 12", "const TURNS = 11")]}, 12, 11),
+            ({release: [('"empty-server"]', '"empty-server", "crashes"]')]}, 13, 12),
             (
                 {
                     release: [
@@ -4385,8 +4412,8 @@ class CiQueueGate(unittest.TestCase):
                         )
                     ]
                 },
+                13,
                 12,
-                11,
             ),
         ):
             with self.subTest(edits=edits):
@@ -4676,11 +4703,13 @@ case "$3" in 1) false ;; 4) echo '{"error":"4 holds no name"}'; false ;; esac
             out,
         )
 
-    def test_each_uninstall_of_a_release_waits_in_a_group_of_its_own(self):
-        """GitHub keeps one waiting job for each group and cancels the one before it: a release's jobs are five."""
+    def test_each_uninstall_of_a_release_and_its_strict_server_wait_in_a_group_of_their_own(
+        self,
+    ):
+        """GitHub keeps one waiting job for each group and cancels the one before it: a release's jobs are six."""
         workflow = REPO / ".github" / "workflows" / "aps-acceptance.yml"
         self.assertIn(
-            "|| inputs.uninstall && format('aps-acceptance-production-name-{0}', inputs.uninstall) || 'aps-acceptance-production-name' }}\n",
+            "|| (inputs.uninstall || inputs.share) && format('aps-acceptance-production-name-{0}', inputs.uninstall || inputs.share) || 'aps-acceptance-production-name' }}\n",
             workflow.read_text(encoding="utf-8"),
         )
 
@@ -4851,9 +4880,9 @@ class TestEstablishmentsGate(unittest.TestCase):
             .read_text(encoding="utf-8")
             .splitlines(keepends=True)
         )
-        code, out = self.gate(cuts="".join(lines[:6]))
+        code, out = self.gate(cuts="".join(lines[:7]))
         self.assertEqual(code, 1, out)
-        self.assertIn("the register's cut establishments are 5, fewer than the 6", out)
+        self.assertIn("the register's cut establishments are 6, fewer than the 7", out)
 
     def test_two_installations_with_one_cut_establishment_fail(self):
         """They would spend two certificates of one name's budget in each cut."""
@@ -4861,7 +4890,7 @@ class TestEstablishmentsGate(unittest.TestCase):
         self.assertEqual(code, 1, out)
         self.assertIn("gives two of a release's installations one row", out)
 
-    def claimed(self, uninstall="", previous="", refuses=""):
+    def claimed(self, uninstall="", previous="", share="", refuses=""):
         """What the committed claim step claims, in order, for one job of a release: its shell run over the committed
         register, with a name service that refuses the code `refuses`. Then its exit code, the codes it names to the
         step that releases them, and each claim's file with its mode."""
@@ -4895,6 +4924,7 @@ class TestEstablishmentsGate(unittest.TestCase):
                     "GITHUB_OUTPUT": f"{tree}/output",
                     "UNINSTALL": uninstall,
                     "PREVIOUS": previous,
+                    "SHARE": share,
                     "REFUSES": refuses,
                 },
                 capture_output=True,
@@ -4923,6 +4953,7 @@ class TestEstablishmentsGate(unittest.TestCase):
             ({"uninstall": "debian"}, 1),
             ({"uninstall": "ubuntu"}, 2),  # it installs the suite again
             ({"uninstall": "restore"}, 1),  # the same centre comes back
+            ({"share": "strict-server"}, 1),
         ):
             with self.subTest(job):
                 codes, status, output, files = self.claimed(**job)
@@ -5073,7 +5104,7 @@ class TestEstablishmentsGate(unittest.TestCase):
         )
         self.assertEqual(code, 1, out)
         self.assertIn(
-            "no longer holds the register to the 6 cut rows a release's jobs need",
+            "no longer holds the register to the 7 cut rows a release's jobs need",
             out,
         )
 
