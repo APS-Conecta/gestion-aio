@@ -96,6 +96,13 @@ class Server:
         self.events.append("cleared")
 
 
+def hosted(address, gateway="203.0.113.9", neighbours=()):
+    server = Server(address=address)
+    server.told["route"][0]["gateway"] = gateway
+    server.told["neigh"] = [{"dst": one, "dev": "ens3"} for one in neighbours]
+    return server
+
+
 class Trial(unittest.TestCase):
     def of(self, server, wait=5):
         """How the trial ends on that server and what it prints; whatever happens, the last thing it does is to clear."""
@@ -195,6 +202,15 @@ class Trial(unittest.TestCase):
         self.assertEqual((code, told), (1, trial.FIREWALL))
         self.assertIn("firewall", told)
 
+    def test_on_a_hosted_server_with_both_ports_free_a_visitor_finds_the_firewall_too(
+        self,
+    ):
+        server = hosted("203.0.113.10/30")
+        server.reached = server.arrives = False
+        server.brought = ["203.0.113.1"]
+        self.assertEqual(self.of(server), (1, trial.FIREWALL))
+        self.assertIn("tc -batch -", server.done)
+
     def test_one_who_arrives_and_gets_no_answer_is_not_blamed_on_the_firewall(self):
         server = Server()
         server.reached = False
@@ -266,6 +282,22 @@ class Visitor(unittest.TestCase):
                 server = Server(address=f"203.0.113.9/{length}")
                 self.assertEqual(self.of(server), ("ens3", "203.0.113.1"))
 
+    def test_a_network_with_no_free_address_has_neighbours_beyond_it_too(self):
+        for address, gateway, neighbours, source in (
+            ("203.0.113.10/30", "203.0.113.9", (), "203.0.113.1"),
+            (
+                "203.0.113.10/29",
+                "203.0.113.9",
+                [f"203.0.113.{n}" for n in range(11, 15)],
+                "203.0.113.1",
+            ),
+            # .3 is that network's broadcast address, from which the kernel takes nobody
+            ("203.0.113.2/30", "203.0.113.1", (), "203.0.113.4"),
+        ):
+            with self.subTest(address=address):
+                server = hosted(address, gateway, neighbours)
+                self.assertEqual(self.of(server), ("ens3", source))
+
     def test_nor_is_it_one_who_comes_by_another_card(self):
         server = Server()
         server.told["link"].append({"ifname": "ens4", "link_type": "ether"})
@@ -274,6 +306,30 @@ class Visitor(unittest.TestCase):
 
     def test_there_is_none_by_a_vpn(self):
         self.assertIsNone(self.of(Server("wg0", "none")))
+
+
+class Clear(unittest.TestCase):
+    def test_a_chain_goes_by_the_command_that_refuses_one_with_a_rule_of_anothers(self):
+        """`nft delete chain` takes the chain's rules with it."""
+        done = []
+
+        def ok(*command, **_):
+            done.append(" ".join(command))
+            return False
+
+        def run(*command, **_):
+            ok(*command)
+            told = "policy accept" if command[0] == "nft" else ""
+            return subprocess.CompletedProcess(command, 0, told, "")
+
+        with (
+            mock.patch.object(trial.entrance, "ok", ok),
+            mock.patch.object(trial.entrance, "run", run),
+        ):
+            trial.clear()
+        self.assertFalse([c for c in done if c.startswith("nft delete chain")], done)
+        for command in ("iptables -w -X INPUT", "ip6tables -w -X INPUT"):
+            self.assertIn(command, done)
 
 
 class StandIn(unittest.TestCase):
