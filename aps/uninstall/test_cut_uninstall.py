@@ -282,6 +282,7 @@ class CutUninstall(Cuts, Backed):
     set_aside=("before", 1, 2, 3),
     remove_suite=("before", 1, 5),
     remove_services=("before", 1, 2, 4),
+    remove_entrance=("before", 1, 2, 3, 4),
     look_again=("before", 1),
 )
 class WithKeptData(CutUninstall):
@@ -298,6 +299,7 @@ class WithKeptData(CutUninstall):
     remove_suite=(1, 7),
     release_disks=("before", 1, 2),
     remove_services=(1,),
+    remove_entrance=(2,),
     remove_added=("before", 1, 2, 3),
 )
 class WithNothingKept(Cuts, Disks, Added):
