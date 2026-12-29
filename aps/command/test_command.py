@@ -1979,6 +1979,20 @@ if sys.argv[1] == {command!r}:
             check=False,
         )
         self.assertEqual(loaded.returncode, 0, loaded.stderr)
+        # who has the ports, which the night asks, on a server where nobody answers
+        others = self.dir / "image/aps/provisionador/others.py"
+        ask = f"""import runpy
+told = runpy.run_path({str(others)!r})
+told["main"].__globals__["answers"] = lambda address, connect: {{}}
+told["main"]()
+print(told["INSTALLER"].is_file())"""
+        asked = subprocess.run(
+            [sys.executable, "-I", "-B", "-c", ask],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual((asked.stdout, asked.stderr), ("True\n", ""))
 
     def test_only_the_disks_container_has_rights_over_the_server(self):
         self.connect()
