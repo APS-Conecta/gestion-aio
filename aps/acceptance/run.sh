@@ -19,8 +19,9 @@
 # `strict-server` (#695) is the hard one, on Ubuntu: `ufw` lets only SSH in, and a container has 443 and 80 before the one
 # command. It goes to «Listo» (uninstall/install.py), restarts and is asked 97-entrance's questions, and nothing more.
 # aps/gates/passed.py says which builds have it; a release has one too, with a cut establishment of its own.
-# A new machine takes a line in SHARES, its name in the matrix, a centre
+# A new share of the checks takes a line in SHARES, its name in the matrix, a centre
 # (centre.py's JOBS), its job's name in queue.sh and a turn (names.mjs's TURNS): the static gates fail without any of them.
+# `strict-server` has a case in share_of and a job of its own in aps-release.yml instead of the first two.
 #
 # With a <previous-release> argument, the run is the upgrade through AIO's own night (#321): the previous release
 # is installed first, driven by its own wizard-driving checks (15-wizard and 17-install) from a worktree at

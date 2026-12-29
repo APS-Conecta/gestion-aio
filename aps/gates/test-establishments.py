@@ -3,9 +3,9 @@
 """Each installation that a release's jobs make claims a row of its own of the register's cut establishments (#218,
 #658): one Let's Encrypt certificate per row per cut, five per exact name per 168 hours, and the cut rows are the
 release's jobs' alone, so a cut's retries never share a name's budget with a sandbox's run or with each other. The
-from-scratch acceptance and the uninstall's runs claim the current register's; the upgrade path installs the previous
-release first, whose own wizard resolves only rows its register knows, so it claims the first cut row of the
-previous release's register.
+from-scratch acceptance, the uninstall's runs and the strict server claim the current register's; the upgrade path
+installs the previous release first, whose own wizard resolves only rows its register knows, so it claims the first
+cut row of the previous release's register.
 
 The gate holds the claim step to a row for each installation, no row twice, the register to that many cut rows, there
 and at run time, and to a pool of test establishments (#212, the dev sandbox's among them) that no cut's job ever

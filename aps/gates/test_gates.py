@@ -4363,8 +4363,8 @@ class CiQueueGate(unittest.TestCase):
     proof and the acceptance run — take the CI queue's turn before the deploy and give it back, always, once
     the run's name is released, instead of waiting in a GitHub concurrency group, which keeps one pending job
     per group and lets a newer waiter cancel the older one (#181). A test build alone queues; a release's
-    claims keep one-at-a-time groups of their own, one for the acceptance and its upgrade and one for each uninstall
-    (#658)."""
+    claims keep one-at-a-time groups of their own, one for the acceptance and its upgrade, one for each uninstall
+    (#658) and one for the strict server (#695)."""
 
     def gate(self, edits=None, script=True):
         """The gate's exit code and output on the committed workflows, with each file's (old, new) applied."""
