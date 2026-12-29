@@ -2,8 +2,8 @@
 # SPDX-FileCopyrightText: 2026 APS Conecta
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # The clean-machine acceptance run (Seam 1), for a disposable GitHub runner with KVM only: boot a fresh
-# Debian 12 VM, or for one uninstall an Ubuntu 26.04 one, on a network it shares with the runner, as a laptop shares the
-# clinic's; run the one command in it as an operator would; then run every check in aps/acceptance/checks/ in name order, but the two 18-*.
+# Debian 12 VM, or for one uninstall and `strict-server` an Ubuntu 26.04 one, on a network it shares with the runner, as a
+# laptop shares the clinic's; run the one command in it as an operator would; then run every check in aps/acceptance/checks/ in name order, but the two 18-*.
 # After them, the server goes back from a release that fails (#422): seed.py leaves the data that must come back; the
 # mastercontainer starts again under the run-only channel UPGRADE_CHANNEL, which first names the candidate's own digest;
 # the channel moves to a release made here from the candidate, whose Nextcloud never starts and whose Entrance is another
@@ -16,6 +16,9 @@
 # reads what another left is on that one's machine. Each of them, and a release's one machine, has a web server on 443 and
 # 80 from before the one command (neighbour.py), asked without pause until the last check. `empty-server` starts with
 # nothing on them, runs every check of a release's one machine, and gets its web server in the last (97-entrance).
+# `strict-server` (#695) is the hard one, on Ubuntu: `ufw` lets only SSH in, and a container has 443 and 80 before the one
+# command. It goes to «Listo» (uninstall/install.py), restarts and is asked 97-entrance's questions, and nothing more.
+# aps/gates/passed.py says which builds have it; a release has one too, with a cut establishment of its own.
 # A new machine takes a line in SHARES, its name in the matrix, a centre
 # (centre.py's JOBS), its job's name in queue.sh and a turn (names.mjs's TURNS): the static gates fail without any of them.
 #
@@ -165,15 +168,18 @@ share_of() { # <share | "">: that share's checks, after the install's own, or al
   printf '%s\n' aps/acceptance/checks/* | grep -v /18- | case "$1" in
     '') cat ;;
     empty-server) cat ;;
+    strict-server) grep -E '/(10|15|97)-' | sed '/\/15-/a aps/acceptance/uninstall/install.py' ;;
     acceptance) grep -vE "/($others)\." ;;
     *) grep -E "/1[057]-|/(${SHARES[$1]:?no machine has the share $1})\." ;;
   esac
 }
 asker=""
 beside_another_program() { # the web server that has 443 and 80 before the suite comes, and who asks for it all along
-  export BESIDE=nginx # for the checks of what the installer and the wizard say
+  local comes=install
+  export BESIDE=Nginx # for the checks of what the installer and the wizard say
+  [ "${SHARE:-}" != strict-server ] || BESIDE=otro comes=publish
   stage="put a web server on the machine"
-  python3 -I aps/acceptance/neighbour.py install
+  python3 -I aps/acceptance/neighbour.py "$comes"
   python3 -I aps/acceptance/neighbour.py ask "$work/evidence/web-server.json" &
   asker=$!
 }
@@ -182,6 +188,18 @@ other_program_answered() { # fails when the web server missed an answer
   stage="the machine's web server answered as if the suite were not there"
   kill "$asker"
   wait "$asker"
+}
+wizard_over_ssh() { # the firewall keeps the wizard's page from the network, so the runner's browser goes through SSH to it, at
+  # the address of its link
+  local page
+  stage="reach the wizard's page behind the machine's firewall"
+  page="$("$MACHINE" "sudo sed -n 's/^page=//p' /var/lib/aps-conecta/ports")"
+  if timeout 5 bash -c ": < /dev/tcp/$ADDRESS/$page" 2> /dev/null; then
+    echo "the machine's firewall lets the network reach the port $page" >&2
+    return 1
+  fi
+  ssh -F "$work/ssh_config" -fN -o ExitOnForwardFailure=yes -L "$page:$ADDRESS:$page" machine > /dev/null 2>&1
+  sudo iptables -t nat -A OUTPUT -d "$ADDRESS" -p tcp --dport "$page" -j REDIRECT
 }
 the_command() { echo "curl -fsSL https://github.com/$GITHUB_REPOSITORY/releases/download/$1/install.sh | sudo bash"; }
 one_command() { # <tag>: the one command of that release, as the manual prints it
@@ -327,7 +345,7 @@ on_exit() { # a failure outside the checks names its stage and collects the same
   [ "$rc" -eq 0 ] || [ -z "$stage" ] || { echo "::error title=Acceptance run failed::$stage"; collect "$work/evidence/run"; }
 }
 # The machine's system: its cloud image, whose first user has the system's name, and the sum its publisher gives of it.
-if [ "$uninstall" = ubuntu ]; then # the newest long-term release, which Docker has packages for (install.sh's docker_repo)
+if [[ "$uninstall" = ubuntu || "${SHARE:-}" = strict-server ]]; then # the newest long-term release, which Docker has packages for (install.sh's docker_repo)
   system="Ubuntu 26.04" sums=sha256sum
   image=https://cloud-images.ubuntu.com/releases/resolute/release-20261212/ubuntu-26.04-server-cloudimg-amd64.img
   sum=3deac6366b7ab3a2f0c60e96292362ec707ea245c8a5d3cbdff02f5afaa6f1c0
@@ -588,11 +606,12 @@ if [ -n "$previous" ]; then
 else
   # A stand-in for an AMD or Intel graphics card, which the suite gives its containers; the VM's kernel has no driver to
   # make one, so 95-reboot's reboot takes it away.
-  [[ -n "$restore" || "${SHARE:-}" =~ ^(acceptance|way-back)$ ]] || "$MACHINE" 'sudo mkdir /dev/dri && sudo mknod --mode=660 /dev/dri/renderD128 c 1 3 \
+  [[ -n "$restore" || "${SHARE:-}" =~ ^(acceptance|way-back|strict-server)$ ]] || "$MACHINE" 'sudo mkdir /dev/dri && sudo mknod --mode=660 /dev/dri/renderD128 c 1 3 \
     && sudo chgrp render /dev/dri/renderD128'
   [[ -n "$restore" || "${SHARE:-}" = empty-server ]] || beside_another_program
   stage="the one command"
   one_command "$TAG"
+  [ "${SHARE:-}" != strict-server ] || wizard_over_ssh
 fi
 
 stage=""
@@ -606,7 +625,7 @@ for check in "${checks[@]}"; do
   name="$(basename "${check%.*}")"
   limit="$within"
   [ "$name" != 92-maintenance ] || limit=40
-  [[ "$name ${SHARE:-}" != "17-install acceptance" ]] || limit=60
+  [[ ! "$name ${SHARE:-}" =~ ^(17-install acceptance|install strict-server)$ ]] || limit=60
   # the mark of a release that failed, which 95-reboot finds and 92-maintenance leaves where both run
   [[ "$name ${SHARE:-}" != "95-reboot disks" ]] || PYTHONPATH=aps/acceptance python3 -c \
     'import browser; browser.mark_failed("sha256:" + "0" * 64)'

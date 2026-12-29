@@ -30,7 +30,9 @@ class Centre(unittest.TestCase):
         """The centres the jobs of a run claim."""
         return {centre.centre(CODES, job, run, attempt) for job in centre.JOBS}
 
-    def test_the_thirteen_installations_of_any_run_claim_thirteen_different_centres(self):
+    def test_the_thirteen_installations_of_any_run_claim_thirteen_different_centres(
+        self,
+    ):
         self.assertEqual(
             centre.JOBS,
             (

@@ -3131,7 +3131,11 @@ class ReleaseWorkflowGate(unittest.TestCase):
             self.assertEqual(re.findall(said, out), early)
 
     def test_latest_before_the_acceptance_run_passed_fails_naming_it(self):
-        for check in ("acceptance-strict", "acceptance-uninstall", "acceptance-upgrade"):
+        for check in (
+            "acceptance-strict",
+            "acceptance-uninstall",
+            "acceptance-upgrade",
+        ):
             with self.subTest(check):
                 code, out = self.gate(
                     self.PUBLISH, self.PUBLISH.replace(f", {check}", "")
@@ -5096,7 +5100,7 @@ class TestEstablishmentsGate(unittest.TestCase):
             {
                 self.WORKFLOW: (
                     (
-                        '[ "${#codes[@]}" -ge 6 ]',
+                        '[ "${#codes[@]}" -ge 7 ]',
                         '[ "${#codes[@]}" -eq 6 ]',
                     ),
                 )

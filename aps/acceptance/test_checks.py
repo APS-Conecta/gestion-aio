@@ -67,7 +67,9 @@ class Shares(unittest.TestCase):
     def test_the_server_that_starts_empty_runs_them_all(self):
         self.assertEqual(checks("empty-server"), checks())
 
-    def test_the_strict_server_runs_the_install_and_the_entrance_s_questions_alone(self):
+    def test_the_strict_server_runs_the_install_and_the_entrance_s_questions_alone(
+        self,
+    ):
         """The merge group waits for its longest machine, and every other check has a machine already (#695)."""
         self.assertEqual(
             checks("strict-server"),

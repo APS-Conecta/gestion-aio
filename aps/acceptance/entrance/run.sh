@@ -25,7 +25,8 @@ esac
 work="$RUNNER_TEMP/entrance"
 mkdir -p "$work"
 export ENTRANCE CADDY ADDRESS=192.168.77.10 MACHINE="$work/machine"
-export NGINX=nginx:1.29-alpine@sha256:5616878291a2eed594aee8db4dade5878cf7edcb475e59193904b198d9b830de
+NGINX="$(sed -n 's/^NGINX = "\(.*\)"$/\1/p' aps/acceptance/neighbour.py)"
+export NGINX
 
 aps/release/ubuntu-mirrors.sh
 sudo apt-get -qq update
