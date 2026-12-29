@@ -6,8 +6,8 @@ checked-out tree. A merge group's squashes make commits of their own, so
 the trees are compared; the tree a run tested is that of the commit its pre-release has, a pull request's merge preview.
 A run counts when its job `every-check`, which waits for each check, passed in the last DAYS days. On any doubt, no answer
 from GitHub included, there is no tag, and the nightly run tests. It asks through `gh`.
-`entrance`: whether the small machines of aps/acceptance/entrance try the Entrance (#735). In a pull request, when it
-changes a file of ENTRANCE; at night, when one changed since the newest build that passed every check, or on any doubt;
+`entrance`: whether the small machines of aps/acceptance/entrance try the Entrance (#735), and the whole suite is
+installed on the strict server of aps/acceptance/run.sh (#695). In a pull request, when it changes a file of ENTRANCE; at night, when one changed since the newest build that passed every check, or on any doubt;
 in a run started by hand, a release's among them, always."""
 
 import json
@@ -19,13 +19,14 @@ DAYS = 7
 EVERY = "Every check of a test build passed"  # the name of the job every-check
 BUILD = "v0.0.0-ci."
 # the Entrance, the installer, which tries it, their small machines, the web server and visitors that these take from the
-# clean machine, and how one version takes over from another
+# clean machine, what the clean machine asks them, and how one version takes over from another
 ENTRANCE = (
     "aps/images/entrance",
     "aps/acceptance/entrance",
     "aps/bootstrap",
     "aps/provisionador/others.py",
     "aps/acceptance/neighbour.py",
+    "aps/acceptance/checks/97-entrance.py",
     "Containers/mastercontainer/entrance-change.sh",
     "Containers/mastercontainer/entrance-watch.sh",
 )

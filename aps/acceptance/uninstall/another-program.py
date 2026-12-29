@@ -6,15 +6,14 @@ on a network of its own and keeps a file in a volume of its own, from an image m
 `cat`. That container has the usual port of AIO's page, 8443 and, for UDP alone, that of the calls; a service of the
 machine has the wizard's."""
 
+import sys
+from pathlib import Path
+
+sys.path[:0] = [str(Path(__file__).resolve().parents[1])]
+from neighbour import DOCKER
 from server import PROGRAM, UNITS, machine
 
-machine(
-    "sudo install -m 0755 -d /etc/apt/keyrings "
-    "&& sudo curl -fsSL --retry 5 -o /etc/apt/keyrings/docker.asc https://download.docker.com/linux/debian/gpg "
-    '&& echo "deb [signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/debian bookworm stable" '
-    "| sudo tee /etc/apt/sources.list.d/docker.list > /dev/null "
-    "&& sudo apt-get -qq update && sudo DEBIAN_FRONTEND=noninteractive apt-get -qq install -y docker-ce > /dev/null"
-)
+machine(DOCKER)
 libraries = "$(ldd /usr/bin/sleep /usr/bin/cat | grep -o '/lib[^ ]*' | sort -u)"
 machine(
     f"tar --create --dereference --absolute-names /usr/bin/sleep /usr/bin/cat {libraries} "

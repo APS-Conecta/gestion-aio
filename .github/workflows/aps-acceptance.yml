@@ -18,7 +18,7 @@
 # With `uninstall`, the run removes the suite: from a Debian that has another program (#645) or from an Ubuntu
 # with nothing else, where it then installs the suite again (#650). With `restore`, the Debian one, it then installs the
 # suite again and restores the backup that the uninstall kept (#657).
-# `share` runs one share of the checks (aps/acceptance/run.sh documents them): a test build has a machine for each share, a release runs them all on one.
+# `share` runs one share of the checks (aps/acceptance/run.sh documents them): a test build has a machine for each share, a release runs them all on one, and `strict-server` for itself.
 name: APS acceptance
 
 on:
@@ -101,14 +101,15 @@ jobs:
   clean-machine:
     name: The one command on a fresh VM
     needs: turn
+    if: inputs.tag != '' # aps-release.yml gives none to the strict server that a build need not try: `turn` alone ends green
     runs-on: ubuntu-24.04
     timeout-minutes: 360 # GitHub's most: the turn, the backup window and the run fit in it
     # A test build waits for the CI queue's turn, not in this group — the step that takes the turn says
     # why (#181) — so its group is this job's alone: the run's acceptance and its restores, which claim names of
     # their own (aps/acceptance/centre.py), run at once (#475). A release's three uninstalls have a group each, for
-    # GitHub keeps one waiting job for each group and cancels the one before it.
+    # GitHub keeps one waiting job for each group and cancels the one before it. So has its strict server.
     concurrency:
-      group: ${{ startsWith(inputs.tag, 'v0.0.0-ci.') && format('aps-acceptance-{0}-{1}', github.run_id, inputs.restore && (inputs.previous != '' && 'restore-older' || 'restore') || inputs.uninstall == 'ubuntu' && 'uninstall-ubuntu' || inputs.uninstall == 'restore' && 'uninstall-restore' || inputs.uninstall && 'uninstall' || inputs.share || 'acceptance') || inputs.uninstall && format('aps-acceptance-production-name-{0}', inputs.uninstall) || 'aps-acceptance-production-name' }}
+      group: ${{ startsWith(inputs.tag, 'v0.0.0-ci.') && format('aps-acceptance-{0}-{1}', github.run_id, inputs.restore && (inputs.previous != '' && 'restore-older' || 'restore') || inputs.uninstall == 'ubuntu' && 'uninstall-ubuntu' || inputs.uninstall == 'restore' && 'uninstall-restore' || inputs.uninstall && 'uninstall' || inputs.share || 'acceptance') || (inputs.uninstall || inputs.share) && format('aps-acceptance-production-name-{0}', inputs.uninstall || inputs.share) || 'aps-acceptance-production-name' }}
       cancel-in-progress: false
     permissions:
       contents: read
@@ -166,20 +167,22 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           PREVIOUS: ${{ inputs.previous }}
           UNINSTALL: ${{ inputs.uninstall }}
+          SHARE: ${{ inputs.share }}
         run: |
           cuts="$(python3 -I aps/provisionador/deis.py cuts)"
           mapfile -t codes < <(jq -r 'keys[]' <<< "$cuts")
-          [ "${#codes[@]}" -ge 6 ] || { echo "::error::The register has ${#codes[@]} cut establishments, fewer than the 6 that a release's installations claim one each of."; exit 1; }
+          [ "${#codes[@]}" -ge 7 ] || { echo "::error::The register has ${#codes[@]} cut establishments, fewer than the 7 that a release's installations claim one each of."; exit 1; }
           # Each installation of a cut claims a row of its own (#218, #658): the cut rows
           # (establecimientos-corte.csv) are the release's jobs' alone — a cut never claims a test row, the dev
           # sandbox's pool — so a cut's retries never share one name's Let's Encrypt budget of five certificates
           # per exact name per 168 hours: one certificate per row per cut, five cuts a week.
           # The upgrade path installs the previous release first, whose own wizard resolves only rows its
           # register knows: it claims the first cut row of the previous release's register.
-          case "$UNINSTALL" in
+          case "$UNINSTALL$SHARE" in
             debian) rows=(2) ;;
             ubuntu) rows=(3 4) ;; # the second one for the installation after the uninstall
             restore) rows=(5) ;; # the same centre comes back, with its certificate (aps/acceptance/uninstall/certificate.py)
+            strict-server) rows=(6) ;;
             *) rows=(1) ;; # the from-scratch acceptance
           esac
           if [ -n "$PREVIOUS" ]; then
