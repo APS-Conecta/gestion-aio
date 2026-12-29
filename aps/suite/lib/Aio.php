@@ -52,6 +52,17 @@ class Aio {
 	}
 
 	/**
+	 * What there is to hear of the Entrance: the sentence that names who else has the server's ports ('shares'), null when
+	 * nobody, and when it last let them go unplanned ('stopped': 'at', in seconds since 1970, and for how many 'seconds').
+	 * Empty for an AIO that does not tell it yet.
+	 *
+	 * @throws \Throwable when AIO does not answer
+	 */
+	public function entrance(): array {
+		return $this->ask('GET')['entrance'] ?? [];
+	}
+
+	/**
 	 * AIO's Components: each with whether it is 'on', whether it will be after the next night ('chosen') and why this
 	 * server cannot turn it on, in Spanish ('refused'), null when it can. `change` keeps a choice, by the Component's name.
 	 *

@@ -35,6 +35,7 @@ namespace AIO\Data {
         public function commitTransaction(): void {}
     }
 }
+namespace AIO\Controller { function shell_exec(string $command): ?string { return null; } } // no Docker
 namespace {
     [, $repo, $root, $case] = $argv;
     spl_autoload_register(fn($name) => require $repo . '/php/src/' . strtr(substr($name, 4), '\\', '/') . '.php');

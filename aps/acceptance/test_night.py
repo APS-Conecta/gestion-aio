@@ -240,6 +240,7 @@ class Job(unittest.TestCase):
                 .replace("/mnt/suite-caddy", str(self.front))
                 .replace("source /", f"source {self.root}/")
                 .replace("bash /", f"bash {self.root}/")
+                .replace("/aps/on-server.sh", f"{self.root}/on-server.sh")
             )
         self.journal = self.root / "journal"
         self.waited = self.root / "waited"
@@ -1248,6 +1249,23 @@ class ReleaseBefore(Job):
         self.assertIsNone(self.night_noted(), "it goes on in the new mastercontainer")
         self.night(BACK_AT="99")  # the suite does not come back
         self.assertEqual(self.night_noted(), "current")
+
+    def test_a_night_notes_who_else_has_the_ports_and_keeps_that_while_the_server_does_not_say(
+        self,
+    ):
+        asks = self.root / "on-server.sh"
+        others = self.config / "release-before/others"
+        for said, code, env, kept in (
+            ("443 Nginx\\n80 \\n", 0, {}, "443 Nginx\n80 \n"),
+            ("", 1, {}, "443 Nginx\n80 \n"),
+            ("", 0, {"DAILY_BACKUP": "0", "CHECK_BACKUP": "1"}, "443 Nginx\n80 \n"),
+            ("", 0, {}, "\n"),
+        ):
+            with self.subTest(said=said, code=code, env=env):
+                asks.write_text(f"#!/bin/sh\n[ \"$*\" = ../provisionador/others.py ] || exit 9\nprintf '{said}'\nexit {code}\n")  # fmt: skip
+                asks.chmod(0o755)
+                self.night(**env)
+                self.assertEqual(others.read_text(), kept)
 
     def test_a_night_that_skips_the_failed_release_notes_no_missed_update(self):
         self.mark_failed()

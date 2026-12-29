@@ -1,0 +1,2 @@
+Administración: Si tu servidor comparte sus puertos con otro programa, «Administración de la suite» te dice con cuál. También te avisa si la puerta de entrada de la suite dejó de funcionar desde tu última visita.
+Administración: «sudo aps-conecta» te dice si la puerta de entrada de la suite no está funcionando y te ofrece iniciarla de nuevo, sin reiniciar el resto.

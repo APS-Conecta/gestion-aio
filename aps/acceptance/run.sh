@@ -10,6 +10,7 @@
 # version, and night.sh installs it, which cuts no visitor of the web server's (neighbour.py, during);
 # 18-go-back has the repair command go back from it to the candidate, with its power cut on the way, and after one more
 # night 18-upgrade finds that release left out and the administrator without a notification of a healthy night (#334).
+# That night brings nothing new, and the Entrance goes on in the same container.
 # With SHARE, the machine runs one share of the checks, and a test build has a machine for each share at once (#591, #698),
 # as aps-release.yml's matrix names them: `way-back`, the way back above; `nights` and `disks`, the long checks that stop
 # the suite, change its disks or reboot it (SHARES below); `acceptance`, every other check, a new one too. A check that
@@ -665,7 +666,11 @@ PYTHONPATH=aps/acceptance python3 -c 'import browser; print(browser.occ("app:lis
 python3 -I aps/acceptance/neighbour.py during aps/acceptance/night.sh down
 within=60 check aps/acceptance/checks/18-go-back.py
 [ "${#failed[@]}" -eq 0 ] || { echo "failed: ${failed[*]}"; exit 1; }
+entrance="sudo docker inspect --format '{{.Id}} {{.State.StartedAt}}' nextcloud-aio-entrance"
+before="$("$MACHINE" "$entrance")"
 aps/acceptance/night.sh
+after="$("$MACHINE" "$entrance")"
+[ "$before" = "$after" ] || { echo "a night that brings nothing new changed the Entrance: $before → $after"; exit 1; }
 PREVIOUS="$TAG" HELD_IMAGES="$IMAGES_BEFORE" check aps/acceptance/checks/18-upgrade.py
 [ "${#failed[@]}" -eq 0 ] || { echo "failed: ${failed[*]}"; exit 1; }
 other_program_answered
