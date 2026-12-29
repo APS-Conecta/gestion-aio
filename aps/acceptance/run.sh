@@ -56,7 +56,8 @@
 #
 # With `uninstall <debian | ubuntu>` instead, the run removes the suite from a machine of that system. On Debian
 # the server has another program (#645): another-program.py, from aps/acceptance/uninstall/, puts Docker and another
-# program's container, volume, network and image on it. On Ubuntu the machine has nothing, and the one command brings Docker (#650). server.py notes all that is on the machine; after the
+# program's container, volume, network and image on it. On Ubuntu the machine has nothing, and the one command brings Docker (#650). server.py notes all that is on the machine; on
+# Ubuntu failed-install.py then has the one command fail, which leaves the machine as it was (#690); after the
 # one command, install.py walks the wizard to «Listo», the staff's files on the second disk and the backup on the
 # system's, saves a staff member's file and has AIO back up; cancel.py cancels an uninstall whose last backup cannot be
 # written (#647); remove.py removes the suite on the uninstall's page, compares the machine with the notes and opens
@@ -179,8 +180,10 @@ other_program_answered() { # fails when the web server missed an answer
   kill "$asker"
   wait "$asker"
 }
+the_command() { echo "curl -fsSL https://github.com/$GITHUB_REPOSITORY/releases/download/$1/install.sh | sudo bash"; }
 one_command() { # <tag>: the one command of that release, as the manual prints it
-  export COMMAND="curl -fsSL https://github.com/$GITHUB_REPOSITORY/releases/download/$1/install.sh | sudo bash"
+  COMMAND="$(the_command "$1")"
+  export COMMAND
   echo "$COMMAND"
   aps/acceptance/one-command.sh "$CONSOLE"
 }
@@ -398,6 +401,10 @@ if [ -n "$uninstall" ]; then
   export MACHINE_BEFORE="$work/machine-before.json"
   PYTHONPATH=aps/acceptance/uninstall python3 -c 'import json, server; print(json.dumps(server.look(), indent=1))' \
     | tee "$MACHINE_BEFORE"
+  if [ "$uninstall" = ubuntu ]; then
+    stage="an install that fails leaves the machine as it was"
+    aps/acceptance/uninstall/failed-install.py "$(the_command "$TAG")"
+  fi
   stage="the one command"
   one_command "$TAG"
   stage=""

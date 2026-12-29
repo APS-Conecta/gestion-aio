@@ -1,0 +1,9 @@
+Novedades: En «Inicio», «Efemérides de salud» muestra primero las de hoy y las que vienen. Con «Agregar a mi calendario» las ves también en tu Calendario, solo para consulta.
+Novedades: En los bloques de calendario de «Inicio», un evento de todo el día aparece en su fecha y se queda hasta la medianoche. «Esta semana» va de lunes a domingo, y «Este mes» termina el último día del mes.
+Novedades: «Relato fotográfico» y «Relato de archivos» muestran cada foto y cada archivo en el día en que se guardó. Si la foto trae la fecha de su cámara, muestran esa.
+Novedades: «Inicio» muestra un indicador de carga mientras se abre. Si en 20 segundos no se abre, te dice qué hacer.
+Novedades: Si tu suite tiene Recursos Humanos, puedes ir a «Pedir días» desde «Tu día», en «Inicio».
+Novedades: En «Inicio» funcionan las direcciones con tilde o con un espacio. Si una que guardaste antes perdió una letra, escríbela de nuevo.
+Novedades: En el tótem, una unidad que ya entregó todos los turnos de su «Cupo diario» aparece en gris, con «Hoy no quedan turnos. Vuelve mañana». Al día siguiente vuelve a ofrecer turnos sola.
+Novedades: En Tótem ya no hay que eliminar una ventanilla para cambiarla de unidad: en el editor de su unidad, marca la otra en «También atiende», elígela en «Pertenece a» y guarda.
+Administración: «Inicio» ya no envía estadísticas de uso anónimas, salvo que las hayas activado en su configuración.

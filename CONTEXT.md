@@ -231,7 +231,9 @@ What the one command added to the server and whether Docker was there, for whoev
 command installed Docker, from Docker's own packages; `docker=present`: Docker was there. `python3=added`,
 `openssl=added` and `qrencode=added` name each other command it added, and `<package>=added` each package that apt brought
 with any of them, by its own simulation; what was there has no line. Each line is
-written just before its package is installed, and taken back if that fails; an Upgrade and a rerun keep it. A server
+written just before its package is installed, and taken back if that fails; an Upgrade and a rerun keep it. A new install
+that fails or is cut before it prints its link removes what it added and then the record; what it could not remove keeps
+its line. A server
 without the file was installed by a release that kept no record, and nobody can know what that one added.
 
 **Stored ports** (puertos de la suite):
@@ -514,8 +516,8 @@ accounts the server has. Neither it nor «Cargos» grants a folder, an app or a 
 **Efemérides Salud**:
 The calendar of health days, each repeating every year with its source (`aps/provisionador/efemerides.csv`). A service
 account owns it, the group Jefaturas edits it, and «Inicio» reads its next days at its public read-only link, so the
-Jefaturas alone have it in their Calendario. The install writes the days once: an upgrade keeps what the Jefaturas
-changed or erased.
+Jefaturas alone have it in their Calendario until a person adds it to theirs, read only, with «Agregar a mi calendario»
+in «Inicio». The install writes the days once: an upgrade keeps what the Jefaturas changed or erased.
 
 **Jefe/a de Unidad**:
 The cargo of every declared unidad's jefatura but SOME's and Farmacia's, held by its cargo account (`jefe.dental`,
