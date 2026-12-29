@@ -156,6 +156,7 @@ def blank():
     one = object.__new__(entrance.Entrance)
     one.ports = {name: 24430 + n for n, name in enumerate(entrance.PORTS)}
     one.inside, one.wanted, one.ways, one.turned = [], None, [], None
+    one.stop, one.end, one.last = False, math.inf, 0
     return one
 
 
@@ -313,30 +314,72 @@ class Refused(unittest.TestCase):
 class Drain(unittest.TestCase):
     """How long the open connections get, over a clock of its own: a new version's page may stay open for days."""
 
-    def ended(self, seconds, last=None, stopped=None):
-        """When it ends, with the last connection's end or the moment it is told to stop."""
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.wait, self.beat = Path(folder.name) / "wait", Path(folder.name) / "beat"
+
+    def ended(self, seconds, last=None, told=(), others=0):
+        """When it ends, with the last connection's end or as the moments tell when it was told to stop; the other
+        program's last connection ends at `others`. HAProxy is killed when it has one yet."""
         now, one = [0.0], blank()
-        one.stop, one.end, one.proxy = False, math.inf, mock.Mock()
+        one.proxy = mock.Mock()
         one.proxy.poll = lambda: 0 if last is not None and now[0] >= last else None
 
         def sleep(more):
             before, now[0] = now[0], now[0] + more
-            if stopped is not None and before < stopped <= now[0]:
+            if any(before < at <= now[0] for at in told):
                 one.told()
 
+        def ss(*command, **_):
+            self.assertEqual(command[0], "ss")
+            return mock.Mock(stdout="ESTAB\n" if now[0] < others else "")
+
         clock = mock.Mock(monotonic=lambda: now[0], sleep=sleep)
-        with mock.patch.object(entrance, "time", clock):
+        with (
+            mock.patch.object(entrance, "time", clock),
+            mock.patch.multiple(entrance, WAIT=self.wait, BEAT=self.beat),
+            mock.patch.object(entrance, "run", ss),
+        ):
+            if 0 in told:
+                one.told()
             one.drain(seconds)
         one.proxy.send_signal.assert_called_once_with(signal.SIGUSR1)
-        self.assertEqual(one.proxy.kill.called, last is None)
+        self.killed = one.proxy.kill.called
         return round(now[0])
 
     def test_it_ends_with_the_last_connection_or_when_the_time_is_over(self):
         self.assertEqual(self.ended(entrance.LAST, last=600), 600)
+        self.assertFalse(self.killed)
         self.assertEqual(self.ended(entrance.LAST), 12 * 3600)
+        self.assertTrue(self.killed)
 
-    def test_a_stop_in_the_middle_leaves_them_what_any_stop_does(self):
-        self.assertEqual(self.ended(entrance.LAST, stopped=600), 608)
+    def test_a_stop_leaves_them_eight_seconds_whoever_they_are_of(self):
+        self.assertEqual(self.ended(8, told=[0], others=600), 8)
+        self.assertFalse(self.beat.exists())
+        self.assertEqual(self.ended(entrance.LAST, told=[600], others=9999), 608)
+
+    def test_the_uninstalls_stop_waits_for_the_other_programs_and_for_nobody_else(self):
+        self.wait.write_text("3600")
+        self.assertEqual(self.ended(8, told=[0], others=600), 608)
+        self.assertTrue(self.beat.exists())  # nobody takes it for one that stands still
+        self.assertEqual(
+            self.ended(8, told=[0]), 8
+        )  # a page of the suite's, still open
+        self.assertEqual(
+            self.ended(entrance.LAST, told=[300], others=600), 608
+        )  # a version before
+
+    def test_that_wait_has_its_end_which_a_second_stop_does_not_move(self):
+        self.wait.write_text("3600")
+        self.assertEqual(self.ended(8, told=[0], others=99999), 3608)
+        self.assertEqual(self.ended(8, told=[0, 3000], others=99999), 3608)
+
+    def test_the_rules_stay_for_the_connections_of_the_version_before(self):
+        """Which has a HAProxy of its own: this one's ended."""
+        self.wait.write_text("3600")
+        self.assertEqual(self.ended(8, last=1, told=[0], others=600), 600)
+        self.assertFalse(self.killed)
 
 
 EPOCH = 1_798_000_000  # the time of the day when a test of Loop begins
