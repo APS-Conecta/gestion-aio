@@ -19,7 +19,8 @@ from steps.backups import BACKUP_TIME, BACKUP_WINDOW_END
 SPAN_MINUTES = 125
 # One share of the checks, a restore or an uninstall, a machine each: 45 at most by estimate, from the times of the
 # checks in runs 52066233191, 52074348334, 52083257035 and 52089234228 (#698). On `acceptance`, 17-install's start that
-# fails adds 16 and 97-entrance 10, by estimate too (#687).
+# fails adds 16 and 97-entrance 10, by estimate too (#687). `empty-server` runs every check, so it counts as a run of
+# one machine does (aps-acceptance.yml).
 PART_MINUTES = 75
 DAY = 24 * 60
 

@@ -2790,7 +2790,7 @@ class ReleaseWorkflowGate(unittest.TestCase):
     WORKFLOW = REPO / ".github" / "workflows" / "aps-release.yml"
     BUILDER = REPO / "aps" / "release" / "build-image.sh"
     PUBLISH = (
-        "needs: [images, release, bootstrap, host-checks, speech, reader, acceptance, acceptance-uninstall, acceptance-upgrade]\n"
+        "needs: [images, release, bootstrap, host-checks, speech, reader, entrance, acceptance, acceptance-uninstall, acceptance-upgrade]\n"
         "    if: inputs.version != ''\n"
     )
 
@@ -2906,7 +2906,7 @@ class ReleaseWorkflowGate(unittest.TestCase):
 
     BLOCK_NEEDS = (
         "needs: # the checks of the candidate\n"
-        "      - images\n      - release\n      - bootstrap # on a fresh runner\n      - host-checks\n      - speech\n      - reader\n"
+        "      - images\n      - release\n      - bootstrap # on a fresh runner\n      - host-checks\n      - speech\n      - reader\n      - entrance\n"
         "      # the clean machine's own\n"
         "      - acceptance\n      - acceptance-uninstall\n      - acceptance-upgrade\n"
         "    if: inputs.version != ''\n"
@@ -2924,7 +2924,7 @@ class ReleaseWorkflowGate(unittest.TestCase):
                 "block, on the key's line",
                 block.replace(
                     "needs: # the checks of the candidate",
-                    "needs: # images, release, bootstrap, host-checks, speech, reader, acceptance, acceptance-upgrade",
+                    "needs: # images, release, bootstrap, host-checks, speech, reader, entrance, acceptance, acceptance-upgrade",
                 ),
             ),
             (
@@ -3053,7 +3053,7 @@ class ReleaseWorkflowGate(unittest.TestCase):
         self.assertEqual(code, 0, out)
 
     def test_latest_before_an_image_s_own_checks_passed_fails_naming_them(self):
-        for job in ("speech", "reader"):
+        for job in ("speech", "reader", "entrance"):
             with self.subTest(job):
                 code, out = self.gate(
                     self.PUBLISH, self.PUBLISH.replace(f" {job},", "")
@@ -3203,10 +3203,38 @@ class ReleaseWorkflowGate(unittest.TestCase):
         self.assertEqual(uninstall["if"], "", "a release's candidate too (#658)")
 
     EVERY_CHECK_NEEDS = (
-        "    needs: [bootstrap, host-checks, speech, reader, certificate, acceptance, acceptance-restore, acceptance-restore-older, acceptance-uninstall]\n"
+        "    needs: [bootstrap, host-checks, speech, reader, entrance, certificate, acceptance, acceptance-restore, acceptance-restore-older, acceptance-uninstall]\n"
         "    if: inputs.version == ''\n"
     )
     MOVE_CI = "  move-ci:\n"
+
+    def test_the_entrance_is_tried_on_both_systems_within_20_minutes_when_it_changed(
+        self,
+    ):
+        """On machines of its own, which take no turn of the CI name service's queue and no name (#735)."""
+        gate = runpy.run_path(str(GATES / "release.py"))
+        job = gate["jobs"](gate["read"](self.WORKFLOW))["entrance"]
+        self.assertIn(
+            """    strategy:
+      fail-fast: false
+      matrix:
+        system: [debian-12, ubuntu-24.04]
+""",
+            job["text"],
+        )
+        self.assertIn("\n    timeout-minutes: 20\n", job["text"])
+        self.assertEqual(
+            re.findall(r"(?m)^ +if: (.*)", job["text"]),
+            ["needs.already-passed.outputs.entrance == 'true'"],
+        )
+        self.assertEqual(job["if"], "", "a release's candidate too")
+        self.assertNotIn("name-service", job["text"])
+        for image in ("ENTRANCE", "CADDY"):
+            self.assertIn(
+                f"          {image}: ${{{{ needs.images.outputs.{image.lower()} }}}}\n",
+                job["text"],
+            )
+
     MOVE_CI_NEEDS = (
         "    needs: [images, every-check]\n    if: github.event_name == 'schedule'\n"
     )
@@ -3229,6 +3257,7 @@ class ReleaseWorkflowGate(unittest.TestCase):
     def test_a_build_that_counts_as_passed_without_a_check_fails_naming_it(self):
         """A later nightly run tests nothing on its word, and move-ci moves the channel (#698)."""
         for check in (
+            "entrance",
             "acceptance-restore",
             "acceptance-restore-older",
             "acceptance-uninstall",
@@ -3247,10 +3276,10 @@ class ReleaseWorkflowGate(unittest.TestCase):
         self.assertEqual(code, 1, out)
         self.assertIn("every-check passes even when a check failed", out)
 
-    NIGHT_ALONE = "        id: passed\n        if: github.event_name == 'schedule'\n"
-
     def test_a_run_other_than_the_nightly_one_that_can_test_nothing_fails(self):
-        code, out = self.gate(self.NIGHT_ALONE, "        id: passed\n")
+        code, out = self.gate(
+            "github.event_name == 'schedule' && steps.passed", "steps.passed"
+        )
         self.assertEqual(code, 1, out)
         self.assertIn("a run other than the nightly one can test nothing", out)
 
@@ -3415,6 +3444,7 @@ class AlreadyPassed(unittest.TestCase):
             self.RUNS: {"workflow_runs": [self.run_of(8), self.run_of(7)]},
             "commits/v0.0.0-ci.8": self.commit_of("another tree"),
             "commits/v0.0.0-ci.7": self.commit_of(self.tree),
+            "actions/runs/108/jobs": {"jobs": [self.job("success")]},
             "actions/runs/107/jobs": {"jobs": [self.job("success")]},
         }
 
@@ -3434,7 +3464,7 @@ class AlreadyPassed(unittest.TestCase):
     def job(self, conclusion, name=EVERY):
         return {"name": name, "conclusion": conclusion}
 
-    def passed(self):
+    def passed(self, event="schedule"):
         """What the step gives the workflow, and what it says."""
         gh = """#!/usr/bin/env python3
 import json, sys
@@ -3453,6 +3483,7 @@ print(answer if isinstance(answer, str) else json.dumps([answer]))
                 cwd=self.repo.path,
                 env={
                     "PATH": f"{tools}:{os.environ['PATH']}",
+                    "GITHUB_EVENT_NAME": event,
                     "GITHUB_REPOSITORY": "o/r",
                     "GITHUB_OUTPUT": f"{tools}/output",
                 },
@@ -3465,19 +3496,18 @@ print(answer if isinstance(answer, str) else json.dumps([answer]))
 
     def test_a_tree_that_passed_is_not_tested_and_the_run_is_named(self):
         output, said = self.passed()
-        self.assertEqual(output, "tag=v0.0.0-ci.7\n")
+        self.assertIn("tag=v0.0.0-ci.7\n", output)
         self.assertIn("https://github.com/o/r/actions/runs/107", said)
 
     def test_of_two_builds_that_passed_the_newest_counts(self):
         self.answers["commits/v0.0.0-ci.8"] = self.commit_of(self.tree)
-        self.answers["actions/runs/108/jobs"] = {"jobs": [self.job("success")]}
-        self.assertEqual(self.passed()[0], "tag=v0.0.0-ci.8\n")
+        self.assertIn("tag=v0.0.0-ci.8\n", self.passed()[0])
 
     def test_it_tests_after_seven_days(self):
         minute = 1 / 24 / 60
-        for days, output in ((7 - minute, "tag=v0.0.0-ci.7\n"), (7, "")):
+        for days, output in ((7 - minute, ["tag=v0.0.0-ci.7\n"]), (7, [])):
             self.answers[self.RUNS] = {"workflow_runs": [self.run_of(7, days)]}
-            self.assertEqual(self.passed()[0], output, days)
+            self.assertEqual(re.findall("tag=.*\n", self.passed()[0]), output, days)
 
     def test_any_doubt_tests(self):
         jobs, tags = "actions/runs/107/jobs", "git/matching-refs/tags/v0.0.0-ci."
@@ -3503,8 +3533,44 @@ print(answer if isinstance(answer, str) else json.dumps([answer]))
                     self.answers[path] = answer
                 output, said = self.passed()
                 self.answers[path] = kept
-                self.assertEqual(output, "")
+                self.assertEqual(output, "entrance=true\n")
                 self.assertIn("this run tests", said)
+
+    def test_only_a_change_of_the_entrance_or_of_its_machines_tries_it_in_a_pull_request(
+        self,
+    ):
+        """Against the first parent of the pull request's merge preview, the base it would merge into."""
+        self.answers = {}
+        for changed, tried in (
+            ("aps/images/entrance/entrance.nft", "true"),
+            ("aps/acceptance/entrance/points.py", "true"),
+            ("aps/acceptance/neighbour.py", "true"),
+            ("aps/images/caddy/Dockerfile", "false"),
+            ("aps/acceptance/run.sh", "false"),
+        ):
+            with self.subTest(changed=changed):
+                self.repo.write({changed: "a change\n"})
+                self.repo.commit()
+                output, _ = self.passed("pull_request")
+                self.assertEqual(output, f"entrance={tried}\n")
+
+    def test_a_night_tries_the_entrance_when_it_changed_since_the_newest_build_that_passed(
+        self,
+    ):
+        self.answers["commits/v0.0.0-ci.7"] = self.commit_of("another tree")
+        git(self.repo.path, "tag", "v0.0.0-ci.7")
+        self.repo.write({"aps/images/entrance/entrance.nft": "a change\n"})
+        self.repo.commit()
+        git(self.repo.path, "tag", "v0.0.0-ci.8")
+        self.repo.write({"a.txt": "another change\n"})
+        self.repo.commit()
+        self.assertEqual(self.passed()[0], "entrance=false\n")
+        self.answers["actions/runs/108/jobs"] = {"jobs": [self.job("failure")]}
+        self.assertEqual(self.passed()[0], "entrance=true\n")
+
+    def test_a_release_and_a_build_asked_for_by_hand_always_try_the_entrance(self):
+        self.answers = {}
+        self.assertEqual(self.passed("workflow_dispatch")[0], "entrance=true\n")
 
     def test_it_looks_for_the_job_that_waits_for_every_check(self):
         jobs = runpy.run_path(str(GATES / "release.py"))["jobs"]

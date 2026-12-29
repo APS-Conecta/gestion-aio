@@ -164,7 +164,7 @@ jobs:
       # AIO's nightly backup stops the suite from 06:00 UTC (#207): a run whose span would overlap that window,
       # counted from here, waits until the window is over. A release has no turn to take; it decides here too.
       - name: Wait out AIO's nightly backup window when this run would cross it
-        run: python3 -I aps/acceptance/backup_window.py wait ${{ (inputs.share != '' || inputs.restore || inputs.uninstall) && 'part' || '' }}
+        run: python3 -I aps/acceptance/backup_window.py wait ${{ ((inputs.share != '' && inputs.share != 'empty-server') || inputs.restore || inputs.uninstall) && 'part' || '' }}
       - name: Deploy the name service's CI deployment, gestion-nombres-ci.apsconecta.workers.dev, from this commit
         if: env.TEST_BUILD == 'true'
         env:
