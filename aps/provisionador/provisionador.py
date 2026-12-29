@@ -7,8 +7,6 @@
   provisionador.py link    print a fresh one-time link to the running wizard, its QR code, the SSH tunnel
                            recipe and the certificate's fingerprint (the bootstrap's last step, on every
                            run); once the wizard closed at «Listo», the suite's address instead
-  provisionador.py publish publish the server's inside address at its claimed name (the host's timer of a
-                           release up to v1.4.0, until the one command runs on this one)
   provisionador.py release free this machine's claimed name with the claim's own credential, once the
                            person at the terminal says yes; an install in progress waits (#214, #247)
   provisionador.py fit-model change «IA»'s Model when only a graphics card the server lost could hold it
@@ -156,8 +154,7 @@ def teams_saved(state):
 def plan(state):
     """The teams «Equipos» declared and, once the centre is chosen, what follows from them, named for its type: the
     cargo accounts, the groups by id, which name each person's cargo, the people the uploaded spreadsheet loads or its
-    errors, and the usernames retired with «Retirar»; as «Equipos» and «Revisar» show them. A spreadsheet an earlier
-    release took lacks the mark `one_holder`: a person it gave a cargo account's cargo keeps it until the next upload."""
+    errors, and the usernames retired with «Retirar»; as «Equipos» and «Revisar» show them."""
     declared, centre, retired = (
         declared_teams(state),
         state.get("centre"),
@@ -177,7 +174,6 @@ def plan(state):
         declared,
         centre["type"],
         retired,
-        state.get("one_holder", False),
     )
     return {
         "teams": declared,
@@ -228,25 +224,6 @@ def copied_night(state):
     return state.get("restore", {}).get("night")
 
 
-def carry_on(state):
-    """The state of a wizard an earlier release left open, as this one keeps it: a people spreadsheet kept as its text
-    is kept as its rows, an empty one as none, and a team list saved before «Equipos» made the unidades editable, which
-    holds none, gains the standard unidades those releases gave every server, once: every save since, and this, mark the
-    state `unidades_editable`, and a marked list is the operator's, even with no unidad."""
-    if isinstance(text := state.get("spreadsheet"), str):
-        if text:
-            state["spreadsheet"] = spreadsheet.rows(text.encode())
-        else:
-            state.pop("spreadsheet")
-    if (
-        "teams" in state
-        and "unidades_editable" not in state
-        and all(team["kind"] != "unidad" for team in state["teams"])
-    ):
-        state["teams"] += teams.declare([], [])
-    state["unidades_editable"] = True
-
-
 def own_release():
     """The tag of the release this Provisionador comes from; none in a checkout."""
     return VERSION.read_text(encoding="utf-8").strip() if VERSION.exists() else ""
@@ -295,7 +272,6 @@ class Provisionador(page.Page):
         """Bind the wizard and go on with what an earlier run of it left."""
         httpd = self.bind(address)
         with self.state.change() as s:
-            carry_on(s)
             if install := s.get("install"):
                 runner.match_steps(install, own_release())
             if s.get("restore", {}).get("status") == "running":
@@ -799,8 +775,7 @@ class Provisionador(page.Page):
     def post_storage(self, query, body):
         """POST /api/storage {"files": id, "backups": {"disk": id} | {"folder": true} | {"ssh": {host, port, user,
         folder}}}, either or both: the files disk and the backup destination, each where «Almacenamiento» offers it
-        beside the other. The files disk stays once «Instalar» was pressed or a copy was restored on it: the one stored,
-        or the system disk on a server installed before «Almacenamiento». Another computer is tested at once, with AIO's
+        beside the other. The files disk stays once «Instalar» was pressed or a copy was restored on it. Another computer is tested at once, with AIO's
         key, which is made first when AIO has none; a refusal carries its public half. The backup destination may change
         until «Listo», though not while the steps run; a change after «Instalar» runs «Almacenamiento» and «Copias de
         seguridad» again, then the end-of-install check. The answer is GET's, from the same reading of the disks."""
@@ -903,7 +878,6 @@ class Provisionador(page.Page):
             if s.get("install"):
                 return 409, {"error": TEAMS_KEPT}
             s["teams"] = declared
-            s["unidades_editable"] = True  # its unidades are the operator's, even none
             return 200, self.shown(s)
 
     def get_spreadsheet(self, query, body):
@@ -938,7 +912,6 @@ class Provisionador(page.Page):
                 return 409, {"error": PEOPLE_KEPT}
             before = declared(s)
             s["spreadsheet"] = uploaded
-            s["one_holder"] = True
             reopen(s, before)
             return 200, self.shown(s)
 
@@ -1029,7 +1002,7 @@ class Provisionador(page.Page):
         def adopt(declared, optional):
             """The teams and the optional apps of the restored copy, from here on this server's own."""
             with self.state.change() as s:
-                s["teams"], s["unidades_editable"] = declared, True
+                s["teams"] = declared
                 s["optional"] = sorted({*s.get("optional", ()), *optional})
                 context.teams, context.optional = declared, frozenset(s["optional"])
 
@@ -1211,11 +1184,7 @@ class Provisionador(page.Page):
 
 
 def closed(state):
-    """Once the wizard closed at «Listo», what the console says instead of a link: also after a release up to v1.4.0
-    opened it again for its upgrade, for AIO's own update carries that on."""
-    if "upgrade" in state.read().get("install", {}):
-        with state.change() as s:
-            s["closed"] = True  # the repair command and the uninstall read it there
+    """Once the wizard closed at «Listo», what the console says instead of a link."""
     data = state.read()
     return data.get("closed") and CLOSED.format(
         data["address"]["name"], state.dir / passwords.FILE
@@ -1233,16 +1202,6 @@ def print_link(state_dir):
         "el comando de instalación",
         "El Provisionador no responde. Revisa su registro con: journalctl -u aps-provisionador",
     )
-
-
-def publish(suite):
-    """Publish the inside address the server reports at the claimed name; nothing before the claim."""
-    try:
-        suite.publish(lan_ip())
-    except Unreachable as outage:
-        print(outage, file=sys.stderr)
-        return 1
-    return 0
 
 
 def says_yes(question):
@@ -1313,7 +1272,7 @@ def main(argv=None):
     )
     parser.add_argument(
         "command",
-        choices=("serve", "link", "publish", "release", "fit-model"),
+        choices=("serve", "link", "release", "fit-model"),
     )
     parser.add_argument(
         "--state",
@@ -1325,8 +1284,6 @@ def main(argv=None):
     if args.command == "link":
         print_link(args.state)
         return 0
-    if args.command == "publish":
-        return publish(Suite(SERVICES))
     if args.command == "release":
         return release(State(args.state), Suite(SERVICES))
     if args.command == "fit-model":

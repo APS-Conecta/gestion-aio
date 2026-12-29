@@ -110,10 +110,10 @@ def shown(disks, files=None, backups=None, installed=False, ai=0, restored=False
     Until «Instalar», each disk holds a part only with room for it, and for the other part when that sits there too;
     the system disk also keeps the suite's room. From «Instalar» on the suite already takes its room, and the floors no
     longer apply. The files disk is the one the operator chose, by its id; with none chosen, the system disk once
-    «Instalar» was pressed, which keeps a server installed before «Almacenamiento» where its files are, and before it,
+    «Instalar» was pressed, and before it,
     the disk with the most free space that may hold them, or None when no disk has room for them. The backup
     destination, {"folder": True} for the backup folder on the system disk or {"disk": id}, is the one the operator
-    chose; with none, the backup folder once «Instalar» was pressed, as on a server installed before «Almacenamiento»,
+    chose; with none, the backup folder once «Instalar» was pressed,
     or when no other disk may hold the backup, one drive being one disk, and the system disk may; otherwise None, for
     the operator to choose. The backup shares the files disk when it sits on that disk's drive.
 

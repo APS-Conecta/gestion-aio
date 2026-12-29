@@ -24,6 +24,12 @@ TAG = "v1.0.1"
 MASTER = "ghcr.io/aps-conecta/gestion-mastercontainer"
 PINNED = f"{MASTER}@sha256:{'a' * 64}"
 ENTRANCE = f"ghcr.io/aps-conecta/gestion-entrance@sha256:{'b' * 64}"
+# what a server with a release that this one updates has besides its bundle's version or its wizard's state
+STORED = {
+    "var/lib/aps-conecta/installed": "docker=present\n",
+    "var/lib/aps-conecta/ports": "page=8081\n",
+}
+PINS = {**STORED, "opt/aps-conecta/gestion/images.lock": f"{ENTRANCE}\n"}
 TRIAL = "docker run --name aps-conecta-entrance-trial"
 SUITE = "docker run --init "  # the master container
 AS_IT_WAS = "El servidor quedó como estaba."
@@ -585,7 +591,7 @@ class FailedInstall(unittest.TestCase):
 
     def test_a_release_whose_docker_went_goes_on_with_its_volume(self):
         server = self.server(
-            files={"opt/aps-conecta/gestion/VERSION": f"{TAG}\n"},
+            files={"opt/aps-conecta/gestion/VERSION": f"{TAG}\n", **PINS},
             docker=("volume/nextcloud_aio_mastercontainer",),
         )
         code, out, _ = server.install()
@@ -787,8 +793,11 @@ class FailedInstall(unittest.TestCase):
         Docker does not answer its bundle stays too."""
         tools = ("docker-ce", "qrencode")
         for held in (
-            {"opt/aps-conecta/gestion/VERSION": "v1.0.0\n"},
-            {"var/lib/aps-conecta/provisionador/state.json": '{"closed": true}'},
+            {"opt/aps-conecta/gestion/VERSION": "v1.0.0\n", **PINS},
+            {
+                "var/lib/aps-conecta/provisionador/state.json": '{"closed": true}',
+                **STORED,
+            },
         ):
             for start, env in (("docker pull", {}), ("docker", {"SILENT": "yes"})):
                 with self.subTest(held=held, env=env):
@@ -809,7 +818,10 @@ class FailedInstall(unittest.TestCase):
         state = "var/lib/aps-conecta/provisionador"
         server, _, code, out = self.failing(
             "docker pull",
-            files={"opt/theirs/state.json": '{"closed": true}'},
+            files={
+                "opt/theirs/state.json": '{"closed": true}',
+                **STORED,
+            },
             links={state: "opt/theirs"},
         )
         self.assertEqual(code, 1, out)

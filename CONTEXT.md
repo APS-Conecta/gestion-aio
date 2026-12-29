@@ -64,7 +64,7 @@ JSON; `timezone`; the «Centro» answers `centre_code` (the DEIS code), `centre_
 `centre_comuna_cut` (the comuna's CUT), `centre_short_name`, `centre_name`, `centre_comuna` and `centre_health_service`;
 `address`, the Dirección; `teams`, the teams declared on «Equipos», each with its Team group's id and its jefatura's
 name, as JSON; `menu_color`, the brand's dark violet; `theming`, the suite's name, address and motto as Nextcloud's
-theming takes them, as JSON; on a Restored server, `search_index`, `built`: the server has its first search index; and
+theming takes them, as JSON; and
 `ia`, as JSON, once «IA»'s engine runs: the Model picked, what this server gives «IA» — its CPUs, the memory a Model may
 take, its graphics card — and «IA»'s shared destinations; empty with «IA» off. The wizard runs the steps twice, and
 hands over the last answer once «IA» and the calendar are there: `efemerides`, the public link of «Efemérides Salud».
@@ -72,8 +72,7 @@ The first of the two runs hands it over empty, so the welcome step (`0019-welcom
 The apps step (`0000-apps`) runs first, each time the wizard runs the steps, and enables each app of `apps`
 that is off; a start of the suite leaves off what an administrator turned off. The establishment step (`0009-establishment`) turns the «Centro» answers into Estadística's `deis_code`,
 `establishment_type` and `comuna_cut` and the `establishment` of Recursos Humanos and of Farmacia, and keeps what an
-administrator changed afterwards; `0016-farmacia-establishment` runs it once more on a server that ran it before it wrote
-Farmacia's. The groups step (`0011-groups`) runs every time: it makes each group that is missing, the fixed ones of
+administrator changed afterwards. The groups step (`0011-groups`) runs every time: it makes each group that is missing, the fixed ones of
 `aps/suite/lib/groups.json` and the Team groups of `teams`, and keeps a group name an administrator changed. The team
 folders step (`0018-team-folders`) runs every time too: it makes each folder that is missing, the fixed ones of
 `aps/suite/lib/folders.json`, one per team of `teams` and one per Optional app of `apps` that has a folder, and gives a
@@ -87,15 +86,15 @@ and may delete for good. The theme step (`0012-theme`) runs every time too: it s
 again, in the colours of the release's brand token file, and writes the establishment's name into the theme from its own
 setting `establishment_name`, which is `centre_short_name` until an administrator changes it. «IA»'s step (`0021-ia`)
 runs every time, after an update from a job once the suite is up: it sets the connector to the engine and writes the
-«IA» contract, and changes the Model only when the server can no longer run it. A server whose install
-handed over no «Centro» or no `theming` keeps the settings, the groups, the team folders and the look it holds.
+«IA» contract, and changes the Model only when the server can no longer run it.
 
 **Release candidate** (candidata):
 A Suite release before its clean-machine acceptance run: a pre-release under its version, never «Latest». It becomes the
 release «Latest» once every check passes, and is withdrawn otherwise.
 
 **Upgrade** (actualización):
-A server moves to a newer Suite release through AIO's own nightly job on its channel: backup, update, start, inside the
+A server moves to a newer Suite release through AIO's own nightly job on its channel, from the first release with the
+Entrance on: backup, update, start, inside the
 ventana nocturna and with no wizard. A night whose backup fails updates nothing: the suite starts on the images it ran,
 or, when that start fails because the mastercontainer is already newer, on the ones the mastercontainer names. After
 each good backup, before anything is replaced, the server records the Suite release it ran and that backup, and keeps
@@ -108,7 +107,8 @@ gate (aps/gates/store.py) fails while the store offers the id of any app of ours
 (own, fork or «IA») above its pin in aps/pins.json. Rerunning the one command with a newer release starts the same
 update at once: it makes the night's lock file while it has the suite, so no other task gets in before that update, and
 the server's next start runs one that a power cut stopped. A pause holds it back, and an equal or older release prints
-the address and the version. An
+the address and the version. On a server from before the Entrance the one command changes nothing and says to install in
+another server. An
 Upgrade never deletes files, accounts, the database, volumes or backups, and keeps the settings an administrator changed
 after the install, except the Safety list, which the Suite app sets again after every update, the Intranet's declared
 grants and advanced permissions, which it gives back then too, and the search of the team folders' documents, which one
@@ -155,8 +155,7 @@ own name. The register may hold further entries — the dev sandbox's among them
 **Cut establishment** (establecimiento de corte):
 APS Conecta's entries of the corte register (establecimientos-corte.csv), a release's jobs' alone (#218): never listed
 in «Centro», claimed with APS's token on every deployment, never freed and replaced. Each installation of a release's
-cut has a row of its own, in order — the upgrade path the first of the previous release's own register, falling back,
-while every released register predates the cut rows, to that register's first test row; the from-scratch acceptance the
+cut has a row of its own, in order — the upgrade path the first of the previous release's own register; the from-scratch acceptance the
 second; the Uninstall's run on Debian the third; the one on Ubuntu the fourth, and the fifth for the installation after
 it; the restore of the Kept data the sixth — so no two spend one name's Let's Encrypt duplicate-certificate budget: one
 certificate per row per cut, five cuts a week, a job run again counting as one more. The restore brings the same centre
@@ -233,16 +232,14 @@ command installed Docker, from Docker's own packages; `docker=present`: Docker w
 with any of them, by its own simulation; what was there has no line. Each line is
 written just before its package is installed, and taken back if that fails; an Upgrade and a rerun keep it. A new install
 that fails or is cut before it prints its link removes what it added and then the record; what it could not remove keeps
-its line. A server
-without the file was installed by a release that kept no record, and nobody can know what that one added.
+its line.
 
 **Stored ports** (puertos de la suite):
 The ports of this server that the suite uses besides 443 and 80. The installer chooses them before it starts the first
 container and writes them in `/var/lib/aps-conecta/ports`, with one `<name>=<port>` per line, and whoever needs one reads
 it there. `page` is that of the wizard and of the uninstall's page, usually 8081; `aio`, that of AIO's page, usually 8080;
 and `calls`, that of the calls, for TCP and UDP, usually 3478. When another program has a usual one, for TCP or for UDP, it
-is the next free one. A rerun, an Upgrade and a restart keep them. A server without the file was installed by a release
-that chose none, and keeps the ports it has.
+is the next free one. A rerun, an Upgrade and a restart keep them.
 
 **Entrance** (Puerta de entrada):
 The container through which the suite shares 443 and 80 with whatever other program of the server holds them (ADR 0010).
@@ -316,12 +313,12 @@ restore ends, or the Provisionador starts again after one cut short, nothing of 
 **Restored server** (servidor restaurado):
 A server whose wizard restored a copy before the install. AIO's own restore, repeated where AIO needs it twice, brings
 back the files, the accounts and the settings, onto the disk the operator picked for the staff's files; the centre comes
-from the copy, and its Dirección moves to this server. The teams come from the copy too: from the Suite answers or, in a
-copy made before the Suite app, from the group folders. The install then reconciles what came back, and
+from the copy, and its Dirección moves to this server. The teams come from the copy too, from the Suite answers. The install then reconciles what came back, and
 gives no account a new password. The restore waits for the operator's word that the old server is off, for two
 servers must not write to the same copies. A restore that is cut leaves the copy as it was, and the wizard repeats it
 onto the same disk. A copy that a newer Suite release made is refused before anything changes, with the release to
-install first: the copy's Suite app carries its release's version, and one from before that app is not checked.
+install first: the copy's Suite app carries its release's version. So is a copy from before that app, whose release came
+before the Entrance.
 
 **Accounts review** (revisión de cuentas):
 What a server waits for after any restore but the Repair command's way back to last night's copy, for a copy brings back

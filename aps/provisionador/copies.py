@@ -281,10 +281,12 @@ def newer(made, own):
 
 def carried_on(version, release, own):
     """Unopened unless this release, whose tag is `own`, carries on a copy with that Nextcloud version that the Suite
-    release `release` made; None is one from before the Suite app."""
+    release `release` made; None is one from before the Suite app, and so from before the Entrance."""
     if not version:
         raise Unopened(UNREADABLE)
-    if release and newer(release, own):
+    if release is None:
+        raise Unopened(BEFORE_ENTRANCE)
+    if newer(release, own):
         raise Unopened(NEWER_RELEASE.format(release, own.removeprefix("v")))
     major = int(version.partition(".")[0])
     first, last = runs_on()

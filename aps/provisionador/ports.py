@@ -22,7 +22,7 @@ USUAL = {
 
 
 def stored():
-    """The ports of this server; none where a release that chose none installed it, which keeps the ports it has."""
+    """The ports of this server; none until the installer chooses them."""
     try:
         lines = FILE.read_text(encoding="utf-8").split()
     except FileNotFoundError:
@@ -31,7 +31,7 @@ def stored():
 
 
 def of(name):
-    """The port of the page that goes by `name`: the usual one on a server that chose none."""
+    """The port of the page that goes by `name`: the usual one where none is stored."""
     return stored().get(name, USUAL[name])
 
 

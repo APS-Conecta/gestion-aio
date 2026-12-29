@@ -15,7 +15,7 @@
 # once, the same one a night makes, and one with the same release or an older one prints the suite's address and the
 # version it runs. A mastercontainer a power cut left the server without is started again first. Another AIO
 # installation's mastercontainer, or the configuration volume one left behind without a bundle of ours, is refused
-# before anything changes. A new install that fails or is cut before it prints the link takes back what it did (undo).
+# before anything changes, and so is a server whose suite came before the Entrance. A new install that fails or is cut before it prints the link takes back what it did (undo).
 # With `liberar` (… | sudo bash -s -- liberar) it only runs the installed server's `sudo aps-conecta liberar`, which frees
 # the centre's name.
 # At a terminal, on a server with the suite, it asks first «Actualizar / Desinstalar /
@@ -98,11 +98,9 @@ unset IN_DOCKER  # what Docker held before the suite's first container (docker_h
 die() { printf '\nError: %s\n' "$*" >&2; exit 1; }
 say() { printf '%s\n' "$*"; }
 
-# Puts <name>=<added|present> in the record, whole or not at all if the power fails. Docker's line starts a record: with
-# none, an earlier release installed this server, and nobody can know what it added.
+# Puts <name>=<added|present> in the record, whole or not at all if the power fails.
 record() {
   local name="${1%%=*}"
-  [ "$name" = docker ] || [ -e "$RECORD" ] || return 0
   mkdir -p "${RECORD%/*}" \
     && ( umask 077; { grep -vs "^$name=" "$RECORD" || true; echo "$1"; } > "$RECORD.new" ) \
     && sync "$RECORD.new" && mv "$RECORD.new" "$RECORD"
@@ -364,9 +362,20 @@ held_a_release() {
   [ -f "$INSTALL_DIR/VERSION" ] || [ -f "$STATE" ]
 }
 
-# Whether the suite is installed: the wizard closed at «Listo», or did once, before a release that ran it again at an
-# upgrade (up to v1.4.0), whose cut upgrade AIO's update carries on.
-reached_listo() { grep -qsE '"closed": true|"upgrade": "' "$STATE"; }
+# Whether the server's release came before the Entrance, which this one can neither update nor go back to: its bundle pins
+# none. A server that lost its bundle has the stored ports of a later one.
+before_entrance() { # <the mastercontainer's image, or empty>
+  if [ -f "$INSTALL_DIR/VERSION" ]; then
+    if grep -qs "^$ENTRANCE@sha256:" "$INSTALL_DIR/images.lock"; then return 1; fi
+  elif [ -f "${RECORD%/*}/ports" ]; then
+    return 1
+  else
+    [ -n "$1" ] || held_a_release
+  fi
+}
+
+# Whether the suite is installed: the wizard closed at «Listo».
+reached_listo() { grep -qs '"closed": true' "$STATE"; }
 
 # Whether the first release is later than the second. A test build is later than every release.
 later() {
@@ -521,8 +530,8 @@ start_mastercontainer() {
 }
 
 # The rerun replaces or restarts the mastercontainer, so it begins only while nobody else stops or starts the suite, and
-# nobody else can (Containers/mastercontainer/suite-back.sh) until this script ends or that mastercontainer goes. A
-# release before that lock (up to v1.4.0) has only the night's lock file. A server on its way back to the release before
+# nobody else can (Containers/mastercontainer/suite-back.sh) until this script ends or that mastercontainer goes. The
+# night's lock file is there before the night has the suite. A server on its way back to the release before
 # stays out of an update whole, whichever mastercontainer a cut left it.
 take_suite() {
   local said again="vuelve a ejecutar el instalador. No se modificó nada."
@@ -537,7 +546,7 @@ take_suite() {
     source /suite-back.sh && take_suite now "el instalador" || exit
     ! update_under_way || { echo "La suite se está actualizando."; exit; }
     echo held && exec cat' 2>/dev/null || true
-    echo held  # no mastercontainer that runs, or one without the lock
+    echo held  # no mastercontainer that runs
     cat >/dev/null; }
   read -r said <&"${TURN[0]}"
   [ "$said" = held ] || die "$said Espera a que termine y $again"
@@ -556,9 +565,8 @@ move_install() {
 # AIO's normal update, at once: the night's lock file has the mastercontainer's nightly job start a night as soon as it
 # starts (Containers/mastercontainer/cron.sh): the backup, the update and the suite's start. The file is made while this
 # script has the suite and only that night removes it, so nobody else gets in between, and a power cut leaves the night to
-# the server's next start. A night a cut left half way keeps its own file, which says how far it went. A mastercontainer
-# up to v1.4.0 runs under its release and follows no channel, so this release's takes its place; so it does when the cut
-# left none.
+# the server's next start. A night a cut left half way keeps its own file, which says how far it went. Where the cut left no
+# mastercontainer, this release's starts.
 update_suite() { # <the mastercontainer's image, or empty>
   local night made="" automatic=yes
   take_suite
@@ -574,11 +582,12 @@ update_suite() { # <the mastercontainer's image, or empty>
     touch "$night"
     chown --reference="$AIO_DATA" "$night"
   fi
-  ( case "$1" in
-      "" | "$MASTERCONTAINER":v*) start_mastercontainer keep ;;
-      *) docker restart nextcloud-aio-mastercontainer >/dev/null \
-          || die "no se pudo reiniciar el contenedor maestro. Revisa el mensaje anterior y vuelve a ejecutar el instalador." ;;
-    esac ) || { [ -z "$made" ] || rm -f "$made"; exit 1; }
+  ( if [ -z "$1" ]; then
+      start_mastercontainer keep
+    else
+      docker restart nextcloud-aio-mastercontainer >/dev/null \
+        || die "no se pudo reiniciar el contenedor maestro. Revisa el mensaje anterior y vuelve a ejecutar el instalador."
+    fi ) || { [ -z "$made" ] || rm -f "$made"; exit 1; }
   [ "$automatic" = no ] \
     || say "Comenzó la actualización de APS Conecta Gestión${INSTALLED:+ $INSTALLED} a la versión vigente: primero se hace la copia de seguridad, y la suite vuelve sola cuando termina. Mientras tanto no estará disponible. Si la versión de este instalador se publicó hace menos de un día, puede llegar recién en una actualización nocturna siguiente."
 }
@@ -626,18 +635,6 @@ EOF
   systemctl daemon-reload
   systemctl enable --now aps-provisionador.service >/dev/null 2>&1 \
     || die "no se pudo iniciar el Provisionador. Revisa su registro con: journalctl -u aps-provisionador"
-}
-
-# An earlier release's host timers go, as the suite does their work: the address container, which comes with Caddy,
-# publishes the inside address of the claimed name, and the suite app updates the store's apps. The apps' timer goes with
-# the night's update too (Containers/mastercontainer/daily-backup.sh), whichever comes first.
-remove_timers() {
-  local name
-  for name in aps-address aps-apps; do
-    systemctl disable --now "$name.timer" >/dev/null 2>&1 || true
-    rm -f "/etc/systemd/system/$name.service" "/etc/systemd/system/$name.timer"
-  done
-  systemctl daemon-reload
 }
 
 # At each boot, «IA» changes a Model that only a graphics card the server lost could hold. Not started here: the
@@ -695,13 +692,6 @@ main() {
   if [ -d "$HALF_WAY" ] && { [ ! -e "$HALF_WAY/last" ] || [ ! -e "$PAGE" ]; }; then
     exec bash "$HALF_WAY/uninstall/open.sh"
   fi
-  if [ "${1:-}" = liberar ]; then
-    [ -f "$INSTALL_DIR/command/launcher.sh" ] \
-      || die "este servidor no tiene APS Conecta Gestión, o tiene una versión que todavía no libera su nombre. Si la tiene, actualízala primero:
-  curl -fsSL $REPO_URL/releases/latest/download/install.sh | sudo bash
-No se modificó nada."
-    exec bash "$INSTALL_DIR/command/launcher.sh" liberar
-  fi
   if command -v docker >/dev/null 2>&1; then
     # its image names the release it runs: a night updates the server and leaves the bundle as it was
     read -r image INSTALLED <<< "$(docker container inspect \
@@ -714,11 +704,18 @@ No se modificó nada."
   fi
   [ -n "$INSTALLED" ] || INSTALLED="$(cat "$INSTALL_DIR/VERSION" 2>/dev/null || true)"
   if [ "${1:-}" = desinstalar ]; then uninstall "$image"; fi
-  if { [[ "$image" == "$MASTERCONTAINER":* ]] || { [ -z "$image" ] && held_a_release; }; } && has_terminal; then menu "$image"; fi
   case "$image" in
     "" | "$MASTERCONTAINER":*) ;;
     *) die "este servidor ya tiene otra instalación de Nextcloud All-in-One (imagen $image), que el instalador no toca. Elimínala, o usa otro servidor, antes de volver a ejecutar el instalador. No se modificó nada." ;;
   esac
+  if before_entrance "$image"; then
+    die "este servidor tiene APS Conecta Gestión${INSTALLED:+ $INSTALLED}, que esta versión no puede actualizar. Para tener la versión vigente, instálala en otro servidor. No se modificó nada."
+  fi
+  if [ "${1:-}" = liberar ]; then
+    [ -f "$INSTALL_DIR/command/launcher.sh" ] || die "este servidor no tiene APS Conecta Gestión. No se modificó nada."
+    exec bash "$INSTALL_DIR/command/launcher.sh" liberar
+  fi
+  if { [ -n "$image" ] || held_a_release; } && has_terminal; then menu "$image"; fi
   if [ -n "$image" ] || [ "$volume" = yes ]; then
     if later "${INSTALLED:-$RELEASE_TAG}" "$RELEASE_TAG"; then
       if [ -z "$image" ] || [ ! -f "$INSTALL_DIR/provisionador/provisionador.py" ]; then
@@ -752,7 +749,7 @@ No se modificó nada."
     note "${SUITE_PATHS[@]}"
     if ! command -v docker >/dev/null 2>&1; then
       install_docker
-    elif ! grep -qs '^docker=' "$RECORD" && ! held_a_release; then
+    elif ! grep -qs '^docker=' "$RECORD"; then
       record docker=present
     fi
     held="$(docker_holds)" \
@@ -771,7 +768,6 @@ No se modificó nada."
     start_mastercontainer fresh
   fi
   start_provisionador
-  remove_timers
   enable_model_check
   install_command
   if reached_listo; then print_installed; else print_link; fi

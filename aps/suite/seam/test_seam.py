@@ -28,7 +28,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
-from urllib.parse import quote, unquote, urlencode
+from urllib.parse import quote, urlencode
 from zoneinfo import ZoneInfo
 
 from playwright.sync_api import TimeoutError as NoAnswer
@@ -115,11 +115,7 @@ SAFETY = {
         "remember_login_cookie_lifetime": (0, 1296000),
     },
 }
-# What the suite set until the sessions step, which deletes it.
-TIMED = {"session_lifetime": 900, "session_keepalive": False}
-SESSIONS_STEP = "0013-sessions"
 FOLDERS_STEP = "0015-team-folder-search"
-FARMACIA_STEP = "0016-farmacia-establishment"
 LIFETIME = 90  # seconds, a test's session_lifetime: an open page asks the server every 60 s at the most often
 MENU_APP = "side_menu"
 MENU_KEYS = ("background-color", "background-color-to")
@@ -778,9 +774,7 @@ class SuiteSeam(Seam):
                 "0007-certificates",
                 "0009-establishment",
                 "0010-search",
-                SESSIONS_STEP,
                 FOLDERS_STEP,
-                FARMACIA_STEP,
                 "0004-first",
                 "0005-second",
             ],
@@ -831,8 +825,8 @@ class SuiteSeam(Seam):
         self.occ("aps_suite:steps")
 
     def upgraded(self, settings):
-        """A server the install's own steps set up, before any step ran here, holding `settings`: AIO's night brings the
-        steps, with no answers, and then the one command hands the answers over and runs them."""
+        """A server that held `settings` before any step ran here, as a release that begins to set one finds it: AIO's
+        night brings the steps, with no answers, and then the wizard hands the answers over and runs them."""
         self.put(settings)
         self.release()
         self.run_steps()
@@ -880,18 +874,6 @@ class SuiteSeam(Seam):
         )
         self.assert_held({"remember_login_cookie_lifetime": 60})
         self.assertEqual([], self.put_back())
-
-    def test_a_server_whose_safety_steps_ran_once_gets_its_safety_list_back(self):
-        """A build before this list ran its steps once: their ids are kept, and no record of the values they set."""
-        self.run_steps()
-        ran = json.loads(self.occ("config:app:get", APP, "steps"))
-        ran = json.dumps(sorted({*ran, *SAFETY}))
-        self.occ("config:app:set", APP, "steps", f"--value={ran}")
-        self.occ("config:app:delete", APP, "set")
-        self.put(picked(SAFETY, 1))
-        self.release()
-        self.assert_held(picked(SAFETY, 0))
-        self.assertEqual(sorted(picked(SAFETY, 0)), self.put_back())
 
     def test_a_fresh_instance_paints_the_menu_in_the_colour_handed_to_the_suite_app(
         self,
@@ -975,23 +957,6 @@ class SuiteSeam(Seam):
         self.assertEqual(CENTRE, self.held())
         self.assert_held({"farmacia/establishment": CENTRE["centre_short_name"]})
 
-    def test_a_server_whose_establishment_step_ran_without_farmacias_name_gets_it_at_its_update(
-        self,
-    ):
-        self.run_steps()
-        for pick, own in ((0, {}), (1, picked(MOVED, 1))):
-            with self.subTest(own=own):
-                # What the release before Farmacia's name left on the server.
-                self.occ("config:app:delete", "farmacia", "establishment")
-                ran = [step for step in self.ran() if step != FARMACIA_STEP]
-                settings = json.loads(self.occ("config:app:get", APP, "set"))
-                settings.pop("farmacia/establishment", None)
-                for key, value in (("steps", ran), ("set", settings)):
-                    self.occ("config:app:set", APP, key, f"--value={json.dumps(value)}")
-                self.put(own)
-                self.release()
-                self.assert_held(picked({"": MOVED["0009-establishment"]}, pick))
-
     def test_an_administrators_establishment_setting_is_kept_when_a_newer_step_sets_it_again(
         self,
     ):
@@ -1049,9 +1014,7 @@ class SuiteSeam(Seam):
             self.assertEqual(
                 [
                     *sorted({*MOVED, "0007-certificates"} - {"0004-office"}),
-                    SESSIONS_STEP,
                     FOLDERS_STEP,
-                    FARMACIA_STEP,
                     "0099-counted",
                 ],
                 self.ran(),
@@ -1185,13 +1148,6 @@ Stack trace:
             "the newer step ran and the index was not built again",
         )
 
-    def test_an_upgraded_server_does_not_build_the_index_its_install_built(self):
-        self.search_step()
-        self.search_apps()
-        self.occ("config:app:set", APP, "search_index", "--value=built")
-        self.occ("aps_suite:steps")
-        self.assertEqual((0, True), (self.indexed(), "0010-search" in self.ran()))
-
     def test_a_step_waiting_for_the_search_apps_does_not_hold_back_the_next_one(self):
         self.search_step()
         self.occ("aps_suite:steps")
@@ -1231,13 +1187,13 @@ Stack trace:
         )
 
     def a_server_with_an_index(self, hours):
-        """The engine of a server whose index was there before its update, `hours` after its night window opened."""
+        """The engine of a server whose index somebody made again, as vanilla makes it, `hours` after its night window
+        opened."""
         engine = self.search_step()
         self.search_apps()
-        self.occ("config:app:set", APP, "search_index", "--value=built")
-        self.occ("background-job:delete", self.job(NAMES_JOB))
-        self.release()  # the update that brings the job
         self.occ("aps_suite:steps")
+        engine.terms, engine.asked = list(Engine.NAMES), []
+        engine.analyzers = {"analyzer": {}}
         self.night(hours)
         return engine
 
@@ -1248,7 +1204,7 @@ Stack trace:
     def test_an_index_a_server_has_is_repaired_once_by_the_job_and_only_at_night(self):
         engine = self.a_server_with_an_index(hours=5)
         self.tick(NAMES_JOB)
-        self.assertEqual([], engine.asked, "nothing by day, nor in the update")
+        self.assertEqual([], engine.asked, "nothing by day")
         self.night(2)
         for _ in range(2):
             self.tick(NAMES_JOB)
@@ -1313,7 +1269,7 @@ Stack trace:
         for name in (kept, missing, administrators):
             self.assertIn(name, self.trusted())
 
-    def test_an_upgraded_server_holds_the_issuer_its_install_imported_once(self):
+    def test_an_issuer_the_server_trusts_already_is_held_once(self):
         issuer = self.ca(CACERTS)
         self.occ("security:certificates:import", f"{CACERTS}/{issuer}")
         self.occ("aps_suite:steps")
@@ -1845,41 +1801,10 @@ class ThemeSeam(ThemedSeam):
             self.file("contrasena.html"),
         )
 
-    def test_a_server_the_installer_themed_keeps_its_look_through_the_update_and_the_rerun(
-        self,
-    ):
-        """v1.4.0's installer set the theme itself: AIO's night brings the step with no answers, then the one command
-        hands them over."""
-        self.put(picked({"brand": BRAND}, 0))
-        for key, value in {
-            **HIDDEN,
-            "disable-user-theming": "yes",
-            **{key: f"{THEMES}/apsconecta/{path}" for key, path in IMAGES.items()},
-            "background": "backgroundColor",
-        }.items():
-            self.occ("theming:config", key, value)
-        self.shell(
-            "echo ':root { --aps-establishment: \"CESFAM Los Castaños\"; }'"
-            f" > {THEMES}/apsconecta/core/css/site.css; chown www-data {THEMES}/apsconecta/core/css/site.css;"
-            f" echo '<p class=\"establishment\">CESFAM Los Castaños</p>' > {THEMES}/apsconecta/contrasena.html;"
-            f" chown www-data {THEMES}/apsconecta/contrasena.html"
-        )
-        self.assert_brand()
-        named = self.named()
-        self.release()
-        self.assert_brand()
-        self.assertEqual(named, self.named())
-        self.brand_step(centre_short_name="CESFAM Los Castaños")
-        self.assert_brand()
-        self.assertEqual(named, self.named())
-        self.assertEqual([], self.put_back(), "all was in place")
-
     def test_a_release_with_other_brand_colours_shows_them_after_the_nightly_update_alone(
         self,
     ):
-        """An earlier install handed the colours over with the rest of the theming: that answer stays as it was."""
-        installed = {"primary_color": "#2468ac", "background_color": "#13579b"}
-        self.brand_step(theming=json.dumps({**THEMING, **installed}))
+        self.brand_step()
         self.shell(
             "sed -i -E -e 's/(--aps-violet:) *[^;]+/\\1 #123abc/'"
             " -e 's/(--aps-violet-dark:) *[^;]+/\\1 #0a1b2c/'"
@@ -2104,11 +2029,11 @@ class ThemeSeam(ThemedSeam):
 
 
 class SecuritySeam(BrowserSeam):
-    """What the security and sessions steps leave: the audit log, no «Recordarme» and no session ended by time."""
+    """What the security step leaves: the audit log, no «Recordarme» and no session ended by time."""
 
     def assert_nextclouds_own(self):
         """Neither session setting is in the configuration, so Nextcloud's own default applies to both."""
-        self.assert_held(dict.fromkeys(TIMED))
+        self.assert_held(dict.fromkeys(("session_lifetime", "session_keepalive")))
 
     def test_a_fresh_instance_gets_the_security_settings_and_nextclouds_own_sessions(
         self,
@@ -2118,39 +2043,7 @@ class SecuritySeam(BrowserSeam):
         self.assert_held(picked({"security": SAFETY["0008-security"]}, 0))
         self.assert_nextclouds_own()
 
-    def test_a_server_the_install_set_up_loses_the_old_session_values_at_its_update(
-        self,
-    ):
-        self.put(TIMED)
-        self.release()
-        self.assert_nextclouds_own()
-
-    def test_a_server_whose_step_enforced_them_loses_the_old_session_values_at_its_update(
-        self,
-    ):
-        self.occ("aps_suite:steps")
-        ran = json.loads(self.occ("config:app:get", APP, "steps"))
-        ran = json.dumps([step for step in ran if step != SESSIONS_STEP])
-        self.occ("config:app:set", APP, "steps", f"--value={ran}")
-        self.put(TIMED)
-        self.release()
-        self.assert_nextclouds_own()
-
-    def test_an_administrators_session_values_outlive_this_update_and_later_ones(self):
-        chosen = {"session_lifetime": 3600, "session_keepalive": True}
-        self.put(chosen)
-        self.release()
-        self.assert_held(chosen)
-        # Chosen after the sessions step ran, the suite's old values are the administrator's too.
-        for later in (chosen, TIMED):
-            self.put(later)
-            self.release()
-            self.occ("aps_suite:steps")
-            self.assert_held(later)
-
     def test_an_open_page_nobody_touches_keeps_its_session_past_the_lifetime(self):
-        self.put(TIMED)
-        self.release()
         self.put({"session_lifetime": LIFETIME})
         page = self.login_page()
         user = self.sign_in(page)
@@ -2601,7 +2494,7 @@ class TeamFolderSearchSeam(TeamFoldersSeam):
     """The index of the team folders' documents, with the stand-in for full-text search."""
 
     def setUp(self):
-        """A server as an earlier release left it: a folder that a group works in, and the option saved as off."""
+        """A server with a folder that a group works in, and the option saved as off."""
         super().setUp()
         self.occ("app:enable", SEARCH_APP)
         self.occ("config:app:set", FILES_PROVIDER, "installed_version", "--value=1.0.0")
@@ -2680,82 +2573,6 @@ DIRECTION = "Unidades/Dirección"
 SECRETARY = "role-secretario-direccion"
 HR = "role-recursos-humanos"
 MANAGE = 31  # Groupfolders' permission bits to read, write, delete and share
-EVERY_PERMISSION = ("write", "delete", "share")
-
-
-class HrFolderSeam(TeamFoldersSeam):
-    """The step that takes the folder of «Recursos Humanos» from the Secretario/a de Dirección, once."""
-
-    def setUp(self):
-        """A server an earlier release installed: that cargo has every permission in both folders. The app keeps HR's
-        cargo and an Overview group in its own, and an administrator let another group write there."""
-        super().setUp()
-        for group in (SECRETARY, HR, "cat-jefaturas", "norte"):
-            self.occ("group:add", group)
-        for mount in (HR_FOLDER, DIRECTION):
-            self.occ("groupfolders:create", mount)
-            self.grant(mount, SECRETARY, *EVERY_PERMISSION)
-        self.grant(HR_FOLDER, HR, *EVERY_PERMISSION)
-        self.grant(HR_FOLDER, "cat-jefaturas", "read")
-        self.grant(HR_FOLDER, "norte", "write")
-
-    def assert_secretary(self, permissions):
-        """That cargo holds `permissions` in the folder of «Recursos Humanos», and every other grant is as it was."""
-        held = {HR: MANAGE, "cat-jefaturas": 1, "norte": 7}
-        if permissions:
-            held[SECRETARY] = permissions
-        self.assertEqual(
-            {HR_FOLDER: held, DIRECTION: {SECRETARY: MANAGE}}, self.grants()
-        )
-
-    def listed(self, user, path):
-        """The status a WebDAV listing of `path` in the person's files answers, and the names in it."""
-        status, body = self.curl(
-            user, f"http://localhost/remote.php/dav/files/{user}/{quote(path)}",
-            "--request", "PROPFIND", "--header", "Depth: 1",
-        )  # fmt: skip
-        hrefs = [href.text for href in ET.fromstring(body).iter("{DAV:}href")]
-        return status, {unquote(href).rstrip("/").split("/")[-1] for href in hrefs[1:]}
-
-    def test_an_update_takes_the_folder_from_that_cargo_alone(self):
-        secretary = self.staff(f"--group={SECRETARY}")
-        both = self.staff(f"--group={SECRETARY}", f"--group={HR}")
-        self.release()
-        self.assert_secretary(None)
-        for user, sees, opens in (
-            (secretary, {"Dirección"}, 404),
-            (both, {"Dirección", "Recursos Humanos"}, 207),
-        ):
-            # Nextcloud makes the folder that holds the team folders as the person opens their files.
-            self.assertIn("Unidades", self.listed(user, "")[1])
-            self.assertEqual((207, sees), self.listed(user, "Unidades"))
-            self.assertEqual(opens, self.listed(user, HR_FOLDER)[0])
-
-    def test_the_one_command_takes_the_folder_from_that_cargo_too(self):
-        self.occ("aps_suite:steps")
-        self.assert_secretary(None)
-
-    def test_an_administrator_who_gives_the_folder_back_later_keeps_it_so(self):
-        self.release()
-        self.grant(HR_FOLDER, SECRETARY, *EVERY_PERMISSION)
-        self.release()
-        self.occ("aps_suite:steps")
-        self.assert_secretary(MANAGE)
-
-    def test_a_read_only_grant_which_the_install_never_gave_stays(self):
-        # As the app leaves a cargo that an administrator picked as an Overview group.
-        self.grant(HR_FOLDER, SECRETARY, "read")
-        self.release()
-        self.assert_secretary(1)
-
-    def test_the_step_waits_for_groupfolders(self):
-        self.occ("app:disable", "groupfolders")
-        self.release()
-        self.assertEqual("[]", self.occ("config:app:get", APP, "failed").strip())
-        self.occ("app:enable", "groupfolders")
-        self.assert_secretary(MANAGE)
-        self.release()
-        self.assert_secretary(None)
 
 
 STAFF = {"all-staff": MANAGE}
@@ -2905,34 +2722,6 @@ class FoldersSeam(TeamFoldersSeam):
         self.run_steps()
         self.assertEqual({**kept, HR_FOLDER: {}}, self.grants())
 
-    def test_an_update_from_v1_4_0_deletes_nothing_and_gives_rem(self):
-        """v1.4.0 made every folder but «REM», and gave the Secretario/a de Dirección the one of «Recursos Humanos»."""
-        left = {**FOLDERS, HR_FOLDER: {**DIRECTORATE, HR: MANAGE}}
-        for group in {group for groups in left.values() for group in groups}:
-            self.occ("group:add", group)
-        for mount, groups in left.items():
-            made = self.occ("groupfolders:create", mount).strip()
-            for group in groups:
-                self.occ("groupfolders:group", made, group, *EVERY_PERMISSION)
-        self.occ("group:add", "norte")
-        self.grant(SOME, "norte", "write")
-        self.occ("groupfolders:create", "Comité")
-        before = self.listed_folders()
-        files = "data/__groupfolders/*/files"
-        docker("exec", "--user", "www-data", self.name, "sh", "-c", f'for d in {files}; do echo acta > "$d/acta.txt"; done')  # fmt: skip
-        self.release()
-        self.install(*APP_FOLDERS)
-        self.assertEqual(
-            {**EVERY_FOLDER, SOME: {**STAFF, "norte": 7}, "Comité": {}}, self.grants()
-        )
-        now = self.listed_folders()
-        self.assertEqual(
-            {mount: folder["id"] for mount, folder in before.items()},
-            {mount: now[mount]["id"] for mount in before},
-        )
-        kept = docker("exec", self.name, "sh", "-c", f"cat {files}/acta.txt")
-        self.assertEqual(["acta"] * len(before), kept.splitlines())
-
 
 INTRAVOX = "http://localhost/index.php/apps/intravox/api"
 HEADING = {
@@ -2942,38 +2731,6 @@ HEADING = {
     "content": "Bienvenida",
     "level": 3,
 }
-OLD_HOME = "page-aps-00000001-0000-4000-8000-000000000001"
-# «Inicio» and the menu as the install wrote them up to v1.4.0 (its aps/provisionador/steps/welcome.py), with the
-# establishment's heading alone of its rows.
-OLD_PAGES = {
-    "home.json": {
-        "uniqueId": OLD_HOME,
-        "title": "Inicio",
-        "language": "es",
-        "layout": {
-            "columns": 1,
-            "sideColumns": [],
-            "rows": [
-                {"columns": 1, "widgets": [HEADING]},
-            ],
-        },
-    },
-    "navigation.json": {
-        "type": "megamenu",
-        "items": [
-            {
-                "id": "nav_inicio",
-                "title": "Inicio",
-                "uniqueId": OLD_HOME,
-                "url": None,
-                "target": None,
-                "children": [],
-            }
-        ],
-    },
-}
-
-
 INTRANET_GRANTS = {"all-staff": MANAGE, "admin": MANAGE}
 WELCOME_JOB = "OCA\\ApsSuite\\BackgroundJob\\SetUpWelcome"
 WELCOME_FAILED = (
@@ -2989,7 +2746,7 @@ EDITS = {*STAFF_EDITS, "Inicio", "the menu", "an aviso in Establecimiento"}
 
 class WelcomeSeam(TeamFoldersSeam):
     """The welcome step against the IntraVox release aps/pins.json pins: what its site command makes of the facts the
-    step hands it, on a new server and on one v1.4.0 installed, and who may do what in the Intranet. And the weekly
+    step hands it, and who may do what in the Intranet. And the weekly
     digest, the preset Bulletin of the «IA» release pinned there, which reads the Intranet's avisos."""
 
     @classmethod
@@ -3069,26 +2826,6 @@ class WelcomeSeam(TeamFoldersSeam):
         self.release()
         self.tick(WELCOME_JOB)
         self.assertEqual([], self.welcome_jobs())
-
-    def as_v1_4_0(self):
-        """The server as v1.4.0 left it, with its two pages in the Intranet."""
-        self.occ("config:app:set", "intravox", "groupfolder_name", "--value=Intranet")
-        self.occ("intravox:setup", "--skip-demo")
-        [intranet] = [
-            str(folder["id"])
-            for folder in json.loads(self.occ("groupfolders:list", "--output=json"))
-            if folder["mountPoint"] == "Intranet"
-        ]
-        self.occ("groupfolders:group", intranet, teams.STAFF, *teams.MANAGE)
-        files = f"data/__groupfolders/{intranet}/files/es"
-        for name, page in OLD_PAGES.items():
-            docker(
-                "exec", "--interactive", "--user", "www-data", self.name,
-                "sh", "-c", f"mkdir -p {files} && cat > {files}/{name}",
-                stdin=json.dumps(page, ensure_ascii=False, indent=1) + "\n",
-            )  # fmt: skip
-        self.occ("groupfolders:scan", intranet)
-        self.occ("intravox:reindex")
 
     def answer(self, person, path, body=None, verb="PUT"):
         """The status and body IntraVox answers `person` at `path`, to a change when `body` is given."""
@@ -3544,8 +3281,10 @@ class WelcomeSeam(TeamFoldersSeam):
     def test_an_inicio_that_cannot_be_set_up_is_named_to_who_installs_and_to_an_administrator(
         self,
     ):
-        self.as_v1_4_0()
+        self.occ("config:app:set", "intravox", "groupfolder_name", "--value=Intranet")
+        self.occ("intravox:setup", "--skip-demo")
         intranet = self.folder_id("Intranet")
+        self.shell(f"install -d -o www-data data/__groupfolders/{intranet}/files/es")
 
         def rights(mode):
             """Nextcloud reads them from its cache, which a scan fills: this one ends before the step runs."""
@@ -3563,10 +3302,9 @@ class WelcomeSeam(TeamFoldersSeam):
         self.update()
         self.assertEqual(("success", ""), self.warning())
 
-    def test_an_upgrade_replaces_an_untouched_inicio_and_keeps_a_persons_page_and_menu_entry(
-        self,
-    ):
-        self.as_v1_4_0()
+    def test_an_update_keeps_a_persons_page_and_menu_entry(self):
+        self.welcome()
+        self.person = self.jefatura()
         layout = {"columns": 1, "rows": [{"columns": 1, "widgets": [HEADING]}]}
         own = self.intranet(
             "pages", {"id": "manos", "title": "Lavado de manos", "layout": layout}, "POST"
@@ -3578,36 +3316,11 @@ class WelcomeSeam(TeamFoldersSeam):
         for run in (self.welcome, self.update):
             with self.subTest(run.__name__):
                 run()
-                pages, menu = self.pages(), self.site_menu()
-                self.assertNotIn(OLD_HOME, pages)
-                self.assertIn("Del establecimiento", self.headings("page-inicio"))
-                self.assertNotIn("Bienvenida", self.headings("page-inicio"))
+                menu = self.site_menu()
                 self.assertEqual(page, self.content(own))
-                self.assertEqual(
-                    [("Inicio", "page-inicio", []), ("Lavado de manos", own, [])],
-                    menu[:2],
-                )
+                self.assertIn(("Lavado de manos", own, []), menu)
                 self.assert_teams_in(menu)
                 self.intranet(f"pages/{own}", self.intranet(f"pages/{own}"))
-
-    def test_an_upgrade_keeps_an_inicio_a_person_edited_and_tells_the_administrators(
-        self,
-    ):
-        self.as_v1_4_0()
-        home = self.intranet(f"pages/{OLD_HOME}")
-        home["layout"]["rows"][0]["widgets"][0]["content"] = "Nuestro Inicio"
-        self.intranet(f"pages/{OLD_HOME}", home)
-        for run in (self.welcome, self.update):
-            with self.subTest(run.__name__):
-                run()
-                self.assertEqual(["Nuestro Inicio"], self.headings("page-inicio"))
-                self.assert_teams_in(self.site_menu())
-        status, told = self.ocs("admin", "/apps/notifications/api/v2/notifications")
-        self.assertEqual(200, status)
-        self.assertEqual(
-            ["Hay un nuevo Inicio disponible"],
-            [each["subject"] for each in told if each["app"] == "intravox"],
-        )
 
     def health_link(self):
         """The one address the Efemérides block of «Inicio» reads."""
@@ -3714,11 +3427,6 @@ OTHER_STORE_APP = "zapatos"
 NO_STORE = "La tienda de aplicaciones de Nextcloud no respondió, así que sus aplicaciones no se actualizaron."
 PIN_FILE = "lib/pins.json"  # in the suite app, as the image carries it
 AGENDA_UPDATED = "«Agenda» se actualizó de la versión 1.0.0 a la versión 1.1.0."
-STARTUP_APPS = (
-    "deck",
-    "notes",
-    "tasks",
-)  # AIO's startup apps up to v1.4.0, which the suite never chose
 OUR_APP = "propia"  # an app of ours, whose id the store offers above its pin
 OUR_APPS_FOLDER = "/usr/src/nextcloud/aps_apps"  # in the container: our apps, as the image carries them
 TEXTS_BUILT = "/tmp/browser-texts-built"  # in the container: a line for each run of the stand-in for browser-texts.php
@@ -3797,7 +3505,7 @@ class StoreAppsSeam(Seam):
         super().setUp()
         self.offered.clear()
         self.sh(
-            f"rm -rf custom_apps/{STORE_APP} custom_apps/{OTHER_STORE_APP} custom_apps/{OUR_APP} {OUR_APPS_FOLDER} {TEXTS_BUILT} data/appdata_*/appstore"
+            f"rm -rf custom_apps/{STORE_APP} custom_apps/{OTHER_STORE_APP} custom_apps/{OUR_APP} custom_apps/deck custom_apps/notes {OUR_APPS_FOLDER} {TEXTS_BUILT} data/appdata_*/appstore"
         )
         self.occ("config:system:set", "appstoreurl", f"--value={self.store_url}")
         self.occ(
@@ -3806,8 +3514,6 @@ class StoreAppsSeam(Seam):
             "--type=boolean",
             "--value=true",
         )
-        for app in STARTUP_APPS:
-            self.sh(f"rm -rf custom_apps/{app}")
         self.place_code(OUR_APP, OUR_APPS_FOLDER)
         self.place_code(OUR_APP, "custom_apps")
         self.release_apps()

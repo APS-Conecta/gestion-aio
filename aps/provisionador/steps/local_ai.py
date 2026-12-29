@@ -98,8 +98,7 @@ def entry(tag):
 
 E2B = entry(
     "gemma4:e2b"
-)  # the Model v1.1.0 pinned, which its keep path below the minimum serves, and the
-# smallest, whose answers arrive in time on a CPU: «Revisar» preselects it on every server
+)  # the smallest, whose answers arrive in time on a CPU: «Revisar» preselects it on every server
 CONNECTOR = {
     "id": APP,
     "name": "Conector de la IA",
@@ -615,9 +614,8 @@ def fit_model(suite):
         )
         for key in ("teams", "ia")
     )
-    if declared is not None:
-        # A pick the step has still to write stays.
-        set_up(suite, declared, (handed or {}).get("model", ""), embeddings(suite))
+    # A pick the step has still to write stays.
+    set_up(suite, declared, (handed or {}).get("model", ""), embeddings(suite))
 
 
 def finish(context):

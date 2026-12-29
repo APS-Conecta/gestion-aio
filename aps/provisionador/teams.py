@@ -58,7 +58,6 @@ KINDS = {
     "program": ("prog-", "Programa", "Programas", 60),
     "unidad": ("unidad-", None, "Unidades", 40),
 }
-SAVED_SECTOR = 60  # the longest sector up to v1.4.0, which a restored copy keeps
 # Groupfolders' permission words: managing a folder reads, writes, deletes and shares in it.
 MANAGE = ("read", "write", "delete", "share")
 BITS = {
@@ -140,9 +139,9 @@ PROGRAM_CLASH = (
 )
 
 
-def team(kind, typed, saved=False):
+def team(kind, typed):
     """The team a typed name becomes, or None when it names none; ValueError, in Spanish, for one that cannot be a
-    name. A `saved` name is one a server already has: a sector's may be as long as SAVED_SECTOR."""
+    name."""
     prefix, word, parent, longest = KINDS[kind]
     name = " ".join(unicodedata.normalize("NFC", typed).split())
     if not name.isprintable():
@@ -151,7 +150,7 @@ def team(kind, typed, saved=False):
     if word and re.match(rf"{word.lower()}\b", fold(name)):
         bare = name[len(word) :].strip(" -:")
     if kind == "sector":
-        name, longest = bare, SAVED_SECTOR if saved else longest
+        name = bare
     if len(name) > longest:
         raise ValueError(TOO_LONG.format(name, longest))
     name = bare.replace("/", "-")  # a «/» would nest the team's folder
@@ -166,11 +165,11 @@ def team(kind, typed, saved=False):
     }
 
 
-def declare(sectors, programs, unidades=None, saved=False):
+def declare(sectors, programs, unidades=None):
     """The teams the typed sectors, programs and unidades become, sectors first, each once. The unidades are the
     standard five while the operator has not changed them (None); a unidad name that folds onto a reserved name, a
     sector or another unidad is refused, for two teams would share a folder, a group or an account; so is a program whose
-    jefe.programa-<the program> a sector or unidad also holds. `saved` is `team`'s."""
+    jefe.programa-<the program> a sector or unidad also holds."""
     if unidades is None:
         unidades = list(UNITS)
     found, taken = {}, {hyphenated(name) for name in RESERVED}
@@ -184,7 +183,7 @@ def declare(sectors, programs, unidades=None, saved=False):
         ):
             raise ValueError(NOT_NAMES)
         for typed in names:
-            if declared := team(kind, typed, saved):
+            if declared := team(kind, typed):
                 if kind == "unidad":
                     slug = declared["id"].removeprefix(KINDS["unidad"][0])
                     if slug in taken:
@@ -197,29 +196,6 @@ def declare(sectors, programs, unidades=None, saved=False):
     # refuses a program whose jefatura has no free username
     cargo_accounts(found.values(), "")
     return list(found.values())
-
-
-def of_folders(mounts):
-    """The teams among the group folders' mount points, in the order the folders were made, as `declare` gives them. A
-    folder that is no team's is left out: `team` refuses its name or would give the team another folder, or `declare`
-    refuses it beside the ones before it."""
-    kinds = {parent: kind for kind, (_, _, parent, _) in KINDS.items()}
-    typed, found = {kind: [] for kind in KINDS}, []
-    for mount in mounts:
-        parent, _, name = mount.partition("/")
-        if not (kind := kinds.get(parent)):
-            continue
-        if kind == "sector":
-            # `team` adds the word its folder has, and takes one away from a name that repeats it
-            name = re.sub(r"^Sector (?!(?i:sector)\b)", "", name)
-        try:
-            its = team(kind, name, saved=True)
-            if its and its["folder"] == mount:
-                beside = {**typed, kind: [*typed[kind], name]}
-                found, typed = declare(*beside.values(), saved=True), beside
-        except ValueError:
-            continue
-    return found
 
 
 def team_group(team):

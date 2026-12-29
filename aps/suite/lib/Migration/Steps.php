@@ -23,8 +23,6 @@ use Psr\Log\LoggerInterface;
 class Steps implements IRepairStep {
 	public const FAILED = 'failed';
 	private const SAID = ' El comando dijo: ';
-	/** Steps that run every time and that a server may keep as run, from a build where they ran once. */
-	private const RAN_ONCE = ['0004-office', '0005-antivirus', '0008-security'];
 
 	public function __construct(
 		private IAppConfig $appConfig,
@@ -78,7 +76,6 @@ class Steps implements IRepairStep {
 	/** Runs one step unless it is done, and keeps that it is or its failure, beside the others'. */
 	public function runStep(string $id): void {
 		$done = json_decode($this->appConfig->getValueString('aps_suite', 'steps', '[]'), true);
-		$done = array_values(array_diff($done, self::RAN_ONCE));
 		if (in_array($id, $done, true)) {
 			return;
 		}

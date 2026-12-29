@@ -404,7 +404,7 @@ open_page() {
 }
 
 say "APS Conecta Gestión ${APS_VERSION:-(versión desconocida)}"
-# The command's actions: a new one is one more line here. «liberar» never gets here: launcher.sh runs it.
+# The command's actions: a new one is one more line here. «liberar» and «desinstalar» never get here: launcher.sh runs them.
 case "${1:-}" in
   "") diagnose ;;
   disco) prepare_disk ;;
@@ -412,9 +412,6 @@ case "${1:-}" in
   cerrar) close_page && say "La página de AIO está cerrada." ;;
   cuentas) open_to_everyone ;;
   destrabar) free_night ;;
-  desinstalar) # launcher.sh takes it to the server itself; the one an earlier release left hands it to this container
-    refuse "Este servidor tiene el comando de una versión anterior, que no desinstala. Para desinstalar, ejecuta:" \
-      "  $INSTALLER -s -- desinstalar" ;;
   *)
     say "Uso:"
     say "  sudo aps-conecta          revisa la suite y ofrece repararla"
