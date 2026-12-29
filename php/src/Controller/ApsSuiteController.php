@@ -99,14 +99,44 @@ readonly class ApsSuiteController {
     }
 
     /**
+     * What the administrators hear of the Entrance: who else has 443 and 80, in the one sentence that both the suite app
+     * and the repair command say ('shares'), null when nobody; whether that takes the suite away from whoever comes by a
+     * card that hands no visitor back ('apart'); and when it last let the ports go unplanned, in seconds since 1970, and
+     * for how long ('stopped'), null when it never did (aps/images/entrance/entrance.py, STATE).
+     *
+     * @return array{shares: ?string, apart: bool, stopped: ?array{at: int, seconds: int}}
+     */
+    public function Entrance() : array {
+        $names = [];
+        foreach ($this->Lines('others') as $line) {
+            [$port, $name] = array_pad(explode(' ', $line, 2), 2, '');
+            $names[$port] = $name ?: 'otro programa';
+        }
+        // docker cp reads one that does not run too
+        $state = json_decode((string)shell_exec('docker cp nextcloud-aio-entrance:/entrance/state.json - 2> /dev/null | tar -xO 2> /dev/null'), true);
+        // the suite's own pages are on 443
+        $apart = !isset($names['443']) ? '' : match ($state['apart'] ?? '') {
+            'some' => ' Quien entra por una VPN o una línea PPP llega al otro programa, no a la suite.',
+            'all' => ' Todos entran por una VPN o una línea PPP, así que llegan al otro programa y nadie puede abrir la suite.',
+            default => '',
+        };
+        [$at, $seconds] = array_pad((array)($state['stopped'] ?? []), 2, null);
+        return [
+            'shares' => $names === [] ? null : 'Este servidor comparte sus puertos con ' . implode(' y ', array_unique($names)) . '.' . $apart,
+            'apart' => $apart !== '',
+            'stopped' => is_int($at) && is_int($seconds) ? ['at' => $at, 'seconds' => $seconds] : null,
+        ];
+    }
+
+    /**
      * AIO's backup time (UTC, empty when no daily backup is set), its automatic updates and its daily backup, and what
      * keeps the claimed name from holding the server's address (AddressFault), with what the server noted about its
      * updates: each time it went back to the release before, each night whose update waited because the backup failed,
      * and since when an update has not ended, in seconds since 1970; whether each container runs (Containers); the last
-     * night (Night); where the backup goes (BackupDestination) and how the last one ended (LastBackup); and its Components
-     * (ApsComponents). Null when the token is not AIO's.
+     * night (Night); where the backup goes (BackupDestination) and how the last one ended (LastBackup); its Components
+     * (ApsComponents); and what there is to hear of the Entrance (Entrance). Null when the token is not AIO's.
      *
-     * @return array{containers: ?array<string, bool>, night: ?array{ended: int, update: ?string}, address_fault: ?string, daily_backup_time: string, automatic_updates: bool, daily_backup: bool, backup_destination: string, last_backup: array{at: ?int, failed: bool}, went_back: list<array{at: int, from: string, to: string}>, held_back: list<int>, unfinished_update: ?int, components: array<string, array{on: bool, chosen: bool, refused: ?string}>}|null
+     * @return array{containers: ?array<string, bool>, night: ?array{ended: int, update: ?string}, address_fault: ?string, daily_backup_time: string, automatic_updates: bool, daily_backup: bool, backup_destination: string, last_backup: array{at: ?int, failed: bool}, went_back: list<array{at: int, from: string, to: string}>, held_back: list<int>, unfinished_update: ?int, components: array<string, array{on: bool, chosen: bool, refused: ?string}>, entrance: array{shares: ?string, apart: bool, stopped: ?array{at: int, seconds: int}}}|null
      */
     public function ReadSettings(string $token) : ?array {
         if (!$this->authManager->CheckToken($token)) {
@@ -126,6 +156,7 @@ readonly class ApsSuiteController {
             'held_back' => array_map(intval(...), $this->Lines('held-back')),
             'unfinished_update' => $this->UnfinishedUpdate(),
             'components' => $this->components->Read(),
+            'entrance' => $this->Entrance(),
         ];
     }
 

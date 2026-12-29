@@ -2304,6 +2304,7 @@ class StepRunner(InstallTest):
         self.install()
         self.until("done")
         self.assertEqual(self.suite.states["nextcloud-aio-entrance"][1], "running")
+        self.assertTrue(self.suite.noted, "who shares the ports is kept")
         self.assertEqual(self.suite.claims, ["999001"])
 
     def test_the_other_program_is_compared_from_the_first_moment_the_entrance_may_disturb_it(

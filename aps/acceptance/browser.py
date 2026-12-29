@@ -579,6 +579,22 @@ def log_in(page, suite, user, password):
     page.wait_for_url(lambda url: "/login" not in url, timeout=60_000)
 
 
+def entrance_told():
+    """What «Administración de la suite» says of the Entrance, as its page asks for it: who shares the ports, and a
+    failure since the administrator's last visit, which this one is."""
+    code, text = as_person(
+        "admin",
+        aio_config()["secrets"]["NEXTCLOUD_PASSWORD"],
+        "GET",
+        f"https://{suite_name()}/ocs/v2.php/apps/aps_suite/api/v1/entrance?format=json",
+        headers={"OCS-APIRequest": "true"},
+    )
+    if code != 200:
+        sys.exit(f"«Administración de la suite» on the Entrance: HTTP {code}")
+    told = json.loads(text)["ocs"]["data"]
+    return told["shares"], told["stopped"]
+
+
 def signed_in(browser, suite, user, password):
     """A page in Spanish at SHOT_VIEWPORT, `user` signed in on it at the suite's login page."""
     page = browser.new_page(locale="es-CL", viewport=SHOT_VIEWPORT)

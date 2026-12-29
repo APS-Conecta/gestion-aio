@@ -2233,6 +2233,84 @@ class PlaceSeam(PlacePage):
         self.assertEqual([(admin, PAUSED)], self.audited(PAUSED))
         self.assertEqual([(admin, RESUMED)], self.audited(RESUMED))
 
+    SHARES = "Este servidor comparte sus puertos con {}."
+    STOPPED = "La puerta de entrada de la suite dejó de funcionar el 26 de diciembre de 2026 a las {} y volvió {}."
+
+    def entrance(self, user="admin"):
+        """What the place says of the Entrance, as (who shares the ports, the failure)."""
+        status, told = self.place(user, "entrance")
+        self.assertEqual(200, status)
+        return told["shares"], told["stopped"]
+
+    def test_the_place_says_nothing_of_an_entrance_that_shares_no_port_and_never_failed(
+        self,
+    ):
+        for told in ({}, {"entrance": {"shares": None, "apart": False, "stopped": None}}):  # fmt: skip
+            with self.subTest(told), self.stand_in(**told):
+                self.assertEqual((None, None), self.entrance())
+        self.assertEqual((None, None), self.entrance(), "AIO does not answer")
+
+    def test_each_administrator_hears_of_a_failure_once_in_the_centres_time(self):
+        self.in_santiago()
+        other, at = (
+            self.staff("--group", "admin"),
+            1798264812,
+        )  # 26 December, 03:00 there
+        first = {"shares": None, "apart": False, "stopped": {"at": at, "seconds": 12}}
+        with self.stand_in(entrance=first):
+            for user in ("admin", other):
+                told = self.STOPPED.format("3:00", "a los 12 segundos")
+                self.assertEqual((None, told), self.entrance(user))
+                self.assertEqual((None, None), self.entrance(user))
+        for later, seconds, clock, back in (
+            (60, 1, "3:01", "al segundo"),
+            (120, 119, "3:02", "al minuto"),
+            (180, 150, "3:03", "a los 2 minutos"),
+            (240, 3600, "3:04", "a la hora"),
+            (300, 7300, "3:05", "a las 2 horas"),
+            (360, 90000, "3:06", "al día"),
+            (420, 172800, "3:07", "a los 2 días"),
+        ):
+            stopped = {"at": at + later, "seconds": seconds}
+            with self.subTest(back), self.stand_in(entrance=first | {"stopped": stopped}):  # fmt: skip
+                self.assertEqual(self.STOPPED.format(clock, back), self.entrance()[1])
+        stopped = {"at": at + 10 * 3600, "seconds": 12}
+        with self.stand_in(entrance=first | {"stopped": stopped}):
+            self.assertIn(" a las 13:00 y volvió ", self.entrance()[1])
+        stopped = {"at": at + 22 * 3600, "seconds": 12}
+        with self.stand_in(entrance=first | {"stopped": stopped}):
+            self.assertIn(" a la 1:00 y volvió ", self.entrance()[1])
+
+    def test_the_page_shows_who_shares_the_ports_and_the_failure_until_the_next_visit(
+        self,
+    ):
+        self.in_santiago()
+        page = self.open_place()
+        notices = page.locator("#aps-suite .notices .notecard")
+        expect(page.get_by_text("Historial", exact=True)).to_be_visible()
+        expect(notices).to_have_count(0)
+        stopped = {"at": 1798264812 - 3600, "seconds": 12}  # before the other test's
+        for who in ("Nginx", "web-1", "otro programa"):
+            told = {"shares": self.SHARES.format(who), "apart": False, "stopped": None}
+            with self.subTest(who), self.stand_in(entrance=told):
+                page.reload()
+                expect(notices).to_have_text([told["shares"]])
+        told["stopped"] = stopped
+        for size in ({"width": 1280, "height": 900}, {"width": 390, "height": 844}):
+            with self.subTest(size["width"]), self.stand_in(entrance=told):
+                self.occ("user:setting", "admin", APP, "entrance_stopped", "--delete")
+                page.set_viewport_size(size)
+                page.reload()
+                failure = self.STOPPED.format("2:00", "a los 12 segundos")
+                expect(notices).to_have_text([failure, told["shares"]])
+                self.assert_fits(page)
+                page.reload()
+                expect(notices).to_have_text([told["shares"]])
+
+    def test_a_staff_account_hears_nothing_of_the_entrance(self):
+        with self.stand_in():
+            self.assertEqual(403, self.place(self.staff(), "entrance")[0])
+
     def test_the_history_shows_the_servers_own_updates_in_its_time(self):
         self.occ("aps_suite:steps")
         self.reload_apache()

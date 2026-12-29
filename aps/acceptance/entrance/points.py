@@ -11,6 +11,7 @@ import concurrent.futures
 import contextlib
 import ipaddress
 import itertools
+import json
 import os
 import re
 import resource
@@ -26,7 +27,8 @@ import command
 
 ENTRANCE, NGINX = os.environ["ENTRANCE"], os.environ["NGINX"]
 RUNS, BEFORE = "nextcloud-aio-entrance", "aps-conecta-entrance-before"  # as the suite's
-MASTERCONTAINER = Path(__file__).resolve().parents[3] / "Containers/mastercontainer"
+APS = Path(__file__).resolve().parents[2]
+MASTERCONTAINER = APS.parent / "Containers/mastercontainer"
 SUITE = "suite.test"
 FIRST, SECOND = "192.168.77.1", "192.168.77.2"  # two visitors by the network
 MACHINE6, FIRST6 = "fd77::10", "fd77::1"
@@ -512,6 +514,13 @@ ip rule | grep -c fwmark; ip -6 rule | grep -c fwmark; tc filter show dev lo egr
 ASKED""").split()
 
 
+def heard():
+    """What the administrators hear of the Entrance, as the mastercontainer reads it."""
+    return json.loads(
+        root(f"docker cp {RUNS}:/entrance/state.json - | tar -xO") or "{}"
+    )
+
+
 BROKEN = (
     "echo nonsense >> /opt/entrance/entrance.nft; exec python3 -u /opt/entrance/entrance.py",
     "sleep infinity",
@@ -528,7 +537,7 @@ def new_version():
         "systemd-run --quiet --collect --unit entrance-watch bash /root/entrance-watch.sh"
     )
     new = version("new", "LABEL version=new")
-    rules, old = held(), runs()
+    rules, old, before = held(), runs(), heard()
     visitors = [
         *(
             unpaused(lambda port=port: asked(NAME, port), f"otro {FIRST}".__eq__)
@@ -556,10 +565,63 @@ def new_version():
         if takes_over(broken) or runs() != old or runs(BEFORE):
             fail("a version that does not work stays:", start)
         until(lambda: held() == rules, "the kernel holds the same")
+    if (now := heard()) != before:
+        fail("the administrators hear of the changes", now, "and before", before)
     for visitor in visitors:
         if wrong := visitor.stop().wrong():
             fail("while the version changed a visitor got", collections.Counter(wrong))
     print(f"{sum(len(v.answers) for v in visitors)} answers, and all are right")
+
+
+def told():
+    """The administrators hear of a crash and of a freeze, and of no planned stop nor restart of Docker, whether a card
+    hands no visitor back, and who else has the ports, asked on the machine while the Entrance holds them."""
+
+    def suite():
+        return is_suite(asked(SUITE, timeout=2))
+
+    before = heard()
+    for planned in (f"docker restart {RUNS}", "systemctl restart docker"):
+        root(planned)
+        until(suite, f"{planned}: the suite answers")
+        if (now := heard()) != before:
+            fail(f"the administrators hear of {planned}", now, "and before", before)
+
+    for what, script, least in (
+        ("a crash", "pkill -KILL -f /opt/entrance/[e]ntrance.py", 1),
+        ("a freeze", f"docker pause {RUNS}; sleep 8; docker unpause {RUNS}", 7),
+    ):
+        since, before = time.time(), heard()
+        root(script)
+        until(lambda before=before: heard() != before, f"{what} is heard of")
+        at, seconds = heard()["stopped"]
+        if abs(at - since) > 5 or not least <= seconds <= 20:
+            fail(f"{what} at {since:.0f} is told as", at, seconds)
+
+    card_up()
+    until(
+        lambda: heard()["apart"] == "some", "a visitor by WireGuard is not handed back"
+    )
+    root(CARD_DOWN)
+    until(lambda: not heard()["apart"], "without that card nobody is left apart")
+
+    subprocess.run(
+        f"tar -c -C '{APS}' provisionador bootstrap | \"$MACHINE\" 'sudo mkdir -p /root/aps && sudo tar -x -C /root/aps'",
+        shell=True, check=True,
+    )  # fmt: skip
+    ask = "python3 -I -B /root/aps/provisionador/others.py"
+    comes, goes = PROGRAMS["Nginx"]
+    for script, names in (
+        ("", ["443 Nginx", "80 Nginx"]),
+        (goes, []),
+        (CONTAINER, ["443 otro", "80 otro"]),
+        (f"{WEB}\n{comes}", ["443 Nginx", "80 Nginx"]),
+    ):
+        root(script)
+        until(
+            lambda names=names: root(ask).splitlines() == names,
+            f"the machine says who has the ports: {names}",
+        )
 
 
 def pauses(right, since, end):
@@ -613,6 +675,7 @@ POINTS = (
     own_containers,
     older_version,
     new_version,
+    told,
     busy,
     many_at_once,  # long after Nginx alone was asked the same
     dropped,

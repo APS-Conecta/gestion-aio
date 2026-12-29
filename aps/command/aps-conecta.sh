@@ -4,7 +4,7 @@
 # What «sudo aps-conecta» runs, inside a container of the mastercontainer's image (launcher.sh): the server's disk is
 # read-only at /host, AIO's configuration volume read-only at /mnt/docker-aio-config, and Docker is the server's. It
 # says whether the suite, its address, its disks and its last backup are well, and offers a restart when something is
-# down, or, after an update that broke the suite, the way back to the release before it (go-back.sh). A change to the
+# down, the Entrance's alone when nothing else is, or, after an update that broke the suite, the way back to the release before it (go-back.sh). A change to the
 # suite goes through the mastercontainer, as AIO's own night makes it; the way back also replaces its data and the
 # mastercontainer itself, and only «disco», which prepares a disk for the backups, reaches the server itself (on-server.sh).
 # «destrabar» ends a night that hangs.
@@ -15,6 +15,7 @@ HOST=/host
 DATA=/mnt/docker-aio-config/data
 MASTER=nextcloud-aio-mastercontainer
 NEXTCLOUD=nextcloud-aio-nextcloud
+ENTRANCE=nextcloud-aio-entrance
 COMMAND=aps-conecta-command # this container, as launcher.sh names it
 DISK=aps-conecta-disk
 PAGE=aps-conecta-page
@@ -25,6 +26,7 @@ UNDER_WAY="Hay una copia de seguridad, una restauración, un reinicio de la suit
 UPDATING="La suite se está actualizando. Si se detiene ahora, puede quedar con aplicaciones apagadas o sin funcionar."
 TAKEN=75 # alone's exit code while another stops and starts the suite, whom UNDER_WAY then names
 ITSELF="el comando «sudo aps-conecta»"
+ENTRANCE_LOST="La puerta de entrada de la suite no está funcionando."
 INSTALLER="curl -fsSL https://github.com/APS-Conecta/gestion-aio/releases/latest/download/install.sh | sudo bash"
 # shellcheck source=/dev/null
 source /suite-back.sh # GOING_BACK, CRON, NIGHT_LOCK, NIGHTLY, HUNG, busy_with and update_under_way
@@ -56,6 +58,12 @@ fault() { # <container>: what to say of one that is not up
     *) say "está con problemas" ;;
   esac
 }
+say_down() { # <the containers that are not up, without AIO's prefix>
+  local name
+  for name; do
+    if [ "nextcloud-aio-$name" = "$ENTRANCE" ]; then say "- $ENTRANCE_LOST"; else say "- $name $(fault "nextcloud-aio-$name")."; fi
+  done
+}
 fact() { sed -n "s/^$1=//p" <<< "$facts"; }
 read_facts() { facts="$(php /aps/facts.php)" || refuse "No se pudo leer la configuración de la suite."; }
 # The suite, asked on this server under its own name, so no internet or DNS is needed: at any address of the server but
@@ -69,6 +77,10 @@ answers() {
 down_containers() { # each of the suite's containers that is not up, without AIO's prefix
   local name
   for name in $(fact container); do up "$name" || say "${name#nextcloud-aio-}"; done
+}
+answers_inside() { # through its front, on Docker's own network, without the Entrance
+  # shellcheck disable=SC2016 # expands in the mastercontainer
+  docker exec --user www-data "$MASTER" bash -c 'source /suite-back.sh && domain="$1" && suite_answers' bash "$domain" 2> /dev/null
 }
 suite_well() { [ -z "$(down_containers)" ] && answers; }
 
@@ -171,7 +183,6 @@ wait_for_master() {
 }
 restart_suite() { alone sh -c "php $CRON/StopContainers.php && php $CRON/StartContainers.php"; }
 wait_for_suite() {
-  local name
   for _ in $(seq 90); do
     if suite_well && up "$MASTER"; then
       say "La suite volvió a responder."
@@ -180,7 +191,8 @@ wait_for_suite() {
     sleep 10
   done
   say "La suite sigue sin responder."
-  for name in $(down_containers); do say "- $name $(fault "nextcloud-aio-$name")."; done
+  # shellcheck disable=SC2046 # a word for each container
+  say_down $(down_containers)
   say "Anota este mensaje y pide ayuda a APS Conecta."
   return 1
 }
@@ -255,8 +267,26 @@ restart() {
   wait_for_suite
 }
 
+restart_entrance() { # 1 when that did not bring the suite back
+  yes_to "¿Iniciarla de nuevo ahora? Ningún otro programa de este servidor cambia." || refuse "No se reinició."
+  refuse_if_under_way # a night may have started while the question waited
+  refuse_if_updating
+  trap '' HUP
+  docker unpause "$ENTRANCE" > /dev/null 2>&1 || true # one that is paused hears no stop
+  docker restart "$ENTRANCE" > /dev/null || true
+  for _ in $(seq 12); do
+    if suite_well; then
+      say "La suite volvió a responder."
+      return 0
+    fi
+    sleep 5
+  done
+  say "$ENTRANCE_LOST"
+  return 1
+}
+
 diagnose() {
-  local name down master="" answered=""
+  local down master="" answered="" entrance=""
   refuse_unless_installed
   resume_going_back
   refuse_if_under_way
@@ -268,12 +298,17 @@ diagnose() {
   if [ -z "$master$down" ] && [ -n "$answered" ]; then
     say "La suite funciona."
     say "Dirección: https://$domain responde en este servidor."
+  elif [[ -z "$master" && "nextcloud-aio-${down:-entrance}" = "$ENTRANCE" ]] && [ "$(state_of "$ENTRANCE")" != missing ] && answers_inside; then
+    entrance=lost # it alone is
+    say "$ENTRANCE_LOST"
   else
     say "La suite tiene problemas:"
     [ -z "$master" ] || say "- El contenedor maestro $(fault "$MASTER")."
-    for name in $down; do say "- $name $(fault "nextcloud-aio-$name")."; done
+    # shellcheck disable=SC2086 # a word for each container
+    say_down $down
     [ -n "$answered" ] || say "- https://$domain no responde en este servidor."
   fi
+  [ -z "$(fact apart)" ] || say "Aviso: $(fact apart)"
   getent hosts "$domain" > /dev/null 2>&1 \
     || say "Aviso: el nombre $domain no se resuelve desde este servidor (sin internet, es esperable)."
   report_disks
@@ -287,6 +322,7 @@ diagnose() {
     say "No se cambió nada."
   else
     refuse_if_updating
+    if [ -n "$entrance" ] && restart_entrance; then return; fi
     if [ -z "$answered" ] && way_back; then offer_to_go_back; fi
     restart
   fi

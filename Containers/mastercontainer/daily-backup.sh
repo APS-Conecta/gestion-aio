@@ -220,6 +220,7 @@ fi
 
 # APS: the suite app checks the suite once it reads that a night ended
 [ "$DAILY_BACKUP" != 1 ] || note_night "${UPDATE_LEFT:-}"
+[ "$DAILY_BACKUP" != 1 ] || note_others # APS: a program that was added, or went, since the last night
 
 # Delete the lock file
 rm -f "/mnt/docker-aio-config/data/daily_backup_running"

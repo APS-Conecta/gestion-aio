@@ -17,12 +17,15 @@
 # And the nights whose update waited because the backup failed: the seconds since 1970 of each, the last 50 alone.
 # And the last night, for the suite app's check after it: the seconds since 1970 of its end and what its update left
 # (update_left), nothing when it had none: updates paused, or held back.
+# And who else has 443 and 80 of this server, as it said at the install and in the last night, for the suite app: a line
+# for each port, with who has it, if the server tells its name (aps/provisionador/others.py).
 # A backup does not carry this folder and a restore leaves it (aps/images/borgbackup/Dockerfile).
 RECORD=/mnt/docker-aio-config/release-before/record
 FAILED=/mnt/docker-aio-config/release-before/failed
 HISTORY=/mnt/docker-aio-config/release-before/history
 HELD_BACK=/mnt/docker-aio-config/release-before/held-back
 NIGHT=/mnt/docker-aio-config/release-before/night
+OTHERS=/mnt/docker-aio-config/release-before/others
 CONFIGURATION=/mnt/docker-aio-config/data/configuration.json
 KEPT_CONFIGURATION=/mnt/docker-aio-config/release-before/configuration.json # AIO's, while the command goes back
 ARCHIVES=/mnt/docker-aio-config/data/backup_archives.list # Borg's own list, oldest first (Containers/borgbackup/start.sh)
@@ -43,6 +46,14 @@ note_held_back() {
 }
 note_night() { # <what its update left>
   echo "$(date +%s) $1" | write_whole "$NIGHT"
+}
+note_others() { # what cannot be asked now stays as it was
+  local others
+  if others="$(timeout 100 /aps/on-server.sh ../provisionador/others.py < /dev/null)"; then
+    write_whole "$OTHERS" <<< "$others"
+  else
+    echo "The server did not say who else has 443 and 80."
+  fi
 }
 recorded() { sed -n "s/^$1=//p" "$RECORD" 2> /dev/null; }
 
