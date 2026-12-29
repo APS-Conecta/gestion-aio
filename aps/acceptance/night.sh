@@ -52,7 +52,8 @@ if [ "${1:-}" = down ]; then
 fi
 for _ in $(seq 90); do
   up="$("$MACHINE" "sudo docker ps --format '{{.Names}} {{.Status}}'")" || true
-  if grep -q '^nextcloud-aio-nextcloud .*(healthy)' <<< "$up" && ! grep -qE 'health: starting|unhealthy' <<< "$up"; then
+  # of the suite's own: the Entrance's version before is unhealthy while its last connections end (entrance-change.sh)
+  if grep -q '^nextcloud-aio-nextcloud .*(healthy)' <<< "$up" && ! grep -qE '^nextcloud-aio-.*(health: starting|unhealthy)' <<< "$up"; then
     echo "AIO's night is over, and the suite runs"
     exit 0
   fi

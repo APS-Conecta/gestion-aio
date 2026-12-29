@@ -46,6 +46,11 @@ readonly class DockerController {
         // Don't start if container is already running
         // This is expected to happen if a container is defined in depends_on of multiple containers
         if ($container->GetRunningState() === ContainerState::Running) {
+            // APS: nothing stops the Entrance for its new version
+            if ($id === 'nextcloud-aio-entrance') {
+                $this->dockerActionManager->ChangeEntrance($container, $pullImage, $addToStreamingResponseBody);
+                return;
+            }
             error_log('Not starting ' . $id . ' because it was already started.');
             return;
         }

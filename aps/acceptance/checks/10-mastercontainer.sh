@@ -24,7 +24,7 @@ ports="$("$MACHINE" sudo cat /var/lib/aps-conecta/ports)"
 on_8443="$("$MACHINE" "sudo ss -Hltnu 'sport = :8443'")"
 [ -z "$on_8443" ] || { echo "something listens on 8443: $on_8443" >&2; exit 1; }
 shares='Este servidor ya usa los puertos 80 y 443 con Nginx. La suite los comparte y Nginx sigue igual.'
-if "$MACHINE" 'pidof nginx > /dev/null'; then
+if [ -n "${BESIDE:-}" ]; then # run.sh's beside_another_program
   sed '/Descargando el contenedor maestro/,$d' "$CONSOLE" | grep -F "$shares" \
     || { echo "the installer does not say before the suite's downloads that it shares the web server's ports" >&2; exit 1; }
 elif grep -F 'Este servidor ya usa' "$CONSOLE"; then

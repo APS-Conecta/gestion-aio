@@ -213,7 +213,7 @@ if runs != f"{master.split('@')[0]}:{channel}" or holds(running) != holds(master
     sys.exit(f"after AIO's night the mastercontainer runs {runs}, not {tag}'s {master}")
 pins = set(lock)
 labelled = docker(f"image ls -q --no-trunc --filter label={LABEL}").split()
-for name in docker("ps --format '{{.Names}}'").split():
+for name in docker("ps --filter name=^nextcloud-aio- --format '{{.Names}}'").split():
     if name == MASTER:
         continue
     image = docker(f"inspect -f '{{{{.Config.Image}}}}' {name}")

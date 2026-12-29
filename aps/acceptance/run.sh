@@ -6,7 +6,8 @@
 # clinic's; run the one command in it as an operator would; then run every check in aps/acceptance/checks/ in name order, but the two 18-*.
 # After them, the server goes back from a release that fails (#422): seed.py leaves the data that must come back; the
 # mastercontainer starts again under the run-only channel UPGRADE_CHANNEL, which first names the candidate's own digest;
-# the channel moves to a release made here from the candidate, whose Nextcloud never starts, and night.sh installs it;
+# the channel moves to a release made here from the candidate, whose Nextcloud never starts and whose Entrance is another
+# version, and night.sh installs it, which cuts no visitor of the web server's (neighbour.py, during);
 # 18-go-back has the repair command go back from it to the candidate, with its power cut on the way, and after one more
 # night 18-upgrade finds that release left out and the administrator without a notification of a healthy night (#334).
 # With SHARE, the machine runs one share of the checks, and a test build has a machine for each share at once (#591, #698),
@@ -170,6 +171,7 @@ share_of() { # <share | "">: that share's checks, after the install's own, or al
 }
 asker=""
 beside_another_program() { # the web server that has 443 and 80 before the suite comes, and who asks for it all along
+  export BESIDE=nginx # for the checks of what the installer and the wizard say
   stage="put a web server on the machine"
   python3 -I aps/acceptance/neighbour.py install
   python3 -I aps/acceptance/neighbour.py ask "$work/evidence/web-server.json" &
@@ -636,20 +638,31 @@ PYTHONPATH=aps/acceptance python3 -c 'import browser; browser.machine(
 candidate="$(installed_master)"
 follow_channel "$candidate"
 # The candidate made to fail its update: its Nextcloud is Watchtower's image, which the server has and which ends at
-# once without Docker's socket.
+# once without Docker's socket. Its Entrance is the candidate's with another label, which only the server has, and the
+# vendor's name out of it: the night removes an image of the suite's that no container has.
+"$MACHINE" 'sudo bash -s' << 'ENTRANCE'
+set -euo pipefail
+docker create --name changed "$(docker inspect -f '{{.Image}}' nextcloud-aio-entrance)" > /dev/null
+docker commit --change 'LABEL org.opencontainers.image.vendor=18-go-back' changed ghcr.io/aps-conecta/gestion-entrance:18-go-back
+docker rm changed > /dev/null
+ENTRANCE
 docker build --quiet --provenance=false --tag "$master:$UPGRADE_CHANNEL" - << DOCKERFILE
 FROM $candidate
 LABEL org.opencontainers.image.version=18-go-back-falla
 RUN php -r '\$f = "/var/www/docker-aio/php/containers.json"; \$all = json_decode(file_get_contents(\$f)); \
   \$by = array_column(\$all->aio_services_v1, null, "container_name"); \
   foreach (["image", "image_tag"] as \$k) \$by["nextcloud-aio-nextcloud"]->\$k = \$by["nextcloud-aio-watchtower"]->\$k; \
+  file_put_contents(\$f, json_encode(\$all, JSON_UNESCAPED_SLASHES)); \
+  \$f = "/var/www/docker-aio/community-containers/caddy/caddy.json"; \$all = json_decode(file_get_contents(\$f)); \
+  \$by = array_column(\$all->aio_services_v1, null, "container_name"); \
+  \$by["nextcloud-aio-entrance"]->image_tag = "18-go-back"; \
   file_put_contents(\$f, json_encode(\$all, JSON_UNESCAPED_SLASHES));'
 DOCKERFILE
 FAILED_MARK="$(pushed)"
 export FAILED_MARK APPS_BEFORE="$work/apps-before.json"
 PYTHONPATH=aps/acceptance python3 -c 'import json, browser; print(json.dumps(browser.images()))' > "$IMAGES_BEFORE"
 PYTHONPATH=aps/acceptance python3 -c 'import browser; print(browser.occ("app:list --output=json"))' > "$APPS_BEFORE"
-aps/acceptance/night.sh down
+python3 -I aps/acceptance/neighbour.py during aps/acceptance/night.sh down
 within=60 check aps/acceptance/checks/18-go-back.py
 [ "${#failed[@]}" -eq 0 ] || { echo "failed: ${failed[*]}"; exit 1; }
 aps/acceptance/night.sh

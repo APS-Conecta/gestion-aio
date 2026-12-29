@@ -237,14 +237,12 @@ replace_master() {
 }
 
 return_to_images() {
-  local front
+  local front=nextcloud-aio-caddy
   say "Iniciando la versión $before..."
   replace_master || unfinished
-  # AIO's stop leaves these two up unless their image changed, and without internet it can't tell
-  for front in nextcloud-aio-caddy nextcloud-aio-entrance; do
-    [ "$(docker inspect -f '{{.Image}}' "$front" 2> /dev/null)" = "$(recorded_image "$front")" ] \
-      || docker stop "$front" > /dev/null 2>&1 || true
-  done
+  # AIO's stop leaves it up unless its image changed, and without internet it can't tell
+  [ "$(docker inspect -f '{{.Image}}' "$front" 2> /dev/null)" = "$(recorded_image "$front")" ] \
+    || docker stop "$front" > /dev/null 2>&1 || true
   restart_suite || true # a suite that does not start is said below
   # shellcheck disable=SC2016 # expands in on_volume's container
   on_volume 'rm -f "$GOING_BACK" "$KEPT_CONFIGURATION"' || unfinished

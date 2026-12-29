@@ -18,6 +18,47 @@ import neighbour
 RIGHT = "otro 192.168.77.1"
 
 
+class During(unittest.TestCase):
+    """What of a visitor's questions and download counts as cut, over answers and connections made here."""
+
+    def download(self, *parts):
+        connection = mock.MagicMock()
+        connection.__enter__.return_value.recv.side_effect = [*parts, b""]
+        with (
+            mock.patch.multiple(
+                neighbour, LONG=100, connected=lambda *_, **__: connection
+            ),
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
+            return neighbour.Download().whole()
+
+    def test_a_download_is_whole_when_all_of_it_arrives(self):
+        self.assertTrue(self.download(b"h" * 20, b"x" * 60, b"x" * 40))
+
+    def test_one_that_ends_early_or_is_cut_is_not(self):
+        self.assertFalse(self.download(b"x" * 99))
+        self.assertFalse(self.download(b"x" * 110, ConnectionResetError()))
+
+    def missed(self, beside):
+        answers = {
+            443: [(10, 11, RIGHT), (20, 26, "nothing")],
+            80: [(10, 11, RIGHT)],
+            444: beside,
+        }
+        visitors = {
+            port: SimpleNamespace(answers=told, right=RIGHT.__eq__)
+            for port, told in answers.items()
+        }
+        return [(port, got) for _, port, got in neighbour.missed(visitors)]
+
+    def test_a_question_without_an_answer_counts_unless_the_machine_answered_nobody(
+        self,
+    ):
+        self.assertEqual(self.missed([(20, 21, RIGHT)]), [(443, "nothing")])
+        self.assertEqual(self.missed([(5, 11, "nothing")]), [(443, "nothing")])
+        self.assertEqual(self.missed([(25, 31, "nothing")]), [])
+
+
 class AskUntilTold(unittest.TestCase):
     def lost(self, second, beside=RIGHT):
         """What it leaves in the file, and its exit, when the first question on 443 gets nothing for 6 seconds, 444
