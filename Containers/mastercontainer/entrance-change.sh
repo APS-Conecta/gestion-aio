@@ -22,12 +22,15 @@ case "${1:-}" in
       # it serves nobody, and entrance-watch.sh may be starting it again
       *) docker rm --force "$ENTRANCE" ;;
     esac ;;
-  settle) # fails when the new one does not serve within a minute: it goes, and the old one stays
+  settle)
+    # with a version before, fails when the new one does not serve within a minute: it goes, and the old one stays. AIO's
+    # start runs it also for a change that was cut before this; with no version before there is nothing to judge
+    [ -n "$(state "$BEFORE")" ] || exit 0
     for _ in $(seq 30); do
       [ "$(state "$ENTRANCE")" != "running healthy" ] || exit 0
       sleep 2
     done
-    [ -n "$(state "$BEFORE")" ] || exit 1
+    [ -n "$(state "$BEFORE")" ] || exit 0 # entrance-watch.sh removed it meanwhile, beside a new one that served
     docker stop "$ENTRANCE"
     docker rm --force "$ENTRANCE"
     docker rename "$BEFORE" "$ENTRANCE"

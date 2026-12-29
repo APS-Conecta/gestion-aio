@@ -252,6 +252,7 @@ readonly class DockerActionManager {
             $this->PullImage($container, $pullImage, $addToStreamingResponseBody);
             $new = $read(sprintf('images/%s/json', urlencode($this->BuildImageName($container))))['Id'];
             if ($read(sprintf('containers/%s/json', $container->identifier))['Image'] === $new) {
+                $this->SettleEntrance(); // its change may have been cut before this
                 return;
             }
         } catch (\Exception $e) { // no such image here: the one that runs goes on
@@ -269,6 +270,10 @@ readonly class DockerActionManager {
         } catch (\Exception $e) {
             error_log($e->getMessage());
         }
+        $this->SettleEntrance();
+    }
+
+    private function SettleEntrance(): void {
         exec('/entrance-change.sh settle', result_code: $code);
         if ($code !== 0) {
             error_log('The new version of the Entrance does not work: the one before goes on.');

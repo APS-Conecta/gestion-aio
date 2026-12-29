@@ -2041,11 +2041,11 @@ namespace AIO\Docker {
         self, asked="update", serves="running healthy", refuses=None, **containers
     ):
         """The containers once AIO did what is `asked`, by name, as (image, state, restart policy), with a Docker that
-        `refuses` one verb; what AIO printed and what Docker was asked stay in `said` and `calls`."""
+        `refuses` one verb; what AIO printed stays in `said`, and what Docker was asked and each `sleep` in `calls`."""
         folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
         for name, text in (
             ("docker", f"#!{sys.executable}{self.DOCKER}"),
-            ("sleep", "#!/bin/sh\n"),
+            ("sleep", '#!/bin/sh\nexec docker sleep "$@"\n'),
         ):
             (folder / name).write_text(text)
             (folder / name).chmod(0o755)
@@ -2090,7 +2090,33 @@ namespace AIO\Docker {
 
     def test_one_of_the_same_version_goes_on(self):
         self.assertEqual(self.after(entrance=self.NEW), {self.ENTRANCE: self.NEW})
-        self.assertEqual(self.calls, [])
+        self.assert_only_looked()
+
+    def assert_only_looked(self):
+        """Docker was asked no verb but `container`, and nobody waited."""
+        self.assertEqual({call.split()[0] for call in self.calls}, {"container"})
+
+    def test_a_change_that_was_cut_is_judged_at_the_next_start(self):
+        for state in ("running starting", "running unhealthy"):
+            for before in ("exited", "running healthy"):
+                with self.subTest(state, before=before):
+                    after = self.after(
+                        entrance=("new", state, "unless-stopped"),
+                        before=("old", before, "no"),
+                    )
+                    self.assertEqual(after, {self.ENTRANCE: self.OLD})
+
+    def test_a_change_that_was_cut_stands_when_the_new_version_serves(self):
+        before = ("old", "exited", "no")
+        self.assertEqual(
+            self.after(entrance=self.NEW, before=before),
+            {self.ENTRANCE: self.NEW, self.BEFORE: before},
+        )
+
+    def test_with_no_version_before_there_is_nothing_to_judge(self):
+        starting = ("new", "running starting", "unless-stopped")
+        self.assertEqual(self.after(entrance=starting), {self.ENTRANCE: starting})
+        self.assert_only_looked()
 
     def test_a_new_version_starts_beside_the_one_that_runs_which_docker_does_not_start_again(
         self,
@@ -2135,10 +2161,19 @@ namespace AIO\Docker {
         )
 
     def test_the_one_that_runs_goes_on_when_docker_refuses_a_step(self):
-        for refuses in ("pull", "rename", "create", "start"):
+        for refuses in ("pull", "update", "rename", "create", "start"):
             with self.subTest(refuses):
                 after = self.after(refuses=refuses, entrance=self.OLD)
                 self.assertEqual(after, {self.ENTRANCE: self.OLD})
+
+    def test_the_one_that_runs_goes_on_when_an_earlier_one_cannot_be_removed(self):
+        after = self.after(
+            refuses="rm", entrance=self.OLD, before=("older", "running unhealthy", "no")
+        )
+        self.assertEqual(
+            after, {self.ENTRANCE: self.OLD, self.BEFORE: ("older", "exited", "no")}
+        )
+        self.assertFalse([c for c in self.calls if c.startswith("create")])
 
     def test_the_version_before_an_earlier_change_ends_before_the_next_one(self):
         earlier = ("older", "running unhealthy", "no")

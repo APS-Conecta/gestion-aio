@@ -191,7 +191,7 @@ What came after the prototype was tried the same way with the product's own imag
 - HAProxy accepts 10,000 connections at once or more, up to 100,000, as a twentieth of the server's memory holds them:
   the limit is the other program's too.
 - A server whose network `nextcloud-aio` was made before the Entrance has a bridge of another name, so the suite's own
-  containers would be redirected there like any other's. There is none: no release without the Entrance is updated to one
-  with it (#694).
+  containers would be redirected there like any other's. #694 has to refuse the update of a release without the Entrance,
+  so that there is no such server.
 - `nft` stays behind its newest version in the image until no server runs Debian 12. A check with that system's own
   `nft`, beside the Entrance's table, stays in the clean-machine run.
