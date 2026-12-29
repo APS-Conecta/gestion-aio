@@ -2,11 +2,21 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """The other program of the server that has 443 or 80, which the Entrance shares with it (ADR 0010): what it answers has to
 be the same beside the Entrance. The installer's trial compares it (bootstrap/entrance_trial.py), and so does «Instalar»
-(steps/start.py)."""
+(steps/start.py).
+
+Run on the server itself, it prints a line for each of the two ports that another program has: the port and the name of
+who has it, none when the server does not tell. The end of «Instalar» and each night keep them
+(Containers/mastercontainer/release-before.sh, note_others)."""
 
 import contextlib
 import socket
 import ssl
+import subprocess
+import sys
+from pathlib import Path
+
+PROVISIONADOR = Path(__file__).resolve().parent
+INSTALLER = PROVISIONADOR.parent / "bootstrap/install.sh"
 
 
 def answers(address, connect=None):
@@ -34,3 +44,40 @@ def answers(address, connect=None):
                 line = asked.makefile("rb").readline(200)
         found[port] = (certificate, line)
     return found
+
+
+def past_the_entrance(place, timeout):
+    """A connection of the server's own that the Entrance leaves alone, by its mark (images/entrance/entrance.nft)."""
+    s = socket.socket()
+    try:
+        s.settimeout(timeout)
+        s.setsockopt(socket.SOL_SOCKET, socket.SO_MARK, 0x4152)
+        s.connect(place)
+    except OSError:
+        s.close()
+        raise
+    return s
+
+
+def holder(port):
+    """Who has that port, as the installer names it: by its own function."""
+    script = 'eval "$(sed -n "/^holder() {/,/^}/p" "$1")" && holder "$2"'
+    return subprocess.run(
+        ["bash", "-c", script, "bash", INSTALLER, str(port)],
+        stdout=subprocess.PIPE,
+        text=True,
+        timeout=60,
+        check=True,
+    ).stdout.strip()
+
+
+def main():
+    sys.path[:0] = [str(PROVISIONADOR)]
+    from page import lan_ip
+
+    for port in answers(lan_ip(), past_the_entrance):
+        print(port, holder(port))
+
+
+if __name__ == "__main__":
+    main()

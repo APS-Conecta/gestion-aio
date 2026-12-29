@@ -7,6 +7,7 @@ import json
 import os
 import re
 import subprocess
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -65,6 +66,15 @@ class Shares(unittest.TestCase):
 
     def test_the_server_that_starts_empty_runs_them_all(self):
         self.assertEqual(checks("empty-server"), checks())
+
+    def test_the_strict_server_runs_the_install_and_the_entrance_s_questions_alone(
+        self,
+    ):
+        """The merge group waits for its longest machine, and every other check has a machine already (#695)."""
+        self.assertEqual(
+            checks("strict-server"),
+            ["10-mastercontainer", "15-wizard", "install", "97-entrance"],
+        )
 
     def test_the_way_back_is_on_one_machine_after_the_loop_over_its_checks(self):
         _, rest = RUN.split('\nfor check in "${checks[@]}"; do\n')
@@ -146,6 +156,19 @@ checks=(checks/17-install.py checks/45-equipos.py)
                 share,
             )
 
+    def test_the_strict_server_s_install_has_the_time_that_the_uninstall_s_has(self):
+        [loop] = re.findall(
+            r'(?ms)^for check in "\$\{checks\[@\]\}"; do$.*?^done$', RUN
+        )
+        stubs = """check() { echo "$(basename "$1" .py) $within"; }
+restore="" SHARE="$1" within=25 failed=()
+checks=(uninstall/install.py checks/97-entrance.py)
+"""
+        run = bash(stubs + loop, "strict-server")
+        self.assertEqual(
+            run.stdout.splitlines(), ["install 60", "97-entrance 25"], run.stderr
+        )
+
     def test_the_machines_whose_checks_read_the_graphics_card_have_one(self):
         [card] = re.findall(r"(?m)^ *(\[\[ .*)\"\$MACHINE\" 'sudo mkdir /dev/dri", RUN)
         have = {
@@ -160,9 +183,31 @@ checks=(checks/17-install.py checks/45-equipos.py)
         }
         self.assertLessEqual(read, have)
         self.assertNotIn("acceptance", have)
+        self.assertEqual(
+            bash(f'restore="" SHARE="$1"\n{card}echo card', "strict-server").stdout,
+            "",
+            "Ubuntu's kernel may have made /dev/dri itself",
+        )
+
+    def test_the_program_that_holds_the_ports_is_a_container_on_the_strict_server_alone(
+        self,
+    ):
+        """Its name is what the installer says of it (10-mastercontainer)."""
+        [comes] = re.findall(r"(?ms)^beside_another_program\(\) \{.*?^\}$", RUN)
+        stubs = 'python3() { echo "$3 $BESIDE"; }; work=.\n'
+        for share in ("", *SHARES, "strict-server"):
+            run = bash(
+                f'{stubs}SHARE="$1"\n{comes}\nbeside_another_program; wait', share
+            )
+            self.assertEqual(run.returncode, 0, run.stderr)
+            self.assertEqual(
+                run.stdout.splitlines()[0],
+                "publish otro" if share == "strict-server" else "install Nginx",
+                share,
+            )
 
     def test_each_machine_claims_a_centre_of_its_own(self):
-        self.assertLessEqual(set(SHARES), set(centre.JOBS))
+        self.assertLessEqual({*SHARES, "strict-server"}, set(centre.JOBS))
 
     def test_another_share_is_refused(self):
         run = share_of("night")
@@ -238,3 +283,96 @@ class Uninstall(unittest.TestCase):
             self.run_on("debian"),
             "15-wizard install 70-talk taken-ports 70-talk earlier-disk cancel closed kept-after-reboot again",
         )
+
+
+class StandIn(unittest.TestCase):
+    """run.sh's as_a_release: a release's run that starts from a test build, for no release has the Entrance (#694)."""
+
+    IMAGE = "ghcr.io/aps-conecta/gestion-mastercontainer"
+
+    def as_a_release(self, tag):
+        """The server's bundle after it, and what was asked of Docker, on the runner and on the server alike."""
+        folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        installed, ours, tools = (folder / n for n in ("gestion", "ours", "bin"))
+        for made in (installed / "trusted-cacerts", ours, tools):
+            made.mkdir(parents=True)
+        (installed / "VERSION").write_text("v0.0.0-ci.7\n")
+        (installed / "images.lock").write_text(
+            f"{self.IMAGE}@sha256:{'a' * 64}\nother@sha256:{'b' * 64}\n"
+        )
+        (ours / "services.json").write_text("of the release under test")
+        if tag.startswith("v0.0.0-ci."):
+            (ours / "trusted-cacerts").mkdir()
+        for tool, does in (
+            ("sudo", 'exec "$@"'),
+            ("systemctl", ":"),
+            (
+                "docker",
+                f"""echo "$*" >> {folder}/asked
+case "$1 $2" in
+"build "*) cat >> {folder}/asked ;;
+"push "*) echo "ci: digest: sha256:{"c" * 64} size: 3" ;;
+"image inspect") echo sha256:old ;;
+esac""",
+            ),
+            (
+                "machine",
+                f'sh -c "$(sed "s|/opt/aps-conecta/gestion|{installed}|g" <<< "$1")"',
+            ),
+        ):
+            (tools / tool).write_text(f"#!/bin/bash\n{does}\n")
+            (tools / tool).chmod(0o755)
+        (installed / "bootstrap").mkdir()
+        (installed / "bootstrap/mastercontainer.sh").write_text(
+            f"echo start $1 >> {folder}/asked\n"
+        )
+        script = "\n".join(
+            re.search(rf"(?ms)^{name}\(\) {{.*?^}}$", RUN)[0]
+            for name in ("own_services", "pushed", "as_a_release")
+        )
+        [installed_master] = re.findall(r"(?m)^installed_master\(\) .*$", RUN)
+        subprocess.run(
+            [
+                "bash",
+                "-euo",
+                "pipefail",
+                "-c",
+                f"cd {folder}\n{installed_master}\n{script}\n"
+                f"bundle() {{ cd {ours} && tar -cz *; }}\nas_a_release v0.0.1".replace(
+                    "aps/acceptance/one-command.sh", "true"
+                ),
+            ],
+            env={
+                "PATH": f"{tools}:{os.environ['PATH']}",
+                "MACHINE": str(tools / "machine"),
+                "CONSOLE": "",
+                "TAG": tag,
+                "UPGRADE_CHANNEL": "run-only",
+                "master": self.IMAGE,
+            },
+            check=True,
+        )
+        return installed, (folder / "asked").read_text()
+
+    def test_the_test_build_s_server_becomes_one_of_a_release_before_every_other(self):
+        installed, asked = self.as_a_release("v1.5.0")
+        self.assertEqual((installed / "VERSION").read_text(), "v0.0.1\n")
+        self.assertEqual(
+            (installed / "images.lock").read_text(),
+            f"{self.IMAGE}@sha256:{'c' * 64}\nother@sha256:{'b' * 64}\n",
+        )
+        self.assertIn(
+            f"FROM {self.IMAGE}@sha256:{'a' * 64}\nLABEL org.opencontainers.image.version=v0.0.1\n",
+            asked,
+        )
+        # its container starts from that image, and only then does the test build's go
+        self.assertIn("start keep\nimage inspect", asked)
+        self.assertTrue(asked.endswith("image rm --force sha256:old\n"), asked)
+
+    def test_its_names_and_certificates_are_those_of_the_build_under_test(self):
+        for tag, trusted in (("v1.5.0", False), ("v0.0.0-ci.8", True)):
+            installed, _ = self.as_a_release(tag)
+            self.assertEqual(
+                (installed / "services.json").read_text(), "of the release under test"
+            )
+            self.assertEqual((installed / "trusted-cacerts").exists(), trusted, tag)

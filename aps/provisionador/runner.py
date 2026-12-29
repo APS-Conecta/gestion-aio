@@ -220,9 +220,7 @@ def run(state, context):
         install = s["install"]
         install["listo"] = green(install)
         if install["listo"]:
-            # A first install's first «Listo» alone: an earlier release logged it and left no record.
-            if all(line["text"] != LISTO for line in install.get("log", [])):
-                s.setdefault("sheet_pending", True)
+            s.setdefault("sheet_pending", True)  # a later run asks for it no more
             add_line(install, LISTO)
 
 

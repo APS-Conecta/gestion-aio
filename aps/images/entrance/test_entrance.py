@@ -4,7 +4,9 @@
 which card, when it lets 443 and 80 go, and what it leaves behind. The clean machine tries it with both."""
 
 import ipaddress
+import json
 import math
+import os
 import re
 import signal
 import sys
@@ -19,7 +21,7 @@ import entrance
 
 
 def link(name, kind=None, link_type="ether", master=None):
-    told = {"ifname": name, "link_type": link_type}
+    told = {"ifname": name, "link_type": link_type, "flags": ["UP", "LOWER_UP"]}
     if kind:
         told["linkinfo"] = {"info_kind": kind}
     return told | ({"master": master} if master else {})
@@ -95,6 +97,20 @@ class Visitors(unittest.TestCase):
             [(str(network), card) for _, network, card in found],
             [("0.0.0.0/0", "ens3"), ("fd77::/64", "ens3")],
         )
+
+    def test_a_card_that_hands_nobody_back_is_told_and_whether_there_is_no_other(self):
+        lan, wg0 = ("default", "ens3"), ("10.8.0.0/24", "wg0")
+        ppp = [link("lo", link_type="loopback"), link("ppp0", link_type="ppp")]
+        down = [link("ens3"), link("sit0", link_type="sit") | {"flags": ["NOARP"]}]
+        plain = [one for one in LINKS if one["ifname"] != "wg0"]
+        for links, found, told in (
+            (LINKS, ways(lan, wg0), "some"),
+            (ppp, ways(("default", "ppp0")), "all"),
+            (plain, ways(lan, ("172.18.0.0/16", "aps-suite")), ""),
+            (down, ways(lan), ""),
+        ):
+            with self.subTest(told=told, links=len(links)):
+                self.assertEqual(entrance.apart(links, found), told)
 
     def test_only_what_the_kernel_took_a_filter_for_is_brought(self):
         found = ways(("default", "ens3"), ("192.168.77.0/24", "ens4"))
@@ -323,6 +339,9 @@ class Drain(unittest.TestCase):
         self.assertEqual(self.ended(entrance.LAST, stopped=600), 608)
 
 
+EPOCH = 1_798_000_000  # the time of the day when a test of Loop begins
+
+
 class Loop(unittest.TestCase):
     """main() over a clock and a server of its own: `counts` is what the kernel's counters say as time goes by."""
 
@@ -331,7 +350,7 @@ class Loop(unittest.TestCase):
         self.addCleanup(folder.cleanup)
         self.now, self.calls, self.good, self.counts = 100.0, [], True, {}
         self.table, self.alive, self.until = True, True, 100
-        self.said, self.cleared = [], []
+        self.said, self.cleared, self.listening = [], [], []
         one = self.one = blank()
         one.stop, one.proxy = False, mock.Mock()
         one.proxy.poll.return_value = None
@@ -350,6 +369,9 @@ class Loop(unittest.TestCase):
             "Entrance": lambda name: one,
             "RUN": Path(folder.name),
             "BEAT": Path(folder.name) / "beat",
+            "HELD": Path(folder.name) / "held",
+            "STATE": Path(folder.name) / "state.json",
+            "listens": lambda port: port in self.listening,
             "say": lambda *words: self.said.append((round(self.now), " ".join(words))),
             "ok": lambda *command, text=None: self.done(command, text),
             "clear": lambda: self.calls.append("clear"),
@@ -363,7 +385,11 @@ class Loop(unittest.TestCase):
             patch = mock.patch.object(entrance, name, value)
             patch.start()
             self.addCleanup(patch.stop)
-        clock = mock.Mock(monotonic=lambda: self.now, sleep=self.sleep)
+        clock = mock.Mock(
+            monotonic=lambda: self.now,
+            sleep=self.sleep,
+            time=lambda: EPOCH + self.now - 100,
+        )
         patch = mock.patch.object(entrance, "time", clock)
         patch.start()
         self.addCleanup(patch.stop)
@@ -473,6 +499,104 @@ class Loop(unittest.TestCase):
         self.assertIn(
             "add element inet aps_entrance stopped4 { 192.0.2.66 }", self.calls
         )
+
+    # What the administrators hear of it: when it let the ports go, and for how many seconds
+
+    def heard(self):
+        if not entrance.STATE.exists():
+            return None
+        return json.loads(entrance.STATE.read_text()).get("stopped")
+
+    def assert_heard(self, after, seconds):
+        """That the ports were let go so many seconds after the test began, within a turn of the loop."""
+        at, told = self.heard()
+        self.assertAlmostEqual(at, EPOCH + after, delta=1)
+        self.assertAlmostEqual(told, seconds, delta=1)
+
+    def crashed(self, ago, port=24430, boot=None):
+        """An instance that had the ports until so many seconds ago, and was not told to stop."""
+        entrance.HELD.write_text(f"{boot or entrance.BOOT} {port}")
+        os.utime(entrance.HELD, (EPOCH - ago, EPOCH - ago))
+
+    def test_a_crash_is_heard_of_from_the_moment_it_last_had_the_ports(self):
+        self.until = 3
+        for ago, seconds in ((2, 2), (0.2, 1), (3600, 3600)):
+            with self.subTest(ago=ago):
+                self.now, self.one.stop = 100.0, False
+                self.crashed(ago)
+                entrance.main()
+                self.assertEqual(self.heard(), [int(EPOCH - ago), seconds])
+
+    def test_no_planned_end_is_heard_of(self):
+        """A stop, a new version that takes over from one that still answers, a restart of the server and a file that a
+        power cut left half written."""
+        self.until = 3
+        entrance.main()
+        self.assertFalse(entrance.HELD.exists())
+        for name, prepare in (
+            ("after a stop", lambda: None),
+            ("a new version", lambda: self.crashed(1, port=24436)),
+            ("another boot", lambda: self.crashed(90, boot="other")),
+            ("half written", lambda: entrance.HELD.write_text("")),
+        ):
+            with self.subTest(name):
+                self.now, self.one.stop = 100.0, False
+                self.listening = [24436]
+                prepare()
+                entrance.main()
+                self.assertIsNone(self.heard())
+
+    def test_one_that_another_took_over_leaves_the_others_note(self):
+        self.alive = False
+        entrance.main()
+        self.assertTrue(entrance.HELD.exists())
+
+    def test_ports_let_go_for_more_than_five_seconds_are_heard_of_and_a_moment_is_not(
+        self,
+    ):
+        for until, told in ((104, False), (112, True)):
+            with self.subTest(until=until):
+                self.now, self.one.stop, self.until = 100.0, False, 20
+
+                def passed(until=until):
+                    self.good = not 101 < self.now < until
+
+                self.passed = passed
+                entrance.main()
+                self.assertEqual(self.heard() is not None, told)
+        self.assert_heard(1, 11)
+
+    def test_one_that_was_frozen_knows_it_by_the_clock(self):
+        """The turn of the loop itself takes 0.3 seconds more."""
+        for frozen, told in ((4.6, False), (4.8, True), (60, True)):
+            with self.subTest(frozen=frozen):
+                self.now, self.one.stop, self.until = 100.0, False, 90
+                left = [frozen]
+
+                def passed(left=left):
+                    if self.now > 110 and left:
+                        self.now += left.pop()
+
+                self.passed = passed
+                entrance.main()
+                self.assertEqual(self.heard() is not None, told)
+        self.assert_heard(10, 60)
+
+    def test_one_told_to_stop_while_it_fails_is_heard_of_at_its_next_start(self):
+        self.until = 20
+        self.passed = lambda: setattr(self, "good", self.now < 105)
+        entrance.main()
+        self.assertTrue(entrance.HELD.exists())
+
+    def test_a_disk_that_takes_no_note_does_not_stop_it(self):
+        self.until = 3
+        with (
+            mock.patch.object(entrance, "HELD", Path("/proc/none/held")),
+            mock.patch.object(entrance, "STATE", Path("/proc/none/state.json")),
+        ):
+            entrance.keep(apart="some")
+            entrance.main()
+        self.assertEqual(self.calls[-1], "clear")
 
 
 if __name__ == "__main__":

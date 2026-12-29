@@ -629,12 +629,6 @@ echo json_encode($listed, JSON_THROW_ON_ERROR);
 """
 
 
-# Nextcloud's command line, in its container, with its input from a file: config:import reads its input without
-# waiting for it.
-OCC = """input=$(mktemp) && cat > "$input" && php /var/www/html/occ --no-ansi --no-interaction "$@" < "$input"
-status=$?; rm -f "$input"; exit $status"""
-
-
 # In the Nextcloud container, the account $1 named $2, unless it exists, with the first password on stdin, which occ
 # reads from its environment.
 ADD_USER = r"""
@@ -1101,13 +1095,12 @@ class Suite:
     def mastercontainer(self, *command, stdin="", timeout=120):
         return self.execute(MASTERCONTAINER, command, stdin, timeout=timeout)
 
-    def occ(self, *args, stdin="", timeout=120):
+    def occ(self, *args, timeout=120):
         """What Nextcloud's command line printed, within `timeout` seconds."""
         return self.execute(
             NEXTCLOUD,
-            ("sh", "-c", OCC, "sh", *args),
-            stdin,
-            OCC_FAILED.format(" ".join(args)),
+            ("php", "/var/www/html/occ", "--no-ansi", "--no-interaction", *args),
+            failed=OCC_FAILED.format(" ".join(args)),
             timeout=timeout,
         )
 
@@ -2167,6 +2160,11 @@ class Suite:
         """What another program answers on 443 and 80 at the server's inside address, by port."""
         return others.answers(address)
 
+    def note_others(self):
+        """The mastercontainer keeps who else has 443 and 80, as it does each night, for «Administración de la suite»."""
+        note = "source /release-before.sh && note_others"
+        host("docker", "exec", MASTERCONTAINER, "bash", "-c", note, failed=SUITE_DOWN)
+
     def close_entrance(self):
         """The Entrance leaves 443 and 80 to the program that has them, until the next start of the suite."""
         host("docker", "stop", ENTRANCE, failed=NOT_STARTED)
@@ -2204,6 +2202,7 @@ class FakeSuite:
         # (Nextcloud's container), "steps" (Nextcloud's pending steps of the Suite app) and "site" (IntraVox's site command).
         self.down = set()
         self.others = {}  # what another program answers on 443 and 80, by port
+        self.noted = 0  # the times that who else has them was noted
         self.disturbed = None  # what it answers instead while the Entrance runs
         self.failed_steps = []  # the suite app's sentence for each of its steps that fails
         self.failed_now = []  # its sentences for the apps and the site command that failed in its last run
@@ -2397,6 +2396,9 @@ class FakeSuite:
         """What the other program answers, by port; `disturbed` instead while the Entrance runs."""
         runs = self.states.get(ENTRANCE, ("", ""))[1] in ("starting", "running")
         return self.disturbed if runs and self.disturbed is not None else self.others
+
+    def note_others(self):
+        self.noted += 1
 
     def close_entrance(self):
         self.states[ENTRANCE] = (self.states[ENTRANCE][0], "stopped")
@@ -2699,7 +2701,7 @@ class FakeSuite:
             for id_, (name, state) in self.states.items()
         ]
 
-    def occ(self, *args, stdin="", timeout=120):
+    def occ(self, *args, timeout=120):
         """Nextcloud's command line for the commands the install steps run: settings in, settings out, apps on, the
         teams' groups and folders, and the people's accounts."""
         self._outage_guard("nextcloud")

@@ -273,12 +273,11 @@ def rows(data):
     return found
 
 
-def read(rows, declared, centre_type, retired=(), one_holder=True):
+def read(rows, declared, centre_type, retired=()):
     """The people the spreadsheet's rows load, each with its username, display name, email, the group id of its cargo
     (None when blank), its Team group id (None when blank) and whether it is the first administrator, and its errors in
     Spanish: nobody while it has one. A grey row as the download gives it is skipped, wherever it is. No spreadsheet
-    (None) loads nobody. `retired` holds the usernames retired with «Retirar»; `one_holder` is False for a spreadsheet
-    of a release whose uploads let a person take a cargo account's cargo, who keeps it."""
+    (None) loads nobody. `retired` holds the usernames retired with «Retirar»."""
     if rows is None:
         return [], []
     if (
@@ -303,7 +302,7 @@ def read(rows, declared, centre_type, retired=(), one_holder=True):
     grey = [[fold(cell) for cell in row] for row in grey_rows(centre_type, declared)]
     held = {
         role: [account for account in accounts if account["cargo"] == role]
-        for role in (teams.HELD if one_holder else ())
+        for role in teams.HELD
     }
     # a cargo only a cargo account holds has its own error
     apart = teams.DIRECTORATE.keys() - held.keys()

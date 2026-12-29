@@ -56,9 +56,8 @@ NEXTCLOUD = "sudo docker exec --interactive --user www-data nextcloud-aio-nextcl
 HOME_APP = "intravox"  # IntraVox, whose «Inicio» every login lands on
 PROVISIONADOR_DATA = "/var/lib/aps-conecta/provisionador"  # on the machine: the Provisionador's state and its files
 STORED = "Antes de retirarse.txt"  # 17-install has the retired person store it first, the username as its text
-# The people 17-install uploads on «Equipos», each with a cargo and some in a sector or
-# unidad, and 18-upgrade uploads again where the upgraded wizard rejects the spreadsheet the previous release kept;
-# 47-people checks them but the one retired.
+# The people 17-install uploads on «Equipos», each with a cargo and some in a sector or unidad; 47-people checks them but
+# the one retired.
 PEOPLE = (
     (
         "ana.rojas",
@@ -578,6 +577,22 @@ def log_in(page, suite, user, password):
     page.fill("#password", password)
     page.click("[data-login-form-submit]")
     page.wait_for_url(lambda url: "/login" not in url, timeout=60_000)
+
+
+def entrance_told():
+    """What «Administración de la suite» says of the Entrance, as its page asks for it: who shares the ports, and a
+    failure since the administrator's last visit, which this one is."""
+    code, text = as_person(
+        "admin",
+        aio_config()["secrets"]["NEXTCLOUD_PASSWORD"],
+        "GET",
+        f"https://{suite_name()}/ocs/v2.php/apps/aps_suite/api/v1/entrance?format=json",
+        headers={"OCS-APIRequest": "true"},
+    )
+    if code != 200:
+        sys.exit(f"«Administración de la suite» on the Entrance: HTTP {code}")
+    told = json.loads(text)["ocs"]["data"]
+    return told["shares"], told["stopped"]
 
 
 def signed_in(browser, suite, user, password):

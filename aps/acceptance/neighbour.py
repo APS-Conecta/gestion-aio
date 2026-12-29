@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 # SPDX-FileCopyrightText: 2026 APS Conecta
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""The other program of the machine: a web server, Debian's own Nginx, that holds 443 and 80, and visitors of the runner
-who ask for it and for the suite. It answers each question with `otro` and the visitor's address, on 444 too, where the
+"""The other program of the machine: a web server, Debian's own Nginx or a container's, that holds 443 and 80, and visitors
+of the runner who ask for it and for the suite. It answers each question with `otro` and the visitor's address, on 444 too, where the
 Entrance never is: a question that 443 or 80 left unanswered while 444 answered is the Entrance's fault, and one that
 none answered came while the machine was off.
-Usage: neighbour.py install | neighbour.py ask <file> | neighbour.py during <command> [<its arguments>]
+Usage: neighbour.py install | publish | ask <file> | during <command> [<its arguments>]
+`install` brings Nginx to the machine, and `publish` Docker, the container and a firewall that lets only SSH in.
 `ask` asks on both ports without pause until it is told to stop (SIGTERM), leaves in the file each question that got no
 right answer while 444 gave one, and fails when there is any. `during` runs the command while a visitor downloads a long
 file and others ask on both ports five times a second, and fails when the command does, when the file does not arrive whole
@@ -30,6 +31,7 @@ import command
 ADDRESS = os.environ.get("ADDRESS", "192.168.77.10")
 VISITOR = "192.168.77.1"  # the runner's address on the shared network
 NAME = "otro.example"
+NGINX = "nginx:1.29-alpine@sha256:5616878291a2eed594aee8db4dade5878cf7edcb475e59193904b198d9b830de"
 LONG = 2 << 30  # bytes of the long file
 SITE = f"""server {{
   listen 80; listen [::]:80; listen 443 ssl; listen [::]:443 ssl; listen 444 ssl;
@@ -39,19 +41,49 @@ SITE = f"""server {{
   location = /largo {{ root /srv; send_timeout 1h; }}
 }}"""
 
+CONF = "/etc/nginx/conf.d/otro.conf"
+DOCKER = (  # from Docker's own packages
+    ". /etc/os-release && sudo install -m 0755 -d /etc/apt/keyrings "
+    '&& sudo curl -fsSL --retry 5 -o /etc/apt/keyrings/docker.asc "https://download.docker.com/linux/$ID/gpg" '
+    '&& echo "deb [signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/$ID $VERSION_CODENAME stable" '
+    "| sudo tee /etc/apt/sources.list.d/docker.list > /dev/null "
+    "&& sudo apt-get -qq update && sudo DEBIAN_FRONTEND=noninteractive apt-get -qq install -y docker-ce > /dev/null"
+)
 
-def install():
+
+def web_server(comes, starts):
+    """The web server's site, between the commands that bring its program and those that start it."""
     code, out = command.run(
-        "sudo apt-get -qq update && sudo DEBIAN_FRONTEND=noninteractive apt-get -qq install -y nginx > /dev/null "
-        "&& sudo rm -f /etc/nginx/sites-enabled/default "
+        f"{comes} "
         "&& sudo openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 30 "
         f"-subj /CN={NAME} -keyout /srv/otro.key -out /srv/otro.pem 2> /dev/null "
         f"&& sudo truncate -s {LONG} /srv/largo "
-        "&& sudo tee /etc/nginx/conf.d/otro.conf > /dev/null && sudo systemctl restart nginx",
+        f"&& sudo tee {CONF} > /dev/null && {starts}",
         SITE,
     )
     if code:
         sys.exit(f"the machine did not get its web server: {out}")
+
+
+def install():
+    web_server(
+        "sudo apt-get -qq update && sudo DEBIAN_FRONTEND=noninteractive apt-get -qq install -y nginx > /dev/null "
+        "&& sudo rm -f /etc/nginx/sites-enabled/default",
+        "sudo systemctl restart nginx",
+    )
+
+
+def publish():
+    """The container has the site, its log and its answers at the places of `install`'s. Its network has IPv6 too, so it sees
+    each visitor's own address. What Docker publishes passes by `ufw`."""
+    web_server(
+        f"{DOCKER} && sudo mkdir -p {Path(CONF).parent} /var/log/nginx",
+        f"for wait in 20 60 0; do sudo docker pull --quiet {NGINX} && break; sleep $wait; done "
+        "&& sudo docker network create --ipv6 otro "
+        "&& sudo docker run --detach --name otro --restart always --network otro -p 80:80 -p 443:443 -p 444:444 "
+        f"-v /srv:/srv:ro -v {CONF}:/etc/nginx/conf.d/default.conf:ro -v /var/log/nginx:/var/log/nginx {NGINX} "
+        "&& sudo apt-get -qq install -y ufw > /dev/null && sudo ufw allow 22/tcp && sudo ufw --force enable",
+    )
 
 
 def connected(name, port=443, server=ADDRESS, source=None, timeout=6, plain=False):
@@ -75,7 +107,8 @@ def asked(
     name, the visitor gives none."""
     try:
         with connected(name, port, server, source, timeout, plain) as s:
-            return answer(s, name or server, path)
+            itself = f"[{server}]" if ":" in server else server  # as RFC 3986 writes it
+            return answer(s, name or itself, path)
     except OSError as error:
         return f"nothing ({type(error).__name__})"
 
@@ -221,6 +254,8 @@ def ask_until_told(file):
 if __name__ == "__main__":
     if sys.argv[1] == "install":
         install()
+    elif sys.argv[1] == "publish":
+        publish()
     elif sys.argv[1] == "during":
         during(sys.argv[2:])
     else:

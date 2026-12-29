@@ -1570,6 +1570,8 @@ namespace AIO\Data {
 namespace AIO\Controller {
     // what the night wrote beside AIO's configuration, by file name
     function file(string $path, int $flags = 0): array|false { return \Docker::$case['files'][basename($path)] ?? false; }
+    // what the Entrance wrote in its volume
+    function shell_exec(string $command): ?string { return \Docker::$case['entrance'] ?? null; }
 }
 namespace GuzzleHttp { class Client { public function __construct(array $options) {} } }
 namespace {
@@ -1659,7 +1661,7 @@ class AioStart(unittest.TestCase):
             $controller->PullAllContainerImages();
             exit;
         }
-        if (in_array(Docker::$case['asked'], ['address_fault', 'containers', 'night'], true)) {
+        if (in_array(Docker::$case['asked'], ['address_fault', 'containers', 'night', 'entrance'], true)) {
             $config->aioToken = 'token';
             $suite = new AIO\Controller\ApsSuiteController(new AIO\Auth\AuthManager($config), $config, Docker::$aio, $definitions, new AIO\Data\ApsComponents($config));
             echo json_encode($suite->ReadSettings('token')[Docker::$case['asked']]), "\n";
@@ -1697,13 +1699,14 @@ class AioStart(unittest.TestCase):
         restarting=(),
         silent=False,
         files=None,
+        entrance=None,
     ):
         """What AIO's start of the suite stops and starts, in order, beside the `running` containers, with no image of
         `refused`; with `then`, a second start follows beside those containers, and last comes whether what Nextcloud
         holds signs in to AIO; `stops` runs no more once the database starts. Or, as `asked`, the images AIO downloads
         early (`pull`), or the answer its settings route gives under that name: the `address_fault` with this `claim` and
         container's `log`, whether the `containers` run, some of them `restarting` or with Docker `silent`, or the `night`
-        with these `files` of its own."""
+        with these `files` of its own, or the `entrance` with these and what it wrote."""
         case = json.dumps(
             {
                 "running": running,
@@ -1716,6 +1719,7 @@ class AioStart(unittest.TestCase):
                 "restarting": restarting,
                 "silent": silent,
                 "files": files,
+                "entrance": entrance,
                 "last": "",
                 "ended": -1,
             }
@@ -1825,6 +1829,31 @@ class AioStart(unittest.TestCase):
                 [told] = self.started(files=files, asked="night")
                 night = night and dict(zip(("ended", "update"), night, strict=True))
                 self.assertEqual(night, json.loads(told))
+
+    def test_aio_tells_the_suite_app_who_shares_the_ports_and_when_the_entrance_let_them_go(
+        self,
+    ):
+        shares = "Este servidor comparte sus puertos con {}.".format
+        some = " Quien entra por una VPN o una línea PPP llega al otro programa, no a la suite."
+        everybody = " Todos entran por una VPN o una línea PPP, así que llegan al otro programa y nadie puede abrir la suite."
+        for others, wrote, told in (
+            (None, None, (None, False, None)),
+            (["443 Nginx", "80 Nginx"], "", (shares("Nginx"), False, None)),
+            (["443 Nginx", "80 web-1"], "no", (shares("Nginx y web-1"), False, None)),
+            (["443 ", "80 "], '{"apart": ""}', (shares("otro programa"), False, None)),
+            (["443 web-1"], '{"apart": "some"}', (shares("web-1") + some, True, None)),
+            (["443 Nginx"], '{"apart": "all"}', (shares("Nginx") + everybody, True, None)),
+            (["80 Nginx"], '{"apart": "all"}', (shares("Nginx"), False, None)),
+            (None, '{"apart": "some"}', (None, False, None)),
+            (None, '{"stopped": [1798000000, 12]}', (None, False, {"at": 1798000000, "seconds": 12})),
+            (None, '{"stopped": ["soon"]}', (None, False, None)),
+        ):  # fmt: skip
+            with self.subTest(others=others, wrote=wrote):
+                [read] = self.started(
+                    files={"others": others}, entrance=wrote, asked="entrance"
+                )
+                told = dict(zip(("shares", "apart", "stopped"), told, strict=True))
+                self.assertEqual(json.loads(read), told)
 
     def test_the_address_container_holds_the_credential_caddy_holds(self):
         text = (REPO / "community-containers/caddy/caddy.json").read_text()
@@ -3028,7 +3057,7 @@ class ReleaseWorkflowGate(unittest.TestCase):
     WORKFLOW = REPO / ".github" / "workflows" / "aps-release.yml"
     BUILDER = REPO / "aps" / "release" / "build-image.sh"
     PUBLISH = (
-        "needs: [images, release, bootstrap, host-checks, speech, reader, entrance, acceptance, acceptance-uninstall, acceptance-upgrade]\n"
+        "needs: [images, release, bootstrap, host-checks, speech, reader, entrance, acceptance, acceptance-strict, acceptance-uninstall, acceptance-upgrade]\n"
         "    if: inputs.version != ''\n"
     )
 
@@ -3131,7 +3160,11 @@ class ReleaseWorkflowGate(unittest.TestCase):
             self.assertEqual(re.findall(said, out), early)
 
     def test_latest_before_the_acceptance_run_passed_fails_naming_it(self):
-        for check in ("acceptance-uninstall", "acceptance-upgrade"):
+        for check in (
+            "acceptance-strict",
+            "acceptance-uninstall",
+            "acceptance-upgrade",
+        ):
             with self.subTest(check):
                 code, out = self.gate(
                     self.PUBLISH, self.PUBLISH.replace(f", {check}", "")
@@ -3146,7 +3179,7 @@ class ReleaseWorkflowGate(unittest.TestCase):
         "needs: # the checks of the candidate\n"
         "      - images\n      - release\n      - bootstrap # on a fresh runner\n      - host-checks\n      - speech\n      - reader\n      - entrance\n"
         "      # the clean machine's own\n"
-        "      - acceptance\n      - acceptance-uninstall\n      - acceptance-upgrade\n"
+        "      - acceptance\n      - acceptance-strict\n      - acceptance-uninstall\n      - acceptance-upgrade\n"
         "    if: inputs.version != ''\n"
     )
 
@@ -3441,7 +3474,7 @@ class ReleaseWorkflowGate(unittest.TestCase):
         self.assertEqual(uninstall["if"], "", "a release's candidate too (#658)")
 
     EVERY_CHECK_NEEDS = (
-        "    needs: [bootstrap, host-checks, speech, reader, entrance, certificate, acceptance, acceptance-restore, acceptance-restore-older, acceptance-uninstall]\n"
+        "    needs: [bootstrap, host-checks, speech, reader, entrance, certificate, acceptance, acceptance-strict, acceptance-restore, acceptance-restore-older, acceptance-uninstall]\n"
         "    if: inputs.version == ''\n"
     )
     MOVE_CI = "  move-ci:\n"
@@ -3474,6 +3507,30 @@ class ReleaseWorkflowGate(unittest.TestCase):
                 job["text"],
             )
 
+    def test_the_suite_is_installed_on_the_strict_server_when_the_entrance_changed(
+        self,
+    ):
+        """By the one rule of aps/gates/passed.py. A build that does not install it there says so in the job's name, and
+        the job passes with no machine and no turn: a skipped one would skip every-check with it (#695)."""
+        gate = runpy.run_path(str(GATES / "release.py"))
+        job = gate["jobs"](gate["read"](self.WORKFLOW))["acceptance-strict"]
+        changed = "needs.already-passed.outputs.entrance"
+        self.assertEqual(job["needs"], ["already-passed", "images", "release"])
+        self.assertEqual(job["if"], "", "a release's candidate too")
+        for line in (
+            f"    name: Clean-machine acceptance of the strict-server${{{{ {changed} != 'true' && ' (the Entrance did not change, not tried)' || '' }}}}\n",
+            f"      tag: ${{{{ {changed} == 'true' && needs.images.outputs.tag || '' }}}}\n",
+            "      share: strict-server\n",
+        ):
+            self.assertIn(line, job["text"])
+        machine = gate["jobs"](
+            gate["read"](self.WORKFLOW.with_name("aps-acceptance.yml"))
+        )
+        self.assertEqual(machine["clean-machine"]["if"], "inputs.tag != ''")
+        self.assertEqual(
+            machine["turn"]["if"], "", "one job of the workflow always ends green"
+        )
+
     MOVE_CI_NEEDS = (
         "    needs: [images, every-check]\n    if: github.event_name == 'schedule'\n"
     )
@@ -3497,6 +3554,7 @@ class ReleaseWorkflowGate(unittest.TestCase):
         """A later nightly run tests nothing on its word, and move-ci moves the channel (#698)."""
         for check in (
             "entrance",
+            "acceptance-strict",
             "acceptance-restore",
             "acceptance-restore-older",
             "acceptance-uninstall",
@@ -3603,6 +3661,7 @@ esac
     def test_a_check_of_the_nightly_build_that_passes_when_it_fails_fails(self):
         for check in (
             "certificate",
+            "acceptance-strict",
             "acceptance-restore",
             "acceptance-restore-older",
             "acceptance-uninstall",
@@ -3665,9 +3724,8 @@ esac
         self.assertEqual(code, 0, out)
 
 
-class AlreadyPassed(unittest.TestCase):
-    """aps/gates/passed.py: the nightly run tests nothing on a tree whose build passed every check in the last seven days
-    (#698), and tests on any doubt. GitHub's answers are fakes."""
+class RunsOnGitHub(unittest.TestCase):
+    """A script that asks GitHub for the runs of the release workflow. GitHub's answers are fakes."""
 
     RUNS = "actions/workflows/aps-release.yml/runs"
     EVERY = "Every check of a test build passed"
@@ -3703,8 +3761,8 @@ class AlreadyPassed(unittest.TestCase):
     def job(self, conclusion, name=EVERY):
         return {"name": name, "conclusion": conclusion}
 
-    def passed(self, event="schedule"):
-        """What the step gives the workflow, and what it says."""
+    def asks(self, *command, **env):
+        """What the script of aps/gates gives the workflow, and its result."""
         gh = """#!/usr/bin/env python3
 import json, sys
 answers = json.loads(ANSWERS)
@@ -3718,20 +3776,96 @@ print(answer if isinstance(answer, str) else json.dumps([answer]))
             write(Path(tools), {"gh": gh, "output": ""})
             Path(tools, "gh").chmod(0o755)
             r = subprocess.run(
-                [sys.executable, "-I", str(GATES / "passed.py")],
+                [sys.executable, "-I", str(GATES / command[0]), *command[1:]],
                 cwd=self.repo.path,
                 env={
                     "PATH": f"{tools}:{os.environ['PATH']}",
-                    "GITHUB_EVENT_NAME": event,
                     "GITHUB_REPOSITORY": "o/r",
                     "GITHUB_OUTPUT": f"{tools}/output",
+                    **env,
                 },
                 capture_output=True,
                 check=False,
                 text=True,
             )
-            self.assertEqual(r.returncode, 0, r.stderr)
-            return Path(tools, "output").read_text(encoding="utf-8"), r.stdout
+            return Path(tools, "output").read_text(encoding="utf-8"), r
+
+
+class EarlierBuild(RunsOnGitHub):
+    """aps/gates/earlier.py: the build that a release updates, and the one whose backup a test build restores. Neither
+    is a release without the Entrance; until one has it, a test build that passed every check is."""
+
+    ENTRANCE = "aps/images/entrance/Dockerfile"
+
+    def build(self, *tags, entrance=True):
+        """A commit with those tags, its tree with or without the Entrance."""
+        self.repo.write({"n.txt": tags[0]})
+        if entrance:
+            self.repo.write({self.ENTRANCE: "FROM scratch\n"})
+        self.repo.commit()
+        for tag in tags:
+            git(self.repo.path, "tag", tag)
+
+    def releases(self, latest, *others):
+        """GitHub's releases: a draft and a candidate too, and in an order of its own."""
+        self.answers["releases/latest"] = {"tag_name": latest}
+        self.answers["releases"] = [
+            {"tag_name": tag, "draft": tag == "v9.0.0", "prerelease": tag == "v8.0.0"}
+            for tag in ("v9.0.0", *others, "v8.0.0", latest)
+        ]
+
+    def earlier(self, whose):
+        output, r = self.asks("earlier.py", whose)
+        return output or (r.returncode, r.stderr.strip())
+
+    def test_a_release_updates_latest_and_a_test_build_restores_the_one_before(self):
+        self.build("v1.9.0", "v1.10.0", "v1.11.0", "v8.0.0", "v9.0.0")
+        self.releases("v1.11.0", "v1.9.0", "v1.10.0")
+        self.assertEqual(self.earlier("previous"), "previous=v1.11.0\n")
+        self.assertEqual(self.earlier("older"), "older=v1.10.0\n")
+
+    def test_the_first_release_with_the_entrance_is_both(self):
+        self.build("v1.4.0", "v1.3.0", entrance=False)
+        self.build("v1.5.0")
+        self.releases("v1.5.0", "v1.3.0", "v1.4.0")
+        self.assertEqual(self.earlier("previous"), "previous=v1.5.0\n")
+        self.assertEqual(self.earlier("older"), "older=v1.5.0\n")
+
+    def test_with_no_such_release_the_newest_test_build_that_passed_is_both(self):
+        self.build("v1.4.0", "v1.3.0", "v0.0.0-ci.6", entrance=False)
+        self.build("v0.0.0-ci.7", "v0.0.0-ci.8")
+        self.releases("v1.4.0", "v1.3.0")
+        self.assertEqual(self.earlier("previous"), "previous=v0.0.0-ci.8\n")
+        self.answers["actions/runs/108/jobs"] = {"jobs": [self.job("failure")]}
+        # a build that passed long ago counts, or a week of red builds would leave none that can pass
+        self.answers[self.RUNS] = {
+            "workflow_runs": [self.run_of(8), self.run_of(7, days=30)]
+        }
+        self.assertEqual(self.earlier("older"), "older=v0.0.0-ci.7\n")
+
+    def test_with_none_the_run_fails(self):
+        self.build("v1.4.0", "v0.0.0-ci.7", "v0.0.0-ci.8", entrance=False)
+        self.releases("v1.4.0")
+        code, said = self.earlier("previous")
+        self.assertEqual(code, 1)
+        self.assertIn("no release and no test build", said)
+
+    def test_with_no_answer_from_github_the_run_fails(self):
+        self.build("v1.5.0")
+        self.releases("v1.5.0")
+        del self.answers["releases/latest"]
+        self.assertNotEqual(self.earlier("previous")[0], 0)
+
+
+class AlreadyPassed(RunsOnGitHub):
+    """aps/gates/passed.py: the nightly run tests nothing on a tree whose build passed every check in the last seven days
+    (#698), and tests on any doubt."""
+
+    def passed(self, event="schedule"):
+        """What the step gives the workflow, and what it says."""
+        output, r = self.asks("passed.py", GITHUB_EVENT_NAME=event)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return output, r.stdout
 
     def test_a_tree_that_passed_is_not_tested_and_the_run_is_named(self):
         output, said = self.passed()
@@ -3784,6 +3918,7 @@ print(answer if isinstance(answer, str) else json.dumps([answer]))
             ("aps/images/entrance/entrance.nft", "true"),
             ("aps/acceptance/entrance/points.py", "true"),
             ("aps/acceptance/neighbour.py", "true"),
+            ("aps/acceptance/checks/97-entrance.py", "true"),
             ("aps/bootstrap/entrance_trial.py", "true"),
             ("Containers/mastercontainer/entrance-change.sh", "true"),
             ("aps/images/caddy/Dockerfile", "false"),
@@ -4257,8 +4392,8 @@ class CiQueueGate(unittest.TestCase):
     proof and the acceptance run — take the CI queue's turn before the deploy and give it back, always, once
     the run's name is released, instead of waiting in a GitHub concurrency group, which keeps one pending job
     per group and lets a newer waiter cancel the older one (#181). A test build alone queues; a release's
-    claims keep one-at-a-time groups of their own, one for the acceptance and its upgrade and one for each uninstall
-    (#658)."""
+    claims keep one-at-a-time groups of their own, one for the acceptance and its upgrade, one for each uninstall
+    (#658) and one for the strict server (#695)."""
 
     def gate(self, edits=None, script=True):
         """The gate's exit code and output on the committed workflows, with each file's (old, new) applied."""
@@ -4299,8 +4434,8 @@ class CiQueueGate(unittest.TestCase):
         """Some of its jobs would wait for others of the same run (#698)."""
         release = ".github/workflows/aps-release.yml"
         for edits, jobs, turns in (
-            ({self.NAMES: [("const TURNS = 11", "const TURNS = 10")]}, 11, 10),
-            ({release: [('"empty-server"]', '"empty-server", "crashes"]')]}, 12, 11),
+            ({self.NAMES: [("const TURNS = 12", "const TURNS = 11")]}, 12, 11),
+            ({release: [('"empty-server"]', '"empty-server", "crashes"]')]}, 13, 12),
             (
                 {
                     release: [
@@ -4310,8 +4445,8 @@ class CiQueueGate(unittest.TestCase):
                         )
                     ]
                 },
+                13,
                 12,
-                11,
             ),
         ):
             with self.subTest(edits=edits):
@@ -4488,9 +4623,8 @@ case "$3" in 1) false ;; 4) echo '{"error":"4 holds no name"}'; false ;; esac
                     if "queue.sh take" in step
                 ]
                 calls = "uses: ./.github/workflows/aps-acceptance.yml" in parts["text"]
-                looks = (
-                    "aps/gates/passed.py" in parts["text"]
-                )  # for the run that passed
+                # for the runs that passed
+                looks = re.search(r"aps/gates/(passed|earlier)\.py", parts["text"])
                 self.assertEqual(
                     re.findall(r"(?m)^      actions: (\w+)", parts["text"]),
                     ["read"] if takes or calls or looks else [],
@@ -4602,11 +4736,13 @@ case "$3" in 1) false ;; 4) echo '{"error":"4 holds no name"}'; false ;; esac
             out,
         )
 
-    def test_each_uninstall_of_a_release_waits_in_a_group_of_its_own(self):
-        """GitHub keeps one waiting job for each group and cancels the one before it: a release's jobs are five."""
+    def test_each_uninstall_of_a_release_and_its_strict_server_wait_in_a_group_of_their_own(
+        self,
+    ):
+        """GitHub keeps one waiting job for each group and cancels the one before it: a release's jobs are six."""
         workflow = REPO / ".github" / "workflows" / "aps-acceptance.yml"
         self.assertIn(
-            "|| inputs.uninstall && format('aps-acceptance-production-name-{0}', inputs.uninstall) || 'aps-acceptance-production-name' }}\n",
+            "|| (inputs.uninstall || inputs.share) && format('aps-acceptance-production-name-{0}', inputs.uninstall || inputs.share) || 'aps-acceptance-production-name' }}\n",
             workflow.read_text(encoding="utf-8"),
         )
 
@@ -4777,9 +4913,9 @@ class TestEstablishmentsGate(unittest.TestCase):
             .read_text(encoding="utf-8")
             .splitlines(keepends=True)
         )
-        code, out = self.gate(cuts="".join(lines[:6]))
+        code, out = self.gate(cuts="".join(lines[:7]))
         self.assertEqual(code, 1, out)
-        self.assertIn("the register's cut establishments are 5, fewer than the 6", out)
+        self.assertIn("the register's cut establishments are 6, fewer than the 7", out)
 
     def test_two_installations_with_one_cut_establishment_fail(self):
         """They would spend two certificates of one name's budget in each cut."""
@@ -4787,7 +4923,7 @@ class TestEstablishmentsGate(unittest.TestCase):
         self.assertEqual(code, 1, out)
         self.assertIn("gives two of a release's installations one row", out)
 
-    def claimed(self, uninstall="", previous="", refuses=""):
+    def claimed(self, uninstall="", previous="", share="", refuses=""):
         """What the committed claim step claims, in order, for one job of a release: its shell run over the committed
         register, with a name service that refuses the code `refuses`. Then its exit code, the codes it names to the
         step that releases them, and each claim's file with its mode."""
@@ -4821,6 +4957,7 @@ class TestEstablishmentsGate(unittest.TestCase):
                     "GITHUB_OUTPUT": f"{tree}/output",
                     "UNINSTALL": uninstall,
                     "PREVIOUS": previous,
+                    "SHARE": share,
                     "REFUSES": refuses,
                 },
                 capture_output=True,
@@ -4845,10 +4982,11 @@ class TestEstablishmentsGate(unittest.TestCase):
         every = []
         for job, number in (
             ({}, 1),
-            ({"previous": "v1.4.0"}, 1),
+            ({"previous": "v1.5.0"}, 1),
             ({"uninstall": "debian"}, 1),
             ({"uninstall": "ubuntu"}, 2),  # it installs the suite again
             ({"uninstall": "restore"}, 1),  # the same centre comes back
+            ({"share": "strict-server"}, 1),
         ):
             with self.subTest(job):
                 codes, status, output, files = self.claimed(**job)
@@ -4905,10 +5043,8 @@ class TestEstablishmentsGate(unittest.TestCase):
                         (
                             '          if [ -n "$PREVIOUS" ]; then\n'
                             '            git fetch --quiet --depth 1 origin "refs/tags/$PREVIOUS:refs/tags/$PREVIOUS"\n'
-                            '            mapfile -t codes < <(git show "$PREVIOUS":aps/deis/establecimientos-corte.csv 2>/dev/null | tail -n +2 | cut -d, -f1)\n'
-                            '            if [ "${#codes[@]}" -eq 0 ]; then\n'
-                            '              mapfile -t codes < <(git show "$PREVIOUS":aps/deis/establecimientos-prueba.csv | tail -n +2 | cut -d, -f1)\n'
-                            "            fi\n"
+                            '            mapfile -t codes < <(git show "$PREVIOUS":aps/deis/establecimientos-corte.csv | tail -n +2 | cut -d, -f1)\n'
+                            '            [ "${#codes[@]}" -gt 0 ] || { echo "::error::The register of $PREVIOUS has no cut establishment."; exit 1; }\n'
                             "            rows=(0) # an upgrade path claims what the previous release's own register resolves\n"
                             "          fi\n"
                         ),
@@ -4939,13 +5075,12 @@ class TestEstablishmentsGate(unittest.TestCase):
         )
 
     def test_the_upgrade_path_no_longer_resolving_the_previous_register_fails(self):
-        """The upgrade path claims what the previous release's own register resolves — its first cut row,
-        falling back to its first test row while every released register predates the cut rows."""
+        """The upgrade path claims what the previous release's own register resolves: its first cut row."""
         code, out = self.gate(
             {
                 self.WORKFLOW: (
                     (
-                        '            mapfile -t codes < <(git show "$PREVIOUS":aps/deis/establecimientos-prueba.csv | tail -n +2 | cut -d, -f1)\n',
+                        '            mapfile -t codes < <(git show "$PREVIOUS":aps/deis/establecimientos-corte.csv | tail -n +2 | cut -d, -f1)\n',
                         "",
                     ),
                 )
@@ -4994,7 +5129,7 @@ class TestEstablishmentsGate(unittest.TestCase):
             {
                 self.WORKFLOW: (
                     (
-                        '[ "${#codes[@]}" -ge 6 ]',
+                        '[ "${#codes[@]}" -ge 7 ]',
                         '[ "${#codes[@]}" -eq 6 ]',
                     ),
                 )
@@ -5002,7 +5137,7 @@ class TestEstablishmentsGate(unittest.TestCase):
         )
         self.assertEqual(code, 1, out)
         self.assertIn(
-            "no longer holds the register to the 6 cut rows a release's jobs need",
+            "no longer holds the register to the 7 cut rows a release's jobs need",
             out,
         )
 
@@ -5174,6 +5309,9 @@ class BootstrapRefusals(unittest.TestCase):
         "--volume /var/run/docker.sock:/var/run/docker.sock:ro "
         f"--env NEXTCLOUD_STARTUP_APPS=twofactor_totp calendar contacts {IMAGE}:{CHANNEL}"
     )
+
+    # the bundle a cut install left
+    HELD = (("VERSION", f"{TAG}\n"), ("images.lock", f"{DIGEST}\n{ENTRANCE}\n"))
 
     def bootstrap(
         self,
@@ -5404,8 +5542,9 @@ class BootstrapRefusals(unittest.TestCase):
             with self.subTest(gone=gone):
                 if not gone:
                     shutil.rmtree(self.server / "gestion")
+                    write(self.server, {"record/ports": "aio=8080\n"})
                 code, out, calls, made = self.run_again(answers | gone)
-                self.assertEqual((code, made), (1, []), out)
+                self.assertEqual((code, made), (1, [] if gone else ["record"]), out)
                 self.assertLessEqual(
                     set(calls), {"id -u", self.FREE, self.INSPECT, *gone}
                 )
@@ -5418,12 +5557,18 @@ class BootstrapRefusals(unittest.TestCase):
 
     def test_liberar_runs_the_installed_release_and_nothing_else(self):
         code, out, calls, made = self.bootstrap({}, command=("install.sh", "liberar"))
-        self.assertEqual((code, calls, made), (1, ["id -u"], []), out)
-        self.assertIn("este servidor no tiene APS Conecta Gestión", out)
-        self.assertIn("No se modificó nada.", out)
+        self.assertEqual((code, calls, made), (1, ["id -u", self.INSPECT], []), out)
+        self.assertIn(
+            "este servidor no tiene los archivos de APS Conecta Gestión, que «liberar» necesita. Si tiene la suite, "
+            "ejecuta antes el instalador sin «liberar», que los repone:\n"
+            "  curl -fsSL https://github.com/APS-Conecta/gestion-aio/releases/latest/download/install.sh | sudo bash\n"
+            "No se modificó nada.",
+            out,
+        )
         launcher = (REPO / "aps/command/launcher.sh").read_text(encoding="utf-8")
         installed = {
-            "VERSION": "v1.0.0\n",  # an older release, which the same command without «liberar» upgrades
+            **dict(self.HELD),
+            "VERSION": "v1.0.0\n",  # an older release, which the same command without «liberar» updates
             "command/launcher.sh": launcher.replace(
                 "/opt/aps-conecta", str(self.server)
             ),
@@ -5433,12 +5578,30 @@ class BootstrapRefusals(unittest.TestCase):
         release = "python3 @DIR@/gestion/provisionador/provisionador.py release"
         for answer in (0, 1):
             code, out, calls, made = self.run_again(
-                {release: (answer, "")}, ("install.sh", "liberar")
+                {
+                    self.INSPECT: (0, f"{self.IMAGE}:{self.CHANNEL} v1.0.0"),
+                    release: (answer, ""),
+                },
+                ("install.sh", "liberar"),
             )
             ran = release.replace("@DIR@", str(self.server))
             self.assertEqual(
-                (code, calls, made), (answer, ["id -u", "id -u", ran], []), out
+                (code, calls, made),
+                (answer, ["id -u", self.INSPECT, "id -u", ran], []),
+                out,
             )
+        # a server that runs the suite and lost its bundle
+        subprocess.run(["rm", "-r", self.server / "gestion"], check=True)
+        write(self.server, {"record/ports": "page=8081\naio=8080\ncalls=3478\n"})
+        code, out, calls, made = self.run_again(
+            {self.INSPECT: (0, f"{self.IMAGE}:{self.CHANNEL} v1.0.0")},
+            ("install.sh", "liberar"),
+        )
+        self.assertEqual(
+            (code, calls, made), (1, ["id -u", self.INSPECT], ["record"]), out
+        )
+        self.assertIn("ejecuta antes el instalador sin «liberar»", out)
+        self.assertNotIn("no tiene APS Conecta Gestión", out)
 
     def test_this_release_s_own_server_is_neither_updated_nor_downloaded_again(self):
         _code, out, calls, _made = self.bootstrap(
@@ -5446,15 +5609,10 @@ class BootstrapRefusals(unittest.TestCase):
                 self.INSPECT: (0, f"{self.IMAGE}:{self.CHANNEL} {self.TAG}"),
                 "systemctl daemon-reload": (0, ""),
                 "systemctl enable --now aps-provisionador.service": (0, ""),
-                "systemctl disable --now aps-address.timer": (0, ""),
-                "systemctl disable --now aps-apps.timer": (0, ""),
                 "systemctl enable aps-model.service": (0, ""),
                 "python3 @DIR@/gestion/provisionador/provisionador.py link": (0, ""),
             },
-            holds=(
-                ("VERSION", f"{self.TAG}\n"),
-                ("provisionador/provisionador.py", ""),
-            ),
+            holds=(*self.HELD, ("provisionador/provisionador.py", "")),
         )
         self.assertNotIn("Comenzó", out)
         self.assertNotIn(self.AUTOMATIC, out)  # its wizard did not reach «Listo»
@@ -5477,7 +5635,8 @@ class BootstrapRefusals(unittest.TestCase):
 
     def test_a_server_whose_release_is_unknown_retakes_the_installation(self):
         _code, out, calls, _made = self.bootstrap(
-            {self.INSPECT: (0, f"{self.IMAGE}:{self.CHANNEL}")}
+            {self.INSPECT: (0, f"{self.IMAGE}:{self.CHANNEL}")},
+            holds=(("../record/ports", "aio=8080\n"),),
         )
         self.assertIn(
             f"Retomando la instalación de APS Conecta Gestión {self.TAG} donde quedó...",
@@ -5492,9 +5651,7 @@ class BootstrapRefusals(unittest.TestCase):
         and nothing is unpacked before the bundle's checksum verified."""
         wizard = {"systemctl daemon-reload": (0, ""), self.LINK: (0, "")}
         start = "systemctl enable --now aps-provisionador.service"
-        answers = self.installed(
-            closed=False, image=f"{self.IMAGE}:v1.0.0", release="v1.0.0"
-        )
+        answers = self.installed(closed=False)
         answers |= {**wizard, start: (0, "")}
         _code, out, calls, _made = self.run_again(answers)
         self.assertIn(
@@ -5716,8 +5873,7 @@ class BootstrapRefusals(unittest.TestCase):
         )
 
     def test_an_update_is_refused_while_a_night_a_backup_or_a_restore_runs(self):
-        """The night's lock file alone, too: it is there before the night has the suite, and an older release's night
-        has nothing else."""
+        """The night's lock file alone, too: it is there before the night has the suite."""
         self.assert_not_updated(
             self.installed(**{"data/daily_backup_running": ""}),
             "Hay otra tarea en curso: la copia de seguridad y la actualización nocturnas.",
@@ -5754,6 +5910,68 @@ class BootstrapRefusals(unittest.TestCase):
                     "sudo aps-conecta",
                 )
 
+    def test_a_server_from_before_the_entrance_is_refused_and_nothing_changes(self):
+        """Its bundle pins no Entrance; without a bundle, it has no stored ports. A test build refuses it as a release
+        does, whichever way the command is asked, and with its mastercontainer gone in a cut too."""
+        lock = f"{self.DIGEST}\n"
+        cut = {
+            self.INSPECT: (1, ""),
+            self.VOLUME: (0, "[]"),
+            self.LOCAL: (0, "v1.0.0"),
+        }
+        for tag, typed, word, gone, bundle in (
+            (self.TAG, None, (), {}, True),
+            ("v0.0.0-ci.7", None, (), {}, True),
+            (self.TAG, "1\n", (), {}, True),
+            (self.TAG, None, ("liberar",), {}, True),
+            (self.TAG, None, (), cut, True),
+            (self.TAG, None, (), {}, False),
+            (self.TAG, None, (), cut, False),
+        ):
+            with self.subTest(tag=tag, typed=typed, word=word, gone=gone, held=bundle):
+                self.TAG, self.typed = tag, typed
+                answers = self.installed(image=f"{self.IMAGE}:v1.0.0")
+                write(self.server, {"gestion/images.lock": lock})
+                if not bundle:
+                    shutil.rmtree(self.server / "gestion")
+                before = self.kept()
+                code, out, calls, _made = self.run_again(
+                    answers | gone, ("install.sh", *word)
+                )
+                self.assertEqual((code, self.kept()), (1, before), out)
+                self.assertLessEqual(
+                    set(calls), {"id -u", self.FREE, self.INSPECT, *gone}
+                )
+                self.assertIn(
+                    "tiene APS Conecta Gestión v1.0.0, que esta versión no puede actualizar. "
+                    "Para tener la versión vigente, instálala en otro servidor. No se modificó nada.",
+                    out,
+                )
+                self.assertNotIn("Elige una opción", self.shown)
+
+    def kept(self):
+        """Each file of the server, with its text, but for what the test itself writes at a run."""
+        return {
+            str(p.relative_to(self.server)): p.read_bytes()
+            for p in self.server.rglob("*")
+            if p.is_file()
+            and p.relative_to(self.server).parts[0] not in ("bin", "calls", "release")
+        }
+
+    def test_a_server_that_lost_its_bundle_goes_on_by_its_stored_ports(self):
+        """Whole, or in part, as a cut leaves it while an update puts the new one in its place."""
+        for lost in ("gestion", "gestion/images.lock"):
+            with self.subTest(lost=lost):
+                answers = self.installed()
+                subprocess.run(["rm", "-r", self.server / lost], check=True)
+                write(
+                    self.server, {"record/ports": "page=8081\naio=8080\ncalls=3478\n"}
+                )
+                _code, out, calls, _made = self.run_again(answers)
+                self.assertIn(self.STARTED, out)
+                self.assertIn(self.RESTART, calls)
+                self.assertEqual(self.bundled(), self.TAG)
+
     def test_a_newer_release_starts_aio_s_own_night_at_once(self):
         """The night's lock file is there while the installer still has the suite, so nobody gets in between, and the
         mastercontainer that starts again begins a whole night by it. The server's bundle, for the wizard's address and
@@ -5787,38 +6005,23 @@ class BootstrapRefusals(unittest.TestCase):
             _code, _out, calls, _made = self.run_again(answers)
             self.assertEqual(self.RESTART in calls, starts, release)
 
-    def test_a_server_that_follows_no_channel_gets_this_release_s_mastercontainer(self):
-        """One up to v1.4.0, whose mastercontainer has no lock either: the new one begins the night."""
-        answers = self.installed(image=f"{self.IMAGE}:v1.0.0")
-        (self.server / "suite-back.sh").write_text("", encoding="utf-8")
-        _code, out, calls, _made = self.run_again(answers)
-        self.assertIn(self.STARTED, out)
-        self.assertIn(self.RUN, calls)
-        self.assertNotIn(self.RESTART, calls)
-        self.assertTrue(self.night().exists())
-
     def test_an_update_that_does_not_start_leaves_no_night_behind(self):
-        for image, failing in (
-            (f"{self.IMAGE}:{self.CHANNEL}", self.RESTART),
-            (f"{self.IMAGE}:v1.0.0", f"docker pull --quiet {self.DIGEST}"),
+        gone = {
+            self.INSPECT: (1, ""),
+            self.VOLUME: (0, "[]"),
+            self.LOCAL: (0, "v1.0.0"),
+        }
+        for lost, failing in (
+            ({}, self.RESTART),
+            (gone, f"docker pull --quiet {self.DIGEST}"),
         ):
             with self.subTest(failing=failing):
-                answers = self.installed(image=image)
+                answers = self.installed() | lost
                 code, out, _calls, _made = self.run_again(answers | {failing: (1, "")})
                 self.assertEqual((code, self.night().exists()), (1, False), out)
                 self.assertIn("vuelve a ejecutar el instalador.", out)
                 _code, out, _calls, _made = self.run_again(answers)
                 self.assertIn(self.STARTED, out)
-
-    def test_an_update_an_earlier_release_s_wizard_left_half_way_goes_on_as_aio_s(self):
-        """Up to v1.4.0 the one command's upgrade ran the wizard's steps again, and a cut one left the wizard open."""
-        answers = self.installed()
-        half = {"install": {"upgrade": "v1.0.0", "listo": False}}
-        write(self.server, {"state/state.json": json.dumps(half, indent=1)})
-        _code, out, calls, _made = self.run_again(answers)
-        self.assertIn(self.STARTED, out)
-        stop = "systemctl stop aps-provisionador.service"
-        self.assertLess(calls.index(stop), calls.index(self.RESTART))
 
     def test_a_mastercontainer_a_cut_took_starts_again_and_the_update_goes_on(self):
         """A power cut while a night, or the installer, replaced it. The night that was half way keeps its own file."""
@@ -5854,7 +6057,7 @@ class BootstrapRefusals(unittest.TestCase):
         }
         _code, _out, calls, _made = self.bootstrap(
             answers,
-            holds=(("VERSION", f"{self.TAG}\n"), ("images.lock", f"{self.DIGEST}\n")),
+            holds=self.HELD,
             dri=True,
         )
         runs = [call for call in calls if call.startswith("docker run ")]
@@ -5951,7 +6154,7 @@ class BootstrapRefusals(unittest.TestCase):
         }
         _code, out, calls, made = self.bootstrap(
             answers,
-            holds=(("VERSION", f"{self.TAG}\n"), ("images.lock", f"{self.DIGEST}\n")),
+            holds=self.HELD,
         )
         for call in (
             f"docker pull --quiet {self.DIGEST}",
@@ -5963,32 +6166,6 @@ class BootstrapRefusals(unittest.TestCase):
             self.assertIn(call, calls)
         self.assertIn("Retomando la instalación", out)
         self.assertEqual(made, [])
-
-    def test_an_earlier_release_s_timers_go_only_once_the_server_runs_this_one(self):
-        """The host's timers are the address's only publisher and the store apps' only updater until the suite of this
-        release starts."""
-        disable = [
-            f"systemctl disable --now aps-{name}.timer" for name in ("address", "apps")
-        ]
-        units = {
-            f"units/aps-{name}.{kind}": ""
-            for name in ("address", "apps")
-            for kind in ("service", "timer")
-        }
-        answers = self.installed() | {
-            "systemctl enable --now aps-provisionador.service": (0, ""),
-            **dict.fromkeys(disable, (0, "")),
-        }
-        write(self.server, units)
-        held = self.server / "units"
-        _code, out, calls, _made = self.run_again(answers)
-        self.assertIn(self.STARTED, out)
-        self.assertFalse([c for c in calls if c in disable], calls)
-        self.assertEqual(len(units), len(list(held.glob("aps-a*"))), out)
-        updated = {self.INSPECT: (0, f"{self.IMAGE}:{self.CHANNEL} {self.TAG}")}
-        _code, out, calls, _made = self.run_again(answers | updated)
-        self.assertEqual([c for c in calls if c in disable], disable, out)
-        self.assertEqual([], list(held.glob("aps-a*")), out)
 
     def test_an_update_cut_right_after_its_bundle_is_in_place_starts_on_the_next_run(
         self,
@@ -6026,7 +6203,7 @@ class BootstrapRefusals(unittest.TestCase):
         }
         _code, out, calls, _ = self.bootstrap(
             answers,
-            holds=(("VERSION", f"{self.TAG}\n"), ("images.lock", f"{self.DIGEST}\n")),
+            holds=self.HELD,
             files=files,
             command=command,
         )
@@ -6280,24 +6457,6 @@ Conf docker-ce (5:29.10.2-1 Docker CE:resolute [amd64])"""
         shutil.copy(self.server / "bin/id", self.server / "bin/docker")
         _code, out, held = self.install()
         self.assertEqual(held, "docker=present\n", out)
-
-    def test_a_server_installed_before_the_record_gets_none(self):
-        """An install an earlier release began, with its mastercontainer or without it, adds a package it lacks."""
-        ours = {self.INSPECT: (0, f"{self.IMAGE}:{self.CHANNEL}")}
-        for answers in (ours, {}):
-            with self.subTest(answers=answers):
-                self.server_lacking(
-                    "qrencode",
-                    apt={"qrencode": "exit 1"},
-                    holds={"gestion/VERSION": "v1.0.0\n"},
-                )
-                _code, out, held = self.install(answers)
-                self.assertIn("no se pudo instalar qrencode con apt-get", out)
-                self.assertIsNone(held, out)
-                self.apt_get({})
-                _code, out, held = self.install(answers)
-                self.assertTrue((self.server / "bin/qrencode").exists(), out)
-                self.assertIsNone(held, out)
 
     def test_a_volume_another_installation_left_is_refused_on_a_fresh_install(self):
         code, out, calls, made = self.bootstrap(

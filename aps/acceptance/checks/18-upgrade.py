@@ -25,7 +25,8 @@ With NIGHT_AFTER, it follows the next good night: the server remembers the candi
 release's images that the candidate replaced.
 
 On the last night of either run, which leaves this release running, the suite app has checked the suite and found
-nothing wrong: the administrator has no notification of it (#334)."""
+nothing wrong: the administrator has no notification of it (#334), and no night's change of the Entrance is told as a
+failure of it."""
 
 import json
 import os
@@ -39,6 +40,7 @@ from browser import (
     LABEL,
     aio_config,
     as_person,
+    entrance_told,
     failed_mark,
     images,
     layout,
@@ -131,6 +133,8 @@ def healthy_night():
         time.sleep(10)
     if told := [each["message"] for each in found if each["app"] == "aps_suite"]:
         sys.exit(f"a healthy night leaves the administrator a notification: {told}")
+    if stopped := entrance_told()[1]:
+        sys.exit(f"after the nights the administrator is told: {stopped}")
     print("the suite app checked the night, and the administrator has no notification")
 
 
@@ -264,12 +268,7 @@ if (held := server_setting("allow_local_remote_servers")) is not None:
 if (now := layout()) != kept:
     sys.exit(f"AIO's night moved the suite's data: {kept} → {now}")
 
-# «sudo aps-conecta» runs what the night's mastercontainer ships, so it says the new release. The previous release may
-# have left no launcher: this tree's is put in its place, and it is the image that names the release.
-machine(
-    "test -x /usr/local/sbin/aps-conecta || sudo install -m 0755 /dev/stdin /usr/local/sbin/aps-conecta",
-    (REPO / "aps" / "command" / "launcher.sh").read_text(encoding="utf-8"),
-)
+# «sudo aps-conecta» runs what the night's mastercontainer ships, so it says the new release.
 said = machine("sudo aps-conecta < /dev/null || true")
 if f"APS Conecta Gestión {tag}\n" not in said:
     sys.exit(f"after AIO's night the command does not say {tag}:\n{said}")

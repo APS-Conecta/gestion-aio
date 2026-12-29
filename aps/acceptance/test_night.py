@@ -9,7 +9,6 @@ import contextlib
 import fcntl
 import json
 import os
-import re
 import subprocess
 import tempfile
 import time
@@ -27,14 +26,13 @@ FACTS = "domain=cesfam.example\n" + "".join(
 # night runs. The night's own backup container never runs, and ends with BORG_EXIT. Nextcloud
 # updates itself for the first UPDATING waits. Of the suite, until its start number FIXED_AT (BACK_AT when unset), the
 # container STANDS stands still since FINISHED, with ERROR when Docker could not start it, and LOOPS restarts after every
-# wait, up to LOOPS_FOR times. What it runs on the server itself goes to $ON_HOST. The front's /data is the folder $FRONT_DATA, unless FRONT_GONE.
+# wait, up to LOOPS_FOR times. The front's /data is the folder $FRONT_DATA, unless FRONT_GONE.
 DOCKER = """#!/bin/sh
 waits="$(wc -l < "$WAITED")"
 broken() { [ "$(grep -c ^Start "$JOURNAL")" -lt "${FIXED_AT:-$BACK_AT}" ]; }
 case "$*" in
   "ps --all "* | "container inspect "* | "image "* | "tag "* | "create "* | "rm "*)
     [ ! -e "$STATE" ] || exec python3 -IS "$SERVER" "$@" ;;
-  "run "*) echo "$*" >> "$ON_HOST" ;;
   "exec nextcloud-aio-nextcloud pgrep -f /data/update.log|occ (upgrade|app:update)") [ "$waits" -lt "$UPDATING" ] ;;
   exec*) [ -z "$FRONT_GONE" ] || exit 1
     script="$(printf %s "$5" | sed "s|/data/|$FRONT_DATA/|g")"; exec sh -c "$script" sh "$7" ;;
@@ -242,12 +240,12 @@ class Job(unittest.TestCase):
                 .replace("/mnt/suite-caddy", str(self.front))
                 .replace("source /", f"source {self.root}/")
                 .replace("bash /", f"bash {self.root}/")
+                .replace("/aps/on-server.sh", f"{self.root}/on-server.sh")
             )
         self.journal = self.root / "journal"
         self.waited = self.root / "waited"
         self.page = self.root / "page"
         self.free = self.root / "free"
-        self.on_host = self.root / "on-host"
         self.start_lock = self.root / "suite-back.sh"
         self.output = self.root / "output"
         self.also_running = self.root / "also-running"
@@ -261,7 +259,6 @@ class Job(unittest.TestCase):
             self.waited,
             self.page,
             self.free,
-            self.on_host,
         ):
             record.write_text("")
         with self.output.open("w") as output:
@@ -298,7 +295,6 @@ class Job(unittest.TestCase):
                     "UNPULLED": "",
                     "LOCK": str(self.start_lock),
                     "FREE": str(self.free),
-                    "ON_HOST": str(self.on_host),
                     **(
                         {"AUTOMATIC_UPDATES": "1"}
                         if updates
@@ -340,30 +336,6 @@ echo "$1" >> "$WAITED"
 
 
 class Night(Job):
-    def test_an_update_drops_the_hosts_timer_for_the_store_apps_before_the_suite_starts(
-        self,
-    ):
-        self.night(DIES="StartAndUpdateContainers")
-        self.assertEqual(
-            [
-                "disable --now aps-apps.timer",
-                "stop aps-apps.service",
-                "daemon-reload",
-            ],
-            re.findall(r"systemctl ([^;\n]+)", self.on_host.read_text()),
-        )
-        for unit in ("service", "timer"):
-            self.assertIn(
-                f"/etc/systemd/system/aps-apps.{unit}", self.on_host.read_text()
-            )
-
-    def test_a_night_that_updates_nothing_leaves_the_hosts_timer(self):
-        """The suite it starts may be the one from before the suite app updated the store's apps."""
-        for night in ({"updates": False}, {"BORG_EXIT": "1"}):
-            with self.subTest(night):
-                self.night(**night)
-                self.assertEqual("", self.on_host.read_text())
-
     def test_a_good_backup_comes_before_every_update(self):
         self.assertEqual(
             self.steps(self.night()),
@@ -1277,6 +1249,23 @@ class ReleaseBefore(Job):
         self.assertIsNone(self.night_noted(), "it goes on in the new mastercontainer")
         self.night(BACK_AT="99")  # the suite does not come back
         self.assertEqual(self.night_noted(), "current")
+
+    def test_a_night_notes_who_else_has_the_ports_and_keeps_that_while_the_server_does_not_say(
+        self,
+    ):
+        asks = self.root / "on-server.sh"
+        others = self.config / "release-before/others"
+        for said, code, env, kept in (
+            ("443 Nginx\\n80 \\n", 0, {}, "443 Nginx\n80 \n"),
+            ("", 1, {}, "443 Nginx\n80 \n"),
+            ("", 0, {"DAILY_BACKUP": "0", "CHECK_BACKUP": "1"}, "443 Nginx\n80 \n"),
+            ("", 0, {}, "\n"),
+        ):
+            with self.subTest(said=said, code=code, env=env):
+                asks.write_text(f"#!/bin/sh\n[ \"$*\" = ../provisionador/others.py ] || exit 9\nprintf '{said}'\nexit {code}\n")  # fmt: skip
+                asks.chmod(0o755)
+                self.night(**env)
+                self.assertEqual(others.read_text(), kept)
 
     def test_a_night_that_skips_the_failed_release_notes_no_missed_update(self):
         self.mark_failed()

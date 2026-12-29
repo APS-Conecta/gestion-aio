@@ -9,7 +9,8 @@ mounted from the same disks as before, the suite answers at its name and the fil
 archive holds that file and AIO's database dump but nothing of the home of «IA»'s Recordings account, where a Piece's
 Recording and Transcript were placed before the backup (APS-Conecta/ia ADR 0005), while it holds the same Piece placed
 in a home whose name only begins like it. The graphics card run.sh stands in for goes with the reboot: Nextcloud's
-container had it, and the suite and AIO's page come back without it; the page «sudo aps-conecta abrir» opened before the
+container had it, and the suite and AIO's page come back without it; the administrator is told of no failure of the
+Entrance; the page «sudo aps-conecta abrir» opened before the
 reboot stays closed after it. The mark of a release that failed on the server, which 92-maintenance or, on a machine
 without it, run.sh left, is still there. With «IA» on (17-install ticks it), an Edition is
 written when the machine reboots: the check opens a daily Bulletin's Edition in a test Off hours window, lets its first
@@ -17,9 +18,7 @@ Readings finish, then ends the window so the Run stops between two steps with no
 reboot would wait out its stuck time), and the reboot interrupts it there; once the suite answers again the Model
 answers a fresh Review and the interrupted Edition finishes and is published once, whole. The connector names a Model
 that only a graphics card runs when the machine reboots: by itself the server puts E2B in its place and tells the
-administrators once. An upgrade below the minimum
-server «IA» needs kept «IA local» as the previous release ran it — the connector, with no «IA» installed — and «IA»'s
-part of this check rests, nothing asking for «IA»'s admin settings. Only 96-lost-card, which reads AIO's page as the
+administrators once. Only 96-lost-card, which reads AIO's page as the
 reboot leaves it, and then 18-go-back run after it: the reboot ends hardware.sh's sampler, whose peaks cover every stage
 before it."""
 
@@ -43,8 +42,8 @@ from browser import (
     as_person,
     backup_archives,
     data_folder,
+    entrance_told,
     failed_mark,
-    hardware,
     machine,
     occ,
     person,
@@ -52,7 +51,7 @@ from browser import (
     stored_ports,
     suite_name,
 )
-from steps.local_ai import APP, E2B, MINIMUM_SERVER_GIB, MODELS
+from steps.local_ai import APP, E2B, MODELS
 from suite import OLLAMA_API, threaded
 
 from command import answers_at, open_page, reboot, until
@@ -184,25 +183,8 @@ print(
 # Run, its first Readings finish, and ending the window stops it between two steps with no task in flight: a task
 # running at the reboot would stay running in TaskProcessing until its stuck time passed, and the Run would sit on
 # it; one already stored leaves nothing in flight, so the reboot interrupts the Run where resuming is at once.
-# An upgrade below the minimum server «IA» needs — 18-upgrade's memory condition — kept the engine as the previous
-# release ran it: the connector, with no «IA» app installed to demand its admin settings of. «IA»'s part of this
-# check rests there, as it rests where the previous release had the AI off; what the upgrade kept is asserted
-# instead.
 bulletin, editor, manager = None, None, None
-if (
-    (ai_on := provisionador_state().get("ai"))
-    and "KEPT" in os.environ
-    and (hardware()["memory_gib"] < MINIMUM_SERVER_GIB)
-):
-    if "integration_openai" not in json.loads(occ("app:list --output=json"))["enabled"]:
-        sys.exit(
-            "the connector the upgrade kept is not enabled, though «IA» is on below its minimum server"
-        )
-    print(
-        "«IA» is on below its minimum server: the upgrade kept its connector and installed no «IA»; the "
-        "Edition the reboot interrupts rests"
-    )
-elif ai_on:
+if ai_on := provisionador_state().get("ai"):
     for group in (EDITION_EDITORS, EDITION_READERS):
         occ(f"group:add {group}")
     editor = person(EDITOR, "Prueba Edición", EDITION_EDITORS)
@@ -288,6 +270,9 @@ if not (mark := failed_mark()):
         "the server has no mark of a release that failed, which 92-maintenance or run.sh leaves"
     )
 machine(f"sudo test -f {folder}/{USER}/files/{FILE}")
+shares, _ = entrance_told()
+if (shares is None) == ("BESIDE" in os.environ):
+    sys.exit(f"the administrator is told who shares the ports: {shares}")
 print(
     f"{FILE} lies in AIO's data folder {folder}, on {held[0]} mounted at {held[1]}; rebooting"
 )
@@ -308,6 +293,8 @@ machine(
 )
 if (now := failed_mark()) != mark:
     sys.exit(f"after the reboot the failed release's mark is {now!r}, not {mark!r}")
+if (told := entrance_told()) != (shares, None):
+    sys.exit(f"after the reboot the administrator is told of the Entrance: {told}")
 print("without its graphics card the server starts the suite and AIO's page")
 if answers_at(opened):
     sys.exit("the page «sudo aps-conecta abrir» opened still answers after the reboot")

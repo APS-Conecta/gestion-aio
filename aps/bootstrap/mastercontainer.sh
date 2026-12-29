@@ -27,7 +27,7 @@ INSTALL_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 MASTERCONTAINER=ghcr.io/aps-conecta/gestion-mastercontainer
 DRI=/dev/dri  # the host's render devices, an AMD or Intel GPU's among them
 FILES=/var/lib/aps-conecta/files-folder  # the staff's files folder, as the Provisionador stores it (suite.py)
-PORTS=/var/lib/aps-conecta/ports  # the ports the installer chose (provisionador/ports.py); none on an older server
+PORTS=/var/lib/aps-conecta/ports  # the ports the installer chose (provisionador/ports.py)
 STARTUP_APPS="twofactor_totp calendar contacts"  # AIO's default startup apps less Deck, Notes and Tasks
 
 die() { printf '\nError: %s\n' "$*" >&2; exit 1; }

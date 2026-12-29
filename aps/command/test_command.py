@@ -42,6 +42,7 @@ MASTER = "nextcloud-aio-mastercontainer"
 NEXTCLOUD = "nextcloud-aio-nextcloud"
 NIGHT = "la copia de seguridad y la actualización nocturnas"  # as whoever asks for the suite reads it
 SUITE = ["nextcloud-aio-apache", NEXTCLOUD]
+ENTRANCE = "nextcloud-aio-entrance"
 CRON = "php /var/www/docker-aio/php/src/Cron/"
 
 
@@ -106,7 +107,10 @@ elif name == "php":
     out = "".join(f"{{k}}={{v}}\\n" for k, v in server["facts"]) + "".join(f"container={{c}}\\n" for c in server["suite"])
 elif name == "curl":
     server["curls_left"] = server.get("curls_left", 1000) - 1
-    broken = server["stuck"] or server.get("breaks") == server["master_image"] or any(containers.get(c) != "running healthy" for c in server["suite"])
+    inside = "--connect-to" in args  # through the suite's front, without the Entrance
+    asked = [c for c in server["suite"] if not (inside and c == "nextcloud-aio-entrance")]
+    broken = server["stuck"] or server.get("breaks") == server["master_image"] or any(containers.get(c) != "running healthy" for c in asked)
+    broken = broken or not inside and server.get("ports_lost", False)
     broken = broken or server["curls_left"] < 0
     out, code = ("", 7) if broken else ('{{"installed":true,"maintenance":false}}', 0)
 elif name == "df":
@@ -190,6 +194,10 @@ elif name == "docker":
         code = 1 if server.get("start_fails") else 0
         if not code:
             containers[args[-1]] = "running healthy"
+            containers.update(server.get("stays", {{}}))
+            server["ports_lost"] = False
+    elif args[0] == "unpause":
+        code = 0 if containers.get(args[-1], "").startswith("paused") else 1
     elif args[0] == "stop":
         for c in {{*args}} & {{*containers}}:
             containers[c] = "exited "
@@ -530,6 +538,78 @@ class Diagnosis(Case):
             c for c in self.server["calls"] if re.match(f"docker exec .*{MASTER}", c)
         ]
         self.assertTrue(all("--user www-data" in c for c in inside), inside)
+
+    LOST = "La puerta de entrada de la suite no está funcionando"
+
+    def test_a_working_entrance_is_not_spoken_of(self):
+        self.server["suite"] = [*SUITE, ENTRANCE]
+        self.server["containers"][ENTRANCE] = "running healthy"
+        code, out, changes = self.command()
+        self.assertEqual((code, changes), (0, []), out)
+        self.assertNotIn("puerta de entrada", out)
+
+    def test_an_entrance_that_does_not_work_beside_a_good_suite_is_restarted_alone(
+        self,
+    ):
+        self.server["suite"] = [*SUITE, ENTRANCE]
+        for state, lost in (
+            ("exited ", False),
+            ("paused healthy", False),
+            ("running unhealthy", False),
+            ("running healthy", True),
+        ):
+            with self.subTest(state):
+                self.server["containers"][ENTRANCE] = state
+                self.server["ports_lost"] = lost
+                code, out, changes = self.command("n\n")
+                self.assertEqual((code, changes), (1, []), out)
+                self.assertIn(self.LOST, out)
+                for more in ("La suite tiene problemas", "entrance", "no responde", "¿Reiniciar ahora?"):  # fmt: skip
+                    self.assertNotIn(more, out)
+                code, out, changes = self.command("s\n")
+                self.assertEqual(
+                    (code, changes), (0, [f"docker restart {ENTRANCE}"]), out
+                )
+                self.assertIn("La suite volvió a responder.", out)
+
+    def test_an_entrance_that_its_own_restart_does_not_mend_goes_with_the_suites(self):
+        self.server["suite"] = [*SUITE, ENTRANCE]
+        self.server["containers"][ENTRANCE] = "running unhealthy"
+        self.server["stays"] = {ENTRANCE: "running unhealthy"}
+        code, out, changes = self.command("s\ns\n")
+        self.assertEqual(code, 1, out)
+        self.assertEqual(
+            changes,
+            [f"docker restart {ENTRANCE}"]
+            + [f"{CRON}{done}Containers.php" for done in ("Stop", "Start")],
+        )
+        self.assertIn(f"- {self.LOST}.", out.split("La suite sigue sin responder.")[1])
+
+    def test_an_entrance_that_is_missing_or_not_alone_goes_with_the_suites_restart(
+        self,
+    ):
+        self.server["suite"] = [*SUITE, ENTRANCE]
+        for down in (
+            {NEXTCLOUD: "exited ", ENTRANCE: "exited "},
+            {MASTER: "exited ", ENTRANCE: "exited "},
+            {ENTRANCE: None},
+        ):
+            with self.subTest(down):
+                running = dict.fromkeys([MASTER, *SUITE], "running healthy") | down
+                self.server["containers"] = {c: s for c, s in running.items() if s}
+                code, out, changes = self.command("s\n")
+                self.assertEqual(code, 0, out)
+                self.assertIn(f"- {self.LOST}.", out)
+                self.assertIn("¿Reiniciar ahora?", out)
+                self.assertEqual(changes[-1], f"{CRON}StartContainers.php")
+
+    def test_whoever_loses_the_suite_to_the_other_program_is_told(self):
+        self.assertNotIn("puertos", self.command()[1])
+        shares = "Este servidor comparte sus puertos con Nginx. Quien entra por una VPN"
+        self.server["facts"].append(["apart", shares])
+        code, out, _changes = self.command()
+        self.assertEqual(code, 0, out)
+        self.assertIn(f"\nAviso: {shares}\n", out)
 
     def test_a_terminal_that_closes_during_the_restart_does_not_leave_the_suite_stopped(
         self,
@@ -1899,6 +1979,20 @@ if sys.argv[1] == {command!r}:
             check=False,
         )
         self.assertEqual(loaded.returncode, 0, loaded.stderr)
+        # who has the ports, which the night asks, on a server where nobody answers
+        others = self.dir / "image/aps/provisionador/others.py"
+        ask = f"""import runpy
+told = runpy.run_path({str(others)!r})
+told["main"].__globals__["answers"] = lambda address, connect: {{}}
+told["main"]()
+print(told["INSTALLER"].is_file())"""
+        asked = subprocess.run(
+            [sys.executable, "-I", "-B", "-c", ask],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual((asked.stdout, asked.stderr), ("True\n", ""))
 
     def test_only_the_disks_container_has_rights_over_the_server(self):
         self.connect()
@@ -2546,26 +2640,14 @@ class Launcher(Case):
         self.assertIn("No se cambió nada.", out)
         self.assert_nothing_opened(out)
 
-    def test_an_image_without_the_uninstall_answers_with_its_own_command(self):
+    def test_an_image_that_gives_no_copy_is_said(self):
         self.ship()
         shutil.rmtree(self.dir / "aps/uninstall")
-        code, out, (_copied, run) = self.launch("desinstalar")
-        self.assertEqual(code, 0, out)
-        self.assertTrue(run.endswith(" sha256:running desinstalar"), run)
+        code, out, (_copied,) = self.launch("desinstalar")
+        self.assertEqual(code, 1, out)
+        self.assertIn("No se pudo abrir la desinstalación", out)
+        self.assertIn("No se cambió nada.", out)
         self.assert_nothing_opened(out)
-
-    def test_with_an_earlier_releases_launcher_desinstalar_says_which_command_to_run(
-        self,
-    ):
-        """That launcher hands the word to the image's command, as it does with any other."""
-        self.server["version"] = "v1.5.0"
-        code, out, changes = self.command(args=("desinstalar",))
-        self.assertEqual((code, changes), (1, []), out)
-        self.assertIn(
-            "curl -fsSL https://github.com/APS-Conecta/gestion-aio/releases/latest/download/install.sh"
-            " | sudo bash -s -- desinstalar\nNo se cambió nada.",
-            out,
-        )
 
     def test_liberar_is_the_installed_provisionadors_release_without_docker(self):
         self.server["no_docker"] = True

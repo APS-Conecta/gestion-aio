@@ -24,10 +24,7 @@ OFF = (
     "AIO desactivó la búsqueda de texto completo porque su contenedor no respondió a tiempo cuando se inició "
     "Nextcloud. Contacta a APS Conecta."
 )
-NO_TEAMS = (
-    "La copia restaurada no dice qué equipos tiene el establecimiento: la hizo una versión que este asistente no "
-    "puede continuar. Contacta a APS Conecta."
-)
+NO_TEAMS = "La copia restaurada no dice qué equipos tiene el establecimiento. Contacta a APS Conecta."
 
 
 def answers(context):
@@ -71,26 +68,18 @@ def answers(context):
             },
             ensure_ascii=False,
         ),
-        # A server reaches «Listo», which a copy is made after, only with its first index built; the copy holds it.
-        **({"search_index": "built"} if context.restored else {}),
     }
 
 
 def run(context):
     suite = context.suite
     if context.restored:
-        # «Equipos» did not ask for them: the copy brought them, as this step of the old server wrote them, or, from a
-        # release without the Suite app, by their folders alone.
+        # «Equipos» did not ask for them: the copy brought them, as this step of the old server wrote them.
         held = json.loads(
             suite.occ("config:app:get", "aps_suite", "teams", "--default-value=null")
         )
         if held is None:
-            # A copy without Groupfolders has none: the suite app's steps, which bring it, run below.
-            on = "groupfolders" in apps.enabled(suite)
-            found = suite.occ("groupfolders:list", "--output=json") if on else "[]"
-            held = teams.of_folders(f["mountPoint"] for f in json.loads(found))
-            if not held:
-                return [NO_TEAMS]
+            return [NO_TEAMS]
         context.adopt(
             [
                 {key: team[key] for key in ("id", "kind", "name", "folder")}

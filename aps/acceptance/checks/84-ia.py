@@ -17,14 +17,9 @@ and Nextcloud's log holds no error of the refresh — below the Speech model's f
 service, so the connector holds no speech address and the case rests, as 83-speech's own checks rest there.
 Nothing asserts the
 Model's wording: the report's shape and the Edition's own facts are all the check reads. The Model's answers take
-minutes on the CPU; the check's deadlines fit the 25 minutes the run gives one check. An upgrade from a release
-whose wizard left «IA» off (run.sh's KEPT, the upgrade path alone) keeps it off, and the check rests; so does an
-upgrade below the minimum server «IA» needs (18-upgrade's memory condition), which kept the engine as the previous
-release ran it — the connector, with no «IA» installed: the check asserts the connector the upgrade kept and asks
-nothing of «IA»'s admin settings."""
+minutes on the CPU; the check's deadlines fit the 25 minutes the run gives one check."""
 
 import json
-import os
 import sys
 import time
 from pathlib import Path
@@ -36,13 +31,12 @@ import teams
 from browser import (
     NEXTCLOUD,
     as_person,
-    hardware,
     machine,
     occ,
     person,
     provisionador_state,
 )
-from steps.local_ai import APP, MINIMUM_SERVER_GIB, SPEECH_MODEL
+from steps.local_ai import APP, SPEECH_MODEL
 
 MANUAL = "manual-procedimientos.md"  # the fixture, longer than one chunk: the Model reviews it part by part
 TOGETHER = "protocolo-curaciones.txt"  # a one-chunk notice: its Review is asked together with the manual's
@@ -149,34 +143,10 @@ def edition_of(user, password, bulletin, deadline):
 
 
 if not provisionador_state().get("ai"):
-    if "KEPT" not in os.environ:  # run.sh sets it on the upgrade path alone
-        sys.exit(
-            "«IA» is off: 17-install ticks it on «Revisar», and the Model's checks need it on"
-        )
-    print(
-        "«IA» is off, as the release this machine upgraded from had none; the Model's checks rest"
+    sys.exit(
+        "«IA» is off: 17-install ticks it on «Revisar», and the Model's checks need it on"
     )
-    sys.exit(0)
-memory, enabled = (
-    hardware()["memory_gib"],
-    json.loads(occ("app:list --output=json"))["enabled"],
-)
-if "KEPT" in os.environ and memory < MINIMUM_SERVER_GIB:
-    # An upgrade below the minimum server «IA» needs — 18-upgrade's memory condition — kept the engine as the
-    # previous release ran it: the connector, with no «IA» app installed. The check asserts what the upgrade
-    # kept and rests its Model's part, as it rests where the previous release had «IA» off; nothing asks
-    # for «IA»'s admin settings.
-    if "integration_openai" not in enabled:
-        sys.exit(
-            "the connector the upgrade kept is not enabled, though «IA» is on below «IA»'s minimum "
-            "server"
-        )
-    print(
-        f"«IA» is on below its minimum server ({memory} GiB): the upgrade kept its connector and "
-        "installed no «IA»; the Model's checks rest"
-    )
-    sys.exit(0)
-if "ia" not in enabled:
+if "ia" not in json.loads(occ("app:list --output=json"))["enabled"]:
     sys.exit("«IA» is not enabled: with «IA» on, its step installs the app")
 
 for group in (EDITORS, READERS):

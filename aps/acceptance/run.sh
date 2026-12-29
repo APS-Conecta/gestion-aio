@@ -2,22 +2,27 @@
 # SPDX-FileCopyrightText: 2026 APS Conecta
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # The clean-machine acceptance run (Seam 1), for a disposable GitHub runner with KVM only: boot a fresh
-# Debian 12 VM, or for one uninstall an Ubuntu 26.04 one, on a network it shares with the runner, as a laptop shares the
-# clinic's; run the one command in it as an operator would; then run every check in aps/acceptance/checks/ in name order, but the two 18-*.
+# Debian 12 VM, or for one uninstall and `strict-server` an Ubuntu 26.04 one, on a network it shares with the runner, as a
+# laptop shares the clinic's; run the one command in it as an operator would; then run every check in aps/acceptance/checks/ in name order, but the two 18-*.
 # After them, the server goes back from a release that fails (#422): seed.py leaves the data that must come back; the
 # mastercontainer starts again under the run-only channel UPGRADE_CHANNEL, which first names the candidate's own digest;
 # the channel moves to a release made here from the candidate, whose Nextcloud never starts and whose Entrance is another
 # version, and night.sh installs it, which cuts no visitor of the web server's (neighbour.py, during);
 # 18-go-back has the repair command go back from it to the candidate, with its power cut on the way, and after one more
 # night 18-upgrade finds that release left out and the administrator without a notification of a healthy night (#334).
+# That night brings nothing new, and the Entrance goes on in the same container.
 # With SHARE, the machine runs one share of the checks, and a test build has a machine for each share at once (#591, #698),
 # as aps-release.yml's matrix names them: `way-back`, the way back above; `nights` and `disks`, the long checks that stop
 # the suite, change its disks or reboot it (SHARES below); `acceptance`, every other check, a new one too. A check that
 # reads what another left is on that one's machine. Each of them, and a release's one machine, has a web server on 443 and
 # 80 from before the one command (neighbour.py), asked without pause until the last check. `empty-server` starts with
 # nothing on them, runs every check of a release's one machine, and gets its web server in the last (97-entrance).
-# A new machine takes a line in SHARES, its name in the matrix, a centre
+# `strict-server` (#695) is the hard one, on Ubuntu: `ufw` lets only SSH in, and a container has 443 and 80 before the one
+# command. It goes to «Listo» (uninstall/install.py), restarts and is asked 97-entrance's questions, and nothing more.
+# aps/gates/passed.py says which builds have it; a release has one too, with a cut establishment of its own.
+# A new share of the checks takes a line in SHARES, its name in the matrix, a centre
 # (centre.py's JOBS), its job's name in queue.sh and a turn (names.mjs's TURNS): the static gates fail without any of them.
+# `strict-server` has a case in share_of and a job of its own in aps-release.yml instead of the first two.
 #
 # With a <previous-release> argument, the run is the upgrade through AIO's own night (#321): the previous release
 # is installed first, driven by its own wizard-driving checks (15-wizard and 17-install) from a worktree at
@@ -31,7 +36,8 @@
 # command begins the job at once and check 18-upgrade finds the server on the candidate's images with its data, and the previous release remembered with
 # its images (#420); 21-store-apps, 93-server-setting and 94-nextcloud then run on it, and after one more night
 # 18-upgrade finds the candidate remembered, the previous release's images gone and no notification of the night (#334).
-# Those are that run's last checks.
+# Those are that run's last checks. While no release has the Entrance, a release's run starts from a test build
+# (aps/gates/earlier.py), whose server becomes one that a release before it installed: as_a_release says how.
 # Either way the machine starts clean.
 #
 # With `restore` instead, the run is a restore from a backup onto a new server (#246), a test build's alone: a
@@ -46,7 +52,8 @@
 # one MAC address, and the DHCP server ignores the client identifier each VM's new machine-id makes, so each takes the
 # first's lease.
 #
-# `restore <older-release>` restores a copy that release made (#430). The first server is that release's: its one
+# `restore <older-release>` restores a copy that release made (#430), or an earlier test build while no release has the
+# Entrance. The first server is that release's: its one
 # command, then this build's test services in place of the production ones it ships, for a test build takes no
 # production name or certificate, then its own 15-wizard and restore/back-up.py from a worktree at its tag.
 # restore/older.py adds a staff member's data in the apps and has that release's AIO back up again. No server restores
@@ -131,8 +138,7 @@
 # part of the suite asks of a server and above the bootstrap's own floor (aps/bootstrap/install.sh,
 # MIN_MEMORY_GIB), for its checks need «IA» on (17-install ticks it): a green run proves the one command
 # installs a server that runs every part of the suite, and the wizard's step refuses «IA» below it.
-# VM_MEMORY_GIB, when the caller sets it, sizes the VM bigger instead: the upgrade path from a build with the
-# AI on needs a server above v1.1.0's own floor (#168). hardware.sh samples its hardware use from the one
+# hardware.sh samples its hardware use from the one
 # command to the last check; the workflow attaches the peaks, whatever the outcome.
 # Usage: run.sh <tag> [<previous-release> | restore [<older-release>] | uninstall <debian | ubuntu | restore>]
 set -euo pipefail
@@ -164,15 +170,18 @@ share_of() { # <share | "">: that share's checks, after the install's own, or al
   printf '%s\n' aps/acceptance/checks/* | grep -v /18- | case "$1" in
     '') cat ;;
     empty-server) cat ;;
+    strict-server) grep -E '/(10|15|97)-' | sed '/\/15-/a aps/acceptance/uninstall/install.py' ;;
     acceptance) grep -vE "/($others)\." ;;
     *) grep -E "/1[057]-|/(${SHARES[$1]:?no machine has the share $1})\." ;;
   esac
 }
 asker=""
 beside_another_program() { # the web server that has 443 and 80 before the suite comes, and who asks for it all along
-  export BESIDE=nginx # for the checks of what the installer and the wizard say
+  local comes=install
+  export BESIDE=Nginx # for the checks of what the installer and the wizard say
+  [ "${SHARE:-}" != strict-server ] || BESIDE=otro comes=publish
   stage="put a web server on the machine"
-  python3 -I aps/acceptance/neighbour.py install
+  python3 -I aps/acceptance/neighbour.py "$comes"
   python3 -I aps/acceptance/neighbour.py ask "$work/evidence/web-server.json" &
   asker=$!
 }
@@ -181,6 +190,18 @@ other_program_answered() { # fails when the web server missed an answer
   stage="the machine's web server answered as if the suite were not there"
   kill "$asker"
   wait "$asker"
+}
+wizard_over_ssh() { # the firewall keeps the wizard's page from the network, so the runner's browser goes through SSH to it, at
+  # the address of its link
+  local page
+  stage="reach the wizard's page behind the machine's firewall"
+  page="$("$MACHINE" "sudo sed -n 's/^page=//p' /var/lib/aps-conecta/ports")"
+  if timeout 5 bash -c ": < /dev/tcp/$ADDRESS/$page" 2> /dev/null; then
+    echo "the machine's firewall lets the network reach the port $page" >&2
+    return 1
+  fi
+  ssh -F "$work/ssh_config" -fN -o ExitOnForwardFailure=yes -L "$page:$ADDRESS:$page" machine > /dev/null 2>&1
+  sudo iptables -t nat -A OUTPUT -d "$ADDRESS" -p tcp --dport "$page" -j REDIRECT
 }
 the_command() { echo "curl -fsSL https://github.com/$GITHUB_REPOSITORY/releases/download/$1/install.sh | sudo bash"; }
 one_command() { # <tag>: the one command of that release, as the manual prints it
@@ -212,6 +233,32 @@ set_updates() { # <"" | automaticUpdatesAreNotEnabled>: line 2 of AIO's backup t
 TEST_PASSWORD="$(head -c 18 /dev/urandom | base64 | tr '+/' '-_')"
 printf '::add-mask::%s\n' "$TEST_PASSWORD"
 export TEST_PASSWORD
+
+own_services() { # an earlier build's server takes the name service and the certificate authority of the release under test
+  local files=(services.json)
+  [[ "$TAG" != v0.0.0-ci.* ]] || files+=(trusted-cacerts)
+  "$MACHINE" 'sudo rm -rf /opt/aps-conecta/gestion/trusted-cacerts'
+  bundle | "$MACHINE" "sudo tar -xzC /opt/aps-conecta/gestion ${files[*]} \
+    && sudo bash /opt/aps-conecta/gestion/bootstrap/mastercontainer.sh keep && sudo systemctl restart aps-provisionador"
+  aps/acceptance/one-command.sh "$CONSOLE" 'sudo python3 /opt/aps-conecta/gestion/provisionador/provisionador.py link'
+}
+pushed() { # pushes the run-only channel's image, built here, and prints its digest
+  docker push "$master:$UPGRADE_CHANNEL" | grep -oE 'sha256:[0-9a-f]{64}' | tail -n 1
+}
+as_a_release() { # <version>: the test build's server runs its own images as the release of that version, older than any,
+  # for the one command takes no server from a test build to a release
+  local built digest
+  built="$(installed_master)"
+  docker build --quiet --provenance=false --tag "$master:$UPGRADE_CHANNEL" - << DOCKERFILE
+FROM $built
+LABEL org.opencontainers.image.version=$1
+DOCKERFILE
+  digest="$(pushed)"
+  "$MACHINE" "cd /opt/aps-conecta/gestion && echo $1 | sudo tee VERSION > /dev/null \
+    && sudo sed -i 's|^$master@sha256:.*|$master@${digest:?the image was not pushed}|' images.lock"
+  own_services
+  "$MACHINE" "sudo docker image rm --force \$(sudo docker image inspect -f '{{.Id}}' $built)" # as if never installed
+}
 
 password="" passphrase="" masked=() sampling="" within=25 RESTORE_ENCRYPTION="" RESTORE_PASSWORD=""
 RESTORE_STAFF=pedro.munoz RESTORE_STAFF_PASSWORD="" # among the PEOPLE of browser.py
@@ -300,7 +347,7 @@ on_exit() { # a failure outside the checks names its stage and collects the same
   [ "$rc" -eq 0 ] || [ -z "$stage" ] || { echo "::error title=Acceptance run failed::$stage"; collect "$work/evidence/run"; }
 }
 # The machine's system: its cloud image, whose first user has the system's name, and the sum its publisher gives of it.
-if [ "$uninstall" = ubuntu ]; then # the newest long-term release, which Docker has packages for (install.sh's docker_repo)
+if [[ "$uninstall" = ubuntu || "${SHARE:-}" = strict-server ]]; then # the newest long-term release, which Docker has packages for (install.sh's docker_repo)
   system="Ubuntu 26.04" sums=sha256sum
   image=https://cloud-images.ubuntu.com/releases/resolute/release-20261212/ubuntu-26.04-server-cloudimg-amd64.img
   sum=3deac6366b7ab3a2f0c60e96292362ec707ea245c8a5d3cbdff02f5afaa6f1c0
@@ -342,8 +389,6 @@ ssh-keygen -q -t ed25519 -N '' -C acceptance -f "$work/key"
 printf '#cloud-config\nssh_authorized_keys:\n  - %s\n' "$(cat "$work/key.pub")" > "$work/user-data"
 printf 'instance-id: gestion-acceptance\nlocal-hostname: gestion\n' > "$work/meta-data"
 cloud-localds "$work/seed.img" "$work/user-data" "$work/meta-data"
-memory="${VM_MEMORY_GIB:-12}" # the Model's minimum server, as the header names it, unless the caller sizes the VM
-[[ "$memory" =~ ^[0-9]+$ ]] || { echo "the VM's memory is not a number of GiB: $memory" >&2; exit 1; }
 cat > "$work/ssh_config" << SSH
 Host machine
   HostName $ADDRESS
@@ -368,7 +413,7 @@ boot() { # <serial log>: a fresh VM at $ADDRESS, from a new system disk on the c
   truncate -s 80G "$work/data.img"
   mkfs.ext4 -q -F -L "$DATA_LABEL" -E lazy_itable_init=1,lazy_journal_init=1 "$work/data.img"
   : > "$work/evidence/$1" # the runner's own file, so the evidence upload can read it
-  sudo qemu-system-x86_64 -accel kvm -cpu host -smp 4 -m "${memory}G" \
+  sudo qemu-system-x86_64 -accel kvm -cpu host -smp 4 -m 12G \
     -drive "file=$work/disk.qcow2,if=virtio,format=qcow2" -drive "file=$work/seed.img,if=virtio,format=raw" \
     -drive "file=$work/data.img,if=virtio,format=raw" \
     -netdev tap,id=lan,ifname=aps0,script=no,downscript=no -device virtio-net-pci,netdev=lan,mac=52:54:00:12:34:56 \
@@ -457,9 +502,7 @@ if [ -n "$restore" ]; then
   fi
   one_command "${older:-$TAG}"
   if [ -n "$older" ]; then
-    bundle | "$MACHINE" 'sudo tar -xzC /opt/aps-conecta/gestion services.json trusted-cacerts \
-      && sudo bash /opt/aps-conecta/gestion/bootstrap/mastercontainer.sh keep && sudo systemctl restart aps-provisionador'
-    aps/acceptance/one-command.sh "$CONSOLE" 'sudo python3 /opt/aps-conecta/gestion/provisionador/provisionador.py link'
+    own_services
   fi
   failed=()
   for check in "$tree/aps/acceptance/checks/15-wizard.py" "$tree/aps/acceptance/restore/back-up.py" \
@@ -499,9 +542,14 @@ if [ -n "$previous" ]; then
   echo "$(date +%s) install-previous" > "$work/hardware/stages.txt"
   release_tree "$previous"
   one_command "$previous"
+  tested="$previous" # whose name service and certificate authority the server has
+  if [[ "$previous" == v0.0.0-ci.* && "$TAG" != v0.0.0-ci.* ]]; then
+    previous=v0.0.1 tested="$TAG"
+    as_a_release "$previous"
+  fi
   failed=()
   for check in "$work/previous"/aps/acceptance/checks/15-wizard.py "$work/previous"/aps/acceptance/checks/17-install.py; do
-    check "$check" "$previous"
+    check "$check" "$tested"
   done
   [ "${#failed[@]}" -eq 0 ] || { echo "failed: ${failed[*]}"; exit 1; }
   export KEPT="$work/kept.json"
@@ -560,11 +608,12 @@ if [ -n "$previous" ]; then
 else
   # A stand-in for an AMD or Intel graphics card, which the suite gives its containers; the VM's kernel has no driver to
   # make one, so 95-reboot's reboot takes it away.
-  [[ -n "$restore" || "${SHARE:-}" =~ ^(acceptance|way-back)$ ]] || "$MACHINE" 'sudo mkdir /dev/dri && sudo mknod --mode=660 /dev/dri/renderD128 c 1 3 \
+  [[ -n "$restore" || "${SHARE:-}" =~ ^(acceptance|way-back|strict-server)$ ]] || "$MACHINE" 'sudo mkdir /dev/dri && sudo mknod --mode=660 /dev/dri/renderD128 c 1 3 \
     && sudo chgrp render /dev/dri/renderD128'
   [[ -n "$restore" || "${SHARE:-}" = empty-server ]] || beside_another_program
   stage="the one command"
   one_command "$TAG"
+  [ "${SHARE:-}" != strict-server ] || wizard_over_ssh
 fi
 
 stage=""
@@ -578,7 +627,7 @@ for check in "${checks[@]}"; do
   name="$(basename "${check%.*}")"
   limit="$within"
   [ "$name" != 92-maintenance ] || limit=40
-  [[ "$name ${SHARE:-}" != "17-install acceptance" ]] || limit=60
+  [[ ! "$name ${SHARE:-}" =~ ^(17-install acceptance|install strict-server)$ ]] || limit=60
   # the mark of a release that failed, which 95-reboot finds and 92-maintenance leaves where both run
   [[ "$name ${SHARE:-}" != "95-reboot disks" ]] || PYTHONPATH=aps/acceptance python3 -c \
     'import browser; browser.mark_failed("sha256:" + "0" * 64)'
@@ -590,7 +639,7 @@ if [ -n "$older" ]; then
   # A test build's mastercontainer follows `ci`, last night's build of main: the channel names this build's instead.
   stage="the restored server's next night"
   channel_names "$(installed_master)"
-  set_updates '' # the copy's pause, if its release has one, holds until an administrator ends it
+  set_updates '' # the copy's pause holds until an administrator ends it
   "$MACHINE" "sudo bash /opt/aps-conecta/gestion/bootstrap/mastercontainer.sh keep $UPGRADE_CHANNEL"
   aps/acceptance/night.sh
   stage=""
@@ -630,14 +679,18 @@ RUN php -r '\$f = "/var/www/docker-aio/php/containers.json"; \$all = json_decode
   \$by["nextcloud-aio-entrance"]->image_tag = "18-go-back"; \
   file_put_contents(\$f, json_encode(\$all, JSON_UNESCAPED_SLASHES));'
 DOCKERFILE
-FAILED_MARK="$(docker push "$master:$UPGRADE_CHANNEL" | grep -oE 'sha256:[0-9a-f]{64}' | tail -n 1)"
+FAILED_MARK="$(pushed)"
 export FAILED_MARK APPS_BEFORE="$work/apps-before.json"
 PYTHONPATH=aps/acceptance python3 -c 'import json, browser; print(json.dumps(browser.images()))' > "$IMAGES_BEFORE"
 PYTHONPATH=aps/acceptance python3 -c 'import browser; print(browser.occ("app:list --output=json"))' > "$APPS_BEFORE"
 python3 -I aps/acceptance/neighbour.py during aps/acceptance/night.sh down
 within=60 check aps/acceptance/checks/18-go-back.py
 [ "${#failed[@]}" -eq 0 ] || { echo "failed: ${failed[*]}"; exit 1; }
+entrance="sudo docker inspect --format '{{.Id}} {{.State.StartedAt}}' nextcloud-aio-entrance"
+before="$("$MACHINE" "$entrance")"
 aps/acceptance/night.sh
+after="$("$MACHINE" "$entrance")"
+[ "$before" = "$after" ] || { echo "a night that brings nothing new changed the Entrance: $before → $after"; exit 1; }
 PREVIOUS="$TAG" HELD_IMAGES="$IMAGES_BEFORE" check aps/acceptance/checks/18-upgrade.py
 [ "${#failed[@]}" -eq 0 ] || { echo "failed: ${failed[*]}"; exit 1; }
 other_program_answered

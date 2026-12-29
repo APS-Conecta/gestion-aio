@@ -584,21 +584,6 @@ class ListedTestEstablishment(WizardTest):
         self.assertEqual(self.browser.get("/api/establishments")[1]["total"], 5)
 
 
-class PublishCommand(unittest.TestCase):
-    """provisionador.py publish, which the address timer of a release up to v1.4.0 runs from this release's bundle
-    until the suite of this one starts: the server's only publisher."""
-
-    def test_an_earlier_release_s_timer_still_publishes_the_inside_address(self):
-        suite = FakeSuite()
-        suite.credential = ReleaseCommand.CLAIM
-        with mock.patch("provisionador.Suite", return_value=suite):
-            self.assertEqual(provisionador.main(["publish"]), 0)
-            self.assertEqual(suite.published, [provisionador.lan_ip()])
-            suite.down = {"address"}
-            with mock.patch("sys.stderr", io.StringIO()):
-                self.assertEqual(provisionador.main(["publish"]), 1)
-
-
 # `provisionador.py release` in a session of its own, whose terminal is the one named, or none, over the fake suite port:
 # it prints what the port holds afterwards. Nothing may run on the host.
 AT_A_TERMINAL = """
@@ -1584,23 +1569,6 @@ class Almacenamiento(InstallTest):
             (self.storage()["files"], self.storage()["files_locked"]), ("data", True)
         )
 
-    def test_a_server_installed_before_almacenamiento_may_post_the_system_disk_it_shows(
-        self,
-    ):
-        self.add("data")
-        self.claim()
-        self.choose(backups={"folder": True})
-        self.install()
-        self.until("done")
-        with provisionador.State(self.state).change() as held:
-            held.pop("storage")
-        self.assertEqual(self.storage()["files"], FakeSuite.SYSTEM_DISK["id"])
-        status, body = self.choose(FakeSuite.SYSTEM_DISK["id"])
-        self.assertEqual(
-            (status, body.get("files")), (200, FakeSuite.SYSTEM_DISK["id"]), body
-        )
-        self.assertEqual(self.choose("data")[0], 409)
-
     def test_the_first_instalar_keeps_the_files_disk_revisar_showed(self):
         self.add("data")
         self.claim()
@@ -1683,17 +1651,6 @@ class BackupDestination(InstallTest):
         self.assertFalse(self.storage()["same_disk"])
         self.choose(backups=self.FOLDER)
         self.assertFalse(self.storage()["same_disk"])
-
-    def test_a_server_installed_before_almacenamiento_shows_the_backup_folder_it_backs_up_to(
-        self,
-    ):
-        self.claim()
-        self.install()
-        self.until("done")
-        with provisionador.State(self.state).change() as held:
-            held.pop("storage")
-        self.suite.found_disks.append(disk("usb", usb=True))
-        self.assertEqual(self.storage()["backups"], self.FOLDER)
 
     def test_with_somewhere_to_choose_the_first_instalar_waits_for_the_operator_s_choice(
         self,
@@ -2347,6 +2304,7 @@ class StepRunner(InstallTest):
         self.install()
         self.until("done")
         self.assertEqual(self.suite.states["nextcloud-aio-entrance"][1], "running")
+        self.assertTrue(self.suite.noted, "who shares the ports is kept")
         self.assertEqual(self.suite.claims, ["999001"])
 
     def test_the_other_program_is_compared_from_the_first_moment_the_entrance_may_disturb_it(
@@ -2545,23 +2503,6 @@ class LeftOpen(ClosedTest):
     """A wizard that did not close at «Listo», which another release's Provisionador goes on with: the one command moved
     the server to that release's bundle."""
 
-    def test_a_wizard_a_release_opened_again_for_its_upgrade_is_closed(self):
-        """Up to v1.4.0 the one command ran the install's steps again on a closed server, and a cut left it so."""
-        self.installed()
-        with provisionador.State(self.state).change() as s:
-            del s["closed"]
-            s["install"].update(listo=False, upgrade="v1.4.0")
-            s["install"]["steps"]["suite_steps"] = {"status": "pending"}
-        self.suite.commands.clear()
-        for asked in ("link", "serve"):
-            with mock.patch("provisionador.print") as said:
-                code = command(self.suite, asked, "--state", str(self.state))
-            self.assertEqual(code, 0)
-            self.assertIn(f"https://{NAME}", said.call_args[0][0])
-        self.assertEqual(self.suite.commands, [], "the steps did not run")
-        # The repair command and the uninstall read it there.
-        self.assertIs(provisionador.State(self.state).read().get("closed"), True)
-
     def test_the_steps_this_release_does_not_have_leave_the_install(self):
         self.claim()
         self.install()
@@ -2641,34 +2582,6 @@ class LeftOpen(ClosedTest):
         self.until("done")
         self.assertEqual((self.suite.stops, self.suite.starts), (1, 2))
 
-    def test_a_spreadsheet_an_earlier_release_kept_as_its_text_loads_the_same_people(
-        self,
-    ):
-        self.claim()
-        before = self.browser.get("/api/state")[1]["people"]
-        self.assertEqual([person["user"] for person in before], ["ana"])
-        with provisionador.State(self.state).change() as s:
-            s["spreadsheet"] = spreadsheet("ana;Ana;Rojas;;;;sí")  # the one of claim()
-        self.taken_over()
-        self.assertEqual(self.browser.get("/api/state")[1]["people"], before)
-
-    def test_the_unidades_the_operator_declared_stay_even_none(self):
-        for unidades, marked in ((["SOME", "Vacunatorio"], False), ([], True)):
-            with self.subTest(unidades=unidades):
-                teams = {"sectors": [], "programs": [], "unidades": unidades}
-                self.browser.request("POST", "/api/teams", teams)
-                if not marked:  # a list that holds one is kept without the mark too
-                    self.saved_by_v1_2_0()
-                self.taken_over()
-                held = self.browser.get("/api/state")[1]["teams"]
-                self.assertEqual([team["name"] for team in held], unidades)
-
-    def saved_by_v1_2_0(self):
-        """The saved state of a server v1.2.0 installed: «Equipos» saved no mark that its unidades are editable, as
-        POST /api/teams marks every save from v1.3.0 on."""
-        with provisionador.State(self.state).change() as s:
-            s.pop("unidades_editable", None)
-
     def test_an_install_under_way_with_no_saved_teams_keeps_declaring_the_standard_unidades(
         self,
     ):
@@ -2678,32 +2591,6 @@ class LeftOpen(ClosedTest):
         self.assertNotIn("teams", state)
         self.assertNotIn("install", state)
         self.assertEqual(self.browser.get("/api/state")[1]["teams"], STANDARD_UNITS)
-
-    def test_an_install_under_way_gains_the_standard_unidades_beside_the_teams_an_earlier_release_saved(
-        self,
-    ):
-        self.browser.request(
-            "POST",
-            "/api/teams",
-            {"sectors": ["Norte"], "programs": [], "unidades": []},
-        )
-        self.saved_by_v1_2_0()
-        self.taken_over()
-        self.taken_over("v0.0.0-ci.2")
-        self.assertNotIn("install", provisionador.State(self.state).read())
-        self.assertEqual(
-            [team["name"] for team in self.browser.get("/api/state")[1]["teams"]],
-            ["Sector Norte", *[unit["name"] for unit in STANDARD_UNITS]],
-        )
-
-    def test_an_install_under_way_keeps_an_empty_spreadsheet_an_earlier_release_kept_as_no_spreadsheet(
-        self,
-    ):
-        self.browser.request("POST", "/api/centre", {"code": "999001"})
-        with provisionador.State(self.state).change() as s:
-            s["spreadsheet"] = ""  # an empty upload, kept as its text
-        self.taken_over()
-        self.assertEqual(self.browser.get("/api/state")[1]["errors"], [])
 
 
 class Apps(InstallTest):
@@ -2993,25 +2880,6 @@ class TotemFirstSetup(ClosedTest):
     def test_without_totem_nothing_is_set_up(self):
         self.installed(teams={"sectors": ["Norte"], "programs": []})
         self.assertEqual(self.set_ups(), [])
-
-    def test_a_name_too_long_for_totem_goes_to_the_log_and_the_step_stays_green(self):
-        self.claim()
-        self.browser.request(
-            "POST", "/api/teams", {"sectors": ["Norte", "Sur"], "programs": []}
-        )
-        fits, too_long = "Sector " + "a" * 53, "Sector " + "b" * 54
-        with provisionador.State(self.state).change() as s:  # as earlier releases did
-            s["teams"][0]["name"], s["teams"][1]["name"] = fits, too_long
-        self.install(optional=["totem"])
-        install = self.until("done")
-        self.assertEqual(self.set_ups(), [("totem:first-setup", "--", fits, too_long)])
-        self.assertEqual(self.steps(install)[TOTEM_STEP], ("green", None))
-        said = (
-            f"Tótem no creó la unidad «{too_long}»: su nombre tiene más de 60 caracteres. "
-            "Créala en Tótem con un nombre más corto."
-        )
-        logged = [text for text in self.texts(install) if "Tótem no creó" in text]
-        self.assertEqual(logged, [said])
 
     def test_a_wizard_that_goes_on_sets_up_only_a_totem_that_never_was(self):
         self.claim()
@@ -4969,46 +4837,6 @@ class GreyRows(PeopleTest):
         )
         self.assertIn("Línea 3: el cargo «Jefe/a de Programa»", error)
         self.assertIn("«Equipos»", error)
-
-
-class CargoHeldBefore(ClosedTest):
-    """A person an earlier release loaded with a cargo a cargo account holds, as its uploads took it."""
-
-    DIRECTOR = "ana;Ana;Rojas;;Director/a de CESFAM;;sí"
-    GROUPS: ClassVar = {"admin", "all-staff", "cat-jefaturas", "role-director-cesfam"}
-
-    def loaded_before(self):
-        """The rows of an upload an earlier release took."""
-        with provisionador.State(self.state).change() as s:
-            s["spreadsheet"] = [
-                [n, line.split(";")]
-                for n, line in enumerate(spreadsheet(self.DIRECTOR).splitlines(), 1)
-            ]
-            s.pop("one_holder", None)
-
-    def test_the_install_and_reintentar_keep_their_account_and_cargo(self):
-        self.claim()
-        self.loaded_before()
-        self.suite.down = {"address"}  # another step stops the install
-        self.install()
-        self.until("failed")
-        self.assertEqual(self.member_of("ana"), self.GROUPS)
-        self.suite.down = set()
-        self.assertEqual(self.install()[0], 202)
-        self.until("done")
-        self.assertEqual(self.member_of("ana"), self.GROUPS)
-        state = self.browser.get("/api/state")[1]
-        self.assertEqual((state["errors"], state["teams_saved"]), ([], True))
-
-    def test_the_next_upload_is_held_to_one_holder_per_post(self):
-        self.claim()
-        self.loaded_before()
-        self.assertEqual(self.browser.get("/api/state")[1]["errors"], [])
-        body = self.browser.request(
-            "POST", "/api/people", csv_file(spreadsheet(self.DIRECTOR))
-        )[1]
-        self.assertEqual((body["people"], len(body["errors"])), ([], 1))
-        self.assertIn("«director»", body["errors"][0])
 
 
 class PeopleChanges(PeopleTest):
@@ -7432,23 +7260,6 @@ class RecoverySheet(InstallTest):
         self.assertFalse(self.progress()["sheet_pending"])
         self.assertEqual(self.browser.request("POST", "/api/close", {})[0], 200)
 
-    def reach_listo_under_an_earlier_release(self):
-        """«Listo» as an earlier release leaves it: no record that the sheet is pending."""
-        self.listed()
-        with provisionador.State(self.state).change() as s:
-            s.pop("sheet_pending", None)
-
-    def test_a_server_at_listo_from_an_earlier_release_is_not_asked(self):
-        self.reach_listo_under_an_earlier_release()
-        self.assertFalse(self.progress()["sheet_pending"])
-        self.assertEqual(self.browser.request("POST", "/api/close", {})[0], 200)
-
-    def test_a_later_run_does_not_ask_a_server_from_an_earlier_release(self):
-        self.reach_listo_under_an_earlier_release()
-        self.browser.request("POST", "/api/ai", {"on": True})
-        self.until("done")
-        self.assertFalse(self.progress()["sheet_pending"])
-
     def test_a_later_run_does_not_ask_for_a_sheet_already_handed_over(self):
         self.listed()
         self.sheet()
@@ -7896,7 +7707,7 @@ class RestoreTest(ClosedTest):
             "address": NAME,
             "code": "999001",
             "version": "34.0.5",
-            "release": None,
+            "release": "1.5.0",
         }
         self.start()
         self.browser = self.operator()
@@ -8270,7 +8081,6 @@ class RestoreOntoThisServer(RestoreTest):
         now = [self.suite.users, self.suite.sub_admins, self.suite.group_folders]
         self.assertEqual(json.dumps(now, default=sorted, sort_keys=True), before)
         self.assertEqual(self.suite.apps["aps_suite"]["teams"], teams_held)
-        self.assertEqual(self.suite.apps["aps_suite"]["search_index"], "built")
         self.assertIn("deck", self.enabled())
         self.assertIsNotNone(self.suite.ollama)
         shown = self.browser.get("/api/state")[1]
@@ -8322,44 +8132,6 @@ class RestoreOntoThisServer(RestoreTest):
         self.assertEqual((status, reason), ("failed", suite_steps.NO_TEAMS))
         self.assertEqual(self.suite.group_folders, [])
 
-    def test_a_copy_from_before_the_suite_app_gives_its_teams_by_their_folders(self):
-        """Beside the folders an administrator made after «Listo», which are no team's, and with a sector whose name is
-        the longest one «Equipos» took up to v1.4.0 and one whose name repeats the word."""
-        self.suite.found_disks.pop()  # the first server's
-        self.suite.found_disks.pop()
-        took = {"sector": ("sector-", "Sector", "Sectores", 60)}
-        with mock.patch.dict("teams.KINDS", took):
-            self.installed(
-                optional=["recursos_humanos"],
-                teams={
-                    "sectors": ["Norte", "A" * 60, "Sector Sector Sur"],
-                    "programs": ["Cardiovascular"],
-                    "unidades": ["SOME", "Vacunatorio"],
-                },
-            )
-        old = self.suite
-        teams_held = json.loads(old.apps.pop("aps_suite")["teams"])
-        old.apps["groupfolders"]["enabled"] = "yes"
-        extra = (
-            "Unidades/Comité de Calidad y Seguridad del Paciente",
-            "Unidades/vacunatorio",
-            "Unidades/Sector Norte",
-            "Unidades/Vacunatorio/Fotos",
-            "Sectores/Actas",
-            "Sectores/Sector " + "B" * 61,
-            "Programas/Programa Mujer",
-        )
-        for mount in extra:
-            old.group_folders.append(mount)
-        accounts = set(old.users)
-        self.new_server(old)
-        self.restored()
-        self.finish()
-        now = json.loads(self.suite.apps["aps_suite"]["teams"])
-        self.assertCountEqual(now, teams_held)
-        self.assertEqual(set(self.suite.users), accounts)
-        self.assertLessEqual(set(extra), set(self.suite.group_folders))
-
     def test_a_copy_this_release_cannot_carry_on_is_refused_before_anything_changes(
         self,
     ):
@@ -8400,13 +8172,20 @@ class RestoreOntoThisServer(RestoreTest):
             ("v0.0.0-ci.101", "1.10.0"),
             ("v1.10.0", "0.0.0-ci.101"),
             ("v1.10.0", "otra"),
-            ("v1.10.0", None),
         ):
             self.bundled.write_text(f"{own}\n", encoding="utf-8")
             self.suite.copies["release"] = made
             with self.subTest(own=own, made=made):
                 self.restored()
                 self.new_server()
+
+    def test_a_copy_from_before_the_suite_app_is_refused_before_anything_changes(self):
+        """A release and a test build refuse it alike: no release from the first with the Entrance on makes one."""
+        self.suite.copies["release"] = None
+        for own in ("v1.10.0", "v0.0.0-ci.101"):
+            self.bundled.write_text(f"{own}\n", encoding="utf-8")
+            with self.subTest(own=own):
+                self.refused(copies.BEFORE_ENTRANCE)
 
     def with_model(self, model, memory_gib):
         """This server, with that memory, once it restored a copy whose suite ran «IA» with the Model."""

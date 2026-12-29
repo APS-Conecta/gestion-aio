@@ -6,12 +6,16 @@
 from the network over IPv4 and IPv6, without a name, without encrypting, from the machine and from one of its containers;
 on a connection opened before the Entrance came; while Docker restarts; while the Entrance crashes and freezes, which it
 comes back from by itself; with Caddy stopped; and behind `ufw`, which judges the
-web server's visitors one by one and hides it when it lets only SSH through. Wrong passwords slow down only the address
-they come from. An Entrance that is taken away leaves nothing in the kernel. On the machine that started with nothing on
-those ports the web server arrives here, and both answer after a reboot."""
+web server's visitors one by one and hides it when it lets only SSH through, but not one that Docker publishes.
+Wrong passwords slow down only the address they come from. An Entrance that is taken away leaves nothing in the kernel.
+«Administración de la suite» names the web server, and tells
+the administrator once of a crash and of a freeze, and of no stop that was asked for. On the machine that started with nothing on
+those ports the web server arrives here, and both answer after a reboot. So they do on the machine whose `ufw` lets only
+SSH through from before the install, where a container has those ports."""
 
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -19,15 +23,29 @@ from pathlib import Path
 
 sys.path[:0] = [str(Path(__file__).resolve().parents[1])]
 import neighbour
-from browser import machine, occ, suite_name
+from browser import (
+    aio_config,
+    chromium,
+    entrance_told,
+    machine,
+    occ,
+    signed_in,
+    suite_name,
+)
 from neighbour import ADDRESS, NAME, Unpaused, answer, asked, connected
 
 from command import reboot
 
 SUITE = suite_name()
+STOPPED = re.compile(
+    r"La puerta de entrada de la suite dejó de funcionar el \d+ de \w+ de \d{4} a las? \d+:\d\d y volvió (al|a la|a los|a las) .+\."
+)
 ENTRANCE, CADDY = "nextcloud-aio-entrance", "nextcloud-aio-caddy"
 FIRST, SECOND = "192.168.77.1", "192.168.77.2"  # two visitors
 MACHINE6, FIRST6 = "fd77::10", "fd77::1"
+BESIDE = os.environ.get("BESIDE", "Nginx")  # run.sh's beside_another_program
+PUBLISHED = BESIDE == "otro"
+SHARES = f"Este servidor comparte sus puertos con {BESIDE}."
 CARD = "$(ip -4 route show default | sed -n '1s/.* dev \\([^ ]*\\).*/\\1/p')"
 KERNEL = (  # all that the Entrance writes on the machine
     "sudo iptables-save | grep aps-entrance; sudo ip6tables-save | grep aps-entrance; ip rule; ip -6 rule; "
@@ -66,6 +84,21 @@ def both():
     return is_suite(suite()) and is_other(asked(NAME)) and is_other(asked(NAME, 80))
 
 
+def healthy():
+    """Whether the Entrance is as before: Docker calls one that was paused unhealthy until it asks it again, and
+    entrance-watch.sh starts such a one anew, in the middle of the next fault."""
+    state = f"sudo docker inspect --format '{{{{.State.Health.Status}}}}' {ENTRANCE}"
+    return machine(state).strip() == "healthy"
+
+
+def told(shares, stopped, when):
+    """The administrator is told that: who shares the ports, and whether of a failure."""
+    got = entrance_told()
+    if got[0] != shares or bool(got[1] and STOPPED.fullmatch(got[1])) != stopped or (got[1] and not stopped):  # fmt: skip
+        fail(f"{when} the administrator is told", got)
+    print(f"{when} the administrator is told: {got}")
+
+
 def runner(command):
     subprocess.run(["sudo", "bash", "-c", command], check=True)
 
@@ -75,9 +108,20 @@ if os.environ.get("SHARE") == "empty-server":
         fail("with nothing else on 443 the suite does not answer alone")
     if (got := asked(SUITE, 80)) != f"moved https://{SUITE}/":
         fail("with nothing else on 80 the suite's name does not lead to it", got)
+    told(None, False, "with nothing else on those ports")
     neighbour.install()
     reboot()
     until(both, "a web server added after the install and the suite both answer", 600)
+    machine(  # as each night
+        "sudo docker exec nextcloud-aio-mastercontainer bash -c 'source /release-before.sh && note_others'"
+    )
+    told(SHARES, False, "after a web server and a restart of the server")
+
+if os.environ.get("SHARE") == "strict-server":
+    reboot()
+    until(both, "after a reboot the container and the suite both answer", 600)
+    if "Status: active" not in (got := machine("sudo ufw status")):
+        fail("the firewall is not up after the reboot", got)
 
 runner(
     "ip address replace 192.168.77.2/24 dev aps0; ip address replace fd77::1/64 dev aps0 nodad"
@@ -146,6 +190,8 @@ if not new[SECOND] or new[FIRST] or new[ADDRESS]:
     fail("wrong passwords of one address count for", new)
 print(f"wrong passwords of {SECOND} count for it alone: {new}")
 
+entrance_told()  # what came before
+told(SHARES, False, "at the next visit")
 # The web server is out of reach for 3 seconds at most, and the suite comes back by itself
 for what, command, most in (
     ("the Entrance killed", "sudo pkill -KILL -f /opt/entrance/[e]ntrance.py", 3),
@@ -154,6 +200,7 @@ for what, command, most in (
     ("Docker restarted", "sudo systemctl restart docker", 3),
     ("the filters on lo removed", "sudo tc qdisc del dev lo clsact", 3),
 ):
+    until(healthy, f"before {what}: the Entrance is healthy")
     programs = {
         port: Unpaused(lambda port=port: asked(NAME, port), is_other)
         for port in (443, 80, 444)
@@ -174,6 +221,21 @@ for what, command, most in (
     if max(longest.values()) > most:
         fail(f"{what}: too long", longest)
     until(both, f"{what}: both answer")
+    if what == "the Entrance killed":
+        told(SHARES, True, "after a crash")
+        told(SHARES, False, "at the next visit")
+    if what == "Docker restarted":  # HAProxy's freeze before it, on the page itself
+        with chromium() as browser:
+            page = signed_in(
+                browser,
+                f"https://{SUITE}",
+                "admin",
+                aio_config()["secrets"]["NEXTCLOUD_PASSWORD"],
+            )
+            page.goto(f"https://{SUITE}/settings/admin/aps_suite")
+            page.get_by_text(STOPPED).wait_for()
+            page.get_by_text(SHARES, exact=True).wait_for()
+        told(SHARES, False, "after Docker's restart, at the next visit")
 
 # Caddy stopped: the suite's name is never the other program's
 machine(f"sudo docker stop {CADDY}")
@@ -194,6 +256,9 @@ def judged(rule, passed, ports=(443, 80)):
     """After the rule, the web server answers those visitors on those ports and nobody else; the suite, everybody."""
     if rule:
         machine(f"sudo ufw {rule}")
+    # ufw does not judge what Docker publishes, with the Entrance as without it
+    if PUBLISHED:
+        passed, ports = (FIRST, SECOND, FIRST6), (443, 80)
     wrong = []
     for source, server in ((FIRST, ADDRESS), (SECOND, ADDRESS), (FIRST6, MACHINE6)):
         seen = {"source": source, "server": server, "timeout": 8}
@@ -219,10 +284,11 @@ judged(f"allow from {SECOND} to any port 443 proto tcp", (SECOND,), (443,))
 judged("allow 443/tcp", (FIRST, SECOND, FIRST6), (443,))
 judged("delete allow 443/tcp", (SECOND,), (443,))
 machine(f"sudo ufw delete allow from {SECOND} to any port 443 proto tcp")
-machine("sudo tc qdisc del dev lo clsact")
-if is_other(got := asked(NAME, timeout=8)):
-    fail("without the filters on lo a visitor gets through the firewall", got)
-until(lambda: is_suite(suite()), "and the suite answers")
+if not PUBLISHED:
+    machine("sudo tc qdisc del dev lo clsact")
+    if is_other(got := asked(NAME, timeout=8)):
+        fail("without the filters on lo a visitor gets through the firewall", got)
+    until(lambda: is_suite(suite()), "and the suite answers")
 judged("", ())
 machine("sudo ufw --force disable")
 until(both, "without the firewall both answer")
@@ -249,3 +315,4 @@ except OSError as error:
 if set(got.values()) != {f"otro {FIRST}"}:
     fail("connections opened before the Entrance came", got)
 print("connections opened before the Entrance came go on with the web server")
+told(SHARES, False, "after a stop and a start")
