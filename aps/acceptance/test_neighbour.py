@@ -18,6 +18,21 @@ import neighbour
 RIGHT = "otro 192.168.77.1"
 
 
+class Asked(unittest.TestCase):
+    def test_a_visitor_without_a_name_gives_the_address_as_browsers_do(self):
+        """Nginx refuses an IPv6 address without its brackets since a version newer than Debian 12's."""
+        for server, host in (
+            ("192.0.2.1", "192.0.2.1"),
+            ("2001:db8::1", "[2001:db8::1]"),
+        ):
+            connection = mock.MagicMock()
+            connection.__enter__.return_value.recv.side_effect = [b""]
+            with mock.patch.object(neighbour, "connected", return_value=connection):
+                neighbour.asked(None, server=server)
+            [question] = connection.__enter__.return_value.sendall.call_args.args
+            self.assertIn(f"\r\nHost: {host}\r\n".encode(), question)
+
+
 class During(unittest.TestCase):
     """What of a visitor's questions and download counts as cut, over answers and connections made here."""
 

@@ -6,10 +6,12 @@
 from the network over IPv4 and IPv6, without a name, without encrypting, from the machine and from one of its containers;
 on a connection opened before the Entrance came; while Docker restarts; while the Entrance crashes and freezes, which it
 comes back from by itself; with Caddy stopped; and behind `ufw`, which judges the
-web server's visitors one by one and hides it when it lets only SSH through. Wrong passwords slow down only the address
-they come from. An Entrance that is taken away leaves nothing in the kernel. «Administración de la suite» names the web server, and tells
+web server's visitors one by one and hides it when it lets only SSH through, but not one that Docker publishes.
+Wrong passwords slow down only the address they come from. An Entrance that is taken away leaves nothing in the kernel.
+«Administración de la suite» names the web server, and tells
 the administrator once of a crash and of a freeze, and of no stop that was asked for. On the machine that started with nothing on
-those ports the web server arrives here, and both answer after a reboot."""
+those ports the web server arrives here, and both answer after a reboot. So they do on the machine whose `ufw` lets only
+SSH through from before the install, where a container has those ports."""
 
 import json
 import os
@@ -35,13 +37,15 @@ from neighbour import ADDRESS, NAME, Unpaused, answer, asked, connected
 from command import reboot
 
 SUITE = suite_name()
-SHARES = "Este servidor comparte sus puertos con Nginx."
 STOPPED = re.compile(
     r"La puerta de entrada de la suite dejó de funcionar el \d+ de \w+ de \d{4} a las? \d+:\d\d y volvió (al|a la|a los|a las) .+\."
 )
 ENTRANCE, CADDY = "nextcloud-aio-entrance", "nextcloud-aio-caddy"
 FIRST, SECOND = "192.168.77.1", "192.168.77.2"  # two visitors
 MACHINE6, FIRST6 = "fd77::10", "fd77::1"
+BESIDE = os.environ.get("BESIDE", "Nginx")  # run.sh's beside_another_program
+PUBLISHED = BESIDE == "otro"
+SHARES = f"Este servidor comparte sus puertos con {BESIDE}."
 CARD = "$(ip -4 route show default | sed -n '1s/.* dev \\([^ ]*\\).*/\\1/p')"
 KERNEL = (  # all that the Entrance writes on the machine
     "sudo iptables-save | grep aps-entrance; sudo ip6tables-save | grep aps-entrance; ip rule; ip -6 rule; "
@@ -105,6 +109,12 @@ if os.environ.get("SHARE") == "empty-server":
         "sudo docker exec nextcloud-aio-mastercontainer bash -c 'source /release-before.sh && note_others'"
     )
     told(SHARES, False, "after a web server and a restart of the server")
+
+if os.environ.get("SHARE") == "strict-server":
+    reboot()
+    until(both, "after a reboot the container and the suite both answer", 600)
+    if "Status: active" not in (got := machine("sudo ufw status")):
+        fail("the firewall is not up after the reboot", got)
 
 runner(
     "ip address replace 192.168.77.2/24 dev aps0; ip address replace fd77::1/64 dev aps0 nodad"
@@ -238,6 +248,9 @@ def judged(rule, passed, ports=(443, 80)):
     """After the rule, the web server answers those visitors on those ports and nobody else; the suite, everybody."""
     if rule:
         machine(f"sudo ufw {rule}")
+    # ufw does not judge what Docker publishes, with the Entrance as without it
+    if PUBLISHED:
+        passed, ports = (FIRST, SECOND, FIRST6), (443, 80)
     wrong = []
     for source, server in ((FIRST, ADDRESS), (SECOND, ADDRESS), (FIRST6, MACHINE6)):
         seen = {"source": source, "server": server, "timeout": 8}
@@ -263,10 +276,11 @@ judged(f"allow from {SECOND} to any port 443 proto tcp", (SECOND,), (443,))
 judged("allow 443/tcp", (FIRST, SECOND, FIRST6), (443,))
 judged("delete allow 443/tcp", (SECOND,), (443,))
 machine(f"sudo ufw delete allow from {SECOND} to any port 443 proto tcp")
-machine("sudo tc qdisc del dev lo clsact")
-if is_other(got := asked(NAME, timeout=8)):
-    fail("without the filters on lo a visitor gets through the firewall", got)
-until(lambda: is_suite(suite()), "and the suite answers")
+if not PUBLISHED:
+    machine("sudo tc qdisc del dev lo clsact")
+    if is_other(got := asked(NAME, timeout=8)):
+        fail("without the filters on lo a visitor gets through the firewall", got)
+    until(lambda: is_suite(suite()), "and the suite answers")
 judged("", ())
 machine("sudo ufw --force disable")
 until(both, "without the firewall both answer")

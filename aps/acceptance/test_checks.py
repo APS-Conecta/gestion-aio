@@ -67,6 +67,15 @@ class Shares(unittest.TestCase):
     def test_the_server_that_starts_empty_runs_them_all(self):
         self.assertEqual(checks("empty-server"), checks())
 
+    def test_the_strict_server_runs_the_install_and_the_entrance_s_questions_alone(
+        self,
+    ):
+        """The merge group waits for its longest machine, and every other check has a machine already (#695)."""
+        self.assertEqual(
+            checks("strict-server"),
+            ["10-mastercontainer", "15-wizard", "install", "97-entrance"],
+        )
+
     def test_the_way_back_is_on_one_machine_after_the_loop_over_its_checks(self):
         _, rest = RUN.split('\nfor check in "${checks[@]}"; do\n')
         before, way_back = rest.split('\nstage="go back from a release that fails"\n')
@@ -147,6 +156,19 @@ checks=(checks/17-install.py checks/45-equipos.py)
                 share,
             )
 
+    def test_the_strict_server_s_install_has_the_time_that_the_uninstall_s_has(self):
+        [loop] = re.findall(
+            r'(?ms)^for check in "\$\{checks\[@\]\}"; do$.*?^done$', RUN
+        )
+        stubs = """check() { echo "$(basename "$1" .py) $within"; }
+restore="" SHARE="$1" within=25 failed=()
+checks=(uninstall/install.py checks/97-entrance.py)
+"""
+        run = bash(stubs + loop, "strict-server")
+        self.assertEqual(
+            run.stdout.splitlines(), ["install 60", "97-entrance 25"], run.stderr
+        )
+
     def test_the_machines_whose_checks_read_the_graphics_card_have_one(self):
         [card] = re.findall(r"(?m)^ *(\[\[ .*)\"\$MACHINE\" 'sudo mkdir /dev/dri", RUN)
         have = {
@@ -161,9 +183,31 @@ checks=(checks/17-install.py checks/45-equipos.py)
         }
         self.assertLessEqual(read, have)
         self.assertNotIn("acceptance", have)
+        self.assertEqual(
+            bash(f'restore="" SHARE="$1"\n{card}echo card', "strict-server").stdout,
+            "",
+            "Ubuntu's kernel may have made /dev/dri itself",
+        )
+
+    def test_the_program_that_holds_the_ports_is_a_container_on_the_strict_server_alone(
+        self,
+    ):
+        """Its name is what the installer says of it (10-mastercontainer)."""
+        [comes] = re.findall(r"(?ms)^beside_another_program\(\) \{.*?^\}$", RUN)
+        stubs = 'python3() { echo "$3 $BESIDE"; }; work=.\n'
+        for share in ("", *SHARES, "strict-server"):
+            run = bash(
+                f'{stubs}SHARE="$1"\n{comes}\nbeside_another_program; wait', share
+            )
+            self.assertEqual(run.returncode, 0, run.stderr)
+            self.assertEqual(
+                run.stdout.splitlines()[0],
+                "publish otro" if share == "strict-server" else "install Nginx",
+                share,
+            )
 
     def test_each_machine_claims_a_centre_of_its_own(self):
-        self.assertLessEqual(set(SHARES), set(centre.JOBS))
+        self.assertLessEqual({*SHARES, "strict-server"}, set(centre.JOBS))
 
     def test_another_share_is_refused(self):
         run = share_of("night")
