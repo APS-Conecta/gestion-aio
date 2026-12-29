@@ -7,8 +7,9 @@ judges them, so only visitors of a card it can turn them back into are brought a
 nothing but it, on a port that nobody holds.
 
 A new instance takes over from the one that runs by replacing the rules in one step. The old one finds its set gone, takes
-no more visitors and ends with its last open connection. All that is written on the server lives in memory, is put back
-when something drops it, and goes when the Entrance is told to stop."""
+no more visitors and ends with its last open connection. The rules it writes in the server's kernel live in memory, are
+put back when something drops them, and go when the Entrance is told to stop. Two notes stay in its volume: `held`, which
+a stop that was asked for takes away, and `state.json`, which the administrators hear of."""
 
 import contextlib
 import ipaddress
