@@ -516,8 +516,8 @@ accounts the server has. Neither it nor «Cargos» grants a folder, an app or a 
 **Efemérides Salud**:
 The calendar of health days, each repeating every year with its source (`aps/provisionador/efemerides.csv`). A service
 account owns it, the group Jefaturas edits it, and «Inicio» reads its next days at its public read-only link, so the
-Jefaturas alone have it in their Calendario. The install writes the days once: an upgrade keeps what the Jefaturas
-changed or erased.
+Jefaturas alone have it in their Calendario until a person adds it to theirs, read only, with «Agregar a mi calendario»
+in «Inicio». The install writes the days once: an upgrade keeps what the Jefaturas changed or erased.
 
 **Jefe/a de Unidad**:
 The cargo of every declared unidad's jefatura but SOME's and Farmacia's, held by its cargo account (`jefe.dental`,

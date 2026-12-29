@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """The calendar «Efemérides Salud»: the health days of efemerides.csv, each repeating every year with its source. A
 service account owns it, the Jefaturas edit it, and «Inicio» reads the days at its public read-only link (the Suite
-app's welcome step), so the Jefaturas alone have it in their Calendario. The step writes the days once, with the
-calendar: a later run keeps what the Jefaturas changed or erased."""
+app's welcome step), so the Jefaturas alone have it in their Calendario until a person adds it to theirs in «Inicio».
+The step writes the days once, with the calendar: a later run keeps what the Jefaturas changed or erased."""
 
 import secrets
 from pathlib import Path
