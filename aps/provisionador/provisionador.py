@@ -450,6 +450,10 @@ class Provisionador(page.Page):
     def get_register(self, query, body):
         return 200, self.register.facets()
 
+    def get_neighbour(self, query, body):
+        """GET /api/neighbour: which of 443 and 80 the suite shares with another program of the server."""
+        return 200, {"ports": sorted(self.suite.neighbour(lan_ip()))}
+
     def get_establishments(self, query, body):
         """GET /api/establishments?region=&comuna=&type=&name=: the register rows matching every filter — the
         register's test establishments among them on a test build, whose «Centro» lists them for the dev sandbox's
@@ -1169,6 +1173,7 @@ class Provisionador(page.Page):
     ROUTES: ClassVar[dict] = {
         ("GET", "/api/state"): get_state,
         ("GET", "/api/register"): get_register,
+        ("GET", "/api/neighbour"): get_neighbour,
         ("GET", "/api/establishments"): get_establishments,
         ("POST", "/api/centre"): post_centre,
         ("POST", "/api/address"): post_address,
