@@ -89,6 +89,7 @@
             "image_tag": "%AIO_CHANNEL%",
             "internal_port": "host",
             "restart": "unless-stopped",
+            "stop_grace_period": 30,
             "cap_add": [
                 "NET_ADMIN",
                 "NET_RAW"

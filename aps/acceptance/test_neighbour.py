@@ -19,12 +19,15 @@ RIGHT = "otro 192.168.77.1"
 
 
 class AskUntilTold(unittest.TestCase):
-    def lost(self, second):
+    def lost(self, second, beside=RIGHT):
         """What it leaves in the file, and its exit, when the first question on 443 gets nothing for 6 seconds, 444
-        answers, and the second question on 443 gets `second`; it is told to stop once port 80 answered."""
+        answers, and the second question on 443 gets `second`, with `beside` on 444 then; it is told to stop once port
+        80 answered."""
         now = [1_000_000.0]
         given = [(443, 6.03, "nothing (TimeoutError)"), (444, 0.01, RIGHT)]
-        given += [(443, 0.01, second), (80, 0.01, RIGHT)]
+        given += [(443, 0.01, second)]
+        given += [(444, 0.01, beside)] if second != RIGHT else []
+        given += [(80, 0.01, RIGHT)]
 
         def passes(seconds):
             now[0] += seconds
@@ -70,8 +73,29 @@ class AskUntilTold(unittest.TestCase):
         )
         self.assertTrue(exit_code)
 
+    def test_a_machine_that_went_off_between_both_questions_lost_none(self):
+        off = "nothing (TimeoutError)"
+        self.assertEqual(self.lost(off, beside=off), ([], 0))
+
 
 class Longest(unittest.TestCase):
+    def test_the_machines_own_pause_counts_only_while_it_lasts(self):
+        def asking(*missing):
+            """Who asked each second for 20 and got the right answer but at the seconds in `missing`."""
+            one = neighbour.Unpaused.__new__(neighbour.Unpaused)
+            one.right = RIGHT.__eq__
+            one.answers = [
+                (t, t, "nothing (TimeoutError)" if t in missing else RIGHT)
+                for t in range(1, 20)
+            ]
+            return one
+
+        entrance, now = asking(5, 6, 7, 8), SimpleNamespace(time=lambda: 20)
+        with mock.patch.object(neighbour, "time", now):
+            self.assertEqual(entrance.longest(0), 5)
+            self.assertEqual(entrance.longest(0, asking(12, 13, 14)), 4)
+            self.assertEqual(entrance.longest(0, asking(5, 6, 7)), 1)
+
     def test_a_visitor_who_waited_has_the_answer_when_it_came_not_when_they_asked(self):
         """As the visitors of a frozen Entrance, who are all answered in the end."""
         now = [1000.0]

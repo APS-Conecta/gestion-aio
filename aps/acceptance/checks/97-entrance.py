@@ -156,17 +156,21 @@ for what, command, most in (
 ):
     programs = {
         port: Unpaused(lambda port=port: asked(NAME, port), is_other)
-        for port in (443, 80)
+        for port in (443, 80, 444)
     }
     time.sleep(1)
     since = time.time()
     machine(command)
     until(lambda: is_suite(suite()), f"{what}: the suite answers", 180)
     time.sleep(3)
-    longest = {port: program.longest(since) for port, program in programs.items()}
+    machines = programs[444]  # its own pauses: the Entrance never is there
+    longest = {port: programs[port].longest(since, machines) for port in (443, 80)}
+    own = machines.longest(since)
     for program in programs.values():
         program.stop()
-    print(f"{what}: the web server was out of reach at most, in seconds: {longest}")
+    print(
+        f"{what}: the web server was out of reach at most, in seconds: {longest}; the machine's own pause: {own}"
+    )
     if max(longest.values()) > most:
         fail(f"{what}: too long", longest)
     until(both, f"{what}: both answer")
