@@ -6,7 +6,10 @@
 # with its own kernel, on a network it shares with the runner, gets Docker, the system's own Nginx as the other program
 # (neighbour.py), and a stand-in for the suite: our Caddy, on the socket that the Entrance knows. points.py then tries
 # each point. It takes no name and no turn of the CI name service. aps/gates/passed.py says which builds run it.
-# Usage: ENTRANCE=<image> CADDY=<image> run.sh <debian-12 | ubuntu-24.04>
+# With `installer`, no stand-in: installer.py runs COMMAND, the one command, with whose trial of the Entrance the
+# installer goes on or refuses the server.
+# Usage: ENTRANCE=<image> CADDY=<image> run.sh <debian-12 | ubuntu-24.04> points
+#        ENTRANCE=<image> COMMAND=<the one command> run.sh <debian-12 | ubuntu-24.04> installer
 set -euo pipefail
 [[ "${GITHUB_ACTIONS:-}" = true && -c /dev/kvm ]] || { echo "$0 runs on a disposable GitHub runner with KVM only" >&2; exit 2; }
 cd "$(git rev-parse --show-toplevel)"
@@ -17,7 +20,7 @@ case "${1:-}" in
   ubuntu-24.04) sums=sha256sum
     image=https://cloud-images.ubuntu.com/releases/noble/release-20261213/ubuntu-24.04-server-cloudimg-amd64.img
     sum=ce8aacfc51dca2628edf87901336f21d0443bb9961d8523e727f33d76c2c77e2 ;;
-  *) echo "usage: $0 <debian-12 | ubuntu-24.04>" >&2; exit 2 ;;
+  *) echo "usage: $0 <debian-12 | ubuntu-24.04> <points | installer>" >&2; exit 2 ;;
 esac
 work="$RUNNER_TEMP/entrance"
 mkdir -p "$work"
@@ -61,7 +64,7 @@ SSH
 printf '#!/bin/sh\nexec ssh -F "%s" machine "$@"\n' "$work/ssh_config" > "$MACHINE"
 chmod +x "$MACHINE"
 : > "$work/serial.log"
-sudo qemu-system-x86_64 -accel kvm -cpu host -smp 4 -m 4G \
+sudo qemu-system-x86_64 -accel kvm -cpu host -smp 4 -m 8G \
   -drive "file=$work/disk.qcow2,if=virtio,format=qcow2" -drive "file=$work/seed.img,if=virtio,format=raw" \
   -netdev tap,id=lan,ifname=aps0,script=no,downscript=no -device virtio-net-pci,netdev=lan \
   -display none -serial "file:$work/serial.log" -daemonize
@@ -111,6 +114,7 @@ python3 -I aps/acceptance/neighbour.py install
 # Room for points.py's 2000 open connections, however Nginx deals them among its processes
 "$MACHINE" "sudo sed -i -e 's/worker_connections.*/worker_connections 8192;/' -e '1i worker_rlimit_nofile 16384;' /etc/nginx/nginx.conf \
   && sudo systemctl restart nginx"
+if [ "${2:-}" = installer ]; then exec python3 -I -u aps/acceptance/entrance/installer.py; fi
 for pinned in "$ENTRANCE" "$CADDY" "$NGINX"; do
   aps/release/retry-refused.sh "$MACHINE" "sudo docker pull --quiet $pinned"
 done

@@ -49,6 +49,7 @@ from pathlib import Path
 from typing import ClassVar
 
 import copies
+import others
 import ports
 
 CREDENTIAL = Path("/var/lib/aps-conecta/name-service.json")
@@ -2161,30 +2162,10 @@ class Suite:
         except OSError:
             return False
 
-    def neighbour(self, address):
-        """What another program answers on 443 and 80 at the server's inside address, by port: its certificate and the
-        first line of its page, as far as it gives them. No port that nothing has."""
-        context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
-        context.minimum_version = ssl.TLSVersion.TLSv1_2
-        context.check_hostname = False
-        context.verify_mode = ssl.CERT_NONE
-        question = f"GET / HTTP/1.1\r\nHost: {address}\r\nConnection: close\r\n\r\n"
-        found = {}
-        for port in (443, 80):
-            certificate = line = None
-            try:
-                raw = socket.create_connection((address, port), timeout=3)
-            except OSError:
-                continue
-            with contextlib.suppress(OSError), raw:
-                asked = context.wrap_socket(raw) if port == 443 else raw
-                with asked:
-                    if port == 443:
-                        certificate = asked.getpeercert(binary_form=True)
-                    asked.sendall(question.encode())
-                    line = asked.makefile("rb").readline(200)
-            found[port] = (certificate, line)
-        return found
+    @staticmethod
+    def neighbour(address):
+        """What another program answers on 443 and 80 at the server's inside address, by port."""
+        return others.answers(address)
 
     def close_entrance(self):
         """The Entrance leaves 443 and 80 to the program that has them, until the next start of the suite."""

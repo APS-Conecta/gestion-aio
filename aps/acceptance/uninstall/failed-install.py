@@ -2,7 +2,7 @@
 # SPDX-FileCopyrightText: 2026 APS Conecta
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """On a machine without Docker, before the one command that installs the suite: the same command cannot download the
-master container, as the machine takes ghcr.io for itself. It says so, its last line says that the server is as it was,
+Entrance, as the machine takes ghcr.io for itself. It says so, its last line says that the server is as it was,
 and the machine is as server.py noted it, with none of Docker's packages, services, networks or folders.
 Usage: failed-install.py <the one command>"""
 
@@ -25,7 +25,7 @@ command.expect(
     out,
     1,
     "Instalando Docker Engine",
-    "no se pudo descargar el contenedor maestro",
+    "no se pudo descargar la puerta de entrada de la suite",
     "Deshaciendo la instalación...",
 )
 if out.rstrip().splitlines()[-1] != "El servidor quedó como estaba.":

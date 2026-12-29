@@ -370,6 +370,13 @@ class CentroSearch(WizardTest):
             ],
         )
 
+    def test_the_ports_that_another_program_shares_are_told(self):
+        """The first page then says that the suite is better on a server of its own."""
+        browser = self.operator()
+        self.assertEqual(browser.get("/api/neighbour"), (200, {"ports": []}))
+        self.suite.others = {443: (b"its certificate", None), 80: (None, b"HTTP/1.1")}
+        self.assertEqual(browser.get("/api/neighbour"), (200, {"ports": [80, 443]}))
+
     def test_search_by_region_comuna_type_or_name_returns_register_rows(self):
         browser = self.operator()
         self.assertEqual(self.codes(browser, region="12"), ["999002"])
