@@ -4,23 +4,20 @@
 """«IA»'s reader: its two containers are up exactly when the operator ticked «IA» (17-install), each on the digest the
 release pins in images.lock. The supervisor answers from Nextcloud's container, at the address «IA» holds, with the
 passages of a file its parser opened; the parser has no network but its own loopback, and neither has a writable root
-or a capability. An upgrade below «IA»'s minimum server keeps the engine alone, with no reader."""
+or a capability."""
 
 import json
-import os
 import sys
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[3]
 sys.path[:0] = [str(REPO / "aps" / "acceptance"), str(REPO / "aps" / "provisionador")]
-from browser import NEXTCLOUD, hardware, machine, occ, provisionador_state
-from steps.local_ai import MINIMUM_SERVER_GIB
+from browser import NEXTCLOUD, machine, occ, provisionador_state
 from suite import IA_READER, IA_READER_PARSER
 
 PARTS = (IA_READER, IA_READER_PARSER)
 
-kept = "KEPT" in os.environ and hardware()["memory_gib"] < MINIMUM_SERVER_GIB
-wanted = bool(provisionador_state().get("ai")) and not kept
+wanted = bool(provisionador_state().get("ai"))
 running = machine("sudo docker ps --format '{{.Names}}'").split()
 up = [part for part in PARTS if part in running]
 print(f"the reader should run: {wanted}; its containers that run: {up}")

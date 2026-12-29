@@ -629,12 +629,6 @@ echo json_encode($listed, JSON_THROW_ON_ERROR);
 """
 
 
-# Nextcloud's command line, in its container, with its input from a file: config:import reads its input without
-# waiting for it.
-OCC = """input=$(mktemp) && cat > "$input" && php /var/www/html/occ --no-ansi --no-interaction "$@" < "$input"
-status=$?; rm -f "$input"; exit $status"""
-
-
 # In the Nextcloud container, the account $1 named $2, unless it exists, with the first password on stdin, which occ
 # reads from its environment.
 ADD_USER = r"""
@@ -1101,13 +1095,12 @@ class Suite:
     def mastercontainer(self, *command, stdin="", timeout=120):
         return self.execute(MASTERCONTAINER, command, stdin, timeout=timeout)
 
-    def occ(self, *args, stdin="", timeout=120):
+    def occ(self, *args, timeout=120):
         """What Nextcloud's command line printed, within `timeout` seconds."""
         return self.execute(
             NEXTCLOUD,
-            ("sh", "-c", OCC, "sh", *args),
-            stdin,
-            OCC_FAILED.format(" ".join(args)),
+            ("php", "/var/www/html/occ", "--no-ansi", "--no-interaction", *args),
+            failed=OCC_FAILED.format(" ".join(args)),
             timeout=timeout,
         )
 
@@ -2699,7 +2692,7 @@ class FakeSuite:
             for id_, (name, state) in self.states.items()
         ]
 
-    def occ(self, *args, stdin="", timeout=120):
+    def occ(self, *args, timeout=120):
         """Nextcloud's command line for the commands the install steps run: settings in, settings out, apps on, the
         teams' groups and folders, and the people's accounts."""
         self._outage_guard("nextcloud")

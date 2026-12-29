@@ -109,12 +109,11 @@ def shown(disks, files=None, backups=None, installed=False, ai=0, restored=False
 
     Until «Instalar», each disk holds a part only with room for it, and for the other part when that sits there too;
     the system disk also keeps the suite's room. From «Instalar» on the suite already takes its room, and the floors no
-    longer apply. The files disk is the one the operator chose, by its id; with none chosen, the system disk once
-    «Instalar» was pressed, which keeps a server installed before «Almacenamiento» where its files are, and before it,
+    longer apply. The files disk is the one the operator chose, by its id; with none chosen,
     the disk with the most free space that may hold them, or None when no disk has room for them. The backup
     destination, {"folder": True} for the backup folder on the system disk or {"disk": id}, is the one the operator
-    chose; with none, the backup folder once «Instalar» was pressed, as on a server installed before «Almacenamiento»,
-    or when no other disk may hold the backup, one drive being one disk, and the system disk may; otherwise None, for
+    chose; with none, the backup folder
+    when no other disk may hold the backup, one drive being one disk, and the system disk may; otherwise None, for
     the operator to choose. The backup shares the files disk when it sits on that disk's drive.
 
     `ai` is the room «IA» asks beside the program's, in bytes — the chosen Model's download and the engine's images
@@ -152,13 +151,7 @@ def shown(disks, files=None, backups=None, installed=False, ai=0, restored=False
         floors["program"] + floors["files"] + (floors["backup"] if in_folder else 0),
     )
     if not files:
-        found = (
-            system
-            if installed
-            else most_free(
-                [disk for disk in listed if disk["reasons"]["files"] is None]
-            )
-        )
+        found = most_free([disk for disk in listed if disk["reasons"]["files"] is None])
         files = found and found["id"]
     limit(
         system,
@@ -167,9 +160,7 @@ def shown(disks, files=None, backups=None, installed=False, ai=0, restored=False
         + floors["backup"]
         + (floors["files"] if files == system["id"] else 0),
     )
-    if backups is None and (
-        installed or alone and system["reasons"]["backups"] is None
-    ):
+    if backups is None and alone and system["reasons"]["backups"] is None:
         backups = {"folder": True}
     drives = {disk["id"]: disk["drive"] for disk in listed}
     held = system["drive"] if backups == {"folder": True} else drives.get(backup_disk)

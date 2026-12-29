@@ -31,7 +31,8 @@
 # command begins the job at once and check 18-upgrade finds the server on the candidate's images with its data, and the previous release remembered with
 # its images (#420); 21-store-apps, 93-server-setting and 94-nextcloud then run on it, and after one more night
 # 18-upgrade finds the candidate remembered, the previous release's images gone and no notification of the night (#334).
-# Those are that run's last checks.
+# Those are that run's last checks. While no release has the Entrance, a release's run starts from a test build
+# (aps/gates/earlier.py), whose server becomes one that a release before it installed: as_a_release says how.
 # Either way the machine starts clean.
 #
 # With `restore` instead, the run is a restore from a backup onto a new server (#246), a test build's alone: a
@@ -46,7 +47,8 @@
 # one MAC address, and the DHCP server ignores the client identifier each VM's new machine-id makes, so each takes the
 # first's lease.
 #
-# `restore <older-release>` restores a copy that release made (#430). The first server is that release's: its one
+# `restore <older-release>` restores a copy that release made (#430), or an earlier test build while no release has the
+# Entrance. The first server is that release's: its one
 # command, then this build's test services in place of the production ones it ships, for a test build takes no
 # production name or certificate, then its own 15-wizard and restore/back-up.py from a worktree at its tag.
 # restore/older.py adds a staff member's data in the apps and has that release's AIO back up again. No server restores
@@ -131,8 +133,7 @@
 # part of the suite asks of a server and above the bootstrap's own floor (aps/bootstrap/install.sh,
 # MIN_MEMORY_GIB), for its checks need «IA» on (17-install ticks it): a green run proves the one command
 # installs a server that runs every part of the suite, and the wizard's step refuses «IA» below it.
-# VM_MEMORY_GIB, when the caller sets it, sizes the VM bigger instead: the upgrade path from a build with the
-# AI on needs a server above v1.1.0's own floor (#168). hardware.sh samples its hardware use from the one
+# hardware.sh samples its hardware use from the one
 # command to the last check; the workflow attaches the peaks, whatever the outcome.
 # Usage: run.sh <tag> [<previous-release> | restore [<older-release>] | uninstall <debian | ubuntu | restore>]
 set -euo pipefail
@@ -212,6 +213,32 @@ set_updates() { # <"" | automaticUpdatesAreNotEnabled>: line 2 of AIO's backup t
 TEST_PASSWORD="$(head -c 18 /dev/urandom | base64 | tr '+/' '-_')"
 printf '::add-mask::%s\n' "$TEST_PASSWORD"
 export TEST_PASSWORD
+
+own_services() { # an earlier build's server takes the name service and the certificate authority of the release under test
+  local files=(services.json)
+  [[ "$TAG" != v0.0.0-ci.* ]] || files+=(trusted-cacerts)
+  "$MACHINE" 'sudo rm -rf /opt/aps-conecta/gestion/trusted-cacerts'
+  bundle | "$MACHINE" "sudo tar -xzC /opt/aps-conecta/gestion ${files[*]} \
+    && sudo bash /opt/aps-conecta/gestion/bootstrap/mastercontainer.sh keep && sudo systemctl restart aps-provisionador"
+  aps/acceptance/one-command.sh "$CONSOLE" 'sudo python3 /opt/aps-conecta/gestion/provisionador/provisionador.py link'
+}
+pushed() { # pushes the run-only channel's image, built here, and prints its digest
+  docker push "$master:$UPGRADE_CHANNEL" | grep -oE 'sha256:[0-9a-f]{64}' | tail -n 1
+}
+as_a_release() { # <version>: the test build's server runs its own images as the release of that version, older than any,
+  # for the one command takes no server from a test build to a release
+  local built digest
+  built="$(installed_master)"
+  docker build --quiet --provenance=false --tag "$master:$UPGRADE_CHANNEL" - << DOCKERFILE
+FROM $built
+LABEL org.opencontainers.image.version=$1
+DOCKERFILE
+  digest="$(pushed)"
+  "$MACHINE" "cd /opt/aps-conecta/gestion && echo $1 | sudo tee VERSION > /dev/null \
+    && sudo sed -i 's|^$master@sha256:.*|$master@${digest:?the image was not pushed}|' images.lock"
+  own_services
+  "$MACHINE" "sudo docker image rm --force \$(sudo docker image inspect -f '{{.Id}}' $built)" # as if never installed
+}
 
 password="" passphrase="" masked=() sampling="" within=25 RESTORE_ENCRYPTION="" RESTORE_PASSWORD=""
 RESTORE_STAFF=pedro.munoz RESTORE_STAFF_PASSWORD="" # among the PEOPLE of browser.py
@@ -342,8 +369,6 @@ ssh-keygen -q -t ed25519 -N '' -C acceptance -f "$work/key"
 printf '#cloud-config\nssh_authorized_keys:\n  - %s\n' "$(cat "$work/key.pub")" > "$work/user-data"
 printf 'instance-id: gestion-acceptance\nlocal-hostname: gestion\n' > "$work/meta-data"
 cloud-localds "$work/seed.img" "$work/user-data" "$work/meta-data"
-memory="${VM_MEMORY_GIB:-12}" # the Model's minimum server, as the header names it, unless the caller sizes the VM
-[[ "$memory" =~ ^[0-9]+$ ]] || { echo "the VM's memory is not a number of GiB: $memory" >&2; exit 1; }
 cat > "$work/ssh_config" << SSH
 Host machine
   HostName $ADDRESS
@@ -368,7 +393,7 @@ boot() { # <serial log>: a fresh VM at $ADDRESS, from a new system disk on the c
   truncate -s 80G "$work/data.img"
   mkfs.ext4 -q -F -L "$DATA_LABEL" -E lazy_itable_init=1,lazy_journal_init=1 "$work/data.img"
   : > "$work/evidence/$1" # the runner's own file, so the evidence upload can read it
-  sudo qemu-system-x86_64 -accel kvm -cpu host -smp 4 -m "${memory}G" \
+  sudo qemu-system-x86_64 -accel kvm -cpu host -smp 4 -m 12G \
     -drive "file=$work/disk.qcow2,if=virtio,format=qcow2" -drive "file=$work/seed.img,if=virtio,format=raw" \
     -drive "file=$work/data.img,if=virtio,format=raw" \
     -netdev tap,id=lan,ifname=aps0,script=no,downscript=no -device virtio-net-pci,netdev=lan,mac=52:54:00:12:34:56 \
@@ -457,9 +482,7 @@ if [ -n "$restore" ]; then
   fi
   one_command "${older:-$TAG}"
   if [ -n "$older" ]; then
-    bundle | "$MACHINE" 'sudo tar -xzC /opt/aps-conecta/gestion services.json trusted-cacerts \
-      && sudo bash /opt/aps-conecta/gestion/bootstrap/mastercontainer.sh keep && sudo systemctl restart aps-provisionador'
-    aps/acceptance/one-command.sh "$CONSOLE" 'sudo python3 /opt/aps-conecta/gestion/provisionador/provisionador.py link'
+    own_services
   fi
   failed=()
   for check in "$tree/aps/acceptance/checks/15-wizard.py" "$tree/aps/acceptance/restore/back-up.py" \
@@ -499,9 +522,14 @@ if [ -n "$previous" ]; then
   echo "$(date +%s) install-previous" > "$work/hardware/stages.txt"
   release_tree "$previous"
   one_command "$previous"
+  tested="$previous" # whose name service and certificate authority the server has
+  if [[ "$previous" == v0.0.0-ci.* && "$TAG" != v0.0.0-ci.* ]]; then
+    previous=v0.0.1 tested="$TAG"
+    as_a_release "$previous"
+  fi
   failed=()
   for check in "$work/previous"/aps/acceptance/checks/15-wizard.py "$work/previous"/aps/acceptance/checks/17-install.py; do
-    check "$check" "$previous"
+    check "$check" "$tested"
   done
   [ "${#failed[@]}" -eq 0 ] || { echo "failed: ${failed[*]}"; exit 1; }
   export KEPT="$work/kept.json"
@@ -590,7 +618,7 @@ if [ -n "$older" ]; then
   # A test build's mastercontainer follows `ci`, last night's build of main: the channel names this build's instead.
   stage="the restored server's next night"
   channel_names "$(installed_master)"
-  set_updates '' # the copy's pause, if its release has one, holds until an administrator ends it
+  set_updates '' # the copy's pause holds until an administrator ends it
   "$MACHINE" "sudo bash /opt/aps-conecta/gestion/bootstrap/mastercontainer.sh keep $UPGRADE_CHANNEL"
   aps/acceptance/night.sh
   stage=""
@@ -630,7 +658,7 @@ RUN php -r '\$f = "/var/www/docker-aio/php/containers.json"; \$all = json_decode
   \$by["nextcloud-aio-entrance"]->image_tag = "18-go-back"; \
   file_put_contents(\$f, json_encode(\$all, JSON_UNESCAPED_SLASHES));'
 DOCKERFILE
-FAILED_MARK="$(docker push "$master:$UPGRADE_CHANNEL" | grep -oE 'sha256:[0-9a-f]{64}' | tail -n 1)"
+FAILED_MARK="$(pushed)"
 export FAILED_MARK APPS_BEFORE="$work/apps-before.json"
 PYTHONPATH=aps/acceptance python3 -c 'import json, browser; print(json.dumps(browser.images()))' > "$IMAGES_BEFORE"
 PYTHONPATH=aps/acceptance python3 -c 'import browser; print(browser.occ("app:list --output=json"))' > "$APPS_BEFORE"

@@ -4,7 +4,7 @@
 backup goes to one. Before AIO first creates Nextcloud's container, each chosen disk is mounted for good under
 /mnt/aps-conecta/<uuid> (a disk already mounted at boot keeps its mount point) and AIO keeps the staff's files in the
 files disk's aps-conecta/archivos folder: its NEXTCLOUD_DATADIR, which the bootstrap's mastercontainer start passes from
-then on. Files on the system disk, and an install that stored no files disk, stay in AIO's own volume. Nothing is
+then on. Files on the system disk stay in AIO's own volume. Nothing is
 formatted, partitioned or deleted."""
 
 from suite import MOUNTS, OWN_VOLUME

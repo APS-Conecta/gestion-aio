@@ -1,0 +1,1 @@
+Administración: Instala esta versión en un servidor nuevo: no actualiza uno que tiene la versión 1.4.0 o una anterior, ni restaura sus copias de seguridad. Desde esta versión, cada una actualiza a la que ya está instalada.

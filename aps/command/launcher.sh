@@ -37,13 +37,12 @@ if [ "${1:-}" = desinstalar ]; then
     || die "Este servidor tiene otra instalación de Nextcloud All-in-One (imagen $running), que este comando no toca."
   folder="$(mktemp -d /run/aps-conecta.XXXXXX)"
   trap 'rm -rf "$folder"' EXIT
-  if docker run --rm --pull never --no-healthcheck --log-driver none --network none --entrypoint tar "$image" \
-      -C /aps -c brand provisionador uninstall 2> /dev/null | tar -x -C "$folder" 2> /dev/null; then
-    { : < /dev/tty > /dev/tty; } 2> /dev/null || die "La desinstalación se pide en un terminal del servidor."
-    bash "$folder/uninstall/open.sh"
-    exit
-  fi
-  rm -rf "$folder" # an image without the uninstall: its own command says so
+  docker run --rm --pull never --no-healthcheck --log-driver none --network none --entrypoint tar "$image" \
+      -C /aps -c brand provisionador uninstall 2> /dev/null | tar -x -C "$folder" 2> /dev/null \
+    || die "No se pudo abrir la desinstalación desde la imagen del contenedor maestro. Vuelve a ejecutar: sudo aps-conecta desinstalar"
+  { : < /dev/tty > /dev/tty; } 2> /dev/null || die "La desinstalación se pide en un terminal del servidor."
+  bash "$folder/uninstall/open.sh"
+  exit
 fi
 exec docker run --rm --interactive --init --pull never --no-healthcheck --log-driver none --name aps-conecta-command --network host \
   --volume /var/run/docker.sock:/var/run/docker.sock:ro \

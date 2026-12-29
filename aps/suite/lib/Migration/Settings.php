@@ -23,8 +23,8 @@ use Symfony\Component\Console\Output\NullOutput;
 
 /**
  * What a step may read and set. A setting changes only while it still holds the value the suite set before:
- * the suite records each value it sets, so one the administrator changed is kept. On a server where the install set it
- * before its step moved here there is no record: a value other than the step's is the administrator's, and is kept too.
+ * the suite records each value it sets, so one the administrator changed is kept. Where a release begins to set one
+ * there is no record: a value other than the step's is the administrator's, and is kept too.
  * Without a record turnOffApp turns the app off once whatever it holds: Nextcloud ships it on, and an administrator's
  * choice cannot be told from that.
  * The Safety list's settings (enforce…, enableApp, disableApp) are set whatever the administrator put there, and
@@ -132,13 +132,6 @@ class Settings {
 	/** A system setting of the Safety list: always set to $value, whatever an administrator put there. */
 	public function enforceSystem(string $key, string|int|bool $value): void {
 		$this->enforce($key, fn () => $this->config->getSystemValue($key), fn () => $this->config->setSystemValue($key, $value));
-	}
-
-	/** Deletes a system setting the suite does not set any more, while it holds $value, the one the suite set. */
-	public function forgetSystem(string $key, int|bool $value): void {
-		if ($this->config->getSystemValue($key) === $value) {
-			$this->config->deleteSystemValue($key);
-		}
 	}
 
 	/** An app's setting of the Safety list: always set to $value, whatever an administrator put there. */

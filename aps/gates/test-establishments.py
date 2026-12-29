@@ -5,8 +5,7 @@
 release's jobs' alone, so a cut's retries never share a name's budget with a sandbox's run or with each other. The
 from-scratch acceptance and the uninstall's runs claim the current register's; the upgrade path installs the previous
 release first, whose own wizard resolves only rows its register knows, so it claims the first cut row of the
-previous release's register — falling back, while every released register predates the cut rows, to that
-register's first test row, the one its own claim step would take.
+previous release's register.
 
 The gate holds the claim step to a row for each installation, no row twice, the register to that many cut rows, there
 and at run time, and to a pool of test establishments (#212, the dev sandbox's among them) that no cut's job ever
@@ -33,7 +32,6 @@ RUNTIME_POOL = '[ "${{#codes[@]}}" -ge {} ]'
 ROWS = re.compile(r"\brows=\(([\d ]+)\)")  # the rows of one job, by their place
 UPGRADE_FIRST = re.compile(r"(?m)^\s*rows=\(0\)")
 UPGRADE_RESOLVES = 'git show "$PREVIOUS":aps/deis/establecimientos-corte.csv'
-UPGRADE_FALLBACK = 'git show "$PREVIOUS":aps/deis/establecimientos-prueba.csv'
 
 
 def jobs(text):
@@ -121,16 +119,10 @@ def problems(repo):
                 f"{WORKFLOW}: {job} no longer holds the register to the {needed} cut rows a release's"
                 " jobs need at run time"
             )
-        elif (
-            UPGRADE_RESOLVES not in step
-            or UPGRADE_FALLBACK not in step
-            or not UPGRADE_FIRST.search(step)
-        ):
+        elif UPGRADE_RESOLVES not in step or not UPGRADE_FIRST.search(step):
             found.append(
                 f"{WORKFLOW}: {job} no longer resolves the previous release's register on the"
-                " upgrade path: it claims the first cut row of the previous release's register,"
-                " falling back to that register's first test row while every released register"
-                " predates the cut rows"
+                " upgrade path: it claims the first cut row of the previous release's register"
             )
     return found
 
