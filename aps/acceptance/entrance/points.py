@@ -511,6 +511,9 @@ def held():
 nft list tables | grep -c aps_entrance; nft list table inet aps_entrance | grep -c 'set alive_'
 iptables -S | grep -c aps-entrance; ip6tables -S | grep -c aps-entrance
 ip rule | grep -c fwmark; ip -6 rule | grep -c fwmark; tc filter show dev lo egress | wc -l
+ip route show table 16720 2> /dev/null | wc -l; ip -6 route show table 16720 2> /dev/null | wc -l
+tc qdisc show dev lo | grep -c clsact
+true
 ASKED""").split()
 
 
@@ -573,6 +576,14 @@ def new_version():
     print(f"{sum(len(v.answers) for v in visitors)} answers, and all are right")
 
 
+def ours_there(*folders):
+    """Those folders of aps/ in /root/aps of the machine."""
+    subprocess.run(
+        f"tar -c -C '{APS}' {' '.join(folders)} | \"$MACHINE\" 'sudo mkdir -p /root/aps && sudo tar -x -C /root/aps'",
+        shell=True, check=True,
+    )  # fmt: skip
+
+
 def told():
     """The administrators hear of a crash and of a freeze, and of no planned stop nor restart of Docker, whether a card
     hands no visitor back, and who else has the ports, asked on the machine while the Entrance holds them."""
@@ -605,10 +616,7 @@ def told():
     root(CARD_DOWN)
     until(lambda: not heard()["apart"], "without that card nobody is left apart")
 
-    subprocess.run(
-        f"tar -c -C '{APS}' provisionador bootstrap | \"$MACHINE\" 'sudo mkdir -p /root/aps && sudo tar -x -C /root/aps'",
-        shell=True, check=True,
-    )  # fmt: skip
+    ours_there("provisionador", "bootstrap")
     ask = "python3 -I -B /root/aps/provisionador/others.py"
     comes, goes = PROGRAMS["Nginx"]
     for script, names in (
@@ -668,6 +676,61 @@ wait; rm -f /var/tmp/fill""")
         fail(f"the Entrance adds {MOST} s or more", f"{ours:.1f} s")
 
 
+ENDS = (
+    "PYTHONPATH=/root/aps/uninstall:/root/aps/provisionador python3 -B -c "
+    "'import machine; machine.end_entrance()'"
+)
+
+
+def uninstalled():
+    """The uninstall takes away the Entrance and the version before it, which is ending. Both let new visitors go to the web
+    server at once, and wait for its long downloads, one through each, and not for a page of the suite. No visitor who asks
+    without pause gets a wrong answer, and nothing is left in the kernel, nor of an Entrance that was killed."""
+    ours_there("provisionador", "uninstall")
+    visitors = [
+        unpaused(lambda port=port: asked(NAME, port), f"otro {FIRST}".__eq__)
+        for port in (443, 80)
+    ]
+    through_before = Download()
+    until(lambda: through_before.taken, "a download through the version before")
+    if not takes_over(version("last", "LABEL version=last")):
+        fail("the new version does not take over")
+    through_last, page = Download(), connected(SUITE, timeout=30)
+    until(lambda: through_last.taken, "a download through the version that runs")
+    root(f"docker update --restart no {RUNS}")  # as the uninstall does at its start
+    with concurrent.futures.ThreadPoolExecutor(1) as pool:
+        ending = pool.submit(root, ENDS)
+        until(lambda: is_other(asked(SUITE, timeout=2)), "the ports are let go")
+        # far more than the 8 seconds of any other stop
+        answered(max(len(v.answers) for v in visitors) + 200, *visitors)
+        cut = [d.error for d in (through_before, through_last) if d.error]
+        if cut or ending.done():
+            fail("the Entrance did not wait for the downloads", cut)
+        if not through_before.whole() or ending.done():
+            fail("the download through the version before was cut")
+        if not through_last.whole():
+            fail("the download through the version that runs was cut")
+        until(ending.done, "with a page of the suite open, both ended")
+        ending.result()
+    page.close()
+    if set(left := held()) != {"0"}:
+        fail("the kernel still holds", left)
+    for visitor in visitors:
+        if wrong := visitor.stop().wrong():
+            fail("a visitor of the web server got", collections.Counter(wrong))
+    print(f"{sum(len(v.answers) for v in visitors)} answers, and all are right")
+    root(f"docker rm {RUNS} {BEFORE}")
+
+    entrance_up()
+    root(f"docker kill {RUNS}")
+    if set(held()) == {"0"}:
+        fail("an Entrance that was killed left nothing to take away")
+    root(ENDS)
+    if set(left := held()) != {"0"}:
+        fail("of an Entrance that was killed the kernel still holds", left)
+    root(f"docker rm {RUNS}")
+
+
 POINTS = (
     link_local,
     by_the_vpn_alone,
@@ -679,6 +742,7 @@ POINTS = (
     busy,
     many_at_once,  # long after Nginx alone was asked the same
     dropped,
+    uninstalled,
 )
 
 
