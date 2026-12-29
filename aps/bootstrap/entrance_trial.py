@@ -3,12 +3,13 @@
 """The installer's trial of the Entrance, before the suite's downloads (ADR 0010): whether this server can share 443 and 80.
 install.sh runs it in the Entrance's own image, from the release's bundle, as AIO runs the Entrance.
 
-The Entrance starts with a stand-in for the suite behind it. Whoever asks for the stand-in's name has to reach it, and the
-other program has to answer the same before, meanwhile and after. Who asks is a visitor of the server's own network, by an
-address there that nobody has: what they send leaves through `lo`, where tc turns it back in through the server's network
-card, so the server's firewall judges it as anybody else's, and the answer is routed back here. No rule of the firewall is
-read. On a card that takes nothing back, a VPN's, there is no such visitor: with nobody on the ports the server itself
-asks, for the Entrance answers that card's visitors too, and with another program on them the suite has no way in.
+The Entrance starts with a stand-in for the suite behind it. Whoever asks for the stand-in's name has to reach it, and
+the other program has to answer the same before, meanwhile and after. Who asks is a visitor of the server's own network,
+or from beyond it where it has no free address, by an address that nobody has: what they send leaves through `lo`, where
+tc turns it back in through the server's network card, so the server's firewall judges it as anybody else's, and the
+answer is routed back here. No rule of the firewall is read. On a card that takes nothing back, a VPN's, there is no
+such visitor: with nobody on the ports the server itself asks, for the Entrance answers that card's visitors too, and
+with another program on them the suite has no way in.
 
 It prints the ports that another program has and ends with 0, or prints why the suite cannot be installed and ends with 1.
 Either way nothing of it stays on the server, and `clear` takes away what one that was killed left.
@@ -91,8 +92,8 @@ def inside_address():
 
 
 def visitor(address):
-    """The network card of that address, and an address that nobody is seen to have in its network and that the Entrance
-    turns back into that card. None when it turns none."""
+    """The network card of that address, and an address that nobody is seen to have and that the Entrance turns back into
+    that card: of its network or, where that has none free, of the /24 around it. None when the card takes nobody back."""
     links = entrance.listed("-d", "link")
     routes = entrance.listed("-4", "route", "show", "table", "main")
     ways = entrance.ways(links, {"ip": routes}, entrance.bridges(links))
@@ -102,12 +103,15 @@ def visitor(address):
         for one in link.get("addr_info", ())
     ]
     [(card, _, length)] = [one for one in here if one[1] == address]
-    # an address that is a network of its own, as many hosted servers have, has its neighbours beyond the gateway
-    length = length if length <= 30 else 24
     network = ipaddress.ip_network(f"{address}/{length}", strict=False)
+    # a hosted server's own network may have no other address, or none free: its neighbours are beyond the gateway
+    around = ipaddress.ip_network(f"{address}/24", strict=False)
+    near = itertools.islice(network.hosts(), 1024) if length <= 30 else ()
     taken = {one for _, one, _ in here} | {route.get("gateway") for route in routes}
     taken |= {one["dst"] for one in entrance.listed("-4", "neigh", "show")}
-    for one in itertools.islice(network.hosts(), 1024):
+    # a broadcast's addresses, from which the kernel takes no visitor
+    taken |= {str(network.network_address), str(network.broadcast_address)}
+    for one in itertools.chain(near, around.hosts()):
         way = next((by for _, there, by in ways if one in there), None)
         if str(one) not in taken and way == card:
             return card, str(one)
@@ -160,11 +164,10 @@ def clear():
     entrance.unturn([PLACE])
     entrance.clear()
     entrance.clear_firewall(lambda port: True)
-    # iptables made these for the Entrance's rule; one that has a rule of another's cannot go
-    for family in ("ip", "ip6"):
-        chain = (family, "filter", "INPUT")
-        if "policy accept" in entrance.run("nft", "list", "chain", *chain).stdout:
-            entrance.ok("nft", "delete", "chain", *chain)
+    # iptables made these for the Entrance's rule. It refuses to delete one that has a rule or a policy other than accept;
+    # `nft delete chain` would take another's rules with it
+    entrance.ok("iptables", "-w", "-X", "INPUT")
+    entrance.ok("ip6tables", "-w", "-X", "INPUT")
 
 
 def stand_in(listener):

@@ -56,9 +56,9 @@ ip route add 192.0.2.0/24 dev tun9"""  # the way out, for whoever asks the kerne
 NO_VPN = "ip link del tun9"
 # in the place of the machine's own Nginx
 CONTAINER = f"""systemctl stop nginx
-docker run -d --name otro -p 80:80 -p 443:443 -v /srv:/srv:ro \
-  -v /etc/nginx/conf.d/otro.conf:/etc/nginx/conf.d/default.conf:ro {NGINX}"""
-NO_CONTAINER = "docker rm -f otro; systemctl start nginx"
+{points.CONTAINER}
+timeout 30 sh -c 'until curl -sk --max-time 2 https://192.168.77.10/ > /dev/null; do sleep 0.2; done'"""
+NO_CONTAINER = f"{points.WEB}; systemctl start nginx"
 # as a firewall that writes marks of its own over everybody's: the answers do not find their way
 MARKS = """nft -f - <<'RULES'
 table inet hand {
@@ -99,6 +99,13 @@ if lsmod | grep '^act_mirred '; then exit 1; fi""",
         "rm /etc/modprobe.d/trial.conf",
     ),
     Server("Nginx alone", SHARES.format("Nginx")),
+    Server(
+        "a rule of its own where iptables puts the Entrance's",
+        SHARES.format("Nginx"),
+        "iptables -A INPUT -p tcp --dport 3306 -j DROP",
+        # the chain goes too, so that the next server starts without it
+        "iptables -D INPUT -p tcp --dport 3306 -j DROP; iptables -X INPUT",
+    ),
     Server(
         "a kernel where the answers do not come back",
         "No se puede instalar aquí: la puerta de entrada de la suite no respondió en la prueba",
@@ -181,7 +188,6 @@ echo $! > /root/running""")
 def tried(_, told, comes, goes, meanwhile, longest):
     root(comes)
     try:
-        time.sleep(2)  # a container's web server starts
         before, visitor = root(LOOK), got([NAME], timeout=3)
         print("a visitor gets", visitor)
         began = time.time()
