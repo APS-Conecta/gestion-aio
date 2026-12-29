@@ -1601,6 +1601,7 @@ namespace {
                 ? AIO\Container\ContainerState::Running : AIO\Container\ContainerState::Stopped;
         }
         public function DeleteContainer(AIO\Container\Container $c): void {}
+        public function ChangeEntrance(AIO\Container\Container $c, bool $pull, ?\Closure $say = null): void {}
         public function GetBackupcontainerExitCode(): int { return Docker::$case['ended']; }
         public function CreateVolumes(AIO\Container\Container $c): void {}
         public function PullImage(AIO\Container\Container $c, bool $pull = true, ?\Closure $say = null): void {
@@ -1912,13 +1913,14 @@ namespace AIO { class DependencyInjection { public static function GetContainer(
 class EntranceWatch(unittest.TestCase):
     """Containers/mastercontainer/entrance-watch.sh over a stand-in for Docker, for three looks."""
 
-    def done(self, state):
+    def done(self, state, ended=""):
         folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
         for name, text in (
             ("sleep", f"echo >> {folder}/slept; [ $(wc -l < {folder}/slept) -le 3 ]"),
             (
                 "docker",
-                f'[ "$1" = container ] && echo "{state}" || echo "$*" >> {folder}/calls',
+                f"""case "$1" in container) echo "{state}"; exit ;; ps) echo "{ended}" ;; esac
+echo "$*" >> {folder}/calls""",
             ),
         ):
             (folder / name).write_text(f"#!/bin/bash\n{text}\n")
@@ -1935,7 +1937,6 @@ class EntranceWatch(unittest.TestCase):
 
     def test_an_entrance_that_stands_still_goes_on_and_any_other_is_left_alone(self):
         for state, done in (
-            ("running healthy", set()),
             ("running starting", set()),
             ("exited unhealthy", set()),
             ("", set()),
@@ -1944,6 +1945,243 @@ class EntranceWatch(unittest.TestCase):
         ):
             with self.subTest(state):
                 self.assertEqual(self.done(state), done)
+
+    def test_beside_one_that_serves_the_version_before_goes_once_it_ended(self):
+        asked = "ps --all --quiet --filter name=^aps-conecta-entrance-before$ --filter status=exited"
+        self.assertEqual(self.done("running healthy"), {asked})
+        self.assertEqual(
+            self.done("running healthy", ended="abc"), {asked, "rm --volumes abc"}
+        )
+
+
+class EntranceVersion(unittest.TestCase):
+    """AIO's start and stop beside an Entrance that runs: AIO's own code and Containers/mastercontainer/entrance-change.sh
+    over a stand-in for Docker, which keeps each container's image, state and restart policy."""
+
+    ENTRANCE, BEFORE = "nextcloud-aio-entrance", "aps-conecta-entrance-before"
+    # `serves`: the state of a container of the new image once it started
+    DOCKER = r"""
+import json, os, sys
+path, (verb, *args) = os.environ["DOCKER_STATE"], sys.argv[1:]
+server = json.load(open(path))
+there, name, out = server["containers"], args[-1], ""
+server["calls"].append(" ".join([verb, *args]))
+code = 0 if name in there or verb in ("create", "rename") else 1
+if verb == server["refuses"]:
+    code = 1
+elif verb == "container" and name in there:
+    out = there[name]["state"] if "--format" in args else "{}"
+elif verb == "create":
+    there[name] = {"image": "new", "state": "created", "restart": "unless-stopped"}
+elif verb == "rename":
+    there[name] = there.pop(args[0])
+elif verb == "rm" and name in there:
+    del there[name]
+elif verb in ("start", "restart", "stop") and name in there:
+    one = there[name]
+    serves = server["serves"] if one["image"] == "new" else "running healthy"
+    one["state"] = "exited" if verb == "stop" else serves
+elif verb == "update":
+    there[name]["restart"] = args[1]
+json.dump(server, open(path, "w"))
+print(out)
+sys.exit(code)
+"""
+    PHP = r"""
+namespace Psr\Http\Message { interface ResponseInterface {} }
+namespace AIO\Docker {
+    function exec(string $command, ?array &$output = null, ?int &$result_code = null): string|false {
+        return \exec('bash ' . \Docker::$case['scripts'] . $command, $output, $result_code);
+    }
+}
+""" + AIO_CONTROLLER.replace(
+        "// act",
+        r"""Docker::$aio = new readonly class extends AIO\Docker\DockerActionManager {
+            public function __construct() {}
+            public function GetCurrentChannel(): string { return 'stable'; }
+            public function GetContainerUpdateState(AIO\Container\Container $c): AIO\Container\VersionState {
+                return AIO\Container\VersionState::Different;
+            }
+            public function PullImage(AIO\Container\Container $c, bool $pull = true, ?\Closure $say = null): void {
+                echo 'pull ', $pull ? 'now' : 'nothing', "\n";
+            }
+            public function CreateContainer(AIO\Container\Container $c, bool $withCard = true): void {
+                exec("docker create $c->identifier");
+            }
+            public function StartContainer(AIO\Container\Container $c, ?\Closure $say = null, bool $withCard = true): void {
+                exec("docker start $c->identifier");
+            }
+            protected function sendHttpRequest(string $method, string $url, array $options = []): Psr\Http\Message\ResponseInterface {
+                $there = json_decode(file_get_contents(getenv('DOCKER_STATE')), true)['containers'];
+                preg_match('~/(containers|images)/([^/]+)/(json|stop)~', $url, $asked);
+                [, $kind, $name, $what] = $asked;
+                if ($kind === 'images' && Docker::$case['refuses'] === 'pull') {
+                    throw new Exception('No such image');
+                }
+                if ($method === 'POST') {
+                    echo "$what $name\n";
+                }
+                $told = $kind === 'images' ? ['Id' => 'new'] : [
+                    'State' => ['Running' => true], 'Image' => $there[$name]['image'] ?? 'its own',
+                ];
+                return new class(json_encode($told)) implements Psr\Http\Message\ResponseInterface {
+                    public function __construct(private string $body) {}
+                    public function getBody() { return $this->body; }
+                };
+            }
+        };
+        $definitions = new AIO\ContainerDefinitionFetcher($config, new DI\Container());
+        $controller = new AIO\Controller\DockerController(Docker::$aio, $definitions, $config,
+            new AIO\Desec\DesecManager($config));
+        Docker::$case['asked'] === 'stop' ? $controller->stopTopContainer()
+            : $controller->startTopContainer(Docker::$case['asked'] === 'update');""",
+    )
+
+    def after(
+        self, asked="update", serves="running healthy", refuses=None, **containers
+    ):
+        """The containers once AIO did what is `asked`, by name, as (image, state, restart policy), with a Docker that
+        `refuses` one verb; what AIO printed stays in `said`, and what Docker was asked and each `sleep` in `calls`."""
+        folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        for name, text in (
+            ("docker", f"#!{sys.executable}{self.DOCKER}"),
+            ("sleep", '#!/bin/sh\nexec docker sleep "$@"\n'),
+        ):
+            (folder / name).write_text(text)
+            (folder / name).chmod(0o755)
+        state = folder / "state.json"
+        names = {"entrance": self.ENTRANCE, "before": self.BEFORE}
+        there = {
+            names[name]: dict(zip(("image", "state", "restart"), one, strict=True))
+            for name, one in containers.items()
+        }
+        state.write_text(
+            json.dumps(
+                {"containers": there, "serves": serves, "refuses": refuses, "calls": []}
+            )
+        )
+        scripts = str(REPO / "Containers/mastercontainer")
+        case = json.dumps({"asked": asked, "scripts": scripts, "refuses": refuses})
+        r = subprocess.run(
+            ["php", "-d", "apc.enable_cli=1", "-r", self.PHP, "--", str(REPO), case],
+            env={
+                **os.environ,
+                "PATH": f"{folder}:{os.environ['PATH']}",
+                "DOCKER_STATE": str(state),
+            },
+            capture_output=True,
+            check=False,
+            text=True,
+        )
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        told = json.loads(state.read_text())
+        self.said, self.calls = r.stdout.splitlines(), told["calls"]
+        return {name: tuple(one.values()) for name, one in told["containers"].items()}
+
+    OLD = ("old", "running healthy", "unless-stopped")
+    NEW = ("new", "running healthy", "unless-stopped")
+
+    def test_aio_stops_no_entrance_that_runs(self):
+        self.assertEqual(
+            self.after("stop", entrance=self.OLD), {self.ENTRANCE: self.OLD}
+        )
+        self.assertNotIn(f"stop {self.ENTRANCE}", self.said)
+        self.assertIn("stop nextcloud-aio-apache", self.said)
+
+    def test_one_of_the_same_version_goes_on(self):
+        self.assertEqual(self.after(entrance=self.NEW), {self.ENTRANCE: self.NEW})
+        self.assert_only_looked()
+
+    def assert_only_looked(self):
+        """Docker was asked no verb but `container`, and nobody waited."""
+        self.assertEqual({call.split()[0] for call in self.calls}, {"container"})
+
+    def test_a_change_that_was_cut_is_judged_at_the_next_start(self):
+        for state in ("running starting", "running unhealthy"):
+            for before in ("exited", "running healthy"):
+                with self.subTest(state, before=before):
+                    after = self.after(
+                        entrance=("new", state, "unless-stopped"),
+                        before=("old", before, "no"),
+                    )
+                    self.assertEqual(after, {self.ENTRANCE: self.OLD})
+
+    def test_a_change_that_was_cut_stands_when_the_new_version_serves(self):
+        before = ("old", "exited", "no")
+        self.assertEqual(
+            self.after(entrance=self.NEW, before=before),
+            {self.ENTRANCE: self.NEW, self.BEFORE: before},
+        )
+
+    def test_with_no_version_before_there_is_nothing_to_judge(self):
+        starting = ("new", "running starting", "unless-stopped")
+        self.assertEqual(self.after(entrance=starting), {self.ENTRANCE: starting})
+        self.assert_only_looked()
+
+    def test_a_new_version_starts_beside_the_one_that_runs_which_docker_does_not_start_again(
+        self,
+    ):
+        for asked, pull in (("update", "pull now"), ("start", "pull nothing")):
+            with self.subTest(asked):
+                self.assertEqual(
+                    self.after(asked, entrance=self.OLD),
+                    {
+                        self.ENTRANCE: self.NEW,
+                        self.BEFORE: ("old", "running healthy", "no"),
+                    },
+                )
+                self.assertIn(pull, self.said)
+                self.assertFalse([c for c in self.calls if c.startswith("stop")])
+                order = [c.split()[0] for c in self.calls if c[:9] != "container"]
+                self.assertEqual(order, ["update", "rename", "create", "start"])
+
+    def test_a_new_version_that_does_not_work_goes_and_the_one_that_ran_stays(self):
+        for serves in ("running starting", "running unhealthy", "restarting starting"):
+            with self.subTest(serves):
+                after = self.after(serves=serves, entrance=self.OLD)
+                self.assertEqual(after, {self.ENTRANCE: self.OLD})
+                kept = self.calls.index(f"rename {self.BEFORE} {self.ENTRANCE}")
+                self.assertLess(self.calls.index(f"stop {self.ENTRANCE}"), kept)
+
+    def test_one_that_stands_still_goes_at_once_so_that_nobody_starts_it_again(self):
+        for state in ("running unhealthy", "paused unhealthy"):
+            with self.subTest(state):
+                hung = ("old", state, "unless-stopped")
+                self.assertEqual(self.after(entrance=hung), {self.ENTRANCE: self.NEW})
+                self.assertEqual(self.calls[2], f"rm --force {self.ENTRANCE}")
+
+    def test_after_one_that_stood_still_a_new_version_is_dockers_to_try_again(self):
+        hung, serves = (
+            ("old", "running unhealthy", "unless-stopped"),
+            "running starting",
+        )
+        self.assertEqual(
+            self.after(serves=serves, entrance=hung),
+            {self.ENTRANCE: ("new", serves, "unless-stopped")},
+        )
+
+    def test_the_one_that_runs_goes_on_when_docker_refuses_a_step(self):
+        for refuses in ("pull", "update", "rename", "create", "start"):
+            with self.subTest(refuses):
+                after = self.after(refuses=refuses, entrance=self.OLD)
+                self.assertEqual(after, {self.ENTRANCE: self.OLD})
+
+    def test_the_one_that_runs_goes_on_when_an_earlier_one_cannot_be_removed(self):
+        after = self.after(
+            refuses="rm", entrance=self.OLD, before=("older", "running unhealthy", "no")
+        )
+        self.assertEqual(
+            after, {self.ENTRANCE: self.OLD, self.BEFORE: ("older", "exited", "no")}
+        )
+        self.assertFalse([c for c in self.calls if c.startswith("create")])
+
+    def test_the_version_before_an_earlier_change_ends_before_the_next_one(self):
+        earlier = ("older", "running unhealthy", "no")
+        self.assertEqual(
+            self.after(entrance=self.OLD, before=earlier),
+            {self.ENTRANCE: self.NEW, self.BEFORE: ("old", "running healthy", "no")},
+        )
+        self.assertIn(f"stop {self.BEFORE}", self.calls)
 
 
 class AioBackup(unittest.TestCase):
@@ -3547,6 +3785,7 @@ print(answer if isinstance(answer, str) else json.dumps([answer]))
             ("aps/acceptance/entrance/points.py", "true"),
             ("aps/acceptance/neighbour.py", "true"),
             ("aps/bootstrap/entrance_trial.py", "true"),
+            ("Containers/mastercontainer/entrance-change.sh", "true"),
             ("aps/images/caddy/Dockerfile", "false"),
             ("aps/acceptance/run.sh", "false"),
         ):

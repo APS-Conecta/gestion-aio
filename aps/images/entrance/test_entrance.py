@@ -4,7 +4,9 @@
 which card, when it lets 443 and 80 go, and what it leaves behind. The clean machine tries it with both."""
 
 import ipaddress
+import math
 import re
+import signal
 import sys
 import tempfile
 import unittest
@@ -268,6 +270,59 @@ class Dropped(unittest.TestCase):
             )
 
 
+class Refused(unittest.TestCase):
+    def test_rules_that_the_kernel_refuses_leave_no_accept_rule_of_its_own(self):
+        """A new version ends here, and the one that runs keeps the ports and its own rule."""
+        rule = "-A INPUT -p tcp -m multiport --dports {},1 -m comment --comment aps-entrance -j ACCEPT"
+        told = "\n".join([rule.format(24430), rule.format(24436)])
+        done, one = [], blank()
+        one.ways, one.filled = [], lambda *_, **__: ""
+        answers = {
+            "nft": mock.Mock(returncode=1, stderr="syntax error"),
+            "iptables": mock.Mock(stdout=told),
+            "ip6tables": mock.Mock(stdout=told),
+        }
+        with (
+            mock.patch.object(
+                entrance, "run", lambda *command, **_: answers[command[0]]
+            ),
+            mock.patch.object(entrance, "ok", lambda *command: done.append(command)),
+            self.assertRaisesRegex(SystemExit, "refused the rules: syntax error"),
+        ):
+            one.raise_rules()
+        self.assertEqual([command[0] for command in done], ["iptables", "ip6tables"])
+        self.assertTrue(all("24430,1" in command for command in done))
+
+
+class Drain(unittest.TestCase):
+    """How long the open connections get, over a clock of its own: a new version's page may stay open for days."""
+
+    def ended(self, seconds, last=None, stopped=None):
+        """When it ends, with the last connection's end or the moment it is told to stop."""
+        now, one = [0.0], blank()
+        one.stop, one.end, one.proxy = False, math.inf, mock.Mock()
+        one.proxy.poll = lambda: 0 if last is not None and now[0] >= last else None
+
+        def sleep(more):
+            before, now[0] = now[0], now[0] + more
+            if stopped is not None and before < stopped <= now[0]:
+                one.told()
+
+        clock = mock.Mock(monotonic=lambda: now[0], sleep=sleep)
+        with mock.patch.object(entrance, "time", clock):
+            one.drain(seconds)
+        one.proxy.send_signal.assert_called_once_with(signal.SIGUSR1)
+        self.assertEqual(one.proxy.kill.called, last is None)
+        return round(now[0])
+
+    def test_it_ends_with_the_last_connection_or_when_the_time_is_over(self):
+        self.assertEqual(self.ended(entrance.LAST, last=600), 600)
+        self.assertEqual(self.ended(entrance.LAST), 12 * 3600)
+
+    def test_a_stop_in_the_middle_leaves_them_what_any_stop_does(self):
+        self.assertEqual(self.ended(entrance.LAST, stopped=600), 608)
+
+
 class Loop(unittest.TestCase):
     """main() over a clock and a server of its own: `counts` is what the kernel's counters say as time goes by."""
 
@@ -276,7 +331,7 @@ class Loop(unittest.TestCase):
         self.addCleanup(folder.cleanup)
         self.now, self.calls, self.good, self.counts = 100.0, [], True, {}
         self.table, self.alive, self.until = True, True, 100
-        self.said = []
+        self.said, self.cleared = [], []
         one = self.one = blank()
         one.stop, one.proxy = False, mock.Mock()
         one.proxy.poll.return_value = None
@@ -298,7 +353,7 @@ class Loop(unittest.TestCase):
             "say": lambda *words: self.said.append((round(self.now), " ".join(words))),
             "ok": lambda *command, text=None: self.done(command, text),
             "clear": lambda: self.calls.append("clear"),
-            "clear_firewall": lambda gone: None,
+            "clear_firewall": lambda gone: self.cleared.append(gone),
             "counted": self.counted,
             "addresses": lambda which="from": {
                 4: ["192.0.2.9"] if which == "came" else ["192.0.2.9", "192.0.2.66"],
@@ -353,7 +408,17 @@ class Loop(unittest.TestCase):
     ):
         self.alive = False
         entrance.main()
-        self.assertEqual(self.calls, ["proxy", "raise", "drain None"])
+        self.assertEqual(self.calls, ["proxy", "raise", "drain 43200"])
+
+    def test_the_accept_rules_that_go_with_it_are_of_whoever_no_longer_listens(self):
+        """Its own, and that of a new version that ended before it had the ports."""
+        self.until = 3
+        entrance.main()
+        with mock.patch.object(entrance, "listens", lambda port: port == 24436):
+            self.assertEqual(
+                [self.cleared[-1](p) for p in (24430, 24436, 24442)],
+                [True, False, True],
+            )
 
     def test_two_failed_greetings_let_the_ports_go_and_five_seconds_start_haproxy_anew(
         self,

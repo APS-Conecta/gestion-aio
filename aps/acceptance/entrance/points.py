@@ -20,11 +20,13 @@ import time
 from pathlib import Path
 
 sys.path[:0] = [str(Path(__file__).resolve().parents[1])]  # run.sh starts it with -I
-from neighbour import ADDRESS, NAME, Unpaused, asked, connected
+from neighbour import ADDRESS, NAME, Download, Unpaused, answer, asked, connected
 
 import command
 
 ENTRANCE, NGINX = os.environ["ENTRANCE"], os.environ["NGINX"]
+RUNS, BEFORE = "nextcloud-aio-entrance", "aps-conecta-entrance-before"  # as the suite's
+MASTERCONTAINER = Path(__file__).resolve().parents[3] / "Containers/mastercontainer"
 SUITE = "suite.test"
 FIRST, SECOND = "192.168.77.1", "192.168.77.2"  # two visitors by the network
 MACHINE6, FIRST6 = "fd77::10", "fd77::1"
@@ -65,7 +67,7 @@ def state():
 {IN_IMAGE} {ENTRANCE} <<'ASKED'
 nft list ruleset; tc -s filter show dev lo egress; ip rule; ip -6 rule; ip route show table all; ip -6 route show table all
 ASKED
-ss -Hltnp; docker ps --all; echo "The Entrance said:"; docker logs --tail 80 entrance 2>&1""",
+ss -Hltnp; docker ps --all; echo "The Entrance said:"; docker logs --tail 80 {RUNS} 2>&1""",
         )[1]
     )
 
@@ -132,19 +134,26 @@ def by_network():
 
 
 def logs():
-    return root("docker logs entrance 2>&1")
+    return root(f"docker logs {RUNS} 2>&1")
+
+
+def run(image):
+    """The Entrance of that image, as AIO makes it."""
+    return (
+        f"docker run -d --name {RUNS} --restart unless-stopped --network host --cap-add NET_ADMIN --cap-add NET_RAW "
+        f"-e NC_DOMAIN={SUITE} -v entrance:/entrance {image}"
+    )
 
 
 def entrance_up():
-    root(f"""[ "$(docker ps --quiet --filter name='^entrance$')" ] || docker start entrance 2> /dev/null \
-  || docker run -d --name entrance --restart always --network host --cap-add NET_ADMIN --cap-add NET_RAW \
-    -e NC_DOMAIN={SUITE} -v entrance:/entrance {ENTRANCE}""")
+    root(f"""[ "$(docker ps --quiet --filter name='^{RUNS}$')" ] || docker start {RUNS} 2> /dev/null \
+  || {run(ENTRANCE)}""")
     until(lambda: is_suite(asked(SUITE, timeout=2)), "the suite answers")
 
 
 @contextlib.contextmanager
 def without_the_entrance():
-    root("docker stop -t 30 entrance")
+    root(f"docker stop -t 30 {RUNS}")
     yield
     entrance_up()
 
@@ -196,7 +205,7 @@ def fresh():
     root(f"""{{ ufw --force disable; nft delete table inet machine; {WEB}; {CARD_DOWN}
 {DOCKERS.format("-D")}
 if [ -e /etc/docker/daemon.json ]; then rm /etc/docker/daemon.json; systemctl restart docker; fi
-systemctl start nginx; }} > /dev/null 2>&1 || true""")
+systemctl stop entrance-watch; systemctl start nginx; }} > /dev/null 2>&1 || true""")
     entrance_up()
     until(lambda: is_other(asked(NAME, timeout=2)), "Nginx answers")
 
@@ -452,7 +461,7 @@ def older_version():
 
     ours, others = "c0a84d00/ffffff00", "0a630000/ffffff00"  # 192.168.77.0, 10.99.0.0
     show = "tc filter show dev lo egress"
-    root("docker rm -f entrance")  # killed: it takes nothing away
+    root(f"docker rm -f {RUNS}")  # killed: it takes nothing away
     left = filters(f"""place=$({show} | grep -B 3 {ours} | sed -n 's/.*pref \\([0-9]*\\) .*/\\1/p' | tail -n 1)
 tc filter del dev lo egress pref $place
 tc filter add dev lo egress pref $place protocol ip u32 match mark 0x4151 0xffffffff \
@@ -467,6 +476,90 @@ tc filter add dev lo egress pref $place protocol ip u32 match mark 0x4151 0xffff
     answers = got([NAME], source=FIRST)
     if set(answers.values()) != {f"otro {FIRST}"}:
         fail("Nginx's visitor got", answers)
+
+
+def version(tag, *changes):
+    """An image of the Entrance with those changes."""
+    changed = " ".join(f"--change '{change}'" for change in changes)
+    root(f"""docker create --name made {ENTRANCE}
+docker commit {changed} made entrance:{tag}
+docker rm made""")
+    return f"entrance:{tag}"
+
+
+def takes_over(image):
+    """Whether that version takes the place of the one that runs, as AIO's start has it do."""
+    script = (MASTERCONTAINER / "entrance-change.sh").read_text(encoding="utf-8")
+    code, out = command.run("sudo bash -s aside", script)
+    if code:
+        fail("the one that runs is not set aside", out)
+    root(run(image))
+    return command.run("sudo bash -s settle", script)[0] == 0
+
+
+def runs(name=RUNS):
+    """Which container has that name, since when it runs, and whether Docker starts it again; nothing for none."""
+    told = "{{.Id}} {{.State.StartedAt}} {{.HostConfig.RestartPolicy.Name}}"
+    return root(f"docker inspect --format '{told}' {name} 2> /dev/null || true").split()
+
+
+def held():
+    """How many of each thing the Entrance has in the kernel."""
+    return root(f"""{IN_IMAGE} {ENTRANCE} << 'ASKED'
+nft list tables | grep -c aps_entrance; nft list table inet aps_entrance | grep -c 'set alive_'
+iptables -S | grep -c aps-entrance; ip6tables -S | grep -c aps-entrance
+ip rule | grep -c fwmark; ip -6 rule | grep -c fwmark; tc filter show dev lo egress | wc -l
+ASKED""").split()
+
+
+BROKEN = (
+    "echo nonsense >> /opt/entrance/entrance.nft; exec python3 -u /opt/entrance/entrance.py",
+    "sleep infinity",
+)
+
+
+def new_version():
+    """A new version takes the ports from the one that runs. It cuts no visitor who asks without pause, no long download
+    and no open page; once these end, one Entrance is left with one set of rules. A version whose rules the kernel
+    refuses, and one that stands still, never have the ports."""
+    watch = (MASTERCONTAINER / "entrance-watch.sh").read_text(encoding="utf-8")
+    command.run("sudo tee /root/entrance-watch.sh > /dev/null", watch)
+    root(
+        "systemd-run --quiet --collect --unit entrance-watch bash /root/entrance-watch.sh"
+    )
+    new = version("new", "LABEL version=new")
+    rules, old = held(), runs()
+    visitors = [
+        *(
+            unpaused(lambda port=port: asked(NAME, port), f"otro {FIRST}".__eq__)
+            for port in (443, 80)
+        ),
+        unpaused(lambda: asked(SUITE), is_suite),
+    ]
+    download, page = Download(), connected(SUITE, timeout=30)
+    answered(10, *visitors)
+    if not takes_over(new):
+        fail("the new version does not take over")
+    if runs(BEFORE) != [*old[:2], "no"]:
+        fail("the version before did not wait for its open connections")
+    if not is_suite(got := answer(page, SUITE)):
+        fail("a page that was open while the version changed got", got)
+    page.close()
+    if not download.whole():
+        fail("the download that was open while the version changed was cut")
+    until(lambda: not runs(BEFORE), "the version before ended and went")
+    if (now := held()) != rules:
+        fail("the kernel holds", now, "and before the change", rules)
+    old = runs()
+    for n, start in enumerate(BROKEN):
+        broken = version(f"broken{n}", f'ENTRYPOINT ["sh", "-c", "{start}"]')
+        if takes_over(broken) or runs() != old or runs(BEFORE):
+            fail("a version that does not work stays:", start)
+        until(lambda: held() == rules, "the kernel holds the same")
+    for visitor in visitors:
+        if wrong := visitor.stop().wrong():
+            fail("while the version changed a visitor got", collections.Counter(wrong))
+    print(f"{sum(len(v.answers) for v in visitors)} answers, and all are right")
 
 
 def pauses(right, since, end):
@@ -519,6 +612,7 @@ POINTS = (
     nobody_on_the_ports,
     own_containers,
     older_version,
+    new_version,
     busy,
     many_at_once,  # long after Nginx alone was asked the same
     dropped,
