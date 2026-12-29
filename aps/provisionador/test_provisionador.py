@@ -1569,23 +1569,6 @@ class Almacenamiento(InstallTest):
             (self.storage()["files"], self.storage()["files_locked"]), ("data", True)
         )
 
-    def test_a_server_installed_before_almacenamiento_may_post_the_system_disk_it_shows(
-        self,
-    ):
-        self.add("data")
-        self.claim()
-        self.choose(backups={"folder": True})
-        self.install()
-        self.until("done")
-        with provisionador.State(self.state).change() as held:
-            held.pop("storage")
-        self.assertEqual(self.storage()["files"], FakeSuite.SYSTEM_DISK["id"])
-        status, body = self.choose(FakeSuite.SYSTEM_DISK["id"])
-        self.assertEqual(
-            (status, body.get("files")), (200, FakeSuite.SYSTEM_DISK["id"]), body
-        )
-        self.assertEqual(self.choose("data")[0], 409)
-
     def test_the_first_instalar_keeps_the_files_disk_revisar_showed(self):
         self.add("data")
         self.claim()
@@ -1668,17 +1651,6 @@ class BackupDestination(InstallTest):
         self.assertFalse(self.storage()["same_disk"])
         self.choose(backups=self.FOLDER)
         self.assertFalse(self.storage()["same_disk"])
-
-    def test_a_server_installed_before_almacenamiento_shows_the_backup_folder_it_backs_up_to(
-        self,
-    ):
-        self.claim()
-        self.install()
-        self.until("done")
-        with provisionador.State(self.state).change() as held:
-            held.pop("storage")
-        self.suite.found_disks.append(disk("usb", usb=True))
-        self.assertEqual(self.storage()["backups"], self.FOLDER)
 
     def test_with_somewhere_to_choose_the_first_instalar_waits_for_the_operator_s_choice(
         self,

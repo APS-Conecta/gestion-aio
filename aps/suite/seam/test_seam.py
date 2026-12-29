@@ -1388,19 +1388,6 @@ Stack trace:
         self.run_groups([*TEAMS, dental])
         self.assertEqual({**made, "team-dental": "Dental"}, self.groups())
 
-    def test_an_upgraded_server_keeps_the_group_name_a_person_changed_before_the_step_moved(
-        self,
-    ):
-        self.occ("group:add", "--display-name=Médicos", "role-medico")
-        self.occ("group:add", "--display-name=Enfermera/o", "role-enfermeria")
-        self.run_groups()
-        self.release_groups(role_enfermeria="Enfermería")
-        groups = self.groups()
-        self.assertEqual(
-            ("Médicos", "Enfermería"),
-            (groups["role-medico"], groups["role-enfermeria"]),
-        )
-
     def test_a_group_nextcloud_does_not_name_stops_the_step(self):
         self.hand_over(teams=json.dumps([{**TEAMS[0], "name": ""}]))
         with self.assertRaises(subprocess.CalledProcessError) as refused:

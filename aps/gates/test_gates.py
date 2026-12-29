@@ -5256,7 +5256,11 @@ class BootstrapRefusals(unittest.TestCase):
         code, out, calls, made = self.bootstrap({}, command=("install.sh", "liberar"))
         self.assertEqual((code, calls, made), (1, ["id -u", self.INSPECT], []), out)
         self.assertIn(
-            "este servidor no tiene APS Conecta Gestión. No se modificó nada.", out
+            "este servidor no tiene los archivos de APS Conecta Gestión, que «liberar» necesita. Si tiene la suite, "
+            "ejecuta antes el instalador sin «liberar», que los repone:\n"
+            "  curl -fsSL https://github.com/APS-Conecta/gestion-aio/releases/latest/download/install.sh | sudo bash\n"
+            "No se modificó nada.",
+            out,
         )
         launcher = (REPO / "aps/command/launcher.sh").read_text(encoding="utf-8")
         installed = {
@@ -5283,6 +5287,18 @@ class BootstrapRefusals(unittest.TestCase):
                 (answer, ["id -u", self.INSPECT, "id -u", ran], []),
                 out,
             )
+        # a server that runs the suite and lost its bundle
+        subprocess.run(["rm", "-r", self.server / "gestion"], check=True)
+        write(self.server, {"record/ports": "page=8081\naio=8080\ncalls=3478\n"})
+        code, out, calls, made = self.run_again(
+            {self.INSPECT: (0, f"{self.IMAGE}:{self.CHANNEL} v1.0.0")},
+            ("install.sh", "liberar"),
+        )
+        self.assertEqual(
+            (code, calls, made), (1, ["id -u", self.INSPECT], ["record"]), out
+        )
+        self.assertIn("ejecuta antes el instalador sin «liberar»", out)
+        self.assertNotIn("no tiene APS Conecta Gestión", out)
 
     def test_this_release_s_own_server_is_neither_updated_nor_downloaded_again(self):
         _code, out, calls, _made = self.bootstrap(

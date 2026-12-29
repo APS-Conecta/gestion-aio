@@ -840,8 +840,7 @@ class Provisionador(page.Page):
             if (
                 found["files_locked"]
                 and "files" in body
-                and files
-                != disks.shown(listed, stored_files(state), held, True)["files"]
+                and files != stored_files(state)
             ):
                 return 409, {"error": FILES_KEPT}
             if moved and state["install"].get("listo"):

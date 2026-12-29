@@ -712,7 +712,9 @@ main() {
     die "este servidor tiene APS Conecta Gestión${INSTALLED:+ $INSTALLED}, que esta versión no puede actualizar. Para tener la versión vigente, instálala en otro servidor. No se modificó nada."
   fi
   if [ "${1:-}" = liberar ]; then
-    [ -f "$INSTALL_DIR/command/launcher.sh" ] || die "este servidor no tiene APS Conecta Gestión. No se modificó nada."
+    [ -f "$INSTALL_DIR/command/launcher.sh" ] || die "este servidor no tiene los archivos de APS Conecta Gestión, que «liberar» necesita. Si tiene la suite, ejecuta antes el instalador sin «liberar», que los repone:
+  curl -fsSL $REPO_URL/releases/latest/download/install.sh | sudo bash
+No se modificó nada."
     exec bash "$INSTALL_DIR/command/launcher.sh" liberar
   fi
   if { [ -n "$image" ] || held_a_release; } && has_terminal; then menu "$image"; fi

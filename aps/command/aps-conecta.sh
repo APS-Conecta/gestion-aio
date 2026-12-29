@@ -367,7 +367,7 @@ open_page() {
     || refuse "No se pudo preparar la página de AIO."
   facts+=$'\n'"$opening"
   key="$(fact key)" port="$(fact port)" address="$(fact address)"
-  aio="$(sed -n 's/^aio=//p' "$HOST/var/lib/aps-conecta/ports" 2> /dev/null || true)" # none: a server that chose none
+  aio="$(sed -n 's/^aio=//p' "$HOST/var/lib/aps-conecta/ports" 2> /dev/null || true)"
   image="$(docker inspect -f '{{.Image}}' "$COMMAND")"
   close_page
   if docker create --rm --init --pull never --no-healthcheck --name "$PAGE" --network host --log-driver none \
