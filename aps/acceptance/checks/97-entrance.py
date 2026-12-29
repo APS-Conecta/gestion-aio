@@ -84,6 +84,13 @@ def both():
     return is_suite(suite()) and is_other(asked(NAME)) and is_other(asked(NAME, 80))
 
 
+def healthy():
+    """Whether the Entrance is as before: Docker calls one that was paused unhealthy until it asks it again, and
+    entrance-watch.sh starts such a one anew, in the middle of the next fault."""
+    state = f"sudo docker inspect --format '{{{{.State.Health.Status}}}}' {ENTRANCE}"
+    return machine(state).strip() == "healthy"
+
+
 def told(shares, stopped, when):
     """The administrator is told that: who shares the ports, and whether of a failure."""
     got = entrance_told()
@@ -193,6 +200,7 @@ for what, command, most in (
     ("Docker restarted", "sudo systemctl restart docker", 3),
     ("the filters on lo removed", "sudo tc qdisc del dev lo clsact", 3),
 ):
+    until(healthy, f"before {what}: the Entrance is healthy")
     programs = {
         port: Unpaused(lambda port=port: asked(NAME, port), is_other)
         for port in (443, 80, 444)
@@ -216,7 +224,7 @@ for what, command, most in (
     if what == "the Entrance killed":
         told(SHARES, True, "after a crash")
         told(SHARES, False, "at the next visit")
-    if what == "Docker restarted":  # the freezes before it, on the page itself
+    if what == "Docker restarted":  # HAProxy's freeze before it, on the page itself
         with chromium() as browser:
             page = signed_in(
                 browser,
