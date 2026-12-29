@@ -508,7 +508,7 @@ def runs(name=RUNS):
 def held():
     """How many of each thing the Entrance has in the kernel."""
     return root(f"""{IN_IMAGE} {ENTRANCE} << 'ASKED'
-nft list tables | grep -c aps_entrance; nft list table inet aps_entrance | grep -c 'set alive_'
+nft list tables | grep -c aps_entrance; nft list table inet aps_entrance 2> /dev/null | grep -c 'set alive_'
 iptables -S | grep -c aps-entrance; ip6tables -S | grep -c aps-entrance
 ip rule | grep -c fwmark; ip -6 rule | grep -c fwmark; tc filter show dev lo egress | wc -l
 ip route show table 16720 2> /dev/null | wc -l; ip -6 route show table 16720 2> /dev/null | wc -l
