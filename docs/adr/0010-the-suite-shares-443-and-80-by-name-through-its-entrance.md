@@ -138,8 +138,9 @@ What came after the prototype was tried the same way with the product's own imag
 - **A firewall written by hand in nftables that drops everything else**: an accept in our table does not undo another
   table's drop. The first visitors wait until the Entrance lets go by itself. Nginx then answered all 120 questions of
   the next 12 seconds, but the suite is not reached. The prototype tries again after a minute, and the first visitors of
-  each try wait too. It is a refusal of #690. A container of the server, as the first visitor, meets the same drop, so
-  the installer needs no visitor from outside to find it.
+  each try wait too. The installer refuses such a server (#691). It finds it by a visitor of its own, who comes in
+  through the server's network card: a container of the server meets the same drop only where the rules do not let
+  Docker's bridges through.
 - **A visitor whom the firewall stops** gets a connection that ends without an answer, not a closed port: after 6
   seconds behind `ufw` and rules by hand, 2 behind `firewalld`. Some of `firewalld`'s refusals (ICMP) also go out to the
   visitor.
@@ -176,7 +177,7 @@ What came after the prototype was tried the same way with the product's own imag
 ## Consequences
 
 - The installer has nothing to ask about a firewall that closes 443 or 80 or opens them to some addresses only: it goes
-  on, and the other program stays as hidden as it was. Only one that drops the redirected visitors is a refusal of #690.
+  on, and the other program stays as hidden as it was. Only one that drops the redirected visitors is a refusal (#691).
 - What the Entrance holds in the server's memory is its nftables table, the accept rules in `iptables` and `ip6tables`,
   the routing rule and its table for the other program's answers, and the `tc` filters on `lo`. It has to look at the
   server's routes all the time and put the filters back, and the uninstall and the removal have to leave none of all

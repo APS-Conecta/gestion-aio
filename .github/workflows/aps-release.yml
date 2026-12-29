@@ -522,7 +522,7 @@ jobs:
         run: python3 -I aps/images/reader/test_reader.py
 
   entrance:
-    name: The Entrance behind firewalls, beside a VPN and under load, on ${{ matrix.system }}${{ needs.already-passed.outputs.entrance != 'true' && ' (it did not change, not tried)' || '' }}
+    name: The Entrance ${{ matrix.part == 'points' && 'behind firewalls, beside a VPN and under load' || 'as the installer tries it' }}, on ${{ matrix.system }}${{ needs.already-passed.outputs.entrance != 'true' && ' (it did not change, not tried)' || '' }}
     # skipped with the pre-release. Where the Entrance did not change, the job passes without a machine, not skipped:
     # a skipped check would skip every-check with it.
     needs: [already-passed, images, release]
@@ -530,6 +530,7 @@ jobs:
       fail-fast: false
       matrix:
         system: [debian-12, ubuntu-24.04]
+        part: [points, installer]
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
@@ -544,7 +545,11 @@ jobs:
           ENTRANCE: ${{ needs.images.outputs.entrance }}
           CADDY: ${{ needs.images.outputs.caddy }}
           SYSTEM: ${{ matrix.system }}
-        run: aps/acceptance/entrance/run.sh "$SYSTEM"
+          PART: ${{ matrix.part }}
+          TAG: ${{ needs.images.outputs.tag }}
+        run: |
+          export COMMAND="curl -fsSL https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/install.sh | sudo bash"
+          aps/acceptance/entrance/run.sh "$SYSTEM" "$PART"
 
   certificate:
     name: A staging certificate through the name service, with no open port

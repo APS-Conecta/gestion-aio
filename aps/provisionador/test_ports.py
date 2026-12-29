@@ -70,17 +70,21 @@ class Choice(unittest.TestCase):
                     for free, there in ((TCP, IPV4), (UDP, IPV4), (TCP, IPV6)):
                         self.program(free, there, chosen)
 
-    def container(self, protocol):
-        """A container that publishes a port of the server for that protocol alone; it returns the port."""
+    def container(self, protocol, port="", start=True):
+        """A container that publishes a port of the server for that protocol alone; it returns the port. With `start`
+        false it asks for `port`, and is there without running, as one that was stopped."""
         image = re.search(r"(?m)^FROM (caddy:\S+) AS caddy$", DOCKERFILE.read_text())[1]
-        run = ("docker", "run", "--detach", "--rm", "--memory", "64m")
-        run += ("--cpu-shares", "64", "--publish", f"0.0.0.0::9/{protocol}")
+        run = ("docker", *(("run", "--detach") if start else ("create",)), "--rm")
+        run += ("--memory", "64m", "--cpu-shares", "64")
+        run += ("--publish", f"0.0.0.0:{port}:9/{protocol}")
         said = subprocess.run(
             [*run, image, "sleep", "120"], capture_output=True, check=True, text=True
         )
         container = said.stdout.strip()
         remove = ["docker", "rm", "--force", container]
         self.addCleanup(subprocess.run, remove, stdout=subprocess.DEVNULL, check=True)
+        if not start:
+            return port
         shown = subprocess.run(
             ["docker", "port", container], capture_output=True, check=True, text=True
         )
@@ -89,6 +93,20 @@ class Choice(unittest.TestCase):
     def test_a_port_that_a_container_publishes_is_taken(self):
         calls = self.container("udp")
         self.assertGreater(self.choose(calls=calls)["calls"], calls)
+
+    def test_a_port_that_a_stopped_container_asks_for_is_taken(self):
+        """Nothing holds it meanwhile, so the kernel calls it free; without it the container would not start again."""
+        port = self.program_before_a_free_port() + 1
+        self.assertTrue(ports.free(port))
+        self.container("udp", port, start=False)
+        self.assertGreater(self.choose(calls=port)["calls"], port)
+
+    def test_docker_that_does_not_answer_stops_the_choice(self):
+        """Nobody would know which ports its containers ask for."""
+        gone = {"DOCKER_HOST": "unix:///nobody"}
+        with mock.patch.dict(ports.os.environ, gone):
+            self.assertRaises(subprocess.CalledProcessError, self.choose)
+        self.assertEqual(ports.stored(), {})
 
     def test_the_pages_step_aside_for_a_program_and_a_container_and_never_meet(self):
         page = self.program(TCP)

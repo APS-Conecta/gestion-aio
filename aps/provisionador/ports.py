@@ -1,13 +1,16 @@
 # SPDX-FileCopyrightText: 2026 APS Conecta
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """The ports that the suite has on this server besides 443 and 80 (CONTEXT.md, «Stored ports»). The installer runs this
-before it starts the suite's first container: each port is the usual one, or the next that nothing on the server has.
+before it starts the suite's first container: each port is the usual one, or the next that nothing on the server has or,
+as a container that is stopped, will ask for again.
 Whoever asks for a port reads it here, and so do bootstrap/mastercontainer.sh and command/aps-conecta.sh in the file."""
 
 import errno
 import itertools
+import json
 import os
 import socket
+import subprocess
 from pathlib import Path
 
 FILE = Path("/var/lib/aps-conecta/ports")  # one <name>=<port> per line
@@ -50,10 +53,33 @@ def free(port):
     return True
 
 
+def docker(*words, check=True):
+    return subprocess.run(
+        ["docker", "container", *words], stdout=subprocess.PIPE, text=True, check=check
+    ).stdout.split()
+
+
+def asked_for():
+    """The ports that Docker's containers ask for. One that is stopped holds none, and needs its own to start again."""
+    containers = docker("ls", "--all", "--quiet")
+    if not containers:
+        return set()
+    told = "{{json .HostConfig.PortBindings}}"
+    # without a check: a container may go between both questions
+    listed = docker("inspect", "--format", told, *containers, check=False)
+    return {
+        int(binding["HostPort"])
+        for bindings in map(json.loads, listed)
+        for places in (bindings or {}).values()
+        for binding in places or ()
+        if binding["HostPort"].isdigit()
+    }
+
+
 def choose():
     """Stores each port: the one already stored or the usual one, or the next free one when another program has it.
     Nothing of the suite may be running."""
-    held = stored()
+    held, asked = stored(), asked_for()
     chosen = {}
     for name, usual in USUAL.items():
         wanted = held.get(name, usual)
@@ -61,7 +87,7 @@ def choose():
         chosen[name] = next(
             port
             for port in itertools.count(wanted)
-            if port not in others and free(port)
+            if port not in others | asked and free(port)
         )
     FILE.parent.mkdir(parents=True, exist_ok=True)
     new = FILE.with_suffix(".new")

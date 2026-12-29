@@ -31,7 +31,7 @@ COPY --chmod=664 Containers/mastercontainer/*.Caddyfile /
 # Provisionador's way of serving a page and the brand.
 COPY --chmod=775 aps/command/aps-conecta.sh aps/command/go-back.sh aps/command/on-server.sh aps/command/facts.php aps/command/opening.php aps/command/page.Caddyfile /aps/
 COPY aps/command/disk.py aps/command/destination.py /aps/command/
-COPY aps/provisionador/suite.py aps/provisionador/copies.py aps/provisionador/disks.py aps/provisionador/page.py aps/provisionador/ports.py aps/provisionador/tunnel.py aps/provisionador/brand.py aps/provisionador/tunnel.txt /aps/provisionador/
+COPY aps/provisionador/suite.py aps/provisionador/copies.py aps/provisionador/disks.py aps/provisionador/others.py aps/provisionador/page.py aps/provisionador/ports.py aps/provisionador/tunnel.py aps/provisionador/brand.py aps/provisionador/tunnel.txt /aps/provisionador/
 COPY aps/provisionador/www/page.js aps/provisionador/www/app.css /aps/provisionador/www/
 COPY aps/provisionador/steps/__init__.py aps/provisionador/steps/backups.py aps/provisionador/steps/storage.py /aps/provisionador/steps/
 COPY aps/bootstrap/install.sh /aps/bootstrap/
