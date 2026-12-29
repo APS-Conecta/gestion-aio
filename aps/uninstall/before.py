@@ -5,6 +5,7 @@ read from the server's own files or asked with a short time limit, and says «No
 page opens with the suite, its database, Docker or the internet down. Nothing here changes the server."""
 
 import json
+import re
 import sys
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
@@ -68,8 +69,11 @@ def works(name):
     """Whether the suite answers on this server under its own name, as the repair command asks it."""
     if not name:
         return False
-    address = ("--resolve", f"{name}:443:127.0.0.1", f"https://{name}/status.php")
     try:
+        own = said("ip", "-4", "-o", "address", "show", "scope", "global")
+        first = re.search(r" inet ([\d.]+)", own)
+        place = f"{name}:443:{first[1] if first else '127.0.0.1'}"
+        address = ("--resolve", place, f"https://{name}/status.php")
         answer = said("curl", "-ksS", "--max-time", str(SECONDS), *address)
     except suite.Unreachable:
         return False

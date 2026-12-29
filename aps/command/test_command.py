@@ -112,6 +112,8 @@ elif name == "curl":
 elif name == "df":
     free = server["free"].get(args[-1])
     out, code = ("", 1) if free is None else (f"head\\nfs 0 0 {{free * 1048576}} 0% /", 0)
+elif name == "ip":
+    out = "2: eth0    inet 192.0.2.7/24 brd 192.0.2.255 scope global eth0"
 elif name == "getent":
     code = 2
     containers.update(server.get("starts_after_diagnosis", {{}}))
@@ -393,7 +395,7 @@ class Case(unittest.TestCase):
     def setUp(self):
         self.dir = Path(self.enterContext(tempfile.TemporaryDirectory()))
         (self.dir / "bin").mkdir()
-        for name in ("docker", "php", "curl", "df", "getent", "id"):
+        for name in ("docker", "php", "curl", "df", "getent", "id", "ip"):
             (self.dir / "bin" / name).write_text(
                 FAKE.format(python=sys.executable, write_server=WRITE_SERVER)
             )
@@ -511,6 +513,9 @@ class Diagnosis(Case):
             "Última copia de seguridad: 2026-12-24 04:00:00 UTC.",
         ):
             self.assertIn(said, out)
+        # the Entrance leaves 127.0.0.1 alone, and there is another program's
+        asked = [c for c in self.server["calls"] if c.startswith("curl ")]
+        self.assertIn("--resolve cesfam.example:443:192.0.2.7 ", asked[0])
 
     def test_a_stopped_nextcloud_is_named_and_restarted_after_a_yes(self):
         self.server["containers"]["nextcloud-aio-nextcloud"] = "exited "
@@ -1227,6 +1232,25 @@ class GoBack(Case):
         _code, out, _changes = self.command()
         self.assertIn("volvió de la versión v1.2.3", out)
         self.assertNotIn("Copia hecha antes de volver", out)
+
+    def test_what_aio_leaves_running_goes_back_too_when_the_failed_release_changed_it(
+        self,
+    ):
+        """AIO's stop leaves both up for the visitors, and without internet it takes any image for the right one."""
+        same, changed = "nextcloud-aio-caddy", "nextcloud-aio-entrance"
+        front = dict.fromkeys([same, changed], "running healthy")
+        self.server["containers"].update(front)
+        self.record += f"image={same} ours/caddy@sha256:c sha256:running\n"
+        self.record += f"image={changed} ours/entrance@sha256:e sha256:before\n"
+        (self.folder / "record").write_text(self.record)
+        code, out, _changes = self.command(self.ENTERS)
+        self.assertNotIn("No se pudo detener la suite.", out)
+        self.assertEqual(self.server["containers"].pop(same), "running healthy")
+        self.assertEqual(self.server["containers"].pop(changed), "exited ")
+        calls = self.server["calls"]
+        after = calls[calls.index(f"docker stop {changed}") :]
+        self.assertTrue([c for c in after if "StartContainers.php" in c])
+        self.assert_went_back(code, out)
 
     def test_a_suite_that_cannot_be_stopped_is_left_with_its_data(self):
         self.server["containers"]["nextcloud-aio-database"] = "running healthy"
