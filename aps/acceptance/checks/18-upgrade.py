@@ -114,7 +114,8 @@ def notices(subject):
 
 
 def healthy_night():
-    """The suite app has checked the last night, by Nextcloud's own cron, and tells the administrator nothing."""
+    """The suite app has checked the last night, by Nextcloud's own cron, and tells the administrator nothing of it. What
+    it told of anything else stays: a release's machine has «IA»'s change of Model, which 95-reboot brings about."""
     ended = int(
         docker(
             f"exec {MASTER} cat /mnt/docker-aio-config/release-before/night"
@@ -131,11 +132,17 @@ def healthy_night():
                 "the night was checked, but the administrator's notifications could not be read"
             )
         time.sleep(10)
-    if told := [each["message"] for each in found if each["app"] == "aps_suite"]:
+    if told := [
+        each["message"]
+        for each in found
+        if (each["app"], each["object_type"]) == ("aps_suite", "night")
+    ]:
         sys.exit(f"a healthy night leaves the administrator a notification: {told}")
     if stopped := entrance_told()[1]:
         sys.exit(f"after the nights the administrator is told: {stopped}")
-    print("the suite app checked the night, and the administrator has no notification")
+    print(
+        "the suite app checked the night, and the administrator has no notification of it"
+    )
 
 
 def night_without_backup(before):
