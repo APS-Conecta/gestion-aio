@@ -8,6 +8,7 @@ repository. The notes then name that archive, how many there are, the accounts a
 
 import json
 import sys
+import time
 from pathlib import Path
 from urllib.parse import quote
 
@@ -39,7 +40,19 @@ END:VEVENT
 END:VCALENDAR
 """.replace("\n", "\r\n")
 
+OVER_WITHIN = 30  # minutes for a night to end
+
 kept = notes.read()
+# back-up.py moves the night's hour and starts a backup at once. AIO's cron starts anew for an hour that changed, and when
+# that backup runs already it takes it for one that was cut, and makes another, which stops the suite.
+deadline = time.monotonic() + OVER_WITHIN * 60
+while machine(
+    "sudo docker exec nextcloud-aio-mastercontainer pgrep -f /daily-backup.sh || true"
+):
+    if time.monotonic() > deadline:
+        sys.exit(f"a night still runs after {OVER_WITHIN} minutes")
+    time.sleep(5)
+before = backup_archives()
 user = kept["user"]
 password = first_password(provisionador_file(FILE), user) or sys.exit(
     f"the passwords file does not list {user}"
@@ -58,8 +71,10 @@ users = sorted(json.loads(occ("user:list --output=json")))
 
 machine(NIGHT)
 archives = backup_archives()
-if len(archives) != 2 or archives[-1] == kept["archive"]:
-    sys.exit(f"after the second backup AIO lists these copies: {archives}")
+if len(archives) != len(before) + 1 or kept["archive"] not in before:
+    sys.exit(
+        f"AIO listed these copies: {before}, and after one more backup: {archives}"
+    )
 notes.keep(
     {
         **kept,
