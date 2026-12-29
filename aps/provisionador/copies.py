@@ -102,6 +102,10 @@ NEWER_RELEASE = (
     "Esa copia la hizo la versión {} de APS Conecta Gestión, y este asistente es de la {}, anterior: instala primero la "
     "versión de la copia, o una más nueva, y restáurala ahí."
 )
+BEFORE_ENTRANCE = (
+    "Esa copia es de una versión anterior de APS Conecta Gestión, que este asistente no puede restaurar. Sigue con una "
+    "instalación nueva, y si necesitas algo de la copia, contacta a APS Conecta."
+)
 NOT_OURS = "Las copias son de {}, una dirección que este asistente no puede entregar. Contacta a APS Conecta."
 FILES_THERE = (
     "Ahí ya hay archivos de otra instalación de APS Conecta Gestión, y restaurar los borraría. Elige otro disco para "

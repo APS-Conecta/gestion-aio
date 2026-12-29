@@ -7896,7 +7896,7 @@ class RestoreTest(ClosedTest):
             "address": NAME,
             "code": "999001",
             "version": "34.0.5",
-            "release": None,
+            "release": "1.5.0",
         }
         self.start()
         self.browser = self.operator()
@@ -8400,13 +8400,20 @@ class RestoreOntoThisServer(RestoreTest):
             ("v0.0.0-ci.101", "1.10.0"),
             ("v1.10.0", "0.0.0-ci.101"),
             ("v1.10.0", "otra"),
-            ("v1.10.0", None),
         ):
             self.bundled.write_text(f"{own}\n", encoding="utf-8")
             self.suite.copies["release"] = made
             with self.subTest(own=own, made=made):
                 self.restored()
                 self.new_server()
+
+    def test_a_copy_from_before_the_suite_app_is_refused_before_anything_changes(self):
+        """A release and a test build refuse it alike: no release from the first with the Entrance on makes one."""
+        self.suite.copies["release"] = None
+        for own in ("v1.10.0", "v0.0.0-ci.101"):
+            self.bundled.write_text(f"{own}\n", encoding="utf-8")
+            with self.subTest(own=own):
+                self.refused(copies.BEFORE_ENTRANCE)
 
     def with_model(self, model, memory_gib):
         """This server, with that memory, once it restored a copy whose suite ran «IA» with the Model."""
