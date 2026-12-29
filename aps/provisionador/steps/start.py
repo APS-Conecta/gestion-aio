@@ -183,6 +183,8 @@ def run(context):
         read.started()
     listed = until(read, lambda now: read.disturbed or not problems(now), WAIT)
     read.compare()
+    with contextlib.suppress(Unreachable):  # the night asks again
+        context.suite.note_others()
     return read.disturbed or problems(listed)
 
 

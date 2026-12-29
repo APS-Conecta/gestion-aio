@@ -1570,6 +1570,8 @@ namespace AIO\Data {
 namespace AIO\Controller {
     // what the night wrote beside AIO's configuration, by file name
     function file(string $path, int $flags = 0): array|false { return \Docker::$case['files'][basename($path)] ?? false; }
+    // what the Entrance wrote in its volume
+    function shell_exec(string $command): ?string { return \Docker::$case['entrance'] ?? null; }
 }
 namespace GuzzleHttp { class Client { public function __construct(array $options) {} } }
 namespace {
@@ -1659,7 +1661,7 @@ class AioStart(unittest.TestCase):
             $controller->PullAllContainerImages();
             exit;
         }
-        if (in_array(Docker::$case['asked'], ['address_fault', 'containers', 'night'], true)) {
+        if (in_array(Docker::$case['asked'], ['address_fault', 'containers', 'night', 'entrance'], true)) {
             $config->aioToken = 'token';
             $suite = new AIO\Controller\ApsSuiteController(new AIO\Auth\AuthManager($config), $config, Docker::$aio, $definitions, new AIO\Data\ApsComponents($config));
             echo json_encode($suite->ReadSettings('token')[Docker::$case['asked']]), "\n";
@@ -1697,13 +1699,14 @@ class AioStart(unittest.TestCase):
         restarting=(),
         silent=False,
         files=None,
+        entrance=None,
     ):
         """What AIO's start of the suite stops and starts, in order, beside the `running` containers, with no image of
         `refused`; with `then`, a second start follows beside those containers, and last comes whether what Nextcloud
         holds signs in to AIO; `stops` runs no more once the database starts. Or, as `asked`, the images AIO downloads
         early (`pull`), or the answer its settings route gives under that name: the `address_fault` with this `claim` and
         container's `log`, whether the `containers` run, some of them `restarting` or with Docker `silent`, or the `night`
-        with these `files` of its own."""
+        with these `files` of its own, or the `entrance` with these and what it wrote."""
         case = json.dumps(
             {
                 "running": running,
@@ -1716,6 +1719,7 @@ class AioStart(unittest.TestCase):
                 "restarting": restarting,
                 "silent": silent,
                 "files": files,
+                "entrance": entrance,
                 "last": "",
                 "ended": -1,
             }
@@ -1825,6 +1829,31 @@ class AioStart(unittest.TestCase):
                 [told] = self.started(files=files, asked="night")
                 night = night and dict(zip(("ended", "update"), night, strict=True))
                 self.assertEqual(night, json.loads(told))
+
+    def test_aio_tells_the_suite_app_who_shares_the_ports_and_when_the_entrance_let_them_go(
+        self,
+    ):
+        shares = "Este servidor comparte sus puertos con {}.".format
+        some = " Quien entra por una VPN o una línea PPP llega al otro programa, no a la suite."
+        everybody = " Todos entran por una VPN o una línea PPP, así que llegan al otro programa y nadie puede abrir la suite."
+        for others, wrote, told in (
+            (None, None, (None, False, None)),
+            (["443 Nginx", "80 Nginx"], "", (shares("Nginx"), False, None)),
+            (["443 Nginx", "80 web-1"], "no", (shares("Nginx y web-1"), False, None)),
+            (["443 ", "80 "], '{"apart": ""}', (shares("otro programa"), False, None)),
+            (["443 web-1"], '{"apart": "some"}', (shares("web-1") + some, True, None)),
+            (["443 Nginx"], '{"apart": "all"}', (shares("Nginx") + everybody, True, None)),
+            (["80 Nginx"], '{"apart": "all"}', (shares("Nginx"), False, None)),
+            (None, '{"apart": "some"}', (None, False, None)),
+            (None, '{"stopped": [1798000000, 12]}', (None, False, {"at": 1798000000, "seconds": 12})),
+            (None, '{"stopped": ["soon"]}', (None, False, None)),
+        ):  # fmt: skip
+            with self.subTest(others=others, wrote=wrote):
+                [read] = self.started(
+                    files={"others": others}, entrance=wrote, asked="entrance"
+                )
+                told = dict(zip(("shares", "apart", "stopped"), told, strict=True))
+                self.assertEqual(json.loads(read), told)
 
     def test_the_address_container_holds_the_credential_caddy_holds(self):
         text = (REPO / "community-containers/caddy/caddy.json").read_text()

@@ -168,7 +168,8 @@ The person who runs the install.
 **Repair command** (comando de reparación, `sudo aps-conecta`):
 The one command the installer leaves on the server: it says whether the suite, its address, its disks and its last
 backup are well, and offers a restart, unless another task has the suite already, or Nextcloud updates itself: AIO's
-page and this command leave that update to end for an hour. The night, the start without the server's graphics card,
+page and this command leave that update to end for an hour. When the Entrance alone does not work it says that, and
+offers to start it again and nothing else. The night, the start without the server's graphics card,
 this command, AIO's page and the installer's Upgrade have the suite one at a time, and whoever finds it taken is told by
 whom. With `destrabar` it cuts a night that hangs, which frees AIO's page and this command. After an
 Upgrade that left the suite down it first offers to go back: the whole data of the backup made just before it, together
@@ -251,7 +252,11 @@ so without it the other program has them as before. AIO
 starts it, keeps it up and updates it like the suite's other containers, but never stops it: a new version takes both
 ports from the one that runs, which ends with its last open connection, or after twelve hours, and one that does not serve
 within a minute goes, and the one before gets its place back. The installer tries it, with a stand-in for the suite, before it downloads the suite, and refuses a server where it
-does not work or where the other program's answers change. No text for a person names what it is made of.
+does not work or where the other program's answers change. «Administración de la suite» names who else has the ports, as
+the server said at the install and in the last night, and tells each administrator once when the Entrance let them go for
+more than five seconds or crashed, never of a planned stop, change or restart of the server; where a web server takes the
+suite away from whoever comes by a VPN or a direct PPP line, that page and the Repair command say so. No text for a
+person names what it is made of.
 
 **Safety copy** (copia hecha antes de volver):
 What the Repair command saves of the suite's data as a failed Upgrade left it, just before it goes back, beside the

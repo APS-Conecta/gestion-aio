@@ -7,9 +7,11 @@ judges them, so only visitors of a card it can turn them back into are brought a
 nothing but it, on a port that nobody holds.
 
 A new instance takes over from the one that runs by replacing the rules in one step. The old one finds its set gone, takes
-no more visitors and ends with its last open connection. All that is written on the server lives in memory, is put back
-when something drops it, and goes when the Entrance is told to stop."""
+no more visitors and ends with its last open connection. The rules it writes in the server's kernel live in memory, are
+put back when something drops them, and go when the Entrance is told to stop. Two notes stay in its volume: `held`, which
+a stop that was asked for takes away, and `state.json`, which the administrators hear of."""
 
+import contextlib
 import ipaddress
 import json
 import math
@@ -27,6 +29,13 @@ from pathlib import Path
 HERE = Path(__file__).parent
 RUN = Path("/run")
 BEAT = RUN / "entrance.beat"  # touched by the loop; the image's health check reads it
+KEPT = Path("/entrance")  # the volume, which outlives this container
+# touched while the ports are held: which start of the server it is, and the first private port of whoever holds them
+HELD = KEPT / "held"
+# what the administrators hear of the Entrance, read by the mastercontainer (php/src/Controller/ApsSuiteController.php)
+STATE = KEPT / "state.json"
+BOOT = Path("/proc/sys/kernel/random/boot_id").read_text(encoding="utf-8").strip()
+UNHEARD = 5  # seconds without the ports that a failed greeting or a busy server may cost, and nobody hears of
 SUITE = "aps-suite"  # the bridge of Docker's network nextcloud-aio (DockerActionManager.php)
 PERIOD, CHECK, LEASE = 0.3, 0.8, 2500  # seconds, seconds, milliseconds
 FAILS = 2  # failed greetings in a row that let the ports go
@@ -107,6 +116,17 @@ def ways(links, routes, inside):
         ((*where, card) for where, card in found.items()),
         key=lambda way: (way[0], -way[1].prefixlen, way[1]),
     )[:ROOM]
+
+
+def apart(links, found):
+    """Whether there is a card that hands no visitor back, a VPN's or a direct PPP line, whose visitors find another
+    program that has the ports: `some` when others can be brought, `all` when nobody can."""
+    if not any(
+        link.get("link_type") not in ("ether", "loopback") and "UP" in link["flags"]
+        for link in links
+    ):
+        return ""
+    return "some" if any(card for *_, card in found) else "all"
 
 
 def visitors(found):
@@ -197,6 +217,7 @@ class Entrance:
         )
         self.stop, self.end = False, math.inf
         self.inside, self.wanted, self.ways, self.turned = [], None, [], None
+        self.apart = None
         signal.signal(signal.SIGTERM, self.told)
 
     def told(self, *_):
@@ -265,6 +286,9 @@ class Entrance:
             ok("ip", family, "route", "replace", *local)
         if found != self.wanted or self.turned != shown():
             self.turn(found)
+        if self.apart != (now := apart(links, self.ways)):
+            self.apart = now
+            keep(apart=now)
         return before != (self.inside, self.ways)
 
     def turn(self, found):
@@ -424,7 +448,37 @@ def dropped(seen, now):
     )
 
 
+def keep(**told):
+    """Adds that to what the administrators hear. A disk that takes no note does not stop the Entrance."""
+    try:
+        state = json.loads(STATE.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        state = {}
+    with contextlib.suppress(OSError):
+        new = STATE.with_suffix(".new")
+        new.write_text(json.dumps(state | told), encoding="utf-8")
+        new.replace(STATE)
+
+
+def back(since):
+    """The ports are held again, which an instance last had at that time, in seconds since 1970."""
+    keep(stopped=[int(since), max(1, round(time.time() - since))])
+
+
+def crashed():
+    """When an instance that ended without being told to last had the ports, in seconds since 1970. None when there is
+    none: one that is told to stop takes its note away, a restart of the server ends them all, and one that still runs
+    hands the ports to this one."""
+    try:
+        boot, port = HELD.read_text(encoding="utf-8").split()
+        gone = boot == BOOT and not listens(int(port))
+        return HELD.stat().st_mtime if gone else None
+    except (OSError, ValueError):
+        return None
+
+
 def main():
+    since = crashed()  # before this instance has the same private ports
     entrance = Entrance(os.environ["NC_DOMAIN"])
     config = entrance.filled("haproxy.cfg")
     if not IPV6:
@@ -444,9 +498,13 @@ def main():
     entrance.raise_rules()
     clear_firewall(lambda port: not listens(port))
     say(f"holding 443 and 80 on {entrance.ports}; inside: {entrance.inside}")
+    with contextlib.suppress(OSError):
+        HELD.write_text(f"{BOOT} {entrance.ports['TLS']}", encoding="utf-8")
+    if since:
+        back(since)
     held, failed, tries, blocked_until, seen = True, 0, 0, 0, (0, 0)
     asked, whose = (0, 0), {}
-    last_good = looked = time.monotonic()
+    last_good = looked = had = time.monotonic()
     while not entrance.stop:
         BEAT.touch()
         now = time.monotonic()
@@ -475,6 +533,11 @@ def main():
                 entrance.raise_rules()
                 seen = (0, 0)
                 say("the rules were gone: put back")
+            if now - had > UNHEARD:
+                back(time.time() - (now - had))
+            had = now
+            with contextlib.suppress(OSError):
+                HELD.touch()
             if not held:
                 held, seen = True, counted()
                 say("holding 443 and 80")
@@ -514,6 +577,9 @@ def main():
                     )
         time.sleep(PERIOD)
     if entrance.stop:
+        if time.monotonic() - had <= UNHEARD and not entrance.taken_over():
+            with contextlib.suppress(OSError):
+                HELD.unlink()
         entrance.let_go()
         say("told to stop: let 443 and 80 go")
         entrance.drain(DRAIN)
