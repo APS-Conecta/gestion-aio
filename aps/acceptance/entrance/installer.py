@@ -54,11 +54,15 @@ ip address add 10.9.0.1/24 dev tun9
 ip link set tun9 up
 ip route add 192.0.2.0/24 dev tun9"""  # the way out, for whoever asks the kernel for this server's address
 NO_VPN = "ip link del tun9"
-# in the place of the machine's own Nginx
+UNTIL = "timeout 30 sh -c 'until {}; do sleep 0.2; done'"
+# in the place of the machine's own Nginx. Its web server starts, and Docker's bridge gets its routes and loses them, after
+# the command has ended
 CONTAINER = f"""systemctl stop nginx
 {points.CONTAINER}
-timeout 30 sh -c 'until curl -sk --max-time 2 https://192.168.77.10/ > /dev/null; do sleep 0.2; done'"""
-NO_CONTAINER = f"{points.WEB}; systemctl start nginx"
+{UNTIL.format("curl -sk --max-time 2 https://192.168.77.10/ > /dev/null")}
+{UNTIL.format('[ "$(ip -6 route show table local | grep -cE "^local fe80.* dev (docker0|veth)")" = 2 ]')}"""
+NO_CONTAINER = f"""{points.WEB}; systemctl start nginx
+{UNTIL.format("ip route show dev docker0 | grep -q linkdown")}"""
 # as a firewall that writes marks of its own over everybody's: the answers do not find their way
 MARKS = """nft -f - <<'RULES'
 table inet hand {
