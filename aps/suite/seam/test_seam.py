@@ -3548,8 +3548,7 @@ class WelcomeSeam(TeamFoldersSeam):
         intranet = self.folder_id("Intranet")
 
         def rights(mode):
-            """Nextcloud reads them from its cache, which a scan fills: `intravox:setup` leaves one running, and the site
-            command may come first. This one ends before the step runs, and waits while that one holds the lock."""
+            """Nextcloud reads them from its cache, which a scan fills: this one ends before the step runs."""
             self.shell(f"chmod {mode} data/__groupfolders/{intranet}/files/es")
             self.wait(lambda: self.occ("groupfolders:scan", intranet, check=False))
 
