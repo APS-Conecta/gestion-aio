@@ -29,6 +29,8 @@ from pathlib import Path
 HERE = Path(__file__).parent
 RUN = Path("/run")
 BEAT = RUN / "entrance.beat"  # touched by the loop; the image's health check reads it
+# how many seconds a stop waits for the other program's open connections: the uninstall writes it (aps/uninstall/machine.py)
+WAIT = RUN / "entrance.wait"
 KEPT = Path("/entrance")  # the volume, which outlives this container
 # touched while the ports are held: which start of the server it is, and the first private port of whoever holds them
 HELD = KEPT / "held"
@@ -49,10 +51,11 @@ TRIES = (
     600,
     3600,
 )  # seconds until the next try then, for each one makes the first visitors wait
-OURS, REPLY = (
+OURS, INSIDE, REPLY = (
     "0x4151",
+    "0x4152",
     "0x4150",
-)  # marks: opened in a visitor's name, and the answers to it
+)  # marks: opened in a visitor's name, for a caller inside this server, and the answers to both
 TABLE = str(int(REPLY, 16))  # the routing table that keeps those answers here
 PLACES = (
     41510,
@@ -215,13 +218,16 @@ class Entrance:
             *("-m", "conntrack", "--ctstate", "DNAT"),
             *("-m", "comment", "--comment", "aps-entrance", "-j", "ACCEPT"),
         )
-        self.stop, self.end = False, math.inf
+        self.stop, self.end, self.last = False, math.inf, 0
         self.inside, self.wanted, self.ways, self.turned = [], None, [], None
         self.apart = None
         signal.signal(signal.SIGTERM, self.told)
 
     def told(self, *_):
-        self.stop, self.end = True, time.monotonic() + DRAIN
+        now = time.monotonic()
+        self.stop, self.end = True, now + DRAIN
+        with contextlib.suppress(OSError, ValueError):
+            self.last = self.last or now + int(WAIT.read_text(encoding="utf-8"))
 
     def filled(self, name, **more):
         values = self.values | more
@@ -256,10 +262,17 @@ class Entrance:
             return False
 
     def drain(self, seconds):
-        """No new visitor; the open connections end by themselves, or when the time is over, which a stop makes shorter."""
+        """No new visitor; the open connections end by themselves, or when the time is over, which a stop makes shorter. The
+        uninstall's stop counts it from the other program's last connection, a version before this one's too: they need the
+        rules."""
         self.proxy.send_signal(signal.SIGUSR1)
         over = time.monotonic() + seconds
-        while self.proxy.poll() is None:
+        while (waits := time.monotonic() < self.last and others()) or (
+            self.proxy.poll() is None
+        ):
+            if waits:
+                BEAT.touch()  # it does not stand still
+                over = self.end = time.monotonic() + DRAIN
             if time.monotonic() >= min(over, self.end):
                 self.proxy.kill()
                 self.proxy.wait()
@@ -394,6 +407,13 @@ def clear_firewall(gone):
             first = re.search(r"--dports (\d+)", line)
             if "aps-entrance" in line and first and gone(int(first[1])):
                 ok(tables, "-w", "-D", *line.split()[1:])
+
+
+def others():
+    """Whether an Entrance of this server has a connection open to the other program."""
+    told = ("state", "connected", "exclude", "time-wait")
+    ours = f"fwmark = {OURS} or fwmark = {INSIDE}"
+    return bool(run("ss", "-Htn", *told, ours).stdout)
 
 
 def listens(port):

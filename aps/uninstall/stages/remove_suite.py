@@ -1,6 +1,7 @@
 # SPDX-FileCopyrightText: 2026 APS Conecta
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""Removes the suite from Docker: its containers, its network, its volumes and its images, each by its exact name."""
+"""Removes the suite from Docker, all but the Entrance: its containers, its network, its volumes and its images, each by
+its exact name."""
 
 import machine
 

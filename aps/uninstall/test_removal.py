@@ -95,6 +95,8 @@ elif verb == "update":
     if verb in stuck:
         refuse(f"cannot {verb}")
     held["policies"].update({name: args[2] for name in args[3:]})
+elif verb == "run" and "/opt/entrance" in args:  # what takes the Entrance's rules out of the kernel
+    pass
 elif verb == "run":
     if "/var/www/docker-aio/php/src/Cron/CreateBackup.php" not in args:
         refuse("no such script")
@@ -163,6 +165,9 @@ elif verb == "image rm":
     if not found or last in stuck:
         refuse(f"{last} is in use")
     del held["images"][found[0]]
+elif verb == "exec" and any("entrance" in arg for arg in args):  # what tells the Entrance how long to wait
+    if held["containers"][args[1]][1] != "running":
+        refuse("the container is not running")
 elif verb == "exec":
     if FRONT in args and held["containers"][FRONT][1] != "running":
         refuse("the container is not running")
@@ -292,6 +297,7 @@ class Removal(PageTest):
             "volumes": {
                 "nextcloud_aio_mastercontainer": None,
                 "nextcloud_aio_database": None,
+                "nextcloud_aio_entrance": None,
                 "nextcloud_aio_nextcloud": None,
                 "inventario_datos": None,
             },
@@ -299,6 +305,7 @@ class Removal(PageTest):
             "images": {
                 f"{OURS}mastercontainer:ci": ["a1" * 32, "sha256:01"],
                 f"{OURS}nextcloud": ["a2" * 32, "sha256:02"],
+                f"{OURS}entrance": ["a5" * 32, "sha256:05"],
                 "ollama/ollama": ["a3" * 32, OLLAMA],
                 f"ollama/ollama:release-before-{'a4' * 6}": ["a4" * 32, ""],
                 "registro/inventario:1": ["b1" * 32, "sha256:09"],
@@ -323,6 +330,7 @@ class Removal(PageTest):
             ("disk/aps-conecta/archivos/rosa/files/turnos.odt", "turnos"),
             ("backups/aps-conecta/borg/config", "[repository]"),
             ("docker/volumes/nextcloud_aio_database/_data/pg", "tablas"),
+            ("docker/volumes/nextcloud_aio_entrance/_data/state.json", "{}"),
             ("docker/volumes/nextcloud_aio_nextcloud/_data/version.php", "34"),
             ("docker/volumes/inventario_datos/_data/libro", "ajeno"),
             ("opt/aps-conecta/gestion/VERSION", "v0.0.0-ci.1"),
@@ -599,6 +607,7 @@ class Uninstalls(Removal):
                 "remove_suite",
                 "release_disks",
                 "remove_services",
+                "remove_entrance",
                 "remove_added",
                 "look_again",
             ],
@@ -615,6 +624,7 @@ class Uninstalls(Removal):
                 "Apartar lo que conservas": "green",
                 "Quitar la suite": "failed",
                 "Quitar los servicios y las carpetas": "green",
+                "Quitar la puerta de entrada": "green",
                 "Quitar lo que agregó la instalación": "green",
                 "Revisar que no quede nada": "green",
             },
@@ -1262,7 +1272,7 @@ class Address(Removal):
             shown = self.remove()
         self.assertEqual(
             [step["state"] for step in shown["steps"]],
-            ["green", "failed", "failed", "failed", "failed", "green"],
+            ["green", *["failed"] * 5, "green"],
         )
         self.assertEqual(self.everything(), before)
         self.assertFalse((self.dir / "claim.json").exists())
@@ -1270,6 +1280,8 @@ class Address(Removal):
         left = self.docker()
         self.assertEqual(left["volumes"], self.held["volumes"])
         self.assertEqual(left["containers"]["nextcloud-aio-caddy"][1], "exited")
+        self.assertEqual(left["containers"]["nextcloud-aio-entrance"][1], "running")
+        self.assertNotIn("puerta de entrada", str(shown["log"]))
         report = self.report()
         self.assertFalse(report["clean"])
         self.assertFalse(report["saved"])

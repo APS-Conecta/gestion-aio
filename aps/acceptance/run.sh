@@ -64,7 +64,8 @@
 #
 # With `uninstall <debian | ubuntu>` instead, the run removes the suite from a machine of that system. On Debian
 # the server has another program (#645): another-program.py, from aps/acceptance/uninstall/, puts Docker and another
-# program's container, volume, network and image on it. On Ubuntu the machine has nothing, and the one command brings Docker (#650). server.py notes all that is on the machine; on
+# program's container, volume, network and image on it. A web server has 443 and 80 (neighbour.py), asked without pause
+# until the end, and a visitor's long download is open when the Entrance leaves (#696). On Ubuntu the machine has nothing, and the one command brings Docker (#650). server.py notes all that is on the machine; on
 # Ubuntu failed-install.py then has the one command fail, which leaves the machine as it was (#690); after the
 # one command, install.py walks the wizard to «Listo», the staff's files on the second disk and the backup on the
 # system's, saves a staff member's file and has AIO back up; cancel.py cancels an uninstall whose last backup cannot be
@@ -440,6 +441,7 @@ boot serial.log
 
 if [ -n "$uninstall" ]; then
   within=60
+  [ "$uninstall" != debian ] || beside_another_program
   if [ "$uninstall" != ubuntu ]; then
     stage="put another program on the machine"
     aps/acceptance/uninstall/another-program.py
@@ -486,6 +488,7 @@ if [ -n "$uninstall" ]; then
       [ "${#failed[@]}" -eq 0 ] || { echo "failed: ${failed[*]}"; exit 1; }
     done
   fi
+  other_program_answered
   echo "acceptance: the suite was removed, what was kept opens and the machine is as it was before it"
   exit 0
 fi

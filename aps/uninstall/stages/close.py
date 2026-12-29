@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """Closes the suite: it takes the suite's turn, so that no backup, update nor repair starts meanwhile, and stops the
 suite's services and containers but the database, which is exported yet, the mastercontainer, which has the turn, and the
-front, once it tells the staff that the suite was closed. None of them starts with the server from then on: after a power
+front, once it tells the staff that the suite was closed, and the Entrance, which leaves last. None of them starts with the server from then on: after a power
 cut the suite stays closed, and does not open half removed."""
 
 import subprocess
@@ -83,7 +83,8 @@ def stay_closed(work):
 
 def run(work):
     running = machine.running()
-    keeps = {DATABASE}
+    # who asks for the suite never lands on another program, whose visitors go through the Entrance: it leaves last
+    keeps = {DATABASE, *names.ENTRANCE}
     # one that was cut once it had set things aside asks nobody: whoever has the suite now has it half removed
     if not work.settled():
         if busy := before.task(before.known(before.read, before.WIZARD)):
@@ -99,10 +100,7 @@ def run(work):
         work.undo(undo.start, *back)
     stay_closed(work)
     if front.CONTAINER in running and front.tell(work):
-        keeps |= {
-            front.CONTAINER,
-            suite.ENTRANCE,
-        }  # nobody reaches the front but through it
+        keeps.add(front.CONTAINER)
     for unit in units:
         suite.host("systemctl", "stop", unit, failed="No se pudo detener " + unit)
     stopped = [name for name in running if name not in keeps]

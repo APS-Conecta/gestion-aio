@@ -189,7 +189,7 @@ The server keeps only its launcher; what the rest runs ships in the mastercontai
 What takes the suite off a server, on a page of its own that a One-time link opens: «Antes de empezar», «Qué conservar»,
 «Revisar», where the person types «Desinstalar», «Desinstalar» and «Listo». It has the suite as the Repair command does,
 closes it to the staff, has AIO make one last backup if the person left it chosen, releases the centre's name, sets aside
-the Kept data and only then removes the suite's things, each by its whole name, and looks at the server again for the
+the Kept data and only then removes the suite's things, each by its whole name, the Entrance last, and looks at the server again for the
 report. The last backup has no time limit, but the person may stop one that hangs, and it counts only when that very run
 of AIO's backup container ended well. When it does not, or when the
 name service does not release the name, the uninstall is paused, with the suite closed, until the person tries again,
@@ -251,7 +251,8 @@ untouched, and gets the suite by its name only on a port that nobody holds. It h
 so without it the other program has them as before. AIO
 starts it, keeps it up and updates it like the suite's other containers, but never stops it: a new version takes both
 ports from the one that runs, which ends with its last open connection, or after twelve hours, and one that does not serve
-within a minute goes, and the one before gets its place back. The installer tries it, with a stand-in for the suite, before it downloads the suite, and refuses a server where it
+within a minute goes, and the one before gets its place back. The Uninstall takes it away last: new visitors go straight
+to the other program, and what that program has open through it has an hour to end. The installer tries it, with a stand-in for the suite, before it downloads the suite, and refuses a server where it
 does not work or where the other program's answers change. «Administración de la suite» names who else has the ports, as
 the server said at the install and in the last night, and tells each administrator once when the Entrance let them go for
 more than five seconds or crashed, never of a planned stop, change or restart of the server; where a web server takes the
