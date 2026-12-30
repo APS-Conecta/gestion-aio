@@ -2409,7 +2409,6 @@ class StepRunner(InstallTest):
                 "Cuentas de cargo",
                 "Cuentas de servicio y de cargo",
                 "Cuentas del personal",
-                "Estadística para SOME",
                 "IA",
                 CALENDAR_STEP,
                 WELCOME_STEP,
@@ -2798,58 +2797,6 @@ class ReleaseApps(unittest.TestCase):
                 if "second" in defect:
                     self.assertIn("name 2 tarballs, not one", out)
                 self.assertFalse((apps_folder / self.APP).exists())
-
-
-REM_APP = "estadistica"
-REM_STEP = "Estadística para SOME"
-ESTADISTICA_SETTINGS = "OCA\\Estadistica\\Settings\\AdminSettings"
-DELEGATED = ("admin-delegation:add", ESTADISTICA_SETTINGS, "role-jefe-some")
-
-
-class EstadisticaForSome(ClosedTest):
-    """Ticked, Estadística's settings are delegated to SOME's jefatura."""
-
-    def delegations(self):
-        return [c for c in self.suite.commands if c[0] == "admin-delegation:add"]
-
-    def test_instalar_with_estadistica_delegates_its_settings_to_some(
-        self,
-    ):
-        self.installed(optional=[REM_APP])
-        self.assertEqual(self.delegations(), [DELEGATED])
-
-    def test_without_estadistica_there_is_no_delegation(self):
-        self.installed()
-        self.assertEqual(self.delegations(), [])
-
-    def test_a_missing_delegation_turns_the_check_red_and_reintentar_gives_it_again(
-        self,
-    ):
-        self.claim()
-        self.suite.answering = False
-        self.install(optional=[REM_APP])
-        self.until_checked("Dirección de la suite")
-        # Another group's delegation stays, and does not stand in for SOME's.
-        self.suite.delegated = {ESTADISTICA_SETTINGS: ["role-informatico"]}
-        self.suite.answering = True
-        status, reason = self.steps(self.until("failed"))[REM_STEP]
-        self.assertEqual(status, "failed")
-        self.assertIn("SOME no puede configurar Estadística", reason)
-        self.install()
-        self.until("done")
-        self.assertEqual(
-            self.suite.delegated,
-            {ESTADISTICA_SETTINGS: ["role-informatico", "role-jefe-some"]},
-        )
-
-    def test_without_the_app_its_settings_are_not_delegated(self):
-        self.suite.store.discard(REM_APP)
-        self.claim()
-        self.install(optional=[REM_APP])
-        steps = self.steps(self.until("failed"))
-        self.assertIn(NOT_INSTALLED.format("«Estadística»"), steps[STEPS][1])
-        self.assertEqual(steps[REM_STEP][0], "waiting")
-        self.assertEqual(self.delegations(), [])
 
 
 TOTEM_STEP = "Configuración inicial de Tótem"

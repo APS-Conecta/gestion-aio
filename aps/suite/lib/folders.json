@@ -22,6 +22,6 @@
         "role-recursos-humanos": ["read", "write", "delete", "share"]
       }
     ],
-    "estadistica": ["REM", {"all-staff": ["read"], "role-jefe-some": ["read", "write", "delete"]}]
+    "estadistica": ["REM", {"all-staff": ["read"], "cat-jefaturas": ["read", "write", "delete"], "role-estadistica-rem": ["read", "write", "delete"], "admin": ["read", "write", "delete"]}]
   }
 }

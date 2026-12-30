@@ -2658,6 +2658,7 @@ FOLDERS = {
     SOME: STAFF,
 }
 REM = "REM"
+FILL = 1 | 6 | 8  # to read, write and delete, not to share
 # The folder of each Optional app that has one, by the app's id.
 APP_FOLDERS = {
     "recursos_humanos": {
@@ -2667,13 +2668,22 @@ APP_FOLDERS = {
             HR: MANAGE,
         }
     },
-    "estadistica": {REM: {"all-staff": 1, "role-jefe-some": 1 | 6 | 8}},
+    "estadistica": {
+        REM: {
+            "all-staff": 1,
+            "cat-jefaturas": FILL,
+            "role-estadistica-rem": FILL,
+            "admin": FILL,
+        }
+    },
 }
 EVERY_FOLDER = {
     **FOLDERS,
     **APP_FOLDERS["recursos_humanos"],
     **APP_FOLDERS["estadistica"],
 }
+REM_STEP = "0022-estadistica"
+REM_SETTINGS = "OCA\\Estadistica\\Settings\\AdminSettings"
 AUDIT = "\\OCP\\Log\\Audit\\CriticalActionPerformedEvent"  # what Groupfolders says it did, as it does it
 
 
@@ -2770,7 +2780,7 @@ class FoldersSeam(TeamFoldersSeam):
         for ends in ("exit(1)", "throw new \\RuntimeException('Sin arreglo')"):
             with self.subTest(ends):
                 self.delete(REM)
-                self.cut("The permissions of group", "role-jefe-some", ends=ends)
+                self.cut("The permissions of group", "cat-jefaturas", ends=ends)
                 self.assertEqual({}, self.grants()[REM])
                 self.run_steps()
                 self.assertEqual(EVERY_FOLDER, self.grants())
@@ -2786,6 +2796,81 @@ class FoldersSeam(TeamFoldersSeam):
         self.grant(HR_FOLDER, "cat-jefaturas", "--delete")
         self.run_steps()
         self.assertEqual({**kept, HR_FOLDER: {}}, self.grants())
+
+    def delegations(
+        self, query="SELECT group_id FROM oc_authorized_groups WHERE class = ?", *values
+    ):
+        """The groups that Nextcloud's table says administer Estadística, or what `query` does to it."""
+        script = (
+            '$q = (new PDO("sqlite:data/nextcloud.db"))->prepare($argv[1]); $q->execute(array_slice($argv, 2));'
+            ' echo implode("\n", $q->fetchAll(PDO::FETCH_COLUMN));'
+        )
+        return set(
+            docker(
+                "exec", "--user", "www-data", self.name,
+                "php", "-r", script, query, REM_SETTINGS, *values,
+            ).split()
+        )  # fmt: skip
+
+    def test_the_jefaturas_fill_and_configure_estadistica_on_a_new_suite(self):
+        self.install("estadistica")
+        self.assertEqual({**FOLDERS, **APP_FOLDERS["estadistica"]}, self.grants())
+        self.assertEqual({"cat-jefaturas", "role-estadistica-rem"}, self.delegations())
+        self.assertIn(REM_STEP, self.ran())
+
+    def test_an_update_gives_them_the_same_once_and_leaves_what_others_hold(self):
+        shipped = SUITE / "lib/Steps" / f"{REM_STEP}.php"
+        step = self.app / APP / "lib/Steps" / shipped.name
+        self.addCleanup(shutil.copy, shipped, step)
+        step.unlink()  # a release before the step, with SOME's permissions of then
+        self.install("estadistica")
+        self.assertEqual(set(), self.delegations())
+        for group in ("cat-jefaturas", "role-estadistica-rem", "admin"):
+            self.grant(REM, group, "--delete")
+        self.grant(REM, "role-jefe-some", "read", "write", "delete")
+        self.delegations(
+            "INSERT INTO oc_authorized_groups (class, group_id) VALUES (?, ?)",
+            "role-jefe-some",
+        )
+        before = self.grants()
+        shutil.copy(shipped, step)
+        self.occ("app:disable", "estadistica")
+        self.release()
+        self.assertNotIn(REM_STEP, self.ran(), "the app is off")
+        self.assertEqual(before, self.grants())
+        self.assertEqual({"role-jefe-some"}, self.delegations())
+
+        self.occ("app:enable", "estadistica")
+        self.release()
+        now = {**APP_FOLDERS["estadistica"][REM], "role-jefe-some": FILL}
+        self.assertEqual(now, self.grants()[REM])
+        everyone = {"cat-jefaturas", "role-estadistica-rem", "role-jefe-some"}
+        self.assertEqual(everyone, self.delegations())
+
+        self.grant(REM, "cat-jefaturas", "read")
+        self.delegations(
+            "DELETE FROM oc_authorized_groups WHERE class = ? AND group_id = ?",
+            "cat-jefaturas",
+        )
+        for update in (self.release, self.run_steps):
+            update()
+            self.assertEqual({**now, "cat-jefaturas": 1}, self.grants()[REM])
+            self.assertEqual(everyone - {"cat-jefaturas"}, self.delegations())
+
+    def test_the_step_waits_for_the_folder_and_the_groups(self):
+        self.occ("app:enable", "estadistica")
+        self.install()
+        self.assertNotIn(REM_STEP, self.ran(), "no folder «REM»")
+        lost = "\\OCP\\Server::get(\\OCP\\IGroupManager::class)->get('role-estadistica-rem')->delete()"
+        self.step("0021-lost", lost)
+        self.install("estadistica")
+        self.assertNotIn(REM_STEP, self.ran(), "a group is missing")
+        self.assertEqual(set(), self.delegations())
+        (self.app / APP / "lib/Steps/0021-lost.php").unlink()
+        self.run_steps()
+        self.assertIn(REM_STEP, self.ran())
+        self.assertEqual({"cat-jefaturas", "role-estadistica-rem"}, self.delegations())
+        self.assertEqual(APP_FOLDERS["estadistica"], {REM: self.grants()[REM]})
 
 
 INTRAVOX = "http://localhost/index.php/apps/intravox/api"

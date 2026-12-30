@@ -483,10 +483,11 @@ The planilla's column that places a person in one declared sector or unidad, or 
 the directorate's cargos: a Team group's jefatura can set its members' passwords.
 
 **REM folder** (carpeta «REM»):
-Estadística's team folder, made when the operator ticks Estadística on «Revisar»: every staff member reads it, the
-jefatura of SOME reads, writes and deletes in it without sharing it, and Estadística keeps its groups from then on. It
-is no Team's folder. The install also delegates Estadística's settings to that jefatura, and only adds: another group's
-delegation stays.
+Estadística's team folder, made when the operator ticks Estadística on «Revisar»: every staff member reads it; the
+jefaturas, the Encargado/a de Estadística (REM) and the administrators read, write and delete in it without sharing it;
+and Estadística keeps its groups from then on. It is no Team's folder. The Suite app also delegates Estadística's
+settings to the jefaturas and the Encargado/a, once, on a new server and on one that updates, and only adds: another
+group's delegation and grant stay.
 
 **Person** (persona):
 A staff member loaded from the people spreadsheet.

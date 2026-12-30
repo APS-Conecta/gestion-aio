@@ -9,8 +9,8 @@ finds neither Dirección nor Subdirección in their files, nor Recursos Humanos 
 «Revisar»; the Secretario/a de Dirección sees Dirección and Subdirección alone of them and writes and deletes a file in
 each. With «Recursos Humanos» ticked, a staff member occ gives the Recursos Humanos cargo, with the run's test password,
 sees Recursos Humanos, but neither Dirección nor Subdirección, and writes and deletes a file in it. With «Estadística»
-ticked, the person the spreadsheet loaded sees the folder REM and cannot write in it, and SOME's jefatura writes and
-deletes a file in it. The passwords are masked in the log, never printed."""
+ticked, the person the spreadsheet loaded sees the folder REM and cannot write in it, and SOME's jefatura and
+the Director/a write and delete a file in it. The passwords are masked in the log, never printed."""
 
 import json
 import sys
@@ -169,8 +169,11 @@ if rem in ticked:
     )[0]
     if put != 403:
         wrong.append(f"{person} storing a file in {rem} was answered {put}, not 403")
-    if not writes("jefe.some", rem):
-        wrong.append(f"jefe.some does not write in {rem}")
+    wrong += [
+        f"{jefatura} does not write in {rem}"
+        for jefatura in ("jefe.some", "director")
+        if not writes(jefatura, rem)
+    ]
     print(f"{person} in {rem}: PROPFIND {propfind}, PUT {put}")
 if wrong:
     sys.exit("\n".join(wrong))
