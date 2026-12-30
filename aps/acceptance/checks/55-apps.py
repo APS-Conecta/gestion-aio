@@ -9,8 +9,8 @@ opens from its link in the app menu on its main page, which shows the app loaded
 «Inicio» once IntraVox loaded it. With «Recursos Humanos» ticked, one change an HR officer makes through the app's OCS
 API v1 shows in the Record sheet in Unidades/Recursos Humanos within 90 s, which the image's background-job worker
 for the app's rewrite job takes, not the cron of every 5 minutes. With «Estadística» ticked, its settings answer
-SOME's jefatura, and not the staff member. With «Tótem» ticked, it holds its starting set: a unidad with its «Ventanilla
-1» for each sector declared on «Equipos», «Pantalla 1» and «Tótem 1»."""
+SOME's jefatura and the Director/a, and not the staff member. With «Tótem» ticked, it holds its starting set: a unidad
+with its «Ventanilla 1» for each sector declared on «Equipos», «Pantalla 1» and «Tótem 1»."""
 
 import json
 import os
@@ -223,10 +223,17 @@ with chromium() as browser:
         )
     else:
         print(f"the custom menu opens on «Inicio» for {USER}")
-# SOME configures Estadística without being a Nextcloud admin: the install delegated its settings to the jefatura.
+# Every jefatura configures Estadística without being a Nextcloud admin: the suite delegated its settings to them.
 if "estadistica" in ticked:
-    some = first_password(provisionador_file(FILE), "jefe.some")  # never printed
-    for user, secret, expected in (("jefe.some", some, 200), (USER, password, 403)):
+    some, director = (
+        first_password(provisionador_file(FILE), user)  # never printed
+        for user in ("jefe.some", "director")
+    )
+    for user, secret, expected in (
+        ("jefe.some", some, 200),
+        ("director", director, 200),
+        (USER, password, 403),
+    ):
         status, _ = as_person(
             user, secret, "GET", f"{suite}/index.php/apps/estadistica/admin/ingests"
         )

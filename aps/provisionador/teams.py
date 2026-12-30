@@ -93,8 +93,7 @@ DIRECTORATE = FOLDERS["fixed"]["Unidades/Dirección"]  # its cargos, by their gr
 # these grants only when the operator ticked the app, and leaves its groups to the app from then on. «Recursos Humanos»
 # gives its restricted folder to HR's cargo group and its Overview groups, and «IA» knows the folder by this exact mount
 # point. The app shows the Secretario/a de Dirección their own record only, so the folder is not theirs either.
-# Estadística finds «REM» by its mount point too: all staff read it, and SOME, who coordinates the REM, reads, writes
-# and deletes in it without sharing it.
+# Estadística finds «REM» by its mount point too.
 APP_FOLDERS = FOLDERS["apps"]
 # The positions every establishment has, whatever its unidades: username, name and role.
 POSITIONS = (

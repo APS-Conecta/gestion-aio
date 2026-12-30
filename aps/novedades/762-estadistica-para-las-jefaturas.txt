@@ -1,0 +1,6 @@
+Novedades: Estadística ya no tiene «Consultar», «Preguntas», «Tableros» ni los Archivos de la unidad. Los archivos siguen en Archivos.
+Novedades: En Estadística, «Informe del mes» lleva el nombre de tu centro.
+Novedades: Si tienes una jefatura o el cargo Encargado/a de Estadística (REM), puedes llenar las planillas REM y usar «Configuración» en Estadística.
+Administración: Antes de actualizar, guarda las cifras que necesites de «Preguntas», «Tableros» y los Archivos de la unidad de Estadística: al actualizar se borran las preguntas y los tableros guardados, y las cifras leídas de esos archivos. No se pueden recuperar.
+Administración: Quienes administran la suite también pueden llenar las planillas REM. En Estadística, «Planillas y permisos» muestra siempre marcados a las jefaturas, a Encargado/a de Estadística (REM) y a la administración.
+Administración: Si el archivo del DEIS de un año deja de traer una serie del REM, la administración de Estadística lo dice y nombra la serie.
