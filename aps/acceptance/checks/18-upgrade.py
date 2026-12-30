@@ -10,8 +10,8 @@ previous release and that
 night's backup, and has the images it ran then; it has no other image but the ones that run, each of ours with the label
 the night finds them by (#420). The staff's files, the accounts and the settings are as seed.py left them,
 allow_local_remote_servers has Nextcloud's default, the staff member signs in with their password and reads the file they
-saved, the server keeps the APS Conecta theme, whose help page answers, and the suite's data stays where the previous
-release kept it (run.sh's KEPT).
+saved, the server keeps the APS Conecta theme, whose help page answers, the custom menu gets the theme's logo for it and
+«Inicio» as the app it lists first, and the suite's data stays where the previous release kept it (run.sh's KEPT).
 
 With HELD_IMAGES, it instead follows a night whose backup failed (#409): every container runs the image it ran before,
 the mastercontainer's own included, and the administrator's notices report the failed backup — and, with updates on,
@@ -37,7 +37,9 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[3]
 sys.path[:0] = [str(REPO / "aps" / "acceptance"), str(REPO / "aps" / "provisionador")]
 from browser import (
+    HOME_APP,
     LABEL,
+    MENU_LOGO,
     aio_config,
     as_person,
     entrance_told,
@@ -268,6 +270,28 @@ code, text = as_person(
 )
 if (code, text.decode()) != (200, seeded["text"]):
     sys.exit(f"{seeded['user']} does not read the file they saved: HTTP {code}")
+menu = {}
+for part in ("js/config", "nav/items"):
+    page = f"https://{suite_name()}/index.php/apps/side_menu/{part}"
+    code, text = as_person(seeded["user"], os.environ["TEST_PASSWORD"], "GET", page)
+    if code != 200:
+        sys.exit(f"after AIO's night the custom menu's {part} answers HTTP {code}")
+    menu |= json.loads(text)
+names = {
+    app: entry["name"]
+    for category in menu["items"]
+    for app, entry in category["apps"].items()
+}
+first = menu["default-app"]  # which the menu lists first
+if (first, names.get(first)) != (HOME_APP, "Inicio"):
+    sys.exit(f"after AIO's night the custom menu lists {first} first, of {names}")
+if (logo := menu.get("horizontal-logo")) != f"/themes/{THEME}/{MENU_LOGO}":
+    sys.exit(f"after AIO's night the custom menu's logo is {logo}")
+code, text = as_person(
+    seeded["user"], os.environ["TEST_PASSWORD"], "GET", f"https://{suite_name()}{logo}"
+)
+if code != 200 or b"<svg" not in text or b"var(--aps-" in text:
+    sys.exit(f"after AIO's night {logo} is no drawing in its colours: HTTP {code}")
 if (held := server_setting("allow_local_remote_servers")) is not None:
     sys.exit(
         f"after AIO's night allow_local_remote_servers is {held!r}, not the default"
@@ -282,6 +306,6 @@ if f"APS Conecta Gestión {tag}\n" not in said:
 
 print(
     f"AIO's night moved the server to {tag}'s images through the channel {channel} alone, with the staff's files, the "
-    f"accounts, the settings and the theme in place, and the server keeps {os.environ['PREVIOUS']}'s images alone "
-    "beside them"
+    f"accounts, the settings, the theme and its menu in place, and the server keeps {os.environ['PREVIOUS']}'s "
+    "images alone beside them"
 )
