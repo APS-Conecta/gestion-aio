@@ -3,8 +3,8 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """What staff do in the group folders the install made (45-equipos checks their grants), over WebDAV at the suite's
 name with the first password the passwords file lists for each: a person the spreadsheet loaded (17-install) who holds
-no directorate cargo writes and deletes a file in a sector's, a program's, each declared unidad's and the Intranet's
-folder, and
+no directorate cargo and is in no group that writes in REM writes and deletes a file in a sector's, a program's, each
+declared unidad's and the Intranet's folder, and
 finds neither Dirección nor Subdirección in their files, nor Recursos Humanos when «Recursos Humanos» was ticked on
 «Revisar»; the Secretario/a de Dirección sees Dirección and Subdirección alone of them and writes and deletes a file in
 each. With «Recursos Humanos» ticked, a staff member occ gives the Recursos Humanos cargo, with the run's test password,
@@ -53,7 +53,20 @@ cargo = {
     for account in teams.cargo_accounts(declared, state["centre"]["type"])
 }
 directorate = {user for role in teams.DIRECTORATE for user in members.get(role, ())}
-staff = sorted(set(members.get(teams.STAFF, ())) - directorate - cargo)
+rem, grants = teams.APP_FOLDERS["estadistica"]  # Estadística's folder, outside Unidades
+rem_writers = {
+    user
+    for group, words in grants.items()
+    if "write" in words
+    for user in members.get(group, ())
+}
+staff = [
+    user
+    for user in sorted(
+        set(members.get(teams.STAFF, ())) - directorate - cargo - rem_writers
+    )
+    if first_password(passwords, user)
+]
 secretaries = sorted(set(members.get(SECRETARY, ())) - cargo)
 shared = [
     next((team["folder"] for team in declared if team["kind"] == kind), None)
@@ -67,13 +80,12 @@ ticked = teams.app_folders(state.get("optional", []))
 apps = [
     mount.removeprefix("Unidades/") for mount in ticked if mount.startswith("Unidades/")
 ]
-rem = teams.APP_FOLDERS["estadistica"][0]  # Estadística's folder, outside Unidades
 restricted = {*teams.PRIVATE, *apps}  # the units only their cargos see
 made = {}  # the password of each account this check makes, by username
 if not (staff and secretaries and all(shared)):
     sys.exit(
-        "the install loaded no staff member outside the directorate, no Secretario/a de Dirección or no sector and "
-        "program"
+        "the install loaded no staff member with a first password outside the directorate and the groups that write in "
+        f"{rem}, no Secretario/a de Dirección or no sector and program"
     )
 
 
