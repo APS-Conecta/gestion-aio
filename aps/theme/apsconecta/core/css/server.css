@@ -71,6 +71,3 @@ h1, h2, h3 { font-family: var(--aps-font-display); letter-spacing: -0.015em; }
     font: 700 18px/1.25 var(--aps-font-display);
   }
 }
-
-/* The custom menu's panel shows the header logo, which its own stylesheet hides. */
-.cm-logo { display: block; }

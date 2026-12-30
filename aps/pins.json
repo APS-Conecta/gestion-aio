@@ -8,7 +8,7 @@
   {"id": "groupfolders", "name": "Carpetas de equipo", "source": "store"},
   {"id": "calendar", "name": "Calendario", "source": "store"},
   {"id": "contacts", "name": "Contactos", "source": "store"},
-  {"id": "side_menu", "name": "Menú personalizado", "source": "fork", "repo": "APS-Conecta/side_menu", "tag": "v6.2.2"},
+  {"id": "side_menu", "name": "Menú personalizado", "source": "fork", "repo": "APS-Conecta/side_menu", "tag": "v6.3.0"},
   {"id": "farmacia", "name": "Farmacia", "source": "own", "repo": "APS-Conecta/farmacia", "tag": "v0.17.2", "optional": true, "summary": "Arsenal farmacológico del establecimiento con información de seguridad clínica."},
   {"id": "estadistica", "name": "Estadística", "source": "own", "repo": "APS-Conecta/estadistica", "tag": "v0.7.0", "optional": true, "summary": "Planillas REM del establecimiento y avance de sus Metas Sanitarias, solo con las cifras de este centro."},
   {"id": "totem", "name": "Tótem", "source": "own", "repo": "APS-Conecta/totem", "tag": "v0.7.0", "optional": true, "summary": "Turnos de atención en la sala de espera: el paciente toma su turno y la pantalla lo llama."},
