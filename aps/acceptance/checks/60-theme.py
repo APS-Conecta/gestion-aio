@@ -20,13 +20,13 @@ only home: Nextcloud's Dashboard is off, and its address does not open it. «Ini
 edit button says «Editar página», never «Edit page». No staff member sees «Nextcloud» or a link to nextcloud.com on the
 login page, «Inicio», Files, Talk or the personal settings, which link the suite's source code and its licence. From 601
 px wide, the top bar names the establishment right of the logo; a narrower window shows the logo alone. The custom
-menu's stylesheet paints it in the token file's dark violet. With maintenance mode on, the maintenance page, one of
-Nextcloud's legacy screens, loads the theme's guest stylesheet, holds the variable map, names «APS Conecta Gestión» and
-the motto and shows no «Nextcloud»; maintenance mode is off again after. The theme ships its fonts as WOFF2 only. It
-survives a restart of Nextcloud's container, and the support app stays off. Its start rebuilds the browser's Spanish of
-the apps the theme overrides texts of, after upstream's start updated them: Talk's, left stale before the restart, is
-its own Spanish as Nextcloud holds it with the theme's overrides on top after it, and Talk names no «Nextcloud» in a
-fresh browser."""
+menu's stylesheet paints it in the token file's dark violet; open, it shows the theme's logo for it, «Inicio» first and
+its list 94 px from the top. With maintenance mode on, the maintenance page, one of Nextcloud's legacy screens, loads
+the theme's guest stylesheet, holds the variable map, names «APS Conecta Gestión» and the motto and shows no
+«Nextcloud»; maintenance mode is off again after. The theme ships its fonts as WOFF2 only. It survives a restart of
+Nextcloud's container, and the support app stays off. Its start rebuilds the browser's Spanish of the apps the theme
+overrides texts of, after upstream's start updated them: Talk's, left stale before the restart, is its own Spanish as
+Nextcloud holds it with the theme's overrides on top after it, and Talk names no «Nextcloud» in a fresh browser."""
 
 import json
 import os
@@ -40,8 +40,10 @@ sys.path[:0] = [str(REPO / "aps" / "acceptance"), str(REPO / "aps" / "provisiona
 import teams
 from browser import (
     HOME_APP,
+    MENU_LOGO,
     NEXTCLOUD,
     chromium,
+    custom_menu,
     faults,
     fonts,
     log_in,
@@ -222,6 +224,20 @@ TOP_BAR = """() => {
   return {name: getComputedStyle(link, '::before').content,
           room: link.clientWidth - parseFloat(padding.paddingInlineStart) - parseFloat(padding.paddingInlineEnd)};
 }"""
+# What the open custom menu shows: its logo's address and whether the browser could read the image, which takes its size a
+# moment after the menu opens, the first app of its list, and how far from the window's top the list starts.
+MENU = """() => {
+  const logo = document.querySelector('#side-menu .cm-logo img');
+  return {logo: logo && new URL(logo.src).pathname, read: logo?.naturalWidth > 0,
+          first: document.querySelector('#side-menu .cm-app')?.innerText.trim(),
+          top: Math.round(document.querySelector('#side-menu .cm-apps')?.getBoundingClientRect().top)};
+}"""
+MENU_SHOWS = {
+    "logo": f"/themes/{THEME}/{MENU_LOGO}",
+    "read": True,
+    "first": "Inicio",
+    "top": 94,
+}
 # In-page requests, so they go through Chromium's own TLS (which trusts the suite's roots) and the page's session.
 TEXT = "url => fetch(url, {cache: 'no-store'}).then(r => r.text())"
 STATUS = "url => fetch(url, {cache: 'no-store'}).then(r => r.ok ? r.json() : {})"
@@ -647,6 +663,21 @@ def open_page(page, label):
     page.wait_for_selector(ready, timeout=60_000)
 
 
+def menu_look(page):
+    """The custom menu, opened, shows the theme's logo for it, «Inicio» first and its list 94 px from the top."""
+    custom_menu(page)
+    deadline = time.monotonic() + 30
+    while (shown := page.evaluate(MENU)) != MENU_SHOWS and time.monotonic() < deadline:
+        page.wait_for_timeout(200)
+    page.screenshot(path=evidence / "menu.png")
+    print(f"the custom menu shows {shown}")
+    return (
+        []
+        if shown == MENU_SHOWS
+        else [f"the custom menu shows {shown}, not {MENU_SHOWS}"]
+    )
+
+
 def stale_talk_texts():
     """Where the theme's browser file for Talk is not Talk's own Spanish, as Nextcloud holds it now, with the theme's
     overrides on top: the texts that differ, or a wrong app id or plural form."""
@@ -719,6 +750,7 @@ with chromium() as browser:
         problems.append(
             "the custom menu's stylesheet does not paint it in the token file's dark violet"
         )
+    problems += menu_look(page)
     problems += maintenance_page(browser)
 
     machine(

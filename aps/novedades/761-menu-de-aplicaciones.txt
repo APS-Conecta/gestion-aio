@@ -1,0 +1,6 @@
+Novedades: El buscador del menú de aplicaciones no se fija en las tildes: «epidemiologia» encuentra Epidemiología. Un botón borra lo que escribiste y, si ninguna aplicación coincide, el menú te lo dice.
+Novedades: En el menú, el logo está al lado del botón y la lista empieza más arriba, así que ves más aplicaciones de una vez. Aparecen por nombre, con «Inicio» primero.
+Novedades: Junto al buscador del menú hay un botón para ordenar las aplicaciones: «Por nombre» o «Más usadas». «Más usadas» sale solo de tu propio uso, y ninguna pantalla se lo muestra a nadie.
+Novedades: El menú se cierra con Escape o con un clic fuera de él.
+Novedades: Las aplicaciones del menú ya no se ordenan a mano.
+Administración: No tienes que configurar nada en el menú nuevo. Los órdenes de aplicaciones hechos a mano, el tuyo y los de cada persona, ya no se muestran.

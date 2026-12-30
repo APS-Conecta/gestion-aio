@@ -1892,7 +1892,7 @@ class ThemeSeam(ThemedSeam):
             (brand.FOLDER / "tokens.css").read_text(encoding="utf-8"),
             self.file("brand/tokens.css"),
         )
-        for art in IMAGES.values():
+        for art in (*IMAGES.values(), browser.MENU_LOGO):
             with self.subTest(art):
                 drawn = self.file(art)
                 self.assertNotIn("var(--aps-", drawn)
