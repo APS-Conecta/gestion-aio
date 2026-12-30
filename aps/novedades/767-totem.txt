@@ -1,0 +1,4 @@
+Novedades: En Tótem, si llamas y la persona no viene, usa «Saltar»: tu ventanilla queda libre y el turno pasa a «Saltados» hasta el fin del día. Cuando la persona vuelva, usa «Llamar» al lado de su turno, con tu ventanilla libre.
+Novedades: La pantalla de sala muestra en grande un llamado a la vez, y los que esperan aparecen en «Enseguida», hasta tres. La voz dice cada llamado dos veces, o una sola si ya espera otro.
+Novedades: En «Unidades y ventanillas» de Tótem, cada ventanilla tiene su propio editor: tócala en su unidad. Si eliges otra unidad en «Pertenece a», la ventanilla deja la anterior, salvo que la marques en «También atiende» antes de guardar.
+Administración: Después de actualizar, recarga las pantallas de sala y las páginas de Tótem que estén abiertas.
