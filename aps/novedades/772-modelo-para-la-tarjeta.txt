@@ -1,0 +1,1 @@
+Administración: En una instalación nueva con una tarjeta NVIDIA de 8 GB o más, el asistente deja marcado Gemma 4 E4B, que responde bien más preguntas que Gemma 4 E2B. Puedes elegir otro. El modelo que ya está en uso no cambia por sí solo: puedes cambiarlo en la administración de «IA».

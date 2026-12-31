@@ -359,9 +359,9 @@ published requirements — where it runs (CPU and GPU, or GPU only) and its conn
 Qwen 3.5 9B and Gemma 4 12B. Each release pins every Model by its tag and digest, and the pins gate asks Ollama's
 registry that every tag still serves its pin. «Revisar» offers the Models the fit rule allows — speech and the reader budgeted first,
 E2B and E4B alone on a CPU-only server, integrated graphics counting as one, and on a dedicated GPU also the larger ones
-its memory holds — each with its download size, and preselects E2B on every server: with a GPU, every other one says
-that APS Conecta has not tested it on a graphics card. It marks an AMD or Intel GPU «sin probar», and says what an
-NVIDIA one lacks when Docker does not reach it. The Operator can pick another fitting one, and the disk check counts the chosen Model's
+its memory holds — each with its download size, and preselects E4B where an NVIDIA card holds it and E2B elsewhere: with a
+GPU, every one but E2B, and but E4B on NVIDIA's, says that APS Conecta has not tested it on a graphics card. It
+marks an AMD or Intel GPU «sin probar», and says what an NVIDIA one lacks when Docker does not reach it. The Operator can pick another fitting one, and the disk check counts the chosen Model's
 download with the engine images. On a Restored server «Revisar» marks the copy's Model while this server can run it, and E2B
 otherwise; what the operator picks there takes its place. Once «Instalar» was pressed, «Revisar» marks the Model in use instead, wherever it was
 chosen, and shows it also when it is none of those.
@@ -371,8 +371,8 @@ the language model the admin chose from the Model list — on «IA»'s admin pag
 operator's pick on «Revisar», or the restored copy's; the preselected one while there is neither. The
 engine serves it under a tag the suite builds from the Model's pin on the server, with the CPUs the suite may run on as its
 thread count. An upgrade keeps the Model the connector holds while the server can run it, also once the Model
-list no longer carries it. Only when the server cannot, or the engine no longer holds one that left the list, does the
-preselected one take its place, which the administrators are told: the old Model answers until the new one is downloaded and
+list no longer carries it. Only when the server cannot, or the engine no longer holds one that left the list, does
+E2B take its place, which the administrators are told: the old Model answers until the new one is downloaded and
 answers, and is deleted then. One fitted to the GPU alone also gives way when Ollama does not use the GPU, or it does
 not answer: to the Model in use when the processor can run it, also one off the Model list, and otherwise to E2B. At each
 boot the server applies the same rule to the Model in use: when only a graphics card it lost could hold it, E2B takes its
@@ -400,7 +400,8 @@ brings them or when «IA» is turned on later. From then on they are the centre'
 - `gpu_vendor` (string): the vendor of the dedicated graphics card the engine is given, `nvidia`, `amd` or `intel`;
   empty with none, which integrated graphics and an NVIDIA card without its driver or its Container Toolkit count as.
   Whether Ollama uses the card is not in it.
-- `preselected_model` (string): the tag of the preselected Model, one of `models`.
+- `preselected_model` (string): the tag of the Model that takes the place of one the server cannot run, E2B: one of
+  `models`.
 - `off_list_model` (string): the tag of the Model in use when the Model list no longer carries it, which asks the admin
   for another; empty while it does. A switch on «IA»'s page leaves it until the next run: the notice stands only while
   the connector still holds that tag.
