@@ -22,6 +22,7 @@ CONTRIBUTING.md removed: upstream's contributing guide gives way to the org's Co
 .github/workflows/aps-name-service.yml APS name service: the production deployment, from main only
 .github/workflows/aps-name-release.yml APS name release: frees a DEIS code's name and its records
 .github/workflows/aps-upstream.yml APS upstream merge: the nightly pull request that brings in AIO's newest patch tag
+.github/workflows/aps-places.yml APS place search: its image built and tested through its HTTP API, on each pull request that changes it
 .github/workflows/aps-agent-rules.yml the org's shared agent rules check, rendered from APS-Conecta/.github with the block in AGENTS.md
 .github/workflows/aps-voice-check.yml the org's shared voice check, pinned by commit, over the paths that hold text a person reads
 .github/workflows/watchtower-update.yml adds explicit least-privilege workflow permissions to satisfy code-scanning policy

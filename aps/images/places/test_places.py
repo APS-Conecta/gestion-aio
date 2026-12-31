@@ -7,6 +7,7 @@ Usage: PLACES_IMAGE=<image reference> python3 -I aps/images/places/test_places.p
 """
 
 import contextlib
+import http.client
 import json
 import os
 import re
@@ -27,12 +28,19 @@ CONFINED = (
 
 
 def place(number, key, value, **more):
-    """One row of the dump: a made-up thing of Valdivia."""
+    """One row of the dump, made up, in Valdivia."""
     content = {
-        **{"place_id": str(number), "object_type": "N", "object_id": number},
-        **{"osm_key": key, "osm_value": value, "categories": [f"osm.{key}.{value}"]},
-        **{"address_type": "house", "importance": 0.05, "country_code": "cl"},
-        **{"centroid": [-73.25, -39.81], "address": {"city": "Valdivia"}},
+        "place_id": str(number),
+        "object_type": "N",
+        "object_id": number,
+        "osm_key": key,
+        "osm_value": value,
+        "categories": [f"osm.{key}.{value}"],
+        "address_type": "house",
+        "importance": 0.05,
+        "country_code": "cl",
+        "centroid": [-73.25, -39.81],
+        "address": {"city": "Valdivia"},
         **more,
     }
     return {"type": "Place", "content": [content]}
@@ -42,20 +50,26 @@ ROWS = [
     {
         "type": "NominatimDumpFile",
         "content": {
-            **{"version": "0.1.0", "generator": "photon"},
-            **{"database_version": "1.0.0-4", "data_timestamp": f"{DATE}.000+00:00"},
+            "version": "0.1.0",
+            "generator": "photon",
+            "database_version": "1.0.0-4",
+            "data_timestamp": f"{DATE}.000+00:00",
             "features": {"sorted_by_country": True, "has_addresslines": False},
         },
     },
     place(
-        *(1, "highway", "residential"),
+        1,
+        "highway",
+        "residential",
         address_type="street",
         name={"name": "Los Notros"},
         geometry={"type": "LineString", "coordinates": [[-73.25, -39.81], [-73, -39]]},
     ),
     place(2, "amenity", "pharmacy", name={"name": "Farmacia del Puente"}),
     place(
-        *(3, "building", "yes"),
+        3,
+        "building",
+        "yes",
         housenumber="1107",
         address={"street": "Los Notros", "city": "Valdivia"},
     ),
@@ -63,7 +77,9 @@ ROWS = [
 
 
 def docker(*args, stdin=""):
-    run = subprocess.run(["docker", *args], input=stdin, capture_output=True, text=True)
+    run = subprocess.run(
+        ["docker", *args], input=stdin, capture_output=True, text=True, check=False
+    )
     if run.returncode:
         raise AssertionError(f"docker {args[0]} failed: {run.stdout}{run.stderr}")
     return run.stdout.strip()
@@ -105,7 +121,7 @@ class Server:
         """Until it answers `status`, for a minute."""
         found, deadline = None, time.monotonic() + 60
         while time.monotonic() < deadline:
-            with contextlib.suppress(OSError):
+            with contextlib.suppress(OSError, http.client.HTTPException):
                 found = self.ask("/status")[0]
                 if found == status:
                     return
@@ -114,7 +130,10 @@ class Server:
 
     def log(self):
         run = subprocess.run(
-            ["docker", "logs", self.container], capture_output=True, text=True
+            ["docker", "logs", self.container],
+            capture_output=True,
+            text=True,
+            check=False,
         )
         return run.stdout + run.stderr
 

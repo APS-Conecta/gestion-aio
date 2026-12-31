@@ -1,0 +1,31 @@
+# SPDX-FileCopyrightText: 2026 APS Conecta
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# The place search's image (docs/adr/0011-*): each pull request that changes it builds it and runs its test. Nothing is
+# published here.
+name: APS places
+
+on:
+  pull_request:
+    paths:
+      - .github/workflows/aps-places.yml
+      - aps/images/places/**
+
+permissions:
+  contents: read
+
+jobs:
+  image:
+    name: The place search's image, through its HTTP API
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      PLACES_IMAGE: gestion-places
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: aps/images/places
+          persist-credentials: false
+      - name: Build the image for x86_64
+        run: docker build --platform linux/amd64 --tag "$PLACES_IMAGE" aps/images/places
+      - name: A street, half a name, an address, no database, no log of a search, and no root
+        run: python3 -I aps/images/places/test_places.py
