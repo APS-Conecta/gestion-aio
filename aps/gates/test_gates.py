@@ -4142,6 +4142,81 @@ if [ -n "$fail" ]; then echo "$ERROR" >&2; exit 1; fi
         self.assertEqual((calls, waits), (3, ["120", "300"]))
         self.assertIn("::error::refused or dropped 3 times", r.stderr)
 
+    def test_a_push_whose_blobs_the_registry_lost_is_tried_again(self):
+        # buildx's own lines in run 52988381634, attempt 1
+        lost = "unknown: blob unknown to registry - sha256:"
+        r, calls, waits = self.build(
+            "ERROR: failed to build: failed to solve: failed to push ghcr.io/aps-conecta/gestion-reader: errors:\n"
+            f"{lost}31c344d46a4788b55609404604d86d6a7252abdae4262454e3d4b7d79dbb7cf8\n"
+            f"{lost}244318f2e4e328ef95561b69b2d14fe7530f746d98cd9200b62d2d76c000205e\n"
+        )
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(r.stdout, "ghcr.io/a/b@sha256:built\n")
+        self.assertEqual((calls, waits), (2, ["120"]))
+        self.assertIn(f"try 2 of 3 in 120 s: {lost}31c344d4", r.stderr)
+
+    READ = "buildx imagetools inspect"
+    READ_COMMIT = f"{READ} ghcr.io/a/b@sha256:built --format"
+    # what the read said in run 52988381634, attempt 2
+    UNSERVED = "ERROR: ghcr.io/a/b@sha256:built: not found"
+
+    def pushes(self):
+        return sum(call.startswith("buildx build") for call in self.calls)
+
+    MINUTE = ["5"] * 12
+
+    def test_a_digest_the_registry_does_not_serve_is_asked_for_again_in_that_minute(
+        self,
+    ):
+        # ghcr.io served the digest, then answered the read of its commit, or the tag, with a 404 (run 52999339205)
+        for fails in (self.READ_COMMIT, "buildx imagetools create"):
+            with self.subTest(fails):
+                r, calls, waits = self.build(self.UNSERVED, 2, fails)
+                self.assertEqual(r.returncode, 0, r.stderr)
+                self.assertEqual(r.stdout, "ghcr.io/a/b@sha256:built\n")
+                self.assertEqual((self.pushes(), calls, waits), (1, 3, ["5", "5"]))
+
+    def test_a_digest_the_registry_does_not_serve_in_a_minute_is_pushed_again(self):
+        r, _, waits = self.build(self.UNSERVED, 12, self.READ)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(r.stdout, "ghcr.io/a/b@sha256:built\n")
+        self.assertEqual((self.pushes(), waits), (2, [*self.MINUTE, "120"]))
+        r, _, waits = self.build(self.UNSERVED, 36, self.READ)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertEqual(self.pushes(), 3)
+        self.assertEqual(
+            waits, [*self.MINUTE, "120", *self.MINUTE, "300", *self.MINUTE]
+        )
+        self.assertNotIn("cosign", " ".join(self.calls))
+
+    def test_a_tag_whose_digest_is_not_served_in_a_minute_fails_the_build(self):
+        r, calls, waits = self.build(self.UNSERVED, 12, "buildx imagetools create")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertEqual((self.pushes(), calls, waits), (1, 12, self.MINUTE))
+        self.assertIn(self.UNSERVED, r.stderr)
+
+    def test_a_pushed_image_that_cannot_be_read_for_another_reason_is_pushed_once(self):
+        denied = f"ERROR: unexpected status from HEAD request to {self.DIGEST_URL}: 403 Forbidden"
+        for error, times, waited in (
+            (denied, 1, []),
+            (self.REFUSED, 3, ["120", "300"]),  # the read's own three tries
+        ):
+            with self.subTest(error):
+                r, calls, waits = self.build(error, times, self.READ_COMMIT)
+                self.assertNotEqual(r.returncode, 0)
+                self.assertEqual((self.pushes(), calls, waits), (1, times, waited))
+                self.assertIn(error.splitlines()[0], r.stderr)
+
+    def test_an_image_this_job_did_not_push_that_is_not_there_is_read_once(self):
+        r, calls, waits = self.run_script(
+            "revision.sh",
+            f"ghcr.io/a/b@{DIGEST}",
+            fails=self.READ,
+            error=f"ERROR: ghcr.io/a/b@{DIGEST}: not found",
+        )
+        self.assertNotEqual(r.returncode, 0)
+        self.assertEqual((calls, waits), (1, []))
+
     def test_a_dockerfile_that_fails_is_built_once(self):
         head = "ERROR: failed to build: failed to solve: "
         for error in (
