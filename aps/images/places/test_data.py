@@ -224,6 +224,11 @@ class WeeklyDatabase(unittest.TestCase):
         Path(f"{file}.md5").write_text(md5, encoding="utf-8")
         self.assertRefused(dump, "not prepared")
 
+    def test_an_import_that_fails_is_not_published(self):
+        self.last(rows=8)
+        dump = self.dump([{"type": "nothing", "content": []}])
+        self.assertRefused(dump, "not prepared")
+
     def test_a_registry_that_does_not_answer_is_not_one_without_a_last_database(self):
         self.name = "127.0.0.1:1/places:latest"
         status, said = self.publish(self.dump(CHILE))
