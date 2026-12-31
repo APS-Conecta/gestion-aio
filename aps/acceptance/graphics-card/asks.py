@@ -104,7 +104,7 @@ def found(password):
 
 
 def answer(password):
-    """What «IA» answers from the documents, and the seconds it took."""
+    """The shape of what «IA» answers from the documents, and the seconds it took."""
     for _ in range(ASKS):
         question = found(password)
         begun = time.monotonic()
@@ -119,14 +119,14 @@ def answer(password):
                 fail(f"reading the question answered {status}")
         state, statements = (question["answer"][k] for k in ("state", "statements"))
         if state == "done" and statements:
-            return " ".join(s["text"] for s in statements), time.monotonic() - begun
+            return graphics_card.answered(statements), time.monotonic() - begun
         print(f"the answer is {state} with {len(statements)} statements")
     return fail(f"«IA» did not answer from the documents in {ASKS} questions")
 
 
 def asked(card, password):
     """One question with that card, and where the engine has the Model that answered it."""
-    text, seconds = answer(password)
+    shape, seconds = answer(password)
     loaded = json.loads(machine(f"{NEXTCLOUD} curl -fsS {OLLAMA_API}ps"))["models"]
     model = occ("config:app:get integration_openai default_completion_model_id").strip()
     [weights] = re.findall(
@@ -135,7 +135,7 @@ def asked(card, password):
     )[:1]
     log = machine(f"sudo docker logs {OLLAMA} 2>&1")
     said, whole = graphics_card.placement(loaded, model, log, weights)
-    print(f"«IA» answered: {text}")
+    print(shape)
     print(f"the engine has loaded: {json.dumps(loaded)}")
     for line in log.splitlines():
         if "starting llama-server" in line or "offloaded" in line:

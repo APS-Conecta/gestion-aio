@@ -1,13 +1,19 @@
 # SPDX-FileCopyrightText: 2026 APS Conecta
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""What the release's test on a real graphics card (graphics-card/, #771) decides: whether the Model that answered is
-whole on the card, and how a bigger card is held to one of 8 GB: for all that uses it, with the rest taken, and for the
-suite's own reading. Pure, so the gates unit-test it without a card."""
+"""What the release's test on a real graphics card (graphics-card/, #771) decides: what its log says of an answer,
+whether the Model that answered is whole on the card, and how a bigger card is held to one of 8 GB: for all that uses
+it, with the rest taken, and for the suite's own reading. Pure, so the gates unit-test it without a card."""
 
 import re
 
 MIB = 2**20
 HELD = 8188  # MiB: what NVIDIA's driver reports of a card of 8 GB
+
+
+def answered(statements):
+    """What the log says of an answer: its shape, never the Model's text."""
+    characters = sum(len(each["text"]) for each in statements)
+    return f"«IA» answered: {len(statements)} statements, {characters} characters"
 
 
 def placement(loaded, model, log, weights):
