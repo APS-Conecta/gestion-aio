@@ -1462,6 +1462,32 @@ class EngineSettings(unittest.TestCase):
             engine["environment"],
         )
 
+    def test_speech_is_told_its_device_and_until_a_run_of_the_step_it_finds_its_own(
+        self,
+    ):
+        """AIO invents a value for a secret that a definition names and it does not hold, as after an update, and the
+        image refuses an unknown device: AIO's own code reads this one, empty while nobody set it."""
+        port = suite.Suite.__new__(suite.Suite)
+        with mock.patch.object(suite.Suite, "mastercontainer") as ran:
+            port.switch_speech({"memory_gib": 2, "device": "cpu"})
+        self.assertEqual(
+            json.loads(ran.call_args.kwargs["stdin"])["secrets"],
+            {"SPEECH_MEMORY_LIMIT": "2147483648", "SPEECH_DEVICE": "cpu"},
+        )
+        repo = Path(__file__).resolve().parents[2]
+        path = "community-containers/speech/speech.json"
+        (speech,) = json.loads((repo / path).read_text(encoding="utf-8"))[
+            "aio_services_v1"
+        ]
+        self.assertEqual(speech["environment"], ["SPEECH_DEVICE=%SPEECH_DEVICE%"])
+        self.assertNotIn("SPEECH_DEVICE", speech["secrets"])
+        self.assertIn(
+            "'SPEECH_DEVICE' => $this->get('secrets', [])['SPEECH_DEVICE'] ?? '',",
+            (repo / "php/src/Data/ConfigurationManager.php").read_text(
+                encoding="utf-8"
+            ),
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

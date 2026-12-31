@@ -5709,14 +5709,24 @@ class LocalAI(InstallTest):
         ]
 
     def test_the_embedding_model_takes_only_the_memory_that_the_rest_leaves(self):
-        """The suite, speech, the reader and the Model come first, in the server's memory or, where the engine uses a
-        card, in the card's. Elsewhere the step stays green, downloads nothing and says so."""
+        """The suite, speech, the reader and the Model come first: the card holds the embedding model beside the Model,
+        or the server's memory does, where a Model that the card holds takes none. Elsewhere the step stays green,
+        downloads nothing and says so."""
         for name, server, card, placed, model, serves in (
             ("E2B, 1 GiB short", 15, None, "all", PIN, False),
             ("E2B, just enough", 16, None, "all", PIN, True),
             ("E4B, 1 GiB short", 17, None, "all", E4B, False),
             ("E4B, just enough", 18, None, "all", E4B, True),
-            ("a card 1 GiB short", 32, nvidia(6), "all", PIN, False),
+            ("a card 1 GiB short of both", 12, nvidia(6), "all", PIN, True),
+            (
+                "a card too small for E2B, 1 GiB short",
+                15,
+                nvidia(4),
+                "part",
+                PIN,
+                False,
+            ),
+            ("a card too small for E2B, just enough", 16, nvidia(4), "part", PIN, True),
             ("a card with just enough", 12, nvidia(7), "all", PIN, True),
             ("a card that Ollama does not use", 16, nvidia(6), "none", PIN, True),
             ("a card without its driver", 15, nvidia(24), "none", PIN, False),
@@ -5733,6 +5743,68 @@ class LocalAI(InstallTest):
                 self.assertEqual(
                     self.words_only(install), [] if serves else [local_ai.NO_VECTORS]
                 )
+
+    def test_the_card_takes_the_model_then_the_embedding_model_then_speech_each_only_whole(
+        self,
+    ):
+        """What the card does not hold whole beside the earlier ones runs on the processor. A card whose memory cannot
+        be read is not known to hold any."""
+        for card, placed, model, vectors, speech in (
+            (nvidia(8), "all", E4B, "cpu", "cpu"),
+            (nvidia(9), "all", E4B, "", "cpu"),
+            (nvidia(10), "all", E4B, "", "cpu"),
+            (nvidia(11), "all", E4B, "", "auto"),
+            (nvidia(16), "all", E4B, "", "auto"),
+            (amd(8), "all", E4B, "cpu", "cpu"),
+            (amd(8), "all", PIN, "", "cpu"),
+            (intel(0), "part", E4B, "cpu", "cpu"),
+            # The Model is on the processor, so the card is free for speech.
+            (amd(8), "none", E4B, "cpu", "auto"),
+            (None, "all", E4B, "cpu", "auto"),
+        ):
+            with self.subTest((card, placed, model["name"])):
+                self.stop()
+                self.setUp()
+                self.suite.found_gpu, self.suite.placed = card, placed
+                install = self.on(memory_gib=18, model=model["model"])
+                self.assertEqual(self.steps(install)["IA"], ("green", None))
+                self.assertEqual(self.connector_model(), threaded(model["model"]))
+                self.assertServesVectors()
+                self.assertEqual(self.suite.apps[IA_APP]["embeddings_device"], vectors)
+                self.assertEqual(
+                    self.suite.speech,
+                    {"memory_gib": local_ai.SPEECH_CAP_GIB, "device": speech},
+                )
+
+    def test_another_run_on_a_server_in_use_keeps_its_model_and_starts_speech_once(
+        self,
+    ):
+        """A server of 8 GB whose E4B shared the card with speech, and searched by words: the Model stays, on the card,
+        and its speech and the embedding model go to the processor. So does a Model that left the list."""
+        self.suite.found_gpu = nvidia(8)
+        for model in (E4B["model"], "retirado:7b"):
+            with self.subTest(model):
+                self.stop()
+                self.setUp()
+                self.suite.found_gpu = nvidia(8)
+                self.on(memory_gib=16, model=E4B["model"])
+                self.suite.pulled |= {model: E4B["digest"], threaded(model): "sha256:0"}
+                self.suite.model_needs[model] = 7
+                self.admin_picks(threaded(model))
+                self.suite.speech = {"memory_gib": local_ai.SPEECH_CAP_GIB}
+                self.suite.apps[IA_APP]["embeddings"] = []
+                started = self.suite.switch_speech
+                with mock.patch.object(
+                    self.suite, "switch_speech", side_effect=started
+                ) as speech:
+                    install = self.again()
+                self.assertEqual(self.steps(install)["IA"], ("green", None))
+                self.assertEqual(self.connector_model(), threaded(model))
+                self.assertServesVectors()
+                self.assertEqual(self.suite.apps[IA_APP]["embeddings_device"], "cpu")
+                self.assertEqual(self.suite.speech["device"], "cpu")
+                started_on = [call for call in speech.call_args_list if call.args[0]]
+                self.assertEqual(len(started_on), 1)
 
     def test_the_engines_cap_holds_both_models_wherever_both_run_in_the_servers_memory(
         self,
@@ -6265,7 +6337,10 @@ class LocalAI(InstallTest):
                 "loaded": 2,
             },
         )
-        self.assertEqual(self.suite.speech, {"memory_gib": local_ai.SPEECH_CAP_GIB})
+        self.assertEqual(
+            self.suite.speech,
+            {"memory_gib": local_ai.SPEECH_CAP_GIB, "device": "auto"},
+        )
         self.assertEqual(self.handed()[-1]["cpus"], 6)
         self.assertEqual(
             self.suite.apps["integration_openai"]["default_completion_model_id"],
@@ -6277,7 +6352,10 @@ class LocalAI(InstallTest):
     ):
         install = self.on(memory_gib=local_ai.SPEECH_MEMORY_GIB)
         self.assertEqual(self.steps(install)["IA"], ("green", None))
-        self.assertEqual(self.suite.speech, {"memory_gib": local_ai.SPEECH_CAP_GIB})
+        self.assertEqual(
+            self.suite.speech,
+            {"memory_gib": local_ai.SPEECH_CAP_GIB, "device": "auto"},
+        )
         self.assertIn(
             (SPEECH, "running"),
             {(c["id"], c["state"]) for c in self.suite.containers()},
