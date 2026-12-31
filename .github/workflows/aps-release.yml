@@ -805,7 +805,7 @@ jobs:
             docker run --rm --volume "$PWD/meminfo:/proc/meminfo:ro" --volume "$PWD/install.sh:/install.sh:ro" \
               "$UBUNTU" bash /install.sh 2>&1 || true
           }
-          # the floor's machine less kdump's 512 MiB and about 150 MiB the kernel keeps: about 5.35 GiB for 6
+          # the floor's machine less kdump's 512 MiB and about 150 MiB the kernel keeps: about 7.35 GiB for 8
           kdump="$(refusal $(( floor * 1048576 - 524288 - 153600 )))"
           echo "$kdump"
           grep -q 'No se modificó nada' <<< "$kdump"

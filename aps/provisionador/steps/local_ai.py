@@ -15,10 +15,9 @@ definition says so) with the Model's context, 8192 tokens, which its definition 
 server's memory — the least of the container's own cgroup limit, /proc/meminfo and the physical pages, so a limited
 container, an LXD box among them, reads its own limit and not its host's — leaves beside the suite's own floor and the
 Speech model's cap when the memory rule runs it, on a server that reaches the minimum server, 12 GiB of memory on
-x86_64 with AVX2, which the step refuses below naming the minimum; the bootstrap's own 6 GiB floor stays the least for
-the rest of the suite. The Model is one of the release's Model list in model.json, fitted to this server: the
-operator's pick of the ones «Revisar» offers — the fit rule's, which budgets speech first — or the preselected one,
-E2B on every server; one that only a GPU runs gives way when Ollama
+x86_64 with AVX2, which the step refuses below naming the minimum. The Model is one of the release's Model list in
+model.json, fitted to this server: the operator's pick of the ones «Revisar» offers — the fit rule's, which budgets
+speech first — or the preselected one, E2B on every server; one that only a GPU runs gives way when Ollama
 does not use the GPU. It is pulled by its tag and kept only at its pinned digest.
 
 What Nextcloud holds is the Suite app's own step, 0021-ia (aps/suite/lib/LocalAi.php): the settings of Nextcloud's
@@ -76,6 +75,7 @@ from suite import (
 )
 
 from steps import DIFFERS, differences, until
+from steps.components import SUITE_MEMORY_GIB
 
 NAME = "IA"
 NEEDS = ("start", "suite_steps")  # the jefaturas' group administers «IA»
@@ -119,8 +119,7 @@ STEP_WAIT = (
 ADMINISTRATION = "OCA\\Ia\\Settings\\Admin"  # «IA»'s administration class, which the jefaturas' group is delegated
 SPEECH_MODEL = "parakeet"  # the Speech model's name, as the Suite app's step has the connector send it; the image takes any
 # The least a server needs for the Model, #162's limits table ("Minimum server"), Nextcloud's local-model figures. The
-# bootstrap's own floor (aps/bootstrap/install.sh, MIN_MEMORY_GIB; the «IA» tests hold this to it) stays the least
-# for the rest of the suite, and the Model's memory cap stays the server's memory less it.
+# Model's memory cap is the server's memory less the suite's own, SUITE_MEMORY_GIB.
 MINIMUM = {"memory_gib": 12, "x86_64": True, "avx2": True}
 # The least a server needs to run the Speech model beside the suite and the Model (spec APS-Conecta/ia#53: 1.3 GiB of
 # memory for it); the acceptance VM sizes itself to this floor (aps/acceptance/run.sh).
@@ -131,9 +130,6 @@ SPEECH_CAP_GIB = 2
 # The memory caps of the reader's two containers together, in GiB, which community-containers/reader sets (the «IA»
 # tests hold this to it).
 READER_CAP_GIB = 1
-# The suite's own memory in GiB beside the AI: the bootstrap's floor (aps/bootstrap/install.sh, MIN_MEMORY_GIB; the
-# «IA» tests hold this to it), the suite's peak with every component on.
-SUITE_MEMORY_GIB = 6
 # The engine's own room on the system disk, in GB, the floors' 25% counted: Ollama's image (its pinned digest's
 # layers, about 4 GB) and two of ours, the Speech model's (about 1.5 GB) and the reader's (about 0.4 GB). The chosen
 # Model's download adds to it, from the list, beside the program floor the disk check counts.
