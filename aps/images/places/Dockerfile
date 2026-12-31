@@ -1,8 +1,8 @@
 # SPDX-FileCopyrightText: 2026 APS Conecta
 # SPDX-License-Identifier: AGPL-3.0-or-later
-# The place search (docs/adr/0011-*): Photon, and places.py, which starts it and answers 503 without a database. The same
-# image prepares a database: «prepare», with the dump's rows on its input. Photon is Apache-2.0; its licences and
-# notices are inside its jar.
+# The place search (docs/adr/0011-*): Photon, and places.py, which starts it, renews its database and answers 503 while
+# there is none. The same image prepares a database: «prepare», with the dump's rows on its input. Photon is Apache-2.0;
+# its licences and notices are inside its jar.
 # No program keeps its setuid bit: AIO starts a container without «no new privileges».
 FROM python:3.13-slim@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7
 RUN set -eux; \
