@@ -1,0 +1,2 @@
+Administración: La suite trae su propio buscador de lugares, con las calles y los lugares de todo Chile. Llega solo, en un contenedor nuevo, «Buscador de lugares»: descarga unos 630 MB la primera vez y renueva sus datos cada semana. Usa hasta 640 MB de memoria y unos 2 GB de disco, y no entra en las copias de seguridad.
+Administración: Para instalar la suite con todo en el disco del sistema, ese disco necesita 30 GB libres, en vez de 27.

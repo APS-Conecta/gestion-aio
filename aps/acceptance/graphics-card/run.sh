@@ -15,7 +15,7 @@ cd "$(dirname "${BASH_SOURCE[0]}")/../../.."
 [[ $# -eq 1 && "$1" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "usage: $0 vX.Y.Z" >&2; exit 2; }
 [ "${GITHUB_ACTIONS:-}" = true ] || { echo "it runs on a disposable machine of GitHub Actions alone" >&2; exit 2; }
 
-ROOM=45 # GB: the suite's 27, the engine, the Models and their images
+ROOM=48 # GB: the suite's 30, the engine, the Models and their images
 INSTALLED=/opt/aps-conecta/gestion
 said="$RUNNER_TEMP/graphics-card.txt" work="$RUNNER_TEMP/suite"
 mkdir -p "$work/evidence"

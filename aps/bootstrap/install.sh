@@ -45,21 +45,23 @@ BUNDLE_SHA256=""
 # alone, and «Almacenamiento» the room of each disk it offers, the system disk's adding the program's. Release run
 # 41927261032 measured 17.1 GB on the system disk with everything on it; test-build run 43099802107, with the staff's
 # files on the second disk, measured:
-#   program 16.5 GB on the system disk: 16.5 × 1.25 = 20.6, so 21 GB.
+#   program 16.5 GB on the system disk, before the place search. Its image, built at #782, takes 0.65 GB as Docker counts
+#           it, and its database of 2026-12-27 0.99 GB, twice while it renews: (16.5 + 0.65 + 2 × 0.99) × 1.25 = 23.9, so
+#           24 GB.
 #   files   the install's own: the 0.1 GB the system disk held more with them (16.6 GB in test-build run 43039454247):
 #           0.1 × 1.25 = 0.1, so 1 GB.
 #   backup  AIO's first nightly backup: at most the 1.8 GB all the suite's volumes hold after an install (docker system
 #           df, run 41907427126), and the 2 GB borg keeps free (additional_free_space,
 #           Containers/borgbackup/backupscript.sh): (1.8 + 2) × 1.25 = 4.75, so 5 GB.
-# Everything on the system disk thus needs 27 GB free at «Almacenamiento», after the 0.9 GB the one command used (the
-# 15-wizard stage in both runs); about 28 GB before it.
+# Everything on the system disk thus needs 30 GB free at «Almacenamiento», after the 0.9 GB the one command used (the
+# 15-wizard stage in both runs); about 31 GB before it.
 # Talk recording and «IA» count the suite's own memory, not this minimum (aps/provisionador/steps/components.py).
 # Memory is MemTotal rounded up to a whole GiB, here as in the Provisionador and the acceptance checks: the kernel keeps
 # part of the memory for itself (an 8 GiB machine reports about 7.8 GiB, about 7.35 GiB when kdump reserves 512 MiB), so
 # a machine passes when it reports more than the floor less 1 GiB, and a 7 GiB machine is refused.
 MIN_MEMORY_GIB=8
 MIN_CPUS=2
-MIN_PROGRAM_GB=21
+MIN_PROGRAM_GB=24
 # shellcheck disable=SC2034 # aps/provisionador/disks.py reads it from this file
 MIN_FILES_GB=1
 # shellcheck disable=SC2034 # aps/provisionador/disks.py reads it from this file

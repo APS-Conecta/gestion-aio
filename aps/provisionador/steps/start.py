@@ -5,7 +5,7 @@
 The step goes by AIO's own reading of the containers. Once Apache runs, AIO started the suite (and closed its login), so
 the step does not press start again. After a Provisionador restart cut the step short, AIO goes on with the start it was
 sent; while it does, the step waits for it instead of sending another one. A suite AIO started without a container (the
-address container alone never keeps it closed), or one this release adds, stops first and starts again with it.
+address container and the place search never keep it closed), or one this release adds, stops first and starts again with it.
 
 Every reading the step makes goes through one reader, which writes to the install's log each container's state as first
 read and whenever it changes; a thread reads only while AIO's start runs, and the step reads again once it is joined.

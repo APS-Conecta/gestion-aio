@@ -40,6 +40,7 @@ class NightCheck {
 		'nextcloud-aio-fulltextsearch' => 'la búsqueda de archivos por su texto',
 		'nextcloud-aio-imaginary' => 'las vistas previas de los archivos',
 		'nextcloud-aio-ollama' => '«IA»',
+		'nextcloud-aio-places' => 'el buscador de lugares',
 		'nextcloud-aio-reader' => 'el lector de documentos de «IA»',
 		'nextcloud-aio-reader-parser' => 'el lector de documentos de «IA»',
 		'nextcloud-aio-speech' => 'el modelo de voz de «IA»',
