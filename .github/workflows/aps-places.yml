@@ -35,7 +35,7 @@ jobs:
         run: docker build --platform linux/amd64 --tag "$PLACES_IMAGE" aps/images/places
       - name: A street, half a name, an address, no database, no log of a search, and no root
         run: python3 -I aps/images/places/test_places.py
-      - name: The weekly database is published once it was tried, and only then
+      - name: The weekly database is published once it was tried, and only then, and a centre renews its own with it
         run: python3 -I aps/images/places/test_data.py
 
   data:

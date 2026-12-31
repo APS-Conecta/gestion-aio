@@ -367,6 +367,8 @@ class Renewal(Registry):
             return status == 200
 
         server.until(ready, "it answers")
+        # the half that the stop left was never tried as a database
+        self.assertNotIn("does not open", server.log())
         self.assertRenewed(server)
         for text, shape in (("general lagos", "LineString"), ("quilpue", "Point")):
             _, body = server.ask("/api", q=text, geometry="true")

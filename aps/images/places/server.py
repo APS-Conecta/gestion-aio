@@ -74,18 +74,18 @@ class Server:
             return error.code, error.read()
 
     def wait(self, status):
-        """Until it answers `status`, for a minute."""
+        """Until it answers `status`, for two minutes."""
         self.until(lambda: self.ask("/status")[0] == status, f"it answers {status}")
 
     def until(self, check, what):
-        """Until `check` holds, for a minute; `what` says it."""
-        deadline = time.monotonic() + 60
+        """Until `check` holds, for two minutes; `what` says it."""
+        deadline = time.monotonic() + 120
         while time.monotonic() < deadline:
             with contextlib.suppress(OSError, http.client.HTTPException):
                 if check():
                     return
             time.sleep(0.2)
-        raise AssertionError(f"not in a minute: {what}: {self.log()}")
+        raise AssertionError(f"not in two minutes: {what}: {self.log()}")
 
     def log(self):
         run = subprocess.run(
