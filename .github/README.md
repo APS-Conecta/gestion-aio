@@ -19,7 +19,7 @@ La suite APS Conecta Gestión en un repositorio: el fork de Nextcloud All-in-One
 - El Provisionador, el asistente web que abre ese enlace, ejecuta los pasos de instalación de `aps/provisionador/steps/` hasta «Listo»: entre ellos, la dirección del establecimiento (`<slug>.gestion.apsconecta.cl`), las cuentas del personal según la planilla y las aplicaciones de la lista de la suite (`aps/pins.json`).
 - Respecto del original, la página de AIO muestra sus textos en español con el nombre «APS Conecta Gestión», y la paleta, la fuente Nunito Sans y el logotipo de la marca. `aps/keep-list.txt` declara las rutas que difieren del original, con su razón, y la compuerta de conformidad falla ante una ruta no declarada.
 - Respecto del original, fija por digest las 17 imágenes oficiales de `php/containers.json`, usa imágenes propias para Nextcloud, Borg y el proxy Caddy, y agrega los contenedores comunitarios «ollama», «speech» y «reader» de «IA».
-- Publica las versiones de la suite desde `main` con `.github/workflows/aps-release.yml`: construye las imágenes propias y el paquete, publica la candidata como versión previa y la deja como «Latest» después de que pasa la prueba de aceptación en una máquina Debian 12 limpia; una candidata que no pasa se retira junto con su etiqueta.
+- Publica las versiones de la suite desde `main` con `.github/workflows/aps-release.yml`: construye las imágenes propias y el paquete, publica la candidata como versión previa y la deja como «Latest» después de que pasa la prueba de aceptación en una máquina Debian 12 limpia y «IA» responde en una tarjeta gráfica real; una candidata que no pasa se retira junto con su etiqueta.
 
 ## Estructura
 

@@ -1,0 +1,69 @@
+# SPDX-FileCopyrightText: 2026 APS Conecta
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# The workflow of the private repository APS-Conecta/release-gpu, the only one that GitHub's machine with a graphics card
+# admits. Its text is kept in APS-Conecta/gestion-aio, aps/acceptance/graphics-card/release-gpu.yml: change it there
+# first. A release of the suite starts it (aps/acceptance/graphics-card/release.sh) with its version and commit, and it
+# runs that commit's own test (run.sh, beside it) and writes how it ended in results/<id>, which the release waits for.
+# By hand, for a trial: gh workflow run release-gpu.yml --repo APS-Conecta/release-gpu -f version=v1.6.0 -f commit=<sha>
+name: The suite on a graphics card
+
+on:
+  repository_dispatch:
+    types: [release]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: The published version to install, such as v1.6.0
+        required: true
+        type: string
+      commit:
+        description: The commit of APS-Conecta/gestion-aio whose test runs
+        required: true
+        type: string
+
+permissions: {}
+
+concurrency:
+  group: release-gpu # one at a time
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  graphics-card:
+    name: The suite answers whole on the graphics card
+    runs-on: release-gpu
+    timeout-minutes: 60
+    permissions:
+      contents: write # results/<id>
+    env: # data: checked below, and never in a shell line
+      VERSION: ${{ github.event.client_payload.version || inputs.version }}
+      COMMIT: ${{ github.event.client_payload.commit || inputs.commit }}
+      ID: ${{ github.event.client_payload.id || github.run_id }}
+      UNTIL: ${{ github.event.client_payload.until || '9999999999' }}
+    steps:
+      - name: A version, a commit and an id, from a release that still waits
+        run: |
+          [[ "$VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ && "$COMMIT" =~ ^[0-9a-f]{40}$ && "$ID" =~ ^[0-9]+(-[0-9]+)?$ && "$UNTIL" =~ ^[0-9]{10}$ ]] \
+            || { echo "::error::The version, the commit, the id or the time is not one."; exit 1; }
+          [ "$(date +%s)" -le "$UNTIL" ] || { echo "::error::The release no longer waits for this machine."; exit 1; }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: APS-Conecta/gestion-aio
+          ref: ${{ env.COMMIT }}
+          persist-credentials: false
+      - name: Say that the machine started
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: aps/acceptance/graphics-card/say.py started
+      - name: Install the suite and ask «IA», with the whole card and with 8 GB of it
+        id: test
+        timeout-minutes: 50
+        run: aps/acceptance/graphics-card/run.sh "$VERSION"
+      - name: Say how it ended
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          OUTCOME: ${{ steps.test.outcome }}
+        run: aps/acceptance/graphics-card/say.py ended
