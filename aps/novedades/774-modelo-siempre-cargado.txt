@@ -1,0 +1,1 @@
+Administración: El modelo de «IA» queda siempre cargado, también después de reiniciar el servidor, de la copia de seguridad y de una actualización. Así, la primera pregunta no espera a que se cargue.

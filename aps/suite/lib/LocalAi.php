@@ -7,8 +7,10 @@ declare(strict_types=1);
 
 namespace OCA\ApsSuite;
 
+use OCA\ApsSuite\BackgroundJob\SetUpIa;
 use OCA\ApsSuite\Migration\Settings;
 use OCP\AppFramework\Utility\ITimeFactory;
+use OCP\BackgroundJob\IJobList;
 use OCP\Http\Client\IClientService;
 use OCP\IAppConfig;
 use OCP\IGroupManager;
@@ -20,7 +22,8 @@ use OCP\Notification\IManager;
  * Model may take in the server's memory (`room`, `room_in_use` for the one in use) and on its graphics card
  * (`gpu_room`), the card's vendor, whether speech runs and the engine keeps the embedding model, and «IA»'s shared
  * destinations. The Model in use stays while the server can run it, also off the Model list; otherwise the preselected
- * one takes its place once it is there and answers.
+ * one takes its place once it is there and answers. Every run leaves the Model in use loaded, and the engine never lets
+ * go of one by itself (community-containers/ollama).
  */
 class LocalAi {
 	public const CONNECTOR = 'integration_openai';
@@ -28,10 +31,11 @@ class LocalAi {
 	private const BUILT = '-aps';
 	private const SPEECH = 'http://nextcloud-aio-speech:8000/';
 	private const READER = 'http://nextcloud-aio-reader:8000/';
-	/** Seconds: a Model's download, its first answer, and until nothing can still ask one that was replaced. */
+	/** Seconds: a Model's download, its first answer, until nothing can still ask one that was replaced, and until the step runs again when the engine failed. */
 	private const DOWNLOAD = 6 * 3600;
 	private const ANSWER = 600;
 	private const DRAIN = 1200;
+	private const RETRY = 600;
 
 	private array $server;
 
@@ -42,6 +46,7 @@ class LocalAi {
 		private IManager $notifications,
 		private ITimeFactory $time,
 		private Aio $aio,
+		private IJobList $jobs,
 	) {
 	}
 
@@ -52,6 +57,24 @@ class LocalAi {
 			return true;
 		} catch (\Throwable) {
 			return false;
+		}
+	}
+
+	/**
+	 * The «IA» contract's starting lists, each written once: one that exists is the centre's, an empty one too. They come
+	 * with the Suite app and not in the choice, which an update at night leaves as the older install handed it over.
+	 */
+	public function startingLists(): void {
+		$folders = json_decode((string)file_get_contents(__DIR__ . '/folders.json'), true, 512, JSON_THROW_ON_ERROR)['fixed'];
+		$lists = [
+			'ia_groups' => [Intranet::JEFATURAS, 'role-secretario-direccion'],
+			// The fixed private unidades' folders, as teams.py's PRIVATE takes them.
+			'protected_folders' => array_values(preg_grep('#^Unidades/#', array_keys($folders))),
+		];
+		foreach ($lists as $key => $value) {
+			if (!$this->config->hasKey('ia', $key)) {
+				$this->config->setValueArray('ia', $key, $value);
+			}
 		}
 	}
 
@@ -72,12 +95,32 @@ class LocalAi {
 			return;
 		}
 		$before = $this->connector('default_completion_model_id');
-		$model = $this->serve($this->tag($before), $before);
+		try {
+			$model = $this->serve($this->tag($before), $before);
+		} catch (\Throwable $error) {
+			$this->again(self::RETRY);
+			throw $error;
+		}
 		if ($model === null) {
 			return;
 		}
+		$this->load($model . self::BUILT);
 		$this->contract($model);
 		$this->clean($model);
+	}
+
+	/** Loads the Model, with the settings its questions use, before anybody asks: without a prompt it writes nothing. */
+	private function load(string $tag): void {
+		try {
+			$this->ask('POST', 'generate', ['model' => $tag], self::ANSWER);
+		} catch (\Throwable) {
+			$this->again(self::RETRY);
+		}
+	}
+
+	/** Has the step run again by itself, in `$seconds`. */
+	private function again(int $seconds): void {
+		$this->jobs->scheduleAfter(SetUpIa::class, $this->time->getTime() + $seconds);
 	}
 
 	/** The tag of the Model in use, `$used`, or of the one that took its place; null when somebody else changed it. */
@@ -125,7 +168,7 @@ class LocalAi {
 		return $model;
 	}
 
-	/** The «IA» contract's keys, but the backup time when AIO does not say it. */
+	/** The «IA» contract's keys that follow the server at every run, but the backup time when AIO does not say it. */
 	private function contract(string $model): void {
 		$cargos = array_filter(json_decode((string)file_get_contents(__DIR__ . '/groups.json'), true), fn (array $group): bool => isset($group['category']));
 		$held = $this->held();
@@ -177,13 +220,15 @@ class LocalAi {
 
 	/** Deletes the Models that gave way, known by the one the suite built from each, once nothing can still ask them. */
 	private function clean(string $model): void {
-		if ($this->time->getTime() - $this->config->getValueInt('aps_suite', 'ia_moved') < self::DRAIN) {
-			return;
-		}
+		$recent = $this->time->getTime() - $this->config->getValueInt('aps_suite', 'ia_moved') < self::DRAIN;
 		$held = $this->held();
 		foreach (array_keys($held) as $tag) {
 			$old = $this->tag($tag);
 			if ($old !== $model && isset($held[$old . self::BUILT])) {
+				if ($recent) {
+					$this->again(self::DRAIN);
+					return;
+				}
 				$this->delete($tag);
 			}
 		}
@@ -274,7 +319,14 @@ class LocalAi {
 		return $held;
 	}
 
+	/** Has the engine let go of the Model, which deleting alone leaves loaded, and deletes it. */
 	private function delete(string $tag): void {
+		try {
+			// Without a prompt, `keep_alive` 0 unloads the Model and has it write nothing.
+			$this->ask('POST', 'generate', ['model' => $tag, 'keep_alive' => 0]);
+		} catch (\Throwable) {
+			// The engine may still delete it.
+		}
 		$this->ask('DELETE', 'delete', ['model' => $tag]);
 	}
 

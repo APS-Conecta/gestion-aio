@@ -25,11 +25,14 @@ APPS = {
     ),
 }
 RECORDING = "talk-recording"  # AIO's switch for Talk's recording server
-# The least a server needs to record Talk calls: the bootstrap's floors (aps/bootstrap/install.sh; the Recording tests
-# hold this to them) plus one recording, which takes about 200% CPU and a 2 GiB browser
+# The suite's own memory in GiB, every component on: its measured peak, 4.50 GiB (aps/bootstrap/install.sh), and the
+# 640 MiB ceiling of the place search. The installer's minimum is higher, by the owner's decision (#778).
+SUITE_MEMORY_GIB = 6
+# The least a server needs to record Talk calls: the bootstrap's floor of cores (aps/bootstrap/install.sh; the Recording
+# tests hold this to it) and the suite's own memory, plus one recording, which takes about 200% CPU and a 2 GiB browser
 # (nextcloud/nextcloud-talk-recording, docs/installation.md, «Hardware requirements»). Memory in GiB, rounded as the
 # bootstrap rounds it.
-RECORDING_THRESHOLD = {"cpus": 4, "memory_gib": 8}
+RECORDING_THRESHOLD = {"cpus": 4, "memory_gib": SUITE_MEMORY_GIB + 2}
 
 
 def chosen(hardware):

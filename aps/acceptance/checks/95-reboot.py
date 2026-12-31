@@ -12,7 +12,8 @@ in a home whose name only begins like it. The graphics card run.sh stands in for
 container had it, and the suite and AIO's page come back without it; the administrator is told of no failure of the
 Entrance; the page «sudo aps-conecta abrir» opened before the
 reboot stays closed after it. The mark of a release that failed on the server, which 92-maintenance or, on a machine
-without it, run.sh left, is still there. With «IA» on (17-install ticks it), an Edition is
+without it, run.sh left, is still there. With «IA» on (17-install ticks it), the engine has the Model in use loaded once
+the backup started it again, and once the reboot did, each time before the check asks it anything. An Edition is
 written when the machine reboots: the check opens a daily Bulletin's Edition in a test Off hours window, lets its first
 Readings finish, then ends the window so the Run stops between two steps with no task in flight (a task running at the
 reboot would wait out its stuck time), and the reboot interrupts it there; once the suite answers again the Model
@@ -52,7 +53,7 @@ from browser import (
     suite_name,
 )
 from steps.local_ai import APP, E2B, MODELS
-from suite import OLLAMA_API, threaded
+from suite import OLLAMA, OLLAMA_API, threaded
 
 from command import answers_at, open_page, reboot, until
 
@@ -93,6 +94,7 @@ ASKED_TEXT = (
     "El traslado se realiza después de las 12:00, una vez reunidas todas las muestras del día, para no hacer "
     "dos viajes.\n"
 )
+LOADED = 15 * 60  # seconds the Model's load may take after AIO's backup
 OPENED = 4 * 60  # seconds the Edition's first steps may take before the reboot
 FINISHED = (
     7 * 60
@@ -111,6 +113,24 @@ def stored():
 def model_in_use():
     """The Model the connector names."""
     return occ(f"config:app:get {APP} default_completion_model_id").strip()
+
+
+def loaded(needed=1):
+    """Whether the engine has the Model in use loaded and, since it started, answered `needed` of the suite's own
+    requests, which no question through the connector makes: the load and, before it, the first answer of a Model that
+    took another's place. It tells how many questions reached the engine."""
+    log = machine(
+        f"sudo docker logs --since \"$(sudo docker inspect --format '{{{{.State.StartedAt}}}}' {OLLAMA})\" {OLLAMA} 2>&1"
+    ).splitlines()
+    held = json.loads(machine(f"{NEXTCLOUD} curl -fsS {OLLAMA_API}ps"))["models"]
+    asked = [line for line in log if "/api/generate" in line and "| 200 |" in line]
+    if len(asked) < needed or model_in_use() not in [model["name"] for model in held]:
+        return False
+    questions = sum("/v1/chat/completions" in line for line in log)
+    print(
+        f"the engine has {model_in_use()} loaded, {questions} questions after it started: {asked[needed - 1]}"
+    )
+    return True
 
 
 def card():
@@ -185,6 +205,13 @@ print(
 # it; one already stored leaves nothing in flight, so the reboot interrupts the Run where resuming is at once.
 bulletin, editor, manager = None, None, None
 if ai_on := provisionador_state().get("ai"):
+    deadline = time.monotonic() + LOADED
+    while not loaded():
+        if time.monotonic() > deadline:
+            sys.exit(
+                f"the engine did not have the Model loaded within {LOADED // 60} minutes after AIO's backup"
+            )
+        time.sleep(PAUSE)
     for group in (EDITION_EDITORS, EDITION_READERS):
         occ(f"group:add {group}")
     editor = person(EDITOR, "Prueba Edición", EDITION_EDITORS)
@@ -308,6 +335,8 @@ if bulletin is not None:
         lambda: model_in_use() == threaded(E2B["model"]),
         f"«IA» on {E2B['model']}, in place of {lost},",
     )
+    # E2B took the lost Model's place: its first answer, then the load.
+    until(lambda: loaded(2), f"{E2B['model']}, in the engine's memory,")
     status, notices = ia.ocs(
         MANAGER, manager, "GET", "/apps/notifications/api/v2/notifications"
     )

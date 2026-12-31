@@ -6,7 +6,7 @@
 # 6. The Suite AI serves a Model of the release's list, fitted to each server
 
 Accepted, 2026-12-12 (spec #228, ticket #235). Amended 2026-12-26 (spec APS-Conecta/ia#208, ticket #375) and
-2026-12-31 (spec APS-Conecta/ia#309, ticket #773). Supersedes [ADR 0001](0001-the-suite-ai-runs-ollama-in-the-suite-with-one-pinned-model.md) and
+2026-12-31 (spec APS-Conecta/ia#309, tickets #773 and #774). Supersedes [ADR 0001](0001-the-suite-ai-runs-ollama-in-the-suite-with-one-pinned-model.md) and
 [ADR 0002](0002-the-suite-ai-s-model-is-gemma4-e2b.md); amends [ADR 0005](0005-our-apps-reach-the-model-only-through-nextclouds-ai-layer.md).
 
 ## Context
@@ -66,6 +66,13 @@ ruling of 2026-11-10, ADR 0002): the list is built from each Model's published r
   Until then the engine stays under its cap, and Ollama unloads one of the two when a load runs out of memory, so
   answers can be slower and a question may be searched by words alone. At a boot that finds no usable GPU, `fit-model`
   applies the same rule at once.
+- The Model in use stays loaded, on every server, with or without a card, so a question does not wait for that. The
+  engine lets go of no model by itself (`OLLAMA_KEEP_ALIVE`), and every run of the Suite app's step loads the Model in
+  use, as its questions ask for it. The step runs each time Nextcloud's container starts, by the engine's definition
+  (`nextcloud_exec_commands`): with the server, and after each backup and update, when AIO makes both containers again.
+  A load that fails stops no start: Nextcloud's cron runs the step again from ten minutes later on, as it does when the
+  engine does not answer. An engine that starts alone, as after a crash, loads the Model with its next question.
+- A Model that is deleted is let go of first, for the engine keeps a deleted one loaded.
 - The disk check (`aps/provisionador/disks.py`) adds the chosen Model's download, the embedding model's where it may run
   and the engine images to the program floor, so the install does not fail halfway for lack of space.
 - On a dedicated GPU a Model also fits when its need fits in the GPU's memory, on a server that reaches «IA»'s minimum
@@ -86,8 +93,8 @@ ruling of 2026-11-10, ADR 0002): the list is built from each Model's published r
   Provisionador's `fit-model`, which hands the server as it is to the Suite app's step, and that step applies its rule to
   the Model in use (#516). E2B takes the place of one that
   only the card could hold once it is there and answers, trying again until there is internet to download it, and the
-  administrators get one notification. The old Model stays in Ollama until the step's next run, so a run that already
-  asked it gets its answer. A card that comes back changes nothing.
+  administrators get one notification. The old Model stays in Ollama until the step runs again, twenty
+  minutes later or more, so a run that already asked it gets its answer. A card that comes back changes nothing.
 - Qwen 3.5 9B and Gemma 4 12B are listed for GPU servers with no automated check (the owner's ruling).
 
 ## Considered Options
