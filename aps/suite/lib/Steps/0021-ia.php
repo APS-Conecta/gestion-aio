@@ -18,6 +18,8 @@ return static function (Settings $settings): bool {
 	if ($settings->answer('ia', '') === '' || !$settings->appEnabled(LocalAi::CONNECTOR) || !$settings->appEnabled('ia')) {
 		return false;
 	}
+	// First, so nobody else uses «IA» while the engine starts or a Model downloads.
+	Server::get(LocalAi::class)->startingLists();
 	if ($settings->inMaintenance()) {
 		Server::get(IJobList::class)->add(SetUpIa::class);
 	} else {

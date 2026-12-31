@@ -31,6 +31,11 @@ CHOICE = {
     "escriba_teams": [TEAM],
     "escriba_managers": ["role-director-cesfam"],
 }
+# The starting lists of APS-Conecta/ia#309: who uses «IA» beside the administrators, and the folders it does not read.
+STARTING_LISTS = {
+    "ia_groups": ["cat-jefaturas", "role-secretario-direccion"],
+    "protected_folders": ["Unidades/Dirección", "Unidades/Subdirección"],
+}
 
 
 class Ollama:
@@ -151,6 +156,13 @@ class LocalAiSeam(test_seam.Seam):
     def ia(self, key):
         return json.loads(self.occ("config:list"))["apps"][IA].get(key)
 
+    def starting_lists(self):
+        return {key: self.ia(key) for key in STARTING_LISTS}
+
+    def the_centre_sets(self, **lists):
+        for key, value in lists.items():
+            self.occ("config:app:set", IA, key, "--type=array", f"--value={json.dumps(value)}")  # fmt: skip
+
     def connector(self, key="default_completion_model_id"):
         return self.occ("config:app:get", CONNECTOR, key, check=False).strip()
 
@@ -227,6 +239,7 @@ class LocalAiSeam(test_seam.Seam):
             "embeddings_device": "cpu",
             "escriba_teams": [TEAM],
             "escriba_managers": ["role-director-cesfam"],
+            **STARTING_LISTS,
         }.items():
             with self.subTest(key):
                 self.assertEqual(value, self.ia(key))
@@ -256,6 +269,40 @@ class LocalAiSeam(test_seam.Seam):
         self.occ("app:disable", IA)
         self.assertEqual("", self.steps())
         self.assertEqual("", self.connector())
+        self.assertEqual(dict.fromkeys(STARTING_LISTS), self.starting_lists())
+
+    def test_an_update_brings_the_starting_lists_before_the_engine_runs(self):
+        """No wizard runs at night: the choice is the one v1.6.0 handed over, which names neither list, and nobody else
+        uses «IA» while its engine starts."""
+        self.installed()
+        for key in STARTING_LISTS:
+            self.occ("config:app:delete", IA, key)
+        self.release()
+        self.assertTrue(self.waiting())
+        self.assertEqual(STARTING_LISTS, self.starting_lists())
+
+    def test_the_starting_lists_are_written_once(self):
+        """What the centre leaves in them stays, an empty list too: in a second run, in an update and once «IA» was
+        turned off and on again."""
+        for lists in (
+            {"ia_groups": ["all-staff"], "protected_folders": ["Unidades/SOME"]},
+            {"ia_groups": [], "protected_folders": []},
+        ):
+            with self.subTest(lists):
+                self.setUp()
+                self.installed()
+                self.the_centre_sets(**lists)
+                self.assertEqual("", self.an_update())
+                self.assertEqual(lists, self.starting_lists())
+                self.release()
+                self.run_waiting()
+                self.assertEqual(lists, self.starting_lists())
+                self.occ("config:app:set", APP, "ia", "--value=")
+                self.occ("app:disable", IA)
+                self.assertEqual("", self.run_step())
+                self.occ("app:enable", IA)
+                self.assertEqual("", self.an_update())
+                self.assertEqual(lists, self.starting_lists())
 
     def test_an_update_keeps_the_model_an_administrator_chose(self):
         """Also once the Model list holds it no more, and «IA» is told so."""
