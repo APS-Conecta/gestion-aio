@@ -3,7 +3,7 @@
 """Chile's streets and places for every centre's place search (docs/adr/0011-*). It prepares the database from the dump
 GraphHopper publishes for Photon, starts the image on it as a server does, runs known searches, and publishes it in a
 registry under one name, which always means the newest. The database is the image's /data, one layer; its digest is its
-checksum. When the dump is the one already published it does nothing. When anything is wrong it fails and publishes
+checksum, and the name of its folder in a centre's volume (places.py). When the dump is the one already published it does nothing. When anything is wrong it fails and publishes
 nothing, so the name keeps its earlier content. Only the dump's address and the registry are asked.
 
 Usage: PLACES_IMAGE=<image reference> python3 -I aps/images/places/data.py <name> <the dump's address>
@@ -144,7 +144,7 @@ def main(name, address):
             ROWS: rows,
         }
         docker("stop", "--time", "60", server.container)
-        docker("cp", f"{server.container}:/data", folder)
+        docker("cp", f"{server.container}:/data/prepared/data", folder)
         docker(
             *("build", "--platform", "linux/amd64", "--provenance=false"),
             *(w for key, said in labels.items() for w in ("--label", f"{key}={said}")),

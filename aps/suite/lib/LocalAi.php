@@ -60,6 +60,24 @@ class LocalAi {
 		}
 	}
 
+	/**
+	 * The «IA» contract's starting lists, each written once: one that exists is the centre's, an empty one too. They come
+	 * with the Suite app and not in the choice, which an update at night leaves as the older install handed it over.
+	 */
+	public function startingLists(): void {
+		$folders = json_decode((string)file_get_contents(__DIR__ . '/folders.json'), true, 512, JSON_THROW_ON_ERROR)['fixed'];
+		$lists = [
+			'ia_groups' => [Intranet::JEFATURAS, 'role-secretario-direccion'],
+			// The fixed private unidades' folders, as teams.py's PRIVATE takes them.
+			'protected_folders' => array_values(preg_grep('#^Unidades/#', array_keys($folders))),
+		];
+		foreach ($lists as $key => $value) {
+			if (!$this->config->hasKey('ia', $key)) {
+				$this->config->setValueArray('ia', $key, $value);
+			}
+		}
+	}
+
 	/** @throws \Throwable when the engine does not answer or a Model does not come: the one in use stays */
 	public function setUp(Settings $settings): void {
 		$this->server = json_decode($settings->answer('ia', ''), true, 8, JSON_THROW_ON_ERROR);
@@ -150,7 +168,7 @@ class LocalAi {
 		return $model;
 	}
 
-	/** The «IA» contract's keys, but the backup time when AIO does not say it. */
+	/** The «IA» contract's keys that follow the server at every run, but the backup time when AIO does not say it. */
 	private function contract(string $model): void {
 		$cargos = array_filter(json_decode((string)file_get_contents(__DIR__ . '/groups.json'), true), fn (array $group): bool => isset($group['category']));
 		$held = $this->held();

@@ -1,0 +1,2 @@
+Administración: Con esta versión usan «IA» solo las jefaturas, la dirección, la subdirección, el Secretario/a de Dirección y los administradores. Puedes abrirla a otros grupos en «Quiénes usan «IA»», en la «Configuración» de «IA».
+Administración: «IA» deja fuera de sus búsquedas y boletines las carpetas de Dirección y Subdirección. La dirección o la subdirección pueden permitirlas en la «Configuración» de «IA».

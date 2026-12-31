@@ -380,7 +380,10 @@ place, once downloaded and answering, and the administrators get one notificatio
 nothing: an admin picks the Model again on «IA»'s page.
 
 **«IA» contract** (contrato de «IA»):
-what the Suite app's step (`0021-ia`) writes into «IA»'s app config at every run, for «IA»'s admin page and Off-hours runs:
+what the Suite app's step (`0021-ia`) writes into «IA»'s app config, for «IA»'s access rules, its admin page and Off-hours
+runs. It writes every key at each run but the two starting lists, `ia_groups` and `protected_folders`, which it writes
+once and before the rest, the first time it finds «IA» on without them: at the install, during the first update that
+brings them or when «IA» is turned on later. From then on they are the centre's, an empty list too.
 
 - `engine_url` (string): the engine's base address, `http://nextcloud-aio-ollama:11434/`; Ollama's API is under `api/`.
 - `reader_url` (string): the reader's base address, `http://nextcloud-aio-reader:8000/`.
@@ -403,6 +406,10 @@ what the Suite app's step (`0021-ia`) writes into «IA»'s app config at every r
   the connector still holds that tag.
 - `backup_time` (string): the time of AIO's nightly backup, `HH:MM` UTC, as AIO holds it: written at
   every run and each time an administrator moves the ventana nocturna.
+- `ia_groups` (array): the ids of the groups that use «IA» beside the administrators. It starts as `cat-jefaturas` and
+  `role-secretario-direccion`.
+- `protected_folders` (array): the mount points of the team folders «IA» does not read by itself. It starts as
+  `Unidades/Dirección` and `Unidades/Subdirección`.
 
 The connector's `default_completion_model_id` holds the Model in use: its tag, or its tag with `-aps`, the one the suite
 builds with this server's CPUs as its thread count.
