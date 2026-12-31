@@ -30,7 +30,7 @@ conformance gate enforces it.
 **Suite release**:
 One tested set, published as a version of this repo: our master container, our thin Nextcloud image (which carries our
 apps at pinned versions, the theme and the Suite app), Caddy, Borg, Speech and reader images, a small address
-container and the Entrance, all pinned by digest and signed at build, with the pins of Ollama's image and of every Model of its list. A
+container, the Entrance and the Place search, all pinned by digest and signed at build, with the pins of Ollama's image and of every Model of its list. A
 server takes it only through its channel. No release carries a per-app screenshot (#220): the acceptance run's checks
 attach their own screenshots as their evidence.
 
@@ -226,7 +226,8 @@ restores one.
 _Avoid_: backup, for only what is in `copias` is one.
 
 **Installed record** (registro de lo instalado):
-What the one command added to the server and whether Docker was there, for whoever removes the suite. It is
+What the one command added to the server, and the wizard for an NVIDIA card (ADR 0009), and whether Docker was there, for
+whoever removes the suite. It is
 `/var/lib/aps-conecta/installed`, which only root reads, with one `<name>=<state>` per line. `docker=added`: the one
 command installed Docker, from Docker's own packages; `docker=present`: Docker was there. `python3=added`,
 `openssl=added` and `qrencode=added` name each other command it added, and `<package>=added` each package that apt brought
@@ -358,9 +359,9 @@ published requirements — where it runs (CPU and GPU, or GPU only) and its conn
 Qwen 3.5 9B and Gemma 4 12B. Each release pins every Model by its tag and digest, and the pins gate asks Ollama's
 registry that every tag still serves its pin. «Revisar» offers the Models the fit rule allows — speech and the reader budgeted first,
 E2B and E4B alone on a CPU-only server, integrated graphics counting as one, and on a dedicated GPU also the larger ones
-its memory holds — each with its download size, and preselects E2B on every server: with a GPU, every other one says
-that APS Conecta has not tested it on a graphics card. It marks an AMD or Intel GPU «sin probar», and says what an
-NVIDIA one lacks when Docker does not reach it. The Operator can pick another fitting one, and the disk check counts the chosen Model's
+its memory holds — each with its download size, and preselects E4B where an NVIDIA card holds it and E2B elsewhere: with a
+GPU, every one but E2B, and but E4B on NVIDIA's, says that APS Conecta has not tested it on a graphics card. It
+marks an AMD or Intel GPU «sin probar», and says what an NVIDIA one lacks when Docker does not reach it. The Operator can pick another fitting one, and the disk check counts the chosen Model's
 download with the engine images. On a Restored server «Revisar» marks the copy's Model while this server can run it, and E2B
 otherwise; what the operator picks there takes its place. Once «Instalar» was pressed, «Revisar» marks the Model in use instead, wherever it was
 chosen, and shows it also when it is none of those.
@@ -370,8 +371,8 @@ the language model the admin chose from the Model list — on «IA»'s admin pag
 operator's pick on «Revisar», or the restored copy's; the preselected one while there is neither. The
 engine serves it under a tag the suite builds from the Model's pin on the server, with the CPUs the suite may run on as its
 thread count. An upgrade keeps the Model the connector holds while the server can run it, also once the Model
-list no longer carries it. Only when the server cannot, or the engine no longer holds one that left the list, does the
-preselected one take its place, which the administrators are told: the old Model answers until the new one is downloaded and
+list no longer carries it. Only when the server cannot, or the engine no longer holds one that left the list, does
+E2B take its place, which the administrators are told: the old Model answers until the new one is downloaded and
 answers, and is deleted then. One fitted to the GPU alone also gives way when Ollama does not use the GPU, or it does
 not answer: to the Model in use when the processor can run it, also one off the Model list, and otherwise to E2B. At each
 boot the server applies the same rule to the Model in use: when only a graphics card it lost could hold it, E2B takes its
@@ -399,7 +400,8 @@ brings them or when «IA» is turned on later. From then on they are the centre'
 - `gpu_vendor` (string): the vendor of the dedicated graphics card the engine is given, `nvidia`, `amd` or `intel`;
   empty with none, which integrated graphics and an NVIDIA card without its driver or its Container Toolkit count as.
   Whether Ollama uses the card is not in it.
-- `preselected_model` (string): the tag of the preselected Model, one of `models`.
+- `preselected_model` (string): the tag of the Model that takes the place of one the server cannot run, E2B: one of
+  `models`.
 - `off_list_model` (string): the tag of the Model in use when the Model list no longer carries it, which asks the admin
   for another; empty while it does. A switch on «IA»'s page leaves it until the next run: the notice stands only while
   the connector still holds that tag.
@@ -435,6 +437,14 @@ our own image (`aps/images/reader`) that turns one file into passages, each with
 supervisor, on the suite's network, and the parser, which alone opens the file and has no network. It keeps no file.
 «IA» runs them as our «reader» community container, with 1 GiB of memory between both, which the fit rule counts for
 every Model but the one in use.
+
+**Place search** (buscador de lugares):
+The container that finds streets, places and addresses of all of Chile while a person types, for Territorio (ADR 0011):
+Photon in our own image (`aps/images/places`), which each Suite release builds and pins by digest. It comes with every
+server and nobody chooses it. Only the suite's network reaches it, and it keeps no log of what is searched. It downloads
+its data by itself, about 630 MB, and renews them each week; until the first ones come it answers that it is not ready,
+which is no fault. The suite starts, updates and backs up without it, and each start tries it again. Its data are not in
+the backup. The Suite app gives Territorio its address once (`0023-place-search`).
 
 **Files disk** (disco de archivos):
 The disk the staff's files live on, chosen on «Almacenamiento» until «Instalar»: by default the one with the most free

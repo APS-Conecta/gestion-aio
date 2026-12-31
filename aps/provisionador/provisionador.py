@@ -36,6 +36,7 @@ from urllib.parse import parse_qs
 import apps
 import copies
 import disks
+import nvidia
 import page
 import ports
 import recovery
@@ -267,6 +268,7 @@ class Provisionador(page.Page):
         # held while the wizard looks at copies or restores one
         self.copies_lock = threading.Lock()
         self.worker = None  # the install running in the background, if any
+        self.card_worker = None  # what an NVIDIA card lacks, while it is installed
 
     def server(self, address=None):
         """Bind the wizard and go on with what an earlier run of it left."""
@@ -289,6 +291,8 @@ class Provisionador(page.Page):
                     if step["status"] == "running"
                 }
             )
+        if nvidia.left_by_a_restart(self.state.read().get("nvidia", {})):
+            self.run_card(nvidia.RESUMED)
         return httpd
 
     def name(self, code):
@@ -347,17 +351,21 @@ class Provisionador(page.Page):
         """«IA» as «Revisar» shows it: whether it is on, the GPU the suite port found, whether this server reaches
         «IA»'s minimum and, when it does not, why — the row cannot be turned on — and, on a server that does reach
         it, whether the Speech model will run and why, all before «Instalar» — and the Models the fit rule allows,
-        each with its name and download size and, with a GPU, every one but E2B with the note that it is untested on
-        one, and the Model in use when it is none of them, with no download size:
-        the one `marked` answers is marked, so the Operator can pick another fitting one."""
+        each with its name and download size and, with a GPU, the note that it is untested on one (E2B has none, nor
+        E4B on NVIDIA's), and the Model in use when it is none of them, with no download size: the one `marked`
+        answers is marked, so the Operator can pick another fitting one."""
         hardware = self.suite.hardware()
         gpu = self.suite.gpu()
         shown = {
             "chosen": bool(state.get("ai")),
             "gpu": local_ai.FOUND[local_ai.vendor(gpu)],
             "fits": local_ai.fits(hardware),
+            "card": None,
         }
         if shown["fits"]:
+            shown["card"] = nvidia.shown(
+                state.get("nvidia", {}), gpu, begun="install" in state
+            )
             wanted = local_ai.speech_on(hardware["memory_gib"])
             shown["speech"] = {
                 "on": wanted,
@@ -377,7 +385,7 @@ class Provisionador(page.Page):
                     "download_gb": model["download_gb"],
                     "picked": model["model"] == marked,
                 }
-                | ({"note": local_ai.UNTESTED} if gpu and model != local_ai.E2B else {})
+                | ({"note": local_ai.UNTESTED} if local_ai.untested(gpu, model) else {})
                 for model in local_ai.fitting(
                     hardware, gpu, used=self.used(state, marked)
                 )
@@ -1031,6 +1039,8 @@ class Provisionador(page.Page):
                 return 409, {
                     "error": PEOPLE_WRONG if plan(state)["errors"] else NO_PEOPLE
                 }
+            if state.get("nvidia", {}).get("status") == "installing":
+                return 409, {"error": nvidia.BUSY}
             first = not state.get("install")
             if first:
                 found = disks.shown(
@@ -1060,6 +1070,46 @@ class Provisionador(page.Page):
                         s["install"]["repick"] = True
                 self.run_install()
         return 202, {"install": self.progress(*self.snapshot())}
+
+    def post_nvidia(self, query, body):
+        """POST /api/nvidia {}, what a person accepts on «Revisar», before «Instalar»: what the NVIDIA card lacks is
+        installed in the background, and GET /api/state tells how it goes. Refused, with nothing changed, where
+        «Revisar» makes no offer."""
+        with self.install_lock:
+            _, state = self.snapshot()
+            if not state.get("address"):
+                return 409, {"error": NO_ADDRESS}
+            card = state.get("nvidia", {})
+            offered = local_ai.fits(self.suite.hardware()) and nvidia.shown(
+                card, self.suite.gpu(), begun="install" in state
+            )
+            if not offered or not offered["offer"]:
+                return 409, {
+                    "error": offered["text"] if offered else nvidia.NOT_OFFERED
+                }
+            with self.state.change() as s:
+                # what an earlier try could not take back is this one's to take back
+                s["nvidia"] = {
+                    "status": "installing",
+                    "log": card.get("log", []),
+                    "added": card.get("added", {}),
+                    "ran": card.get("ran", []),
+                }
+            self.run_card(nvidia.BEGUN)
+        return 202, {}
+
+    def run_card(self, line):
+        """Installs what the NVIDIA card lacks, or goes on with it, in the background. Its lines are the install's once
+        there is one."""
+
+        def say(text):
+            with self.state.change() as s:
+                runner.add_line(s.get("install") or s["nvidia"], text)
+
+        say(line)
+        going = nvidia.Installation(self.state, say).go
+        self.card_worker = threading.Thread(target=going, daemon=True)
+        self.card_worker.start()
 
     def post_ai(self, query, body):
         """POST /api/ai {"on": true|false} and/or {"model": tag}, «IA» on «Revisar», off by default: the choice
@@ -1100,6 +1150,8 @@ class Provisionador(page.Page):
                     s["ai"] = on
                 if "model" in body:
                     s["model"] = model
+                elif changed:
+                    s["model"] = marked  # what «Revisar» marks while the install runs
                 if changed:
                     # «IA» makes its accounts, so their group follows it, and «Inicio» shows it.
                     runner.reopen(
@@ -1160,6 +1212,7 @@ class Provisionador(page.Page):
         ("POST", "/api/retire"): post_retire,
         ("POST", "/api/install"): post_install,
         ("POST", "/api/ai"): post_ai,
+        ("POST", "/api/nvidia"): post_nvidia,
         ("POST", "/api/sheet"): post_sheet,
         ("POST", "/api/close"): post_close,
     }

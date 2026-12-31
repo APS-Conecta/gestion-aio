@@ -35,6 +35,7 @@ SUITE = (
     "nextcloud-aio-caddy",
     "nextcloud-aio-address",
     "nextcloud-aio-entrance",
+    "nextcloud-aio-places",
     "nextcloud-aio-ollama",
     "nextcloud-aio-speech",
     "nextcloud-aio-reader",
@@ -109,6 +110,7 @@ SUITE_VOLUMES = (
     "nextcloud_aio_nextcloud",
     "nextcloud_aio_ollama",
     "nextcloud_aio_onlyoffice",
+    "nextcloud_aio_places",
     "nextcloud_aio_reader",
     "nextcloud_aio_redis",
     "nextcloud_aio_talk_recording",
@@ -167,6 +169,7 @@ IMAGES = (
     "ghcr.io/aps-conecta/gestion-entrance",
     "ghcr.io/aps-conecta/gestion-mastercontainer",
     "ghcr.io/aps-conecta/gestion-nextcloud",
+    "ghcr.io/aps-conecta/gestion-places",
     "ghcr.io/aps-conecta/gestion-reader",
     "ghcr.io/aps-conecta/gestion-speech",
     "ghcr.io/nextcloud-releases/aio-apache",
@@ -237,5 +240,20 @@ APT = Path("/etc/apt")
 DOCKER_SOURCE = APT / "sources.list.d/docker.sources"
 DOCKER_KEY = APT / "keyrings/docker.asc"
 DOCKER_GROUP = "docker"
+DOCKER_SETTINGS = DOCKER_FOLDERS[1] / "daemon.json"
+
+# What the wizard added for an NVIDIA card and is no package (provisionador/nvidia.py), by its line in the Installed record:
+# the files, a list before the key that it names, and the runtime in Docker's settings, which stays while a toolkit that
+# the record names does.
+CARD_FILES = {
+    "nvidia-components": (APT / "sources.list.d/aps-nvidia-driver.sources",),
+    "nvidia-source": (
+        APT / "sources.list.d/aps-nvidia-toolkit.sources",
+        APT / "preferences.d/aps-nvidia-toolkit",
+        APT / "keyrings/aps-nvidia-toolkit.asc",
+    ),
+}
+CARD_RUNTIME = "nvidia-runtime"
+CARD_TOOLKIT = "nvidia-container-toolkit"
 # The folders of what is kept, which go only once they are empty.
 EMPTIED = (Path(BACKUP_FOLDER), Path(suite.MOUNTS))

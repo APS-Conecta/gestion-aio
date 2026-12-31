@@ -904,6 +904,9 @@ async function revisar() {
 		if (state.ai.speech) {
 			ai.append(element('p', state.ai.speech.reason))
 		} // whether the Speech model will run, and why, before «Instalar»
+		if (state.ai.card) {
+			ai.append(cardOffer(state.ai.card))
+		} // what an NVIDIA card lacks, before «Instalar»
 		$('ai').replaceChildren(ai)
 		follow(state, false)
 		const storage = await api('GET', '/api/storage')
@@ -929,8 +932,54 @@ function choice(app) {
 	return node
 }
 
+// What the server's NVIDIA card lacks, and the button that installs it; whoever does not press it changes nothing.
+/**
+ *
+ * @param card
+ */
+function cardOffer(card) {
+	const node = element('div', '')
+	node.id = 'card'
+	node.setAttribute('role', 'status')
+	node.append(element('p', card.text))
+	if (card.offer) {
+		const button = Object.assign(element('button', 'Instalar lo que falta'), { type: 'button' })
+		button.addEventListener('click', async () => {
+			button.disabled = true
+			try {
+				await api('POST', '/api/nvidia', {})
+				await revisar()
+			} catch (e) {
+				button.disabled = false
+				status('install-status', e.message, true)
+			}
+		})
+		node.append(button)
+	}
+	return node
+}
+
+// The page follows the card's installation until it ends, and then draws «IA» again: its Models may have changed.
+/**
+ *
+ */
+function followCard() {
+	clearTimeout(polling)
+	polling = setTimeout(async () => {
+		const state = await api('GET', '/api/state').catch(() => null)
+		if ($('revisar').hidden) {
+			return
+		} // the person went to another step
+		if (state && state.ai.card?.status !== 'installing') {
+			revisar()
+		} else {
+			followCard()
+		}
+	}, 3000)
+}
+
 // «IA»'s Models: the ones the fit rule allows this server, each with its download size and, on a server with a graphics
-// card, the note that it is untested on one (E2B has none), the picked one's radio
+// card, the note that it is untested on one (E2B has none, nor E4B on NVIDIA's), the picked one's radio
 // checked — the Model in use, which also has a row when it is none of those, or before «Instalar» the operator's pick, a
 // restored copy's or the preselected one — and choosing another one changes it.
 /**
@@ -1018,6 +1067,11 @@ function follow(state, jump = true) {
 	} // a Model can be picked while the row is on and the install waits
 	$('steps').replaceChildren(...(install?.steps || []).map((step) => item(step.name, step.status, STEP_STATES[step.status], step.reason)))
 	$('progress').replaceChildren(...(install?.containers || []).map((c) => item(c.name, c.state, STATES[c.state])))
+	const preparing = state.ai.card?.status === 'installing'
+	$('install').disabled = preparing
+	if (preparing) {
+		followCard()
+	}
 	if (!install) {
 		status('install-status', '')
 	} else if (install.status === 'failed') {

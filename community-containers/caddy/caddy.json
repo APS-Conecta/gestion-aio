@@ -10,7 +10,8 @@
             "restart": "unless-stopped",
             "depends_on": [
                 "nextcloud-aio-address",
-                "nextcloud-aio-entrance"
+                "nextcloud-aio-entrance",
+                "nextcloud-aio-places"
             ],
             "environment": [
                 "TZ=%TIMEZONE%",
@@ -104,6 +105,23 @@
                     "writeable": true
                 }
             ]
+        },
+        {
+            "container_name": "nextcloud-aio-places",
+            "display_name": "Buscador de lugares",
+            "image": "ghcr.io/aps-conecta/gestion-places",
+            "image_tag": "%AIO_CHANNEL%",
+            "internal_port": "2322",
+            "restart": "unless-stopped",
+            "volumes": [
+                {
+                    "source": "nextcloud_aio_places",
+                    "destination": "/data",
+                    "writeable": true
+                }
+            ],
+            "read_only": true,
+            "memory_limit": "671088640"
         }
     ]
 }

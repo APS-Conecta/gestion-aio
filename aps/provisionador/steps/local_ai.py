@@ -17,8 +17,8 @@ container, an LXD box among them, reads its own limit and not its host's — lea
 Speech model's cap when the memory rule runs it, on a server that reaches the minimum server, 12 GiB of memory on
 x86_64 with AVX2, which the step refuses below naming the minimum. The Model is one of the release's Model list in
 model.json, fitted to this server: the operator's pick of the ones «Revisar» offers — the fit rule's, which budgets
-speech first — or the preselected one, E2B on every server; one that only a GPU runs gives way when Ollama
-does not use the GPU. It is pulled by its tag and kept only at its pinned digest.
+speech first — or the preselected one, E4B where an NVIDIA card holds it and E2B elsewhere; one that only a GPU runs
+gives way when Ollama does not use the GPU. It is pulled by its tag and kept only at its pinned digest.
 
 What Nextcloud holds is the Suite app's own step, 0021-ia (aps/suite/lib/LocalAi.php): the settings of Nextcloud's
 OpenAI-compatible connector (integration_openai, a store app outside the pin file, which the suite app installs
@@ -101,9 +101,8 @@ def entry(tag):
     return next((model for model in MODELS if model["model"] == tag), None)
 
 
-E2B = entry(
-    "gemma4:e2b"
-)  # the smallest, whose answers arrive in time on a CPU: «Revisar» preselects it on every server
+E2B = entry("gemma4:e2b")  # the smallest, whose answers arrive in time on a CPU
+E4B = entry("gemma4:e4b")  # the recommended one, right more often than E2B (ADR 0006)
 CONNECTOR = {
     "id": APP,
     "name": "Conector de la IA",
@@ -152,7 +151,7 @@ FOUND = {
     None: "El servidor no tiene ninguna GPU que «IA» pueda usar: usará el procesador y responderá más lento.",
 }
 
-# What «Revisar» says of each Model but E2B on a server with a card, until a real card has run it (#538).
+# What «Revisar» says of a Model on a server with a card, until a real one has run it (`untested`, #538).
 UNTESTED = "APS Conecta no lo ha probado en una tarjeta gráfica."
 
 TOO_SMALL = (
@@ -391,12 +390,27 @@ def fitting(hardware, gpu, used=None):
     ]
 
 
+def preselected(hardware, gpu):
+    """The Model «IA» installs when nobody picked one: E4B where an NVIDIA card that the engine is given holds it, on a
+    server that reaches the minimum; E2B otherwise."""
+    on_card = vendor(gpu) == "nvidia" and gpu_holds(gpu, E4B["memory_gib"])
+    return E4B if on_card and fits(hardware) else E2B
+
+
+def untested(gpu, model):
+    """Whether «Revisar» says of the Model that no real card has run it: not of E2B on any card, nor of E4B on an NVIDIA
+    one, which has."""
+    tested = (E2B, E4B) if vendor(gpu) in ("nvidia", "nvidia-unready") else (E2B,)
+    return gpu is not None and model not in tested
+
+
 def chosen(hardware, gpu, pick, used=None):
     """The Model picked — by its tag: the operator's on «Revisar», or the one the connector holds — while the fit rule
-    still allows it; E2B, the preselected one, otherwise."""
+    still allows it; the preselected one otherwise, or E2B with one in use, `used`, for the Suite app's step has E2B
+    take its place."""
     return next(
         (model for model in fitting(hardware, gpu, used) if model["model"] == pick),
-        E2B,
+        E2B if used else preselected(hardware, gpu),
     )
 
 
@@ -618,7 +632,7 @@ def check(context):
 
 
 def fit_model(suite):
-    """The server as this boot finds it, handed to the Suite app's step, which has the preselected Model take the place
+    """The server as this boot finds it, handed to the Suite app's step, which has E2B take the place
     of one that only a card the server lost could hold. Nothing changes with «IA» off. An Unreachable leaves the Model in
     use, for the caller to try again."""
     if ollama(suite) is None or not apps.enabled(suite) >= {APP, IA}:

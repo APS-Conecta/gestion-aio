@@ -6,7 +6,7 @@
 # 6. The Suite AI serves a Model of the release's list, fitted to each server
 
 Accepted, 2026-12-12 (spec #228, ticket #235). Amended 2026-12-26 (spec APS-Conecta/ia#208, ticket #375) and
-2026-12-31 (spec APS-Conecta/ia#309, tickets #773 and #774). Supersedes [ADR 0001](0001-the-suite-ai-runs-ollama-in-the-suite-with-one-pinned-model.md) and
+2026-12-31 (spec APS-Conecta/ia#309, tickets #772, #773, #774 and #775). Supersedes [ADR 0001](0001-the-suite-ai-runs-ollama-in-the-suite-with-one-pinned-model.md) and
 [ADR 0002](0002-the-suite-ai-s-model-is-gemma4-e2b.md); amends [ADR 0005](0005-our-apps-reach-the-model-only-through-nextclouds-ai-layer.md).
 
 ## Context
@@ -25,16 +25,21 @@ ruling of 2026-11-10, ADR 0002): the list is built from each Model's published r
   thinking off. All four are Apache-2.0. The single-Model pin is gone.
 - The pins gate (`aps/gates/pins.py`) checks every Model on the list against Ollama's registry: a tag that moved off its
   pinned digest, or that the registry no longer serves, fails the gate naming the Model, before a release ships.
-- «Revisar» lists the Models the fit rule allows, each with its download size, and preselects E2B on every
-  server: with a GPU every other one says that APS Conecta has not tested it on one (the owner's ruling of 2026-12-25,
-  #538). E2B, E4B and Qwen 3.5 4B, which is not on the list, have run on a real card, by hand, on 2026-12-30 and 31. The Operator can pick another fitting one; the step pulls the chosen Model, checks its digest and writes its connector settings. Once «Instalar»
+- «Revisar» lists the Models the fit rule allows, each with its download size, and preselects E4B where an NVIDIA card
+  holds it by that rule, as one of 8 GB or more does, and E2B elsewhere (#772). The owner decided it because E4B is right more
+  often: on 24 questions about made-up actas, each with 20 passages, on a real card of 16 GB on 2026-12-30, two graders
+  found E4B right in 16 with no false claim, and E2B right in 8 with 4. On a card of another brand it stays E2B until one
+  has been tried. With a GPU, every Model but E2B, and but E4B on NVIDIA's, says that APS Conecta has not tested it on
+  one (the owner's ruling of 2026-12-25, #538). E2B, E4B and Qwen 3.5 4B, which is not on the
+  list, have run on a real card, by hand, on 2026-12-30 and 31. The Operator can pick another fitting one; the step pulls
+  the chosen Model, checks its digest and writes its connector settings. Once «Instalar»
   was pressed it marks the Model in use instead, also one the list no longer carries, so a pick is always a change
   (#515). On a restored server, before «Instalar», it marks the copy's Model while this server can run it, E2B
-  otherwise, and another pick made there is the one the step writes (#570).
+  otherwise, with a card too, and another pick made there is the one the step writes (#570).
 - An upgrade never changes the Model in use, also once the list no longer carries it: it keeps answering and «IA» asks
   the admins for another (the owner's ruling of 2026-12-24, #239). Off the list, its need is the size the engine holds,
   rounded up to GiB, which for the listed ones gives the need the list states. Only when the server cannot run it, or
-  the engine no longer holds one that left the list, does the preselected Model take its place, and the old one is
+  the engine no longer holds one that left the list, does E2B take its place, and the old one is
   deleted once the new one answers.
 - The fit rule budgets speech first: speech runs on servers with 14 GiB or more, under its own cap, and a Model fits
   when the suite's floor, that cap, the reader's (ADR 0008) and the Model's need fit in the server's memory. The
@@ -49,8 +54,9 @@ ruling of 2026-11-10, ADR 0002): the list is built from each Model's published r
   ones, for Ollama unloads one model there to load another that does not fit whole. What does not fit runs on the
   processor when the server's memory has room, where a Model that the card holds takes none. So with E4B a card of 8 GB
   holds the Model alone, one of 10 the embedding model too, and one of 16 all three. The figures are the published ones,
-  E4B 7 GiB, bge-m3 2 and speech its cap, 2: on a real card, on 2026-12-30, E4B and bge-m3 took 5.8 GB together, and
-  E4B was whole on a card held to 8 GB. A card whose memory cannot be read is not known to hold any. When Ollama does not
+  E4B 7 GiB, bge-m3 2 and speech its cap, 2: on a real card of 16 GB, on 2026-12-30,
+  `nvidia-smi` showed E4B taking 5.0 GiB, and E4B with bge-m3 5.8 GB. No card of 8 GB has run E4B yet: the first will be
+  the release's own card test (#771). A card whose memory cannot be read is not known to hold any. When Ollama does not
   use the card, speech may.
 - The «IA» contract says when the embedding model runs on the processor (`embeddings_device`, CONTEXT.md), for the
   engine would put it on the card. The Speech model's container is told by `SPEECH_DEVICE` (ADR 0004), which only the
@@ -87,8 +93,18 @@ ruling of 2026-11-10, ADR 0002): the list is built from each Model's published r
 - What a server really does is read, not assumed: the step loads the Model, asks Ollama how much of it is in the GPU's
   memory and says so in the log at «Listo». A GPU that Ollama cannot use never stops «IA»: a Model fitted to the GPU
   alone that Ollama leaves on the processor, or that does not answer, gives way to the Model in use when the processor
-  can run it, also off the list (#515), and otherwise to the one preselected there, and the log says why. «Revisar» marks AMD and
-  Intel «sin probar» until a real card has run it, and names an NVIDIA card that lacks its driver or its toolkit.
+  can run it, also off the list (#515), and otherwise to E2B, and the log says why. «Revisar» marks AMD and
+  Intel «sin probar» until a real card has run it.
+- Of an NVIDIA card that lacks its driver or its toolkit, «Revisar» says what is missing and, before «Instalar», offers
+  to install it (#775). Accepted, the wizard takes the driver from the system's repositories, in its server variant
+  without a desktop, and the toolkit from NVIDIA's, whose key comes with the release; where another driver holds the
+  card it asks for a restart of the server, and goes on after it. Refused or never answered, nothing changes, and
+  «Instalar» waits for no restart: «IA» uses the processor. A failure takes back what was added and the log says why.
+  With Secure Boot on it explains the steps and installs nothing. It makes no offer where the driver would be older than
+  550, the oldest the engine works with: Debian 12 and earlier. It comes before «Instalar» so that the Model is chosen
+  with the card in sight, for a Model in use never changes by itself. Docker restarts for it only when the driver
+  answers without a restart of the server; the offer names the other programs' containers that stop meanwhile, and those
+  that ran run after it.
 - A server that loses its card does not wait for an upgrade: at each boot the unit `aps-model.service` runs the installed
   Provisionador's `fit-model`, which hands the server as it is to the Suite app's step, and that step applies its rule to
   the Model in use (#516). E2B takes the place of one that
@@ -117,4 +133,4 @@ ruling of 2026-11-10, ADR 0002): the list is built from each Model's published r
 - Adding a Model costs no benchmark run: its published requirements land in the list, the pins gate watches its tag,
   and the fit rule offers it wherever the server holds it.
 - The wizard's disk check, its speech rule and the engine's memory cap now answer the Model list's needs, so a server
-  that reaches «IA»'s minimum always leaves the preselected Model its room in its own memory.
+  that reaches «IA»'s minimum always leaves E2B its room in its own memory.

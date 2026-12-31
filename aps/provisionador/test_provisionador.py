@@ -1020,10 +1020,10 @@ MODELS = [
 )  # the embedding model, which «Revisar» never offers
 PIN = next(
     model for model in MODELS if model["model"] == "gemma4:e2b"
-)  # the Model «Revisar» preselects on every server, the list's first entry
+)  # the Model «Revisar» preselects where no NVIDIA card holds E4B, the list's first entry
 E4B = next(
     model for model in MODELS if model["model"] == "gemma4:e4b"
-)  # the bigger Model a CPU server may hold
+)  # the bigger Model a CPU server may hold, preselected where an NVIDIA card holds it
 READER = "nextcloud-aio-reader"  # «IA»'s reader, and its parser, as community-containers/reader names them
 READER_PARSER = "nextcloud-aio-reader-parser"
 SPEECH = "nextcloud-aio-speech"  # «IA»'s Speech model container, as community-containers/speech names it
@@ -5261,7 +5261,7 @@ class LocalAI(InstallTest):
     «Revisar» offers: one choice installs every piece — our «ollama»
     community container with the GPU the suite port found, one request at a time under a memory cap derived from the
     server's memory, the chosen Model — of the release's list, the operator's pick of the ones the fit rule allows or
-    the preselected one, E2B — pulled at its pinned digest, Nextcloud's OpenAI-compatible connector pointed at it, tuned for long documents, and the app after it with the Cargo list in its app config, so the suite has a
+    the preselected one — pulled at its pinned digest, Nextcloud's OpenAI-compatible connector pointed at it, tuned for long documents, and the app after it with the Cargo list in its app config, so the suite has a
     text-generation provider. On a server with the Speech model's floor of memory, its «speech» community container
     runs beside Ollama's and the connector gains its speech address and model; below it, the step skips it and the
     install summary says why. Off, the containers stop, the connector and the app are disabled — the app keeps its
@@ -5373,32 +5373,35 @@ class LocalAI(InstallTest):
                 )
                 self.assertEqual([m for m in ai["models"] if "note" in m], [])
 
-    def test_revisar_offers_a_dedicated_gpu_the_models_its_memory_holds_as_untested_and_preselects_e2b(
+    def test_revisar_offers_a_dedicated_gpu_the_models_its_memory_holds_and_marks_e4b_on_an_nvidia_one(
         self,
     ):
         """NVIDIA's, AMD's or Intel's: beside the CPU's E2B and E4B, the larger Models whose need fits in the GPU's
-        memory are offered — each need at its edge — and E2B is preselected all the same: every other one says that
-        APS Conecta has not tested it on a card. A GPU too small for any Model gives the CPU's list, and so do one
-        whose memory cannot be read, which the suite port reports as 0, and none: integrated graphics, which it
-        reports as none."""
+        memory are offered, each need at its edge. E4B is preselected where NVIDIA's holds it, and E2B elsewhere. Every
+        other one says that APS Conecta has not tested it on a card, but for E4B on NVIDIA's. A GPU too small for any
+        Model gives the CPU's list, and so do one whose memory cannot be read, which the suite port reports as 0, and
+        none: integrated graphics, which it reports as none."""
         self.claim()
         cpu, qwen, both = (
             ["gemma4:e2b", "gemma4:e4b"],
             ["gemma4:e2b", "gemma4:e4b", "qwen3.5:9b"],
             ["gemma4:e2b", "gemma4:e4b", "qwen3.5:9b", "gemma4:12b"],
         )
-        for server, gpu_gib, offered in (
-            (32, None, cpu),
-            (32, 0, cpu),
-            (32, 4, cpu),
-            (32, 5, cpu),
-            (32, 6, cpu),
-            (32, 7, qwen),
-            (32, 8, both),
-            (32, 24, both),
+        e2b, e4b = cpu
+        for server, gpu_gib, offered, on_nvidia in (
+            (32, None, cpu, e2b),
+            (32, 0, cpu, e2b),
+            (32, 4, cpu, e2b),
+            (32, 5, cpu, e2b),
+            (32, 6, cpu, e2b),
+            (32, 7, qwen, e4b),
+            (32, 8, both, e4b),
+            (32, 12, both, e4b),
+            (32, 16, both, e4b),
+            (32, 24, both, e4b),
             # The server's own memory only has to hold the suite, and speech when it runs.
-            (local_ai.MINIMUM_SERVER_GIB, 24, both),
-            (local_ai.SPEECH_MEMORY_GIB, 7, qwen),
+            (local_ai.MINIMUM_SERVER_GIB, 24, both, e4b),
+            (local_ai.SPEECH_MEMORY_GIB, 7, qwen, e4b),
         ):
             for dedicated in (nvidia, amd, intel):
                 with self.subTest((server, gpu_gib, dedicated.__name__)):
@@ -5409,15 +5412,77 @@ class LocalAI(InstallTest):
                     models = self.browser.get("/api/state")[1]["ai"]["models"]
                     self.assertEqual([m["model"] for m in models], offered)
                     self.assertEqual(
-                        [m["model"] for m in models if m["picked"]], ["gemma4:e2b"]
+                        [m["model"] for m in models if m["picked"]],
+                        [on_nvidia if dedicated is nvidia else e2b],
                     )
+                    untested = offered[2 if dedicated is nvidia else 1 :]
                     self.assertEqual(
                         {m["model"]: m["note"] for m in models if "note" in m},
                         dict.fromkeys(
-                            offered[1:] if gpu_gib is not None else (),
+                            untested if gpu_gib is not None else (),
                             "APS Conecta no lo ha probado en una tarjeta gráfica.",
                         ),
                     )
+
+    def test_a_card_sold_as_8_gb_marks_e4b_by_what_its_driver_reports_and_one_of_6_gb_does_not(
+        self,
+    ):
+        """The driver's own figure is a little less than the card is sold with."""
+        self.claim()
+        self.suite.machine.update(memory_gib=16)
+        for mib, marked in (
+            (6144, PIN),
+            (7611, E4B),  # a Tesla P4, whose memory corrects its errors
+            (8188, E4B),
+            (8192, E4B),
+            (12282, E4B),
+            (24564, E4B),
+        ):
+            printed = subprocess.CompletedProcess([], 0, f"{mib}\n", "")
+            with self.subTest(mib):
+                with mock.patch.object(subprocess, "run", return_value=printed):
+                    self.suite.found_gpu = nvidia(suite.nvidia_memory_gib())
+                self.assertEqual(self.marked(), [marked["model"]])
+
+    def test_e4b_is_marked_once_an_nvidia_card_has_what_it_lacked_and_a_pick_wins(self):
+        self.claim()
+        self.suite.machine.update(memory_gib=16)
+        unready = {"vendor": "nvidia-unready", "memory_gib": 0}
+        for pick, marked in ((None, E4B), (PIN, PIN), (GPU_ONLY, GPU_ONLY)):
+            with self.subTest(pick):
+                self.suite.found_gpu = nvidia(8)
+                if pick:
+                    body = {"model": pick["model"]}
+                    self.assertEqual(
+                        self.browser.request("POST", "/api/ai", body)[0], 200
+                    )
+                self.suite.found_gpu = unready
+                self.assertEqual(self.marked(), [PIN["model"]])
+                self.suite.found_gpu = nvidia(8)
+                self.assertEqual(self.marked(), [marked["model"]])
+
+    def test_a_card_that_holds_e4b_never_changes_a_model_in_use(self):
+        """A server that ran E2B, which nobody picked, and has a card of 24 GB since: another run of the step, a boot and
+        «Revisar», while the step runs too, keep E2B."""
+        self.on(memory_gib=16)
+        self.suite.found_gpu = nvidia(24)
+        self.assertEqual(self.marked(), [PIN["model"]])
+        while_it_runs = []
+        run = local_ai.run
+
+        def watched(context):
+            while_it_runs.extend(self.marked())
+            return run(context)
+
+        with mock.patch.object(local_ai, "run", watched):
+            install = self.again()
+        self.assertEqual(while_it_runs, [PIN["model"]] * 2)
+        self.assertEqual(self.steps(install)["IA"], ("green", None))
+        self.assertEqual(self.given_way(install), [])
+        self.boot()
+        self.assertEqual(self.connector_model(), threaded(PIN["model"]))
+        self.assertEqual(self.marked(), [PIN["model"]])
+        self.assertNotIn(E4B["model"], self.suite.pulls)
 
     def test_the_summary_says_where_ollama_runs_the_model_and_no_answer_never_stops_ia(
         self,
@@ -5837,7 +5902,7 @@ class LocalAI(InstallTest):
                     for pick in (None, e2b, e4b, qwen, g12b, VECTORS["model"]):
                         self.assertEqual(
                             local_ai.chosen(hardware, gpu, pick)["model"],
-                            pick if pick in offered else e2b,
+                            pick if pick in offered else (e4b if card >= 7 else e2b),
                         )
                     in_use = local_ai.chosen(hardware, gpu, e4b, used=e4b)["model"]
                     stays = e4b in offered or memory_gib in (13, 15)
@@ -5959,14 +6024,14 @@ class LocalAI(InstallTest):
 
     def test_the_disk_check_counts_the_embedding_model_where_it_may_run(self):
         """The same disk holds the files at 15 GiB of memory, without it, and not at 16, nor with a card that holds
-        both or that the engine may leave unused."""
+        both or that the engine may leave unused. A card that holds E4B has it downloaded in E2B's place."""
         self.suite.machine.update(memory_gib=15)
         self.claim()
         self.browser.request("POST", "/api/ai", {"on": True})
         room = self.ai_disk(15)
         self.assertEqual(self.ai_disk(16) - room, 12 * 10**8)
         self.assertEqual(self.ai_disk(32, nvidia(6)) - room, 12 * 10**8)
-        self.assertEqual(self.ai_disk(12, nvidia(7)) - room, 12 * 10**8)
+        self.assertEqual(self.ai_disk(12, nvidia(7)) - room, 32 * 10**8)
 
     def ai_disk(self, memory_gib, gpu=None):
         """The least free space, to 0.1 GB, with which the system disk may hold the files on such a server."""
@@ -6295,12 +6360,12 @@ class LocalAI(InstallTest):
         )
         running = {(c["id"], c["state"]) for c in self.suite.containers()}
         self.assertIn(("nextcloud-aio-ollama", "running"), running)
-        # A GPU server preselects E2B too: the pin pulled, then the model built from it with the CPUs the suite may
+        # An NVIDIA card that holds E4B has it preselected: the pin pulled, then the model built from it with the CPUs the suite may
         # run on as its thread count, which the connector points at.
-        self.assertEqual(self.suite.pulls, [PIN["model"], VECTORS["model"]])
-        self.assertEqual(self.suite.pulled[PIN["model"]], PIN["digest"])
-        self.assertIn(threaded(PIN["model"]), self.suite.pulled)
-        self.assertEqual(self.connector_model(), threaded(PIN["model"]))
+        self.assertEqual(self.suite.pulls, [E4B["model"], VECTORS["model"]])
+        self.assertEqual(self.suite.pulled[E4B["model"]], E4B["digest"])
+        self.assertIn(threaded(E4B["model"]), self.suite.pulled)
+        self.assertEqual(self.connector_model(), threaded(E4B["model"]))
         # «IA» installs after the connector, which the suite app's steps install, from the image's code.
         self.assertEqual(
             "Conector de la IA",
@@ -6312,7 +6377,7 @@ class LocalAI(InstallTest):
         )
         self.assertEqual(self.suite.apps[IA_APP]["enabled"], "yes")
         # The log the install closes «IA»'s part with names the Model and that speech runs.
-        self.assertIn(local_ai.READY.format(PIN["model"]), self.texts(install))
+        self.assertIn(local_ai.READY.format(E4B["model"]), self.texts(install))
         self.assertTrue(self.browser.get("/api/state")[1]["ai"]["chosen"])
 
     def test_a_limited_container_reads_its_own_limit_and_the_engine_budgets_from_it(
@@ -7881,7 +7946,7 @@ class RestoreOntoThisServer(RestoreTest):
     def test_a_disk_without_room_for_the_copy_is_refused_before_it_starts(self):
         data, system = self.suite.found_disks[1], self.suite.found_disks[0]
         files, program = disks.FLOORS["files"], disks.FLOORS["program"]
-        no_room = copies.NO_ROOM.format(300, 21)
+        no_room = copies.NO_ROOM.format(300, 24)
         data["free"] = self.SIZE + files - 1
         self.refused(no_room)
         data["free"], system["free"] = self.SIZE + files, program - 1
@@ -8207,10 +8272,11 @@ class RestoreOntoThisServer(RestoreTest):
             with self.subTest(own=own):
                 self.refused(copies.BEFORE_ENTRANCE)
 
-    def with_model(self, model, memory_gib):
-        """This server, with that memory, once it restored a copy whose suite ran «IA» with the Model."""
+    def with_model(self, model, memory_gib, card=None):
+        """This server, with that memory and card, once it restored a copy whose suite ran «IA» with the Model."""
         self.new_server()
         self.suite.machine.update(memory_gib=memory_gib)
+        self.suite.found_gpu = card
         self.suite.copied_containers = ["caddy", "ollama"]
         self.suite.apps |= {
             "aps_suite": {"teams": "[]"},
@@ -8222,16 +8288,19 @@ class RestoreOntoThisServer(RestoreTest):
         self.restored()
 
     def test_revisar_marks_the_copy_s_model_while_this_server_can_run_it(self):
-        """As the «IA» step keeps it: at 15 GiB E4B fits as the Model in use alone, and 14 GiB are too few."""
+        """As the «IA» step keeps it: at 15 GiB E4B fits as the Model in use alone, and 14 GiB are too few. A card
+        that holds E4B changes neither the copy's Model nor the one that takes its place."""
         e2b, e4b = PIN["model"], E4B["model"]
-        for held, memory_gib, marked in (
-            (e4b, 16, e4b),
-            (e4b, 15, e4b),
-            (e4b, 14, e2b),
-            ("otro:1b", 16, e2b),
+        for held, memory_gib, card, marked in (
+            (e4b, 16, None, e4b),
+            (e4b, 15, None, e4b),
+            (e4b, 14, None, e2b),
+            ("otro:1b", 16, None, e2b),
+            (e2b, 16, nvidia(24), e2b),
+            ("otro:1b", 16, nvidia(24), e2b),
         ):
-            with self.subTest(held=held, memory_gib=memory_gib):
-                self.with_model(held, memory_gib)
+            with self.subTest(held=held, memory_gib=memory_gib, card=card):
+                self.with_model(held, memory_gib, card)
                 self.assertEqual(self.marked(), [marked])
                 self.finish()
                 self.assertEqual(self.connector_model(), threaded(marked))

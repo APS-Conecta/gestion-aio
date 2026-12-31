@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: 2026 APS Conecta
 # SPDX-License-Identifier: AGPL-3.0-or-later
-# A test build, on a pull request from a group/ branch, a nightly run of main or a dispatch without a version: our eight images built from the release commit, the
+# A test build, on a pull request from a group/ branch, a nightly run of main or a dispatch without a version: our nine images built from the release commit, the
 # official images checked against upstream's v14.4.3 set, the bundle and the pre-release v0.0.0-ci.<run>; then the
 # bootstrap is run from that pre-release on fresh runners and in the clean-machine acceptance run, which then restores
 # a backup onto a new server in a run of its own, and in another a backup that an earlier build made (a test
@@ -8,7 +8,7 @@
 # server that has another program, in one more from an Ubuntu, where it then installs the suite again, and in one more
 # restores what the uninstall kept, the thin Caddy
 # image gets a staging certificate through the name service's CI deployment, and the Speech model and reader images
-# are checked through their HTTP APIs on amd64 and on arm64. A release, dispatched from main with a new version (gh workflow run aps-release.yml --ref main -f version=v1.0.0),
+# are checked through their HTTP APIs on amd64 and on arm64, and the place search's on amd64. A release, dispatched from main with a new version (gh workflow run aps-release.yml --ref main -f version=v1.0.0),
 # needs no other step. Its candidate, built the same way for production's name service and Let's Encrypt with no
 # staging root, is published as a pre-release kept from «Latest»; the same checks run on it, the acceptance run with
 # a real certificate for the production name of one of the register's hidden cut establishments (aps/deis/), and each
@@ -21,7 +21,7 @@
 # build passed. A night whose tree a build of the last seven days already passed on tests nothing and names that run; its
 # move-ci-passed job moves ci to that build. The Entrance's small machines (aps/acceptance/entrance) and the strict server
 # (acceptance-strict) run only when it changed: aps/gates/passed.py says it for each run. aps/gates/earlier.py says which build a release updates and which one's backup a test build restores. A candidate that did not pass is withdrawn with its tag.
-# Any other pull request runs the quick checks alone, the images' build and the Speech model and reader images': it publishes no
+# Any other pull request runs the quick checks alone, the images' build and the Speech model, reader and place search images': it publishes no
 # pre-release and takes no turn on the name service's CI deployment. Reviewed pull requests are tested as a group: a
 # branch group/<n> with the reviewed heads merged in order, one pull request for it and, once it is green, each member
 # merged in the same order and the group's pull request closed without merging.
@@ -83,6 +83,7 @@ env:
   ADDRESS: ghcr.io/aps-conecta/gestion-address
   ENTRANCE: ghcr.io/aps-conecta/gestion-entrance
   READER: ghcr.io/aps-conecta/gestion-reader
+  PLACES: ghcr.io/aps-conecta/gestion-places
 
 jobs:
   already-passed:
@@ -128,6 +129,7 @@ jobs:
       address: ${{ steps.address.outputs.pinned }}
       entrance: ${{ steps.entrance.outputs.pinned }}
       reader: ${{ steps.reader.outputs.pinned }}
+      places: ${{ steps.places.outputs.pinned }}
     steps:
       - name: Name the build (on a pull request, its commit is the merge preview); a release is a new version of main
         id: release
@@ -256,8 +258,16 @@ jobs:
           pinned="$(aps/release/build-image.sh "$READER" aps/images/reader/Dockerfile aps/images/reader "$TAG" "$COMMIT" \
             linux/amd64,linux/arm64)"
           echo "pinned=$pinned" >> "$GITHUB_OUTPUT"
+      - name: Build the place search's image
+        id: places
+        env:
+          TAG: ${{ steps.release.outputs.tag }}
+          COMMIT: ${{ steps.release.outputs.commit }}
+        run: |
+          pinned="$(aps/release/build-image.sh "$PLACES" aps/images/places/Dockerfile aps/images/places "$TAG" "$COMMIT")"
+          echo "pinned=$pinned" >> "$GITHUB_OUTPUT"
       - wait-all:
-      - name: Build the mastercontainer with our Nextcloud, Borg, Caddy, Speech model, reader, address and Entrance images pinned, and the brand on AIO's page
+      - name: Build the mastercontainer with our Nextcloud, Borg, Caddy, Speech model, reader, address, Entrance and place search images pinned, and the brand on AIO's page
         id: mastercontainer
         env:
           TAG: ${{ steps.release.outputs.tag }}
@@ -269,6 +279,7 @@ jobs:
           PINNED_ADDRESS: ${{ steps.address.outputs.pinned }}
           PINNED_ENTRANCE: ${{ steps.entrance.outputs.pinned }}
           PINNED_READER: ${{ steps.reader.outputs.pinned }}
+          PINNED_PLACES: ${{ steps.places.outputs.pinned }}
         run: |
           pin() { # <containers file> <image@digest>: the image's image_tag becomes its digest
             jq --arg image "${2%@*}" --arg digest "${2#*@}" \
@@ -282,6 +293,7 @@ jobs:
           pin community-containers/speech/speech.json "$PINNED_SPEECH"
           pin community-containers/caddy/caddy.json "$PINNED_ADDRESS"
           pin community-containers/caddy/caddy.json "$PINNED_ENTRANCE"
+          pin community-containers/caddy/caddy.json "$PINNED_PLACES"
           pin community-containers/reader/reader.json "$PINNED_READER"
           aps/release/brand.sh
           pinned="$(aps/release/build-image.sh "$MASTERCONTAINER" Containers/mastercontainer/Dockerfile . "$TAG" "$COMMIT")"
@@ -344,9 +356,10 @@ jobs:
           PINNED_BORGBACKUP: ${{ needs.images.outputs.borgbackup }}
           PINNED_ADDRESS: ${{ needs.images.outputs.address }}
           PINNED_ENTRANCE: ${{ needs.images.outputs.entrance }}
+          PINNED_PLACES: ${{ needs.images.outputs.places }}
         run: |
           aps/release/package.sh "$TAG" "$PINNED_MASTERCONTAINER" "$PINNED_NEXTCLOUD" "$PINNED_CADDY" "$PINNED_SPEECH" \
-            "$PINNED_READER" "$PINNED_BORGBACKUP" "$PINNED_ADDRESS" "$PINNED_ENTRANCE" dist
+            "$PINNED_READER" "$PINNED_BORGBACKUP" "$PINNED_ADDRESS" "$PINNED_ENTRANCE" "$PINNED_PLACES" dist
       - name: Publish the pre-release, kept from «Latest»
         env:
           GH_TOKEN: ${{ github.token }}
@@ -523,6 +536,32 @@ jobs:
           [ "$(docker image inspect --format '{{.Architecture}}' "$READER_IMAGE")" = "$ARCH" ]
       - name: Each format, a law, scans, what cannot be read, nothing left behind, no network, and what a page costs
         run: python3 -I aps/images/reader/test_reader.py
+
+  places:
+    name: The place search image on amd64, through its HTTP API
+    needs: images
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: read
+    env:
+      PLACES_IMAGE: ${{ needs.images.outputs.places }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: |
+            aps/images/places
+            aps/release
+          persist-credentials: false
+      - name: Pull the image the release pins
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          printf '%s' "$TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          aps/release/retry-refused.sh docker pull --quiet "$PLACES_IMAGE"
+      - name: A street, half a name, an address, no database, no log of a search, and no root
+        run: python3 -I aps/images/places/test_places.py
 
   entrance:
     name: The Entrance ${{ matrix.part == 'points' && 'behind firewalls, beside a VPN and under load' || 'as the installer tries it' }}, on ${{ matrix.system }}${{ needs.already-passed.outputs.entrance != 'true' && ' (it did not change, not tried)' || '' }}
@@ -819,7 +858,7 @@ jobs:
 
   publish:
     name: The candidate becomes the release «Latest» once every check passed, and the one command installs it
-    needs: [images, release, bootstrap, host-checks, speech, reader, entrance, graphics-card, acceptance, acceptance-strict, acceptance-uninstall, acceptance-upgrade]
+    needs: [images, release, bootstrap, host-checks, speech, reader, places, entrance, graphics-card, acceptance, acceptance-strict, acceptance-uninstall, acceptance-upgrade]
     if: inputs.version != ''
     runs-on: ubuntu-24.04
     permissions:
@@ -871,7 +910,7 @@ jobs:
 
   every-check:
     name: Every check of a test build passed
-    needs: [bootstrap, host-checks, speech, reader, entrance, certificate, acceptance, acceptance-strict, acceptance-restore, acceptance-restore-older, acceptance-uninstall]
+    needs: [bootstrap, host-checks, speech, reader, places, entrance, certificate, acceptance, acceptance-strict, acceptance-restore, acceptance-restore-older, acceptance-uninstall]
     if: inputs.version == ''
     runs-on: ubuntu-24.04
     timeout-minutes: 5

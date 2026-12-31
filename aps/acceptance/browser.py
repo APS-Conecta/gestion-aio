@@ -270,6 +270,22 @@ def images():
     ).splitlines()
 
 
+def closed_in(container):
+    """What Docker says of the container, which runs on a digest the release pins in images.lock, with a read-only root,
+    a memory cap and no capability; it fails the check otherwise."""
+    found = json.loads(machine(f"sudo docker inspect {container}"))[0]
+    image, host = found["Config"]["Image"], found["HostConfig"]
+    if image not in machine("cat /opt/aps-conecta/gestion/images.lock").splitlines():
+        sys.exit(f"{container} runs {image}, which images.lock does not pin")
+    if not host["ReadonlyRootfs"] or not host["Memory"]:
+        sys.exit(f"{container} runs with a writable root or without a memory cap")
+    status = machine(f"sudo docker exec {container} cat /proc/1/status").split()
+    held = {status[status.index(f"{kind}:") + 1] for kind in ("CapPrm", "CapEff")}
+    if held != {"0" * 16}:
+        sys.exit(f"{container} runs with capabilities: {held}")
+    return found
+
+
 def release_before(version):
     """What the server remembers after a good night (Containers/mastercontainer/release-before.sh), as the image id of
     each container then: the release `version` with the newest backup. The server has each of those images, and of the
