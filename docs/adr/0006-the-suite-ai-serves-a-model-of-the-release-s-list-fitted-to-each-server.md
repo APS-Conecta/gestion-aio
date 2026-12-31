@@ -6,7 +6,7 @@
 # 6. The Suite AI serves a Model of the release's list, fitted to each server
 
 Accepted, 2026-12-12 (spec #228, ticket #235). Amended 2026-12-26 (spec APS-Conecta/ia#208, ticket #375) and
-2026-12-31 (spec APS-Conecta/ia#309, tickets #773, #774 and #775). Supersedes [ADR 0001](0001-the-suite-ai-runs-ollama-in-the-suite-with-one-pinned-model.md) and
+2026-12-31 (spec APS-Conecta/ia#309, tickets #772, #773, #774 and #775). Supersedes [ADR 0001](0001-the-suite-ai-runs-ollama-in-the-suite-with-one-pinned-model.md) and
 [ADR 0002](0002-the-suite-ai-s-model-is-gemma4-e2b.md); amends [ADR 0005](0005-our-apps-reach-the-model-only-through-nextclouds-ai-layer.md).
 
 ## Context
@@ -87,7 +87,7 @@ ruling of 2026-11-10, ADR 0002): the list is built from each Model's published r
 - What a server really does is read, not assumed: the step loads the Model, asks Ollama how much of it is in the GPU's
   memory and says so in the log at «Listo». A GPU that Ollama cannot use never stops «IA»: a Model fitted to the GPU
   alone that Ollama leaves on the processor, or that does not answer, gives way to the Model in use when the processor
-  can run it, also off the list (#515), and otherwise to the one preselected there, and the log says why. «Revisar» marks AMD and
+  can run it, also off the list (#515), and otherwise to E2B, and the log says why. «Revisar» marks AMD and
   Intel «sin probar» until a real card has run it.
 - Of an NVIDIA card that lacks its driver or its toolkit, «Revisar» says what is missing and, before «Instalar», offers
   to install it (#775). Accepted, the wizard takes the driver from the system's repositories, in its server variant
