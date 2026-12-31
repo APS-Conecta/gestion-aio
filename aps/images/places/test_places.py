@@ -6,25 +6,16 @@ root and a memory cap. The image prepares the small database itself, from rows m
 Usage: PLACES_IMAGE=<image reference> python3 -I aps/images/places/test_places.py
 """
 
-import contextlib
-import http.client
 import json
-import os
 import re
-import subprocess
-import time
+import sys
 import unittest
-import urllib.error
-import urllib.request
-from urllib.parse import urlencode
+from pathlib import Path
 
-IMAGE = os.environ.get("PLACES_IMAGE", "")
-MEMORY = "640m"  # the ceiling a server gives it
+sys.path[:0] = [str(Path(__file__).resolve().parent)]  # it starts with -I
+from server import CONFINED, IMAGE, Server, docker, volume
+
 DATE = "2026-12-27T00:00:57"
-CONFINED = (
-    *("--read-only", "--cap-drop", "NET_RAW", "--security-opt", "label:disable"),
-    *("--memory", MEMORY, "--memory-swap", MEMORY, "--cpu-shares", "64"),
-)
 
 
 def place(number, key, value, **more):
@@ -76,72 +67,19 @@ ROWS = [
 ]
 
 
-def docker(*args, stdin=""):
-    run = subprocess.run(
-        ["docker", *args], input=stdin, capture_output=True, text=True, check=False
-    )
-    if run.returncode:
-        raise AssertionError(f"docker {args[0]} failed: {run.stdout}{run.stderr}")
-    return run.stdout.strip()
-
-
-class Server:
-    """One place search over a volume, and what a caller on its network gets from it."""
-
-    def __init__(self, case, rows=None):
-        network = docker(
-            "network", "create", "--internal", f"places-{os.urandom(4).hex()}"
-        )
-        case.addClassCleanup(docker, "network", "rm", network)
-        volume = docker("volume", "create")
-        case.addClassCleanup(docker, "volume", "rm", volume)
-        run = (*CONFINED, "--network", network, "--volume", f"{volume}:/data")
-        if rows:
-            dump = "\n".join(map(json.dumps, rows))
-            docker("run", "--rm", "--interactive", *run, IMAGE, "prepare", stdin=dump)
-        self.container = docker("run", "--detach", *run, IMAGE)
-        case.addClassCleanup(docker, "rm", "--force", self.container)
-        self.address = self.inspect(
-            "{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}"
-        )
-
-    def inspect(self, what):
-        return docker("inspect", "--format", what, self.container)
-
-    def ask(self, path, **query):
-        """The status and the body of an answer."""
-        url = f"http://{self.address}:2322{path}?{urlencode(query)}"
-        try:
-            with urllib.request.urlopen(url, timeout=30) as answer:
-                return answer.status, answer.read()
-        except urllib.error.HTTPError as error:
-            return error.code, error.read()
-
-    def wait(self, status):
-        """Until it answers `status`, for a minute."""
-        found, deadline = None, time.monotonic() + 60
-        while time.monotonic() < deadline:
-            with contextlib.suppress(OSError, http.client.HTTPException):
-                found = self.ask("/status")[0]
-                if found == status:
-                    return
-            time.sleep(0.2)
-        raise AssertionError(f"it answers {found}, not {status}: {self.log()}")
-
-    def log(self):
-        run = subprocess.run(
-            ["docker", "logs", self.container],
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        return run.stdout + run.stderr
+def prepared(undo):
+    """A volume with the database of ROWS, which the image prepares."""
+    data = volume(undo)
+    dump = "\n".join(map(json.dumps, ROWS))
+    run = (*CONFINED, "--network", "none", "--volume", f"{data}:/data")
+    docker("run", "--rm", "--interactive", *run, IMAGE, "prepare", stdin=dump)
+    return data
 
 
 class Prepared(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.server = Server(cls, ROWS)
+        cls.server = Server(cls.addClassCleanup, prepared(cls.addClassCleanup))
         cls.server.wait(200)
 
     def found(self, text):
@@ -205,7 +143,7 @@ class Prepared(unittest.TestCase):
 
 class Empty(unittest.TestCase):
     def test_without_a_database_it_answers_503_and_stays_up(self):
-        server = Server(type(self))
+        server = Server(self.addCleanup, volume(self.addCleanup))
         server.wait(503)
         self.assertEqual(server.ask("/api", q="zarzaparrilla"), (503, b""))
         self.assertEqual(server.ask("/api", q="zarzamora")[0], 503)
