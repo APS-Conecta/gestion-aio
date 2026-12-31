@@ -327,8 +327,9 @@ class Renewal(Registry):
 
     def databases(self, server):
         """The folders with a database in the volume, a part of one included, by whatever path."""
-        found = docker("exec", server.container, "find", "/data", "-name", "node_1")
-        return found.split()
+        # a folder can vanish under find, which then fails
+        find = "find /data -name node_1 2>/dev/null; true"
+        return docker("exec", server.container, "sh", "-c", find).split()
 
     def assertRenewed(self, server):
         """It finds what only the published database has, and that is the one on the disk."""
@@ -336,7 +337,8 @@ class Renewal(Registry):
         self.assertEqual(self.found(server, "quilpue"), "Hospital de Quilpué")
         self.assertIsNone(self.found(server, "los notros"))
         server.until(lambda: len(self.databases(server)) == 1, "one database is left")
-        self.assertEqual(docker("exec", server.container, "ls", "/data").count("\n"), 0)
+        entries = ("exec", server.container, "ls", "/data")
+        server.until(lambda: docker(*entries).count("\n") == 0, "nothing else is left")
 
     def assertKept(self, server, why):
         """It says why in one line, and goes on with the database it had, which is alone on the disk."""
@@ -346,7 +348,7 @@ class Renewal(Registry):
         self.assertRegex(said[0], "^places: ")
         server.until(lambda: self.found(server, "los notros"), "it answers")
         self.assertIsNone(self.found(server, "quilpue"))
-        self.assertEqual(len(self.databases(server)), 1)
+        server.until(lambda: len(self.databases(server)) == 1, "one database is left")
 
     def test_an_empty_volume_ends_up_answering_searches(self):
         self.ghcr.fault = "slow"
@@ -395,7 +397,7 @@ class Renewal(Registry):
         self.ghcr.holds, self.ghcr.fault = "chile", "slow"
         self.assertTrue(self.ghcr.halfway.wait(60), server.log())
         self.assertEqual(self.found(server, "los notros"), "Los Notros")
-        self.assertEqual(len(self.databases(server)), 2)
+        server.until(lambda: len(self.databases(server)) == 2, "two are on the disk")
         self.ghcr.fault = ""
         self.ghcr.over.set()  # it ends cut, and the next night brings all of it
         most = []

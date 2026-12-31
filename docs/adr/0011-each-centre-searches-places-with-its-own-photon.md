@@ -33,13 +33,13 @@ neighbour's name or address, so it should not leave the centre with every key.
 - **The database lives in the container's volume and stays out of the backup.** It holds nothing of the centre and can be
   downloaded again. It does not travel in the image either: a Suite release pins its images (ADR 0007), and the data
   changes every week.
-- **Each centre renews its database by itself.** The container looks for a newer one when it starts, once a night between
-  08:00 and 10:00 UTC, at an hour drawn at random, and every hour while it has none. The suite's own night begins at 06:00
-  UTC and stops the containers, so the two don't meet. It asks our registry with an anonymous token and sends nothing of
-  the centre. It unpacks the database beside the one in use as it arrives, so the disk holds two at most, and checks the
-  layer's digest before it uses it. Two open at once don't fit under the ceiling: it stops Photon, starts it on the newest
-  database that opens and deletes the others. A download that fails changes nothing, and a database that does not open is
-  deleted and the one before it goes on.
+- **Each centre renews its database by itself.** The container looks for a newer one when it starts, once a night
+  between 08:00 and 10:00 UTC, at an hour drawn at random, and every hour while it has none. The suite's own night,
+  which stops the containers, begins at 06:00 UTC by default, so with that hour the two don't meet. It asks our registry
+  with an anonymous token and sends nothing of the centre. It unpacks the database beside the one in use as it arrives,
+  so the disk holds two at most, and checks the layer's digest before it uses it. Two open at once don't fit under the
+  ceiling: it stops Photon, starts it on the newest database that opens and deletes the others. A download that fails
+  changes nothing, and a database that does not open is deleted and the one before it goes on.
 - **It runs without root or capabilities, on a read-only root, under a ceiling of 640 MiB**, with a Java heap of 320 MiB.
   Only its volume is written.
 - **No log holds what is searched.** Photon and the OpenSearch inside it log their start and their faults, without the

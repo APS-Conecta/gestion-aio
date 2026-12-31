@@ -37,7 +37,8 @@ MANIFEST = (
 NOT_READY = b"HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
 OPENING = 180  # seconds for Photon to answer; with all of Chile it takes 8
 HOUR = 3600
-NIGHT = 8 * HOUR  # UTC; the suite's own night begins at 06:00 and stops the containers
+# UTC; the suite's own night begins at 06:00 by default and stops the containers
+NIGHT = 8 * HOUR
 
 
 def log(said):
