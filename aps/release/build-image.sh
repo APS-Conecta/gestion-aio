@@ -16,20 +16,29 @@ image=$1 dockerfile=$2 context=$3 tag=$4 commit=$5 platforms=${6:-linux/amd64}
 [ "$(git rev-parse HEAD)" = "$commit" ] || { echo "::error::checkout is $(git rev-parse HEAD), not $commit" >&2; exit 1; }
 metadata="$(mktemp)"
 read -ra extra <<< "${BUILD_FLAGS:-}"
-# ghcr.io can take a moment to serve a digest it just accepted: wait up to a minute before reading it back. It can also
-# lose it, even after serving it once: a digest that is not found is pushed again. What the read says is indented, so
-# that a refusal, which had its own three tries there, starts no other push.
+# ghcr.io can answer for a digest it holds now with 200 and now with 404, so one good answer says nothing of the next
+# (#789): what ends with «not found» is asked for again, for a minute.
+served() {
+  local said status
+  for _ in {1..12}; do
+    status=0
+    said="$("$@" 2>&1)" || status=$?
+    [[ $said == *": not found" ]] || break
+    sleep 5
+  done
+  echo "$said"
+  return "$status"
+}
+export -f served
+# A digest that is not served in that minute is pushed again. What the read says is indented, so that a refusal, which
+# had its own three tries there, starts no other push.
 # shellcheck disable=SC2016 # the inner shell's variables
 digest="$(aps/release/retry-refused.sh bash -euo pipefail -c '
   image=$1 commit=$2 metadata=$3
   "${@:4}" >&2
   digest="$(jq -r ".\"containerimage.digest\"" "$metadata")"
-  for _ in 1 2 3 4 5 6 7 8 9 10 11 12; do
-    docker buildx imagetools inspect "$image@$digest" > /dev/null 2>&1 && break
-    sleep 5
-  done
   status=0
-  said="$(aps/release/revision.sh "$image@$digest" "$commit" 2>&1 | sed "s/^/ /")" || status=$?
+  said="$(served aps/release/revision.sh "$image@$digest" "$commit" | sed "s/^/ /")" || status=$?
   echo "$said" >&2
   [[ $said != *": not found" ]] || echo "the registry did not answer with $image@$digest after its push" >&2
   [ "$status" -ne 0 ] || echo "$digest"
@@ -49,5 +58,7 @@ aps/release/retry-refused.sh bash -c '
     --certificate-identity-regexp "^https://github.com/$GITHUB_REPOSITORY/" "$1" 2>&1 > /dev/null)" && exit
   [ $? -eq 10 ] || { echo "$said" >&2; exit 1; }
   cosign sign --yes "$1"' sign "$image@$digest" >&2
-aps/release/retry-refused.sh docker buildx imagetools create --tag "$image:$tag" "$image@$digest" >&2
+# shellcheck disable=SC2016 # the inner shell's arguments
+aps/release/retry-refused.sh bash -c 'served "$@" >&2' tag \
+  docker buildx imagetools create --tag "$image:$tag" "$image@$digest"
 echo "$image@$digest"
