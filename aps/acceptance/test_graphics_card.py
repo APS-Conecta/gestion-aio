@@ -75,6 +75,15 @@ class Placement(unittest.TestCase):
         self.assertIn("the engine does not have it loaded", said)
 
 
+class Answered(unittest.TestCase):
+    def test_the_log_gets_the_shape_of_the_answer_and_none_of_its_text(self):
+        statements = [{"text": "Cada 48 horas."}, {"text": "Como máximo."}]
+        self.assertEqual(
+            graphics_card.answered(statements),
+            "«IA» answered: 2 statements, 26 characters",
+        )
+
+
 class HeldTo8GB(unittest.TestCase):
     def test_what_a_card_of_8_gb_does_not_have_is_taken_until_the_test_ends(self):
         self.assertEqual(graphics_card.beyond(16384), 8594128896)
