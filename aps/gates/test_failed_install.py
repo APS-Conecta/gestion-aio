@@ -35,7 +35,7 @@ SUITE = "docker run --init "  # the master container
 AS_IT_WAS = "El servidor quedó como estaba."
 LINK = "https://192.0.2.1:8081/#one-time"
 # the folders of the server that the scripts name, each of them in the stand-in's own
-ROOTS = ("/etc/", "/opt/", "/run/", "/usr/local/", "/var/lib/")
+ROOTS = ("/etc/", "/opt/", "/proc/", "/run/", "/usr/local/", "/var/lib/")
 # the server's own commands that count as a step of the install; the rest of its commands are the host's
 STEPS = ("cp", "curl", "install", "mv", "tar")
 FAKES = (
@@ -359,7 +359,10 @@ class Server:
         return found
 
 
-SYSTEM = {"etc/os-release": "ID=debian\nVERSION_CODENAME=bookworm\n"}
+SYSTEM = {
+    "etc/os-release": "ID=debian\nVERSION_CODENAME=bookworm\n",
+    "proc/meminfo": f"MemTotal: {8 * 2**20} kB\n",
+}
 # what another program and an earlier uninstall left, some of it under the suite's own names
 OTHERS = {
     "etc/apt/keyrings/docker.asc": "another key\n",
@@ -453,6 +456,18 @@ class FailedInstall(unittest.TestCase):
         code, out, _ = server.install()
         self.assertEqual(code, 0, out)
         self.assertIn(LINK, out)
+
+    def test_a_server_with_less_than_8_gib_is_refused_before_anything_changes(self):
+        """Its memory counts rounded up, for the kernel keeps some of an 8 GiB server's: 1 kB over 7 GiB passes."""
+        for kib, refused in ((7 * 2**20, True), (7 * 2**20 + 1, False)):
+            with self.subTest(kib):
+                server = self.server(files={"proc/meminfo": f"MemTotal: {kib} kB\n"})
+                before = server.look()
+                code, out, _ = server.install()
+                self.assertEqual(code, int(refused), out)
+                self.assertEqual(server.look() == before, refused, out)
+                said = "tiene 7 GiB de memoria; se requieren al menos 8 GiB\n"
+                self.assertEqual(said in out, refused, out)
 
     def test_what_another_program_and_an_earlier_uninstall_left_is_untouched(self):
         self.at_each_call(

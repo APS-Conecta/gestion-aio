@@ -5188,7 +5188,7 @@ class PeopleChanges(PeopleTest):
 
 
 class Recording(InstallTest):
-    """Talk recording is on, with the components, on a server with the bootstrap's floors plus one recording (about 2
+    """Talk recording is on, with the components, on a server with what the suite takes plus one recording (about 2
     cores and a 2 GiB browser), and off on any other: the operator has nothing to choose, and «Revisar» lists it when
     it is on. The fake's server is the bootstrap's minimum until a test changes it."""
 
@@ -5197,7 +5197,7 @@ class Recording(InstallTest):
         "x86_64": True,
         "avx2": True,
     }  # a CPU the Model needs, as «IA» demands it
-    THRESHOLD: ClassVar[dict] = {key: least + 2 for key, least in FLOORS.items()}
+    THRESHOLD: ClassVar[dict] = {"cpus": FLOORS["cpus"] + 2, "memory_gib": 8}
 
     def switched(self, cpus, memory_gib):
         """The optional containers AIO runs once «Instalar» finished on a server with these cores and memory."""
@@ -5243,15 +5243,16 @@ class Recording(InstallTest):
 
     def test_revisar_lists_recording_only_on_a_server_that_records(self):
         self.claim()
-        for cpus, listed in (
-            (self.THRESHOLD["cpus"], True),
-            (self.THRESHOLD["cpus"] - 1, False),
+        for cpus, memory_gib, listed in (
+            *((self.THRESHOLD["cpus"], memory, True) for memory in (8, 12, 14, 16)),
+            (self.THRESHOLD["cpus"], 7, False),
+            (self.THRESHOLD["cpus"] - 1, 8, False),
         ):
-            self.suite.machine = {**self.THRESHOLD, "cpus": cpus}
+            self.suite.machine.update(cpus=cpus, memory_gib=memory_gib)
             self.assertEqual(
                 "Grabador de Talk" in self.browser.get("/api/state")[1]["components"],
                 listed,
-                cpus,
+                (cpus, memory_gib),
             )
 
 
@@ -5305,6 +5306,7 @@ class LocalAI(InstallTest):
             ),
         )
         for below in (
+            {"memory_gib": 8},
             {"memory_gib": 11},
             {"memory_gib": 16, "avx2": False},
             {"memory_gib": 16, "x86_64": False},
@@ -5314,6 +5316,7 @@ class LocalAI(InstallTest):
             self.assertEqual(ai["fits"], False, below)
             self.assertEqual(ai["reason"], local_ai.TOO_SMALL, below)
             self.assertNotIn("speech", ai, below)
+            self.assertNotIn("models", ai, below)
             status, body = self.browser.request("POST", "/api/ai", {"on": True})
             self.assertEqual((status, body["error"]), (409, local_ai.TOO_SMALL), below)
             # Turning it off is never refused, even below the minimum.
@@ -5455,9 +5458,7 @@ class LocalAI(InstallTest):
             self.suite.ollama,
             {
                 "gpu": "intel",
-                "memory_gib": 16
-                - bootstrap_floors()["memory_gib"]
-                - local_ai.SPEECH_CAP_GIB,
+                "memory_gib": 16 - local_ai.SUITE_MEMORY_GIB - local_ai.SPEECH_CAP_GIB,
                 "loaded": 2,
             },
         )
@@ -6283,14 +6284,12 @@ class LocalAI(InstallTest):
         self.suite.found_gpu = nvidia(8)
         install = self.on(memory_gib=16)
         self.assertEqual(self.steps(install)["IA"], ("green", None))
-        # The server's memory beside the suite's own floor, the bootstrap's, and the Speech model's cap.
+        # The server's memory beside the suite's own floor and the Speech model's cap.
         self.assertEqual(
             self.suite.ollama,
             {
                 "gpu": "nvidia",
-                "memory_gib": 16
-                - bootstrap_floors()["memory_gib"]
-                - local_ai.SPEECH_CAP_GIB,
+                "memory_gib": 16 - local_ai.SUITE_MEMORY_GIB - local_ai.SPEECH_CAP_GIB,
                 "loaded": 2,
             },
         )
@@ -6328,9 +6327,7 @@ class LocalAI(InstallTest):
             self.suite.ollama,
             {
                 "gpu": None,
-                "memory_gib": 16
-                - bootstrap_floors()["memory_gib"]
-                - local_ai.SPEECH_CAP_GIB,
+                "memory_gib": 16 - local_ai.SUITE_MEMORY_GIB - local_ai.SPEECH_CAP_GIB,
                 "loaded": 2,
             },
         )
@@ -6580,8 +6577,8 @@ class LocalAI(InstallTest):
     ):
         """The minimum server is the Model's, #162's limits table: 12 GiB of memory on x86_64 with AVX2. A server
         that fell below it after the choice was made meets a step that refuses, naming the minimum, and switches
-        nothing on. The bootstrap's 6 GiB floor stays the least for the rest of the suite, and the Model's cap stays
-        the server's memory less it, so a server that reaches the minimum always leaves the Model its cap."""
+        nothing on. The Model's cap is the server's memory less what «IA» sets aside for the suite, so a server that
+        reaches the minimum always leaves the Model its cap."""
         self.suite.machine.update(memory_gib=local_ai.MINIMUM_SERVER_GIB)
         self.claim()
         self.browser.request("POST", "/api/ai", {"on": True})

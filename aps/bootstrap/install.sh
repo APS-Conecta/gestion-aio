@@ -35,8 +35,9 @@ BUNDLE_SHA256=""
 # memory and disk over the whole run; cores in the busiest minute after «Listo» (the stages after 17-install in
 # peaks.txt), as the install takes every core it gets and only runs longer on fewer. A run counts only if it is green
 # with no OOM kill and almost no full memory stall; otherwise raise MIN_MEMORY_GIB and
-# measure again. Release run 41927261032 (4 cores, MemTotal 5.80 GiB) measured:
-#   memory  4.50 GiB: 4.50 × 1.25 = 5.6, so 6 GiB.
+# measure again. Memory alone asks for more than its measure: 8 GiB is the owner's decision (2026-12-31, #778), for the
+# place search every centre gets. Release run 41927261032 (4 cores, MemTotal 5.80 GiB) measured:
+#   memory  4.50 GiB: 4.50 × 1.25 = 5.6, so 6 GiB by the rule.
 #   cores   0.58 after «Listo», too thin a measure to go below the 2 the install keeps busy (1.97), so 2.
 # A test build has a peaks.txt for each machine (its acceptance-hardware-* artifacts): the highest value counts.
 # The disk floors are per role, as «Almacenamiento» places the staff's files and the backup (aps/provisionador/disks.py
@@ -52,11 +53,11 @@ BUNDLE_SHA256=""
 #           Containers/borgbackup/backupscript.sh): (1.8 + 2) × 1.25 = 4.75, so 5 GB.
 # Everything on the system disk thus needs 27 GB free at «Almacenamiento», after the 0.9 GB the one command used (the
 # 15-wizard stage in both runs); about 28 GB before it.
-# Talk recording's threshold is these plus one recording (aps/provisionador/steps/components.py).
+# Talk recording and «IA» count the suite's own memory, not this minimum (aps/provisionador/steps/components.py).
 # Memory is MemTotal rounded up to a whole GiB, here as in the Provisionador and the acceptance checks: the kernel keeps
-# part of the memory for itself (a 6 GiB machine reports about 5.8 GiB, about 5.35 GiB when kdump reserves 512 MiB), so
-# a machine passes when it reports more than the floor less 1 GiB, and a 5 GiB machine is refused.
-MIN_MEMORY_GIB=6
+# part of the memory for itself (an 8 GiB machine reports about 7.8 GiB, about 7.35 GiB when kdump reserves 512 MiB), so
+# a machine passes when it reports more than the floor less 1 GiB, and a 7 GiB machine is refused.
+MIN_MEMORY_GIB=8
 MIN_CPUS=2
 MIN_PROGRAM_GB=21
 # shellcheck disable=SC2034 # aps/provisionador/disks.py reads it from this file

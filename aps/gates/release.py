@@ -5,7 +5,8 @@ a job makes a release «Latest» only once every check of that candidate passed:
 upgrade from the previous release, the install on the strict server, the uninstall's runs, the one command on a fresh
 runner, the host checks, the
 Entrance's small machines and the Speech model and reader images' checks on amd64 and arm64. The restores onto a new server run on test builds alone, so
-they are none of them. No check of a release can be skipped: each check, and each job it needs, has an `if` that holds
+they are none of them. A release is also tried on a real graphics card (`graphics-card`, #771), which costs money: that
+job is for a release alone, no other job of any workflow reaches the card, and it starts the card's run and waits for its answer, with a limit. No check of a release can be skipped: each check, and each job it needs, has an `if` that holds
 on a release's dispatch. So a red run leaves nothing that the one command (releases/latest/download/install.sh) installs. That job also waits for
 each job that attaches files to the release (`gh release upload`), so «Latest» carries them all, and it moves the
 mastercontainer's `stable` channel, which AIO's nightly job moves each server to. No other job moves `stable`. Only the
@@ -39,6 +40,7 @@ CHECKS = (
     "acceptance-upgrade",
     "bootstrap",
     "entrance",
+    "graphics-card",
     "host-checks",
     "speech",
     "reader",
@@ -88,6 +90,9 @@ MOVERS = {
     "stable": {(RELEASE, "publish")},
     "ci": {(RELEASE, "move-ci"), (RELEASE, "move-ci-passed")},
 }  # each channel: the (workflow file, job) pairs that may move it
+CARD = re.compile(
+    r"\brelease-gpu\b|graphics-card/"
+)  # the card's repository, or what asks it
 COMMENT = re.compile(
     r"""('[^'\n]*'|"(?:\\.|[^"\\\n])*")|[ \t]*(?<!\S)#.*"""
 )  # a quoted string, kept, or a comment, in YAML and in shell alike
@@ -155,6 +160,27 @@ def signing(builder, text):
                 found.append(f"{name} builds our images without installing cosign")
     if PUSHES.search(text):
         found.append("a step pushes an image without build-image.sh")
+    return found
+
+
+def card(file, text):
+    """What lets a run other than a release's reach the graphics card, or a release pass without its answer."""
+    found = [
+        f"{file} {name} reaches the graphics card, which graphics-card alone may"
+        for name, job in jobs(text).items()
+        if CARD.search(job["text"]) and (file, name) != (RELEASE, "graphics-card")
+    ]
+    if file != RELEASE:
+        return found
+    job = jobs(text).get("graphics-card", {"if": "", "text": ""})
+    if job["if"] != "inputs.version != ''":
+        found.append(f"graphics-card is not for a release alone: if: {job['if']}")
+    if "graphics-card/release.sh start\n" not in job["text"]:
+        found.append("graphics-card does not start the card's run")
+    if "graphics-card/release.sh wait\n" not in job["text"]:
+        found.append("graphics-card does not wait for the card's answer")
+    if not value(job["text"], "timeout-minutes"):
+        found.append("graphics-card waits for the card without a limit")
     return found
 
 
@@ -270,7 +296,7 @@ def main():
         text = read(path)
         found = problems(text) + signing(read(args.builder), text)
         for file in sorted(directory.glob("*.yml")):
-            found += channel_moves(file.name, read(file))
+            found += channel_moves(file.name, read(file)) + card(file.name, read(file))
     except OSError as error:
         found = [f"it cannot be read: {error}"]
     if found:

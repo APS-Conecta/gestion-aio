@@ -18,7 +18,7 @@ NAMES = {
 OFF, ON = ("{} {} a partir de la próxima ventana nocturna.".format(did, "{}") for did in ("Apagó", "Encendió"))  # fmt: skip
 HOUR = "**/api/v1/night-window*"
 UNCHANGED = "No se pudo cambiar la configuración de AIO."
-TOO_SMALL = "Este servidor tiene 5 GiB de memoria y este componente necesita uno con al menos 6 GiB."
+TOO_SMALL = "Este servidor tiene 7 GiB de memoria y este componente necesita uno con al menos 8 GiB."
 
 
 class ComponentsSeam(test_seam.PlacePage):
