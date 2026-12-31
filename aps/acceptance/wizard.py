@@ -266,9 +266,9 @@ def recovery_sheet(page):
     return sheet
 
 
-def install(page, evidence):
-    """«Instalar» pressed on «Revisar» and waited on to «Listo», which names the port the calls use and whose Recovery
-    sheet it downloads; an install that stops fails the check with the page's reasons."""
+def listo(page, evidence):
+    """«Instalar» pressed on «Revisar» and waited on to «Listo», which names the port the calls use; the wizard stays
+    open. An install that stops fails the check with the page's reasons."""
     page.click("#install")
     expect(page.locator("#install")).to_be_hidden(timeout=60_000)
     deadline = time.monotonic() + LISTO_WITHIN * 60
@@ -283,4 +283,9 @@ def install(page, evidence):
     expect(page.locator("#calls-port")).to_contain_text(
         f"usan el puerto {stored_ports()['calls']} (TCP y UDP)"
     )
+
+
+def install(page, evidence):
+    """The install to «Listo», whose Recovery sheet it downloads, which closes the wizard."""
+    listo(page, evidence)
     recovery_sheet(page)

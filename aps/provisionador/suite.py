@@ -1540,15 +1540,18 @@ class Suite:
         )
 
     def switch_speech(self, settings):
-        """The Speech model's container on, under its own memory cap ("memory_gib"), or, with None, off: on, it
-        joins AIO's community containers and AIO's own code recreates and starts it, as AIO's start does; off, it
+        """The Speech model's container on, under its own memory cap ("memory_gib") and on its device ("device", as its
+        image takes it), or, with None, off: on, it joins AIO's community containers and AIO's own code recreates and starts it, as AIO's start does; off, it
         stops and AIO removes it, and it leaves the list (it has no volume). AIO's own code pulls its pinned image,
         which can take minutes."""
         on = settings is not None
         self._switch_container(
             "speech",
             on,
-            secrets={"SPEECH_MEMORY_LIMIT": str(settings["memory_gib"] * 2**30)}
+            secrets={
+                "SPEECH_MEMORY_LIMIT": str(settings["memory_gib"] * 2**30),
+                "SPEECH_DEVICE": settings["device"],
+            }
             if on
             else {},
         )
@@ -2262,7 +2265,7 @@ class FakeSuite:
         self.ollama = (
             None  # the settings «IA»'s container runs with, None while it is off
         )
-        self.speech = None  # the settings the Speech model's container runs under, its memory cap, None while it is off
+        self.speech = None  # the settings the Speech model's container runs under, its memory cap and device, None while off
         self.volumes = (
             set()
         )  # the Docker volumes «IA» made, which outlive its container
@@ -2479,7 +2482,7 @@ class FakeSuite:
                 self.states.pop(part, None)
 
     def switch_speech(self, settings):
-        """The Speech model's container, as AIO creates and starts it under its memory cap, or stops and removes it:
+        """The Speech model's container, as AIO creates and starts it with its settings, or stops and removes it:
         it has no volume."""
         self._outage_guard()
         self.speech = settings
@@ -2521,9 +2524,11 @@ class FakeSuite:
             "default_completion_model_id": threaded(model),
         }
         on = handed["embeddings"]
+        both = self.model_needs[model] + self.model_needs["bge-m3:567m"]
         ia |= {
             "engine_url": OLLAMA_URL,
             "embeddings": {"url": OLLAMA_URL, "model": "bge-m3:567m"} if on else [],
+            "embeddings_device": "cpu" if on and both > handed["gpu_room"] else "",
         }
         if self.backup and self.backup[1]:
             ia["backup_time"] = self.backup[1]

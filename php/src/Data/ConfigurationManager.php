@@ -1308,6 +1308,8 @@ class ConfigurationManager
             'WHITEBOARD_ENABLED' => $this->isWhiteboardEnabled ? 'yes' : '',
             'AIO_VERSION' => $this->getAioVersion(),
             'DESEC_TOKEN' => $this->desecToken,
+            // APS: empty until the Provisionador sets it, for a secret would be invented and the Speech model's image refuses that
+            'SPEECH_DEVICE' => $this->get('secrets', [])['SPEECH_DEVICE'] ?? '',
             default => $this->getRegisteredSecret($placeholder),
         };
     }
