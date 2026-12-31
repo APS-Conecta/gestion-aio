@@ -18,6 +18,8 @@ use Slim\Psr7\NonBufferedBody;
 readonly class DockerController {
     private const string TOP_CONTAINER = 'nextcloud-aio-apache';
     private const string LATEST_MAJOR_VERSION = '35';
+    // APS: the suite opens without these, and the next start tries them again
+    private const array MAY_BE_MISSING = ['nextcloud-aio-address', 'nextcloud-aio-places'];
 
     public function __construct(
         private DockerActionManager           $dockerActionManager,
@@ -35,8 +37,7 @@ readonly class DockerController {
             try {
                 $this->PerformRecursiveContainerStart($dependency, $pullImage, $addToStreamingResponseBody);
             } catch (\Exception $e) {
-                // APS: the suite opens without the address container; the next start tries it again
-                if ($dependency !== 'nextcloud-aio-address') {
+                if (!in_array($dependency, self::MAY_BE_MISSING, true)) { // APS
                     throw $e;
                 }
                 error_log($e->getMessage());
@@ -77,8 +78,7 @@ readonly class DockerController {
             try {
                 $this->PerformRecursiveImagePull($dependency);
             } catch (\Exception $e) {
-                // APS: the address container's image holds back no other, as at the start above
-                if ($dependency !== 'nextcloud-aio-address') {
+                if (!in_array($dependency, self::MAY_BE_MISSING, true)) { // APS: as at the start above
                     throw $e;
                 }
                 error_log($e->getMessage());

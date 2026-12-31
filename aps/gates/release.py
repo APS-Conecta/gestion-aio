@@ -4,7 +4,7 @@
 a job makes a release «Latest» only once every check of that candidate passed: the clean-machine acceptance run, its
 upgrade from the previous release, the install on the strict server, the uninstall's runs, the one command on a fresh
 runner, the host checks, the
-Entrance's small machines and the Speech model and reader images' checks on amd64 and arm64. The restores onto a new server run on test builds alone, so
+Entrance's small machines, the Speech model and reader images' checks on amd64 and arm64, and the place search image's. The restores onto a new server run on test builds alone, so
 they are none of them. A release is also tried on a real graphics card (`graphics-card`, #771), which costs money: that
 job is for a release alone, no other job of any workflow reaches the card, and it starts the card's run and waits for its answer, with a limit. No check of a release can be skipped: each check, and each job it needs, has an `if` that holds
 on a release's dispatch. So a red run leaves nothing that the one command (releases/latest/download/install.sh) installs. That job also waits for
@@ -44,6 +44,7 @@ CHECKS = (
     "host-checks",
     "speech",
     "reader",
+    "places",
 )  # the jobs that check the candidate
 HOLDS = {
     "",
@@ -67,6 +68,7 @@ TEST_CHECKS = (
     "host-checks",
     "speech",
     "reader",
+    "places",
 )  # the jobs that check a test build
 NEWEST = (
     "\nconcurrency:\n"

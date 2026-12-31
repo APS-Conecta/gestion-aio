@@ -599,6 +599,7 @@ if [ -n "$previous" ]; then
   aps/acceptance/night.sh begun
   check aps/acceptance/checks/18-upgrade.py
   check aps/acceptance/checks/21-store-apps.sh
+  check aps/acceptance/checks/31-place-search.py
   check aps/acceptance/checks/93-server-setting.py
   check aps/acceptance/checks/94-nextcloud.py
   [ "${#failed[@]}" -eq 0 ] || { echo "failed: ${failed[*]}"; exit 1; }
