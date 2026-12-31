@@ -979,7 +979,7 @@ function followCard() {
 }
 
 // «IA»'s Models: the ones the fit rule allows this server, each with its download size and, on a server with a graphics
-// card, the note that it is untested on one (E2B has none), the picked one's radio
+// card, the note that it is untested on one (E2B has none, nor E4B on NVIDIA's), the picked one's radio
 // checked — the Model in use, which also has a row when it is none of those, or before «Instalar» the operator's pick, a
 // restored copy's or the preselected one — and choosing another one changes it.
 /**

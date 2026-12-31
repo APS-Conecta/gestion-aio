@@ -351,9 +351,9 @@ class Provisionador(page.Page):
         """«IA» as «Revisar» shows it: whether it is on, the GPU the suite port found, whether this server reaches
         «IA»'s minimum and, when it does not, why — the row cannot be turned on — and, on a server that does reach
         it, whether the Speech model will run and why, all before «Instalar» — and the Models the fit rule allows,
-        each with its name and download size and, with a GPU, every one but E2B with the note that it is untested on
-        one, and the Model in use when it is none of them, with no download size:
-        the one `marked` answers is marked, so the Operator can pick another fitting one."""
+        each with its name and download size and, with a GPU, the note that it is untested on one (E2B has none, nor
+        E4B on NVIDIA's), and the Model in use when it is none of them, with no download size: the one `marked`
+        answers is marked, so the Operator can pick another fitting one."""
         hardware = self.suite.hardware()
         gpu = self.suite.gpu()
         shown = {
@@ -385,7 +385,7 @@ class Provisionador(page.Page):
                     "download_gb": model["download_gb"],
                     "picked": model["model"] == marked,
                 }
-                | ({"note": local_ai.UNTESTED} if gpu and model != local_ai.E2B else {})
+                | ({"note": local_ai.UNTESTED} if local_ai.untested(gpu, model) else {})
                 for model in local_ai.fitting(
                     hardware, gpu, used=self.used(state, marked)
                 )
@@ -1150,6 +1150,8 @@ class Provisionador(page.Page):
                     s["ai"] = on
                 if "model" in body:
                     s["model"] = model
+                elif changed:
+                    s["model"] = marked  # what «Revisar» marks while the install runs
                 if changed:
                     # «IA» makes its accounts, so their group follows it, and «Inicio» shows it.
                     runner.reopen(
