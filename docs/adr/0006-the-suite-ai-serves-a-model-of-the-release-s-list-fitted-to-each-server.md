@@ -5,7 +5,8 @@
 
 # 6. The Suite AI serves a Model of the release's list, fitted to each server
 
-Accepted, 2026-12-12 (spec #228, ticket #235). Amended 2026-12-26 (spec APS-Conecta/ia#208, ticket #375). Supersedes [ADR 0001](0001-the-suite-ai-runs-ollama-in-the-suite-with-one-pinned-model.md) and
+Accepted, 2026-12-12 (spec #228, ticket #235). Amended 2026-12-26 (spec APS-Conecta/ia#208, ticket #375) and
+2026-12-31 (spec APS-Conecta/ia#309, ticket #773). Supersedes [ADR 0001](0001-the-suite-ai-runs-ollama-in-the-suite-with-one-pinned-model.md) and
 [ADR 0002](0002-the-suite-ai-s-model-is-gemma4-e2b.md); amends [ADR 0005](0005-our-apps-reach-the-model-only-through-nextclouds-ai-layer.md).
 
 ## Context
@@ -25,8 +26,8 @@ ruling of 2026-11-10, ADR 0002): the list is built from each Model's published r
 - The pins gate (`aps/gates/pins.py`) checks every Model on the list against Ollama's registry: a tag that moved off its
   pinned digest, or that the registry no longer serves, fails the gate naming the Model, before a release ships.
 - «Revisar» lists the Models the fit rule allows, each with its download size, and preselects E2B on every
-  server: no Model has run on a real graphics card, so with a GPU every other one says that APS Conecta has not tested
-  it on one (the owner's ruling of 2026-12-25, #538). The Operator can pick another fitting one; the step pulls the chosen Model, checks its digest and writes its connector settings. Once «Instalar»
+  server: with a GPU every other one says that APS Conecta has not tested it on one (the owner's ruling of 2026-12-25,
+  #538). E2B, E4B and Qwen 3.5 4B, which is not on the list, have run on a real card, by hand, on 2026-12-30 and 31. The Operator can pick another fitting one; the step pulls the chosen Model, checks its digest and writes its connector settings. Once «Instalar»
   was pressed it marks the Model in use instead, also one the list no longer carries, so a pick is always a change
   (#515). On a restored server, before «Instalar», it marks the copy's Model while this server can run it, E2B
   otherwise, and another pick made there is the one the step writes (#570).
@@ -43,14 +44,25 @@ ruling of 2026-11-10, ADR 0002): the list is built from each Model's published r
 - The list also pins the embedding model, bge-m3, which makes the vectors of «Buscar en documentos» in «IA»
   (APS-Conecta/ia#209 measured it). It is marked as such and never offered: it writes nothing. It takes only what is
   left, 2 GiB, after the suite, speech, the reader and the Model in use, so it changes no Model offered, preselected or
-  kept. On a CPU-only server that is 16 GiB with E2B and 18 with E4B. On a GPU that Ollama uses, the GPU's memory must
-  hold both, for Ollama unloads one model there to load another that does not fit whole.
+  kept. On a CPU-only server that is 16 GiB with E2B and 18 with E4B.
+- A graphics card takes the Model, then the embedding model, then speech, each only if it fits whole beside the earlier
+  ones, for Ollama unloads one model there to load another that does not fit whole. What does not fit runs on the
+  processor when the server's memory has room, where a Model that the card holds takes none. So with E4B a card of 8 GB
+  holds the Model alone, one of 10 the embedding model too, and one of 16 all three. The figures are the published ones,
+  E4B 7 GiB, bge-m3 2 and speech its cap, 2: on a real card, on 2026-12-30, E4B and bge-m3 took 5.8 GB together, and
+  E4B was whole on a card held to 8 GB. A card whose memory cannot be read is not known to hold any. When Ollama does not
+  use the card, speech may.
+- The «IA» contract says when the embedding model runs on the processor (`embeddings_device`, CONTEXT.md), for the
+  engine would put it on the card. The Speech model's container is told by `SPEECH_DEVICE` (ADR 0004), which only the
+  step sets: an Upgrade, which runs no wizard, moves no model.
 - Where it runs, the engine keeps two models loaded, or each question would push the Model out of memory; elsewhere,
   one. The engine's cap is the same either way: all that the suite's floor and speech leave, which there holds both.
-  The step decides it once the Model is settled, and downloads it last, while the Model already answers. Without room,
-  or when the download fails or its tag moved, the step stays green, the install log says so and «IA» searches by words.
+  The step decides on the embedding model once the Model is settled, and downloads it last, while the Model already
+  answers. Without room, or when the download fails or its tag moved, the step stays green, the install log says so and
+  «IA» searches by words.
 - An administrator who switches to a larger Model on «IA»'s page may leave the embedding model without its room. The
-  suite learns of it at the step's next run, which then takes the embedding model out of use: the Model comes first.
+  suite learns of it at the step's next run, which then moves the embedding model and speech to the processor or, without
+  room there, takes the embedding model out of use: the Model comes first.
   Until then the engine stays under its cap, and Ollama unloads one of the two when a load runs out of memory, so
   answers can be slower and a question may be searched by words alone. At a boot that finds no usable GPU, `fit-model`
   applies the same rule at once.

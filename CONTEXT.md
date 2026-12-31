@@ -386,6 +386,9 @@ what the Suite app's step (`0021-ia`) writes into «IA»'s app config at every r
 - `embeddings` (array): where «IA» asks for vectors, an object with `url` (the engine's base address) and `model` (the
   embedding model's Ollama tag), both or neither: empty where the embedding model does not run, and «IA» then searches
   by words alone.
+- `embeddings_device` (string): `cpu` where the embedding model runs on the processor, for the server has no graphics
+  card whose memory holds it whole beside the Model, and «IA» asks the engine for vectors there (`num_gpu` 0); empty
+  where the card holds both, or where the embedding model does not run, and the engine then decides.
 - `models` (array): the Models that fit this server, in Model list order, each an object with `model` (the Ollama
   tag), `name` (the label), `download_gb` (number, the download size in GB) and `settings` (the connector settings of
   the Model's own, by `integration_openai` key: `llm_extra_params`, a JSON string; no key when the Model needs none, and
@@ -406,16 +409,17 @@ builds with this server's CPUs as its thread count.
 **Embedding model** (modelo de vectores):
 bge-m3, which turns text into the vectors «Buscar en documentos» in «IA» searches by meaning with. The release pins it
 in the same file as the Model list, and the pins gate checks it, but it is no Model: it writes nothing and «Revisar»
-never offers it. The engine keeps it loaded beside the Model only where its 2 GiB fit after the suite, speech, the
-reader and the Model in use, in the server's memory or in that of the graphics card Ollama uses. Elsewhere, or when its
+never offers it. The engine keeps it loaded beside the Model: on the graphics card Ollama uses where its 2 GiB fit whole
+after the Model in use, and otherwise on the processor where they fit in the server's memory after the suite, speech, the
+reader and the Model in use, which takes none there while the card holds it. Elsewhere, or when its
 download fails, the step skips it, the install log says so and «IA» searches by words alone. The disk check counts its
 download where it may run.
 
 **Speech model** (modelo de voz):
 Parakeet Ultra (8-bit), NVIDIA's Parakeet TDT 0.6B v3 as Moondream trained it further, the suite's one speech-to-text
 model, served by our own image (`aps/images/speech`), which each Suite release builds for amd64 and arm64 and pins by
-digest. It runs on the server's dedicated GPU, of any brand, while it passes a check at start, and otherwise on the
-processor (ADR 0004). «IA» runs it as our «speech» community container beside Ollama, on a server with 14 GiB of memory or
+digest. It runs on the server's dedicated GPU, of any brand, where its 2 GiB fit whole after the Model and the embedding
+model (ADR 0006) and while it passes a check at start, and otherwise on the processor (ADR 0004). «IA» runs it as our «speech» community container beside Ollama, on a server with 14 GiB of memory or
 more; below that the step skips it and the install summary says why.
 
 **Reader** (lector):
