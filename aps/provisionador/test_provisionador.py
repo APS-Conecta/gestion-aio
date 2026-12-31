@@ -8346,7 +8346,7 @@ class RestoreOntoThisServer(RestoreTest):
     def test_a_disk_without_room_for_the_copy_is_refused_before_it_starts(self):
         data, system = self.suite.found_disks[1], self.suite.found_disks[0]
         files, program = disks.FLOORS["files"], disks.FLOORS["program"]
-        no_room = copies.NO_ROOM.format(300, 21)
+        no_room = copies.NO_ROOM.format(300, 24)
         data["free"] = self.SIZE + files - 1
         self.refused(no_room)
         data["free"], system["free"] = self.SIZE + files, program - 1
