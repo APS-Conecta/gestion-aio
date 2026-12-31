@@ -94,6 +94,7 @@ ASKED_TEXT = (
     "El traslado se realiza después de las 12:00, una vez reunidas todas las muestras del día, para no hacer "
     "dos viajes.\n"
 )
+LOADED = 15 * 60  # seconds the Model's load may take after AIO's backup
 OPENED = 4 * 60  # seconds the Edition's first steps may take before the reboot
 FINISHED = (
     7 * 60
@@ -114,19 +115,20 @@ def model_in_use():
     return occ(f"config:app:get {APP} default_completion_model_id").strip()
 
 
-def loaded():
-    """Whether the engine has the Model in use loaded and the suite's own request to load it, which no question makes,
-    is in the engine's log since it started. It tells how many questions reached the engine before."""
+def loaded(needed=1):
+    """Whether the engine has the Model in use loaded and, since it started, answered `needed` of the suite's own
+    requests, which no question through the connector makes: the load and, before it, the first answer of a Model that
+    took another's place. It tells how many questions reached the engine."""
     log = machine(
         f"sudo docker logs --since \"$(sudo docker inspect --format '{{{{.State.StartedAt}}}}' {OLLAMA})\" {OLLAMA} 2>&1"
     ).splitlines()
     held = json.loads(machine(f"{NEXTCLOUD} curl -fsS {OLLAMA_API}ps"))["models"]
     asked = [line for line in log if "/api/generate" in line and "| 200 |" in line]
-    if not asked or model_in_use() not in [model["name"] for model in held]:
+    if len(asked) < needed or model_in_use() not in [model["name"] for model in held]:
         return False
     questions = sum("/v1/chat/completions" in line for line in log)
     print(
-        f"the engine has {model_in_use()} loaded, {questions} questions after it started: {asked[0]}"
+        f"the engine has {model_in_use()} loaded, {questions} questions after it started: {asked[needed - 1]}"
     )
     return True
 
@@ -203,7 +205,13 @@ print(
 # it; one already stored leaves nothing in flight, so the reboot interrupts the Run where resuming is at once.
 bulletin, editor, manager = None, None, None
 if ai_on := provisionador_state().get("ai"):
-    until(loaded, "The Model, in the engine's memory after AIO's backup,")
+    deadline = time.monotonic() + LOADED
+    while not loaded():
+        if time.monotonic() > deadline:
+            sys.exit(
+                f"the engine did not have the Model loaded within {LOADED // 60} minutes after AIO's backup"
+            )
+        time.sleep(PAUSE)
     for group in (EDITION_EDITORS, EDITION_READERS):
         occ(f"group:add {group}")
     editor = person(EDITOR, "Prueba Edición", EDITION_EDITORS)
@@ -327,7 +335,8 @@ if bulletin is not None:
         lambda: model_in_use() == threaded(E2B["model"]),
         f"«IA» on {E2B['model']}, in place of {lost},",
     )
-    until(loaded, f"{E2B['model']}, in the engine's memory,")
+    # E2B took the lost Model's place: its first answer, then the load.
+    until(lambda: loaded(2), f"{E2B['model']}, in the engine's memory,")
     status, notices = ia.ocs(
         MANAGER, manager, "GET", "/apps/notifications/api/v2/notifications"
     )
