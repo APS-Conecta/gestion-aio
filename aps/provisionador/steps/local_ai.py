@@ -18,7 +18,7 @@ Speech model's cap when the memory rule runs it, on a server that reaches the mi
 x86_64 with AVX2, which the step refuses below naming the minimum; the bootstrap's own 6 GiB floor stays the least for
 the rest of the suite. The Model is one of the release's Model list in model.json, fitted to this server: the
 operator's pick of the ones «Revisar» offers — the fit rule's, which budgets speech first — or the preselected one,
-E2B on every server, for APS Conecta has run no Model on a graphics card; one that only a GPU runs gives way when Ollama
+E2B on every server; one that only a GPU runs gives way when Ollama
 does not use the GPU. It is pulled by its tag and kept only at its pinned digest.
 
 What Nextcloud holds is the Suite app's own step, 0021-ia (aps/suite/lib/LocalAi.php): the settings of Nextcloud's
@@ -27,6 +27,9 @@ when «IA» is on as «Instalar» is pressed, and this step when it is turned on
 which the suite builds from the Model with as many threads as the CPUs the suite may run on, whether the server can still
 run the Model in use, and the «IA» contract (CONTEXT.md). This step hands the choice over to it, `choice`, once the
 engine runs, the Model is there, with its download in the log, and both apps are on.
+
+A graphics card takes the Model, then the embedding model, then the Speech model, each only where it fits whole beside
+the earlier ones, by the published figures; what does not runs on the processor.
 
 The Speech model runs beside Ollama the same way, through our «speech» community container
 (community-containers/speech), on a server with at least 14 GiB of memory, under its own memory cap, which the engine's
@@ -39,9 +42,10 @@ their 1 GiB for every Model but the one in use, which no update changes; so the 
 under, does not.
 
 The embedding model, which makes «Buscar en documentos»'s vectors and is never offered as a Model, runs in the same
-engine where its memory fits beside all of that: `embeds` decides it once the Model is settled, so it changes neither
-the Models offered nor the one chosen. The engine then keeps both loaded, each answering one request at a time, under
-the same cap, whose room `embeds` counted, and «IA»'s app config says where to ask it.
+engine where the card or the server's memory has room for it beside all of that: `embeds` decides it once the Model is
+settled, so it changes neither the Models offered nor the one chosen. The engine then keeps both loaded, each answering
+one request at a time, under the same cap, whose room `embeds` counted, and «IA»'s app config says where to ask it, and
+whether on the processor.
 Without room, or while its download fails, the engine keeps one Model loaded, the install summary says so, and «IA»
 searches by words alone.
 
@@ -54,6 +58,7 @@ restarts the container on the same image, and nothing pulls the model again once
 """
 
 import json
+import math
 import time
 from pathlib import Path
 
@@ -358,11 +363,20 @@ def room_for(hardware, gpu, need, gpu_only=False, used=False):
 
 
 def embeds(hardware, gpu, need):
-    """Whether the embedding model has room beside a Model that needs `need` GiB: in the memory of the GPU the engine
-    uses, for it unloads one model there to load another that does not fit whole, or, with no `gpu`, in the
-    server's, beside the suite, speech and the reader."""
+    """Whether the embedding model has room beside a Model that needs `need` GiB: on the `gpu` the engine uses, where
+    it holds both whole, or on the processor, in the server's memory beside the suite, speech, the reader and the Model,
+    which takes none there while the GPU holds it."""
     both = need + EMBEDDING["memory_gib"]
-    return gpu_holds(gpu, both) if gpu else room_for(hardware, None, both)
+    beside = EMBEDDING["memory_gib"] if gpu_holds(gpu, need) else both
+    return gpu_holds(gpu, both) or room_for(hardware, None, beside)
+
+
+def speech_device(gpu, need):
+    """Where the Speech model runs, as its image takes it (aps/images/speech): "cpu" where the `gpu` the engine uses
+    does not hold it whole beside a Model that needs `need` GiB and the embedding model; otherwise "auto", the card when
+    it works."""
+    whole = need + EMBEDDING["memory_gib"] + SPEECH_CAP_GIB
+    return "auto" if gpu is None or gpu_holds(gpu, whole) else "cpu"
 
 
 def fitting(hardware, gpu, used=None):
@@ -517,25 +531,30 @@ def run(context):
         not wanted_speech
     ):  # the AI still works: the skip is no failure, and the install summary says why
         context.log(NO_SPEECH.format(hardware["memory_gib"], SPEECH_MEMORY_GIB))
+    gpu, before = suite.gpu(), in_use(suite)
+    picked = context.repick or before is None
+    wanted = None
+    if picked or entry(before):
+        wanted = chosen(hardware, gpu, context.model if picked else before, used=before)
     # As the last run left it, so a rerun that changes nothing starts the engine once.
     engine = {
-        "gpu": vendor(suite.gpu()),
+        "gpu": vendor(gpu),
         "memory_gib": hardware["memory_gib"]
         - SUITE_MEMORY_GIB
         - (SPEECH_CAP_GIB if wanted_speech else 0),
         "loaded": loaded(embeddings(suite)),
     }
     start(context, engine)
-    suite.switch_speech({"memory_gib": SPEECH_CAP_GIB} if wanted_speech else None)
+    # Before the Model loads, so that speech leaves it the card. The need of one off the list is asked of the engine below.
+    device = speech_device(gpu, wanted["memory_gib"] if wanted else math.inf)
+    voice = {"memory_gib": SPEECH_CAP_GIB, "device": device}
+    suite.switch_speech(voice if wanted_speech else None)
     suite.switch_reader(True)
     models = until(lambda: held(suite), lambda found: found is not None, WAIT)
     if models is None:
         return [SILENT]
-    gpu, before = suite.gpu(), in_use(suite)
-    picked = context.repick or before is None
-    if picked or entry(before):
+    if wanted:
         # The Suite app's step downloads what is missing too, but its progress would not show in the log.
-        wanted = chosen(hardware, gpu, context.model if picked else before, used=before)
         fetch(context, wanted, models)
     if failed := apps.ensure(context, CONNECTOR, apps.IA):
         return failed
@@ -557,6 +576,8 @@ def run(context):
     if where == "none":
         gpu = None
     need = model.get("memory_gib") or suite.model_memory(tag)
+    if wanted_speech and speech_device(gpu, need) != device:
+        suite.switch_speech(voice | {"device": speech_device(gpu, need)})
     served = vectors(context, hardware, gpu, need)
     if loaded(served) != engine["loaded"]:
         start(context, engine | {"loaded": loaded(served)})
