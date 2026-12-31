@@ -981,6 +981,24 @@ class SuiteSeam(Seam):
         self.occ("aps_suite:steps")
         self.assertEqual("999009", self.held()["centre_code"])
 
+    def test_territorio_gets_the_place_searchs_address_once_and_a_persons_value_stays(
+        self,
+    ):
+        setting = "territorio/place_search_url"
+        self.release()
+        self.assert_held({setting: "http://nextcloud-aio-places:2322/"})
+        for chosen in ("http://otro:2322/", ""):
+            with self.subTest(chosen):
+                self.put({setting: chosen})
+                self.release()
+                self.run_steps()
+                self.assert_held({setting: chosen})
+
+    def test_an_upgraded_server_keeps_the_place_search_a_person_chose(self):
+        chosen = {"territorio/place_search_url": "http://otro:2322/"}
+        self.upgraded(chosen)
+        self.assert_held(chosen)
+
     def test_a_code_that_is_not_six_digits_stops_the_step_and_sets_nothing(self):
         self.hand_over(centre_code="99905")
         self.occ("aps_suite:steps", check=False)

@@ -141,6 +141,10 @@ class NightCheckSeam(seam.ThemedSeam):
         self.assertEqual([], self.morning(containers={"nextcloud-aio-apache": True}))
         self.assert_one("«Euro-Office» está apagada", self.morning())
 
+    def test_a_place_search_that_does_not_run_is_told_by_its_name(self):
+        down = {**RUN, "nextcloud-aio-places": False}
+        self.assert_one("el buscador de lugares", self.morning(containers=down))
+
     def test_the_containers_docker_does_not_tell_of_are_not_said_to_run(self):
         self.assert_one("No se pudo revisar", self.morning(containers=None))
 
