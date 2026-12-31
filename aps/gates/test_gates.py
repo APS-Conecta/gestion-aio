@@ -4163,22 +4163,37 @@ if [ -n "$fail" ]; then echo "$ERROR" >&2; exit 1; fi
     def pushes(self):
         return sum(call.startswith("buildx build") for call in self.calls)
 
-    def test_a_digest_the_registry_does_not_serve_after_its_push_is_pushed_again(self):
-        minute = ["5"] * 12
-        for case, fails, times, waited in (
-            ("not in the minute after its push", self.READ, 13, [*minute, "120"]),
-            ("served, then lost", self.READ_COMMIT, 1, ["120"]),
-        ):
-            with self.subTest(case):
-                r, _, waits = self.build(self.UNSERVED, times, fails)
+    MINUTE = ["5"] * 12
+
+    def test_a_digest_the_registry_does_not_serve_is_asked_for_again_in_that_minute(
+        self,
+    ):
+        # ghcr.io served the digest, then answered the read of its commit, or the tag, with a 404 (run 52999339205)
+        for fails in (self.READ_COMMIT, "buildx imagetools create"):
+            with self.subTest(fails):
+                r, calls, waits = self.build(self.UNSERVED, 2, fails)
                 self.assertEqual(r.returncode, 0, r.stderr)
                 self.assertEqual(r.stdout, "ghcr.io/a/b@sha256:built\n")
-                self.assertEqual((self.pushes(), waits), (2, waited))
-        r, _, waits = self.build(self.UNSERVED, 39, self.READ)
+                self.assertEqual((self.pushes(), calls, waits), (1, 3, ["5", "5"]))
+
+    def test_a_digest_the_registry_does_not_serve_in_a_minute_is_pushed_again(self):
+        r, _, waits = self.build(self.UNSERVED, 12, self.READ)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(r.stdout, "ghcr.io/a/b@sha256:built\n")
+        self.assertEqual((self.pushes(), waits), (2, [*self.MINUTE, "120"]))
+        r, _, waits = self.build(self.UNSERVED, 36, self.READ)
         self.assertNotEqual(r.returncode, 0)
         self.assertEqual(self.pushes(), 3)
-        self.assertEqual(waits, [*minute, "120", *minute, "300", *minute])
+        self.assertEqual(
+            waits, [*self.MINUTE, "120", *self.MINUTE, "300", *self.MINUTE]
+        )
         self.assertNotIn("cosign", " ".join(self.calls))
+
+    def test_a_tag_whose_digest_is_not_served_in_a_minute_fails_the_build(self):
+        r, calls, waits = self.build(self.UNSERVED, 12, "buildx imagetools create")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertEqual((self.pushes(), calls, waits), (1, 12, self.MINUTE))
+        self.assertIn(self.UNSERVED, r.stderr)
 
     def test_a_pushed_image_that_cannot_be_read_for_another_reason_is_pushed_once(self):
         denied = f"ERROR: unexpected status from HEAD request to {self.DIGEST_URL}: 403 Forbidden"
