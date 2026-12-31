@@ -12,27 +12,21 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(REPO / "aps" / "acceptance"))
 import place_search
-from browser import NEXTCLOUD, machine, occ
+from browser import NEXTCLOUD, closed_in, machine, occ
 
 PLACES = "nextcloud-aio-places"
 ADDRESS = f"http://{PLACES}:2322/"
 
-found = json.loads(machine(f"sudo docker inspect {PLACES}"))[0]
-image, host = found["Config"]["Image"], found["HostConfig"]
-if image not in machine("cat /opt/aps-conecta/gestion/images.lock").splitlines():
-    sys.exit(f"{PLACES} runs {image}, which images.lock does not pin")
-if not host["ReadonlyRootfs"] or host["Memory"] != 640 * 2**20:
-    sys.exit(f"{PLACES} runs with a writable root or without its memory cap")
-status = machine(f"sudo docker exec {PLACES} cat /proc/1/status").split()
-held = {status[status.index(f"{kind}:") + 1] for kind in ("CapPrm", "CapEff")}
-if held != {"0" * 16}:
-    sys.exit(f"{PLACES} runs with capabilities: {held}")
+found = closed_in(PLACES)
+if (memory := found["HostConfig"]["Memory"]) != 640 * 2**20:
+    sys.exit(f"{PLACES} has a memory cap of {memory} bytes, not of 640 MiB")
 networks = list(found["NetworkSettings"]["Networks"])
-if networks != ["nextcloud-aio"] or (
-    ports := machine(f"sudo docker port {PLACES}").strip()
-):
+ports = machine(f"sudo docker port {PLACES}").strip()
+if networks != ["nextcloud-aio"] or ports:
     sys.exit(f"{PLACES} is on {networks}, with these ports of the server: {ports}")
-print(f"{PLACES} runs {image}, closed in, with no port on the server")
+print(
+    f"{PLACES} runs {found['Config']['Image']}, closed in, with no port on the server"
+)
 
 if (address := occ("config:app:get territorio place_search_url").strip()) != ADDRESS:
     sys.exit(f"Territorio has the place search at «{address}», not at {ADDRESS}")
