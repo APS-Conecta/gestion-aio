@@ -1,0 +1,1 @@
+Administración: Para instalar la suite, el servidor necesita al menos 8 GB de memoria. Si tiene menos, el instalador lo dice y no cambia nada.
