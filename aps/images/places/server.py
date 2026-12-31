@@ -35,18 +35,28 @@ def volume(undo):
     return name
 
 
+def network(undo):
+    name = f"places-{os.urandom(4).hex()}"
+    docker("network", "create", "--internal", name)
+    undo(docker, "network", "rm", name)
+    return name
+
+
 class Server:
     """One place search over a volume, and what a caller on its network gets from it."""
 
-    def __init__(self, undo, data):
-        """`undo` keeps what to call at the end, as unittest's addCleanup does; `data` is the volume."""
-        network = docker(
-            "network", "create", "--internal", f"places-{os.urandom(4).hex()}"
+    def __init__(self, undo, data, *options, net="", command=()):
+        """`undo` keeps what to call at the end, as unittest's addCleanup does; `data` is the volume; `options` are
+        Docker's, and `net` is a network that is there already."""
+        run = (*CONFINED, "--network", net or network(undo), *options)
+        self.container = docker(
+            "create", *run, "--volume", f"{data}:/data", IMAGE, *command
         )
-        undo(docker, "network", "rm", network)
-        run = (*CONFINED, "--network", network, "--volume", f"{data}:/data")
-        self.container = docker("run", "--detach", *run, IMAGE)
         undo(docker, "rm", "--force", self.container)
+        self.start()
+
+    def start(self):
+        docker("start", self.container)
         self.address = self.inspect(
             "{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}"
         )
@@ -65,14 +75,17 @@ class Server:
 
     def wait(self, status):
         """Until it answers `status`, for a minute."""
-        found, deadline = None, time.monotonic() + 60
+        self.until(lambda: self.ask("/status")[0] == status, f"it answers {status}")
+
+    def until(self, check, what):
+        """Until `check` holds, for a minute; `what` says it."""
+        deadline = time.monotonic() + 60
         while time.monotonic() < deadline:
             with contextlib.suppress(OSError, http.client.HTTPException):
-                found = self.ask("/status")[0]
-                if found == status:
+                if check():
                     return
             time.sleep(0.2)
-        raise AssertionError(f"it answers {found}, not {status}: {self.log()}")
+        raise AssertionError(f"not in a minute: {what}: {self.log()}")
 
     def log(self):
         run = subprocess.run(

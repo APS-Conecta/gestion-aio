@@ -13,9 +13,11 @@ import unittest
 from pathlib import Path
 
 sys.path[:0] = [str(Path(__file__).resolve().parent)]  # it starts with -I
+import places
 from server import CONFINED, IMAGE, Server, docker, volume
 
 DATE = "2026-12-27T00:00:57"
+PHOTON = "$(cat /proc/1/task/*/children)"  # its process, in the container
 
 
 def place(number, key, value, **more):
@@ -121,11 +123,36 @@ class Prepared(unittest.TestCase):
         self.assertEqual(self.server.ask("/api", q="zarzamora" * 1500)[0], 414)
         kept = docker(
             *("exec", self.server.container, "sh", "-c"),
-            "cat /data/photon_data/node_1/logs/*",
+            "cat /data/*/data/photon_data/node_1/logs/*",
         )
         for log in (self.server.log(), kept):
             self.assertIn("Listening on", log)
             self.assertNotRegex(log, "(?i)zarza|farmacia")
+
+    def test_without_internet_it_says_so_in_one_line_and_goes_on(self):
+        said = re.findall(r"(?m)^places: .*not renewed.*$", self.server.log())
+        self.assertEqual(len(said), 1, self.server.log())
+        self.assertIn("name resolution", said[0])
+        self.assertEqual(self.found("farm")["name"], "Farmacia del Puente")
+
+    def test_it_ends_when_photon_does_so_that_docker_starts_it_again(self):
+        server = Server(self.addCleanup, prepared(self.addCleanup))
+        server.wait(200)
+        docker("exec", server.container, "sh", "-c", f"kill -9 {PHOTON}")
+        self.assertEqual(docker("wait", server.container), "1")
+        self.assertIn("places: Photon ended by itself", server.log())
+        server.start()
+        server.wait(200)
+
+    def test_it_looks_for_newer_data_once_a_night_away_from_the_suites_own(self):
+        """From any hour, the next look is after 08:00 and before 10:00 UTC, within a day and those two hours."""
+        for hour in (0, 6, 7.99, 8, 9, 10, 23.99):
+            now = 20_000 * 86_400 + hour * 3600
+            looks = {now + places.until_night(now) for _ in range(50)}
+            self.assertGreater(len(looks), 1)
+            for look in looks:
+                self.assertTrue(8 <= look % 86_400 / 3600 < 10, (hour, look))
+                self.assertTrue(0 <= look - now < 26 * 3600, (hour, look))
 
     def test_it_runs_without_root_or_a_capability_under_its_ceiling(self):
         inside = ("exec", self.server.container)
