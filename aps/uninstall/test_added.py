@@ -18,6 +18,7 @@ sys.path[:0] = [str(HERE), str(HERE.parent / "provisionador")]
 import added
 import machine
 import names
+import nvidia
 import run
 import test_delete
 import test_removal
@@ -472,6 +473,72 @@ class PackagesStay(Added):
         self.assertIn("- Docker: Quitado\n", report)
         self.assertIn("iptables", self.there())
         self.assertIn("iptables (alguien lo pidió)", report)
+
+
+class Card(Added):
+    """The wizard added what an NVIDIA card lacked (provisionador/nvidia.py), on a server that had Docker."""
+
+    DRIVER = "nvidia-headless-no-dkms-595-server-open"
+    TOOLKIT = "nvidia-container-toolkit"
+
+    def setUp(self):
+        super().setUp()
+        self.card = {
+            self.DRIVER: ["nvidia-firmware-595-server-595.120.02"],
+            self.TOOLKIT: ["libnvidia-container1"],
+        }
+        for name, needs in self.card.items():
+            self.package(name, *needs, asked=True)
+        # the updates of the driver and the kernel, since: of the same branch, by another name
+        self.package("nvidia-firmware-595-server-595.120.02")
+        self.package(
+            "linux-modules-nvidia-595-server-open-6.8.0-170-generic", self.DRIVER
+        )
+        self.package("linux-modules-nvidia-470-6.8.0-170-generic")
+        self.package("libnvidia-container1")
+        self.package("dkms")
+        self.write(
+            "lib/aps-conecta/installed",
+            f"docker=present\n{self.DRIVER}=card\n{self.TOOLKIT}=card\nlibnvidia-container1=added\n"
+            "nvidia-firmware-595-server-595.112.13=added\nnvidia-source=added\nnvidia-runtime=added\n",
+        )
+        for patch in (
+            mock.patch.object(nvidia, "APT", self.dir / "apt"),
+            mock.patch.object(nvidia, "DAEMON", self.dir / "etc/docker/daemon.json"),
+        ):
+            patch.start()
+            self.addCleanup(patch.stop)
+        settings = {"log-driver": "local", "runtimes": {"nvidia": {}, "otro": {}}}
+        self.write("etc/docker/daemon.json", json.dumps(settings))
+        self.files = nvidia.files()[nvidia.SOURCE]
+        for file in self.files:
+            file.parent.mkdir(parents=True, exist_ok=True)
+            file.touch()
+
+    def test_all_of_it_goes_and_what_was_there_stays(self):
+        report = self.remove() and self.report()["file"]
+        gone = {name for name in self.there() if "nvidia" in name}
+        self.assertEqual(gone, {"linux-modules-nvidia-470-6.8.0-170-generic"})
+        self.assertIn("dkms", self.there())
+        self.assertFalse([file for file in self.files if file.exists()])
+        self.assertEqual(
+            json.loads(nvidia.DAEMON.read_text("utf-8")),
+            {"log-driver": "local", "runtimes": {"otro": {}}},
+        )
+        self.assertIn("systemctl reload docker", self.calls())
+        self.assertIn(self.TOOLKIT, report)
+        self.assertNotIn("No se quitó", report)
+
+    def test_it_stays_while_another_programs_container_has_the_card(self):
+        self.held["containers"]["inventario"] = ["registro/inventario:1", "running"]
+        self.held["card"] = ["inventario"]
+        self.save()
+        report = self.remove() and self.report()["file"]
+        self.assertLessEqual({*self.card, "libnvidia-container1"}, self.there())
+        self.assertIn(f"{self.TOOLKIT} (lo necesita inventario)", report)
+        self.assertTrue(all(file.exists() for file in self.files))
+        self.assertIn("nvidia", nvidia.DAEMON.read_text("utf-8"))
+        self.assertNotIn("No se quitó", report)
 
 
 class Last(unittest.TestCase):

@@ -89,6 +89,8 @@ elif verb == "inspect":
         print(held["borg"][1] if last == held["borg"][0] else "")
     elif "{{.Image}}" in args:
         print(held["containers"][last][0])
+    elif "{{.HostConfig.Runtime}} {{.HostConfig.DeviceRequests}}" in args:
+        print("runc [{nvidia -1 [] [[gpu]] map[]}]" if last in held.get("card", []) else "runc []")
     else:
         print(0)
 elif verb == "update":
