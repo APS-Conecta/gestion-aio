@@ -391,7 +391,7 @@ class Renewal(Registry):
     def test_a_newer_database_is_changed_over_at_night(self):
         self.ghcr.holds = ""
         server = self.serve(prepared(self.addCleanup), NIGHT)
-        self.assertKept(server, "404")
+        self.assertKept(server, "HTTPError 404")
         self.ghcr.holds, self.ghcr.fault = "chile", "slow"
         self.assertTrue(self.ghcr.halfway.wait(60), server.log())
         self.assertEqual(self.found(server, "los notros"), "Los Notros")
