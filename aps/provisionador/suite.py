@@ -73,6 +73,7 @@ LIMITED = (
 )
 REFUSED = "El servicio de nombres de APS Conecta rechazó la solicitud (HTTP {code}). Contacta a APS Conecta."
 SUITE_DOWN = "El contenedor maestro de la suite no responde. Revisa que Docker esté en marcha y presiona «Reintentar»."
+AIO_FAILED = "El contenedor maestro de la suite no se pudo volver a crear."
 MOUNT_FAILED = (
     "No se pudo montar el disco {} en {}. Revisa que siga conectado y presiona «Reintentar»; si vuelve a "
     "ocurrir, contacta a APS Conecta."
@@ -2239,6 +2240,17 @@ class FakeSuite:
         # test may set, is the container's cgroup limit, which the port reads beside /proc/meminfo and the physical
         # pages and takes the least of
         self.found_gpu = None  # the dedicated GPU the server offers Ollama, as gpu() answers it, or None, the CPU
+        self.aio_devices = (
+            True  # whether AIO's container has the folder of render devices
+        )
+        self.aio_before = False  # whether the one from before that is set aside
+        self.aio_remade = []  # each way the mastercontainer was asked to be made again
+        self.aio_fails = False  # whether it does not come up with the card
+        self.engine_card = None  # the vendor of the card the engine's container has
+        self.engine_refuses = ()  # the vendors of the cards Docker does not start it with
+        self.turns = 0  # how often a start of the server had the suite for itself
+        self.in_turn = False
+        self.busy = None  # who has the suite, when another task does
         self.placed = "all"  # how much of the Model Ollama has on a GPU it is given, as on_gpu() answers it, None unknown
         self.found_disks = [
             dict(self.SYSTEM_DISK)
@@ -2455,9 +2467,37 @@ class FakeSuite:
             self.files_in = folder
             self.restarts += 1
 
+    @contextlib.contextmanager
+    def turn(self):
+        if self.busy:
+            raise Unreachable(self.busy)
+        self.turns += 1
+        self.in_turn = True
+        try:
+            yield
+        finally:
+            self.in_turn = False
+
+    def engine_has(self, vendor):
+        return self.engine_card == vendor
+
+    def aio_has_devices(self):
+        return self.aio_devices
+
+    def remake_aio(self, how):
+        if how == "settle" and not self.aio_before:
+            return
+        self.aio_remade.append(how)
+        if how == "card" and self.aio_fails:
+            raise Unreachable(AIO_FAILED)
+        self.aio_before = how == "card"
+        if how != "settle":
+            self.aio_devices = how == "card"
+            self.in_turn = False  # who had the suite went with the container
+
     def switch_ollama(self, settings):
         """«IA»'s container, as AIO creates and starts it with the settings, or stops and removes it, its volume
-        kept."""
+        kept. A card Docker refuses, AIO leaves out."""
         self._outage_guard()
         if settings is not None and self.switch_failures:
             self.switch_failures -= 1
@@ -2467,6 +2507,11 @@ class FakeSuite:
             self.states.pop(OLLAMA, None)
         else:
             self.volumes.add("nextcloud_aio_ollama")
+            card = settings["gpu"]
+            given = card == "nvidia" or (card in ("amd", "intel") and self.aio_devices)
+            self.engine_card = (
+                card if given and card not in self.engine_refuses else None
+            )
             self.states[OLLAMA] = ("IA (Ollama)", "running")
 
     def switch_reader(self, on):

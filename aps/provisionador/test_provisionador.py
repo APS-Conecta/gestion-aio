@@ -53,7 +53,7 @@ from steps import (
 from steps import (
     backups as steps_backups,
 )
-from suite import FakeSuite, Suite, threaded
+from suite import FakeSuite, Suite, Unreachable, threaded
 
 import brand
 import provisionador
@@ -6134,7 +6134,8 @@ class LocalAI(InstallTest):
             mock.patch("provisionador.time.sleep", side_effect=lambda _: waits()),
             mock.patch("sys.stderr", io.StringIO()),
         ):
-            self.assertEqual(command(self.suite, "fit-model"), 0)
+            state = ("--state", str(self.state))
+            self.assertEqual(command(self.suite, "fit-model", *state), 0)
 
     def test_a_boot_hands_the_server_over_again_once_the_suite_answers(self):
         self.suite.found_gpu = nvidia(8)
@@ -6153,6 +6154,285 @@ class LocalAI(InstallTest):
         self.until("done")
         self.boot()
         self.assertEqual(self.handed(), [])
+
+    def made(self, waits=lambda: None):
+        """A boot, and what it made the engine's container and speech's with, in turn: the card of the first and the
+        device of the second, each while nobody else has the suite."""
+        made = []
+        switches = (("switch_ollama", "gpu"), ("switch_speech", "device"))
+        with contextlib.ExitStack() as patched:
+            for switch, key in switches:
+                real = getattr(self.suite, switch)
+
+                def watched(settings, real=real, key=key):
+                    self.assertTrue(self.suite.in_turn)
+                    made.append(settings[key])
+                    real(settings)
+
+                patched.enter_context(mock.patch.object(self.suite, switch, watched))
+            self.boot(waits)
+        self.assertFalse(self.suite.aio_before)
+        return made
+
+    def new_centre(self, card, model=PIN, memory_gib=16):
+        """Another server, whose «IA» was installed with that card and Model."""
+        self.stop()
+        self.setUp()
+        self.suite.found_gpu = card
+        self.on(memory_gib=memory_gib, model=model["model"])
+
+    def assertOn(self, vendor, vectors, speech, model=PIN):
+        """Where a start left «IA»: the card the engine and the contract have, and where the embedding model and speech
+        run, with the Model in use as it was and nothing downloaded."""
+        handed = self.handed()[-1]
+        self.assertEqual(
+            (self.suite.engine_card, handed["gpu_vendor"]), (vendor, vendor or "")
+        )
+        self.assertServesVectors()
+        self.assertEqual(self.suite.apps[IA_APP]["embeddings_device"], vectors)
+        self.assertEqual(self.suite.speech["device"], speech)
+        self.assertEqual(self.connector_model(), threaded(model["model"]))
+        self.assertEqual(self.suite.pulls, [model["model"], VECTORS["model"]])
+
+    def test_a_start_with_the_card_of_the_last_one_restarts_nothing_and_tells_nothing(
+        self,
+    ):
+        """Nor on a server that is updated with a card since its install, whose last choice said less, nor when the
+        driver does not say the card's memory this time."""
+        unready = {"vendor": "nvidia-unready", "memory_gib": 0}
+        for card in (None, nvidia(8), nvidia(24), amd(16), intel(0), unready):
+            for older in ((), ("offer",), ("offer", "gpu_vendor", "gpu_room")):
+                with self.subTest(card=card, older=older):
+                    self.new_centre(card)
+                    last = json.loads(self.suite.apps["aps_suite"]["ia"])
+                    before = last["gpu_vendor"], last["gpu_room"]
+                    kept = {key: last[key] for key in last if key not in older}
+                    self.suite.apps["aps_suite"]["ia"] = json.dumps(kept)
+                    for memory_gib in (card or {}).get("memory_gib", 0), 0:
+                        if card:
+                            self.suite.found_gpu = card | {"memory_gib": memory_gib}
+                        self.assertEqual(self.made(), [])
+                        self.assertEqual(self.handed()[-1]["offer"], "")
+                        if memory_gib:
+                            now = self.handed()[-1]
+                            self.assertEqual(
+                                (now["gpu_vendor"], now["gpu_room"]), before
+                            )
+                    self.assertEqual((self.suite.turns, self.suite.aio_remade), (0, []))
+
+    def test_a_card_that_appears_goes_to_the_engine_and_speech_with_the_same_model(
+        self,
+    ):
+        """As the step gives it. AIO's own container is made again for the render devices alone, and only when it lacks
+        them; the offer is the Model that «Revisar» would mark with the card."""
+        for card, devices, model, vectors, speech, remade, offer in (
+            (nvidia(8), False, PIN, "", "cpu", [], E4B),
+            (nvidia(24), True, PIN, "", "auto", [], E4B),
+            (nvidia(8), False, E4B, "cpu", "cpu", [], E4B),
+            (amd(8), False, PIN, "", "cpu", ["card", "settle"], PIN),
+            (amd(16), True, PIN, "", "auto", [], PIN),
+            (intel(0), False, PIN, "cpu", "cpu", ["card", "settle"], PIN),
+        ):
+            with self.subTest(card=card, devices=devices, model=model["name"]):
+                self.new_centre(None, model, memory_gib=18)
+                self.suite.found_gpu, self.suite.aio_devices = card, devices
+                self.assertEqual(self.made(), [card["vendor"], speech])
+                self.assertOn(card["vendor"], vectors, speech, model)
+                self.assertEqual(self.suite.aio_remade, remade)
+                for _ in range(2):  # the offer stays, for a suite app that is told late
+                    self.assertEqual(self.handed()[-1]["offer"], offer["model"])
+                    self.assertEqual(self.made(), [])
+                self.assertEqual(self.suite.aio_remade, remade)
+
+    def test_a_card_that_changes_moves_what_it_holds(self):
+        for before, card, first, then in (
+            (nvidia(8), nvidia(24), "cpu", "auto"),
+            (nvidia(24), nvidia(8), "auto", "cpu"),
+            (nvidia(24), amd(8), "auto", "cpu"),
+            (amd(8), nvidia(24), "cpu", "auto"),
+        ):
+            with self.subTest(before=before, card=card):
+                self.new_centre(before)
+                self.assertEqual(self.suite.speech["device"], first)
+                self.suite.found_gpu = card
+                self.assertEqual(self.made(), [card["vendor"], then])
+                self.assertOn(card["vendor"], "", then)
+                self.assertEqual(self.made(), [])
+
+    def test_a_card_that_goes_restarts_nothing_and_one_that_comes_back_is_used(self):
+        """Without the card, 15 GiB have no room for the embedding model, which Ollama keeps: it is back with the card."""
+        self.new_centre(nvidia(8), memory_gib=15)
+        self.suite.found_gpu = self.suite.engine_card = (
+            None  # as lost-card.sh leaves it
+        )
+        self.suite.apps[IA_APP]["embeddings"] = []
+        self.assertEqual(self.made(), [])
+        self.assertEqual(self.handed()[-1]["gpu_vendor"], "")
+        self.suite.found_gpu = nvidia(8)
+        self.assertEqual(self.made(), ["nvidia", "cpu", "nvidia"])
+        self.assertOn("nvidia", "", "cpu")
+        self.assertEqual(self.made(), [])
+
+    def test_a_card_downloads_nothing_by_itself(self):
+        self.new_centre(None, memory_gib=15)
+        self.assertEqual(self.suite.pulls, [PIN["model"]])
+        self.suite.found_gpu = nvidia(24)
+        self.assertEqual(self.made(), ["nvidia", "auto"])
+        self.assertServesVectors(False)
+        self.assertEqual(self.suite.pulls, [PIN["model"]])
+
+    def test_a_card_that_ollama_does_not_use_leaves_speech_on_it_and_is_tried_once(
+        self,
+    ):
+        self.new_centre(None)
+        self.suite.found_gpu, self.suite.placed = nvidia(8), "none"
+        self.assertEqual(self.made(), ["nvidia", "cpu", "auto"])
+        self.assertEqual(self.made(), [])
+
+    def test_a_card_that_cannot_be_given_leaves_the_suite_on_the_processor_until_the_next_start(
+        self,
+    ):
+        """Whatever fails, once in the start, however long it waits for something else; the next start tries again."""
+
+        def aio():
+            self.suite.aio_fails = True
+
+        def docker_refuses():
+            self.suite.engine_refuses = ("amd", "nvidia")
+
+        def half_way(switch):
+            """The container is gone, and the one with the card did not come."""
+            real = getattr(self.suite, switch)
+
+            def fails(settings):
+                if self.suite.engine_card and settings.get("device") != "auto":
+                    self.suite.engine_card = "half made"
+                    raise Unreachable(suite.SUITE_DOWN)
+                real(settings)
+
+            self.enterContext(mock.patch.object(self.suite, switch, fails))
+
+        def silent():
+            real = self.suite.models
+
+            def models():
+                if self.suite.engine_card:
+                    raise Unreachable
+                return real()
+
+            self.enterContext(mock.patch.object(self.suite, "models", models))
+            self.enterContext(mock.patch.object(local_ai, "WAIT", 0))
+
+        def a_defect():
+            self.enterContext(
+                mock.patch.object(local_ai, "place", side_effect=KeyError("size"))
+            )
+
+        for fails in (
+            aio,
+            docker_refuses,
+            lambda: half_way("switch_speech"),
+            silent,
+            a_defect,
+        ):
+            for card in (amd(8), nvidia(8)):
+                if fails is aio and card == nvidia(8):
+                    continue  # it needs nothing of AIO's container
+                with self.subTest(fails=fails, card=card):
+                    self.new_centre(None)
+                    self.suite.found_gpu, self.suite.aio_devices = card, False
+                    tried = []
+                    for _ in range(2):
+                        self.suite.aio_remade.clear()
+                        with contextlib.ExitStack() as failing:
+                            with mock.patch.object(
+                                self, "enterContext", failing.enter_context
+                            ):
+                                fails()
+                            said = io.StringIO()
+                            with contextlib.redirect_stderr(said):
+                                self.boot()
+                        tried.append(list(self.suite.aio_remade))
+                        self.assertOn(None, "cpu", "auto")
+                        self.assertEqual(self.handed()[-1]["offer"], "")
+                        self.assertFalse(self.suite.aio_devices)
+                    amds = ["card"] if fails is aio else ["card", "back"]
+                    # AIO's container, the card and the way back: each once in a start.
+                    turns = 1 if fails is aio else 3 if card == amd(8) else 2
+                    self.assertEqual(self.suite.turns, 2 * turns)
+                    self.assertEqual(tried, [amds if card == amd(8) else []] * 2)
+                    self.suite.aio_fails, self.suite.engine_refuses = False, ()
+                    self.made()
+                    self.assertOn(card["vendor"], "", "cpu")
+
+    def test_a_start_waits_for_whoever_has_the_suite_and_changes_nothing_meanwhile(
+        self,
+    ):
+        """As for the night that a power cut left half way, which makes the containers again itself."""
+        self.new_centre(None)
+        self.suite.found_gpu, self.suite.aio_devices = amd(8), False
+        self.suite.busy = "Hay otra tarea en curso: la página de AIO."
+        waited = []
+
+        def ends():
+            waited.append((self.suite.engine_card, list(self.suite.aio_remade)))
+            if len(waited) == 3:
+                self.suite.busy = None
+
+        self.assertEqual(self.made(ends), ["amd", "cpu"])
+        self.assertEqual(waited, [(None, [])] * 3)
+
+    def test_a_task_that_takes_the_suite_once_aio_was_made_again_is_waited_for_too(
+        self,
+    ):
+        self.new_centre(None)
+        self.suite.found_gpu, self.suite.aio_devices = amd(8), False
+        remake = self.suite.remake_aio
+
+        def taken(how):
+            remake(how)
+            if how == "card":
+                self.suite.busy = "Hay otra tarea en curso: la página de AIO."
+
+        with mock.patch.object(self.suite, "remake_aio", taken):
+            made = self.made(lambda: setattr(self.suite, "busy", None))
+        self.assertEqual(made, ["amd", "cpu"])
+        self.assertOn("amd", "", "cpu")
+        self.assertEqual(self.suite.aio_remade, ["card", "settle"])
+
+    def test_a_start_ends_when_not_even_the_engine_without_the_card_can_be_made(self):
+        self.new_centre(None)
+        self.suite.found_gpu = nvidia(8)
+        # The one with the card, and each try of the one without.
+        self.suite.switch_failures = local_ai.PULL_TRIES * (local_ai.PULL_TRIES + 1)
+        self.assertEqual(self.made()[:1], ["nvidia"])
+        self.assertEqual(self.suite.switch_failures, 0)
+        self.assertEqual(self.handed()[-1]["gpu_vendor"], "")
+        self.assertEqual(self.made(), ["nvidia", "cpu"])
+
+    def test_an_install_that_goes_on_after_the_reboot_gives_the_card_itself(self):
+        self.new_centre(None)
+        self.suite.found_gpu = nvidia(8)
+        path = self.state / "state.json"
+        state = json.loads(path.read_text(encoding="utf-8"))
+        state["install"]["steps"]["local_ai"]["status"] = "running"
+        path.write_text(json.dumps(state), encoding="utf-8")
+        self.assertEqual(self.made(), [])
+        self.assertEqual(self.handed()[-1]["gpu_vendor"], "")
+
+    def test_a_model_that_the_engine_lost_gives_way_before_the_card_is_given(self):
+        self.new_centre(None)
+        self.admin_picks("retirado:7b")
+        self.suite.found_gpu = nvidia(8)
+        self.assertEqual(self.made(), [])
+        self.assertEqual(self.connector_model(), threaded(PIN["model"]))
+        self.assertEqual(self.made(), ["nvidia", "cpu"])
+
+    def test_a_server_that_no_longer_reaches_the_minimum_is_not_given_the_card(self):
+        self.new_centre(None)
+        self.suite.machine.update(memory_gib=local_ai.MINIMUM_SERVER_GIB - 1)
+        self.suite.found_gpu = nvidia(8)
+        self.assertEqual(self.made(), [])
 
     def admin_picks(self, model):
         """A Nextcloud admin points the connector at another Model, as «IA»'s admin page does after «Listo»."""
@@ -8365,6 +8645,277 @@ class LargeRegister(WizardTest):
     def test_a_search_answers_the_first_fifty_rows_and_the_total(self):
         status, body = self.operator().get("/api/establishments?type=PSR")
         self.assertEqual((status, body["total"], len(body["rows"])), (200, 60, 50))
+
+
+# Docker, over the containers of a JSON file, each its status, restart policy, image and mounts: the calls the
+# mastercontainer's start makes for a card, and no other. The power goes at the call number $CUT that changes something.
+# One with the card does not start, or never answers, as $WITH_CARD says.
+CARD_DOCKER = r"""#!/usr/bin/env python3
+import json, os, signal, sys
+from pathlib import Path
+
+file = Path(os.environ["CONTAINERS"])
+held = json.loads(file.read_text())
+there, (verb, *args) = held["there"], sys.argv[1:]
+said = ""
+fault = os.environ.get("WITH_CARD", "")
+if (verb, args[0]) == ("container", "inspect"):
+    shape, name = args[2:]
+    if name not in there:
+        print()
+        sys.exit(1)
+    one = there[name]
+    broken = fault == "silent" and "/dev/dri" in one["mounts"]
+    healthy = "healthy" if one["status"] == "running" and not broken else "starting"
+    said = {
+        "{{.State.Status}}": one["status"],
+        "{{.State.Health.Status}}": healthy,
+        "{{.Config.Image}}": one["image"],
+        "{{.Image}}": "sha256:running",
+        "{{range .Mounts}}{{println .Destination}}{{end}}": "\n".join(one["mounts"]),
+    }[shape]
+else:
+    held["changes"].append(verb)
+    if os.environ.get("CUT") == str(len(held["changes"])):
+        os.killpg(0, signal.SIGKILL)
+    if verb == "tag":
+        held["tagged"] = args
+    elif verb == "update":
+        there[args[2]]["restart"] = args[1]
+    elif verb == "rename":
+        assert args[1] not in there, args
+        there[args[1]] = there.pop(args[0])
+    elif verb == "stop":
+        there[args[0]]["status"] = "exited"
+    elif verb == "start":
+        there[args[0]]["status"] = "running"
+    elif verb == "rm":
+        there.pop(args[-1], None)
+    elif verb == "run":
+        name = args[args.index("--name") + 1]
+        assert name not in there, args
+        up = [each for each in there.values() if each["status"] == "running"]
+        assert not up, "its port is taken"
+        mounts = [to.split(":")[1] for flag, to in zip(args, args[1:]) if flag == "--volume"]
+        there[name] = {"status": "created", "restart": "always", "image": args[-1], "mounts": mounts}
+        if fault != "refused":
+            there[name]["status"] = "running"
+    else:
+        assert (verb, args[0]) == ("network", "connect"), sys.argv
+file.write_text(json.dumps(held))
+print(said)
+sys.exit(verb == "run" and fault == "refused")
+"""
+
+
+class AioWithACard(unittest.TestCase):
+    """The mastercontainer made again for a card added later, by the bundle's own start over a stand-in for Docker, and
+    what the real suite port reads of it and of the engine. The server runs a release newer than the bundle's."""
+
+    MASTER, ASIDE = suite.MASTERCONTAINER, "aps-conecta-returning"
+    NEWER = "ghcr.io/aps-conecta/gestion-mastercontainer:stable"
+
+    def setUp(self):
+        self.tmp = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        script = (HERE.parent / "bootstrap/mastercontainer.sh").read_text("utf-8")
+        for path, own in (
+            ("\nDRI=/dev/dri ", f"\nDRI={self.tmp}/dri "),
+            ("/var/lib/aps-conecta/", f"{self.tmp}/"),
+        ):
+            self.assertIn(path, script)
+            script = script.replace(path, own)
+        # Docker's stand-in reads the folder's own name in AIO's container.
+        script = script.replace("$DRI:$DRI:ro", "$DRI:/dev/dri:ro")
+        for name, text in (
+            ("gestion/bootstrap/mastercontainer.sh", script),
+            ("gestion/VERSION", "v1.0.0\n"),
+            ("gestion/images.lock", f"{self.NEWER[:-7]}@sha256:{'0' * 64}\n"),
+            ("bin/docker", CARD_DOCKER),
+            ("bin/sleep", "#!/bin/sh\n"),
+            ("files-folder", "/mnt/disco/archivos\n"),
+            ("ports", "aio=8087\n"),
+        ):
+            path = self.tmp / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text, encoding="utf-8")
+            path.chmod(0o755)
+        (self.tmp / "dri").mkdir()
+        self.containers = self.tmp / "containers.json"
+        self.enterContext(
+            mock.patch.dict(
+                os.environ,
+                PATH=f"{self.tmp}/bin:{os.environ['PATH']}",
+                CONTAINERS=str(self.containers),
+            )
+        )
+        self.enterContext(
+            mock.patch.object(
+                suite, "START", self.tmp / "gestion/bootstrap/mastercontainer.sh"
+            )
+        )
+        self.enterContext(mock.patch("sys.stderr", io.StringIO()))
+        self.port = Suite.__new__(Suite)
+        self.a_server()
+
+    def a_server(self, **others):
+        before = {
+            "status": "running",
+            "restart": "always",
+            "image": self.NEWER,
+            "mounts": ["/mnt/docker-aio-config"],
+        }
+        self.write({"there": {self.MASTER: before} | others, "changes": []})
+
+    def write(self, held):
+        self.containers.write_text(json.dumps(held), encoding="utf-8")
+
+    def held(self):
+        return json.loads(self.containers.read_text(encoding="utf-8"))
+
+    def start(self, how, **env):
+        """The bundle's start asked so, in a process group of its own, which a power cut ends whole."""
+        return subprocess.run(
+            ["bash", str(suite.START), how],
+            env=os.environ | env,
+            capture_output=True,
+            check=False,
+            start_new_session=True,
+            text=True,
+            timeout=60,
+        )
+
+    def assertRuns(self, card):
+        """One mastercontainer, up, which comes back at a boot, on the image the server ran, with the card or without."""
+        there = self.held()["there"]
+        self.assertEqual(list(there), [self.MASTER])
+        master = there[self.MASTER]
+        self.assertEqual(
+            (master["status"], master["restart"], master["image"]),
+            ("running", "always", self.NEWER),
+        )
+        self.assertEqual(self.port.aio_has_devices(), card)
+
+    def test_it_is_made_with_the_render_devices_on_the_image_it_runs_and_once_settled_the_old_one_goes(
+        self,
+    ):
+        self.assertFalse(self.port.aio_has_devices())
+        self.port.remake_aio("settle")
+        self.assertEqual(self.held()["changes"], [])  # nearly every start
+        self.port.remake_aio("card")
+        held = self.held()
+        self.assertEqual(held["tagged"], ["sha256:running", self.NEWER])
+        self.assertEqual(held["there"][self.ASIDE]["status"], "exited")
+        self.port.remake_aio("settle")
+        self.assertRuns(card=True)
+
+    def test_one_that_does_not_come_up_gives_way_to_the_one_before(self):
+        for fault in ("refused", "silent"):
+            with self.subTest(fault), mock.patch.dict(os.environ, WITH_CARD=fault):
+                self.a_server()
+                with self.assertRaises(Unreachable):
+                    self.port.remake_aio("card")
+                self.assertRuns(card=False)
+
+    def test_the_one_before_comes_back_when_the_engine_cannot_use_the_card(self):
+        self.port.remake_aio("card")
+        self.port.remake_aio("back")
+        self.assertRuns(card=False)
+
+    def test_without_the_render_devices_or_one_set_aside_nothing_is_touched(self):
+        (self.tmp / "dri").rmdir()
+        for how in ("card", "back"):
+            with self.subTest(how), self.assertRaises(Unreachable):
+                self.port.remake_aio(how)
+            self.assertRuns(card=False)
+
+    def test_a_power_cut_anywhere_leaves_one_that_the_next_start_settles(self):
+        for steps in (("card",), ("card", "settle"), ("card", "back")):
+            for cut in range(1, 20):
+                with self.subTest(steps=steps, cut=cut):
+                    self.a_server()
+                    ran = [self.start(how, CUT=str(cut)) for how in steps]
+                    if all(run.returncode == 0 for run in ran):
+                        self.assertGreater(cut, 5)
+                        break
+                    held = self.held()
+                    for one in held["there"].values():  # the server boots
+                        always = one["restart"] == "always"
+                        if one["status"] != "created":
+                            one["status"] = "running" if always else "exited"
+                    self.write(held)
+                    self.assertEqual(self.start("settle").returncode, 0)
+                    self.assertRuns(self.port.aio_has_devices())
+            else:
+                self.fail("the cuts do not reach the end")
+
+    def test_the_repair_command_s_own_is_left_alone(self):
+        """One that waits for its name while the server goes back to the release before (aps/command/go-back.sh)."""
+        own = {"status": "created", "restart": "always", "image": "", "mounts": []}
+        self.a_server(**{self.ASIDE: own})
+        self.port.remake_aio("settle")
+        self.assertEqual(self.held()["there"][self.ASIDE], own)
+
+    def test_the_engine_s_card_is_the_one_docker_was_asked_for(self):
+        for printed, vendors in (
+            ("nvidia\n/dev/dri\n", {"nvidia", "amd", "intel"}),
+            ("nvidia\n", {"nvidia"}),
+            ("/dev/dri\n", {"amd", "intel"}),
+            ("\n", set()),
+        ):
+            with self.subTest(printed), mock.patch("suite.host", return_value=printed):
+                self.assertEqual(
+                    {v for v in ("nvidia", "amd", "intel") if self.port.engine_has(v)},
+                    vendors,
+                )
+
+    def test_aio_is_told_of_the_render_devices_its_container_has_now(self):
+        """AIO keeps what its last start said, and `docker exec` does not hear this one's (start.sh)."""
+        start = HERE.parents[1] / "Containers/mastercontainer/start.sh"
+        setting = "NEXTCLOUD_ENABLE_DRI_DEVICE"
+        self.assertIn(
+            f'if [ -d "/dev/dri" ]; then\n    export {setting}="true"',
+            start.read_text(encoding="utf-8"),
+        )
+        [told] = re.findall(rf"(?m)^putenv\('{setting}=.*$", suite.SWITCH_CONTAINER)
+        for folder, value in ((self.tmp / "dri", "true"), (self.tmp / "no", "false")):
+            code = told.replace("/dev/dri", str(folder)) + f"echo getenv('{setting}');"
+            run = subprocess.run(
+                ["php", "-r", code], capture_output=True, check=True, text=True
+            )
+            self.assertEqual(run.stdout, value)
+
+
+class TheSuitesTurn(unittest.TestCase):
+    """A start of the server that gives «IA» a card, over the mastercontainer's own lock (suite-back.sh)."""
+
+    def setUp(self):
+        self.tmp = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        (self.tmp / "data").mkdir()
+        config, own = "/mnt/docker-aio-config", str(self.tmp / "suite-back.sh")
+        shared = HERE.parents[1] / "Containers/mastercontainer/suite-back.sh"
+        text = shared.read_text(encoding="utf-8").replace(config, str(self.tmp))
+        Path(own).write_text(text, encoding="utf-8")
+        turn = suite.TURN.replace(config, str(self.tmp)).replace("/suite-back.sh", own)
+        self.enterContext(mock.patch.object(suite, "TURN", turn))
+        self.enterContext(mock.patch("suite.exec_prefix", return_value=[]))
+        self.port = Suite.__new__(Suite)
+
+    def refused(self):
+        with self.assertRaises(Unreachable) as refused, self.port.turn():
+            self.fail("it has the suite")
+        return str(refused.exception)
+
+    def test_nobody_else_has_the_suite_meanwhile_and_whoever_has_it_is_named(self):
+        with self.port.turn():
+            self.assertEqual(
+                self.refused(), "Hay otra tarea en curso: el inicio del servidor."
+            )
+        with self.port.turn():
+            pass  # it was let go of
+
+    def test_a_night_that_has_still_to_go_on_keeps_it(self):
+        (self.tmp / "data/daily_backup_running").touch()
+        self.assertIn("la actualización nocturnas", self.refused())
 
 
 if __name__ == "__main__":
