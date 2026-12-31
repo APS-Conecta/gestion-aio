@@ -11,7 +11,6 @@ import functools
 import hashlib
 import http.server
 import json
-import os
 import subprocess
 import sys
 import tempfile
@@ -23,10 +22,13 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE)]  # it starts with -I
+from data import few
 from server import IMAGE, Server, docker, volume
 from test_places import DATE, ROWS, place
 
-REGISTRY = "registry:3@sha256:b16f50434f3fc0f545c4b340b166b0d80f229c027859729bff1407396d006586"
+REGISTRY = (
+    "registry:3@sha256:b16f50434f3fc0f545c4b340b166b0d80f229c027859729bff1407396d006586"
+)
 LABELS = "{{json .Image.Config.Labels}}"
 SQUARE = [[[-71.4, -33], [-71.4, -33.1], [-71.5, -33.1], [-71.4, -33]]]
 HOSPITAL = place(
@@ -37,7 +39,23 @@ HOSPITAL = place(
     address={"city": "Quilpué"},
     geometry={"type": "Polygon", "coordinates": SQUARE},
 )
-GENERAL_LAGOS = [
+PHARMACY = place(2, "amenity", "pharmacy", name={"name": "Farmacia del Puente"})
+ADDRESS = place(
+    3,
+    "place",
+    "house_number",
+    housenumber="1107",
+    address={"street": "General Lagos", "city": "Valdivia"},
+)
+CITY = place(
+    4,
+    "place",
+    "city",
+    address_type="city",
+    name={"name": "Punta Arenas"},
+    address={"county": "Provincia de Magallanes"},
+)
+STREET = [
     place(
         number,
         "highway",
@@ -46,30 +64,9 @@ GENERAL_LAGOS = [
         name={"name": "General Lagos"},
         geometry={"type": "LineString", "coordinates": [[-73.25, -39.81], [-73, -39]]},
     )
-    for number in range(2, 6)
+    for number in range(5, 9)
 ]
-# what the known searches look for, in eight rows
-CHILE = [
-    ROWS[0],
-    HOSPITAL,
-    *GENERAL_LAGOS,
-    place(6, "amenity", "pharmacy", name={"name": "Farmacia del Puente"}),
-    place(
-        7,
-        "place",
-        "house_number",
-        housenumber="1107",
-        address={"street": "General Lagos", "city": "Valdivia"},
-    ),
-    place(
-        8,
-        "place",
-        "city",
-        address_type="city",
-        name={"name": "Punta Arenas"},
-        address={"county": "Provincia de Magallanes"},
-    ),
-]
+CHILE = [ROWS[0], HOSPITAL, PHARMACY, ADDRESS, CITY, *STREET]  # eight rows
 
 
 class Quiet(http.server.SimpleHTTPRequestHandler):
@@ -187,14 +184,20 @@ class WeeklyDatabase(unittest.TestCase):
 
     def test_a_database_that_misses_a_known_search_is_not_published(self):
         self.last(rows=8)
-        self.assertRefused(
-            self.dump([row for row in CHILE if row is not HOSPITAL]),
-            "hospital de quilp",
+        searches = (
+            (HOSPITAL, "hospital de quilp"),
+            (PHARMACY, "farm"),
+            (ADDRESS, "general lagos 1107"),
+            (CITY, "punta arenas"),
         )
+        for missing, search in searches:
+            with self.subTest(search):
+                dump = self.dump([row for row in CHILE if row is not missing])
+                self.assertRefused(dump, f"known searches miss: {search}\n")
 
     def test_a_database_much_smaller_than_the_last_one_is_not_published(self):
         self.last(rows=11)
-        self.assertRefused(self.dump(CHILE), "8 rows")
+        self.assertRefused(self.dump(CHILE), "8 rows are too few: the last had 11")
 
     def test_without_a_last_one_a_database_under_a_million_rows_is_not_published(self):
         status, said = self.publish(self.dump(CHILE))
@@ -202,6 +205,7 @@ class WeeklyDatabase(unittest.TestCase):
         self.assertIn("8 rows", said)
         with self.assertRaisesRegex(AssertionError, "not found"):
             self.published(LABELS)
+        self.assertEqual((few(999_999, {}), few(1_000_000, {})), (True, False))
 
     def test_a_dump_that_does_not_match_its_checksum_is_not_published(self):
         self.last(rows=8)
@@ -211,11 +215,11 @@ class WeeklyDatabase(unittest.TestCase):
         self.assertRefused(dump, "checksum")
 
     def test_a_dump_cut_before_its_checksum_was_made_is_not_published(self):
-        """Photon ends well with the rows it got."""
+        """Photon ends well with the rows before the cut."""
         self.last(rows=8)
         dump = self.dump(CHILE)
         file = self.dumps / dump.rsplit("/", 1)[1]
-        file.write_bytes(file.read_bytes()[:-8])
+        file.write_bytes(file.read_bytes() + file.read_bytes()[:-8])
         md5 = hashlib.md5(file.read_bytes()).hexdigest()
         Path(f"{file}.md5").write_text(md5, encoding="utf-8")
         self.assertRefused(dump, "not prepared")

@@ -24,6 +24,11 @@ neighbour's name or address, so it should not leave the centre with every key.
 - **We prepare the database, once a week, for everyone.** All of Chile takes about 2.4 GB of memory and nine minutes to
   prepare, too much for a centre, and 940 MB of disk once made. The image that serves it can also prepare it
   (`places.py prepare`). The rows come from the dump GraphHopper publishes, © OpenStreetMap contributors, ODbL.
+- **The database is published in our registry under one name**, `ghcr.io/aps-conecta/gestion-places-data:latest`, always
+  the newest, open to anyone (`data.py`, in `.github/workflows/aps-places.yml`). It is an image of one layer with the
+  content of `/data`; its digest is its checksum, and its labels give the date of the data and its licence and credit. It
+  is published only after known searches found their places in it and when it is not much smaller than the last one. A
+  Photon that cannot read the databases of the one before it takes a new name, so a centre with the earlier one goes on.
 - **The database lives in the container's volume and stays out of the backup.** It holds nothing of the centre and can be
   downloaded again. It does not travel in the image either: a Suite release pins its images (ADR 0007), and the data
   changes every week.

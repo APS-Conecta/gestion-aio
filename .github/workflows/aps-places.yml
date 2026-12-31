@@ -1,7 +1,8 @@
 # SPDX-FileCopyrightText: 2026 APS Conecta
 # SPDX-License-Identifier: AGPL-3.0-or-later
-# The place search's image (docs/adr/0011-*): each pull request that changes it builds it and runs its test. Nothing is
-# published here.
+# The place search (docs/adr/0011-*). Each pull request that changes its image builds it and runs its tests, which
+# publish nothing outside their machine. Every week, and when started by hand, main's image prepares Chile's database,
+# tries it and publishes it (aps/images/places/data.py). It is no part of a Suite release.
 name: APS places
 
 on:
@@ -9,17 +10,22 @@ on:
     paths:
       - .github/workflows/aps-places.yml
       - aps/images/places/**
+  schedule:
+    - cron: "41 5 * * 2" # GraphHopper publishes the week's dump on Monday
+  workflow_dispatch:
 
 permissions:
   contents: read
 
+env:
+  PLACES_IMAGE: gestion-places
+
 jobs:
   image:
     name: The place search's image, through its HTTP API
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
-    env:
-      PLACES_IMAGE: gestion-places
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -29,3 +35,31 @@ jobs:
         run: docker build --platform linux/amd64 --tag "$PLACES_IMAGE" aps/images/places
       - name: A street, half a name, an address, no database, no log of a search, and no root
         run: python3 -I aps/images/places/test_places.py
+      - name: The weekly database is published once it was tried, and only then
+        run: python3 -I aps/images/places/test_data.py
+
+  data:
+    name: Chile's streets and places, prepared, tried and published
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      packages: write
+    concurrency:
+      group: aps-places-data
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: aps/images/places
+          persist-credentials: false
+      - name: Build the image for x86_64
+        run: docker build --platform linux/amd64 --tag "$PLACES_IMAGE" aps/images/places
+      - name: Log in to ghcr.io
+        env:
+          TOKEN: ${{ github.token }}
+        run: printf '%s' "$TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+      - name: Prepare the database, run the known searches and publish it, unless its dump is already published
+        run: >-
+          python3 -I aps/images/places/data.py ghcr.io/aps-conecta/gestion-places-data:latest
+          https://download1.graphhopper.com/public/south-america/chile/photon-dump-chile-1.0-latest.jsonl.zst
