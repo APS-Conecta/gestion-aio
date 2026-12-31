@@ -240,6 +240,8 @@ NO_CARD = (
     "«IA» sigue en el procesador: no pudo usar la tarjeta gráfica nueva del servidor. Lo intentará de nuevo cuando el "
     "servidor se reinicie."
 )
+UNREAD_CARD = "No se pudo leer la memoria de la tarjeta gráfica del servidor."
+SILENT_CARD = "El motor de «IA» no responde con la tarjeta gráfica."
 REFUSED_CARD = "Docker no inicia el contenedor de «IA» con la tarjeta gráfica."
 BACK_RETRY = "«IA»: aún no vuelve al procesador; se reintenta."
 UNUSED_GPU = "«IA»: el modelo {} necesita la tarjeta gráfica y el motor no logra usarla: queda el modelo {}."
@@ -515,6 +517,11 @@ def same_card(handed, hardware, gpu):
     )
 
 
+def unread(gpu):
+    """Whether this is an NVIDIA card whose driver does not say its memory, which then decides nothing."""
+    return vendor(gpu) == "nvidia" and not gpu["memory_gib"]
+
+
 def offer(handed, hardware, gpu):
     """The Model that «Revisar» would mark with a card that is new to the server, for the Suite app's step to tell the
     administrators when it is larger than the one in use; while the card stays, what the last choice had."""
@@ -718,14 +725,34 @@ def use_card(suite):
     """A card that is new to the server, or another one than before, goes to the engine and the Speech model, as the step
     gives it, with the Model in use; with the engine made for the card that is there, nothing restarts. An AMD or Intel
     card needs its render devices in AIO's own container first, made again only when it lacks them. Tried once at each
-    start: whatever fails leaves the suite as it was, on the processor, and the journal says why. An Unreachable comes
-    before anything changes, for the caller to try again: the suite does not answer yet, or another task has it."""
+    start: whatever fails leaves the suite as it was, on the processor, and the journal says why. An engine that a cut or
+    the last start left deleted is made first, on the processor. An Unreachable is for the caller to try again: the
+    suite does not answer yet, or another task has it. It comes before the card is given: at most AIO's container was
+    made again, or that engine, which the next try keeps."""
     suite.remake_aio("settle")
     if not runs(suite):
         return
-    models = suite.models()  # the engine answers
-    hardware, gpu, tag = suite.hardware(), suite.gpu(), in_use(suite)
+    hardware = suite.hardware()
     declared, handed = last_choice(suite)
+    context = SimpleNamespace(
+        suite=suite,
+        teams=declared,
+        log=lambda text: print(text, file=sys.stderr),
+    )
+
+    def on_the_processor():
+        containers(context, hardware, None, math.inf)
+
+    if not suite.engine_made():
+        with suite.turn():
+            if not suite.engine_made():  # an AIO start may have made it meanwhile
+                try:
+                    retried(context, on_the_processor, BACK_RETRY)
+                except Unreachable as failure:
+                    context.log(str(failure))
+                    return
+    models = suite.models()  # the engine answers
+    gpu, tag = suite.gpu(), in_use(suite)
     if without_gpu(gpu) or not fits(hardware):
         return
     if suite.engine_has(vendor(gpu)) and same_card(handed, hardware, gpu):
@@ -733,11 +760,9 @@ def use_card(suite):
     # A Model that the engine no longer holds gives way first, in fit_model.
     if tag not in models and threaded(tag or "") not in models:
         return
-    context = SimpleNamespace(
-        suite=suite,
-        teams=declared,
-        log=lambda text: print(text, file=sys.stderr),
-    )
+    if unread(gpu):
+        context.log(f"{UNREAD_CARD} {NO_CARD}")
+        return
     need = (entry(tag) or {}).get("memory_gib") or suite.model_memory(tag)
     remade = vendor(gpu) != "nvidia" and not suite.aio_has_devices()
     if remade:
@@ -776,16 +801,18 @@ def use_card(suite):
     if not failed:
         suite.remake_aio("settle")
         return
+    if failed == [SILENT]:
+        failed = [SILENT_CARD]  # a boot has no «Reintentar»
     context.log(f"{failed[0]} {NO_CARD}")
 
-    def on_the_processor():
+    def back():
         with suite.turn():
-            containers(context, hardware, None, need)
+            on_the_processor()
 
     try:
         if remade:
             suite.remake_aio("back")
-        retried(context, on_the_processor, BACK_RETRY)
+        retried(context, back, BACK_RETRY)
     except Unreachable as failure:
         context.log(str(failure))
 
@@ -798,9 +825,12 @@ def fit_model(suite):
         return
     suite.models()  # the engine answers
     hardware, gpu = suite.hardware(), suite.gpu()
-    if not without_gpu(gpu) and not suite.engine_has(vendor(gpu)):
-        gpu = None  # it could not be given to the engine
     declared, handed = last_choice(suite)
+    if not without_gpu(gpu) and (
+        not suite.engine_has(vendor(gpu))
+        or (unread(gpu) and not same_card(handed, hardware, gpu))
+    ):
+        gpu = None  # it could not be given to the engine, or `use_card` has still to
     set_up(
         suite,
         gpu,

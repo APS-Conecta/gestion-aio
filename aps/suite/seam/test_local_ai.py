@@ -377,8 +377,10 @@ class LocalAiSeam(test_seam.Seam):
         self.assertTrue(link.endswith("#configuracion"), link)
         self.assert_uses(E2B)
         self.assertNotIn(E4B["model"], [tag for _, tag in self.engine.asked])
-        # The card goes, the notice too; the same one tells nothing new, and another one does.
-        for found, told in (({}, 0), (card, 0), ({**card, "gpu_room": 24}, 1)):
+        # Another card's notice takes the place of the one before. The card goes, the notice too; a known one tells
+        # nothing new, and another one does.
+        larger, another = {**card, "gpu_room": 24}, {**card, "gpu_room": 16}
+        for found, told in ((larger, 1), ({}, 0), (card, 0), (another, 1)):
             with self.subTest(found):
                 self.assertEqual("", self.an_update(**found))
                 self.assertEqual(told, len(self.told_of_a_card()))

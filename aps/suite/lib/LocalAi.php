@@ -300,6 +300,8 @@ class LocalAi {
 		if (in_array($new, $told, true) || !$this->inCard($model)) {
 			return;
 		}
+		// The notice of the card before.
+		$this->notifications->markProcessed($notification);
 		$notification->setSubject('wrong', [
 			'wrong' => '«IA» puede usar un modelo mejor',
 			'remedy' => "El servidor tiene una tarjeta gráfica que puede usar {$offer['name']}, que responde bien más preguntas. Puedes cambiar el modelo en «Modelo».",

@@ -117,8 +117,9 @@ ruling of 2026-11-10, ADR 0002): the list is built from each Model's published r
   and speech's again by the step's own code, and the contract follows. The Model in use stays and nothing is downloaded:
   the embedding model comes with the card only if Ollama has it.
   - An AMD or Intel card also needs its render devices in AIO's own container, which is made again when it lacks them,
-    on the image it runs, for the installed bundle may be older. The one before is set aside, not deleted, until the
-    engine works with the card.
+    on the image it runs, for the installed bundle may be older. The one before is set aside until the engine works
+    with the card, or, when another task takes the suite or the power goes in between, until the next try or start finds
+    the new one up.
   - Whatever fails, a power cut included, leaves the suite on the processor as it was, and the journal says why. It is
     tried once at each start.
   - What restarts has the suite for itself: it waits while the night, the repair command, AIO's page, the installer or

@@ -619,9 +619,8 @@ STOP = """source /suite-back.sh && { take_suite now 'el instalador' || exit 0; }
 
 # Waits for nobody: a line that says who has the suite, or «held», and then the suite is this server's start's until its
 # stdin closes. The night's lock file is there before the night has the suite, and after a cut.
-TURN = """[ ! -f /mnt/docker-aio-config/data/daily_backup_running ] \\
-  || { echo 'Hay otra tarea en curso: la copia de seguridad y la actualización nocturnas.'; exit; }
-source /suite-back.sh && take_suite now 'el inicio del servidor' && echo held && exec cat"""
+TURN = """source /suite-back.sh && { [ ! -f "$NIGHT_LOCK" ] || { busy_with "$NIGHTLY"; exit; }; } \\
+  && take_suite now 'el inicio del servidor' && echo held && exec cat"""
 
 
 # The containers AIO's page lists (all but its own helpers), with AIO's reading of their state: stopped, starting
@@ -1557,6 +1556,23 @@ class Suite:
         )
         given = "nvidia" if vendor == "nvidia" else RENDER_DEVICES
         return given in self._inspected(OLLAMA, asked)
+
+    @staticmethod
+    def engine_made():
+        """Whether Docker has the engine's container and started it once: one that is deleted, or created alone, is what
+        a cut leaves while AIO makes it again."""
+        state = host(
+            "docker",
+            "container",
+            "ls",
+            "--all",
+            "--filter",
+            f"name=^{OLLAMA}$",
+            "--format",
+            "{{.State}}",
+            failed=SUITE_DOWN,
+        ).strip()
+        return state not in ("", "created")
 
     def aio_has_devices(self):
         """Whether the mastercontainer was made with the folder of render devices, which AIO gives an AMD or Intel card
@@ -2537,6 +2553,9 @@ class FakeSuite:
     def engine_has(self, vendor):
         return self.engine_card == vendor
 
+    def engine_made(self):
+        return self.states[OLLAMA][1] not in ("image_does_not_exist", "created")
+
     def aio_has_devices(self):
         return self.aio_devices
 
@@ -2557,6 +2576,9 @@ class FakeSuite:
         self._outage_guard()
         if settings is not None and self.switch_failures:
             self.switch_failures -= 1
+            # AIO had deleted the one before, and lists it still.
+            self.engine_card = None
+            self.states[OLLAMA] = ("IA (Ollama)", "image_does_not_exist")
             raise Unreachable(SUITE_DOWN)
         self.ollama = settings
         if settings is None:
