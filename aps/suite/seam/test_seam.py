@@ -116,6 +116,7 @@ SAFETY = {
     },
 }
 FOLDERS_STEP = "0015-team-folder-search"
+PLACES_STEP = "0023-place-search"
 LIFETIME = 90  # seconds, a test's session_lifetime: an open page asks the server every 60 s at the most often
 MENU_APP = "side_menu"
 MENU_KEYS = ("background-color", "background-color-to")
@@ -775,6 +776,7 @@ class SuiteSeam(Seam):
                 "0009-establishment",
                 "0010-search",
                 FOLDERS_STEP,
+                PLACES_STEP,
                 "0004-first",
                 "0005-second",
             ],
@@ -1033,6 +1035,7 @@ class SuiteSeam(Seam):
                 [
                     *sorted({*MOVED, "0007-certificates"} - {"0004-office"}),
                     FOLDERS_STEP,
+                    PLACES_STEP,
                     "0099-counted",
                 ],
                 self.ran(),
