@@ -35,7 +35,9 @@ CHOICE = {
 
 class Ollama:
     """Ollama's API over the models it holds, by tag: each one's digest and size. `asked` keeps each request that
-    changes something, or loads a model, as (what, model). `card` is how much of a loaded model a card holds."""
+    changes something, or loads a model, as (what, model): of the requests to generate, one without a prompt is a
+    "load", or an "unload" when it keeps the model for no time. `loaded` is the one model in memory, which stays there
+    when it is deleted. `card` is how much of a loaded model a card holds."""
 
     def __init__(self):
         self.models, self.asked, self.loaded, self.card = {}, [], None, 1
@@ -62,6 +64,9 @@ class Ollama:
             loaded = {"name": self.loaded, "size": size, "size_vram": self.card}
             return 200, {"models": [loaded]}
         tag = sent["model"]
+        if action == "generate" and "prompt" not in sent:
+            action = "unload" if sent.get("keep_alive") == 0 else "load"
+            self.options = sent.get("options")
         self.asked.append((action, tag))
         if action in self.refuses:
             return 500, {"error": "refused"}
@@ -73,8 +78,10 @@ class Ollama:
         elif action == "create":
             self.models[tag] = self.models[sent["from"]]
             self.threads = sent["parameters"]["num_thread"]
-        elif action == "generate":
+        elif action in ("generate", "load"):
             self.loaded = tag
+        elif action == "unload" and self.loaded == tag:
+            self.loaded = None
         elif action == "delete":
             del self.models[tag]
         return 200, {"status": "success"}
@@ -157,6 +164,22 @@ class LocalAiSeam(test_seam.Seam):
     def assert_uses(self, model):
         self.assertEqual(model["model"] + BUILT, self.connector())
         self.assertIn(model["model"] + BUILT, self.engine.models)
+
+    def assert_let_go_and_deleted(self, model):
+        for tag in (model["model"], model["model"] + BUILT):
+            self.assertEqual(
+                [("unload", tag), ("delete", tag)],
+                [call for call in self.engine.asked if call[1] == tag and call[0] in ("unload", "delete")],
+            )  # fmt: skip
+            self.assertNotIn(tag, self.engine.models)
+
+    def waiting(self):
+        """Whether «IA»'s job is to run the step again."""
+        return JOB in [job["class"] for job in json.loads(self.occ("background-job:list", "--output=json"))]  # fmt: skip
+
+    def run_waiting(self):
+        """The job, once its time has come."""
+        self.occ("background-job:execute", "--force-execute", str(self.job(JOB)), env={"APS_IA_ENGINE": self.url})  # fmt: skip
 
     def told(self):
         """The notifications the administrators have."""
@@ -263,7 +286,12 @@ class LocalAiSeam(test_seam.Seam):
         self.assertEqual("", self.an_update())
         new, old = E2B["model"], G12B["model"]
         self.assertEqual(
-            [("pull", new), ("create", new + BUILT), ("generate", new + BUILT)],
+            [
+                ("pull", new),
+                ("create", new + BUILT),
+                ("generate", new + BUILT),
+                ("load", new + BUILT),
+            ],
             [call for call in self.engine.asked if call[1].startswith(new)],
         )
         self.assertEqual([(old + BUILT, {old, old + BUILT, new})], seen)
@@ -390,7 +418,7 @@ class LocalAiSeam(test_seam.Seam):
         """No wizard runs at night: a card of 8 GB that held the Model and speech keeps both, and the search its words."""
         self.installed(E4B, gpu_room=8, gpu_vendor="nvidia")
         self.release()
-        self.occ("background-job:execute", "--force-execute", str(self.job(JOB)), env={"APS_IA_ENGINE": self.url})  # fmt: skip
+        self.run_waiting()
         self.assert_uses(E4B)
         self.assertEqual([], self.ia("embeddings"))
         self.assertEqual("", self.ia("embeddings_device"))
@@ -412,7 +440,73 @@ class LocalAiSeam(test_seam.Seam):
         self.run_job(JOB, APS_IA_ENGINE=f"http://{HOST}:1/")
         self.assertTrue(self.job(JOB), "it waits for the engine")
         self.assert_uses(G12B)
-        self.occ("background-job:execute", "--force-execute", str(self.job(JOB)), env={"APS_IA_ENGINE": self.url})  # fmt: skip
-        jobs = json.loads(self.occ("background-job:list", "--output=json"))
-        self.assertNotIn(JOB, [job["class"] for job in jobs])
+        self.run_waiting()
         self.assert_uses(E2B)
+
+    def test_the_model_in_use_is_loaded_at_every_run_of_the_step(self):
+        """As the engine starts again without it: with no prompt it writes nothing, and with no option of its own a
+        question finds it loaded as it needs it."""
+        self.installed()
+        self.engine.loaded = None
+        self.assertEqual("", self.run_step())
+        self.assertEqual(E2B["model"] + BUILT, self.engine.loaded)
+        self.assertIn(("load", self.engine.loaded), self.engine.asked)
+        self.assertNotIn("generate", dict(self.engine.asked))
+        self.assertIsNone(self.engine.options)
+        self.assertFalse(self.waiting())
+
+    def test_a_load_that_fails_is_tried_again_later_and_fails_nothing(self):
+        self.installed()
+        self.engine.loaded = None
+        self.engine.refuses = ("load",)
+        self.assertEqual("", self.run_step())
+        self.assertIsNone(self.engine.loaded)
+        self.assertTrue(self.waiting())
+        self.run_job(JOB, APS_IA_ENGINE=self.url)
+        self.assertEqual(1, self.engine.asked.count(("load", E2B["model"] + BUILT)), "it is not its time yet")  # fmt: skip
+        self.engine.refuses = ()
+        self.run_waiting()
+        self.assertEqual(E2B["model"] + BUILT, self.engine.loaded)
+        self.assertFalse(self.waiting())
+
+    def test_a_step_that_finds_no_engine_or_no_answer_runs_again_later(self):
+        card = {"gpu_room": 8, "gpu_vendor": "nvidia"}
+        for name, engine in (("no engine", f"http://{HOST}:1/"), ("no answer", None)):  # fmt: skip
+            with self.subTest(name):
+                self.setUp()
+                self.installed(G12B, **card)
+                self.engine.loaded = None
+                self.engine.refuses = ("generate",)
+                answering, self.url = self.url, engine or self.url
+                self.assertIn(STEP, self.run_step())
+                self.url = answering
+                self.engine.refuses = ()
+                self.run_waiting()
+                self.assertEqual(G12B["model"] + BUILT, self.engine.loaded)
+                self.assertFalse(self.waiting())
+
+    def test_a_model_that_gives_way_is_let_go_of_before_it_is_deleted(self):
+        """The engine keeps a deleted model loaded, and by itself lets go of none. One it refuses to let go of goes too:
+        the one in use before, in a later run that nobody has to start, and a pick that its card does not hold."""
+        card = {"gpu_room": 8, "gpu_vendor": "nvidia"}
+        for refuses in ((), ("unload",)):
+            with self.subTest("the one in use before", refuses=refuses):
+                self.setUp()
+                self.installed(G12B, **card)
+                self.assertEqual("", self.an_update())
+                self.assertTrue(self.waiting())
+                self.engine.asked.clear()
+                self.engine.refuses = refuses
+                self.occ("config:app:set", APP, "ia_moved", "--type=integer", "--value=1")  # fmt: skip
+                self.run_waiting()
+                self.assert_let_go_and_deleted(G12B)
+                self.assertFalse(self.waiting())
+            with self.subTest("a pick", refuses=refuses):
+                self.setUp()
+                self.installed(E4B, **card)
+                self.engine.hold(QWEN)
+                self.engine.card = 0
+                self.engine.refuses = refuses
+                self.assertEqual("", self.steps(model=QWEN["model"], **card))
+                self.assert_let_go_and_deleted(QWEN)
+                self.assertEqual(E4B["model"] + BUILT, self.engine.loaded)
