@@ -5,7 +5,7 @@
 
 # 9. The suite is removed only by its own names, and what is kept is set aside where no installation looks
 
-Accepted, 2026-12-27 (spec #642, tickets #645, #648, #653 and #721).
+Accepted, 2026-12-27 (spec #642, tickets #645, #648, #653 and #721). Amended 2026-12-31 (spec APS-Conecta/ia#309, ticket #775).
 
 ## Context
 
@@ -29,6 +29,11 @@ left where the suite kept it would be taken up by the next installation, or refu
 - Docker and the packages that came with the suite go by the Installed record alone, and without one they stay. Docker
   goes when it holds nothing else, and a package when apt's own simulation takes no other that the record does not name.
   They are purged by name: never `autoremove`.
+- What the wizard added for an NVIDIA card (ADR 0006) goes by the record too: the packages, NVIDIA's list with its key and
+  its limits, Debian's components that were off, and the card's runtime in Docker's settings, where the rest stays as it
+  is. A package that it asked apt for by name has the state `card`, for apt marks it as one that somebody asked for. An
+  update of the driver or the kernel brings others of the same branch, which go with it. All of it stays while a
+  container of another program has the card. The wizard brings no kernel: a server that starts with it could not lose it.
 - What the lists do not hold, or cannot be removed, stays, and the report names it. A volume where people may have put
   something of their own goes only when it is empty, and so does the `aps-conecta/copias` folder on each disk mounted
   under `/mnt/aps-conecta`, worked out from the mounts and not listed, with those that `disco` numbers beside it.
