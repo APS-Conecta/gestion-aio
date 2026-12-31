@@ -44,7 +44,8 @@ driver, which the NVIDIA Container Toolkit mounts. The image holds no proprietar
 two things as Ollama's: `/dev/dri` and AIO's NVIDIA switch. In `aps/images/speech/speech.py`:
 
 - `device()` reads `SPEECH_DEVICE`: `cpu` keeps speech on the processor; `auto`, the default, and `gpu` use the card when
-  it works. Any other value stops the start.
+  it works. Any other value stops the start. The suite sets `cpu` where the card has no room for speech beside the Model
+  and the embedding model (ADR 0006).
 - `Engine` tries a card only when the container has a card's device. `card_process()` takes the dedicated one with the most
   memory; integrated graphics count as the processor, as for the Models (ADR 0006).
 - `check()` has the card write 32 seconds of Chilean Spanish, cut by `parts()` as any clip, and compares the words with

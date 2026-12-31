@@ -160,8 +160,13 @@ class LocalAi {
 			$this->config->setValueArray('ia', $key, $value);
 		}
 		$vectors = array_values(array_filter($this->list(), fn (array $each): bool => isset($each['embedding'])))[0];
-		$both = $this->need($model, $held) + $vectors['memory_gib'];
-		if (!$this->server['embeddings'] || $both > max($this->server['room'], $this->server['gpu_room'])) {
+		$need = $this->need($model, $held);
+		$onCard = $need + $vectors['memory_gib'] <= $this->server['gpu_room'];
+		// A Model that the card holds takes none of the server's memory.
+		$beside = $vectors['memory_gib'] + ($need <= $this->server['gpu_room'] ? 0 : $need);
+		$runs = $this->server['embeddings'] && ($onCard || $beside <= $this->server['room']);
+		$this->config->setValueString('ia', 'embeddings_device', $runs && !$onCard ? 'cpu' : '');
+		if (!$runs) {
 			$this->config->setValueArray('ia', 'embeddings', []);
 			return;
 		}

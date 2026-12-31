@@ -8,6 +8,9 @@
             "image_tag": "%AIO_CHANNEL%",
             "internal_port": "8000",
             "restart": "unless-stopped",
+            "environment": [
+                "SPEECH_DEVICE=%SPEECH_DEVICE%"
+            ],
             "secrets": [
                 "SPEECH_MEMORY_LIMIT"
             ],

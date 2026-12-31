@@ -201,6 +201,7 @@ class LocalAiSeam(test_seam.Seam):
             "off_list_model": "",
             "gpu_vendor": "",
             "embeddings": {"url": self.url, "model": VECTORS["model"]},
+            "embeddings_device": "cpu",
             "escriba_teams": [TEAM],
             "escriba_managers": ["role-director-cesfam"],
         }.items():
@@ -367,7 +368,33 @@ class LocalAiSeam(test_seam.Seam):
         self.assertIn(VECTORS["model"], self.engine.models)
         self.assertEqual("", self.an_update(embeddings=True, room=5, room_in_use=6))
         self.assertEqual([], self.ia("embeddings"))
+        self.assertEqual("", self.ia("embeddings_device"))
         self.assert_uses(E2B)
+
+    def test_vectors_go_to_the_processor_where_the_card_does_not_hold_them_beside_the_model(self):  # fmt: skip
+        """A Model that the card holds whole takes none of the server's room; one that it does not, all of it."""
+        for card, room, vectors, device in (
+            (8, 2, True, "cpu"),
+            (8, 1, False, ""),
+            (9, 1, True, ""),
+            (6, 9, True, "cpu"),
+            (6, 8, False, ""),
+        ):
+            with self.subTest(card=card, room=room):
+                self.installed(E4B, embeddings=True, gpu_room=card, room=room, room_in_use=room + 1)  # fmt: skip
+                self.assert_uses(E4B)
+                self.assertEqual(vectors, bool(self.ia("embeddings")))
+                self.assertEqual(device, self.ia("embeddings_device"))
+
+    def test_an_update_leaves_every_model_where_the_last_choice_put_it(self):
+        """No wizard runs at night: a card of 8 GB that held the Model and speech keeps both, and the search its words."""
+        self.installed(E4B, gpu_room=8, gpu_vendor="nvidia")
+        self.release()
+        self.occ("background-job:execute", "--force-execute", str(self.job(JOB)), env={"APS_IA_ENGINE": self.url})  # fmt: skip
+        self.assert_uses(E4B)
+        self.assertEqual([], self.ia("embeddings"))
+        self.assertEqual("", self.ia("embeddings_device"))
+        self.assertNotIn(VECTORS["model"], self.engine.models)
 
     def test_a_setting_an_administrator_tuned_stays(self):
         self.installed()
