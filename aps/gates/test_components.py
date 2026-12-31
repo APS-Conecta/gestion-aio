@@ -148,7 +148,7 @@ class Components(unittest.TestCase):
 
     def test_a_server_too_small_for_a_component_says_so_and_takes_no_choice(self):
         for server, said in (
-            ({"memory_kib": 5 * 2**20}, "tiene 5 GiB de memoria"),
+            ({"memory_kib": 7 * 2**20}, "tiene 7 GiB de memoria"),
             ({"cpus": 1}, "tiene 1 núcleo(s) de CPU"),
             ({"architecture": "aarch64"}, "tiene un procesador aarch64"),
         ):
@@ -165,8 +165,8 @@ class Components(unittest.TestCase):
                 self.assertEqual((True, True), self.state(back, "talk"))
 
     def test_the_installers_least_server_takes_every_component(self):
-        # A server of 6 GiB shows less: the kernel keeps some. The installer rounds it up, and so does this.
-        (night,) = self.asked("night", memory_kib=int(5.6 * 2**20), cpus=2)
+        # A server of 8 GiB shows less: the kernel keeps some. The installer rounds it up, and so does this.
+        (night,) = self.asked("night", memory_kib=int(7.6 * 2**20), cpus=2)
         self.assertEqual({None}, {night[name]["refused"] for name in COMPONENTS})
 
     def test_the_search_is_refused_on_a_server_without_seccomp(self):

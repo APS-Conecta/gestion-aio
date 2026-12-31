@@ -2231,7 +2231,7 @@ class FakeSuite:
         self.answering = True  # whether the suite's reverse proxy answers at its name
         self.machine = {
             "cpus": 2,
-            "memory_gib": 6,
+            "memory_gib": 8,
             "x86_64": True,
             "avx2": True,
         }  # the server's hardware:

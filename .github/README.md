@@ -19,7 +19,7 @@ La suite APS Conecta Gestión en un repositorio: el fork de Nextcloud All-in-One
 - El Provisionador, el asistente web que abre ese enlace, ejecuta los pasos de instalación de `aps/provisionador/steps/` hasta «Listo»: entre ellos, la dirección del establecimiento (`<slug>.gestion.apsconecta.cl`), las cuentas del personal según la planilla y las aplicaciones de la lista de la suite (`aps/pins.json`).
 - Respecto del original, la página de AIO muestra sus textos en español con el nombre «APS Conecta Gestión», y la paleta, la fuente Nunito Sans y el logotipo de la marca. `aps/keep-list.txt` declara las rutas que difieren del original, con su razón, y la compuerta de conformidad falla ante una ruta no declarada.
 - Respecto del original, fija por digest las 17 imágenes oficiales de `php/containers.json`, usa imágenes propias para Nextcloud, Borg y el proxy Caddy, y agrega los contenedores comunitarios «ollama», «speech» y «reader» de «IA».
-- Publica las versiones de la suite desde `main` con `.github/workflows/aps-release.yml`: construye las imágenes propias y el paquete, publica la candidata como versión previa y la deja como «Latest» después de que pasa la prueba de aceptación en una máquina Debian 12 limpia; una candidata que no pasa se retira junto con su etiqueta.
+- Publica las versiones de la suite desde `main` con `.github/workflows/aps-release.yml`: construye las imágenes propias y el paquete, publica la candidata como versión previa y la deja como «Latest» después de que pasa la prueba de aceptación en una máquina Debian 12 limpia y «IA» responde en una tarjeta gráfica real; una candidata que no pasa se retira junto con su etiqueta.
 
 ## Estructura
 
@@ -45,7 +45,7 @@ gestion-aio/
 
 ## Requisitos
 
-- Servidor de la suite: procesador x86_64, al menos 2 núcleos de CPU, 6 GiB de memoria y 27 GB libres con todo en el disco del sistema; si Docker no está instalado, Ubuntu, Debian o un sistema basado en ellos.
+- Servidor de la suite: procesador x86_64, al menos 2 núcleos de CPU, 8 GiB de memoria y 27 GB libres con todo en el disco del sistema; si Docker no está instalado, Ubuntu, Debian o un sistema basado en ellos.
 - Para desarrollar: Git, Python 3.9 o posterior, Node.js 22 (desde 22.14), 24, o 26 o posterior, con npm (lo exige @nextcloud/eslint-config 9.0.1), PHP 8.0 o posterior con Composer (lo exige nextcloud/coding-standard 1.5.0) y Docker, que ejecuta Ruff 0.17.6 y ShellCheck 0.12.0 desde sus imágenes fijadas. CI usa el ejecutor `ubuntu-latest`.
 
 ## Instalación

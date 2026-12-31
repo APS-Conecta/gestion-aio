@@ -3057,7 +3057,7 @@ class ReleaseWorkflowGate(unittest.TestCase):
     WORKFLOW = REPO / ".github" / "workflows" / "aps-release.yml"
     BUILDER = REPO / "aps" / "release" / "build-image.sh"
     PUBLISH = (
-        "needs: [images, release, bootstrap, host-checks, speech, reader, entrance, acceptance, acceptance-strict, acceptance-uninstall, acceptance-upgrade]\n"
+        "needs: [images, release, bootstrap, host-checks, speech, reader, entrance, graphics-card, acceptance, acceptance-strict, acceptance-uninstall, acceptance-upgrade]\n"
         "    if: inputs.version != ''\n"
     )
 
@@ -3164,6 +3164,7 @@ class ReleaseWorkflowGate(unittest.TestCase):
             "acceptance-strict",
             "acceptance-uninstall",
             "acceptance-upgrade",
+            "graphics-card",
         ):
             with self.subTest(check):
                 code, out = self.gate(
@@ -3175,9 +3176,81 @@ class ReleaseWorkflowGate(unittest.TestCase):
                     out,
                 )
 
+    CARD = "    if: inputs.version != '' # a release alone: the card costs money\n"
+
+    def test_the_graphics_card_is_tried_for_a_release_alone(self):
+        for condition in (
+            "",
+            "    if: github.event_name != 'pull_request'\n",
+            "    if: inputs.version != '' || github.event_name == 'schedule'\n",
+            "    if: always() && inputs.version != ''\n",
+        ):
+            with self.subTest(condition):
+                code, out = self.gate(self.CARD, condition)
+                self.assertEqual(code, 1, out)
+                self.assertIn("graphics-card is not for a release alone: if: ", out)
+
+    def test_no_other_job_reaches_the_graphics_card_s_machine(self):
+        job = (
+            "jobs:\n  other:\n    runs-on: ubuntu-24.04\n    steps:\n      - run: {}\n"
+        )
+        for command in (
+            "gh api repos/APS-Conecta/release-gpu/dispatches",
+            "aps/acceptance/graphics-card/release.sh start",
+        ):
+            with self.subTest(command):
+                code, out = self.gate(others={"aps-other.yml": job.format(command)})
+                self.assertEqual(code, 1, out)
+                self.assertIn("aps-other.yml other reaches the graphics card", out)
+        code, out = self.gate(
+            "  publish:\n",
+            "  late:\n    runs-on: release-gpu\n    steps:\n      - run: true\n\n  publish:\n",
+        )
+        self.assertEqual(code, 1, out)
+        self.assertIn("aps-release.yml late reaches the graphics card", out)
+
+    def test_the_graphics_card_s_answer_is_waited_for_with_a_limit(self):
+        for old, new, message in (
+            (
+                "release.sh start",
+                "release.sh wait",
+                "graphics-card does not start the card's run",
+            ),
+            (
+                "release.sh wait",
+                "release.sh start",
+                "graphics-card does not wait for the card's answer",
+            ),
+            (
+                "    timeout-minutes: 130 # up to 50 for a machine with a card, then up to 57 for its answer\n",
+                "",
+                "graphics-card waits for the card without a limit",
+            ),
+        ):
+            with self.subTest(message):
+                code, out = self.gate(old, new)
+                self.assertEqual(code, 1, out)
+                self.assertIn(message, out)
+
+    def test_the_bot_s_tokens_for_the_graphics_card_are_for_its_repository_s_contents(
+        self,
+    ):
+        text = self.WORKFLOW.read_text(encoding="utf-8")
+        job = runpy.run_path(str(GATES / "release.py"))["jobs"](text)["graphics-card"]
+        tokens = re.findall(
+            r"create-github-app-token@.*?(?=\n      - )", job["text"], re.DOTALL
+        )
+        self.assertEqual(len(tokens), 2)
+        for token, permission in zip(tokens, ("write", "read")):
+            self.assertIn("\n          repositories: release-gpu\n", token)
+            self.assertEqual(
+                re.findall(r"permission-.*", token),
+                [f"permission-contents: {permission}"],
+            )
+
     BLOCK_NEEDS = (
         "needs: # the checks of the candidate\n"
-        "      - images\n      - release\n      - bootstrap # on a fresh runner\n      - host-checks\n      - speech\n      - reader\n      - entrance\n"
+        "      - images\n      - release\n      - bootstrap # on a fresh runner\n      - host-checks\n      - speech\n      - reader\n      - entrance\n      - graphics-card\n"
         "      # the clean machine's own\n"
         "      - acceptance\n      - acceptance-strict\n      - acceptance-uninstall\n      - acceptance-upgrade\n"
         "    if: inputs.version != ''\n"

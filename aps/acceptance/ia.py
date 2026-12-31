@@ -162,16 +162,16 @@ def settled():
         time.sleep(PAUSE)
 
 
-def tick():
-    """The run engine's tick, as the scheduler runs its TimedJob: it opens the Editions due, asks the next Run in
-    line and recovers one whose task is gone."""
+def tick(job="RunJob"):
+    """One of «IA»'s jobs, as the scheduler runs its TimedJob. The run engine's opens the Editions due, asks the next
+    Run in line and recovers one whose task is gone; IndexJob reads the documents that questions are answered from."""
     jobs = json.loads(
         occ(
-            "background-job:list --class='OCA\\Ia\\BackgroundJob\\RunJob' --output=json"
+            f"background-job:list --class='OCA\\Ia\\BackgroundJob\\{job}' --output=json"
         )
     )
     if len(jobs) != 1:
-        sys.exit(f"«IA»'s run engine is registered {len(jobs)} times, not once")
+        sys.exit(f"«IA»'s {job} is registered {len(jobs)} times, not once")
     occ(f"background-job:execute --force-execute {jobs[0]['id']}")
 
 

@@ -18,10 +18,11 @@ CONTRIBUTING.md removed: upstream's contributing guide gives way to the org's Co
 .git-blame-ignore-revs the reformats of our own files under aps/ by the style tools, which git blame and GitHub skip
 .github/workflows/aps-gates.yml APS static gates and PR-title check
 .github/workflows/aps-acceptance.yml APS clean-machine acceptance run on a fresh VM
-.github/workflows/aps-release.yml APS release pipeline: our eight images, the Speech model and reader images checked on amd64 and arm64, the bundle, test pre-releases, the bootstrap and staging-certificate proofs, and releases made «Latest» once their candidate passed
+.github/workflows/aps-release.yml APS release pipeline: our eight images, the Speech model and reader images checked on amd64 and arm64, the bundle, test pre-releases, the bootstrap and staging-certificate proofs, a release's test on a graphics card, and releases made «Latest» once their candidate passed
 .github/workflows/aps-name-service.yml APS name service: the production deployment, from main only
 .github/workflows/aps-name-release.yml APS name release: frees a DEIS code's name and its records
 .github/workflows/aps-upstream.yml APS upstream merge: the nightly pull request that brings in AIO's newest patch tag
+.github/workflows/aps-places.yml APS place search: its image built and tested through its HTTP API, on each pull request that changes it; and Chile's database, prepared, tried and published every week
 .github/workflows/aps-agent-rules.yml the org's shared agent rules check, rendered from APS-Conecta/.github with the block in AGENTS.md
 .github/workflows/aps-voice-check.yml the org's shared voice check, pinned by commit, over the paths that hold text a person reads
 .github/workflows/watchtower-update.yml adds explicit least-privilege workflow permissions to satisfy code-scanning policy
