@@ -22,9 +22,9 @@ use OCP\Notification\INotification;
  * the Provisionador hands over as the answer `ia`: the operator's pick (`model`, written once), the CPUs, the GiB a
  * Model may take in the server's memory (`room`, `room_in_use` for the one in use) and on its graphics card
  * (`gpu_room`), the card's vendor, whether speech runs and the engine keeps the embedding model, the Model that a card
- * new to the server could use (`offer`), and «IA»'s shared destinations. The Model in use stays while the server can run it, also off the Model list; otherwise the preselected
- * one takes its place once it is there and answers. Every run leaves the Model in use loaded, and the engine never lets
- * go of one by itself (community-containers/ollama).
+ * new to the server could use (`offer`), and «IA»'s shared destinations. The Model in use stays while the server can
+ * run it, also off the Model list; otherwise the preselected one takes its place once it is there and answers. Every
+ * run leaves the Model in use loaded, and the engine never lets go of one by itself (community-containers/ollama).
  */
 class LocalAi {
 	public const CONNECTOR = 'integration_openai';

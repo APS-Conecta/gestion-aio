@@ -2298,9 +2298,7 @@ class FakeSuite:
         # test may set, is the container's cgroup limit, which the port reads beside /proc/meminfo and the physical
         # pages and takes the least of
         self.found_gpu = None  # the dedicated GPU the server offers Ollama, as gpu() answers it, or None, the CPU
-        self.aio_devices = (
-            True  # whether AIO's container has the folder of render devices
-        )
+        self.aio_devices = True  # whether AIO's container has the render devices
         self.aio_before = False  # whether the one from before that is set aside
         self.aio_remade = []  # each way the mastercontainer was asked to be made again
         self.aio_fails = False  # whether it does not come up with the card

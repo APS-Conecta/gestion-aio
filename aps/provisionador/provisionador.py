@@ -9,8 +9,8 @@
                            run); once the wizard closed at «Listo», the suite's address instead
   provisionador.py release free this machine's claimed name with the claim's own credential, once the
                            person at the terminal says yes; an install in progress waits (#214, #247)
-  provisionador.py fit-model give «IA» a graphics card added since the last start, and change its Model when only one the
-                             server lost could hold it
+  provisionador.py fit-model give «IA» a graphics card added since the last start, and change its Model when only a
+                           card the server lost could hold it
                            (the host's unit, at each boot)
 
 Its one public surface is the HTTP API under /api, which the page in www/ uses and the wizard-API tests
@@ -1312,15 +1312,10 @@ def fit_model(suite, install=None, retry=60):
     whose step gives it, and is left with a Model this server can run (steps/local_ai.py): each asked again every
     `retry` seconds, with no limit, while the suite starts, is down, is another task's or has no internet for a
     download."""
-    goes_on = install and runner.unfinished(install)
-    for step in (
-        (local_ai.fit_model,)
-        if goes_on
-        else (
-            local_ai.use_card,
-            local_ai.fit_model,
-        )
-    ):
+    steps = [local_ai.use_card, local_ai.fit_model]
+    if install and runner.unfinished(install):
+        steps.remove(local_ai.use_card)
+    for step in steps:
         while True:
             try:
                 step(suite)
