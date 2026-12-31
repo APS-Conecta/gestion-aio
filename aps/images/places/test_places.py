@@ -137,9 +137,11 @@ class Prepared(unittest.TestCase):
 
     def test_it_ends_when_photon_does_so_that_docker_starts_it_again(self):
         server = Server(self.addCleanup, prepared(self.addCleanup))
-        server.wait(200)
+        # a Photon that ends before this line is a database that does not open
+        server.until(lambda: "it answers with" in server.log(), "it opened")
         docker("exec", server.container, "sh", "-c", f"kill -9 {PHOTON}")
-        self.assertEqual(docker("wait", server.container), "1")
+        state = "{{.State.Running}} {{.State.ExitCode}}"
+        server.until(lambda: server.inspect(state) == "false 1", "it ends with 1")
         self.assertIn("places: Photon ended by itself", server.log())
         server.start()
         server.wait(200)
